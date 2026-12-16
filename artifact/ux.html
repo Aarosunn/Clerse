@@ -4928,17 +4928,17 @@
     ract.style.top = p.offsetTop + p.offsetHeight + 2 + "px"; ract.style.left = (mine ? p.offsetLeft + p.offsetWidth - 56 : p.offsetLeft - 4) + "px"; ract.classList.add("show"); };
   const hideRa = () => { clearTimeout(raHide); raHide = setTimeout(() => { ract.classList.remove("show"); raFor = null; }, 260); };
   cam.addEventListener("pointerover", ev => { if (!ev.target.closest) return; if (ev.target.closest(".ract")) { clearTimeout(raHide); return; } const p = ev.target.closest(".prose, .bp, .bb"); if (p && mineMsg(p)) showRa(p); else if (raFor) hideRa(); });
-  const EXTRA = ".twr, .ttail, .rmark";   /* not the reply's words: a folded tool line's wrench and its time + tick, and the edit toggle */
+  const EXTRA = ".twrs, .ptail, .rmark";   /* not the reply's words: a folded tool line's wrench and its time + tick, and the edit toggle */
   const replyText = p => { if (!p.querySelector(EXTRA)) return (p.innerText || p.textContent || "").trim(); const c = p.cloneNode(true); c.querySelectorAll(EXTRA).forEach(x => x.remove()); return (c.textContent || "").trim(); };
   const hideReply = p => { if (p._fold) return; const f = document.createElement("button"); f.type = "button"; f.className = "rfold"; f.title = "Hidden reply: click to open"; f.setAttribute("aria-label", "Open this hidden reply");
     f.addEventListener("click", () => showReply(p)); p._fold = f; p.before(f); p.classList.add("rhid"); ract.classList.remove("show"); raFor = null; posBranches(); };   /* a bare line: no text of the reply stays on screen */
   const showReply = p => { if (!p._fold) return; p._fold.remove(); p._fold = null; p.classList.remove("rhid"); posBranches(); };
   const BLOCKS = /^(P|UL|OL|LI|DIV|BLOCKQUOTE)$/;
   const textEnd = p => { let h = p; for (;;) { let n = h.lastChild; while (n && n.nodeType === 3 && !n.textContent.trim()) n = n.previousSibling; if (n && n.nodeType === 1 && BLOCKS.test(n.tagName)) h = n; else return h; } };   /* the element the last line of text sits in */
-  const drawEdited = p => { const E = p._ed; if (!E) return; if (p._mark) p._mark.remove(); if (E.showOrig) { p.classList.remove("redited"); p.replaceChildren(...E.orig); } else { p.classList.add("redited"); p.replaceChildren(document.createTextNode(E.text), ...E.orig.filter(n => n.nodeType === 1 && n.matches(".twr, .ttail"))); }   /* a tool line folded into this reply stays */
+  const drawEdited = p => { const E = p._ed; if (!E) return; if (p._mark) p._mark.remove(); if (E.showOrig) { p.classList.remove("redited"); p.replaceChildren(...E.orig); } else { p.classList.add("redited"); p.replaceChildren(document.createTextNode(E.text), ...E.orig.filter(n => n.nodeType === 1 && n.matches(".twrs, .ptail"))); }   /* a tool line folded into this reply stays */
     if (!p._mark) { const m = document.createElement("button"); m.type = "button"; m.className = "rmark"; m.innerHTML = ICON.edit; m.addEventListener("click", ev => { ev.stopPropagation(); E.showOrig = !E.showOrig; drawEdited(p); if (raFor === p) { raFor = null; showRa(p); } }); p._mark = m; }   /* the reply changed height: move its action row with it */
     const m = p._mark; m.classList.toggle("on", !E.showOrig); m.setAttribute("aria-pressed", String(!E.showOrig)); m.title = E.showOrig ? "Original reply. Click: show your edit" : "Edited for display (Claude still has the original). Click: show the original"; m.setAttribute("aria-label", m.title);
-    const host = textEnd(p); host.insertBefore(m, host.querySelector(":scope > .twr, :scope > .ttail")); posBranches(); };   /* one toggle, right after the last word */
+    const host = textEnd(p); host.insertBefore(m, host.querySelector(":scope > .twrs, :scope > .ptail")); posBranches(); };   /* one toggle, right after the last word */
   const editReply = p => { if (p.classList.contains("rediting")) return; const E0 = p._ed, cur0 = E0 && !E0.showOrig ? E0.text : replyText(p), kept = [...p.childNodes];
     p.classList.add("rediting"); ract.classList.remove("show"); raFor = null; const ta = document.createElement("textarea"); ta.className = "bedit redit"; ta.value = cur0; ta.setAttribute("aria-label", "Edit what this reply shows");
     const acts = document.createElement("div"); acts.className = "bedit-acts"; acts.innerHTML = '<button type="button">Cancel</button><button type="button" class="go">Save</button>';
@@ -5923,7 +5923,7 @@ seg.addEventListener('click',function(e){var b=e.target.closest('button');if(b)s
   .play .rfold::before { content: ""; position: absolute; left: 0; right: 0; top: 7px; height: 2px; border-radius: 2px; background: #3A3634; transition: background .15s; }
   .play .rfold:hover::before, .play .rfold:focus-visible::before { background: #8D8A85; }
   .play .cwin-msgs .prose + .tgroup, .play .cwin-msgs .prose + .rfold + .tgroup { margin-top: 14px; }   /* room for the reply's action row, so it does not sit on the tool row and read as the tool row's */
-  .play .cwin .rediting { align-self: stretch; }   /* the editor takes the full message width (the paragraph is only as wide as its text otherwise), so Save sits at the right edge */
+  .play .cwin .rediting { align-self: stretch; padding-right: 0 !important; }   /* the padding is room for a folded tool's time + tick, which is not shown while editing */   /* the editor takes the full message width (the paragraph is only as wide as its text otherwise), so Save sits at the right edge */
   .play .redited { white-space: pre-wrap; }
   .play .rmark { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin-left: 6px; vertical-align: -4px; border-radius: 6px; color: #8D8A85; cursor: pointer; transition: background .15s, color .15s; }
   .play .rmark svg { width: 12px; height: 12px; }
