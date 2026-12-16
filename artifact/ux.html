@@ -5618,7 +5618,9 @@ seg.addEventListener('click',function(e){var b=e.target.closest('button');if(b)s
   .play .tview.insec .tf-t.on { max-width: calc(100% - 72px); }   /* clear of the chain and minimise buttons */
   .play .tview.insec .vbody { background: none; border: 0; }
   .play .tview.insec .vbody .tf-head { background: none; padding: 0; margin-bottom: 0; position: relative; z-index: 2; }
-  .play .tview.insec .tf-t.on { height: 36px; box-shadow: none; top: -2px; }   /* the tab has no outline: the box's top border runs between it and the body */
+  .play .tview.insec .tf-t.on { height: 28px; box-shadow: none; top: -2px; background: #262422; --tb: #262422; color: #8D8A85; font-weight: 500; }   /* shorter and grey, like a chat or branch window's resting file header */
+  .play .tview.insec .tp-body { overscroll-behavior: contain; }
+  .play .tview.insec .tf-head::after { content: ""; position: absolute; left: 0; right: 12px; bottom: -2px; height: 2px; background: var(--hairline); z-index: 9; pointer-events: none; }   /* the box's top line is drawn over the header edge: scrolled text could show through it */   /* the card scrolls itself; at its end the wheel no longer scrolls the chat behind it */   /* the tab has no outline: the box's top border runs between it and the body */
   .play .tview.insec .tf-t.on .tf-cedge { stroke: none; }
   .play .tfloat.tview.insec .vbody .tp-body { border: 2px solid var(--hairline); border-radius: 0 12px 12px 12px; }   /* the box starts under the file header, like the chat and branch windows; beside the tab the panel shows through */
   .play .tview .tv-link .ul { display: none !important; }
