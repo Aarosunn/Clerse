@@ -4927,7 +4927,7 @@
   let raFor = null, raHide = 0;
   const mineMsg = p => p && (dMsgs.contains(p) || branches.some(b => b.msgs.contains(p)));
   const showRa = p => { clearTimeout(raHide); if (p === raFor || p.classList.contains("rediting")) return; raFor = p; const box = p.closest(".cwin-msgs"); if (ract.parentNode !== box) box.appendChild(ract);
-    const mine = p.matches(".bb"); ract.querySelectorAll('[data-a="hide"], [data-a="edit"]').forEach(b => { b.hidden = mine; }); ract.querySelector('[data-a="copy"]').innerHTML = ICON.copy;   /* your message inside a branch: copy and branch */
+    const mine = p.matches(".bb"); ract.querySelectorAll('[data-a="hide"], [data-a="edit"]').forEach(b => { b.hidden = mine; }); ract.querySelector('[data-a="branch"]').hidden = !mine;   /* branch only from your own messages, never from a reply */ ract.querySelector('[data-a="copy"]').innerHTML = ICON.copy;   /* your message inside a branch: copy and branch */
     ract.style.top = p.offsetTop + p.offsetHeight + 2 + "px"; ract.style.left = (mine ? p.offsetLeft + p.offsetWidth - 56 : p.offsetLeft - 4) + "px"; ract.classList.add("show"); };
   const hideRa = () => { clearTimeout(raHide); raHide = setTimeout(() => { ract.classList.remove("show"); raFor = null; }, 260); };
   cam.addEventListener("pointerover", ev => { if (!ev.target.closest) return; if (ev.target.closest(".ract")) { clearTimeout(raHide); return; } const p = ev.target.closest(".prose, .bp, .bb"); if (p && mineMsg(p)) showRa(p); else if (raFor) hideRa(); });
