@@ -4720,7 +4720,7 @@
   const smin = document.createElement("button"); smin.type = "button"; smin.className = "smin"; smin.title = "Fold the section to its tab"; smin.setAttribute("aria-label", "Fold the section to its tab"); smin.innerHTML = '<svg viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 6.5h9"/></svg>'; sec.appendChild(smin);
   const STAB = 32, SRAD = 22;
   const drawSect = S => {   /* the section's outline and its folder-tab as ONE line (no filled tab): out of the top-left corner, tail sloping into the top edge, like a chat's tab */
-    const t = sec.firstChild, W = Math.round(S.w), H = Math.round(S.h), TW = Math.round(t.offsetWidth + 20 + 56 + 24), key = W + "," + H + "," + TW; smin.style.left = (20 + t.offsetWidth + 6) + "px";   /* the tab is 24px longer: room for its fold button */ if (key === sec._pk) return; sec._pk = key;
+    const t = sec.firstChild, W = Math.round(S.w), H = Math.round(S.h), TW = Math.round(t.offsetWidth + 20 + 56), key = W + "," + H + "," + TW; if (key === sec._pk) return; sec._pk = key;
     spath.setAttribute("viewBox", `0 0 ${W} ${H}`);
     spp.setAttribute("d", `M0 ${H - SRAD}L0 ${6 - STAB}Q0 ${-STAB} 6 ${-STAB}H${TW - 60}C${TW - 46} ${-STAB} ${TW - 41} ${7 - STAB} ${TW - 36} ${16 - STAB}S${TW - 24} 0 ${TW - 8} 0H${W - SRAD}Q${W} 0 ${W} ${SRAD}V${H - SRAD}Q${W} ${H} ${W - SRAD} ${H}H${SRAD}Q0 ${H} 0 ${H - SRAD}Z`);
   };
@@ -4746,7 +4746,7 @@
     if (box.before || win.classList.contains("min") || (C.sect && C.sect.sfold)) return;
     const vs = tOpenViews(), bs = tOpenBranches(), tiles = [...(vs.length ? ["panel"] : []), ...bs], head = THEAD + (C.agTop || 0);
     let S = C.sect;
-    if (!S) { const cw = tiles.length ? TG + 620 : 0; S = C.sect = { x: box.x - TPAD, y: box.y - head, w: box.w + cw + 2 * TPAD, h: Math.max(box.h + head + TPAD, tiles.reduce((a, k) => a + (k === "panel" ? 300 : 480), 0) + (tiles.length - 1) * TG + head + TPAD), fx: tiles.length ? box.w / (box.w + cw) : 1, wt: new Map() }; }
+    if (!S) { const cw = tiles.length ? TG + 620 : 0; S = C.sect = { x: box.x - TPAD, y: box.y - head, w: box.w + cw + 2 * TPAD, h: Math.max(box.h + head + TPAD, tiles.reduce((a, k) => a + (k === "panel" ? 300 : 480), 0) + (tiles.length - 1) * TG + head + TPAD), fx: tiles.length ? 0.52 : 1, wt: new Map() };   /* start with the column about as wide as the chat so the Views are not squeezed */ }
     S.head = head; S.sig = tSig(); S.keys = tiles; S.hs = [];
     const pf = !!S.vfold && vs.length > 0;   /* the Views window is folded to its tab: the Views inside are hidden and the tile is only a strip */
     const iw = S.w - 2 * TPAD, ih = S.h - head - TPAD, ix = S.x + TPAD, iy = S.y + head;
@@ -4754,7 +4754,7 @@
     win.classList.add("insec"); box.x = ix; box.y = iy + T_CTAB; box.w = cw; box.h = ih - T_CTAB; place();
     const rel = { gh: [], nv: vs.length }, colX = ix + cw + TG, colW = Math.max(T_COL_MIN, iw - cw - TG);
     if (tiles.length) {
-      const n = tiles.length, avail = Math.max(tiles.reduce((a, k) => a + minOf(k), 0), ih - (n - 1) * TG), wts = tiles.map(k => S.wt.get(k) ?? (k === "panel" ? 1 : 1.6)), sum = wts.reduce((a, b) => a + b, 0);
+      const n = tiles.length, avail = Math.max(tiles.reduce((a, k) => a + minOf(k), 0), ih - (n - 1) * TG), wts = tiles.map(k => S.wt.get(k) ?? (k === "panel" ? 1.5 : 1.2)), sum = wts.reduce((a, b) => a + b, 0);
       const hs = new Array(n).fill(0), fixed = new Array(n).fill(false); if (pf) { const pi = tiles.indexOf("panel"); hs[pi] = FOLD_P; fixed[pi] = true; }   /* weights share the height, but a tile never goes under its minimum: pin those, share what is left among the rest */
       for (let pass = 0; pass < n; pass++) { let left = avail, w = 0; tiles.forEach((k, i) => { if (fixed[i]) left -= hs[i]; else w += wts[i]; }); let again = false;
         tiles.forEach((k, i) => { if (fixed[i]) return; const h = left * wts[i] / w; if (h < minOf(k)) { hs[i] = minOf(k); fixed[i] = true; again = true; } else hs[i] = h; }); if (!again) break; }
@@ -5636,9 +5636,9 @@ seg.addEventListener('click',function(e){var b=e.target.closest('button');if(b)s
   .play .tview .tv-link .ul { display: none !important; }
   .play .tview .tv-link[aria-pressed="true"]:is(:hover, .hov) svg:not(.ul) { display: block; }   /* no swap to the broken chain while linking is off: hover keeps the same chain */
   .play .vctl .tv-link[aria-pressed="true"]:is(:hover, .hov) { color: #D9A592; }
-  .play .psection .vpanel .vpmin { all: unset; box-sizing: border-box; position: absolute; right: 52px; top: 2px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: #F1E3C8; opacity: .85; cursor: pointer; pointer-events: auto; z-index: 3; }
+  .play .psection .vpanel .vpmin { all: unset; box-sizing: border-box; position: absolute; right: 16px; top: 2px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: #F1E3C8; opacity: .85; cursor: pointer; pointer-events: auto; z-index: 3; }
   .play .psection .vpanel .vpmin:hover { background: rgba(0, 0, 0, .22); opacity: 1; } .play .psection .vpanel .vpmin svg { width: 12px; height: 12px; }
-  .play .psection .smin { all: unset; box-sizing: border-box; position: absolute; top: -27px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: #A9A7A2; cursor: pointer; pointer-events: auto; z-index: 2; }
+  .play .psection .smin { all: unset; box-sizing: border-box; position: absolute; top: -27px; right: 16px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: #A9A7A2; cursor: pointer; pointer-events: auto; z-index: 2; }
   .play .psection .smin:hover { background: #2B2A29; color: #ECEBE7; } .play .psection .smin svg { width: 12px; height: 12px; }
   .play .tview.pfold { visibility: hidden !important; pointer-events: none !important; }
   .play .sfold { visibility: hidden !important; pointer-events: none !important; }
