@@ -345,6 +345,7 @@
   @media (prefers-reduced-motion: reduce) { .markbox .hover, .markbox .tilt, .markbox .eye { animation: none; } }
   .scrub { display: flex; align-items: center; gap: 12px; color: var(--hint); font: 12px var(--mono); }
   .scrub input { flex: 1; min-width: 0; accent-color: var(--brick); }
+  .launch-note { margin: 10px 0 0; color: var(--hint); font: 12px/1.6 var(--mono); }
   .steps { margin: 0; padding-left: 18px; color: var(--secondary); font-size: 14px; display: grid; gap: 4px; }
   .sizes { display: flex; flex-wrap: wrap; gap: 22px; align-items: flex-end; padding: 8px 4px; }
   .sizes figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; color: var(--hint); font: 12px var(--mono); }
@@ -1412,6 +1413,7 @@
       <h2>Launch</h2>
       <div class="stage dots"><div class="splash"><div class="markbox" data-anim="190" role="img" aria-label="Clerse mark, launch animation"></div><span>Connecting to the daemon</span></div></div>
       <div class="scrub"><label for="scrub">Scrub</label><input id="scrub" type="range" min="0" max="3.2" step="0.01" value="0"><span id="scrub-t">0.00 s</span></div>
+      <p class="launch-note" id="launch-note"></p>
     </section>
     <section class="panel">
       <h2>Small</h2>
@@ -1729,7 +1731,7 @@
   const glide = p => { p = clamp01(p); return 0.5 - 0.5 * Math.cos(Math.PI * p); };          // slow start, slow stop
   const round = x => x >= CAP ? 1 : Math.sqrt(1 - (1 - x / CAP) ** 2);                        // a round tip's profile
   const HEAD0 = 44, HEAD1 = 350, TAIL0 = 10, TAIL1 = 336;   // where the growing head and the closing tail run, degrees from A0
-  const APPEAR = 1.4, HOLD = 0.75, VANISH = 1.15;           // seconds
+  const APPEAR = 1.4, HOLD = 1.4, VANISH = 1.15;            // seconds (the pause is long enough for one eye turn)
   const END = APPEAR + HOLD + VANISH + APPEAR + 0.9;
   const headAt = t => HEAD0 + (HEAD1 - HEAD0) * glide(t / 1.15);
   // Each bud pops when the growing head has just passed it.
@@ -1756,10 +1758,7 @@
   // Ambient wave: each bud swells and shrinks a touch, one after the other from tail to head.
   const WAVE = 0.04, WAVE_PERIOD = 2.6, WAVE_LAG = 0.17;   // +-4% of a bud's height; seconds; fraction of a cycle between neighbours
   const waved = (g, t, boost) => g.map((v, b) => v * (1 + WAVE * boost * Math.sin(2 * Math.PI * (t / WAVE_PERIOD - b * WAVE_LAG)) * Math.min(1, v) ** 2));
-  // The pause after the first appearance: for a moment the mark dips, turns a little to the right,
-  // and its buds move more. 0 outside the pause, 1 at its middle.
-  const lively = t => { const x = (t - APPEAR + 0.1) / (HOLD + 0.1); return x <= 0 || x >= 1 ? 0 : Math.sin(Math.PI * x) ** 2; };
-  const DIP = 9, TURN = 2.6, BUD_BOOST = 3;   // SVG units down, degrees to the right, and how many times stronger the buds' wave gets
+  // The pause after the first appearance is still: the eye takes one quarter turn in it (see draw), nothing else moves but the ambient wave.
 
   function bodyPath(k) {
     let d = "";
@@ -1785,6 +1784,9 @@
     el.innerHTML = `<div class="hover"><div class="tilt">${layer("", `<path class="lg-b" fill="#B4473A" d="${BODY_D}"/>`)}</div></div>` + `<div class="eye"><div class="spin">${layer("", `<path class="lg-e" fill="#F1E3C8" d="${PANE_D}"/>`)}</div></div>`;
     return { body: el.querySelector(".hover path"), spin: el.querySelector(".spin") };
   });
+  // The launch timeline, written from the constants so it cannot drift from the motion.
+  { const f = x => +x.toFixed(2), a = APPEAR, b = a + HOLD, c = b + VANISH, d = c + APPEAR;
+    document.getElementById("launch-note").textContent = `${f(0)}–${f(a)} appear · ${f(a)}–${f(b)} pause, eye turns once · ${f(b)}–${f(c)} rotate away · ${f(c)}–${f(d)} appear · ${f(d)}–${f(END)} settle`; }
   // Working marks (the separate stage and the one in the chat). No ambient hover: they start still.
   const works = [...document.querySelectorAll("[data-work]")].map(el => {
     el.style.width = el.style.height = el.dataset.work + "px";
@@ -1880,7 +1882,7 @@
     return column(xA, wA, third, bulge) + (wB > 0.5 ? column(xB, wB, second, 0) : "");
   };
   let eyeStyle = "split";   // which eye the working animation shows: "plain", "swell" or "split"
-  const LAUNCH_EYE_PER = 1.5, SETTLED = END - 0.5;    // the launch: the eye only idles through both spins; once the mark has settled it starts turning, a quarter every 1.5 s
+  const LAUNCH_EYE_PER = 1.5, SETTLED = END - 0.5, EYE_FIRST = APPEAR + 0.05;    // the launch: one eye turn in the pause (it lands 0.1 s before the rotate-away); idle through both spins; once the mark has settled it keeps turning, a quarter every 1.5 s
 
   // ---- working, first part: still, a bigger hover back, the body spins out of view, the eye grows ----
   const REST = pose(END);
@@ -1940,12 +1942,12 @@
   };
   const drawWork = t => works.forEach(m => paintWork(m, workPose(t)));
   const draw = t => marks.forEach(m => {
-    const k = pose(Math.min(t, END)), e = lively(t);
-    k.g = waved(k.g, t, 1 + BUD_BOOST * e);
+    const k = pose(Math.min(t, END));
+    k.g = waved(k.g, t, 1);
     m.body.setAttribute("d", bodyPath(k)); lgTurn(m.body, k.rot); m.body.setAttribute("opacity", k.o);
-    m.body.setAttribute("transform", e ? `translate(0 ${(DIP * e).toFixed(2)}) rotate(${(TURN * e).toFixed(3)} ${C[0]} ${C[1]})` : "");
-    const [deg, size] = eyeSpin(t - SETTLED, LAUNCH_EYE_PER, Infinity, 1.25);
-    m.spin.style.transform = `rotate(${deg.toFixed(2)}deg) scale(${size.toFixed(4)})`;
+    /* the eye turns once in the pause (before the second spin), then idles through both spins, then turns a quarter every 1.5 s once the mark has settled */
+    const [d1, s1] = eyeSpin(t - EYE_FIRST, 1e9, 1, 1.25), [d2, s2] = eyeSpin(t - SETTLED, LAUNCH_EYE_PER, Infinity, 1.25);
+    m.spin.style.transform = `rotate(${(d1 + d2).toFixed(2)}deg) scale(${(s1 * s2).toFixed(4)})`;
   });
 
 
