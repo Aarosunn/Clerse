@@ -37,6 +37,7 @@ const inPage = async (size) => {
     add(`card ${i}: header tab top -2px`, cs(t).top === "-2px", cs(t).top);
     add(`card ${i}: seam line over the header edge`, af.height === "2px" && af.zIndex === "9" && af.right === "12px", [af.height, af.zIndex, af.right]);
     add(`card ${i}: body starts at the header's bottom`, near(R(body).top, R(hd).bottom, 2.5 * zoom), (R(body).top - R(hd).bottom).toFixed(1));
+    add(`card ${i}: no dead strip above the header`, near(R(t).top, R(v).top, 2.5 * zoom), ((R(t).top - R(v).top) / zoom).toFixed(1));
     /* 3. short grey header that ends before the first button */
     add(`card ${i}: header 28px`, near(t.offsetHeight, 28, 0.6), t.offsetHeight);
     add(`card ${i}: header grey #262422`, cs(t).backgroundColor === "rgb(38, 36, 34)", cs(t).backgroundColor);
