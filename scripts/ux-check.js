@@ -72,6 +72,19 @@ const inPage = async (size) => {
   { const a = snap(); smin.click(); await settle(); const folded = !!S.sfold && sec.offsetHeight < 80; smin.click(); await settle();
     add("section fold shrinks to its tab", folded, sec.offsetHeight); add("section unfold restores the layout exactly", snap() === a, snap() === a ? "same" : "differs"); }
 
+  /* A2. a minimised View leaves a stub in the Views window; the stub brings it back */
+  { const a = snap(), all = cards(), n = all.length, panel = document.querySelector(".vpanel"); all[0].querySelector(".tv-min").click(); await settle();
+    const stubs = () => [...document.querySelectorAll(".vpanel .vstub")].filter(vis), s1 = stubs();
+    add("minimise: one stub in the Views window", s1.length === 1 && cs(all[0]).visibility === "hidden" && cards().filter(v => cs(v).visibility !== "hidden").length === n - 1, s1.length);
+    if (s1[0]) { const sr = R(s1[0]), over = cards().filter(v => cs(v).visibility !== "hidden" && R(v).bottom > sr.top + 1).length, pr = R(panel);
+      add("minimise: stub inside the window, under the cards", over === 0 && sr.bottom <= pr.bottom && sr.left >= pr.left && sr.right <= pr.right, over);
+      add("minimise: stub names the View", s1[0].textContent.trim().length > 2, s1[0].textContent.trim()); }
+    all.slice(1).forEach(v => v.querySelector(".tv-min").click()); await settle();
+    add("minimise all: the window is its tab and a stub row", stubs().length === n && panel.offsetHeight < 70 && panel.offsetHeight > 30, [stubs().length, panel.offsetHeight]);
+    for (let k = 0; k < n; k++) { const s = stubs()[0]; if (!s) break; s.click(); await settle(); }
+    add("stubs bring every View back", stubs().length === 0 && cards().filter(v => cs(v).visibility !== "hidden").length === n, cards().length);
+    add("restore: every View open again in its tile", JSON.parse(snap()).length === JSON.parse(a).length && cards().every(v => v.offsetHeight > 100), cards().map(v => v.offsetHeight)); }
+
   /* 7. start size */
   { const fx = C.el.offsetWidth / (sec.offsetWidth - 28);
     add("start: chat ~52% of the section", fx > 0.46 && fx < 0.56, fx.toFixed(3)); }
