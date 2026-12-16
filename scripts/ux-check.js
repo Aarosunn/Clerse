@@ -166,6 +166,53 @@ const dnd = async page => {
   return out;
 };
 
+/* C + D. rename by double-click (Enter saves, Esc cancels, empty reverts; section and chat share one name) and undo/redo (u, Ctrl+R) for rename, fold and drag. */
+const renameUndo = async page => {
+  const out = [], add = (name, ok, got) => out.push({ name, ok: !!ok, got: JSON.stringify(got) });
+  const wait = ms => page.waitForTimeout(ms);
+  const still = async () => { await wait(400); for (let i = 0, same = 0, last = ""; i < 40 && same < 3; i++) { const now = await page.evaluate(() => [...document.querySelectorAll(".tview, .cwin, .psection, .vpanel")].map(e => e.style.cssText + e.className).join()); same = now === last ? same + 1 : 0; last = now; await wait(120); } };
+  const L = () => page.evaluate(() => { const C = window.__chats.cur, S = C.sect, R = e => e.getBoundingClientRect(), after = s => getComputedStyle(document.querySelector(s), "::after").content.replace(/"/g, "");
+    const tiled = [...document.querySelectorAll(".tview.insec")].filter(v => getComputedStyle(v).visibility !== "hidden").map(v => ({ n: v.querySelector(".tf-t.on > span").textContent.trim(), r: R(v) })).sort((a, b) => a.r.top - b.r.top || a.r.left - b.r.left);
+    return { sec: document.querySelector(".psection > span").textContent, crumb: document.querySelector(".pcrumb .tt").textContent, title: C.titleEl.textContent, chatTab: after("#win .cwin-head .ctab"), branch: after(".bwin.insec .bw-head > .ctab"), views: document.querySelector(".vptab > span").textContent,
+      cards: tiled.map(t => t.n), loose: [...document.querySelectorAll(".tview:not(.insec)")].filter(v => v.offsetWidth).length, editors: document.querySelectorAll(".sx-in").length, vfold: !!S.vfold, sfold: !!S.sfold, fx: +S.fx.toFixed(4), w: Math.round(S.w), undo: window.__undo.st.length }; });
+  const same = (a, b, keys) => keys.every(k => JSON.stringify(a[k]) === JSON.stringify(b[k]));
+  const dbl = async (sel, dx = 30) => { const b = await page.locator(sel).first().boundingBox(); await page.mouse.dblclick(b.x + dx, b.y + b.height / 2); await wait(250); };
+  const type = async (text, key = "Enter") => { if (text) await page.keyboard.type(text); else await page.keyboard.press("Backspace"); await page.keyboard.press(key); await wait(300); };
+  const u = async () => { await page.keyboard.press("u"); await still(); }, redo = async () => { await page.keyboard.press("Control+r"); await still(); };
+  const NAMES = ["sec", "crumb", "title", "chatTab", "branch", "views", "cards"];
+  const s0 = await L();
+  await dbl(".psection > span"); const ed = (await L()).editors; await type("Timeouts v2"); const a = await L();
+  add("rename section: field opens, Enter saves; section, chat and crumb share the name", ed === 1 && a.editors === 0 && a.sec === "Timeouts v2" && a.title === "Timeouts v2" && a.crumb === "Timeouts v2" && a.chatTab === "Chat", a);
+  await dbl("#win .cwin-head .ctab"); await type("Timeouts v3"); const b = await L(); add("rename from the Chat tab renames the same shared name", b.sec === "Timeouts v3" && b.title === "Timeouts v3", b);
+  await dbl(".psection > span"); await type("zzz", "Escape"); const c = await L(); add("rename: Esc cancels", same(b, c, NAMES) && c.editors === 0, c.sec);
+  await dbl(".psection > span"); await type("", "Enter"); const d = await L(); add("rename: an empty name changes nothing", same(b, d, NAMES) && d.editors === 0, d.sec);
+  await dbl(".bwin.insec .bw-head > .ctab"); await type("Per-tool table"); await dbl(".vpanel .vptab"); await type("Evidence"); await dbl(".tview.insec .tf-head"); await type("SIGTERM note"); const e = await L();
+  add("rename branch, Views window and a card", e.branch === "Per-tool table" && e.views.startsWith("Evidence · ") && e.cards.includes("SIGTERM note") && e.sec === "Timeouts v3", e);
+  await page.mouse.click(5, 5); await u(); const f = await L(); add("u undoes the last rename only", f.cards.join() === s0.cards.join() && f.views.startsWith("Evidence"), f);
+  await redo(); const g = await L(); add("Ctrl+R redoes it", same(e, g, NAMES), g.cards);
+  for (let i = 0; i < 5; i++) await u(); const h = await L(); add("u five times puts every name back", same(s0, h, NAMES), h);
+  /* folds */
+  await page.click(".vpanel .vpmin"); await still(); const f1 = await L(); await u(); const f2 = await L(); await redo(); const f3 = await L(); await u();
+  add("undo and redo the Views fold", f1.vfold && !f2.vfold && f3.vfold && same(s0, f2, ["cards"]), [f1.vfold, f2.vfold, f3.vfold]);
+  await page.click(".psection .smin"); await still(); const g1 = await L(); await u(); const g2 = await L(); add("undo the section fold", g1.sfold && !g2.sfold && same(s0, g2, ["cards", "w"]), [g1.sfold, g2.sfold]);
+  /* minimise */
+  await page.click(".tview.insec .tv-min"); await still(); const m1 = await L(); await u(); const m2 = await L(); add("undo a minimise", m1.cards.length === s0.cards.length - 1 && same(s0, m2, ["cards"]), [m1.cards, m2.cards]);
+  /* drags */
+  const slow = async (x0, y0, x1, y1, n = 8) => { for (let k = 1; k <= n; k++) { await page.mouse.move(x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n); await wait(25); } };
+  const head = async i => { const b = await page.locator(".tview.insec .tf-head").nth(i).boundingBox(); return { x: b.x + 40, y: b.y + b.height / 2 }; };
+  { const p = await head(0), q = await page.locator(".tview.insec").nth(1).boundingBox(); await page.mouse.move(p.x, p.y); await page.mouse.down(); await slow(p.x, p.y, q.x + q.width * 0.8, q.y + q.height * 0.4); await page.mouse.up(); await still();
+    const r1 = await L(); await u(); const r2 = await L(); await redo(); const r3 = await L(); await u(); add("undo and redo a card reorder", r1.cards.join() !== s0.cards.join() && same(s0, r2, ["cards"]) && same(r1, r3, ["cards"]), [r1.cards, r2.cards]); }
+  { const p = await head(0), s = await page.locator(".psection").boundingBox(), vp = page.viewportSize(); await page.mouse.move(p.x, p.y); await page.mouse.down(); await slow(p.x, p.y, Math.min(vp.width - 20, s.x + s.width + 70), s.y + s.height * 0.55); await page.mouse.up(); await still();
+    const o1 = await L(); await u(); const o2 = await L(); add("undo pulling a card out: it tiles again at its old place", o1.loose === 1 && o2.loose === 0 && same(s0, o2, ["cards"]), [o1.loose, o2.cards]);
+    await redo(); const o3 = await L();
+    const hb = await page.locator(".tview:not(.insec) .vhead").first().boundingBox(), pb = await page.locator(".vpanel").boundingBox(); await page.mouse.move(hb.x + 30, hb.y + hb.height / 2); await page.mouse.down(); await slow(hb.x + 30, hb.y + hb.height / 2, pb.x + 40, pb.y + 40); await page.mouse.up(); await still();
+    const o4 = await L(); await u(); const o5 = await L(); add("redo the pull-out, drop it back in, one u floats it again", o3.loose === 1 && o4.loose === 0 && o5.loose === 1 && o5.undo === o3.undo, [o3.loose, o4.loose, o5.loose, o3.undo, o5.undo]);
+    await u(); const o6 = await L(); add("and one more u tiles it where it started", o6.loose === 0 && same(s0, o6, ["cards"]), o6.cards); }
+  { const gb = await page.locator(".psection .sgut.v").boundingBox(); await page.mouse.move(gb.x + gb.width / 2, gb.y + 30); await page.mouse.down(); await slow(gb.x + gb.width / 2, gb.y + 30, gb.x + gb.width / 2 + 60, gb.y + 30, 4); await page.mouse.up(); await still();
+    const d1 = await L(); await u(); const d2 = await L(); add("undo a gutter drag", d1.fx !== s0.fx && d2.fx === s0.fx, [s0.fx, d1.fx, d2.fx]); }
+  return out;
+};
+
 (async () => {
   const browser = await chromium.launch({ executablePath: EXE });
   let fails = 0; const matrix = [];
@@ -177,6 +224,8 @@ const dnd = async page => {
     await page.getByText("Canvas", { exact: true }).first().click(); await page.waitForTimeout(1500);
     let res; try { res = await page.evaluate(inPage, `${w}x${h}`); } catch (e) { res = [{ name: "checks ran", ok: false, got: e.message.split("\n")[0] }]; }
     try { res.push(...await dnd(page)); } catch (e) { res.push({ name: "drag and drop checks ran", ok: false, got: e.message.split("\n")[0] }); }
+    await page.evaluate(() => localStorage.removeItem("ux-clerse-sect")); await page.reload(); await toCanvas(page);   /* a fresh layout */
+    try { res.push(...await renameUndo(page)); } catch (e) { res.push({ name: "rename and undo checks ran", ok: false, got: e.message.split("\n")[0] }); }
     await page.evaluate(() => localStorage.removeItem("ux-clerse-sect")); await page.reload(); await toCanvas(page);   /* a fresh layout for the reload checks */
     try { res.push(...await persist(page)); } catch (e) { res.push({ name: "persist checks ran", ok: false, got: e.message.split("\n")[0] }); }
     res.push({ name: "console clean", ok: errors.length === 0, got: errors.slice(0, 3).join(" | ") });
