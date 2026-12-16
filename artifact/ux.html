@@ -4940,14 +4940,14 @@
     textEnd(p).appendChild(m); posBranches(); };   /* one toggle, right after the last word */
   const editReply = p => { if (p.classList.contains("rediting")) return; const E0 = p._ed, cur0 = E0 && !E0.showOrig ? E0.text : replyText(p), kept = [...p.childNodes];
     p.classList.add("rediting"); ract.classList.remove("show"); raFor = null; const ta = document.createElement("textarea"); ta.className = "bedit redit"; ta.value = cur0; ta.setAttribute("aria-label", "Edit what this reply shows");
-    const acts = document.createElement("div"); acts.className = "bedit-acts"; acts.innerHTML = '<span>display only: Claude keeps the original</span><button type="button">Cancel</button><button type="button" class="go">Save</button>';
+    const acts = document.createElement("div"); acts.className = "bedit-acts"; acts.innerHTML = '<button type="button">Cancel</button><button type="button" class="go">Save</button>';
     p.replaceChildren(ta, acts); const fit = () => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + "px"; }; fit(); ta.addEventListener("input", fit);
     const finish = keep => { const t = ta.value.trim(); p.classList.remove("rediting"); p.replaceChildren(...kept);
       if (!keep || !t || t === cur0) { say("reply edit cancelled"); posBranches(); return; }
       p._ed = { orig: E0 ? E0.orig : kept, text: t, showOrig: false }; if (p._mark) { p._mark.remove(); p._mark = null; } drawEdited(p); say("reply edited for display only: Claude still has the original until a compact or a new session"); };
     ta.addEventListener("keydown", ev => { ev.stopPropagation(); if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); finish(true); } else if (ev.key === "Escape") { ev.preventDefault(); finish(false); } });
     ["pointerdown", "mousedown", "dblclick"].forEach(k => ta.addEventListener(k, e => e.stopPropagation()));
-    acts.children[1].addEventListener("click", () => finish(false)); acts.children[2].addEventListener("click", () => finish(true)); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); posBranches(); };
+    acts.children[0].addEventListener("click", () => finish(false)); acts.children[1].addEventListener("click", () => finish(true)); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); posBranches(); };
   ract.addEventListener("click", ev => { const btn = ev.target.closest("[data-a]"), p = raFor; if (!btn || !p) return; const a = btn.dataset.a;
     if (a === "copy") { const ok = () => { btn.innerHTML = ICON.done; say("copied"); setTimeout(() => { if (btn.isConnected) btn.innerHTML = ICON.copy; }, 1200); }; try { navigator.clipboard.writeText(replyText(p)).then(ok, () => say("this browser blocked copying")); } catch { say("this browser blocked copying"); } }
     else if (a === "hide") { hideReply(p); say("reply hidden to one line: click it to open"); }
