@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Clerse previews</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Source+Serif+4:opsz,wght@8..60,400&display=swap">
 <link rel="stylesheet" href="menu.css?v=1796519057">
 <style>
   /* One-off design previews. Isolated page with its own data: nothing here changes the v0 Clerse screen. */
@@ -657,6 +657,51 @@
   PREVIEWS.unshift({ id: "cost-ref", name: "Cost reference", sub: "t3code's usage page", note: "Reference for Settings › Cost: the stacked daily graph, provider split and input/output tokens came from here.",
     mount(host) { host.innerHTML = '<img src="ref-t3code.png" alt="t3code usage page" style="display:block;max-width:100%;max-height:calc(100vh - 110px);border-radius:12px;border:1px solid var(--rule)">'; return { key: k => { if (k === "Escape") return "reset"; }, stop: () => {} }; } });
   PREVIEWS.unshift({ id: "cost", name: "Settings › Cost", sub: "spend by harness and model", note: "Mockup of a 4th Settings section. Last 30 days. Click Canvas/Section/Model (or key c). Hover the graph for a day's cost per harness.", mount: mountCost });
+
+  /* Chat window (owner 2026-12-16): one plain chat window in the UX look (colours and sizes read off ux.html). Static; the box takes typing. */
+  PREVIEWS.unshift({ id: "chat-win", name: "Chat window", sub: "the UX chat, on its own", note: "One chat window as the UX screen draws it: tab, summary line, messages, composer. Static mockup; you can type in the box.",
+    mount(host) {
+      host.innerHTML = `<style>
+        .cw { width: 700px; height: min(780px, calc(100vh - 130px)); display: flex; flex-direction: column; font: 14px/1.5 "DM Sans", system-ui, sans-serif; color: #F0EAE1; }
+        .cw-head { height: 26px; display: flex; align-items: flex-end; }
+        .cw-tab { position: relative; height: 26px; width: 80%; display: flex; align-items: center; padding: 0 14px; box-sizing: border-box; color: #F1E3C8; font-size: 13px; font-weight: 700; }
+        .cw-tab svg { position: absolute; inset: 0; width: 100%; height: 100%; } .cw-tab path { fill: #B4473A; } .cw-tab b { position: relative; font-weight: 700; }
+        .cw-ctl { margin-left: auto; display: flex; align-items: center; gap: 12px; padding: 0 8px 4px; color: #7B7570; }
+        .cw-ctl span { display: flex; align-items: center; gap: 5px; font: 11px "Geist Mono", monospace; } .cw-ctl span::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+        .cw-ctl svg { width: 13px; height: 13px; }
+        .cw-body { flex: 1; min-height: 0; display: flex; flex-direction: column; background: #221E1D; border: 2px solid #3B3634; border-radius: 0 12px 12px 12px; }
+        .cw-sum { padding: 10px 20px 0; color: #8D8781; font-size: 11.5px; }
+        .cw-msgs { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 26px; padding: 22px 46px 18px; }
+        .cw-me { align-self: flex-end; max-width: 78%; background: #2E2927; border-radius: 12px; padding: 9px 15px; font-size: 14.5px; }
+        .cw-re { margin: 0; color: #DED8CF; font: 16.5px/1.6 "Source Serif 4", Georgia, serif; }
+        .cw-tool { display: flex; align-items: center; gap: 8px; margin-top: -8px; color: #7B7570; font: 12px "Geist Mono", monospace; } .cw-tool b { color: #F0EAE1; font-weight: 500; } .cw-tool i { font-style: normal; color: #8FB98A; } .cw-tool u { text-decoration: none; color: #D9806F; } .cw-tool span { margin-left: auto; }
+        .cw-comp { position: relative; margin: 24px 30px 16px; background: #2C2725; border-radius: 0 12px 12px 12px; padding: 14px 16px 12px; }
+        .cw-lab { position: absolute; left: 0; top: -22px; height: 22px; padding: 0 10px; display: flex; align-items: center; background: #2C2725; border-radius: 8px 8px 0 0; font: 11.5px "Geist Mono", monospace; }
+        .cw-in { all: unset; display: block; width: 100%; height: 22px; resize: none; color: #F0EAE1; font: 14px/1.5 "DM Sans", system-ui, sans-serif; caret-color: #E0A08C; } .cw-in::placeholder { color: #7B7570; }
+        .cw-row { display: flex; align-items: center; gap: 12px; margin-top: 12px; color: #A9A29A; font-size: 12.5px; }
+        .cw-row kbd { width: 20px; height: 20px; display: grid; place-items: center; border-radius: 5px; background: #38322F; color: #C9C2B8; font: 500 11px "Geist Mono", monospace; }
+        .cw-row .sp { flex: 1; } .cw-row small { color: #7B7570; font: 11.5px "Geist Mono", monospace; } .cw-row em { font-style: normal; color: #8D8781; }
+        .cw-snd { width: 28px; height: 28px; border-radius: 8px; background: #B4473A; color: #F6EDE8; display: grid; place-items: center; } .cw-snd svg { width: 14px; height: 14px; }
+      </style>
+      <div class="cw">
+        <div class="cw-head"><div class="cw-tab"><svg viewBox="0 0 300 26" preserveAspectRatio="none" aria-hidden="true"><path d="M0 26V8Q0 0 8 0H268C279 0 282 6 286 13S293 26 300 26Z"/></svg><b>Chat</b></div>
+          <div class="cw-ctl"><span>auto</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 12h14"/></svg><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/></svg></div></div>
+        <div class="cw-body">
+          <div class="cw-sum">Make pending permission requests time out and deny instead of hanging; the timeout is a clamped setting.</div>
+          <div class="cw-msgs">
+            <div class="cw-me">Good. Make the timeout a setting, and clamp bad values instead of rejecting them.</div>
+            <p class="cw-re">Two changes: a timeout field in PermissionSettings, clamped to a sane range, and the daemon denies the request when the timer fires.</p>
+            <div class="cw-tool"><b>Edited 3 files</b><i>+21</i><u>−8</u><span>5.4s ✓</span></div>
+            <p class="cw-re">Done. A typo in settings now clamps instead of stopping the daemon, and an expired request is denied and logged. The permission tests are next.</p>
+            <div class="cw-me">Should Bash get a different timeout from Edit?</div>
+            <p class="cw-re">Probably: a command can be judged in seconds, a diff needs reading. I'd try that on a branch so this line stays as it is.</p>
+          </div>
+          <div class="cw-comp"><div class="cw-lab">main</div><textarea class="cw-in" rows="1" placeholder="Reply, or press / for commands"></textarea>
+            <div class="cw-row"><kbd>N</kbd><span>+</span><span class="sp"></span><small>109k</small><span>Opus 5.5 <em>High</em></span><span class="cw-snd"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19.5V6.5M5.2 12.2 12 5l6.8 7.2"/></svg></span></div></div>
+        </div>
+      </div>`;
+      return { key: () => {}, stop: () => {} };
+    } });
 
   const items = document.getElementById("pv-items"), stage = document.getElementById("pv-stage");
   let live = null, curP = null;
