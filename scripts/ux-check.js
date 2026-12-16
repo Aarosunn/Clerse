@@ -173,6 +173,40 @@ const dnd = async page => {
   return out;
 };
 
+/* E3-E5. hover action rows (yours: retry edit copy branch; reply: copy hide edit branch), hide a reply to one line, edit a reply for display only. */
+const actions = async page => {
+  const out = [], add = (name, ok, got) => out.push({ name, ok: !!ok, got: JSON.stringify(got) });
+  const wait = ms => page.waitForTimeout(ms);
+  const hover = async sel => { const i = await page.evaluate(sel => { const box = document.querySelector("#win .cwin-msgs").getBoundingClientRect(); return [...document.querySelectorAll(sel)].findIndex(e => { const r = e.getBoundingClientRect(); return r.height > 0 && r.top > box.top + 30 && r.top + 40 < box.bottom; }); }, sel);
+    const b = await page.locator(sel).nth(Math.max(0, i)).boundingBox(); await page.mouse.move(b.x + Math.min(60, b.width / 2), b.y + Math.min(14, b.height / 2)); await wait(250); return i; };
+  const st = () => page.evaluate(() => { const C = window.__chats.cur, shown = e => !!e && e.classList.contains("show"), R = e => e.getBoundingClientRect(), ra = document.querySelector(".ract"), ma = C.msgs.querySelector(".mact:not(.ract)"), f = document.querySelector(".rfold"), mk = document.querySelector(".rmark"), box = R(C.msgs), pl = R([...C.msgs.querySelectorAll(".prose")].find(p => R(p).width > 0)).left;   /* pl: where reply text starts (the canvas is zoomed, so compare positions, not pixel sizes) */
+    return { ract: shown(ra), ractBtns: ra ? [...ra.querySelectorAll("button")].filter(b => !b.hidden).map(b => b.dataset.a).join() : "", mact: shown(ma), mactBtns: [...ma.querySelectorAll("button")].map(b => b.dataset.a).join(), mactIn: shown(ma) && R(ma).left >= box.left && R(ma).right <= box.right,
+      folds: document.querySelectorAll(".rfold").length, foldH: f ? f.offsetHeight : 0, foldLeft: f ? Math.round(R(f).left - pl) : -99, hidden: C.msgs.querySelectorAll(".prose.rhid").length,
+      mark: mk ? mk.textContent : "", markLeft: mk ? Math.round(R(mk).left - pl) : -99, edited: [...C.msgs.querySelectorAll(".prose.redited")].map(p => p.textContent).join(), branches: C.branches.length }; });
+  const s0 = await st();
+  await hover("#win .cwin-msgs .prose"); let s = await st();
+  add("hovering a reply shows its row: copy, hide, edit, branch", s.ract && s.ractBtns === "copy,hide,edit,branch", s);
+  await hover("#win .cwin-msgs .bubble"); s = await st();
+  add("hovering your message shows its row: retry, edit, copy, branch, inside the chat", s.mact && s.mactBtns === "retry,edit,copy,branch" && s.mactIn, s);
+  await hover("#win .cwin-msgs .prose"); await page.click('.ract [data-a="hide"]'); await wait(300); s = await st();
+  add("hide folds the reply to one line on the left", s.folds === 1 && s.hidden === 1 && s.foldH === 28 && Math.abs(s.foldLeft) <= 2, s);
+  await page.click(".rfold"); await wait(300); s = await st();
+  add("clicking the line opens the reply again", s.folds === 0 && s.hidden === 0, s);
+  await hover("#win .cwin-msgs .prose"); await page.click('.ract [data-a="edit"]'); await wait(200); await page.keyboard.press("Control+a"); await page.keyboard.type("Short version."); await page.keyboard.press("Enter"); await wait(300); s = await st();
+  add("editing a reply shows the edit with an edited mark on the left", s.edited === "Short version." && /^edited/.test(s.mark) && Math.abs(s.markLeft) <= 2, s);
+  await page.click(".rmark button"); await wait(200); s = await st();
+  add("the toggle shows the original again (it is kept)", s.edited === "" && /^original/.test(s.mark), s);
+  await page.click(".rmark button"); await wait(200); s = await st();
+  add("and back to the edit", s.edited === "Short version.", s);
+  await hover("#win .cwin-msgs .prose"); await page.click('.ract [data-a="edit"]'); await page.keyboard.type(" zzz"); await page.keyboard.press("Escape"); await wait(200); s = await st();
+  add("Esc cancels a reply edit", s.edited === "Short version.", s);
+  await hover("#win .cwin-msgs .prose"); await page.click('.ract [data-a="branch"]'); await wait(1500); s = await st();
+  add("the branch button on a reply opens a branch", s.branches === s0.branches + 1, [s0.branches, s.branches]);
+  await hover("#win .cwin-msgs .bubble"); await page.click('#win .cwin-msgs .mact:not(.ract) [data-a="branch"]'); await wait(1500); s = await st();
+  add("the branch button on your message opens a branch", s.branches === s0.branches + 2, [s0.branches, s.branches]);
+  return out;
+};
+
 /* C + D. rename by double-click (Enter saves, Esc cancels, empty reverts; section and chat share one name) and undo/redo (u, Ctrl+R) for rename, fold and drag. */
 const renameUndo = async page => {
   const out = [], add = (name, ok, got) => out.push({ name, ok: !!ok, got: JSON.stringify(got) });
@@ -233,6 +267,8 @@ const renameUndo = async page => {
     try { res.push(...await dnd(page)); } catch (e) { res.push({ name: "drag and drop checks ran", ok: false, got: e.message.split("\n")[0] }); }
     await page.evaluate(() => localStorage.removeItem("ux-clerse-sect")); await page.reload(); await toCanvas(page);   /* a fresh layout */
     try { res.push(...await renameUndo(page)); } catch (e) { res.push({ name: "rename and undo checks ran", ok: false, got: e.message.split("\n")[0] }); }
+    await page.evaluate(() => localStorage.removeItem("ux-clerse-sect")); await page.reload(); await toCanvas(page);
+    try { res.push(...await actions(page)); } catch (e) { res.push({ name: "message action checks ran", ok: false, got: e.message.split("\n")[0] }); }
     await page.evaluate(() => localStorage.removeItem("ux-clerse-sect")); await page.reload(); await toCanvas(page);   /* a fresh layout for the reload checks */
     try { res.push(...await persist(page)); } catch (e) { res.push({ name: "persist checks ran", ok: false, got: e.message.split("\n")[0] }); }
     res.push({ name: "console clean", ok: errors.length === 0, got: errors.slice(0, 3).join(" | ") });
