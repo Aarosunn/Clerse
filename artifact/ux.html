@@ -4816,6 +4816,9 @@
     const step = t => { const g = gl; if (!g) return; const k = clampN((t - g.t0) / 260, 0, 1); glApply(g, 1 - (1 - k) ** 3); if (k < 1) g.raf = requestAnimationFrame(step); else glStop(); };
     gl.raf = requestAnimationFrame(step);
   };
+  const ordOf = k => k === "chat" ? (C.cord ?? -1) : k === "panel" ? (C.sect && C.sect.pord != null ? C.sect.pord : 1e9) : (k.ord ?? 1e6 + branches.indexOf(k));   /* default order: the chat, the branches, the Views window */
+  const tSeq = (bs, panel) => ["chat", ...bs, ...(panel ? ["panel"] : [])].sort((a, b) => ordOf(a) - ordOf(b));
+  const seqX = (seq, ix, tw, colW) => { let x = ix; return seq.map(k => { const w = k === "panel" ? colW : tw, r = { x: Math.round(x), w: Math.round(x + w) - Math.round(x) }; x += w + TG; return r; }); };
   C.tileSection = () => { glStop(); tileNow(); };   /* direct: gutter and edge drags, Tidy, the first layout */
   const tileNow = () => {
     if (box.before || win.classList.contains("min") || (C.sect && C.sect.sfold)) return;
@@ -4837,10 +4840,12 @@
     ms.forEach(v => { v.el.classList.add("insec"); v.line.classList.add("insec-line"); });
     const iw = S.w - 2 * TPAD, ih = S.h - head - TPAD, ix = S.x + TPAD, iy = S.y + head;
     const cw = tiles.length ? clampN(Math.round(iw * S.fx), rowMin, Math.max(rowMin, iw - TG - T_COL_MIN)) : iw, tw = (cw - nb * TG) / (nb + 1), tx = i => ix + Math.round(i * (tw + TG));   /* cw: the row of chat tiles; tw: one tile */
-    S.rw = cw; win.classList.add("insec"); box.x = ix; box.y = iy + T_CTAB; box.w = tx(1) - TG - ix; box.h = ih - T_CTAB; place();
+    /* The top-level tiles sit in one row in a free order (drag a branch's head or the Views window's tab): the chat, each open branch, the Views window. */
+    const colW = tiles.length ? Math.max(T_COL_MIN, iw - cw - TG) : 0, seq = tSeq(bs, tiles.length > 0), xs = seqX(seq, ix, tw, colW), pj = seq.indexOf("panel"); S.seq = seq; S.lay = { ix, tw, colW }; S.gs = pj === 0 ? -1 : 1;
+    S.rw = cw; win.classList.add("insec"); { const r = xs[seq.indexOf("chat")]; box.x = r.x; box.y = iy + T_CTAB; box.w = r.w; box.h = ih - T_CTAB; place(); }
     S.bg = [];   /* the gaps between chat tiles */
-    bs.forEach((k, i) => { const x = tx(i + 1), w = (i === nb - 1 ? ix + cw : tx(i + 2) - TG) - x; k.el.classList.add("insec"); k.path.classList.add("insec-line"); k.pos = { x, y: iy }; k.el.style.width = w + "px"; k.el.style.height = ih + "px"; k.h = ih; fitTab(k.el.querySelector(":scope > .bw-head > .ctab")); S.bg.push(x - TG); });
-    const rel = { gh: [], nv: vs.length + ms.length, stubs: pf ? [] : ms }, colX = ix + cw + TG, colW = Math.max(T_COL_MIN, iw - cw - TG);
+    bs.forEach(k => { const { x, w } = xs[seq.indexOf(k)]; k.el.classList.add("insec"); k.path.classList.add("insec-line"); k.pos = { x, y: iy }; k.el.style.width = w + "px"; k.el.style.height = ih + "px"; k.h = ih; fitTab(k.el.querySelector(":scope > .bw-head > .ctab")); S.bg.push(x - TG); });
+    const rel = { gh: [], nv: vs.length + ms.length, stubs: pf ? [] : ms }, colX = pj >= 0 ? xs[pj].x : ix + cw + TG;
     if (tiles.length) {
       const n = tiles.length, avail = Math.max(tiles.reduce((a, k) => a + minOf(k), 0), ih - (n - 1) * TG), wts = tiles.map(k => S.wt.get(k) ?? (k === "panel" ? 1.5 : 1.2)), sum = wts.reduce((a, b) => a + b, 0);
       const hs = new Array(n).fill(0), fixed = new Array(n).fill(false); if (pinH) { const pi = tiles.indexOf("panel"); hs[pi] = pinH; fixed[pi] = true; }   /* weights share the height, but a tile never goes under its minimum: pin those, share what is left among the rest */
@@ -4855,7 +4860,7 @@
         else { k.el.classList.add("insec"); k.path.classList.add("insec-line"); k.pos = { x: colX, y }; k.el.style.width = colW + "px"; k.el.style.height = h + "px"; k.h = h; fitTab(k.el.querySelector(":scope > .bw-head > .ctab")); }
         if (i) rel.gh.push({ x: colX - S.x, y: y - TG - S.y, w: colW, h: TG });
         y += h + TG; });
-      rel.gv = { x: ix + cw - S.x, y: iy + T_CTAB - S.y, w: TG, h: ih - T_CTAB };
+      rel.gv = { x: (pj === 0 ? colX + colW : colX - TG) - S.x, y: iy + T_CTAB - S.y, w: TG, h: ih - T_CTAB };   /* the width gutter is beside the Views window: on its left, or on its right when it is the first tile */
     }
     fitTab(win.querySelector(":scope > .cwin-head > .ctab"));
     S.rel = rel; sectChrome(); posBranches(); vwLink(); needRelax = true; C.fitSection();   /* frame and outline in the same tick as the tiles */
@@ -5038,17 +5043,21 @@
     if (vt) { const n = +vt.dataset.n, cur0 = (w.tabs[n] && w.tabs[n].name || "").trim(); inlineEdit(vt, cur0, "View name", (v, old) => { renamed("View", v, old, x => { if (!vws.includes(w)) return false; nameCard(w, n, x); }); say(`View renamed to ${v} (u undoes)`); }); } });
   const bmark = document.createElement("div"); bmark.className = "bmark"; cam.appendChild(bmark); adopt(bmark);
   cam.addEventListener("pointerdown", ev => {   /* a tiled branch does not float by its head (the old free-window drag): the head reorders it among the chat tiles. The chat stays first: it is the section's anchor */
-    if (!(ev.button === 0 && ev.target.closest && !ev.target.closest("button, input, .sx-in") && ev.target.closest(".bwin.insec > .bw-head"))) return; const o = branches.find(b => b.el.contains(ev.target)); if (!o) return; ev.stopPropagation();
-    const row = tOpenBranches(); if (row.length < 2 || !C.sect) return; const h = ev.target.closest(".bw-head"), x0 = ev.clientX, y0 = ev.clientY, el = o.el, i0 = row.indexOf(o); let on = false, to = i0; h.setPointerCapture(ev.pointerId);   /* captured at once: zoomed out, the header is a few pixels tall and a quick move leaves it before the drag threshold */
-    const mv = e => { const dx = e.clientX - x0, dy = e.clientY - y0; if (!on && Math.hypot(dx, dy) < 6) return; if (!on) { on = true; el.classList.add("bdrag"); }
-      el.style.transform = `translate(${dx / zoom}px, ${dy / zoom}px)`; const rest = row.filter(b => b !== o); to = rest.filter(b => { const r = b.el.getBoundingClientRect(); return e.clientX > r.left + r.width / 2; }).length;
-      const S = C.sect, gx = to < rest.length ? parseFloat(rest[to].el.style.left) - TG : parseFloat(rest[to - 1].el.style.left) + rest[to - 1].el.offsetWidth;
-      Object.assign(bmark.style, { display: to === i0 ? "none" : "block", left: gx + TG / 2 - 2 + "px", top: S.y + S.head + T_CTAB + "px", height: S.h - S.head - TPAD - T_CTAB + "px" }); };
+    /* 2026-12-16: the Views window's tab drags too, and any tile can land anywhere in the row (the chat is not dragged, but tiles can go in front of it).
+       No bar: a see-through box shows the exact place and size the tile will take, as a tiling window manager previews a move. */
+    if (!(ev.button === 0 && ev.target.closest && !ev.target.closest("button, input, .sx-in"))) return; const hb = ev.target.closest(".bwin.insec > .bw-head"), hp = !hb && vpanel.contains(ev.target) && ev.target.closest(".vptab");
+    if (!hb && !hp) return; const o = hb ? branches.find(b => b.el.contains(ev.target)) : "panel"; if (!o || !C.sect || !C.sect.seq) return; if (hb) ev.stopPropagation();
+    const row = C.sect.seq.slice(); if (row.length < 2 || !row.includes(o)) return; const h = hb || hp, x0 = ev.clientX, y0 = ev.clientY, el = hb ? o.el : vpanel, i0 = row.indexOf(o); let on = false, to = i0; h.setPointerCapture(ev.pointerId);   /* captured at once: zoomed out, the header is a few pixels tall and a quick move leaves it before the drag threshold */
+    const elOf = k => k === "chat" ? win : k === "panel" ? vpanel : k.el;
+    const mv = e => { const dx = e.clientX - x0, dy = e.clientY - y0; if (!on && Math.hypot(dx, dy) < 6) return; if (!on) { on = true; el.classList.add(hb ? "bdrag" : "pdrag"); }
+      if (hb) el.style.transform = `translate(${dx / zoom}px, ${dy / zoom}px)`; const rest = row.filter(b => b !== o); to = rest.filter(b => { const r = elOf(b).getBoundingClientRect(); return e.clientX > r.left + r.width / 2; }).length;
+      const S = C.sect, L = S.lay, next = rest.slice(); next.splice(to, 0, o); const r = seqX(next, L.ix, L.tw, L.colW)[to];
+      Object.assign(bmark.style, { display: "block", left: r.x + "px", width: r.w + "px", top: S.y + S.head + "px", height: S.h - S.head - TPAD + "px" }); };
     const up = () => { h.removeEventListener("pointermove", mv); h.removeEventListener("pointerup", up); h.removeEventListener("pointercancel", up); bmark.style.display = "none"; if (!on) return;
-      el.classList.remove("bdrag"); el.classList.add("bdrop"); el.style.transform = ""; setTimeout(() => el.classList.remove("bdrop"), 300);
+      el.classList.remove("bdrag", "pdrag"); if (hb) { el.classList.add("bdrop"); el.style.transform = ""; setTimeout(() => el.classList.remove("bdrop"), 300); }
       if (to === i0) return; const before = row.slice(), after = row.filter(b => b !== o); after.splice(to, 0, o);
-      const put = list => { if (!list.every(b => branches.includes(b))) return false; list.forEach((b, k) => { b.ord = k; }); glideTo(tileNow); };
-      put(after); undoStep("move a chat tile", () => put(before), () => put(after)); say(`${brLabel(o)} moved in the row (u undoes)`); };
+      const put = list => { if (!C.sect || !list.every(b => typeof b === "string" || branches.includes(b))) return false; list.forEach((b, k) => { if (b === "chat") C.cord = k; else if (b === "panel") C.sect.pord = k === list.length - 1 ? null : k; else b.ord = k; }); glideTo(tileNow); };   /* the Views window last = no fixed place: a new branch still lands before it */
+      put(after); undoStep("move a tile", () => put(before), () => put(after)); say(`${hb ? brLabel(o) : "Views window"} moved in the row (u undoes)`); };
     h.addEventListener("pointermove", mv); h.addEventListener("pointerup", up); h.addEventListener("pointercancel", up);
   }, true);
   { const tab = sec.firstChild;   /* the section's tab is its handle: drag it to move the section with everything in it */
@@ -5071,7 +5080,7 @@
   edges.forEach(h => h.addEventListener("pointerdown", ev => { const S = C.sect; if (!S) return; const k = h.className.replace("shd ", ""), w0 = S.w, h0 = S.h;
     gdrag(ev, (dx, dy) => { const m = tMin(); if (k.includes("e")) S.w = Math.max(m.w, Math.round(w0 + dx)); if (k.includes("s")) S.h = Math.max(m.h, Math.round(h0 + dy)); C.tileSection(); }); }));
   gutV.addEventListener("pointerdown", ev => { const S = C.sect; if (!S) return; const iw = S.w - 2 * TPAD, cw0 = S.rw || box.w, n = S.nb || 0, rmin = (n + 1) * T_CHAT_MIN + n * TG;
-    gdrag(ev, dx => { S.fx = clampN((cw0 + dx) / iw, rmin / iw, Math.max(rmin, iw - TG - T_COL_MIN) / iw); C.tileSection(); }); });
+    gdrag(ev, dx => { S.fx = clampN((cw0 + dx * (S.gs || 1)) / iw, rmin / iw, Math.max(rmin, iw - TG - T_COL_MIN) / iw); C.tileSection(); }); });
   sec.addEventListener("pointerdown", ev => { const g = ev.target.closest && ev.target.closest(".sgut.h"); if (!g || !C.sect) return; const S = C.sect, i = +g.dataset.i, h0 = S.hs.slice();
     gdrag(ev, (dx, dy) => { const d = clampN(dy, minOf(S.keys[i]) - h0[i], h0[i + 1] - minOf(S.keys[i + 1])), hs = h0.slice(); hs[i] += d; hs[i + 1] -= d; S.keys.forEach((k, j) => S.wt.set(k, hs[j])); C.tileSection(); }); });
   sec.addEventListener("dblclick", ev => { const S = C.sect; if (!S || !S.def || S.sfold || !document.elementsFromPoint(ev.clientX, ev.clientY).some(e => sec.contains(e) && e.matches(".sgut, .shd"))) return;   /* like a window's resize handle: double-click = the default layout. Hit-test the point: a gutter drag captures the pointer on the section, so the target is not the gutter */
@@ -5924,7 +5933,8 @@ seg.addEventListener('click',function(e){var b=e.target.closest('button');if(b)s
   /* batch 2: branching is the action-row button only. The right-side hover ring (New branch / children) and the branch handle beside a reply are gone; the left ring (btw history, Views list) stays. */
   .play .rzone[data-side="r"], .play .radial[data-side="r"], .play .bhandle { display: none !important; }
   .play .bwin.insec > .bw-head { cursor: grab; } .play .bwin.insec.bdrag { z-index: 30; opacity: .92; cursor: grabbing; } .play .bwin.insec.bdrop { transition: transform .26s cubic-bezier(.2,.8,.2,1); }
-  .play .bmark { position: absolute; display: none; z-index: 29; width: 4px; border-radius: 2px; background: #E0705A; pointer-events: none; }
+  .play .bmark { position: absolute; display: none; z-index: 29; box-sizing: border-box; border-radius: 12px; background: rgba(224, 112, 90, .14); border: 2px solid rgba(224, 112, 90, .75); pointer-events: none; transition: left .14s ease, width .14s ease; }   /* the landing preview */
+  .play .vpanel.pdrag { opacity: .5; } .play .vpanel .vptab { cursor: grab; }
   /* batch 2: the version switcher sits left of your message (placed by attPos) */
   .play .cwin .cwin-msgs > .batt { position: absolute; z-index: 2; margin: 0; align-self: auto; white-space: nowrap; }
   .play .cwin .cwin-msgs > .bubble.hasatt { max-width: calc(100% - 118px); }
