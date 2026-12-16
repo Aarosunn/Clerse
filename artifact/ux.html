@@ -4706,20 +4706,21 @@
      their rects (chat box, vwPut, branch pos + size), so the rest of the page keeps working. Left tile = the chat. Right column = the Views panel (one frame
      with the open Views tiled inside) and the open branches, stacked. Drag the gutters for the ratios, the section's right/bottom edge for its size.
      Not done yet: tabs below a minimum size, a new window splitting the focused tile, dragging a window into another section, sections without a chat. */
-  const TG = 14, TPAD = 14, THEAD = 12, T_CTAB = 26, T_CHAT_MIN = 390, T_COL_MIN = 340, T_TILE_MIN = 200, T_BR_MIN = 440, T_PHEAD = 28;
-  const minOf = k => k === "panel" ? T_TILE_MIN : T_BR_MIN;   /* a branch is a whole chat (composer row and all): it needs room for its messages */
+  const TG = 14, TPAD = 14, THEAD = 12, T_CTAB = 26, T_CHAT_MIN = 390, T_COL_MIN = 340, T_TILE_MIN = 200, T_BR_MIN = 440, T_PHEAD = 28, FOLD_P = T_CTAB + 22, SFOLD_H = 56;
+  const minOf = k => k === "panel" ? (C.sect && C.sect.vfold ? FOLD_P : T_TILE_MIN) : T_BR_MIN;   /* a branch is a whole chat (composer row and all): it needs room for its messages */
   const tOpenViews = () => vws.filter(v => !v.branch && !v.hid && !v.min && !v.loose);
   const tOpenBranches = () => branches.filter(b => !b.at && !b.loose && !hidAll(b) && !b.el.classList.contains("min"));
   const tSig = () => tOpenViews().map(v => vws.indexOf(v)).join(",") + "|" + tOpenBranches().map(b => branches.indexOf(b)).join(",");
-  const vpanel = document.createElement("div"); vpanel.className = "vpanel"; vpanel.innerHTML = `<div class="ctab vptab"><svg class="ctab-bg" viewBox="0 0 300 42" preserveAspectRatio="none" aria-hidden="true"><path d="M0 42V11Q0 0 11 0H236C251 0 256 9 261 21S273 42 290 42H300Z"/></svg><span></span></div>`; vpanel.hidden = true;
+  const vpanel = document.createElement("div"); vpanel.className = "vpanel"; vpanel.innerHTML = `<div class="ctab vptab"><svg class="ctab-bg" viewBox="0 0 300 42" preserveAspectRatio="none" aria-hidden="true"><path d="M0 42V11Q0 0 11 0H236C251 0 256 9 261 21S273 42 290 42H300Z"/></svg><span></span><button type="button" class="vpmin" title="Fold the Views window" aria-label="Fold the Views window"><svg viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 6.5h9"/></svg></button></div>`; vpanel.hidden = true;
   const gutV = document.createElement("i"); gutV.className = "sgut v"; gutV.hidden = true;
   const edges = ["e", "s", "se"].map(k => { const h = document.createElement("i"); h.className = "shd " + k; return h; });
   let gutH = [];
   const SVGNS = "http://www.w3.org/2000/svg", spath = document.createElementNS(SVGNS, "svg"), spp = document.createElementNS(SVGNS, "path");
   spath.setAttribute("class", "spath"); spath.appendChild(spp); sec.append(spath, vpanel, gutV, ...edges);
+  const smin = document.createElement("button"); smin.type = "button"; smin.className = "smin"; smin.title = "Fold the section to its tab"; smin.setAttribute("aria-label", "Fold the section to its tab"); smin.innerHTML = '<svg viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 6.5h9"/></svg>'; sec.appendChild(smin);
   const STAB = 32, SRAD = 22;
   const drawSect = S => {   /* the section's outline and its folder-tab as ONE line (no filled tab): out of the top-left corner, tail sloping into the top edge, like a chat's tab */
-    const t = sec.firstChild, W = Math.round(S.w), H = Math.round(S.h), TW = Math.round(t.offsetWidth + 20 + 56), key = W + "," + H + "," + TW; if (key === sec._pk) return; sec._pk = key;
+    const t = sec.firstChild, W = Math.round(S.w), H = Math.round(S.h), TW = Math.round(t.offsetWidth + 20 + 56 + 24), key = W + "," + H + "," + TW; smin.style.left = (20 + t.offsetWidth + 6) + "px";   /* the tab is 24px longer: room for its fold button */ if (key === sec._pk) return; sec._pk = key;
     spath.setAttribute("viewBox", `0 0 ${W} ${H}`);
     spp.setAttribute("d", `M0 ${H - SRAD}L0 ${6 - STAB}Q0 ${-STAB} 6 ${-STAB}H${TW - 60}C${TW - 46} ${-STAB} ${TW - 41} ${7 - STAB} ${TW - 36} ${16 - STAB}S${TW - 24} 0 ${TW - 8} 0H${W - SRAD}Q${W} 0 ${W} ${SRAD}V${H - SRAD}Q${W} ${H} ${W - SRAD} ${H}H${SRAD}Q0 ${H} 0 ${H - SRAD}Z`);
   };
@@ -4736,32 +4737,33 @@
   const sectChrome = () => {
     const S = C.sect, R = S && S.rel; if (!R) return;
     const put = (el, r) => { el.hidden = !r; if (r) Object.assign(el.style, { left: r.x + "px", top: r.y + "px", width: r.w + "px", height: r.h + "px" }); };
-    put(vpanel, R.panel); if (R.panel) { vpanel.querySelector("span").textContent = "Views · " + R.nv; fitTab(vpanel.firstChild); } put(gutV, R.gv);
+    put(vpanel, R.panel); vpanel.classList.toggle("folded", !!S.vfold); if (R.panel) { const pb = vpanel.querySelector(".vpmin"), t = S.vfold ? "Unfold the Views window" : "Fold the Views window"; pb.title = t; pb.setAttribute("aria-label", t); vpanel.querySelector("span").textContent = "Views · " + R.nv; fitTab(vpanel.firstChild); } put(gutV, R.gv);
     while (gutH.length > R.gh.length) gutH.pop().remove();
     while (gutH.length < R.gh.length) { const g = document.createElement("i"); g.className = "sgut h"; sec.appendChild(g); gutH.push(g); }
     gutH.forEach((g, i) => { g.dataset.i = i; put(g, R.gh[i]); });
   };
   C.tileSection = () => {
-    if (box.before || win.classList.contains("min")) return;
+    if (box.before || win.classList.contains("min") || (C.sect && C.sect.sfold)) return;
     const vs = tOpenViews(), bs = tOpenBranches(), tiles = [...(vs.length ? ["panel"] : []), ...bs], head = THEAD + (C.agTop || 0);
     let S = C.sect;
     if (!S) { const cw = tiles.length ? TG + 620 : 0; S = C.sect = { x: box.x - TPAD, y: box.y - head, w: box.w + cw + 2 * TPAD, h: Math.max(box.h + head + TPAD, tiles.reduce((a, k) => a + (k === "panel" ? 300 : 480), 0) + (tiles.length - 1) * TG + head + TPAD), fx: tiles.length ? box.w / (box.w + cw) : 1, wt: new Map() }; }
     S.head = head; S.sig = tSig(); S.keys = tiles; S.hs = [];
+    const pf = !!S.vfold && vs.length > 0;   /* the Views window is folded to its tab: the Views inside are hidden and the tile is only a strip */
     const iw = S.w - 2 * TPAD, ih = S.h - head - TPAD, ix = S.x + TPAD, iy = S.y + head;
     const cw = tiles.length ? clampN(Math.round(iw * S.fx), T_CHAT_MIN, iw - TG - T_COL_MIN) : iw;
     win.classList.add("insec"); box.x = ix; box.y = iy + T_CTAB; box.w = cw; box.h = ih - T_CTAB; place();
     const rel = { gh: [], nv: vs.length }, colX = ix + cw + TG, colW = Math.max(T_COL_MIN, iw - cw - TG);
     if (tiles.length) {
       const n = tiles.length, avail = Math.max(tiles.reduce((a, k) => a + minOf(k), 0), ih - (n - 1) * TG), wts = tiles.map(k => S.wt.get(k) ?? (k === "panel" ? 1 : 1.6)), sum = wts.reduce((a, b) => a + b, 0);
-      const hs = new Array(n).fill(0), fixed = new Array(n).fill(false);   /* weights share the height, but a tile never goes under its minimum: pin those, share what is left among the rest */
+      const hs = new Array(n).fill(0), fixed = new Array(n).fill(false); if (pf) { const pi = tiles.indexOf("panel"); hs[pi] = FOLD_P; fixed[pi] = true; }   /* weights share the height, but a tile never goes under its minimum: pin those, share what is left among the rest */
       for (let pass = 0; pass < n; pass++) { let left = avail, w = 0; tiles.forEach((k, i) => { if (fixed[i]) left -= hs[i]; else w += wts[i]; }); let again = false;
         tiles.forEach((k, i) => { if (fixed[i]) return; const h = left * wts[i] / w; if (h < minOf(k)) { hs[i] = minOf(k); fixed[i] = true; again = true; } else hs[i] = h; }); if (!again) break; }
-      hs.forEach((h, i) => { hs[i] = Math.round(h); }); hs[n - 1] += avail - hs.reduce((a, b) => a + b, 0);   /* rounding lands on the last tile */
+      hs.forEach((h, i) => { hs[i] = Math.round(h); }); { const li = tiles.map((k, i) => i).filter(i => !(pf && tiles[i] === "panel")).pop(); if (li !== undefined) hs[li] += avail - hs.reduce((a, b) => a + b, 0); }   /* rounding lands on the last tile */
       let y = iy;
       tiles.forEach((k, i) => { const h = hs[i]; S.hs.push(h);
         if (k === "panel") { rel.panel = { x: colX - S.x, y: y + T_CTAB - S.y, w: colW, h: h - T_CTAB };   /* ONE Views window: its tab above, the Views tiled inside (no tabs of their own) */
-          const rs = gridRects(vs.length, colX + 8, y + T_CTAB + 8, colW - 16, h - T_CTAB - 16, 8);
-          vs.forEach((v, j) => { v.slot = rs[j]; v.free = true; vwPut(v, rs[j]); v.el.classList.add("tiled", "insec"); v.line.classList.add("insec-line"); }); }
+          const rs = pf ? [] : gridRects(vs.length, colX + 8, y + T_CTAB + 8, colW - 16, h - T_CTAB - 16, 8);
+          vs.forEach((v, j) => { v.el.classList.toggle("pfold", pf); if (pf) return; v.slot = rs[j]; v.free = true; vwPut(v, rs[j]); v.el.classList.add("tiled", "insec"); v.line.classList.add("insec-line"); }); }
         else { k.el.classList.add("insec"); k.path.classList.add("insec-line"); k.pos = { x: colX, y }; k.el.style.width = colW + "px"; k.el.style.height = h + "px"; k.h = h; fitTab(k.el.querySelector(":scope > .bw-head > .ctab")); }
         if (i) rel.gh.push({ x: colX - S.x, y: y - TG - S.y, w: colW, h: TG });
         y += h + TG; });
@@ -4770,6 +4772,14 @@
     fitTab(win.querySelector(":scope > .cwin-head > .ctab"));
     S.rel = rel; sectChrome(); posBranches(); vwLink(); needRelax = true; C.fitSection();   /* frame and outline in the same tick as the tiles */
   };
+  vpanel.querySelector(".vpmin").addEventListener("pointerdown", ev => ev.stopPropagation());
+  vpanel.querySelector(".vpmin").addEventListener("click", () => { const S = C.sect; if (!S) return; if (win.classList.contains("min")) win.classList.remove("min"); S.vfold = !S.vfold; C.tileSection(); say(S.vfold ? "Views window folded to its tab: the dash unfolds it" : "Views window unfolded"); });
+  smin.addEventListener("pointerdown", ev => ev.stopPropagation());
+  smin.addEventListener("click", () => {   /* fold the whole section to its tab: the chat, the Views window and the branches hide, the frame shrinks to a strip */
+    const S = C.sect; if (!S) return; S.sfold = !S.sfold; if (S.sfold) { S.h0 = S.h; S.h = SFOLD_H; } else S.h = S.h0 || S.h;
+    sec.classList.toggle("sfolded", !!S.sfold); [win, ...branches.map(b => b.el), ...vws.map(v => v.el)].forEach(e => e.classList.toggle("sfold", !!S.sfold));
+    const t = S.sfold ? "Unfold the section" : "Fold the section to its tab"; smin.title = t; smin.setAttribute("aria-label", t);
+    if (!S.sfold) C.tileSection(); C.fitSection(); needRelax = true; say(S.sfold ? "Section folded to its tab: the dash unfolds it" : "Section unfolded"); });
   { const tab = sec.firstChild;   /* the section's tab is its handle: drag it to move the section with everything in it */
     tab.addEventListener("pointerdown", ev => { if (ev.button !== 0 || !C.sect) return; ev.preventDefault(); ev.stopPropagation(); tab.setPointerCapture(ev.pointerId); sec.classList.add("moving");
       let lx = ev.clientX, ly = ev.clientY, tx = 0, ty = 0;
@@ -5626,6 +5636,13 @@ seg.addEventListener('click',function(e){var b=e.target.closest('button');if(b)s
   .play .tview .tv-link .ul { display: none !important; }
   .play .tview .tv-link[aria-pressed="true"]:is(:hover, .hov) svg:not(.ul) { display: block; }   /* no swap to the broken chain while linking is off: hover keeps the same chain */
   .play .vctl .tv-link[aria-pressed="true"]:is(:hover, .hov) { color: #D9A592; }
+  .play .psection .vpanel .vpmin { all: unset; box-sizing: border-box; position: absolute; right: 52px; top: 2px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: #F1E3C8; opacity: .85; cursor: pointer; pointer-events: auto; z-index: 3; }
+  .play .psection .vpanel .vpmin:hover { background: rgba(0, 0, 0, .22); opacity: 1; } .play .psection .vpanel .vpmin svg { width: 12px; height: 12px; }
+  .play .psection .smin { all: unset; box-sizing: border-box; position: absolute; top: -27px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: #A9A7A2; cursor: pointer; pointer-events: auto; z-index: 2; }
+  .play .psection .smin:hover { background: #2B2A29; color: #ECEBE7; } .play .psection .smin svg { width: 12px; height: 12px; }
+  .play .tview.pfold { visibility: hidden !important; pointer-events: none !important; }
+  .play .sfold { visibility: hidden !important; pointer-events: none !important; }
+  .play .psection.sfolded > :not(span):not(.spath):not(.smin) { display: none !important; }
   .pcrumb .tt { cursor: pointer; } .pcrumb .tt:hover { color: #fff; }
   .pcrumb .car { all: unset; cursor: pointer; display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; color: #78766F; border-radius: 6px; margin-left: -6px; flex: none; } .pcrumb .car:hover, .pcrumb .car[aria-expanded="true"] { color: #ECEBE7; background: #3D302B; } .pcrumb .car:focus-visible { outline: 2px solid var(--brick); }
   .pcrumb .car svg { width: 10px; height: 10px; transition: transform .15s; } .pcrumb .car[aria-expanded="true"] svg { transform: rotate(180deg); }
