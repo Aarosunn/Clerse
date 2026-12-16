@@ -3742,6 +3742,7 @@
     const me = () => vws.find(v => v.el === el);
     const markOn = () => { vw = me() || vw; vws.forEach(v => v.el.classList.toggle("on", v === vw)); };   /* the pressed card is the active one: its body lights up */
     el.addEventListener("pointerdown", markOn, true); el.addEventListener("focusin", markOn, true);
+    el.querySelector(".tv-link").disabled = true;   /* linking does nothing for now */
     el.querySelector(".tv-x").addEventListener("click", () => { vw = me() || vw; vwClose(); });
     const minB = el.querySelector(".tv-min");
     minB.addEventListener("click", () => {   /* fold to the tab on a strip like a chat: explicit px heights so it glides; vwLink leaves the height alone while .anim is on */
@@ -5611,7 +5612,15 @@ seg.addEventListener('click',function(e){var b=e.target.closest('button');if(b)s
   .play .tview.insec .vctl { padding: 0; gap: 2px; }
   .play .tview.insec .tv-add, .play .tview.insec .tv-x, .play .bwin .bw-del { display: none; }
   .play .tview.insec .tf-t.on { max-width: calc(100% - 44px); }
-  .play .tview.insec.on .vbody { border-color: #6B5E58; }
+  .play .tview.insec .vbody { background: none; border: 0; }
+  .play .tview.insec .vbody .tf-head { background: none; padding: 0; margin-bottom: -2px; position: relative; z-index: 2; }
+  .play .tview.insec .tf-t.on { height: 38px; box-shadow: inset 2px 0 0 var(--hairline), inset 0 2px 0 var(--hairline); }
+  .play .tview.insec .tf-t.on .tf-cedge { stroke: var(--hairline); stroke-width: 2; vector-effect: non-scaling-stroke; }
+  .play .tfloat.tview.insec .vbody .tp-body { border: 2px solid var(--hairline); border-radius: 0 12px 12px 12px; }   /* the box starts under the file header, like the chat and branch windows; beside the tab the panel shows through */
+  .play .tview.insec.on .vbody .tp-body { border-color: #6B5E58; }
+  .play .tview.insec.on .tf-t.on { box-shadow: inset 2px 0 0 #6B5E58, inset 0 2px 0 #6B5E58; } .play .tview.insec.on .tf-t.on .tf-cedge { stroke: #6B5E58; }
+  .play .tview .tv-link { pointer-events: none; }   /* linking is off for now: no click, no hover swap to the broken chain */
+  .play .tview .tv-link .ul { display: none !important; }
   .pcrumb .tt { cursor: pointer; } .pcrumb .tt:hover { color: #fff; }
   .pcrumb .car { all: unset; cursor: pointer; display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; color: #78766F; border-radius: 6px; margin-left: -6px; flex: none; } .pcrumb .car:hover, .pcrumb .car[aria-expanded="true"] { color: #ECEBE7; background: #3D302B; } .pcrumb .car:focus-visible { outline: 2px solid var(--brick); }
   .pcrumb .car svg { width: 10px; height: 10px; transition: transform .15s; } .pcrumb .car[aria-expanded="true"] svg { transform: rotate(180deg); }
