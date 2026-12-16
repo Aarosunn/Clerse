@@ -1786,7 +1786,7 @@
   });
   // The launch timeline, written from the constants so it cannot drift from the motion.
   { const f = x => +x.toFixed(2), a = APPEAR, b = a + HOLD, c = b + VANISH, d = c + APPEAR;
-    document.getElementById("launch-note").textContent = `${f(0)}–${f(a)} appear · ${f(a)}–${f(b)} pause, eye turns once · ${f(b)}–${f(c)} rotate away · ${f(c)}–${f(d)} appear · ${f(d)}–${f(END)} settle`; }
+    document.getElementById("launch-note").textContent = `${f(0)}–${f(a)} appear · ${f(a)}–${f(b)} pause, eye turns once (shortest launch ends here) · ${f(b)}–${f(c)} rotate away · ${f(c)}–${f(d)} appear · ${f(d)}–${f(END)} settle. A longer load keeps playing and ends at the next rest.`; }
   // Working marks (the separate stage and the one in the chat). No ambient hover: they start still.
   const works = [...document.querySelectorAll("[data-work]")].map(el => {
     el.style.width = el.style.height = el.dataset.work + "px";
@@ -1883,6 +1883,10 @@
   };
   let eyeStyle = "split";   // which eye the working animation shows: "plain", "swell" or "split"
   const LAUNCH_EYE_PER = 1.5, SETTLED = END - 0.5, EYE_FIRST = APPEAR + 0.05;    // the launch: one eye turn in the pause (it lands 0.1 s before the rotate-away); idle through both spins; once the mark has settled it keeps turning, a quarter every 1.5 s
+  // The splash ends at a rest, never mid-spin. The shortest launch is one sprig spin and one eye turn (MIN_LOAD). If the app is still loading it keeps
+  // playing (rotate away, appear again, settle, then the eye turns) and ends at the next rest: when the second spin is done, then each time the eye lands.
+  const MIN_LOAD = APPEAR + HOLD, SPIN2_DONE = APPEAR + HOLD + VANISH + APPEAR;
+  const restAfter = t => { if (t <= MIN_LOAD) return MIN_LOAD; if (t <= SPIN2_DONE) return SPIN2_DONE; const f = SETTLED + 1.25; return t <= f ? f : f + Math.ceil((t - f) / LAUNCH_EYE_PER) * LAUNCH_EYE_PER; };
 
   // ---- working, first part: still, a bigger hover back, the body spins out of view, the eye grows ----
   const REST = pose(END);
@@ -4960,7 +4964,7 @@
   const setPaused = on => { paused = on; document.body.classList.toggle("paused", on); toggle.textContent = on ? "Play" : "Pause"; toggle.setAttribute("aria-pressed", String(on)); };
   toggle.addEventListener("click", () => setPaused(!paused));
   document.getElementById("replay").addEventListener("click", () => { t = 0; setPaused(false); });
-  window.__launch = { replay: () => { t = 0; setPaused(false); }, END };
+  window.__launch = { replay: () => { t = 0; setPaused(false); }, END, MIN: MIN_LOAD, restAfter };
   const setPausedW = on => { pausedW = on; wToggle.textContent = on ? "Play" : "Pause"; wToggle.setAttribute("aria-pressed", String(on)); };
   wToggle.addEventListener("click", () => setPausedW(!pausedW));
   document.getElementById("w-replay").addEventListener("click", () => { tw = 0; setPausedW(false); });
@@ -5378,7 +5382,7 @@ seg.addEventListener('click',function(e){var b=e.target.closest('button');if(b)s
     const L = window.__launch; sp.classList.remove("out"); sp.hidden = false; if (L && !reduced) L.replay();
     let done = false, timer; const fin = e => { if (done) return; done = true; if (e) { e.stopPropagation(); e.preventDefault(); } clearTimeout(timer); removeEventListener("pointerdown", fin, true); removeEventListener("keydown", fin, true); try { onDone && onDone(); } catch (er) {}   /* the menu opens under the still opaque splash, then the splash fades to reveal it: the canvas is never seen */
       setTimeout(() => { sp.classList.add("out"); setTimeout(() => { sp.hidden = true; res(); }, reduced ? 200 : 350); }, 120); };
-    timer = setTimeout(fin, reduced ? 600 : ((L ? L.END : 3.2) + 0.5) * 1000);
+    timer = setTimeout(fin, reduced ? 600 : ((L ? L.restAfter(0) : 2.8) + 0.2) * 1000);   /* nothing to load here, so the shortest launch; the app waits for its load, then ends at restAfter(t) */
     setTimeout(() => { if (!done) { addEventListener("pointerdown", fin, true); addEventListener("keydown", fin, true); } }, 50);
   });
   let flow = 0, last = 0;
