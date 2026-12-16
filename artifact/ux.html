@@ -4749,7 +4749,39 @@
     while (gutH.length < R.gh.length) { const g = document.createElement("i"); g.className = "sgut h"; sec.appendChild(g); gutH.push(g); }
     gutH.forEach((g, i) => { g.dataset.i = i; put(g, R.gh[i]); });
   };
-  C.tileSection = () => {
+  /* ---- Glide: a layout change that is not a direct drag (fold, minimise, restore, drop, reset) tweens from the old rects to the new ones.
+     The MODEL is tweened (chat box, View rects, branch spots, panel, the frame via S.disp), so place / posBranches / fitSection keep drawing it; C.sect itself already
+     holds the end state, so relax plans with that. What is folding away stays where it was and is clipped by the shrinking frame or Views window, like a blind. ---- */
+  let gl = null;
+  const snapL = () => { const S = C.sect; return { f: { x: S.x, y: S.y, w: S.w, h: S.h }, box: { x: box.x, y: box.y, w: box.w, h: box.h }, panel: S.rel && S.rel.panel ? { ...S.rel.panel } : null,
+    vs: new Map(vws.filter(v => v.el.classList.contains("insec") && !v.min && !v.hid && !v.el.classList.contains("pfold")).map(v => [v, vwRect(v)])),
+    bs: new Map(tOpenBranches().filter(b => b.pos && b.el.classList.contains("insec")).map(b => [b, { x: b.pos.x, y: b.pos.y, w: b.el.offsetWidth, h: b.el.offsetHeight }])) }; };
+  const glClip = (F, P) => {   /* F: the frame as drawn now (world), P: the Views window as drawn now (section-relative); none = clear */
+    const S = C.sect, els = [win, vpanel, ...branches.map(b => b.el), ...vws.map(v => v.el)].filter(el => el.isConnected && (el === vpanel || el.classList.contains("insec")));
+    if (!F) { els.forEach(el => { el.style.clipPath = ""; }); return; }
+    const fb = F.y + F.h - 2, pb = P ? S.y + P.y + P.h - 2 : Infinity;
+    els.forEach(el => { const top = (el === vpanel ? S.y : 0) + (parseFloat(el.style.top) || 0), bot = top + (parseFloat(el.style.height) || el.offsetHeight), ov = bot - (el.classList.contains("tview") ? Math.min(fb, pb) : fb);
+      el.style.clipPath = ov > 0.5 ? `inset(-60px -20px ${ov.toFixed(1)}px -20px)` : ""; });   /* negative top: the tab above the window stays */
+  };
+  const glApply = (g, e) => { const S = C.sect, A = g.A, B = g.B, ox = S.x - B.f.x, oy = S.y - B.f.y;   /* ox, oy: the section was pushed or dragged meanwhile */
+    const L = (a, b) => ({ x: a.x + (b.x - a.x) * e + ox, y: a.y + (b.y - a.y) * e + oy, w: a.w + (b.w - a.w) * e, h: a.h + (b.h - a.h) * e });
+    S.disp = L(A.f, B.f);
+    B.vs.forEach((r, v) => { if (vws.includes(v)) vwPut(v, L(A.vs.get(v) || r, r)); });
+    B.bs.forEach((r, b) => { if (!branches.includes(b)) return; const q = L(A.bs.get(b) || r, r); b.pos = { x: q.x, y: q.y }; b.el.style.width = q.w + "px"; b.el.style.height = q.h + "px"; });
+    let P = null; if (B.panel) { const a = A.panel || B.panel, b = B.panel; P = { x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e, w: a.w + (b.w - a.w) * e, h: a.h + (b.h - a.h) * e }; Object.assign(vpanel.style, { left: P.x + "px", top: P.y + "px", width: P.w + "px", height: P.h + "px" }); }
+    Object.assign(box, L(A.box, B.box)); place(); glClip(S.disp, P); C.fitSection(); };
+  const glStop = () => { if (!gl) return; const g = gl, S = C.sect; gl = null; cancelAnimationFrame(g.raf); glClip(null); S.disp = null; if (g.done) g.done(); if (!S.sfold) tileNow(); C.fitSection(); };
+  const glideTo = (change, done, now) => {   /* change(): put the model in its end state; done(): what must wait for the end (hiding what folded away) */
+    glStop(); const S = C.sect; if (!S || !S.rel || now || reduced || box.before || win.classList.contains("min")) { change(); if (done) done(); return; }
+    const A = snapL(); change(); const B = snapL();
+    A.vs.forEach((r, v) => { if (!B.vs.has(v)) v.el.classList.remove("pfold"); });   /* cards of a folding Views window stay up while it closes over them */
+    B.vs.forEach((r, v) => { if (!A.vs.has(v) && !A.panel === !B.panel && A.panel && Math.abs(A.panel.h - B.panel.h) < 1 && v.el.animate) v.el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: "ease-out" }); });   /* a View that comes back fades in at its tile */
+    gl = { A, B, done, t0: performance.now(), raf: 0 }; glApply(gl, 0);
+    const step = t => { const g = gl; if (!g) return; const k = clampN((t - g.t0) / 260, 0, 1); glApply(g, 1 - (1 - k) ** 3); if (k < 1) g.raf = requestAnimationFrame(step); else glStop(); };
+    gl.raf = requestAnimationFrame(step);
+  };
+  C.tileSection = () => { glStop(); tileNow(); };   /* direct: gutter and edge drags, Tidy, the first layout */
+  const tileNow = () => {
     if (box.before || win.classList.contains("min") || (C.sect && C.sect.sfold)) return;
     const vs = tOpenViews(), ms = tMinViews(), bs = tOpenBranches(), tiles = [...(vs.length || ms.length ? ["panel"] : []), ...bs], head = THEAD + (C.agTop || 0);
     let S = C.sect;
@@ -4785,14 +4817,16 @@
     S.rel = rel; sectChrome(); posBranches(); vwLink(); needRelax = true; C.fitSection();   /* frame and outline in the same tick as the tiles */
   };
   vpanel.querySelector(".vpmin").addEventListener("pointerdown", ev => ev.stopPropagation());
-  vpanel.querySelector(".vpmin").addEventListener("click", () => { const S = C.sect; if (!S) return; if (win.classList.contains("min")) win.classList.remove("min"); S.vfold = !S.vfold; C.tileSection(); sectSave(); say(S.vfold ? "Views window folded to its tab: the dash unfolds it" : "Views window unfolded"); });
+  vpanel.querySelector(".vpmin").addEventListener("click", () => { const S = C.sect; if (!S) return; if (win.classList.contains("min")) win.classList.remove("min"); glideTo(() => { S.vfold = !S.vfold; tileNow(); }); sectSave(); say(S.vfold ? "Views window folded to its tab: the dash unfolds it" : "Views window unfolded"); });
   smin.addEventListener("pointerdown", ev => ev.stopPropagation());
   smin.addEventListener("click", () => foldSect());
   const foldSect = (on, quiet) => {   /* fold the whole section to its tab: the chat, the Views window and the branches hide, the frame shrinks to a strip */
-    const S = C.sect; if (!S) return; on = on ?? !S.sfold; if (on === !!S.sfold) return; S.sfold = on; if (S.sfold) { S.h0 = S.h; S.h = SFOLD_H; } else S.h = S.h0 || S.h;
-    sec.classList.toggle("sfolded", !!S.sfold); [win, ...branches.map(b => b.el), ...vws.map(v => v.el)].forEach(e => e.classList.toggle("sfold", !!S.sfold));
+    const S = C.sect; if (!S) return; on = on ?? !S.sfold; if (on === !!S.sfold) return;
+    const cls = () => { sec.classList.toggle("sfolded", !!S.sfold); [win, ...branches.map(b => b.el), ...vws.map(v => v.el)].forEach(e => e.classList.toggle("sfold", !!S.sfold)); };
+    if (on) glideTo(() => { S.sfold = true; S.h0 = S.h; S.h = SFOLD_H; }, cls, quiet);   /* the frame closes over the tiles, then they hide */
+    else glideTo(() => { S.sfold = false; S.h = S.h0 || S.h; cls(); tileNow(); }, null, quiet);
     const t = S.sfold ? "Unfold the section" : "Fold the section to its tab"; smin.title = t; smin.setAttribute("aria-label", t);
-    if (!S.sfold) C.tileSection(); C.fitSection(); needRelax = true; if (quiet) return; sectSave(); say(S.sfold ? "Section folded to its tab: the dash unfolds it" : "Section unfolded"); };
+    C.fitSection(); needRelax = true; if (quiet) return; sectSave(); say(S.sfold ? "Section folded to its tab: the dash unfolds it" : "Section unfolded"); };
   /* The section's layout survives a reload: size, gutter ratios and both fold states, per workspace and chat slot, in localStorage (a double-click on a gutter or edge puts the default back). */
   const SKEY = "ux-clerse-sect", sectKey = () => ((document.querySelector(".clf") || {}).dataset?.ws || "demo") + ":" + chats.indexOf(C);
   const sectLoad = () => { try { return (JSON.parse(localStorage.getItem(SKEY)) || {})[sectKey()] || null; } catch (e) { return null; } };
@@ -4818,18 +4852,19 @@
   sec.addEventListener("pointerdown", ev => { const g = ev.target.closest && ev.target.closest(".sgut.h"); if (!g || !C.sect) return; const S = C.sect, i = +g.dataset.i, h0 = S.hs.slice();
     gdrag(ev, (dx, dy) => { const d = clampN(dy, minOf(S.keys[i]) - h0[i], h0[i + 1] - minOf(S.keys[i + 1])), hs = h0.slice(); hs[i] += d; hs[i + 1] -= d; S.keys.forEach((k, j) => S.wt.set(k, hs[j])); C.tileSection(); }); });
   sec.addEventListener("dblclick", ev => { const S = C.sect; if (!S || !S.def || S.sfold || !document.elementsFromPoint(ev.clientX, ev.clientY).some(e => sec.contains(e) && e.matches(".sgut, .shd"))) return;   /* like a window's resize handle: double-click = the default layout. Hit-test the point: a gutter drag captures the pointer on the section, so the target is not the gutter */
-    S.w = S.def.w; S.h = S.def.h; S.fx = S.def.fx; S.wt.clear(); C.tileSection(); needRelax = true; sectSave(); say("section back to its default size and ratios"); });
+    glideTo(() => { S.w = S.def.w; S.h = S.def.h; S.fx = S.def.fx; S.wt.clear(); tileNow(); }); needRelax = true; sectSave(); say("section back to its default size and ratios"); });
   const rects0 = C.rects, bbox0 = C.bbox, nudge0 = C.nudge, fit0 = C.fitSection;
   C.rects = live => C.sect ? [[C.sect.x, C.sect.y, C.sect.w, C.sect.h]] : rects0(live);   /* sections collide as boxes (relax), as the owner wanted */
   C.bbox = live => C.sect ? { L: C.sect.x, T: C.sect.y, R: C.sect.x + C.sect.w, B: C.sect.y + C.sect.h } : bbox0(live);
   C.nudge = () => C.sect ? false : nudge0();   /* the tiles never overlap, so no branch nudging inside a section */
   C.fitSection = () => {
     const S = C.sect; if (!S) return fit0();
-    if (!box.before && !win.classList.contains("min") && tSig() !== S.sig) C.tileSection();   /* a window opened, closed, folded or came back: tile again */
-    const k = [S.x, S.y, S.w, S.h].join(); if (k !== sec._k) { sec._k = k; needRelax = true; Object.assign(sec.style, { left: S.x + "px", top: S.y + "px", width: S.w + "px", height: S.h + "px" }); }
+    if (!box.before && !win.classList.contains("min") && !S.sfold && tSig() !== S.sig) { if (S.rel) glideTo(tileNow); else tileNow(); }   /* a window opened, closed, folded or came back: tile again, gliding */
+    const F = S.disp || S;   /* mid-glide the frame is drawn at its tweened size */
+    const k = [F.x, F.y, F.w, F.h].join(); if (k !== sec._k) { sec._k = k; needRelax = true; Object.assign(sec.style, { left: F.x + "px", top: F.y + "px", width: F.w + "px", height: F.h + "px" }); }
     sec.classList.add("spd"); sec.classList.toggle("csel", C === cur && play.dataset.sel !== "branch");   /* the chat that owns the Views is the selected one: its header lights up like the Chat tab */
     if (sec.dataset.st !== C.state) sec.dataset.st = C.state; const t = dTitle.textContent.trim() || "New chat"; if (sec.firstChild.textContent !== t) sec.firstChild.textContent = t;
-    drawSect(S);
+    drawSect(F);
   };
   C.tidy = quiet => {   /* UX: Tidy tiles the chat's windows inside its section */
     if (box.before) return; C.tileSection(); if (quiet) return;

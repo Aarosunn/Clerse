@@ -66,20 +66,31 @@ const inPage = async (size) => {
     add("Views tab tail ends ~16px before its fold button", gap >= 14 && gap <= 40, gap.toFixed(1)); }
   add("section fold button above the frame, top right", R(smin).bottom <= R(sec).top + 2 && R(sec).right - R(smin).right < 40 * zoom && R(smin).right <= R(sec).right, [(R(sec).top - R(smin).bottom).toFixed(1), (R(sec).right - R(smin).right).toFixed(1)]);
   const snap = () => JSON.stringify([...document.querySelectorAll(".psection, .cwin, .tview.insec, .vpanel")].map(e => [e.style.left, e.style.top, e.style.width, e.style.height]));
-  const settle = () => sleep(700);   /* folds glide: wait for the end state */
+  /* folds and reflows glide: wait until nothing moves any more (frames can run slow under load, so no fixed wait) */
+  const live = () => snap() + [...document.querySelectorAll(".tview, .cwin, .vpanel")].map(e => e.style.clipPath + (e.classList.contains("anim") ? "a" : "")).join() + document.querySelectorAll(".vstub").length;
+  const settle = async () => { await sleep(350); for (let i = 0, same = 0, last = ""; i < 40 && same < 3; i++) { const now = live(); same = now === last ? same + 1 : 0; last = now; await sleep(120); } };
   { const a = snap(); vpmin.click(); await settle(); const folded = !!S.vfold && cards().length === 0; vpmin.click(); await settle();
     add("Views fold hides the cards", folded, folded); add("Views unfold restores the layout exactly", snap() === a, snap() === a ? "same" : "differs"); }
   { const a = snap(); smin.click(); await settle(); const folded = !!S.sfold && sec.offsetHeight < 80; smin.click(); await settle();
     add("section fold shrinks to its tab", folded, sec.offsetHeight); add("section unfold restores the layout exactly", snap() === a, snap() === a ? "same" : "differs"); }
+
+  /* A5. folds glide: between the click and the end state there are in-between frames (no snap), and nothing stays clipped afterwards */
+  { const panel = document.querySelector(".vpanel"), seen = async (el, click) => { const h0 = el.offsetHeight, hs = []; let on = true; const tick = () => { hs.push(el.offsetHeight); if (on) requestAnimationFrame(tick); }; click(); requestAnimationFrame(tick); await settle(); on = false; const h1 = el.offsetHeight; return { h0, h1, mid: hs.filter(h => h > Math.min(h0, h1) + 2 && h < Math.max(h0, h1) - 2).length }; };
+    const a = await seen(panel, () => vpmin.click()), b = await seen(panel, () => vpmin.click());
+    add("Views fold glides (in-between frames)", a.mid >= 2 && b.mid >= 2 && a.h1 < a.h0 && b.h1 === a.h0, [a, b]);
+    const c = await seen(sec, () => smin.click()), d = await seen(sec, () => smin.click());
+    add("section fold glides (in-between frames)", c.mid >= 2 && d.mid >= 2 && c.h1 < c.h0 && d.h1 === c.h0, [c, d].map(x => JSON.stringify(x)));
+    const clipped = [...document.querySelectorAll(".tview, .cwin, .vpanel")].filter(e => e.style.clipPath).length;
+    add("after a glide nothing stays clipped", clipped === 0, clipped); }
 
   /* A2. a minimised View leaves a stub in the Views window; the stub brings it back */
   { const a = snap(), all = cards(), n = all.length, panel = document.querySelector(".vpanel"); all[0].querySelector(".tv-min").click(); await settle();
     const stubs = () => [...document.querySelectorAll(".vpanel .vstub")].filter(vis), s1 = stubs();
     add("minimise: one stub in the Views window", s1.length === 1 && cs(all[0]).visibility === "hidden" && cards().filter(v => cs(v).visibility !== "hidden").length === n - 1, s1.length);
     if (s1[0]) { const sr = R(s1[0]), over = cards().filter(v => cs(v).visibility !== "hidden" && R(v).bottom > sr.top + 1).length, pr = R(panel);
-      add("minimise: stub inside the window, under the cards", over === 0 && sr.bottom <= pr.bottom && sr.left >= pr.left && sr.right <= pr.right, over);
+      add("minimise: stub inside the window, under the cards", over === 0 && sr.bottom <= pr.bottom && sr.left >= pr.left && sr.right <= pr.right, [over, "stub top " + Math.round(sr.top), all.map(v => v.className.replace("tfloat tview ", "") + " " + [v.style.top, v.style.height].join(",") + " bottom " + Math.round(R(v).bottom)).join(" / "), "sig " + S.sig]);
       add("minimise: stub names the View", s1[0].textContent.trim().length > 2, s1[0].textContent.trim()); }
-    for (const v of all.slice(1)) { v.querySelector(".tv-min").click(); await sleep(450); } await settle();   /* one at a time, as a person would */
+    for (const v of all.slice(1)) { v.querySelector(".tv-min").click(); await settle(); }   /* one at a time, as a person would */
     add("minimise all: the window is its tab and a stub row", stubs().length === n && panel.offsetHeight < 70 && panel.offsetHeight > 30, [stubs().length, panel.offsetHeight, all.map(v => v.className.replace("tfloat tview ", "") + ":" + v.offsetHeight).join(" / ")]);
     for (let k = 0; k < n; k++) { const s = stubs()[0]; if (!s) break; s.click(); await settle(); }
     add("stubs bring every View back", stubs().length === 0 && cards().filter(v => cs(v).visibility !== "hidden").length === n, cards().length);
@@ -106,13 +117,13 @@ const persist = async page => {
   const s1 = await sect(page); add("gutters and edge drag change the layout", s1.fx !== s0.fx && s1.w !== s0.w && s1.hs !== s0.hs, [s0, s1]);
   await page.reload(); await toCanvas(page);
   const s2 = await sect(page); add("reload keeps size and gutter ratios", s2.fx === s1.fx && s2.w === s1.w && s2.h === s1.h && s2.hs === s1.hs, [s1, s2]);
-  await page.click(".vpanel .vpmin"); await page.waitForTimeout(700); await page.reload(); await toCanvas(page);
+  await page.click(".vpanel .vpmin"); await page.waitForTimeout(1600); await page.reload(); await toCanvas(page);
   const s3 = await sect(page); add("reload keeps the Views window folded", s3.vfold && await page.locator(".vpanel.folded").count() === 1, s3);
-  await page.click(".vpanel .vpmin"); await page.waitForTimeout(700); await page.click(".psection .smin"); await page.waitForTimeout(700); await page.reload(); await toCanvas(page);
+  await page.click(".vpanel .vpmin"); await page.waitForTimeout(1600); await page.click(".psection .smin"); await page.waitForTimeout(1600); await page.reload(); await toCanvas(page);
   const s4 = await sect(page); add("reload keeps the section folded", s4.sfold && !s4.vfold && await page.locator(".psection.sfolded").count() === 1, s4);
-  await page.click(".psection .smin"); await page.waitForTimeout(700);
+  await page.click(".psection .smin"); await page.waitForTimeout(1600);
   const s5 = await sect(page); add("unfold after reload restores the saved layout", !s5.sfold && s5.h === s1.h && s5.hs === s1.hs, [s1, s5]);
-  { const b = await page.locator(".psection .sgut.h").first().boundingBox(); await page.mouse.dblclick(b.x + 30, b.y + b.height / 2); await page.waitForTimeout(700); }
+  { const b = await page.locator(".psection .sgut.h").first().boundingBox(); await page.mouse.dblclick(b.x + 30, b.y + b.height / 2); await page.waitForTimeout(1600); }
   const s6 = await sect(page); add("double-click on a gutter puts the default layout back", s6.fx === s0.fx && s6.w === s0.w && s6.h === s0.h && s6.hs === s0.hs, [s0, s6]);
   await page.reload(); await toCanvas(page);
   const s7 = await sect(page); add("the default layout is what a reload then shows", s7.fx === s0.fx && s7.w === s0.w && s7.hs === s0.hs, [s0, s7]);
