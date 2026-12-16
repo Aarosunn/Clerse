@@ -1253,7 +1253,7 @@
   .play .cwsb.show i, .play .cwsb.drag i { opacity: 1; }
   .play .cwsb i:hover, .play .cwsb.drag i { left: 1px; width: 5px; background: rgba(236, 235, 231, .65); } .play .cwsb.drag i { cursor: grabbing; }
   .play .psection .vpanel { position: absolute; border: 2px solid #3B3634; border-radius: 0 12px 12px 12px; background: #221E1D; pointer-events: none; }
-  .play .psection .vpanel > .vptab { position: absolute; left: -2px; bottom: 100%; margin-bottom: 2px; width: calc(100% + 4px); height: 26px; display: flex; align-items: center; padding: 0 44px 0 12px; font: 700 13px var(--ui); letter-spacing: -.005em; color: var(--cream); }   /* the Views window's tab, stretched like the Chat tab */
+  .play .psection .vpanel > .vptab { position: absolute; left: -2px; bottom: 100%; margin-bottom: 2px; width: calc(100% - 40px); height: 26px; display: flex; align-items: center; padding: 0 44px 0 12px; font: 700 13px var(--ui); letter-spacing: -.005em; color: var(--cream); }   /* the Views window's tab, stretched like the Chat tab */
   .play .psection .vpanel > .vptab { max-width: none; box-sizing: border-box; }
   .play .psection .vpanel > .vptab > span { top: 0; left: 0; height: auto; padding: 0; background: none; border-radius: 0; font: 700 13px var(--ui); color: var(--cream); letter-spacing: -.005em; } .play .psection .vpanel > .vptab > span::before { display: none; }
   .play .psection .vpanel .vptab .ctab-bg path { fill: #3A3533; transition: fill .2s; } .play .psection.csel .vpanel .vptab .ctab-bg path { fill: var(--brick); } .play .psection .vpanel .vptab > span { position: relative; font: inherit; color: inherit; }
@@ -5625,7 +5625,7 @@ seg.addEventListener('click',function(e){var b=e.target.closest('button');if(b)s
   .play .tview.insec .vhead { top: 8px; right: 8px; height: 30px; align-items: center; opacity: 1; pointer-events: auto; }
   .play .tview.insec .vctl { padding: 0; gap: 2px; }
   .play .tview.insec .tv-add, .play .tview.insec .tv-x, .play .bwin .bw-del { display: none; }
-  .play .tview.insec .tf-t.on { max-width: calc(100% - 72px); }   /* clear of the chain and minimise buttons */
+  .play .tview.insec .tf-t.on { max-width: calc(100% - 80px); }   /* the tail ends 16px before the chain button */
   .play .tview.insec .vbody { background: none; border: 0; }
   .play .tview.insec .vbody .tf-head { background: none; padding: 0; margin-bottom: 0; position: relative; z-index: 2; }
   .play .tview.insec .tf-t.on { height: 28px; box-shadow: none; top: -2px; background: #262422; --tb: #262422; color: #8D8A85; font-weight: 500; }   /* shorter and grey, like a chat or branch window's resting file header */
@@ -5636,8 +5636,8 @@ seg.addEventListener('click',function(e){var b=e.target.closest('button');if(b)s
   .play .tview .tv-link .ul { display: none !important; }
   .play .tview .tv-link[aria-pressed="true"]:is(:hover, .hov) svg:not(.ul) { display: block; }   /* no swap to the broken chain while linking is off: hover keeps the same chain */
   .play .vctl .tv-link[aria-pressed="true"]:is(:hover, .hov) { color: #D9A592; }
-  .play .psection .vpanel .vpmin { all: unset; box-sizing: border-box; position: absolute; right: 16px; top: 2px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: #F1E3C8; opacity: .85; cursor: pointer; pointer-events: auto; z-index: 3; }
-  .play .psection .vpanel .vpmin:hover { background: rgba(0, 0, 0, .22); opacity: 1; } .play .psection .vpanel .vpmin svg { width: 12px; height: 12px; }
+  .play .psection .vpanel .vpmin { all: unset; box-sizing: border-box; position: absolute; right: -28px; top: 2px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: #A9A7A2; opacity: 1; cursor: pointer; pointer-events: auto; z-index: 3; }
+  .play .psection .vpanel .vpmin:hover { background: #2B2A29; color: #ECEBE7; } .play .psection .vpanel .vpmin svg { width: 12px; height: 12px; }
   .play .psection .smin { all: unset; box-sizing: border-box; position: absolute; top: -27px; right: 16px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: #A9A7A2; cursor: pointer; pointer-events: auto; z-index: 2; }
   .play .psection .smin:hover { background: #2B2A29; color: #ECEBE7; } .play .psection .smin svg { width: 12px; height: 12px; }
   .play .tview.pfold { visibility: hidden !important; pointer-events: none !important; }
