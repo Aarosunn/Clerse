@@ -1,0 +1,662 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clerse feature map</title>
+<meta name="claude:search" content="A layered map of every Clerse feature, marked by where it exists today: the HTML artifact prototype (v0 page or UX page), the Rust dev app, or a plan with a version. Surfaces sit on top, then the socket protocol, the daemon and the planned areas, joined by labelled lines. Filter by status or roadmap version, and click a feature to see its notes and what it connects to. Dark, warm-grey system diagram, also called a feature inventory or roadmap map.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  /* Layout idea: one fixed-width stage, four columns, layers stacked the way a message travels
+     (surface, socket, daemon, CLI), planned areas below. Colours are Clerse's own tokens. */
+  color-scheme: dark;
+  --bg: #161211;        /* CANVAS */
+  --card: #221E1D;      /* WINDOW */
+  --raised: #2C2725;    /* WINDOW_RAISED */
+  --line: #3B3634;      /* WINDOW_HAIRLINE */
+  --text: #F0EAE1;
+  --text2: #ACA69F;
+  --hint: #7B7570;
+  --faint: #5A5450;
+  --accent: #B0614C;    /* ACCENT_OUTLINE: the one selected thing */
+  --accent-text: #E0A08C;
+  --art: #F1E3C8;       /* CREAM: exists in the artifact */
+  --app: #8DB592;       /* SUCCESS: exists in the dev app */
+  --wire: #8F8883;      /* LINE_ATTACHMENT */
+  --ui: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--text); font: 400 14px/1.45 var(--ui); }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+
+.top { padding: 28px 24px 14px; max-width: 1548px; margin: 0 auto; }
+.top h1 { font: 600 28px/1.15 var(--ui); margin: 0 0 8px; letter-spacing: -0.01em; text-wrap: balance; }
+.top p { margin: 0 0 6px; max-width: 78ch; color: var(--text2); }
+.top p b { color: var(--text); font-weight: 500; }
+#sum { color: var(--text); }
+
+.bar { position: sticky; top: 0; z-index: 20; background: var(--bg); border-bottom: 1px solid var(--line); }
+.bar-in { max-width: 1548px; margin: 0 auto; padding: 10px 24px; display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; }
+.grp { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.grp > span.lbl { font: 500 10.5px var(--mono); color: var(--hint); text-transform: uppercase; letter-spacing: .08em; margin-right: 2px; }
+.seg { background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; cursor: pointer; font-size: 12.5px; color: var(--text2); display: inline-flex; gap: 6px; align-items: center; }
+.seg:hover { background: var(--card); color: var(--text); }
+.seg[aria-pressed="true"] { background: #393532; border-color: #514B48; color: var(--text); }
+.seg i { font: 500 10.5px var(--mono); font-style: normal; color: var(--hint); font-variant-numeric: tabular-nums; }
+.seg[aria-pressed="true"] i { color: var(--text2); }
+.key { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: 12px; color: var(--text2); }
+.key span.k { display: inline-flex; gap: 5px; align-items: center; }
+
+.m { display: inline-block; flex: none; width: 30px; text-align: center; font: 600 9.5px/16px var(--mono); border-radius: 4px; border: 1px solid transparent; }
+.m.a-v0 { background: var(--art); color: #201C1B; }
+.m.a-ux { border-color: var(--art); color: var(--art); }
+.m.r-y { background: var(--app); color: #14201A; }
+.m.r-p { border-color: var(--app); color: var(--app); }
+.m.none { color: var(--faint); }
+.ver { flex: none; font: 500 9.5px/15px var(--mono); color: var(--text2); border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; white-space: nowrap; }
+
+.vp { overflow-x: auto; padding: 22px 24px 40px; }
+.sizer { position: relative; margin: 0 auto; }
+.stage { position: absolute; left: 0; top: 0; width: 1500px; transform-origin: 0 0; }
+svg.wires { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+#wires { z-index: 0; }
+#hot { z-index: 6; }
+.wire { fill: none; stroke: var(--wire); stroke-width: 1.5; }
+.wire.soft { stroke: var(--faint); stroke-width: 1.25; }
+.wire.hot { stroke: var(--accent-text); stroke-width: 1.75; }
+.wl { font: 500 10.5px var(--mono); fill: var(--text2); paint-order: stroke; stroke: var(--bg); stroke-width: 5px; stroke-linejoin: round; }
+.wl.soft { fill: var(--hint); }
+
+.layer { position: relative; z-index: 1; display: grid; grid-template-columns: 30px 1fr; margin-bottom: 46px; }
+.layer:last-child { margin-bottom: 0; }
+.lab { writing-mode: vertical-rl; transform: rotate(180deg); font: 500 10.5px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--hint); border-left: 1px solid var(--line); padding-left: 8px; white-space: nowrap; overflow: hidden; text-align: right; }
+.lab b { color: var(--text2); font-weight: 600; }
+.cols { display: grid; grid-template-columns: repeat(4, 1fr); gap: 28px; align-items: start; }
+.col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.rowgap { margin-top: 46px; }
+
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px 10px; min-width: 0; }
+.card.plan { background: transparent; }
+.card.ext { background: transparent; border-color: var(--faint); padding: 9px 14px; }
+.card.lit { border-color: var(--accent); }
+.card header { display: flex; align-items: baseline; gap: 8px; justify-content: space-between; }
+.card h3 { font: 600 14.5px/1.25 var(--ui); margin: 0; }
+.card h3 button { all: unset; cursor: pointer; }
+.card h3 button:hover { color: var(--accent-text); }
+.card h3 button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; border-radius: 3px; }
+.card .tag { font: 500 10px var(--mono); color: var(--text2); border: 1px solid var(--line); border-radius: 999px; padding: 0 7px; white-space: nowrap; }
+.where { font: 400 10.5px/1.4 var(--mono); color: var(--hint); margin: 3px 0 0; overflow-wrap: anywhere; }
+.cap { font-size: 11.5px; color: var(--text2); margin: 4px 0 0; }
+.tally { font: 400 10.5px/1.4 var(--mono); color: var(--hint); margin: 2px 0 8px; font-variant-numeric: tabular-nums; }
+ul.fs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.band ul.fs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px 28px; }
+.f { display: flex; gap: 5px; align-items: flex-start; padding: 3px 4px; margin: 0 -4px; border-radius: 6px; cursor: pointer; border: 1px solid transparent; font-size: 12.5px; line-height: 16px; }
+.f:hover { background: var(--raised); }
+.f .nm { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.f.c-plan .nm, .f.c-shell .nm { color: var(--text2); }
+.f.dim { opacity: .17; }
+.f.sel { border-color: var(--accent); background: var(--raised); }
+.f.rel { border-color: #6B4A40; background: var(--raised); }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 2px; }
+.chips code { font: 400 10.5px/1.5 var(--mono); color: var(--text2); background: var(--raised); border-radius: 4px; padding: 0 5px; }
+.band .cells { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0 28px; margin: 8px 0 10px; }
+.band .cells h4 { font: 500 10.5px var(--mono); color: var(--hint); margin: 0; text-transform: uppercase; letter-spacing: .06em; }
+.strip { margin-bottom: 46px; }
+#a-cli { margin-top: 28px; }
+
+#detail { position: fixed; right: 16px; bottom: 16px; z-index: 30; width: min(360px, calc(100vw - 32px)); max-height: min(70vh, 560px); overflow: auto; background: var(--raised); border: 1px solid #514B48; border-radius: 12px; padding: 14px 16px; box-shadow: 0 10px 28px rgba(0,0,0,.45); }
+#detail[hidden] { display: none; }
+#detail h2 { font: 600 15px/1.3 var(--ui); margin: 0 26px 2px 0; }
+#detail .area { font: 400 10.5px var(--mono); color: var(--hint); margin: 0 0 10px; }
+#detail dl { margin: 0 0 10px; display: grid; grid-template-columns: auto 1fr; gap: 5px 10px; font-size: 12.5px; }
+#detail dt { color: var(--hint); }
+#detail dd { margin: 0; display: flex; gap: 6px; align-items: flex-start; }
+#detail p { margin: 0 0 10px; font-size: 12.5px; color: var(--text2); }
+#detail h4 { font: 500 10.5px var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--hint); margin: 0 0 5px; }
+#detail .lk { display: flex; flex-direction: column; gap: 3px; }
+#detail .lk button { all: unset; cursor: pointer; font-size: 12.5px; padding: 2px 6px; border-radius: 6px; color: var(--accent-text); }
+#detail .lk button:hover { background: var(--card); }
+#detail .lk button:focus-visible { outline: 2px solid var(--accent-text); }
+#detail .x { position: absolute; top: 8px; right: 8px; background: none; border: 0; cursor: pointer; color: var(--text2); font-size: 16px; line-height: 1; padding: 6px 8px; border-radius: 6px; }
+#detail .x:hover { background: var(--card); color: var(--text); }
+
+.foot { max-width: 1548px; margin: 0 auto; padding: 0 24px 60px; color: var(--hint); font-size: 12px; }
+.foot p { margin: 0 0 4px; max-width: 96ch; }
+@media (max-width: 720px) { .bar { position: static; } .top h1 { font-size: 24px; } }
+@media (prefers-reduced-motion: no-preference) { .f { transition: opacity .12s; } }
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>Clerse feature map</h1>
+  <p>Every feature by where it lives today: the <b>artifact</b> (the HTML prototype, v0 page and UX page), the <b>dev app</b> (Rust daemon and GPUI client), or a <b>plan</b>. Layers run top to bottom the way a message travels: a surface calls the socket, the daemon stores it and drives the official <code>claude</code> CLI.</p>
+  <p id="sum"></p>
+</div>
+
+<div class="bar"><div class="bar-in">
+  <div class="key" aria-label="Legend">
+    <span class="k"><span class="m a-v0">v0</span> in the artifact, v0 page and UX page</span>
+    <span class="k"><span class="m a-ux">UX</span> UX page only</span>
+    <span class="k"><span class="m r-y">app</span> built in the dev app</span>
+    <span class="k"><span class="ver">v0.5</span> planned, not built</span>
+  </div>
+  <div class="grp" id="filters" role="group" aria-label="Filter by status"><span class="lbl">Show</span></div>
+  <div class="grp" id="vers" role="group" aria-label="Filter planned items by version"><span class="lbl">Roadmap</span></div>
+  <div class="grp" role="group" aria-label="Zoom"><span class="lbl">Zoom</span>
+    <button class="seg" id="zo" type="button" aria-label="Zoom out">−</button>
+    <button class="seg" id="zf" type="button">Fit</button>
+    <button class="seg" id="zi" type="button" aria-label="Zoom in">+</button>
+  </div>
+</div></div>
+
+<div class="vp" id="vp"><div class="sizer" id="sizer"><div class="stage" id="stage">
+  <svg class="wires" id="wires" aria-hidden="true"><defs>
+    <marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5,1 L7,4 L0.5,7 z" fill="#8F8883"/></marker>
+    <marker id="ahs" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5,1 L7,4 L0.5,7 z" fill="#5A5450"/></marker>
+  </defs><g id="wg"></g></svg>
+  <div id="layers"></div>
+  <svg class="wires" id="hot" aria-hidden="true"><defs>
+    <marker id="ahh" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0.5,1 L7,4 L0.5,7 z" fill="#E0A08C"/></marker>
+  </defs><g id="hg"></g></svg>
+</div></div></div>
+
+<aside id="detail" hidden aria-live="polite"></aside>
+
+<div class="foot">
+  <p>Read from <code>docs/status</code>, <code>docs/plans</code>, the crates and <code>artifact/</code> on 2026-12-18. Nothing was run for this map: the app's last recorded gate is 1,513 tests passing (2026-12-11), the UX page's last check is 120 of 120 (2026-12-16).</p>
+  <p>Version labels follow the 2026-12-11 roadmap sketch. Only the v0.2.0 list is decided. Items marked idea are pinned, not queued.</p>
+</div>
+
+<script>
+/* ---------- data ---------- */
+/* Feature: [area, id, name, artifact ("v0" | "ux" | ""), app ("y" | "p" | ""), plan tag, note, links] */
+const AREAS = {
+  hub: { n: "Hub", w: "artifact menu.js → clerse-ui/hub" },
+  set: { n: "Settings", w: "artifact menu.js → hub/view/settings.rs" },
+  sh:  { n: "Prototype shell", w: "switcher.js, tour.html, previews.html, deck.js", tag: "artifact only" },
+  cv:  { n: "Canvas", w: "index.html, ux.html → clerse-ui/canvas, popups" },
+  ch:  { n: "Chat window", w: "→ clerse-ui/chat/window, derive" },
+  co:  { n: "Composer", w: "→ clerse-ui/chat/{composer, slash, mention}" },
+  vw:  { n: "Views", w: "→ clerse-ui/viewer, views; daemon features/views" },
+  br:  { n: "Branches and versions", w: "→ canvas/branches.rs, derive/attempts.rs" },
+  bt:  { n: "btw (side questions)", w: "→ clerse-ui/btw; daemon features/btw" },
+  th:  { n: "Design system", w: "clerse-theme" },
+  pr:  { n: "Socket protocol", w: "clerse-protocol · docs/spec/PROTOCOL.md" },
+  ct:  { n: "Control", w: "control/permissions.rs, features/mode.rs" },
+  dr:  { n: "Drivers", w: "drivers/claude/{command, parser, turn}", cap: "Asks Control before a tool runs." },
+  ex:  { n: "Execution", w: "execution/pool.rs", cap: "Hands Drivers a process slot." },
+  da:  { n: "Data", w: "data/store · SQLite, 27 migrations" },
+  fcu: { n: "Customization and meta agent", plan: 1, tag: "v0.6", ext: ["ct", "th"], w: "design decided 2026-12-07" },
+  fdr: { n: "More drivers and connections", plan: 1, tag: "v0.4, v0.7", ext: ["dr"], w: "native where possible, ACP otherwise" },
+  fau: { n: "Automation", plan: 1, tag: "v0.6, v0.7", ext: ["ex", "cv"], w: "an addon on actions, scheduler and events" },
+  fme: { n: "Memory and history control", plan: 1, tag: "later", ext: ["da", "co"], w: "the DAG stays the source of truth" },
+  fco: { n: "Core refinement", plan: 1, tag: "v0.3", ext: ["da", "ex", "dr", "pr"], w: "before or after drivers: open question" },
+  fwo: { n: "Workspace", plan: 1, tag: "v0.5", ext: ["cv", "vw", "br"], w: "terminals and editors as canvas windows" },
+  fte: { n: "Agents together", plan: 1, tag: "ideas", ext: ["ch", "ex"], w: "the daemon as post office" },
+  fsh: { n: "Platforms and launch", plan: 1, tag: "v0.8, v1.0", ext: ["pr"], w: "packaging/ · MIT" }
+};
+const F = [
+/* Hub */
+["hub","hub.side","Sidebar: Recent, Archive, collections","v0","y","","Inbox is the default collection. Collections can be added, deleted and reordered.",["da.coll"]],
+["hub","hub.list","Canvas list: five columns, day groups, live pills","v0","y","","Counts and last-active come from the DAG; pills follow project activity events.",["da.dag","pr.ev"]],
+["hub","hub.mark","Yazi marking: space, v, x, p, dd","v0","y","","Mark, cut, paste and archive several canvases at once (project.update_many).",["da.coll"]],
+["hub","hub.find","Search filter (/)","v0","y","","A plain filter over the list. The old palette is gone.",[]],
+["hub","hub.arch","Archive; a send restores the canvas","v0","y","","Sending in an archived canvas moves it back to Recent. A running or waiting chat cannot be archived.",["da.dag"]],
+["hub","hub.new","New canvas, folder first","v0","y","","Folder picker first (yazi), then the name.",[]],
+["hub","hub.undo","Hub undo and redo, 60 steps","v0","y","","One stack for archive, move, collection and rule changes.",[]],
+["hub","hub.card","Daemon card and sidebar collapse","v0","y","","",["set.dmn"]],
+["hub","hub.wait","Waiting on you: requests open in place","v0","y","","Countdown bars, held answers with a 5 second undo, deny reason, its own keys sheet.",["ct.bridge","ct.time","ch.perm"]],
+["hub","hub.keys","Keys sheet (?)","v0","y","","",[]],
+["hub","hub.splash","Launch animation","v0","y","","Mark appears, pauses, turns away and settles. A press or key skips it.",["th.logo"]],
+["hub","hub.work","Working animation (thread-end mark)","v0","","","Not ported: the app draws no thread-end mark while a turn runs (port run 2, C28).",["th.logo"]],
+["hub","hub.marks","Other-agent marks per row","v0","","v0.4","Antigravity and Codex marks are mock data. The port is Claude only until more drivers land.",["fdr.codex","fdr.agy"]],
+["hub","hub.all","Search across all chats","","","later","Text first, then meaning search.",["fme.fts"]],
+/* Settings */
+["set","set.dmn","Daemon page","v0","y","","",[]],
+["set","set.perm","Permissions: timeouts and always-allow rules","v0","y","","List and remove saved rules; set how long a request waits.",["ct.rules","ct.time"]],
+["set","set.use","Usage from Claude's rate-limit events","v0","y","","Five-hour and weekly use as the CLI last reported it.",["dr.parse","pr.ev"]],
+["set","set.use2","Usage rows for Antigravity and Codex","v0","","v0.4","Mock numbers in the artifact.",["fdr.codex","fdr.agy"]],
+["set","set.cost","Cost: 30 days by day, canvas and model","v0","y","","What the turns would cost at API rates, from each turn's total_cost_usd.",["da.cost"]],
+["set","set.pill","Stacked-pill cost chart","ux","","","The UX page's look for the cost chart, with full-saturation usage colours.",["set.cost"]],
+["set","set.agents","Agents page: version, status, capabilities","","","v0.4","Read only. Capability flags come from the driver.",["dr.iface"]],
+["set","set.slash","/cost and a usage view","","","v0.3+","",["da.cost"]],
+/* Prototype shell */
+["sh","sh.bar","Bottom bar: Clerse, Workhub, workspaces, v0 / UX","v0","","","Clerse opens the UX page. Workhub holds Animation, Tour and Preview.",[]],
+["sh","sh.tour","Tour: decided list and reviews","v0","","","Where the owner's 2026-12-07 canvas decisions were made.",[]],
+["sh","sh.prev","Preview screen: one-off mockups","v0","","","Holds popup, /clear animation, branch = chat, hover radials and cost mockups before approval.",[]],
+["sh","sh.anim","Animation sheet","v0","","","Launch and working poses, provider marks.",["th.logo"]],
+["sh","sh.deck","Deck for the class presentation","v0","","","Opens from a #slide-N link.",[]],
+["sh","sh.before","Before snapshot (frozen)","v0","","","before.html is never edited.",[]],
+["sh","sh.ws","Sample workspaces: Demo, Blank, Prefilled","ux","","","Demo exists on the UX page only.",[]],
+["sh","sh.check","ux-check.js: headless regression check","ux","","","Three window sizes, real mouse. Last run 120 of 120.",[]],
+/* Canvas */
+["cv","cv.cam","Camera: pan, zoom, fit, glide","v0","y","","Saved per canvas. A restored zoom never drops below 60%.",["da.views"]],
+["cv","cv.ws","One canvas per workspace","v0","y","","",["da.views"]],
+["cv","cv.sect","Sections: a frame per chat; Section button","v0","y","","The frame refits around a chat's windows. The button hides every frame.",[]],
+["cv","cv.drag","Drag a chat with its section; resize; reset","v0","y","","Position and size are stored through canvas.set.",["da.views"]],
+["cv","cv.push","Overlap push-down","v0","y","","The moved window wins and others yield. In the app the push lands at once.",["cv.glide"]],
+["cv","cv.glide","Window glides (push, branch, reset)","v0","","","The app has camera glide but no path that glides a window.",[]],
+["cv","cv.full","Full screen at 80% zoom","v0","y","","The arrows again restore the chat, zoom and camera exactly.",[]],
+["cv","cv.focus","Focus stage","v0","y","","Hides every other chat.",[]],
+["cv","cv.map","Minimap, folds to Map +","v0","y","","",[]],
+["cv","cv.tidy","Tidy: tile a chat's Views beside it","v0","y","","One undo step. Branches go back to their corner placement.",["vw.win"]],
+["cv","cv.rail","Rail: logo, Add, ?, Waiting, Clerse, Settings","v0","y","","",["hub.wait"]],
+["cv","cv.add","Add menu: Chat, Note, Image, File","v0","y","","A View added here starts unlinked at the screen centre.",["vw.kinds"]],
+["cv","cv.fan","Hover radials (arc fan, 90 ms)","v0","y","","Two round buttons per side, no labels.",[]],
+["cv","cv.undo","Canvas undo, 60 steps, layout only","v0","y","","Covers close, delete, move, Tidy, hide and show. Never Claude's work.",[]],
+["cv","cv.keys","Trimmed keys and keys sheet","v0","y","","Everything else is mouse only for now.",["cv.lead"]],
+["cv","cv.lod","Sketch lines below 60% zoom","","y","","Level of detail in the app's canvas.",[]],
+["cv","cv.tile","Split-tree tiling inside a section","ux","","","Like Hyprland's dwindle: drop on a half to split there, a box previews the landing place, every split has a gutter. Saved across reload.",["vw.panel","br.tile"]],
+["cv","cv.fold","Section fold; sizes and ratios survive reload","ux","","","Folds and reflow glide (260 ms).",[]],
+["cv","cv.name","Rename in place (section and windows)","ux","","","A section and its chat share one name.",[]],
+["cv","cv.uxu","Undo for rename, fold, drag and tiling","ux","","","",["cv.undo"]],
+["cv","cv.five","Working set: 5 active chats on the main canvas","","","idea","Owner idea 2026-12-15: least-recently-used eviction, a left bar of active chats, Leader + 1 to 5. Four calls still open.",["cv.lead","ex.ram"]],
+["cv","cv.dash","Zoomed-out dashboard; flip to the last chat","","","idea","",[]],
+["cv","cv.next","Tabs below a minimum tile size; drag between sections","","","UX next","Stretch items from the UX run. Three tiles drop the zoom to 40% at 1366 wide.",["cv.tile"]],
+["cv","cv.lead","Full keyboard layer (leader key)","","","later","Keys are a separate track.",[]],
+["cv","cv.cull","Canvas culling and lazy bodies","","","v0.3","Today every card is drawn each frame.",["fco.speed"]],
+["cv","cv.modes","Reader, canvas-only and tiling views","","","later","Read mode was cut from v0.1.0 and kept for later.",[]],
+["cv","cv.quick","Popup quick-ask anywhere","","","later","A small window that sees the screen. Wayland needs a screen-capture portal.",[]],
+/* Chat window */
+["ch","ch.turn","Streaming turns: tool rows, clock, stop","v0","y","","",["dr.parse","dr.turn","pr.ev"]],
+["ch","ch.win","Close, minimise, crumb switcher","v0","y","","",[]],
+["ch","ch.desc","Title and description; Let Claude write it","v0","y","","Only the user writes it. Claude writes one only when asked (ADR 0014).",[]],
+["ch","ch.perm","Permission cards (y a n d)","v0","y","","",["ct.bridge","hub.wait"]],
+["ch","ch.ask","Claude asks a question card","v0","y","","Multi-select questions take one answer for now.",["ct.bridge"]],
+["ch","ch.plan","Plan card and Progress tab","v0","y","","Plan steps and your own items in one tab.",["dr.tasks","vw.kinds"]],
+["ch","ch.ctx","Context meter and breakdown","v0","y","","",[]],
+["ch","ch.att","Retry and edit as one message, ‹ n/N ›","v0","y","","Attempts linked by resend_of are one message (ADR 0016).",["da.dag","br.ver"]],
+["ch","ch.sub","Subagent strip and directory, read only","v0","y","","Status, task, model, steps and the last three tool calls per agent.",["dr.sub"]],
+["ch","ch.warn","Also edited in another branch warning","v0","","v0.5","Fake data in the artifact. Needs the daemon to watch edits per branch.",["fwo.tree","br.wt"]],
+["ch","ch.acts","Message action rows; hide or edit a reply","ux","","","Yours: retry, edit, copy, branch. A reply: copy, hide, edit. Edits are display only.",["fme.clean"]],
+["ch","ch.ctrl","Ctrl-drag a message into a tile or a note","ux","","","Your message opens that version as a chat tile. A reply becomes a note View.",["cv.tile","vw.kinds"]],
+["ch","ch.msg","Message a subagent directly","","","v0.5","Out of v0.1.0. Today the main chat relays with SendMessage.",["ch.sub"]],
+["ch","ch.fall","Fallback tool row; long output tail","","","later","Deferred from v0 until real use needs them.",[]],
+["ch","ch.pok","Plan approval card; plan auto-update","","","later","Deferred from v0.",["ch.plan"]],
+["ch","ch.ime","IME input; multi-select answers","","","later","Known gaps.",[]],
+["ch","ch.cache","Cache view; loop and stall flag","","","idea","Cache read and written per turn; flag a repeated failing command. Never auto-kill.",[]],
+["ch","ch.done","Checks after done; cost per branch","","","idea","Clerse runs the project's check command itself. Opt-in per project.",["da.cost"]],
+/* Composer */
+["co","co.send","Send, queue during a turn, history","v0","y","","",["dr.turn"]],
+["co","co.model","Model and effort picker","v0","y","","Per turn (ADR 0006).",["dr.cmd"]],
+["co","co.mode","Mode pill: Ask, Plan, Auto, Bypass","v0","y","","Sits in the window head. Shows a cue when approvals are off.",["ct.modes"]],
+["co","co.plus","+ menu: file, image, note, btw","v0","y","","",["bt.panel","vw.note"]],
+["co","co.img","Image paste and drop","v0","y","","",[]],
+["co","co.thumb","Image chip thumbnails","v0","","","The app's chips show the name only.",["co.img"]],
+["co","co.file","@file mention","v0","y","","Asks the daemon for workspace files after an 80 ms pause.",[]],
+["co","co.slash","Slash menu and natives","v0","y","","/plan, /model, /effort, /context and /usage each open their own UI.",["dr.slash"]],
+["co","co.clear","/clear: fresh session, same window","v0","y","","Older messages stay above a divider so branches keep their line (ADR 0015).",["da.clear"]],
+["co","co.preq","Pre-queued messages while idle","","","idea","Write several prompts ahead and send each with a click.",["co.send"]],
+/* Views */
+["vw","vw.win","One window type with tabs; tear-off tabs","v0","y","","",["da.views"]],
+["vw","vw.kinds","Note, image, file and Progress tabs","v0","y","","",[]],
+["vw","vw.note","Working note editor","v0","y","","Multi-line, saved after 500 ms and on blur.",[]],
+["vw","vw.link","Link chain: linked Views enter the context","v0","y","","Only changed tabs are sent. Linking is switched off on the UX page for now.",["da.views","dr.turn"]],
+["vw","vw.list","Views list (left popup)","v0","y","","Left popups open one at a time, 300 px wide.",[]],
+["vw","vw.kids","Hide and show children","v0","y","","",[]],
+["vw","vw.panel","Views window: cards in a split tree","ux","","","One big panel replaces the stack. Cards drag by their header; a minimised card leaves a stub.",["cv.tile"]],
+["vw","vw.gen","Render Views: generated UI with state","","","v0.6","HTML and CSS with declarative state and ask-agent callbacks. Specs are data.",["fcu.ui"]],
+["vw","vw.diff","Diff and review View","","","v0.5","",["fwo.tree"]],
+["vw","vw.html","Web-style HTML artifacts","","","later","",[]],
+/* Branches */
+["br","br.win","A branch is a chat window, placed at the corner","v0","y","","Same window, ring and slash menu as a chat.",["da.dag"]],
+["br","br.line","Elbow lines and nudge","v0","y","","Nudging moves the fewest windows.",[]],
+["br","br.del","Delete and restore","v0","y","","",["da.soft"]],
+["br","br.ver","One ‹ n/N › switcher for retry, edit and branch","ux","","","A branch is another version of one of your messages. Extends ADR 0016; no ADR written yet.",["ch.att","da.dag"]],
+["br","br.tile","Branches as chat tiles; a fold docks on the message","ux","","","",["cv.tile"]],
+["br","br.tasks","Per-branch task lists","","","later","Blocked: needs a recorded sample of the CLI's own task files first.",["dr.tasks"]],
+["br","br.wt","Worktree per branch, edits guarded","","","v0.5","A branch shares the folder until its first edit, then gets its own git worktree.",["fwo.tree","ct.guard"]],
+["br","br.rev","Branching review; line that tracks a scrolled message","","","v0.3","Branching ships as it is in v0.1.0.",[]],
+["br","br.par","Parallel attempts; compare and merge","","","idea","Same prompt on two or three branches, keep one.",["br.wt"]],
+/* btw */
+["bt","bt.panel","btw panel: a side question, streamed","v0","y","","Nothing from a btw goes into the chat (ADR 0007).",["ex.pool"]],
+["bt","bt.pin","Pin to View","v0","y","","",["vw.kinds"]],
+["bt","bt.hist","History list: restore, delete, branch","v0","y","","A list inside the btw panel.",["da.soft","br.win"]],
+["bt","bt.deny","Deny note carried into a btw branch","","y","","If a btw was denied a tool, its branch's first turn is told so, once.",["ct.bridge"]],
+["bt","bt.pop","History as a popup list","","","v0.3+","A held batch.",["bt.hist"]],
+/* Design system */
+["th","th.tok","Warm-grey tokens from one source","v0","y","","The artifact is the visual source; tokens.rs pins the same values.",[]],
+["th","th.font","Geist and Geist Mono, bundled","v0","y","","",[]],
+["th","th.gal","Component gallery and shape painters","","y","","",[]],
+["th","th.logo","Provider marks and logo animation","v0","p","","The app has the Clerse mark and launch pose. Codex and Antigravity marks are artifact only.",[]],
+/* Protocol */
+["pr","pr.rpc","About 50 request methods on one Unix socket","","y","","JSON lines. The UI reaches the daemon only this way.",[]],
+["pr","pr.ev","Event stream: deltas, nodes, plans, usage","","y","","",[]],
+["pr","pr.rec","Shared records with serde, documented","","y","","Ids are SQLite integers; timestamps are unix-ms UTC.",["da.dag"]],
+["pr","pr.tape","clerse-tape: record and replay the socket","","y","","Replay is a fake daemon, so the UI still only talks the protocol.",[]],
+["pr","pr.ver","Version check: notice an old daemon","","","v0.2.0","After a package update the old daemon keeps running. The app should compare versions.",["fsh.arch"]],
+["pr","pr.bin","Binary frames; per-view subscriptions","","","v0.3","",["fco.speed"]],
+["pr","pr.pv","Protocol versioning","","","later","",[]],
+["pr","pr.addon","Addons register actions over the socket","","","v0.6","",["fcu.act"]],
+/* Control */
+["ct","ct.bridge","Permission bridge: every tool approval","","y","","The only exceptions are the modes a user picks for a chat.",["ch.perm","ch.ask","hub.wait"]],
+["ct","ct.modes","Modes per window: Ask, Plan, Auto, Bypass","","y","","Stored per window (ADR 0013).",["co.mode"]],
+["ct","ct.rules","Always-allow rules: saved, listed, removable","","y","","Per project and tool (ADR 0012).",["set.perm"]],
+["ct","ct.time","Timeouts: a late request is denied","","y","","",["hub.wait"]],
+["ct","ct.env","Child env scrubbed; your own login","","y","","API key variables are removed before claude starts. Clerse never reads credentials.",["dr.cmd"]],
+["ct","ct.label","Entrypoint label clerse","","y","","Measured 2026-12-11: the same usage rate as the interactive CLI.",["dr.cmd"]],
+["ct","ct.trust","A repo's own .claude/settings.json","","","v0.2.0","Open: ask once per folder, or never load it.",[]],
+["ct","ct.audit","Searchable audit log; rule suggestions","","","later","Suggest a rule after repeated allows, never automatic.",[]],
+["ct","ct.caps","Addon capabilities and locked parts","","","v0.6","Permission cards, the audit view and the logo cannot be changed by an addon.",["fcu.meta"]],
+["ct","ct.guard","Guard for edits outside a branch's folder","","","v0.5","",["br.wt"]],
+/* Drivers */
+["dr","dr.cmd","Claude driver: runs the official claude CLI","","y","","Spawns claude -p with stream-json. Never the API directly.",["ext.cli"]],
+["dr","dr.parse","Stream-json parser; unknown types ignored","","y","","",["pr.ev"]],
+["dr","dr.turn","Turn runner: resume, fork, cancel","","y","","",["ex.live"]],
+["dr","dr.tasks","Task tools allowlist; plans from task tools","","y","","ADR 0010.",["ch.plan"]],
+["dr","dr.sub","Subagent events","","y","","Read from parent_tool_use_id lines. Kept in memory.",["ch.sub"]],
+["dr","dr.slash","Slash commands from the init line","","y","","",["co.slash"]],
+["dr","dr.fake","clerse-fake-claude replay and fixtures","","y","","Sanitized real captures. The free test tier runs on every commit.",[]],
+["dr","dr.real","Real tier with a $50 ledger cap","","y","","Opt-in per batch, Haiku by default.",[]],
+["dr","dr.iface","Driver interface","","","v0.4","Only when a second agent lands.",["fdr.codex"]],
+/* Execution */
+["ex","ex.pool","Process pool and turn limit","","y","","Two turns at once across chats by default (ADR 0008).",["dr.turn"]],
+["ex","ex.live","Persistent sessions: a live process per chat","","y","","A follow-up turn writes to the live process instead of spawning (ADR 0009).",[]],
+["ex","ex.miss","A resume miss falls back to text replay","","y","","",["da.dag"]],
+["ex","ex.ram","Idle RAM budget with LRU parking","","","v0.3+","Park only at a turn boundary.",["cv.five"]],
+["ex","ex.path","claude PATH fallback","","","v0.3+","A launcher may start the daemon without ~/.local/bin on PATH.",[]],
+["ex","ex.dir","New chats start in the Clerse dir","","","v0.2.0","Add folders after creation. From the version sketch.",[]],
+["ex","ex.act","Actions and a scheduler","","","v0.6","",["fcu.act","fau.flow"]],
+/* Data */
+["da","da.dag","SQLite conversation DAG, the source of truth","","y","","Claude's own transcripts are a disposable resume cache.",[]],
+["da","da.soft","Soft delete, restore and the purge sweep","","y","","",[]],
+["da","da.coll","Collections store","","y","","",["hub.side"]],
+["da","da.views","Views and canvas layout in the database","","y","","ADR 0011.",["vw.win","cv.cam"]],
+["da","da.clear","/clear epochs and the transcript sweep","","y","","",["co.clear"]],
+["da","da.cost","Cost rows and the 30-day report","","y","","",["set.cost"]],
+["da","da.set","Settings store","","y","","",[]],
+["da","da.bak","Back up the database before a migration","","","v0.2.0","Decided. It never migrates without a copy.",[]],
+["da","da.new","Refuse a database newer than the daemon","","","v0.2.0","Decided. A clear message, not a blank screen.",["pr.ver"]],
+["da","da.uni","Universal store: provider and session id","","","v0.4","Step zero before any second driver.",["fdr.codex"]],
+["da","da.imp","Import Claude Code and web chats","","","later","",[]],
+/* Customization and meta agent */
+["fcu","fcu.ui","UI as data: packs, themes, layout slots","","","v0.6","Layers: pack defaults, a named design, per-canvas overrides. Undo and reset on everything.",["th.tok","vw.gen"]],
+["fcu","fcu.act","Actions: commands, keybindings, triggers, macros","","","v0.6","Everything the UI can do is a named action. Approval actions cannot be bound.",["cv.lead"]],
+["fcu","fcu.meta","Meta Clerse agent: edits data, never core","","","v0.6","A normal chat with the action set. Every change is a diff with Apply, Undo and Reset.",["ct.caps"]],
+["fcu","fcu.prof","Per-project profiles for skills, MCP and tools","","","idea","The measured first-call prefix is 39.4k tokens against about 20k stripped.",[]],
+["fcu","fcu.self","Self-improvement loop, gated by evals","","","personal","Keep a change only if it beats the baseline on held-out chats.",["fau.quota"]],
+/* More drivers and connections */
+["fdr","fdr.codex","Codex, native (codex app-server)","","","v0.4","",["dr.iface","da.uni"]],
+["fdr","fdr.agy","Gemini through agy, over ACP","","","v0.4","ACP because its native stream cannot answer approvals.",["dr.iface"]],
+["fdr","fdr.pi","Pi native; generic ACP agents","","","v0.4","Addon agents are ACP config only.",["dr.iface"]],
+["fdr","fdr.sw","Per-chat driver switch; emulated resume","","","v0.4","Switching shows the cold-resume cost.",["da.uni"]],
+["fdr","fdr.del","delegate_task and council review","","","idea","",[]],
+["fdr","fdr.mcp","Connections: one MCP list, shared MCP daemon","","","v0.7","Every tool call still goes through the permission bridge.",["ct.bridge"]],
+["fdr","fdr.goog","Google, Gmail and Drive integrations","","","v0.7","Built last.",[]],
+["fdr","fdr.img","Image generation and a vision proxy","","","idea","agy generated a PNG in a 2026-12-11 test.",[]],
+/* Automation */
+["fau","fau.flow","Workflows and recipes: steps with gates","","","v0.6","A step ends only when its check passes.",["ex.act"]],
+["fau","fau.loop","Bounded loops: a stop condition and a budget","","","v0.6","A loop unrolls into a chain of new chats.",["ex.pool"]],
+["fau","fau.sect","One run is one section on the canvas","","","v0.6","",["cv.sect"]],
+["fau","fau.human","Human checkpoint step; never auto-approve","","","v0.6","",["ct.bridge"]],
+["fau","fau.quota","Quota scheduler and night runs","","","v0.7","Run queued jobs when a usage window would expire unused.",["set.use","ex.ram"]],
+["fau","fau.rec","Run records: cost, time, pass or fail","","","v0.6","",["da.dag"]],
+/* Memory and history control */
+["fme","fme.fts","FTS5 recall over the DAG","","","later","Built in, no new process. The index is disposable.",["da.dag"]],
+["fme","fme.tier","Tiers: global, project, history; blank session","","","later","Pull, not push: a session asks through a tool.",[]],
+["fme","fme.agent","Memory agent","","","later","After tiers and the blank toggle.",[]],
+["fme","fme.dream","Dream: offline consolidation you approve","","","later","Proposes merges and summaries. Never rewrites history.",[]],
+["fme","fme.clean","Cleaning at a cache miss; pins","","","idea","Drop redundant tool calls when a cache miss is due anyway.",["ch.acts"]],
+["fme","fme.prime","Project primer and primed clear","","","idea","",["co.clear"]],
+["fme","fme.rew","Rewind files with checkpoints","","","idea","",[]],
+["fme","fme.pick","Context picker: start from chosen messages","","","idea","",[]],
+/* Core refinement */
+["fco","fco.bug","Bug sweep and code map","","","v0.3","",[]],
+["fco","fco.hand","Recreate the core by hand","","","v0.3","So the owner can debug all of it (SPEC section 12).",[]],
+["fco","fco.speed","Speed: event coalescing, off-thread layout","","","v0.3","A release build already holds 60 fps on the owner's data.",["cv.cull","pr.bin"]],
+["fco","fco.test","Test consolidation","","","v0.3","An ADR first: checks are never weakened to pass.",[]],
+["fco","fco.sec","Security hardening","","","v0.3","",["ct.bridge"]],
+["fco","fco.dirs","Clean core dirs; a clerse-drivers crate","","","v0.3","Split a crate only for a process boundary or a contract.",["dr.iface"]],
+/* Workspace */
+["fwo","fwo.key","Open my terminal here","","","v0.5","",[]],
+["fwo","fwo.run","Run panel: saved commands, live logs","","","v0.5","Send a crash log to a chat.",[]],
+["fwo","fwo.term","A real terminal as a canvas window","","","v0.5","Sections then hold chats, Views and terminals.",["cv.tile"]],
+["fwo","fwo.nvim","Neovim in a window","","","v0.5","",["fwo.term"]],
+["fwo","fwo.tree","Worktree view: a card per worktree","","","v0.5","Overlap warning, compare, merge queue.",["br.wt","ch.warn"]],
+["fwo","fwo.graph","Code graph with an impact view","","","idea","A tree-sitter map in SQLite.",[]],
+/* Agents together */
+["fte","fte.msg","Chat-to-chat messages as Views","","","idea","",["vw.win"]],
+["fte","fte.post","Cross-agent post board","","","idea","Local first, with a hop limit. Never an approval path.",[]],
+["fte","fte.iso","Process, port and database isolation per agent","","","idea","The daemon owns the processes, so it can add this.",["ex.pool"]],
+["fte","fte.multi","Multiplayer: git sync, then peer-to-peer","","","idea","No server. Each person runs their own daemon and login.",["da.dag"]],
+["fte","fte.pers","Hermes integration; learning system","","","personal","",[]],
+/* Platforms and launch */
+["fsh","fsh.arch","Arch package 0.1.0","","y","","PKGBUILD, desktop file and icon. Built for this machine's CPU.",["pr.ver"]],
+["fsh","fsh.linux","AppImage, then deb and rpm","","","v0.8","",[]],
+["fsh","fsh.mac","Mac: universal app, notarized","","","v0.8","",[]],
+["fsh","fsh.win","Windows: installer and a named pipe","","","v0.8","The Unix socket needs a named pipe or TCP.",["pr.rpc"]],
+["fsh","fsh.site","Auto-update, download site, docs, LICENSE file","","","v0.8","",[]],
+["fsh","fsh.open","Public open-source launch","","","v1.0","",[]],
+["fsh","fsh.host","Hosted plans and service","","","later","A native harness would change a hard rule and needs an ADR.",[]]
+].map(a => ({ area: a[0], id: a[1], name: a[2], art: a[3], app: a[4], plan: a[5], note: a[6], links: a[7] }));
+
+const CALLS = [
+  ["Hub and Settings call", ["project.*", "collection.*", "inbox.list", "settings.*", "allow_rule.*", "usage.cost"]],
+  ["Canvas calls", ["canvas.get", "canvas.set", "chat.canvas"]],
+  ["Chat and composer call", ["turn.send", "turn.cancel", "turn.resend", "chat.*", "permission.respond", "plan.get", "context.usage", "project.files", "subagent.list"]],
+  ["Views, branches and btw call", ["view.*", "branch.create", "node.*", "aside.*"]]
+];
+const MODULES = ["comm/socket", "features/chat", "btw", "plan", "views", "clear", "mode", "subagents", "files", "usage", "collections", "context", "commands"];
+const VERSIONS = ["v0.2.0", "v0.3", "v0.4", "v0.5", "v0.6", "v0.7", "v0.8", "v1.0", "later", "idea"];
+const PLAN_TEXT = { "v0.2.0": "v0.2.0, the next version", "later": "Later, no version yet", "idea": "Idea. Nothing decided", "UX next": "Stretch item for the UX page", "personal": "Personal, not public" };
+
+/* ---------- derived ---------- */
+const byId = Object.fromEntries(F.map(f => [f.id, f]));
+F.forEach(f => { f.cat = f.area === "sh" ? "shell" : f.art && f.app ? "both" : f.art ? "gap" : f.app ? "app" : "plan"; });
+const rel = {};
+F.forEach(f => f.links.forEach(t => { if (!byId[t]) return; (rel[f.id] ||= new Set()).add(t); (rel[t] ||= new Set()).add(f.id); }));
+const FILTERS = [
+  ["all", "All", () => true],
+  ["art", "In the artifact", f => !!f.art],
+  ["app", "In the dev app", f => !!f.app],
+  ["both", "In both", f => f.cat === "both"],
+  ["gap", "Designed, not ported", f => f.cat === "gap"],
+  ["apponly", "App only", f => f.cat === "app"],
+  ["plan", "Planned", f => f.cat === "plan"]
+];
+const state = { filter: "all", ver: null, sel: null, scale: 1, manual: false };
+
+/* ---------- render ---------- */
+const esc = s => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const artMark = f => f.art === "v0" ? '<span class="m a-v0">v0</span>' : f.art === "ux" ? '<span class="m a-ux">UX</span>' : '<span class="m none">·</span>';
+const appMark = f => f.app === "y" ? '<span class="m r-y">app</span>' : f.app === "p" ? '<span class="m r-p">part</span>' : '<span class="m none">·</span>';
+const row = f => `<li class="f c-${f.cat}" data-id="${f.id}" tabindex="0" role="button">${artMark(f)}${appMark(f)}<span class="nm">${esc(f.name)}</span>${f.plan ? `<span class="ver">${esc(f.plan)}</span>` : ""}</li>`;
+const rows = a => `<ul class="fs">${F.filter(f => f.area === a).map(row).join("")}</ul>`;
+function tally(a) {
+  const fs = F.filter(f => f.area === a), n = k => fs.filter(k).length;
+  if (a === "sh") return "prototype tooling, never ships";
+  const parts = [[n(f => f.app), "in the app"], [n(f => f.cat === "gap"), "designed only"], [n(f => f.cat === "plan"), "planned"]];
+  return parts.filter(p => p[0]).map(p => p[0] + " " + p[1]).join(" · ");
+}
+function card(a, extra = "") {
+  const A = AREAS[a];
+  return `<section class="card${A.plan ? " plan" : ""}" id="a-${a}" data-area="${a}"><header><h3>${A.ext ? `<button type="button" data-ext="${a}" title="Show what this extends">${esc(A.n)}</button>` : esc(A.n)}</h3>${A.tag ? `<span class="tag">${esc(A.tag)}</span>` : ""}</header>`
+    + `<p class="where">${esc(A.w)}</p>${A.cap ? `<p class="cap">${esc(A.cap)}</p>` : ""}${A.ext ? `<p class="cap">Extends ${A.ext.map(e => esc(AREAS[e].n)).join(", ")}.</p>` : ""}<p class="tally">${tally(a)}</p>${extra}${rows(a)}</section>`;
+}
+const col = (id, ...cs) => `<div class="col" id="${id}">${cs.join("")}</div>`;
+const layer = (label, body) => `<div class="layer"><div class="lab">${label}</div><div>${body}</div></div>`;
+
+document.getElementById("layers").innerHTML =
+  layer("<b>Surfaces</b> · artifact prototype → GPUI client",
+    `<div class="cols">${col("c1", card("hub"), card("set"), card("sh"))}${col("c2", card("cv"))}${col("c3", card("ch"), card("co"))}${col("c4", card("vw"), card("br"), card("bt"), card("th"))}</div>`)
+  + layer("<b>Protocol</b>",
+    `<section class="card band" id="a-pr" data-area="pr"><header><h3>${AREAS.pr.n}</h3><span class="tag">dev app only</span></header><p class="where">${AREAS.pr.w} · requests go down, events come back up on the same socket</p>`
+    + `<div class="cells">${CALLS.map(c => `<div><h4>${c[0]}</h4><div class="chips">${c[1].map(m => `<code>${m}</code>`).join("")}</div></div>`).join("")}</div>${rows("pr")}</section>`)
+  + layer("<b>Daemon</b> · dev app only · the artifact fakes it with sample data",
+    `<section class="card strip" id="a-dm"><header><h3>clerse-daemon</h3><span class="tag">never depends on a UI crate</span></header><div class="chips">${MODULES.map(m => `<code>${m}</code>`).join("")}</div></section>`
+    + `<div class="cols">${col("d1", card("ct"))}${col("d2", card("dr"), `<section class="card ext" id="a-cli"><header><h3>claude CLI</h3><span class="tag">external</span></header><p class="where">The official binary, signed in as you. Clerse never reads its credentials.</p></section>`)}${col("d3", card("ex"))}${col("d4", card("da"))}</div>`)
+  + layer("<b>Planned areas</b> · nothing here is built, except the Arch package",
+    `<div class="cols">${col("f1", card("fcu"))}${col("f2", card("fdr"))}${col("f3", card("fau"))}${col("f4", card("fme"))}</div>`
+    + `<div class="cols rowgap">${col("g1", card("fco"))}${col("g2", card("fwo"))}${col("g3", card("fte"))}${col("g4", card("fsh"))}</div>`);
+
+/* summary and controls */
+const n = k => F.filter(k).length;
+document.getElementById("sum").textContent =
+  `${F.length - n(f => f.cat === "shell")} features. ${n(f => f.cat === "both")} are in the artifact and in the app. `
+  + `${n(f => f.cat === "gap")} are designed in the artifact and not ported, ${n(f => f.cat === "gap" && f.art === "ux")} of them on the UX page only. `
+  + `${n(f => f.cat === "app")} exist only in the app. ${n(f => f.cat === "plan")} are planned.`;
+const fbox = document.getElementById("filters"), vbox = document.getElementById("vers");
+FILTERS.forEach(([k, t, fn]) => fbox.insertAdjacentHTML("beforeend", `<button class="seg" type="button" data-f="${k}" aria-pressed="${k === "all"}">${t} <i>${n(fn)}</i></button>`));
+const verOf = f => f.cat === "plan" || f.cat === "gap" ? f.plan.replace("+", "") : "";
+VERSIONS.forEach(v => vbox.insertAdjacentHTML("beforeend", `<button class="seg" type="button" data-v="${v}" aria-pressed="false">${v} <i>${n(f => verOf(f) === v)}</i></button>`));
+
+function applyFilter() {
+  const fn = FILTERS.find(x => x[0] === state.filter)[2];
+  const near = state.sel && byId[state.sel] ? new Set([state.sel, ...(rel[state.sel] || [])]) : null;
+  document.querySelectorAll(".f").forEach(el => {
+    const f = byId[el.dataset.id];
+    const ok = fn(f) && (!state.ver || verOf(f) === state.ver);
+    el.classList.toggle("dim", near ? !near.has(f.id) : !ok);
+    el.classList.toggle("sel", f.id === state.sel);
+    el.classList.toggle("rel", !!near && f.id !== state.sel && near.has(f.id));
+  });
+  fbox.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset.f === state.filter));
+  vbox.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === state.ver));
+}
+
+/* ---------- wires ---------- */
+const stage = document.getElementById("stage"), sizer = document.getElementById("sizer"), vp = document.getElementById("vp");
+const STAGE_W = 1500;
+function box(el) {
+  const r = el.getBoundingClientRect(), s = stage.getBoundingClientRect(), k = state.scale;
+  const l = (r.left - s.left) / k, t = (r.top - s.top) / k, w = r.width / k, h = r.height / k;
+  return { l, t, r: l + w, b: t + h, cx: l + w / 2, cy: t + h / 2 };
+}
+function ortho(pts, rad = 8) {
+  pts = pts.filter((p, i) => !i || Math.abs(p[0] - pts[i - 1][0]) > .5 || Math.abs(p[1] - pts[i - 1][1]) > .5);
+  let d = `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const [px, py] = pts[i - 1], [cx, cy] = pts[i], [nx, ny] = pts[i + 1];
+    const d1 = Math.hypot(cx - px, cy - py), d2 = Math.hypot(nx - cx, ny - cy), r = Math.min(rad, d1 / 2, d2 / 2);
+    d += ` L${(cx - (cx - px) / d1 * r).toFixed(1)},${(cy - (cy - py) / d1 * r).toFixed(1)} Q${cx.toFixed(1)},${cy.toFixed(1)} ${(cx + (nx - cx) / d2 * r).toFixed(1)},${(cy + (ny - cy) / d2 * r).toFixed(1)}`;
+  }
+  const e = pts[pts.length - 1];
+  return d + ` L${e[0].toFixed(1)},${e[1].toFixed(1)}`;
+}
+const last = id => document.getElementById(id).lastElementChild;
+const el = id => document.getElementById(id);
+/* Resting wires. kind "v": bottom of a straight down to the top of b at a's centre (or x of b when "bx").
+   "h": from a's left edge to b's right edge, near the top. up: arrow points back up. both: arrows at both ends. */
+const WIRES = [
+  { a: () => last("c1"), b: () => el("a-pr") },
+  { a: () => last("c2"), b: () => el("a-pr") },
+  { a: () => last("c3"), b: () => el("a-pr") },
+  { a: () => last("c4"), b: () => el("a-pr") },
+  { a: () => el("a-pr"), b: () => el("a-dm"), both: 1, label: "JSON lines over one Unix socket" },
+  { a: () => el("a-dm"), b: () => el("a-ct"), bx: 1, label: "permission.respond" },
+  { a: () => el("a-dm"), b: () => el("a-dr"), bx: 1, up: 1, label: "parsed stream becomes events" },
+  { a: () => el("a-dm"), b: () => el("a-ex"), bx: 1, label: "turn.send takes a slot" },
+  { a: () => el("a-dm"), b: () => el("a-da"), bx: 1, both: 1, label: "every read and write" },
+  { kind: "h", a: () => el("a-ex"), b: () => el("a-dr") },
+  { kind: "h", a: () => el("a-dr"), b: () => el("a-ct") },
+  { a: () => el("a-dr"), b: () => el("a-cli"), both: 1, label: "spawns claude -p · stream-json" },
+  { a: () => el("a-ct"), b: () => el("a-fcu"), soft: 1, label: "capability grants, locked parts" },
+  { a: () => el("a-cli"), b: () => el("a-fdr"), soft: 1, label: "a driver interface" },
+  { a: () => el("a-ex"), b: () => el("a-fau"), soft: 1, label: "the pool caps every run" },
+  { a: () => el("a-da"), b: () => el("a-fme"), soft: 1, label: "an index over the DAG" }
+];
+function drawWires() {
+  let h = "";
+  for (const w of WIRES) {
+    const a = box(w.a()), b = box(w.b());
+    let pts;
+    if (w.kind === "h") { const y = Math.max(a.t, b.t) + 22; pts = [[a.l, y], [b.r + 2, y]]; }
+    else { const x = w.bx ? b.cx : a.cx; pts = [[x, a.b], [x, b.t - 2]]; }
+    if (w.up) pts.reverse();
+    const mk = w.soft ? "ahs" : "ah";
+    h += `<path class="wire${w.soft ? " soft" : ""}" d="${ortho(pts)}" marker-end="url(#${mk})"${w.both ? ` marker-start="url(#${mk})"` : ""}/>`;
+    if (w.label) {
+      const lo = Math.min(pts[0][1], pts[1][1]), hi = Math.max(pts[0][1], pts[1][1]);
+      const y = w.soft ? hi - 14 : (lo + hi) / 2 + 3.5;
+      h += `<text class="wl${w.soft ? " soft" : ""}" x="${(pts[0][0] + 9).toFixed(1)}" y="${y.toFixed(1)}">${esc(w.label)}</text>`;
+    }
+  }
+  el("wg").innerHTML = h;
+}
+function linkPts(a, b) {
+  const G = 28;
+  if (Math.abs(a.cx - b.cx) < 40) { const x = Math.max(a.r, b.r) + G; return [[a.r, a.cy], [x, a.cy], [x, b.cy], [b.r + 3, b.cy]]; }
+  if (b.cx > a.cx) { const x = a.r + G; return [[a.r, a.cy], [x, a.cy], [x, b.cy], [b.l - 3, b.cy]]; }
+  const x = a.l - G; return [[a.l, a.cy], [x, a.cy], [x, b.cy], [b.r + 3, b.cy]];
+}
+function drawHot() {
+  let h = "";
+  document.querySelectorAll(".card.lit").forEach(c => c.classList.remove("lit"));
+  if (state.sel && byId[state.sel]) {
+    const s = document.querySelector(`.f[data-id="${state.sel}"]`);
+    for (const t of rel[state.sel] || []) {
+      const te = document.querySelector(`.f[data-id="${t}"]`);
+      if (s && te) h += `<path class="wire hot" d="${ortho(linkPts(box(s), box(te)))}" marker-end="url(#ahh)"/>`;
+    }
+    if ((byId[state.sel].links || []).includes("ext.cli")) el("a-cli").classList.add("lit");
+  } else if (state.sel && AREAS[state.sel]) {
+    const me = el("a-" + state.sel), a = box(me);
+    me.classList.add("lit");
+    AREAS[state.sel].ext.forEach((e, i) => {
+      const te = el("a-" + e), b = box(te), y = a.t - 14 - i * 5;
+      te.classList.add("lit");
+      h += `<path class="wire hot" d="${ortho([[a.cx + i * 8, a.t], [a.cx + i * 8, y], [b.cx, y], [b.cx, b.b + 3]])}" marker-end="url(#ahh)"/>`;
+    });
+  }
+  el("hg").innerHTML = h;
+}
+function layout() {
+  const k = state.scale;
+  stage.style.transform = `scale(${k})`;
+  sizer.style.width = STAGE_W * k + "px";
+  sizer.style.height = stage.offsetHeight * k + "px";
+  for (const id of ["wires", "hot"]) { el(id).setAttribute("width", STAGE_W); el(id).setAttribute("height", stage.offsetHeight); }
+  drawWires(); drawHot();
+}
+function fit() { state.scale = Math.max(.6, Math.min(1, (vp.clientWidth - 48) / STAGE_W)); layout(); }
+
+/* ---------- detail ---------- */
+const detail = el("detail");
+function showDetail() {
+  const f = byId[state.sel];
+  if (!f) { detail.hidden = true; return; }
+  const art = f.area === "sh" ? "Prototype tooling. It never ships in the app." : f.art === "v0" ? "On the v0 page and the UX page" : f.art === "ux" ? "On the UX page only" : "Not in the artifact";
+  const app = f.app === "y" ? "Built" : f.app === "p" ? "Partly built" : "Not built";
+  const plan = f.plan ? (PLAN_TEXT[f.plan] || f.plan + " in the roadmap sketch") : "";
+  const ls = [...(rel[f.id] || [])].map(id => byId[id]);
+  detail.innerHTML = `<button class="x" type="button" aria-label="Close">×</button><h2>${esc(f.name)}</h2><p class="area">${esc(AREAS[f.area].n)} · ${esc(AREAS[f.area].w)}</p>`
+    + `<dl><dt>Artifact</dt><dd>${artMark(f)} ${art}</dd><dt>Dev app</dt><dd>${appMark(f)} ${app}</dd>${plan ? `<dt>Plan</dt><dd><span class="ver">${esc(f.plan)}</span> ${esc(plan)}</dd>` : ""}</dl>`
+    + (f.note ? `<p>${esc(f.note)}</p>` : "")
+    + (ls.length || f.links.includes("ext.cli") ? `<h4>Connects to</h4><div class="lk">${ls.map(t => `<button type="button" data-go="${t.id}">${esc(t.name)} <span style="color:var(--hint)">· ${esc(AREAS[t.area].n)}</span></button>`).join("")}${f.links.includes("ext.cli") ? `<span style="font-size:12.5px;padding:2px 6px;color:var(--text2)">The external claude CLI</span>` : ""}</div>` : "");
+  detail.hidden = false;
+}
+function select(id, scroll) {
+  state.sel = state.sel === id ? null : id;
+  applyFilter(); drawHot(); showDetail();
+  if (scroll && state.sel) document.querySelector(`.f[data-id="${id}"]`)?.scrollIntoView({ block: "center", inline: "nearest" });
+}
+
+/* ---------- events ---------- */
+document.addEventListener("click", e => {
+  const go = e.target.closest("[data-go]"); if (go) return select(go.dataset.go, true);
+  if (e.target.closest("#detail .x")) { state.sel = null; applyFilter(); drawHot(); return showDetail(); }
+  const ex = e.target.closest("[data-ext]"); if (ex) { state.sel = state.sel === ex.dataset.ext ? null : ex.dataset.ext; applyFilter(); drawHot(); return showDetail(); }
+  const f = e.target.closest(".f"); if (f) return select(f.dataset.id);
+  const fb = e.target.closest("[data-f]"); if (fb) { state.filter = fb.dataset.f; state.sel = null; applyFilter(); drawHot(); return showDetail(); }
+  const vb = e.target.closest("[data-v]"); if (vb) { state.ver = state.ver === vb.dataset.v ? null : vb.dataset.v; state.sel = null; applyFilter(); drawHot(); return showDetail(); }
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && state.sel) { state.sel = null; applyFilter(); drawHot(); showDetail(); }
+  if ((e.key === "Enter" || e.key === " ") && e.target.classList?.contains("f")) { e.preventDefault(); select(e.target.dataset.id); }
+});
+el("zf").addEventListener("click", () => { state.manual = false; fit(); });
+el("zi").addEventListener("click", () => { state.manual = true; state.scale = Math.min(1.4, state.scale + .1); layout(); });
+el("zo").addEventListener("click", () => { state.manual = true; state.scale = Math.max(.4, state.scale - .1); layout(); });
+addEventListener("resize", () => state.manual ? layout() : fit());
+new ResizeObserver(() => layout()).observe(el("layers"));
+applyFilter(); fit();
+document.fonts?.ready.then(() => layout());
+</script>
+</body>
+</html>
