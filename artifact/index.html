@@ -1344,19 +1344,19 @@
     claude: { name: "Claude", b: "#B4473A", e: "#F1E3C8", ec: "#2F221E", wl: "#2F221E", frame: "", glow: "241, 227, 200" },
     codex: { name: "Codex", metal: 1, b: [[0, "#DCD6FF"], [.22, "#8F8AF2"], [.42, "#5552E2"], [.56, "#8C9CF4"], [.74, "#4A4FE6"], [1, "#2A26C8"]], e: "#F5F4FF", ec: "#3B24C8", wd: "#F5F4FF", wl: "#2A12B4", frame: "#1C1F3A", glow: "245, 244, 255" },
     agy: { name: "Antigravity", b: "url(#lgagy)", e: "#EEF4FF", ec: "#3C88FD", wd: "#EEF4FF", wl: "#3C88FD", frame: "#10121E", glow: "238, 244, 255", turn: 1,
-      sw: "conic-gradient(from 90deg,#3F8DFE 0 30%,#7DC370 40%,#D5B135 50%,#F45D43 62%,#C760C8 80%,#3F8DFE)" },
+      sw: "conic-gradient(from 90deg,#3F8DFE 0 48%,#7DC370 56%,#D5B135 63%,#F45D43 72%,#F45D43 86%,#D5B135 91%,#7DC370 95%,#3F8DFE)" },
   };
   /* Antigravity (owner 2026-12-07, take 3): like the real Antigravity arch, the mark is mostly its blue, and the rest is one smooth sweep, not a
-     color per bud. Going round the stem from the bottom (the owner's order): blue -> green -> yellow -> orange-red over the top -> pink-purple at the
-     end bud -> back to blue across the C's opening (no body there, so the loop's join never shows). The sweep is mixed in OKLCH along the hue
+     color per bud. Going round the stem from the bottom (the owner's order): blue -> green -> yellow -> orange-red over the top and the
+     end bud -> back to blue the same way (yellow, green) across the C's opening, so no magenta anywhere (owner 2026-12-18; no body there, so the loop's join never shows). The sweep is mixed in OKLCH along the hue
      (blue -> teal -> green ..., like the real icon), never blue laid over a warm color, which goes gray. Its centre is in the C's hole. SVG has no
      conic gradient, so it is drawn once to a canvas and used as an image pattern. The eye is the blue-white on the dark stages (they are the default) and Antigravity blue on the light wordmark (owner). ponytail: fixed in space, so the launch's 2.6 deg turn doesn't carry the colors. */
   const ok = (L, C, h) => { h *= Math.PI / 180; const A = C * Math.cos(h), B = C * Math.sin(h);   /* OKLCH -> sRGB hex */
     const l = (L + .3963377774 * A + .2158037573 * B) ** 3, m = (L - .1055613458 * A - .0638541728 * B) ** 3, q = (L - .0894841775 * A - 1.291485548 * B) ** 3;
     return "#" + [4.0767416621 * l - 3.3077115913 * m + .2309699292 * q, -1.2684380046 * l + 2.6097574011 * m - .3413193965 * q, -.0041960863 * l - .7034186147 * m + 1.707614701 * q]
       .map(v => { v = Math.min(1, Math.max(0, v)); v = v <= .0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - .055; return Math.round(v * 255).toString(16).padStart(2, "0"); }).join(""); };
-  /* [angle (deg clockwise from +x, 90 = down), L, C, hue unwrapped so it only falls]: blue, green, yellow, orange, red, pink-purple, blue */
-  const SWEEP = [[10, .64, .19, 259], [132, .64, .17, 259], [152, .68, .1, 210], [168, .74, .12, 148], [195, .79, .14, 95], [219, .72, .16, 55], [245, .67, .18, 32], [285, .64, .17, -8], [318, .63, .15, -52], [370, .64, .19, -101]];
+  /* [angle (deg clockwise from +x, 90 = down), L, C, hue unwrapped so it only falls]: blue, green, yellow, orange, red, then yellow and green back to blue (hue need not fall: the mix is linear) */
+  const SWEEP = [[10, .64, .19, 259], [195, .64, .18, 259], [212, .68, .1, 210], [224, .74, .12, 148], [240, .79, .14, 95], [256, .72, .16, 55], [276, .67, .18, 32], [322, .66, .18, 30], [334, .76, .14, 95], [346, .72, .11, 160], [358, .66, .13, 225], [370, .64, .19, 259]];
   const sweep = (px, cx, cy) => { const c = document.createElement("canvas"); c.width = c.height = px; const x = c.getContext("2d"), g = x.createConicGradient(0, cx * px, cy * px);
     for (let a = 0; a <= 360; a += 2) { const t = a < SWEEP[0][0] ? a + 360 : a, i = Math.max(0, SWEEP.findIndex(s => s[0] >= t) - 1), [a0, ...p] = SWEEP[i], [a1, ...n] = SWEEP[i + 1], f = (t - a0) / (a1 - a0);
       g.addColorStop(a / 360, ok(...p.map((v, k) => v + (n[k] - v) * f))); }
