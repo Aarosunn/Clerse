@@ -216,6 +216,8 @@ pub struct Workbench {
     pub(crate) btw: crate::btw::Btw,
     /// The Views list's drawing state (its model flag is `Model::left_popup`).
     pub(crate) views: crate::popups::ViewsPopup,
+    /// The tool panel's drawing state (its model flag is `Model::left_popup`).
+    pub(crate) tools: crate::popups::ToolsPopup,
     pub(crate) radial: crate::popups::radial::Radial,
     /// The folder picker `pick_project` runs off the UI thread (yazi in `$TERMINAL`); tests put
     /// a stub here so no terminal or portal opens.
@@ -471,6 +473,7 @@ impl Workbench {
             focus_note: None,
             btw: Default::default(),
             views: Default::default(),
+            tools: Default::default(),
             radial: Default::default(),
             folder_picker: crate::hub::picker::pick_with_yazi,
             expanded: None,
@@ -555,6 +558,7 @@ impl Render for Workbench {
         self.refresh(cx);
         self.sync_views_popup(cx);
         self.sync_btw_panel();
+        self.sync_tools_panel();
         self.sync_radial(cx);
         // Painted fields rewrite their bounds below; one not drawn this frame keeps no dead
         // rectangle for the shift-pan test.

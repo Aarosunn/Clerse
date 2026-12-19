@@ -36,6 +36,8 @@ pub enum LeftPopup {
     Views,
     /// The btw panel (`+` > btw, `B`, the left radial's clock): one panel, two modes.
     Btw(BtwMode),
+    /// The tool panel of a finished group of reads or searches (a click on its line).
+    Tools,
 }
 
 /// What the btw panel shows (`#side-q`: its `data-hv` attribute).

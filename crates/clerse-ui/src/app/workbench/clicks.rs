@@ -598,23 +598,13 @@ impl Workbench {
             l.send_all(calls);
             return cx.notify();
         }
-        let (set, key) = match c {
-            ToolClick::Group(k) => (&mut l.ui.tools_open, (node, k)),
-            ToolClick::Open(_)
-            | ToolClick::Minimise
-            | ToolClick::Restore
-            | ToolClick::Plan
-            | ToolClick::PinPlan
-            | ToolClick::Window(_)
-            | ToolClick::Retry => {
-                return;
-            }
-        };
-        if !set.remove(&key) {
-            set.insert(key);
+        // A finished group opens its panel (reads, searches) or its diffs (edits), M32; a group
+        // still running shows its rows in place and has nothing to open.
+        if let ToolClick::Group(_) = c
+            && canvas
+        {
+            self.click_group(win, item, node, cx);
         }
-        l.dirty = true;
-        cx.notify();
     }
 
     /// The copy button under message `item` of thread `win`: the message's

@@ -32,13 +32,15 @@ fn open_branch(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestCo
     let mut m = live_model();
     let mut r2 = said(2, Some(1), Role::Assistant, "A clamped field");
     r2.content.tools = vec![edit("src/views/input.rs", 1), edit("src/other.rs", 2)];
+    let mut r4 = said(4, Some(3), Role::Assistant, "Done");
+    r4.content.tools = vec![edit("src/views/input.rs", 4)];
     let mut r6 = said(6, Some(5), Role::Assistant, "Bash 30 s");
     r6.content.tools = vec![edit("src/views/input.rs", 3)];
     let nodes = vec![
         said(1, None, Role::User, "Make the timeout configurable"),
         r2,
         said(3, Some(2), Role::User, "Deny when the timer fires"),
-        said(4, Some(3), Role::Assistant, "Done"),
+        r4,
         said(5, Some(2), Role::User, "Try a table keyed by tool"),
         r6,
     ];
@@ -160,11 +162,24 @@ fn a_file_two_windows_edited_is_warned_about_on_both_sides(cx: &mut TestAppConte
             .is_some(),
         "the mark"
     );
-    // Opened, the row's own amber line shows, and a click on it goes to the other window: its
-    // first node is selected.
-    click_on(cx, sel(format!("tools-1-{group}")));
-    click_on(cx, sel(format!("also-1-{group}-0")));
+    // A lone edit row of the chat says it in amber too, and a click on that line goes to the other
+    // window: its first node is selected (not the row's own click).
+    let lone = wb.read_with(cx, |t, _| {
+        let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
+        let Body::Thread { items, .. } = &w.body else {
+            panic!()
+        };
+        items
+            .iter()
+            .position(|i| matches!(i, Item::Tool(_)))
+            .unwrap()
+    });
+    click_on(cx, sel(format!("also-1-{lone}-0")));
     cx.run_until_parked();
+    assert!(
+        sent(&wb, cx).is_empty(),
+        "the row's own click did not also fire"
+    );
     assert_eq!(
         wb.read_with(cx, |t, _| t.live_ref().unwrap().model.selected),
         Some(5)

@@ -219,6 +219,66 @@ pub fn left_popup(
         .into_any_element()
 }
 
+/// Where a popup hangs while its chat is in full screen (`.tpanel.inside`, `posSide`): over the
+/// chat's own left side, this many design px in from its left edge. Place the element
+/// [`left_popup_inside`] returns at the chat's left edge plus this, and at the top the popup
+/// wants.
+pub const LEFT_POPUP_INSIDE_INSET: f32 = 14.;
+
+/// The left popup over its chat, for a chat in full screen: no room beside it, so it stands
+/// inside, a closed 2 px hairline round it, every corner 18 and no joins. `lit` = the lighter
+/// hairline; `max_h`, `body` and the open animation key `reveal` as in [`left_popup`].
+pub fn left_popup_inside(
+    reveal: impl Into<ElementId>,
+    lit: bool,
+    max_h: Option<f32>,
+    body: impl IntoElement,
+) -> AnyElement {
+    let (pt, pr, pb, pl) = LEFT_POPUP_PAD;
+    let mut panel = div()
+        .relative()
+        .flex_none()
+        .w(u(LEFT_POPUP_W))
+        .flex()
+        .flex_col()
+        .min_h_0()
+        .overflow_hidden()
+        .rounded(u(LEFT_POPUP_RADIUS))
+        .bg(color(LEFT_POPUP_BG))
+        .border(u(POPOUT_LINE_W))
+        .border_color(color(if lit { POPOUT_LINE_FOCUS } else { POPOUT_LINE }))
+        .shadow(vec![BoxShadow {
+            color: color_a(LEFT_POPUP_SHADOW_A),
+            offset: point(px(-10.), px(12.)),
+            blur_radius: px(18.),
+            spread_radius: px(0.),
+        }])
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .min_h_0()
+                .gap(u(LEFT_POPUP_GAP))
+                .pt(u(pt))
+                .pr(u(pr))
+                .pb(u(pb))
+                .pl(u(pl))
+                .child(body),
+        );
+    if let Some(h) = max_h {
+        panel = panel.max_h(u(h));
+    }
+    motion::animate(
+        panel,
+        reveal,
+        motion::dur(LEFT_POPUP_OPEN_MS),
+        move |d, t| d.opacity(t),
+    )
+    .into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

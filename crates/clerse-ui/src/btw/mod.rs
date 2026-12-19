@@ -273,8 +273,7 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // No left popup in full screen (owner plan C12).
-        if self.live_ref().is_none() || self.scene.is_expanded() {
+        if self.live_ref().is_none() {
             return;
         }
         // The box takes the keys in Normal mode: leave the composer first.
@@ -550,7 +549,8 @@ impl Workbench {
                 history_el(&rows, open, empty, on)
             }
         };
-        place(r, ("btw-panel", p.serial), focused, [head, body])
+        let inside = self.scene.expanded.is_some_and(|e| e.win == p.win);
+        place(r, ("btw-panel", p.serial), focused, inside, [head, body])
     }
 
     /// The history over the `canvas-btw` fixture's rows: clicks do nothing.
@@ -561,6 +561,7 @@ impl Workbench {
         place(
             r,
             ("btw-panel", 0),
+            false,
             false,
             [self.head_el(true, Some(&this)), body],
         )
@@ -700,10 +701,14 @@ fn history_el(
 /// The popup shell around `parts` (laid out in `.cside`'s column), hung from chat `r` (world
 /// units): its bottom `BTW_LIFT` above the chat's bottom, growing up; once its top reaches 10 %
 /// of the chat's height it grows down instead (`posSide`), so at full height it is centred.
+///
+/// `inside`: the chat is in full screen and has no room beside it, so the popup stands over its
+/// left side (`.cside.inside`, M47) with a closed outline.
 fn place(
     r: Rect,
     reveal: (&'static str, usize),
     lit: bool,
+    inside: bool,
     parts: impl IntoIterator<Item = AnyElement>,
 ) -> AnyElement {
     let chat = gpui::Bounds::new(gpui::point(r.x, r.y), gpui::size(r.w, r.h));
@@ -726,7 +731,21 @@ fn place(
         .children(parts);
     let shell = div()
         .debug_selector(|| "btw-panel".into())
-        .child(ui::left_popup(reveal, false, lit, Some(max_h), body));
+        .child(if inside {
+            ui::left_popup_inside(reveal, lit, Some(max_h), body)
+        } else {
+            ui::left_popup(reveal, false, lit, Some(max_h), body)
+        });
+    if inside {
+        // No room for joins and shadow to keep: the box rises from the lifted bottom.
+        return at(r.x + ui::LEFT_POPUP_INSIDE_INSET, top)
+            .flex()
+            .flex_col()
+            .justify_end()
+            .min_h(u(bottom - top))
+            .child(shell)
+            .into_any_element();
+    }
     // A column at least as tall as the room between the chat's 10 % line and the lifted bottom,
     // its popup at the bottom: the popup rises from there and pushes the bottom down once taller.
     at(x, top - room_t)

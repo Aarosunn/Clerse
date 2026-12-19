@@ -105,22 +105,36 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
     });
     let group: &'static str = Box::leak(format!("tools-{win}-{}", reply + 1).into_boxed_str());
     let edit: &'static str = Box::leak(format!("tool-{win}-{}-2", reply + 2).into_boxed_str());
+    // M32: a click on the finished group's line opens the tool panel on the chat's left edge,
+    // not rows in place; a row of it opens that tool's file window.
+    sent(&wb, cx);
     click_on(cx, group);
     wb.read_with(cx, |t, _| {
-        assert!(t.live_ref().unwrap().ui.tools_open.contains(&(2, 0)));
+        assert!(t.live_ref().unwrap().model.tools_open());
+        assert!(t.tools.panel.is_some());
     });
-    let row: &'static str = Box::leak(format!("tool-{win}-{}-0", reply + 1).into_boxed_str());
-    // Its rows are drawn now, and a read row opens its file window.
-    sent(&wb, cx);
-    click_on(cx, row);
+    assert!(
+        cx.debug_bounds("tools-panel").is_some(),
+        "the panel is drawn"
+    );
+    assert!(sent(&wb, cx).is_empty(), "opening it is the UI's own");
+    click_on(cx, "tools-row-0");
     let calls = sent(&wb, cx);
     assert!(
         matches!(&calls[..], [Call::ViewCreate { tabs, .. }] if tabs[0].tool_use_id.as_deref() == Some("t0")),
         "{calls:?}"
     );
+    // The same line again closes it, and so does Esc.
     click_on(cx, group);
     wb.read_with(cx, |t, _| {
-        assert!(t.live_ref().unwrap().ui.tools_open.is_empty())
+        assert!(!t.live_ref().unwrap().model.tools_open())
+    });
+    click_on(cx, group);
+    wb.read_with(cx, |t, _| assert!(t.tools.panel.is_some()));
+    cx.simulate_keystrokes("escape");
+    wb.read_with(cx, |t, _| {
+        assert!(t.tools.panel.is_none());
+        assert!(!t.live_ref().unwrap().model.tools_open());
     });
     click_on(cx, edit);
     let calls = sent(&wb, cx);

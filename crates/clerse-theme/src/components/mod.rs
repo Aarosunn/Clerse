@@ -31,6 +31,7 @@ mod sheet;
 mod stack;
 mod suggest;
 mod tab;
+mod tools_panel;
 mod views_panel;
 mod window;
 
@@ -63,6 +64,7 @@ pub use sheet::*;
 pub use stack::*;
 pub use suggest::*;
 pub use tab::*;
+pub use tools_panel::*;
 pub use views_panel::*;
 pub use window::*;
 

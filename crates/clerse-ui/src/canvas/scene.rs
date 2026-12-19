@@ -552,7 +552,7 @@ pub struct ToolGroup {
     pub state: ToolState,
     /// The uses themselves, shown under the line when it is opened.
     pub rows: Vec<ToolRow>,
-    /// Opened by a click (view state: `UiState::tools_open`).
+    /// Its rows show under the line: while the group still runs. A finished group opens a panel.
     pub open: bool,
     /// What the amber mark on an edit group's line says: a file in it was also edited elsewhere.
     pub warn: Option<String>,

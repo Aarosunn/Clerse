@@ -492,6 +492,16 @@ impl Model {
         }
     }
 
+    /// The tool panel is the open left popup.
+    pub fn tools_open(&self) -> bool {
+        self.left_popup == Some(LeftPopup::Tools)
+    }
+
+    /// Open the tool panel (the other left popups give way).
+    pub fn open_tools(&mut self) {
+        self.left_popup = Some(LeftPopup::Tools);
+    }
+
     /// Close whichever left popup is open (Esc, its x, another popup taking the spot).
     pub fn close_left_popup(&mut self) {
         self.left_popup = None;

@@ -506,6 +506,7 @@ impl Workbench {
     ) -> AnyElement {
         let mut items = self.radial_items(cx);
         items.extend(self.btw_items(rects, window, cx));
+        items.extend(self.tools_items(rects, cx));
         if items.is_empty() {
             return gpui::div().into_any_element();
         }
@@ -1156,36 +1157,46 @@ mod tests {
         }
     }
 
-    /// C28 (artifact `ok()`: `!box.before`, IX 3218; owner plan C12 for the left popups): in
-    /// full screen no fan opens, and neither left popup (btw panel, Views list) opens from its
-    /// key; put back, both keys work again.
+    /// C28, M47 (artifact `ok()`: `!box.before`, IX 3218; `posSide`): in full screen no fan
+    /// opens and the Views list stays shut, but the btw panel opens from its key and stands inside
+    /// the chat, over its left side; put back, the Views list opens again.
     #[gpui::test]
-    fn no_left_popup_opens_while_a_chat_is_expanded(cx: &mut TestAppContext) {
+    fn the_btw_panel_opens_inside_an_expanded_chat_and_the_views_list_stays_shut(
+        cx: &mut TestAppContext,
+    ) {
         let (wb, cx) = open(cx);
         wb.update_in(cx, |t, w, cx| t.toggle_expand(1, w, cx));
         redraw(cx);
         cx.simulate_keystrokes("B");
         redraw(cx);
-        assert!(cx.debug_bounds("btw-panel").is_none(), "no btw panel");
-        let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
-        assert!(!status.starts_with("btw"), "no btw status: {status}");
-        cx.simulate_keystrokes("escape a");
+        let panel = cx.debug_bounds("btw-panel").expect("the btw panel opens");
+        let chat = cx.debug_bounds("win-1").expect("the expanded chat");
+        assert!(
+            panel.origin.x >= chat.origin.x
+                && panel.origin.x + panel.size.width <= chat.origin.x + chat.size.width,
+            "inside the chat: {panel:?} in {chat:?}"
+        );
+        assert!(
+            wb.update_in(cx, |t, w, cx| t.btw_focused(w, cx)),
+            "its box has the keys"
+        );
+        cx.simulate_keystrokes("escape");
+        redraw(cx);
+        assert!(
+            wb.read_with(cx, |t, _| t.btw.panel.is_none()),
+            "Esc closes it"
+        );
+        cx.simulate_keystrokes("a");
         redraw(cx);
         assert!(cx.debug_bounds("views-panel").is_none(), "no Views list");
         assert!(wb.read_with(cx, |t, _| t.views_owner().is_none()));
         wb.update_in(cx, |t, w, cx| t.toggle_expand(1, w, cx));
         redraw(cx);
-        cx.simulate_keystrokes("B");
-        redraw(cx);
-        assert!(
-            cx.debug_bounds("btw-panel").is_some(),
-            "put back: the btw panel opens"
-        );
-        cx.simulate_keystrokes("escape a");
+        cx.simulate_keystrokes("a");
         redraw(cx);
         assert!(
             cx.debug_bounds("views-panel").is_some(),
-            "and the Views list"
+            "put back: the Views list opens"
         );
     }
 

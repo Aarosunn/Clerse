@@ -539,9 +539,9 @@ fn reads_in_a_row_fold_into_one_line_and_keep_item_indices_right() {
     }
     assert_eq!(d.node_of_item[&(1, 6)], 4);
 
-    // Opened by view state; a row's time is the daemon's (finished_at - started_at).
-    let mut ui = UiState::default();
-    ui.tools_open.insert((4, 0));
+    // A finished group draws no rows under its line (its click opens a panel); a row's time is
+    // the daemon's (finished_at - started_at).
+    let ui = UiState::default();
     let mut m = m;
     let read = m
         .nodes
@@ -555,7 +555,7 @@ fn reads_in_a_row_fold_into_one_line_and_keep_item_indices_right() {
     let Item::ToolGroup(g) = &items(&d, 1)[4] else {
         panic!()
     };
-    assert!(g.open);
+    assert!(!g.open);
     assert_eq!(
         g.rows[0].time.as_deref(),
         Some("1.2s"),

@@ -24,6 +24,7 @@ mod items;
 mod jump;
 mod new_canvas;
 mod notes;
+mod panels;
 mod rail;
 mod rename;
 mod requests;

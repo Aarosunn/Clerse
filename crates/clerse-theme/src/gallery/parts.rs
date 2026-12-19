@@ -133,6 +133,73 @@ fn btw_list_demo(chat: R) -> Div {
     )
 }
 
+/// The tool panel (three reads) on the chat's left edge, and the same panel inside a chat in
+/// full screen.
+fn tools_panel_demo(chat: R) -> Div {
+    let c = Bounds::new(point(chat.0, chat.1), size(chat.2, chat.3));
+    let (top, max_h) = left_popup_place(c);
+    let o = left_popup_origin(left_popup_rect(c, top, 0.));
+    let row = |kind: &str, target: &str, time: &str| ToolsRow {
+        kind: s(kind),
+        target: s(target),
+        time: Some(s(time)),
+    };
+    let rows = || {
+        vec![
+            row(
+                "Read",
+                "crates/clerse-daemon/src/control/permissions.rs",
+                "0.4s",
+            ),
+            row("Search", "per_tool", "0.2s"),
+            row("Read", "crates/clerse-ui/src/state/settings.rs", "0.3s"),
+        ]
+    };
+    let body = tools_list(
+        rows(),
+        Some(1),
+        std::rc::Rc::new(|_, _, _| {}),
+        std::rc::Rc::new(|_, _| {}),
+    );
+    div().absolute().size_full().child(mock_window(chat)).child(
+        div().absolute().left(u(o.x)).top(u(o.y)).child(left_popup(
+            "gallery-tools-panel",
+            false,
+            true,
+            Some(max_h),
+            body,
+        )),
+    )
+}
+
+/// The tool panel over a chat in full screen: inside it, 14 px from its left edge.
+fn tools_panel_inside_demo(chat: R) -> Div {
+    let c = Bounds::new(point(chat.0, chat.1), size(chat.2, chat.3));
+    let (top, max_h) = left_popup_place(c);
+    let body = tools_list(
+        vec![ToolsRow {
+            kind: s("Read"),
+            target: s("src/settings.rs"),
+            time: Some(s("0.3s")),
+        }],
+        None,
+        std::rc::Rc::new(|_, _, _| {}),
+        std::rc::Rc::new(|_, _| {}),
+    );
+    div().absolute().size_full().child(mock_window(chat)).child(
+        div()
+            .absolute()
+            .left(u(chat.0 + LEFT_POPUP_INSIDE_INSET))
+            .top(u(top))
+            .child(left_popup_inside(
+                "gallery-tools-inside",
+                true,
+                Some(max_h),
+                body,
+            )),
+    )
+}
+
 /// Both arc fans open on a chat at `chat` (design px): right = New branch + children (with a
 /// count), left = btw history (hot count) + Views (lit).
 fn fan_demo(chat: R) -> Div {
@@ -420,6 +487,9 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((40., 60., 400., 16.)).child(caption("left popup shell (Views list rows)")))
         .child(left_popup_demo((400., 90., 160., 400.)))
         .child(btw_list_demo((40., 560., 160., 300.)))
+        .child(at((820., 980., 700., 16.)).child(caption("tool panel: beside the chat, and inside it in full screen")))
+        .child(tools_panel_demo((1100., 1000., 100., 190.)))
+        .child(tools_panel_inside_demo((1240., 1000., 320., 190.)))
         .child(at((640., 60., 400., 16.)).child(caption("arc fan radials (left lit + hot badge)")))
         .child(fan_demo((760., 120., 200., 300.)))
         .child(at((1100., 60., 440., 16.)).child(caption("suggestion list out of the composer (/ menu)")))

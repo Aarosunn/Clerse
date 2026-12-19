@@ -45,8 +45,6 @@ pub struct UiState {
     pub zoom_percent: u32,
     /// Last known usage per thread head, from live `result` events.
     pub context_tokens: HashMap<NodeId, u64>,
-    /// Summary lines opened with a click: (assistant node, index of its first tool use).
-    pub tools_open: BTreeSet<(NodeId, usize)>,
     /// Every finished tool line in every chat folded to one chip per reply.
     pub tools_min: bool,
     /// Plan cards the user dismissed, by the reply that carries the list. ponytail: a newer list

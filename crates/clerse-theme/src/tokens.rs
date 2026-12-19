@@ -501,6 +501,8 @@ pub const VIEWS_ROW_TEXT: f32 = 13.5;
 pub const LEFT_POPUP_X_HOVER: u32 = 0x2E2927;
 /// A left popup's head tag (`.cside-tag`: 700 15px).
 pub const TYPE_LEFT_POPUP_TAG: f32 = 15.;
+/// The tool panel's rows (`.tp-item`: 12.5 px mono).
+pub const TYPE_TOOL_PANEL: f32 = 12.5;
 /// Narrower than this (canvas px) a View's diff stacks its rows instead of side by side.
 pub const VIEW_DIFF_STACK_W: f32 = 520.;
 

@@ -186,7 +186,7 @@ pub(super) fn tool_items(
         _ => {
             let (rows, tools): (Vec<_>, Vec<_>) = std::mem::take(run).into_iter().unzip();
             let mut g = tool_group(rows, &tools);
-            g.open = ui.tools_open.contains(&(n.id, g.rows[0].index));
+            g.open = g.state.busy();
             items.push(Item::ToolGroup(g));
         }
     };
