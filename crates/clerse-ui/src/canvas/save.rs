@@ -100,6 +100,7 @@ impl Workbench {
                 .collect();
         let saved = l.model.layout.clone().unwrap_or_default();
         let fresh = CanvasLayout {
+            sections: vec![],
             camera: saved.camera,
             windows: vec![],
         };

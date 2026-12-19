@@ -350,6 +350,7 @@ fn a_branch_with_no_saved_spot_follows_its_parent_and_a_saved_spot_wins() {
     );
     // The chat saved elsewhere: its branches open at its drawn corner.
     m.layout = Some(CanvasLayout {
+        sections: vec![],
         camera: None,
         windows: vec![at(WindowKind::Chat, 1, 40., 50.)],
     });
@@ -358,6 +359,7 @@ fn a_branch_with_no_saved_spot_follows_its_parent_and_a_saved_spot_wins() {
     assert_eq!(xy(r(&d, 7)), corner(r(&d, 5)));
     // Branch 5 saved far away: its spot wins, its sub-branch follows it, its sibling stays.
     m.layout = Some(CanvasLayout {
+        sections: vec![],
         camera: None,
         windows: vec![at(WindowKind::Branch, 5, 3000., 100.)],
     });
@@ -961,6 +963,7 @@ fn a_chat_keeps_the_size_it_was_made_with_and_a_stored_size_wins() {
     assert_eq!(ui.chat_size[&10], (500., 400.));
     // A size the user stored (`canvas.set` w/h) wins over the kept one.
     m.layout = Some(clerse_protocol::CanvasLayout {
+        sections: vec![],
         camera: None,
         windows: vec![clerse_protocol::WindowPlacement {
             kind: clerse_protocol::WindowKind::Chat,

@@ -870,6 +870,7 @@ mod tests {
         let nodes = vec![node(1, None, Role::User), node(5, Some(1), Role::User)];
         m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
         let layout = CanvasLayout {
+            sections: vec![],
             camera: None,
             windows: vec![WindowPlacement {
                 kind: WindowKind::Chat,

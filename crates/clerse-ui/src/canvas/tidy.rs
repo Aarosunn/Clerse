@@ -391,6 +391,7 @@ mod tests {
             h: 0.,
         };
         let before = CanvasLayout {
+            sections: vec![],
             camera: None,
             windows: vec![
                 spot(WindowKind::Chat, 1, 0., 0.),
