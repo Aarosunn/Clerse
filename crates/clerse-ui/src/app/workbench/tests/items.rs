@@ -83,6 +83,7 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
             &wb,
             cx,
             ev(Event::ToolResult {
+                patch: vec![],
                 node_id: 2,
                 tool_use_id: id.into(),
                 content: "ok".into(),

@@ -835,6 +835,7 @@ impl Model {
                 content,
                 is_error,
                 finished_at,
+                patch,
             } => {
                 let tool = self
                     .node_mut(node_id)
@@ -843,6 +844,7 @@ impl Model {
                     t.result = Some(content);
                     t.is_error = is_error;
                     t.finished_at = finished_at;
+                    t.patch = patch;
                 }
             }
             Event::ControlRequest(req) => {

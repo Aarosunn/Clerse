@@ -9,11 +9,15 @@ pub enum DiffKind {
     Context,
     Added,
     Removed,
+    /// The "n unchanged lines" row between two hunks (UX page `.dv-sep`).
+    Gap,
 }
 
 /// A numbered diff line.
 pub struct DiffLine {
     pub n: u32,
+    /// A context line's number in the new file, where it differs from `n`.
+    pub new_n: Option<u32>,
     pub text: SharedString,
     pub kind: DiffKind,
 }
@@ -21,6 +25,7 @@ pub struct DiffLine {
 pub fn diff_line(n: u32, text: impl Into<SharedString>, kind: DiffKind) -> DiffLine {
     DiffLine {
         n,
+        new_n: None,
         text: text.into(),
         kind,
     }
@@ -30,6 +35,7 @@ pub fn diff_line(n: u32, text: impl Into<SharedString>, kind: DiffKind) -> DiffL
 fn diff_line_row(l: DiffLine, pl: f32, num_w: f32, gap: f32) -> Div {
     let (bg, c) = match l.kind {
         DiffKind::Context => (None, TEXT_SECONDARY),
+        DiffKind::Gap => (Some(DIFF_GAP_BG), DIFF_GAP_INK),
         DiffKind::Added => (Some(DIFF_ADDED_BG), SUCCESS),
         DiffKind::Removed => (Some(DIFF_REMOVED_BG), DANGER),
     };
@@ -196,13 +202,30 @@ pub fn pair_rows(rows: Vec<DiffLine>) -> Vec<Pair> {
             DiffKind::Added => add.push(l),
             DiffKind::Context => {
                 flush(&mut out, &mut del, &mut add);
-                let r = diff_line(l.n, l.text.clone(), DiffKind::Context);
+                let n = l.new_n.unwrap_or(l.n);
+                let r = diff_line(n, l.text.clone(), DiffKind::Context);
                 out.push((Some(l), Some(r)));
+            }
+            DiffKind::Gap => {
+                flush(&mut out, &mut del, &mut add);
+                out.push((Some(l), None));
             }
         }
     }
     flush(&mut out, &mut del, &mut add);
     out
+}
+
+/// The separator row between two hunks.
+fn diff_gap(text: SharedString) -> Div {
+    mono(TYPE_MONO_DIFF, DIFF_GAP_INK)
+        .w_full()
+        .flex_none()
+        .my(u(6.))
+        .px(u(14.))
+        .py(u(3.))
+        .bg(color(DIFF_GAP_BG))
+        .child(text)
 }
 
 /// One half of a split row: number column (right-aligned, fills its 40 px), then the code; a
@@ -220,6 +243,7 @@ fn diff_half(l: Option<DiffLine>) -> Div {
     };
     let (bg, c) = match l.kind {
         DiffKind::Context => (None, TEXT_SECONDARY),
+        DiffKind::Gap => (Some(DIFF_GAP_BG), DIFF_GAP_INK),
         DiffKind::Added => (Some(DIFF_ADDED_BG), SUCCESS),
         DiffKind::Removed => (Some(DIFF_REMOVED_BG), DANGER),
     };
@@ -249,6 +273,9 @@ pub fn diff_split(rows: Vec<DiffLine>) -> Vec<Div> {
     pair_rows(rows)
         .into_iter()
         .map(|(l, r)| {
+            if let Some(gap) = l.as_ref().filter(|l| l.kind == DiffKind::Gap) {
+                return diff_gap(gap.text.clone());
+            }
             div()
                 .w_full()
                 .h(u(20.))
@@ -264,6 +291,9 @@ pub fn diff_split(rows: Vec<DiffLine>) -> Vec<Div> {
 pub fn diff_stacked(rows: Vec<DiffLine>) -> Vec<Div> {
     rows.into_iter()
         .map(|l| {
+            if l.kind == DiffKind::Gap {
+                return diff_gap(l.text);
+            }
             div()
                 .w_full()
                 .h(u(20.))

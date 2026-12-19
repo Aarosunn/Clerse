@@ -651,8 +651,12 @@ fn diff_lines(v: &[crate::canvas::scene::DiffLine]) -> Vec<ui::DiffLine> {
                 DiffKind::Added => ui::DiffKind::Added,
                 DiffKind::Removed => ui::DiffKind::Removed,
                 DiffKind::Context => ui::DiffKind::Context,
+                DiffKind::Gap => ui::DiffKind::Gap,
             };
-            ui::diff_line(l.number, l.text.clone(), k)
+            ui::DiffLine {
+                new_n: l.new_number,
+                ..ui::diff_line(l.number, l.text.clone(), k)
+            }
         })
         .collect()
 }
@@ -708,9 +712,9 @@ fn item_gap(big: bool) -> f32 {
     if big { 17. } else { 12. }
 }
 
-mod bar;
 mod about;
 mod actions;
+mod bar;
 mod body;
 mod draw;
 mod note;

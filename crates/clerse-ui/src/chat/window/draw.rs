@@ -324,7 +324,9 @@ impl ThreadWindow {
             .into_iter()
             .map(move |(z, h)| h.debug_selector(move || format!("resize-{id}-{z:?}")))
         });
-        let (bar, follow) = self.pill_bar(rect.h / win_scale, zoom * win_scale, window, cx).unzip();
+        let (bar, follow) = self
+            .pill_bar(rect.h / win_scale, zoom * win_scale, window, cx)
+            .unzip();
         if let Some(bar) = bar {
             frame = frame.floating_scroll_v(bar);
         }

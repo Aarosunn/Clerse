@@ -1214,7 +1214,9 @@ impl Turn {
                 tool_use_id,
                 content,
                 is_error,
+                patch,
             } => {
+                let patch = if is_error { vec![] } else { patch };
                 let now = now_ms();
                 let mut finished_at = Some(now);
                 let mut task_tool = None;
@@ -1230,6 +1232,7 @@ impl Turn {
                     finished_at = Some(done);
                     t.result = Some(content.clone());
                     t.is_error = is_error;
+                    t.patch = patch.clone();
                     t.finished_at = finished_at;
                     task_tool = t.name.starts_with("Task").then(|| t.clone());
                 }
@@ -1240,6 +1243,7 @@ impl Turn {
                     content,
                     is_error,
                     finished_at,
+                    patch,
                 });
                 crate::features::subagents::on_spawn_tool_result(
                     &self.app,

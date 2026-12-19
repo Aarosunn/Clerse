@@ -451,9 +451,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         .flat_map(|((root, ..), (main, branches))| {
             (main.iter().chain(branches)).map(|w| (w.id, *root))
         })
-        .chain(
-            (views.iter()).map(|(v, ci)| (viewer::view_win(v.id), chats[*ci].0)),
-        )
+        .chain((views.iter()).map(|(v, ci)| (viewer::view_win(v.id), chats[*ci].0)))
         .collect();
     for (ci, ((root, _, branches), (main, bw))) in chats.iter().zip(chat_w).enumerate() {
         let own: Vec<usize> = (0..views.len()).filter(|&i| views[i].1 == ci).collect();

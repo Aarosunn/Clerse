@@ -1,9 +1,9 @@
 //! Windows: the folder-tab window frame, its controls and scrollbar.
 
 use super::*;
-use gpui::prelude::FluentBuilder;
 use crate::icons::{Icon, icon};
 use crate::shapes::{self, FadeEdge};
+use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, MouseButton,
     MouseDownEvent, ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled,
@@ -77,9 +77,8 @@ pub(super) fn controls(
         ..
     } = look;
     let btn = |i: Icon, name: &'static str, h: &Option<ClickHandler>| -> AnyElement {
-        let b = div().child(
-            icon(i, u(isz), color(ink)).group_hover(name, |s| s.text_color(color(TEXT))),
-        );
+        let b = div()
+            .child(icon(i, u(isz), color(ink)).group_hover(name, |s| s.text_color(color(TEXT))));
         match (id, h) {
             (Some(win), Some(h)) => {
                 let h = h.clone();

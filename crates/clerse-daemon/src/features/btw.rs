@@ -657,6 +657,7 @@ async fn run_aside_attempt(
                             tool_use_id,
                             content,
                             is_error,
+                            patch: _,
                         } => sink.on_tool_result(&tool_use_id, content, is_error),
                         // No approval is ever given to an aside: nothing reaches the bridge.
                         CliEvent::CanUseTool(a) => {

@@ -416,8 +416,8 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                     ui::section_frame(s.label.clone(), t.state, (rect.w, rect.h))
                         .gutters(gutters)
                         .map(|f| {
-                            let renamed = (views.section_field)
-                                .take_if(|(chat, ..)| *chat == t.chat);
+                            let renamed =
+                                (views.section_field).take_if(|(chat, ..)| *chat == t.chat);
                             match renamed {
                                 Some((_, field, width)) => f.title_field(field, width),
                                 None => f,

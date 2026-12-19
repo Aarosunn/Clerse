@@ -789,7 +789,9 @@ fn a_chat_windows_pill_drags_the_list_and_its_track_pages(cx: &mut TestAppContex
     let offset = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, cx| t.windows[&1].read(cx).scroll.offset().y)
     };
-    let thumb = cx.debug_bounds("cwsb-v-1-thumb").expect("the list overflows");
+    let thumb = cx
+        .debug_bounds("cwsb-v-1-thumb")
+        .expect("the list overflows");
     let (from, none) = (thumb.center(), Modifiers::default());
     let start = offset(&wb, cx);
     cx.simulate_mouse_down(from, MouseButton::Left, none);

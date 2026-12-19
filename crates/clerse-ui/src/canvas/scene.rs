@@ -423,6 +423,8 @@ impl From<std::sync::Arc<[u8]>> for ImageBytes {
 #[derive(Debug, Clone, PartialEq)]
 pub struct DiffLine {
     pub number: u32,
+    /// A context line's number in the new file, where it differs from `number` (the old one).
+    pub new_number: Option<u32>,
     pub text: String,
     pub kind: DiffKind,
 }
@@ -459,6 +461,8 @@ pub enum DiffKind {
     Added,
     Removed,
     Context,
+    /// The "n unchanged lines" row between two hunks; only `text` is shown.
+    Gap,
 }
 
 /// One entry in a thread.

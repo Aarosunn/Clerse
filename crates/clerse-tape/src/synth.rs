@@ -335,6 +335,7 @@ pub fn synth(n_deltas: usize, threads: usize, gap_ms: u64) -> Tape {
                 tool_use_id: tool_id.clone(),
                 content: tool.result.clone().unwrap_or_default(),
                 is_error: false,
+                patch: vec![],
                 finished_at: None,
             });
             b.t += gap_ms;

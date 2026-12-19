@@ -321,6 +321,9 @@ pub const DIM_OPACITY: f32 = 0.55;
 /// A window of a chat that is not the selected one is recoloured to clay (UX page `.dim`): its tab
 /// fill is `FRAME` (`--mute`), its words `CLAY_INK` (`--mute-ink`), its body border
 /// `CLAY_HAIRLINE` and its controls `CLAY_CONTROL`.
+/// A diff's "n unchanged lines" row (UX page `.dv-sep`).
+pub const DIFF_GAP_INK: u32 = 0x6E6B67;
+pub const DIFF_GAP_BG: u32 = 0x1E1D1C;
 pub const CLAY_INK: u32 = 0x8F8076;
 pub const CLAY_HAIRLINE: u32 = 0x2F2824;
 pub const CLAY_CONTROL: u32 = 0x57524E;

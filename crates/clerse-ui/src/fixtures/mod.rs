@@ -1419,6 +1419,7 @@ fn folded(
 
 fn dl(number: u32, text: &str, kind: DiffKind) -> DiffLine {
     DiffLine {
+        new_number: None,
         number,
         text: text.into(),
         kind,

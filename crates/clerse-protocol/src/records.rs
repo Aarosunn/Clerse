@@ -703,6 +703,20 @@ pub struct ToolCall {
     /// Claude allow rules covered it), and for rows older than the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission: Option<ToolPermission>,
+    /// An edit's hunks with their places in the file, from the CLI's `structuredPatch`. Empty for
+    /// other tools, a new file, a failed edit, and a patch too large to keep.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub patch: Vec<PatchHunk>,
+}
+
+/// One hunk of an edit.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct PatchHunk {
+    /// The hunk's first line in the old file, and in the new one (1-based).
+    pub old_start: u32,
+    pub new_start: u32,
+    /// Unified-diff lines: ` ` (both sides), `-` or `+`, then the text.
+    pub lines: Vec<String>,
 }
 
 /// What happened to a tool's approval request.
