@@ -33,6 +33,9 @@ TWO ORCHESTRATOR PROCESSES EXIST: the owner's interactive terminal session (pid 
 - parity list: docs/plans/parity.md, 204 rows (61 done, 46 part, 38 part?, 48 missing, 11 differs)
 - L1a (Neon), e08e82d, P7 P8 P9 P10 P12 P13 P14 P15 P18. Gate: 1426 passed, 13 skipped.
 - L3a (Helium), 2e2846a, M14 M16 M18 M19 M24(row only) M34 M35 M37(part) M40 M46; left helpers without wiring for M9 M36 M38 M60 M61 M63 M68 M70 (redone in L3b). Gate: 1085 passed.
+- OPT-C (claude2 Sonnet), 4adc513, 15:07: daemon idle 11.25 -> 7.4 MB, turn CPU 33 -> 10 ms, 21 -> 3 threads, no event row per streamed token (ADR 0021: check its crash guarantee in the final review), daemon built with opt-level s. UI start-up: remaining time is inside gpui. Gate: 1481 passed, 13 skipped.
+- OPT-B (Opus), c023613, 14:58: stream CPU per frame 26.7 -> 13.8 ms (fast profile, noisy machine), long replies built near the view, coalesced deltas, node index, off-screen sections culled. Left: tiles-20 pan lays out every visible window (about 35% of the frame). Gate: 1184 passed.
+- OPT part 1 (claude2 Opus), 7b96fe2 and REAL (Neon), f55e4d9: see Numbers MID and target-port-run/run3/real/results.md.
 - E2E (interactive session's Sonnet subagent), df89593, merged 10:34: scripts/e2e-fake.sh rewritten for sections / cards / versions (97 checks, 56 shots, green twice in the lane), wtype last-key drop fixed in scripts/lib/drive.sh. No product bug found: every failure was the script driving old UI; typing + Enter sends in the live app. Steps added: dock a branch, hide a reply, Add drawer, fold section, tile drags. NOT re-run on main after the CLEAN/FIX/LEFT merges: fullsuite p4 must show E2E_OK. The interactive session has now ended its part and starts nothing else.
 - CLEAN-ui (claude2 Sonnet), 8c58104: dead code out, renames (views_window, window_moves, loose card, drag_ghost), file splits, splash test on an injected clock. Gate: 1167 passed.
 - FIX (Neon), c9209e4: 18 sheet mismatches fixed (sheet now 39 matches, 0 mismatches), S7 fade out, C38. Gate: 1175 passed.
@@ -96,6 +99,8 @@ Targets: UI RSS one fifth (about 57-67 MB), 2.5x faster (frame and start-up).
 
 ## Agent efficiency notes
 (what was cut from briefs and why)
+- The release profile is fat LTO + 1 codegen unit: a measuring rebuild costs 10-35 min. Optimise lanes must measure with CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_INCREMENTAL=true (1-2 min); only the orchestrator's final table uses the true profile.
+- The gate now skips the build when a merge has no crate change (a docs merge cost a 30-minute cold build).
 - Neon at `-high` drains the agy 5-hour window about 4x faster than `-medium` (three high jobs: 52% in 45 min, no commit). Use neon-medium for builders; keep -high for one short read-only review at a time.
 - Trial L1a: Helium 6.4 min, 1 commit, 908 lines, attempt.promote only clears resend_of. Neon 22 min, 8 commits, 1319 lines, handles promoting attempt 1. Neon kept for agy builds (quality first); Helium's wt-5 result dropped. Helium stays on the L3a batch it already started.
 - This session's 5-hour window was at 67% at 02:40: orchestrator reads stats and tails only, never full diffs.
