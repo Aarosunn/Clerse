@@ -261,11 +261,33 @@ pub fn permission_card(
     permission_card_with(title, command, time_left, buttons, preview)
 }
 
+/// Whether a permission card's countdown is urgent (red at 10 s or less, M34).
+pub fn perm_timeout_soon(seconds_left: u32) -> bool {
+    seconds_left <= 10
+}
+
+/// The permission card's countdown label (M34, artifact `times out in Ns`).
+pub fn perm_timeout_label(seconds_left: u32) -> String {
+    format!("times out in {seconds_left}s")
+}
+
 /// [`permission_card`] with the caller's own option buttons (the canvas card's can be clicked).
 pub fn permission_card_with(
     title: &str,
     command: &str,
     time_left: &str,
+    buttons: Vec<AnyElement>,
+    preview: Option<AnyElement>,
+) -> Div {
+    permission_card_with_soon(title, command, time_left, false, buttons, preview)
+}
+
+/// [`permission_card_with`] with an urgent flag that colours the countdown red (M34).
+pub fn permission_card_with_soon(
+    title: &str,
+    command: &str,
+    time_left: &str,
+    soon: bool,
     buttons: Vec<AnyElement>,
     preview: Option<AnyElement>,
 ) -> Div {
@@ -291,7 +313,7 @@ pub fn permission_card_with(
                         .child(SharedString::from(title.to_string())),
                 )
                 .child(
-                    mono(TYPE_MONO_CODE, ACCENT_TEXT)
+                    mono(TYPE_MONO_CODE, if soon { DANGER } else { TEXT_HINT })
                         .child(SharedString::from(time_left.to_string())),
                 ),
         )

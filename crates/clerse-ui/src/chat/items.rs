@@ -252,16 +252,20 @@ pub fn perm_preview(p: &crate::canvas::scene::PermissionCard) -> Option<AnyEleme
     })
 }
 
-/// The key a click on option `o` of card `p` stands for. Only the four decisions of a
-/// permission card (the one that offers `y`): a question card's options stay keys-only.
+/// The key a click on option `o` of card `p` stands for: permission card decisions (`y`, `a`, `n`,
+/// `d`, `r` for commands) and question card options (`1`..`9`, `n`).
 pub(super) fn decision_key(
     p: &crate::canvas::scene::PermissionCard,
     o: &crate::canvas::scene::PermOption,
 ) -> Option<&'static str> {
     let decisions = p.options.iter().any(|o| o.key == "y");
-    ["y", "a", "n", "d"]
-        .into_iter()
-        .find(|k| decisions && *k == o.key)
+    if decisions {
+        ["y", "a", "n", "d", "r"].into_iter().find(|k| *k == o.key)
+    } else {
+        ["1", "2", "3", "4", "5", "6", "7", "8", "9", "n"]
+            .into_iter()
+            .find(|k| *k == o.key)
+    }
 }
 
 /// The theme's composer click, minus sending, in `ui_state` terms.

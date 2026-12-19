@@ -771,5 +771,6 @@ mod windows;
 use attempts::AttemptGroups;
 pub use attempts::{AttemptPick, FLIP_REFUSED};
 pub use format::*;
+pub use items::also_edited_in;
 pub(crate) use items::*;
 pub(crate) use windows::*;

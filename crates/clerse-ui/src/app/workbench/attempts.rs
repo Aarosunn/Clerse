@@ -4,15 +4,17 @@
 
 use super::*;
 use crate::chat::note_editor::{NoteEditor, NoteEvent};
-use crate::chat::window::message_field;
-use clerse_theme::components::{AttemptsHit, EditEnd};
+use crate::chat::window::{branch_message_field, message_field};
+use clerse_theme::components::{AttemptsHit, EditEnd, EditMode};
 
-/// A message being edited in place: its window and node, what it said, and its editor. The item
-/// it stands at is looked up per sync (items before it may fold or arrive meanwhile).
+/// A message being edited in place (or receiving a new version via the branch button): its window
+/// and node, what it said, its mode, and its editor. The item it stands at is looked up per sync
+/// (items before it may fold or arrive meanwhile).
 pub(crate) struct MsgEdit {
     win: WinId,
     node: NodeId,
     old: String,
+    mode: EditMode,
     pub(crate) editor: Entity<NoteEditor>,
     _sub: gpui::Subscription,
 }
@@ -24,6 +26,10 @@ impl MsgEdit {
 
     pub(crate) fn node(&self) -> NodeId {
         self.node
+    }
+
+    pub(crate) fn mode(&self) -> EditMode {
+        self.mode
     }
 }
 
@@ -43,7 +49,8 @@ impl Workbench {
     }
 
     /// The edit button under message `item` of `win`: its bubble becomes an editor holding what
-    /// was sent, the caret at the end. Live threads only; one editor at a time.
+    /// was sent, the caret at the end. Live threads only; one editor at a time. On the last ask
+    /// the note says a new attempt is made; on an older one it says "the app would branch from here".
     pub(crate) fn start_msg_edit(
         &mut self,
         win: WinId,
@@ -54,6 +61,25 @@ impl Workbench {
         if self.msg_edit.is_some() {
             return;
         }
+        let is_last_ask = self
+            .scene
+            .windows
+            .iter()
+            .find(|w| w.id == win)
+            .and_then(|w| match &w.body {
+                Body::Thread { items, .. } => Some(items),
+                _ => None,
+            })
+            .is_none_or(|items| {
+                !items[item + 1..]
+                    .iter()
+                    .any(|it| matches!(it, Item::User { .. }))
+            });
+        let mode = if is_last_ask {
+            EditMode::LastAsk
+        } else {
+            EditMode::OlderAsk
+        };
         let Source::Live(l) = &self.source else {
             return;
         };
@@ -79,14 +105,73 @@ impl Workbench {
             win,
             node,
             old,
+            mode,
             editor,
             _sub,
         });
         self.sync(cx);
     }
 
-    /// Close the message editor. Save of changed text sends it as a new attempt of the message;
-    /// Cancel, or Save of unchanged or empty text, sends nothing ("edit cancelled").
+    /// The branch button under message `item` of `win`: opens an empty new-version box in place
+    /// with placeholder "New message: the current one is kept" and a pending `‹ N/N ›` pill.
+    /// Refused while the window's turn runs.
+    pub(crate) fn start_branch_edit(
+        &mut self,
+        win: WinId,
+        item: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.msg_edit.is_some() {
+            return;
+        }
+        let running = self
+            .scene
+            .windows
+            .iter()
+            .find(|w| w.id == win)
+            .is_some_and(|w| w.turn_time.is_some());
+        if running {
+            if let Some(l) = self.live_mut() {
+                l.model.status = "branch once this answer finishes".into();
+                l.dirty = true;
+                cx.notify();
+            }
+            return;
+        }
+        let Source::Live(l) = &self.source else {
+            return;
+        };
+        let Some((node, old)) = l
+            .node_of_item
+            .get(&(win, item))
+            .and_then(|&id| l.model.nodes.iter().find(|n| n.id == id))
+            .filter(|n| n.role == clerse_protocol::Role::User)
+            .filter(|n| n.status != clerse_protocol::NodeStatus::Draft)
+            .map(|n| (n.id, n.content.text.clone()))
+        else {
+            return;
+        };
+        let editor = cx.new(|cx| NoteEditor::field("", branch_message_field(), window, cx));
+        let _sub = cx.subscribe_in(&editor, window, |t, _, ev: &NoteEvent, w, cx| match ev {
+            NoteEvent::Submitted => t.finish_msg_edit(EditEnd::Save, w, cx),
+            NoteEvent::Cancelled => t.finish_msg_edit(EditEnd::Cancel, w, cx),
+            NoteEvent::Blurred | NoteEvent::Edited => {}
+        });
+        window.focus(&editor.read(cx).focus);
+        self.msg_edit = Some(MsgEdit {
+            win,
+            node,
+            old,
+            mode: EditMode::BranchNew,
+            editor,
+            _sub,
+        });
+        self.sync(cx);
+    }
+
+    /// Close the message editor. Save/Send of changed text sends it as a new attempt of the
+    /// message; Cancel, or Save/Send of unchanged or empty text, sends nothing.
     pub(crate) fn finish_msg_edit(
         &mut self,
         end: EditEnd,
@@ -98,16 +183,56 @@ impl Workbench {
         };
         let typed = edit.editor.read(cx).text().trim().to_string();
         if let Some(l) = self.live_mut() {
-            if end == EditEnd::Save && !typed.is_empty() && typed != edit.old.trim() {
-                let calls = l.model.resend_edited(edit.node, &typed);
-                l.send_all(calls);
-            } else {
-                l.model.status = "edit cancelled".into();
+            match edit.mode {
+                EditMode::BranchNew => {
+                    if end == EditEnd::Save && !typed.is_empty() {
+                        let calls = l.model.resend_edited(edit.node, &typed);
+                        l.send_all(calls);
+                    } else {
+                        l.model.status = "branch cancelled".into();
+                    }
+                }
+                EditMode::LastAsk | EditMode::OlderAsk => {
+                    if end == EditEnd::Save && !typed.is_empty() && typed != edit.old.trim() {
+                        let calls = l.model.resend_edited(edit.node, &typed);
+                        l.send_all(calls);
+                    } else {
+                        l.model.status = "edit cancelled".into();
+                    }
+                }
             }
             l.dirty = true;
         }
         self.restore_focus(window, cx);
         self.sync(cx);
+    }
+
+    /// The hide button under assistant reply `item` of `win`. Daemon persistence arrives with P7;
+    /// until then this records the action cleanly in the status line.
+    pub(crate) fn hide_reply(&mut self, win: WinId, item: usize, cx: &mut Context<Self>) {
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        if !l.node_of_item.contains_key(&(win, item)) {
+            return;
+        }
+        l.model.status = "hide reply is not available yet (needs daemon P7)".into();
+        l.dirty = true;
+        cx.notify();
+    }
+
+    /// The edit button under assistant reply `item` of `win`. Daemon persistence arrives with P8;
+    /// until then this records the action cleanly in the status line.
+    pub(crate) fn edit_reply(&mut self, win: WinId, item: usize, cx: &mut Context<Self>) {
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        if !l.node_of_item.contains_key(&(win, item)) {
+            return;
+        }
+        l.model.status = "edit reply is not available yet (needs daemon P8)".into();
+        l.dirty = true;
+        cx.notify();
     }
 
     /// The message editor has the keyboard (canvas keys stay out of its way).

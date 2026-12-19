@@ -141,7 +141,15 @@ pub enum WinEvent {
     Edit(WinId, usize),
     /// The retry button under the user's message `item`: `turn.resend` of it, unchanged.
     Retry(WinId, usize),
-    /// Cancel or Save of the message editor open in this window.
+    /// The branch button under the user's message `item`: opens a new version box in place.
+    Branch(WinId, usize),
+    /// The copy button under assistant reply `item`.
+    ReplyCopy(WinId, usize),
+    /// The hide button under assistant reply `item` (UI hook for P7).
+    ReplyHide(WinId, usize),
+    /// The edit button under assistant reply `item` (UI hook for P8).
+    ReplyEdit(WinId, usize),
+    /// Cancel or Save / Send of the message editor open in this window.
     EditEnd(WinId, clerse_theme::components::EditEnd),
     /// An arrow of the `‹ n/N ›` pill under the user's message `item`: flip its attempt.
     Attempt(WinId, usize, clerse_theme::components::AttemptsHit),
@@ -215,9 +223,13 @@ pub struct ThreadWindow {
     about_edit: Option<Entity<crate::chat::note_editor::NoteEditor>>,
     /// The description row's focus (Enter on it edits), made when the window first has a row.
     about_focus: Option<gpui::FocusHandle>,
-    /// The message being edited in place, only on its window: (item, editor) (`actions`).
-    msg_edit: Option<(usize, Entity<crate::chat::note_editor::NoteEditor>)>,
-    /// Which message of yours shows retry / edit / copy.
+    /// The message being edited in place, only on its window: (item, editor, mode) (`actions`).
+    msg_edit: Option<(
+        usize,
+        Entity<crate::chat::note_editor::NoteEditor>,
+        clerse_theme::components::EditMode,
+    )>,
+    /// Which message or reply shows its hover action row.
     hover: actions::HoverHold,
     /// The message whose copy button shows its tick, and the tick's ticket.
     copied: Option<usize>,
@@ -627,7 +639,7 @@ mod draw;
 mod note;
 mod strip;
 pub use about::{ABOUT_CONTEXT, about_field};
-pub use actions::{HoverHold, message_field};
+pub use actions::{HoverHold, branch_message_field, message_field};
 
 #[cfg(test)]
 mod tests;

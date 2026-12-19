@@ -12,6 +12,64 @@ use crate::app::workbench::{Source, Workbench};
 use crate::canvas::scene::{Body, Composer, WinId};
 use crate::state::{Mode, View};
 
+/// Shown in the composer after a model change until the next send (M63, artifact `#demo-cue`).
+pub const CACHE_RESET_CUE: &str = "Next message re-reads the chat (cache reset)";
+
+/// Per-chat sent message history walked with Up / Down (M68). Pure: restores the unsent draft
+/// when walking back down past the newest sent message.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct SentHistory {
+    sent: Vec<String>,
+    /// Index into `sent` while walking history; `None` when on the live draft.
+    cursor: Option<usize>,
+    /// Draft saved when Up first entered history.
+    draft: String,
+}
+
+impl SentHistory {
+    pub fn push(&mut self, text: impl Into<String>) {
+        let t = text.into();
+        let trimmed = t.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if self.sent.last().map(String::as_str) != Some(trimmed) {
+            self.sent.push(trimmed.to_string());
+        }
+        self.cursor = None;
+        self.draft.clear();
+    }
+
+    /// Move to an older sent message, saving `current` as the draft on first press.
+    pub fn up(&mut self, current: &str) -> Option<&str> {
+        if self.sent.is_empty() {
+            return None;
+        }
+        let next = match self.cursor {
+            None => {
+                self.draft = current.to_string();
+                self.sent.len() - 1
+            }
+            Some(0) => 0,
+            Some(i) => i - 1,
+        };
+        self.cursor = Some(next);
+        Some(&self.sent[next])
+    }
+
+    /// Move toward newer sent messages, restoring the saved draft at the end.
+    pub fn down(&mut self) -> Option<&str> {
+        let i = self.cursor?;
+        if i + 1 < self.sent.len() {
+            self.cursor = Some(i + 1);
+            Some(&self.sent[i + 1])
+        } else {
+            self.cursor = None;
+            Some(&self.draft)
+        }
+    }
+}
+
 /// How long typing in an `@word` pauses before its files are asked for.
 const FILES_PAUSE_MS: u64 = 80;
 
@@ -505,5 +563,31 @@ impl Workbench {
             }
             None => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+
+    #[test]
+    fn sent_history_walks_up_and_down_and_restores_draft() {
+        let mut h = SentHistory::default();
+        h.push("first");
+        h.push("second");
+        assert_eq!(h.up("draft"), Some("second"));
+        assert_eq!(h.up("draft"), Some("first"));
+        assert_eq!(h.up("draft"), Some("first"));
+        assert_eq!(h.down(), Some("second"));
+        assert_eq!(h.down(), Some("draft"));
+        assert_eq!(h.down(), None);
+    }
+
+    #[test]
+    fn cache_reset_cue_matches_ux_copy() {
+        assert_eq!(
+            CACHE_RESET_CUE,
+            "Next message re-reads the chat (cache reset)"
+        );
     }
 }

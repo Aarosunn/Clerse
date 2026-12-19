@@ -322,7 +322,7 @@ impl Workbench {
             let msg_edit = (self.msg_edit.as_ref())
                 .filter(|e| e.win() == id)
                 .zip(edit_at)
-                .map(|(e, at)| (at, e.editor.clone()));
+                .map(|(e, at)| (at, e.editor.clone(), e.mode()));
             let about_edit = self
                 .about_edit
                 .as_ref()

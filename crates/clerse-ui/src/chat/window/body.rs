@@ -160,10 +160,11 @@ impl ThreadWindow {
                             .into_any_element()
                     })
                     .collect();
-                ui::permission_card_with(
+                ui::permission_card_with_soon(
                     &p.title,
                     &p.command,
-                    &format!("{} s left", p.seconds_left),
+                    &ui::perm_timeout_label(p.seconds_left),
+                    ui::perm_timeout_soon(p.seconds_left),
                     buttons,
                     perm_preview(p),
                 )
@@ -193,6 +194,15 @@ impl ThreadWindow {
         }
         if let Item::User { attempts, .. } = it {
             main = main.children(self.under_message(i, *attempts));
+        }
+        if matches!(
+            it,
+            Item::Assistant {
+                streaming: false,
+                ..
+            }
+        ) {
+            main = main.children(self.under_reply(i));
         }
         if self.cursor == Some(i) {
             main = main.child(
@@ -225,6 +235,16 @@ impl ThreadWindow {
             row = row
                 .debug_selector(move || format!("msg-{id}-{i}"))
                 .mb(u(MSG_BUBBLE_MB))
+                .on_hover(self.hover_listener(i));
+        } else if matches!(
+            it,
+            Item::Assistant {
+                streaming: false,
+                ..
+            }
+        ) {
+            row = row
+                .debug_selector(move || format!("reply-{id}-{i}"))
                 .on_hover(self.hover_listener(i));
         }
         if attachments.is_empty() {
