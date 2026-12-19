@@ -28,3 +28,13 @@ codegen-units = 1
 lto = true
 opt-level = 3
 strip = true
+
+# The daemon waits on a pipe and a socket: its own crates and the ones only it links are built for
+# size, which is what keeps it small in memory (its code pages are most of what it holds). Crates
+# the UI shares stay at opt-level 3. No `panic = "abort"`: the daemon answers a request whose
+# handler panicked, and the UI retries with every GPU driver after a panic in gpui's start-up.
+[profile.release.package]
+clerse-daemon.opt-level = "s"
+libsqlite3-sys.opt-level = "s"
+rusqlite.opt-level = "s"
+ignore.opt-level = "s"
