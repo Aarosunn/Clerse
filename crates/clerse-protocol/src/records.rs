@@ -239,6 +239,10 @@ pub struct NodeContent {
     /// switcher rather than shown as its own tile. Persisted in `content_json`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub docked: bool,
+    /// Root node only: set when this chat was detached from a cleared parent chat by `chat.clear`,
+    /// so clients label it "forked from a cleared chat".
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub detached_from_clear: bool,
 }
 
 fn is_zero_u32(v: &u32) -> bool {

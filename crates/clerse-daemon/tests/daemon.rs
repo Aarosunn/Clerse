@@ -7877,3 +7877,92 @@ async fn closing_a_chat_persists_across_daemon_restart_and_restores() {
     let nodes = c.nodes(pid).await;
     assert!(!nodes.iter().find(|n| n.id == root1).unwrap().content.off_canvas);
 }
+
+#[tokio::test]
+async fn chat_clear_detaches_branches_as_own_roots_resets_title_and_keeps_views() {
+    let mut env = Env::new("resume").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "initial message").await;
+
+    // Give the chat an owner title and description.
+    c.call(
+        "chat.update",
+        json!({
+            "node_id": root,
+            "title": "My custom title",
+            "description": "My custom description",
+            "by": "owner"
+        }),
+    )
+    .await;
+
+    // Create a View attached to the chat root.
+    let view_id = c
+        .call(
+            "view.create",
+            json!({
+                "project_id": pid,
+                "node_id": root,
+                "tabs": [{"kind": "note", "title": "Scratch", "text": "keep me"}]
+            }),
+        )
+        .await["id"]
+        .as_i64()
+        .unwrap();
+
+    // Create a branch under a1, dock it, run a turn in it, and add a sub-branch under it.
+    let b1 = c
+        .call("branch.create", json!({"project_id": pid, "parent_id": a1}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let b1_a = c.turn(b1, "branch question").await;
+    c.call("branch.dock", json!({"node_id": b1, "docked": true}))
+        .await;
+    let sub_b = c
+        .call("branch.create", json!({"project_id": pid, "parent_id": b1_a}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let _sub_b_a = c.turn(sub_b, "sub branch question").await;
+
+    // Clear the main chat.
+    let cleared = c.call("chat.clear", json!({"node_id": a1})).await;
+    assert_eq!(cleared["node_id"], root);
+    assert_eq!(cleared["session_epoch"], 1);
+
+    // Wait for node_updated on the detached branch and on the reset root, then chat_cleared.
+    c.wait_event(|e| {
+        matches!(e, Event::NodeUpdated { node } if node.id == b1 && node.parent_id.is_none() && node.content.detached_from_clear && !node.content.docked)
+    })
+    .await;
+    c.wait_event(|e| {
+        matches!(e, Event::NodeUpdated { node } if node.id == root && node.content.title.is_none() && node.content.description.is_none())
+    })
+    .await;
+    c.wait_event(|e| matches!(e, Event::ChatCleared { node_id, session_epoch: 1 } if *node_id == root))
+        .await;
+
+    // Verify state persists across restart: b1 is its own root with sub_b still under b1_a,
+    // root's title/description are reset, and the View is still present.
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    let nodes = c.nodes(pid).await;
+    let find = |id: i64| nodes.iter().find(|n| n.id == id).unwrap();
+    assert_eq!(find(b1).parent_id, None);
+    assert!(find(b1).content.detached_from_clear);
+    assert!(!find(b1).content.docked);
+    assert_eq!(find(sub_b).parent_id, Some(b1_a));
+    assert!(!find(sub_b).content.detached_from_clear);
+    assert_eq!(find(root).content.title, None);
+    assert_eq!(find(root).content.title_by, None);
+    assert_eq!(find(root).content.description, None);
+    assert_eq!(find(root).content.described_by, None);
+
+    let views = c.call("view.list", json!({"project_id": pid})).await;
+    let views = views.as_array().unwrap();
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0]["id"], view_id);
+}

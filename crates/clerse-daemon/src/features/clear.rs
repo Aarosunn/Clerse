@@ -464,6 +464,65 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
     app.store
         .clear_window(head, new_epoch, &project.path, &replaced_sids, now_ms())
         .map_err(internal)?;
+
+    // P15: detach visible branches hanging off this window's cleared messages as their own root
+    // chats labelled `detached_from_clear = true` (sub-branches stay under their branch).
+    let line_ids: HashSet<NodeId> = line.iter().map(|n| n.id).collect();
+    let epoch_ids: HashSet<NodeId> = epoch_nodes.iter().map(|n| n.id).collect();
+    let visible = app
+        .store
+        .list_visible_nodes(node.project_id)
+        .map_err(internal)?;
+    let branch_heads: Vec<NodeId> = visible
+        .iter()
+        .filter(|n| {
+            n.parent_id.is_some_and(|p| epoch_ids.contains(&p))
+                && !line_ids.contains(&n.id)
+                && n.content.resend_of.is_none()
+        })
+        .map(|n| n.id)
+        .collect();
+    for bid in branch_heads {
+        if let Some(detached) = app.store.detach_branch_to_root(bid).map_err(internal)? {
+            app.emit(node.project_id, Event::NodeUpdated { node: detached });
+        }
+    }
+
+    // P15: reset title and description on the cleared window head so it returns to "New chat"
+    // and auto-title can fire again on the next message. Views stay untouched.
+    let mut head_meta_changed = false;
+    if let Some(res) = app
+        .store
+        .patch_visible_node(head, |n| {
+            let before = (
+                n.content.title.clone(),
+                n.content.title_by,
+                n.content.description.clone(),
+                n.content.described_by,
+            );
+            n.content.title = None;
+            n.content.title_by = None;
+            n.content.description = None;
+            n.content.described_by = None;
+            head_meta_changed = (
+                n.content.title.clone(),
+                n.content.title_by,
+                n.content.description.clone(),
+                n.content.described_by,
+            ) != before;
+            Ok::<(), RpcError>(())
+        })
+        .map_err(internal)?
+    {
+        let updated_head = res?;
+        if head_meta_changed {
+            app.emit(
+                node.project_id,
+                Event::NodeUpdated { node: updated_head },
+            );
+        }
+    }
+
     app.emit(
         node.project_id,
         Event::ChatCleared {

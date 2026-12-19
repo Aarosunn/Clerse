@@ -680,16 +680,19 @@ mod tests {
         let old: crate::NodeContent = serde_json::from_str(r#"{"text":"hi"}"#).unwrap();
         assert_eq!(old.session_epoch, 0);
         assert_eq!(old.window_session_epoch, None);
+        assert!(!old.detached_from_clear);
 
         let cleared = crate::NodeContent {
             text: "hi".into(),
             session_epoch: 1,
             window_session_epoch: Some(2),
+            detached_from_clear: true,
             ..Default::default()
         };
         let cv = serde_json::to_value(&cleared).unwrap();
         assert_eq!(cv["session_epoch"], 1);
         assert_eq!(cv["window_session_epoch"], 2);
+        assert_eq!(cv["detached_from_clear"], true);
         assert_eq!(
             serde_json::from_value::<crate::NodeContent>(cv).unwrap(),
             cleared
