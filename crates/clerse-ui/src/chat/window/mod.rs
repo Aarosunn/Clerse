@@ -285,6 +285,8 @@ pub struct ThreadWindow {
     pub queue: Vec<String>,
     on_event: EventHandler,
     pub scroll: ScrollHandle,
+    /// The floating scrollbar beside the window (`bar`).
+    pill: bar::PillBar,
     anchors: Anchors,
     /// Streaming windows stick to the bottom until the user scrolls them.
     pub follow_tail: bool,
@@ -517,6 +519,7 @@ impl ThreadWindow {
             queue: vec![],
             on_event,
             scroll: ScrollHandle::new(),
+            pill: Default::default(),
             anchors,
             follow_tail,
             laid_out_zoom: 0.,
@@ -705,6 +708,7 @@ fn item_gap(big: bool) -> f32 {
     if big { 17. } else { 12. }
 }
 
+mod bar;
 mod about;
 mod actions;
 mod body;
