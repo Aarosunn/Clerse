@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use clerse_protocol::{Call, Node, NodeId, View, ViewId, ViewItem, ViewKind, ViewState};
 
 mod note;
+pub mod panel;
 pub use note::{
     NOTE_NAME_MAX, NoteSaves, SAVE_AFTER_MS, apply_note_edits, note_name, note_text_call,
 };
