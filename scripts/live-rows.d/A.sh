@@ -75,7 +75,7 @@ ocr() {
   local png=$live_work/ocr.png
   a_wake
   capture "$png" || return 1
-  magick "$png" -crop "$1" +repage -resize 300% -colorspace Gray -negate -sharpen 0x1 "$live_work/ocr-c.png" || return 1
+  magick "$png" -crop "$1" +repage -resize 300% -colorspace Gray -level "${OCR_LEVEL:-0%,100%}" -negate -sharpen 0x1 "$live_work/ocr-c.png" || return 1
   OCR_TEXT=$(tesseract "$live_work/ocr-c.png" - --psm 6 2>/dev/null)
 }
 # ocr_has <crop> <egrep regex>: the crop's text matches (case ignored).
@@ -184,7 +184,7 @@ a_still() { local a b; a_wake; a=$(snap st-a); a_wake; b=$(snap st-b); [ "$(crop
 a_settle() { until_ok "${1:-15}" a_still; }
 
 # ---------------------------------------------------------------- group tools: one reply with reads, edits, commands (no card)
-a_define tools "M29 M30 M31 M32 V13 V23 V21 V1 V2" "FAKE_CLAUDE_FIXTURE=@fx/tools.ndjson"
+a_define tools "M29 M30 M31 M32 V13 V23 V21 V1 V2 V16 V5" "FAKE_CLAUDE_FIXTURE=@fx/tools.ndjson"
 a_boot_tools() {
   first_chat || return 1
   pointer_start
@@ -222,3 +222,50 @@ a_M32() { # a group of several items opens a panel on the chat's left edge; Esc 
   OC_MIN=300
   return $rc
 }
+view_kinds() { q view.list '{"project_id":1}' | jq -c '[.[] | "\(.item.kind):\(.item.title)"] | sort'; }
+views_are() { [ "$(view_kinds)" = "$1" ]; }
+click_until() { # click_until <check...> -- <x> <y> [settle]: a click on a spot of the screen, again if its effect is not there
+  local check=()
+  while [ "$1" != -- ]; do check+=("$1"); shift; done
+  shift
+  gesture_until "${check[@]}" -- pc "$@"
+}
+a_V13() { # a click on a tool row opens its View; nothing opens by itself
+  [ "$(view_kinds)" = '[]' ] || { fail "a View was open before any click: $(view_kinds)"; return 1; }
+  gesture_until views_are '["output:cat hello.txt"]' -- pcw 520 391 1.5 || { fail "the click on \$ cat hello.txt made: $(view_kinds)"; return 1; }
+  row_msg="no View before the click; the click on the command row opened one output card"
+}
+a_V23() { # the output card shows the highlighted $ command line and the output
+  ocr_want 15 760x400+840+100 'hi from the live' || return 1
+  ocr_has 760x400+840+100 'cat hello' || { fail "the card does not show its command line: $OCR_TEXT"; return 1; }
+}
+a_V21() { # the Edited row opens the diffs: path header, hunk count, new-file badge
+  gesture_until views_are '["diff:README.md","diff:hello.txt","diff:notes.md","output:cat hello.txt"]' -- pc 300 346 1.5 ||
+    { fail "the Edited row made: $(view_kinds)"; return 1; }
+  ocr_want 15 760x700+840+100 'hunk 1 of 1' || return 1
+  ocr_has 760x700+840+100 'new file' || { fail "no new-file badge on notes.md's diff: $OCR_TEXT"; return 1; }
+}
+a_V1() { # two edits of hello.txt are one card
+  [ "$(q view.list '{"project_id":1}' | jq '[.[] | select(.item.kind == "diff" and .item.title == "hello.txt")] | length')" = 1 ] ||
+    { fail "hello.txt has $(view_kinds)"; return 1; }
+  row_msg="four edits (hello.txt twice) made three diff cards, one per file"
+}
+a_V2() { # one Views window per chat: header "Views · n" (light text on the brick head: dark levels cut away)
+  OCR_LEVEL=45%,100% ocr_want 10 300x30+930+125 'Views' || return 1
+  row_msg="the section's Views window is headed \"Views · 4\""
+}
+view_state() { q view.list '{"project_id":1}' | jq -r --arg t "$1" '[.[] | select(.item.title == $t)][0].state'; }
+a_V16() { # a minimised card leaves the window (the count drops); the Views window keeps the others
+  gesture_until a_state_is "cat hello.txt" minimised -- pc 1177 170 1.5 || { fail "minimise on the first card left it $(view_state 'cat hello.txt')"; return 1; }
+  OCR_LEVEL=45%,100% ocr_want 12 300x30+930+125 'Views.{0,4}3' || return 1
+  row_msg="the output card is minimised in the daemon and the header counts 3"
+}
+a_state_is() { [ "$(view_state "$1")" = "$2" ]; }
+sec_field() { q canvas.get '{"project_id":1}' | jq -r ".sections[0].$1"; }
+a_V5() { # the Views window folds to a bar (persisted: views_folded); u opens it again
+  gesture_until a_sec_is views_folded true -- pc 1426 139 1.5 || { fail "views_folded is $(sec_field views_folded) after the fold click"; return 1; }
+  keys -k Escape -s 300 u; sleep 1.5
+  a_sec_is views_folded false || { fail "u did not unfold the Views window (views_folded $(sec_field views_folded))"; return 1; }
+  row_msg="fold saved views_folded=true, u put it back"
+}
+a_sec_is() { [ "$(sec_field "$1")" = "$2" ]; }
