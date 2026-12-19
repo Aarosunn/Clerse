@@ -166,6 +166,8 @@ pub struct WindowFrame {
     expanded: bool,
     /// A loose View card: its chain and x only.
     loose: bool,
+    /// A View card tiled inside a Views window: its chain and minimise (`-`) only.
+    tiled_view: bool,
     /// A window of a chat that is not the selected one (see `CLAY_INK`).
     clay: bool,
     children: Vec<AnyElement>,
@@ -201,6 +203,7 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         fill: None,
         expanded: false,
         loose: false,
+        tiled_view: false,
         clay: false,
         children: vec![],
     }
@@ -216,6 +219,13 @@ impl WindowFrame {
     /// chain and x.
     pub fn loose(mut self, on: bool) -> Self {
         self.loose = on;
+        self
+    }
+
+    /// A View card tiled inside a Views window (UX `.insec`): chain and minimise only (no expand
+    /// icon or close x; double-click on the head still fills the Views window).
+    pub fn tiled_view(mut self, on: bool) -> Self {
+        self.tiled_view = on;
         self
     }
     /// The View look (V010 §4): grey header tab, strip-grey frame fill, code-dark content.
@@ -469,23 +479,24 @@ pub(super) fn window_body(selected: bool, fill: u32, k: f32) -> Div {
 impl RenderOnce for WindowFrame {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let k = f32::from(window.rem_size()) / 16.;
-        let look = HeadLook::of(self.selected, self.tile).clay(self.clay);
+        let full_tab = self.tile || self.expanded;
+        let look = HeadLook::of(self.selected, full_tab).clay(self.clay);
         let th = look.tab;
-        // A tile's label is the same size selected or not.
-        let big = self.selected && !self.tile;
+        // A tile's (or expanded chat's) label is the same size selected or not.
+        let big = self.selected && !full_tab;
         // A chat that waits for the user lights its whole frame, not just the pill.
         let waiting = self.pill == Some(Pill::Waiting);
         let tab = folder_tab(th, self.selected)
             .waiting(waiting)
             .viewer(self.viewer)
             .picked(self.picked)
-            .tile(self.tile)
+            .tile(full_tab)
             .clay(self.clay)
             .pad_left(look.pad_left)
             .gap(if big { 9. } else { 7. });
         let tsize = if big { TYPE_WINDOW_TITLE } else { TYPE_LABEL };
         let mut label = title_text(tsize, &self.title);
-        if self.tile {
+        if full_tab {
             label = label.font_weight(WEIGHT_BOLD);
         }
         if self.clay {
@@ -588,6 +599,24 @@ impl RenderOnce for WindowFrame {
             .into_any_element()
         });
         let ink = look.ink;
+        let isz = look.glyph;
+        let mut link_el = self.chain.filter(|_| self.id.is_some()).map(|on| {
+            div()
+                .id("win-link")
+                .debug_selector(|| "win-link".to_string())
+                .group("win-link")
+                .on_mouse_down(gpui::MouseButton::Left, keep_press)
+                .child(
+                    icon(Icon::Link, u(isz), color(if on { TEXT } else { ink }))
+                        .group_hover("win-link", |s| s.text_color(color(TEXT))),
+                )
+                .into_any_element()
+        });
+        let lead = if self.tiled_view {
+            link_el.take().or(lead)
+        } else {
+            lead
+        };
         let ctl = self.show_controls.then(|| {
             controls(
                 lead,
@@ -596,27 +625,23 @@ impl RenderOnce for WindowFrame {
                 &self.id,
                 &self.on_min,
                 &self.on_max,
-                (!self.expanded && !self.loose, !self.loose),
+                (
+                    !self.expanded && !self.loose,
+                    !self.loose && !self.tiled_view,
+                ),
             )
         });
-        let close = self.on_close.clone().filter(|_| self.id.is_some());
-        let isz = look.glyph;
-        let link = self.chain.filter(|_| self.id.is_some());
-        let ctl = match (ctl, link) {
-            (Some(c), Some(on)) => Some(
-                c.child(
-                    div()
-                        .id("win-link")
-                        .debug_selector(|| "win-link".to_string())
-                        .group("win-link")
-                        .on_mouse_down(gpui::MouseButton::Left, keep_press)
-                        .child(
-                            icon(Icon::Link, u(isz), color(if on { TEXT } else { ink }))
-                                .group_hover("win-link", |s| s.text_color(color(TEXT))),
-                        ),
-                ),
-            ),
-            (c, _) => c,
+        let close = self
+            .on_close
+            .clone()
+            .filter(|_| self.id.is_some() && !self.tiled_view && !self.expanded);
+        let ctl = if !self.tiled_view {
+            match (ctl, link_el) {
+                (Some(c), Some(l)) => Some(c.child(l)),
+                (c, _) => c,
+            }
+        } else {
+            ctl
         };
         let ctl = match (ctl, &close) {
             (Some(c), Some((i, h))) => {
@@ -652,22 +677,25 @@ impl RenderOnce for WindowFrame {
                 .on_mouse_down(MouseButton::Left, move |e, w, cx| down(e, w, cx)),
             None => div().child(tab),
         };
+        let has_link = self.chain.is_some() && self.id.is_some();
+        let controls_keep = if !self.show_controls {
+            0.
+        } else if self.tiled_view {
+            // Tiled (chain + `-`) cards have 2 icons, matching `look.keep`.
+            look.keep
+        } else if self.loose {
+            // Loose (chain + `x`) cards keep a small extra buffer so the head drag zone stays clear of the chain.
+            look.keep + 8.
+        } else {
+            look.keep
+                + pill_w
+                + if close.is_some() { WIN_CLOSE_SLOT } else { 0. }
+                + if has_link { WIN_CLOSE_SLOT } else { 0. }
+        };
         let head = tab_slot(
             clickable_tab(tab, &self.id, &self.on_tab, drags),
-            // The two control glyphs and their gap, plus a little air.
-            if !self.show_controls { 0. } else { look.keep }
-                + pill_w
-                + if close.is_some() && self.show_controls {
-                    WIN_CLOSE_SLOT
-                } else {
-                    0.
-                }
-                + if link.is_some() && self.show_controls {
-                    WIN_CLOSE_SLOT
-                } else {
-                    0.
-                },
-            self.tile,
+            controls_keep,
+            full_tab,
         );
         // The slot spans from the left edge to the controls: the whole free head is the drag zone.
         let head = match self.on_head_down.clone().filter(|_| drags) {

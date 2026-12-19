@@ -300,7 +300,7 @@ fn closing_a_branch_with_a_running_attempt_sends_nothing(cx: &mut TestAppContext
 fn a_window_move_is_saved_and_undone_with_u(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_view(cx);
     let id = crate::viewer::view_win(1);
-    stand_free(&wb, cx, id, 1400., 124.);
+    stand_free(&wb, cx, id, 1100., 124.);
     let before = rect_of(&wb, cx, id);
     sent(&wb, cx);
     let grab = head_of(cx, id).origin + point(px(20.), px(8.));
@@ -468,7 +468,7 @@ fn double_click(cx: &mut VisualTestContext, at: Point<Pixels>) {
 fn a_views_corner_resizes_it_and_a_double_click_resets_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_view(cx);
     let id = crate::viewer::view_win(1);
-    stand_free(&wb, cx, id, 1400., 124.);
+    stand_free(&wb, cx, id, 1100., 124.);
     sent(&wb, cx);
     let before = rect_of(&wb, cx, id);
     // The View sits right of the chat, its corner past the window's edge: pan it into view.
@@ -550,7 +550,7 @@ pub(super) fn head_of(cx: &mut VisualTestContext, id: WinId) -> gpui::Bounds<Pix
 fn a_view_drags_from_the_free_end_of_its_head(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_view(cx);
     let id = crate::viewer::view_win(1);
-    stand_free(&wb, cx, id, 1400., 124.);
+    stand_free(&wb, cx, id, 1100., 124.);
     let before = rect_of(&wb, cx, id);
     let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
     let head = head_of(cx, id);

@@ -183,12 +183,12 @@ pub fn views_window(
     label: impl Into<SharedString>,
     size: (f32, f32),
     folded: bool,
-    look: (bool, bool),
+    look: (bool, bool, bool),
     field: Option<gpui::AnyElement>,
     menu: Option<gpui::AnyElement>,
     on: ViewsWinHandler,
 ) -> Div {
-    let (drop, flash) = look;
+    let (drop, flash, accent) = look;
     let (w, h) = size;
     let tab_w = (w - VIEWS_WIN_TAB_KEEP).max(0.);
     let label = text_w(TYPE_VIEWS_WIN_LABEL, VIEWS_WIN_LABEL, WEIGHT_BOLD)
@@ -209,8 +209,8 @@ pub fn views_window(
             .w(u(tab_w))
             .h(u(TILE_TAB))
             .child(
-                super::folder_tab(TILE_TAB, false)
-                    .viewer(true)
+                super::folder_tab(TILE_TAB, accent)
+                    .viewer(!accent)
                     .tile(true)
                     .pad_left(12.)
                     .child(match field {
@@ -301,6 +301,7 @@ pub fn views_window(
         })
         .child(
             button("views-win-fold", ViewsWinHit::Fold, tab_w + 32., dash)
+                .when(folded, |d| d.bg(color(WINDOW_RAISED)))
                 .tooltip(text_tip(fold_tip)),
         )
         .children(menu.map(|m| div().absolute().left(u(tab_w + 6.)).top(u(2.)).child(m)))

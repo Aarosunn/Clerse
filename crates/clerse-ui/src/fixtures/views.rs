@@ -87,9 +87,9 @@ pub fn views_window(look: Look) -> Scene {
     ];
     for (id, title, text) in cards {
         let place = (look == Look::Loose && id == 3).then_some(ViewPlace {
-            x: 1260.,
+            x: 1120.,
             y: 140.,
-            w: 420.,
+            w: 380.,
             h: 300.,
         });
         m.apply(Event::ViewUpdated {

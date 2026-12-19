@@ -16,11 +16,8 @@ fn a_viewers_minus_shrinks_it_to_its_tab_and_its_tab_or_plus_restores_it(cx: &mu
     let b = cx
         .debug_bounds(Box::leak(format!("win-{id}").into_boxed_str()))
         .unwrap();
-    // The `-` sits 28.5 px in from the right edge, mid-tab (design px).
-    click(
-        cx,
-        b.origin + point(b.size.width - px(28.5 * zoom), px(15.5 * zoom)),
-    );
+    let min_btn = Box::leak(format!("win-min-frame-{id}").into_boxed_str());
+    click_on(cx, min_btn);
     let folded = rect_of(&wb, cx, id);
     let is_folded = |cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| {
@@ -42,10 +39,7 @@ fn a_viewers_minus_shrinks_it_to_its_tab_and_its_tab_or_plus_restores_it(cx: &mu
     assert!(!is_folded(cx));
     assert_eq!(rect_of(&wb, cx, id), before);
     // Its + beside the tab restores it too (a pinned file has no close).
-    click(
-        cx,
-        b.origin + point(b.size.width - px(28.5 * zoom), px(15.5 * zoom)),
-    );
+    click_on(cx, min_btn);
     assert!(is_folded(cx));
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
@@ -212,7 +206,9 @@ fn a_cards_x_closes_it_and_u_puts_it_back(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_views(cx);
     sent(&wb, cx);
     let win = crate::viewer::view_win(2);
-    // The card sits right of the chat: pan it into view first.
+    // UX V11: loose cards carry chain + x (tiled cards carry chain + minimise only).
+    super::windows::stand_free(&wb, cx, win, 900., 140.);
+    sent(&wb, cx);
     let at = rect_of(&wb, cx, win);
     wb.update(cx, |t, _| {
         t.glide = None;
