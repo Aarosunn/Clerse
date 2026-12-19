@@ -137,11 +137,12 @@ pointer_hover() {
 pointer_down() { pointer_send down "${1:-left}"; }
 pointer_up() { pointer_send up "${1:-left}"; }
 
-# pointer_glide X Y: from where the pointer is to X Y in 12 even steps ~16 ms apart, so a held
-# button drags through the points between (drag thresholds, drop targets under the way).
+# pointer_glide X Y [N]: from where the pointer is to X Y in N (default 12) even steps ~16 ms apart,
+# so a held button drags through the points between (drag thresholds, drop targets under the way).
 pointer_glide() {
   pointer_xy glide "$@" || return
-  local x0=$pointer_x y0=$pointer_y n=12 i
+  local x0=$pointer_x y0=$pointer_y n=${3:-12} i
+  [[ $n =~ ^[1-9][0-9]*$ ]] || { echo "drive: glide steps must be positive integer, got '$n'" >&2; return 1; }
   for i in $(seq "$n"); do
     pointer_move $((x0 + ($1 - x0) * i / n)) $((y0 + ($2 - y0) * i / n)) || return
     sleep 0.016

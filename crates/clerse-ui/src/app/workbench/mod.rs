@@ -225,6 +225,8 @@ pub struct Workbench {
     pub(crate) agents_pans: agents::AgentsPans,
     /// `--fixture canvas-agents`: glide for the open panel on the first canvas frame.
     pub(crate) agents_on_open: bool,
+    /// `CLERSE_FRAME_STATS` recording in fixture mode (live mode owns its own on `Live`).
+    fixture_stats: Option<super::stats::FrameStats>,
 }
 
 impl Workbench {
@@ -244,6 +246,24 @@ impl Workbench {
             cx,
         );
         this.cursor = cursor;
+        this.fixture_stats = super::stats::FrameStats::from_env();
+        if this.fixture_stats.is_some() {
+            this._tasks.push(cx.spawn_in(window, async move |wb, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(1))
+                        .await;
+                    let ok = wb.update(cx, |v, _| {
+                        if let Some(s) = &mut v.fixture_stats {
+                            s.maybe_write();
+                        }
+                    });
+                    if ok.is_err() {
+                        return;
+                    }
+                }
+            }));
+        }
         this.sync(cx);
         this
     }
@@ -438,6 +458,7 @@ impl Workbench {
             agents_pans: Default::default(),
             agents_on_open: false,
             expand_on_open: false,
+            fixture_stats: None,
         }
     }
 
@@ -508,10 +529,9 @@ impl Focusable for Workbench {
 
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let started = self
-            .live_ref()
-            .and_then(|l| l.stats.as_ref())
-            .map(|_| std::time::Instant::now());
+        let started = (self.live_ref().is_some_and(|l| l.stats.is_some())
+            || self.fixture_stats.is_some())
+        .then(std::time::Instant::now);
         self.measure_new_chat(window);
         self.refresh(cx);
         self.sync_views_popup(cx);
@@ -782,10 +802,14 @@ impl Render for Workbench {
             .children(splash)
             .children(fade)
             .children(hold_cursor);
-        if let (Some(t), Some(l)) = (started, self.live_mut()) {
-            let derive_ms = l.derive_ms.take();
-            if let Some(s) = &mut l.stats {
-                s.frame(t, derive_ms);
+        if let Some(t) = started {
+            if let Some(l) = self.live_mut() {
+                let derive_ms = l.derive_ms.take();
+                if let Some(s) = &mut l.stats {
+                    s.frame(t, derive_ms);
+                }
+            } else if let Some(s) = &mut self.fixture_stats {
+                s.frame(t, None);
             }
         }
         root
