@@ -223,6 +223,22 @@ impl Workbench {
         }
     }
 
+    /// True while a text input, popover, drawer, switcher, or keys sheet owns keyboard input.
+    pub(crate) fn typing_or_modal(&self, window: &Window, cx: &App) -> bool {
+        self.add_open
+            || self.switcher.is_some()
+            || self.controls.open.is_some()
+            || self.live_ref().is_some_and(|l| l.model.help)
+            || self.input.read(cx).focus.is_focused(window)
+            || self.path_input.read(cx).focus.is_focused(window)
+            || self.renaming.is_some()
+            || self.about_edit.is_some()
+            || self.perm_reply.is_some()
+            || self.msg_edit_focused(window, cx)
+            || self.btw_focused(window, cx)
+            || self.note_focused(window, cx)
+    }
+
     /// Keys with no canvas binding (g, G, b, u, ctrl-r, a, ctrl-n, [ ], ctrl-c, ?, :, y a n d …) go to the
     /// model in live mode. Keys typed into an input belong to that input.
     pub(crate) fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -255,8 +271,7 @@ impl Workbench {
             }
             return;
         }
-        if self.live_ref().is_none()
-            || self.input.read(cx).focus.is_focused(window)
+        if self.input.read(cx).focus.is_focused(window)
             || self.path_input.read(cx).focus.is_focused(window)
             || self.renaming.is_some()
             || self.about_edit.is_some()
@@ -265,6 +280,39 @@ impl Workbench {
             || self.btw_focused(window, cx)
             || self.note_focused(window, cx)
         {
+            return;
+        }
+        // C5: Shift+H/J/K/L pans a quarter screen (held 0.12), eased 0.22 per frame.
+        if self.on_canvas()
+            && e.keystroke.modifiers.shift
+            && !e.keystroke.modifiers.control
+            && !e.keystroke.modifiers.alt
+            && !e.keystroke.modifiers.platform
+        {
+            let dir = match e.keystroke.key.as_str() {
+                "h" | "H" => Some((1., 0.)),
+                "l" | "L" => Some((-1., 0.)),
+                "k" | "K" => Some((0., 1.)),
+                "j" | "J" => Some((0., -1.)),
+                _ => None,
+            };
+            if let Some(dir) = dir {
+                cx.stop_propagation();
+                self.glide = None;
+                self.camera_auto = false;
+                let (w, h) = crate::canvas::paint::size_f(window.viewport_size());
+                let c = chrome::canvas_rect(w, h);
+                self.key_pan.nudge(
+                    (self.camera.pan.x, self.camera.pan.y),
+                    dir,
+                    (c.w, c.h),
+                    e.is_held,
+                );
+                cx.notify();
+                return;
+            }
+        }
+        if self.live_ref().is_none() {
             return;
         }
         let Some(key) = live::key_name(&e.keystroke) else {
@@ -371,10 +419,12 @@ impl Workbench {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.key_pan.cancel();
         let d = e.delta.pixel_delta(px(20.));
-        if e.modifiers.control {
+        if e.modifiers.control || e.modifiers.platform {
             let at = point(f32::from(e.position.x), f32::from(e.position.y));
-            self.set_zoom(self.camera.zoom * (1. + f32::from(d.y) * 0.002), at, cx);
+            let next = crate::canvas::camera::wheel_zoom(self.camera.zoom, f32::from(d.y));
+            self.set_zoom(next, at, cx);
         } else {
             self.pan_by(d.x.into(), d.y.into(), cx);
         }

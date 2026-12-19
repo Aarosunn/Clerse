@@ -82,13 +82,13 @@ fn the_rails_bottom_buttons_open_their_screens(cx: &mut TestAppContext) {
     }
 }
 
-/// The keys sheet lists what the artifact's `CANVAS_KEYS` lists: groups, rows and order. The
-/// table is read from `artifact/index.html` so a change there fails here.
+/// The keys sheet lists what the UX page's `CANVAS_KEYS` lists: groups, rows and order. The
+/// table is read from `artifact/ux.html` so a change there fails here.
 #[test]
 fn the_canvas_keys_are_the_artifacts_table() {
     let html = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../artifact/index.html"
+        "/../../artifact/ux.html"
     ))
     .unwrap();
     let start = html.find("const CANVAS_KEYS = [").expect("table") + "const CANVAS_KEYS = ".len();
@@ -113,7 +113,7 @@ fn the_canvas_keys_are_the_artifacts_table() {
         .map(|g| (g.title, g.rows))
         .collect();
     assert_eq!(got, want);
-    assert_eq!(got.len(), 3);
+    assert_eq!(got.len(), 4);
 }
 
 /// The `↵` escapes of the artifact's string literals.

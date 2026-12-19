@@ -161,6 +161,10 @@ pub struct Workbench {
     pub(crate) new_view_at: crate::views::PendingViews,
     /// Last pointer position of a middle-button pan (it starts anywhere, also over a window).
     pub(crate) mid_drag: Option<Point<Pixels>>,
+    /// Space is held on the canvas: left-drag pans from anywhere, also over windows (C4).
+    pub(crate) space_held: bool,
+    /// Eased keyboard pan (`Shift+H/J/K/L`, C5).
+    pub(crate) key_pan: crate::canvas::camera::KeyPan,
     /// The canvas rect of the last frame: a resize keeps the world point at its centre.
     pub(crate) last_canvas: Option<Rect>,
     /// The camera still shows the fitted composition (`fit::initial_camera`): nobody panned or
@@ -330,6 +334,8 @@ impl Workbench {
     pub fn with_model(model: Model, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut l = Live::new("");
         l.model = model;
+        // C12: the Map starts folded to its "Map" tab (UX page `let mapHidden = true`).
+        l.ui.minimap = false;
         let empty = Scene {
             crumb: vec![],
             sections: vec![],
@@ -338,7 +344,7 @@ impl Workbench {
             selected: None,
             zoom_percent: 100,
             inbox: 0,
-            minimap: true,
+            minimap: false,
             sample_data: false,
             focus: false,
             expanded: None,
@@ -422,6 +428,8 @@ impl Workbench {
             switcher_at: 0.,
             new_view_at: Default::default(),
             mid_drag: None,
+            space_held: false,
+            key_pan: Default::default(),
             last_canvas: None,
             camera_auto: false,
             menu_view: None,
@@ -612,6 +620,21 @@ impl Render for Workbench {
                 if e.keystroke.key == "tab" && e.keystroke.modifiers == Default::default() {
                     t.slash_key("tab", w, cx);
                 }
+                if e.keystroke.key == "space"
+                    && !e.keystroke.modifiers.control
+                    && !e.keystroke.modifiers.alt
+                    && !e.keystroke.modifiers.platform
+                    && t.on_canvas()
+                    && !t.typing_or_modal(w, cx)
+                {
+                    t.space_held = true;
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_key_up(cx.listener(|t, e: &gpui::KeyUpEvent, _, _| {
+                if e.keystroke.key == "space" {
+                    t.space_held = false;
+                }
             }))
             .on_action(cx.listener(|t, _: &SelectNext, w, cx| t.move_cursor(1, w, cx)))
             .on_action(cx.listener(|t, _: &SelectPrev, w, cx| t.move_cursor(-1, w, cx)))
@@ -650,6 +673,7 @@ impl Render for Workbench {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|t, e: &MouseDownEvent, w, cx| {
+                    t.key_pan.cancel();
                     t.drag = Some(e.position);
                     w.focus(&t.focus);
                     // Windows stop this event, so here the click is on bare canvas: a splash.
@@ -675,6 +699,7 @@ impl Render for Workbench {
                 // A hold the canvas left (the Hub opened mid-drag) ends unsaved.
                 if !t.on_canvas() {
                     t.cancel_hold();
+                    t.space_held = false;
                 }
                 // A new press: no release before it is still to come.
                 t.suppress_head_click = false;
@@ -699,13 +724,12 @@ impl Render for Workbench {
                     w.focus(&t.focus);
                 }
             }))
-            // Shift + left-drag pans from anywhere on the canvas (not its chrome, or popouts),
-            // unless it starts in a text field. Capture phase, so windows never see the
-            // press; it reuses the left-drag pan below. ponytail: a shift+click on a button inside
-            // a window is swallowed too; add a few-px slop before arming if that matters.
+            // Shift + left-drag and Space + left-drag pan from anywhere on the canvas (not its
+            // chrome, or popouts), unless it starts in a text field. Capture phase, so windows
+            // never see the press; it reuses the left-drag pan below.
             .capture_any_mouse_down(cx.listener(|t, e: &MouseDownEvent, w, cx| {
                 if e.button == MouseButton::Left
-                    && e.modifiers.shift
+                    && (e.modifiers.shift || t.space_held)
                     && t.on_canvas()
                     && t.pan_zone(e.position, w)
                     && !t.input.read(cx).bounds.contains(&e.position)
@@ -720,6 +744,7 @@ impl Render for Workbench {
                         .as_ref()
                         .is_some_and(|f| f.editor.read(cx).bounds.contains(&e.position))
                 {
+                    t.key_pan.cancel();
                     t.drag = Some(e.position);
                     cx.stop_propagation();
                 }
@@ -744,7 +769,10 @@ impl Render for Workbench {
             // Middle-drag pans from anywhere, windows included: they stop only the left button.
             .on_mouse_down(
                 MouseButton::Middle,
-                cx.listener(|t, e: &MouseDownEvent, _, _| t.mid_drag = Some(e.position)),
+                cx.listener(|t, e: &MouseDownEvent, _, _| {
+                    t.key_pan.cancel();
+                    t.mid_drag = Some(e.position);
+                }),
             )
             .on_mouse_up(
                 MouseButton::Middle,
