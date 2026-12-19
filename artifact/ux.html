@@ -1312,7 +1312,7 @@
   .play .psection.spd { border: 0; background: none; } .play .psection.moving > span { cursor: grabbing; }
   .play .psection .spath { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
   .play .psection .spath path { fill: rgba(47, 34, 30, .22); stroke: #6B554C; stroke-width: 1.5px; transition: stroke .2s; }
-  .play .psection[data-st="working"] .spath path, .play .psection[data-st="waiting"] .spath path { stroke: var(--brick); }
+  .play .psection[data-st="waiting"] .spath path { stroke: var(--brick); }   /* only a chat waiting for you (permission, a question) lights the section's outline; a working turn does not (owner 2026-12-18) */
   .play .psection > span { pointer-events: auto; cursor: grab; z-index: 1; left: 20px; top: -32px; height: 32px; display: inline-flex; align-items: center; font: 600 13.5px var(--ui); letter-spacing: -.005em; color: #ECEBE7; }
   .play.space-pan, .play.space-pan * { cursor: grab !important; } .play.panning, .play.panning * { cursor: grabbing !important; }
   .rail { position: absolute; left: 0; top: 0; width: 64px; height: 100%; display: flex; flex-direction: column; align-items: center; padding: 12px 0 8px; z-index: 6; }
