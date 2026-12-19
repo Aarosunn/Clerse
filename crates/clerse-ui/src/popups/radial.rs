@@ -660,7 +660,7 @@ mod tests {
 
     use crate::state::Model;
     use crate::state::tests::node;
-    use clerse_protocol::{Aside, Call, NodeContent, NodeStatus, Project, Role, ViewTab};
+    use clerse_protocol::{Aside, Call, NodeContent, NodeStatus, Project, Role};
     use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
     use serde_json::json;
 
@@ -739,7 +739,17 @@ mod tests {
             node_id: Some(node),
             linked_id: None,
             state: clerse_protocol::ViewState::Open,
-            tabs: vec![],
+            item: clerse_protocol::ViewItem {
+                kind: clerse_protocol::ViewKind::Note,
+                title: "n".into(),
+                node_id: None,
+                tool_use_id: None,
+                path: None,
+                text: None,
+                media_type: None,
+                data: None,
+            },
+            place: None,
             created_at: 0,
             updated_at: 0,
         }
@@ -1305,8 +1315,8 @@ mod tests {
         cx.simulate_click(pin, Modifiers::none());
         let calls = sent(&wb, cx);
         assert!(
-            matches!(&calls[..], [Call::ViewCreate { node_id: Some(2), tabs, .. }]
-                if matches!(&tabs[..], [ViewTab { text: Some(t), .. }] if t == "what is two plus two\n\nbecause")),
+            matches!(&calls[..], [Call::ViewCreate { node_id: Some(2), item, .. }]
+                if item.text.as_deref() == Some("what is two plus two\n\nbecause")),
             "{calls:?}"
         );
         cx.simulate_keystrokes("escape");

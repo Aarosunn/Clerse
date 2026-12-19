@@ -88,7 +88,17 @@ fn view(id: ViewId) -> clerse_protocol::View {
         node_id: Some(2),
         linked_id: None,
         state: clerse_protocol::ViewState::Open,
-        tabs: vec![],
+        item: clerse_protocol::ViewItem {
+            kind: clerse_protocol::ViewKind::Note,
+            title: "n".into(),
+            node_id: None,
+            tool_use_id: None,
+            path: None,
+            text: None,
+            media_type: None,
+            data: None,
+        },
+        place: None,
         created_at: 0,
         updated_at: 0,
     }

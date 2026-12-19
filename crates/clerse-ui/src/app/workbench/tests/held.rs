@@ -158,7 +158,7 @@ fn a_new_view_is_shown_with_the_selected_window(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     pan_away(&wb, cx);
-    let tab = clerse_protocol::ViewTab {
+    let item = clerse_protocol::ViewItem {
         kind: clerse_protocol::ViewKind::Note,
         title: "n".into(),
         node_id: None,
@@ -174,7 +174,8 @@ fn a_new_view_is_shown_with_the_selected_window(cx: &mut TestAppContext) {
         node_id: Some(2),
         linked_id: None,
         state: clerse_protocol::ViewState::Open,
-        tabs: vec![tab.clone()],
+        item: item.clone(),
+        place: None,
         created_at: 0,
         updated_at: 0,
     };
@@ -185,7 +186,7 @@ fn a_new_view_is_shown_with_the_selected_window(cx: &mut TestAppContext) {
             node_id: Some(2),
             linked_id: None,
             state: clerse_protocol::ViewState::Open,
-            tabs: vec![tab],
+            item,
         }]);
         l.model.apply(Event::ViewUpdated { view });
         l.dirty = true;

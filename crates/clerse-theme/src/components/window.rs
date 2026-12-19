@@ -95,7 +95,7 @@ pub struct WindowFrame {
     /// A chat's permission-mode pill before the glyphs, and what its click does.
     mode_pill: Option<(ModePill, RingHandler)>,
     /// A View's chain (V010 §4): lit when linked; click toggles, hover previews.
-    on_link: Option<(bool, ClickHandler, HoverHandler)>,
+    chain: Option<bool>,
     on_tab: Option<ClickHandler>,
     on_head_down: Option<DownHandler>,
     on_title_dbl: Option<ClickHandler>,
@@ -122,7 +122,7 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         on_max: None,
         on_close: None,
         mode_pill: None,
-        on_link: None,
+        chain: None,
         on_tab: None,
         on_head_down: None,
         on_title_dbl: None,
@@ -153,15 +153,10 @@ impl WindowFrame {
         self.expanded = on;
         self
     }
-    /// A View's chain control before the close x: lit while `linked`. `hover` gets true on
-    /// enter and false on leave.
-    pub fn on_link(
-        mut self,
-        linked: bool,
-        click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-        hover: impl Fn(bool, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_link = Some((linked, Rc::new(click), Rc::new(hover)));
+    /// A View's chain before the close x, lit while `linked`. It lights under the pointer and
+    /// does nothing else: linking from it is off.
+    pub fn chain(mut self, linked: bool) -> Self {
+        self.chain = Some(linked);
         self
     }
     /// Scope for the control handlers; required for `on_minimize` / `on_maximize` to be attached.
@@ -449,31 +444,21 @@ impl RenderOnce for WindowFrame {
         });
         let close = self.on_close.clone().filter(|_| self.id.is_some());
         let isz = if self.selected { 14. } else { 11. };
-        let link = self.on_link.clone().filter(|_| self.id.is_some());
-        let ctl = match (ctl, &link) {
-            (Some(c), Some((on, click, hover))) => {
-                let (click, hover) = (click.clone(), hover.clone());
-                Some(
-                    c.child(
-                        div()
-                            .id("win-link")
-                            .debug_selector(|| "win-link".to_string())
-                            .group("win-link")
-                            .cursor_pointer()
-                            .on_mouse_down(gpui::MouseButton::Left, keep_press)
-                            .on_click(move |e, w, cx| click(e, w, cx))
-                            .on_hover(move |h, w, cx| hover(*h, w, cx))
-                            .child(
-                                icon(
-                                    Icon::Link,
-                                    u(isz),
-                                    color(if *on { TEXT } else { TEXT_HINT }),
-                                )
+        let link = self.chain.filter(|_| self.id.is_some());
+        let ctl = match (ctl, link) {
+            (Some(c), Some(on)) => Some(
+                c.child(
+                    div()
+                        .id("win-link")
+                        .debug_selector(|| "win-link".to_string())
+                        .group("win-link")
+                        .on_mouse_down(gpui::MouseButton::Left, keep_press)
+                        .child(
+                            icon(Icon::Link, u(isz), color(if on { TEXT } else { TEXT_HINT }))
                                 .group_hover("win-link", |s| s.text_color(color(TEXT))),
-                            ),
-                    ),
-                )
-            }
+                        ),
+                ),
+            ),
             (c, _) => c,
         };
         let ctl = match (ctl, &close) {

@@ -587,18 +587,29 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             node_id,
             linked_id,
             state,
-            tabs,
+            item,
         } => to_value(crate::features::views::create(
-            app, project_id, node_id, linked_id, state, tabs,
+            app, project_id, node_id, linked_id, state, item,
         )?),
         Call::ViewUpdate {
             view_id,
             state,
-            tabs,
+            item,
             linked_id,
             unlink,
+            place,
+            tile,
         } => to_value(crate::features::views::update(
-            app, view_id, state, tabs, linked_id, unlink,
+            app,
+            view_id,
+            crate::features::views::Patch {
+                state,
+                item,
+                linked_id,
+                unlink,
+                place,
+                tile,
+            },
         )?),
         Call::ViewDelete { view_id } => {
             crate::features::views::delete(app, view_id)?;

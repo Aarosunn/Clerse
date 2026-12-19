@@ -560,7 +560,7 @@ mod tests {
 
     #[test]
     fn view_calls_records_and_events_round_trip() {
-        let tab = ViewTab {
+        let item = ViewItem {
             kind: ViewKind::Note,
             title: "idea".into(),
             node_id: None,
@@ -577,13 +577,13 @@ mod tests {
             ),
             (
                 json!({"id": 2, "method": "view.create", "params": {"project_id": 1, "node_id": 3, "state": "open",
-                    "tabs": [{"kind": "note", "title": "idea", "text": "try x"}]}}),
+                    "item": {"kind": "note", "title": "idea", "text": "try x"}}}),
                 Call::ViewCreate {
                     project_id: 1,
                     node_id: Some(3),
                     linked_id: None,
                     state: ViewState::Open,
-                    tabs: vec![tab.clone()],
+                    item: item.clone(),
                 },
             ),
             (
@@ -592,9 +592,41 @@ mod tests {
                 Call::ViewUpdate {
                     view_id: 2,
                     state: Some(ViewState::Minimised),
-                    tabs: None,
+                    item: None,
                     linked_id: None,
                     unlink: true,
+                    place: None,
+                    tile: false,
+                },
+            ),
+            (
+                json!({"id": 6, "method": "view.update", "params": {"view_id": 2,
+                    "place": {"x": 1.0, "y": 2.0, "w": 460.0, "h": 320.0}}}),
+                Call::ViewUpdate {
+                    view_id: 2,
+                    state: None,
+                    item: None,
+                    linked_id: None,
+                    unlink: false,
+                    place: Some(ViewPlace {
+                        x: 1.,
+                        y: 2.,
+                        w: 460.,
+                        h: 320.,
+                    }),
+                    tile: false,
+                },
+            ),
+            (
+                json!({"id": 7, "method": "view.update", "params": {"view_id": 2, "tile": true}}),
+                Call::ViewUpdate {
+                    view_id: 2,
+                    state: None,
+                    item: None,
+                    linked_id: None,
+                    unlink: false,
+                    place: None,
+                    tile: true,
                 },
             ),
             (
@@ -616,7 +648,8 @@ mod tests {
             node_id: Some(3),
             linked_id: Some(1),
             state: ViewState::Hidden,
-            tabs: vec![tab],
+            item,
+            place: None,
             created_at: 5,
             updated_at: 6,
         };
@@ -624,8 +657,11 @@ mod tests {
         assert_eq!(v["state"], "hidden");
         assert_eq!(serde_json::from_value::<View>(v).unwrap(), view);
         // A newer daemon's kind or state reads as Unknown instead of failing the list.
-        let t: ViewTab = serde_json::from_value(json!({"kind": "terminal", "title": "t"})).unwrap();
+        let t: ViewItem =
+            serde_json::from_value(json!({"kind": "terminal", "title": "t"})).unwrap();
         assert_eq!(t.kind, ViewKind::Unknown);
+        let list: ViewKind = serde_json::from_value(json!("list")).unwrap();
+        assert_eq!(list, ViewKind::List);
         let s: ViewState = serde_json::from_value(json!("docked")).unwrap();
         assert_eq!(s, ViewState::Unknown);
         for ev in [

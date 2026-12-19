@@ -221,7 +221,6 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-cleared" => canvas_cleared(),
         "canvas-plan" => canvas_plan(),
         "canvas-progress" => canvas_progress(),
-        "canvas-viewer-tabs" => canvas_viewer_tabs(),
         "canvas-viewer-min" => canvas_viewer_min(),
         "canvas-diff" => canvas_diff(None),
         "canvas-image" => canvas_image(),
@@ -546,11 +545,6 @@ fn canvas_image() -> Scene {
         w.kind = WinKind::File;
         w.status = TabStatus::None;
         w.rect.h = 300.;
-        w.tabs = vec![crate::canvas::scene::WinTab {
-            id: 1,
-            title: "ref-t3code.png".into(),
-            active: true,
-        }];
         w.body = Body::Image {
             name: "ref-t3code.png".into(),
             media_type: "image/png".into(),
@@ -569,11 +563,6 @@ fn canvas_note() -> Scene {
         w.title = "View".into();
         w.meta = Some("1".into());
         w.kind = WinKind::Note;
-        w.tabs = vec![crate::canvas::scene::WinTab {
-            id: w.id,
-            title: "Retry idea".into(),
-            active: true,
-        }];
         w.body = Body::Note {
             text: "Retry idea\nBack off 200 ms, then double it up to 5 s.\nCheck the permission bridge first. Then wrap a long line to see it wrap".into(),
         };
@@ -581,29 +570,6 @@ fn canvas_note() -> Scene {
     scene
 }
 
-/// Dev fixture: the changes window as a tabbed Viewer (three tabs, the first shown).
-fn canvas_viewer_tabs() -> Scene {
-    let mut scene = canvas_diff(None);
-    for w in scene.windows.iter_mut().filter(|w| w.kind == WinKind::Diff) {
-        w.tabs = [
-            "settings.rs",
-            "cargo test",
-            "lib.rs",
-            "a-very-long-file-name.rs",
-        ]
-        .iter()
-        .enumerate()
-        .map(|(i, t)| crate::canvas::scene::WinTab {
-            id: 100 + i as u64,
-            title: (*t).into(),
-            active: i == 0,
-        })
-        .collect();
-    }
-    scene
-}
-
-/// Dev fixture: the changes window minimised to its tab.
 /// C6: `canvas-1` with its chat 100 px narrower and 150 px shorter, the size a corner drag of
 /// (-100, -150) canvas px saves (`canvas::resize`); the scene draws a stored w / h as its rect.
 fn canvas_resized() -> Scene {
@@ -636,8 +602,8 @@ fn canvas_moved() -> Scene {
 /// overrides, which derive draws and fits the frame round, as while the drag is held.
 fn canvas_section(drag: Option<(f32, f32)>) -> Scene {
     use clerse_protocol::{
-        Call, Event, Node, NodeContent, NodeStatus, Project, Role, View, ViewKind, ViewState,
-        ViewTab,
+        Call, Event, Node, NodeContent, NodeStatus, Project, Role, View, ViewItem, ViewKind,
+        ViewState,
     };
     const NOW: i64 = 1_764_200_000_000;
     let node = |id, parent_id, role, text: &str| Node {
@@ -704,7 +670,7 @@ fn canvas_section(drag: Option<(f32, f32)>) -> Scene {
             node_id: Some(4),
             linked_id: None,
             state: ViewState::Open,
-            tabs: vec![ViewTab {
+            item: ViewItem {
                 kind: ViewKind::Note,
                 title: "Retry idea".into(),
                 node_id: None,
@@ -713,7 +679,8 @@ fn canvas_section(drag: Option<(f32, f32)>) -> Scene {
                 text: Some("Deny on restart rather than replay.".into()),
                 media_type: None,
                 data: None,
-            }],
+            },
+            place: None,
             created_at: 0,
             updated_at: 0,
         },
@@ -743,8 +710,8 @@ fn canvas_section(drag: Option<(f32, f32)>) -> Scene {
 /// (`canvas::drag::{carried, shifted, with_pushes, save_move}`).
 fn canvas_push(drop_delta: Option<(f32, f32)>) -> Scene {
     use clerse_protocol::{
-        Call, Event, Node, NodeContent, NodeStatus, Project, Role, View, ViewKind, ViewState,
-        ViewTab,
+        Call, Event, Node, NodeContent, NodeStatus, Project, Role, View, ViewItem, ViewKind,
+        ViewState,
     };
     const NOW: i64 = 1_764_200_000_000;
     let node = |id, parent_id, role, text: &str| Node {
@@ -798,7 +765,7 @@ fn canvas_push(drop_delta: Option<(f32, f32)>) -> Scene {
                 node_id: Some(node_id),
                 linked_id: None,
                 state: ViewState::Open,
-                tabs: vec![ViewTab {
+                item: ViewItem {
                     kind: ViewKind::Note,
                     title: title.into(),
                     node_id: None,
@@ -807,7 +774,8 @@ fn canvas_push(drop_delta: Option<(f32, f32)>) -> Scene {
                     text: Some(text.into()),
                     media_type: None,
                     data: None,
-                }],
+                },
+                place: None,
                 created_at: 0,
                 updated_at: 0,
             },
@@ -843,8 +811,8 @@ fn canvas_push(drop_delta: Option<(f32, f32)>) -> Scene {
 /// 273 px squares 32 px right of the chat, the newest on top.
 fn canvas_tidy() -> Scene {
     use clerse_protocol::{
-        Call, Event, Node, NodeContent, NodeStatus, Project, Role, View, ViewKind, ViewState,
-        ViewTab,
+        Call, Event, Node, NodeContent, NodeStatus, Project, Role, View, ViewItem, ViewKind,
+        ViewState,
     };
     const NOW: i64 = 1_764_200_000_000;
     let node = |id, parent_id, role, text: &str| Node {
@@ -916,7 +884,7 @@ fn canvas_tidy() -> Scene {
                 node_id: Some(2),
                 linked_id: None,
                 state: ViewState::Open,
-                tabs: vec![ViewTab {
+                item: ViewItem {
                     kind: ViewKind::Note,
                     title: title.into(),
                     node_id: None,
@@ -925,7 +893,8 @@ fn canvas_tidy() -> Scene {
                     text: Some(text.into()),
                     media_type: None,
                     data: None,
-                }],
+                },
+                place: None,
                 created_at: 0,
                 updated_at: 0,
             },
@@ -944,6 +913,7 @@ fn canvas_tidy() -> Scene {
     crate::derive::derive(&m, &ui, NOW).scene
 }
 
+/// Dev fixture: the changes window folded to its tab.
 fn canvas_viewer_min() -> Scene {
     let mut scene = canvas_diff(None);
     for w in scene.windows.iter_mut().filter(|w| w.kind == WinKind::Diff) {
@@ -996,7 +966,7 @@ fn canvas_plan() -> Scene {
 /// C25u: a chat with a pinned Progress View (3 plan steps in Done / Doing / Todo + 2 own items,
 /// one ticked; tab title `progress 2/5`, chat shows the quiet Progress note instead of the card).
 fn canvas_progress() -> Scene {
-    use crate::canvas::scene::{PlanState as P, PlanStep, WinTab};
+    use crate::canvas::scene::{PlanState as P, PlanStep};
     let step = |t: &str, state| PlanStep {
         text: t.into(),
         state,
@@ -1018,11 +988,6 @@ fn canvas_progress() -> Scene {
         w.meta = Some("1".into());
         w.kind = WinKind::Note;
         w.rect.h = 340.;
-        w.tabs = vec![WinTab {
-            id: w.id,
-            title: "progress 2/5".into(),
-            active: true,
-        }];
         w.body = Body::Progress {
             plan: vec![
                 step("Read the permission settings", P::Done),
@@ -1185,7 +1150,6 @@ fn folded(
         scroll_end: false,
         picked: false,
         linked: false,
-        tabs: vec![],
         scale: 1.0,
         branch: None,
         chat: false,
@@ -1314,7 +1278,6 @@ fn win(
         scroll_end: false,
         picked: false,
         linked: false,
-        tabs: vec![],
         scale: 1.0,
         branch: None,
         chat: false,

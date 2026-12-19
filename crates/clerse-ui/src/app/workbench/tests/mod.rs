@@ -197,14 +197,15 @@ fn view_answer(wb: &Entity<Workbench>, cx: &mut VisualTestContext, v: clerse_pro
     cx.run_until_parked();
 }
 
-fn a_view(id: i64, tabs: Vec<clerse_protocol::ViewTab>) -> clerse_protocol::View {
+fn a_view(id: i64, item: clerse_protocol::ViewItem) -> clerse_protocol::View {
     clerse_protocol::View {
         id,
         project_id: 1,
         node_id: Some(2),
         linked_id: None,
         state: clerse_protocol::ViewState::Open,
-        tabs,
+        item,
+        place: None,
         created_at: 0,
         updated_at: 0,
     }
@@ -277,8 +278,8 @@ fn play_tape_lines(
     }
 }
 
-/// A live chat whose node 2 has two tools (a Read and a Bash) in one View (id 1).
-fn open_with_tabs(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+/// A live chat whose node 2 has two tools (a Read and a Bash), the Read in a View (id 1).
+fn open_with_view(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_live(cx);
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
@@ -297,8 +298,16 @@ fn open_with_tabs(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTes
         ];
         l.dirty = true;
     });
-    let tabs = vec![tool_tab(&wb, cx, 0), tool_tab(&wb, cx, 1)];
-    view_answer(&wb, cx, a_view(1, tabs));
+    let item = tool_item(&wb, cx, 0);
+    view_answer(&wb, cx, a_view(1, item));
+    (wb, cx)
+}
+
+/// [`open_with_view`] and the Bash in a View of its own (id 2).
+fn open_with_views(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = open_with_view(cx);
+    let item = tool_item(&wb, cx, 1);
+    view_answer(&wb, cx, a_view(2, item));
     (wb, cx)
 }
 
@@ -325,14 +334,14 @@ fn double_click(cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.run_until_parked();
 }
 
-/// The tab for tool `t` of node 2.
-fn tool_tab(
+/// The item for tool `t` of node 2.
+fn tool_item(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
     t: usize,
-) -> clerse_protocol::ViewTab {
+) -> clerse_protocol::ViewItem {
     wb.read_with(cx, |w, _| {
         let m = &w.live_ref().unwrap().model;
-        crate::viewer::tab_for_tool(&m.nodes[m.index_of(2).unwrap()], t).unwrap()
+        crate::viewer::item_for_tool(&m.nodes[m.index_of(2).unwrap()], t).unwrap()
     })
 }

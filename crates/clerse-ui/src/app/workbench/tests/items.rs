@@ -115,7 +115,7 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
     click_on(cx, row);
     let calls = sent(&wb, cx);
     assert!(
-        matches!(&calls[..], [Call::ViewCreate { tabs, .. }] if tabs[0].tool_use_id.as_deref() == Some("t0")),
+        matches!(&calls[..], [Call::ViewCreate { item, .. }] if item.tool_use_id.as_deref() == Some("t0")),
         "{calls:?}"
     );
     click_on(cx, group);
@@ -125,7 +125,7 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
     click_on(cx, edit);
     let calls = sent(&wb, cx);
     assert!(
-        matches!(&calls[..], [Call::ViewCreate { tabs, .. }] if tabs[0].tool_use_id.as_deref() == Some("t2")),
+        matches!(&calls[..], [Call::ViewCreate { item, .. }] if item.tool_use_id.as_deref() == Some("t2")),
         "{calls:?}"
     );
 
@@ -373,14 +373,14 @@ fn the_plan_card_pins_to_a_progress_view_and_its_note_shows_it(cx: &mut TestAppC
     let [
         Call::ViewCreate {
             node_id: Some(node),
-            tabs,
+            item,
             ..
         },
     ] = &calls[..]
     else {
-        panic!("expected ViewCreate for Progress tab: {calls:?}")
+        panic!("expected ViewCreate for Progress card: {calls:?}")
     };
-    assert_eq!(tabs[0].kind, clerse_protocol::ViewKind::Progress);
+    assert_eq!(item.kind, clerse_protocol::ViewKind::Progress);
     // Once the daemon confirms the View, the plan card steps aside to its quiet note.
     let v = clerse_protocol::View {
         id: 9,
@@ -388,7 +388,8 @@ fn the_plan_card_pins_to_a_progress_view_and_its_note_shows_it(cx: &mut TestAppC
         node_id: Some(*node),
         linked_id: None,
         state: clerse_protocol::ViewState::Open,
-        tabs: tabs.clone(),
+        item: item.clone(),
+        place: None,
         created_at: 0,
         updated_at: 0,
     };

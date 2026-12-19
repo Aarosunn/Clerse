@@ -57,26 +57,24 @@ fn model(nodes: Vec<Node>) -> Model {
     m
 }
 
-/// Give `m` one open View (id 1, made at node 4) holding these tools as tabs, in order.
+/// Give `m` one open View per tool (ids 1, 2, ... in order, made at node 4).
 fn with_view(m: &mut Model, tools: &[(NodeId, usize)]) {
-    let tabs = tools
-        .iter()
-        .map(|&(n, t)| {
-            clerse_ui::viewer::tab_for_tool(&m.nodes[m.index_of(n).unwrap()], t).unwrap()
-        })
-        .collect();
-    m.apply(Event::ViewUpdated {
-        view: clerse_protocol::View {
-            id: 1,
-            project_id: 1,
-            node_id: Some(4),
-            linked_id: None,
-            state: clerse_protocol::ViewState::Open,
-            tabs,
-            created_at: 0,
-            updated_at: 0,
-        },
-    });
+    for (i, &(n, t)) in tools.iter().enumerate() {
+        let item = clerse_ui::viewer::item_for_tool(&m.nodes[m.index_of(n).unwrap()], t).unwrap();
+        m.apply(Event::ViewUpdated {
+            view: clerse_protocol::View {
+                id: i as i64 + 1,
+                project_id: 1,
+                node_id: Some(4),
+                linked_id: None,
+                state: clerse_protocol::ViewState::Open,
+                item,
+                place: None,
+                created_at: 0,
+                updated_at: 0,
+            },
+        });
+    }
 }
 
 /// The window of View 1.
@@ -459,8 +457,8 @@ fn tools_become_tool_lines_and_attachments_and_open_as_windows() {
     let id = view1();
     let w = win(&d, id);
     assert_eq!(
-        (w.kind, w.title.as_str(), w.tabs[0].title.as_str()),
-        (WinKind::Terminal, "View", "cargo test")
+        (w.kind, w.title.as_str(), w.meta.as_deref()),
+        (WinKind::Terminal, "cargo test", None)
     );
     assert_eq!(
         w.body,
@@ -989,7 +987,7 @@ fn a_chats_frame_follows_its_windows_where_they_are_drawn() {
             node_id: Some(4),
             linked_id: None,
             state: clerse_protocol::ViewState::Open,
-            tabs: vec![clerse_protocol::ViewTab {
+            item: clerse_protocol::ViewItem {
                 kind: clerse_protocol::ViewKind::Note,
                 title: "note".into(),
                 node_id: None,
@@ -998,7 +996,8 @@ fn a_chats_frame_follows_its_windows_where_they_are_drawn() {
                 text: Some("n".into()),
                 media_type: None,
                 data: None,
-            }],
+            },
+            place: None,
             created_at: 0,
             updated_at: 0,
         },
@@ -1584,11 +1583,10 @@ fn a_pinned_files_title_follows_its_path_not_its_position() {
     assert_eq!(win(&d, pinned_win(0)).title, "b.txt");
 }
 
-/// V010 §4: Views come from the daemon. Rewritten from run 6's "a Viewer's title stays with
-/// its group when a tab is torn off": a View has no title of its own (the window says "View"
-/// and its tab count), and tabs move by `view.update`, not by UI state.
+/// V1 + V16: Views come from the daemon. Each is its own card named by its item; a minimised
+/// or closed one is not drawn at all.
 #[test]
-fn a_view_draws_its_shown_tab_folds_when_minimised_and_leaves_when_closed() {
+fn a_view_is_one_card_named_by_its_item_and_leaves_when_minimised_or_closed() {
     use clerse_protocol::ViewState;
     let mut nodes = chain();
     nodes[3].content.tools = vec![
@@ -1602,38 +1600,79 @@ fn a_view_draws_its_shown_tab_folds_when_minimised_and_leaves_when_closed() {
     ];
     let mut m = model(nodes);
     with_view(&mut m, &[(4, 0), (4, 1)]);
-    let mut ui = UiState::default();
+    let ui = UiState::default();
     let d = run(&m, &ui);
-    let w = win(&d, view1());
-    assert_eq!((w.title.as_str(), w.meta.as_deref()), ("View", Some("2")));
-    let tabs: Vec<_> = w
-        .tabs
-        .iter()
-        .map(|t| (t.title.as_str(), t.active))
-        .collect();
-    assert_eq!(tabs, [("a.rs", true), ("ls", false)]);
-    assert_eq!(w.kind, WinKind::Diff);
-    // Each tab's tool keeps its line from its margin icon.
-    assert_eq!(
-        d.scene.links.iter().filter(|l| l.to_win == view1()).count(),
-        2
-    );
-    ui.view_tab.insert(1, 1);
-    let w = win(&run(&m, &ui), view1()).clone();
-    assert_eq!((w.kind, w.tabs[1].active), (WinKind::Terminal, true));
+    let (edit, ls) = (win(&d, view1()), win(&d, clerse_ui::viewer::view_win(2)));
+    assert_eq!((edit.kind, edit.title.as_str()), (WinKind::Diff, "a.rs"));
+    assert_eq!((ls.kind, ls.title.as_str()), (WinKind::Terminal, "ls"));
+    // Each card keeps its tool's line from its margin icon.
+    for v in [1, 2] {
+        let to = clerse_ui::viewer::view_win(v);
+        assert_eq!(d.scene.links.iter().filter(|l| l.to_win == to).count(), 1);
+    }
     let set = |m: &mut Model, state| {
         let mut v = m.views[0].clone();
         v.state = state;
         m.apply(Event::ViewUpdated { view: v });
     };
-    set(&mut m, ViewState::Minimised);
-    let w = win(&run(&m, &ui), view1()).clone();
-    assert!(w.folded && w.body == Body::Empty);
-    for gone in [ViewState::Closed, ViewState::Hidden] {
+    for gone in [ViewState::Minimised, ViewState::Closed, ViewState::Hidden] {
         set(&mut m, gone);
         let d = run(&m, &ui);
         assert!(d.scene.windows.iter().all(|w| w.id != view1()), "{gone:?}");
+        assert!(
+            d.scene
+                .windows
+                .iter()
+                .any(|w| w.id == clerse_ui::viewer::view_win(2)),
+            "its neighbour stays"
+        );
     }
+}
+
+/// The added lines of a diff card.
+fn rows_of(body: &Body) -> Vec<&str> {
+    let Body::Unified { rows, .. } = body else {
+        panic!("{body:?}")
+    };
+    (rows.iter())
+        .filter(|l| l.kind == DiffKind::Added)
+        .map(|l| l.text.as_str())
+        .collect()
+}
+
+/// V1: two edits of one file are one View whose item is the newer edit: the daemon answers the
+/// second `view.create` with the same View, and its event replaces the card's diff.
+#[test]
+fn a_newer_edit_of_a_file_replaces_the_diff_in_its_one_card() {
+    let mut nodes = chain();
+    let edit = |new: &str| {
+        tool(
+            "Edit",
+            json!({"file_path": "a.rs", "old_string": "x", "new_string": new}),
+            Some("ok"),
+            false,
+        )
+    };
+    nodes[3].content.tools = vec![edit("first")];
+    let mut m = model(nodes);
+    with_view(&mut m, &[(4, 0)]);
+    let before = run(&m, &UiState::default());
+    assert_eq!(rows_of(&win(&before, view1()).body), ["first"]);
+    let mut second = edit("second");
+    second.id = "t-second".into();
+    m.nodes[3].content.tools.push(second);
+    let mut v = m.views[0].clone();
+    v.item = clerse_ui::viewer::item_for_tool(&m.nodes[3], 1).unwrap();
+    m.apply(Event::ViewUpdated { view: v });
+    let d = run(&m, &UiState::default());
+    let cards = d
+        .scene
+        .windows
+        .iter()
+        .filter(|w| w.kind == WinKind::Diff)
+        .count();
+    assert_eq!(cards, 1, "one card");
+    assert_eq!(rows_of(&win(&d, view1()).body), ["second"]);
 }
 
 /// 1 -> 2 -> 3 -> 4 (failed). Retry of 3 is 5 -> 6; a retry of that retry (of 5) is 7 -> 8.
@@ -1790,7 +1829,7 @@ fn views_made_inside_a_hidden_attempt_leave_from_the_message_it_shares() {
         node_id: Some(4),
         linked_id,
         state: clerse_protocol::ViewState::Open,
-        tabs: vec![clerse_protocol::ViewTab {
+        item: clerse_protocol::ViewItem {
             kind: clerse_protocol::ViewKind::Note,
             title: "note".into(),
             node_id: None,
@@ -1799,7 +1838,8 @@ fn views_made_inside_a_hidden_attempt_leave_from_the_message_it_shares() {
             text: Some("n".into()),
             media_type: None,
             data: None,
-        }],
+        },
+        place: None,
         created_at: 0,
         updated_at: 0,
     };

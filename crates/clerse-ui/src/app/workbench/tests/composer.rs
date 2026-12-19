@@ -252,14 +252,14 @@ fn the_plus_menu_has_four_rows_new_note_is_linked_and_btw_opens_the_panel(cx: &m
         Call::ViewCreate {
             node_id: Some(2),
             linked_id: Some(1),
-            tabs,
+            item,
             ..
         },
     ] = &calls[..]
     else {
         panic!("{calls:?}")
     };
-    assert_eq!(tabs[0].kind, clerse_protocol::ViewKind::Note);
+    assert_eq!(item.kind, clerse_protocol::ViewKind::Note);
     assert_eq!(
         wb.read_with(cx, |t, _| t.controls.open),
         None,

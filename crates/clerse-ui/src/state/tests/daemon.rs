@@ -8,7 +8,16 @@ fn a_refused_view_create_is_counted_for_the_view_to_drop_its_spot() {
         node_id: None,
         linked_id: None,
         state: Default::default(),
-        tabs: vec![],
+        item: clerse_protocol::ViewItem {
+            kind: clerse_protocol::ViewKind::Note,
+            title: "n".into(),
+            node_id: None,
+            tool_use_id: None,
+            path: None,
+            text: None,
+            media_type: None,
+            data: None,
+        },
     };
     m.on_response(&call, Err(rpc(ErrorCode::BadRequest)));
     assert_eq!(m.views_refused, 1);

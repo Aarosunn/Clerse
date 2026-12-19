@@ -610,12 +610,7 @@ impl ThreadWindow {
                 media_type,
                 bytes,
             } => {
-                let tab = self
-                    .win
-                    .tabs
-                    .iter()
-                    .find(|t| t.active)
-                    .map_or(self.win.id, |t| t.id);
+                let win = self.win.id;
                 let on = self.on_event.clone();
                 let label = crate::viewer::image_bar_label(name, &bytes.0);
                 let content = match self.picture(media_type, &bytes.0) {
@@ -631,11 +626,11 @@ impl ThreadWindow {
                         .into_any_element(),
                 };
                 ui::image_view(
-                    tab as usize,
+                    win as usize,
                     content,
                     crate::viewer::image_dimensions(&bytes.0),
                     label.into(),
-                    Rc::new(move |w, cx| on(WinEvent::ReplaceImage(tab), w, cx)),
+                    Rc::new(move |w, cx| on(WinEvent::ReplaceImage(win), w, cx)),
                 )
                 .into_any_element()
             }

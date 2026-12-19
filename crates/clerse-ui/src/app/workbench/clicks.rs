@@ -121,14 +121,14 @@ impl Workbench {
         .detach();
     }
 
-    /// An image tab's Replace button: pick an image file and replace that tab's picture.
-    pub(crate) fn replace_image_tab(
+    /// An image card's Replace button: pick an image file and replace its picture.
+    pub(crate) fn replace_image(
         &mut self,
-        tab: WinId,
+        win: WinId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((view, idx)) = crate::viewer::tab_of(tab) else {
+        let Some(view) = crate::viewer::view_of_win(win) else {
             return;
         };
         let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
@@ -154,7 +154,7 @@ impl Workbench {
             };
             this.update_in(cx, |t, w, cx| {
                 t.with_live(w, cx, |l| {
-                    match crate::viewer::replace_image_tab(&mut l.model, view, idx, &path) {
+                    match crate::viewer::replace_image(&mut l.model, view, &path) {
                         Ok(calls) => l.send_all(calls),
                         Err(e) => l.model.set_error(e),
                     }
@@ -456,9 +456,6 @@ impl Workbench {
             WinEvent::Hold(id, zone, at) => self.start_hold(id, zone, at),
             WinEvent::ResetSize(id) => self.reset_size(id, cx),
             WinEvent::Minimise(id) => self.minimise(id, cx),
-            WinEvent::ViewerTab(tab) => self.show_tab(tab, cx),
-            WinEvent::TabClose(tab) => self.close_tab(tab, cx),
-            WinEvent::TabGrab(tab, at) => self.tab_drag = Some((tab, at)),
             WinEvent::Rename(id) => {
                 if !std::mem::take(&mut self.suppress_head_click) {
                     self.start_rename(id, window, cx);
@@ -466,7 +463,6 @@ impl Workbench {
             }
             WinEvent::AboutEdit(id) => self.start_about_edit(id, window, cx),
             WinEvent::AboutHand(_) => self.finish_about_edit(AboutEnd::Hand, window, cx),
-            WinEvent::Link(id) => self.toggle_link(id, cx),
             WinEvent::ProgressItem(id, i) => self.toggle_item(id, i, cx),
             WinEvent::ProgressAdd(id) => {
                 let text = self
@@ -482,11 +478,10 @@ impl Workbench {
                     cx.notify();
                 }
             }
-            WinEvent::NoteEdited(tab) => self.note_edited(tab, window, cx),
+            WinEvent::NoteEdited(win) => self.note_edited(win, window, cx),
             WinEvent::NoteMade(win) => self.note_made(win, window, cx),
-            WinEvent::NoteBlurred(tab) => self.note_blurred(tab, cx),
-            WinEvent::ReplaceImage(tab) => self.replace_image_tab(tab, window, cx),
-            WinEvent::LinkHover(id, on) => self.link_hover(id, on, cx),
+            WinEvent::NoteBlurred(win) => self.note_blurred(win, cx),
+            WinEvent::ReplaceImage(win) => self.replace_image(win, window, cx),
             WinEvent::Close(id) if crate::viewer::view_of_win(id).is_some() => {
                 self.close_view(id, cx)
             }
@@ -517,22 +512,16 @@ impl Workbench {
             return;
         };
         if c == ToolClick::PinPlan {
-            let (calls, show) = crate::viewer::open_progress(&l.model, node);
-            if let Some((v, i)) = show {
-                l.ui.view_tab.insert(v, i);
-                l.ui.view_sel = Some(v);
-            }
+            let (calls, view) = crate::viewer::open_progress(&l.model, node);
+            l.ui.view_sel = view.or(l.ui.view_sel);
             l.send_all(calls);
             l.dirty = true;
             return cx.notify();
         }
         if c == ToolClick::Plan {
             if crate::viewer::plan_pinned(&l.model, node) {
-                let (calls, show) = crate::viewer::open_progress(&l.model, node);
-                if let Some((v, i)) = show {
-                    l.ui.view_tab.insert(v, i);
-                    l.ui.view_sel = Some(v);
-                }
+                let (calls, view) = crate::viewer::open_progress(&l.model, node);
+                l.ui.view_sel = view.or(l.ui.view_sel);
                 l.send_all(calls);
                 l.dirty = true;
                 return cx.notify();

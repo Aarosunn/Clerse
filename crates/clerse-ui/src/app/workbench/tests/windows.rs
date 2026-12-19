@@ -283,7 +283,7 @@ fn closing_a_branch_with_a_running_attempt_sends_nothing(cx: &mut TestAppContext
 /// take the move back and do it again.
 #[gpui::test]
 fn a_window_move_is_saved_and_undone_with_u(cx: &mut TestAppContext) {
-    let (wb, cx) = open_with_tabs(cx);
+    let (wb, cx) = open_with_view(cx);
     let id = crate::viewer::view_win(1);
     let before = rect_of(&wb, cx, id);
     sent(&wb, cx);
@@ -454,7 +454,7 @@ fn a_double_click_on_a_handle_puts_a_new_chats_size_back(cx: &mut TestAppContext
 /// double-click saves size 0, so it takes a new View's derived size again.
 #[gpui::test]
 fn a_views_corner_resizes_it_and_a_double_click_resets_it(cx: &mut TestAppContext) {
-    let (wb, cx) = open_with_tabs(cx);
+    let (wb, cx) = open_with_view(cx);
     let id = crate::viewer::view_win(1);
     let before = rect_of(&wb, cx, id);
     // The View sits right of the chat, its corner past the window's edge: pan it into view.
@@ -526,7 +526,7 @@ pub(super) fn head_of(cx: &mut VisualTestContext, id: WinId) -> gpui::Bounds<Pix
 /// controls moves it like a press on the tab (artifact `.cwin-head`, a row the window's width).
 #[gpui::test]
 fn a_view_drags_from_the_free_end_of_its_head(cx: &mut TestAppContext) {
-    let (wb, cx) = open_with_tabs(cx);
+    let (wb, cx) = open_with_view(cx);
     let id = crate::viewer::view_win(1);
     let before = rect_of(&wb, cx, id);
     let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
@@ -614,7 +614,7 @@ fn a_head_drag_moves_the_chat_and_saves_once(cx: &mut TestAppContext) {
 /// along by the same delta while held, and the release saves both in one `canvas.set`.
 #[gpui::test]
 fn a_head_drag_carries_the_chats_view_and_saves_both_once(cx: &mut TestAppContext) {
-    let (wb, cx) = open_with_tabs(cx);
+    let (wb, cx) = open_with_view(cx);
     let (chat, view) = (1, crate::viewer::view_win(1));
     let (c0, v0) = (rect_of(&wb, cx, chat), rect_of(&wb, cx, view));
     sent(&wb, cx);
@@ -857,7 +857,7 @@ fn camera_does_not_follow_while_a_window_hold_is_active(cx: &mut TestAppContext)
 /// detach it from row reflow).
 #[gpui::test]
 fn resetting_an_unplaced_default_size_window_does_not_save_a_placement(cx: &mut TestAppContext) {
-    let (wb, cx) = open_with_tabs(cx);
+    let (wb, cx) = open_with_view(cx);
     let view = crate::viewer::view_win(1);
     sent(&wb, cx);
 
@@ -1275,7 +1275,7 @@ fn grabbing_a_head_stops_a_camera_glide(cx: &mut TestAppContext) {
 /// chat and the chat's own View stay put.
 #[gpui::test]
 fn a_branch_drag_carries_its_sub_branch_and_its_view(cx: &mut TestAppContext) {
-    let (wb, cx) = open_with_tabs(cx);
+    let (wb, cx) = open_with_view(cx);
     // Chat 1 (nodes 1, 2) -> branch 3 (nodes 3, 4) -> sub-branch 5; View 2 made at node 5.
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
@@ -1287,11 +1287,11 @@ fn a_branch_drag_carries_its_sub_branch_and_its_view(cx: &mut TestAppContext) {
         ] {
             l.model.apply(Event::NodeCreated { node: n });
         }
-        let tabs = l.model.views[0].tabs.clone();
+        let item = l.model.views[0].item.clone();
         l.model.apply(Event::ViewUpdated {
             view: clerse_protocol::View {
                 node_id: Some(5),
-                ..a_view(2, tabs)
+                ..a_view(2, item)
             },
         });
         l.model.select(Some(2));

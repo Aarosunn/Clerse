@@ -117,7 +117,6 @@ impl Workbench {
             self.click_window(win, None, cx);
         }
         self.place_new_branch();
-        self.add_link_preview();
         self.sync(cx);
         if moved
             && !fresh

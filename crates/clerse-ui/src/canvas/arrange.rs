@@ -9,13 +9,18 @@ use crate::canvas::scene::{Rect, WinId};
 use crate::canvas::{camera, drag, tidy};
 
 impl Workbench {
-    /// A Viewer's `-` / its folded tab: fold it to tab + base, or restore it (live only). A
-    /// View's state is the daemon's; a pinned file's is UI state.
+    /// A card's `-`: a View leaves the canvas until the Views list brings it back (the daemon's
+    /// state, undoable); a pinned file folds to tab + base and back (UI state).
     pub(crate) fn minimise(&mut self, id: WinId, cx: &mut Context<Self>) {
         if let Some(l) = self.live_mut() {
             match crate::viewer::view_of_win(id) {
                 Some(v) => {
-                    let calls = crate::viewer::toggle_min(&l.model, v);
+                    let calls = crate::viewer::set_state(
+                        &mut l.model,
+                        v,
+                        clerse_protocol::ViewState::Minimised,
+                        "minimise view",
+                    );
                     l.send_all(calls);
                 }
                 None if !l.ui.win_min.remove(&id) => {

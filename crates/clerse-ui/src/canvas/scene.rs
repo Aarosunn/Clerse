@@ -154,9 +154,6 @@ pub struct Win {
     /// The subagent strip above a chat's head (artifact `.cagents`); `None`: the chat has none
     /// shown, or this is no chat.
     pub agents: Option<crate::chat::agents::Agents>,
-    /// A Viewer showing several of a chat's attachments as one window: one entry per tab (the
-    /// title and body above are the active one's). Empty: a plain window.
-    pub tabs: Vec<WinTab>,
 }
 
 impl Win {
@@ -219,14 +216,6 @@ impl About {
             None
         }
     }
-}
-
-/// One tab of a View: its chip id (`viewer::tab_id`).
-#[derive(Debug, Clone, PartialEq)]
-pub struct WinTab {
-    pub id: WinId,
-    pub title: String,
-    pub active: bool,
 }
 
 /// What a window holds.
