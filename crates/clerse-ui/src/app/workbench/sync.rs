@@ -353,6 +353,16 @@ impl Workbench {
             })
             .count();
         let can_close_chat = open_chat_count >= 2;
+        // Looked up per item below: built once per sync, not searched per item per window.
+        let (mut turn_times, node_at) = match &self.source {
+            Source::Live(l) => (
+                l.turn_times(),
+                (l.model.nodes.iter().enumerate())
+                    .map(|(i, n)| (n.id, i))
+                    .collect::<HashMap<_, _>>(),
+            ),
+            Source::Fixture { .. } => Default::default(),
+        };
         for v in window_views(&self.scene, &self.hidden) {
             let id = v.win.id;
             let selected = self.scene.selected == Some(id);
@@ -404,10 +414,7 @@ impl Workbench {
                 }
                 _ => None,
             };
-            let turn_times = match &self.source {
-                Source::Live(l) => l.turn_times(id),
-                Source::Fixture { .. } => vec![],
-            };
+            let turn_times = turn_times.remove(&id).unwrap_or_default();
             let queue = self.queue.paragraphs(id).to_vec();
             let queue_slide = self.queue_slide.get(&id).copied().unwrap_or(0);
             let anchors = self.anchors.clone();
@@ -431,7 +438,7 @@ impl Workbench {
                                 let Some(nid) = l.node_of_item.get(&(id, i)).copied() else {
                                     return Default::default();
                                 };
-                                let Some(n) = l.model.nodes.iter().find(|n| n.id == nid) else {
+                                let Some(n) = node_at.get(&nid).map(|&k| &l.model.nodes[k]) else {
                                     return Default::default();
                                 };
                                 crate::chat::window::ReplyMeta {

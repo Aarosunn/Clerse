@@ -52,6 +52,43 @@ pub fn intersects(a: Rect, b: Rect) -> bool {
     a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 }
 
+/// The smallest rect holding both.
+fn union(a: Rect, b: Rect) -> Rect {
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    Rect {
+        x,
+        y,
+        w: (a.x + a.w).max(b.x + b.w) - x,
+        h: (a.y + a.h).max(b.y + b.h) - y,
+    }
+}
+
+/// Everything a section at `rect` draws (world px): its box with its label or folder tab above
+/// and its shadow at the sides, and the Views window beside it. Off screen, none of it is built.
+pub fn section_reach(s: &crate::canvas::scene::Section, rect: Rect) -> Rect {
+    // As a window's clip (`drawn_window`): 60 px above for the tab, 20 px each side.
+    let pad = |r: Rect| Rect {
+        x: r.x - 20.,
+        y: r.y - 60.,
+        w: r.w + 40.,
+        h: r.h + 80.,
+    };
+    let views = (s.tiled.as_ref()).and_then(|t| t.views.as_ref());
+    match views {
+        // Placed from the section's own rect: it moves with a glide.
+        Some(v) => {
+            let r = union(v.frame, v.tab());
+            let moved = Rect {
+                x: r.x + rect.x - s.rect.x,
+                y: r.y + rect.y - s.rect.y,
+                ..r
+            };
+            union(pad(rect), pad(moved))
+        }
+        None => pad(rect),
+    }
+}
+
 // ---------------------------------------------------------------- ZoomScope
 
 /// The scale everything inside the current zoom scope is drawn at (1.0 = design px).
@@ -397,68 +434,73 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
 
     // The focus stage fades every section box with its Views window (UX `.focus-stage .psection`).
     let stage = if scene.focus { STAGE_OPACITY } else { 1. };
-    let sections = scene.sections.iter().map(|s| match &s.tiled {
-        // A chat's section: its outline and folder tab, its edges and gutters (canvas::drag).
-        // While it glides it is drawn where the glide is, without its gutters.
-        Some(t) => {
+    let sections = (scene.sections.iter())
+        .filter(|s| {
             let rect = frames.get(&s.id).copied().unwrap_or(s.rect);
-            let gutters = (t.gutters.iter())
-                .filter(|_| rect == s.rect)
-                .map(|g| {
-                    let r = g.rect;
-                    let beside = g.dir == clerse_protocol::SplitDir::Row;
-                    ((r.x - s.rect.x, r.y - s.rect.y, r.w, r.h), beside)
-                })
-                .collect();
-            let (id, on) = (s.id, on_section.clone());
-            at(rect)
-                .opacity(stage)
-                .child(
-                    ui::section_frame(s.label.clone(), t.state, (rect.w, rect.h))
-                        .gutters(gutters)
-                        .map(|f| {
-                            let renamed =
-                                (views.section_field).take_if(|(chat, ..)| *chat == t.chat);
-                            match renamed {
-                                Some((_, field, width)) => f.title_field(field, width),
-                                None => f,
-                            }
-                        })
-                        .folded(t.folded)
-                        .on_down(move |hit, e, w, cx| on(id, hit, e, w, cx)),
-                )
-                .children((t.views.as_ref()).map(|v| {
-                    let accent = scene
-                        .windows
-                        .iter()
-                        .any(|w| w.section == Some(s.id) && !w.clay);
-                    crate::views::window::element(v, s.rect, accent, &mut views)
-                }))
-                .into_any_element()
-        }
-        None => {
-            // The rect is the fill; the label sits above it (17 px head + 9 px gap).
-            let r = Rect {
-                y: s.rect.y - SECTION_HEAD,
-                h: s.rect.h + SECTION_HEAD,
-                ..s.rect
-            };
-            at(r)
-                .opacity(stage)
-                .child(
-                    ui::section_with_detail(
-                        &s.label,
-                        s.count,
-                        s.detail.as_deref(),
-                        dot_state(s.dot),
-                        s.label_inset,
+            intersects(section_reach(s, rect), visible)
+        })
+        .map(|s| match &s.tiled {
+            // A chat's section: its outline and folder tab, its edges and gutters (canvas::drag).
+            // While it glides it is drawn where the glide is, without its gutters.
+            Some(t) => {
+                let rect = frames.get(&s.id).copied().unwrap_or(s.rect);
+                let gutters = (t.gutters.iter())
+                    .filter(|_| rect == s.rect)
+                    .map(|g| {
+                        let r = g.rect;
+                        let beside = g.dir == clerse_protocol::SplitDir::Row;
+                        ((r.x - s.rect.x, r.y - s.rect.y, r.w, r.h), beside)
+                    })
+                    .collect();
+                let (id, on) = (s.id, on_section.clone());
+                at(rect)
+                    .opacity(stage)
+                    .child(
+                        ui::section_frame(s.label.clone(), t.state, (rect.w, rect.h))
+                            .gutters(gutters)
+                            .map(|f| {
+                                let renamed =
+                                    (views.section_field).take_if(|(chat, ..)| *chat == t.chat);
+                                match renamed {
+                                    Some((_, field, width)) => f.title_field(field, width),
+                                    None => f,
+                                }
+                            })
+                            .folded(t.folded)
+                            .on_down(move |hit, e, w, cx| on(id, hit, e, w, cx)),
                     )
-                    .size_full()
-                    .child(ui::section_fill()),
-                )
-                .into_any_element()
-        }
-    });
+                    .children((t.views.as_ref()).map(|v| {
+                        let accent = scene
+                            .windows
+                            .iter()
+                            .any(|w| w.section == Some(s.id) && !w.clay);
+                        crate::views::window::element(v, s.rect, accent, &mut views)
+                    }))
+                    .into_any_element()
+            }
+            None => {
+                // The rect is the fill; the label sits above it (17 px head + 9 px gap).
+                let r = Rect {
+                    y: s.rect.y - SECTION_HEAD,
+                    h: s.rect.h + SECTION_HEAD,
+                    ..s.rect
+                };
+                at(r)
+                    .opacity(stage)
+                    .child(
+                        ui::section_with_detail(
+                            &s.label,
+                            s.count,
+                            s.detail.as_deref(),
+                            dot_state(s.dot),
+                            s.label_inset,
+                        )
+                        .size_full()
+                        .child(ui::section_fill()),
+                    )
+                    .into_any_element()
+            }
+        });
     let wins = rects
         .iter()
         .filter(|(_, r)| intersects(*r, visible))
@@ -647,4 +689,38 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
 /// Window px size as a plain pair.
 pub fn size_f(s: Size<Pixels>) -> (f32, f32) {
     (f32::from(s.width), f32::from(s.height))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::canvas::scene::{Dot, Section};
+
+    fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
+        Rect { x, y, w, h }
+    }
+
+    #[test]
+    fn a_section_is_built_while_its_label_or_shadow_can_show() {
+        let s = Section {
+            id: 1,
+            label: "Tile".into(),
+            count: None,
+            detail: None,
+            dot: Dot::None,
+            label_inset: 0.,
+            rect: rect(1000., 1000., 400., 300.),
+            tiled: None,
+        };
+        let reach = |view: Rect| intersects(section_reach(&s, s.rect), view);
+        // The view ends 50 px above the box: its label still shows.
+        assert!(reach(rect(1000., 0., 400., 950.)));
+        // Far off to the left: not built.
+        assert!(!reach(rect(0., 1000., 900., 300.)));
+        // Gliding into view: its rect is where the glide has got to.
+        assert!(intersects(
+            section_reach(&s, rect(100., 1000., 400., 300.)),
+            rect(0., 1000., 900., 300.)
+        ));
+    }
 }

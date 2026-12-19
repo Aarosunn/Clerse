@@ -26,6 +26,8 @@ Status per item: [v19] = already in the preview; [P1] = add in phase 1 (preview)
   card, plan auto-update) waits for real use.
 
 ## 2026-12-07 tour decisions (win over older text)
+> **Note (2026-12-19, overnight run 3):** Parts of this section were superseded by the UX port: the Section and Tidy buttons were removed, the rail Add drawer has Chat and View only, branches tile inside their chat's section, Views are one item per card inside a chat's Views window (or loose), and the right radial was removed. See `docs/plans/parity.md` as the current truth.
+
 - **Subagent directory: keep, read only.** A chat with subagents gets a slim strip on its top edge (eye, "N agents ·
   M running", one bar segment per step). Click opens one tab per agent: status, task, tool-call count, the agent's
   model and effort, its steps and last 3 tool calls. Esc closes. No message box: to tell an agent something, the user
@@ -89,6 +91,8 @@ Status per item: [v19] = already in the preview; [P1] = add in phase 1 (preview)
   purged later.
 
 ## 4. Views (one window type)
+> **Note (2026-12-19, overnight run 3):** Tabbed floating Views, Tidy, and active chain toggling were replaced by one-item View cards tiled inside each chat's Views window (or pulled out as loose cards) and an inert chain button. See `docs/plans/parity.md` (V1–V32, P2–P6) as the current truth.
+
 - Everything Claude or the user opens is a "View": a floating window with tabs. No Artifacts pane. [v19]
 - Tab types. From Claude: diff (an edit), file (read/written), output (command output). From the user: note, image,
   file ("empty image/file" is only their waiting-for-content state). Progress: ONE shared tab merged with the Plan
@@ -119,12 +123,16 @@ Status per item: [v19] = already in the preview; [P1] = add in phase 1 (preview)
 - History is per chat.
 
 ## 6. Branching (ships as it is now; full review in v0.3.0)
+> **Note (2026-12-19, overnight run 3):** Free corner-placed branch windows were replaced by tiled branch windows inside their chat's split-tree section (with docking onto the message version switcher on fold) and left-only radials. See `docs/plans/parity.md` (C21–C35, M19–M22, M50–M55) as the current truth.
+
 - Keep the preview's current branching (b from any message, sage branch windows, from turn N header, auto-name,
   rename, hide, delete, shared-file warning, inherited meter), with these changes:
 - Spawn: new branch below-right of its chat, overlapping it a bit; siblings stack under; deeper levels further right. [v19]
 - Branch delete: no confirm, `u` undo. Branches get the same radials and everything a chat has. [v19]
 
 ## 7. Hover radials
+> **Note (2026-12-19, overnight run 3):** The right hover radial and branch handle were removed (branching is now on the message action row / version switcher); only the left arc fan (Views list + btw history) remains. See `docs/plans/parity.md` (M45, M46) as the current truth.
+
 - Left ring: btw history (toggles the history View) + collection panel (toggle). Right ring: New branch + hide/show
   all children (branches and Views; hidden = gone; coming back restores each one's open/minimised state). No Notes
   button. Same rings on branch windows. Mouse only; every action also has a key. [v19]

@@ -1,7 +1,9 @@
 //! Parsing `claude`'s stream-json stdout into `CliEvent`s. Defensive: unknown types are ignored.
 
 use clerse_protocol::{PatchHunk, UsageWindow};
+use serde::{Deserialize, de::IgnoredAny};
 use serde_json::Value;
+use std::borrow::Cow;
 
 const MAX_TOOL_RESULT_BYTES: usize = 4096;
 const MAX_PATCH_BYTES: usize = 64 * 1024;
@@ -177,8 +179,54 @@ pub(crate) fn is_resume_miss(text: &str) -> bool {
     text.contains("No conversation found") || text.contains("No message found with message.uuid")
 }
 
+/// The line the CLI prints for every few tokens, read as just the fields used: no JSON tree per
+/// token. `None`: not a `content_block_delta`, so [`parse_line`] reads it in full.
+fn parse_block_delta(line: &str) -> Option<Vec<CliEvent>> {
+    #[derive(Deserialize)]
+    struct Line<'a> {
+        #[serde(borrow, rename = "type")]
+        ty: Cow<'a, str>,
+        /// Present and not null on a subagent's line.
+        parent_tool_use_id: Option<IgnoredAny>,
+        #[serde(borrow)]
+        event: StreamEvent<'a>,
+    }
+    #[derive(Deserialize)]
+    struct StreamEvent<'a> {
+        #[serde(borrow, rename = "type")]
+        ty: Cow<'a, str>,
+        #[serde(borrow)]
+        delta: Option<Delta<'a>>,
+    }
+    #[derive(Deserialize)]
+    struct Delta<'a> {
+        #[serde(borrow, rename = "type")]
+        ty: Option<Cow<'a, str>>,
+        text: Option<String>,
+    }
+    if !line.starts_with(r#"{"type":"stream_event""#) {
+        return None;
+    }
+    let l: Line = serde_json::from_str(line).ok()?;
+    if l.ty != "stream_event" || l.event.ty != "content_block_delta" {
+        return None;
+    }
+    let text = match l.event.delta {
+        Some(d) if l.parent_tool_use_id.is_none() && d.ty.as_deref() == Some("text_delta") => {
+            d.text
+        }
+        _ => None,
+    };
+    Some(text.map(CliEvent::TextDelta).into_iter().collect())
+}
+
 /// One stdout line → the events we care about. Unknown types/fields are ignored, never fatal.
 pub fn parse_line(line: &str) -> Vec<CliEvent> {
+    parse_block_delta(line).unwrap_or_else(|| parse_tree(line))
+}
+
+/// [`parse_line`] for every other kind of line.
+fn parse_tree(line: &str) -> Vec<CliEvent> {
     let Ok(v) = serde_json::from_str::<Value>(line) else {
         return vec![];
     };
@@ -1042,5 +1090,43 @@ mod tests {
             }
             other => panic!("expected Result, got {other:?}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod delta_tests {
+    use super::*;
+
+    #[test]
+    fn the_typed_delta_path_reads_lines_as_the_json_tree_does() {
+        let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/claude");
+        let mut lines: Vec<String> = std::fs::read_dir(fixtures)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|x| x == "ndjson"))
+            .flat_map(|p| {
+                let text = std::fs::read_to_string(p).unwrap();
+                text.lines().map(str::to_owned).collect::<Vec<_>>()
+            })
+            .collect();
+        for (parent, delta) in [
+            ("null", r#"{"type":"text_delta","text":"a \"b\" é"}"#),
+            (r#""toolu_1""#, r#"{"type":"text_delta","text":"sub"}"#),
+            (r#""""#, r#"{"type":"text_delta","text":"sub"}"#),
+            ("null", r#"{"type":"input_json_delta","partial_json":"{"}"#),
+            ("null", r#"{"type":"text_delta"}"#),
+        ] {
+            lines.push(format!(
+                r#"{{"type":"stream_event","parent_tool_use_id":{parent},"event":{{"type":"content_block_delta","index":0,"delta":{delta}}}}}"#
+            ));
+        }
+        let mut typed = 0;
+        for line in &lines {
+            if let Some(events) = parse_block_delta(line) {
+                assert_eq!(events, parse_tree(line), "{line}");
+                typed += 1;
+            }
+        }
+        assert!(typed > 5, "recorded deltas take the typed path: {typed}");
     }
 }

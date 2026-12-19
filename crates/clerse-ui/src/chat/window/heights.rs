@@ -199,6 +199,19 @@ impl Heights {
         }
     }
 
+    /// Where each message's top is, in px below the top of the view, for a view `offset` down
+    /// the list (by the heights the last `plan` went by).
+    pub fn tops(&self, f: Frame, offset: f32) -> Vec<f32> {
+        let mut top = f.pad_top + offset;
+        (self.rows.iter())
+            .map(|r| {
+                let at = top;
+                top += r.px() + f.gap;
+                at
+            })
+            .collect()
+    }
+
     /// What to build for a view `offset` down the list. `keep`: a message built wherever it is
     /// (a scroll lands on it and goes by its height).
     pub fn plan(&mut self, f: Frame, offset: f32, keep: Option<usize>) -> Plan {
@@ -374,6 +387,12 @@ mod tests {
         // The thread changed around it: it is measured with the rest.
         h.update(BASIS, &keys(101), |_| false, |_| 50.);
         assert_eq!(h.rows[2], Height::Guess(95.));
+    }
+
+    #[test]
+    fn tops_follow_the_heights_and_the_offset() {
+        let h = measured(3);
+        assert_eq!(h.tops(FRAME, -50.), vec![-40., 60., 160.]);
     }
 
     #[test]
