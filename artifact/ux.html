@@ -3138,7 +3138,7 @@
     const nameEl = el.querySelector("b"), msgs = el.querySelector(".bw-msgs"), DEF = at ? "New chat" : "New branch"; nameEl.textContent = DEF; const tabEl = el.querySelector(".ctab"), tip = () => { tabEl.title = nameEl.textContent; }; tip(); new MutationObserver(tip).observe(nameEl, { childList: true, characterData: true, subtree: true });   /* hover shows the whole name */
     const path = document.createElementNS("http://www.w3.org/2000/svg", "path"); if (!at) path.setAttribute("class", "blk"); bLinks.append(path);
     const b = { el, from: p, parent, path, at, msgs, turn, base, hidden: false, name: () => nameEl.textContent }; branches.push(b);
-    if (!at) { const bd = { el, titleEl: nameEl, msgs, status: el.querySelector(".bw-meta") }; (window.__bwDesc || (d => (window.__bwQ = window.__bwQ || []).push(d)))(bd); }   /* the chat's description row, same code */ if (!at) { const mk = dBox.cloneNode(true); mk.removeAttribute("id"); msgs.appendChild(mk); let stick = true; msgs.addEventListener("scroll", () => { stick = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 40; }, { passive: true }); const toEnd = () => { if (stick) msgs.scrollTop = msgs.scrollHeight; };   /* like the chat, it rests at its end until you scroll up */
+    if (!at) { const bd = { el, titleEl: nameEl, msgs, status: el.querySelector(".bw-meta") }; (window.__bwDesc || (d => (window.__bwQ = window.__bwQ || []).push(d)))(bd); b.meta = bd; }   /* the chat's description row, same code; b.meta: so a seeded name can be marked as set (setMeta), else the first message renames the branch */ if (!at) { const mk = dBox.cloneNode(true); mk.removeAttribute("id"); msgs.appendChild(mk); let stick = true; msgs.addEventListener("scroll", () => { stick = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 40; }, { passive: true }); const toEnd = () => { if (stick) msgs.scrollTop = msgs.scrollHeight; };   /* like the chat, it rests at its end until you scroll up */
       new MutationObserver(() => { if (msgs.lastElementChild !== mk) msgs.appendChild(mk); toEnd(); }).observe(msgs, { childList: true }); new ResizeObserver(toEnd).observe(msgs); }   /* the Clerse mark ends the messages, as in the chat */
     floatBar(el, rectOf(el)); floatBar(el, rectOf(el), null, true); if (!at) { const s = homeSize(); b.h = s.h; el.style.width = s.w + "px"; el.style.height = s.h + "px"; el.style.setProperty("--win-ui", win.style.getPropertyValue("--win-ui")); }   /* a branch is a chat: a new chat's size and typeface */ new ResizeObserver(() => { needRelax = true; }).observe(el); /* a branch growing with a reply can cover the one below without changing the section frame, so ask for a nudge on every resize */ cam.appendChild(el); adopt(el); adopt(path); if (!at) b.rings = [mkRing(b, "l"), mkRing(b, "r")];   /* a branch has the same rings as a chat */
     el.querySelector(".bw-head").addEventListener("pointerdown", ev => {   /* a branch moves by its header, like a chat window; a standalone chat too */
@@ -3959,9 +3959,8 @@
   afterPlace.push(posBranches);
   const vwStamp = b => {   // what went with this message
     const sent = vwSent(); if (!sent.length) return;
-    const c = document.createElement("div"); c.className = "bctx"; c.innerHTML = `${LINK_SVG}<span></span>`;
-    c.querySelector("span").textContent = "with " + sent.map(t => t.name).join(", "); c.title = `About ${sent.reduce((n, t) => n + tokOf(t), 0)} tokens from linked Views (new or changed since last sent)`;
-    b.prepend(c); sent.forEach(t => { seenBy(C).set(t, t.sigNow); }); chatsHere().forEach(T => T !== C && T.vwLink?.()); vwLink();
+    /* the "with a, b, c" line on the sent message is gone (owner 2026-12-18); what was sent is still remembered, so it is not sent twice */
+    sent.forEach(t => { seenBy(C).set(t, t.sigNow); }); chatsHere().forEach(T => T !== C && T.vwLink?.()); vwLink();
   };
   const pinFloat = () => {   // the file window's tabs move into the Viewer and the window closes
     if (!tf || !nx("viewer")) return;
@@ -4671,7 +4670,7 @@
       const p3 = says("Probably: a command can be judged in seconds, a diff needs reading. I'd try that on a branch so this line stays as it is.");
       dur("6s");
       [...dMsgs.querySelectorAll(".tgroup > .tsum .tm")].forEach((e, i) => { e.textContent = ["3.1s", "5.4s"][i] || "2.0s"; });
-      const br = (p, title, q, a, st = "just now") => { const b = makeBwin(p), m = b.el.querySelector(".bw-msgs"); b.el.querySelector("b").textContent = title; m.innerHTML = `<div class="bb"></div><p class="bp"></p>`; m.firstChild.textContent = q; m.lastChild.textContent = a; syncCtx(b); setBS(b, st); document.activeElement?.blur?.(); return b; };
+      const br = (p, title, q, a, st = "just now") => { const b = makeBwin(p), m = b.el.querySelector(".bw-msgs"); b.el.querySelector("b").textContent = title; if (b.meta && b.meta.setMeta) b.meta.setMeta(title);   /* a given name stays: the crumb shows it, not the first message (owner 2026-12-18) */ m.innerHTML = `<div class="bb"></div><p class="bp"></p>`; m.firstChild.textContent = q; m.lastChild.textContent = a; syncCtx(b); setBS(b, st); document.activeElement?.blur?.(); return b; };
       const shareFile = (b, path) => {   /* LOCKED: warn, never block. The main chat's edit row and the branch's tab both say the file was also edited */
         const row = [...dMsgs.querySelectorAll(".tgroup .trow")].find(r => r.querySelector(".ta")?.textContent === path); if (!b || !row) return;
         const t = `Also edited in ${b.name()}. A warning only; nothing is blocked.`, a = document.createElement("span"); a.className = "alsoin"; a.textContent = "also edited in " + b.name(); a.title = t + " Click to jump there.";
@@ -5049,7 +5048,7 @@
     const o = makeBwin(ub), last = () => o.msgs.lastElementChild, put = n => o.msgs.insertBefore(n, last());
     const q = document.createElement("div"); q.className = "bb"; q.textContent = E.text; put(q);
     nodes.forEach(n => { if (n.nodeType !== 1) return; if (n.matches(".prose")) { const p = document.createElement("p"); p.className = "bp"; p.innerHTML = n.innerHTML; put(p); } else put(n); });
-    nameBranch(o, `attempt ${i + 1}`); syncCtx(o); posBranches(); say(`attempt ${i + 1} is now its own chat tile beside the chat; the message shows another attempt`);
+    syncCtx(o); posBranches(); say("that version is now a branch in its own chat tile beside the chat; the message shows another version");   /* its tab says Branch like any other: it is a branch now, not an attempt (owner 2026-12-18) */
   };
   { let dg = null;   /* drag the n/N counter out */
     const ghost = document.createElement("div"); ghost.className = "vghost"; ghost.innerHTML = "<i></i><span></span>"; adopt(ghost);
