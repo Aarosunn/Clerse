@@ -662,7 +662,8 @@ fn pending_request_is_a_card_in_its_thread() {
             ("y", "Allow once"),
             ("a", "Always allow Bash"),
             ("n", "Deny"),
-            ("d", "Defer")
+            ("d", "Defer"),
+            ("r", "Deny and tell Claude why"),
         ]
     );
     assert_eq!(d.request_of_item[&(5, it.len() - 1)], "r1");
@@ -1279,8 +1280,8 @@ fn an_edit_request_card_previews_the_change_and_a_denied_edit_reads_rejected() {
         panic!()
     };
     assert_eq!(card.command, "a.rs");
-    assert_eq!(card.preview.len(), 8, "cut to a few rows");
-    assert_eq!(card.preview_more, 5);
+    assert_eq!(card.preview.len(), 9, "cut to 9 rows (M35)");
+    assert_eq!(card.preview_more, 4);
     assert_eq!(card.preview[0].kind, DiffKind::Removed);
     assert_eq!(card.preview[1].kind, DiffKind::Added);
 
@@ -1291,11 +1292,14 @@ fn an_edit_request_card_previews_the_change_and_a_denied_edit_reads_rejected() {
         Some("User denied in Clerse"),
         true,
     )];
-    // The text says nothing: only the daemon's typed outcome makes it "rejected".
+    // The text says nothing: only the daemon's typed outcome makes it "denied" / "timed out".
     let d = run(&model(nodes.clone()), &UiState::default());
     assert!(matches!(&items(&d, 1)[4], Item::Tool(r)
-        if r.stat.as_deref() != Some("rejected") && r.state == ToolState::Failed));
-    for outcome in [PermissionOutcome::Denied, PermissionOutcome::TimedOut] {
+        if r.stat.as_deref() != Some("denied") && r.state == ToolState::Failed));
+    for (outcome, expected) in [
+        (PermissionOutcome::Denied, "denied"),
+        (PermissionOutcome::TimedOut, "timed out"),
+    ] {
         nodes[3].content.tools[0].permission = Some(ToolPermission {
             outcome,
             requested_at: 1,
@@ -1303,7 +1307,7 @@ fn an_edit_request_card_previews_the_change_and_a_denied_edit_reads_rejected() {
         });
         let d = run(&model(nodes.clone()), &UiState::default());
         assert!(matches!(&items(&d, 1)[4], Item::Tool(r)
-            if r.stat.as_deref() == Some("rejected") && r.state == ToolState::Failed));
+            if r.stat.as_deref() == Some(expected) && r.state == ToolState::Failed));
     }
 }
 
