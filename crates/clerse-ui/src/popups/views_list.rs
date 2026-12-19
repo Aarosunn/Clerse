@@ -253,3 +253,15 @@ impl Workbench {
         cx.notify();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::empty_text;
+
+    /// V32: the page's wording, a chat's list and a branch's own.
+    #[test]
+    fn an_empty_list_says_whose_it_is() {
+        assert_eq!(empty_text(false), "No Views yet in this chat.");
+        assert_eq!(empty_text(true), "No Views opened from this branch yet.");
+    }
+}

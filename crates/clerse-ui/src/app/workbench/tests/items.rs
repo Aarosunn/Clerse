@@ -110,8 +110,12 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
         assert!(t.live_ref().unwrap().ui.tools_open.contains(&(2, 0)));
     });
     let row: &'static str = Box::leak(format!("tool-{win}-{}-0", reply + 1).into_boxed_str());
-    // Its rows are drawn now, and a read row opens its file window.
-    sent(&wb, cx);
+    // Its rows are drawn now. Nothing opened by itself (V13); a click on a read row opens its card.
+    let calls = sent(&wb, cx);
+    assert!(
+        !calls.iter().any(|c| matches!(c, Call::ViewCreate { .. })),
+        "{calls:?}"
+    );
     click_on(cx, row);
     let calls = sent(&wb, cx);
     assert!(
