@@ -1,3 +1,5 @@
+//! Transparent Unix-socket proxy that records client/daemon NDJSON traffic to a tape file.
+
 use crate::{Dir, Entry};
 use serde_json::Value;
 use std::{

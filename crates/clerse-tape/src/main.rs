@@ -1,3 +1,5 @@
+//! CLI entry point for `clerse-tape` (`record`, `play`, `synth`, `drive`).
+
 use clerse_tape::{Tape, drive, record, serve, synth};
 use std::{io, os::unix::net::UnixListener, path::PathBuf, process::ExitCode};
 

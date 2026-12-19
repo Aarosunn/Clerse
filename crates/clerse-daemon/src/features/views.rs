@@ -3,8 +3,7 @@
 
 use crate::App;
 use crate::drivers::claude::{
-    IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_TEXT_BYTES, bad_request, base64_len, internal, not_found,
-    truncate,
+    MAX_TEXT_BYTES, bad_request, check_image_data, internal, not_found, truncate,
 };
 use clerse_protocol::{
     AttachmentInput, AttachmentKind, Event, Node, NodeId, NodeStatus, ProjectId, Role, RpcError,
@@ -52,23 +51,7 @@ fn check_item(app: &App, project: ProjectId, t: &ViewItem) -> Result<(), RpcErro
         )));
     }
     if let Some(d) = &t.data {
-        if !t
-            .media_type
-            .as_deref()
-            .is_some_and(|m| IMAGE_TYPES.contains(&m))
-        {
-            return Err(bad_request(format!(
-                "{}: media_type must be one of {}",
-                t.title,
-                IMAGE_TYPES.join(", ")
-            )));
-        }
-        if !base64_len(d).is_some_and(|n| n > 0 && n <= MAX_IMAGE_BYTES) {
-            return Err(bad_request(format!(
-                "{}: image data must be base64, at most {MAX_IMAGE_BYTES} bytes",
-                t.title
-            )));
-        }
+        check_image_data(&t.title, t.media_type.as_deref(), d)?;
     }
     if let Some(n) = t.node_id {
         check_node(app, project, n)?;

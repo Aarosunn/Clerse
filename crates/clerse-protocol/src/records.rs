@@ -200,8 +200,8 @@ pub struct NodeContent {
     /// `attachment.get`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<AttachmentRef>,
-    // Chat metadata. Only the chat's ROOT node carries it (`chat.update`); a chat is the tree
-    // under its root. Absent on every other node.
+    // Chat and branch metadata (`chat.update`). Root nodes and branch heads carry `title` /
+    // `description`; only a chat's root node carries `collection`, `state`, and `off_canvas`.
     /// The chat's title; `None` = the client derives one from the first message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -391,8 +391,9 @@ pub enum ViewKind {
 pub struct CanvasLayout {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub camera: Option<Camera>,
-    /// Windows that stand free on the canvas (a View outside its chat's section). Windows in a
-    /// section are placed by that section's layout.
+    /// Legacy free-standing window placements (older clients wrote `chat`, `branch`, and `view`
+    /// entries here). Loose Views now store their rect on [`View::place`], and tiled chats live
+    /// in [`CanvasLayout::sections`].
     pub windows: Vec<WindowPlacement>,
     /// One per chat whose section was arranged or moved; a chat without one gets the default.
     #[serde(skip_serializing_if = "Vec::is_empty")]
