@@ -37,7 +37,7 @@ const LOGO_TURN_MS: u64 = 420;
 
 type RailHandler = Rc<dyn Fn(RailAction, &mut Window, &mut App)>;
 
-/// The 72 px left rail. Data in (`inbox` = pending count), clicks out
+/// The 64 px left rail (`RAIL_WIDTH`). Data in (`inbox` = pending count), clicks out
 /// through `on_action`.
 #[derive(IntoElement)]
 pub struct Rail {

@@ -639,6 +639,41 @@ mod tests {
     }
 
     #[test]
+    fn a_section_layout_round_trips_as_documented() {
+        let full = json!({
+            "root": 1, "x": -4.0, "y": 8.5, "w": 1800.0, "h": 900.0, "chat_w": 777.0,
+            "tree": {"split": {"dir": "row", "share": 0.6,
+                "a": {"split": {"dir": "column", "share": 0.5,
+                    "a": {"leaf": {"branch": 5}}, "b": {"leaf": {"branch": 9}}}},
+                "b": {"leaf": "views"}}},
+            "away": [{"tile": {"branch": 12}, "beside": [{"branch": 5}, "views"],
+                "side": "left", "share": 0.25, "w": 440.0}],
+            "flipped": true, "folded": true, "views_open": true, "views_folded": true,
+            "views_name": "Notes",
+            "views_tree": {"split": {"dir": "row", "share": 0.5,
+                "a": {"leaf": 3}, "b": {"leaf": 4}}},
+            "views_away": [{"tile": 6, "beside": [3], "side": "bottom", "share": 0.5, "w": 170.0}],
+        });
+        let s: SectionLayout = serde_json::from_value(full.clone()).unwrap();
+        assert_eq!(
+            s.tree.as_ref().unwrap().leaves(),
+            [
+                &SectionTile::Branch(5),
+                &SectionTile::Branch(9),
+                &SectionTile::Views
+            ]
+        );
+        assert_eq!(s.tree.as_ref().unwrap().shares(), [0.5, 0.6]);
+        assert_eq!(serde_json::to_value(&s).unwrap(), full);
+        // The least a client sends: a chat alone in its section.
+        let bare: SectionLayout = serde_json::from_value(
+            json!({"root": 1, "x": 0, "y": 0, "w": 500, "h": 400, "chat_w": 472}),
+        )
+        .unwrap();
+        assert!(bare.tree.is_none() && bare.away.is_empty() && !bare.flipped && !bare.views_open);
+    }
+
+    #[test]
     fn canvas_get_set_and_layout_round_trip() {
         let r = parse(json!({"id": 1, "method": "canvas.get", "params": {"project_id": 2}}));
         assert_eq!(r.call, Call::CanvasGet { project_id: 2 });
@@ -656,6 +691,7 @@ mod tests {
                 w: 300.0,
                 h: 200.0,
             }],
+            sections: vec![],
         };
         let r = parse(
             json!({"id": 2, "method": "canvas.set", "params": {"project_id": 2,

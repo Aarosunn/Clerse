@@ -199,7 +199,6 @@ impl Model {
             self.views.clear();
             self.plans.clear();
             self.layout = None;
-            self.unplaced_branch = None;
             self.left_popup = None;
             self.depth.clear();
             self.selected = None;
@@ -595,8 +594,6 @@ impl Model {
                 let mut calls = vec![];
                 // A fork starts its own window; remember that across restarts (ADR 0004 D6).
                 if parent_id.is_some() && Some(*project_id) == self.project {
-                    self.new_branch = Some(id);
-                    self.unplaced_branch = Some(id);
                     self.fork_heads.insert(id);
                     calls.push(Call::SettingsSet {
                         scope: format!("project:{project_id}"),

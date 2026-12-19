@@ -1,7 +1,7 @@
 use super::*;
 
 #[gpui::test]
-fn dragging_a_viewer_tab_moves_it_and_tidy_puts_it_back(cx: &mut TestAppContext) {
+fn dragging_a_pinned_file_moves_it_and_the_zoom_reset_puts_it_back(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_viewer(cx);
     let id = crate::derive::pinned_win(0);
     let before = rect_of(&wb, cx, id);
@@ -24,9 +24,13 @@ fn dragging_a_viewer_tab_moves_it_and_tidy_puts_it_back(cx: &mut TestAppContext)
     );
     assert!((after.y - (before.y - 40. / zoom)).abs() < 0.01);
     assert_eq!((after.w, after.h), (before.w, before.h));
-    // The chat did not move, and the camera did not pan.
-    click_on(cx, "bar-Tidy");
-    assert_eq!(rect_of(&wb, cx, id), before, "Tidy clears the override");
+    // A pinned file is not saved: the zoom reset puts it back in its column.
+    click_on(cx, "bar-ZoomReset");
+    assert_eq!(
+        rect_of(&wb, cx, id),
+        before,
+        "the reset clears the override"
+    );
     wb.read_with(cx, |t, _| {
         assert!(t.live_ref().unwrap().ui.win_pos.is_empty())
     });
@@ -294,6 +298,7 @@ fn closing_a_branch_with_a_running_attempt_sends_nothing(cx: &mut TestAppContext
 fn a_window_move_is_saved_and_undone_with_u(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_tabs(cx);
     let id = crate::viewer::view_win(1);
+    stand_free(&wb, cx, id, 1400., 124.);
     let before = rect_of(&wb, cx, id);
     sent(&wb, cx);
     let grab = cx
@@ -326,67 +331,50 @@ fn a_window_move_is_saved_and_undone_with_u(cx: &mut TestAppContext) {
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     assert_eq!(rect_of(&wb, cx, id), before, "u put it back");
-    assert!(!saved(&sent(&wb, cx)), "the layout before is saved again");
+    let back: Vec<_> = placements(&sent(&wb, cx))
+        .into_iter()
+        .filter(|p| p.kind == clerse_protocol::WindowKind::View && p.id == 1)
+        .map(|p| (p.x as f32, p.y as f32))
+        .collect();
+    assert_eq!(
+        back,
+        [(before.x, before.y)],
+        "the layout before is saved again"
+    );
     cx.simulate_keystrokes("ctrl-r");
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     assert_eq!(rect_of(&wb, cx, id), moved, "ctrl-r moves it again");
 }
 
-/// C6: a press on a chat's corner handle, a held move and the release resize the chat and save
-/// its new size once, on the release (`canvas.set`). The size arithmetic is `canvas::resize`'s.
-#[gpui::test]
-fn a_drag_on_the_corner_handle_resizes_the_chat_and_saves_once(cx: &mut TestAppContext) {
-    let (wb, cx) = open_live(cx);
-    let id: WinId = 1;
-    let before = rect_of(&wb, cx, id);
-    sent(&wb, cx);
-    let corner = cx
-        .debug_bounds("resize-1-Corner")
-        .expect("the chat has a corner handle");
-    let grab = corner.center();
-    let m = Modifiers::default();
-    cx.simulate_mouse_move(grab, None, m);
-    cx.simulate_mouse_down(grab, MouseButton::Left, m);
-    cx.simulate_mouse_move(grab + point(px(60.), px(40.)), Some(MouseButton::Left), m);
-    cx.run_until_parked();
-    let held = rect_of(&wb, cx, id);
-    assert!(
-        held.w > before.w && held.h > before.h,
-        "{before:?} {held:?}"
-    );
-    let set = |c: &[Call]| -> Vec<clerse_protocol::WindowPlacement> {
-        c.iter()
-            .filter_map(|c| match c {
-                Call::CanvasSet { layout, .. } => Some(layout.windows.clone()),
-                _ => None,
-            })
-            .flatten()
-            .collect()
-    };
-    assert!(
-        set(&sent(&wb, cx)).is_empty(),
-        "nothing is saved while held"
-    );
-    cx.simulate_mouse_up(grab + point(px(60.), px(40.)), MouseButton::Left, m);
-    cx.run_until_parked();
-    let calls = sent(&wb, cx);
-    let saves = calls
-        .iter()
-        .filter(|c| matches!(c, Call::CanvasSet { .. }))
-        .count();
-    assert_eq!(saves, 1, "saved once: {calls:?}");
-    let p = set(&calls);
-    assert_eq!(p.len(), 1);
-    assert_eq!(p[0].kind, clerse_protocol::WindowKind::Chat);
-    assert_eq!((p[0].w as f32, p[0].h as f32), (held.w, held.h));
-    assert_eq!(rect_of(&wb, cx, id), held, "the saved size stays");
-    wb.read_with(cx, |t, _| {
-        assert!(
-            t.live_ref().unwrap().ui.win_size.is_empty(),
-            "now a saved placement"
-        )
+/// Stand View `id` free at canvas (`x`, `y`), out of its chat's Views tile: a placement of its
+/// own, as a drag off the section saves.
+pub(super) fn stand_free(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    id: WinId,
+    x: f32,
+    y: f32,
+) {
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let saved = l.model.layout.clone().unwrap_or_default();
+        let at = crate::canvas::scene::Rect { x, y, w: 0., h: 0. };
+        l.model.layout = Some(crate::canvas::placement::place_free(&saved, id, Some(at)));
+        l.dirty = true;
     });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+}
+
+/// The sections every `canvas.set` in `calls` stored, in order.
+fn sections(calls: &[Call]) -> Vec<Vec<clerse_protocol::SectionLayout>> {
+    (calls.iter())
+        .filter_map(|c| match c {
+            Call::CanvasSet { layout, .. } => Some(layout.sections.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The `canvas.set` placements in `calls`, in order.
@@ -418,53 +406,15 @@ fn double_click(cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.run_until_parked();
 }
 
-/// C7: a double-click on a chat's resize handle puts a new chat's size back where the chat
-/// stands, saved once (`canvas.set`), and says so. The reset rect is `canvas::resize::reset`'s.
-#[gpui::test]
-fn a_double_click_on_a_handle_puts_a_new_chats_size_back(cx: &mut TestAppContext) {
-    let (wb, cx) = open_live(cx);
-    let id: WinId = 1;
-    wb.update(cx, |t, _| {
-        let l = t.live_mut().unwrap();
-        l.ui.chat_size.insert(id, (700., 400.));
-        l.dirty = true;
-    });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-    let before = rect_of(&wb, cx, id);
-    assert_eq!((before.w, before.h), (700., 400.));
-    sent(&wb, cx);
-    let right = cx
-        .debug_bounds("resize-1-Right")
-        .expect("the chat has a right handle");
-    double_click(cx, right.center());
-    let calls = sent(&wb, cx);
-    let p = placements(&calls);
-    assert_eq!(p.len(), 1, "saved once: {calls:?}");
-    let default = wb.read_with(cx, |t, _| t.live_ref().unwrap().ui.new_chat_size());
-    assert_eq!((p[0].x as f32, p[0].y as f32), (before.x, before.y));
-    assert_eq!((p[0].w as f32, p[0].h as f32), default);
-    let r = rect_of(&wb, cx, id);
-    assert_eq!(
-        (r.x, r.y, r.w, r.h),
-        (before.x, before.y, default.0, default.1)
-    );
-    wb.read_with(cx, |t, _| {
-        assert_eq!(
-            t.live_ref().unwrap().model.status,
-            "back to a new chat's size (it stays where it is)"
-        );
-        assert!(t.win_hold.is_none(), "the second press starts no resize");
-    });
-}
-
-/// C7: a View has the same handles (`HandleSpec::VIEW`, over the whole View): its corner
+/// C7: a View that stands free has handles (`HandleSpec::VIEW`, over the whole View): its corner
 /// resizes it down to 300 x 220 and saves the View's placement once on the release; a
 /// double-click saves size 0, so it takes a new View's derived size again.
 #[gpui::test]
 fn a_views_corner_resizes_it_and_a_double_click_resets_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_tabs(cx);
     let id = crate::viewer::view_win(1);
+    stand_free(&wb, cx, id, 1400., 124.);
+    sent(&wb, cx);
     let before = rect_of(&wb, cx, id);
     // The View sits right of the chat, its corner past the window's edge: pan it into view.
     wb.update(cx, |t, _| {
@@ -537,6 +487,7 @@ pub(super) fn head_of(cx: &mut VisualTestContext, id: WinId) -> gpui::Bounds<Pix
 fn a_view_drags_from_the_free_end_of_its_head(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_tabs(cx);
     let id = crate::viewer::view_win(1);
+    stand_free(&wb, cx, id, 1400., 124.);
     let before = rect_of(&wb, cx, id);
     let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
     let head = head_of(cx, id);
@@ -564,11 +515,11 @@ fn a_view_drags_from_the_free_end_of_its_head(cx: &mut TestAppContext) {
     );
 }
 
-/// C8: a press on a chat's head selects it, a held move drags it (the pointer's move over the
-/// zoom; nothing saved yet) and the release saves its new spot once (`canvas.set`, kind Chat)
-/// in the undo step "move chat". The arithmetic and the undo step are `canvas::drag`'s.
+/// C8, C30: a press on a chat's head selects it, a held move drags its section (the pointer's
+/// move over the zoom; nothing saved yet) and the release stores the section once (`canvas.set`)
+/// in the undo step "move section". The arithmetic and the undo step are `canvas::drag`'s.
 #[gpui::test]
-fn a_head_drag_moves_the_chat_and_saves_once(cx: &mut TestAppContext) {
+fn a_head_drag_moves_the_chats_section_and_saves_once(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     let id: WinId = 1;
     let before = rect_of(&wb, cx, id);
@@ -591,7 +542,7 @@ fn a_head_drag_moves_the_chat_and_saves_once(cx: &mut TestAppContext) {
     );
     assert_eq!((held.w, held.h), (before.w, before.h));
     assert!(
-        placements(&sent(&wb, cx)).is_empty(),
+        sections(&sent(&wb, cx)).is_empty(),
         "nothing is saved while held"
     );
     wb.read_with(cx, |t, _| {
@@ -600,14 +551,18 @@ fn a_head_drag_moves_the_chat_and_saves_once(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(grab + point(px(60.), px(40.)), MouseButton::Left, m);
     cx.run_until_parked();
     let calls = sent(&wb, cx);
-    let p = placements(&calls);
-    assert_eq!(p.len(), 1, "saved once: {calls:?}");
-    assert_eq!(p[0].kind, clerse_protocol::WindowKind::Chat);
-    assert_eq!((p[0].x as f32, p[0].y as f32), (held.x, held.y));
+    let saved = sections(&calls);
+    assert_eq!(saved.len(), 1, "saved once: {calls:?}");
+    let s = &saved[0][0];
+    let pad = (crate::canvas::section::PAD, crate::canvas::section::HEAD);
+    assert_eq!(
+        ((s.x + pad.0) as f32, (s.y + pad.1) as f32),
+        (held.x, held.y)
+    );
     assert_eq!(rect_of(&wb, cx, id), held, "the saved spot stays");
     wb.read_with(cx, |t, _| {
         let l = t.live_ref().unwrap();
-        assert!(l.ui.win_pos.is_empty(), "now a saved placement");
+        assert!(l.ui.section_hold.is_none(), "now a stored section");
         assert!(t.win_hold.is_none());
     });
     cx.simulate_keystrokes("escape u");
@@ -615,14 +570,14 @@ fn a_head_drag_moves_the_chat_and_saves_once(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(rect_of(&wb, cx, id), before, "u puts it back");
     wb.read_with(cx, |t, _| {
-        assert_eq!(t.live_ref().unwrap().model.status, "undid move chat")
+        assert_eq!(t.live_ref().unwrap().model.status, "undid move section")
     });
 }
 
-/// C9 wiring: a chat's head drag carries its section (`canvas::drag::carried`): its View rides
-/// along by the same delta while held, and the release saves both in one `canvas.set`.
+/// C9 wiring: a chat's head drag moves its whole section: its View tile rides along by the same
+/// delta while held, and the release stores the section once, with no placement of the View's.
 #[gpui::test]
-fn a_head_drag_carries_the_chats_view_and_saves_both_once(cx: &mut TestAppContext) {
+fn a_head_drag_carries_the_chats_view_tile(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_tabs(cx);
     let (chat, view) = (1, crate::viewer::view_win(1));
     let (c0, v0) = (rect_of(&wb, cx, chat), rect_of(&wb, cx, view));
@@ -636,28 +591,20 @@ fn a_head_drag_carries_the_chats_view_and_saves_both_once(cx: &mut TestAppContex
     cx.run_until_parked();
     let (c1, v1) = (rect_of(&wb, cx, chat), rect_of(&wb, cx, view));
     assert!(c1.x != c0.x && c1.y != c0.y, "{c0:?} {c1:?}");
-    assert_eq!(
-        (v1.x - v0.x, v1.y - v0.y),
-        (c1.x - c0.x, c1.y - c0.y),
-        "the View moves by the chat's delta"
+    let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+    assert!(
+        near(v1.x - v0.x, c1.x - c0.x) && near(v1.y - v0.y, c1.y - c0.y),
+        "the View moves by the chat's delta: {c0:?} {c1:?} {v0:?} {v1:?}"
     );
     cx.simulate_mouse_up(to, MouseButton::Left, m);
     cx.run_until_parked();
     let calls = sent(&wb, cx);
-    let sets = calls
-        .iter()
-        .filter(|c| matches!(c, Call::CanvasSet { .. }))
-        .count();
-    assert_eq!(sets, 1, "saved once: {calls:?}");
-    let spot = |kind, id| {
-        placements(&calls)
-            .iter()
-            .find(|p| p.kind == kind && p.id == id)
-            .map(|p| (p.x as f32, p.y as f32))
-    };
-    use clerse_protocol::WindowKind;
-    assert_eq!(spot(WindowKind::Chat, 1), Some((c1.x, c1.y)));
-    assert_eq!(spot(WindowKind::View, 1), Some((v1.x, v1.y)));
+    assert_eq!(sections(&calls).len(), 1, "saved once: {calls:?}");
+    assert!(
+        placements(&calls).is_empty(),
+        "the View has no place of its own"
+    );
+    assert_eq!(rect_of(&wb, cx, view), v1);
 }
 
 /// C8: a press on a control in the head (here the chat's x) does not start a drag: the held
@@ -694,8 +641,8 @@ fn a_press_on_a_head_button_does_not_drag(cx: &mut TestAppContext) {
     assert!(placements(&sent(&wb, cx)).is_empty());
 }
 
-/// C10 wiring: dropping a chat onto another pushes the other chat clear on release (never
-/// mid-drag), saves both in one `canvas.set`, and one `u` puts both back.
+/// C10, C31 wiring: dropping a chat's section onto another pushes the other section clear on
+/// release (never mid-drag), stores both in one `canvas.set`, and one `u` puts both back.
 #[gpui::test]
 fn a_chat_dropped_onto_another_pushes_it_and_one_undo_puts_both_back(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -753,7 +700,12 @@ fn a_chat_dropped_onto_another_pushes_it_and_one_undo_puts_both_back(cx: &mut Te
         (c1_1.y - (c1_0.y + dy_canvas)).abs() < 1.,
         "{c1_0:?} {c1_1:?}"
     );
-    let expected_c2_y = c1_1.y + c1_1.h + crate::canvas::relax::GAP;
+    // Section boxes 80 clear: chat 1's section ends PAD under it, chat 2's tiles start HEAD in.
+    let (pad, head) = (
+        crate::canvas::section::PAD as f32,
+        crate::canvas::section::HEAD as f32,
+    );
+    let expected_c2_y = c1_1.y + c1_1.h + pad + crate::canvas::relax::GAP + head;
     assert!(
         (c2_1.y - expected_c2_y).abs() < 1. && (c2_1.x - c2_0.x).abs() < 1.,
         "chat 2 pushed down clear of chat 1: {c2_0:?} -> {c2_1:?} (expected y {expected_c2_y})"
@@ -804,8 +756,8 @@ fn pointer_move_without_left_button_ends_stuck_resize_and_move_holds(cx: &mut Te
     let m = Modifiers::default();
     sent(&wb, cx);
 
-    // 1. Stuck Hold::Resize: press corner, move while held, then move with no button pressed.
-    let corner = cx.debug_bounds("resize-1-Corner").unwrap().center();
+    // 1. A stuck section resize: press its corner, move while held, then move with no button pressed.
+    let corner = cx.debug_bounds("section-Corner").unwrap().center();
     cx.simulate_mouse_move(corner, None, m);
     cx.simulate_mouse_down(corner, MouseButton::Left, m);
     cx.simulate_mouse_move(corner + point(px(40.), px(30.)), Some(MouseButton::Left), m);
@@ -819,11 +771,11 @@ fn pointer_move_without_left_button_ends_stuck_resize_and_move_holds(cx: &mut Te
             t.win_hold.is_none(),
             "resize hold ended on move without Left"
         );
-        assert!(t.live_ref().unwrap().ui.win_size.is_empty());
+        assert!(t.live_ref().unwrap().ui.section_hold.is_none());
     });
-    assert_eq!(placements(&sent(&wb, cx)).len(), 1, "resize committed once");
+    assert_eq!(sections(&sent(&wb, cx)).len(), 1, "resize committed once");
 
-    // 2. Stuck Hold::Move: press head, move while held, then move with no button pressed.
+    // 2. A stuck section move: press the chat's head, move while held, then move with no button pressed.
     let head = head_of(cx, id).center();
     cx.simulate_mouse_move(head, None, m);
     cx.simulate_mouse_down(head, MouseButton::Left, m);
@@ -834,13 +786,13 @@ fn pointer_move_without_left_button_ends_stuck_resize_and_move_holds(cx: &mut Te
     cx.run_until_parked();
     wb.read_with(cx, |t, _| {
         assert!(t.win_hold.is_none(), "move hold ended on move without Left");
-        assert!(t.live_ref().unwrap().ui.win_pos.is_empty());
+        assert!(t.live_ref().unwrap().ui.section_hold.is_none());
     });
-    assert_eq!(placements(&sent(&wb, cx)).len(), 1, "move committed once");
+    assert_eq!(sections(&sent(&wb, cx)).len(), 1, "move committed once");
 }
 
 /// R-A2 #3 (already guarded by `sync.rs:94-97`): camera `follow` must not pan or glide while
-/// a window hold (`Hold::Resize` / `Hold::Move`) is active, even when resizing past the
+/// a window hold (`Hold::Resize` / `Hold::Section`) is active, even when resizing past the
 /// viewport edge.
 #[gpui::test]
 fn camera_does_not_follow_while_a_window_hold_is_active(cx: &mut TestAppContext) {
@@ -849,7 +801,7 @@ fn camera_does_not_follow_while_a_window_hold_is_active(cx: &mut TestAppContext)
     cx.run_until_parked();
     wb.update(cx, |t, _| t.glide = None);
     let cam_before = wb.read_with(cx, |t, _| t.camera);
-    let corner = cx.debug_bounds("resize-1-Corner").unwrap().center();
+    let corner = cx.debug_bounds("section-Corner").unwrap().center();
     let m = Modifiers::default();
     cx.simulate_mouse_move(corner, None, m);
     cx.simulate_mouse_down(corner, MouseButton::Left, m);
@@ -870,120 +822,39 @@ fn camera_does_not_follow_while_a_window_hold_is_active(cx: &mut TestAppContext)
     cx.run_until_parked();
 }
 
-/// R-A2 #4: double-clicking a resize handle on an unplaced window that is already at its
-/// default size must not write a `WindowPlacement` (which would pin its derived `(x, y)` and
-/// detach it from row reflow).
+/// R-A2 #6: `0` (`zoom_step(0.)` / `clear_positions`) while holding a section's edge or a chat's
+/// head cancels the hold and drops what it changed on screen, so a later held move does not
+/// put it back and the release saves nothing.
 #[gpui::test]
-fn resetting_an_unplaced_default_size_window_does_not_save_a_placement(cx: &mut TestAppContext) {
-    let (wb, cx) = open_with_tabs(cx);
-    let view = crate::viewer::view_win(1);
-    sent(&wb, cx);
-
-    // 1. Unplaced chat already at default size.
-    let right = cx.debug_bounds("resize-1-Right").unwrap().center();
-    double_click(cx, right);
-    assert!(
-        placements(&sent(&wb, cx)).is_empty(),
-        "resetting an unplaced default-size chat must not send canvas.set"
-    );
-
-    // 2. Unplaced View already at derived size: pan it into view, then double-click its corner.
-    let vr = rect_of(&wb, cx, view);
-    wb.update(cx, |t, _| {
-        t.glide = None;
-        t.camera.pan.x = 400. - vr.x * t.camera.zoom;
-    });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-    let corner = cx
-        .debug_bounds(Box::leak(format!("resize-{view}-Corner").into_boxed_str()))
-        .unwrap()
-        .center();
-    double_click(cx, corner);
-    assert!(
-        placements(&sent(&wb, cx)).is_empty(),
-        "resetting an unplaced View must not send canvas.set"
-    );
-    wb.read_with(cx, |t, _| {
-        let lay = t.live_ref().unwrap().model.layout.as_ref();
-        assert!(
-            lay.is_none_or(|l| l.windows.is_empty()),
-            "no placements pinned: {lay:?}"
-        );
-    });
-}
-
-/// R-A2 #6: triggering `0` (`zoom_step(0.)` / `clear_positions`) or Tidy while holding a resize
-/// handle or moving a head must cancel `win_hold` and drop its in-flight overrides so a subsequent
-/// pointer move does not re-insert `ui.win_size` / `ui.win_pos`.
-#[gpui::test]
-fn reset_and_tidy_clear_an_active_window_hold(cx: &mut TestAppContext) {
+fn the_zoom_reset_clears_an_active_hold(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     let m = Modifiers::default();
-
-    // 1. Active resize hold + `0` (reset layout): clears hold and ignores further held moves.
-    let corner = cx.debug_bounds("resize-1-Corner").unwrap().center();
-    cx.simulate_mouse_move(corner, None, m);
-    cx.simulate_mouse_down(corner, MouseButton::Left, m);
-    cx.simulate_mouse_move(corner + point(px(30.), px(20.)), Some(MouseButton::Left), m);
-    cx.run_until_parked();
-    wb.read_with(cx, |t, _| assert!(t.win_hold.is_some()));
-
-    wb.update_in(cx, |t, w, cx| t.zoom_step(0., w, cx));
-    cx.simulate_mouse_move(corner + point(px(60.), px(40.)), Some(MouseButton::Left), m);
-    cx.run_until_parked();
-    wb.read_with(cx, |t, _| {
-        assert!(t.win_hold.is_none(), "0 must clear an active resize hold");
-        assert!(
-            t.live_ref().unwrap().ui.win_size.is_empty(),
-            "held move after 0 must not re-insert ui.win_size"
-        );
-    });
-    cx.simulate_mouse_up(corner + point(px(60.), px(40.)), MouseButton::Left, m);
-    cx.run_until_parked();
-
-    // 2. Active resize hold + Tidy: clears hold and drops its in-flight win_size override.
-    let corner = cx.debug_bounds("resize-1-Corner").unwrap().center();
-    cx.simulate_mouse_move(corner, None, m);
-    cx.simulate_mouse_down(corner, MouseButton::Left, m);
-    cx.simulate_mouse_move(corner + point(px(30.), px(20.)), Some(MouseButton::Left), m);
-    cx.run_until_parked();
-    wb.read_with(cx, |t, _| assert!(t.win_hold.is_some()));
-
-    wb.update_in(cx, |t, w, cx| t.tidy(w, cx));
-    cx.simulate_mouse_move(corner + point(px(60.), px(40.)), Some(MouseButton::Left), m);
-    cx.run_until_parked();
-    wb.read_with(cx, |t, _| {
-        assert!(
-            t.win_hold.is_none(),
-            "Tidy must clear an active resize hold"
-        );
-        assert!(
-            t.live_ref().unwrap().ui.win_size.is_empty(),
-            "Tidy must clear in-flight win_size and ignore further held moves"
-        );
-    });
-    cx.simulate_mouse_up(corner + point(px(60.), px(40.)), MouseButton::Left, m);
-    cx.run_until_parked();
-
-    // 3. Active move hold + Tidy: clears hold and drops its in-flight win_pos override.
-    let head = head_of(cx, 1).center();
-    cx.simulate_mouse_move(head, None, m);
-    cx.simulate_mouse_down(head, MouseButton::Left, m);
-    cx.simulate_mouse_move(head + point(px(30.), px(20.)), Some(MouseButton::Left), m);
-    cx.run_until_parked();
-    wb.read_with(cx, |t, _| assert!(t.win_hold.is_some()));
-
-    wb.update_in(cx, |t, w, cx| t.tidy(w, cx));
-    cx.simulate_mouse_move(head + point(px(60.), px(40.)), Some(MouseButton::Left), m);
-    cx.run_until_parked();
-    wb.read_with(cx, |t, _| {
-        assert!(t.win_hold.is_none(), "Tidy must clear an active move hold");
-        assert!(
-            t.live_ref().unwrap().ui.win_pos.is_empty(),
-            "Tidy must clear in-flight win_pos and ignore further held moves"
-        );
-    });
+    sent(&wb, cx);
+    for corner in [true, false] {
+        // Where the grip is now: each `0` moves the camera.
+        let at = match corner {
+            true => cx.debug_bounds("section-Corner").unwrap().center(),
+            false => head_of(cx, 1).center(),
+        };
+        cx.simulate_mouse_move(at, None, m);
+        cx.simulate_mouse_down(at, MouseButton::Left, m);
+        cx.simulate_mouse_move(at + point(px(30.), px(20.)), Some(MouseButton::Left), m);
+        cx.run_until_parked();
+        wb.read_with(cx, |t, _| assert!(t.win_hold.is_some()));
+        wb.update_in(cx, |t, w, cx| t.zoom_step(0., w, cx));
+        cx.simulate_mouse_move(at + point(px(60.), px(40.)), Some(MouseButton::Left), m);
+        cx.run_until_parked();
+        wb.read_with(cx, |t, _| {
+            assert!(t.win_hold.is_none(), "0 clears the hold");
+            assert!(
+                t.live_ref().unwrap().ui.section_hold.is_none(),
+                "a held move after 0 puts nothing back"
+            );
+        });
+        cx.simulate_mouse_up(at + point(px(60.), px(40.)), MouseButton::Left, m);
+        cx.run_until_parked();
+    }
+    assert!(sections(&sent(&wb, cx)).is_empty(), "nothing saved");
 }
 
 /// R-A3 #3: Esc, starting a rename, and leaving the canvas (Tab to Hub) must cancel an active
@@ -1002,21 +873,21 @@ fn esc_rename_and_leaving_canvas_cancel_active_hold_without_saving(cx: &mut Test
     cx.run_until_parked();
     wb.read_with(cx, |t, _| {
         assert!(t.win_hold.is_some());
-        assert!(!t.live_ref().unwrap().ui.win_pos.is_empty());
+        assert!(t.live_ref().unwrap().ui.section_hold.is_some());
     });
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     wb.read_with(cx, |t, _| {
         assert!(t.win_hold.is_none(), "Esc must cancel an active hold");
         assert!(
-            t.live_ref().unwrap().ui.win_pos.is_empty(),
-            "Esc must drop in-flight win_pos"
+            t.live_ref().unwrap().ui.section_hold.is_none(),
+            "Esc must drop the held section"
         );
     });
     cx.simulate_mouse_up(head + point(px(40.), px(30.)), MouseButton::Left, m);
     cx.run_until_parked();
     assert!(
-        placements(&sent(&wb, cx)).is_empty(),
+        sections(&sent(&wb, cx)).is_empty(),
         "Esc-cancelled drag must not save"
     );
 
@@ -1032,15 +903,15 @@ fn esc_rename_and_leaving_canvas_cancel_active_hold_without_saving(cx: &mut Test
     wb.read_with(cx, |t, _| {
         assert!(t.win_hold.is_none(), "start_rename must cancel active hold");
         assert!(
-            t.live_ref().unwrap().ui.win_pos.is_empty(),
-            "start_rename must drop in-flight win_pos"
+            t.live_ref().unwrap().ui.section_hold.is_none(),
+            "start_rename must drop the held section"
         );
     });
     wb.update_in(cx, |t, w, cx| t.finish_rename(None, w, cx));
     cx.simulate_mouse_up(head + point(px(40.), px(30.)), MouseButton::Left, m);
     cx.run_until_parked();
     assert!(
-        placements(&sent(&wb, cx)).is_empty(),
+        sections(&sent(&wb, cx)).is_empty(),
         "rename-cancelled drag must not save"
     );
 
@@ -1061,7 +932,7 @@ fn esc_rename_and_leaving_canvas_cancel_active_hold_without_saving(cx: &mut Test
     cx.simulate_mouse_up(head + point(px(40.), px(30.)), MouseButton::Left, m);
     cx.run_until_parked();
     assert!(
-        placements(&sent(&wb, cx)).is_empty(),
+        sections(&sent(&wb, cx)).is_empty(),
         "a release after Tab must not save"
     );
     cx.simulate_keystrokes("tab");
@@ -1084,14 +955,14 @@ fn esc_rename_and_leaving_canvas_cancel_active_hold_without_saving(cx: &mut Test
             "leaving canvas must cancel active hold"
         );
         assert!(
-            t.live_ref().unwrap().ui.win_pos.is_empty(),
+            t.live_ref().unwrap().ui.section_hold.is_none(),
             "dragging over Hub must not move hidden canvas windows"
         );
     });
     cx.simulate_mouse_up(head + point(px(90.), px(70.)), MouseButton::Left, m);
     cx.run_until_parked();
     assert!(
-        placements(&sent(&wb, cx)).is_empty(),
+        sections(&sent(&wb, cx)).is_empty(),
         "canvas-leave-cancelled drag must not save"
     );
 }
@@ -1120,9 +991,9 @@ fn missed_release_followed_by_new_left_press_ends_stale_hold(cx: &mut TestAppCon
             t.win_hold.is_none(),
             "a new left press must end any stale hold"
         );
-        assert!(t.live_ref().unwrap().ui.win_pos.is_empty());
+        assert!(t.live_ref().unwrap().ui.section_hold.is_none());
     });
-    assert_eq!(placements(&sent(&wb, cx)).len(), 1, "stale hold saved once");
+    assert_eq!(sections(&sent(&wb, cx)).len(), 1, "stale hold saved once");
 }
 
 /// R-A3 #2: clicking then immediately dragging by the title or tab (within the double-click
@@ -1164,7 +1035,7 @@ fn drag_by_title_or_tab_does_not_fire_double_click_and_jitter_is_not_a_move(
     cx.run_until_parked();
     up(cx, dropped, 2);
     cx.run_until_parked();
-    assert_eq!(placements(&sent(&wb, cx)).len(), 1, "title drag saved move");
+    assert_eq!(sections(&sent(&wb, cx)).len(), 1, "title drag saved move");
     wb.read_with(cx, |t, _| {
         assert!(t.renaming.is_none(), "title drag must not open rename");
         assert!(
@@ -1189,7 +1060,7 @@ fn drag_by_title_or_tab_does_not_fire_double_click_and_jitter_is_not_a_move(
     cx.run_until_parked();
     up(cx, dropped, 2);
     cx.run_until_parked();
-    assert_eq!(placements(&sent(&wb, cx)).len(), 1, "tab drag saved move");
+    assert_eq!(sections(&sent(&wb, cx)).len(), 1, "tab drag saved move");
     wb.read_with(cx, |t, _| {
         assert!(
             !t.live_ref().unwrap().ui.focus,
@@ -1215,7 +1086,7 @@ fn drag_by_title_or_tab_does_not_fire_double_click_and_jitter_is_not_a_move(
         );
     });
     assert!(
-        placements(&sent(&wb, cx)).is_empty(),
+        sections(&sent(&wb, cx)).is_empty(),
         "double-click with 2x1 px jitter must not save a spurious move"
     );
     cx.simulate_keystrokes("escape");
@@ -1239,7 +1110,7 @@ fn drag_by_title_or_tab_does_not_fire_double_click_and_jitter_is_not_a_move(
             "tab double-click toggles Focus"
         );
     });
-    assert!(placements(&sent(&wb, cx)).is_empty());
+    assert!(sections(&sent(&wb, cx)).is_empty());
     wb.update(cx, |t, _| t.live_mut().unwrap().ui.focus = false);
     cx.run_until_parked();
 
@@ -1264,7 +1135,7 @@ fn drag_by_title_or_tab_does_not_fire_double_click_and_jitter_is_not_a_move(
             "a cancelled drag's release must not rename"
         );
     });
-    assert!(placements(&sent(&wb, cx)).is_empty());
+    assert!(sections(&sent(&wb, cx)).is_empty());
 }
 
 /// R-A3 #5: grabbing a head mid-glide stops the glide (like a pan or a minimap drag), so the
@@ -1281,90 +1152,9 @@ fn grabbing_a_head_stops_a_camera_glide(cx: &mut TestAppContext) {
         t.start_hold(1, clerse_theme::components::HitZone::Head, at);
         assert!(matches!(
             t.win_hold,
-            Some(crate::canvas::drag::Hold::Move(_))
+            Some(crate::canvas::drag::Hold::Section(_))
         ));
         assert!(t.glide.is_none(), "the grab stops the glide");
         assert!(!t.camera_auto, "the camera is the user's again");
     });
-}
-
-/// R-A3 #4 wiring: dragging a branch by its head carries its sub-branch and the View made at
-/// the sub-branch's turn (artifact `kids`, index.html 3004), saved in one `canvas.set`; the
-/// chat and the chat's own View stay put.
-#[gpui::test]
-fn a_branch_drag_carries_its_sub_branch_and_its_view(cx: &mut TestAppContext) {
-    let (wb, cx) = open_with_tabs(cx);
-    // Chat 1 (nodes 1, 2) -> branch 3 (nodes 3, 4) -> sub-branch 5; View 2 made at node 5.
-    wb.update(cx, |t, _| {
-        let l = t.live_mut().unwrap();
-        l.ui.new_chat_size = Some((400., 300.));
-        for n in [
-            node(3, Some(1), Role::User),
-            node(4, Some(3), Role::Assistant),
-            node(5, Some(3), Role::User),
-        ] {
-            l.model.apply(Event::NodeCreated { node: n });
-        }
-        let tabs = l.model.views[0].tabs.clone();
-        l.model.apply(Event::ViewUpdated {
-            view: clerse_protocol::View {
-                node_id: Some(5),
-                ..a_view(2, tabs)
-            },
-        });
-        l.model.select(Some(2));
-        l.dirty = true;
-        t.glide = None;
-        t.camera_auto = false;
-        t.camera.zoom = 0.4;
-        t.camera.pan = point(0., 0.);
-    });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-    let (sub_view, chat_view) = (crate::viewer::view_win(2), crate::viewer::view_win(1));
-    let ids = [1, chat_view, 3, 5, sub_view];
-    let before: Vec<_> = ids.iter().map(|&id| rect_of(&wb, cx, id)).collect();
-    sent(&wb, cx);
-
-    let grab = head_of(cx, 3).center();
-    let to = grab + point(px(60.), px(40.));
-    let m = Modifiers::default();
-    cx.simulate_mouse_move(grab, None, m);
-    cx.simulate_mouse_down(grab, MouseButton::Left, m);
-    cx.simulate_mouse_move(to, Some(MouseButton::Left), m);
-    cx.run_until_parked();
-    let held: Vec<_> = ids.iter().map(|&id| rect_of(&wb, cx, id)).collect();
-    let delta = |i: usize| (held[i].x - before[i].x, held[i].y - before[i].y);
-    assert!(
-        delta(2) != (0., 0.),
-        "the branch moves: {before:?} {held:?}"
-    );
-    assert_eq!(delta(3), delta(2), "the sub-branch rides along");
-    assert_eq!(delta(4), delta(2), "the sub-branch's View rides along");
-    assert_eq!(delta(0), (0., 0.), "the chat stays");
-    assert_eq!(delta(1), (0., 0.), "the chat's View stays");
-
-    cx.simulate_mouse_up(to, MouseButton::Left, m);
-    cx.run_until_parked();
-    let calls = sent(&wb, cx);
-    let sets = calls
-        .iter()
-        .filter(|c| matches!(c, Call::CanvasSet { .. }))
-        .count();
-    assert_eq!(sets, 1, "saved once: {calls:?}");
-    use clerse_protocol::WindowKind;
-    let spot = |kind, id| {
-        placements(&calls)
-            .iter()
-            .find(|p| p.kind == kind && p.id == id)
-            .map(|p| (p.x as f32, p.y as f32))
-    };
-    assert_eq!(spot(WindowKind::Branch, 3), Some((held[2].x, held[2].y)));
-    assert_eq!(spot(WindowKind::Branch, 5), Some((held[3].x, held[3].y)));
-    assert_eq!(spot(WindowKind::View, 2), Some((held[4].x, held[4].y)));
-    assert_eq!(
-        spot(WindowKind::View, 1),
-        None,
-        "the chat's View is not moved"
-    );
 }

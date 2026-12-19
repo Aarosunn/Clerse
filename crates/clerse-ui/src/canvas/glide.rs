@@ -5,7 +5,7 @@ use gpui::{Context, Pixels, Point, Window, point};
 
 use crate::app::chrome;
 use crate::app::workbench::{Workbench, glide_ms, stream_on};
-use crate::canvas::camera::{Ease, Glide, ZOOM_HOME, home_pan, zoom_snap};
+use crate::canvas::camera::{self, Ease, Glide, ZOOM_HOME, home_pan, zoom_snap};
 use crate::canvas::fit;
 use crate::canvas::paint::{Camera, GRID_PHASE, size_f};
 use crate::canvas::scene::Rect;
@@ -50,6 +50,25 @@ impl Workbench {
         }
     }
 
+    /// A tile came or went in the selected chat's section (`section_fit`): the camera glides to
+    /// show the whole section in canvas `c` (UX page `camFit`), so it stays on screen. Not in
+    /// full screen, where the camera stays where the expand put it.
+    pub(crate) fn fit_section(&mut self, c: Rect, cx: &mut Context<Self>) {
+        let Some(frame) = self.section_fit.take() else {
+            return;
+        };
+        if !self.on_canvas() || self.scene.is_expanded() || self.win_hold.is_some() {
+            return;
+        }
+        let (pan, zoom) = camera::cam_fit(camera::chat_fit_box(frame), c);
+        let ratio = zoom / self.camera.zoom;
+        self.glide_to(pan, zoom, camera::CAM_FIT_MS);
+        if self.glide.is_none() {
+            self.rescale_scrolls(ratio, cx);
+        }
+        self.camera_auto = false;
+    }
+
     /// This frame's step of a running glide; scroll offsets (px) follow the zoom.
     pub(crate) fn step_glide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(g) = self.glide else { return };
@@ -92,7 +111,6 @@ impl Workbench {
                 self.sync(cx);
             }
             self.clear_positions();
-            self.save_positions("reset layout");
         }
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);
@@ -159,7 +177,7 @@ impl Workbench {
     pub(crate) fn pan_zone(&self, at: Point<Pixels>, window: &Window) -> bool {
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);
-        let pop = fit::popouts(c, self.scene.focus, self.scene.map_ask());
+        let pop = fit::popouts(c, self.scene.map_ask());
         let (x, y) = (f32::from(at.x), f32::from(at.y));
         c.x <= x && x < c.x + c.w && c.y <= y && y < c.y + c.h && !fit::on_popout(c, pop, x, y)
     }
@@ -172,7 +190,7 @@ impl Workbench {
             |r: Rect, x: f32, y: f32| r.x <= x && x < r.x + r.w && r.y <= y && y < r.y + r.h;
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);
-        let pop = fit::popouts(c, self.scene.focus, self.scene.map_ask());
+        let pop = fit::popouts(c, self.scene.map_ask());
         let (x, y) = (f32::from(at.x), f32::from(at.y));
         let cam = self.camera;
         let (wx, wy) = ((x - cam.pan.x) / cam.zoom, (y - cam.pan.y) / cam.zoom);

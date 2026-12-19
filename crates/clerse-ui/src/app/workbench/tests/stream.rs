@@ -123,14 +123,7 @@ fn the_streaming_window_is_brought_into_view(cx: &mut TestAppContext) {
         assert!(win.status.live(), "the streaming window is selected");
         let pan = (t.camera.pan.x, t.camera.pan.y);
         assert_eq!(
-            reveal(
-                win.rect,
-                pan,
-                t.camera.zoom,
-                c,
-                t.scene.minimap,
-                t.scene.focus
-            ),
+            reveal(win.rect, pan, t.camera.zoom, c, t.scene.minimap),
             (0., 0.),
             "fully in view: {:?} at {:?}",
             win.rect,

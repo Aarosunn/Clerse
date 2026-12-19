@@ -72,6 +72,7 @@ fn folded_tab(lead: TabLead, title: &str, meta: &str, pill: Option<Pill>) -> Div
                 .into_any_element(),
             // As wide as the item at most; a long tab may still run under the plus, as before.
             0.,
+            false,
         ))
         .child(
             div()
@@ -248,7 +249,7 @@ impl RenderOnce for TabStack {
                 );
             } else {
                 root = root.child(
-                    window_body(false, false, zoom)
+                    window_body(false, WINDOW, zoom)
                         .absolute()
                         .top(u(top + h))
                         .left_0()
@@ -267,8 +268,16 @@ impl RenderOnce for TabStack {
             .then(|| ElementId::from("stack-controls"));
         // The buttons' ids ("win-min", "win-max") live in the caller's id scope.
         root.child(
-            controls(None, h, false, &id, &self.on_min, &self.on_max, true)
-                .top(u(step * front as f32)),
+            controls(
+                None,
+                h,
+                HeadLook::of(false, false),
+                &id,
+                &self.on_min,
+                &self.on_max,
+                true,
+            )
+            .top(u(step * front as f32)),
         )
         .into_any_element()
     }

@@ -17,6 +17,7 @@ impl Workbench {
         self.agents_opened(c);
         if self.on_canvas() {
             self.follow(c);
+            self.fit_section(c, cx);
             self.restore_camera(c);
         }
         self.step_glide(window, cx);
@@ -28,6 +29,13 @@ impl Workbench {
             window.request_animation_frame();
         }
         let rects = drawn_rects(&self.scene, &self.hidden);
+        let on_section: crate::canvas::paint::SectionPress = {
+            let this = cx.entity().downgrade();
+            Rc::new(move |id, hit, e, w, cx| {
+                this.update(cx, |t, cx| t.section_event(id, hit, e, w, cx))
+                    .ok();
+            })
+        };
         let world = canvas(
             World {
                 scene: &self.scene,
@@ -38,6 +46,7 @@ impl Workbench {
                 rects: &rects,
                 screen: c,
                 stream: self.stream.lit(now),
+                on_section,
             },
             self.camera,
         );
@@ -48,13 +57,11 @@ impl Workbench {
                 BarAction::ZoomOut => t.zoom_step(-1., window, cx),
                 BarAction::ZoomReset => t.zoom_step(0., window, cx),
                 BarAction::Focus => t.toggle(Toggle::Focus, cx),
-                BarAction::Tidy => t.tidy(window, cx),
-                BarAction::Section => t.toggle(Toggle::Sections, cx),
             })
             .ok();
         };
         let focus = self.scene.focus;
-        let pop = fit::popouts(c, focus, self.scene.map_ask());
+        let pop = fit::popouts(c, self.scene.map_ask());
         let offline = self.live_ref().is_some_and(|l| !l.model.connected);
         let mut frame = ui::frame((c.x, c.y, c.w, c.h), chrome::notches(c, pop))
             .own_grid()

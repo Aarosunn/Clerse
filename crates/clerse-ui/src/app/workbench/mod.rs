@@ -26,7 +26,7 @@ use super::chrome;
 use super::rename::Rename;
 use super::ui_state::{Controls, Menu};
 use super::*;
-use crate::canvas::camera::{Glide, Target, reveal_pair};
+use crate::canvas::camera::{Glide, Target};
 use crate::canvas::drag::HoldEnd;
 use crate::canvas::fit;
 use crate::canvas::paint::{Camera, LastOffsets, RouteCache, World, canvas, size_f};
@@ -188,6 +188,9 @@ pub struct Workbench {
     pub(crate) map_drag: Option<chrome::MapProjection>,
     /// The camera move the app is making by itself (`camera::Glide`), if any.
     pub(crate) glide: Option<Glide>,
+    /// The selected chat's section whose tiles came or went: the camera fits it on the next
+    /// frame (UX page `camFit` after a refit), when the canvas size is known.
+    pub(crate) section_fit: Option<Rect>,
     /// The cursor's dot stream on the canvas grid (`stream`); empty and idle at rest.
     pub(crate) stream: Stream,
     pub(crate) clock: std::time::Instant,
@@ -346,7 +349,6 @@ impl Workbench {
             minimap: true,
             sample_data: false,
             focus: false,
-            sections_hidden: false,
             expanded: None,
         };
         let mut this = Self::build(empty, Source::Live(Box::new(l)), window, cx);
@@ -443,6 +445,7 @@ impl Workbench {
             slash: Default::default(),
             map_drag: None,
             glide: None,
+            section_fit: None,
             stream: Stream::default(),
             clock: std::time::Instant::now(),
             #[cfg(test)]
@@ -507,8 +510,6 @@ impl Workbench {
 pub(crate) enum Toggle {
     Minimap,
     Focus,
-    /// The bottom bar's Section button: the chat frames off and on.
-    Sections,
     /// The given window, else the selected one.
     Park(Option<WinId>),
 }
@@ -524,7 +525,6 @@ mod overlays;
 mod rename;
 mod routing;
 mod sync;
-pub(crate) use sync::follow_target;
 
 impl Focusable for Workbench {
     fn focus_handle(&self, _: &App) -> FocusHandle {

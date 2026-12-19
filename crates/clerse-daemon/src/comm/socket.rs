@@ -5,8 +5,8 @@ use crate::drivers::claude::{self, bad_request, internal, not_found};
 use crate::features::{chat, clear, collections, commands, context, files, mode, subagents};
 use crate::{App, NO_PROJECT, execution};
 use clerse_protocol::{
-    Call, CanvasLayout, Event, Node, NodeContent, NodeStatus, Outcome, ProjectId, Request,
-    Response, Role, RpcError, encode, preorder,
+    AwayTile, Call, CanvasLayout, Event, Node, NodeContent, NodeStatus, Outcome, ProjectId,
+    Request, Response, Role, RpcError, SectionLayout, TileTree, encode, preorder,
 };
 use serde_json::{Value, json};
 use std::fs::{File, TryLockError};
@@ -332,11 +332,12 @@ fn handle_line(
     }
 }
 
-/// `canvas.set` input: finite numbers, zoom > 0, sizes >= 0, known kinds, at most 4096 windows.
+/// `canvas.set` input: finite numbers, zoom > 0, sizes >= 0, known kinds, at most 4096 windows,
+/// and every section sound ([`check_section`]).
 fn check_layout(l: &CanvasLayout) -> Result<(), RpcError> {
     let bad = |m: &str| Err(bad_request(m));
-    if l.windows.len() > 4096 {
-        return bad("at most 4096 windows");
+    if l.windows.len() > 4096 || l.sections.len() > 4096 {
+        return bad("at most 4096 windows and 4096 sections");
     }
     if let Some(c) = l.camera
         && !(c.x.is_finite() && c.y.is_finite() && c.zoom.is_finite() && c.zoom > 0.0)
@@ -350,6 +351,62 @@ fn check_layout(l: &CanvasLayout) -> Result<(), RpcError> {
         if ![w.x, w.y, w.w, w.h].iter().all(|n| n.is_finite()) || w.w < 0.0 || w.h < 0.0 {
             return bad("window needs finite x, y and a size >= 0");
         }
+    }
+    let mut roots = std::collections::HashSet::new();
+    for s in &l.sections {
+        if !roots.insert(s.root) {
+            return bad("one section per chat");
+        }
+        check_section(s).map_err(bad_request)?;
+    }
+    Ok(())
+}
+
+/// Tiles one section tree or its memory of left tiles may hold.
+const MAX_TILES: usize = 256;
+/// Longest name of a Views window (the rename field's limit).
+const MAX_VIEWS_NAME: usize = 80;
+
+/// One section of a `canvas.set`: a finite box with a size, shares inside their split, every tile
+/// at most once per tree.
+fn check_section(s: &SectionLayout) -> Result<(), &'static str> {
+    let sized = [s.w, s.h, s.chat_w].iter().all(|&n| n > 0.0);
+    if !sized || ![s.x, s.y, s.w, s.h, s.chat_w].iter().all(|n| n.is_finite()) {
+        return Err("section needs finite x, y and a size > 0");
+    }
+    if s.views_name.chars().count() > MAX_VIEWS_NAME || s.views_name.chars().any(char::is_control) {
+        return Err("views_name: at most 80 characters, no control characters");
+    }
+    check_tiles(s.tree.as_ref(), &s.away)?;
+    check_tiles(s.views_tree.as_ref(), &s.views_away)
+}
+
+fn check_tiles<T: Eq + std::hash::Hash>(
+    tree: Option<&TileTree<T>>,
+    away: &[AwayTile<T>],
+) -> Result<(), &'static str> {
+    let inside = |r: f64| r > 0.0 && r < 1.0;
+    if let Some(t) = tree {
+        let leaves = t.leaves();
+        if leaves.len() > MAX_TILES {
+            return Err("at most 256 tiles in a section");
+        }
+        let distinct: std::collections::HashSet<&T> = leaves.iter().copied().collect();
+        if distinct.len() != leaves.len() {
+            return Err("a tile may be in a section once");
+        }
+        if !t.shares().into_iter().all(inside) {
+            return Err("a split's share must be between 0 and 1");
+        }
+    }
+    if away.len() > MAX_TILES || away.iter().any(|a| a.beside.len() > MAX_TILES) {
+        return Err("at most 256 tiles in a section");
+    }
+    if !away
+        .iter()
+        .all(|a| inside(a.share) && a.w.is_finite() && a.w >= 0.0)
+    {
+        return Err("a left tile needs a share between 0 and 1 and a width >= 0");
     }
     Ok(())
 }

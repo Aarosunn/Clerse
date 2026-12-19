@@ -58,8 +58,8 @@ fn the_camera_follows_a_chat_with_its_strip(cx: &mut TestAppContext) {
     assert_eq!(followed, Some(w.footprint()));
 }
 
-/// R-F2e: a new branch is shown with the chat it forks from, strip included
-/// (`Win::footprint`), as the camera follows it.
+/// R-F2e: a new branch joins its chat's section and the camera fits the section, so the chat's
+/// strip (inside the section, above the chat) shows with the branch.
 #[gpui::test]
 fn a_new_branch_is_shown_with_its_parent_chats_strip(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -71,6 +71,14 @@ fn a_new_branch_is_shown_with_its_parent_chats_strip(cx: &mut TestAppContext) {
             &Call::SubagentList { node_id: 1 },
             Ok(json!([agent("a", SubagentStatus::Running, 1)])),
         );
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera.pan = gpui::point(0., -4000.);
+        let l = t.live_mut().unwrap();
         let made = Call::BranchCreate {
             project_id: 1,
             parent_id: Some(2),
@@ -81,16 +89,26 @@ fn a_new_branch_is_shown_with_its_parent_chats_strip(cx: &mut TestAppContext) {
     });
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    let pair = wb.update(cx, |t, _| {
-        let sel = t.scene.selected.unwrap();
-        let r = t.scene.windows.iter().find(|w| w.id == sel).unwrap().rect;
-        // Asked again, as on the frame `b` made the branch.
-        t.live_mut().unwrap().model.new_branch = Some(3);
-        t.pair_to_show(sel, r)
-    });
     let chat = win(&wb, cx);
     assert!(chat.strip_h() > 0., "the strip shows");
-    assert_eq!(pair.map(|p| p.0), Some(chat.footprint()));
+    wb.read_with(cx, |t, _| {
+        let s = (t.scene.sections.iter().find(|s| s.tiled.is_some())).expect("a section");
+        let branch = t.scene.windows.iter().find(|w| w.id == 3).expect("drawn");
+        assert_eq!(
+            branch.section,
+            Some(s.id),
+            "the branch tiles in the section"
+        );
+        let inside = |r: crate::canvas::scene::Rect| {
+            r.x >= s.rect.x
+                && r.y >= s.rect.y
+                && r.x + r.w <= s.rect.x + s.rect.w
+                && r.y + r.h <= s.rect.y + s.rect.h
+        };
+        assert!(inside(chat.footprint()), "the chat and its strip");
+        assert!(inside(branch.rect), "the branch");
+    });
+    fits_section(&wb, cx, 1);
 }
 
 #[gpui::test]

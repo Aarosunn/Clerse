@@ -6,16 +6,14 @@
 //! ([`full_screen`]: the canvas between the top crumb and the bottom bar, 8 px sides, in canvas
 //! px at zoom 0.8, round the chat's centre) while the camera glides there (320 ms, ease-out
 //! cubic). Its own rect (`Win::rect`, from the layout) never changes, so layout, C10's push, C9's
-//! carry and the section frame keep using it and nothing else moves (artifact `lay()`). Putting
+//! gestures and the section frame keep using it and nothing else moves (artifact `lay()`). Putting
 //! it back is dropping the full-screen rect and gliding to the remembered camera. Nothing is sent
 //! to the daemon either way: no `canvas.set`, no undo step, and the camera is not saved while a
 //! chat is expanded.
 //!
 //! While expanded (artifact `box.before` guards): Views, View links and the minimap are hidden
 //! (`Scene::is_expanded`, `select::drawn_rects`); its fold control is gone and folding it is
-//! refused with the artifact's line; its head does not move it, a double-click on a handle does
-//! not reset it, Tidy does nothing; a resize drag ends full screen, the dragged size becoming its
-//! own (saved like any resize). The left popups close on expand and do not open; selecting
+//! refused with the artifact's line; its head does not move its section. The left popups close on expand and do not open; selecting
 //! another window (or the window going away) puts it back first. Zoom reset ends it where the
 //! camera goes home. The artifact's bottom-bar rule (`.maxed-view .pzoom`) is never switched on
 //! there (no `maxed-view` class is set), so the bar stays.
@@ -164,8 +162,7 @@ impl Workbench {
         self.sync(cx);
     }
 
-    /// Full screen ends with the camera left where it is (a resize drag kept the size, zoom
-    /// reset sends the camera home): what it was, if anything.
+    /// Full screen ends with the camera left where it is (zoom reset sends the camera home): what it was, if anything.
     pub(crate) fn end_expand(&mut self) -> Option<Expand> {
         let e = self.expanded.take()?;
         self.scene.expanded = None;
@@ -232,10 +229,8 @@ impl Workbench {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::canvas::drag::{carried, with_pushes};
     use crate::canvas::fit::MapAsk;
-    use crate::canvas::relax::Mover;
-    use crate::canvas::scene::{Scene, Win};
+    use crate::canvas::scene::Scene;
     use crate::canvas::select::drawn_rects;
     use std::collections::HashSet;
 
@@ -274,11 +269,13 @@ mod tests {
         (plain, exp)
     }
 
+    /// The sections and every window keep their own rects in full screen (a push and a carry
+    /// work on those); only the drawn list has the big one, drawn last.
     #[test]
-    fn layout_push_and_carry_use_the_expanded_chats_own_rect() {
+    fn layout_keeps_the_expanded_chats_own_rect() {
         let (plain, exp) = expanded_push();
-        // The scene's windows keep the chat's own rect; only the drawn list has the big one.
         assert_eq!(exp.windows, plain.windows);
+        assert_eq!(exp.sections, plain.sections);
         let drawn = drawn_rects(&exp, &HashSet::new());
         assert_eq!(
             drawn.last().map(|d| d.0),
@@ -286,27 +283,6 @@ mod tests {
             "drawn last, over everything"
         );
         assert_eq!(drawn.last().map(|d| d.1), exp.expanded.map(|e| e.rect));
-        // Chat 3 dropped onto chat 1's own spot pushes chat 1's section as without full screen.
-        let at = |s: &Scene, id: WinId| s.windows.iter().find(|w| w.id == id).unwrap().clone();
-        let (one, three) = (at(&plain, 1), at(&plain, 3));
-        let to = vec![(3, (one.rect.x, one.rect.y))];
-        let m = Some(Mover {
-            section: three.section.unwrap(),
-            dir: None,
-        });
-        // canvas-push has no branches.
-        let push = |w: &[Win]| with_pushes(w, to.clone(), m, &[], |_| false, |_| false);
-        let pushed = push(&plain.windows);
-        assert!(
-            pushed.iter().any(|(id, _)| *id == 1),
-            "chat 1 is pushed: {pushed:?}"
-        );
-        assert_eq!(push(&exp.windows), pushed);
-        // A carry takes the same windows.
-        assert_eq!(
-            carried(&exp.windows, 1, true, |_| None),
-            carried(&plain.windows, 1, true, |_| None)
-        );
     }
 
     #[test]
@@ -335,29 +311,5 @@ mod tests {
             drawn_rects(&exp, &HashSet::new()),
             drawn_rects(&plain, &HashSet::new())
         );
-    }
-
-    /// C13: placement and nudge use the expanded chat's own rect. canvas-branches (chat 1,
-    /// branches 5 and 7 at its corner, 9 off 5) with chat 1 in full screen: the windows are
-    /// where they are without it, and dropping 7 on 5 nudges 5 the same way.
-    #[test]
-    fn a_nudge_in_full_screen_uses_the_chats_own_rect() {
-        let plain = crate::fixtures::load("canvas-branches").unwrap();
-        let mut exp = plain.clone();
-        let rect = |id: WinId| plain.windows.iter().find(|w| w.id == id).unwrap().rect;
-        let (full, _) = full_screen(rect(1), chrome::canvas_rect(1600., 1000.));
-        exp.expanded = Some(Expanded { win: 1, rect: full });
-        let five = rect(5);
-        let to = vec![(7, (five.x, five.y))];
-        let m = Some(Mover {
-            section: plain.windows[0].section.unwrap(),
-            dir: Some(crate::canvas::relax::Dir::Up),
-        });
-        let push =
-            |s: &Scene| with_pushes(&s.windows, to.clone(), m, &[7], |id| id != 1, |_| false);
-        let nudged = push(&plain);
-        let moved = nudged.iter().find(|(id, _)| *id == 5).map(|&(_, at)| at);
-        assert!(moved.is_some_and(|at| at != (five.x, five.y)), "{nudged:?}");
-        assert_eq!(push(&exp), nudged);
     }
 }

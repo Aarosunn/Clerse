@@ -5732,14 +5732,43 @@ async fn canvas_layout_is_kept_per_project_across_restarts() {
         empty
     );
     let layout = json!({"camera": {"x": -5.0, "y": 3.0, "zoom": 0.5},
-        "windows": [{"kind": "chat", "id": 1, "x": 10.0, "y": 20.0, "w": 640.0, "h": 480.0}]});
+        "windows": [{"kind": "view", "id": 1, "x": 10.0, "y": 20.0, "w": 640.0, "h": 480.0}],
+        // P1, P4: every field of a section, an open Views window with no View in it included.
+        "sections": [{"root": 1, "x": -4.0, "y": 8.5, "w": 1800.0, "h": 900.0, "chat_w": 777.0,
+            "tree": {"split": {"dir": "row", "share": 0.6,
+                "a": {"leaf": {"branch": 5}}, "b": {"leaf": "views"}}},
+            "away": [{"tile": {"branch": 12}, "beside": ["views"], "side": "left",
+                "share": 0.25, "w": 440.0}],
+            "flipped": true, "folded": true, "views_open": true, "views_folded": true,
+            "views_name": "Notes", "views_tree": {"leaf": 3},
+            "views_away": [{"tile": 6, "beside": [3], "side": "bottom", "share": 0.5,
+                "w": 170.0}]}]});
     let r = c
         .call("canvas.set", json!({"project_id": pid, "layout": layout}))
         .await;
     assert_eq!(r, json!(null));
     // Bad layouts and unknown projects never reach the table.
     let win = |k: &str, w: f64| json!({"kind": k, "id": 1, "x": 0.0, "y": 0.0, "w": w, "h": 1.0});
+    let sections = |n: usize, with: Value| {
+        let mut s = json!({"root": 1, "x": 0.0, "y": 0.0, "w": 900.0, "h": 600.0, "chat_w": 400.0});
+        s.as_object_mut()
+            .unwrap()
+            .extend(with.as_object().unwrap().clone());
+        json!({"project_id": pid, "layout": {"sections": vec![s; n]}})
+    };
+    let split = |share: f64, b: i64| {
+        json!({"tree": {"split": {"dir": "row", "share": share,
+            "a": {"leaf": {"branch": 5}}, "b": {"leaf": {"branch": b}}}}})
+    };
     for (p, code) in [
+        (sections(2, json!({})), "bad_request"),
+        (sections(1, json!({"w": 0.0})), "bad_request"),
+        (
+            sections(1, json!({"views_name": "n".repeat(81)})),
+            "bad_request",
+        ),
+        (sections(1, split(1.0, 6)), "bad_request"),
+        (sections(1, split(0.5, 5)), "bad_request"),
         (json!({"project_id": 999, "layout": {}}), "not_found"),
         (
             json!({"project_id": pid, "layout": {"camera": {"x": 0.0, "y": 0.0, "zoom": 0.0}}}),

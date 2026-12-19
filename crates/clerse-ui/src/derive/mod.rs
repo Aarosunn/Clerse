@@ -12,15 +12,18 @@
 use std::collections::{BTreeSet, HashMap};
 
 use clerse_protocol::{
-    Author, EndReason, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest, PlanTask,
-    Role, TaskStatus, ToolCall,
+    Author, CanvasLayout, EndReason, Node, NodeId, NodeStatus, PermissionOutcome,
+    PermissionRequest, PlanTask, Role, SectionLayout, SectionTile, TaskStatus, ToolCall,
+    WindowKind,
 };
 use serde_json::Value;
 
 use clerse_theme::tokens::{FOLD_TAB, MIN_VIEW_W};
 
-use crate::canvas::layout;
+use crate::canvas::branches::Spawn;
 use crate::canvas::scene::*;
+use crate::canvas::section::{self, Drawn, Home, Open};
+use crate::canvas::{layout, placement, views_column};
 use crate::markdown;
 use crate::state::{Mode, Model, is_question, is_task_tool, questions};
 use crate::viewer;
@@ -39,8 +42,6 @@ pub struct UiState {
     pub pinned_files: Vec<PinnedFile>,
     pub minimap: bool,
     pub focus: bool,
-    /// The Section button hid the chat frames (the artifact's `nosec`).
-    pub sections_hidden: bool,
     pub zoom_percent: u32,
     /// Last known usage per thread head, from live `result` events.
     pub context_tokens: HashMap<NodeId, u64>,
@@ -51,11 +52,13 @@ pub struct UiState {
     /// Plan cards the user dismissed, by the reply that carries the list. ponytail: a newer list
     /// lives in a newer reply, so it shows again; per-chat memory if that annoys.
     pub plan_hidden: BTreeSet<NodeId>,
-    /// Viewer windows (attachments, pinned files) the user dragged: top-left in canvas px, by
-    /// window id. In memory only; Tidy and zoom reset clear it. Chats stay derived unless Tidy tiled them.
+    /// View and pinned file windows dragged now: top-left in canvas px, by window id. In memory
+    /// only (a dropped View is saved, a pinned file stays here); a zoom reset clears it.
     pub win_pos: HashMap<WinId, (f32, f32)>,
-    /// Sizes Tidy gave tiled windows (the chat too), by window id, beside `win_pos`.
+    /// The size of a View held by a resize handle, by window id.
     pub win_size: HashMap<WinId, (f32, f32)>,
+    /// The section the pointer holds (moved, or resized), as it is now.
+    pub section_hold: Option<SectionLayout>,
     /// Pinned file windows minimised to tab + base (a View's state is the daemon's).
     pub win_min: BTreeSet<WinId>,
     /// The tab each View shows (index into its tabs; the first if unset or gone).
@@ -68,10 +71,10 @@ pub struct UiState {
     /// A new chat's size (`layout::default_chat_size` of the canvas at the home zoom), kept
     /// current by the workbench; `None` until the canvas is measured (the 860 x 900 caps).
     pub new_chat_size: Option<(f32, f32)>,
-    /// Each chat and branch window's size, fixed the first time it was laid out (the preview measures a
-    /// chat when it is made), so resizing the app does not resize it. By window id; a stored
-    /// size (`canvas.set` w/h) still wins over it. In memory: the next launch measures again.
-    pub chat_size: HashMap<WinId, (f32, f32)>,
+    /// Each chat's first layout, fixed the first time it is laid out with its canvas loaded (the
+    /// page measures a chat when it is made), so resizing the app does not resize it. By root
+    /// node. In memory: the next launch measures again.
+    pub homes: HashMap<NodeId, Home>,
     /// Decoded image tabs cached by `(ViewId, tab)` and content fingerprint across `derive()`s.
     pub image_cache: viewer::ImageCache,
     /// The attempt each message with several shows, when the user flipped its `‹ n/N ›` pill
@@ -88,10 +91,10 @@ impl UiState {
             .unwrap_or((layout::CHAT_MAX_W, layout::CHAT_MAX_H))
     }
 
-    /// Fix the size of each chat window `d` laid out for the first time (`Derived::sizes`).
-    pub fn keep_chat_sizes(&mut self, d: &Derived) {
-        for &(id, size) in &d.sizes {
-            self.chat_size.entry(id).or_insert(size);
+    /// Fix the first layout of each chat `d` laid out for the first time.
+    pub fn keep_homes(&mut self, d: &Derived) {
+        for s in d.sections.iter().filter(|s| s.layout.root != NO_CHAT) {
+            self.homes.entry(s.layout.root).or_insert(s.home);
         }
     }
 }
@@ -173,14 +176,15 @@ pub struct Derived {
     /// Nodes inside an attempt that is not shown, and under it (ADR 0016): drawn nowhere, though
     /// `win_of_node` still names the window that shows their message.
     pub hidden: std::collections::HashSet<NodeId>,
-    /// The size the layout gave each chat and branch window (not the empty project's "New chat", which
-    /// follows the canvas until its first message makes the chat).
-    pub sizes: Vec<(WinId, (f32, f32))>,
+    /// Every chat's section as drawn, top chat first.
+    pub sections: Vec<Drawn>,
 }
 
 /// Window of an empty project: a "New chat" whose composer sends the first prompt (the model
 /// makes the root then). No node has id 0.
 pub const EMPTY_WIN: WinId = 0;
+/// The root its section is laid out under. Never saved.
+pub const NO_CHAT: NodeId = 0;
 
 /// Context meter scale.
 const CONTEXT_MAX: f64 = 200_000.;
@@ -206,7 +210,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             minimap: ui.minimap,
             sample_data: false,
             focus: false,
-            sections_hidden: ui.sections_hidden,
             // The workbench owns full screen (it keeps the camera to go back to) and puts it
             // on the scene after each derive.
             expanded: None,
@@ -218,7 +221,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         title_key: HashMap::new(),
         daemon_window: HashMap::new(),
         hidden: Default::default(),
-        sizes: vec![],
+        sections: vec![],
     };
     let Some(project) = model.current_project() else {
         return d;
@@ -334,7 +337,9 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     };
 
     // Windows first (rects come from the layout, which needs the branch windows' heights).
-    let empty_w = empty.then(|| thread_win(&ctx, &mut d, None, &[], ZERO));
+    if empty {
+        chats.push((NO_CHAT, None, vec![]));
+    }
     let parked_w: Vec<Win> = parked
         .iter()
         .map(|ti| {
@@ -362,103 +367,153 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
                 w.section = Some(layout::chat_section(ci));
                 w
             };
-            let m = main.map(&mut win);
+            let mut m = main.map(&mut win);
             let b = branches.iter().map(|&(ti, _)| win(ti)).collect();
+            if empty {
+                m = Some(thread_win(&ctx, &mut d, None, &[], ZERO));
+            }
             (m, b)
         })
         .collect();
 
-    let mut slots: Vec<Vec<usize>> = vec![vec![]; chats.len().max(1)];
-    for (vi, (_, ci)) in views.iter().enumerate() {
-        slots[*ci].push(vi);
-    }
-    let mut ins: Vec<layout::ChatIn> = chats
-        .iter()
-        .zip(&chat_w)
-        .zip(&slots)
-        .map(|(((_, _, branches), (m, bw)), vs)| layout::ChatIn {
-            size: m
-                .as_ref()
-                .and_then(|w| ui.chat_size.get(&w.id).copied())
-                .unwrap_or(ui.new_chat_size()),
-            label: m
-                .as_ref()
-                .map_or_else(|| "Chat".into(), |w| w.title.clone()),
-            branches: branches
-                .iter()
-                .zip(bw)
-                .map(|(&(_, parent), w)| layout::BranchIn {
-                    parent,
-                    size: ui
-                        .chat_size
-                        .get(&w.id)
-                        .copied()
-                        .unwrap_or(ui.new_chat_size()),
-                })
-                .collect(),
-            // A View shows a side-by-side diff only when it is wide enough (V010 §4).
-            viewers: vs
-                .iter()
-                .map(
-                    |&vi| match views[vi].0.tabs.get(shown_tab(ui, views[vi].0)) {
-                        Some(t) if t.kind == clerse_protocol::ViewKind::Diff => {
-                            clerse_theme::tokens::DIFF_WIN_W
-                        }
-                        _ => layout::VIEW_W,
-                    },
-                )
-                .collect(),
-        })
-        .collect();
-    if empty {
-        ins.push(layout::ChatIn {
-            label: "New chat".into(),
-            branches: vec![],
-            viewers: vec![],
-            size: ui.new_chat_size(),
-        });
-    }
-    let l = layout::workbench(parked.len(), &ins, ui.pinned_files.len());
-    d.scene.sections = l.sections;
-    // View rects by index into `views`.
-    let mut viewer_rect: Vec<(Rect, Option<SectionId>)> = vec![(ZERO, None); views.len()];
-    for (ci, (vs, out)) in slots.iter().zip(&l.chats).enumerate() {
-        for (vi, r) in vs.iter().zip(&out.viewers) {
-            viewer_rect[*vi] = (*r, Some(layout::chat_section(ci)));
-        }
-    }
     let placed = |mut w: Win, r: Rect| {
         w.rect = r;
         w
     };
-    if let Some(w) = empty_w {
-        d.scene.windows.push(placed(w, l.chats[0].main));
+    if let Some(c) = layout::parked(parked.len()) {
+        d.scene.sections.push(c.section);
+        let wins = parked_w.into_iter().zip(c.rects);
+        d.scene.windows.extend(wins.map(|(w, r)| placed(w, r)));
     }
-    d.scene.windows.extend(
-        parked_w
-            .into_iter()
-            .zip(&l.parked)
-            .map(|(w, r)| placed(w, *r)),
-    );
-    for ((m, bw), out) in chat_w.into_iter().zip(&l.chats) {
-        if let Some(w) = &m {
-            d.sizes.push((w.id, (out.main.w, out.main.h)));
+    let diff = |v: &clerse_protocol::View| {
+        (v.tabs.get(shown_tab(ui, v))).is_some_and(|t| t.kind == clerse_protocol::ViewKind::Diff)
+    };
+    // A View shows a side-by-side diff only when it is wide enough (V010 §4).
+    let free_w = |v: &clerse_protocol::View| {
+        if diff(v) {
+            clerse_theme::tokens::DIFF_WIN_W
+        } else {
+            layout::VIEW_W
         }
-        d.scene.windows.extend(m.map(|w| placed(w, out.main)));
-        d.sizes.extend(
-            bw.iter()
-                .zip(&out.branches)
-                .map(|(w, r)| (w.id, (r.w, r.h))),
-        );
-        d.scene.windows.extend(
-            bw.into_iter()
-                .zip(&out.branches)
-                .map(|(w, r)| placed(w, *r)),
-        );
+    };
+    // View rects by index into `views`; `None`: not drawn (inside a folded Views window).
+    let mut view_rect: Vec<Option<(Rect, Option<SectionId>)>> = vec![None; views.len()];
+    let mut top = layout::FLOW_Y;
+    let mut widest = 0f32;
+    for (ci, ((root, _, branches), (main, bw))) in chats.iter().zip(chat_w).enumerate() {
+        let own: Vec<usize> = (0..views.len()).filter(|&i| views[i].1 == ci).collect();
+        let flow = (layout::FLOW_X, top);
+        let Some(main) = main else {
+            // The chat is parked: its branches and Views stand free.
+            let (w, h) = ui.new_chat_size();
+            let chat = Rect {
+                x: flow.0 + section::PAD as f32,
+                y: flow.1 + section::HEAD as f32,
+                w,
+                h,
+            };
+            let spawns: Vec<Spawn> = (branches.iter())
+                .map(|&(_, parent)| Spawn {
+                    parent,
+                    size: (w, h),
+                })
+                .collect();
+            let widths: Vec<f32> = own.iter().map(|&i| free_w(views[i].0)).collect();
+            let tree = layout::free_tree(chat, &spawns, &widths);
+            for r in tree.branches.iter().chain(&tree.views) {
+                top = top.max(layout::next_top(layout::bottom(r)));
+                widest = widest.max(layout::right(r));
+            }
+            for (w, r) in bw.into_iter().zip(&tree.branches) {
+                let w = Win { section: None, ..w };
+                d.scene.windows.push(placed(w, *r));
+            }
+            for (i, r) in own.into_iter().zip(tree.views) {
+                view_rect[i] = Some((r, None));
+            }
+            continue;
+        };
+        let id = layout::chat_section(ci);
+        // A View the owner put somewhere stands free; the others share the Views tile.
+        let (free, tiled): (Vec<usize>, Vec<usize>) = (own.iter()).partition(|&&i| {
+            (model.layout.as_ref())
+                .is_some_and(|l| placement::find(l, viewer::view_win(views[i].0.id)).is_some())
+        });
+        let mut open_branches: Vec<NodeId> =
+            branches.iter().map(|&(ti, _)| threads[ti].head).collect();
+        open_branches.sort_unstable();
+        let open = Open {
+            branches: open_branches,
+            views: !tiled.is_empty(),
+            strip_h: f64::from(main.strip_h()),
+        };
+        let home = (ui.homes.get(root).copied())
+            .unwrap_or_else(|| Home::new(ui.new_chat_size(), open.views));
+        let base = stored_section(model.layout.as_ref(), ui, *root)
+            .unwrap_or_else(|| home.layout(*root, (f64::from(flow.0), f64::from(flow.1))));
+        let settled = section::settle(&base, &home, &open);
+        let solved = section::solve(&settled, &open);
+        top = layout::next_top(top + solved.frame.h);
+        widest = widest.max(layout::right(&solved.frame));
+        d.scene.sections.push(Section {
+            id,
+            label: main.title.clone(),
+            count: None,
+            detail: None,
+            dot: Dot::None,
+            label_inset: 0.,
+            rect: solved.frame,
+            tiled: Some(Tiled {
+                state: section_state(&main, &bw),
+                gutters: solved.gutters.clone(),
+            }),
+        });
+        for i in free {
+            // Its place and size are its placement's, put on below.
+            let r = Rect {
+                w: free_w(views[i].0),
+                h: layout::VIEW_H,
+                ..ZERO
+            };
+            view_rect[i] = Some((r, None));
+        }
+        if let Some(column) = solved.tile(SectionTile::Views)
+            && !settled.views_folded
+        {
+            let folded: Vec<bool> = (tiled.iter())
+                .map(|&i| views[i].0.state == clerse_protocol::ViewState::Minimised)
+                .collect();
+            for (i, r) in (tiled.into_iter()).zip(views_column::place(column, *root, &folded)) {
+                view_rect[i] = Some((r, Some(id)));
+            }
+        }
+        d.scene.windows.push(placed(main, solved.chat));
+        for w in bw {
+            let r = solved.tile(SectionTile::Branch(w.id as NodeId));
+            d.scene
+                .windows
+                .push(placed(w, r.expect("every open branch is a tile")));
+        }
+        d.sections.push(Drawn {
+            id,
+            layout: settled,
+            home,
+            open,
+            views: own
+                .iter()
+                .map(|&i| viewer::view_win(views[i].0.id))
+                .collect(),
+        });
     }
+    let pinned = layout::pinned(ui.pinned_files.len(), widest);
+    let pinned_rects = pinned.as_ref().map_or(vec![], |c| c.rects.clone());
+    d.scene.sections.extend(pinned.map(|c| c.section));
 
     // View windows and their lines; mark the margin icons of their tools open.
-    for ((v, _), &(rect, section)) in views.iter().zip(&viewer_rect) {
+    for ((v, _), at) in views.iter().zip(&view_rect) {
+        let Some((rect, section)) = *at else {
+            continue;
+        };
         let id = viewer::view_win(v.id);
         let mut w = view_window(model, ui, v, rect);
         w.section = section;
@@ -534,7 +589,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         d.scene.windows.push(w);
     }
     // Pinned files follow the attachments in the same column; no chat link (they belong to none).
-    for (i, (f, rect)) in ui.pinned_files.iter().zip(&l.pinned).enumerate() {
+    for (i, (f, rect)) in ui.pinned_files.iter().zip(&pinned_rects).enumerate() {
         let key = TitleKey::File(f.path.clone());
         d.title_key.insert(pinned_win(i), key.clone());
         d.scene.windows.push(Win {
@@ -570,12 +625,10 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         });
     }
 
-    // The workspace's saved placements (canvas.get), then this session's drags on top.
+    // The saved places of windows that stand free (canvas.get), then what the pointer holds.
     if let Some(saved) = &model.layout {
-        crate::canvas::placement::apply(saved, &mut d.scene.windows);
+        placement::apply(saved, &mut d.scene.windows);
     }
-    // User overrides of windows (the links below route from the final rects). Chats only ever get
-    // one from Tidy's tiling; minimise is for Viewers.
     for w in &mut d.scene.windows {
         if let Some(&(x, y)) = ui.win_pos.get(&w.id) {
             (w.rect.x, w.rect.y) = (x, y);
@@ -588,48 +641,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             w.folded = true;
             w.body = Body::Empty;
             (w.rect.w, w.rect.h) = (MIN_VIEW_W, FOLD_TAB);
-        }
-    }
-    // A branch with no spot of its own (saved or dragged) follows its parent window: its row
-    // spot moved by as much as the parent's bottom-right corner (where `branches::place` opens a
-    // first branch) is drawn away from where the row layout put it, so a moved or resized parent
-    // takes its branches along. A later sibling keeps its offset from the corner, so it does not
-    // re-stack when the one above it was moved (the artifact places a branch once). Parents come
-    // first (tree order), so a branch of a branch follows its parent's final rect.
-    let own_spot = |id: WinId| {
-        ui.win_pos.contains_key(&id)
-            || (model.layout.as_ref())
-                .is_some_and(|s| crate::canvas::placement::find(s, id).is_some())
-    };
-    for ((_, main, branches), out) in chats.iter().zip(&l.chats) {
-        let chat_win = main.map(|ti| threads[ti].head as WinId);
-        let chat_rect = (d.scene.windows.iter())
-            .find(|w| Some(w.id) == chat_win)
-            .map_or(out.main, |w| w.rect);
-        let mut drawn: Vec<Rect> = Vec::with_capacity(branches.len());
-        let corner = |r: &Rect| (r.x + r.w, r.y + r.h);
-        for (k, &(ti, parent)) in branches.iter().enumerate() {
-            let (laid, now) = match parent {
-                Some(p) => (corner(&out.branches[p]), corner(&drawn[p])),
-                None => (corner(&out.main), corner(&chat_rect)),
-            };
-            let id = threads[ti].head as WinId;
-            let Some(w) = d.scene.windows.iter_mut().find(|w| w.id == id) else {
-                drawn.push(out.branches[k]);
-                continue;
-            };
-            if !own_spot(id) {
-                w.rect.x = out.branches[k].x + now.0 - laid.0;
-                w.rect.y = out.branches[k].y + now.1 - laid.1;
-            }
-            drawn.push(w.rect);
-        }
-    }
-    // A chat's frame fits its windows where they are drawn, so it follows a dragged section.
-    for s in d.scene.sections.iter_mut().filter(|s| s.id >= layout::MAIN) {
-        let drawn = d.scene.windows.iter().filter(|w| w.section == Some(s.id));
-        if let Some(fill) = layout::row_fill(drawn.map(Win::footprint)) {
-            s.rect = fill;
         }
     }
 
@@ -702,6 +713,44 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         d.scene.crumb[0].current = true;
     }
     d
+}
+
+/// The layout chat `root`'s section starts from: the one the pointer holds, else the stored one,
+/// else the place a canvas saved before there were sections gave the chat's window.
+fn stored_section(
+    saved: Option<&CanvasLayout>,
+    ui: &UiState,
+    root: NodeId,
+) -> Option<SectionLayout> {
+    let held = ui.section_hold.as_ref().filter(|s| s.root == root);
+    let stored = || saved?.sections.iter().find(|s| s.root == root);
+    if let Some(s) = held.or_else(stored) {
+        return Some(s.clone());
+    }
+    let p = (saved?.windows.iter()).find(|p| p.kind == WindowKind::Chat && p.id == root)?;
+    let size = if p.w > 0. && p.h > 0. {
+        (p.w as f32, p.h as f32)
+    } else {
+        ui.new_chat_size()
+    };
+    let at = (p.x - section::PAD, p.y - section::HEAD);
+    Some(Home::new(size, false).layout(root, at))
+}
+
+/// What the chat of window `main` and its branches are doing, for its section's dot.
+fn section_state(main: &Win, branches: &[Win]) -> clerse_theme::components::SectionState {
+    use clerse_theme::components::SectionState as S;
+    let any =
+        |f: fn(&TabStatus) -> bool| std::iter::once(main).chain(branches).any(|w| f(&w.status));
+    if any(|s| *s == TabStatus::Waiting) {
+        S::Waiting
+    } else if any(TabStatus::live) {
+        S::Working
+    } else if any(|s| *s != TabStatus::None) {
+        S::Done
+    } else {
+        S::Idle
+    }
 }
 
 /// The first item of window `win` that shows `node`.
