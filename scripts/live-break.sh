@@ -129,8 +129,12 @@ PY
   )
 }
 # drag_slow X1 Y1 X2 Y2: hover, rest 0.3 s (a press straight after a hover is lost, see e2e-fake.sh `grab`), press, glide, release.
-# The pause after it lets the app draw the section where it was let go: the next press is aimed at what is drawn.
-drag_slow() { pointer_hover "$1" "$2"; sleep 0.3; pointer_down; pointer_glide "$3" "$4"; pointer_up; sleep 0.5; }
+drag_slow() { pointer_hover "$1" "$2"; sleep 0.3; pointer_down; pointer_glide "$3" "$4"; pointer_up; }
+# tab_at X Y: the chat's folder tab is drawn at X,Y (to 2 px).
+tab_at() { look_for_tab; [ -n "$TX" ] && [ $((TX - $1)) -ge -2 ] && [ $((TX - $1)) -le 2 ] && [ $((TY - $2)) -ge -2 ] && [ $((TY - $2)) -le 2 ]; }
+# drag_seen X1 Y1 X2 Y2: a drag of the tab, then wait until the window is drawn where it was let go: the next press is aimed
+# at what is on screen, not at where a busy app has yet to draw it.
+drag_seen() { drag_slow "$@"; until_ok 8 tab_at "$3" "$4"; }
 # send_msg <text>: Enter focuses the composer, ctrl+a + BackSpace empties it (a stopped turn puts its text back there), then the text and Enter.
 send_msg() { keys -k Return -s 300 -M ctrl a -m ctrl -k BackSpace -s 200 "'$1'" -k Return; echo "$1" >>"$live_work/sent.txt"; }
 cvs() { q canvas.get '{"project_id":1}'; }
@@ -275,21 +279,23 @@ c_drag_esc() {
 }
 c_drag_20x() {
   profile default
-  local a b i
+  local a b i x y
   ensure_window
   find_tab || return 1
-  drag_slow $TX $TY $((TX + 200)) $((TY + 103)); sleep 1
-  drag_slow $((TX + 200)) $((TY + 103)) $TX $TY; sleep 1
+  x=$TX y=$TY
+  drag_seen $x $y $((x + 200)) $((y + 103)) || { fail "the control drag did not move the window: this case proved nothing"; return 1; }
+  drag_seen $((x + 200)) $((y + 103)) $x $y || { fail "the control drag back did not move the window"; return 1; }
+  sleep 1.5 # the layout is saved once the window rests
   a=$(secpos)
   for i in $(seq 20); do
-    drag_slow $TX $TY $((TX + 200)) $((TY + 103))
-    drag_slow $((TX + 200)) $((TY + 103)) $TX $TY
+    drag_seen $x $y $((x + 200)) $((y + 103)) || { fail "drag $i out: the window was not drawn where it was let go within 8 s"; undo_all; return 1; }
+    drag_seen $((x + 200)) $((y + 103)) $x $y || { fail "drag $i back: the window was not drawn where it was let go within 8 s"; undo_all; return 1; }
   done
   sleep 2
   b=$(secpos)
-  detail="20 drags out and back: section $a -> $b"
+  detail="20 drags out and back, each seen to land: section $a -> $b"
   [ "$a" = "$b" ] || { fail "the card did not come back to its place: $a -> $b"; undo_all; return 1; }
-  [ "$a" != "[[],[]]" ] || { fail "the control drag moved nothing: this case proved nothing"; return 1; }
+  [ "$a" != "[[],[]]" ] || { fail "the control drag saved nothing: this case proved nothing"; return 1; }
 }
 c_resize_during_drag() {
   profile default
