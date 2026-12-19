@@ -23,7 +23,9 @@ use gpui::{
 
 use crate::app::ui_state::ComposerView;
 use crate::canvas::paint::{ZoomScope, scale_of};
-use crate::canvas::scene::{Body, Composer, DiffKind, Item, Span, TabStatus, Win, WinId, WinKind};
+use crate::canvas::scene::{
+    Body, Composer, DiffKind, Item, Span, TabStatus, Want, Win, WinId, WinKind,
+};
 use crate::canvas::select::{OptionRole, WinView, option_role};
 use crate::chat::input::{Submitted, TextInput};
 use crate::chat::items::*;
@@ -164,22 +166,14 @@ pub enum WinEvent {
     Grab(WinId, gpui::Point<gpui::Pixels>),
     /// A Viewer's `-` (fold it to tab + base), or a click on its folded tab (restore).
     Minimise(WinId),
-    /// A tab of a tabbed Viewer (an attachment's window id): show that one.
-    ViewerTab(WinId),
-    /// A tab chip's x: that tab leaves its View (a View's only tab closes the View).
-    TabClose(WinId),
-    /// Mouse down on a Viewer's tab chip (attachment id) at this screen point: a tab drag may start.
-    TabGrab(WinId, gpui::Point<gpui::Pixels>),
     /// A double click on a branch or Viewer window's title text: open its rename field.
     Rename(WinId),
+    /// The Choose button of an empty image or file card: pick the file that fills it.
+    Choose(WinId),
     /// The permission-mode pill in a chat or branch window's head: ask for the next mode.
     Mode(WinId),
     /// A chat's x (close it: off the canvas) or a branch's bin (delete it). No confirm; `u`.
     Close(WinId),
-    /// A View's chain: unlink it, or link it to the closest chat (V010 §4).
-    Link(WinId),
-    /// The pointer entered (true) or left a View's chain: preview where a click links it.
-    LinkHover(WinId, bool),
     /// Own item `i` of a View's progress tab: tick or untick it.
     ProgressItem(WinId, usize),
     /// A step submitted in a View's progress tab input (`ThreadWindow::take_progress_step` has it).
@@ -201,7 +195,8 @@ pub enum WinEvent {
     NoteBlurred(WinId),
     /// An image tab's Replace button was clicked (active tab id).
     ReplaceImage(WinId),
-    /// External files dropped onto this chat window (M60).
+    /// External files dropped onto a chat window (M60: they become chips) or onto an image or
+    /// empty card (V20: the first one fills it).
     DropFiles(WinId, Vec<std::path::PathBuf>),
     /// Back button in the permission card's deny-reason box (M36).
     PermReplyBack(WinId),
@@ -288,12 +283,12 @@ pub struct ThreadWindow {
     /// Dropped by a draw that builds every item anyway or follows the tail; until then, one item
     /// more than culling needs is built if the user scrolls away from it.
     scroll_target: Option<usize>,
-    /// The decoded picture of an image tab, kept while its bytes are the same `Arc`: gpui keys
+    /// The decoded picture of an image card, kept while its bytes are the same `Arc`: gpui keys
     /// its image cache by a hash of the bytes, which a rebuild per frame would recompute.
     image: RefCell<Option<Picture>>,
-    /// The editor of each note tab this window has shown, by tab id (`note`).
-    notes: HashMap<WinId, note::NoteSlot>,
-    /// The "Add a step" input of a progress tab, made on first sight.
+    /// The editor of a note card, made on first sight (`note`).
+    note: Option<note::NoteSlot>,
+    /// The "Add a step" input of a progress or list card, made on first sight.
     step_input: Option<StepSlot>,
     /// Node id of each thread item (live; empty in fixtures), set by the workbench.
     pub nodes: Vec<Option<clerse_protocol::NodeId>>,
@@ -509,7 +504,7 @@ impl ThreadWindow {
             measure_all: true,
             scroll_target: None,
             image: Default::default(),
-            notes: HashMap::new(),
+            note: None,
             step_input: None,
             dropping: false,
             first_send_glide: 0,

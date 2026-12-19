@@ -88,24 +88,19 @@ impl Model {
             self.local_steps
                 .push(if back { l.reversed() } else { l.clone() });
         }
-        let (word, calls, other_way) = if let Some(p) = &e.placements {
+        let (word, calls) = if let Some(p) = &e.placements {
             let word = if back { "undid" } else { "redid" };
-            (word, self.placements_step(p, back), &e.undo)
+            (word, self.placements_step(p, back))
         } else if back {
-            (
-                "undid",
-                self.undo_into_live_collections(e.undo.clone()),
-                &e.redo,
-            )
+            ("undid", self.undo_into_live_collections(e.undo.clone()))
         } else {
-            ("redid", e.redo.clone(), &e.undo)
+            ("redid", e.redo.clone())
         };
         self.status = match (hub, back) {
             (true, true) => format!("Undid: {}", e.label),
             (true, false) => format!("Redid: {}", e.label),
             (false, _) => format!("{word} {}", e.label),
         };
-        let calls = crate::viewer::rebase_tabs(self, calls, other_way);
         // A refusal of what goes out now drops the entry (`on_response`).
         self.undo.sent(e.id(), &calls);
         // `canvas.set` has no event: the layout it puts back shows at once.

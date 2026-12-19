@@ -91,7 +91,6 @@ fn perf_long_chat() -> Scene {
         scroll_end: true,
         picked: false,
         linked: false,
-        tabs: vec![],
         about: None,
         agents: None,
         scale: 1.0,
@@ -207,7 +206,6 @@ fn perf_tiles_20() -> Scene {
             scroll_end: true,
             picked: false,
             linked: false,
-            tabs: vec![],
             about: None,
             agents: None,
             scale: 1.0,
@@ -273,7 +271,6 @@ fn perf_drag() -> Scene {
         scroll_end: true,
         picked: false,
         linked: false,
-        tabs: vec![],
         about: None,
         agents: None,
         scale: 1.0,
@@ -342,6 +339,8 @@ fn make_view(id: WinId, section: SectionId, idx: usize, rect: Rect) -> Win {
             Body::Unified {
                 path: format!("crates/clerse-ui/src/tile_{}.rs", idx + 1),
                 banner: None,
+                new_file: false,
+                hunks: 1,
                 rows: vec![
                     dl(12, "pub fn step(x: f32) -> f32 {", DiffKind::Context),
                     dl(13, "    x * 1.5", DiffKind::Removed),
@@ -353,18 +352,13 @@ fn make_view(id: WinId, section: SectionId, idx: usize, rect: Rect) -> Win {
         WinKind::File => (
             format!("src/mod_{}.rs", idx + 1),
             Some("12 L".into()),
-            Body::Unified {
-                path: format!("src/mod_{}.rs", idx + 1),
-                banner: None,
-                rows: (1..=12)
-                    .map(|n| {
-                        dl(
-                            n,
-                            &format!("let v_{n} = compute({idx}, {n});"),
-                            DiffKind::Context,
-                        )
-                    })
+            Body::Code {
+                lines: (1..=12)
+                    .map(|n| format!("let v_{n} = compute({idx}, {n});"))
                     .collect(),
+                lang: CodeLang::Rust,
+                first: 1,
+                footer: None,
             },
         ),
         WinKind::Note => (
@@ -405,7 +399,6 @@ fn make_view(id: WinId, section: SectionId, idx: usize, rect: Rect) -> Win {
         scroll_end: false,
         picked: false,
         linked: true,
-        tabs: vec![],
         about: None,
         agents: None,
         scale: 1.0,

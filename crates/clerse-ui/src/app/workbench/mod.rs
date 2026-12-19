@@ -41,9 +41,6 @@ use crate::derive::{EMPTY_WIN, derive};
 use crate::state::{Mode, Model, View};
 pub(crate) use about::{AboutEdit, AboutEnd};
 
-/// Screen px a tab chip must travel before its release counts as a drag (else it is a click).
-const TAB_DRAG_SLOP: f32 = 6.;
-
 /// Camera glides run unless motion is off (`CLERSE_NO_MOTION=1`); unit tests check where the
 /// camera goes, not how (the easing has its own test in `camera`).
 pub(crate) fn glide_ms(ms: u64) -> f64 {
@@ -159,14 +156,9 @@ pub struct Workbench {
     pub(crate) switcher: Option<usize>,
     /// When it opened (`now_ms`): a dismiss right after is the second click of a double click.
     pub(crate) switcher_at: f64,
-    /// A Viewer's tab chip (attachment id) grabbed at this screen point: released elsewhere, it
-    /// moves or tears off (`drop_tab`).
-    pub(crate) tab_drag: Option<(WinId, Point<Pixels>)>,
     /// New Views waiting for their place (a torn-off tab's drop point, the Add menu's screen
     /// centre, one spot per file of a multi-file pick).
     pub(crate) new_view_at: crate::views::PendingViews,
-    /// The View window whose chain the pointer is on (its link preview is drawn).
-    pub(crate) link_hover: Option<WinId>,
     /// Last pointer position of a middle-button pan (it starts anywhere, also over a window).
     pub(crate) mid_drag: Option<Point<Pixels>>,
     /// The canvas rect of the last frame: a resize keeps the world point at its centre.
@@ -428,9 +420,7 @@ impl Workbench {
             cam_pending: None,
             switcher: None,
             switcher_at: 0.,
-            tab_drag: None,
             new_view_at: Default::default(),
-            link_hover: None,
             mid_drag: None,
             last_canvas: None,
             camera_auto: false,
@@ -671,17 +661,11 @@ impl Render for Workbench {
             )
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|t, e: &MouseUpEvent, _, cx| {
+                cx.listener(|t, _: &MouseUpEvent, _, _| {
                     t.drag = None;
                     t.suppress_head_click = false;
                     t.commit_drag();
                     t.win_drag = None;
-                    if let Some((tab, from)) = t.tab_drag.take() {
-                        let d = e.position - from;
-                        if f32::from(d.x).hypot(f32::from(d.y)) > TAB_DRAG_SLOP {
-                            t.drop_tab(tab, e.position, cx);
-                        }
-                    }
                     t.map_drag = None;
                 }),
             )

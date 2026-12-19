@@ -58,150 +58,121 @@ fn a_viewers_minus_shrinks_it_to_its_tab_and_its_tab_or_plus_restores_it(cx: &mu
     assert!(!is_folded(cx));
 }
 
+/// V16: a minimised card leaves the canvas; the Views list brings it back.
 #[gpui::test]
-fn a_minimised_view_is_its_tab_with_restore_and_close(cx: &mut TestAppContext) {
-    let (wb, cx) = open_with_tabs(cx);
-    let tabs = vec![tool_tab(&wb, cx, 0), tool_tab(&wb, cx, 1)];
-    let mut v = a_view(1, tabs);
-    v.state = clerse_protocol::ViewState::Minimised;
-    view_answer(&wb, cx, v);
-    let r = rect_of(&wb, cx, crate::viewer::view_win(1));
-    assert_eq!(
-        (r.w, r.h),
-        (
-            clerse_theme::tokens::MIN_VIEW_W,
-            clerse_theme::tokens::FOLD_TAB
-        )
-    );
-    sent(&wb, cx);
-    click_on(cx, "min-close");
-    let calls = sent(&wb, cx);
-    assert!(
-        calls.iter().any(|c| matches!(
-            c,
-            Call::ViewUpdate {
-                view_id: 1,
-                state: Some(clerse_protocol::ViewState::Closed),
-                ..
-            }
-        )),
-        "{calls:?}"
-    );
-}
-
-#[gpui::test]
-fn a_view_draws_its_tabs_and_a_chip_shows_one(cx: &mut TestAppContext) {
-    let (wb, cx) = open_with_tabs(cx);
-    let v = crate::viewer::view_win(1);
-    let viewer = |cx: &mut VisualTestContext| {
+fn a_minimised_card_leaves_and_the_views_list_brings_it_back(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_views(cx);
+    let has = |cx: &mut VisualTestContext, v| {
         wb.read_with(cx, |t, _| {
-            let vs: Vec<_> = t
-                .scene
-                .windows
-                .iter()
-                .filter(|w| w.kind != crate::canvas::scene::WinKind::Thread)
-                .collect();
-            assert_eq!(vs.len(), 1, "one window, not two");
-            let links: Vec<_> = t.scene.links.iter().filter(|l| l.to_win == v).collect();
-            assert_eq!(links.len(), 2, "each tab keeps its chat link");
-            (
-                vs[0].kind,
-                vs[0].tabs.iter().map(|t| t.active).collect::<Vec<_>>(),
-            )
+            let w = crate::viewer::view_win(v);
+            t.scene.windows.iter().any(|x| x.id == w)
         })
     };
-    use crate::canvas::scene::WinKind;
-    assert_eq!(viewer(cx), (WinKind::File, vec![true, false]));
-    let b = crate::viewer::tab_id(1, 1);
-    click_on(cx, Box::leak(format!("viewer-tab-{b}").into_boxed_str()));
-    assert_eq!(viewer(cx), (WinKind::Terminal, vec![false, true]));
-}
-
-/// C28 (artifact `vwCloseTab`): a chip's x takes that tab out of its View; `u` puts it back.
-#[gpui::test]
-fn a_chips_x_closes_its_tab_and_u_puts_it_back(cx: &mut TestAppContext) {
-    let (wb, cx) = open_with_tabs(cx);
+    assert!(has(cx, 1) && has(cx, 2));
+    let mut v = a_view(1, tool_item(&wb, cx, 0));
+    v.state = clerse_protocol::ViewState::Minimised;
+    view_answer(&wb, cx, v);
+    assert!(
+        !has(cx, 1),
+        "the minimised card is not drawn, folded or not"
+    );
+    assert!(has(cx, 2), "its neighbour stays");
     sent(&wb, cx);
-    let (ta, tb) = (tool_tab(&wb, cx, 0), tool_tab(&wb, cx, 1));
-    let b = crate::viewer::tab_id(1, 1);
-    click_on(cx, Box::leak(format!("viewer-tab-x-{b}").into_boxed_str()));
+    cx.simulate_keystrokes("a");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    click_on(cx, "views-row-0");
     let calls = sent(&wb, cx);
     assert!(
-        matches!(&calls[..], [Call::ViewUpdate { view_id: 1, tabs: Some(rest), state: None, .. }]
-            if *rest == vec![ta.clone()]),
+        matches!(
+            &calls[..],
+            [Call::ViewUpdate {
+                view_id: 1,
+                state: Some(clerse_protocol::ViewState::Open),
+                ..
+            }]
+        ),
         "{calls:?}"
     );
-    view_answer(&wb, cx, a_view(1, vec![ta.clone()]));
+}
+
+/// V1: every View is one card with its own chat link; there are no tabs to switch.
+#[gpui::test]
+fn each_view_is_its_own_card_with_its_own_chat_link(cx: &mut TestAppContext) {
+    use crate::canvas::scene::WinKind;
+    let (wb, cx) = open_with_views(cx);
+    wb.read_with(cx, |t, _| {
+        let cards: Vec<_> = t
+            .scene
+            .windows
+            .iter()
+            .filter(|w| w.kind != WinKind::Thread)
+            .map(|w| (w.id, w.kind, w.title.clone()))
+            .collect();
+        let (v1, v2) = (crate::viewer::view_win(1), crate::viewer::view_win(2));
+        assert_eq!(
+            cards,
+            [
+                (v1, WinKind::File, "a.rs".to_string()),
+                (v2, WinKind::Terminal, "ls".to_string())
+            ]
+        );
+        for v in [v1, v2] {
+            let links = t.scene.links.iter().filter(|l| l.to_win == v).count();
+            assert_eq!(links, 1, "one link to the tool's message");
+        }
+    });
+    assert!(cx.debug_bounds("viewer-tabs-1").is_none(), "no tab strip");
+}
+
+/// C28: a card's x closes it (kept in the Views list); `u` opens it again.
+#[gpui::test]
+fn a_cards_x_closes_it_and_u_puts_it_back(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_views(cx);
+    sent(&wb, cx);
+    let win = crate::viewer::view_win(2);
+    // The card sits right of the chat: pan it into view first.
+    let at = rect_of(&wb, cx, win);
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera.pan.x = 400. - at.x * t.camera.zoom;
+    });
+    click_on(
+        cx,
+        Box::leak(format!("win-close-frame-{win}").into_boxed_str()),
+    );
+    let calls = sent(&wb, cx);
+    assert!(
+        matches!(
+            &calls[..],
+            [Call::ViewUpdate {
+                view_id: 2,
+                state: Some(clerse_protocol::ViewState::Closed),
+                ..
+            }]
+        ),
+        "{calls:?}"
+    );
+    let mut closed = a_view(2, tool_item(&wb, cx, 1));
+    closed.state = clerse_protocol::ViewState::Closed;
+    view_answer(&wb, cx, closed);
     let undo = wb.update(cx, |t, _| t.live_mut().unwrap().model.undo());
     assert!(
-        matches!(&undo[..], [Call::ViewUpdate { view_id: 1, tabs: Some(all), .. }]
-            if *all == vec![ta.clone(), tb.clone()]),
+        matches!(
+            &undo[..],
+            [Call::ViewUpdate {
+                view_id: 2,
+                state: Some(clerse_protocol::ViewState::Open),
+                ..
+            }]
+        ),
         "{undo:?}"
-    );
-}
-
-/// V010 §4: a tab torn out onto bare canvas becomes a View of its own (placed where it was
-/// dropped once the daemon made it); dropped onto another View it moves there, and a View
-/// left empty is deleted. Rewritten from run 6's UI-only tab_home test: tabs are daemon data.
-#[gpui::test]
-fn a_tab_dragged_out_of_a_view_tears_off_and_dropped_on_one_moves_back(cx: &mut TestAppContext) {
-    let (wb, cx) = open_with_tabs(cx);
-    sent(&wb, cx);
-    let drag = |cx: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pixels>| {
-        let m = Modifiers::default();
-        cx.simulate_mouse_move(from, None, m);
-        cx.simulate_mouse_down(from, MouseButton::Left, m);
-        cx.simulate_mouse_move(to, Some(MouseButton::Left), m);
-        cx.simulate_mouse_up(to, MouseButton::Left, m);
-        cx.run_until_parked();
-    };
-    let b = crate::viewer::tab_id(1, 1);
-    let from = cx
-        .debug_bounds(Box::leak(format!("viewer-tab-{b}").into_boxed_str()))
-        .unwrap()
-        .center();
-    let to = point(from.x - px(300.), from.y + px(250.));
-    let (zoom, pan) = wb.read_with(cx, |t, _| (t.camera.zoom, t.camera.pan));
-    drag(cx, from, to);
-    let calls = sent(&wb, cx);
-    let (ta, tb) = (tool_tab(&wb, cx, 0), tool_tab(&wb, cx, 1));
-    assert!(
-        matches!(&calls[..], [Call::ViewCreate { tabs, .. }, Call::ViewUpdate { view_id: 1, tabs: Some(rest), .. }]
-            if *tabs == vec![tb.clone()] && *rest == vec![ta.clone()]),
-        "{calls:?}"
-    );
-    // The daemon answers: View 2 holds b, View 1 keeps a; View 2 lands at the drop point.
-    view_answer(&wb, cx, a_view(1, vec![ta.clone()]));
-    view_answer(&wb, cx, a_view(2, vec![tb.clone()]));
-    let r = rect_of(&wb, cx, crate::viewer::view_win(2));
-    assert!(
-        (r.x - ((f32::from(to.x) - pan.x) / zoom - 20.)).abs() < 0.01,
-        "{r:?}"
-    );
-    assert!((r.y - ((f32::from(to.y) - pan.y) / zoom - 8.)).abs() < 0.01);
-    let calls = sent(&wb, cx);
-    assert!(matches!(&calls[..], [Call::CanvasSet { .. }]), "{calls:?}");
-    // Drop View 2's tab onto View 1: it moves there and View 2 goes.
-    let on_1 = cx
-        .debug_bounds(Box::leak(
-            format!("win-{}", crate::viewer::view_win(1)).into_boxed_str(),
-        ))
-        .unwrap()
-        .center();
-    wb.update(cx, |t, cx| {
-        t.drop_tab(crate::viewer::tab_id(2, 0), on_1, cx)
-    });
-    let calls = sent(&wb, cx);
-    assert!(
-        matches!(&calls[..], [Call::ViewUpdate { view_id: 1, tabs: Some(t), .. }, Call::ViewDelete { view_id: 2 }]
-            if *t == vec![ta, tb]),
-        "{calls:?}"
     );
 }
 
 #[gpui::test]
 fn unpinning_a_file_drops_its_title(cx: &mut TestAppContext) {
-    let (wb, cx) = open_with_tabs(cx);
+    let (wb, cx) = open_with_view(cx);
     wb.update(cx, |t, cx| {
         let l = t.live_ref().unwrap();
         let (&at, _) = l.node_of_item.iter().find(|(_, n)| **n == 2).unwrap();
@@ -219,67 +190,29 @@ fn unpinning_a_file_drops_its_title(cx: &mut TestAppContext) {
     });
 }
 
-/// V010 §4 "Link": the chain is the only control. Hovering an unlinked View's chain draws a
-/// dashed preview from the closest chat; a click links it there (one solid line), a second
-/// click unlinks it.
+/// V28: the chain is drawn (lit for a linked View) and a click on it changes nothing: linking
+/// from the canvas is off, the link data stays the daemon's.
 #[gpui::test]
-fn the_chain_previews_links_to_the_closest_chat_and_unlinks(cx: &mut TestAppContext) {
-    use crate::canvas::scene::LinkKind;
-    let (wb, cx) = open_with_tabs(cx);
-    let v = crate::viewer::view_win(1);
+fn the_chain_is_shown_and_does_nothing(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_view(cx);
     let chat = wb.read_with(cx, |t, _| t.scene.selected.unwrap());
-    let kinds = |cx: &mut VisualTestContext| {
-        wb.read_with(cx, |t, _| {
-            let mut k: Vec<_> = t
-                .scene
-                .links
-                .iter()
-                .filter(|l| l.to_win == v)
-                .map(|l| (l.kind, l.from_win))
-                .collect();
-            k.dedup();
-            k
-        })
-    };
-    assert_eq!(
-        kinds(cx),
-        [(LinkKind::Attachment, chat)],
-        "unlinked: dotted to its message"
-    );
-    wb.update_in(cx, |t, w, cx| {
-        t.win_event(WinEvent::LinkHover(v, true), w, cx)
-    });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-    assert!(
-        kinds(cx).contains(&(LinkKind::Preview, chat)),
-        "{:?}",
-        kinds(cx)
-    );
     sent(&wb, cx);
+    assert!(cx.debug_bounds("win-link").is_some(), "the chain is drawn");
     click_on(cx, "win-link");
-    let calls = sent(&wb, cx);
-    assert!(
-        matches!(&calls[..], [Call::ViewUpdate { view_id: 1, linked_id: Some(n), .. }] if *n == chat as i64),
-        "{calls:?}"
+    assert_eq!(
+        sent(&wb, cx),
+        vec![],
+        "a click on an unlinked chain sends nothing"
     );
-    let mut linked = a_view(1, vec![tool_tab(&wb, cx, 0), tool_tab(&wb, cx, 1)]);
+    let mut linked = a_view(1, tool_item(&wb, cx, 0));
     linked.linked_id = Some(chat as i64);
     view_answer(&wb, cx, linked);
-    assert_eq!(
-        kinds(cx),
-        [(LinkKind::ViewLinked, chat)],
-        "one solid line, no preview"
-    );
     wb.read_with(cx, |t, _| {
+        let v = crate::viewer::view_win(1);
         assert!(t.scene.windows.iter().any(|w| w.id == v && w.linked))
     });
     click_on(cx, "win-link");
-    let calls = sent(&wb, cx);
-    assert!(
-        matches!(&calls[..], [Call::ViewUpdate { unlink: true, .. }]),
-        "{calls:?}"
-    );
+    assert_eq!(sent(&wb, cx), vec![], "nor on a linked one");
 }
 
 /// `panSide`: a chat near the canvas's left edge slides the canvas right when its Views list
@@ -331,8 +264,8 @@ fn the_views_list_and_the_btw_history_take_turns_and_a_closed_list_fades_out(
 /// row's click opens one again (undoable); its x closes the panel.
 #[gpui::test]
 fn the_views_panel_lists_a_closed_view_and_a_click_opens_it(cx: &mut TestAppContext) {
-    let (wb, cx) = open_with_tabs(cx);
-    let mut closed = a_view(1, vec![tool_tab(&wb, cx, 0), tool_tab(&wb, cx, 1)]);
+    let (wb, cx) = open_with_view(cx);
+    let mut closed = a_view(1, tool_item(&wb, cx, 0));
     closed.state = clerse_protocol::ViewState::Closed;
     view_answer(&wb, cx, closed);
     sent(&wb, cx);
@@ -378,7 +311,7 @@ fn the_views_panel_lists_a_closed_view_and_a_click_opens_it(cx: &mut TestAppCont
 /// Replaces run 7's "g in the Views panel tiles the chat's Views beside it".
 #[gpui::test]
 fn g_in_the_views_panel_does_nothing_and_esc_closes_it(cx: &mut TestAppContext) {
-    let (wb, cx) = open_with_tabs(cx);
+    let (wb, cx) = open_with_view(cx);
     let v = crate::viewer::view_win(1);
     let r = rect_of(&wb, cx, v);
     sent(&wb, cx);
@@ -408,7 +341,7 @@ fn g_in_the_views_panel_does_nothing_and_esc_closes_it(cx: &mut TestAppContext) 
 #[gpui::test]
 fn a_view_tiles_in_its_section_and_a_free_one_dropped_on_it_rejoins(cx: &mut TestAppContext) {
     use super::windows::{head_of, stand_free};
-    let (wb, cx) = open_with_tabs(cx);
+    let (wb, cx) = open_with_view(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
@@ -454,33 +387,4 @@ fn a_view_tiles_in_its_section_and_a_free_one_dropped_on_it_rejoins(cx: &mut Tes
     );
     assert!(section(&wb, cx).1, "it tiles again");
     assert_eq!(rect_of(&wb, cx, v), r);
-}
-
-/// R-A8: closing a tab keeps the View on the tab it showed (artifact `vwTabOut`): one before
-/// it shifts the index down; closing the shown last tab shows the new last one.
-#[gpui::test]
-fn closing_a_tab_keeps_the_shown_one(cx: &mut TestAppContext) {
-    let (wb, cx) = open_with_tabs(cx);
-    let shown = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
-        wb.read_with(cx, |t, _| {
-            t.live_ref().unwrap().ui.view_tab.get(&1).copied()
-        })
-    };
-    let close = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, cur: usize, i: usize| {
-        wb.update(cx, |t, cx| {
-            let l = t.live_mut().unwrap();
-            let v = l.model.views.iter_mut().find(|v| v.id == 1).unwrap();
-            let third = v.tabs[0].clone();
-            v.tabs.truncate(2);
-            v.tabs.push(third);
-            l.ui.view_tab.insert(1, cur);
-            t.close_tab(crate::viewer::tab_id(1, i), cx);
-        });
-    };
-    close(&wb, cx, 1, 0);
-    assert_eq!(shown(&wb, cx), Some(0), "the same tab, one place left");
-    close(&wb, cx, 2, 2);
-    assert_eq!(shown(&wb, cx), Some(1), "the new last tab");
-    close(&wb, cx, 0, 2);
-    assert_eq!(shown(&wb, cx), Some(0), "a later tab leaves it");
 }

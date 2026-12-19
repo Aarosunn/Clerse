@@ -502,7 +502,7 @@ pub const LEFT_POPUP_X_HOVER: u32 = 0x2E2927;
 /// A left popup's head tag (`.cside-tag`: 700 15px).
 pub const TYPE_LEFT_POPUP_TAG: f32 = 15.;
 /// Narrower than this (canvas px) a View's diff stacks its rows instead of side by side.
-pub const VIEW_DIFF_STACK_W: f32 = 520.;
+pub const VIEW_DIFF_STACK_W: f32 = 480.;
 
 // H2b: the Hub sidebar (artifact/menu.css; hub-spec 0, 2)
 /// The soft keycap: no outline, a raised fill (`.cm-status .h .cm-kbd`, the `? keys` hint).
@@ -826,6 +826,33 @@ pub const IMAGE_SHADOW_A: u32 = 0x00000066;
 pub const IMAGE_BAR_TEXT: u32 = 0x908983;
 pub const IMAGE_BAR_BTN: u32 = 0x2E2927;
 pub const IMAGE_BAR_BTN_HOVER: u32 = 0x383331;
+
+/// A file card's syntax colours (`.sx-*`, `artifact/ux.html` 925-935): comment, string,
+/// keyword, type, macro, number, attribute, heading, the `$` prompt line, a passing test.
+pub const SYN_COMMENT: u32 = 0x6E6B67;
+pub const SYN_STRING: u32 = 0xB5C98E;
+pub const SYN_KEYWORD: u32 = 0xE0A08C;
+pub const SYN_TYPE: u32 = 0xE3C27D;
+pub const SYN_MACRO: u32 = 0xD99A73;
+pub const SYN_NUMBER: u32 = 0xD7A65F;
+pub const SYN_ATTR: u32 = 0x8FA7BC;
+pub const SYN_HEADING: u32 = 0xE0A08C;
+pub const SYN_PROMPT: u32 = 0x8FA7BC;
+pub const SYN_OK: u32 = 0x9DB38C;
+/// A file card's line (`.tp-body div`: 12 px mono on 1.6, 16 px side padding, a 26 px right-aligned
+/// number, 14 px gap) and its text colour `#C9C7C2`.
+pub const CODE_SIZE: f32 = 12.;
+pub const CODE_LINE: f32 = 1.6;
+pub const CODE_PAD_X: f32 = 16.;
+pub const CODE_NUM_W: f32 = 26.;
+pub const CODE_GAP: f32 = 14.;
+pub const CODE_TEXT: u32 = 0xC9C7C2;
+/// A diff card's head (`.dv-head`): its fill, and the "new file" badge's fill (green at 14 %).
+pub const DIFF_HEAD_BG: u32 = 0x1A1918;
+pub const DIFF_BADGE_BG: u32 = 0x8FBF7F24;
+/// An empty image or file card (`.tv-blank`): the 200 px panel's fill and its words.
+pub const BLANK_BG: u32 = 0x1A1918;
+pub const BLANK_MIN_H: f32 = 200.;
 
 /// A chat's description row (`.cdesc`, `artifact/index.html:5156-5168`): 12.5 px type on a 1.45
 /// line, 9 px above and 20 px beside it; the note after the text and the form's bar are 11 px;

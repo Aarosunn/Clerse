@@ -110,19 +110,14 @@ impl ThreadWindow {
         };
         let w = &self.win;
         if w.folded && w.kind != WinKind::Thread {
-            // A minimised View: its tab, restore and close; the tab restores too.
+            // A minimised pinned file: its tab and restore; the tab restores too.
             let word = tab_meta(w).unwrap_or_default();
-            let close = crate::viewer::view_of_win(id).map(|_| {
-                let f = self.emit_click(WinEvent::Close(id));
-                let h: ui::ClickHandler = std::rc::Rc::new(f);
-                h
-            });
             let row = ui::minimised_view(
                 lead(w),
                 &w.title,
                 &word,
                 std::rc::Rc::new(self.emit_click(WinEvent::Minimise(id))),
-                close,
+                None,
             );
             return outer.child(scaled(row.into_any_element()));
         }
@@ -233,13 +228,8 @@ impl ThreadWindow {
             frame = frame.icon(i);
         }
         if crate::viewer::view_of_win(id).is_some() {
-            let on = self.on_event.clone();
             frame = frame
-                .on_link(
-                    w.linked,
-                    self.emit_click(WinEvent::Link(id)),
-                    move |h, w, cx| on(WinEvent::LinkHover(id, h), w, cx),
-                )
+                .chain(w.linked)
                 .on_close(Icon::X, self.emit_click(WinEvent::Close(id)));
         }
         if w.kind != WinKind::Thread {
@@ -296,16 +286,19 @@ impl ThreadWindow {
         let body = if w.kind == WinKind::Thread {
             body
         } else {
+            // An image or empty card takes a dropped file in place of what it shows (V20).
+            let takes = matches!(w.body, Body::Image { .. } | Body::Blank { .. });
+            let on = self.on_event.clone();
             div()
                 .size_full()
                 .bg(color(VIEWER_SURFACE))
                 .child(body)
+                .when(takes, |d| {
+                    d.on_drop(move |p: &gpui::ExternalPaths, w, cx| {
+                        on(WinEvent::DropFiles(id, p.paths().to_vec()), w, cx)
+                    })
+                })
                 .into_any_element()
-        };
-        let body = if w.tabs.is_empty() {
-            body
-        } else {
-            self.with_tab_strip(body)
         };
         // A free View's resize handles over its frame (their strips reach 5 px past the edges). A
         // press starts a resize, a double-click resets. Tiles have none: their section's edges and
@@ -332,110 +325,5 @@ impl ThreadWindow {
             .child(scaled(frame.child(body).into_any_element()))
             .children(handles.into_iter().flatten())
             .children(self.agents())
-    }
-
-    /// A tabbed Viewer's body under its strip of tabs; the strip scrolls sideways when long.
-    pub(super) fn with_tab_strip(&self, body: AnyElement) -> AnyElement {
-        // A View's only tab is its handle: dragging it moves the View.
-        let lone = self.win.tabs.len() == 1;
-        let n = self.win.tabs.len();
-        let win = self.win.id;
-        let chips = self.win.tabs.iter().map(|t| {
-            let (on, tab) = (self.on_event.clone(), t.id);
-            let group = SharedString::from(format!("viewer-tab-{}", t.id));
-            let (fill, ink) = if t.active {
-                (VIEWER_SURFACE, TEXT)
-            } else {
-                (VIEWER_TAB_IDLE, VIEW_CHIP_TEXT)
-            };
-            // Its x (artifact `.tf-tx`): shown on the shown tab and under the pointer.
-            let close = div()
-                .id(("viewer-tab-x", t.id as usize))
-                .debug_selector({
-                    let id = t.id;
-                    move || format!("viewer-tab-x-{id}")
-                })
-                .flex_none()
-                .size(u(18.))
-                .ml(u(4.))
-                .mr(u(-4.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(u(5.))
-                .opacity(if t.active { 0.8 } else { 0. })
-                .group_hover(group.clone(), |s| s.opacity(0.8))
-                .hover(|s| s.bg(color(VIEW_TAB_X_HOVER)).opacity(1.))
-                .cursor_pointer()
-                .child(clerse_theme::icons::icon(Icon::X, u(11.), color(ink)))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(self.emit_click(WinEvent::TabClose(t.id)));
-            div()
-                .id(("viewer-tab", t.id as usize))
-                .group(group)
-                .debug_selector({
-                    let id = t.id;
-                    move || format!("viewer-tab-{id}")
-                })
-                // Chips shrink to share the strip; a long title ends in an ellipsis and shows
-                // in full on hover (owner note, run 7).
-                .flex_shrink()
-                .min_w(u(36.))
-                .max_w(u(VIEW_CHIP_MAX_W))
-                .h(u(24.))
-                .px(u(10.))
-                .flex()
-                .items_center()
-                .rounded(u(6.))
-                .bg(color(fill))
-                .when(!t.active, |d| d.hover(|s| s.bg(color(VIEW_CHIP_HOVER))))
-                .cursor_pointer()
-                .tooltip(ui::text_tip(t.title.clone()))
-                .child(
-                    // Cut in code: gpui keeps a no-wrap text's first (unbounded) measurement,
-                    // so `text_ellipsis` never cut it and the chip just clipped the title (run 7).
-                    ui::text(TYPE_LABEL, ink)
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .child(SharedString::from(crate::viewer::chip_title(
-                            &t.title,
-                            n,
-                            self.win.rect.w,
-                        ))),
-                )
-                .child(close)
-                .on_mouse_down(MouseButton::Left, move |e, w, cx| {
-                    cx.stop_propagation();
-                    if lone {
-                        on(WinEvent::Select(win), w, cx);
-                        on(WinEvent::Grab(win, e.position), w, cx)
-                    } else {
-                        on(WinEvent::TabGrab(tab, e.position), w, cx)
-                    }
-                })
-                .on_click(self.emit_click(WinEvent::ViewerTab(t.id)))
-        });
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .id(("viewer-tabs", self.win.id as usize))
-                    .flex_none()
-                    .w_full()
-                    .flex()
-                    .gap(u(4.))
-                    .px(u(8.))
-                    .py(u(6.))
-                    .overflow_hidden()
-                    // 1 px hairline between the strip and the code body (V010 §4 look).
-                    .border_b_1()
-                    .border_color(color(WINDOW_HAIRLINE))
-                    .children(chips),
-            )
-            .child(div().flex_1().min_h_0().child(body))
-            .into_any_element()
     }
 }
