@@ -401,109 +401,59 @@ fn g_in_the_views_panel_does_nothing_and_esc_closes_it(cx: &mut TestAppContext) 
     });
 }
 
-/// C14 wiring: the bar's Tidy tiles the selected chat's View beside it (32 px right, a square
-/// as tall as the chat) in one `canvas.set` and one undo step "tidy"; `u` puts it back.
-/// Replaces run 7's scoped Tidy test ("Tidy resets only the selected branch and what hangs off
-/// it"): Tidy works on the selected chat now, the artifact's.
+/// C21, lane 4's seam: a chat's View is drawn in its section's Views tile, right of the chat.
+/// One with a place of its own stands free there; dragged back with its centre on the section
+/// it joins the tile again and its place is dropped (one `canvas.set`). (Dragging a tile out of
+/// the section is lane 4's loose cards.)
 #[gpui::test]
-fn tidy_tiles_the_chats_view_in_one_step_and_u_puts_it_back(cx: &mut TestAppContext) {
+fn a_view_tiles_in_its_section_and_a_free_one_dropped_on_it_rejoins(cx: &mut TestAppContext) {
+    use super::windows::{head_of, stand_free};
     let (wb, cx) = open_with_tabs(cx);
-    // A second chat (3 → 4) in the next row: the section fit below is not the whole canvas's.
-    wb.update(cx, |t, _| {
-        let l = t.live_mut().unwrap();
-        l.model.nodes.push(node(3, None, Role::User));
-        l.model.nodes.push(node(4, Some(3), Role::Assistant));
-        l.dirty = true;
-    });
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     let v = crate::viewer::view_win(1);
-    let chat = wb.read_with(cx, |t, _| t.scene.selected.unwrap());
-    let c = rect_of(&wb, cx, chat);
-    let before = rect_of(&wb, cx, v);
-    sent(&wb, cx);
-    click_on(cx, "bar-Tidy");
-    let calls = sent(&wb, cx);
-    assert!(
-        matches!(&calls[..], [Call::CanvasSet { .. }]),
-        "one save: {calls:?}"
-    );
-    let side = c.h.max(crate::canvas::tidy::V_MIN);
-    let tile = crate::canvas::scene::Rect {
-        x: c.x + c.w + 32.,
-        y: c.y,
-        w: side,
-        h: side,
+    let section = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let s = t.scene.sections.iter().find(|s| s.tiled.is_some()).unwrap();
+            let w = t.scene.windows.iter().find(|w| w.id == v).unwrap();
+            (s.rect, w.section == Some(s.id))
+        })
     };
-    assert_eq!(rect_of(&wb, cx, v), tile, "tiled beside {c:?}");
-    assert_eq!(rect_of(&wb, cx, chat), c, "the chat stays put");
-    // The camera goes to fit the chat's section, chat and tile (artifact `camFit`).
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(1000));
-    cx.run_until_parked();
-    let (got, want, whole) = wb.read_with(cx, |t, _| {
-        use crate::canvas::{camera, layout, tidy};
-        let s = (t.scene.windows.iter().find(|w| w.id == chat))
-            .and_then(|w| w.section)
-            .unwrap();
-        let b = tidy::section_box(&t.scene.windows, s, &[]).unwrap();
-        let all = layout::row_fill(t.scene.windows.iter().map(|w| w.footprint())).unwrap();
-        let vp = t.last_canvas.unwrap();
-        (
-            t.target_camera(),
-            camera::cam_fit(camera::chat_fit_box(b), vp),
-            camera::cam_fit(camera::chat_fit_box(all), vp),
-        )
-    });
-    assert_ne!(
-        want, whole,
-        "the test tells the section from the whole canvas"
-    );
-    let ((x, y), zoom) = want;
-    assert!(
-        (got.pan.x - x).abs() < 0.01
-            && (got.pan.y - y).abs() < 0.01
-            && (got.zoom - zoom).abs() < 1e-4,
-        "the camera fits the section: {got:?} vs {want:?}"
-    );
-    sent(&wb, cx); // the camera's own save (no undo step)
-    cx.simulate_keystrokes("u");
+    let (f, tiled) = section(&wb, cx);
+    let (c, r) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, v));
+    assert!(tiled, "the View is a tile of its chat's section");
+    assert_eq!(r.x, c.x + c.w + crate::canvas::section::GAP as f32);
+    assert_eq!(r.x + r.w, f.x + f.w - crate::canvas::section::PAD as f32);
+    sent(&wb, cx);
+    let m = Modifiers::default();
+    let drag = |cx: &mut VisualTestContext, at: Point<Pixels>, by: Point<Pixels>| {
+        cx.simulate_mouse_move(at, None, m);
+        cx.simulate_mouse_down(at, MouseButton::Left, m);
+        cx.simulate_mouse_move(at + by, Some(MouseButton::Left), m);
+        cx.simulate_mouse_up(at + by, MouseButton::Left, m);
+        cx.run_until_parked();
+    };
+    let down = f.y + f.h + 100. - r.y;
+    stand_free(&wb, cx, v, r.x, r.y + down);
+    // The section lost its Views tile: the camera may have refit, so read the zoom now.
+    wb.update(cx, |t, _| t.glide = None);
+    let zoom = wb.read_with(cx, |t, _| t.target_camera().zoom);
+    let (_, tiled) = section(&wb, cx);
+    assert!(!tiled, "it stands free");
+    assert_eq!(rect_of(&wb, cx, v).y, r.y + down);
+    // Back with its centre on the section (which lost the Views tile, so ends at the chat): the
+    // tile takes it again and its place is dropped.
+    let left = r.w / 2. + 100.;
+    let at = head_of(cx, v).center();
+    drag(cx, at, point(px(-left * zoom), px(-down * zoom)));
     let calls = sent(&wb, cx);
     assert!(
-        matches!(&calls[..], [Call::CanvasSet { .. }]),
-        "one undo: {calls:?}"
+        matches!(&calls[..], [Call::CanvasSet { layout, .. }] if layout.windows.is_empty()),
+        "{calls:?}"
     );
-    let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
-    assert_eq!(status, "undid tidy");
-    assert_eq!(rect_of(&wb, cx, v), before, "u puts the View back");
-}
-
-/// R-A9: Tidy before the saved canvas loaded does nothing: no save, no window moved, no glide.
-#[gpui::test]
-fn tidy_waits_for_the_saved_canvas(cx: &mut TestAppContext) {
-    let (wb, cx) = open_with_tabs(cx);
-    let v = crate::viewer::view_win(1);
-    wb.update(cx, |t, _| {
-        let l = t.live_mut().unwrap();
-        l.model.layout = None;
-        l.ui.win_pos.insert(v, (-3000., -3000.));
-        l.dirty = true;
-    });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-    sent(&wb, cx);
-    let (before, cam) = (
-        rect_of(&wb, cx, v),
-        wb.read_with(cx, |t, _| t.target_camera()),
-    );
-    click_on(cx, "bar-Tidy");
-    assert_eq!(sent(&wb, cx), vec![], "nothing saved");
-    assert_eq!(
-        rect_of(&wb, cx, v),
-        before,
-        "the View stays where it was dragged"
-    );
-    assert_eq!(wb.read_with(cx, |t, _| t.target_camera()), cam, "no glide");
+    assert_eq!(section(&wb, cx).1, true);
+    assert_eq!(rect_of(&wb, cx, v), r);
 }
 
 /// R-A8: closing a tab keeps the View on the tab it showed (artifact `vwTabOut`): one before

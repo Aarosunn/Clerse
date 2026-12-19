@@ -1,18 +1,10 @@
-//! C13 wiring: a new branch is saved at its parent's corner when it shows; a branch dropped on
-//! its sibling nudges it in the drop's one `canvas.set` and undo step (`canvas::branches`).
-use super::windows::{head_of, placements};
+//! A chat's section, wired (C23-C31): a new branch joins it as a tile and the camera fits it; its
+//! title, edges and gutters arrange it in one `canvas.set` and one undo step each.
 use super::*;
-use crate::canvas::scene::WinKind;
-use clerse_protocol::{CanvasLayout, NodeId, WindowKind};
+use crate::canvas::section::{self, GAP};
+use clerse_protocol::{CanvasLayout, SectionLayout};
 
-fn spot(calls: &[Call], id: i64) -> Option<(f32, f32)> {
-    placements(calls)
-        .iter()
-        .find(|p| p.kind == WindowKind::Branch && p.id == id)
-        .map(|p| (p.x as f32, p.y as f32))
-}
-
-/// Live, small chats, the saved canvas loaded (empty), the whole tree on screen at 40%.
+/// Live, small chats, the saved canvas loaded (empty), the camera at 40% so all shows.
 fn open_small(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
@@ -22,212 +14,94 @@ fn open_small(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestCon
         l.model.layout = Some(CanvasLayout::default());
         l.dirty = true;
     });
-    (wb, cx)
-}
-
-fn hold_camera(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
     wb.update(cx, |t, _| {
         t.glide = None;
         t.camera_auto = false;
         t.camera.zoom = 0.4;
         t.camera.pan = point(0., 0.);
     });
-}
-
-#[gpui::test]
-fn a_new_branch_is_saved_at_its_parents_corner_without_an_undo_step(cx: &mut TestAppContext) {
-    let (wb, cx) = open_small(cx);
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     sent(&wb, cx);
-    wb.update(cx, |t, _| {
-        let l = t.live_mut().unwrap();
-        let made = Call::BranchCreate {
-            project_id: 1,
-            parent_id: Some(2),
-        };
-        l.model
-            .on_response(&made, Ok(json!(node(3, Some(2), Role::User))));
-        l.dirty = true;
-    });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-    let (chat, branch) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 3));
-    let corner = (chat.x + chat.w + 24., chat.y + chat.h + 24.);
-    assert_eq!((branch.x, branch.y), corner, "opens at the chat's corner");
-    let calls = sent(&wb, cx);
-    assert_eq!(spot(&calls, 3), Some(corner), "saved there: {calls:?}");
-    let undo = wb.update(cx, |t, _| t.live_mut().unwrap().model.undo());
-    assert_eq!(undo, vec![], "placing a new branch is no undo step");
+    (wb, cx)
 }
 
-/// R-A6: a branch made before the saved canvas loaded is placed once it does, though the
-/// camera already took its one-off `new_branch` on the frame it showed.
-#[gpui::test]
-fn a_branch_made_before_the_canvas_loaded_is_saved_once_it_does(cx: &mut TestAppContext) {
-    let (wb, cx) = open_small(cx);
-    wb.update(cx, |t, _| {
-        let l = t.live_mut().unwrap();
-        l.model.layout = None;
-        let made = Call::BranchCreate {
-            project_id: 1,
-            parent_id: Some(2),
-        };
-        l.model
-            .on_response(&made, Ok(json!(node(3, Some(2), Role::User))));
-        l.dirty = true;
-    });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-    assert_eq!(spot(&sent(&wb, cx), 3), None, "no save before canvas.get");
-    assert!(wb.read_with(cx, |t, _| t.live_ref().unwrap().model.new_branch.is_none()));
-    wb.update(cx, |t, _| {
-        let l = t.live_mut().unwrap();
-        let get = Call::CanvasGet { project_id: 1 };
-        l.model
-            .on_response(&get, Ok(json!(CanvasLayout::default())));
-        l.dirty = true;
-    });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-    let (chat, branch) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 3));
-    let corner = (chat.x + chat.w + 24., chat.y + chat.h + 24.);
-    assert_eq!((branch.x, branch.y), corner);
-    assert_eq!(spot(&sent(&wb, cx), 3), Some(corner), "saved once loaded");
+/// The sections every `canvas.set` in `calls` stored, in order.
+fn stored(calls: &[Call]) -> Vec<Vec<SectionLayout>> {
+    (calls.iter())
+        .filter_map(|c| match c {
+            Call::CanvasSet { layout, .. } => Some(layout.sections.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
-#[gpui::test]
-fn a_branch_dropped_on_its_sibling_nudges_it_in_one_save_and_undo_step(cx: &mut TestAppContext) {
-    let (wb, cx) = open_small(cx);
-    // Chat 1 (nodes 1, 2); branches 3 and 5 fork node 1, siblings stacked at its corner.
-    wb.update(cx, |t, _| {
-        let l = t.live_mut().unwrap();
-        for n in [node(3, Some(1), Role::User), node(5, Some(1), Role::User)] {
-            l.model.apply(Event::NodeCreated { node: n });
-        }
-        l.dirty = true;
-    });
-    hold_camera(&wb, cx);
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-    let (chat, three, five) = (
-        rect_of(&wb, cx, 1),
-        rect_of(&wb, cx, 3),
-        rect_of(&wb, cx, 5),
-    );
-    assert_eq!((five.x, five.y), (three.x, three.y + three.h + 24.));
-    sent(&wb, cx);
+fn frame(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> crate::canvas::scene::Rect {
+    wb.read_with(cx, |t, _| {
+        (t.scene.sections.iter())
+            .find(|s| s.tiled.is_some())
+            .expect("a chat section")
+            .rect
+    })
+}
 
-    // Drop 5 onto 3's spot (screen px = canvas px x 0.4).
-    let grab = head_of(cx, 5).center();
-    let by = point(px(0.), px((three.y - five.y) * 0.4));
+/// Press at `at`, move by `by` with the button held, release (screen px).
+fn drag(cx: &mut VisualTestContext, at: Point<Pixels>, by: Point<Pixels>) {
     let m = Modifiers::default();
-    cx.simulate_mouse_move(grab, None, m);
-    cx.simulate_mouse_down(grab, MouseButton::Left, m);
-    cx.simulate_mouse_move(grab + by, Some(MouseButton::Left), m);
-    cx.simulate_mouse_up(grab + by, MouseButton::Left, m);
+    cx.simulate_mouse_move(at, None, m);
+    cx.simulate_mouse_down(at, MouseButton::Left, m);
+    cx.simulate_mouse_move(at + by, Some(MouseButton::Left), m);
+    cx.simulate_mouse_up(at + by, MouseButton::Left, m);
     cx.run_until_parked();
-    let calls = sent(&wb, cx);
-    let sets = calls
-        .iter()
-        .filter(|c| matches!(c, Call::CanvasSet { .. }))
-        .count();
-    assert_eq!(sets, 1, "one save: {calls:?}");
-    let (s3, s5) = (spot(&calls, 3).unwrap(), spot(&calls, 5).unwrap());
-    assert_eq!(
-        s5,
-        (three.x, three.y),
-        "the dropped branch stays where dropped"
-    );
-    assert_ne!(s3, (three.x, three.y), "its sibling moved off");
-    let r = |(x, y): (f32, f32)| Rect {
-        x,
-        y,
-        w: three.w,
-        h: three.h,
-    };
-    let hit =
-        |a: Rect, b: Rect| a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-    assert!(!hit(r(s3), r(s5)) && !hit(r(s3), chat), "clear: {s3:?}");
-
-    let undo = wb.update(cx, |t, _| t.live_mut().unwrap().model.undo());
-    assert!(
-        matches!(&undo[..], [Call::CanvasSet { .. }]),
-        "one undo step: {undo:?}"
-    );
-    assert_eq!(
-        (spot(&undo, 3), spot(&undo, 5)),
-        (None, None),
-        "both back to their derived spots"
-    );
 }
 
-/// R-A6: Tidy moves the selected (dragged) branch back to its chat's corner and fits the
-/// section; the follow must not then chase the branch's new rect and undo that fit (a small
-/// window, so the fit is at its least zoom and leaves part of the section out of view).
+fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> gpui::Bounds<Pixels> {
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    cx.debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn"))
+}
+
+/// C23, C24: a branch made now is a tile beside the chat, as tall as the chat; the section grows
+/// by its width. Nothing is saved for it (the stored layout changes only when the owner arranges
+/// the section) and it is no undo step. The camera fits the grown section.
 #[gpui::test]
-fn tidy_with_a_dragged_branch_selected_keeps_its_section_fit(cx: &mut TestAppContext) {
-    let (wb, cx) = open_live(cx);
-    cx.simulate_resize(gpui::size(px(900.), px(560.)));
+fn a_new_branch_joins_the_section_and_the_camera_fits_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    let before = frame(&wb, cx);
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
-        let nodes = vec![
-            node(1, None, Role::User),
-            node(2, Some(1), Role::Assistant),
-            node(3, Some(2), Role::User),
-            node(4, Some(2), Role::User),
-        ];
+        let made = Call::BranchCreate {
+            project_id: 1,
+            parent_id: Some(2),
+        };
         l.model
-            .on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
-        l.ui.new_chat_size = Some((860., 871.));
+            .on_response(&made, Ok(json!(node(3, Some(2), Role::User))));
         l.dirty = true;
     });
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    let branch = wb.read_with(cx, |t, _| {
-        (t.scene.windows.iter())
-            .find(|w| w.id != 1 && w.kind == WinKind::Thread)
-            .map(|w| w.id)
-            .expect("a branch window")
-    });
-    // The branch was dragged off its corner to where the fitted view still shows it, then
-    // selected; its corner spot is partly out of that view.
-    wb.update(cx, |t, _| {
-        let l = t.live_mut().unwrap();
-        let mut layout = CanvasLayout::default();
-        layout.windows.push(clerse_protocol::WindowPlacement {
-            kind: WindowKind::Branch,
-            id: branch as i64,
-            x: 600.,
-            y: 600.,
-            w: 0.,
-            h: 0.,
-        });
-        l.model.layout = Some(layout);
-        l.model.select(Some(branch as NodeId));
-        l.dirty = true;
-    });
-    cx.update(|w, _| w.refresh());
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(1000));
-    cx.run_until_parked();
-    wb.update_in(cx, |t, w, cx| t.tidy(w, cx));
-    for _ in 0..4 {
-        cx.update(|w, _| w.refresh());
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(400));
-        cx.run_until_parked();
-    }
+    let (chat, branch) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 3));
+    assert_eq!(
+        (branch.x, branch.y, branch.w, branch.h),
+        (chat.x + chat.w + GAP as f32, chat.y, chat.w, chat.h)
+    );
+    let now = frame(&wb, cx);
+    assert_eq!(
+        (now.x, now.y, now.w, now.h),
+        (before.x, before.y, before.w + GAP as f32 + chat.w, before.h)
+    );
+    assert_eq!(stored(&sent(&wb, cx)), Vec::<Vec<SectionLayout>>::new());
+    let undo = wb.update(cx, |t, _| t.live_mut().unwrap().model.undo());
+    assert_eq!(undo, vec![], "a tile joining is no undo step");
     let (got, want) = wb.read_with(cx, |t, _| {
-        use crate::canvas::{camera, tidy};
-        let s = (t.scene.windows.iter().find(|w| w.id == 1))
-            .and_then(|w| w.section)
-            .unwrap();
-        let b = tidy::section_box(&t.scene.windows, s, &[]).unwrap();
+        use crate::canvas::camera;
         let vp = t.last_canvas.unwrap();
         (
             t.target_camera(),
-            camera::cam_fit(camera::chat_fit_box(b), vp),
+            camera::cam_fit(camera::chat_fit_box(now), vp),
         )
     });
     let ((x, y), zoom) = want;
@@ -235,6 +109,96 @@ fn tidy_with_a_dragged_branch_selected_keeps_its_section_fit(cx: &mut TestAppCon
         (got.pan.x - x).abs() < 0.01
             && (got.pan.y - y).abs() < 0.01
             && (got.zoom - zoom).abs() < 1e-4,
-        "the camera keeps Tidy's fit: {got:?} vs {want:?}"
+        "the camera fits the section: {got:?} vs {want:?}"
     );
+}
+
+/// C30: the title drags the whole section, saved once, one undo step; `u` puts it back.
+#[gpui::test]
+fn a_title_drag_moves_the_section_in_one_save_and_undo_step(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    let before = frame(&wb, cx);
+    let chat = rect_of(&wb, cx, 1);
+    let title = bounds(cx, "section-title").center();
+    // 40 x 30 screen px at 40%: 100 x 75 canvas px.
+    drag(cx, title, point(px(40.), px(30.)));
+    let calls = sent(&wb, cx);
+    let saved = stored(&calls);
+    assert_eq!(saved.len(), 1, "one save: {calls:?}");
+    let s = &saved[0][0];
+    assert_eq!(
+        (s.root, s.x, s.y),
+        (1, f64::from(before.x) + 100., f64::from(before.y) + 75.)
+    );
+    let moved = rect_of(&wb, cx, 1);
+    assert_eq!((moved.x - chat.x, moved.y - chat.y), (100., 75.));
+    let undo = wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.dirty = true;
+        l.model.undo()
+    });
+    let back = &stored(&undo)[0][0];
+    assert_eq!(
+        (back.x, back.y),
+        (f64::from(before.x), f64::from(before.y)),
+        "back where it was drawn"
+    );
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert_eq!(frame(&wb, cx), before);
+}
+
+/// C28: the right edge widens the section and keeps its height; the chat keeps its share.
+#[gpui::test]
+fn the_right_edge_widens_the_section(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    let before = frame(&wb, cx);
+    let edge = bounds(cx, "section-Right").center();
+    drag(cx, edge, point(px(20.), px(0.)));
+    let saved = stored(&sent(&wb, cx));
+    let s = &saved[0][0];
+    assert_eq!((s.w, s.h), (f64::from(before.w) + 50., f64::from(before.h)));
+    assert_eq!(
+        s.chat_w,
+        s.w - 2. * section::PAD,
+        "alone, the chat fills it"
+    );
+}
+
+/// C27, C29: the gutter between the chat and a branch shares the room between them; a
+/// double-click on it puts the section's first layout back.
+#[gpui::test]
+fn a_gutter_drag_shares_the_room_and_a_double_click_resets(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.apply(Event::NodeCreated {
+            node: node(3, Some(1), Role::User),
+        });
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    // The new tile refit the camera: back to 40%.
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera.zoom = 0.4;
+        t.camera.pan = point(0., 0.);
+    });
+    let (chat, branch) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 3));
+    let gutter = bounds(cx, "gutter-0").center();
+    // 8 screen px at 40%: 20 canvas px (past the drag slop).
+    drag(cx, gutter, point(px(-8.), px(0.)));
+    let (c2, b2) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 3));
+    assert_eq!((c2.w, b2.w), (chat.w - 20., branch.w + 20.));
+    assert_eq!(
+        b2.x + b2.w,
+        branch.x + branch.w,
+        "the section keeps its width"
+    );
+    assert_eq!(stored(&sent(&wb, cx)).len(), 1);
+    let at = bounds(cx, "gutter-0").center();
+    double_click(cx, at);
+    cx.run_until_parked();
+    assert_eq!((rect_of(&wb, cx, 1), rect_of(&wb, cx, 3)), (chat, branch));
 }

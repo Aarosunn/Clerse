@@ -152,9 +152,10 @@ fn a_new_branch_is_shown_with_the_window_it_forks_from(cx: &mut TestAppContext) 
     both_in_view(&wb, cx, 1, branch);
 }
 
-/// review-p4 rec. 2: a View the user asked for is shown with the selected window.
+/// review-p4 rec. 2, C25: a View the user asked for tiles in its chat's section and the camera
+/// fits the section (UX page `refit`), so it shows with the chat.
 #[gpui::test]
-fn a_new_view_is_shown_with_the_selected_window(cx: &mut TestAppContext) {
+fn a_new_view_is_shown_with_its_chats_section(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     pan_away(&wb, cx);
@@ -190,7 +191,20 @@ fn a_new_view_is_shown_with_the_selected_window(cx: &mut TestAppContext) {
         l.model.apply(Event::ViewUpdated { view });
         l.dirty = true;
     });
-    both_in_view(&wb, cx, 1, crate::viewer::view_win(5));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let v = crate::viewer::view_win(5);
+    let section = |id| {
+        wb.read_with(cx, |t, _| {
+            (t.scene.windows.iter().find(|w| w.id == id)).and_then(|w| w.section)
+        })
+    };
+    assert_eq!(
+        section(v),
+        section(1),
+        "the View tiles in the chat's section"
+    );
+    fits_section(&wb, cx, 1);
 }
 
 #[gpui::test]

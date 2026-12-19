@@ -5,6 +5,7 @@ use clerse_protocol::{
     Project, Role, ToolCall, ToolPermission,
 };
 use clerse_ui::canvas::scene::*;
+use clerse_ui::canvas::section;
 use clerse_ui::derive::{
     Derived, PinnedFile, UiState, derive, format_duration, pinned_win, relative_time,
 };
@@ -226,7 +227,7 @@ fn a_branch_window_has_a_chats_size_and_a_long_slug_is_capped() {
         new_chat_size: Some((700., 600.)),
         ..Default::default()
     };
-    ui.keep_chat_sizes(&run(&m, &ui));
+    ui.keep_homes(&run(&m, &ui));
     ui.new_chat_size = Some((500., 400.));
     assert_eq!(size(&run(&m, &ui), 5), (700., 600.));
 }
@@ -296,21 +297,25 @@ fn a_closed_chat_is_not_drawn_and_its_row_goes() {
     );
 }
 
+/// C23, C24: a branch is a tile of its chat's section, beside the chat (a gap apart), as tall as
+/// the chat and as wide.
 #[test]
-fn a_branch_opens_at_its_chats_bottom_right_corner() {
+fn a_branch_tiles_beside_its_chat_in_its_section() {
     let mut nodes = chain();
     nodes.extend([u(5, Some(2)), a(6, 5)]);
     let d = run(&model(nodes), &UiState::default());
     let (c, b) = (win(&d, 1).rect, win(&d, 5).rect);
-    assert_eq!((b.x, b.y), (c.x + c.w + 24., c.y + c.h + 24.));
+    assert_eq!(
+        (b.x, b.y, b.w, b.h),
+        (c.x + c.w + section::GAP as f32, c.y, c.w, c.h)
+    );
     assert_eq!(win(&d, 5).section, win(&d, 1).section);
 }
 
-/// C13: a branch with no saved spot follows its parent window where it is drawn; a saved spot
-/// wins; a sibling keeps its own spot when the one above it moved.
+/// C23, C33: a branch of a branch and a sibling are tiles of the same chat's section, side by side
+/// at the chat's top, none over another; a stored section moves every tile with it.
 #[test]
-fn a_branch_with_no_saved_spot_follows_its_parent_and_a_saved_spot_wins() {
-    use clerse_protocol::{CanvasLayout, WindowKind, WindowPlacement};
+fn every_branch_of_a_chat_tiles_in_its_section_and_a_stored_section_moves_them_all() {
     // 5 forks reply 2, 7 forks reply 6 (a branch of 5), 8 forks reply 4 (5's sibling).
     let mut nodes = chain();
     nodes.extend([
@@ -325,73 +330,67 @@ fn a_branch_with_no_saved_spot_follows_its_parent_and_a_saved_spot_wins() {
         fork_heads: [7, 8].into(),
         ..Default::default()
     };
-    let at = |kind, id, x, y| WindowPlacement {
-        kind,
-        id,
-        x,
-        y,
-        w: 0.,
-        h: 0.,
-    };
-    let corner = |r: Rect| (r.x + r.w + 24., r.y + r.h + 24.);
-    let xy = |r: Rect| (r.x, r.y);
     let before = run(&m, &ui);
     assert_eq!(threads(&before), [1, 5, 7, 8]);
     let r = |d: &Derived, id| win(d, id).rect;
-    assert_eq!(
-        xy(r(&before, 7)),
-        corner(r(&before, 5)),
-        "a branch of a branch"
-    );
-    assert_eq!(
-        xy(r(&before, 8)),
-        (r(&before, 5).x, r(&before, 5).y + r(&before, 5).h + 24.),
-        "a sibling under the previous one"
-    );
-    // The chat saved elsewhere: its branches open at its drawn corner.
-    m.layout = Some(CanvasLayout {
-        sections: vec![],
-        camera: None,
-        windows: vec![at(WindowKind::Chat, 1, 40., 50.)],
+    let chat = r(&before, 1);
+    for id in [5, 7, 8] {
+        let b = r(&before, id);
+        assert_eq!(win(&before, id).section, win(&before, 1).section, "{id}");
+        assert_eq!(b.y, chat.y, "{id} at the chat's top");
+        assert!(b.x >= chat.x + chat.w, "{id} right of the chat");
+    }
+    let mut xs: Vec<f32> = [5, 7, 8].iter().map(|&id| r(&before, id).x).collect();
+    xs.sort_by(f32::total_cmp);
+    for p in xs.windows(2) {
+        assert!(p[1] - p[0] >= r(&before, 5).w, "side by side: {xs:?}");
+    }
+    // The section stored elsewhere: every tile moves by the same delta.
+    let home = section::Home::new((chat.w, chat.h), false);
+    m.layout = Some(clerse_protocol::CanvasLayout {
+        sections: vec![home.layout(1, (40., 50.))],
+        ..Default::default()
     });
     let d = run(&m, &ui);
-    assert_eq!(xy(r(&d, 5)), corner(r(&d, 1)));
-    assert_eq!(xy(r(&d, 7)), corner(r(&d, 5)));
-    // Branch 5 saved far away: its spot wins, its sub-branch follows it, its sibling stays.
-    m.layout = Some(CanvasLayout {
-        sections: vec![],
-        camera: None,
-        windows: vec![at(WindowKind::Branch, 5, 3000., 100.)],
-    });
-    let d = run(&m, &ui);
-    assert_eq!(xy(r(&d, 5)), (3000., 100.));
-    assert_eq!(xy(r(&d, 7)), corner(r(&d, 5)));
-    assert_eq!(r(&d, 8), r(&before, 8), "the sibling does not re-stack");
+    let (dx, dy) = (r(&d, 1).x - chat.x, r(&d, 1).y - chat.y);
+    assert_eq!(
+        (r(&d, 1).x, r(&d, 1).y),
+        (40. + section::PAD as f32, 50. + section::HEAD as f32)
+    );
+    for id in [5, 7, 8] {
+        let (a, b) = (r(&before, id), r(&d, id));
+        assert_eq!(
+            (b.x - a.x, b.y - a.y),
+            (dx, dy),
+            "{id} moves with the section"
+        );
+    }
 }
 
-/// R-A6: a resized chat (bigger or smaller) takes its unsaved branches to its drawn corner; the
-/// next sibling stays stacked under the first.
+/// R-A6, C28: a section stored with another chat width (its edge or gutter dragged) draws the
+/// chat at that width and its branch tile right after it, a gap apart, at the chat's height.
 #[test]
-fn unsaved_branches_open_off_a_resized_chats_drawn_corner() {
-    // 5 forks reply 2, 8 forks reply 4 (5's sibling).
+fn branch_tiles_follow_a_stored_chat_width() {
     let mut nodes = chain();
-    nodes.extend([u(5, Some(2)), a(6, 5), u(8, Some(4))]);
-    let m = model(nodes);
-    let mut ui = UiState {
-        fork_heads: [8].into(),
-        ..Default::default()
-    };
-    for size in [(1200., 1000.), (500., 400.)] {
-        ui.win_size.insert(1, size);
-        let d = run(&m, &ui);
-        let (c, b5, b8) = (win(&d, 1).rect, win(&d, 5).rect, win(&d, 8).rect);
-        assert_eq!((c.w, c.h), size);
+    nodes.extend([u(5, Some(2)), a(6, 5)]);
+    let mut m = model(nodes);
+    let d = run(&m, &UiState::default());
+    let chat = win(&d, 1).rect;
+    let home = section::Home::new((chat.w, chat.h), false);
+    for chat_w in [1200., 500.] {
+        let base = home.layout(1, (40., 50.));
+        m.layout = Some(clerse_protocol::CanvasLayout {
+            sections: vec![clerse_protocol::SectionLayout { chat_w, ..base }],
+            ..Default::default()
+        });
+        let d = run(&m, &UiState::default());
+        let (c, b) = (win(&d, 1).rect, win(&d, 5).rect);
+        assert_eq!(c.w, chat_w as f32);
         assert_eq!(
-            (b5.x, b5.y),
-            (c.x + c.w + 24., c.y + c.h + 24.),
-            "first branch at the drawn corner of a {size:?} chat"
+            (b.x, b.y, b.h),
+            (c.x + c.w + section::GAP as f32, c.y, c.h),
+            "the branch after a {chat_w} wide chat"
         );
-        assert_eq!((b8.x, b8.y), (b5.x, b5.y + b5.h + 24.));
     }
 }
 
@@ -936,21 +935,20 @@ fn the_empty_projects_new_chat_follows_the_canvas() {
         ..Default::default()
     };
     assert_eq!(size(&ui), (700., 600.));
-    ui.keep_chat_sizes(&run(&m, &ui));
+    ui.keep_homes(&run(&m, &ui));
     ui.new_chat_size = Some((650., 500.));
     assert_eq!(size(&ui), (650., 500.));
 }
 
 #[test]
-fn a_chat_keeps_the_size_it_was_made_with_and_a_stored_size_wins() {
+fn a_chat_keeps_the_size_it_was_made_with_and_a_stored_section_wins() {
     let mut nodes = chain();
     let mut ui = UiState {
         new_chat_size: Some((700., 600.)),
         ..Default::default()
     };
     let d = run(&model(nodes.clone()), &ui);
-    assert_eq!(d.sizes, [(1, (700., 600.))]);
-    ui.keep_chat_sizes(&d);
+    ui.keep_homes(&d);
     // The canvas shrinks, then a second chat is made: only the new chat gets the new size.
     ui.new_chat_size = Some((500., 400.));
     nodes.extend([u(10, None), a(11, 10)]);
@@ -959,28 +957,32 @@ fn a_chat_keeps_the_size_it_was_made_with_and_a_stored_size_wins() {
     let size = |d: &Derived, id| (win(d, id).rect.w, win(d, id).rect.h);
     assert_eq!(size(&d, 1), (700., 600.));
     assert_eq!(size(&d, 10), (500., 400.));
-    ui.keep_chat_sizes(&d);
-    assert_eq!(ui.chat_size[&10], (500., 400.));
-    // A size the user stored (`canvas.set` w/h) wins over the kept one.
+    ui.keep_homes(&d);
+    assert_eq!(ui.homes[&10].chat_w, 500.);
+    // A section the user arranged (`canvas.set`) wins over the kept size.
+    let stored = clerse_protocol::SectionLayout {
+        w: 610. + 2. * section::PAD,
+        h: 480. + section::HEAD + section::PAD,
+        chat_w: 610.,
+        ..ui.homes[&1].layout(1, (40., 50.))
+    };
     m.layout = Some(clerse_protocol::CanvasLayout {
-        sections: vec![],
-        camera: None,
-        windows: vec![clerse_protocol::WindowPlacement {
-            kind: clerse_protocol::WindowKind::Chat,
-            id: 1,
-            x: 40.,
-            y: 50.,
-            w: 610.,
-            h: 480.,
-        }],
+        sections: vec![stored],
+        ..Default::default()
     });
-    assert_eq!(size(&run(&m, &ui), 1), (610., 480.));
+    let d = run(&m, &ui);
+    assert_eq!(size(&d, 1), (610., 480.));
+    assert_eq!(
+        (win(&d, 1).rect.x, win(&d, 1).rect.y),
+        (40. + section::PAD as f32, 50. + section::HEAD as f32)
+    );
 }
 
-/// C9: a chat's frame is fitted round its windows where they are drawn (artifact
-/// `C.fitSection`), so a section moved by one delta takes its frame along; other rows stay.
+/// C9 / C30: a chat, its branch and its View are tiles of one section; a section held by its
+/// title (`UiState::section_hold`) is drawn where the hold puts it, every tile by the same delta,
+/// and the next chat's section stays.
 #[test]
-fn a_chats_frame_follows_its_windows_where_they_are_drawn() {
+fn a_held_section_moves_its_tiles_by_one_delta() {
     use clerse_ui::canvas::layout::{MAIN, chat_section};
     let mut nodes = chain();
     nodes.extend([u(5, Some(2)), a(6, 5), u(10, None), a(11, 10)]);
@@ -1016,20 +1018,35 @@ fn a_chats_frame_follows_its_windows_where_they_are_drawn() {
     };
     let mut ui = UiState::default();
     let before = run(&m, &ui);
-    let section: Vec<WinId> = before
+    let tiles: Vec<WinId> = before
         .scene
         .windows
         .iter()
         .filter(|w| w.section == Some(MAIN))
         .map(|w| w.id)
         .collect();
-    assert_eq!(section, [1, 5, view1()], "the chat, its branch, its View");
-    for &id in &section {
-        let r = win(&before, id).rect;
-        ui.win_pos.insert(id, (r.x + 200., r.y - 60.));
-    }
-    let after = run(&m, &ui);
+    assert_eq!(tiles, [1, 5, view1()], "the chat, its branch, its View");
+    // The tiles stand inside the section, the chat first, then the branch, then the Views.
     let f = frame(&before, MAIN);
+    let (c, b, v) = (
+        win(&before, 1).rect,
+        win(&before, 5).rect,
+        win(&before, view1()).rect,
+    );
+    assert_eq!(
+        (c.x, c.y),
+        (f.x + section::PAD as f32, f.y + section::HEAD as f32)
+    );
+    assert_eq!(b.x, c.x + c.w + section::GAP as f32);
+    assert_eq!(v.x, b.x + b.w + section::GAP as f32);
+    assert_eq!(v.x + v.w, f.x + f.w - section::PAD as f32);
+    let held = &before.sections[0].layout;
+    ui.section_hold = Some(clerse_protocol::SectionLayout {
+        x: held.x + 200.,
+        y: held.y - 60.,
+        ..held.clone()
+    });
+    let after = run(&m, &ui);
     assert_eq!(
         frame(&after, MAIN),
         Rect {
@@ -1038,10 +1055,17 @@ fn a_chats_frame_follows_its_windows_where_they_are_drawn() {
             ..f
         }
     );
+    for &id in &tiles {
+        let (r0, r1) = (win(&before, id).rect, win(&after, id).rect);
+        assert_eq!(
+            (r1.x - r0.x, r1.y - r0.y, r1.w, r1.h),
+            (200., -60., r0.w, r0.h)
+        );
+    }
     assert_eq!(
         frame(&after, chat_section(1)),
         frame(&before, chat_section(1)),
-        "the next chat's frame stays"
+        "the next chat's section stays"
     );
 }
 
@@ -1191,13 +1215,14 @@ fn two_hundred_nodes_twenty_forks_derive_fast() {
     d.scene.validate().unwrap();
     assert_eq!(threads(&d).len(), 21);
     assert!(took.as_millis() < 50, "{took:?}");
-    // Router precondition: main-thread lines reach the branch column in the same top-to-bottom
-    // order they leave the main window.
+    // Every fork is a tile of the chat's section: no line is drawn (the tiles say what belongs
+    // together), and the tiles run left to right in the order their lines leave the chat.
+    assert!(!d.scene.links.iter().any(|l| d.scene.line_drawn(l)));
     let targets: Vec<f32> = d
         .scene
         .links
         .iter()
-        .map(|l| win(&d, l.to_win).rect.y)
+        .map(|l| win(&d, l.to_win).rect.x)
         .collect();
     assert!(targets.windows(2).all(|p| p[0] < p[1]), "{targets:?}");
 }
@@ -2027,65 +2052,6 @@ fn the_context_meter_and_panel_follow_the_daemons_snapshot() {
     assert_eq!(rows(&d)[0].1, "42.3k of 1M · 4%");
 }
 
-#[test]
-fn hidden_frames_are_not_drawn_and_showing_them_again_changes_nothing() {
-    let m = model(chain());
-    let shown = run(&m, &UiState::default());
-    assert!(!shown.scene.sections_hidden);
-    assert!(!shown.scene.drawn_sections().is_empty());
-    let hidden = run(
-        &m,
-        &UiState {
-            sections_hidden: true,
-            ..Default::default()
-        },
-    );
-    assert!(hidden.scene.sections_hidden);
-    assert!(
-        hidden.scene.drawn_sections().is_empty(),
-        "no frame to draw, so none to hit"
-    );
-    // The flag is the only difference: windows, lines and the frames' data are the same.
-    let mut flipped = hidden.scene.clone();
-    flipped.sections_hidden = false;
-    assert_eq!(flipped, shown.scene);
-    // Hiding and showing again derives the first scene.
-    assert_eq!(run(&m, &UiState::default()).scene, shown.scene);
-}
-
-#[test]
-fn a_chat_dragged_while_its_frame_is_hidden_has_a_fitting_frame_when_shown() {
-    use clerse_ui::canvas::layout::{MAIN, row_fill};
-    let m = model(chain());
-    let mut ui = UiState {
-        sections_hidden: true,
-        ..Default::default()
-    };
-    let before = run(&m, &ui);
-    let moved: Vec<WinId> = before
-        .scene
-        .windows
-        .iter()
-        .filter(|w| w.section == Some(MAIN))
-        .map(|w| w.id)
-        .collect();
-    for &id in &moved {
-        let r = win(&before, id).rect;
-        ui.win_pos.insert(id, (r.x + 200., r.y - 60.));
-    }
-    ui.sections_hidden = false;
-    let d = run(&m, &ui);
-    let fit = row_fill(
-        d.scene
-            .windows
-            .iter()
-            .filter(|w| w.section == Some(MAIN))
-            .map(|w| w.rect),
-    );
-    let frame = d.scene.drawn_sections().iter().find(|s| s.id == MAIN);
-    assert_eq!(frame.map(|s| s.rect), fit);
-}
-
 /// `chain()` with the second turn (nodes 3 and 4) created in epoch `e`.
 fn cleared_chain(e: u32) -> Vec<Node> {
     let mut nodes = chain();
@@ -2175,18 +2141,15 @@ fn a_branch_made_after_a_clear_has_no_divider_of_its_own_start() {
     );
 }
 
+/// The subagent strip stands inside the section, above the chat (UX page `head = THEAD +
+/// C.agTop`): the section keeps its box, the chat starts under the strip.
 #[test]
-fn a_chats_subagent_strip_is_part_of_its_box_for_the_frame_and_for_pushes() {
+fn a_chats_subagent_strip_takes_room_inside_its_section() {
     use clerse_protocol::{Subagent, SubagentStatus};
-    use clerse_ui::canvas::{layout::MAIN, relax::sections_from_windows};
+    use clerse_ui::canvas::layout::MAIN;
     let mut m = model(chain());
     let before = run(&m, &UiState::default());
     let frame = |d: &Derived| d.scene.sections.iter().find(|s| s.id >= MAIN).unwrap().rect;
-    let boxes = |d: &Derived| {
-        sections_from_windows(&d.scene.windows, &[])[0]
-            .rects
-            .clone()
-    };
     assert!(win(&before, 1).agents.is_none());
 
     m.apply(Event::SubagentUpdated {
@@ -2211,22 +2174,7 @@ fn a_chats_subagent_strip_is_part_of_its_box_for_the_frame_and_for_pushes() {
     assert!(win(&after, 1).agents.is_some());
     let up = clerse_ui::chat::agents::STRIP_H;
     assert_eq!(up, 26.);
-    assert_eq!(
-        win(&after, 1).rect,
-        win(&before, 1).rect,
-        "the window stays"
-    );
-    let (f0, f1) = (frame(&before), frame(&after));
-    assert_eq!(
-        (f1.y, f1.h),
-        (f0.y - up, f0.h + up),
-        "the frame reaches up to the strip"
-    );
-    assert_eq!((f1.x, f1.w), (f0.x, f0.w));
-    let (b0, b1) = (boxes(&before)[0], boxes(&after)[0]);
-    assert_eq!(
-        (b1.y, b1.h),
-        (b0.y - up, b0.h + up),
-        "so does what a push collides with"
-    );
+    assert_eq!(frame(&after), frame(&before), "the section keeps its box");
+    let (r0, r1) = (win(&before, 1).rect, win(&after, 1).rect);
+    assert_eq!((r1.x, r1.y, r1.w, r1.h), (r0.x, r0.y + up, r0.w, r0.h - up));
 }

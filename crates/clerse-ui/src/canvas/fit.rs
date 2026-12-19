@@ -431,21 +431,21 @@ mod tests {
             "m folded it"
         );
         assert_eq!(popouts(DESIGN, MapAsk::Hidden).minimap, MapFit::None);
-        // 1000 x 640: the map narrows to the room right of the bar; the rest keep their size.
-        let c = canvas_rect(1000., 640.);
+        // 860 x 640: the map narrows to the room right of the bar; the rest keep their size.
+        let c = canvas_rect(860., 640.);
         let small = popouts(c, MapAsk::Open);
         let w = c.w / 2. - BAR_LEN / 2. - POPOUT_GAP;
         assert!(w < MAP_W);
         assert_eq!(small.minimap, MapFit::Open { w });
         assert_eq!((small.crumb_len, small.bar_len), (500., BAR_LEN));
         assert_eq!(
-            popouts(canvas_rect(1280., 800.), false, MapAsk::Open).minimap,
+            popouts(canvas_rect(1280., 800.), MapAsk::Open).minimap,
             MapFit::Open { w: MAP_W }
         );
-        // Narrower than any real window: the bar goes to icons, the crumb to the canvas.
-        let tiny = popouts(canvas_rect(500., 400.), false, MapAsk::Open);
-        assert!(tiny.bar_icons && tiny.bar_len <= ICON_BAR_LEN);
-        assert_eq!(tiny.crumb_len, canvas_rect(500., 400.).w - 2. * POPOUT_GAP);
+        // Narrower than any real window: the crumb and the bar shrink to the canvas.
+        let tiny = popouts(canvas_rect(300., 400.), MapAsk::Open);
+        let room = canvas_rect(300., 400.).w - 2. * POPOUT_GAP;
+        assert_eq!((tiny.crumb_len, tiny.bar_len), (room, room));
         // Nothing overlaps at the smallest window.
         let m = canvas_rect(MIN_W, MIN_H);
         let p = popouts(m, MapAsk::Open);

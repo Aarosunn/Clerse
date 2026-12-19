@@ -223,19 +223,20 @@ mod tests {
         a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
     }
 
-    fn chat(branches: &[(Option<usize>, f32)], viewers: usize) -> ChatIn {
-        ChatIn {
-            label: "c".into(),
-            branches: branches
-                .iter()
-                .map(|&(parent, h)| BranchIn {
-                    parent,
-                    size: (CHAT_MAX_W, h),
-                })
-                .collect(),
-            viewers: vec![VIEW_W; viewers],
-            size: (CHAT_MAX_W, CHAT_MAX_H),
-        }
+    const CHAT: Rect = Rect {
+        x: 382.,
+        y: 124.,
+        w: CHAT_MAX_W,
+        h: CHAT_MAX_H,
+    };
+
+    fn spawns(branches: &[(Option<usize>, f32)]) -> Vec<Spawn> {
+        (branches.iter())
+            .map(|&(parent, h)| Spawn {
+                parent,
+                size: (CHAT_MAX_W, h),
+            })
+            .collect()
     }
 
     #[test]
@@ -261,50 +262,23 @@ mod tests {
         assert_eq!(default_chat_size(300., 200., 0.9), (CHAT_MIN_W, CHAT_MIN_H));
     }
 
+    /// C36: a parked chat's branches stand free, each at its parent's corner.
     #[test]
-    fn a_chat_window_has_the_size_its_row_was_given() {
-        let mut small = chat(&[], 0);
-        small.size = (500., 420.);
-        let l = workbench(0, &[small, chat(&[], 0)], 0);
-        let (a, b) = (l.chats[0].main, l.chats[1].main);
-        assert_eq!((a.w, a.h), (500., 420.));
-        assert_eq!((b.w, b.h), (CHAT_MAX_W, CHAT_MAX_H));
-    }
-
-    #[test]
-    fn first_chat_keeps_canvas_1s_place_and_rows_stack_down() {
-        let l = workbench(0, &[chat(&[], 0), chat(&[], 1)], 0);
-        let a = l.chats[0].main;
-        assert_eq!((a.x, a.y, a.w, a.h), (382., 124., 860., 900.));
-        let b = l.chats[1].main;
-        // Rows = chats: the second sits below the first's whole section, same x.
-        assert_eq!(b.x, a.x);
-        assert!(b.y > bottom(&l.sections[0].rect));
-        assert_eq!(
-            l.sections.iter().map(|s| s.id).collect::<Vec<_>>(),
-            [MAIN, MAIN + 1]
-        );
-    }
-
-    #[test]
-    fn branches_sit_clear_of_their_parent_and_never_overlap() {
+    fn free_branches_sit_clear_of_their_parent_and_never_overlap() {
         // 0 and 1 off the chat, 2 off 0, 3 off the chat again, 4 off 2, 5 off 1.
-        let l = workbench(
-            0,
-            &[chat(
-                &[
-                    (None, 220.),
-                    (None, 300.),
-                    (Some(0), 220.),
-                    (None, 220.),
-                    (Some(2), 400.),
-                    (Some(1), 220.),
-                ],
-                0,
-            )],
-            0,
+        let t = free_tree(
+            CHAT,
+            &spawns(&[
+                (None, 220.),
+                (None, 300.),
+                (Some(0), 220.),
+                (None, 220.),
+                (Some(2), 400.),
+                (Some(1), 220.),
+            ]),
+            &[],
         );
-        let (m, b) = (l.chats[0].main, &l.chats[0].branches);
+        let (m, b) = (CHAT, &t.branches);
         // A branch of the chat: its top-left at the chat's bottom-right corner, 24 clear.
         let corner = |p: &Rect| (right(p) + BCORNER, bottom(p) + BCORNER);
         assert_eq!((b[0].x, b[0].y), corner(&m));
@@ -325,121 +299,46 @@ mod tests {
     }
 
     #[test]
-    fn a_growing_tree_pushes_the_next_chat_down() {
-        let small = workbench(0, &[chat(&[], 0), chat(&[], 0)], 0);
-        let big = workbench(
-            0,
-            &[chat(&[(None, 400.), (None, 400.)], 0), chat(&[], 0)],
-            0,
-        );
-        let below = |l: &Layout| l.chats[1].main.y;
-        assert!(below(&big) > below(&small));
-        // Below the first row's lowest branch.
-        let last = big.chats[0].branches[1];
-        assert!(below(&big) > bottom(&last));
-    }
-
-    #[test]
-    fn viewers_sit_right_of_the_tree_and_lanes_widen_their_gutter() {
-        let l = workbench(0, &[chat(&[(None, 220.)], 2)], 0);
-        let c = &l.chats[0];
-        let tree_right = right(&c.branches[0]);
-        assert_eq!(c.viewers[0].x, tree_right + GUTTER);
-        assert_eq!(c.viewers[0].y, c.main.y);
-        assert_eq!(c.viewers[1].y, bottom(&c.viewers[0]) + VIEWER_GAP);
-        // A View is the preview's size: room for a progress list, inside the start camera.
-        assert_eq!((c.viewers[0].w, c.viewers[0].h), (VIEW_W, VIEW_H));
-        let mut wide = chat(&[], 1);
-        wide.viewers = vec![DIFF_WIN_W];
-        assert_eq!(workbench(0, &[wide], 0).chats[0].viewers[0].w, DIFF_WIN_W);
+    fn free_views_sit_right_of_the_tree_and_lanes_widen_their_gutter() {
+        let t = free_tree(CHAT, &spawns(&[(None, 220.)]), &[VIEW_W, DIFF_WIN_W]);
+        let tree_right = right(&t.branches[0]);
+        assert_eq!(t.views[0].x, tree_right + GUTTER);
+        assert_eq!(t.views[0].y, CHAT.y);
+        assert_eq!(t.views[1].y, bottom(&t.views[0]) + VIEWER_GAP);
+        assert_eq!((t.views[0].w, t.views[0].h), (VIEW_W, VIEW_H));
+        assert_eq!(t.views[1].w, DIFF_WIN_W);
         // Up to 5 lanes fit; the 6th moves the column.
-        let x = |n| workbench(0, &[chat(&[], n)], 0).chats[0].viewers[0].x;
-        assert_eq!(x(5), right(&c.main) + GUTTER);
+        let x = |n| free_tree(CHAT, &[], &vec![VIEW_W; n]).views[0].x;
+        assert_eq!(x(5), right(&CHAT) + GUTTER);
         assert!(x(6) > x(5));
     }
 
     #[test]
-    fn sections_never_overlap_and_hold_their_windows() {
-        for n in 0..8 {
-            let chats: Vec<ChatIn> = (0..n % 4 + 1)
-                .map(|k| {
-                    let br: Vec<_> = (0..(n + k) % 4)
-                        .map(|i| (if i > 1 { Some(i - 1) } else { None }, 220.))
-                        .collect();
-                    chat(&br, k % 3)
-                })
-                .collect();
-            let l = workbench(n % 3, &chats, n % 2);
-            for (i, a) in l.sections.iter().enumerate() {
-                for b in &l.sections[i + 1..] {
-                    assert!(!overlaps(&a.rect, &b.rect), "{a:?} {b:?}");
-                }
-            }
-            let rows: Vec<&Section> = l.sections.iter().filter(|s| s.id >= MAIN).collect();
-            for (s, c) in rows.iter().zip(&l.chats) {
-                for w in std::iter::once(&c.main)
-                    .chain(&c.branches)
-                    .chain(&c.viewers)
-                {
-                    assert!(
-                        w.x >= s.rect.x
-                            && w.y >= s.rect.y
-                            && right(w) <= right(&s.rect)
-                            && bottom(w) <= bottom(&s.rect),
-                        "{w:?} outside {:?}",
-                        s.rect
-                    );
-                }
+    fn the_parked_and_pinned_columns_hold_their_windows() {
+        assert_eq!(parked(0), None);
+        assert_eq!(pinned(0, 0.), None);
+        let p = parked(3).expect("three parked");
+        assert_eq!(p.rects.len(), 3);
+        assert_eq!(p.section.count, Some(3));
+        let f = pinned(2, 2000.).expect("two pinned");
+        // Right of everything that ends at 2000, one column gap clear.
+        assert_eq!(f.section.rect.x, 2000. + COLUMN_GAP);
+        assert_eq!(
+            pinned(1, 0.).unwrap().section.rect.x,
+            PINNED_MIN_X + COLUMN_GAP
+        );
+        for c in [p, f] {
+            for r in &c.rects {
+                let s = c.section.rect;
+                assert!(
+                    r.x >= s.x && r.y >= s.y && right(r) <= right(&s) && bottom(r) <= bottom(&s)
+                );
             }
         }
     }
 
     #[test]
-    fn a_rows_fill_is_its_windows_union_padded_and_follows_them() {
-        let l = workbench(0, &[chat(&[(None, 300.)], 1)], 0);
-        let c = &l.chats[0];
-        let wins = || {
-            std::iter::once(c.main)
-                .chain(c.branches.iter().copied())
-                .chain(c.viewers.iter().copied())
-        };
-        let fill = l.sections[0].rect;
-        assert_eq!(
-            row_fill(wins()),
-            Some(fill),
-            "an untouched row keeps its fill"
-        );
-        // Every window moved by one delta (a section drag): the fill moves by it.
-        let moved = wins().map(|r| Rect {
-            x: r.x - 120.,
-            y: r.y + 75.,
-            ..r
-        });
-        assert_eq!(
-            row_fill(moved),
-            Some(Rect {
-                x: fill.x - 120.,
-                y: fill.y + 75.,
-                ..fill
-            })
-        );
-        // A lone narrow window (a chat resized to its least width) gets a fill just round it,
-        // no wider (artifact `C.fitSection` has no least width); no window, no fill.
-        let one = Rect {
-            x: 0.,
-            y: 0.,
-            w: CHAT_MIN_W,
-            h: 50.,
-        };
-        assert_eq!(
-            row_fill([one]),
-            Some(Rect {
-                x: -ROW_INSET,
-                y: -ROW_PAD_TOP,
-                w: CHAT_MIN_W + 2. * ROW_INSET,
-                h: ROW_PAD_TOP + 50. + ROW_PAD_BOTTOM,
-            })
-        );
-        assert_eq!(row_fill([]), None);
+    fn the_next_section_starts_80_under_the_last() {
+        assert_eq!(next_top(500.), 580.);
     }
 }

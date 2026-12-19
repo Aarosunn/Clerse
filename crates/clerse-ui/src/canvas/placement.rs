@@ -155,7 +155,7 @@ pub fn centre_spot(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::canvas::scene::{Body, TabStatus};
+    use crate::canvas::scene::{Body, TabStatus, WinKind};
 
     fn win(id: WinId, kind: WinKind) -> Win {
         Win {
@@ -190,50 +190,44 @@ mod tests {
     }
 
     #[test]
-    fn place_then_apply_round_trips_and_zero_size_keeps_the_derived_one() {
-        let wins = vec![
-            win(1, WinKind::Thread),
-            win(5, WinKind::Thread),
-            win(crate::viewer::view_win(3), WinKind::Diff),
-            win(crate::derive::pinned_win(0), WinKind::File),
-        ];
+    fn place_free_then_apply_round_trips_and_zero_size_keeps_the_derived_one() {
+        let view = crate::viewer::view_win(3);
+        let mut tiled = win(7, WinKind::Thread);
+        tiled.section = Some(crate::canvas::layout::MAIN);
+        let wins = vec![win(5, WinKind::Thread), win(view, WinKind::Diff), tiled];
         let r = |x, y, w, h| Rect { x, y, w, h };
-        let rects: HashMap<WinId, Rect> = [
-            (1, r(10., 20., 0., 0.)),
-            (5, r(30., 40., 0., 0.)),
-            (crate::viewer::view_win(3), r(50., 60., 400., 100.)),
-            (crate::derive::pinned_win(0), r(1., 1., 1., 1.)),
-        ]
-        .into();
-        let l = place(&CanvasLayout::default(), &wins, &rects, |id| id == 1);
+        let l = place_free(&CanvasLayout::default(), 5, Some(r(30., 40., 0., 0.)));
+        let l = place_free(&l, view, Some(r(50., 60., 400., 100.)));
+        let l = place_free(&l, 7, Some(r(9., 9., 9., 9.)));
         let kinds: Vec<_> = l.windows.iter().map(|p| (p.kind, p.id)).collect();
         assert_eq!(
             kinds,
             [
-                (WindowKind::Chat, 1),
                 (WindowKind::Branch, 5),
-                (WindowKind::View, 3)
+                (WindowKind::View, 3),
+                (WindowKind::Branch, 7)
             ]
+        );
+        let mut out = wins.clone();
+        apply(&l, &mut out);
+        assert_eq!(out[0].rect, r(30., 40., 300., 220.), "size 0: derived");
+        assert_eq!(out[1].rect, r(50., 60., 400., 100.));
+        assert_eq!(
+            out[2].rect, wins[2].rect,
+            "a tile is its section's, not moved"
         );
         // Run 6 saved Viewer window ids as `view` ids: skipped.
         let mut old = l.clone();
-        old.windows[2].id = (1 << 62) | (2 << 16);
+        old.windows[1].id = (1 << 62) | (2 << 16);
         let mut out = wins.clone();
         apply(&old, &mut out);
-        assert_eq!(out[2].rect, wins[2].rect, "an old Viewer id moves nothing");
-        // Placing a window again replaces its placement.
-        let l = place(&l, &wins[..1], &[(1, r(11., 21., 0., 0.))].into(), |_| true);
+        assert_eq!(out[1].rect, wins[1].rect, "an old Viewer id moves nothing");
+        // Placing a window again replaces its placement; `None` drops it.
+        let l = place_free(&l, view, Some(r(1., 1., 0., 0.)));
         assert_eq!(l.windows.len(), 3);
-        let mut out = wins.clone();
-        out.push(win(9, WinKind::Thread));
-        apply(&l, &mut out);
-        assert_eq!(out[0].rect, r(11., 21., 300., 220.));
-        assert_eq!(out[2].rect, r(50., 60., 400., 100.));
-        assert_eq!(
-            out[4].rect,
-            r(1., 2., 300., 220.),
-            "no placement: untouched"
-        );
+        assert_eq!(find(&l, view).map(|p| (p.x, p.y)), Some((1., 1.)));
+        let l = place_free(&l, view, None);
+        assert_eq!(find(&l, view), None);
     }
 
     /// Probe 2026-12-11 (c): a saved 50% camera opened every window as grey sketch lines.

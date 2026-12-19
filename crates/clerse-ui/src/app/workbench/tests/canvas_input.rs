@@ -360,31 +360,9 @@ fn bottom_bar_and_minimap_clicks(cx: &mut TestAppContext) {
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     cx.run_until_parked();
-    let rest = wb.read_with(cx, |t, _| t.camera);
     cx.simulate_keystrokes("- -");
     click_on(cx, "bar-ZoomReset");
     assert_eq!(wb.read_with(cx, |t, _| t.camera.zoom), 1., "the % resets");
-    cx.simulate_keystrokes("h h");
-    click_on(cx, "bar-Tidy");
-    // C14: Tidy fits the selected chat's section (artifact `camFit`), not the composition.
-    let (want, got) = wb.read_with(cx, |t, _| {
-        use crate::canvas::{camera, tidy};
-        let sel = t.scene.selected;
-        let s = (t.scene.windows.iter().find(|w| Some(w.id) == sel))
-            .and_then(|w| w.section)
-            .unwrap();
-        let b = tidy::section_box(&t.scene.windows, s, &[]).unwrap();
-        let c = chrome::canvas_rect(1600., 1000.);
-        (camera::cam_fit(camera::chat_fit_box(b), c), t.camera)
-    });
-    let ((x, y), zoom) = want;
-    assert!(
-        (got.pan.x - x).abs() < 0.01
-            && (got.pan.y - y).abs() < 0.01
-            && (got.zoom - zoom).abs() < 1e-4,
-        "Tidy fits the chat's section: {got:?} vs {want:?}"
-    );
-    assert_ne!(got, rest, "not the composition's fit");
     // A press on the map centres the canvas there, through the map as it was drawn; the dash
     // folds the map to its tab, and the tab opens it again.
     let c = chrome::canvas_rect(1600., 1000.);
@@ -403,7 +381,7 @@ fn bottom_bar_and_minimap_clicks(cx: &mut TestAppContext) {
     });
     cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
     cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
-    // At the zoom Tidy's fit left (it was 100 % while Tidy refitted the composition).
+    // At the zoom the reset left.
     let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
     let want = drawn.pan_to(c, zoom, (c.x + c.w - 150., c.y + c.h - 60.));
     assert_eq!(
@@ -427,20 +405,18 @@ fn bottom_bar_and_minimap_clicks(cx: &mut TestAppContext) {
     );
 }
 
+/// C3: the bottom bar holds Focus and the zoom; Section and Tidy are gone.
 #[gpui::test]
-fn the_section_button_hides_and_shows_the_frames_and_sends_nothing(cx: &mut TestAppContext) {
-    let (wb, cx) = open_live(cx);
+fn the_bottom_bar_is_focus_and_zoom(cx: &mut TestAppContext) {
+    let (_, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     cx.run_until_parked();
-    sent(&wb, cx);
-    let shown =
-        |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| !t.scene.drawn_sections().is_empty());
-    assert!(shown(cx), "frames are on by default");
-    click_on(cx, "bar-Section");
-    assert!(!shown(cx), "the first click hides every frame");
-    click_on(cx, "bar-Section");
-    assert!(shown(cx), "the second shows them again");
-    assert!(sent(&wb, cx).is_empty(), "UI-only: nothing for the daemon");
+    for gone in ["bar-Section", "bar-Tidy"] {
+        assert!(cx.debug_bounds(gone).is_none(), "{gone}");
+    }
+    for here in ["bar-Focus", "bar-ZoomOut", "bar-ZoomReset", "bar-ZoomIn"] {
+        assert!(cx.debug_bounds(here).is_some(), "{here}");
+    }
 }
 
 #[gpui::test]

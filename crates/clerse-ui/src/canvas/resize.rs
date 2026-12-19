@@ -151,8 +151,9 @@ impl Workbench {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::canvas::scene::WinKind;
 
-    const MIN: (f32, f32) = (390., 250.);
+    const MIN: (f32, f32) = VIEW_MIN;
 
     #[test]
     fn the_right_edge_changes_only_the_width_by_the_move_over_the_zoom() {
@@ -179,23 +180,6 @@ mod tests {
     }
 
     #[test]
-    fn no_handle_shrinks_a_window_below_its_minimum() {
-        assert_eq!(
-            resized((600., 500.), (-900., -900.), 1., HitZone::Corner, MIN),
-            MIN
-        );
-        let branch = (BRANCH_MIN_W, BRANCH_MIN_H);
-        assert_eq!(
-            resized((600., 500.), (-900., 0.), 1., HitZone::Right, branch),
-            (320., 500.)
-        );
-        assert_eq!(
-            resized((600., 500.), (0., -900.), 1., HitZone::Bottom, branch),
-            (600., 240.)
-        );
-    }
-
-    #[test]
     fn the_head_is_no_resize() {
         assert_eq!(
             resized((600., 500.), (10., 10.), 1., HitZone::Head, MIN),
@@ -205,54 +189,15 @@ mod tests {
 
     #[test]
     fn a_view_shrinks_to_300_by_220_and_no_further() {
-        let view = Sizable::View.min();
-        assert_eq!(view, (300., 220.));
+        assert_eq!(MIN, (300., 220.));
         assert_eq!(
-            resized((460., 460.), (-900., -900.), 1., HitZone::Corner, view),
-            view
+            resized((460., 460.), (-900., -900.), 1., HitZone::Corner, MIN),
+            MIN
         );
         assert_eq!(
-            resized((460., 460.), (-100., 0.), 1., HitZone::Right, view),
+            resized((460., 460.), (-100., 0.), 1., HitZone::Right, MIN),
             (360., 460.)
         );
-        assert_eq!(Sizable::Chat.min(), MIN);
-        assert_eq!(Sizable::Branch.min(), (BRANCH_MIN_W, BRANCH_MIN_H));
-    }
-
-    #[test]
-    fn a_reset_keeps_the_top_left_and_takes_a_new_chats_size_now() {
-        let at = Rect {
-            x: -120.,
-            y: 340.,
-            w: 1200.,
-            h: 300.,
-        };
-        // A new chat's size for the canvas as it is now (C5's default), not the old size.
-        let now = crate::canvas::layout::default_chat_size(1510., 964., 0.9);
-        for kind in [Sizable::Chat, Sizable::Branch] {
-            let r = reset(kind, at, now);
-            assert_eq!((r.x, r.y), (at.x, at.y), "{kind:?} stays where it is");
-            assert_eq!((r.w, r.h), now, "{kind:?}");
-        }
-    }
-
-    #[test]
-    fn a_view_reset_keeps_its_spot_and_drops_its_size_for_the_derived_one() {
-        let at = Rect {
-            x: 900.,
-            y: 40.,
-            w: 700.,
-            h: 250.,
-        };
-        let r = reset(Sizable::View, at, (860., 871.));
-        assert_eq!(r, Rect { w: 0., h: 0., ..at });
-    }
-
-    #[test]
-    fn only_a_chat_and_a_view_say_their_reset() {
-        assert!(Sizable::Chat.reset_note().is_some());
-        assert!(Sizable::View.reset_note().is_some());
-        assert_eq!(Sizable::Branch.reset_note(), None);
     }
 
     fn win(id: WinId, kind: WinKind, folded: bool) -> Win {
@@ -287,29 +232,24 @@ mod tests {
         }
     }
 
+    /// A chat or branch is sized by its section (`canvas::drag`), a View in the Views tile by
+    /// the tile: only a View that stands free has handles of its own.
     #[test]
-    fn only_open_real_threads_and_views_are_resizable() {
+    fn only_an_open_free_view_is_resizable() {
         let view = crate::viewer::view_win(1);
-        assert!(resizable(&win(1, WinKind::Thread, false)), "open chat");
-        assert!(resizable(&win(5, WinKind::Thread, false)), "open branch");
         assert!(resizable(&win(view, WinKind::Diff, false)), "open View");
-        assert!(!resizable(&win(1, WinKind::Thread, true)), "folded chat");
-        assert!(!resizable(&win(view, WinKind::Diff, true)), "folded View");
+        let mut tiled = win(view, WinKind::Diff, false);
+        tiled.section = Some(crate::canvas::layout::MAIN);
+        assert!(!resizable(&tiled), "a View in its chat's Views tile");
         assert!(
-            !resizable(&win(crate::derive::EMPTY_WIN, WinKind::Thread, false)),
-            "EMPTY_WIN"
+            !resizable(&win(view, WinKind::Diff, true)),
+            "minimised View"
         );
+        assert!(!resizable(&win(1, WinKind::Thread, false)), "chat");
+        assert!(!resizable(&win(5, WinKind::Thread, false)), "branch");
         assert!(
             !resizable(&win(crate::derive::pinned_win(0), WinKind::File, false)),
             "pinned file"
         );
-    }
-
-    #[test]
-    fn views_use_view_handles_without_head_offset_and_chats_use_chat_handles() {
-        let view = win(crate::viewer::view_win(1), WinKind::Diff, false);
-        let chat = win(1, WinKind::Thread, false);
-        assert_eq!(handle_spec(&view), (&HandleSpec::VIEW, false));
-        assert_eq!(handle_spec(&chat), (&HandleSpec::CHAT, true));
     }
 }
