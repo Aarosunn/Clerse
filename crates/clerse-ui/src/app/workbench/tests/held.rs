@@ -351,3 +351,23 @@ fn ctrl_c_stops_a_running_turn_unless_text_is_selected(cx: &mut TestAppContext) 
         "nothing selected: ctrl-c stops the turn"
     );
 }
+
+/// M69: a turn that waits on a request card stops like any other: by ctrl-c on the canvas, by
+/// ctrl-c in the text box and by the stop square, also right after the card appeared.
+#[gpui::test]
+fn a_turn_waiting_on_a_card_stops_by_key_and_by_square(cx: &mut TestAppContext) {
+    let (wb, cx) = busy_live(cx);
+    incoming(&wb, cx, request("r1", 1));
+    let stop = vec![Call::TurnCancel { node_id: Some(2) }];
+    sent(&wb, cx);
+    cx.simulate_keystrokes("ctrl-c");
+    assert_eq!(sent(&wb, cx), stop, "ctrl-c in the text box");
+    cx.simulate_keystrokes("escape ctrl-c");
+    assert_eq!(sent(&wb, cx), stop, "ctrl-c on the canvas");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    wb.update_in(cx, |t, w, cx| {
+        t.composer_hit(clerse_theme::components::ComposerHit::Stop, w, cx)
+    });
+    assert_eq!(sent(&wb, cx), stop, "the stop square");
+}

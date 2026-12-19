@@ -30,7 +30,8 @@ impl Workbench {
         let blocked = if menu {
             held && matches!(key, "y" | "a" | "n" | "N" | "d")
         } else {
-            l.model.mode == Mode::Modal && (held || l.guard.blocks(l.now_ms()))
+            // Stop answers no card: the guard against a stray decision key does not hold it back.
+            l.model.mode == Mode::Modal && key != "ctrl-c" && (held || l.guard.blocks(l.now_ms()))
         };
         if blocked {
             return false;
