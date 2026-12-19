@@ -8,20 +8,23 @@ worktrees: target-port-run/wt-1..4 (branches run3-1..4, target-1..4 seeded); wat
 briefs: target-port-run/run3/BRIEF.md (common, prepend to each batch brief) + target-port-run/run3/briefs/
 
 ## In flight
-(batch, account, worktree, started; briefs in target-port-run/run3/briefs/<batch>.md; agy/c2 logs in target-port-run/logs/<batch>.*)
-- ALL PORT BATCHES MERGED at 06:20 (main db57038). Phase 2 tail:
-- LEFT, claude2 sonnet via run-retry, wt-2, queued 06:21 (claude2 resets 06:52; run-retry waits then resumes): leftover rows C8 C15 C16 C38 M5 V24 V21 V14 V27 + remaining part? rows + parity.md status update
-- SHEET, agy neon via run-retry, wt-3, queued 06:25 (agy resets 06:53): fresh app shots + UX page shots, target-port-run/run3/sheet/index.html + mismatches.md (no product code). Its mismatch list feeds a FIX batch.
-- full suite p2 on main db57038 (06:36): fmt, clippy, nextest 1618 passed, doc tests OK; scripts/e2e-fake.sh FAILS at its first step (no user node after typing a prompt). E2E batch: this session's Sonnet subagent, wt-4, 06:38: root cause per step (product vs stale script), fix, extend; then `gate 4`.
-- next: gate LEFT; FIX batch from SHEET mismatches; session review 1 (read mismatches.md + full-p2.log + a few shots); then phase 3 (cleanup list below), phase 4 (scripts/perf.sh baseline then optimise), phase 5 (real tests on claude2 via target-port-run/bin/real-claude, already set to $0.50 x 160), phase 6.
-- session subagents have no pid file: target-port-run/logs/session-subagents.pid holds a 90-minute sleep so the watchdog does not resume a live session; empty it when none run.
-- merge: target-port-run/run3/gate <n> "<message>" (merges main into the lane, builds, tests diff crates, merges to main)
+(batch, account, worktree, started; briefs in target-port-run/run3/briefs/<batch>.md; logs target-port-run/logs/<batch>.*; reports: jq -r .result <batch>.c2.json / jq -r .response <batch>.agy.json)
+HEADLESS since 08:00 (the interactive session ended ~06:56; watchdog resumed it). Each resume: merge what finished, start next, end turn. No session subagents in headless mode: only run-retry c2 / agy, and ALWAYS started with `target-port-run/run3/launch <name> bash target-port-run/bin/run-retry ...` (own systemd user unit): a setsid/nohup child is killed with the watchdog service's cgroup when the turn ends (that killed the 08:10 launches; relaunched 08:22). Long own jobs (gate, fullsuite, perf) the same way or inside the turn.
+- Phase 2 is merged incl. LEFT (main 4429aef, parity: 197 done, 5 part, 2 differs by decision). Tail still open:
+- E2E, claude2 sonnet, wt-4, 08:22: scripts/e2e-fake.sh fails at step 1 on main; root cause per step, fix product or script. Then `gate 4`.
+- FIX, agy neon, wt-3, 08:22: mismatches from the contact sheet (target-port-run/run3/sheet/mismatches.md, index.html) + part rows C38 S7 M37. Then `gate 3`.
+- CLEAN-daemon (phase 3, daemon/protocol/tape + ADRs + old-db upgrade test), agy neon, wt-1, 08:22. Then `gate 1`.
+- NEXT, in order: CLEAN-ui (brief written; start in wt-2 when FIX and E2E are merged; wt-2 must be synced: `git -C target-port-run/wt-2 merge --ff-only main`) -> full suite (`target-port-run/run3/fullsuite p3`, needs wt-1 synced and idle) -> phase 4: `bash scripts/perf.sh target-port-run/run3/perf/baseline.json` on a release build (cap-build cargo build --release) saved with its table as baseline.txt, then OPT (brief written) on claude2 opus -> fullsuite p4 -> phase 5 real tests (brief not written yet: daemon with CLERSE_CLAUDE_BIN=target-port-run/bin/real-claude, haiku, each parity workflow, ledger rows in docs/status/cost-ledger.csv) -> phase 6 report, sheet refresh, PROGRESS.md, status DONE, `systemctl --user stop run-watchdog.timer`.
+- Session reviews: review 1 = sheet mismatches (15 found by SHEET, being fixed by FIX) + e2e failure (E2E) + LEFT's "not checked" visuals; no separate reading pass was done by the session (interactive session died).
+- merge: target-port-run/run3/gate <n> "<message>" (merges main into the lane, builds, tests diff crates, merges to main). A splash-test flake under load = rerun the gate.
 
 ## Merged
 (batch, commit, rows)
 - parity list: docs/plans/parity.md, 204 rows (61 done, 46 part, 38 part?, 48 missing, 11 differs)
 - L1a (Neon), e08e82d, P7 P8 P9 P10 P12 P13 P14 P15 P18. Gate: 1426 passed, 13 skipped.
 - L3a (Helium), 2e2846a, M14 M16 M18 M19 M24(row only) M34 M35 M37(part) M40 M46; left helpers without wiring for M9 M36 M38 M60 M61 M63 M68 M70 (redone in L3b). Gate: 1085 passed.
+- LEFT (claude2 Sonnet), 4429aef: C8 C9 C11 C15 C16 C38(part) M5 V21 (ToolCall.patch) V24 V27, parity.md statuses. Gate: 1522 passed, 13 skipped.
+- SHEET (Neon): target-port-run/run3/sheet/index.html, 57 app shots + UX shots, 15 mismatches listed.
 - L4b (Opus; merge + V12 by Sonnet), db57038: V2-V12 V14 V16 V27 V30; duplicate landing box removed. Lane workspace run: 1616 passed. Gate: 1165 passed.
 - L3c-2 (Sonnet), 12a60ad: M20 M21 M22 M23 M32 M47 M51 M52 M55 M69; M5 part. Gate: 1153 passed (one earlier run failed on the splash flake under load).
 - L2b (Opus), 902ae98: C17-C19 motion, C22, C26, C32, C33 (real restart test), C34, C35. Workspace run in the lane: 1580 passed, 13 skipped. Open call for review: branch tiles keep the delete button (page hides it; decided call keeps close-branch).
