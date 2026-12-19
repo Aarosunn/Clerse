@@ -3,7 +3,7 @@
 use super::windows::head_of;
 use super::*;
 use crate::canvas::section::{self, GAP};
-use crate::derive::NO_CHAT;
+use crate::derive::{EMPTY_WIN, NO_CHAT};
 use clerse_protocol::{CanvasLayout, SectionLayout};
 
 /// Live, small chats, the saved canvas loaded (empty), the camera at 40% so all shows.
@@ -615,4 +615,66 @@ fn the_only_chat_closed_and_reopened_stores_no_place_and_is_shown(cx: &mut TestA
             && (got.zoom - zoom).abs() < 1e-4,
         "the reopened chat's section is fitted: {got:?} vs {want:?}"
     );
+}
+
+/// A live, empty workspace with its saved canvas loaded: only the "New chat" window.
+fn open_new_chat(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = open_small(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.nodes.clear();
+        l.model.selected = None;
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera_auto = false;
+        t.camera.zoom = 0.4;
+        t.camera.pan = point(0., 0.);
+    });
+    sent(&wb, cx);
+    (wb, cx)
+}
+
+/// The "New chat" window moves by its head, resizes by its section's edge and folds by its `-`,
+/// like any chat (UX page). No node exists to store it under, so nothing is sent; the first
+/// chat takes the box over.
+#[gpui::test]
+fn the_new_chat_window_moves_resizes_folds_and_hands_its_box_to_the_first_chat(
+    cx: &mut TestAppContext,
+) {
+    let (wb, cx) = open_new_chat(cx);
+    let start = frame(&wb, cx);
+    let head = head_of(cx, EMPTY_WIN).origin + point(px(20.), px(8.));
+    drag(cx, head, point(px(40.), px(20.)));
+    let moved = frame(&wb, cx);
+    assert_eq!((moved.x - start.x, moved.y - start.y), (100., 50.));
+    let edge = bounds(cx, "section-Right").center();
+    drag(cx, edge, point(px(20.), px(0.)));
+    let wide = frame(&wb, cx);
+    // A drag stores whole pixels.
+    assert_eq!((wide.w, wide.h), (moved.w + 50., moved.h.floor()));
+    let fold = bounds(cx, "win-min-frame-0").center();
+    drag(cx, fold, point(px(0.), px(0.)));
+    assert_eq!(frame(&wb, cx).h, 56., "folded to its tab");
+    let dash = bounds(cx, "section-fold").center();
+    drag(cx, dash, point(px(0.), px(0.)));
+    assert_eq!(frame(&wb, cx), wide, "unfolded where it was");
+    let calls = sent(&wb, cx);
+    assert!(stored(&calls).is_empty(), "nothing to store: {calls:?}");
+
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.apply(Event::NodeCreated {
+            node: node(1, None, Role::User),
+        });
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert_eq!(frame(&wb, cx), wide, "the chat stands where New chat did");
+    let saved = stored(&sent(&wb, cx));
+    assert_eq!(saved.last().map(|s| s[0].root), Some(1));
 }

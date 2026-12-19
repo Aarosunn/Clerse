@@ -398,9 +398,46 @@ pub fn update_project(
         .map_err(internal)?
         .map_err(collections::refused)?;
     if changed {
-        app.emit(p.id, Event::ProjectUpdated { project: p.clone() });
+        app.emit_to_all(Event::ProjectUpdated { project: p.clone() });
     }
     Ok(p)
+}
+
+/// `project.add` of the canonical folder `path`: its workspace, made now when it has none
+/// (`project_updated`), brought back when it is archived ([`restore`]). `collection_id` files a
+/// new one only.
+pub fn add_project(
+    app: &Arc<App>,
+    path: &str,
+    name: &str,
+    collection_id: Option<CollectionId>,
+) -> Result<Project, RpcError> {
+    let known = {
+        // Held from the look-up to the event: a second add of the folder waits, and sees it.
+        let _order = app.workspace_changes();
+        match app.store.project_at(path).map_err(internal)? {
+            Some(p) => p,
+            None => {
+                let p = match collection_id {
+                    // The Hub's New: a new workspace lands in the collection it views (H8a).
+                    Some(c) => app
+                        .store
+                        .add_project_in(path, name, c)
+                        .map_err(internal)?
+                        .map_err(collections::refused)?,
+                    None => app.store.add_project(path, name).map_err(internal)?,
+                };
+                app.emit_to_all(Event::ProjectUpdated { project: p.clone() });
+                return Ok(p);
+            }
+        }
+    };
+    // Adding an archived workspace again brings it back to the top of Recent (picking its folder
+    // restores it, menu.js; formerly trashed ones are archived since migration 0017).
+    if known.state == ItemState::Archived {
+        return restore(app, known.id);
+    }
+    Ok(known)
 }
 
 /// A message sent in an archived workspace brings it back to the top of Recent (hub-spec 7):
@@ -426,7 +463,7 @@ pub fn restore(app: &Arc<App>, id: ProjectId) -> Result<Project, RpcError> {
         .map_err(internal)?
         .ok_or_else(|| not_found("workspace", id))?;
     if changed {
-        app.emit(p.id, Event::ProjectUpdated { project: p.clone() });
+        app.emit_to_all(Event::ProjectUpdated { project: p.clone() });
     }
     Ok(p)
 }
@@ -452,7 +489,7 @@ pub fn update_projects(app: &Arc<App>, patches: &[ProjectPatch]) -> Result<Vec<P
         .map_err(collections::refused)?;
     for (p, changed) in &done {
         if *changed {
-            app.emit(p.id, Event::ProjectUpdated { project: p.clone() });
+            app.emit_to_all(Event::ProjectUpdated { project: p.clone() });
         }
     }
     Ok(done.into_iter().map(|(p, _)| p).collect())

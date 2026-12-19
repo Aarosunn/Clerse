@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::ui_state::ComposerView;
 use crate::canvas::section;
+use clerse_protocol::SectionLayout;
 
 /// What the camera follows (`camera::Follow`): the selected window `win` of `l` at `rect`, its
 /// footprint (`Win::footprint`: a chat's subagent strip with it), so a reveal shows the strip.
@@ -18,6 +19,35 @@ fn follow_target(l: &Live, win: WinId, rect: Rect) -> Target {
 }
 
 impl Live {
+    /// The first chat of a workspace whose "New chat" the user had arranged takes its box over
+    /// (unfolded), as on the page where both are one window. A chat with a stored place keeps it.
+    fn hand_over_new_chat_box(&mut self) {
+        let (Some(project), Some(saved)) = (self.model.project, self.model.layout.as_ref()) else {
+            return;
+        };
+        if !self.ui.new_chat_boxes.contains_key(&project) {
+            return;
+        }
+        let Some(root) = (self.model.nodes.iter())
+            .find(|n| n.parent_id.is_none() && !n.content.off_canvas)
+            .map(|n| n.id)
+        else {
+            return;
+        };
+        let placed = saved.sections.iter().any(|s| s.root == root);
+        if let Some(mine) = self.ui.new_chat_boxes.remove(&project)
+            && !placed
+        {
+            let mine = SectionLayout {
+                root,
+                folded: false,
+                ..mine
+            };
+            let calls = self.model.arrange(&[], &[mine], None);
+            self.send_all(calls);
+        }
+    }
+
     /// A chat was just made: its section goes under the others and is stored there, so it stays
     /// put (`section::below`). Its box there; `None` when it already has a stored place (a chat
     /// reopened) or is the only one.
@@ -69,6 +99,7 @@ impl Workbench {
             return;
         }
         l.dirty = false;
+        l.hand_over_new_chat_box();
         let t = std::time::Instant::now();
         // Fork heads live in the Model (persisted per project); UiState gets a copy per derive.
         l.ui.fork_heads = l.model.window_heads();

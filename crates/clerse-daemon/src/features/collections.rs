@@ -113,7 +113,7 @@ fn check_name(name: &str) -> Result<&str, RpcError> {
 /// already, so a failure to read the list back is logged, not answered.
 fn announce(app: &App, moved: &[Project]) {
     for p in moved {
-        app.emit(p.id, Event::ProjectUpdated { project: p.clone() });
+        app.emit_to_all(Event::ProjectUpdated { project: p.clone() });
     }
     match app.store.list_collections() {
         Ok(collections) => app.emit_to_all(Event::CollectionsUpdated { collections }),
