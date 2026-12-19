@@ -342,6 +342,11 @@ fn rail_group(buttons: Vec<AnyElement>) -> Div {
         .children(buttons)
 }
 
+/// Badge count shown on the Waiting button: 0 hides the badge (`ux.html` `.rl-badge[data-n="0"]`).
+pub fn badge_count(inbox: Option<u32>) -> Option<u32> {
+    inbox.filter(|&n| n > 0)
+}
+
 impl RenderOnce for Rail {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let on = self.on_action;
@@ -374,8 +379,7 @@ impl RenderOnce for Rail {
                 &on,
             ))
             .children(
-                self.inbox
-                    .map(|n| badge(n).absolute().top(u(2.)).left(u(21.))),
+                badge_count(self.inbox).map(|n| badge(n).absolute().top(u(2.)).left(u(21.))),
             );
         let button = |a, i| rail_button(a, glyph(i, TEXT_SECONDARY), false, &on);
         div()
@@ -417,5 +421,18 @@ impl RenderOnce for Rail {
                 button(RailAction::Clerse, Icon::ClerseOutline),
                 button(RailAction::Settings, Icon::Settings),
             ]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn waiting_badge_hides_at_zero_and_none() {
+        assert_eq!(badge_count(None), None);
+        assert_eq!(badge_count(Some(0)), None);
+        assert_eq!(badge_count(Some(1)), Some(1));
+        assert_eq!(badge_count(Some(12)), Some(12));
     }
 }
