@@ -168,14 +168,14 @@ fn text_typed_before_the_composer_window_appears_is_kept(cx: &mut TestAppContext
             l.model
                 .on_response(&Call::NodeList { project_id: 1 }, Ok(json!([])));
         });
-        t.input.update(cx, |i, _| i.set_text("hello".into()));
+        t.input.update(cx, |i, _| i.fill("hello".into()));
     });
     cx.run_until_parked();
     let (vw, vh) = cx.update(|w, _| size_f(w.viewport_size()));
     let c = chrome::canvas_rect(vw, vh);
     wb.read_with(cx, |t, cx| {
         assert_eq!(t.composer_win, Some(crate::derive::EMPTY_WIN));
-        assert_eq!(t.input.read(cx).content.to_string(), "hello");
+        assert_eq!(t.input.read(cx).text().to_string(), "hello");
         // The standard view: 90% zoom, home chat sized to the canvas, top 122 below it.
         let win = t.scene.windows.iter().find(|w| w.id == EMPTY_WIN).unwrap();
         let (hw, hh) = home_size(c);

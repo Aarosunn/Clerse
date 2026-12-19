@@ -232,7 +232,7 @@ fn up_takes_the_held_text_back_into_the_box(cx: &mut TestAppContext) {
     assert_eq!(held(&wb, cx), vec!["one"]);
     wb.update(cx, |t, cx| {
         t.input.update(cx, |i, cx| {
-            i.set_text(String::new());
+            i.fill(String::new());
             cx.notify();
         });
     });
@@ -259,7 +259,7 @@ fn a_failed_turn_returns_the_held_text_and_keeps_what_is_typed(cx: &mut TestAppC
         },
     );
     assert_eq!(sent(&wb, cx), vec![]);
-    assert_eq!(box_text(&wb, cx), "held typed");
+    assert_eq!(box_text(&wb, cx), "held\n\ntyped");
     assert!(held(&wb, cx).is_empty());
 }
 
@@ -293,7 +293,7 @@ fn the_tray_shows_held_lines_and_its_buttons_edit_and_clear(cx: &mut TestAppCont
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     click_on(cx, "queue-edit");
-    assert_eq!(box_text(&wb, cx), "one two");
+    assert_eq!(box_text(&wb, cx), "one\n\ntwo");
     assert!(held(&wb, cx).is_empty());
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();

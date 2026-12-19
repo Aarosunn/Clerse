@@ -193,7 +193,7 @@ impl Workbench {
         if let Some(h) = self.history.get_mut(&self.history_key()) {
             h.reset();
         }
-        let text = self.input.read(cx).content.to_string();
+        let text = self.input.read(cx).text().to_string();
         // Live: the model's threads (the canvas scene is re-derived once a
         // frame, so it can lag a window that was just created).
         let exists = |w: &WinId| match &self.source {
@@ -207,7 +207,7 @@ impl Workbench {
                 && let Some(d) = to.and_then(|w| self.drafts.remove(&w))
             {
                 self.input.update(cx, |i, cx| {
-                    i.set_text(d);
+                    i.fill(d);
                     cx.notify();
                 });
             }
@@ -220,7 +220,7 @@ impl Workbench {
         }
         let restored = to.and_then(|w| self.drafts.remove(&w)).unwrap_or_default();
         self.input.update(cx, |i, cx| {
-            i.set_text(restored);
+            i.fill(restored);
             cx.notify();
         });
     }

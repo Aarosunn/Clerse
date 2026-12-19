@@ -72,17 +72,16 @@ impl Workbench {
 
     /// Put `text` in front of whatever is typed for window `win`.
     pub(crate) fn return_to_box(&mut self, win: WinId, text: String, cx: &mut Context<Self>) {
-        // The input is one line: paragraphs join with a space (ponytail: no multi-line box yet).
-        let text = text.replace("\n\n", " ");
-        let join = |typed: &str| match typed.is_empty() {
+        // Ahead of anything typed, as a paragraph of its own (artifact `queueBack`).
+        let join = |typed: &str| match typed.trim().is_empty() {
             true => text.clone(),
-            false => format!("{text} {typed}"),
+            false => format!("{text}\n\n{typed}"),
         };
         if self.composer_win == Some(win) {
-            let typed = self.input.read(cx).content.to_string();
+            let typed = self.input.read(cx).text().to_string();
             let all = join(&typed);
             self.input.update(cx, |i, cx| {
-                i.set_text(all);
+                i.fill(all);
                 cx.notify();
             });
         } else {
@@ -168,7 +167,7 @@ impl Workbench {
     /// Up (`step` < 0) / Down in the composer: show the older / newer sent prompt (M68).
     /// Up in an empty box while messages are queued pops the last queued message to edit (M70).
     pub(crate) fn recall(&mut self, step: i32, cx: &mut Context<Self>) {
-        let current = self.input.read(cx).content.to_string();
+        let current = self.input.read(cx).text().to_string();
         let key = self.history_key();
         // M70: Up in an empty box edits the last queued message.
         if step < 0
@@ -192,7 +191,7 @@ impl Workbench {
             return;
         };
         self.input.update(cx, |i, cx| {
-            i.set_text(text);
+            i.fill(text);
             cx.notify();
         });
     }

@@ -114,7 +114,7 @@ impl Workbench {
         }
         let Some(h) = super::items::hit(h) else {
             // The send button is Enter: a typed `/command` (or the lit `/` row) runs here too.
-            let text = self.input.read(cx).content.to_string();
+            let text = self.input.read(cx).text().to_string();
             let rows = self.slash_rows();
             match self.slash.key("enter", &text, &rows) {
                 Some(o) => self.slash_outcome(o, window, cx),
@@ -184,7 +184,7 @@ impl Workbench {
         if !input.focus.is_focused(window) || self.composer_now().is_none() {
             self.slash.blur();
         } else {
-            let (text, caret) = (input.content.to_string(), input.caret());
+            let (text, caret) = (input.text().to_string(), input.caret());
             let rows = self.slash_rows();
             self.slash.update(&text, caret, &rows);
         }
@@ -204,7 +204,17 @@ impl Workbench {
     pub fn show_slash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_composer(window, cx);
         self.input.update(cx, |i, cx| {
-            i.set_text("/".into());
+            i.fill("/".into());
+            cx.notify();
+        });
+    }
+
+    /// `--fixture canvas-draft`: the composer has the keys and a three-line draft, so its box is
+    /// three rows tall.
+    pub fn show_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_composer(window, cx);
+        self.input.update(cx, |i, cx| {
+            i.fill("Refactor the parser so it\nstreams its tokens instead of\nbuffering the whole file first.".into());
             cx.notify();
         });
     }
@@ -225,7 +235,7 @@ impl Workbench {
     ) {
         self.focus_composer(window, cx);
         self.input.update(cx, |i, cx| {
-            i.set_text("@".into());
+            i.fill("@".into());
             cx.notify();
         });
         // After the input's own change has been looked at (it needs the keys, which the focus
@@ -279,7 +289,7 @@ impl Workbench {
         if !input.focus.is_focused(window) || self.composer_now().is_none() {
             return;
         }
-        let text = input.content.to_string();
+        let text = input.text().to_string();
         let rows = self.slash_rows();
         if let Some(o) = self.slash.key(key, &text, &rows) {
             cx.stop_propagation();
@@ -289,7 +299,7 @@ impl Workbench {
 
     /// A click on row `i` of the `/` list.
     fn slash_pick(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.input.read(cx).content.to_string();
+        let text = self.input.read(cx).text().to_string();
         let rows = self.slash_rows();
         let o = self.slash.pick(i, &text, &rows);
         self.slash_outcome(o, window, cx);
@@ -299,7 +309,7 @@ impl Workbench {
         match o {
             Outcome::Handled => {}
             Outcome::Fill { text, caret } => self.input.update(cx, |i, cx| {
-                i.set_text_at(text, caret);
+                i.fill_at(text, caret);
                 cx.notify();
             }),
             // `/clear` or `/plan` on an empty project's "New chat": explained, not run, and the
@@ -311,7 +321,7 @@ impl Workbench {
             }
             Outcome::Native(n) => {
                 self.input.update(cx, |i, cx| {
-                    i.set_text(String::new());
+                    i.fill(String::new());
                     cx.notify();
                 });
                 self.slash_native(n, window, cx);

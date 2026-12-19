@@ -4,7 +4,7 @@
 //! (`app::workbench::attempts`); this window only keeps which message shows its actions.
 
 use super::*;
-use crate::chat::note_editor::{Field, NoteEditor};
+use crate::chat::note_editor::{Enter, Field, NoteEditor};
 use clerse_theme::components::{
     Attempts, AttemptsHit, BRANCH_PLACEHOLDER, EditEnd, EditMode, MsgAction, ReplyAction,
     attempts_pill, message_actions, message_edit_form_mode, pending_attempts_pill, reply_actions,
@@ -68,6 +68,7 @@ pub fn message_field() -> Field {
         line: 1.45,
         min_h: 44.,
         max_h: None,
+        enter: Enter::Save,
     }
 }
 
@@ -80,6 +81,7 @@ pub fn branch_message_field() -> Field {
         line: 1.45,
         min_h: 44.,
         max_h: None,
+        enter: Enter::Save,
     }
 }
 

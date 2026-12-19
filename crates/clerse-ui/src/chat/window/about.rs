@@ -3,7 +3,7 @@
 //! field is an editor the workbench owns (`app::workbench::about`), as the rename field is.
 
 use super::*;
-use crate::chat::note_editor::{Field, NoteEditor};
+use crate::chat::note_editor::{Enter, Field, NoteEditor};
 use crate::state::DESCRIPTION_MAX;
 
 /// What the field under the bar says of its keys.
@@ -18,6 +18,7 @@ pub fn about_field() -> Field {
         line: ABOUT_LINE,
         min_h: ui::about_field_min_h(),
         max_h: Some(ui::about_field_max_h()),
+        enter: Enter::Save,
     }
 }
 
