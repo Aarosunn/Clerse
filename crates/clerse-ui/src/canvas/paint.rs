@@ -433,6 +433,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
     let jobs: Vec<LineJob> = scene
         .links
         .iter()
+        .filter(|l| scene.line_drawn(l))
         .filter_map(|l| {
             Some(LineJob {
                 kind: l.kind,

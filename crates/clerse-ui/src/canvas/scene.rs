@@ -36,6 +36,19 @@ pub struct Scene {
 }
 
 impl Scene {
+    /// Line `l` is drawn: not one between two windows of the same chat's section, whose tiles
+    /// say what belongs together (UX page `.insec-line`). The line stays in the scene: it still
+    /// marks where it leaves from (margin icons, anchors).
+    pub fn line_drawn(&self, l: &Link) -> bool {
+        let tiled = |id: WinId| {
+            let s = self.windows.iter().find(|w| w.id == id)?.section?;
+            (self.sections.iter()).find(|x| x.id == s && x.tiled.is_some())?;
+            Some(s)
+        };
+        let from = tiled(l.from_win);
+        from.is_none() || from != tiled(l.to_win)
+    }
+
     /// Window `w` is a chat or branch tiled in its chat's section.
     pub fn tiled(&self, w: &Win) -> bool {
         w.kind == WinKind::Thread

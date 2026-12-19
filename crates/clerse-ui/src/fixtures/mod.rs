@@ -823,7 +823,9 @@ fn canvas_push(drop_delta: Option<(f32, f32)>) -> Scene {
             section: s.id,
             dir: Some(crate::canvas::relax::dir_of(dx, dy)),
         };
-        let _ = crate::canvas::drag::arrange(&mut m, &d.sections, moved, mover, "move section");
+        let was = &s.layout;
+        let _ =
+            crate::canvas::drag::arrange(&mut m, &d.sections, was, moved, mover, "move section");
     }
     crate::derive::derive(&m, &ui, NOW).scene
 }

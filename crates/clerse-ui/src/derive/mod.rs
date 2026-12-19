@@ -669,14 +669,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             });
         }
     }
-    // No lines inside a section: its tiles say what belongs together (page `.insec-line`).
-    let section_of: HashMap<WinId, SectionId> = (d.scene.windows.iter())
-        .filter_map(|w| Some((w.id, w.section.filter(|&s| s >= layout::MAIN)?)))
-        .collect();
-    d.scene.links.retain(|l| {
-        let from = section_of.get(&l.from_win);
-        from.is_none() || from != section_of.get(&l.to_win)
-    });
     // Stable line order for the router: source window order, then item.
     let order: HashMap<WinId, usize> = d
         .scene

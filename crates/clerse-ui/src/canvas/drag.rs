@@ -178,23 +178,37 @@ pub fn hold_cursor(style: CursorStyle) -> impl IntoElement {
 }
 
 /// Store `changed` with the sections it pushes out of its way (`section::pushed`; `mover` never
-/// yields) in one undo step `label`: the calls to send. `sections`: every section as drawn.
+/// yields) in one undo step `label`: the calls to send. `sections`: every section as drawn, but
+/// the changed one as it was before the gesture (`was`: a held section is drawn where the hold
+/// has it), so the undo puts it back there.
 pub fn arrange(
     model: &mut Model,
     sections: &[Drawn],
+    was: &SectionLayout,
     changed: SectionLayout,
     mover: Mover,
     label: &str,
 ) -> Vec<Call> {
     let mut new = section::pushed(sections, Some(&changed), Some(mover));
     new.push(changed);
-    let drawn: Vec<SectionLayout> = sections.iter().map(|s| s.layout.clone()).collect();
+    let drawn: Vec<SectionLayout> = (sections.iter())
+        .map(|s| match s.layout.root == was.root {
+            true => was.clone(),
+            false => s.layout.clone(),
+        })
+        .collect();
     model.arrange(&drawn, &new, Some(label))
 }
 
 /// [`arrange`] on the live model, sent.
-fn arrange_live(l: &mut Live, changed: SectionLayout, mover: Mover, label: &str) {
-    let calls = arrange(&mut l.model, &l.sections, changed, mover, label);
+fn arrange_live(
+    l: &mut Live,
+    was: &SectionLayout,
+    changed: SectionLayout,
+    mover: Mover,
+    label: &str,
+) {
+    let calls = arrange(&mut l.model, &l.sections, was, changed, mover, label);
     l.send_all(calls);
     l.dirty = true;
 }
@@ -294,7 +308,7 @@ impl Workbench {
             section: s.id,
             dir: None,
         };
-        arrange_live(l, fresh, mover, DEFAULT_LAYOUT);
+        arrange_live(l, &s.layout, fresh, mover, DEFAULT_LAYOUT);
         cx.notify();
     }
 
@@ -372,7 +386,7 @@ impl Workbench {
         };
         l.dirty = true;
         if now != *was {
-            arrange_live(l, now, mover, s.grip.label());
+            arrange_live(l, was, now, mover, s.grip.label());
         }
     }
 
