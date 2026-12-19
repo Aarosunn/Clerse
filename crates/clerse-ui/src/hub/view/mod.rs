@@ -49,8 +49,14 @@ pub struct MenuView {
     /// Where the pointer was at its last move.
     pointer: Option<Point<Pixels>>,
     /// The name field that last closed: what it held, a serial, and when it was first drawn
-    /// closing (None: not yet). It slides up for the sidebar's time from that draw (`closing`).
+    /// closing (None: not yet). It slides up for [`motion::SLIDE_CLOSE_MS`] from that draw.
     field_closing: Option<(String, u64, Option<Instant>)>,
+    /// A newly selected Waiting row opening in place over [`motion::WAIT_OPEN_MS`] (only when
+    /// switching rows while Waiting stays open, not on initial mount).
+    wait_opening: Option<(String, u64, Instant)>,
+    /// An answered Waiting row collapsing out of the list for [`motion::WAIT_LEAVE_MS`] (None:
+    /// not yet drawn). Skipped when motion is disabled.
+    wait_leaving: Option<(waiting::WaitLeaving, Option<Instant>)>,
     /// The collection row the pointer is on while a row is dragged, as its icon row and its
     /// bulge each report it (see [`MenuView::report_over`]); only read while a drag is on.
     drop_over: (Option<SideItem>, Option<SideItem>),
@@ -243,6 +249,8 @@ impl MenuView {
             copied_at: None,
             pointer: None,
             field_closing: None,
+            wait_opening: None,
+            wait_leaving: None,
             drop_over: (None, None),
         }
     }
@@ -274,8 +282,34 @@ impl MenuView {
     /// from its first draw, so a slow frame can not skip it.
     fn closing(&self) -> Option<(String, u64)> {
         let (text, n, at) = self.field_closing.as_ref()?;
-        at.is_none_or(|at| at.elapsed() < Duration::from_millis(motion::SIDEBAR_MS + 50))
+        at.is_none_or(|at| at.elapsed() < Duration::from_millis(motion::SLIDE_CLOSE_MS + 50))
             .then(|| (text.clone(), *n))
+    }
+
+    /// The newly selected Waiting row opening in place, while it still opens.
+    fn wait_opening_row(&self) -> Option<(String, u64)> {
+        let (id, n, at) = self.wait_opening.as_ref()?;
+        (at.elapsed() < Duration::from_millis(motion::WAIT_OPEN_MS + 50)).then(|| (id.clone(), *n))
+    }
+
+    /// The answered Waiting row collapsing, while it still collapses.
+    fn wait_leaving_row(&self) -> Option<waiting::WaitLeaving> {
+        let (row, at) = self.wait_leaving.as_ref()?;
+        at.is_none_or(|at| at.elapsed() < Duration::from_millis(motion::WAIT_LEAVE_MS + 50))
+            .then(|| row.clone())
+    }
+
+    /// The leaving Waiting row is being drawn: start its timer once and schedule cleanup redraw.
+    fn wait_leaving_drawn(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, at @ None)) = self.wait_leaving.as_mut() {
+            *at = Some(Instant::now());
+            let wait = Duration::from_millis(motion::WAIT_LEAVE_MS + 60);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                this.update(cx, |_, cx| cx.notify()).ok();
+            })
+            .detach();
+        }
     }
 
     /// The closing field is being drawn: its time starts now (once), and the redraw that takes
@@ -299,19 +333,26 @@ impl MenuView {
         showing(&mut self.toast_at, t.serial, TOAST_MS, cx).then_some(t.text)
     }
 
-    /// What Waiting shows for a while from when it is first drawn: its say line ([`SAY_MS`])
-    /// and the open row's "Copied" ([`COPIED_MS`]).
+    /// What Waiting shows for a while from when it is first drawn: its say line ([`SAY_MS`]),
+    /// the open row's "Copied" ([`COPIED_MS`]), and an answered row collapsing ([`WAIT_LEAVE_MS`]).
     fn wait_ui(&mut self, cx: &mut Context<Self>) -> waiting::WaitUi {
         let Some(Overlay::Waiting(w)) = &self.scene.overlay else {
             return Default::default();
         };
         let say = w.say.clone();
         let copied = w.rows.iter().find_map(|r| r.open.as_ref()?.copied);
+        let opening = self.wait_opening_row();
+        let leaving = self.wait_leaving_row();
+        if leaving.is_some() {
+            self.wait_leaving_drawn(cx);
+        }
         waiting::WaitUi {
             say: say
                 .filter(|t| showing(&mut self.say_at, t.serial, SAY_MS, cx))
                 .map(|t| t.text),
             copied: copied.is_some_and(|n| showing(&mut self.copied_at, n, COPIED_MS, cx)),
+            opening,
+            leaving,
         }
     }
 
@@ -350,6 +391,8 @@ impl MenuView {
         self.side_on = (None, None);
         // Nor should a field that closed as the Hub went slide on its return.
         self.field_closing = None;
+        self.wait_opening = None;
+        self.wait_leaving = None;
     }
 
     pub fn set_scene(&mut self, scene: MenuScene, cx: &mut Context<Self>) {
@@ -399,6 +442,62 @@ impl MenuView {
                 let n = self.field_closing.as_ref().map_or(0, |c| c.1 + 1);
                 self.field_closing = Some((typed.to_string(), n, None));
             }
+            // Waiting row transitions: opening a newly selected row (380 ms) and collapsing an
+            // answered or timed-out row (520 ms).
+            match (&self.scene.overlay, &scene.overlay) {
+                (Some(Overlay::Waiting(old)), Some(Overlay::Waiting(new)))
+                    if !motion::disabled() =>
+                {
+                    let open_id = |w: &Waiting| {
+                        w.rows
+                            .iter()
+                            .find_map(|r| r.open.as_ref()?.bar.as_ref().map(|c| c.request.clone()))
+                    };
+                    if let (Some(was), Some(now)) = (open_id(old), open_id(new))
+                        && was != now
+                    {
+                        let serial = self.wait_opening.as_ref().map_or(0, |(_, n, _)| n + 1);
+                        self.wait_opening = Some((now, serial, Instant::now()));
+                        let wait = Duration::from_millis(motion::WAIT_OPEN_MS + 60);
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(wait).await;
+                            this.update(cx, |_, cx| cx.notify()).ok();
+                        })
+                        .detach();
+                    }
+                    if new.rows.len() < old.rows.len() {
+                        let gone = old
+                            .rows
+                            .iter()
+                            .enumerate()
+                            .find(|(_, r)| {
+                                !new.rows
+                                    .iter()
+                                    .any(|x| x.text == r.text && x.place == r.place)
+                            })
+                            .or_else(|| {
+                                old.rows.iter().enumerate().find(|(_, r)| r.open.is_some())
+                            });
+                        if let Some((index, row)) = gone {
+                            let serial =
+                                self.wait_leaving.as_ref().map_or(0, |(l, _)| l.serial + 1);
+                            self.wait_leaving = Some((
+                                waiting::WaitLeaving {
+                                    index,
+                                    row: row.clone(),
+                                    serial,
+                                },
+                                None,
+                            ));
+                        }
+                    }
+                }
+                (_, Some(Overlay::Waiting(_))) => {}
+                _ => {
+                    self.wait_opening = None;
+                    self.wait_leaving = None;
+                }
+            }
             self.scene = scene;
             cx.notify();
         }
@@ -444,12 +543,16 @@ fn overlay_at(
     local.apply_to(&mut s);
     let el = settings::overlay(&s, (r.w, r.h), tx, local);
     // `occlude`: a click on the panel is the panel's, not the scrim's behind it. Motion: the
-    // sheet fades in (BASE). Keys and clicks act on the final state at once; only the drawing
-    // eases.
+    // sheet fades in over 170 ms (`ux-menu.js`). Keys and clicks act on the final state at once;
+    // only the drawing eases.
     let panel = div().absolute().left(u(r.x)).occlude().child(el);
-    motion::animate(panel, "menu-overlay", motion::base(), move |p, t| {
-        p.top(u(r.y)).opacity(t)
-    })
+    motion::animate_eased(
+        panel,
+        "menu-overlay",
+        motion::hub_fade_in(),
+        motion::ease_hub_in,
+        move |p, t| p.top(u(r.y)).opacity(t),
+    )
 }
 
 fn card() -> gpui::Div {
@@ -629,7 +732,13 @@ impl Render for MenuView {
                     .on_mouse_down(MouseButton::Left, move |_, w, cx| {
                         dismiss.send(Click::Dismiss, w, cx)
                     });
-                motion::animate(scrim, "menu-scrim", motion::base(), |s, t| s.opacity(t))
+                motion::animate_eased(
+                    scrim,
+                    "menu-scrim",
+                    motion::hub_fade_in(),
+                    motion::ease_hub_in,
+                    |s, t| s.opacity(t),
+                )
             } else {
                 menu_scrim().into_any_element()
             }
