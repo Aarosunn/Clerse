@@ -819,8 +819,32 @@ fn first_refresh_measures_viewport_and_ignores_zero_viewport(cx: &mut TestAppCon
     });
 }
 
-/// R-A2 #2: releasing the left button outside the OS window delivers no `MouseUpEvent`; the
-/// next pointer move with no left button pressed must end an active `Hold::Resize` or
+/// A drag let go outside the window: the compositor sends the release at a point outside it, where
+/// no element is hovered. It still ends as a saved move that `u` takes back.
+#[gpui::test]
+fn a_drag_released_outside_the_window_is_saved_and_undone(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let m = Modifiers::default();
+    sent(&wb, cx);
+    let head = head_of(cx, 1).center();
+    cx.simulate_mouse_move(head, None, m);
+    cx.simulate_mouse_down(head, MouseButton::Left, m);
+    cx.simulate_mouse_move(head + point(px(40.), px(30.)), Some(MouseButton::Left), m);
+    let (w, h) = cx.update(|w, _| size_f(w.viewport_size()));
+    let out = point(px(w + 200.), px(h / 2.));
+    cx.simulate_mouse_up(out, MouseButton::Left, m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| {
+        assert!(t.win_hold.is_none(), "the release ended the hold");
+        assert!(t.live_ref().unwrap().ui.section_hold.is_none());
+    });
+    assert_eq!(sections(&sent(&wb, cx)).len(), 1, "the move is saved");
+    cx.simulate_keystrokes("u");
+    assert_eq!(sections(&sent(&wb, cx)).len(), 1, "u puts it back");
+}
+
+/// R-A2 #2: a release the app never got (a compositor grab took the pointer): the next pointer
+/// move with no left button pressed must end an active `Hold::Resize` or
 /// `Hold::Move` so it does not stay stuck.
 #[gpui::test]
 fn pointer_move_without_left_button_ends_stuck_resize_and_move_holds(cx: &mut TestAppContext) {

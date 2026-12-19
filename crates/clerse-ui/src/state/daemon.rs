@@ -616,7 +616,7 @@ impl Model {
                         attachments: std::mem::take(&mut self.queued_attachments),
                     });
                 } else {
-                    self.focus_new_composer();
+                    self.focus_composer_over_card();
                     // A root (no parent) is a chat, not a branch (Verify A 05).
                     let what = if parent_id.is_some() {
                         "branch"

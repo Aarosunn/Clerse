@@ -198,21 +198,24 @@ s_M34() { # the card carries its deadline (60 s default) that the countdown coun
   [ "${left%.*}" -ge 10 ] && [ "${left%.*}" -le 120 ] || { fail "deadline window $left s is outside 10-120 s"; return 1; }
   row_msg="deadline window $left s"
 }
-s_M69() { # Esc never stops; ctrl+c stops the running turn
+s_M69() { # Esc never stops; ctrl+c stops a turn that waits on a card, and so does the stop square
   pcw 700 833 0.5 # focus the composer: ctrl+c and Esc are keys of the text box
   keys -k Escape -s 400
   [ "$(streaming_count)" -ge 1 ] || { fail "Esc stopped the turn"; return 1; }
   pcw 700 833 0.5
   keys -M ctrl c -m ctrl
-  if ! until_ok 6 streaming_is0; then
-    pcw 1168 869 0.5 # the stop square
-    if ! until_ok 6 streaming_is0; then
-      q turn.cancel "{\"node_id\":$(chat)}" >/dev/null # cleanup so the next rows have a quiet chat
-      fail "neither ctrl+c nor the stop square stopped a turn that waits on a permission card (daemon turn.cancel does)"
-      return 1
-    fi
-  fi
-  row_msg="Esc left the turn running, ctrl+c / the stop square stopped it"
+  stopped "ctrl+c" || return 1
+  prompt "stop by square" || return 1
+  until_ok 15 pending_is 1 || { fail "no card for the second turn"; return 1; }
+  pcw 1168 869 0.5 # the stop square
+  stopped "the stop square" || return 1
+  row_msg="Esc left the waiting turn running; ctrl+c stopped it, the stop square stopped the next one"
+}
+stopped() { # <what was used>: no turn streams; else cancel it so the next rows have a quiet chat
+  until_ok 6 streaming_is0 && return 0
+  q turn.cancel "{\"node_id\":$(chat)}" >/dev/null
+  fail "$1 did not stop a turn that waits on a permission card (daemon turn.cancel does)"
+  return 1
 }
 s_M70() { # Enter while busy queues; the queued text goes out when the turn ends
   prompt "third" || return 1
@@ -220,6 +223,8 @@ s_M70() { # Enter while busy queues; the queued text goes out when the turn ends
   keys -k Return -s 300 queued-one -k Return
   sleep 1
   user_is queued-one && { fail "the queued text was sent while the turn ran"; return 1; }
+  pending_is 1 || { fail "typing the queued text answered the card"; return 1; }
+  keys -k Escape -s 300 # out of the text box: the card has the keys again
   answer y || return 1
   until_ok 20 user_is queued-one || { fail "the queued text was not sent after the turn ended; users: $(users)"; return 1; }
   until_ok 15 pending_is 1 || true
