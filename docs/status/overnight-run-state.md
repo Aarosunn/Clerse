@@ -1,14 +1,14 @@
 # Overnight run 3 state (plan: docs/plans/overnight-run.md)
 
 status: RUNNING
-phase: 2 (port)
+phase: 4 (optimise) in progress; 2 and 3 done; 5 ran once (24/24), re-run after OPT; 6 open
 session: de4f86aa-4d48-4241-91ee-e067307e7965 (target-port-run/run3/session-id)
 rollback tag: pre-overnight-run = 05d3e59 (set 02:17)
 worktrees: target-port-run/wt-1..4 (branches run3-1..4, target-1..4 seeded); watchdog timer run-watchdog started
 briefs: target-port-run/run3/BRIEF.md (common, prepend to each batch brief) + target-port-run/run3/briefs/
 
 ## In flight
-REBOOT NOTE (11:22, owner awake, reboot for a stuck fan): a reboot ends the transient units (run-watchdog.timer, run3-OPT). All four worktrees are clean. After the reboot: (1) OPT has 4 commits on run3-2 and was stopped by claude2's limit (resets 11:50): restart it with `RESUME=5e44e42e-e7a9-4e4c-90b5-11c9ed0f9b0e` and target-port-run/logs/OPT.resume.md as the prompt, or from briefs/OPT.md (it reads git log first); (2) REAL finished: 1 commit on run3-3 (aeb8c55), results in target-port-run/run3/real/, not gated yet; (3) restart the watchdog only if the run goes hands-off again.
+REBOOTED 11:46 (owner awake; fan back to 2000 RPM). No unit, watchdog or builder is running. The owner now steers: this interactive session is the only orchestrator; do NOT restart the watchdog. Waiting for the owner's go on the parallel OPT plan. OPT so far (run3-2, 4 commits, not merged): Vulkan driver choice (idle 290 -> 48 MB, start-up 705 -> 226 ms, measured by the builder), long-thread virtualisation (long-chat 105 -> 53 MB), dot grid as one layer. claude2 session to resume: 5e44e42e-e7a9-4e4c-90b5-11c9ed0f9b0e. REAL (run3-3, aeb8c55): 24/24 scenarios pass, $0.83 on claude2, not gated. wt-1 and wt-4 synced to main.
 (batch, account, worktree, started; briefs in target-port-run/run3/briefs/<batch>.md; logs target-port-run/logs/<batch>.*; reports: jq -r .result <batch>.c2.json / jq -r .response <batch>.agy.json)
 HEADLESS since 08:00. Each resume: merge what finished, start next, end turn. Launch every job with `target-port-run/run3/launch <name> <cmd...>` (own systemd user unit; setsid/nohup children die with the turn).
 TWO ORCHESTRATOR PROCESSES EXIST: the owner's interactive terminal session (pid 9455 at 09:10) never ended; it sleeps until its E2E subagent (Sonnet, in wt-4, started 06:38, still editing scripts/e2e-fake.sh at 09:09) reports. IF YOU ARE THAT INTERACTIVE SESSION: the headless watchdog resumes own the run now. Do only this: if the E2E subagent finished with a clean wt-4, run `target-port-run/run3/gate 4 "merge(run3): E2E ..."` (the gate holds a lock), add one line under Merged, end your turn. Start nothing else.
