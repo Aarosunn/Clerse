@@ -9,7 +9,7 @@ briefs: target-port-run/run3/BRIEF.md (common, prepend to each batch brief) + ta
 
 ## In flight
 (batch, account, worktree, started; briefs in target-port-run/run3/briefs/<batch>.md; agy/c2 logs in target-port-run/logs/<batch>.*)
-- L4b, this session's Opus subagent, wt-4, 04:45: Views window in the section column, loose cards, Add drawer: V2 V3-wiring V4-V12 V14 V16 V24 V27 V30 V21-rest
+- L4b DONE on run3-4 (V2-V11 V14 V16 V27 V30); merge with main conflicts in 5 files: a Sonnet subagent resolves it and then builds V12 (06:06); then `gate 4`. After that: LEFT batch (brief written: target-port-run/run3/briefs/LEFT.md) on claude2 sonnet in wt-2 via run-retry, session review 1 + full suite, then phase 3.
 - lane 2 idle (session at 50% of its 5-hour window at 05:22: no new session builders before claude2/agy reset at 06:52)
 - lane 1 idle. LEFTOVERS batch (start when L2b, L3c-2, L4b have merged, any lane): C8 wire `cam_fit_keep` into glide.rs fit_section · C15 new section 120 below (layout.rs next_top uses 80) · C16 dim = clay tab #2F221E / ink #8F8076 instead of opacity 0.55 (chat/window/draw.rs) · C38 pill drag + track-click paging (needs each window's ScrollHandle) · M5 Views window name + rename field in the section tab · check `p` on a branch tile of a folded section (may dock an invisible tile) · M50/branch delete button stays (decided) · plus what L4b reports as not done
 - PHASE 3 list so far: `a_key_or_a_press_skips_the_splash` sleeps on the real clock and fails under load (fix the cause: injected clock) · L2a's `views_column` minimised flag is always false now · clerse-ui dev-deps on clerse-daemon (C33 test): check it does not break the UI/daemon guardrail (dev-dependency only)
