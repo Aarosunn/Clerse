@@ -90,6 +90,7 @@ fn a_margin_icon_opens_only_its_own_tools_view(cx: &mut TestAppContext) {
         let at = l.node_of_item.iter().filter(|(_, n)| **n == 2);
         at.map(|(k, _)| *k).min_by_key(|k| k.1).unwrap()
     });
+    // The reply has no text, so its second icon hangs over the tool line below it.
     sent(&wb, cx);
     click_on(
         cx,
@@ -99,6 +100,61 @@ fn a_margin_icon_opens_only_its_own_tools_view(cx: &mut TestAppContext) {
     assert!(
         matches!(&calls[..], [Call::ViewCreate { item, .. }] if item.tool_use_id.as_deref() == Some("t1")),
         "{calls:?}"
+    );
+}
+
+/// The reply's action row hangs under its text; a tool line below leaves it that room.
+#[gpui::test]
+fn the_replys_action_row_does_not_sit_on_the_tool_line_under_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let ev = |e| Incoming::msg(ServerMsg::event(e));
+    incoming(
+        &wb,
+        cx,
+        ev(Event::AssistantDelta {
+            node_id: 2,
+            text: "Checking.".into(),
+        }),
+    );
+    incoming(
+        &wb,
+        cx,
+        ev(Event::ToolUse {
+            node_id: 2,
+            id: "t0".into(),
+            name: "Bash".into(),
+            input: json!({"command": "ls"}),
+            started_at: None,
+        }),
+    );
+    // Done: a streaming reply has no action row.
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let n = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
+        n.status = clerse_protocol::NodeStatus::Done;
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let (win, reply) = wb.read_with(cx, |t, _| {
+        let l = t.live_ref().unwrap();
+        let at = l.node_of_item.iter().filter(|(_, n)| **n == 2);
+        at.map(|(k, _)| *k).min_by_key(|k| k.1).unwrap()
+    });
+    let bounds = |cx: &mut VisualTestContext, sel: String| {
+        cx.debug_bounds(Box::leak(sel.into_boxed_str()))
+            .expect("drawn")
+    };
+    let text = bounds(cx, format!("reply-{win}-{reply}"));
+    cx.simulate_mouse_move(text.center(), None, Modifiers::none());
+    cx.run_until_parked();
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let button = bounds(cx, format!("rhide-{win}-{reply}"));
+    let line = bounds(cx, format!("tool-{win}-{}-0", reply + 1));
+    assert!(
+        button.bottom() <= line.top(),
+        "the action row {button:?} overlaps the tool line {line:?}"
     );
 }
 
