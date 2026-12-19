@@ -1590,7 +1590,7 @@
             <li>Branch tab: drag it to move; double-click the name (or the pencil) to rename; first message names it. <b>from turn N</b> jumps to the message it forks.</li>
             <li>Branch tab icons (they show when the pointer is on the tab; hover the name for the whole title): dash = hide (a chip on the message shows it again), bin = delete (no question: <kbd>u</kbd> brings it back).</li>
             <li>A warning mark on a branch tab means a file was also edited in main (click the amber line in main to jump). Never blocks.</li>
-            <li>A <b>View</b> is the one window for diffs, files, command output, notes and images. Every View floats; new ones appear top right of their chat. Click a file in a tool line: it opens as a tab in a View, no popup. Dash minimises (a minimised View stacks at the top of the area), x closes (<kbd>u</kbd> undoes). A View keeps tabs: drag a tab out for a new floating View, drop it on another View to merge. <kbd>g</kbd> (or Tile in the Views panel) arranges the open Views in a grid beside the chat; moving one floats it again.</li>
+            <li>A <b>View</b> is the one window for diffs, files, command output, notes and images. Every View floats; new ones appear top right of their chat. Click a file in a tool line: it opens as a View of its own, no popup. Dash minimises (a minimised View stacks at the top of the area), x closes (<kbd>u</kbd> undoes). A View holds one thing: each diff, file, output or note is a View of its own. <kbd>g</kbd> (or Tile in the Views panel) arranges the open Views in a grid beside the chat; moving one floats it again.</li>
             <li>Hover your message for retry, edit, copy. Retry, or an edit you save, on your latest message keeps the earlier answer: <b>&lsaquo; 2/2 &rsaquo;</b> under the message flips between attempts; one that ran tools says <b>ran tools</b> (flipping never undoes them).</li>
           </ul></section>
           <section><h3>Run 6 designs</h3><ul class="g-demos">
@@ -1600,7 +1600,7 @@
             <li><button type="button" id="demo-views">Views</button></li>
             <li><button type="button" id="demo-agents">Subagent directory</button></li>
           </ul>
-            <ul><li>Views: every View floats on the canvas and appears top right of the chat; click a file in a tool line to open it as a tab in one. <kbd>a</kbd> (or the left radial's Views button) opens the chat's collection panel on its left: every View with its state (open, minimised, hidden, closed); a click opens one as a floating View. Tidy (or <kbd>g</kbd>) tiles the open Views as compact squares beside the chat, newest top left, extra columns when they do not fit; drag one onto another to swap, double-click a header to maximise, move one and it floats again.</li>
+            <ul><li>Views: every View floats on the canvas and appears top right of the chat; click a file in a tool line to open it as a View. <kbd>a</kbd> (or the left radial's Views button) opens the chat's collection panel on its left: every View with its state (open, minimised, hidden, closed); a click opens one as a floating View. Tidy (or <kbd>g</kbd>) tiles the open Views as compact squares beside the chat, newest top left, extra columns when they do not fit; drag one onto another to swap, double-click a header to maximise, move one and it floats again.</li>
               <li>Chats: Add &gt; Chat makes a new one below the others (rows = chats, columns = branch depth); click the title or caret in the top crumb for a list with status and branches; <kbd>[</kbd> <kbd>]</kbd> also switch. The x on a chat closes it off the canvas, no confirm (<kbd>u</kbd> undoes); nothing is deleted. A running turn keeps running while closed. Each chat has its own Up/Down history, queue and Views.</li>
               <li>btw history: the left radial's btw history (or the clock in the btw panel header) turns the btw panel into a list of this chat's past btws, newest first; the same button closes it. Click one to open it in place: Pin as note, Turn into branch (the btw's own forked session), Delete (no question; <kbd>u</kbd> undoes). Closing the btw panel only hides it.</li>
               <li>Subagent directory: a chat with subagents wears a slim strip on its top edge (eye, "3 agents &middot; 2 running", one bar segment per step). Click it or press <kbd>s</kbd> (<kbd>Esc</kbd> closes): a panel grows upward with one tab per agent, its model and effort, its steps and its last 3 tool calls. Read only: to tell an agent something, ask the main chat (it relays with SendMessage). "clear finished" drops done tabs. Prefilled chat A has three agents; the demo button makes new ones.</li></ul></section>
@@ -3222,15 +3222,15 @@
     UNDO.push(hide ? "hide all children" : "show all children", () => { k.brs.forEach((b, i) => { b.hidden = was[i]; }); k.vs.forEach((v, i) => { v.hid = was[k.brs.length + i]; }); vwLink(); }, () => setKids(o, hide));
   };
   const revealAll = () => { if (kidsHid(C) || branches.some(b => b.hidden) || vws.some(v => v.hid)) { branches.forEach(b => { b.hidden = false; }); vws.forEach(v => { v.hid = false; }); } };   /* a new View or branch is never born hidden */
-  /* an edit row clicked (or the Views tour) puts its diff tab: into the View that already shows that file, else into a View of diffs, else a new View */
+  /* an edit row clicked (or the Views tour) puts its diff: into the View that already shows that file, else a new View */
   const vwEdit = it => {
     if (!(it && it.edit && it.state === "done") || !nx("viewer")) return;
-    const title = "diff " + it.edit.path; let v = vws.find(x => x.tabs.some(t => t.title === title)) || vws.find(x => !x.branch && x.tabs.length && x.tabs.every(t => t.kind === "diff"));
+    const title = "diff " + it.edit.path; let v = vws.find(x => x.tabs.some(t => t.title === title));
     revealAll(); if (!v) { vwMake(); v = vw; } vw = v;
     const had = v.tabs.some(t => t.title === title), k = vwDiff(it, true); v.tabs[k].from = C; if (!had) vwShow(k, k); else if (v.cur === k) vwDraw();
     vwLink(); say(`new edit: diff ${it.edit.path.split("/").pop()} in a View`);
   };
-  C.viewSeed = () => {   /* Prefilled chat: three Views to start (diff + note, cargo test, a file) */
+  C.viewSeed = () => {   /* Prefilled chat: two more Views to start (cargo test, a file) beside the diff and the note prefill made*/
     const mk = (tab, turn) => { vwMake(); vwAdd(tab, true); tab.turn = turn; };
     mk({ kind: "out", name: OUTS[0].name, title: "output " + OUTS[0].name, lines: OUTS[0].lines.slice() }, 2);
     const p = Object.keys(FILE_TEXT)[0]; mk({ kind: "file", name: p.split("/").pop(), title: p, lines: FILE_TEXT[p].slice(), lang: /\.rs$/.test(p) ? "rust" : "" }, 3);
@@ -3296,7 +3296,7 @@
     const wc = worldOf(win); panTo(wc.x + 340, wc.y); await wait(500); if (!live()) return;
     if (!await step("1/7 a View is the one window for a diff, file, command output, note or image. Every View floats on the canvas; new ones appear top right of the chat", 2600)) return;
     const n0 = vws.length; vwEdit(editItem(editOf("crates/clerse-ui/src/views/input.rs", [0]), "+2 \u22124")); if (vws.length === n0) { vwMake(); vwAdd({ kind: "out", name: OUTS[1].name, title: "output " + OUTS[1].name, lines: OUTS[1].lines.slice() }, true); }
-    if (!await step("2/7 a View keeps tabs: drag a tab out to make a new floating View, drop a tab on another View to merge it in", 2800)) return;
+    if (!await step("2/7 a View holds one thing: each diff, file, output or note opens as a View of its own", 2800)) return;
     if (!await step("3/7 click a file in a tool line: it opens as a tab in a View, not a temporary popup", 1500)) return;
     const row = [...dMsgs.querySelectorAll(".tsum, .trow")].find(x => !x.closest(".bwin")); if (row) { row.click(); await wait(500); }
     const tr = [...dMsgs.querySelectorAll(".trow")].find(x => x.offsetParent); if (tr) tr.click();
@@ -3693,6 +3693,7 @@
       el.querySelector(".tf-tabs").addEventListener("click", x => x.stopPropagation(), { capture: true, once: true });   // the drag is not a click
       const overEl = document.elementFromPoint(e.clientX, e.clientY)?.closest(".tview"), dest = vws.find(v => v.el === overEl);
       if (dest === src) return;   // dropped back on its own window: nothing changes
+      if (dest) { say("a View holds one thing: Views do not merge"); return; }   /* owner 2026-12-18: one file per View */
       if (overEl && !dest) { say("a tab stays in its own chat: it was not moved"); return; }   /* over another chat's Viewer: refuse, the tab snaps back */
       if (src.tabs.length === 1 && !dest) { say("that is this window's only tab: drag the window by its header instead"); return; }
       const tab = src.tabs[n]; vw = src; if (src.tabs.length === 1) vwDrop(src); else vwTabOut(src, n);
@@ -3763,7 +3764,10 @@
     UNDO.push(`close tab ${t.name}`, () => { if (!vws.includes(v) && !vwReopen(v)) return false; vw = v; v.tabs.splice(Math.min(n, v.tabs.length), 0, t); vwShow(Math.min(n, v.tabs.length - 1)); planRender(); },
       () => { const k = v.tabs.indexOf(t); if (k < 0 || v.tabs.length < 2) return false; vwTabOut(v, k); });
   };
-  const vwEnsure = () => { if (!vw || vw.branch || !vws.includes(vw)) { const o = vws.find(v => !v.branch); if (o) vw = o; else vwMake(); } return vw; };
+  /* One thing per View (owner 2026-12-18): vwHas finds the View that already shows a tab (it becomes vw) and returns the tab's index, else -1;
+     vwFresh gives an empty View to put a new thing in: the one a caller just made, else a new one. */
+  const vwHas = same => { const v = vws.find(x => !x.branch && x.tabs.some(same)); if (!v) return -1; vw = v; return v.tabs.findIndex(same); };
+  const vwFresh = () => { if (!vw || vw.branch || !vws.includes(vw) || vw.tabs.length) vwMake(); return vw; };
   const openFloat = (owner, i) => {   /* a file or command line opens as a tab in a View; the temporary popup stays only in the Before view */
     if (!nx("viewer")) return openFloatOld(owner, i);
     const it = owner._items[i]; if (!it) return; revealAll();
@@ -3850,15 +3854,15 @@
     if (!at) requestAnimationFrame(slideIntoView);
     return vw;
   };
-  const vwAdd = (tab, quiet) => {   // the same thing twice is one tab
-    vwEnsure(); let n = vw.tabs.findIndex(t => t.kind === tab.kind && t.title === tab.title);
-    const isNew = n < 0; if (isNew) { tab.turn = tn(); vw.tabs.push(tab); n = vw.tabs.length - 1; }
+  const vwAdd = (tab, quiet) => {   // the same thing twice is one View; a new thing gets a View of its own
+    let n = vwHas(t => t.kind === tab.kind && t.title === tab.title);
+    const isNew = n < 0; if (isNew) { vwFresh(); tab.turn = tn(); vw.tabs.push(tab); n = vw.tabs.length - 1; }
     vwShow(n, isNew ? n : undefined); if (!quiet) say(isNew ? `in a View: ${tab.name}` : `already in a View: ${tab.name}`);
     return n;
   };
   const vwOwn = (tab, quiet) => { const n = vwAdd(tab, quiet); vw.tabs[n].from = C; return n; };   /* opened from this chat's own replies: already in its session, never sent to it */
-  const vwDiff = (it, quiet) => {   // one tab per file; a newer edit to the same file replaces what it shows
-    vwEnsure(); const title = "diff " + it.edit.path, n = vw.tabs.findIndex(t => t.title === title);
+  const vwDiff = (it, quiet) => {   // one View per file; a newer edit to the same file replaces what it shows
+    const title = "diff " + it.edit.path, n = vwHas(t => t.title === title); if (n < 0) vwFresh();
     const tab = { kind: "diff", turn: n < 0 ? tn() : vw.tabs[n].turn, name: it.edit.path.split("/").pop(), title, edit: it.edit, state: it.state, err: it.err, hi: 0 };
     const isNew = n < 0, k = isNew ? vw.tabs.push(tab) - 1 : (Object.assign(vw.tabs[n], tab), n);
     if (!quiet) vwShow(k, isNew ? k : undefined);
@@ -3978,7 +3982,7 @@
     if (now || reduced) p.remove(); else { p.classList.add("closing"); setTimeout(() => p.remove(), 190); }
   };
   const togglePanel = owner => {
-    if (nx("viewer") && owner._items && owner._items.some(it => it.edit)) { const its = owner._items.filter(it => it.edit), ks = its.map(it => vwDiff(it, true)); ks.forEach(k => { vw.tabs[k].from = C; }); vwShow(ks[0], ks[0]); say(`${its.length > 1 ? its.length + " diffs" : "the diff"} in a View`); return; }
+    if (nx("viewer") && owner._items && owner._items.some(it => it.edit)) { const its = owner._items.filter(it => it.edit); its.forEach(it => { const k = vwDiff(it, true); vw.tabs[k].from = C; vwShow(k, k); });   /* each diff is its own View */ say(`${its.length > 1 ? its.length + " diffs" : "the diff"} in a View`); return; }
     if (tp && tp.owner === owner) { closePanel(); say("tool panel closed"); return; }
     if (!owner._items) return;
     if (owner._items.length === 1) {                  // one thing (a single command): straight to its window
@@ -4678,7 +4682,7 @@
       (window.__wsBranches = window.__wsBranches || []).push(br(a3, "Per-tool timeouts", "Try a table keyed by tool instead of one number.", "Bash 30 s, Edit and Write 120 s, WebFetch 45 s, and anything unlisted falls back to the default."),
         ...(opt.simple ? [] : [br(a3, "Restart safety", "What happens to a pending request if the daemon restarts?", "It is lost: the pipe to claude closes and the turn ends. I would deny on restart rather than replay.", "waiting for you")]));
       selWin(null); shareFile(window.__wsBranches.at(opt.simple ? -1 : -2), "crates/clerse-ui/src/views/input.rs");
-      vwDiff(editItem(editOf("crates/clerse-ui/src/views/input.rs", [0]), "+2 −4"), true); vwNewNote("Check what Claude Code does on SIGTERM before we persist anything."); vws.forEach(v => v.tabs.forEach(t => { t.turn = t.kind === "note" ? 1 : 2; })); C.viewSeed();
+      vwShow(vwDiff(editItem(editOf("crates/clerse-ui/src/views/input.rs", [0]), "+2 −4"), true));   /* quiet makes the tab without drawing it; the diff is alone in its View now, so draw it */ vwNewNote("Check what Claude Code does on SIGTERM before we persist anything."); vws.forEach(v => v.tabs.forEach(t => { t.turn = t.kind === "note" ? 1 : 2; })); C.viewSeed();
       { const n = Date.now(); side.saved = [{ q: "What does clamp do in this setting?", a: "It keeps the value inside a safe range: below the minimum becomes the minimum, above the maximum becomes the maximum, so a typo cannot switch the timeout off.", at: n - 2 * 86400000, turn: 1, br: null }, { q: "Is Duration Copy?", a: "Yes. std::time::Duration is Copy, so you can pass it by value and keep it in the settings struct without cloning.", at: n - 3 * 3600000, turn: 2, br: null }, { q: "Which file reads the timeout default?", a: "The default comes from PermissionTimeouts::default in timeouts.rs; the settings loader only overrides it when the key is present.", at: n - 11 * 60000, turn: 3, br: null }]; }
       toEnd(); if (!opt.simple) C.agSeed();
     } catch (e) { if (e !== "reset") throw e; return; } finally { demo.fast = false; }
@@ -4849,10 +4853,10 @@
     if (k !== "panel" && T.k === "panel") return { dir: "h", r: 0.5, a: nw, b: T };
     if (k !== "panel" && !T.k && T.dir === "h" && T.b.k === "panel") { T.a = { dir: "h", r: 0.5, a: T.a, b: nw }; return T; }
     return { dir: "h", r: 0.5, a: T, b: nw }; };
-  const cardRects = (vs, q) => { const S = C.sect;   /* the cards' tree inside the Views window; a new card splits the newest one along its longer side */
+  const cardRects = (vs, q) => { const S = C.sect;   /* the cards' tree inside the Views window; a new card splits the largest one along its longer side (2026-12-18: was the newest, which left the 4th card a sliver) */
     if (S.savedV) { const t = tLoad(S.savedV, id => vs.includes(vws[+id.slice(1)]) ? vws[+id.slice(1)] : null); if (vs.length) { if (vs.every(v => tFind(t, v))) { S.vtree = t; if (tLeaves(t).length === tCount(S.savedV)) S.savedV = null; } else S.savedV = null; } }
     tLeaves(S.vtree).forEach(l => { if (!vs.includes(l.k)) S.vtree = tForget(S.vtree, l.k, S.mem); });
-    vs.forEach(v => { if (tFind(S.vtree, v)) return; if (!S.vtree) { S.vtree = TL(v); return; } if (tRecall(S.vtree, v, S.mem)) return; tLay(S.vtree, q.x, q.y, q.w, q.h, VM, new Map(), []); const last = tLeaves(S.vtree).pop(); S.vtree = tInsert(S.vtree, v, last.k, last.w >= last.h * 1.15 ? "r" : "b"); });
+    vs.forEach(v => { if (tFind(S.vtree, v)) return; if (!S.vtree) { S.vtree = TL(v); return; } if (tRecall(S.vtree, v, S.mem)) return; tLay(S.vtree, q.x, q.y, q.w, q.h, VM, new Map(), []); const last = tLeaves(S.vtree).reduce((a, b) => b.w * b.h > a.w * a.h + 1 ? b : a); S.vtree = tInsert(S.vtree, v, last.k, last.w >= last.h * 1.15 ? "r" : "b"); });
     const out = new Map(), gs = []; if (S.vtree) tLay(S.vtree, q.x, q.y, q.w, q.h, VM, out, gs); S.vlay = q; return { out, gs }; };
   C.tileSection = () => { glStop(); tileNow(); };   /* direct: gutter and edge drags, Tidy, the first layout */
   const tileNow = () => {
@@ -4971,7 +4975,7 @@
     dMsgs.addEventListener("pointermove", ev => { if (!dg) return; dg.far = Math.hypot(ev.clientX - dg.x, ev.clientY - dg.y) > 24; if (ghost.parentNode !== document.body) document.body.appendChild(ghost); if (!ghost.firstChild) { ghost.innerHTML = "<i></i><span></span>"; ghost.lastChild.textContent = (dg.mine ? dg.m.dataset.text || dg.m.textContent : replyText(dg.m)).trim().slice(0, 120); ghost.classList.toggle("note", !dg.mine); }   /* a small window-shaped blob with the message in it, not a line of instructions */
       ghost.classList.toggle("show", dg.far); dg.m.classList.toggle("cdrag", dg.far); ghost.style.left = ev.clientX + 12 + "px"; ghost.style.top = ev.clientY + 12 + "px"; });
     const end = ev => { if (!dg) return; const d = dg; dg = null; ghost.classList.remove("show"); ghost.remove(); ghost.replaceChildren(); d.m.classList.remove("cdrag"); if (!d.far || ev.type !== "pointerup") return;
-      if (d.mine) verOut(d.m); else { vwMake(); vwNewNote(replyText(d.m)); hideReply(d.m);   /* a View of its own: vwNewNote alone would add the note as a tab of the View last used and cover what that one shows */ say("reply moved into a note View; the line in the chat opens it again"); } };
+      if (d.mine) verOut(d.m); else { vwMake(); vwNewNote(replyText(d.m)); hideReply(d.m);   /* a View of its own */ say("reply moved into a note View; the line in the chat opens it again"); } };
     dMsgs.addEventListener("pointerup", end); dMsgs.addEventListener("pointercancel", end); }   /* capture: the row's own handler would read it as Retry */
   const ract = document.createElement("div"); ract.className = "mact ract";
   ract.innerHTML = `<button type="button" data-a="copy" title="Copy" aria-label="Copy">${ICON.copy}</button><button type="button" data-a="hide" title="Hide this reply (one line; click it to open)" aria-label="Hide this reply">${HIDE_I}</button><button type="button" data-a="edit" title="Edit what is shown (Claude keeps the original)" aria-label="Edit this reply">${ICON.edit}</button><button type="button" data-a="branch" title="Branch from this message" aria-label="Branch from this message">${BR_ICON}</button>`;
