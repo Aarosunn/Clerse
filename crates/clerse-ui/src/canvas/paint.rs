@@ -235,20 +235,18 @@ fn paint_lines(
             .map(|p| point(px(ox + p.x * z), px(oy + p.y * z)))
             .collect();
         let viewer = j.kind == LinkKind::ViewLinked;
-        // View lines (V010 §4 look): linked solid, unlinked dotted, the chain's preview dashed.
+        // View lines (V010 §4 look): linked solid, unlinked dotted.
         let dash = match j.kind {
             LinkKind::Attachment => Some(VIEW_DOT),
-            LinkKind::Preview => Some(VIEW_DASH),
             _ => None,
         };
         let (w, c) = match j.kind {
             LinkKind::Attachment => (VIEWER_LINK_WIDTH, VIEW_LINK_OFF),
             LinkKind::ViewLinked => (VIEWER_LINK_WIDTH, VIEW_LINK_ON),
-            LinkKind::Preview => (VIEWER_LINK_WIDTH, VIEW_LINK_PREVIEW),
             LinkKind::Branch => (LINE_BRANCH_WIDTH, LINE_BRANCH),
         };
         let c = if j.dim {
-            color(c).opacity(DIM_LINE_OPACITY)
+            color(c).opacity(STAGE_OPACITY)
         } else {
             color(c)
         };
@@ -397,6 +395,8 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
     } = world;
     let visible = camera.visible(screen);
 
+    // The focus stage fades every section box with its Views window (UX `.focus-stage .psection`).
+    let stage = if scene.focus { STAGE_OPACITY } else { 1. };
     let sections = scene.sections.iter().map(|s| match &s.tiled {
         // A chat's section: its outline and folder tab, its edges and gutters (canvas::drag).
         // While it glides it is drawn where the glide is, without its gutters.
@@ -412,16 +412,28 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                 .collect();
             let (id, on) = (s.id, on_section.clone());
             at(rect)
+                .opacity(stage)
                 .child(
                     ui::section_frame(s.label.clone(), t.state, (rect.w, rect.h))
                         .gutters(gutters)
+                        .map(|f| {
+                            let renamed =
+                                (views.section_field).take_if(|(chat, ..)| *chat == t.chat);
+                            match renamed {
+                                Some((_, field, width)) => f.title_field(field, width),
+                                None => f,
+                            }
+                        })
                         .folded(t.folded)
                         .on_down(move |hit, e, w, cx| on(id, hit, e, w, cx)),
                 )
-                .children(
-                    (t.views.as_ref())
-                        .map(|v| crate::views::window::element(v, s.rect, &mut views)),
-                )
+                .children((t.views.as_ref()).map(|v| {
+                    let accent = scene
+                        .windows
+                        .iter()
+                        .any(|w| w.section == Some(s.id) && !w.clay);
+                    crate::views::window::element(v, s.rect, accent, &mut views)
+                }))
                 .into_any_element()
         }
         None => {
@@ -432,6 +444,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                 ..s.rect
             };
             at(r)
+                .opacity(stage)
                 .child(
                     ui::section_with_detail(
                         &s.label,

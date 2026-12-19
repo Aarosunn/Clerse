@@ -161,6 +161,17 @@ fn the_views_window_plus_makes_a_linked_note_that_tiles_in_and_takes_the_keys(
     );
 }
 
+/// Ask the selected chat for its one progress card, as `tool_click` does for a `TodoWrite` row.
+fn add_progress(t: &mut Workbench, cx: &mut gpui::Context<Workbench>) {
+    let l = t.live_mut().expect("live");
+    let node = l.model.live_selected().expect("a selected chat");
+    let (calls, view) = crate::viewer::open_progress(&l.model, node);
+    l.ui.view_sel = view.or(l.ui.view_sel);
+    l.send_all(calls);
+    l.dirty = true;
+    cx.notify();
+}
+
 /// V010 §4: a chat's progress card (its drawer row went in C2a; C25u reaches it from the chat)
 /// makes the chat's one progress card; its own items tick by click.
 #[gpui::test]
@@ -168,7 +179,7 @@ fn the_progress_card_is_made_for_the_chat_and_its_items_tick_by_click(cx: &mut T
     let (wb, cx) = open_live(cx);
     wb.update(cx, |t, _| t.live_mut().unwrap().model.select(Some(2)));
     sent(&wb, cx);
-    wb.update(cx, |t, cx| t.add_progress(cx));
+    wb.update(cx, add_progress);
     let calls = sent(&wb, cx);
     let Some(Call::ViewCreate { item, .. }) = calls.first() else {
         panic!("{calls:?}")
@@ -195,7 +206,7 @@ fn typing_a_step_in_the_progress_card_adds_it_keeps_focus_and_clicking_ticks(
     let (wb, cx) = open_live(cx);
     wb.update(cx, |t, _| t.live_mut().unwrap().model.select(Some(2)));
     sent(&wb, cx);
-    wb.update(cx, |t, cx| t.add_progress(cx));
+    wb.update(cx, add_progress);
     let calls = sent(&wb, cx);
     let Some(Call::ViewCreate { item, .. }) = calls.first() else {
         panic!("{calls:?}")

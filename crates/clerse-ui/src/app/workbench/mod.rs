@@ -79,6 +79,8 @@ const ADD_ROWS: [ui::DrawerRow; 2] = [
 /// An open rename field: the rules (`Rename`), the text input, and the blur watch that saves it.
 pub(crate) struct RenameField {
     pub(crate) r: Rename,
+    /// The chat whose section tab holds the field; `None`: it is in its window.
+    pub(crate) section: Option<NodeId>,
     pub(crate) key: crate::derive::TitleKey,
     pub(crate) input: Entity<TextInput>,
     _subs: [gpui::Subscription; 2],
@@ -109,6 +111,8 @@ pub struct Workbench {
     keys_fixture: bool,
     /// The Hub showed on the last frame, and how many times it has closed: the rail's logo turns
     /// into place each time (index.html `logoTurn`).
+    /// The Hub / sheet is fading out over `HUB_FADE_OUT_MS` (140 ms, S7) after returning to Canvas.
+    pub(crate) menu_leaving: bool,
     menu_was_shown: bool,
     pub(crate) logo_turn: u64,
     /// The rename field of a branch or Viewer tab, while one is open.
@@ -190,7 +194,7 @@ pub struct Workbench {
     pub(crate) glide: Option<Glide>,
     /// The selected chat's section whose tiles came or went: the camera fits it on the next
     /// frame (UX page `camFit` after a refit), when the canvas size is known.
-    pub(crate) section_fit: Option<Rect>,
+    pub(crate) section_fit: Option<(Rect, bool)>,
     /// Sections whose tiles move by themselves, and a lifted chat (`canvas::motion`).
     pub(crate) motion: crate::canvas::motion::Motion,
     /// The cursor's dot stream on the canvas grid (`stream`); empty and idle at rest.
@@ -308,7 +312,7 @@ impl Workbench {
 
     /// Show the launch splash (live mode starts with it).
     pub fn show_splash(&mut self, cx: &mut Context<Self>) {
-        self.splash = Some(Splash::new());
+        self.splash = Some(Splash::new(cx.background_executor().now()));
         let wb = cx.entity().downgrade();
         self.splash_keys = Some(cx.intercept_keystrokes(move |_, _, cx| {
             wb.update(cx, |t, cx| {
@@ -457,6 +461,7 @@ impl Workbench {
             add_leaving: false,
             views_menu: None,
             keys_fixture: false,
+            menu_leaving: false,
             menu_was_shown: false,
             logo_turn: 0,
             refocus_input: false,
@@ -576,17 +581,56 @@ impl Render for Workbench {
             None => (false, self.keys_fixture),
         };
         let menu_shown = self.view() == View::Menu;
-        if self.menu_was_shown && !menu_shown {
+        if menu_shown {
+            self.menu_leaving = false;
+        } else if self.menu_was_shown {
             self.logo_turn += 1;
+            let fade_out = motion::hub_fade_out();
+            if !fade_out.is_zero() && self.menu_view.is_some() {
+                self.menu_leaving = true;
+                let turn = self.logo_turn;
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(fade_out + std::time::Duration::from_millis(20))
+                        .await;
+                    this.update(cx, |t, cx| {
+                        if t.menu_leaving && t.logo_turn == turn {
+                            t.menu_leaving = false;
+                            if let Some(v) = &t.menu_view {
+                                v.update(cx, |m, _| m.leave());
+                            }
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                })
+                .detach();
+            }
         }
         self.menu_was_shown = menu_shown;
         let content = self.canvas_frame(window, cx);
-        let menu = (self.view() == View::Menu).then(|| self.menu(window, cx));
-        if menu.is_none()
-            && let Some(v) = &self.menu_view
-        {
-            v.update(cx, |m, _| m.leave());
-        }
+        let menu = if menu_shown {
+            Some(self.menu(window, cx))
+        } else {
+            if let Some(v) = &self.menu_view {
+                v.update(cx, |m, _| m.leave());
+            }
+            self.menu_leaving.then(|| {
+                motion::animate_eased(
+                    div()
+                        .debug_selector(|| "menu-fade-out".into())
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .bg(color(clerse_theme::tokens::MENU_APP)),
+                    ("menu-fade-out", self.logo_turn as usize),
+                    motion::hub_fade_out(),
+                    motion::ease_hub_out,
+                    |d, t| d.opacity(1. - t),
+                )
+            })
+        };
         let win_h = size_f(window.viewport_size()).1;
         let splash = self.splash_overlay(window, cx);
         // A held head or handle keeps its cursor wherever the pointer goes, on the canvas only.
@@ -620,7 +664,7 @@ impl Render for Workbench {
                 if self.controls.open.is_some() || self.add_open || self.switcher.is_some() || help
                 {
                     POPOVER
-                } else if menu.is_some() {
+                } else if menu_shown {
                     "Menu"
                 } else {
                     CONTEXT

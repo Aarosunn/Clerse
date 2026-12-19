@@ -14,8 +14,6 @@ use gpui::{
 use std::rc::Rc;
 
 pub type RingHandler = Rc<dyn Fn(&mut Window, &mut App)>;
-/// Hears the pointer enter (`true`) and leave an element.
-pub type HoverHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 /// A small square glyph button (the btw panel's clock and x, `.cside-x`): grey, raised on hover
 /// and while `lit` (the clock with the history list open).
@@ -135,14 +133,6 @@ pub fn fan_hit(side: Side, anchor: Point<f32>, p: Point<f32>) -> bool {
     };
     let dy = p.y - anchor.y;
     dx >= 0. && dx * dx + dy * dy <= FAN_HIT_R * FAN_HIT_R
-}
-
-/// The fan button under `p`, if any (each is a `FAN_BUTTON` disc).
-pub fn fan_item_at(side: Side, anchor: Point<f32>, n: usize, p: Point<f32>) -> Option<usize> {
-    let r = FAN_BUTTON / 2.;
-    fan_item_centres(side, anchor, n)
-        .iter()
-        .position(|c| (p.x - c.x).powi(2) + (p.y - c.y).powi(2) <= r * r)
 }
 
 /// How long the fan's open (or closing) motion runs for `n` items, ms.
@@ -401,17 +391,6 @@ mod tests {
         );
         assert!(fan_hit(Side::Left, a, point(0., 200.)));
         assert!(!fan_hit(Side::Left, a, point(101., 200.)));
-    }
-
-    #[test]
-    fn a_button_is_hit_within_its_36_px_disc() {
-        let a = point(0., 0.);
-        assert_eq!(fan_item_at(Side::Right, a, 2, point(55., -49.5)), Some(0));
-        assert_eq!(
-            fan_item_at(Side::Right, a, 2, point(55., 49.5 + 17.9)),
-            Some(1)
-        );
-        assert_eq!(fan_item_at(Side::Right, a, 2, point(55., 0.)), None);
     }
 
     #[test]

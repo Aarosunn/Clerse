@@ -17,6 +17,28 @@ fn follow_target(l: &Live, win: WinId, rect: Rect) -> Target {
     }
 }
 
+impl Live {
+    /// A chat was just made: its section goes under the others and is stored there, so it stays
+    /// put (`section::below`). Its box there; `None` when it already has a stored place (a chat
+    /// reopened) or is the only one.
+    fn place_new_chat(&mut self, new: &section::Drawn, all: &[section::Drawn]) -> Option<Rect> {
+        let saved = &self.model.layout.as_ref()?.sections;
+        if saved.iter().any(|s| s.root == new.layout.root) {
+            return None;
+        }
+        let others: Vec<_> = (saved.iter().cloned())
+            .chain(all.iter().map(|s| s.layout.clone()))
+            .collect();
+        let at = section::below(&new.layout, &others)?;
+        let frame = section::frame(&at);
+        // Nothing was there before it: no undo step, and no earlier place to keep.
+        let calls = self.model.arrange(&[], &[at], None);
+        self.send_all(calls);
+        self.dirty = true;
+        Some(frame)
+    }
+}
+
 impl Workbench {
     /// Camera, wheel, drag and the canvas toggles act only while the canvas is shown, so its
     /// pan, zoom and parked windows are as they were after a round trip through the menu.
@@ -59,9 +81,17 @@ impl Workbench {
             .and_then(|w| w.section);
         let now = (d.sections.iter()).find(|s| Some(s.id) == selected);
         if l.canvas_shown
-            && let Some(f) = now.and_then(|s| section::refitted(&l.sections, s))
+            && let Some(s) = now
         {
-            self.section_fit = Some(f);
+            // A chat came or went: keep the zoom. A tile did: fit anew.
+            if let Some(f) = section::chats_changed(&l.sections, &d.sections, s) {
+                // Only a chat that just appeared is placed: closing one moves no other.
+                let new = !l.sections.iter().any(|w| w.layout.root == s.layout.root);
+                let placed = new.then(|| l.place_new_chat(s, &d.sections)).flatten();
+                self.section_fit = Some((placed.unwrap_or(f), true));
+            } else if let Some(f) = section::refitted(&l.sections, s) {
+                self.section_fit = Some((f, false));
+            }
         }
         l.canvas_shown = l.model.layout.is_some();
         // A section that changed by itself glides there (`canvas::motion`).
@@ -280,13 +310,15 @@ impl Workbench {
         let mut composer_win = None;
         let mut placeholder = None;
         for w in &self.scene.windows {
-            if let Body::Thread {
-                composer: Composer::Full { placeholder: p, .. },
-                ..
-            } = &w.body
+            if Some(w.id) == self.scene.selected
+                && let Body::Thread {
+                    composer: Composer::Full { placeholder: p, .. },
+                    ..
+                } = &w.body
             {
                 composer_win = Some(w.id);
                 placeholder = Some(p.clone());
+                break;
             }
         }
         if let Some(p) = placeholder {
@@ -333,7 +365,7 @@ impl Workbench {
             let rename = self
                 .renaming
                 .as_ref()
-                .filter(|f| f.r.win == id)
+                .filter(|f| f.r.win == id && f.section.is_none())
                 .map(|f| f.input.clone());
             let msg_edit = (self.msg_edit.as_ref())
                 .filter(|e| e.win() == id)

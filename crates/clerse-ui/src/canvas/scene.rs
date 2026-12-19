@@ -114,11 +114,13 @@ pub struct Section {
 /// What a chat's section shows besides its windows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tiled {
+    /// The chat's root node.
+    pub chat: clerse_protocol::NodeId,
     pub state: clerse_theme::components::SectionState,
     /// The room between its tiles, each a handle.
     pub gutters: Vec<crate::canvas::section::Gutter>,
-    /// Its Views window, when it has one (`views_column`).
-    pub views: Option<crate::canvas::views_column::ViewsWin>,
+    /// Its Views window, when it has one (`views_window`).
+    pub views: Option<crate::canvas::views_window::ViewsWin>,
     /// Folded to its tab: a strip with no tiles, edges or gutters.
     pub folded: bool,
     /// Where a held tile or chat would land: the see-through landing box.
@@ -132,6 +134,13 @@ pub struct Rect {
     pub y: f32,
     pub w: f32,
     pub h: f32,
+}
+
+impl Rect {
+    /// Whether point `(x, y)` is in the box, edges included.
+    pub fn contains(&self, (x, y): (f32, f32)) -> bool {
+        x >= self.x && x <= self.x + self.w && y >= self.y && y <= self.y + self.h
+    }
 }
 
 /// A folder-shaped window.
@@ -156,6 +165,8 @@ pub struct Win {
     pub stack: Option<StackId>,
     /// Drawn faded (focus stage: everything except the centred window).
     pub dimmed: bool,
+    /// A window of a chat other than the selected one: recoloured to clay.
+    pub clay: bool,
     /// The body starts scrolled to its end (a thread shown mid-conversation).
     pub scroll_end: bool,
     /// The selected View (the one clicked last): its tab is drawn a step lighter. The chat
@@ -419,6 +430,8 @@ impl From<std::sync::Arc<[u8]>> for ImageBytes {
 #[derive(Debug, Clone, PartialEq)]
 pub struct DiffLine {
     pub number: u32,
+    /// A context line's number in the new file, where it differs from `number` (the old one).
+    pub new_number: Option<u32>,
     pub text: String,
     pub kind: DiffKind,
 }
@@ -455,6 +468,8 @@ pub enum DiffKind {
     Added,
     Removed,
     Context,
+    /// The "n unchanged lines" row between two hunks; only `text` is shown.
+    Gap,
 }
 
 /// One entry in a thread.
@@ -490,10 +505,6 @@ pub enum Item {
     Failed(String),
     /// An inline approval card.
     Permission(PermissionCard),
-    /// A `/clear` boundary (ADR 0015): the messages above it are older and stay visible; the
-    /// next one starts a fresh session. `fresh`: nothing was sent since the clear, so this is
-    /// the window's last row.
-    Cleared { fresh: bool },
 }
 
 impl Item {
@@ -659,8 +670,6 @@ pub enum LinkKind {
     /// A View linked to a chat or branch (V010 §4): solid; its tabs go with the next message
     /// there. An unlinked View's line to where it was made is `Attachment`, drawn dotted.
     ViewLinked,
-    /// The chain's hover preview: where a click would link the View (dashed).
-    Preview,
 }
 
 /// A connection line from a message to a window.
@@ -716,19 +725,6 @@ impl Scene {
             }
         }
         for w in &self.windows {
-            let full = matches!(
-                w.body,
-                Body::Thread {
-                    composer: Composer::Full { .. },
-                    ..
-                }
-            );
-            if full != (self.selected == Some(w.id)) {
-                return Err(format!(
-                    "window {}: Full composer must match selection",
-                    w.id
-                ));
-            }
             if let Body::Thread { items, .. } = &w.body {
                 for it in items {
                     if let Item::Assistant { attachments, .. } = it {

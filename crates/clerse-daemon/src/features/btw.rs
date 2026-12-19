@@ -441,13 +441,15 @@ pub(crate) async fn run_one_shot(
     let mut sink = OneShotSink::default();
     let started = now_ms();
     let mut outcome = run_aside_attempt(
-        app,
-        cmd,
-        bin,
-        text,
-        cost_base,
-        None,
-        retry.is_some(),
+        AsideAttempt {
+            app,
+            cmd,
+            bin,
+            text,
+            cost_base,
+            cancel: None,
+            can_retry: retry.is_some(),
+        },
         &mut sink,
     )
     .await;
@@ -457,7 +459,16 @@ pub(crate) async fn run_one_shot(
         sink = OneShotSink::default();
         cost_base = 0.0;
         outcome = run_aside_attempt(
-            app, retry_cmd, bin, retry_text, cost_base, None, false, &mut sink,
+            AsideAttempt {
+                app,
+                cmd: retry_cmd,
+                bin,
+                text: retry_text,
+                cost_base,
+                cancel: None,
+                can_retry: false,
+            },
+            &mut sink,
         )
         .await;
     }
@@ -547,23 +558,32 @@ async fn wait_cancel(cancel: Option<&Notify>) {
     }
 }
 
+struct AsideAttempt<'a> {
+    app: &'a Arc<App>,
+    cmd: tokio::process::Command,
+    bin: &'a Path,
+    text: String,
+    cost_base: f64,
+    cancel: Option<&'a Notify>,
+    can_retry: bool,
+}
+
 /// Shared process runner for one-shot aside commands (`aside.ask` and `chat.describe`):
 /// spawns the CLI in its own process group, sends one user JSON line, streams stdout until
 /// `result`/timeout/cancel/EOF, denies every control request immediately, records rate limits,
 /// kills the process group, and returns either `ResumeMiss` (for a single text-replay retry)
 /// or the final `AttemptData`.
-#[allow(clippy::too_many_arguments)]
 async fn run_aside_attempt(
-    app: &Arc<App>,
-    mut cmd: tokio::process::Command,
-    bin: &Path,
-    text: String,
-    cost_base: f64,
-    cancel: Option<&Notify>,
-    can_retry: bool,
+    mut attempt: AsideAttempt<'_>,
     sink: &mut impl AsideSink,
 ) -> AttemptOutcome {
-    let mut child = match cmd.spawn() {
+    let app = attempt.app;
+    let bin = attempt.bin;
+    let text = attempt.text;
+    let cost_base = attempt.cost_base;
+    let cancel = attempt.cancel;
+    let can_retry = attempt.can_retry;
+    let mut child = match attempt.cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
             return AttemptOutcome::Done(AttemptData {
@@ -657,6 +677,7 @@ async fn run_aside_attempt(
                             tool_use_id,
                             content,
                             is_error,
+                            patch: _,
                         } => sink.on_tool_result(&tool_use_id, content, is_error),
                         // No approval is ever given to an aside: nothing reaches the bridge.
                         CliEvent::CanUseTool(a) => {
@@ -895,13 +916,15 @@ impl Run {
                 aside: &mut self.aside,
             };
             run_aside_attempt(
-                &self.app,
-                cmd,
-                bin,
-                text,
-                self.cost_base,
-                Some(&self.cancel),
-                can_retry,
+                AsideAttempt {
+                    app: &self.app,
+                    cmd,
+                    bin,
+                    text,
+                    cost_base: self.cost_base,
+                    cancel: Some(&self.cancel),
+                    can_retry,
+                },
                 &mut sink,
             )
             .await

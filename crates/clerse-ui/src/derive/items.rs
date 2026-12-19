@@ -28,6 +28,7 @@ pub(crate) fn unified(old: &str, new: &str) -> Vec<DiffLine> {
         s.lines()
             .enumerate()
             .map(|(i, l)| DiffLine {
+                new_number: None,
                 number: i as u32 + 1,
                 text: l.to_string(),
                 kind,
@@ -37,6 +38,49 @@ pub(crate) fn unified(old: &str, new: &str) -> Vec<DiffLine> {
     let mut v = rows(old, DiffKind::Removed);
     v.extend(rows(new, DiffKind::Added));
     v
+}
+
+/// An edit's rows from the CLI's patch: each hunk's lines under their numbers in the file, with
+/// the unchanged stretch before it counted (UX page `renderDiff`).
+fn patch_rows(patch: &[clerse_protocol::PatchHunk]) -> Vec<DiffLine> {
+    let mut rows = vec![];
+    // The first old line not yet shown or counted.
+    let mut next = 1;
+    for h in patch {
+        let gap = h.old_start.saturating_sub(next);
+        if gap > 0 {
+            let s = if gap > 1 { "s" } else { "" };
+            rows.push(DiffLine {
+                number: 0,
+                new_number: None,
+                text: format!("\u{22ef} {gap} unchanged line{s}"),
+                kind: DiffKind::Gap,
+            });
+        }
+        let (mut old, mut new) = (h.old_start, h.new_start);
+        for line in &h.lines {
+            let mut chars = line.chars();
+            let mark = chars.next();
+            let text = chars.as_str().to_string();
+            let (number, new_number, kind) = match mark {
+                Some(' ') => (old, Some(new), DiffKind::Context),
+                Some('-') => (old, None, DiffKind::Removed),
+                Some('+') => (new, None, DiffKind::Added),
+                // `\ No newline at end of file`.
+                _ => continue,
+            };
+            old += u32::from(kind != DiffKind::Added);
+            new += u32::from(kind != DiffKind::Removed);
+            rows.push(DiffLine {
+                number,
+                new_number,
+                text,
+                kind,
+            });
+        }
+        next = old;
+    }
+    rows
 }
 
 /// `turn.cancel` ends the turn as an error whose typed end reason is `cancelled`.
@@ -107,15 +151,12 @@ pub(super) fn card(
         };
     }
     let (title, command) = match req.tool_name.as_str() {
-        "Bash" => (
-            "Allow Claude to run this command?".into(),
-            str_of(&req.input, "command"),
-        ),
+        "Bash" => ("Claude wants to run".into(), str_of(&req.input, "command")),
         "Edit" | "Write" | "MultiEdit" => (
-            "Allow Claude to edit this file?".into(),
+            "Claude wants to edit".into(),
             str_of(&req.input, "file_path"),
         ),
-        t => (format!("Allow Claude to use {t}?"), String::new()),
+        t => (format!("Claude wants to use {t}"), String::new()),
     };
     let command = if command.is_empty() {
         serde_json::to_string(&req.input).unwrap_or_default()
@@ -493,6 +534,7 @@ pub(crate) fn attachment_window(id: WinId, t: &ToolCall, rect: Rect) -> Win {
             let (old, new) = edit_strings(t);
             let path = str_of(&t.input, "file_path");
             let hunks = match t.name.as_str() {
+                _ if !t.patch.is_empty() => t.patch.len(),
                 "MultiEdit" => t
                     .input
                     .get("edits")
@@ -513,8 +555,12 @@ pub(crate) fn attachment_window(id: WinId, t: &ToolCall, rect: Rect) -> Win {
             (
                 file_name(&path),
                 Body::Unified {
-                    rows: unified(&old, &new),
-                    new_file: t.name == "Write",
+                    rows: if t.patch.is_empty() {
+                        unified(&old, &new)
+                    } else {
+                        patch_rows(&t.patch)
+                    },
+                    new_file: t.name == "Write" && t.patch.is_empty(),
                     hunks,
                     path,
                     banner,
@@ -557,6 +603,7 @@ pub(crate) fn attachment_window(id: WinId, t: &ToolCall, rect: Rect) -> Win {
         folded: false,
         stack: None,
         dimmed: false,
+        clay: false,
         scroll_end: false,
         picked: false,
         linked: false,
@@ -708,15 +755,6 @@ pub(crate) fn title_of(prompt: &str) -> String {
     }
 }
 
-/// Other window titles that also edited `path` (M55: warn only, never block).
-pub fn also_edited_in(
-    edits_by_win: &[(WinId, String, BTreeSet<String>)],
-    win: WinId,
-    path: &str,
-) -> Option<String> {
-    also_edited_by(edits_by_win, win, path).map(|a| format!("also edited in {}", a.name))
-}
-
 /// The first other window that edited `path`.
 fn also_edited_by(
     edits_by_win: &[(WinId, String, BTreeSet<String>)],
@@ -853,6 +891,7 @@ mod group2_tests {
     #[test]
     fn rejection_label_names_denied_and_timed_out() {
         let make = |outcome| ToolCall {
+            patch: vec![],
             id: "t".into(),
             name: "Bash".into(),
             input: serde_json::json!({}),
@@ -895,6 +934,7 @@ mod group2_tests {
             created_at: 0,
         };
         let t = ToolCall {
+            patch: vec![],
             id: "t1".into(),
             name: "Bash".into(),
             input: serde_json::json!({"command": "sleep 5"}),
@@ -924,6 +964,7 @@ mod group2_tests {
             folded: false,
             stack: None,
             dimmed: false,
+            clay: false,
             scroll_end: false,
             picked: false,
             linked: false,
@@ -1026,23 +1067,9 @@ mod group2_tests {
     }
 
     #[test]
-    fn also_edited_in_warns_about_other_window_only() {
-        let main_paths: BTreeSet<String> = ["src/a.rs".into()].into();
-        let br_paths: BTreeSet<String> = ["src/a.rs".into(), "src/b.rs".into()].into();
-        let all = vec![
-            (1, "main".to_string(), main_paths),
-            (2, "fix-tests".to_string(), br_paths),
-        ];
-        assert_eq!(
-            also_edited_in(&all, 1, "src/a.rs").as_deref(),
-            Some("also edited in fix-tests")
-        );
-        assert_eq!(also_edited_in(&all, 2, "src/b.rs"), None);
-    }
-
-    #[test]
     fn rejection_stat_distinguishes_denied_deferred_timed_out_and_replied() {
         let mk = |outcome| ToolCall {
+            patch: vec![],
             id: "t1".into(),
             name: "Bash".into(),
             input: serde_json::json!({"command": "rm -rf /tmp/x"}),
@@ -1088,6 +1115,7 @@ mod group2_tests {
             status: NodeStatus::Done,
             content: clerse_protocol::NodeContent {
                 tools: vec![ToolCall {
+                    patch: vec![],
                     id: "q1".into(),
                     name: "AskUserQuestion".into(),
                     input: serde_json::json!({"questions": []}),
@@ -1125,5 +1153,38 @@ mod group2_tests {
             }
             other => panic!("expected Tool row, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_patch_numbers_its_rows_from_the_file_and_counts_what_it_skips() {
+        let hunk = |old_start, new_start, lines: &[&str]| clerse_protocol::PatchHunk {
+            old_start,
+            new_start,
+            lines: lines.iter().map(|l| l.to_string()).collect(),
+        };
+        let rows = patch_rows(&[
+            hunk(
+                2,
+                2,
+                &[" a", "-b", "+c", "+d", "\\ No newline at end of file"],
+            ),
+            hunk(20, 21, &["-e"]),
+        ]);
+        let got: Vec<_> = (rows.iter())
+            .map(|r| (r.number, r.new_number, r.kind, r.text.as_str()))
+            .collect();
+        use DiffKind::*;
+        assert_eq!(
+            got,
+            [
+                (0, None, Gap, "\u{22ef} 1 unchanged line"),
+                (2, Some(2), Context, "a"),
+                (3, None, Removed, "b"),
+                (3, None, Added, "c"),
+                (4, None, Added, "d"),
+                (0, None, Gap, "\u{22ef} 16 unchanged lines"),
+                (20, None, Removed, "e"),
+            ]
+        );
     }
 }

@@ -408,6 +408,13 @@ impl Workbench {
             return;
         }
         let selected = self.scene.selected;
+        // The selection can outlive its window (its section folded): nothing to fold there.
+        if let Toggle::Park(win) = &what
+            && let Some(w) = (*win).or(selected)
+            && !self.scene.windows.iter().any(|x| x.id == w)
+        {
+            return;
+        }
         if let Toggle::Park(win) = &what
             && self.fold_refused((*win).or(selected))
         {
@@ -484,10 +491,6 @@ impl Workbench {
             WinEvent::MessageGrab(id, i, at) => self.grab_version(id, i, at, cx),
             WinEvent::Tool(id, i, c) => self.tool_click(id, i, c, cx),
             WinEvent::Grab(id, at, n) => self.grab_card(id, at, n),
-            WinEvent::CardMax(id) => {
-                self.toggle_card_max(id);
-                cx.notify();
-            }
             WinEvent::Hold(id, zone, at) => self.start_hold(id, zone, at),
             WinEvent::TabHold(id, at) => self.start_tab_hold(id, at),
             WinEvent::ResetSize(id) => self.reset_size(id, cx),

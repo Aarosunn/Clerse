@@ -8,21 +8,27 @@ worktrees: target-port-run/wt-1..4 (branches run3-1..4, target-1..4 seeded); wat
 briefs: target-port-run/run3/BRIEF.md (common, prepend to each batch brief) + target-port-run/run3/briefs/
 
 ## In flight
-(batch, account, worktree, started; briefs in target-port-run/run3/briefs/<batch>.md; agy/c2 logs in target-port-run/logs/<batch>.*)
-- L4b DONE on run3-4 (V2-V11 V14 V16 V27 V30); merge with main conflicts in 5 files: a Sonnet subagent resolves it and then builds V12 (06:06); then `gate 4`. After that: LEFT batch (brief written: target-port-run/run3/briefs/LEFT.md) on claude2 sonnet in wt-2 via run-retry, session review 1 + full suite, then phase 3.
-- lane 2 idle (session at 50% of its 5-hour window at 05:22: no new session builders before claude2/agy reset at 06:52)
-- lane 1 idle. LEFTOVERS batch (start when L2b, L3c-2, L4b have merged, any lane): C8 wire `cam_fit_keep` into glide.rs fit_section · C15 new section 120 below (layout.rs next_top uses 80) · C16 dim = clay tab #2F221E / ink #8F8076 instead of opacity 0.55 (chat/window/draw.rs) · C38 pill drag + track-click paging (needs each window's ScrollHandle) · M5 Views window name + rename field in the section tab · check `p` on a branch tile of a folded section (may dock an invisible tile) · M50/branch delete button stays (decided) · plus what L4b reports as not done
-- PHASE 3 list so far: `a_key_or_a_press_skips_the_splash` sleeps on the real clock and fails under load (fix the cause: injected clock) · L2a's `views_column` minimised flag is always false now · clerse-ui dev-deps on clerse-daemon (C33 test): check it does not break the UI/daemon guardrail (dev-dependency only)
-- lane 3 idle
-- claude2 is back at 06:52. Phases 3-5 follow the port; session review 1 at the end of phase 2.
-- session subagents have no pid file: target-port-run/logs/session-subagents.pid holds a 90-minute sleep so the watchdog does not resume a live session; empty it when they end. After a watchdog resume the subagents are gone: check each worktree's git status / log and restart the batch from its brief.
-- merge: target-port-run/run3/gate <n> "<message>" (merges main into the lane, builds, tests diff crates, merges to main)
+(batch, account, worktree, started; briefs in target-port-run/run3/briefs/<batch>.md; logs target-port-run/logs/<batch>.*; reports: jq -r .result <batch>.c2.json / jq -r .response <batch>.agy.json)
+HEADLESS since 08:00. Each resume: merge what finished, start next, end turn. Launch every job with `target-port-run/run3/launch <name> <cmd...>` (own systemd user unit; setsid/nohup children die with the turn).
+TWO ORCHESTRATOR PROCESSES EXIST: the owner's interactive terminal session (pid 9455 at 09:10) never ended; it sleeps until its E2E subagent (Sonnet, in wt-4, started 06:38, still editing scripts/e2e-fake.sh at 09:09) reports. IF YOU ARE THAT INTERACTIVE SESSION: the headless watchdog resumes own the run now. Do only this: if the E2E subagent finished with a clean wt-4, run `target-port-run/run3/gate 4 "merge(run3): E2E ..."` (the gate holds a lock), add one line under Merged, end your turn. Start nothing else.
+- E2E: the interactive session's Sonnet subagent, wt-4 (the claude2 E2E builder of 08:22 saw it and stood down; its report says typing + Enter DOES send in the live app; the first failure was script timing; possible product bug: a second `u` after a gutter drag did nothing: must be checked). Headless side: when wt-4 is clean and ahead of main and unit port-e2e-fix is gone, run `gate 4`. If wt-4 is still dirty with no file change for 30+ minutes, the subagent is dead: relaunch the E2E brief on claude2 (run-retry c2 E2E2 sonnet briefs/E2E.md wt-4).
+- full suite p3 on main 8c58104, 09:52: `fullsuite p3`, log target-port-run/logs/full-p3.log (markers FMT_OK CLIPPY_OK NEXTEST_OK DOC_OK E2E_OK FULL_END; E2E is expected to fail until the E2E batch merges)
+- OPT (phase 4), claude2 opus, wt-2, 09:52: brief briefs/OPT.md; baseline in target-port-run/run3/perf/baseline.{json,txt}. Then `gate 2`, then `target-port-run/run3/launch perf target-port-run/run3/perfrun after` (wt-1 synced, idle) and fullsuite p4.
+- REAL (phase 5), agy neon drives, real claude = claude2 via target-port-run/bin/real-claude, wt-3, 10:00: 24 socket scenarios, results in target-port-run/run3/real/results.md, ledger rows. Started beside OPT to save time; after OPT merges, re-run it once on the optimised build (scripts/real-run3.py). Then `gate 3`.
+- NEXT, in order: gate OPT (+ E2E) -> perfrun after + fullsuite p4 -> phase 5 real tests (write brief REAL: daemon with CLERSE_CLAUDE_BIN=target-port-run/bin/real-claude, haiku, every parity workflow, ledger rows in docs/status/cost-ledger.csv; claude2 builder drives it) -> phase 6 report (docs/status/overnight-run-report.md), sheet refresh, docs/plans/component-map.md names (views_panel.rs was split, divider_row renamed), PROGRESS.md run record, status DONE, `systemctl --user stop run-watchdog.timer`.
+- merge: target-port-run/run3/gate <n> "<message>". A splash-test flake under load = rerun the gate.
 
 ## Merged
 (batch, commit, rows)
 - parity list: docs/plans/parity.md, 204 rows (61 done, 46 part, 38 part?, 48 missing, 11 differs)
 - L1a (Neon), e08e82d, P7 P8 P9 P10 P12 P13 P14 P15 P18. Gate: 1426 passed, 13 skipped.
 - L3a (Helium), 2e2846a, M14 M16 M18 M19 M24(row only) M34 M35 M37(part) M40 M46; left helpers without wiring for M9 M36 M38 M60 M61 M63 M68 M70 (redone in L3b). Gate: 1085 passed.
+- CLEAN-ui (claude2 Sonnet), 8c58104: dead code out, renames (views_window, window_moves, loose card, drag_ghost), file splits, splash test on an injected clock. Gate: 1167 passed.
+- FIX (Neon), c9209e4: 18 sheet mismatches fixed (sheet now 39 matches, 0 mismatches), S7 fade out, C38. Gate: 1175 passed.
+- CLEAN-daemon (Neon), eebe2a3: PROTOCOL.md exact, ADRs, old-database upgrade test, dead code. Gate: 1523 passed, 13 skipped.
+- LEFT (claude2 Sonnet), 4429aef: C8 C9 C11 C15 C16 C38(part) M5 V21 (ToolCall.patch) V24 V27, parity.md statuses. Gate: 1522 passed, 13 skipped.
+- SHEET (Neon): target-port-run/run3/sheet/index.html, 57 app shots + UX shots, 15 mismatches listed.
+- L4b (Opus; merge + V12 by Sonnet), db57038: V2-V12 V14 V16 V27 V30; duplicate landing box removed. Lane workspace run: 1616 passed. Gate: 1165 passed.
 - L3c-2 (Sonnet), 12a60ad: M20 M21 M22 M23 M32 M47 M51 M52 M55 M69; M5 part. Gate: 1153 passed (one earlier run failed on the splash flake under load).
 - L2b (Opus), 902ae98: C17-C19 motion, C22, C26, C32, C33 (real restart test), C34, C35. Workspace run in the lane: 1580 passed, 13 skipped. Open call for review: branch tiles keep the delete button (page hides it; decided call keeps close-branch).
 - L2c (Neon then Sonnet), 6ae4bf3: C1 C4 C5 C6 C12 C13 C14 S4 done, C7 equal, C8 and C38 part. Gate: 1112 passed.
@@ -54,6 +60,15 @@ briefs: target-port-run/run3/BRIEF.md (common, prepend to each batch brief) + ta
 
 ## Numbers
 (baseline and after: memory, frame time, start-up)
+BASELINE (c9209e4, release, median of 3, scripts/perf.sh; frame_ms = time inside Workbench::render):
+| scenario | UI RSS MB | daemon RSS MB | frame p50 / p95 ms | start-up ms |
+|---|---|---|---|---|
+| idle | 285 | 11.5 | 0.18 / 0.26 | 743 |
+| long-chat | 336 | - | 0.12 / 0.17 | 673 |
+| tiles-20 | 303 | - | 0.41 / 0.52 | 649 |
+| stream | 305 | 13.2 | 0.14 / 0.25 | 650 |
+| drag | 287 | - | 0.15 / 0.21 | 648 |
+Targets: UI RSS one fifth (about 57-67 MB), 2.5x faster (frame and start-up).
 
 ## Spend
 (real-test spend by account; account usage readings)

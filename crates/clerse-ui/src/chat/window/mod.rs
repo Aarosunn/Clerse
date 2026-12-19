@@ -11,8 +11,7 @@ use std::{
 use clerse_theme::{
     Icon,
     components::{
-        self as ui, AttachKind, ButtonKind, ComposerHit, DotState, FullComposer, Pill, StackTab,
-        TabLead,
+        self as ui, AttachKind, ComposerHit, DotState, FullComposer, Pill, StackTab, TabLead,
     },
     tokens::*,
 };
@@ -176,8 +175,6 @@ pub enum WinEvent {
     Grab(WinId, gpui::Point<gpui::Pixels>, usize),
     /// A Viewer's `-` (fold it to tab + base), or a click on its folded tab (restore).
     Minimise(WinId),
-    /// A tiled card's arrows: it fills its Views window, and back (UX `vwMaxToggle`).
-    CardMax(WinId),
     /// A double click on a branch or Viewer window's title text: open its rename field.
     Rename(WinId),
     /// The Choose button of an empty image or file card: pick the file that fills it.
@@ -275,6 +272,8 @@ pub struct ThreadWindow {
     pub expanded: Option<crate::canvas::scene::Rect>,
     /// Tiled in its chat's section (`WinView::tile`).
     pub tile: bool,
+    /// The canvas is in the focus stage (`WinView::staged`).
+    pub staged: bool,
     /// Status line on the full composer's mode row (live mode): text, is-error.
     pub status: Option<(String, bool)>,
     /// UI-only composer state (model label, open popover); full composer only.
@@ -285,6 +284,11 @@ pub struct ThreadWindow {
     pub queue: Vec<String>,
     on_event: EventHandler,
     pub scroll: ScrollHandle,
+    /// The floating vertical and horizontal scrollbars beside the window (`bar`, C38).
+    pill: bar::PillBar,
+    pill_h: bar::PillBar,
+    /// Whether the floating top-right plan pill dropdown is expanded (M41).
+    plan_open: bool,
     anchors: Anchors,
     /// Streaming windows stick to the bottom until the user scrolls them.
     pub follow_tail: bool,
@@ -409,6 +413,10 @@ impl ThreadWindow {
             self.expanded = v.expanded;
             changed = true;
         }
+        if self.staged != v.staged {
+            self.staged = v.staged;
+            changed = true;
+        }
         if self.tile != v.tile {
             self.tile = v.tile;
             changed = true;
@@ -511,12 +519,16 @@ impl ThreadWindow {
             closed: vec![],
             expanded: None,
             tile: false,
+            staged: false,
             status: None,
             composer_ui: None,
             turn_times: vec![],
             queue: vec![],
             on_event,
             scroll: ScrollHandle::new(),
+            pill: Default::default(),
+            pill_h: Default::default(),
+            plan_open: false,
             anchors,
             follow_tail,
             laid_out_zoom: 0.,
@@ -608,6 +620,11 @@ fn lead(w: &Win) -> TabLead {
 
 /// The small word beside a tab title: a chat's status, any other window's meta.
 fn tab_meta(w: &Win) -> Option<String> {
+    if (!w.chat && w.section.is_some() || w.meta.is_some())
+        && matches!(w.status, TabStatus::Idle(_))
+    {
+        return w.meta.clone();
+    }
     let word = w.status.word();
     if word.is_empty() {
         w.meta.clone()
@@ -648,8 +665,12 @@ fn diff_lines(v: &[crate::canvas::scene::DiffLine]) -> Vec<ui::DiffLine> {
                 DiffKind::Added => ui::DiffKind::Added,
                 DiffKind::Removed => ui::DiffKind::Removed,
                 DiffKind::Context => ui::DiffKind::Context,
+                DiffKind::Gap => ui::DiffKind::Gap,
             };
-            ui::diff_line(l.number, l.text.clone(), k)
+            ui::DiffLine {
+                new_n: l.new_number,
+                ..ui::diff_line(l.number, l.text.clone(), k)
+            }
         })
         .collect()
 }
@@ -665,7 +686,6 @@ fn bar_rows(items: &[Item], chars_per_line: usize) -> Vec<(usize, bool)> {
             | Item::ToolGroup(_)
             | Item::ToolsFolded(_)
             | Item::PlanNote { .. }
-            | Item::Cleared { .. }
             | Item::Stopped(_)
             | Item::Failed(_) => (1, false),
             Item::Plan(p) => (p.len() + 2, false),
@@ -707,6 +727,7 @@ fn item_gap(big: bool) -> f32 {
 
 mod about;
 mod actions;
+mod bar;
 mod body;
 mod draw;
 mod note;

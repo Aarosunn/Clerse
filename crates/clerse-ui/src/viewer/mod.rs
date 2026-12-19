@@ -770,28 +770,6 @@ pub fn fill_card(
     ))
 }
 
-/// The Add menu's Image and File rows: an empty card at `node` (the live selection; a View
-/// with no chat is never drawn), filled by a drop or its Choose button (`fill_card`).
-pub fn blank_view(model: &Model, node: Option<NodeId>, want: Want) -> Result<Vec<Call>, String> {
-    let project_id = model.project.ok_or("add a project first")?;
-    let node = node.ok_or("open a chat first: a View belongs to a chat")?;
-    let (kind, title) = match want {
-        Want::Image => (ViewKind::Image, "image"),
-        Want::File => (ViewKind::File, "file"),
-    };
-    let item = ViewItem {
-        kind,
-        title: title.into(),
-        node_id: None,
-        tool_use_id: None,
-        path: None,
-        text: None,
-        media_type: None,
-        data: None,
-    };
-    Ok(vec![create_call(project_id, node, None, item)])
-}
-
 /// A row of a Views window's + menu (`kind`: "Note", "Image" or "File"): an empty View made at
 /// chat `chat`'s newest turn, linked to the chat (a View made from a chat is linked: owner
 /// 2026-12-07), so it tiles into the chat's Views window.

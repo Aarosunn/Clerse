@@ -77,12 +77,13 @@ pub enum Call {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         project_ids: Vec<ProjectId>,
     },
-    /// → the chat's root `Node`. Sets what is given on the ROOT node's content (`not_found`;
-    /// `bad_request` when `node_id` is not a root). `by` says who writes `title` / `description`:
-    /// an `agent` write never replaces an `owner` one (it succeeds and changes nothing); an
-    /// `owner` write replaces anything; `""` clears (a cleared title falls back to the client's
-    /// derived one). Only the owner may set `collection` (`""` clears) or `state`.
-    /// Emits `node_updated` when something changed.
+    /// → the chat root or branch head `Node`. Sets what is given on the node's content
+    /// (`not_found`; `bad_request` when `node_id` is neither a root nor a branch head). `by` says
+    /// who writes `title` / `description`: an `agent` write never replaces an `owner` one (it
+    /// succeeds and changes nothing); an `owner` write replaces anything; `""` clears (a cleared
+    /// title falls back to the client's derived one). Only the owner may set `collection` (`""`
+    /// clears) or `state`, and both require the chat's root node. Emits `node_updated` when
+    /// something changed.
     #[serde(rename = "chat.update")]
     ChatUpdate {
         node_id: NodeId,
@@ -201,8 +202,10 @@ pub enum Call {
     #[serde(rename = "canvas.get")]
     CanvasGet { project_id: ProjectId },
     /// → `null`. Replaces the project's canvas layout. `not_found` for an unknown project;
-    /// `bad_request` for a non-finite number, a zoom <= 0, a negative size, an `unknown` kind or
-    /// more than 4096 windows.
+    /// `bad_request` for a non-finite number, a zoom <= 0, a negative window size, an `unknown`
+    /// kind, more than 4096 windows or sections, duplicate section roots, non-positive section
+    /// size, duplicate tiles, shares outside (0, 1), more than 256 tiles, or an invalid
+    /// `views_name`.
     #[serde(rename = "canvas.set")]
     CanvasSet {
         project_id: ProjectId,
@@ -212,7 +215,7 @@ pub enum Call {
     #[serde(rename = "view.list")]
     ViewList { project_id: ProjectId },
     /// → [`View`](crate::View). Emits `view_updated`. `not_found` for an unknown project or a node (`node_id`,
-    /// `linked_id`, a tab's `node_id`) not in it or deleted; `bad_request` for a bad tab.
+    /// `linked_id`, the item's `node_id`) not in it or deleted; `bad_request` for a bad item.
     #[serde(rename = "view.create")]
     ViewCreate {
         project_id: ProjectId,
@@ -376,11 +379,13 @@ pub enum Call {
     ChatGetMode { node_id: NodeId },
     /// → [`ChatCleared`]. Clears the chat or branch window `node_id` belongs to (ADR 0015):
     /// evicts any idle live process for that window, increments its `session_epoch`, records
-    /// replaced sessions for 7-day retention cleanup, and makes the window's next turn start a
-    /// fresh CLI session without `--resume`. Older messages stay in the DAG above the clear
-    /// boundary and are never re-injected as context. Refused with `busy` while a turn runs in
-    /// that window. Idempotent no-op (no event) when the current epoch has no messages yet.
-    /// `not_found` for an unknown or hidden node.
+    /// replaced sessions for 7-day retention cleanup, detaches visible branches hanging off the
+    /// cleared epoch as standalone roots (`detached_from_clear = true`), resets the head's title
+    /// and description, and makes the window's next turn start a fresh CLI session without
+    /// `--resume`. Older messages stay in the DAG above the clear boundary and are never
+    /// re-injected as context. Refused with `busy` while a turn runs in that window. Idempotent
+    /// no-op (no event) when the current epoch has no messages yet. `not_found` for an unknown or
+    /// hidden node.
     #[serde(rename = "chat.clear")]
     ChatClear { node_id: NodeId },
     /// → [`ProjectFiles`]. Lists workspace file paths (relative to the project's folder,

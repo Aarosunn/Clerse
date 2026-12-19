@@ -295,6 +295,8 @@ pub struct Undo {
     /// part of them reached the daemon, so a later call that fails to be written does not undo
     /// the whole ([`Undo::unwritten`]).
     partly_written: HashSet<Carried>,
+    /// The canvas step the daemon just refused, for the status line ([`Undo::take_refused`]).
+    refused: Option<String>,
 }
 
 impl Undo {
@@ -407,9 +409,31 @@ impl Undo {
 
     fn settle(&mut self, k: Carried, refused: bool) -> Carried {
         if refused {
+            if k.kind == Kind::Step {
+                self.refused = self.step_name(k.entry);
+            }
             self.drop_entry(k.entry);
         }
         k
+    }
+
+    /// The canvas step of entry `id` as the status line names it: `undo "move section"`. An entry
+    /// that sits on the undone list was being undone.
+    fn step_name(&self, id: u64) -> Option<String> {
+        let mut canvas = (self.stacks.iter())
+            .filter(|(s, _)| matches!(s, Surface::Canvas(_)))
+            .map(|(_, st)| st);
+        canvas.find_map(|st| {
+            let named = |list: &[Entry], verb: &str| {
+                (list.iter().find(|e| e.id == id)).map(|e| format!("{verb} \"{}\"", e.label))
+            };
+            named(&st.undone, "undo").or_else(|| named(&st.done, "redo"))
+        })
+    }
+
+    /// What [`Undo::step_name`] said of the step refused last, once.
+    pub fn take_refused(&mut self) -> Option<String> {
+        self.refused.take()
     }
 
     /// Request `req` will never be answered (the socket closed with it in flight).

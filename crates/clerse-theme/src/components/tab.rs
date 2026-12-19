@@ -38,6 +38,7 @@ pub struct FolderTab {
     viewer: bool,
     picked: bool,
     tile: bool,
+    clay: bool,
     pad_left: f32,
     pad_right: Option<f32>,
     gap: f32,
@@ -54,6 +55,7 @@ pub fn folder_tab(height: f32, selected: bool) -> FolderTab {
         viewer: false,
         picked: false,
         tile: false,
+        clay: false,
         pad_left: 12.,
         pad_right: None,
         gap: 7.,
@@ -92,6 +94,11 @@ impl FolderTab {
         self.tile = on;
         self
     }
+    /// The tab of a window of a chat that is not the selected one: clay, no outline.
+    pub fn clay(mut self, on: bool) -> Self {
+        self.clay = on;
+        self
+    }
     pub fn pad_left(mut self, p: f32) -> Self {
         self.pad_left = p;
         self
@@ -115,7 +122,7 @@ impl ParentElement for FolderTab {
 
 impl RenderOnce for FolderTab {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let (picked, tile) = (self.picked, self.tile);
+        let (picked, tile, clay) = (self.picked, self.tile, self.clay);
         let (selected, plain, two_sided, waiting, viewer, h) = (
             self.selected,
             self.plain,
@@ -145,6 +152,10 @@ impl RenderOnce for FolderTab {
                     g.two_sided = two_sided;
                     if viewer {
                         style.fill = color(if picked { VIEW_TAB_PICKED } else { VIEW_TAB });
+                        style.outline = None;
+                    }
+                    if clay {
+                        style.fill = color(FRAME);
                         style.outline = None;
                     }
                     if waiting {
@@ -380,7 +391,7 @@ pub(super) fn tab_label_at(
     pill: Option<Pill>,
 ) -> Vec<AnyElement> {
     let t = title_text(tsize, title).into_any_element();
-    tab_label_with(selected, lead, t, meta, pill)
+    tab_label_with(selected, lead, t, meta, pill, false)
 }
 
 /// The tab's title text; it gives way when the tab runs out of room (see `tab_slot`).
@@ -399,6 +410,7 @@ pub(super) fn tab_label_with(
     title: AnyElement,
     meta: Option<&str>,
     pill: Option<Pill>,
+    clay: bool,
 ) -> Vec<AnyElement> {
     let mut v: Vec<AnyElement> = vec![];
     let hover = if selected { TEXT } else { TEXT_SECONDARY };
@@ -445,7 +457,9 @@ pub(super) fn tab_label_with(
         v.push(
             text(
                 if selected { TYPE_META } else { TYPE_TAB_META },
-                if selected {
+                if clay {
+                    CLAY_INK
+                } else if selected {
                     TAB_META_ON_ACCENT
                 } else {
                     TEXT_HINT

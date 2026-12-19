@@ -215,6 +215,13 @@ fn the_section_tab_renames_the_chat(cx: &mut TestAppContext) {
         wb.read_with(cx, |t, _| t.renaming.is_some()),
         "the field opens"
     );
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("section-rename").is_some(), "in the tab");
+    assert!(
+        cx.debug_bounds("rename-1").is_none(),
+        "not in the chat's window"
+    );
     cx.simulate_input("Shared name");
     cx.simulate_keystrokes("enter");
     let calls = sent(&wb, cx);
@@ -496,4 +503,60 @@ fn the_views_tab_dragged_onto_the_chat_lands_first_beside_it(cx: &mut TestAppCon
         let next = m.undo.next(m.surface().unwrap(), true);
         assert_eq!(next.map(|e| e.label.as_str()), Some("move a tile"));
     });
+}
+
+/// With its section folded, a branch tile is not on screen: `p` must neither dock it nor park it.
+#[gpui::test]
+fn p_on_a_branch_of_a_folded_section_does_nothing(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    with_branches(&wb, cx, &[3]);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.select(Some(3));
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let dash = bounds(cx, "section-fold").center();
+    drag(cx, dash, point(px(0.), px(0.)));
+    sent(&wb, cx);
+    cx.simulate_keystrokes("p");
+    cx.run_until_parked();
+    let calls = sent(&wb, cx);
+    assert!(calls.is_empty(), "{calls:?}");
+    wb.read_with(cx, |t, _| {
+        assert!(t.live_ref().unwrap().ui.parked.is_empty());
+    });
+}
+
+/// C15, C8: a new chat's section is stored 120 under the others, and the camera shows it without
+/// changing a zoom of 0.7 or more.
+#[gpui::test]
+fn a_new_chat_is_placed_under_the_others_once_and_shown_at_the_held_zoom(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    let first = frame(&wb, cx);
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera.zoom = 0.8;
+    });
+    sent(&wb, cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.apply(Event::NodeCreated {
+            node: node(10, None, Role::User),
+        });
+        l.model.select(Some(10));
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let calls = sent(&wb, cx);
+    let saved = stored(&calls);
+    let new = saved.iter().flatten().find(|s| s.root == 10);
+    let new = new.expect("the new chat's place is stored");
+    assert_eq!(
+        (new.x as f32, new.y as f32),
+        (first.x, first.y + first.h + 120.)
+    );
+    assert_eq!(wb.read_with(cx, |t, _| t.target_camera().zoom), 0.8);
 }

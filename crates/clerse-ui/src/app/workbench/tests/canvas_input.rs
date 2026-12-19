@@ -458,8 +458,9 @@ fn a_key_or_a_press_skips_the_splash(cx: &mut TestAppContext) {
     use crate::chat::live::SplashPhase;
     let (wb, cx) = open_live(cx);
     let phase = |cx: &mut VisualTestContext| {
-        wb.update(cx, |t, _| {
-            (t.splash.as_mut()).map(|s| s.phase(std::time::Instant::now(), false))
+        wb.update(cx, |t, cx| {
+            let now = cx.background_executor().now();
+            (t.splash.as_mut()).map(|s| s.phase(now, false))
         })
     };
     let show = |cx: &mut VisualTestContext| {
@@ -469,7 +470,8 @@ fn a_key_or_a_press_skips_the_splash(cx: &mut TestAppContext) {
         });
         cx.run_until_parked();
         // Past the first 50 ms, when a press starts to count.
-        std::thread::sleep(std::time::Duration::from_millis(60));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(60));
     };
     show(cx);
     assert_eq!(phase(cx), Some(SplashPhase::Launch));
@@ -766,4 +768,52 @@ fn floating_scrollbar_sits_outside_window_edges_and_interacts(cx: &mut TestAppCo
             t.offset
         );
     });
+}
+
+/// C38: the pill beside a chat window: a scroll lights it, dragging its thumb scrolls the list
+/// with it, and a press on the lit track above the thumb pages up.
+#[gpui::test]
+fn a_chat_windows_pill_drags_the_list_and_its_track_pages(cx: &mut TestAppContext) {
+    let mut scene = fixtures::load("canvas-1").unwrap();
+    if let Body::Thread { items, .. } =
+        &mut scene.windows.iter_mut().find(|w| w.id == 1).unwrap().body
+    {
+        for _ in 0..60 {
+            items.push(Item::user(crate::markdown::paragraph(vec![Span::plain(
+                "more text to scroll",
+            )])));
+        }
+    }
+    let (wb, cx) = open(scene, cx);
+    // The pill is placed from the list as last laid out: one more frame.
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let offset = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, cx| t.windows[&1].read(cx).scroll.offset().y)
+    };
+    let thumb = cx
+        .debug_bounds("cwsb-v-1-thumb")
+        .expect("the list overflows");
+    let (from, none) = (thumb.center(), Modifiers::default());
+    let start = offset(&wb, cx);
+    cx.simulate_mouse_down(from, MouseButton::Left, none);
+    cx.run_until_parked();
+    // The window opens at the end of its list, so the thumb has room upwards.
+    let to = point(from.x, from.y - px(40.));
+    cx.simulate_mouse_move(to, MouseButton::Left, none);
+    cx.run_until_parked();
+    cx.simulate_mouse_up(to, MouseButton::Left, none);
+    cx.run_until_parked();
+    let dragged = offset(&wb, cx);
+    assert!(
+        dragged > start + px(40.),
+        "the list moves faster than the thumb: {start:?} -> {dragged:?}"
+    );
+    let thumb = cx.debug_bounds("cwsb-v-1-thumb").unwrap();
+    let above = point(thumb.center().x, thumb.top() - px(10.));
+    cx.simulate_mouse_down(above, MouseButton::Left, none);
+    cx.simulate_mouse_up(above, MouseButton::Left, none);
+    cx.run_until_parked();
+    let paged = offset(&wb, cx);
+    assert!(paged > dragged, "paged up: {dragged:?} -> {paged:?}");
 }

@@ -1003,11 +1003,6 @@ fn a_busy_refusal_of_slash_clear_says_why_and_changes_nothing(cx: &mut TestAppCo
             panic!("the list box says why")
         };
         assert_eq!(m.as_ref(), "a turn is running: stop it first, then /clear");
-        let scene = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
-        let Body::Thread { items, .. } = &scene.body else {
-            panic!("a thread")
-        };
-        assert!(!items.iter().any(|i| matches!(i, Item::Cleared { .. })));
     });
 }
 

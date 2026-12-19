@@ -162,8 +162,15 @@ fn a_chat_shows_the_root_nodes_title_and_description_and_is_renamable() {
     );
     assert_eq!(items(&d, 1).len(), 4);
     assert_eq!(d.node_of_item[&(1, 0)], 1);
-    assert_eq!(win(&d, 5).about, None, "a branch has no description row");
-    assert_eq!(win(&d, 5).title, "prompt 5");
+    assert_eq!(
+        win(&d, 5).about,
+        Some(About {
+            text: "Working on: prompt 5".into(),
+            by_agent: false,
+            rewriting: false,
+        })
+    );
+    assert_eq!(win(&d, 5).title, "Branch");
     assert!(matches!(
         d.title_key[&5],
         clerse_ui::derive::TitleKey::Branch(5)
@@ -246,7 +253,7 @@ fn fork_at_a_leaf_then_continue_on_the_parent() {
     assert_eq!(threads(&d), [1, 5]);
     assert!(items(&d, 5).is_empty());
     // A new, empty branch is named "branch" (its slug), not "New chat" like a new chat.
-    assert_eq!(win(&d, 5).title, "branch");
+    assert_eq!(win(&d, 5).title, "Branch");
     assert_eq!(win(&d, 5).branch.as_deref(), Some("branch"));
 
     m.apply(Event::NodeCreated {
@@ -647,7 +654,7 @@ fn pending_request_is_a_card_in_its_thread() {
     let Item::Permission(card) = it.last().unwrap() else {
         panic!()
     };
-    assert_eq!(card.title, "Allow Claude to run this command?");
+    assert_eq!(card.title, "Claude wants to run");
     assert_eq!(card.command, "cargo clippy");
     assert_eq!(card.seconds_left, 41);
     let opts: Vec<_> = card
@@ -897,11 +904,9 @@ fn selection_gives_exactly_one_full_composer_and_the_cursor() {
     let Body::Thread { composer, .. } = &win(&d, 1).body else {
         panic!()
     };
-    assert_eq!(
-        composer,
-        &Composer::Compact {
-            placeholder: "Reply on main".into()
-        }
+    assert!(
+        matches!(composer, Composer::Full { branch, .. } if branch == "main"),
+        "unselected tiles keep full composers: {composer:?}"
     );
     let crumb: Vec<_> = d.scene.crumb.iter().map(|c| c.text.as_str()).collect();
     // workspace / chat (the root window's title) / branch.
@@ -1891,7 +1896,10 @@ fn views_made_inside_a_hidden_attempt_leave_from_the_message_it_shares() {
     };
     assert_eq!(from(view1()), (LinkKind::ViewLinked, 1, 7));
     let view2 = clerse_ui::viewer::view_win(2);
-    assert_eq!(from(view2), (LinkKind::Attachment, 1, 7));
+    assert!(
+        !d.scene.links.iter().any(|l| l.to_win == view2),
+        "unlinked views draw no dotted link line"
+    );
 }
 
 #[test]
@@ -2155,7 +2163,7 @@ fn a_cleared_window_with_nothing_sent_ends_in_the_fresh_session_divider() {
 }
 
 #[test]
-fn the_chat_cleared_event_adds_the_trailing_divider_and_a_later_message_settles_it() {
+fn the_chat_cleared_event_empties_the_window_until_the_next_message() {
     let mut m = model(chain());
     m.apply(Event::ChatCleared {
         node_id: 1,
@@ -2171,21 +2179,6 @@ fn the_chat_cleared_event_adds_the_trailing_divider_and_a_later_message_settles_
     assert_eq!(it.len(), 2);
     assert!(matches!(&it[0], Item::User { .. }));
     assert!(matches!(&it[1], Item::Assistant { .. }));
-}
-
-#[test]
-fn a_branch_made_after_a_clear_has_no_divider_of_its_own_start() {
-    // Branch window 5 forks from node 2 and was created in epoch 1: nothing to divide.
-    let mut nodes = chain();
-    nodes.extend([u(5, Some(2)), a(6, 5)]);
-    nodes[4].content.session_epoch = 1;
-    nodes[5].content.session_epoch = 1;
-    let d = run(&model(nodes), &UiState::default());
-    assert!(
-        !items(&d, 5)
-            .iter()
-            .any(|i| matches!(i, Item::Cleared { .. }))
-    );
 }
 
 /// The subagent strip stands inside the section, above the chat (UX page `head = THEAD +

@@ -1,7 +1,6 @@
 //! C0: the retry / edit attempts pill `‹ n/N ›` (artifact `.batt`, index.html 1307-1314, drawn by
-//! `attDraw` 2419). It sits under your message, right-aligned `ATTEMPTS_RIGHT` px in from the
-//! message column's right edge (left of where retry / edit / copy show on hover; the CSS's
-//! `margin: -30px 86px -14px 0` pulls it up beside the bubble's bottom margin). An attempt that
+//! `attDraw` 2419). It sits under your message, right-aligned, left of where retry / edit / copy
+//! show on hover (the CSS's `margin: -30px 86px -14px 0`). An attempt that
 //! ran tools carries a "ran tools" chip: flipping shows another answer, it never undoes what
 //! those tools did. Arrows are disabled at the ends. Used by C18.
 
@@ -9,8 +8,8 @@ use super::*;
 use crate::icons::{Icon, icon};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, Bounds, ClickEvent, ElementId, InteractiveElement, ParentElement, Point, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, point, size,
+    App, ClickEvent, ElementId, InteractiveElement, ParentElement, Point, SharedString,
+    StatefulInteractiveElement, Styled, Window, div,
 };
 use std::rc::Rc;
 
@@ -86,46 +85,8 @@ impl Attempts {
     }
 }
 
-/// Where the arrows and the count sit (design px).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct AttemptsLayout {
-    pub prev: Bounds<f32>,
-    pub count: Bounds<f32>,
-    pub next: Bounds<f32>,
-}
-
 /// Gap between the pill's pieces (`.batt { gap: 2px }`).
 const GAP: f32 = 2.;
-
-/// The pill's pieces for a row at `top` whose right end is `right` (the message column's right
-/// edge less `ATTEMPTS_RIGHT`). The "ran tools" chip, when shown, sits left of `prev`.
-pub fn attempts_layout(a: &Attempts, right: f32, top: f32) -> AttemptsLayout {
-    let s = ATTEMPTS_ARROW;
-    let y = top + (ATTEMPTS_H - s) / 2.;
-    let next = Bounds::new(point(right - s, y), size(s, s));
-    let cw = a.count_w();
-    let count = Bounds::new(point(next.origin.x - GAP - cw, top), size(cw, ATTEMPTS_H));
-    let prev = Bounds::new(point(count.origin.x - GAP - s, y), size(s, s));
-    AttemptsLayout { prev, count, next }
-}
-
-fn inside(b: Bounds<f32>, p: Point<f32>) -> bool {
-    p.x >= b.origin.x
-        && p.y >= b.origin.y
-        && p.x < b.origin.x + b.size.width
-        && p.y < b.origin.y + b.size.height
-}
-
-/// The enabled arrow under `p`, if any.
-pub fn attempts_hit(a: &Attempts, l: &AttemptsLayout, p: Point<f32>) -> Option<AttemptsHit> {
-    if inside(l.prev, p) && a.can_prev() {
-        Some(AttemptsHit::Prev)
-    } else if inside(l.next, p) && a.can_next() {
-        Some(AttemptsHit::Next)
-    } else {
-        None
-    }
-}
 
 /// Hears an arrow click (only enabled arrows call it).
 pub type AttemptsHandler = Rc<dyn Fn(AttemptsHit, &mut Window, &mut App)>;
@@ -330,40 +291,8 @@ mod tests {
     }
 
     #[test]
-    fn the_pieces_line_up_from_the_right_end() {
-        let l = attempts_layout(&att(0, 2), 500., 100.);
-        assert_eq!(l.next.origin, point(478., 102.));
-        assert_eq!(l.count.origin, point(450., 100.));
-        assert_eq!(l.count.size, size(26., 26.));
-        assert_eq!(l.prev.origin, point(426., 102.));
-    }
-
-    #[test]
     fn a_long_count_widens_its_slot() {
         let a = att(9, 12);
         assert!(a.count_w() > ATTEMPTS_COUNT_W);
-        let l = attempts_layout(&a, 500., 0.);
-        assert_eq!(l.prev.origin.x + 22. + 2., l.count.origin.x);
-    }
-
-    #[test]
-    fn only_an_enabled_arrow_is_hit() {
-        let a = att(0, 2);
-        let l = attempts_layout(&a, 500., 100.);
-        assert_eq!(
-            attempts_hit(&a, &l, point(480., 110.)),
-            Some(AttemptsHit::Next)
-        );
-        assert_eq!(
-            attempts_hit(&a, &l, point(430., 110.)),
-            None,
-            "prev is disabled"
-        );
-        let b = att(1, 2);
-        assert_eq!(
-            attempts_hit(&b, &l, point(430., 110.)),
-            Some(AttemptsHit::Prev)
-        );
-        assert_eq!(attempts_hit(&b, &l, point(460., 110.)), None, "the count");
     }
 }

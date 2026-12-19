@@ -65,6 +65,7 @@ pub struct SectionFrame {
     gutters: Vec<GutterSpec>,
     folded: bool,
     on_down: Option<SectionHandler>,
+    field: Option<(gpui::AnyElement, f32)>,
 }
 
 pub fn section_frame(
@@ -79,6 +80,7 @@ pub fn section_frame(
         gutters: vec![],
         folded: false,
         on_down: None,
+        field: None,
     }
 }
 
@@ -92,6 +94,13 @@ impl SectionFrame {
     /// says it unfolds.
     pub fn folded(mut self, on: bool) -> Self {
         self.folded = on;
+        self
+    }
+
+    /// Draw `field` (an inline text field) in place of the title, `width` design px wide. A press
+    /// in it stops there, so it never moves the section.
+    pub fn title_field(mut self, field: impl IntoElement, width: f32) -> Self {
+        self.field = Some((field.into_any_element(), width));
         self
     }
 
@@ -216,6 +225,23 @@ impl RenderOnce for SectionFrame {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (w, h) = self.size;
         let (title, title_w) = fit_title(&self.title, w, window, cx);
+        let (title, title_w) = match self.field {
+            Some((field, width)) => (
+                div()
+                    .id("section-title-field")
+                    .w(u(width))
+                    .flex_none()
+                    .px(u(6.))
+                    .mx(u(-6.))
+                    .rounded(u(6.))
+                    .bg(color_a(TITLE_FIELD_FILL_A))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(field)
+                    .into_any_element(),
+                width,
+            ),
+            None => (title.into_any_element(), title_w),
+        };
         let tab_w = TITLE_X + DOT + DOT_GAP + title_w + TAIL;
         let line = if self.state == SectionState::Waiting {
             BRICK

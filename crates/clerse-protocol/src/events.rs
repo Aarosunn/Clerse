@@ -41,6 +41,9 @@ pub enum Event {
         is_error: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         finished_at: Option<i64>,
+        /// The call's [`ToolCall::patch`](crate::ToolCall).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        patch: Vec<crate::PatchHunk>,
     },
     ControlRequest(PermissionRequest),
     /// A pending request was answered (by any client) or timed out.

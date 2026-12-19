@@ -3,8 +3,9 @@
 //! `derive::docked`; the calls are `Model::dock_branch`, `promote_attempt` and `reply_to_note`.
 
 use super::*;
+use crate::canvas::drag::at_pointer;
 use crate::derive::{Pull, pull_out};
-use clerse_theme::components::version_ghost;
+use clerse_theme::components::drag_ghost;
 
 /// What is being pulled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -310,14 +311,8 @@ impl Workbench {
     /// The blob at the pointer while a drag shows.
     pub(crate) fn version_ghost(&self) -> Option<AnyElement> {
         let d = self.ver_drag.as_ref().filter(|d| d.far)?;
-        Some(
-            div()
-                .absolute()
-                .left(d.at.x + px(12.))
-                .top(d.at.y + px(12.))
-                .child(version_ghost(&d.text, d.what == Pulled::Reply, d.home))
-                .into_any_element(),
-        )
+        let ghost = drag_ghost(&d.text, d.what == Pulled::Reply, d.home);
+        Some(at_pointer(d.at, ghost))
     }
 }
 

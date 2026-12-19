@@ -133,8 +133,6 @@ pub const LINE_ATTACHMENT: u32 = 0x8F8883;
 pub const VIEWER_BODY: u32 = VIEW_STRIP;
 /// Viewer content surface and its active inner tab: a step lighter than the page.
 pub const VIEWER_SURFACE: u32 = VIEW_CODE;
-/// Viewer inner tab that is not active.
-pub const VIEWER_TAB_IDLE: u32 = VIEW_STRIP;
 /// Viewer link line width and end-dot diameter, design px.
 pub const VIEWER_LINK_WIDTH: f32 = 2.0;
 pub const VIEWER_LINK_DOT: f32 = 7.0;
@@ -261,8 +259,6 @@ pub const PILL_FAILED_DOT: u32 = 0xFF7B66;
 pub const TITLE_FIELD_FILL_A: u32 = 0x00000038;
 /// Selected text in the title field (preview `.tt-in::selection`: rgba(241,227,200,.35)).
 pub const TITLE_SELECTION_A: u32 = 0xF1E3C859;
-/// The settings sheet's highlighted card (the only user since H1 cut Organize, whose selection bar it was). Sampled from design/menu/menu-4-organize.png at (1220,190); not in the handoff table.
-pub const SELECTION_BAR: u32 = 0x262221;
 /// Marked row tint (`ws_table` rows with `marked`; Hub marks return in H4a). Sampled from design/menu/menu-4-organize.png at (1400,975); not in the handoff table.
 pub const MARKED_TINT: u32 = 0x241F1E;
 /// Filled checkbox (the `checkbox` atom, markdown task lists). Sampled from design/menu/menu-4-organize.png at (570,975); not in the handoff table.
@@ -318,8 +314,17 @@ pub const SCRIM_MENU_A: u32 = 0x0C0C_0BAD;
 pub const SWATCH_LABEL_A: u32 = 0xFFFFFFC0;
 /// Opacity of windows that recede in the focus stage: lands the mockup's titles on #8A8885.
 pub const DIM_OPACITY: f32 = 0.55;
-/// Branch lines that touch a receding window: lands #86503F on ~#472E26 over the canvas.
-pub const DIM_LINE_OPACITY: f32 = 0.45;
+/// A window of a chat that is not the selected one is recoloured to clay (UX page `.dim`): its tab
+/// fill is `FRAME` (`--mute`), its words `CLAY_INK` (`--mute-ink`), its body border
+/// `CLAY_HAIRLINE` and its controls `CLAY_CONTROL`.
+/// A diff's "n unchanged lines" row (UX page `.dv-sep`).
+pub const DIFF_GAP_INK: u32 = 0x6E6B67;
+pub const DIFF_GAP_BG: u32 = 0x1E1D1C;
+pub const CLAY_INK: u32 = 0x8F8076;
+pub const CLAY_HAIRLINE: u32 = 0x2F2824;
+pub const CLAY_CONTROL: u32 = 0x57524E;
+/// The focus stage: everything but the focused window fades to this (UX page `.focus-stage`).
+pub const STAGE_OPACITY: f32 = 0.18;
 
 // ---- Metrics (design px) ----
 /// The frame right of the canvas (UX page `.play { right: 18px }`).
@@ -340,8 +345,8 @@ pub const LINE_ATTACHMENT_WIDTH: f32 = 2.5;
 pub const LINE_BRANCH_WIDTH: f32 = 1.75;
 /// Tab heights: selected window, other windows, stacked folders (their step is `STACK_STEP`).
 /// The selected tab is the artifact's `.play .ctab { height: 50px }` (measured 50 world px in
-/// Chromium, 2026-12-11; canvas-1 had 46). The artifact draws every window's tab at 50; the
-/// smaller tab of the other windows is the canvas-1 hierarchy, kept for now (owner question).
+/// Chromium, 2026-12-11; canvas-1 had 46). The artifact draws every window's tab at 50; here the
+/// other windows keep canvas-1's smaller tab, so the selected one stands out.
 pub const TAB_SELECTED: f32 = 50.0;
 pub const TAB_WINDOW: f32 = 31.0;
 /// The tab of a window tiled in a section (`.insec .ctab`).
@@ -496,20 +501,11 @@ pub const VIEW_TAB_PICKED: u32 = 0x4A4542;
 /// A View's tab strip (the frame's fill) and its code body (and the shown tab's chip).
 pub const VIEW_STRIP: u32 = 0x2E2927;
 pub const VIEW_CODE: u32 = 0x181413;
-/// A chip in the strip that is not shown: its text, and its fill under the pointer.
-pub const VIEW_CHIP_TEXT: u32 = 0x9D9690;
-pub const VIEW_CHIP_HOVER: u32 = 0x36312F;
-/// A chip's x under the pointer (artifact `.tf-tx:hover`).
-pub const VIEW_TAB_X_HOVER: u32 = 0x45403D;
-/// Widest a chip in a View's strip gets before its title ends in an ellipsis (design px).
-pub const VIEW_CHIP_MAX_W: f32 = 180.;
 /// View link lines: linked (solid), unlinked (dotted), and the chain's hover preview (dashed).
 pub const VIEW_LINK_ON: u32 = 0x8D8781;
 pub const VIEW_LINK_OFF: u32 = 0x4A4542;
-pub const VIEW_LINK_PREVIEW: u32 = 0xB8B2AA;
 /// Dash and gap of the unlinked (dotted) and preview (dashed) View lines, design px.
 pub const VIEW_DOT: (f32, f32) = (2., 6.);
-pub const VIEW_DASH: (f32, f32) = (5., 5.);
 /// The Views list (`.vl-r`): a row's dots (an open View's lit, the rest dim), its name's size.
 pub const VIEWS_DOT_OPEN: u32 = 0xACA69F;
 pub const VIEWS_DOT_IDLE: u32 = 0x5A5450;
@@ -686,7 +682,6 @@ pub const WAIT_CAPTION: u32 = 0x87807B;
 pub const WAIT_W: f32 = 800.;
 pub const WAIT_TOP: f32 = 72.;
 pub const WAIT_ROW_H: f32 = 48.;
-pub const WAIT_CODE_CAP: f32 = 162.;
 pub const WAIT_CODE_LINE: f32 = 20.;
 
 // C0: shared canvas pieces (artifact/index.html; component map: docs/plans/component-map.md)
@@ -819,7 +814,6 @@ pub const MESSAGE_FLASH: u32 = 0x403B39;
 pub const ATTEMPTS_H: f32 = 26.;
 pub const ATTEMPTS_ARROW: f32 = 22.;
 pub const ATTEMPTS_COUNT_W: f32 = 26.;
-pub const ATTEMPTS_RIGHT: f32 = 86.;
 pub const ATTEMPTS_DISABLED_OPACITY: f32 = 0.35;
 
 /// Retry / edit / copy under a message of yours (`.mact`, index.html 565-571): icon colour
@@ -946,8 +940,6 @@ pub const AGENT_MODEL_LINE_A: u32 = 0xFFFFFF17;
 // Menu and settings sheet colours that lived in `components::{menu, menu_shell}` (F1a).
 /// Text on the cursor row (menu-1: #F7EEEA, a warm near-white).
 pub const CURSOR_TEXT: u32 = 0xF5EFE6;
-/// Count / sub-line on the accent cursor row (menu-4 School count, misc-6 cursor sub-line).
-pub const ON_ACCENT_SOFT: u32 = 0xDEC9C1;
 /// Soft shadow of the settings sheet: 50% black.
 pub const SHEET_SHADOW_A: u32 = 0x00000080;
 /// Left column of the settings sheet, a step darker than the sheet. Sampled from

@@ -1,8 +1,8 @@
 //! The cards inside a chat's Views window (UX page `cardRects`, `dropSide`, `tMove`): a split
 //! tree of the open Views, stored with the chat's section (`SectionLayout::views_tree` and
 //! `views_away`), so a reload, a fold and a minimise all keep it. Pure: no gpui, no daemon. The
-//! tree functions are the section's own (`canvas::section`), with the cards' minimums
-//! ([`section::CARDS`]).
+//! tree functions are the section's own (`canvas::split_tree`), with the cards' minimums
+//! ([`CARDS`]).
 //!
 //! A new card splits the largest card along its longer side (side by side when that card is at
 //! least 1.15 times wider than tall, else stacked). A card that leaves (minimised, closed,
@@ -12,13 +12,19 @@
 use clerse_protocol::{AwayTile, SectionLayout, SplitDir, TileSide, TileSplit, TileTree, ViewId};
 
 use crate::canvas::scene::Rect;
-use crate::canvas::section::{self, Area, CARDS};
+use crate::canvas::split_tree::{self, Area, Mins};
 
 /// Narrowest and shortest a card may be (artifact `VM`).
 pub const MIN_W: f32 = 170.;
 pub const MIN_H: f32 = 120.;
 /// Space between two cards.
 pub const GAP: f32 = 8.;
+/// The cards as the split tree sizes them.
+const CARDS: Mins<ViewId> = Mins {
+    w: |_| MIN_W as f64,
+    h: |_| MIN_H as f64,
+    gap: GAP as f64,
+};
 /// Between the Views window's border and its cards.
 pub const INSET: f32 = 8.;
 /// A card at least this many times wider than tall takes its new neighbour beside it.
@@ -84,7 +90,7 @@ impl CardTree {
                 gutters: vec![],
             };
         };
-        let laid = section::lay(t, area(window), &CARDS);
+        let laid = split_tree::lay(t, area(window), &CARDS);
         CardLayout {
             cards: (laid.tiles.into_iter())
                 .map(|(id, a)| (id, a.into()))
@@ -126,7 +132,7 @@ impl CardTree {
         let Some(t) = self.tree.take() else {
             return;
         };
-        let (rest, away) = section::remove(t, id, w);
+        let (rest, away) = split_tree::remove(t, id, w);
         self.tree = rest;
         self.away.retain(|a| a.tile != id);
         self.away.extend(away);
@@ -139,7 +145,9 @@ impl CardTree {
             return false;
         };
         let m = self.away.remove(i);
-        self.tree.as_mut().is_some_and(|t| section::recall(t, &m))
+        self.tree
+            .as_mut()
+            .is_some_and(|t| split_tree::recall(t, &m))
     }
 
     /// A new card splits the largest one along its longer side; the first fills the window.
@@ -148,7 +156,7 @@ impl CardTree {
             self.tree = Some(TileTree::Leaf(id));
             return;
         };
-        let laid = section::lay(t, area(window), &CARDS);
+        let laid = split_tree::lay(t, area(window), &CARDS);
         let mut best: Option<(ViewId, Area)> = None;
         for &(k, a) in &laid.tiles {
             if best.is_none_or(|(_, b)| a.w * a.h > b.w * b.h + 1.) {
@@ -173,7 +181,7 @@ impl CardTree {
         if id == on || !t.leaves().contains(&&on) {
             return None;
         }
-        let (rest, _) = section::remove(t, id, 0.);
+        let (rest, _) = split_tree::remove(t, id, 0.);
         let mut rest = rest?;
         insert(&mut rest, on, id, side);
         let out = CardTree {
@@ -236,8 +244,7 @@ pub fn drop_side(
     own: Option<Rect>,
     (x, y): (f32, f32),
 ) -> Option<(ViewId, TileSide)> {
-    let inside = |r: Rect| x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
-    if own.is_some_and(inside) {
+    if own.is_some_and(|r| r.contains((x, y))) {
         return None;
     }
     let mut best: Option<(f32, ViewId, TileSide)> = None;

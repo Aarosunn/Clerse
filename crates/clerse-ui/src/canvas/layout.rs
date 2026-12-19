@@ -6,7 +6,6 @@
 
 use crate::app::route::{LANE_OFFSET, lane_gap};
 use crate::canvas::branches::{self, Nudged, Spawn};
-use crate::canvas::relax::GAP as SECTION_GAP;
 use crate::canvas::scene::{Dot, Rect, Section, SectionId};
 use clerse_theme::tokens::{DIFF_WIN_W, FOLD_BASE, FOLD_TAB};
 
@@ -23,9 +22,12 @@ pub fn chat_section(i: usize) -> SectionId {
 pub const FLOW_X: f32 = 368.;
 pub const FLOW_Y: f32 = 112.;
 
+/// How far under the lowest chat a new one is placed (UX page `placeBelow`).
+const NEW_CHAT_GAP: f32 = 120.;
+
 /// The top of the section (or free tree) under one that ends at `bottom`.
 pub fn next_top(bottom: f32) -> f32 {
-    bottom + SECTION_GAP
+    bottom + NEW_CHAT_GAP
 }
 
 /// Top of the Parked and Pinned fills (their 26 px head sits above it).
@@ -338,7 +340,7 @@ mod tests {
     }
 
     #[test]
-    fn the_next_section_starts_80_under_the_last() {
-        assert_eq!(next_top(500.), 580.);
+    fn a_new_chats_section_starts_120_under_the_last() {
+        assert_eq!(next_top(500.), 620.);
     }
 }

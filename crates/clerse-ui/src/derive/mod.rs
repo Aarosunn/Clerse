@@ -23,7 +23,7 @@ use clerse_theme::tokens::{FOLD_TAB, MIN_VIEW_W};
 use crate::canvas::branches::Spawn;
 use crate::canvas::scene::*;
 use crate::canvas::section::{self, Drawn, Home, Open};
-use crate::canvas::{layout, placement, views_column};
+use crate::canvas::{layout, placement, views_window};
 use crate::markdown;
 use crate::state::{Mode, Model, is_question, is_task_tool, questions};
 use crate::viewer;
@@ -84,7 +84,7 @@ pub struct UiState {
     /// found it there already.
     pub views_flash: Option<(NodeId, i64)>,
     /// The card the pointer holds by its header; where it is now is its `win_pos`.
-    pub card_grab: Option<views_column::CardGrab>,
+    pub card_grab: Option<views_window::CardGrab>,
     /// The tiled card that fills its Views window (its siblings are not drawn meanwhile).
     pub card_max: Option<clerse_protocol::ViewId>,
     /// The docked branch each message shows in place (M20), by the message's first attempt. In
@@ -191,7 +191,7 @@ pub struct Derived {
     /// Every chat's section as drawn, top chat first.
     pub sections: Vec<Drawn>,
     /// What releasing the held card would do (`UiState::card_grab`).
-    pub card_drop: Option<views_column::CardDrop>,
+    pub card_drop: Option<views_window::CardDrop>,
     /// The branches folded onto a message's version switcher (M52); none has a tile.
     pub docks: Vec<Dock>,
     /// The message a version pill flips, where that is not the node its item shows (a branch
@@ -438,6 +438,12 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     let mut view_rect: Vec<Option<(Rect, Option<SectionId>)>> = vec![None; views.len()];
     let mut top = layout::FLOW_Y;
     let mut widest = 0f32;
+    let chat_of: HashMap<WinId, NodeId> = (chats.iter().zip(&chat_w))
+        .flat_map(|((root, ..), (main, branches))| {
+            (main.iter().chain(branches)).map(|w| (w.id, *root))
+        })
+        .chain((views.iter()).map(|(v, ci)| (viewer::view_win(v.id), chats[*ci].0)))
+        .collect();
     for (ci, ((root, _, branches), (main, bw))) in chats.iter().zip(chat_w).enumerate() {
         let own: Vec<usize> = (0..views.len()).filter(|&i| views[i].1 == ci).collect();
         let flow = (layout::FLOW_X, top);
@@ -496,7 +502,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
                 let flash = ui
                     .views_flash
                     .is_some_and(|(c, until)| c == *root && now_ms < until);
-                let (win, laid) = views_column::place(tile, *root, &mut settled, &ids, flash);
+                let (win, laid) = views_window::place(tile, *root, &mut settled, &ids, flash);
                 (Some(win), laid)
             }
             None => (None, Default::default()),
@@ -522,7 +528,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             let at = (x + g.off.0, y + g.off.1);
             let cards = (&settled, &laid, &ids[..]);
             let loose = held.place.is_some();
-            let drop = views_column::held(
+            let drop = views_window::held(
                 views_win.as_mut(),
                 *root,
                 solved.frame,
@@ -535,7 +541,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         }
         if views_win.is_some() {
             let key = TitleKey::ViewsWindow(*root);
-            d.title_key.insert(views_column::window_id(*root), key);
+            d.title_key.insert(views_window::window_id(*root), key);
         }
         top = layout::next_top(top + solved.frame.h);
         widest = widest.max(layout::right(&solved.frame));
@@ -552,6 +558,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             label_inset: 0.,
             rect: solved.frame,
             tiled: Some(Tiled {
+                chat: *root,
                 state: section_state(&main, &bw),
                 gutters: solved.gutters.clone(),
                 views: views_win,
@@ -687,21 +694,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
                 }
             }
         }
-        // A View with no tool of a drawn message (notes, images) hangs off the message it was
-        // made at.
-        if !d.scene.links.iter().any(|l| l.to_win == id)
-            && let Some(node) = v.node_id
-            && let Some(&chat) = d.win_of_node.get(&node)
-            && let Some(from_item) = first_item(&d, chat, shown_as(node))
-        {
-            d.scene.links.push(Link {
-                kind: LinkKind::Attachment,
-                from_win: chat,
-                from_item,
-                from_attachment: None,
-                to_win: id,
-            });
-        }
         d.scene.windows.push(w);
     }
     // Pinned files follow the attachments in the same column; no chat link (they belong to none).
@@ -724,6 +716,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             folded: false,
             stack: None,
             dimmed: false,
+            clay: false,
             scroll_end: false,
             picked: false,
             linked: false,
@@ -815,6 +808,12 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             .map(|(k, _)| *k)
             .min_by_key(|k| k.1);
     }
+    // The other chats' windows recede to clay (UX page `.dim`).
+    if let Some(chat) = selected_win.and_then(|w| chat_of.get(&w)) {
+        for w in &mut d.scene.windows {
+            w.clay = chat_of.get(&w.id).is_some_and(|c| c != chat);
+        }
+    }
     d.scene.focus = ui.focus && selected_win.is_some();
     if d.scene.focus {
         for w in &mut d.scene.windows {
@@ -833,6 +832,21 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         d.scene
             .crumb
             .push(crumb(w.branch.as_deref().unwrap_or_default(), true, false));
+    } else if let Some(s) = model.selected {
+        // Folded sections hide their windows, but the selected chat's breadcrumb stays visible
+        // (UX `canvas-tiles-folded`: `clerse / <chat title> / main`).
+        let root = map.groups.origin(viewer::root(model, s));
+        if let Some(sec) = d
+            .scene
+            .sections
+            .iter()
+            .find(|sec| sec.tiled.as_ref().is_some_and(|t| t.chat == root))
+        {
+            d.scene.crumb.push(crumb(&sec.label, false, true));
+            d.scene.crumb.push(crumb("main", true, false));
+        } else {
+            d.scene.crumb[0].current = true;
+        }
     } else {
         d.scene.crumb[0].current = true;
     }
@@ -940,6 +954,6 @@ pub use attempts::{AttemptPick, FLIP_REFUSED};
 pub(crate) use docked::Swap;
 pub use docked::{Dock, DockPick, Pull, pull_out};
 pub use format::*;
+pub use items::branch_point;
 pub(crate) use items::*;
-pub use items::{also_edited_in, branch_point};
 pub(crate) use windows::*;

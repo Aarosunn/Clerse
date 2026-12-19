@@ -17,11 +17,10 @@ pub(super) fn timeout_of(live: &Live) -> u64 {
 /// outside it shows as it is, with the thumb at that end; a key or a drag brings it inside.
 pub const SLIDER: RangeInclusive<u64> = 10..=120;
 
-/// The Permissions page's rows: the card's three, then one per always-allowed tool.
+/// The Permissions page's rows: the card's two, then one per always-allowed tool.
 pub(super) const ROW_TIMEOUT: usize = 0;
 pub(super) const ROW_WHEN: usize = 1;
-pub(super) const ROW_MODEL: usize = 2;
-pub(super) const FIRST_RULE: usize = 3;
+pub(super) const FIRST_RULE: usize = 2;
 
 /// "When the timeout passes" (menu.js `WHEN`): `(name, what it does, the setting's value)`. The
 /// daemon reads `global/permission_on_timeout`; anything but "stop" keeps going.
@@ -44,11 +43,11 @@ pub(super) fn on_permissions(st: &MenuState) -> bool {
     st.layer == Layer::Settings && st.sheet.section == Section::Permissions
 }
 
-/// The page's last row: the last rule's, else the model's.
+/// The page's last row: the last rule's, else "When the timeout passes".
 pub(super) fn last_row(live: &Live) -> usize {
     (FIRST_RULE + live.allow_rules.len())
         .saturating_sub(1)
-        .max(ROW_MODEL)
+        .max(ROW_WHEN)
 }
 
 pub(super) fn timeout_set(v: u64) -> Action {
@@ -239,7 +238,6 @@ fn daemon_rows(cx: &Ctx) -> Vec<(String, String)> {
 fn permissions(live: &Live, st: &MenuState) -> Permissions {
     let row = (st.sheet.zone == SheetZone::Page).then(|| st.row.min(last_row(live)));
     let value = timeout_of(live);
-    let editing = st.editing == Editing::Model;
     Permissions {
         timeout: SliderSetting {
             label: s("Approval timeout"),
@@ -259,24 +257,7 @@ fn permissions(live: &Live, st: &MenuState) -> Permissions {
             focused: row == Some(ROW_WHEN),
             open: st.sheet.when,
         },
-        model: Some(TextSetting {
-            label: s("Model"),
-            description: s("Passed to claude for every new turn. Global, not per branch."),
-            value: if editing {
-                st.text.clone()
-            } else if let Some(i) = st.ui.model {
-                // Picked in the dropdown: shown, not saved.
-                s(MODELS[i])
-            } else {
-                live.model
-                    .clone()
-                    .filter(|m| !m.is_empty())
-                    .unwrap_or_else(|| s("claude's default"))
-            },
-            editing,
-            focused: row == Some(ROW_MODEL),
-            menu: st.ui.open.map(|cursor| drop_menu(&st.ui, cursor)),
-        }),
+        model: None,
         rules: rule_rows(live, st, row),
     }
 }
@@ -848,18 +829,6 @@ pub(super) fn settings_keys() -> KeysSheet {
     }
 }
 
-/// The rows of the open model dropdown.
-pub(super) fn drop_menu(ui: &MenuUi, cursor: usize) -> DropMenu {
-    DropMenu {
-        rows: MODELS
-            .iter()
-            .enumerate()
-            .map(|(i, o)| (s(o), ui.model == Some(i)))
-            .collect(),
-        cursor,
-    }
-}
-
 /// ctrl-h and ctrl-l, caught before every other key while the sheet shows (menu.js `onKey`): the
 /// keys go to the section list or the page. A page that has no rows stays where it is, and
 /// ctrl-l on the page does nothing. Leaving the page drops what it had open (see
@@ -978,11 +947,6 @@ fn permissions_key(
         }
         "enter" if st.row == ROW_WHEN => {
             st.sheet.when = Some(when_index(live));
-            None
-        }
-        "enter" if st.row == ROW_MODEL => {
-            st.editing = Editing::Model;
-            st.text = live.model.clone().unwrap_or_default();
             None
         }
         "d" if st.row >= FIRST_RULE && armed == Some('d') => {

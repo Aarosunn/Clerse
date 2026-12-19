@@ -3,6 +3,7 @@
 use super::*;
 use crate::icons::{Icon, icon};
 use crate::shapes::{self, Corner, Edge, Notch, Outline};
+use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, InteractiveElement, IntoElement, ParentElement,
     RenderOnce, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div, point, px, size,
@@ -42,12 +43,6 @@ pub fn frame(canvas_rect: (f32, f32, f32, f32), notches: Vec<FrameNotch>) -> Fra
 impl Frame {
     pub fn on_canvas(mut self, e: impl IntoElement) -> Self {
         self.canvas_children.push(e.into_any_element());
-        self
-    }
-    /// The canvas children paint their own (panning) dot grid: skip the fixed one. Every dot is
-    /// a primitive in gpui's draw-order tree, the costliest part of a frame.
-    pub fn own_grid(mut self) -> Self {
-        self.dots = false;
         self
     }
     /// Share the canvas's 24 px dot grid with the clay window frame around it (C6): skips the
@@ -361,31 +356,36 @@ impl RenderOnce for Crumb {
                 .into_any_element(),
             None => ws.into_any_element(),
         };
+        let has_thread = !thread.is_empty();
+        let has_branch = !self.branch.is_empty();
         div()
             .flex()
             .items_center()
             .gap(u(CRUMB_GAP))
             .px(u(CRUMB_PAD))
             .child(ws)
-            .child(sep())
-            .child(match self.on_thread {
-                Some(f) => div()
-                    .id("crumb-thread")
-                    .debug_selector(|| "crumb-thread".into())
-                    .flex()
-                    .items_center()
-                    .gap(u(CRUMB_GAP))
-                    .cursor_pointer()
-                    .child(text_w(TYPE_CRUMB, TEXT, WEIGHT_MEDIUM).child(thread))
-                    .child(icon(Icon::ChevronDown, u(CRUMB_CARET), color(TEXT_HINT)))
-                    .on_click(move |e, w, cx| f(e.click_count(), w, cx))
-                    .into_any_element(),
-                None => text_w(TYPE_CRUMB, TEXT, WEIGHT_MEDIUM)
-                    .child(thread)
-                    .into_any_element(),
+            .when(has_thread, |el| {
+                el.child(sep()).child(match self.on_thread {
+                    Some(f) => div()
+                        .id("crumb-thread")
+                        .debug_selector(|| "crumb-thread".into())
+                        .flex()
+                        .items_center()
+                        .gap(u(CRUMB_GAP))
+                        .cursor_pointer()
+                        .child(text_w(TYPE_CRUMB, TEXT, WEIGHT_MEDIUM).child(thread))
+                        .child(icon(Icon::ChevronDown, u(CRUMB_CARET), color(TEXT_HINT)))
+                        .on_click(move |e, w, cx| f(e.click_count(), w, cx))
+                        .into_any_element(),
+                    None => text_w(TYPE_CRUMB, TEXT, WEIGHT_MEDIUM)
+                        .child(thread)
+                        .into_any_element(),
+                })
             })
-            .child(sep())
-            .child(mono(CRUMB_MONO, TEXT_SECONDARY).child(self.branch))
+            .when(has_branch, |el| {
+                el.child(sep())
+                    .child(mono(CRUMB_MONO, TEXT_SECONDARY).child(self.branch))
+            })
     }
 }
 

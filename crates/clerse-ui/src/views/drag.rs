@@ -2,7 +2,7 @@
 //! lands beside another card (the landing box shows where), out of its section it floats loose
 //! and unlinked, and a loose card dropped on the Views window tiles again. The card follows the
 //! pointer as any held window does (`Workbench::drag_window`); derive works out what its
-//! release would do (`views_column::held`, drawn as the landing box), and the release does it
+//! release would do (`views_window::held`, drawn as the landing box), and the release does it
 //! in one undo step. Impls on
 //! the workbench.
 
@@ -10,13 +10,13 @@ use gpui::{Pixels, Point};
 
 use crate::app::workbench::{Source, Workbench};
 use crate::canvas::scene::{Rect, WinId};
-use crate::canvas::views_column::{CardDrop, CardGrab};
+use crate::canvas::views_window::{CardDrop, CardGrab};
 use crate::chat::live::unix_ms;
 use crate::viewer::{self, place};
 
 /// Screen px a card must travel before its release counts as a drop (a press that does not move
 /// is a click).
-pub const DRAG_SLOP: f32 = 5.;
+pub const CARD_DRAG_SLOP: f32 = 5.;
 
 impl Workbench {
     /// A press on a window's header: it follows the pointer; a card remembers where it was
@@ -73,7 +73,7 @@ impl Workbench {
         let Some(g) = grab.filter(|g| viewer::view_of_win(id) == Some(g.view)) else {
             return;
         };
-        if (x - g.from.x).hypot(y - g.from.y) * zoom < DRAG_SLOP {
+        if (x - g.from.x).hypot(y - g.from.y) * zoom < CARD_DRAG_SLOP {
             return;
         }
         let Some(v) = l.model.views.iter().find(|v| v.id == g.view) else {
@@ -109,14 +109,6 @@ impl Workbench {
             CardDrop::Stay => vec![],
         };
         l.send_all(calls);
-    }
-
-    /// A tiled card fills its Views window, or goes back to its tile (UX `vwMaxToggle`); the
-    /// session keeps it, the layout does not.
-    pub(crate) fn toggle_card_max(&mut self, id: WinId) {
-        if let (Some(view), Some(l)) = (viewer::view_of_win(id), self.live_mut()) {
-            max_toggle(l, view);
-        }
     }
 }
 

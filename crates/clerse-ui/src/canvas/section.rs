@@ -2,8 +2,8 @@
 //! `C.sect`, `tileNow`). Pure geometry over the stored [`SectionLayout`]; no gpui, no model.
 //!
 //! The chat is one whole column, at the left end (the right one when flipped). Every other tile
-//! is a leaf of the section's split tree: each open branch, and one Views window. The same tree
-//! functions serve the cards inside the Views window ([`CARDS`]).
+//! is a leaf of the section's split tree (`canvas::split_tree`): each open branch, and one Views
+//! window.
 //!
 //! Two steps, both pure:
 //! - [`settle`] fits a stored layout to the tiles that are open now. A tile that is gone leaves
@@ -16,16 +16,19 @@
 //! or it is pushed: until then every frame settles the same stored layout, so a tile that closes
 //! and opens again is back exactly where it was.
 
-use std::collections::HashMap;
-use std::hash::Hash;
+use std::collections::{BTreeSet, HashMap};
 
 use clerse_protocol::{
-    AwayTile, CanvasLayout, NodeId, SectionLayout, SectionTile, SplitDir, TileSide, TileSplit,
-    TileTree,
+    CanvasLayout, NodeId, SectionLayout, SectionTile, SplitDir, TileSide, TileTree,
 };
 
+use crate::canvas::layout;
 use crate::canvas::relax::{self, ChatSection, Mover};
 use crate::canvas::scene::{Rect, SectionId, WinId};
+use crate::canvas::split_tree::{
+    Area, Mins, fix_widths, insert_at, lay, min_h, min_w, recall, remove, set_share, split,
+};
+use crate::derive::NO_CHAT;
 
 /// Between tiles (`TG`), and between the tiles and the section's edges (`TPAD`).
 pub const GAP: f64 = 14.;
@@ -44,7 +47,7 @@ pub const VIEWS_FOLDED_H: f64 = TAB + 22.;
 /// A section folded to its tab is this tall (`SFOLD_H`).
 pub const FOLDED_H: f64 = 56.;
 /// A held tile or chat starts moving after the pointer travelled this far (screen px).
-pub const DRAG_SLOP: f32 = 6.;
+pub const TILE_DRAG_SLOP: f32 = 6.;
 /// A section alone with its chat is at least this tall inside (`tMin`).
 const INNER_MIN_H: f64 = 250.;
 /// Default width for a Views window beside a chat, and the chat's part when the section is first
@@ -138,14 +141,7 @@ impl Open {
     }
 }
 
-// ---------------------------------------------------------------- split trees
-
-/// The least sizes of a tree's tiles and the gap between them.
-pub struct Mins<T> {
-    pub w: fn(&T) -> f64,
-    pub h: fn(&T) -> f64,
-    pub gap: f64,
-}
+// ---------------------------------------------------------------- the tiles' minimums
 
 /// The tiles beside the chat. `views_folded`: the Views window is only its tab.
 fn tile_mins(views_folded: bool) -> Mins<SectionTile> {
@@ -171,249 +167,6 @@ fn tile_mins(views_folded: bool) -> Mins<SectionTile> {
         w,
         h: if views_folded { h_folded } else { h },
         gap: GAP,
-    }
-}
-
-/// The cards inside a Views window (`VM`).
-pub const CARDS: Mins<clerse_protocol::ViewId> = Mins {
-    w: |_| 170.,
-    h: |_| 120.,
-    gap: 8.,
-};
-
-/// A box in section maths (f64, so a stored layout comes back exactly).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Area {
-    pub x: f64,
-    pub y: f64,
-    pub w: f64,
-    pub h: f64,
-}
-
-impl From<Area> for Rect {
-    fn from(a: Area) -> Rect {
-        Rect {
-            x: a.x as f32,
-            y: a.y as f32,
-            w: a.w as f32,
-            h: a.h as f32,
-        }
-    }
-}
-
-/// The room between a split's two children.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SplitRoom {
-    pub dir: SplitDir,
-    pub area: Area,
-    /// The first child's size along the split, and the least and most it may take.
-    pub a: f64,
-    pub a_min: f64,
-    pub a_max: f64,
-    /// What both children share.
-    pub free: f64,
-}
-
-/// A laid-out tree: each tile's box, and each split's room in the order [`set_share`] counts.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Laid<T> {
-    pub tiles: Vec<(T, Area)>,
-    pub splits: Vec<SplitRoom>,
-}
-
-pub fn min_w<T>(n: &TileTree<T>, m: &Mins<T>) -> f64 {
-    match n {
-        TileTree::Leaf(t) => (m.w)(t),
-        TileTree::Split(s) => {
-            let (a, b) = (min_w(&s.a, m), min_w(&s.b, m));
-            match s.dir {
-                SplitDir::Row => a + m.gap + b,
-                SplitDir::Column => a.max(b),
-            }
-        }
-    }
-}
-
-pub fn min_h<T>(n: &TileTree<T>, m: &Mins<T>) -> f64 {
-    match n {
-        TileTree::Leaf(t) => (m.h)(t),
-        TileTree::Split(s) => {
-            let (a, b) = (min_h(&s.a, m), min_h(&s.b, m));
-            match s.dir {
-                SplitDir::Row => a.max(b),
-                SplitDir::Column => a + m.gap + b,
-            }
-        }
-    }
-}
-
-/// Lay tree `n` out in `area` (`tLay`). A share never takes a child under its minimum.
-pub fn lay<T: Copy>(n: &TileTree<T>, area: Area, m: &Mins<T>) -> Laid<T> {
-    let mut out = Laid {
-        tiles: vec![],
-        splits: vec![],
-    };
-    lay_into(n, area, m, &mut out);
-    out
-}
-
-fn lay_into<T: Copy>(n: &TileTree<T>, r: Area, m: &Mins<T>, out: &mut Laid<T>) {
-    let s = match n {
-        TileTree::Leaf(t) => return out.tiles.push((*t, r)),
-        TileTree::Split(s) => s,
-    };
-    let (free, a_min, b_min) = match s.dir {
-        SplitDir::Row => (r.w - m.gap, min_w(&s.a, m), min_w(&s.b, m)),
-        SplitDir::Column => (r.h - m.gap, min_h(&s.a, m), min_h(&s.b, m)),
-    };
-    let a_max = a_min.max(free - b_min);
-    let a = (free * s.share).clamp(a_min, a_max).round();
-    let (ra, gap, rb) = match s.dir {
-        SplitDir::Row => (
-            Area { w: a, ..r },
-            Area {
-                x: r.x + a,
-                w: m.gap,
-                ..r
-            },
-            Area {
-                x: r.x + a + m.gap,
-                w: free - a,
-                ..r
-            },
-        ),
-        SplitDir::Column => (
-            Area { h: a, ..r },
-            Area {
-                y: r.y + a,
-                h: m.gap,
-                ..r
-            },
-            Area {
-                y: r.y + a + m.gap,
-                h: free - a,
-                ..r
-            },
-        ),
-    };
-    lay_into(&s.a, ra, m, out);
-    lay_into(&s.b, rb, m, out);
-    out.splits.push(SplitRoom {
-        dir: s.dir,
-        area: gap,
-        a,
-        a_min,
-        a_max,
-        free,
-    });
-}
-
-/// Set the share of split `i`, counted as [`Laid::splits`] lists them.
-pub fn set_share<T>(n: &mut TileTree<T>, i: usize, share: f64) {
-    fn walk<T>(n: &mut TileTree<T>, left: &mut usize, share: f64) -> bool {
-        let TileTree::Split(s) = n else {
-            return false;
-        };
-        if walk(&mut s.a, left, share) || walk(&mut s.b, left, share) {
-            return true;
-        }
-        if *left == 0 {
-            s.share = share;
-            return true;
-        }
-        *left -= 1;
-        false
-    }
-    walk(n, &mut { i }, share);
-}
-
-fn split<T>(dir: SplitDir, share: f64, a: TileTree<T>, b: TileTree<T>) -> TileTree<T> {
-    TileTree::Split(Box::new(TileSplit { dir, share, a, b }))
-}
-
-/// `new` beside `old` on `side`, with `share` of the room (`tInsert`).
-fn beside<T>(old: TileTree<T>, new: T, side: TileSide, share: f64) -> TileTree<T> {
-    let new = TileTree::Leaf(new);
-    match side {
-        TileSide::Left => split(SplitDir::Row, share, new, old),
-        TileSide::Right => split(SplitDir::Row, 1. - share, old, new),
-        TileSide::Top => split(SplitDir::Column, share, new, old),
-        TileSide::Bottom => split(SplitDir::Column, 1. - share, old, new),
-    }
-}
-
-/// `t` out of tree `n` (`tForget`): what is left, and the place it had (`None` when it was the
-/// only tile). Its neighbour takes its room. `w`: the width it had.
-pub fn remove<T: Copy + PartialEq>(
-    n: TileTree<T>,
-    t: T,
-    w: f64,
-) -> (Option<TileTree<T>>, Option<AwayTile<T>>) {
-    let s = match n {
-        TileTree::Leaf(k) => return ((k != t).then_some(TileTree::Leaf(k)), None),
-        TileTree::Split(s) => *s,
-    };
-    let away = |rest: &TileTree<T>, first: bool| AwayTile {
-        tile: t,
-        beside: rest.leaves().into_iter().copied().collect(),
-        side: match (s.dir, first) {
-            (SplitDir::Row, true) => TileSide::Left,
-            (SplitDir::Row, false) => TileSide::Right,
-            (SplitDir::Column, true) => TileSide::Top,
-            (SplitDir::Column, false) => TileSide::Bottom,
-        },
-        share: if first { s.share } else { 1. - s.share },
-        w,
-    };
-    if s.a == TileTree::Leaf(t) {
-        let left = away(&s.b, true);
-        return (Some(s.b), Some(left));
-    }
-    if s.b == TileTree::Leaf(t) {
-        let left = away(&s.a, false);
-        return (Some(s.a), Some(left));
-    }
-    // It is further down (or not here at all): neither side can become empty.
-    let (a, left_a) = remove(s.a, t, w);
-    let (b, left_b) = remove(s.b, t, w);
-    let rest = match (a, b) {
-        (Some(a), Some(b)) => Some(split(s.dir, s.share, a, b)),
-        (a, b) => a.or(b),
-    };
-    (rest, left_a.or(left_b))
-}
-
-/// The tile `m` remembers goes back beside the tiles it left, if they still stand together
-/// (`tRecall`). False: they do not, and the tree is as it was.
-pub fn recall<T: Copy + Eq + Hash>(n: &mut TileTree<T>, m: &AwayTile<T>) -> bool {
-    let want: std::collections::HashSet<T> = m.beside.iter().copied().collect();
-    let here = n.leaves();
-    if here.len() == want.len() && here.iter().all(|t| want.contains(t)) {
-        let old = n.clone();
-        *n = beside(old, m.tile, m.side, m.share);
-        return true;
-    }
-    match n {
-        TileTree::Leaf(_) => false,
-        TileTree::Split(s) => recall(&mut s.a, m) || recall(&mut s.b, m),
-    }
-}
-
-/// Shares for tiles that keep their widths in px (`tFixW`); returns the tree's whole width.
-fn fix_widths<T: Copy + Eq + Hash>(n: &mut TileTree<T>, width: &HashMap<T, f64>, gap: f64) -> f64 {
-    match n {
-        TileTree::Leaf(t) => width[t],
-        TileTree::Split(s) => {
-            let a = fix_widths(&mut s.a, width, gap);
-            let b = fix_widths(&mut s.b, width, gap);
-            match s.dir {
-                SplitDir::Row => {
-                    s.share = a / (a + b);
-                    a + b + gap
-                }
-                SplitDir::Column => a.max(b),
-            }
-        }
     }
 }
 
@@ -705,8 +458,7 @@ pub enum Onto {
 /// order left, right, top, bottom on a tie. `None` while the pointer is on `own`, the held
 /// tile's place (it stays).
 pub fn drop_side(cands: &[(Onto, Rect)], at: (f32, f32), own: Rect) -> Option<(Onto, TileSide)> {
-    let inside = |r: Rect| r.x <= at.0 && at.0 <= r.x + r.w && r.y <= at.1 && at.1 <= r.y + r.h;
-    if inside(own) {
+    if own.contains(at) {
         return None;
     }
     let mut best = None;
@@ -734,23 +486,6 @@ pub fn drop_side(cands: &[(Onto, Rect)], at: (f32, f32), own: Rect) -> Option<(O
         best = Some((k, side));
     }
     best
-}
-
-/// Tree `n` with leaf `at` split to hold `new` on `side` of it, half each (`tInsert`).
-fn insert_at<T: Copy + PartialEq>(n: TileTree<T>, at: T, new: T, side: TileSide) -> TileTree<T> {
-    match n {
-        TileTree::Leaf(k) if k == at => beside(TileTree::Leaf(k), new, side, 0.5),
-        TileTree::Leaf(k) => TileTree::Leaf(k),
-        TileTree::Split(s) => {
-            let s = *s;
-            split(
-                s.dir,
-                s.share,
-                insert_at(s.a, at, new, side),
-                insert_at(s.b, at, new, side),
-            )
-        }
-    }
 }
 
 /// `tree` with tile `t` taken out and put on `side` of `onto` (`tMove`). Onto the chat it takes
@@ -814,9 +549,8 @@ pub fn tile_drop(d: &Drawn, t: SectionTile, at: (f32, f32)) -> Option<(SectionLa
 pub fn chat_drop(d: &Drawn, at: (f32, f32)) -> Option<(bool, Rect)> {
     let s = &d.layout;
     let f = frame(s);
-    let inside = f.x <= at.0 && at.0 <= f.x + f.w && f.y <= at.1 && at.1 <= f.y + f.h;
     let want = at.0 > f.x + f.w / 2.;
-    if s.tree.is_none() || s.folded || !inside || want == s.flipped {
+    if s.tree.is_none() || s.folded || !f.contains(at) || want == s.flipped {
         return None;
     }
     let head = d.open.head();
@@ -884,6 +618,36 @@ impl Drawn {
 pub fn refitted(was: &[Drawn], now: &Drawn) -> Option<Rect> {
     let before = was.iter().find(|w| w.layout.root == now.layout.root)?;
     (!before.same_tiles(now)).then(|| now.frame())
+}
+
+/// The box of the selected chat's section `now` when the chats on the canvas changed (one was
+/// made, reopened or closed: UX page `fitChat(C, true)`), so the camera can show it at the zoom
+/// the user holds. `None` for the same chats, and while no real chat was drawn before (opening a
+/// canvas keeps its saved camera).
+pub fn chats_changed(was: &[Drawn], all: &[Drawn], now: &Drawn) -> Option<Rect> {
+    let roots = |d: &[Drawn]| -> BTreeSet<NodeId> {
+        (d.iter().map(|s| s.layout.root))
+            .filter(|&r| r != NO_CHAT)
+            .collect()
+    };
+    let (before, after) = (roots(was), roots(all));
+    let closed = !before.is_subset(&after);
+    let opened = !before.contains(&now.layout.root);
+    (!before.is_empty() && (closed || opened)).then(|| now.frame())
+}
+
+/// Where a newly made chat's section `new` goes: `GAP_BELOW` under the lowest of `others` (the
+/// other chats' sections, closed ones too), at their left edge (UX page `placeBelow`). It is
+/// placed once and stored; `None` with no other chat.
+pub fn below(new: &SectionLayout, others: &[SectionLayout]) -> Option<SectionLayout> {
+    let frames = || others.iter().filter(|s| s.root != new.root).map(frame);
+    let x = frames().map(|r| r.x).reduce(f32::min)?;
+    let bottom = frames().map(|r| r.y + r.h).reduce(f32::max)?;
+    Some(SectionLayout {
+        x: f64::from(x),
+        y: f64::from(layout::next_top(bottom)),
+        ..new.clone()
+    })
 }
 
 /// A section's box: its tab and a strip while it is folded (`SFOLD_H`; its stored height is the
@@ -1415,5 +1179,42 @@ mod tests {
                 assert!((right + 14. - r.frame.x - r.frame.w).abs() < 0.01, "{at}");
             }
         }
+    }
+
+    #[test]
+    fn a_chat_made_or_closed_is_shown_at_the_held_zoom_but_opening_a_canvas_is_not() {
+        let drawn = |root: NodeId| Drawn {
+            id: 1,
+            layout: home().layout(root, (368., 112.)),
+            home: home(),
+            open: open(&[], false),
+            views: vec![],
+        };
+        let (a, b) = (drawn(ROOT), drawn(10));
+        let both = [a.clone(), b.clone()];
+        let one = [a.clone()];
+        // Made or reopened.
+        assert_eq!(chats_changed(&one, &both, &b), Some(b.frame()));
+        // Closed: the chat now selected is shown.
+        assert_eq!(chats_changed(&both, &one, &a), Some(a.frame()));
+        assert_eq!(chats_changed(&both, &both, &a), None);
+        // The canvas being opened, or the empty project's first chat.
+        assert_eq!(chats_changed(&[], &one, &a), None);
+        assert_eq!(chats_changed(&[drawn(NO_CHAT)], &one, &a), None);
+    }
+
+    #[test]
+    fn a_new_chat_is_placed_120_under_the_lowest_one_at_the_left_edge() {
+        let at = |root, x: f64, y: f64| SectionLayout {
+            x,
+            y,
+            h: 400.,
+            ..home().layout(root, (0., 0.))
+        };
+        let new = at(9, 0., 0.);
+        let others = [at(1, 900., 500.), at(2, 300., 100.), new.clone()];
+        let got = below(&new, &others).unwrap();
+        assert_eq!((got.x, got.y), (300., 1020.));
+        assert_eq!(below(&new, std::slice::from_ref(&new)), None);
     }
 }

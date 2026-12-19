@@ -1,6 +1,6 @@
 //! A chat's Views window on the canvas (UX page `.vpanel`, `foldViews`, `vpmenu`, Add > View):
 //! its tab's + menu, fold and rename, drawn over the section frame. What it shows is derived
-//! (`canvas::views_column`); what it changes is stored with the chat's section (`canvas.set`,
+//! (`canvas::views_window`); what it changes is stored with the chat's section (`canvas.set`,
 //! one undo step each) or made as Views (`view.create`). Impls on the workbench.
 
 use std::rc::Rc;
@@ -17,7 +17,7 @@ use crate::app::workbench::Workbench;
 use crate::canvas::drag;
 use crate::canvas::relax::Mover;
 use crate::canvas::scene::Rect;
-use crate::canvas::views_column::{self, ViewsWin};
+use crate::canvas::views_window::{self, ViewsWin};
 use crate::chat::live::{Live, unix_ms};
 use crate::derive::TitleKey;
 
@@ -29,6 +29,8 @@ pub type ViewsPress = Rc<dyn Fn(NodeId, ViewsWinHit, &mut Window, &mut App)>;
 pub struct Parts {
     pub on: ViewsPress,
     pub field: Option<(NodeId, AnyElement)>,
+    /// The rename field of a chat's section tab, and its width (design px).
+    pub section_field: Option<(NodeId, AnyElement, f32)>,
     pub menu: Option<(NodeId, AnyElement)>,
 }
 
@@ -43,7 +45,8 @@ pub const MENU: [(&str, &str); 3] = [
 pub const FLASH_MS: i64 = 900;
 
 /// Views window `v` of a section whose box is `section`, positioned in that box.
-pub fn element(v: &ViewsWin, section: Rect, parts: &mut Parts) -> AnyElement {
+/// `accent`: true when this section is the selected chat's section (UX `.psection.csel`).
+pub fn element(v: &ViewsWin, section: Rect, accent: bool, parts: &mut Parts) -> AnyElement {
     let chat = v.chat;
     let mine = |p: &mut Option<(NodeId, AnyElement)>| p.take_if(|(c, _)| *c == chat).map(|p| p.1);
     let (field, menu) = (mine(&mut parts.field), mine(&mut parts.menu));
@@ -54,7 +57,7 @@ pub fn element(v: &ViewsWin, section: Rect, parts: &mut Parts) -> AnyElement {
         v.label(),
         (w, h),
         v.folded,
-        (v.drop, v.flash),
+        (v.drop, v.flash, accent),
         field,
         menu,
         Rc::new(move |hit, w, cx| on(chat, hit, w, cx)),
@@ -179,7 +182,24 @@ impl Workbench {
                 });
             (chat, pop.into_any_element())
         });
-        Parts { on, field, menu }
+        let section_field = (self.renaming.as_ref()).and_then(|f| {
+            let chat = f.section?;
+            let title = (self.scene.windows.iter())
+                .find(|w| w.id == f.r.win)
+                .map_or("", |w| w.title.as_str());
+            let width = crate::app::rename::field_width(title);
+            let field = div()
+                .debug_selector(|| "section-rename".to_string())
+                .child(f.input.clone())
+                .into_any_element();
+            Some((chat, field, width))
+        });
+        Parts {
+            on,
+            field,
+            section_field,
+            menu,
+        }
     }
 
     /// A press on chat `chat`'s Views window tab.
@@ -218,7 +238,7 @@ impl Workbench {
     /// A double-click on chat `chat`'s Views window tab: its name becomes a selected field.
     fn start_views_rename(&mut self, chat: NodeId, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_rename(None, window, cx);
-        let id = views_column::window_id(chat);
+        let id = views_window::window_id(chat);
         let Some(name) = self.scene.sections.iter().find_map(|s| {
             let v = s.tiled.as_ref()?.views.as_ref()?;
             (v.chat == chat).then(|| v.name.clone())
