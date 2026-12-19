@@ -241,16 +241,6 @@ impl Workbench {
         }
     }
 
-    /// The empty project's home chat (derive sizes it to the canvas: `UiState::new_chat_size`).
-    /// None when the selection is anything else.
-    pub(crate) fn home_win(&self) -> Option<Rect> {
-        if self.scene.selected != Some(EMPTY_WIN) {
-            return None;
-        }
-        let w = self.scene.windows.iter().find(|w| w.id == EMPTY_WIN)?;
-        Some(w.rect)
-    }
-
     /// Push scene state into the window entities (creating missing ones, dropping stale ones);
     /// only windows whose view changed are notified. Then move the drafts with the composer.
     pub(crate) fn sync(&mut self, cx: &mut Context<Self>) {

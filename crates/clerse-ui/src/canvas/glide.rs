@@ -5,7 +5,7 @@ use gpui::{Context, Pixels, Point, Window, point};
 
 use crate::app::chrome;
 use crate::app::workbench::{Workbench, glide_ms, stream_on};
-use crate::canvas::camera::{self, Ease, Glide, ZOOM_HOME, home_pan, zoom_snap};
+use crate::canvas::camera::{self, Ease, Glide, zoom_snap};
 use crate::canvas::fit;
 use crate::canvas::paint::{Camera, GRID_PHASE, size_f};
 use crate::canvas::scene::Rect;
@@ -106,14 +106,14 @@ impl Workbench {
     }
 
     /// Zoom keys `+` / `-` / `0` (and the bottom bar): zoom about the canvas centre, eased;
-    /// repeated presses compound on where the camera is going. `dir` > 0 is in, < 0 out, 0 resets.
+    /// repeated presses compound on where the camera is going. `dir` > 0 is in, < 0 out, 0 back to 100%.
     /// In and out go to the next multiple of 10% of the bottom bar's label (87% → 90% or 80%).
     pub(crate) fn zoom_step(&mut self, dir: f32, window: &Window, cx: &mut Context<Self>) {
         if !self.on_canvas() {
             return;
         }
         if dir == 0. {
-            // The camera goes home: full screen ends where it is.
+            // Full screen ends where it is.
             if self.end_expand().is_some() {
                 self.sync(cx);
             }
@@ -124,21 +124,13 @@ impl Workbench {
         let mut t = self.target_camera();
         // The label is `zoom_percent * zoom` (`chrome::zoom_label`); 100 in the live app.
         let base = self.scene.zoom_percent as f32 / 100.;
-        let live = self.live_ref().is_some();
         let zoom = if dir == 0. {
-            // The standard view: 90% in the live app (fixtures keep their mockup's natural size).
-            if live { ZOOM_HOME } else { 1. }
+            // "Back to 100%" (UX page `zoomTo(1)`), not the 90% a new workspace opens at.
+            1.
         } else {
             zoom_snap(t.zoom * base, dir > 0.) / base
         };
         t.zoom_about(zoom, point(c.x + c.w / 2., c.y + c.h / 2.));
-        if dir == 0.
-            && let Some(win) = self.home_win()
-        {
-            // On a fresh project the home chat goes back in place too.
-            let (x, y) = home_pan(win, c);
-            t.pan = point(x, y);
-        }
         self.camera_auto = false;
         let ratio = t.zoom / self.camera.zoom;
         self.glide_to((t.pan.x, t.pan.y), t.zoom, motion::BASE_MS);
