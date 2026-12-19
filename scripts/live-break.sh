@@ -61,12 +61,13 @@ daemon_with() { # <bin> <fixture|-> <delay-ms>
   ui_idle 30 || echo "break: the app was still busy 30 s after the daemon restarted" >&2
 }
 profile_now=
-profile() { # cards | stream | text | default   (default: the real claude with --real, else the cards fixture)
+profile() { # cards | stream | slow | text | default   (default: the real claude with --real, else the cards fixture)
   [ "$1" = "$profile_now" ] && return 0
   profile_now=$1
   case $1 in
     cards) daemon_with "$fake_bin" - 40 ;;
     stream) if [ -n "$real" ]; then daemon_with "$real_bin" - 0; else daemon_with "$fake_bin" "$live_work/stream.ndjson" 10; fi ;;
+    slow) if [ -n "$real" ]; then daemon_with "$real_bin" - 0; else daemon_with "$fake_bin" "$live_work/stream.ndjson" 60; fi ;; # ~48 s: still streaming when a debug app that lags gets to the Stop
     text) daemon_with "$fake_bin" "$root/fixtures/claude/resume.ndjson" 0 ;;
     default) if [ -n "$real" ]; then daemon_with "$real_bin" - 0; else daemon_with "$fake_bin" - 40; fi ;;
   esac
@@ -75,21 +76,54 @@ stream_prompt() { if [ -n "$real" ]; then echo "Count from 1 to 150, one number 
 msg() { if [ -n "$real" ]; then echo "Say only: ok$1"; else echo "msg$1"; fi; }
 
 # ---------------------------------------------------------------- helpers
+# find_tab: TX TY = a point on the chat's folder tab, wherever the window stands: 35 right of and 26 above the
+# corner of its head (the head's brick). The strip right of the tab is bare canvas: a press there pans.
+# Two looks in a row must agree: a window still gliding to its place is not where the press will be.
+find_tab() {
+  local i was=
+  for i in $(seq 12); do
+    pointer_move $((80 + i * 8)) 500 # on bare canvas: the app draws, so a torn capture is not looked at twice
+    sleep 0.2
+    look_for_tab
+    [ -n "$TX" ] && [ "$was" = "$TX $TY" ] && return 0
+    was="$TX $TY"
+    sleep 0.5
+  done
+  fail "no chat head on screen, or it does not come to rest"
+  return 1
+}
+look_for_tab() {
+  TX= TY=
+  capture "$live_work/tab.png" || return
+  read -r TX TY < <(python3 -I - "$live_work/tab.png" <<'PY'
+import sys
+from collections import Counter
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGB")
+w, h = im.size
+px = im.load()
+# A capture can be torn (stripes of an older frame), so no single pixel counts: the head's left is the first column
+# with 5 brick pixels, its top the first row with 40.
+brick = [(x, y) for y in range(60, h) for x in range(64, w) if px[x, y] == (138, 74, 59)]
+cols, rows = Counter(x for x, _ in brick), Counter(y for _, y in brick)
+left = min((x for x, n in cols.items() if n >= 5), default=None)
+top = min((y for y, n in rows.items() if n >= 40), default=None)
+if left is not None and top is not None:
+    print(left + 35, top - 26)
+PY
+  )
+}
 # drag_slow X1 Y1 X2 Y2: hover, rest 0.3 s (a press straight after a hover is lost, see e2e-fake.sh `grab`), press, glide, release.
-drag_slow() { pointer_hover "$1" "$2"; sleep 0.3; pointer_down; pointer_glide "$3" "$4"; pointer_up; }
+# The pause after it lets the app draw the section where it was let go: the next press is aimed at what is drawn.
+drag_slow() { pointer_hover "$1" "$2"; sleep 0.3; pointer_down; pointer_glide "$3" "$4"; pointer_up; sleep 0.5; }
 # send_msg <text>: Enter focuses the composer, ctrl+a + BackSpace empties it (a stopped turn puts its text back there), then the text and Enter.
 send_msg() { keys -k Return -s 300 -M ctrl a -m ctrl -k BackSpace -s 200 "'$1'" -k Return; echo "$1" >>"$live_work/sent.txt"; }
 cvs() { q canvas.get '{"project_id":1}'; }
 # where the chat stands in the saved layout: its section once arranged, else its window placement
 secpos() { cvs | jq -c '[[(.sections // [])[] | [.x, .y]], [(.windows // [])[] | [.x, .y]]]'; }
-# window_seen: the chat's head is on screen: brick at 700,92, where the drag cases grab it (the Warmup chat once the app is
-# relaunched; live_canvas_ready looks at 800,133, which is the window's body there).
-window_seen() {
-  capture "$live_work/ready.png" &&
-    [ "$(magick "$live_work/ready.png" -format '%[fx:p{700,92}.r > 0.35 ? 1 : 0]' info:)" = 1 ]
-}
-relaunch_ui() { # the app again, the canvas opened from the Hub; a layout is stored first (a project that never had one saves no section when a chat is dragged)
-  [ "$(cvs | jq 'has("sections") or ((.windows // []) | length > 0)')" = true ] || q canvas.set '{"project_id":1,"layout":{"windows":[]}}' >/dev/null
+# window_seen: a chat's head is on screen, wherever the window stands
+window_seen() { look_for_tab; [ -n "$TX" ]; }
+relaunch_ui() { # the app again, the canvas opened from the Hub
   live_stop_ui; live_launch_ui
   sleep 2
   pointer_click 340 260; sleep 1.2; pointer_click 340 260
@@ -99,7 +133,8 @@ ensure_window() { # a case that lost the window must not take the later ones wit
   window_seen && return 0
   undo_all
   window_seen && return 0
-  q canvas.set '{"project_id":1,"layout":{"windows":[]}}' >/dev/null
+  # the camera a fresh chat opens with at 1600x1000: without one the app fits the canvas at 100 %
+  q canvas.set '{"project_id":1,"layout":{"camera":{"x":-102.4444,"y":-11.3333,"zoom":0.9},"windows":[]}}' >/dev/null
   relaunch_ui
 }
 pending_gt0() { [ "$(pending_n)" != 0 ]; }
@@ -110,7 +145,7 @@ quiesce() {
   local i
   for i in $(seq $(($1 * 2))); do
     [ "$(streaming_count)" = 0 ] && return 0
-    [ "$(pending_n)" != 0 ] && keys y
+    [ "$(pending_n)" != 0 ] && keys -k Escape -s 300 y # Esc: in the text box y is text
     sleep 0.5
   done
   return 1
@@ -162,49 +197,57 @@ c_send_while_running() {
   quiesce 60 || { fail "second turn did not end"; return 1; }
   detail="second message sent during a running turn: stored, both turns ended"
 }
-c_stop_midstream() {
-  profile stream
-  local t
+last_stopped() { nodes_ok '[.[] | select(.role == "assistant")] | last | .status == "error"'; }
+c_stop_midstream() { # the stop square, then ctrl+c in the text box
+  profile slow
+  local t by
   t=$(stream_prompt)
-  send_msg "$t"
-  until_ok 20 streaming_started || { fail "no stream started"; return 1; }
-  sleep 1.5
-  pointer_click 1168 869 # the stop square
-  until_ok 10 streaming_is0 || { fail "the stop square did not stop the turn"; return 1; }
-  sleep 4
-  [ "$(claude_n)" = 0 ] || { fail "$(claude_n) claude process(es) still run 4 s after Stop"; return 1; }
-  detail="Stop mid-stream: turn ended, no claude process left"
+  for by in square ctrl-c; do
+    send_msg "$t"
+    until_ok 20 streaming_started || { fail "no stream started (for $by)"; return 1; }
+    sleep 1.5
+    if [ $by = square ]; then pointer_click 1168 869; else focus_composer; keys -M ctrl c -m ctrl; fi
+    until_ok 10 streaming_is0 || { fail "$by did not stop the turn"; return 1; }
+    last_stopped || { fail "$by: the turn ran to its end, it was not stopped"; return 1; }
+    sleep 4
+    [ "$(claude_n)" = 0 ] || { fail "$(claude_n) claude process(es) still run 4 s after $by"; return 1; }
+  done
+  detail="the stop square and ctrl+c each stopped a streaming turn; no claude process left"
 }
-c_drag_outside() {
+secpos_not() { [ "$(secpos)" != "$1" ]; }
+c_drag_outside() { # let go beside the app's window (a 400 px strip of bare output is made on its right), then at its corner
   profile default
-  local a b seen
-  a=$(secpos)
-  pointer_hover 700 97; sleep 0.4; pointer_down
-  pointer_glide 400 300; pointer_glide 1598 998 20
-  pointer_up
-  sleep 2
-  b=$(secpos)
-  seen=no
-  window_seen && seen=yes
-  pointer_move 900 500; sleep 0.5
-  if [ "$a" = "$b" ] && [ "$seen" = no ]; then
-    # The pointer let go at the corner: the window shows where it was let go, yet nothing was saved, so it
-    # was neither moved nor put back (a restart would bring it back; undo has nothing to undo).
-    fail "released at the output's corner: the window stayed displaced but the layout was not saved ($b) and u has nothing to undo"
-    return 1
-  fi
+  local a b to
   undo_all
-  window_seen || { fail "after a drag released at the corner and u, the chat window is not on screen (layout $(secpos))"; return 1; }
-  detail="drag released at the output's corner: saved place $a -> $b (window seen: $seen); after u the window is back"
+  swaymsg -q 'gaps right current set 400'; sleep 1.5
+  for to in "1500 600" "1198 998"; do
+    find_tab || break
+    a=$(secpos)
+    pointer_hover $TX $TY; sleep 0.4; pointer_down
+    pointer_glide 700 300; pointer_glide $to 20
+    pointer_up
+    until_ok 8 secpos_not "$a" || true
+    b=$(secpos)
+    [ "$a" != "$b" ] || { fail "released at $to: the move was not saved ($b)"; break; }
+    keys -k Escape -s 300 -k u
+    until_ok 8 secpos_not "$b" || { fail "released at $to: u did not take the move back ($b)"; break; }
+    detail+="released at $to: $a -> $b, undone to $(secpos); "
+  done
+  swaymsg -q 'gaps right current set 0'; sleep 1.5
+  [[ $detail == *"1198 998: "*undone* ]]
 }
 c_drag_esc() {
   profile default
   local a b
   undo_all
   ensure_window
+  find_tab || return 1
   a=$(secpos)
-  pointer_hover 700 97; sleep 0.4; pointer_down
-  pointer_glide 850 250 15
+  pointer_hover $TX $TY; sleep 0.4; pointer_down
+  pointer_glide $((TX + 150)) $((TY + 153)) 15
+  sleep 0.5
+  local x0=$TX
+  find_tab; [ "$TX" != "$x0" ] || { pointer_up; fail "the control drag moved nothing: this case proved nothing"; return 1; }
   keys -k Escape -s 200
   sleep 0.5
   live_shot break/drag_esc-held.png
@@ -213,17 +256,19 @@ c_drag_esc() {
   b=$(secpos)
   detail="drag cancelled by Esc: section $a -> $b"
   [ "$a" = "$b" ] || { fail "Esc did not cancel the drag: section $a -> $b"; undo_all; return 1; }
+  find_tab && [ "$TX" = "$x0" ] || { fail "Esc saved nothing, but the window is not back at its place"; return 1; }
 }
 c_drag_20x() {
   profile default
   local a b i
   ensure_window
-  drag_slow 700 97 900 200; sleep 1
-  drag_slow 900 200 700 97; sleep 1
+  find_tab || return 1
+  drag_slow $TX $TY $((TX + 200)) $((TY + 103)); sleep 1
+  drag_slow $((TX + 200)) $((TY + 103)) $TX $TY; sleep 1
   a=$(secpos)
   for i in $(seq 20); do
-    drag_slow 700 97 900 200
-    drag_slow 900 200 700 97
+    drag_slow $TX $TY $((TX + 200)) $((TY + 103))
+    drag_slow $((TX + 200)) $((TY + 103)) $TX $TY
   done
   sleep 2
   b=$(secpos)
@@ -233,7 +278,8 @@ c_drag_20x() {
 }
 c_resize_during_drag() {
   profile default
-  pointer_hover 700 97; sleep 0.4; pointer_down
+  find_tab || return 1
+  pointer_hover $TX $TY; sleep 0.4; pointer_down
   pointer_glide 800 200 8
   resize_output 1300x800
   sleep 1
@@ -459,9 +505,6 @@ warmup() {
   quiesce 30
   profile default
   sleep 2
-  # a chat that was just added does not save its place when dragged (canvas.get keeps no section until the
-  # app is started again); the drag cases start from a relaunched app
-  relaunch_ui
 }
 warmup
 all_cases="drag_outside drag_esc drag_20x resize_during_drag fast_typing odd_keys send_while_running stop_midstream resize_during_stream zoom_limits_stream fold_streaming clear_during_turn permission_timeout oversize_attachment daemon_kill socket_removed long_thread 12_chats"

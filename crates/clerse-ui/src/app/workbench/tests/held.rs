@@ -351,3 +351,78 @@ fn ctrl_c_stops_a_running_turn_unless_text_is_selected(cx: &mut TestAppContext) 
         "nothing selected: ctrl-c stops the turn"
     );
 }
+
+/// M69: a turn that waits on a request card stops like any other: by ctrl-c on the canvas, by
+/// ctrl-c in the text box and by the stop square, also right after the card appeared.
+#[gpui::test]
+fn a_turn_waiting_on_a_card_stops_by_key_and_by_square(cx: &mut TestAppContext) {
+    let (wb, cx) = busy_live(cx);
+    incoming(&wb, cx, request("r1", 1));
+    let stop = vec![Call::TurnCancel { node_id: Some(2) }];
+    sent(&wb, cx);
+    cx.simulate_keystrokes("ctrl-c");
+    assert_eq!(sent(&wb, cx), stop, "ctrl-c in the text box");
+    cx.simulate_keystrokes("escape ctrl-c");
+    assert_eq!(sent(&wb, cx), stop, "ctrl-c on the canvas");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    wb.update_in(cx, |t, w, cx| {
+        t.composer_hit(clerse_theme::components::ComposerHit::Stop, w, cx)
+    });
+    assert_eq!(sent(&wb, cx), stop, "the stop square");
+}
+
+/// M70: with a card waiting and the canvas holding the keys, Enter opens the text box: what
+/// follows is a queued message, never an answer to the card, and it goes out at the turn's end.
+#[gpui::test]
+fn enter_over_a_waiting_card_queues_the_text_and_answers_nothing(cx: &mut TestAppContext) {
+    let (wb, cx) = busy_live(cx);
+    cx.simulate_keystrokes("escape");
+    incoming(&wb, cx, request("r1", 1));
+    std::thread::sleep(std::time::Duration::from_millis(
+        crate::state::MODAL_GRACE_MS + 50,
+    ));
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("and");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(sent(&wb, cx), vec![], "a, n and d are text, not decisions");
+    assert_eq!(held(&wb, cx), ["and"]);
+    // Esc gives the keys back to the card.
+    cx.simulate_keystrokes("escape y");
+    assert!(
+        matches!(&sent(&wb, cx)[..], [Call::PermissionRespond { decision, .. }]
+            if *decision == clerse_protocol::Decision::Allow)
+    );
+    turn_ends(&wb, cx, done());
+    assert!(
+        matches!(&sent(&wb, cx)[..], [Call::TurnSend { node_id: 2, prompt, .. }] if prompt == "and")
+    );
+}
+
+/// A click into the text box gives it the keys for good: an event of the running turn right after
+/// it leaves them there, so the message typed is held, not read as canvas commands. A click on
+/// bare canvas gives them back the same way.
+#[gpui::test]
+fn a_click_keeps_the_keys_where_it_put_them_when_an_event_arrives(cx: &mut TestAppContext) {
+    let (wb, cx) = busy_live(cx);
+    cx.simulate_keystrokes("escape");
+    let delta = || {
+        Incoming::msg(ServerMsg::event(Event::AssistantDelta {
+            node_id: 2,
+            text: "more".into(),
+        }))
+    };
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let at = wb.read_with(cx, |t, cx| t.input.read(cx).bounds.center());
+    cx.simulate_click(at, Modifiers::default());
+    incoming(&wb, cx, delta());
+    cx.simulate_input("msg");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(held(&wb, cx), ["msg"]);
+    let bare = point(px(90.), px(500.));
+    cx.simulate_click(bare, Modifiers::default());
+    incoming(&wb, cx, delta());
+    cx.simulate_input("z");
+    assert_eq!(box_text(&wb, cx), "", "the canvas has the keys");
+}

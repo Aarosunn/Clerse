@@ -19,6 +19,7 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.adopt_focus(window, cx);
         let Some(l) = self.live_mut() else {
             return true;
         };
@@ -30,7 +31,8 @@ impl Workbench {
         let blocked = if menu {
             held && matches!(key, "y" | "a" | "n" | "N" | "d")
         } else {
-            l.model.mode == Mode::Modal && (held || l.guard.blocks(l.now_ms()))
+            // Stop answers no card: the guard against a stray decision key does not hold it back.
+            l.model.mode == Mode::Modal && key != "ctrl-c" && (held || l.guard.blocks(l.now_ms()))
         };
         if blocked {
             return false;
@@ -109,6 +111,24 @@ impl Workbench {
             self.pick_project(window, cx);
         }
         cx.notify();
+    }
+
+    /// A click moved the focus into or out of the text box since the last model step: the model
+    /// takes it over. Called before every step, so an event arriving right after the click does
+    /// not send what is being typed to the canvas.
+    pub(crate) fn adopt_focus(&mut self, window: &Window, cx: &App) {
+        let typing = self.input.read(cx).focus.is_focused(window);
+        let on_canvas = self.focus.is_focused(window)
+            && self.controls.open.is_none()
+            && self.renaming.is_none()
+            && self.about_edit.is_none();
+        if (typing || on_canvas)
+            && let Some(l) = self.live_mut()
+        {
+            let was = l.model.mode;
+            l.model.keys_moved(typing);
+            l.dirty |= l.model.mode != was;
+        }
     }
 
     /// The view follows the model: focus goes where the mode says, a refused prompt goes back
