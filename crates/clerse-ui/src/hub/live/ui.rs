@@ -225,18 +225,6 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
     }
     match c {
         Click::Ui(a) => {
-            if a == UiAction::Open {
-                if st.editing == Editing::Model {
-                    st.editing = Editing::None;
-                    st.text.clear();
-                }
-                // A click on the model row puts the keys on it (menu.js: a click on a page row
-                // sets the page zone).
-                if on_permissions(st) {
-                    st.sheet.zone = SheetZone::Page;
-                    st.row = ROW_MODEL;
-                }
-            }
             st.ui.apply(a);
             None
         }

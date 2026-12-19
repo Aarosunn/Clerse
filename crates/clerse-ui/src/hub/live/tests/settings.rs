@@ -110,7 +110,7 @@ fn the_permissions_page_is_the_timeout_its_choice_the_model_and_the_rules() {
         ]
     );
     assert_eq!((w.selected, w.open), (0, None));
-    assert_eq!(p.model.as_ref().unwrap().value, "claude's default");
+    assert!(p.model.is_none());
     assert!(!format!("{p:?}").contains("claude_bin"));
     assert_eq!(
         rules_of(&p),
@@ -124,14 +124,8 @@ fn the_permissions_page_is_the_timeout_its_choice_the_model_and_the_rules() {
         p.rules.iter().map(|r| r.glyph).collect::<Vec<_>>(),
         [Glyph::Terminal, Glyph::FileDiff, Glyph::BookOpen]
     );
-    let focused = |p: &Permissions| {
-        (
-            p.timeout.focused,
-            p.when_passes.focused,
-            p.model.as_ref().unwrap().focused,
-        )
-    };
-    assert_eq!(focused(&p), (false, false, false));
+    let focused = |p: &Permissions| (p.timeout.focused, p.when_passes.focused);
+    assert_eq!(focused(&p), (false, false));
     assert!(p.rules.iter().all(|r| !r.focused));
     // The stored choice; any other tool gets the wrench.
     l.on_timeout = Some("stop".into());
@@ -185,18 +179,21 @@ fn the_timeout_steps_by_five_inside_10_to_120_and_shows_a_value_outside_as_it_is
 fn j_and_k_walk_the_card_then_the_rules_and_stop_at_the_ends() {
     let l = with_rules();
     let mut st = on_page();
-    keys(&mut st, &l, &["j", "j", "j", "down"]);
+    keys(&mut st, &l, &["j", "j", "down"]);
     assert_eq!(scene(&l, &st).cursors(), ["Edit"]);
     keys(&mut st, &l, &["j"; 5]);
     assert_eq!(scene(&l, &st).cursors(), ["WebFetch"]);
-    keys(&mut st, &l, &["k"; 4]);
+    keys(&mut st, &l, &["k"; 3]);
     assert_eq!(scene(&l, &st).cursors(), ["When the timeout passes"]);
     keys(&mut st, &l, &["up"; 4]);
     assert_eq!(scene(&l, &st).cursors(), ["Approval timeout"]);
-    // Without rules the model row is the last.
+    // Without rules "When the timeout passes" is the last row.
     let mut st = on_page();
     keys(&mut st, &live(vec![]), &["j"; 6]);
-    assert_eq!(scene(&live(vec![]), &st).cursors(), ["Model"]);
+    assert_eq!(
+        scene(&live(vec![]), &st).cursors(),
+        ["When the timeout passes"]
+    );
 }
 
 /// menu.js 693-697: Enter on the choice opens it on the current option; then it has every key:
@@ -239,7 +236,7 @@ fn d_d_removes_a_rule_with_its_undo_and_toast_and_u_asks_the_hub_stack() {
     let l = with_rules();
     let mut st = on_page();
     assert_eq!(keys(&mut st, &l, &["d", "d"]), [], "not on a rule");
-    keys(&mut st, &l, &["j", "j", "j", "j"]);
+    keys(&mut st, &l, &["j", "j", "j"]);
     assert_eq!(keys(&mut st, &l, &["d", "k", "j", "d"]), []);
     let out = key(&mut st, &l, "d");
     assert_eq!(
@@ -262,7 +259,7 @@ fn d_d_removes_a_rule_with_its_undo_and_toast_and_u_asks_the_hub_stack() {
 fn a_removed_rule_collapses_where_it_was_until_the_next_key() {
     let mut l = with_rules();
     let mut st = on_page();
-    keys(&mut st, &l, &["j", "j", "j", "j", "d", "d"]);
+    keys(&mut st, &l, &["j", "j", "j", "d", "d"]);
     // The daemon has not answered: the row is as it was.
     assert_eq!(
         rules_of(&perms(&l, &st))[1],
@@ -286,9 +283,9 @@ fn a_removed_rule_collapses_where_it_was_until_the_next_key() {
     let mut st = on_page();
     let mut one = with_rules();
     one.allow_rules.truncate(1);
-    keys(&mut st, &one, &["j", "j", "j", "d", "d"]);
+    keys(&mut st, &one, &["j", "j", "d", "d"]);
     one.allow_rules.clear();
-    assert_eq!(scene(&one, &st).cursors(), ["Model"]);
+    assert_eq!(scene(&one, &st).cursors(), ["When the timeout passes"]);
 }
 
 /// menu.js 714-722: a click on the choice opens it (the keys go to the page, on its row), an
@@ -312,8 +309,8 @@ fn clicks_open_and_pick_the_choice_remove_a_rule_and_put_the_keys_on_the_page() 
     assert_eq!(click(&mut st, &l, Click::Dismiss), None);
     assert_eq!((st.layer, st.sheet.when), (Layer::Settings, None));
     let mut st = opened(Section::Permissions);
-    assert_eq!(click(&mut st, &l, Click::PageRow(4)), None);
-    assert_eq!((st.sheet.zone, st.row), (SheetZone::Page, 4));
+    assert_eq!(click(&mut st, &l, Click::PageRow(3)), None);
+    assert_eq!((st.sheet.zone, st.row), (SheetZone::Page, 3));
     assert_eq!(
         click(&mut st, &l, Click::RemoveRule(5)),
         Some(Action::Do {
@@ -322,7 +319,7 @@ fn clicks_open_and_pick_the_choice_remove_a_rule_and_put_the_keys_on_the_page() 
             redo: vec![Call::AllowRuleDelete { rule_id: 5 }],
         })
     );
-    assert_eq!(st.row, 5);
+    assert_eq!(st.row, 4);
     // Off the Permissions page these clicks do nothing.
     let mut st = opened(Section::Daemon);
     assert_eq!(click(&mut st, &l, Click::RemoveRule(5)), None);
@@ -331,38 +328,10 @@ fn clicks_open_and_pick_the_choice_remove_a_rule_and_put_the_keys_on_the_page() 
 }
 
 #[test]
-fn the_model_row_takes_a_typed_model() {
-    let mut l = live(vec![]);
-    let mut st = on_page();
-    // The model: j j, Enter, edit, Enter.
-    l.model = Some("opus".into());
-    keys(
-        &mut st,
-        &l,
-        &[
-            "j",
-            "j",
-            "enter",
-            "backspace",
-            "backspace",
-            "backspace",
-            "backspace",
-        ],
-    );
-    keys(&mut st, &l, &["h", "a", "i", "k", "u"]);
-    let m = perms(&l, &st).model.unwrap();
-    assert!(m.editing && m.focused);
-    assert_eq!(m.value, "haiku");
-    assert_eq!(
-        key(&mut st, &l, "enter"),
-        Some(set("model", json!("haiku")))
-    );
-    // Clearing it sends null: claude's default.
-    st.editing = Editing::Model;
-    st.text.clear();
-    assert_eq!(key(&mut st, &l, "enter"), Some(set("model", Value::Null)));
-    // h / l on the model row change nothing.
-    assert_eq!(keys(&mut st, &l, &["h", "l"]), []);
+fn the_permissions_page_has_no_model_row() {
+    let l = live(vec![]);
+    let st = on_page();
+    assert!(perms(&l, &st).model.is_none());
 }
 
 #[test]
@@ -458,19 +427,13 @@ fn only_a_page_with_rows_takes_the_keys_and_esc_and_ctrl_h_come_back() {
 }
 
 #[test]
-fn ctrl_h_leaves_the_page_even_with_the_model_list_or_field_open() {
+fn ctrl_h_leaves_the_page_even_with_the_choice_open() {
     let l = live(vec![]);
     let mut st = on_page();
-    key(&mut st, &l, "m");
-    assert!(st.ui.open.is_some());
+    keys(&mut st, &l, &["j", "enter"]);
+    assert!(st.sheet.when.is_some());
     key(&mut st, &l, "ctrl-h");
-    assert_eq!((st.sheet.zone, st.ui.open), (SheetZone::Nav, None));
-    let mut st = on_page();
-    keys(&mut st, &l, &["j", "j", "enter", "x"]);
-    assert_eq!(st.editing, Editing::Model);
-    key(&mut st, &l, "ctrl-h");
-    assert_eq!((st.sheet.zone, st.editing), (SheetZone::Nav, Editing::None));
-    assert!(st.text.is_empty());
+    assert_eq!((st.sheet.zone, st.sheet.when), (SheetZone::Nav, None));
 }
 
 #[test]
@@ -488,15 +451,12 @@ fn ctrl_l_on_the_page_changes_nothing() {
 }
 
 #[test]
-fn a_click_on_the_model_row_puts_the_keys_on_it() {
+fn a_click_on_a_page_row_puts_the_keys_on_it() {
     let l = live(vec![]);
     let mut st = opened(Section::Permissions);
-    click(&mut st, &l, Click::Ui(UiAction::Open));
-    assert_eq!(
-        (st.sheet.zone, st.row, st.ui.open),
-        (SheetZone::Page, 2, Some(0))
-    );
-    assert!(perms(&l, &st).model.unwrap().focused);
+    click(&mut st, &l, Click::PageRow(1));
+    assert_eq!((st.sheet.zone, st.row), (SheetZone::Page, 1));
+    assert!(perms(&l, &st).when_passes.focused);
 }
 
 #[test]
@@ -556,13 +516,11 @@ fn opening_settings_closes_the_lists_keys_sheet_and_field() {
 }
 
 #[test]
-fn a_press_on_the_scrim_closes_the_sheet_and_drops_a_half_typed_model() {
+fn a_press_on_the_scrim_closes_the_sheet() {
     let l = live(vec![]);
     let mut st = on_page();
-    keys(&mut st, &l, &["j", "j", "enter", "x"]);
     assert_eq!(click(&mut st, &l, Click::Dismiss), None);
     assert_eq!((st.layer, st.editing), (Layer::None, Editing::None));
-    assert!(st.text.is_empty());
 }
 
 #[test]

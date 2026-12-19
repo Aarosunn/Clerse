@@ -273,6 +273,8 @@ fn drawer_element(d: AddDrawer, window: &Window) -> AnyElement {
         .left(u((RAIL_WIDTH - 40.) / 2. + 40.))
         .top(u(-8. - DRAWER_RADIUS));
     div()
+        .absolute()
+        .inset_0()
         .children(backdrop)
         .child(
             marker.child(

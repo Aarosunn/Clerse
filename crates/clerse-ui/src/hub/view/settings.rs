@@ -251,7 +251,7 @@ fn permissions(p: &Permissions, tx: &Tx, local: &SheetUi) -> Div {
                         .on_mouse_down(MouseButton::Left, row_press(tx, 2))
                 })),
         )
-        // `.lb`: "Always allowed" and its count.
+        // `.lb`: "Always allowed", its count, and the right-aligned lifetime note.
         .child(
             div()
                 .mt(u(20.))
@@ -260,7 +260,9 @@ fn permissions(p: &Permissions, tx: &Tx, local: &SheetUi) -> Div {
                 .items_baseline()
                 .gap(u(8.))
                 .child(text(TYPE_LABEL, TEXT_SECONDARY).child("Always allowed"))
-                .child(mono(TYPE_META, TEXT_FAINT).child(sh(&count.to_string()))),
+                .child(mono(TYPE_META, TEXT_FAINT).child(sh(&count.to_string())))
+                .child(div().flex_1())
+                .child(text(TYPE_META, TEXT_FAINT).child("until the daemon restarts")),
         )
         .child(RulesCard {
             rows: p.rules.clone(),

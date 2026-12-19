@@ -963,7 +963,7 @@ fn the_permissions_page_rows_send_their_clicks(cx: &mut TestAppContext) {
         [
             Click::PageRow(1),
             Click::When(true),
-            Click::PageRow(4),
+            Click::PageRow(3),
             Click::RemoveRule(2),
         ]
     );
