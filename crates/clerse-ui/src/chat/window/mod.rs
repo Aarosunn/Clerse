@@ -3,7 +3,7 @@
 //! records line anchors (probes) during prepaint.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     rc::Rc,
 };
@@ -292,16 +292,13 @@ pub struct ThreadWindow {
     anchors: Anchors,
     /// Streaming windows stick to the bottom until the user scrolls them.
     pub follow_tail: bool,
-    /// Zoom of the last layout; after a zoom every item is laid out once (spacer heights are
-    /// px from the previous layout).
+    /// The scale (screen px per design px) and the app window's height at this draw.
     laid_out_zoom: f32,
-    measure_all: bool,
-    /// The item the last `scroll_to_item` went to. A culled item is a spacer of its last laid-out
-    /// height, stale if the item changed while culled (a plan note that became the card); the
-    /// target is exempt from culling because the scroll lands on it and goes by its height.
-    /// Dropped by a draw that builds every item anyway or follows the tail; until then, one item
-    /// more than culling needs is built if the user scrolls away from it.
-    scroll_target: Option<usize>,
+    window_h: f32,
+    /// What the thread's scroll list keeps between frames (`list`).
+    list: RefCell<list::ThreadList>,
+    /// The item the next draw scrolls to: the list's child it becomes is known only then.
+    scroll_to: Cell<Option<usize>>,
     /// The decoded picture of an image card, kept while its bytes are the same `Arc`: gpui keys
     /// its image cache by a hash of the bytes, which a rebuild per frame would recompute.
     image: RefCell<Option<Picture>>,
@@ -311,9 +308,11 @@ pub struct ThreadWindow {
     step_input: Option<StepSlot>,
     /// Node id of each thread item (live; empty in fixtures), set by the workbench.
     pub nodes: Vec<Option<clerse_protocol::NodeId>>,
-    /// Identity of each item as of the last draw ([`item_keys`]): bump animations and spacer
-    /// heights follow items, not indices (folding tool lines shifts indices).
+    /// Identity of each item ([`item_keys`]): bump animations and measured heights follow items,
+    /// not indices (folding tool lines shifts indices).
     keys: Vec<ItemKey>,
+    /// The window and node ids `keys` were made from.
+    keys_of: Option<(Rc<Win>, Vec<Option<clerse_protocol::NodeId>>)>,
     /// Keys present at the first draw. Items not in it arrived while the window was open: they
     /// bump in once. Those it opened with stay still (opening a project must not animate every
     /// message).
@@ -460,8 +459,7 @@ impl ThreadWindow {
     /// Scroll item `i` into view; the window stops following its tail.
     pub fn scroll_to_item(&mut self, i: usize) {
         self.follow_tail = false;
-        self.scroll_target = Some(i);
-        self.scroll.scroll_to_item(i);
+        self.scroll_to.set(Some(i));
     }
     /// Create the "Add a step" input on first sight of a progress tab.
     pub(super) fn ensure_step_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -501,6 +499,7 @@ impl ThreadWindow {
         ThreadWindow {
             nodes: vec![],
             keys: vec![],
+            keys_of: None,
             settled: None,
             win: Rc::new(win),
             selected: false,
@@ -532,8 +531,9 @@ impl ThreadWindow {
             anchors,
             follow_tail,
             laid_out_zoom: 0.,
-            measure_all: true,
-            scroll_target: None,
+            window_h: 0.,
+            list: Default::default(),
+            scroll_to: Cell::new(None),
             image: Default::default(),
             note: None,
             step_input: None,
@@ -675,22 +675,26 @@ fn diff_lines(v: &[crate::canvas::scene::DiffLine]) -> Vec<ui::DiffLine> {
         .collect()
 }
 
+/// Rough text lines of an item, and whether it stands out as yours or a request.
+fn text_rows(it: &Item, chars_per_line: usize) -> (usize, bool) {
+    match it {
+        Item::User { blocks, .. } => (text_len(blocks) / chars_per_line + 1, true),
+        Item::Assistant { blocks, .. } => (text_len(blocks) / chars_per_line + 1, false),
+        Item::Tool(_)
+        | Item::ToolGroup(_)
+        | Item::ToolsFolded(_)
+        | Item::PlanNote { .. }
+        | Item::Stopped(_)
+        | Item::Failed(_) => (1, false),
+        Item::Plan(p) => (p.len() + 2, false),
+        Item::Permission(_) => (4, true),
+    }
+}
+
 /// Rough text lines per item, for the LOD bars.
 fn bar_rows(items: &[Item], chars_per_line: usize) -> Vec<(usize, bool)> {
-    items
-        .iter()
-        .map(|it| match it {
-            Item::User { blocks: b, .. } => (text_len(b) / chars_per_line + 1, true),
-            Item::Assistant { blocks, .. } => (text_len(blocks) / chars_per_line + 1, false),
-            Item::Tool(_)
-            | Item::ToolGroup(_)
-            | Item::ToolsFolded(_)
-            | Item::PlanNote { .. }
-            | Item::Stopped(_)
-            | Item::Failed(_) => (1, false),
-            Item::Plan(p) => (p.len() + 2, false),
-            Item::Permission(_) => (4, true),
-        })
+    (items.iter())
+        .map(|it| text_rows(it, chars_per_line))
         .collect()
 }
 
@@ -730,6 +734,8 @@ mod actions;
 mod bar;
 mod body;
 mod draw;
+mod heights;
+mod list;
 mod note;
 mod strip;
 pub use about::{ABOUT_CONTEXT, about_field};

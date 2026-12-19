@@ -244,8 +244,8 @@ fn item_of(
     })
 }
 
-/// Item `i` of window 1 as it shows (top, bottom; child bounds are unscrolled, so the offset is
-/// added) and the window body's view.
+/// The plan card, item `i` of window 1, as it shows (top, bottom; the list's child bounds are
+/// unscrolled, so the offset is added) and the window body's view.
 fn shown(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
