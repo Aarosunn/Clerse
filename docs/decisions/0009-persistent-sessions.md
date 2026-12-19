@@ -35,6 +35,9 @@ several nodes. No SPEC §4 decision changes.
   (spike: even past the cut). A turn's cost is its total minus the largest total any node of the session it continued
   or forked recorded (`Store::session_cost_base`; for an unshared session that is the parent's total, as before).
   Side questions use the same base.
+  Amended 2026-12-19: the turn's cost is now read from `result.model_usage_since_last_result`, because a resumed
+  process no longer inherits the source's total in CLI 2.1.353 (the subtraction gave 0); the base only serves a
+  `result` without that field.
 - **Side questions (ADR 0007):** unchanged except the fork is cut with `--resume-session-at` at the node it resumes, so a
   btw does not see turns a live process appended later. They never touch the pool and run while a process is live.
 - A user message can arrive while the previous turn's process is still answering its context request (up to 3 s): the
