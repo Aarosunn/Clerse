@@ -68,13 +68,18 @@ pub fn element(v: &ViewsWin, section: Rect, parts: &mut Parts) -> AnyElement {
             .h(u(r.h))
             .child(ui::landing_box())
     });
+    let opacity = if v.held {
+        clerse_theme::tokens::VIEWS_WIN_HELD_OPACITY
+    } else {
+        1.
+    };
     div()
         .absolute()
         .left(u(tab.x - section.x))
         .top(u(tab.y - section.y))
         .w(u(w))
         .h(u(h))
-        .child(el)
+        .child(div().size_full().opacity(opacity).child(el))
         .children(landing)
         .into_any_element()
 }
@@ -203,6 +208,10 @@ impl Workbench {
                 }
             }
             ViewsWinHit::Rename => self.start_views_rename(chat, window, cx),
+            ViewsWinHit::Hold(at) => {
+                self.views_menu = None;
+                self.start_views_hold(chat, at);
+            }
         }
     }
 

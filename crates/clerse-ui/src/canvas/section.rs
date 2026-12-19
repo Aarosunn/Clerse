@@ -846,6 +846,8 @@ pub enum Held {
     Tile(WinId, (f32, f32)),
     /// The main chat by its tab: it dims where it is.
     Chat,
+    /// The Views window by its tab: it dims where it is, and a blob follows the pointer.
+    Views,
 }
 
 // ---------------------------------------------------------------- the canvas's sections

@@ -26,7 +26,8 @@ use clerse_protocol::{Call, NodeId, SectionLayout, SectionTile, SplitDir};
 use clerse_theme::components::{HitZone, SectionHit};
 use clerse_theme::tokens::SECTION_TAB;
 use gpui::{
-    Context, CursorStyle, IntoElement, MouseDownEvent, Pixels, Point, Styled, Window, canvas,
+    Context, CursorStyle, IntoElement, MouseDownEvent, ParentElement, Pixels, Point, Styled,
+    Window, canvas, div, px,
 };
 
 use crate::app::chrome;
@@ -78,11 +79,14 @@ pub enum Hold {
 pub enum Moving {
     /// A branch tile (its window), to any side of the chat or another tile.
     Tile(WinId),
+    /// The Views window by its tab: the same moves as a branch tile.
+    Views,
     /// The main chat, to the other end of the row.
     Chat,
 }
 
-/// A tile or the main chat held within its section (C34, C35; UX page `.bmark`).
+/// A tile (a branch or the Views window) or the main chat held within its section (C34, C35,
+/// V12; UX page `.bmark`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct WithinHold {
     pub what: Moving,
@@ -90,6 +94,8 @@ pub struct WithinHold {
     pub pressed: Drawn,
     /// The pointer where it was pressed (screen px).
     pub from: Point<Pixels>,
+    /// The pointer now (screen px): the Views window's blob follows it.
+    pub to: Point<Pixels>,
     /// True once the pointer travelled [`section::DRAG_SLOP`] screen px.
     pub moved: bool,
     /// The layout a release now gives; `None`: it changes nothing.
@@ -141,27 +147,28 @@ impl WithinHold {
     /// The pointer is at `at` (canvas px): what a release there does, and what shows meanwhile.
     pub fn at(&mut self, at: (f32, f32), by: (f32, f32)) -> SectionDrop {
         let d = &self.pressed;
-        let (drop, mark, held) = match self.what {
-            Moving::Tile(id) => {
-                let t = SectionTile::Branch(id as NodeId);
-                let hit = section::tile_drop(d, t, at);
-                let (drop, mark) = hit.map_or((None, None), |(l, m)| (Some(l), Some(m)));
-                (drop, mark, Held::Tile(id, by))
-            }
-            Moving::Chat => {
-                let hit = section::chat_drop(d, at);
-                let drop = hit.map(|(flipped, _)| SectionLayout {
-                    flipped,
-                    ..d.layout.clone()
-                });
-                (drop, hit.map(|(_, m)| m), Held::Chat)
-            }
+        let (held, hit) = match self.what {
+            Moving::Tile(id) => (
+                Held::Tile(id, by),
+                section::tile_drop(d, SectionTile::Branch(id as NodeId), at),
+            ),
+            Moving::Views => (Held::Views, section::tile_drop(d, SectionTile::Views, at)),
+            Moving::Chat => (
+                Held::Chat,
+                section::chat_drop(d, at).map(|(flipped, mark)| {
+                    let layout = SectionLayout {
+                        flipped,
+                        ..d.layout.clone()
+                    };
+                    (layout, mark)
+                }),
+            ),
         };
-        self.drop = drop;
+        self.drop = hit.as_ref().map(|(layout, _)| layout.clone());
         SectionDrop {
             root: d.layout.root,
             held,
-            mark,
+            mark: hit.map(|(_, mark)| mark),
         }
     }
 }
@@ -320,11 +327,61 @@ impl Workbench {
         }
     }
 
+    /// A left press on the tab of chat `chat`'s Views window: with other tiles in its section it
+    /// reorders like a branch tile (UX page `.vptab`).
+    pub(crate) fn start_views_hold(&mut self, chat: NodeId, at: Point<Pixels>) {
+        let tiled = |s: &&Drawn| {
+            let l = &s.layout;
+            (l.tree.as_ref()).is_some_and(|t| {
+                let leaves = t.leaves();
+                leaves.contains(&&SectionTile::Views) && leaves.len() >= 2 && !l.folded
+            })
+        };
+        let section = (self.live_ref())
+            .and_then(|l| {
+                l.sections
+                    .iter()
+                    .filter(tiled)
+                    .find(|s| s.layout.root == chat)
+            })
+            .cloned();
+        if let Some(s) = section {
+            self.motion.finish();
+            self.hold_within(s, Moving::Views, at);
+            self.held();
+        }
+    }
+
+    /// The blob that follows the pointer while the Views window is dragged by its tab (UX
+    /// `.vghost.note` holding the tab's label), 12 px right of and below the pointer.
+    pub(crate) fn views_ghost(&self) -> Option<gpui::AnyElement> {
+        let Some(Hold::Within(h)) = &self.win_hold else {
+            return None;
+        };
+        if h.what != Moving::Views || !h.moved {
+            return None;
+        }
+        let chat = h.pressed.layout.root;
+        let label = (self.scene.sections.iter())
+            .filter_map(|s| s.tiled.as_ref()?.views.as_ref())
+            .find(|v| v.chat == chat)?
+            .label();
+        Some(
+            div()
+                .absolute()
+                .left(h.to.x + px(12.))
+                .top(h.to.y + px(12.))
+                .child(clerse_theme::components::version_ghost(&label, true, false))
+                .into_any_element(),
+        )
+    }
+
     fn hold_within(&mut self, pressed: Drawn, what: Moving, from: Point<Pixels>) {
         self.win_hold = Some(Hold::Within(Box::new(WithinHold {
             what,
             pressed,
             from,
+            to: from,
             moved: false,
             drop: None,
         })));
@@ -488,6 +545,7 @@ impl Workbench {
                     return;
                 }
                 h.moved = true;
+                h.to = to;
                 let pan = self.camera.pan;
                 let at = (
                     (f32::from(to.x) - pan.x) / zoom,
@@ -538,6 +596,7 @@ impl Workbench {
             Moving::Tile(id) => (self.scene.windows.iter())
                 .find(|w| w.id == id)
                 .map(|w| w.title.clone()),
+            Moving::Views => Some("Views window".to_string()),
             Moving::Chat => None,
         };
         self.motion.arm();
@@ -554,7 +613,7 @@ impl Workbench {
             dir: None,
         };
         let (label, said) = match h.what {
-            Moving::Tile(_) => (
+            Moving::Tile(_) | Moving::Views => (
                 "move a tile",
                 format!("{} moved (u undoes)", title.unwrap_or_default()),
             ),
@@ -745,5 +804,63 @@ mod tests {
                 ..b.layout
             }]
         );
+    }
+
+    /// V12: the Views window held by its tab lands on the side of the tile or chat the pointer is
+    /// nearest, by the same model as a branch tile; on its own place it stays.
+    #[test]
+    fn the_views_tab_drops_on_the_nearest_side_like_a_tile() {
+        let home = Home::new((600., 500.), true);
+        let open = Open {
+            branches: vec![2],
+            views: true,
+            ..Open::default()
+        };
+        let pressed = Drawn {
+            id: chat_section(0),
+            layout: section::settle(&home.layout(1, (0., 0.)), &home, &open),
+            home,
+            open,
+            views: vec![],
+        };
+        let now = section::solve(&pressed.layout, &pressed.open);
+        let (branch, views) = (
+            now.tile(SectionTile::Branch(2)).unwrap(),
+            now.tile(SectionTile::Views).unwrap(),
+        );
+        let leaves = |l: &SectionLayout| -> Vec<SectionTile> {
+            l.tree
+                .as_ref()
+                .unwrap()
+                .leaves()
+                .into_iter()
+                .copied()
+                .collect()
+        };
+        assert_eq!(
+            leaves(&pressed.layout),
+            [SectionTile::Branch(2), SectionTile::Views]
+        );
+        let mut hold = WithinHold {
+            what: Moving::Views,
+            pressed: pressed.clone(),
+            from: Point::default(),
+            to: Point::default(),
+            moved: true,
+            drop: None,
+        };
+        // Near the branch's left edge: the Views window goes in front of it, in its box.
+        let held = hold.at((branch.x + 4., branch.y + branch.h / 2.), (0., 0.));
+        assert_eq!(held.held, Held::Views);
+        let layout = hold.drop.clone().expect("a move");
+        assert_eq!(
+            leaves(&layout),
+            [SectionTile::Views, SectionTile::Branch(2)]
+        );
+        let landed = section::solve(&layout, &pressed.open).tile(SectionTile::Views);
+        assert_eq!(held.mark, landed, "the box is where it lands");
+        // On its own place: nothing changes and no box shows.
+        let held = hold.at((views.x + 10., views.y + 40.), (0., 0.));
+        assert_eq!((hold.drop.as_ref(), held.mark), (None, None));
     }
 }

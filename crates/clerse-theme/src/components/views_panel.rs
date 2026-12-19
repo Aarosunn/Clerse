@@ -158,7 +158,7 @@ impl gpui::Render for TextTip {
 }
 
 /// What a press on a Views window's tab landed on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ViewsWinHit {
     /// The + : the menu of View types opens under it.
     Add,
@@ -166,6 +166,9 @@ pub enum ViewsWinHit {
     Fold,
     /// A double-click on the tab: rename the window.
     Rename,
+    /// A press on the tab, at this screen point: the window is held, to be dragged to another
+    /// side of its section (`.vptab`).
+    Hold(gpui::Point<gpui::Pixels>),
 }
 
 type ViewsWinHandler = Rc<dyn Fn(ViewsWinHit, &mut Window, &mut App)>;
@@ -215,11 +218,18 @@ pub fn views_window(
                         None => label.into_any_element(),
                     }),
             )
+            .cursor(gpui::CursorStyle::OpenHand)
             .on_mouse_down(gpui::MouseButton::Left, move |e, w, cx| {
-                if e.click_count == 2 {
-                    cx.stop_propagation();
-                    on(ViewsWinHit::Rename, w, cx);
-                }
+                cx.stop_propagation();
+                on(
+                    if e.click_count == 2 {
+                        ViewsWinHit::Rename
+                    } else {
+                        ViewsWinHit::Hold(e.position)
+                    },
+                    w,
+                    cx,
+                );
             })
     };
     let button = |name: &'static str, hit: ViewsWinHit, x: f32, glyph: gpui::AnyElement| {

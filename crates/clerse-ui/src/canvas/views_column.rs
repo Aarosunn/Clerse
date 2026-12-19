@@ -38,6 +38,8 @@ pub struct ViewsWin {
     pub drop: bool,
     /// Where the held card would land (`.bmark`), canvas px.
     pub landing: Option<Rect>,
+    /// The window itself is held by its tab (`.vpanel.pdrag`): drawn half see-through.
+    pub held: bool,
 }
 
 impl ViewsWin {
@@ -88,6 +90,7 @@ pub fn place(
         flash,
         drop: false,
         landing: None,
+        held: false,
     };
     if win.folded {
         let none = CardLayout {

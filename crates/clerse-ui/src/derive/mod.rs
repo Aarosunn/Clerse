@@ -540,6 +540,9 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         top = layout::next_top(top + solved.frame.h);
         widest = widest.max(layout::right(&solved.frame));
         let drop = (ui.section_drop.as_ref()).filter(|p| p.root == *root);
+        if let Some(win) = views_win.as_mut() {
+            win.held = drop.is_some_and(|p| p.held == section::Held::Views);
+        }
         d.scene.sections.push(Section {
             id,
             label: main.title.clone(),

@@ -978,6 +978,8 @@ pub const VIEWS_WIN_TAB_KEEP: f32 = 66.;
 /// The flash when Add > View finds the window there (`bFlash`: brick 16% fill, 30% ring).
 pub const VIEWS_WIN_FLASH_FILL: u32 = 0xB4473A29;
 pub const VIEWS_WIN_FLASH_RING: u32 = 0xB4473A4D;
+/// The window's opacity while its tab is dragged to another side of the section (`.vpanel.pdrag`).
+pub const VIEWS_WIN_HELD_OPACITY: f32 = 0.5;
 /// Floating pill scrollbars outside a window's right and bottom edges (C38, `artifact/ux.html`
 /// `.cwsb`): rgba(236, 235, 231, .40) resting (0.40 * 255 = 102 = 0x66), .65 hovered/dragged
 /// (0.65 * 255 = 166 = 0xA6).

@@ -850,6 +850,7 @@ impl Render for Workbench {
             .children(help.then(|| self.help_overlay(cx)))
             .children(splash)
             .children(self.version_ghost())
+            .children(self.views_ghost())
             .children(fade)
             .children(hold_cursor);
         if let Some(t) = started {

@@ -19,7 +19,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 39] = [
+pub const DEV: [&str; 40] = [
     "canvas-md",
     "splash",
     "canvas-turns",
@@ -73,6 +73,9 @@ pub const DEV: [&str; 39] = [
     "canvas-tiles-drag",
     // C35: its chat held by the tab past the middle: dimmed, its box at the right end.
     "canvas-tiles-chat",
+    // V12: its Views window held by the tab over the chat: dimmed, the landing box first beside
+    // the chat (the blob at the pointer is the workbench's, so a shot does not show it).
+    "canvas-tiles-views",
     // C19u: canvas-1 whose chats show the description row: the main chat's empty and being
     // written (main.rs opens its field), one chat has the owner's text, one Claude's.
     "canvas-description",
@@ -286,6 +289,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-tiles-folded" => canvas_tiles(Tiles::Folded),
         "canvas-tiles-drag" => canvas_tiles(Tiles::Drag),
         "canvas-tiles-chat" => canvas_tiles(Tiles::Chat),
+        "canvas-tiles-views" => canvas_tiles(Tiles::Views),
         "splash" => splash(),
         _ => perf::load(name)?,
     };
@@ -978,6 +982,7 @@ enum Tiles {
     Folded,
     Drag,
     Chat,
+    Views,
 }
 
 fn canvas_tiles(variant: Tiles) -> Scene {
@@ -1061,7 +1066,7 @@ fn canvas_tiles(variant: Tiles) -> Scene {
     // The part a shot is about on screen: the right end (the folded strip's dash, the chat's
     // landing box) or the left (the waiting section's tab and dot).
     first.x += match variant {
-        Tiles::Folded | Tiles::Chat => -400.,
+        Tiles::Folded | Tiles::Chat | Tiles::Views => -400.,
         Tiles::Waiting => 450.,
         _ => 0.,
     };
@@ -1136,6 +1141,16 @@ fn canvas_tiles(variant: Tiles) -> Scene {
             Some(SectionDrop {
                 root: 1,
                 held: Held::Tile(7, by),
+                mark: Some(mark),
+            })
+        }
+        Tiles::Views => {
+            let at = (solved.chat.x + 60., solved.chat.y + solved.chat.h / 2.);
+            let t = clerse_protocol::SectionTile::Views;
+            let (_, mark) = crate::canvas::section::tile_drop(s, t, at).expect("a move");
+            Some(SectionDrop {
+                root: 1,
+                held: Held::Views,
                 mark: Some(mark),
             })
         }
