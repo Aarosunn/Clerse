@@ -71,7 +71,8 @@ impl Workbench {
     }
 
     /// A row of the Add drawer: Chat starts a new root chat; Note, Image and File make a View
-    /// (Image / File pick the file first) that is not linked and sits at the screen centre.
+    /// (Image and File start empty: drop a file on it, or Choose) that is not linked and sits at
+    /// the screen centre.
     pub(crate) fn add_pick(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         if ADD_ROWS.get(row).is_none_or(|r| r.disabled) {
             return;
@@ -79,7 +80,16 @@ impl Workbench {
         self.add_open = false;
         match ADD_ROWS[row].label {
             "Note" => return self.add_view(window, cx, crate::viewer::note_view),
-            "Image" | "File" => return self.add_file_view(window, cx),
+            "Image" => {
+                return self.add_view(window, cx, |m, n| {
+                    crate::viewer::blank_view(m, n, crate::canvas::scene::Want::Image)
+                });
+            }
+            "File" => {
+                return self.add_view(window, cx, |m, n| {
+                    crate::viewer::blank_view(m, n, crate::canvas::scene::Want::File)
+                });
+            }
             _ => {}
         }
         self.with_live(window, cx, |l| {
@@ -89,40 +99,9 @@ impl Workbench {
         cx.notify();
     }
 
-    /// The Add drawer's Image / File: the system file picker, then a View holding the file.
-    pub(crate) fn add_file_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: None,
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let paths = match rx.await {
-                Ok(Ok(Some(paths))) => paths,
-                // No picker (no desktop portal): say why nothing opens.
-                Ok(Err(e)) => {
-                    let msg = format!("no file picker: {e}");
-                    this.update_in(cx, |t, w, cx| {
-                        t.with_live(w, cx, |l| l.model.set_error(msg))
-                    })
-                    .ok();
-                    return;
-                }
-                _ => return, // cancelled: nothing to make
-            };
-            this.update_in(cx, |t, w, cx| {
-                for p in paths {
-                    t.add_view(w, cx, |m, node| crate::viewer::user_file_view(m, node, &p));
-                }
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// An image card's Replace button: pick an image file and replace its picture.
-    pub(crate) fn replace_image(
+    /// An image card's Replace button, or an empty card's Choose: pick a file and put it in the
+    /// card (`viewer::fill_card`).
+    pub(crate) fn pick_file_for(
         &mut self,
         win: WinId,
         window: &mut Window,
@@ -154,7 +133,7 @@ impl Workbench {
             };
             this.update_in(cx, |t, w, cx| {
                 t.with_live(w, cx, |l| {
-                    match crate::viewer::replace_image(&mut l.model, view, &path) {
+                    match crate::viewer::fill_card(&mut l.model, view, &path) {
                         Ok(calls) => l.send_all(calls),
                         Err(e) => l.model.set_error(e),
                     }
@@ -163,6 +142,31 @@ impl Workbench {
             .ok();
         })
         .detach();
+    }
+
+    /// Files were dropped on card `win`: the first one goes in it (`viewer::fill_card`).
+    pub(crate) fn drop_files_on(
+        &mut self,
+        win: WinId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(view) = crate::viewer::view_of_win(win) else {
+            return;
+        };
+        let Some(path) = self
+            .windows
+            .get(&win)
+            .and_then(|w| w.read(cx).take_dropped().into_iter().next())
+        else {
+            return;
+        };
+        self.with_live(window, cx, |l| {
+            match crate::viewer::fill_card(&mut l.model, view, &path) {
+                Ok(calls) => l.send_all(calls),
+                Err(e) => l.model.set_error(e),
+            }
+        });
     }
 
     /// Crumb workspace name: the menu's home (`tab`).
@@ -481,7 +485,10 @@ impl Workbench {
             WinEvent::NoteEdited(win) => self.note_edited(win, window, cx),
             WinEvent::NoteMade(win) => self.note_made(win, window, cx),
             WinEvent::NoteBlurred(win) => self.note_blurred(win, cx),
-            WinEvent::ReplaceImage(win) => self.replace_image(win, window, cx),
+            WinEvent::ReplaceImage(win) | WinEvent::Choose(win) => {
+                self.pick_file_for(win, window, cx)
+            }
+            WinEvent::DropFiles(win) => self.drop_files_on(win, window, cx),
             WinEvent::Close(id) if crate::viewer::view_of_win(id).is_some() => {
                 self.close_view(id, cx)
             }

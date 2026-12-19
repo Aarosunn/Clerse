@@ -201,40 +201,139 @@ fn progress_is_one_card_per_chat_with_own_items_in_its_text() {
 }
 
 #[test]
-fn a_picked_image_or_text_file_becomes_a_view_of_its_own() {
-    let m = model();
+fn a_picked_image_or_text_file_makes_an_image_or_file_item() {
     let dir = std::env::temp_dir().join(format!("clerse-viewer-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let (png, txt) = (dir.join("shot.png"), dir.join("notes.md"));
     std::fs::write(&png, [0x89, b'P', b'N', b'G']).unwrap();
     std::fs::write(&txt, "# hi\n").unwrap();
-    let item = |path| match user_file_view(&m, Some(2), path).unwrap().as_slice() {
-        [
-            Call::ViewCreate {
-                project_id: 1,
-                node_id: Some(2),
-                linked_id: None,
-                state: ViewState::Open,
-                item,
-            },
-        ] => item.clone(),
-        c => panic!("{c:?}"),
-    };
-    let i = item(&png);
+    let i = file_item(&png).unwrap();
     assert_eq!((i.kind, i.title.as_str()), (ViewKind::Image, "shot.png"));
     assert_eq!(i.media_type.as_deref(), Some("image/png"));
     assert_eq!(i.data.as_deref(), Some("iVBORw=="));
-    let f = item(&txt);
+    let f = file_item(&txt).unwrap();
     assert_eq!(
         (f.kind, f.text.as_deref()),
         (ViewKind::File, Some("# hi\n"))
     );
     assert_eq!(f.path, Some(txt.display().to_string()));
-    assert!(user_file_view(&m, None, &dir.join("missing")).is_err());
-    // review-p4: no chat on the canvas: a View with no chat is never drawn; say so instead.
-    let e = user_file_view(&m, None, &txt).unwrap_err();
-    assert!(e.contains("chat"), "{e}");
+    assert!(file_item(&dir.join("missing")).is_err());
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// P6 / V19: the Add menu's Image and File rows make an empty card at the selected chat, drawn
+/// as "Drop an image" / "Drop a file" with a Choose button.
+#[test]
+fn the_add_menus_image_and_file_rows_make_empty_cards_that_draw_as_blank() {
+    let m = model();
+    for (want, kind, words) in [
+        (Want::Image, ViewKind::Image, Want::Image),
+        (Want::File, ViewKind::File, Want::File),
+    ] {
+        let calls = blank_view(&m, Some(2), want).unwrap();
+        let [
+            Call::ViewCreate {
+                node_id: Some(2),
+                linked_id: None,
+                item,
+                ..
+            },
+        ] = &calls[..]
+        else {
+            panic!("{calls:?}")
+        };
+        assert_eq!(
+            (item.kind, item.text.is_none(), item.data.is_none()),
+            (kind, true, true)
+        );
+        assert_eq!(item_window(&m, item).2, Body::Blank { want: words });
+    }
+    assert!(
+        blank_view(&m, None, Want::File).is_err(),
+        "a View belongs to a chat"
+    );
+}
+
+/// V19 / V20: an empty card is filled by a picked or dropped file, one undo step that empties it
+/// again; an image card takes only images; a card holding something else takes nothing.
+#[test]
+fn a_file_fills_an_empty_card_and_an_image_card_only_takes_images() {
+    let dir = std::env::temp_dir().join(format!("clerse-fill-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (png, txt) = (dir.join("a.png"), dir.join("b.rs"));
+    std::fs::write(&png, [0x89, b'P', b'N', b'G']).unwrap();
+    std::fs::write(&txt, "fn x() {}\n").unwrap();
+    let mut m = model();
+    let blank = |kind| ViewItem {
+        title: "x".into(),
+        ..item_of_kind(kind, None, None)
+    };
+    for (id, kind) in [
+        (5, ViewKind::Image),
+        (6, ViewKind::File),
+        (7, ViewKind::Note),
+    ] {
+        m.apply(Event::ViewUpdated {
+            view: view_of(id, blank(kind)),
+        });
+    }
+    // An empty file card takes an image or a text file.
+    for path in [&png, &txt] {
+        let calls = fill_card(&mut m, 6, path).unwrap();
+        let [
+            Call::ViewUpdate {
+                view_id: 6,
+                item: Some(i),
+                ..
+            },
+        ] = &calls[..]
+        else {
+            panic!("{calls:?}")
+        };
+        assert_eq!(i.kind == ViewKind::Image, path == &png);
+        assert_eq!(m.undo(), vec![item_call(6, blank(ViewKind::File))]);
+    }
+    // An empty image card refuses text; a note refuses everything.
+    assert_eq!(
+        fill_card(&mut m, 5, &txt).unwrap_err(),
+        "pick an image file"
+    );
+    assert!(fill_card(&mut m, 5, &png).is_ok());
+    assert_eq!(
+        fill_card(&mut m, 7, &png).unwrap_err(),
+        "that card holds something else"
+    );
+    assert!(m.undo().len() == 1);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// V17: a file card shows the file's lines under line numbers, in the colours of its language.
+#[test]
+fn a_file_card_is_numbered_code_in_its_languages_colours() {
+    let mut item = item_of_kind(ViewKind::File, Some("fn a() {}\n\nlet b = 1;"), None);
+    item.path = Some("/w/src/a.rs".into());
+    let (kind, _, body) = item_window(&model(), &item);
+    assert_eq!(kind, WinKind::File);
+    assert_eq!(
+        body,
+        Body::Code {
+            lines: vec!["fn a() {}".into(), String::new(), "let b = 1;".into()],
+            lang: CodeLang::Rust,
+            first: 1,
+            footer: None
+        }
+    );
+    item.path = Some("/w/README.md".into());
+    let Body::Code { lang, .. } = item_window(&model(), &item).2 else {
+        panic!()
+    };
+    assert_eq!(lang, CodeLang::Markdown);
+    item.path = None;
+    item.title = "notes.txt".into();
+    let Body::Code { lang, .. } = item_window(&model(), &item).2 else {
+        panic!()
+    };
+    assert_eq!(lang, CodeLang::Plain);
 }
 
 #[test]
@@ -805,7 +904,7 @@ fn undoing_a_replace_with_the_same_file_puts_the_old_picture_back() {
     m.apply(Event::ViewUpdated {
         view: view_of(7, old.clone()),
     });
-    let Ok(calls) = replace_image(&mut m, 7, &file) else {
+    let Ok(calls) = fill_card(&mut m, 7, &file) else {
         panic!("an image card is replaced")
     };
     let Some(Call::ViewUpdate {
@@ -848,11 +947,11 @@ fn replacing_an_image_is_one_undo_step_and_only_an_image_card_takes_it() {
     });
 
     // The card under the click changed: a note is not an image, and a missing card is gone.
-    assert!(replace_image(&mut m, 6, &file).is_err());
-    assert!(replace_image(&mut m, 5, &file).is_err());
+    assert!(fill_card(&mut m, 6, &file).is_err());
+    assert!(fill_card(&mut m, 5, &file).is_err());
     assert!(m.undo().is_empty(), "a refused replace is no step");
 
-    let Ok(calls) = replace_image(&mut m, 7, &file) else {
+    let Ok(calls) = fill_card(&mut m, 7, &file) else {
         panic!("an image card is replaced")
     };
     let Some(Call::ViewUpdate {

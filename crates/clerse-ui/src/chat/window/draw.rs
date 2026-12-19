@@ -250,10 +250,19 @@ impl ThreadWindow {
         let body = if w.kind == WinKind::Thread {
             body
         } else {
+            // An image or empty card takes a dropped file in place of what it shows (V20).
+            let takes = matches!(w.body, Body::Image { .. } | Body::Blank { .. });
+            let (on, dropped) = (self.on_event.clone(), self.dropped.clone());
             div()
                 .size_full()
                 .bg(color(VIEWER_SURFACE))
                 .child(body)
+                .when(takes, |d| {
+                    d.on_drop(move |p: &gpui::ExternalPaths, w, cx| {
+                        *dropped.borrow_mut() = p.paths().to_vec();
+                        on(WinEvent::DropFiles(id), w, cx)
+                    })
+                })
                 .into_any_element()
         };
         // Resize handles over the frame (their strips reach 5 px past the edges): a chat's below

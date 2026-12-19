@@ -1530,7 +1530,7 @@ fn a_failed_edit_says_so_on_its_row_and_in_its_window_and_nothing_opens_by_itsel
     };
     assert_eq!(
         banner.as_deref(),
-        Some("Edit did not apply \u{b7} Nothing changed")
+        Some("Edit did not apply: String to replace not found in file. Nothing changed.")
     );
 }
 
@@ -2265,5 +2265,99 @@ fn a_chats_subagent_strip_is_part_of_its_box_for_the_frame_and_for_pushes() {
         (b1.y, b1.h),
         (b0.y - up, b0.h + up),
         "so does what a push collides with"
+    );
+}
+
+/// V21: a diff card knows if its edit writes a whole new file, how many changes it holds, and
+/// says why a refused edit changed nothing.
+#[test]
+fn a_diff_card_carries_its_new_file_flag_hunk_count_and_banner() {
+    let mut nodes = chain();
+    nodes[3].content.tools = vec![
+        tool(
+            "Write",
+            json!({"file_path": "n.rs", "content": "a\nb"}),
+            Some("ok"),
+            false,
+        ),
+        tool(
+            "MultiEdit",
+            json!({"file_path": "m.rs", "edits": [
+                {"old_string": "a", "new_string": "b"},
+                {"old_string": "c", "new_string": "d"},
+            ]}),
+            Some("ok"),
+            false,
+        ),
+        {
+            let mut t = tool(
+                "Edit",
+                json!({"file_path": "r.rs", "old_string": "x", "new_string": "y"}),
+                Some("denied"),
+                true,
+            );
+            t.id = "t-rejected".into();
+            t.permission = Some(clerse_protocol::ToolPermission {
+                outcome: clerse_protocol::PermissionOutcome::Denied,
+                requested_at: 0,
+                resolved_at: Some(1),
+            });
+            t
+        },
+    ];
+    let mut m = model(nodes);
+    with_view(&mut m, &[(4, 0), (4, 1), (4, 2)]);
+    let d = run(&m, &UiState::default());
+    let facts = |id| {
+        let Body::Unified {
+            new_file,
+            hunks,
+            banner,
+            ..
+        } = &win(&d, id).body
+        else {
+            panic!()
+        };
+        (*new_file, *hunks, banner.clone())
+    };
+    assert_eq!(facts(clerse_ui::viewer::view_win(1)), (true, 1, None));
+    assert_eq!(facts(clerse_ui::viewer::view_win(2)), (false, 2, None));
+    assert_eq!(
+        facts(clerse_ui::viewer::view_win(3)),
+        (
+            false,
+            1,
+            Some("You rejected this edit. Nothing changed.".to_string())
+        )
+    );
+}
+
+/// V17: a Read's result is Claude's numbered listing; the card takes the numbers off and draws its
+/// own gutter, starting at the first line's number.
+#[test]
+fn a_read_card_is_its_files_lines_from_the_first_number() {
+    let mut nodes = chain();
+    nodes[3].content.tools = vec![tool(
+        "Read",
+        json!({"file_path": "src/lib.rs"}),
+        Some("    10\tfn a() {}\n    11\t\n    12\t}"),
+        false,
+    )];
+    let mut m = model(nodes);
+    with_view(&mut m, &[(4, 0)]);
+    let d = run(&m, &UiState::default());
+    let Body::Code {
+        lines, lang, first, ..
+    } = &win(&d, clerse_ui::viewer::view_win(1)).body
+    else {
+        panic!()
+    };
+    assert_eq!(
+        (*first, lines.as_slice(), *lang),
+        (
+            10,
+            &["fn a() {}".to_string(), String::new(), "}".to_string()][..],
+            clerse_ui::canvas::scene::CodeLang::Rust
+        )
     );
 }

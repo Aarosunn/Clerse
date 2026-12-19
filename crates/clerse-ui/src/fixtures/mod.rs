@@ -18,7 +18,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 32] = [
+pub const DEV: [&str; 33] = [
     "canvas-md",
     "splash",
     "canvas-turns",
@@ -30,6 +30,8 @@ pub const DEV: [&str; 32] = [
     // C6: canvas-1 after its chat was resized by the corner handle.
     "canvas-resized",
     "canvas-image",
+    // L4a: three View cards side by side: a new file's diff, a Rust file, an empty image card.
+    "canvas-cards",
     "canvas-note",
     "canvas-add-menu",
     // C4: canvas-1 with the `?` keys sheet open.
@@ -224,6 +226,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-viewer-min" => canvas_viewer_min(),
         "canvas-diff" => canvas_diff(None),
         "canvas-image" => canvas_image(),
+        "canvas-cards" => canvas_cards(),
         "canvas-note" => canvas_note(),
         "canvas-modes" => canvas_modes(),
         // The Add menu is opened by main.rs; the scene is the plain canvas.
@@ -531,6 +534,8 @@ fn canvas_diff(banner: Option<&str>) -> Scene {
                 "pub struct PermissionSettings {\n    pub enabled: bool,\n    /// Seconds before denying.\n    pub timeout: u64,\n}",
             ),
             banner: banner.map(Into::into),
+            new_file: false,
+            hunks: 1,
         };
     }
     scene
@@ -553,6 +558,62 @@ fn canvas_image() -> Scene {
                 .into(),
         };
     }
+    scene
+}
+
+/// Dev fixture: `canvas-1`'s changes window as a new file's diff, with a Rust file card and an empty
+/// image card beside it (every card 480 px wide, the narrowest that is still side by side).
+fn canvas_cards() -> Scene {
+    let mut scene = canvas_diff(None);
+    let Some(first) = scene.windows.iter().position(|w| w.kind == WinKind::Diff) else {
+        return scene;
+    };
+    let diff = scene.windows[first].clone();
+    let next = scene.windows.iter().map(|w| w.id).max().unwrap_or(0) + 1;
+    let rust = "//! Deadlines per tool.\n\nuse std::time::Duration;\n\n#[derive(Debug, Clone)]\npub struct PermissionSettings {\n    pub enabled: bool,\n    /// Seconds before denying.\n    pub timeout: u64,\n}\n\nimpl PermissionSettings {\n    pub fn deadline(&self, tool: &str) -> Duration {\n        let secs = if tool == \"Bash\" { 120 } else { self.timeout };\n        Duration::from_secs(secs.clamp(10, 120))\n    }\n}\n";
+    let mut file = Win {
+        id: next,
+        title: "settings.rs".into(),
+        kind: WinKind::File,
+        picked: false,
+        body: Body::Code {
+            lines: rust.lines().map(Into::into).collect(),
+            lang: crate::canvas::scene::CodeLang::Rust,
+            first: 1,
+            footer: None,
+        },
+        ..diff.clone()
+    };
+    let mut empty = Win {
+        id: next + 1,
+        title: "image".into(),
+        kind: WinKind::File,
+        picked: false,
+        body: Body::Blank {
+            want: crate::canvas::scene::Want::Image,
+        },
+        ..diff.clone()
+    };
+    if let Body::Unified {
+        new_file, hunks, ..
+    } = &mut scene.windows[first].body
+    {
+        (*new_file, *hunks) = (true, 2);
+    }
+    // Only the cards, loose and side by side (480 px wide: the narrowest a diff is still side by side).
+    let mut diff = scene.windows.swap_remove(first);
+    scene.windows.clear();
+    scene.links.clear();
+    for (i, w) in [&mut diff, &mut file, &mut empty].into_iter().enumerate() {
+        w.section = None;
+        w.meta = None;
+        w.rect.w = 480.;
+        w.rect.h = 380.;
+        w.rect.x = 100. + i as f32 * 500.;
+        w.rect.y = 120.;
+    }
+    scene.selected = Some(diff.id);
+    scene.windows.extend([diff, file, empty]);
     scene
 }
 

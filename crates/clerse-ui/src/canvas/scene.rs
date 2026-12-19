@@ -308,7 +308,21 @@ pub enum Body {
         path: String,
         rows: Vec<DiffLine>,
         banner: Option<String>,
+        /// The edit writes a whole new file (a Write): its head says so.
+        new_file: bool,
+        /// How many separate changes the edit holds (a MultiEdit has several): "hunk 1 of n".
+        hunks: usize,
     },
+    /// A file's lines under their numbers, in `lang`'s colours; `first` is the first line's
+    /// number. `footer` is a small line under them (a path, a size).
+    Code {
+        lines: Vec<String>,
+        lang: CodeLang,
+        first: u32,
+        footer: Option<String>,
+    },
+    /// An empty image or file card: "Drop an image" / "Drop a file" and a Choose button.
+    Blank { want: Want },
     /// Command output.
     Terminal {
         lines: Vec<String>,
@@ -383,6 +397,32 @@ pub struct DiffLine {
     pub number: u32,
     pub text: String,
     pub kind: DiffKind,
+}
+
+/// What a code body is written in, for its colours (V17).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodeLang {
+    Plain,
+    Rust,
+    Markdown,
+}
+
+impl CodeLang {
+    /// The language of a file by its name: `.rs` and `.md`, else plain.
+    pub fn of_path(path: &str) -> CodeLang {
+        match path.rsplit_once('.').map(|(_, ext)| ext) {
+            Some("rs") => CodeLang::Rust,
+            Some("md") => CodeLang::Markdown,
+            _ => CodeLang::Plain,
+        }
+    }
+}
+
+/// What an empty card waits for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Want {
+    Image,
+    File,
 }
 
 /// How a diff line changed.

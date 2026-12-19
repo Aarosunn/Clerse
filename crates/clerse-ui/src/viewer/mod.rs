@@ -7,13 +7,14 @@ use std::collections::HashMap;
 
 use clerse_protocol::{Call, Node, NodeId, View, ViewId, ViewItem, ViewKind, ViewState};
 
+pub mod highlight;
 mod note;
 pub mod panel;
 pub use note::{
     NOTE_NAME_MAX, NoteSaves, SAVE_AFTER_MS, apply_note_edits, note_name, note_text_call,
 };
 
-use crate::canvas::scene::{Body, Rect, WinId, WinKind};
+use crate::canvas::scene::{Body, CodeLang, Rect, Want, WinId, WinKind};
 use crate::derive::{attach_kind, attachment_window, file_name, str_of};
 use crate::state::Model;
 
@@ -101,7 +102,22 @@ fn item_window_with(
                 text: tab.text.clone().unwrap_or_default(),
             },
         ),
-        ViewKind::File => text(WinKind::File, tab.path.clone()),
+        ViewKind::File => match &tab.text {
+            Some(t) => (
+                WinKind::File,
+                None,
+                Body::Code {
+                    lang: CodeLang::of_path(tab.path.as_deref().unwrap_or(&tab.title)),
+                    lines: lines(t),
+                    first: 1,
+                    footer: None,
+                },
+            ),
+            None => (WinKind::File, None, Body::Blank { want: Want::File }),
+        },
+        ViewKind::Image if tab.data.is_none() => {
+            (WinKind::File, None, Body::Blank { want: Want::Image })
+        }
         ViewKind::Image => match decode(tab) {
             Some((media_type, bytes)) => (
                 WinKind::File,
@@ -340,43 +356,6 @@ pub fn image_bar_label(name: &str, bytes: &[u8]) -> String {
         Some((w, h)) => format!("{name} · {w}×{h}"),
         None => name.to_string(),
     }
-}
-
-/// Put the image file at `path` in image View `view`: one undo step. Asked again once the file
-/// is picked, so the View may have changed since the click: it must still be an image.
-pub fn replace_image(
-    model: &mut Model,
-    view: ViewId,
-    path: &std::path::Path,
-) -> Result<Vec<Call>, String> {
-    let v = model
-        .views
-        .iter()
-        .find(|v| v.id == view)
-        .ok_or("view not found")?;
-    if v.item.kind != ViewKind::Image {
-        return Err("that image View is gone".into());
-    }
-    let a = crate::chat::attach::read_file(path)?;
-    if a.kind != clerse_protocol::AttachmentKind::Image {
-        return Err("pick an image file".into());
-    }
-    let old = v.item.clone();
-    let new = ViewItem {
-        kind: ViewKind::Image,
-        title: cut(&a.name, 200),
-        node_id: None,
-        tool_use_id: None,
-        path: Some(path.display().to_string()),
-        text: None,
-        media_type: a.media_type,
-        data: Some(a.data),
-    };
-    Ok(model.act(
-        "replace image",
-        vec![item_call(view, old)],
-        vec![item_call(view, new)],
-    ))
 }
 
 const ZERO: Rect = Rect {
@@ -706,17 +685,9 @@ pub fn set_state(model: &mut Model, id: ViewId, to: ViewState, label: &str) -> V
     model.act(label, vec![undo], vec![redo])
 }
 
-/// The Add drawer's Image / File rows: a View holding the file the user picked, at `node` (the
-/// live selection; a View with no chat is never drawn, so none is made). The client reads the
-/// bytes (the daemon never opens a user path), with the attachment limits. A file the chat
-/// already has a View of fills that View again, so the answer brings no new one.
-pub fn user_file_view(
-    model: &Model,
-    node: Option<NodeId>,
-    path: &std::path::Path,
-) -> Result<Vec<Call>, String> {
-    let project_id = model.project.ok_or("add a project first")?;
-    let node = node.ok_or("open a chat first: a View belongs to a chat")?;
+/// The item a picked or dropped file makes: an image holds its bytes, any other file its text.
+/// The client reads it (the daemon never opens a user path), with the attachment limits.
+fn file_item(path: &std::path::Path) -> Result<ViewItem, String> {
     let a = crate::chat::attach::read_file(path)?;
     let mut item = ViewItem {
         kind: ViewKind::File,
@@ -735,18 +706,63 @@ pub fn user_file_view(
     } else {
         item.text = Some(a.data);
     }
-    let chat = root(model, node);
-    let held = model.views.iter().find(|v| {
-        item.kind == ViewKind::File
-            && v.state != ViewState::Closed
-            && v.item.kind == item.kind
-            && v.item.path == item.path
-            && v.node_id.is_some_and(|n| root(model, n) == chat)
-    });
-    Ok(match held {
-        Some(v) => vec![item_call(v.id, item), state_call(v.id, ViewState::Open)],
-        None => vec![create_call(project_id, node, None, item)],
-    })
+    Ok(item)
+}
+
+/// Whether card `v` is one a file can be put in: an image card, or a file card with no content.
+fn takes_file(v: &View) -> bool {
+    v.item.kind == ViewKind::Image
+        || (v.item.kind == ViewKind::File && v.item.text.is_none() && v.item.tool_use_id.is_none())
+}
+
+/// Put the file at `path` in card `view` (an empty card's Choose, a file dropped on it, an image
+/// card's drop): one undo step. An image card only takes an image; an empty file card takes
+/// anything and becomes an image or a file card.
+pub fn fill_card(
+    model: &mut Model,
+    view: ViewId,
+    path: &std::path::Path,
+) -> Result<Vec<Call>, String> {
+    let v = model
+        .views
+        .iter()
+        .find(|v| v.id == view)
+        .ok_or("that View is gone")?;
+    if !takes_file(v) {
+        return Err("that card holds something else".into());
+    }
+    let new = file_item(path)?;
+    if v.item.kind == ViewKind::Image && new.kind != ViewKind::Image {
+        return Err("pick an image file".into());
+    }
+    let old = v.item.clone();
+    Ok(model.act(
+        "fill card",
+        vec![item_call(view, old)],
+        vec![item_call(view, new)],
+    ))
+}
+
+/// The Add menu's Image and File rows: an empty card at `node` (the live selection; a View
+/// with no chat is never drawn), filled by a drop or its Choose button (`fill_card`).
+pub fn blank_view(model: &Model, node: Option<NodeId>, want: Want) -> Result<Vec<Call>, String> {
+    let project_id = model.project.ok_or("add a project first")?;
+    let node = node.ok_or("open a chat first: a View belongs to a chat")?;
+    let (kind, title) = match want {
+        Want::Image => (ViewKind::Image, "image"),
+        Want::File => (ViewKind::File, "file"),
+    };
+    let item = ViewItem {
+        kind,
+        title: title.into(),
+        node_id: None,
+        tool_use_id: None,
+        path: None,
+        text: None,
+        media_type: None,
+        data: None,
+    };
+    Ok(vec![create_call(project_id, node, None, item)])
 }
 
 /// The Add menu's Note row: an empty note in a View of its own at `node` (the live selection;

@@ -464,4 +464,25 @@ pub(super) fn parts_page() -> impl IntoElement {
                     std::rc::Rc::new(|_, _| {}),
                 )),
         )
+        .child(at((1100., 520., 270., 16.)).child(caption("diff head, file row; empty card right")))
+        .child(
+            at((1100., 540., 270., 40.))
+                .child(diff_head("crates/clerse-daemon/src/settings.rs", true, 5, 3, 2)),
+        )
+        .child(
+            at((1100., 584., 270., 40.))
+                .child(code_row(
+                    12,
+                    vec![
+                        (s("pub"), SYN_KEYWORD),
+                        (s(" struct "), CODE_TEXT),
+                        (s("Settings"), SYN_TYPE),
+                        (s(" { // 4"), SYN_COMMENT),
+                    ],
+                )),
+        )
+        .child(
+            at((1380., 520., 190., 230.))
+                .child(blank_card(0, "Drop an image", std::rc::Rc::new(|_, _| {}))),
+        )
 }

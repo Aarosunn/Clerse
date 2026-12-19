@@ -477,12 +477,26 @@ impl ThreadWindow {
             Body::Diff { before, after } => {
                 ui::diff_block(diff_lines(before), diff_lines(after)).into_any_element()
             }
-            Body::Unified { path, rows, banner } => {
-                let mut v = vec![ui::diff_path(path).into_any_element()];
+            Body::Unified {
+                path,
+                rows,
+                banner,
+                new_file,
+                hunks,
+            } => {
+                let count = |k| rows.iter().filter(|r| r.kind == k).count();
+                let head = ui::diff_head(
+                    path,
+                    *new_file,
+                    count(DiffKind::Added),
+                    count(DiffKind::Removed),
+                    *hunks,
+                );
+                let mut v = vec![head.into_any_element()];
                 v.extend(banner.iter().map(|b| ui::diff_banner(b).into_any_element()));
-                // Side by side, stacked when the window is narrow (V010 §4).
+                // Side by side from 480 px wide, stacked below that (V010 §4).
                 let rows = diff_lines(rows);
-                let rows = if self.win.rect.w < VIEW_DIFF_STACK_W {
+                let rows = if diff_stacked(self.win.rect.w) {
                     ui::diff_stacked(rows)
                 } else {
                     ui::diff_split(rows)
@@ -499,11 +513,59 @@ impl ThreadWindow {
                     .children(v)
                     .into_any_element()
             }
+            Body::Code {
+                lines,
+                lang,
+                first,
+                footer,
+            } => {
+                let rows = lines.iter().enumerate().map(|(i, l)| {
+                    let runs = crate::viewer::highlight::highlight(l, *lang);
+                    ui::code_row(first + i as u32, syntax_runs(runs)).into_any_element()
+                });
+                let mut v: Vec<AnyElement> = rows.collect();
+                v.extend(footer.iter().map(|f| {
+                    ui::mono(TYPE_MONO_TINY, TEXT_HINT)
+                        .px(u(CODE_PAD_X))
+                        .mt(u(6.))
+                        .child(SharedString::from(f.clone()))
+                        .into_any_element()
+                }));
+                div()
+                    .id(("scroll", self.win.id as usize))
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .flex()
+                    .flex_col()
+                    .pt(u(6.))
+                    .pb(u(12.))
+                    .children(v)
+                    .into_any_element()
+            }
+            Body::Blank { want } => {
+                let win = self.win.id;
+                let on = self.on_event.clone();
+                let words = match want {
+                    Want::Image => "Drop an image",
+                    Want::File => "Drop a file",
+                };
+                ui::blank_card(
+                    win as usize,
+                    words,
+                    Rc::new(move |w, cx| on(WinEvent::Choose(win), w, cx)),
+                )
+            }
             Body::Terminal { lines, footer } => {
                 let rows = lines.iter().map(|l| {
-                    ui::mono(TYPE_MONO_DIFF, TEXT_SECONDARY)
-                        .child(SharedString::from(l.replace(' ', "\u{a0}")))
-                        .into_any_element()
+                    let runs = crate::viewer::highlight::output(l);
+                    let mut row = ui::mono(TYPE_MONO_DIFF, TEXT_SECONDARY);
+                    row = row.flex();
+                    row.children(syntax_runs(runs).into_iter().map(|(t, c)| {
+                        ui::mono(TYPE_MONO_DIFF, c)
+                            .child(SharedString::from(t.replace(' ', "\u{a0}")))
+                    }))
+                    .into_any_element()
                 });
                 let mut v: Vec<AnyElement> = rows.collect();
                 if let Some(f) = footer {
@@ -640,9 +702,45 @@ impl ThreadWindow {
     }
 }
 
+/// A diff card narrower than 480 px stacks its rows (old line, then new line); from 480 px it
+/// shows old and new side by side (V22).
+fn diff_stacked(width: f32) -> bool {
+    width < VIEW_DIFF_STACK_W
+}
+
+/// A line's runs with their colours: the theme's syntax colour for each kind.
+fn syntax_runs(runs: crate::viewer::highlight::Runs<'_>) -> Vec<(SharedString, u32)> {
+    use crate::viewer::highlight::Tok;
+    runs.into_iter()
+        .map(|(tok, text)| {
+            let c = match tok {
+                Tok::Plain => CODE_TEXT,
+                Tok::Comment => SYN_COMMENT,
+                Tok::Str => SYN_STRING,
+                Tok::Attr => SYN_ATTR,
+                Tok::Keyword => SYN_KEYWORD,
+                Tok::Macro => SYN_MACRO,
+                Tok::Type => SYN_TYPE,
+                Tok::Number => SYN_NUMBER,
+                Tok::Heading => SYN_HEADING,
+                Tok::Prompt => SYN_PROMPT,
+                Tok::Ok => SYN_OK,
+            };
+            (SharedString::from(text.to_string()), c)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_diff_card_is_side_by_side_from_480_px() {
+        assert!(diff_stacked(479.));
+        assert!(!diff_stacked(480.));
+        assert!(!diff_stacked(clerse_theme::tokens::DIFF_WIN_W));
+    }
 
     #[test]
     fn the_four_attachment_image_types_have_a_format() {

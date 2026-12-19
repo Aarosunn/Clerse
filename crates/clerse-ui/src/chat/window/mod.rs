@@ -23,7 +23,9 @@ use gpui::{
 
 use crate::app::ui_state::ComposerView;
 use crate::canvas::paint::{ZoomScope, scale_of};
-use crate::canvas::scene::{Body, Composer, DiffKind, Item, Span, TabStatus, Win, WinId, WinKind};
+use crate::canvas::scene::{
+    Body, Composer, DiffKind, Item, Span, TabStatus, Want, Win, WinId, WinKind,
+};
 use crate::canvas::select::{OptionRole, WinView, option_role};
 use crate::chat::input::{Submitted, TextInput};
 use crate::chat::items::*;
@@ -153,6 +155,10 @@ pub enum WinEvent {
     Minimise(WinId),
     /// A double click on a branch or Viewer window's title text: open its rename field.
     Rename(WinId),
+    /// Files were dropped on an image or empty card (`ThreadWindow::take_dropped` has them).
+    DropFiles(WinId),
+    /// The Choose button of an empty image or file card: pick the file that fills it.
+    Choose(WinId),
     /// The permission-mode pill in a chat or branch window's head: ask for the next mode.
     Mode(WinId),
     /// A chat's x (close it: off the canvas) or a branch's bin (delete it). No confirm; `u`.
@@ -252,6 +258,8 @@ pub struct ThreadWindow {
     note: Option<note::NoteSlot>,
     /// The "Add a step" input of a progress or list card, made on first sight.
     step_input: Option<StepSlot>,
+    /// Files dropped on this card and not yet taken by the workbench (`take_dropped`).
+    dropped: Rc<RefCell<Vec<std::path::PathBuf>>>,
     /// Node id of each thread item (live; empty in fixtures), set by the workbench.
     pub nodes: Vec<Option<clerse_protocol::NodeId>>,
     /// Identity of each item as of the last draw ([`item_keys`]): bump animations and spacer
@@ -401,6 +409,11 @@ impl ThreadWindow {
             _sub,
         });
     }
+    /// The files just dropped on this card (`WinEvent::DropFiles`).
+    pub fn take_dropped(&self) -> Vec<std::path::PathBuf> {
+        std::mem::take(&mut self.dropped.borrow_mut())
+    }
+
     /// Take the step just submitted in this window's progress tab input.
     pub fn take_progress_step(&mut self) -> Option<String> {
         self.step_input.as_mut()?.pending.take()
@@ -443,6 +456,7 @@ impl ThreadWindow {
             scroll_target: None,
             image: Default::default(),
             note: None,
+            dropped: Default::default(),
             step_input: None,
         }
     }
