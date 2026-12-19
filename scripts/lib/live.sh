@@ -113,14 +113,19 @@ CONF
   live_sampler_pid=$!
 }
 
-# live_launch_ui: the app in the project folder; waits for its window and skips the splash.
-live_launch_ui() {
-  # A keyboard that stays: a bare Shift makes it the seat's current one, then it rests (wtype sleeps at most
-  # ~71 min at once). Without it each `keys` run adds the seat's only keyboard and takes it away again: an app
-  # busy drawing binds it too late and loses the keys, the change gives gpui a fresh pointer that has forgotten
-  # a held button, and an app started after the last one left gets no keymap, on which gpui panics.
+# live_resident_keyboard: a keyboard that stays, to run before every launch of the app: a bare Shift makes it the
+# seat's current one, then it rests (wtype sleeps at most ~71 min at once). Without it each `keys` run adds the
+# seat's only keyboard and takes it away again: an app busy drawing binds it too late and loses the keys, the
+# change gives gpui a fresh pointer that has forgotten a held button, and an app started after the last one left
+# gets no keymap, on which gpui panics.
+live_resident_keyboard() {
   swaymsg -q exec "wtype -k Shift_L -s 4000000 -s 4000000 -s 4000000 -s 4000000" || return
   sleep 0.3
+}
+
+# live_launch_ui: the app in the project folder; waits for its window and skips the splash.
+live_launch_ui() {
+  live_resident_keyboard || return
   : >"$live_work/ui.pid"
   cat >"$live_work/launch-ui.sh" <<EOF
 #!/usr/bin/env bash
@@ -252,6 +257,22 @@ ui_responsive() {
     for x in 150 190 230 270; do pointer_move "$x" 500 || true; done
     capture "$b" || return 1
     [ "$(sha256sum <"$a")" != "$(sha256sum <"$b")" ] && return 0
+  done
+  return 1
+}
+
+# live_still [seconds]: waits (default 8) until the window stands still: two shots in a row are equal. Screens
+# dissolve into each other and the headless sway may hold a frame back until input comes, so the pointer moves
+# between the shots; it ends on the same spot each time, so hover looks the same in both.
+live_still() {
+  local end=$(($(date +%s) + ${1:-8})) now last=
+  while [ "$(date +%s)" -le "$end" ]; do
+    pointer_move 700 700 && pointer_move 720 700 || return 1
+    sleep 0.2
+    capture "$live_work/still.png" || return 1
+    now=$(sha256sum <"$live_work/still.png")
+    [ "$now" = "$last" ] && return 0
+    last=$now
   done
   return 1
 }

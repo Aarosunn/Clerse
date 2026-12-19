@@ -81,13 +81,15 @@ impl ThreadWindow {
     /// type; `column`: the message column width when attachments hang in a margin beside it.
     pub(super) fn item(
         &self,
+        items: &[Item],
         i: usize,
-        it: &Item,
         big: bool,
         column: Option<f32>,
-        last: bool,
         md: Option<super::list::MdSpan>,
     ) -> AnyElement {
+        let it = &items[i];
+        let last = i + 1 == items.len();
+        let after_reply = i > 0 && matches!(items[i - 1], Item::Assistant { .. });
         let id = self.win.id;
         let size = if big { TYPE_BODY } else { TYPE_SMALL_WINDOW };
         let mut attachments: &[crate::canvas::scene::Attachment] = &[];
@@ -276,7 +278,9 @@ impl ThreadWindow {
                     .bg(color(TEXT_HINT)),
             );
         }
-        // Mouse down on a message puts the cursor there (it selects the window too).
+        // Mouse down on a message puts the cursor there (it selects the window too). The press is
+        // the text column's, not the row's: the row runs under the margin icons of the messages
+        // above, and taking their press would leave them dead.
         // Ctrl + press on a message of yours or a finished reply may start pulling it out.
         let grabbable = !self.msg_edit.as_ref().is_some_and(|(at, _, _)| *at == i)
             && matches!(
@@ -288,6 +292,13 @@ impl ThreadWindow {
                     }
             );
         let on = self.on_event.clone();
+        main = main.on_mouse_down(MouseButton::Left, move |e, w, cx| {
+            cx.stop_propagation();
+            on(WinEvent::Message(id, i), w, cx);
+            if grabbable && e.modifiers.control {
+                on(WinEvent::MessageGrab(id, i, e.position), w, cx);
+            }
+        });
         let mut row = div()
             .id(("msg", i))
             .group(TURN_GROUP)
@@ -296,15 +307,17 @@ impl ThreadWindow {
             .flex_none()
             .flex()
             .items_start()
+            // Padding, not margin: the list measures each row by its bounds.
+            .when(
+                after_reply
+                    && matches!(
+                        it,
+                        Item::Tool(_) | Item::ToolGroup(_) | Item::ToolsFolded(_)
+                    ),
+                |d| d.pt(u(TOOL_AFTER_REPLY_ROOM)),
+            )
             .when(self.flash == Some(i), |d| {
                 d.bg(color(MESSAGE_FLASH)).rounded(u(8.))
-            })
-            .on_mouse_down(MouseButton::Left, move |e, w, cx| {
-                cx.stop_propagation();
-                on(WinEvent::Message(id, i), w, cx);
-                if grabbable && e.modifiers.control {
-                    on(WinEvent::MessageGrab(id, i, e.position), w, cx);
-                }
             })
             .child(main);
         // A message of yours keeps room under it for its buttons and pill (`.bubble
@@ -330,7 +343,15 @@ impl ThreadWindow {
         }
         // In the selected window the margin buttons hang beside the message without changing its
         // height (canvas-1); small windows have no margin column, so there they take space.
-        let icons = div().flex().flex_col().gap(u(ATTACH_GAP));
+        // A press on an icon is a press on its message.
+        let on = self.on_event.clone();
+        let icons = div().flex().flex_col().gap(u(ATTACH_GAP)).on_mouse_down(
+            MouseButton::Left,
+            move |_, w, cx| {
+                cx.stop_propagation();
+                on(WinEvent::Message(id, i), w, cx);
+            },
+        );
         let n = attachments.len() as f32;
         let (icons, row) = match column {
             // The margin icons overhang the following rows (canvas-5); only the last message's
@@ -353,6 +374,7 @@ impl ThreadWindow {
             let base = if open { ATTACH_OPEN } else { WINDOW_RAISED };
             div()
                 .id(("attach", k))
+                .debug_selector(move || format!("attach-{id}-{i}-{k}"))
                 .relative()
                 .cursor_pointer()
                 .child(
@@ -360,7 +382,7 @@ impl ThreadWindow {
                         .hover(move |s| s.bg(color(ui::hover_fill(base)))),
                 )
                 .child(probe(&self.anchors, Anchor::Icon(id, i, k)))
-                .on_click(self.emit_click(WinEvent::Attachment(id, i)))
+                .on_click(self.emit_click(WinEvent::Attachment(id, i, k)))
         });
         row.child(icons.children(buttons)).into_any_element()
     }
