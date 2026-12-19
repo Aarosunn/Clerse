@@ -259,7 +259,18 @@ pub fn paint_dashed_line(
     width: Pixels,
     color: Hsla,
 ) {
+    // One path of many pieces: one tessellation and one draw for the whole line, not one per
+    // 2 px dash.
+    let mut path = gpui::PathBuilder::stroke(hairline(width));
+    let mut any = false;
     for [a, b] in dashes(points, dash, gap) {
-        paint_boxy_line(window, &[a, b], px(0.), width, color);
+        if a != b {
+            path.move_to(a);
+            path.line_to(b);
+            any = true;
+        }
+    }
+    if any && let Ok(path) = path.build() {
+        window.paint_path(path, color);
     }
 }

@@ -4,7 +4,10 @@
 use clerse_daemon::{Config, run};
 use std::path::PathBuf;
 
-#[tokio::main]
+// Two workers, not one per core: the daemon serves one user and its store is one connection, so
+// more threads only cost stacks and allocator arenas. Two keeps the socket answering while one
+// is inside a slow store call.
+#[tokio::main(worker_threads = 2)]
 async fn main() {
     let config = Config {
         socket: clerse_protocol::socket_path(),

@@ -732,6 +732,7 @@ fn item_gap(big: bool) -> f32 {
 mod about;
 mod actions;
 mod bar;
+mod blocks;
 mod body;
 mod draw;
 mod heights;

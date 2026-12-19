@@ -9,6 +9,7 @@ use clerse_protocol::{
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
@@ -127,11 +128,17 @@ impl Store {
         self.live_text.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// A streaming node's text so far, kept in memory until its next `save_node`. Reads of the
-    /// node see it at once; a daemon crash before that save loses it (a clean shutdown saves it,
-    /// see [`Self::flush_live_text`]).
-    pub fn set_live_text(&self, id: NodeId, text: &str) {
-        self.live().insert(id, text.to_owned());
+    /// `delta` was added to streaming node `id`, whose text is now `whole`: kept in memory until
+    /// the node's next `save_node`. Reads of the node see it at once; a daemon crash before that
+    /// save loses it (a clean shutdown saves it, see [`Self::flush_live_text`]). Appends in place,
+    /// so a long reply is not copied for every token.
+    pub fn append_live_text(&self, id: NodeId, delta: &str, whole: &str) {
+        match self.live().entry(id) {
+            Entry::Occupied(mut e) => e.get_mut().push_str(delta),
+            Entry::Vacant(e) => {
+                e.insert(whole.to_owned());
+            }
+        }
     }
 
     /// Clean shutdown: write every in-memory text into its row.

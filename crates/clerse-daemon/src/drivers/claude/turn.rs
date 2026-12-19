@@ -1510,16 +1510,15 @@ impl Turn {
 
     fn push_text(&mut self, t: String) {
         self.node.content.text.push_str(&t);
+        // Not saved per delta (backend item 11): the store keeps the text in memory for reads and
+        // the row is written at block end (`AssistantText`), on tools and when the turn ends.
+        self.app
+            .store
+            .append_live_text(self.node.id, &t, &self.node.content.text);
         self.emit(Event::AssistantDelta {
             node_id: self.node.id,
             text: t,
         });
-        // Not saved per delta (backend item 11): the store keeps the text in memory for reads and
-        // the row is written at block end (`AssistantText`), on tools and when the turn ends.
-        // ponytail: copies the whole text per delta; append in place if replies get huge.
-        self.app
-            .store
-            .set_live_text(self.node.id, &self.node.content.text);
     }
 
     fn fail(&mut self, reason: EndReason, msg: String) {

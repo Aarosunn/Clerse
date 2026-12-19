@@ -3,6 +3,7 @@
 //! plumbing that does not draw: sending calls, feeding responses and events into the model, the
 //! reconnect loop and the countdown ticker.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use clerse_protocol::{Call, Event, NodeId, Outcome, ServerMsg, socket_path};
@@ -14,8 +15,18 @@ use serde_json::Value;
 use crate::app::client::{self, Conn, Incoming};
 use crate::app::stats::FrameStats;
 use crate::app::workbench::Workbench;
+use crate::canvas::scene::WinId;
 use crate::derive::UiState;
 use crate::state::{ModalGuard, Model};
+
+/// Deltas applied in one go at most (a long backlog still lets frames through).
+const MAX_BATCH: usize = 256;
+
+/// A streamed piece of text: many arrive per frame, and nothing reads the scene between two.
+fn is_delta(m: &Incoming) -> bool {
+    matches!(m, Incoming::Msg(m) if matches!(&**m, ServerMsg::Event(ev)
+        if matches!(**ev, Event::AssistantDelta { .. } | Event::AsideDelta { .. })))
+}
 
 /// A finished turn's time as a window draws it: under item `item`, the last one of the reply.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -202,35 +213,41 @@ impl Live {
 }
 
 impl Live {
-    /// The finished turns shown in window `win`, each under the last item of its reply (after
+    /// The finished turns shown in each window, each under the last item of its reply (after
     /// its tool lines). The time is the daemon's (`finished_at - created_at`), so it exists for
     /// every turn whose end the daemon recorded, not only the ones this UI watched. Uses the
-    /// item map of the last derive.
-    pub fn turn_times(&self, win: crate::canvas::scene::WinId) -> Vec<TurnTime> {
-        let mut last: std::collections::HashMap<NodeId, usize> = Default::default();
+    /// item map of the last derive. One pass over the items for all windows.
+    pub fn turn_times(&self) -> HashMap<WinId, Vec<TurnTime>> {
+        let nodes: HashMap<NodeId, &clerse_protocol::Node> =
+            self.model.nodes.iter().map(|n| (n.id, n)).collect();
+        let mut last: HashMap<(WinId, NodeId), usize> = HashMap::new();
         for (&(w, item), &node) in &self.node_of_item {
-            let Some(n) = self.model.nodes.iter().find(|n| n.id == node) else {
+            let Some(n) = nodes.get(&node) else {
                 continue;
             };
             // A stopped reply shows its time in its own "stopped" line.
-            if w == win && n.content.finished_at.is_some() && !crate::derive::was_cancelled(n) {
-                let e = last.entry(node).or_insert(item);
+            if n.content.finished_at.is_some() && !crate::derive::was_cancelled(n) {
+                let e = last.entry((w, node)).or_insert(item);
                 *e = (*e).max(item);
             }
         }
-        let mut out: Vec<TurnTime> = last
-            .into_iter()
-            .filter_map(|(node, item)| {
-                let n = self.model.nodes.iter().find(|n| n.id == node)?;
-                Some(TurnTime {
-                    item,
-                    node,
-                    text: crate::derive::format_duration(crate::derive::turn_ms(n)?),
-                    ended_ms: n.content.finished_at?,
-                })
-            })
-            .collect();
-        out.sort_by_key(|t| t.item);
+        let mut out: HashMap<WinId, Vec<TurnTime>> = HashMap::new();
+        for ((w, node), item) in last {
+            let n = nodes[&node];
+            let (Some(ms), Some(ended_ms)) = (crate::derive::turn_ms(n), n.content.finished_at)
+            else {
+                continue;
+            };
+            out.entry(w).or_default().push(TurnTime {
+                item,
+                node,
+                text: crate::derive::format_duration(ms),
+                ended_ms,
+            });
+        }
+        for v in out.values_mut() {
+            v.sort_by_key(|t| t.item);
+        }
         out
     }
 }
@@ -384,10 +401,37 @@ pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> 
                     if ok.is_err() {
                         return; // window closed
                     }
-                    while let Some(msg) = rx.next().await {
+                    // A message taken while gathering deltas, applied on its own next.
+                    let mut held: Option<Incoming> = None;
+                    loop {
+                        let msg = match held.take() {
+                            Some(m) => m,
+                            None => match rx.next().await {
+                                Some(m) => m,
+                                None => break,
+                            },
+                        };
+                        // Deltas that have already arrived are applied at once: one derive and
+                        // one notify for a burst, not one per delta. Any other message is applied
+                        // alone, after a derive of everything before it (as it always was).
+                        let mut batch = vec![msg];
+                        while is_delta(&batch[0]) && batch.len() < MAX_BATCH {
+                            match rx.try_recv() {
+                                Ok(m) if is_delta(&m) => batch.push(m),
+                                Ok(m) => {
+                                    held = Some(m);
+                                    break;
+                                }
+                                _ => break,
+                            }
+                        }
                         let ok = this.update_in(cx, |v, window, cx| {
                             let t = std::time::Instant::now();
-                            v.with_live(window, cx, |l| l.on_incoming(msg));
+                            v.with_live(window, cx, |l| {
+                                for msg in batch {
+                                    l.on_incoming(msg);
+                                }
+                            });
                             if let Some(s) = v.live_mut().and_then(|l| l.stats.as_mut()) {
                                 s.handled(t);
                             }
@@ -484,6 +528,22 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn only_streamed_text_is_gathered_into_one_batch() {
+        let ev = |e: Event| Incoming::Msg(Box::new(ServerMsg::Event(Box::new(e))));
+        let delta = ev(Event::AssistantDelta {
+            node_id: 2,
+            text: "a".into(),
+        });
+        let aside = ev(Event::AsideDelta {
+            aside_id: 1,
+            text: "b".into(),
+        });
+        assert!(is_delta(&delta) && is_delta(&aside));
+        assert!(!is_delta(&ev(Event::NodeDeleted { node_id: 2 })));
+        assert!(!is_delta(&Incoming::Closed("gone".into())));
+    }
+
     /// A connected model with one project holding a prompt (1) and its reply (2), which
     /// started streaming at `started`.
     fn live_with_streaming_reply(started: i64) -> Live {
@@ -528,19 +588,23 @@ mod tests {
         }
     }
 
+    fn turn_times(l: &Live, win: WinId) -> Vec<TurnTime> {
+        l.turn_times().remove(&win).unwrap_or_default()
+    }
+
     #[test]
     fn a_turn_shows_the_daemons_finished_at_not_this_uis_clock() {
         let mut l = live_with_streaming_reply(1_000);
         // Running, or ended with no recorded end (a daemon restart): no time.
         l.node_of_item = [((1, 0), 1), ((1, 1), 2), ((1, 2), 2), ((7, 0), 2)].into();
-        assert!(l.turn_times(1).is_empty());
+        assert!(turn_times(&l, 1).is_empty());
         // The daemon's node_updated carries `finished_at`; the Result event alone does not.
         l.model.apply(result(2));
-        assert!(l.turn_times(1).is_empty());
+        assert!(turn_times(&l, 1).is_empty());
         l.model.nodes[1].content.finished_at = Some(5_200);
         // Drawn under the reply's last item: its text is item 1, a tool line would be item 2.
         assert_eq!(
-            l.turn_times(1),
+            turn_times(&l, 1),
             [TurnTime {
                 item: 2,
                 node: 2,
@@ -548,7 +612,7 @@ mod tests {
                 ended_ms: 5_200
             }]
         );
-        assert!(l.turn_times(3).is_empty());
+        assert!(turn_times(&l, 3).is_empty());
     }
 
     #[test]
@@ -562,7 +626,7 @@ mod tests {
             reason: Some(EndReason::Cancelled),
         });
         l.model.nodes[1].content.finished_at = Some(2_500);
-        assert!(l.turn_times(1).is_empty());
+        assert!(turn_times(&l, 1).is_empty());
     }
 
     #[test]
