@@ -276,7 +276,6 @@ impl RenderOnce for TabStack {
                 &self.on_min,
                 &self.on_max,
                 (true, true),
-                TEXT_HINT,
             )
             .top(u(step * front as f32)),
         )

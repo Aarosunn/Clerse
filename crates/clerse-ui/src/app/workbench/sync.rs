@@ -85,7 +85,10 @@ impl Workbench {
         {
             // A chat came or went: keep the zoom. A tile did: fit anew.
             if let Some(f) = section::chats_changed(&l.sections, &d.sections, s) {
-                self.section_fit = Some((l.place_new_chat(s, &d.sections).unwrap_or(f), true));
+                // Only a chat that just appeared is placed: closing one moves no other.
+                let new = !l.sections.iter().any(|w| w.layout.root == s.layout.root);
+                let placed = new.then(|| l.place_new_chat(s, &d.sections)).flatten();
+                self.section_fit = Some((placed.unwrap_or(f), true));
             } else if let Some(f) = section::refitted(&l.sections, s) {
                 self.section_fit = Some((f, false));
             }

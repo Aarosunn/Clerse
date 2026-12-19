@@ -1483,6 +1483,6 @@ mod tests {
         let others = [at(1, 900., 500.), at(2, 300., 100.), new.clone()];
         let got = below(&new, &others).unwrap();
         assert_eq!((got.x, got.y), (300., 1020.));
-        assert_eq!(below(&new, &[new.clone()]), None);
+        assert_eq!(below(&new, std::slice::from_ref(&new)), None);
     }
 }

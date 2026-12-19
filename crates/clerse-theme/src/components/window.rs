@@ -22,6 +22,8 @@ pub(super) struct HeadLook {
     right: f32,
     /// What the two usual glyphs take of the head, with a little air.
     keep: f32,
+    /// The controls' colour.
+    ink: u32,
 }
 
 impl HeadLook {
@@ -36,6 +38,7 @@ impl HeadLook {
                 gap: 12.,
                 right: 8.,
                 keep: 44.,
+                ink: TEXT_HINT,
             },
             (_, true) => HeadLook {
                 tab: TAB_SELECTED,
@@ -44,6 +47,7 @@ impl HeadLook {
                 gap: 14.,
                 right: 2.,
                 keep: 58.,
+                ink: TEXT_HINT,
             },
             _ => HeadLook {
                 tab: TAB_WINDOW,
@@ -52,8 +56,17 @@ impl HeadLook {
                 gap: 10.,
                 right: 2.,
                 keep: 44.,
+                ink: TEXT_HINT,
             },
         }
+    }
+
+    /// The controls of a chat that is not the selected one are clay (see `CLAY_INK`).
+    fn clay(mut self, on: bool) -> Self {
+        if on {
+            self.ink = CLAY_CONTROL;
+        }
+        self
     }
 }
 
@@ -68,12 +81,12 @@ pub(super) fn controls(
     min: &Option<ClickHandler>,
     max: &Option<ClickHandler>,
     (fold, arrows): (bool, bool),
-    ink: u32,
 ) -> Div {
     let HeadLook {
         glyph: isz,
         gap,
         right,
+        ink,
         ..
     } = look;
     let btn = |i: Icon, name: &'static str, h: &Option<ClickHandler>| -> AnyElement {
@@ -456,7 +469,7 @@ pub(super) fn window_body(selected: bool, fill: u32, k: f32) -> Div {
 impl RenderOnce for WindowFrame {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let k = f32::from(window.rem_size()) / 16.;
-        let look = HeadLook::of(self.selected, self.tile);
+        let look = HeadLook::of(self.selected, self.tile).clay(self.clay);
         let th = look.tab;
         // A tile's label is the same size selected or not.
         let big = self.selected && !self.tile;
@@ -574,7 +587,7 @@ impl RenderOnce for WindowFrame {
             )
             .into_any_element()
         });
-        let ink = if self.clay { CLAY_CONTROL } else { TEXT_HINT };
+        let ink = look.ink;
         let ctl = self.show_controls.then(|| {
             controls(
                 lead,
@@ -584,7 +597,6 @@ impl RenderOnce for WindowFrame {
                 &self.on_min,
                 &self.on_max,
                 (!self.expanded && !self.loose, !self.loose),
-                ink,
             )
         });
         let close = self.on_close.clone().filter(|_| self.id.is_some());
