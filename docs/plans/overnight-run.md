@@ -117,7 +117,7 @@ From a session where 15 minutes of edits took 3 hours because of test overhead.
 ## Headless mode (after a watchdog resume)
 Nobody sees the terminal and no notification will wake you. Each resume is one turn: read the
 state file, merge and review what finished, start the next batches detached
-(`setsid nohup bash target-port-run/bin/run-retry ... &`), update the state file, touch the
+(`target-port-run/run3/launch <name> bash target-port-run/bin/run-retry ...`: its own systemd user unit; a `setsid nohup` child dies with the watchdog service when the turn ends, found 2026-12-19 08:20), update the state file, touch the
 heartbeat, end the turn. The watchdog calls you again when the jobs have ended.
 
 ## Deliverables (morning)
