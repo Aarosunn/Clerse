@@ -201,6 +201,6 @@ fn a_dimmed_window_all_but_vanishes_only_in_the_focus_stage() {
     assert_eq!(t.rest_opacity(), 0.55, "a chat held by its tab");
     t.staged = true;
     assert_eq!(t.rest_opacity(), 0.18, "outside the focused window");
-    t.win.dimmed = false;
+    Rc::make_mut(&mut t.win).dimmed = false;
     assert_eq!(t.rest_opacity(), 1., "the focused window");
 }
