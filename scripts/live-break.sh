@@ -58,6 +58,7 @@ daemon_with() { # <bin> <fixture|-> <delay-ms>
   export FAKE_CLAUDE_DELAY_MS=$3 FAKE_CLAUDE_LOG=$live_work/fake.log
   live_start_daemon || return 1
   sleep 4 # the app reconnects
+  ui_idle 30 || echo "break: the app was still busy 30 s after the daemon restarted" >&2
 }
 profile_now=
 profile() { # cards | stream | text | default   (default: the real claude with --real, else the cards fixture)
@@ -81,8 +82,12 @@ send_msg() { keys -k Return -s 300 -M ctrl a -m ctrl -k BackSpace -s 200 "'$1'" 
 cvs() { q canvas.get '{"project_id":1}'; }
 # where the chat stands in the saved layout: its section once arranged, else its window placement
 secpos() { cvs | jq -c '[[(.sections // [])[] | [.x, .y]], [(.windows // [])[] | [.x, .y]]]'; }
-# window_seen: the chat's head is on screen (brick at 800,133 for a chat at its default place)
-window_seen() { live_canvas_ready; }
+# window_seen: the chat's head is on screen: brick at 700,92, where the drag cases grab it (the Warmup chat once the app is
+# relaunched; live_canvas_ready looks at 800,133, which is the window's body there).
+window_seen() {
+  capture "$live_work/ready.png" &&
+    [ "$(magick "$live_work/ready.png" -format '%[fx:p{700,92}.r > 0.35 ? 1 : 0]' info:)" = 1 ]
+}
 relaunch_ui() { # the app again, the canvas opened from the Hub; a layout is stored first (a project that never had one saves no section when a chat is dragged)
   [ "$(cvs | jq 'has("sections") or ((.windows // []) | length > 0)')" = true ] || q canvas.set '{"project_id":1,"layout":{"windows":[]}}' >/dev/null
   live_stop_ui; live_launch_ui
@@ -122,7 +127,7 @@ c_fast_typing() {
   local t="the quick brown fox jumps over the lazy dog 0123456789 abcdefghijklmnopqrstuvwxyz"
   keys -k Return -s 300 -d 2 "'$t'" -k Return -k Return -k Return -k Return -k Return
   echo "$t" >>"$live_work/sent.txt"
-  until_ok 15 has_text "$t" || { fail "the fast-typed message is not stored as typed: $(nodes | cut -c1-200)"; return 1; }
+  until_ok 15 has_text "$t" || { fail "the fast-typed message is not stored as typed; stored user texts: $(q node.list '{"project_id":1}' | jq -c '[.[] | select(.role == "user") | .content.text]')"; return 1; }
   [ "$(q node.list '{"project_id":1}' | jq --arg t "$t" '[.[] | select(.role == "user" and .content.text == $t)] | length')" = 1 ] ||
     { fail "an Enter burst sent the message more than once"; return 1; }
   quiesce 20 || { fail "the turn did not end"; return 1; }
@@ -253,23 +258,39 @@ c_resize_during_stream() {
   quiesce 90 || { fail "the stream did not end after the resizes"; return 1; }
   detail="output resized three times while a reply streamed; the turn ended"
 }
+# press_batch X N: N presses of the zoom-bar button at X (y 961), each resting 0.3 s after the hover (a press straight after a
+# hover is lost, see drag_slow). The bar's `-` is at 848, `+` at 935, the 100 % label at 891.
+press_batch() { local i; for i in $(seq "$2"); do click_slow "$1" 961; done; }
+# settle_ui: the daemon ends a reply long before the app has drawn it and read the presses made meanwhile; wait for the app to go
+# quiet (up to 3 min) and keep the time it took in caught_up.
+caught_up=0
+settle_ui() {
+  local t=$SECONDS
+  ui_idle 180 || { fail "the app was still busy 180 s after the reply ended"; return 1; }
+  caught_up=$((SECONDS - t))
+}
+# saved_zoom: the camera the app saved (it saves 1 s after the camera rests, so read it once the reply has ended and a moment has passed).
+saved_zoom() { sleep 3; cvs | jq '.camera.zoom'; }
 c_zoom_limits_stream() {
   profile stream
-  local t i z0 z1
+  local t z0 z1
   t=$(stream_prompt)
   send_msg "$t"
   until_ok 20 streaming_started || { fail "no stream started"; return 1; }
-  for i in $(seq 14); do pointer_click 848 961; done
-  sleep 2
-  z0=$(cvs | jq '.camera.zoom')
-  for i in $(seq 30); do pointer_click 935 961; done
-  sleep 2
-  z1=$(cvs | jq '.camera.zoom')
-  pointer_click 891 961 # back to 100 %
+  press_batch 848 14 # seven presses reach 20 %; the other seven are past the limit
   quiesce 90 || { fail "the stream did not end"; return 1; }
+  settle_ui || return 1
+  z0=$(saved_zoom)
+  send_msg "$t again"
+  until_ok 20 streaming_started || { fail "no second stream started"; return 1; }
+  press_batch 935 30 # nine presses from 20 % reach 200 %; the rest are past the limit
+  quiesce 90 || { fail "the second stream did not end"; return 1; }
+  settle_ui || return 1
+  z1=$(saved_zoom)
+  click_slow 891 961 # back to the standard view
   awk -v a="$z0" -v b="$z1" 'BEGIN { exit !(a >= 0.199 && a <= 0.21 && b >= 1.99 && b <= 2.001) }' ||
     { fail "zoom limits were $z0 (want 0.2) and $z1 (want 2.0)"; return 1; }
-  detail="zoom clamped at $z0 and $z1 while a reply streamed"
+  detail="zoom clamped at $z0 and $z1 with presses past each limit while a reply streamed (the app needed ${caught_up}s after the replies to work through the presses)"
 }
 c_fold_streaming() {
   profile stream
@@ -312,26 +333,48 @@ c_permission_timeout() {
   [ $rc = 0 ] && detail="a card left alone for 16 s timed out (10 s setting); the turn ended"
   return $rc
 }
+# attach_send <node> <bytes> <prompt>: turn.send with one `file` attachment of that many bytes over the socket (a drop from
+# another app cannot be made in a headless sway); prints the answer's error object, or `ok <assistant node>`.
+attach_send() {
+  local data
+  data=$(head -c "$2" /dev/zero | tr '\0' 'a')
+  printf '{"id":1,"method":"turn.send","params":{"node_id":%s,"prompt":"%s","attachments":[{"kind":"file","name":"big.txt","data":"%s"}]}}\n' "$1" "$3" "$data" |
+    socat -t5 - "UNIX-CONNECT:$CLERSE_SOCKET" | jq -r 'select(.id == 1) | if .error then (.error | tostring) else "ok \(.result.assistant_node)" end'
+}
 c_oversize_attachment() {
   profile default
-  local node big err
-  node=$(root_id)
-  big=$(head -c 300000 /dev/zero | tr '\0' 'a')
-  err=$(printf '{"id":1,"method":"turn.send","params":{"node_id":%s,"prompt":"too big","attachments":[{"kind":"text","name":"big.txt","data":"%s"}]}}\n' "$node" "$big" |
-    socat -t5 - "UNIX-CONNECT:$CLERSE_SOCKET" | jq -c 'select(.id == 1) | .error // empty')
-  [ -n "$err" ] || { fail "a 300 KB text attachment was accepted (limit is 256 KB)"; return 1; }
-  detail="over-limit attachment refused by the daemon ($err); sent over the socket because a drop from another app cannot be made in a headless sway"
+  local tip small big before after
+  tip=$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "assistant")] | last | .id')
+  # control: an attachment just under the limit is accepted, so a refusal below is the size and nothing else
+  small=$(attach_send "$tip" 200000 "attach small")
+  case $small in ok\ *) ;; *) fail "a 200 KB file attachment (under the 256 KB limit) was refused: $small"; return 1 ;; esac
+  quiesce 60 || { fail "the control turn did not end"; return 1; }
+  tip=$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "assistant")] | last | .id')
+  before=$(q node.list '{"project_id":1}' | jq length)
+  big=$(attach_send "$tip" 300000 "attach big")
+  case $big in *bad_request*"over 262144 bytes"*) ;; *) fail "a 300 KB file attachment was not refused for its size: $big"; return 1 ;; esac
+  after=$(q node.list '{"project_id":1}' | jq length)
+  [ "$before" = "$after" ] || { fail "the refused attachment still left nodes behind: $before -> $after"; return 1; }
+  detail="200 KB attachment accepted, 300 KB refused by the daemon (bad_request, size), no node created by the refusal; sent over the socket"
 }
+node_status() { q node.list '{"project_id":1}' | jq -r --argjson n "$1" '.[] | select(.id == $n) | .status'; }
+node_done() { [ "$(node_status "$1")" = done ]; }
 c_long_thread() {
   profile text
-  local i last c rootn
+  local i last c rootn ans try
   rootn=$(root_id)
   last=$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "assistant")] | last | .id')
   for i in $(seq 400); do
-    last=$(printf '{"id":1,"method":"turn.send","params":{"node_id":%s,"prompt":"thread %s"}}\n' "$last" "$i" |
-      socat -t5 - "UNIX-CONNECT:$CLERSE_SOCKET" | jq -c 'select(.id == 1) | .result.assistant_node')
-    [ -n "$last" ] && [ "$last" != null ] || { fail "turn.send $i gave no assistant node"; return 1; }
-    until_ok 20 streaming_is0 || { fail "turn $i did not end"; return 1; }
+    # a node is `done` a moment before its chat takes the next turn: `busy` is tried again for 10 s
+    for try in $(seq 20); do
+      ans=$(printf '{"id":1,"method":"turn.send","params":{"node_id":%s,"prompt":"thread %s"}}\n' "$last" "$i" |
+        socat -t5 - "UNIX-CONNECT:$CLERSE_SOCKET" | jq -c 'select(.id == 1)')
+      [ "$(jq -r '.error.code // empty' <<<"$ans")" = busy ] || break
+      sleep 0.5
+    done
+    last=$(jq -c '.result.assistant_node.id' <<<"$ans")
+    [ -n "$last" ] && [ "$last" != null ] || { fail "turn.send $i from node ${last:-?} gave no assistant node: ${ans:0:300}"; return 1; }
+    until_ok 20 node_done "$last" || { fail "turn $i did not end: node $last is $(node_status "$last")"; return 1; }
   done
   c=$(q node.list '{"project_id":1}' | jq length)
   focus_composer
@@ -340,14 +383,31 @@ c_long_thread() {
   sleep 2
   detail="400 more turns on one chat ($c nodes), scrolled up and down with 400 k then 400 j"
 }
+roots_n() { q node.list '{"project_id":1}' | jq '[.[] | select(.parent_id == null)] | length'; }
+# click_slow X Y: hover, rest 0.3 s, press (a press straight after a hover is lost, see drag_slow).
+click_slow() { pointer_hover "$1" "$2"; sleep 0.3; pointer_down; pointer_up; }
+# new_chat: the rail's + opens a menu, its Chat entry adds a chat root; a lost press is tried once more.
+new_chat() {
+  local before try
+  before=$(roots_n)
+  for try in 1 2; do
+    click_slow 32 160; sleep 0.6; click_slow 120 157
+    until_ok 6 roots_gt "$before" && return 0
+    keys -k Escape -s 300
+  done
+  return 1
+}
+roots_gt() { [ "$(roots_n)" -gt "$1" ]; }
 c_12_chats() {
-  profile default
+  # the text fixture: a turn waiting on a permission card holds one of the daemon's two turn slots (max_concurrent_turns), so twelve
+  # such chats could not all send
+  profile text
   local i n
   for i in $(seq 12); do
-    if [ "$i" -gt 1 ]; then pointer_click 32 160; pointer_click 120 164; sleep 1; fi
+    if [ "$i" -gt 1 ]; then new_chat || { fail "chat $i: the rail's + then Chat made no new chat ($(roots_n) chat roots)"; return 1; }; fi
     send_msg "$(msg "c$i")"
     until_ok 20 has_text "$(msg "c$i")" || { fail "chat $i: message not stored"; return 1; }
-    sleep 1
+    until_ok 20 streaming_is0 || { fail "chat $i: its turn did not end"; return 1; }
   done
   quiesce 120 || { fail "turns did not all end"; return 1; }
   n=$(q node.list '{"project_id":1}' | jq '[.[] | select(.parent_id == null)] | length')
@@ -428,10 +488,27 @@ recover() { # a dead app or daemon: start it again so later cases run
     [ -n "$live_ui_pid" ] && kill -0 "$live_ui_pid" 2>/dev/null || { : >"$live_work/ui.pid"; live_launch_ui || true; }
   fi
 }
+# ui_idle [seconds]: the app's CPU stays under 40 % for two seconds running (a quiet app with the motion on spends 3 to 15 %, an app
+# working through a long chat or a stream 100 %), so keys typed now are read at once. A key a busy app has not read when wtype's
+# virtual keyboard goes away is lost.
+ui_idle() {
+  local end t0 t1 hz quiet=0
+  hz=$(getconf CLK_TCK)
+  end=$(($(date +%s) + ${1:-30}))
+  while [ "$(date +%s)" -lt "$end" ]; do
+    t0=$(awk '{ print $14 + $15 }' "/proc/$live_ui_pid/stat" 2>/dev/null) || return 1
+    sleep 1
+    t1=$(awk '{ print $14 + $15 }' "/proc/$live_ui_pid/stat" 2>/dev/null) || return 1
+    if [ $(((t1 - t0) * 100 / hz)) -lt 40 ]; then quiet=$((quiet + 1)); else quiet=0; fi
+    [ "$quiet" -ge 2 ] && return 0
+  done
+  return 1
+}
 run_case() {
   local name=$1 fn=c_$1 rc shot="break/$1-$round.png" lost why
   detail=
   ensure_window || echo "break: no window before $name" >&2
+  ui_idle 30 || echo "break: the app was still busy 30 s before $name" >&2
   pointer_click 200 600; sleep 0.5 # primer: the first press after a keys run is lost; a click on bare canvas costs nothing
   "$fn"
   rc=$?
@@ -439,7 +516,12 @@ run_case() {
   live_shot "$shot" 2>/dev/null
   why=
   if live_failed; then why="the app or the daemon crashed (FAILED: $(tail -n1 "$live_out/FAILED"))"; fi
-  if [ -z "$why" ] && ! ui_responsive 10; then why="no frame within 10 s of input after the case"; fi
+  if [ -z "$why" ] && ! ui_responsive 10; then
+    # Evidence for the report: a busy app that catches up is a different finding from one that never draws again.
+    local t0=$SECONDS
+    why="no frame within 10 s of input after the case"
+    if ui_responsive 80; then why+=" (a frame came $((SECONDS - t0 + 10)) s after the input)"; else why+=" (none within 90 s)"; fi
+  fi
   lost=$(lost_messages)
   [ -z "$lost" ] || why+="${why:+; }lost messages: $lost"
   if [ -z "$why" ] && [ "$(streaming_count)" != 0 ]; then
