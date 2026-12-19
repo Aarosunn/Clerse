@@ -59,6 +59,8 @@ pub struct UiState {
     pub win_size: HashMap<WinId, (f32, f32)>,
     /// The section the pointer holds (moved, or resized), as it is now.
     pub section_hold: Option<SectionLayout>,
+    /// A branch tile or main chat held by its head or tab, and where it would land.
+    pub section_drop: Option<section::SectionDrop>,
     /// Pinned file windows minimised to tab + base (a View's state is the daemon's).
     pub win_min: BTreeSet<WinId>,
     /// The selected View (clicked last), drawn with the lighter tab.
@@ -450,6 +452,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         let solved = section::solve(&settled, &open);
         top = layout::next_top(top + solved.frame.h);
         widest = widest.max(layout::right(&solved.frame));
+        let drop = (ui.section_drop.as_ref()).filter(|p| p.root == *root);
         d.scene.sections.push(Section {
             id,
             label: main.title.clone(),
@@ -461,6 +464,8 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             tiled: Some(Tiled {
                 state: section_state(&main, &bw),
                 gutters: solved.gutters.clone(),
+                folded: settled.folded,
+                mark: drop.and_then(|p| p.mark),
             }),
         });
         for i in free {
@@ -472,6 +477,27 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             };
             view_rect[i] = Some((r, None));
         }
+        if settled.folded {
+            // Folded to its tab: the chat, its branches and every View of it hide, and no
+            // cursor or selection lands in them.
+            for i in own.iter().copied() {
+                view_rect[i] = None;
+            }
+            let gone: BTreeSet<WinId> = std::iter::once(main.id)
+                .chain(bw.iter().map(|w| w.id))
+                .collect();
+            d.node_of_item.retain(|(w, _), _| !gone.contains(w));
+            d.request_of_item.retain(|(w, _), _| !gone.contains(w));
+            d.win_of_node.retain(|_, w| !gone.contains(w));
+            d.sections.push(Drawn {
+                id,
+                layout: settled,
+                home,
+                open,
+                views: vec![],
+            });
+            continue;
+        }
         if let Some(column) = solved.tile(SectionTile::Views)
             && !settled.views_folded
         {
@@ -482,13 +508,30 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
                 view_rect[i] = Some((r, Some(id)));
             }
         }
+        let held = drop.map(|p| p.held);
+        let main = Win {
+            dimmed: main.dimmed || held == Some(section::Held::Chat),
+            ..main
+        };
         d.scene.windows.push(placed(main, solved.chat));
+        let mut lifted = None;
         for w in bw {
             let r = solved.tile(SectionTile::Branch(w.id as NodeId));
-            d.scene
-                .windows
-                .push(placed(w, r.expect("every open branch is a tile")));
+            let r = r.expect("every open branch is a tile");
+            match held {
+                // The held tile follows the pointer, over its neighbours.
+                Some(section::Held::Tile(id, (dx, dy))) if id == w.id => {
+                    let r = Rect {
+                        x: r.x + dx,
+                        y: r.y + dy,
+                        ..r
+                    };
+                    lifted = Some(placed(w, r));
+                }
+                _ => d.scene.windows.push(placed(w, r)),
+            }
         }
+        d.scene.windows.extend(lifted);
         d.sections.push(Drawn {
             id,
             layout: settled,
@@ -639,7 +682,10 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         let Some(parent) = parent.filter(|p| index.contains_key(p)).map(shown_as) else {
             continue;
         };
-        let from_win = d.win_of_node[&parent];
+        // A thread in a folded section has no window to leave from.
+        let Some(&from_win) = d.win_of_node.get(&parent) else {
+            continue;
+        };
         if ui.parked.contains(&t.head) || ui.parked.contains(&(from_win as NodeId)) {
             continue;
         }
@@ -667,6 +713,10 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         .enumerate()
         .map(|(i, w)| (w.id, i))
         .collect();
+    // A folded section's windows are not drawn: neither are their lines.
+    d.scene
+        .links
+        .retain(|l| order.contains_key(&l.from_win) && order.contains_key(&l.to_win));
     d.scene
         .links
         .sort_by_key(|l| (order[&l.from_win], l.from_item, l.from_attachment));

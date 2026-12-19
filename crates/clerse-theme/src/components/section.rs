@@ -6,10 +6,11 @@ use std::rc::Rc;
 
 use gpui::{
     App, CursorStyle, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement,
-    RenderOnce, SharedString, Styled, Window, canvas, div, px,
+    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, px,
 };
 
 use super::*;
+use crate::icons::{Icon, icon};
 use crate::motion;
 use crate::shapes;
 
@@ -46,6 +47,8 @@ pub enum SectionHit {
     Edge(HitZone),
     /// Gutter `i` of [`SectionFrame::gutters`]: shares the room between two tiles.
     Gutter(usize),
+    /// The dash at the right of the tab row: folds the section to its tab, or unfolds it.
+    Fold,
 }
 
 type SectionHandler = Rc<dyn Fn(SectionHit, &MouseDownEvent, &mut Window, &mut App)>;
@@ -60,6 +63,7 @@ pub struct SectionFrame {
     state: SectionState,
     size: (f32, f32),
     gutters: Vec<GutterSpec>,
+    folded: bool,
     on_down: Option<SectionHandler>,
 }
 
@@ -73,6 +77,7 @@ pub fn section_frame(
         state,
         size,
         gutters: vec![],
+        folded: false,
         on_down: None,
     }
 }
@@ -80,6 +85,13 @@ pub fn section_frame(
 impl SectionFrame {
     pub fn gutters(mut self, g: Vec<GutterSpec>) -> Self {
         self.gutters = g;
+        self
+    }
+
+    /// Folded to its tab (UX page `.psection.sfolded`): no edges or gutters, and its fold button
+    /// says it unfolds.
+    pub fn folded(mut self, on: bool) -> Self {
+        self.folded = on;
         self
     }
 
@@ -131,6 +143,40 @@ fn fit_title(title: &SharedString, w: f32, window: &Window, cx: &App) -> (Shared
         .truncate_line(title.clone(), px(room * k), "…", &mut vec![run(title)]);
     let w = measure(&cut);
     (cut, w)
+}
+
+/// The fold button (UX page `.smin`): a dash, 16 px in from the right edge in the tab row.
+fn fold_button(folded: bool, on: &SectionHandler) -> impl IntoElement {
+    const GROUP: &str = "clerse-section-fold";
+    let on = on.clone();
+    let label = if folded {
+        "Unfold the section"
+    } else {
+        "Fold the section to its tab"
+    };
+    div()
+        .id("section-fold")
+        .debug_selector(|| "section-fold".into())
+        .absolute()
+        .right(u(SECTION_FOLD_RIGHT))
+        .top(u(-SECTION_FOLD_TOP))
+        .size(u(SECTION_FOLD_SIZE))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(u(SECTION_FOLD_RADIUS))
+        .group(GROUP)
+        .cursor_pointer()
+        .hover(|s| s.bg(color(SECTION_FOLD_HOVER_BG)))
+        .tooltip(text_tip(label))
+        .on_mouse_down(MouseButton::Left, move |e, w, cx| {
+            cx.stop_propagation();
+            on(SectionHit::Fold, e, w, cx)
+        })
+        .child(
+            icon(Icon::Minus, u(SECTION_FOLD_ICON), color(SECTION_FOLD))
+                .group_hover(GROUP, |s| s.text_color(color(SECTION_FOLD_HOVER))),
+        )
 }
 
 fn gutter(i: usize, (r, beside): GutterSpec, on: &SectionHandler) -> impl IntoElement {
@@ -220,17 +266,35 @@ impl RenderOnce for SectionFrame {
                     press(SectionHit::Title, e, w, cx)
                 },
             );
-            let edge = on.clone();
-            let edges = resize_handles(&HandleSpec::SECTION, w, h, move |z, e, w, cx| {
-                edge(SectionHit::Edge(z), e, w, cx)
-            });
-            out = out
-                .children(
-                    (edges.into_iter())
-                        .map(|(z, e)| e.debug_selector(move || format!("section-{z:?}"))),
-                )
-                .children((self.gutters.into_iter().enumerate()).map(|(i, g)| gutter(i, g, &on)));
+            out = out.child(fold_button(self.folded, &on));
+            if !self.folded {
+                let edge = on.clone();
+                let edges = resize_handles(&HandleSpec::SECTION, w, h, move |z, e, w, cx| {
+                    edge(SectionHit::Edge(z), e, w, cx)
+                });
+                out = out
+                    .children(
+                        (edges.into_iter())
+                            .map(|(z, e)| e.debug_selector(move || format!("section-{z:?}"))),
+                    )
+                    .children(
+                        (self.gutters.into_iter().enumerate()).map(|(i, g)| gutter(i, g, &on)),
+                    );
+            }
         }
         out.child(head)
     }
+}
+
+/// Where a dragged tile or chat would land (UX page `.bmark`): a see-through brick box filling
+/// its parent, which is the exact place and size it would take.
+pub fn landing_box() -> gpui::Div {
+    div()
+        .absolute()
+        .size_full()
+        .debug_selector(|| "landing-box".into())
+        .rounded(u(LANDING_RADIUS))
+        .bg(color_a(LANDING_FILL_A))
+        .border(u(LANDING_LINE_W))
+        .border_color(color_a(LANDING_LINE_A))
 }

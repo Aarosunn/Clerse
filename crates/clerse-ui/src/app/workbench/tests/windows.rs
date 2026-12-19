@@ -574,15 +574,23 @@ fn a_head_drag_moves_the_chats_section_and_saves_once(cx: &mut TestAppContext) {
     });
 }
 
-/// C9 wiring: a chat's head drag moves its whole section: its View tile rides along by the same
-/// delta while held, and the release stores the section once, with no placement of the View's.
+/// C9 wiring: a section's title drag moves the whole section: its View tile rides along by the
+/// same delta as the chat while held, and the release stores the section once, with no placement
+/// of the View's.
 #[gpui::test]
-fn a_head_drag_carries_the_chats_view_tile(cx: &mut TestAppContext) {
+fn a_title_drag_carries_the_chats_view_tile(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_view(cx);
     let (chat, view) = (1, crate::viewer::view_win(1));
     let (c0, v0) = (rect_of(&wb, cx, chat), rect_of(&wb, cx, view));
     sent(&wb, cx);
-    let grab = head_of(cx, chat).center();
+    // Its title: with a tile beside it the chat's head is its stretched tab, which moves the
+    // chat within its section instead (C35).
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let grab = cx
+        .debug_bounds("section-title")
+        .expect("the section's title")
+        .center();
     let to = grab + point(px(60.), px(40.));
     let m = Modifiers::default();
     cx.simulate_mouse_move(grab, None, m);

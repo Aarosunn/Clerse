@@ -185,6 +185,9 @@ pub enum WinEvent {
         clerse_theme::components::HitZone,
         gpui::Point<gpui::Pixels>,
     ),
+    /// A left press on a chat's folder tab at this screen point: in its section the chat moves
+    /// to the other end of the row (`canvas::drag`); elsewhere it is a press on its head.
+    TabHold(WinId, gpui::Point<gpui::Pixels>),
     /// Double-click on a chat, branch or View's resize handle: back to the default size.
     ResetSize(WinId),
     /// The note editor of tab (id) changed its text (`ThreadWindow::note_text` has it).

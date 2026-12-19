@@ -135,6 +135,7 @@ pub struct WindowFrame {
     chain: Option<bool>,
     on_tab: Option<ClickHandler>,
     on_head_down: Option<DownHandler>,
+    on_tab_down: Option<DownHandler>,
     on_title_dbl: Option<ClickHandler>,
     title_field: Option<AnyElement>,
     scroll: Option<(f32, f32)>,
@@ -167,6 +168,7 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         chain: None,
         on_tab: None,
         on_head_down: None,
+        on_tab_down: None,
         on_title_dbl: None,
         title_field: None,
         scroll: None,
@@ -319,6 +321,16 @@ impl WindowFrame {
         f: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_head_down = Some(Rc::new(f));
+        self
+    }
+    /// A left press on the tab itself (needs [`WindowFrame::on_head_down`] too): the handler
+    /// takes it instead of the head's, so the tab and the rest of the head can do different
+    /// things (a chat's tab moves it in its section, the rest of the head moves the section).
+    pub fn on_tab_down(
+        mut self,
+        f: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_tab_down = Some(Rc::new(f));
         self
     }
     /// Show a floating pill scrollbar outside the window's right edge: `top` and `height` as
@@ -546,8 +558,19 @@ impl RenderOnce for WindowFrame {
             (c, _) => c,
         };
         let drags = self.id.is_some() && self.on_head_down.is_some();
+        // A press on the tab itself, when it has its own handler, does not reach the head.
+        let tab = match self.on_tab_down.clone().filter(|_| drags) {
+            Some(down) => div()
+                .debug_selector({
+                    let sel = format!("win-tab-{}", self.id.clone().unwrap_or("frame".into()));
+                    move || sel.clone()
+                })
+                .child(tab)
+                .on_mouse_down(MouseButton::Left, move |e, w, cx| down(e, w, cx)),
+            None => div().child(tab),
+        };
         let head = tab_slot(
-            clickable_tab(div().child(tab), &self.id, &self.on_tab, drags),
+            clickable_tab(tab, &self.id, &self.on_tab, drags),
             // The two control glyphs and their gap, plus a little air.
             if !self.show_controls { 0. } else { look.keep }
                 + pill_w

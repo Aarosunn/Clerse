@@ -458,6 +458,7 @@ impl Workbench {
             WinEvent::Tool(id, i, c) => self.tool_click(id, i, c, cx),
             WinEvent::Grab(id, at) => self.win_drag = Some((id, at)),
             WinEvent::Hold(id, zone, at) => self.start_hold(id, zone, at),
+            WinEvent::TabHold(id, at) => self.start_tab_hold(id, at),
             WinEvent::ResetSize(id) => self.reset_size(id, cx),
             WinEvent::Minimise(id) => self.minimise(id, cx),
             WinEvent::Rename(id) => {

@@ -117,6 +117,10 @@ pub struct Tiled {
     pub state: clerse_theme::components::SectionState,
     /// The room between its tiles, each a handle.
     pub gutters: Vec<crate::canvas::section::Gutter>,
+    /// Folded to its tab: a strip with no tiles, edges or gutters.
+    pub folded: bool,
+    /// Where a held tile or chat would land: the see-through landing box.
+    pub mark: Option<Rect>,
 }
 
 /// Canvas-space rectangle (fixtures: CSS px of a 1600x1000 screen).

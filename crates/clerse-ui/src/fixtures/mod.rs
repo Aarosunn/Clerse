@@ -19,7 +19,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 34] = [
+pub const DEV: [&str; 38] = [
     "canvas-md",
     "splash",
     "canvas-turns",
@@ -65,6 +65,14 @@ pub const DEV: [&str; 34] = [
     "canvas-plus",
     // C21: a derived chat's section: the chat, two branches and the Views window.
     "canvas-tiles",
+    // C22: that section while a branch waits on a permission request: brick outline, amber dot.
+    "canvas-tiles-waiting",
+    // C32: that section folded to its tab.
+    "canvas-tiles-folded",
+    // C34: its last branch held by its head over the chat: the landing box first beside it.
+    "canvas-tiles-drag",
+    // C35: its chat held by the tab past the middle: dimmed, its box at the right end.
+    "canvas-tiles-chat",
     // C19u: canvas-1 whose chats show the description row: the main chat's empty and being
     // written (main.rs opens its field), one chat has the owner's text, one Claude's.
     "canvas-description",
@@ -267,7 +275,11 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-push" => canvas_push(None),
         "canvas-push-after" => canvas_push(Some((40., 220.))),
         "canvas-branches" => canvas_branches(),
-        "canvas-tiles" => canvas_tiles(),
+        "canvas-tiles" => canvas_tiles(Tiles::Plain),
+        "canvas-tiles-waiting" => canvas_tiles(Tiles::Waiting),
+        "canvas-tiles-folded" => canvas_tiles(Tiles::Folded),
+        "canvas-tiles-drag" => canvas_tiles(Tiles::Drag),
+        "canvas-tiles-chat" => canvas_tiles(Tiles::Chat),
         "splash" => splash(),
         _ => perf::load(name)?,
     };
@@ -948,7 +960,17 @@ fn canvas_push(drop_delta: Option<(f32, f32)>) -> Scene {
 /// last reply: one section, the chat a whole column, then the branches and the Views window in a
 /// row. Its saved section stands at (-360, 100), so the whole of it shows in a 2600 x 1200 shot at
 /// zoom 1.
-fn canvas_tiles() -> Scene {
+/// The states `canvas_tiles` shows its section in.
+#[derive(Clone, Copy, PartialEq)]
+enum Tiles {
+    Plain,
+    Waiting,
+    Folded,
+    Drag,
+    Chat,
+}
+
+fn canvas_tiles(variant: Tiles) -> Scene {
     use clerse_protocol::{
         Call, Event, Node, NodeContent, NodeStatus, Project, Role, View, ViewItem, ViewKind,
         ViewState,
@@ -1024,8 +1046,17 @@ fn canvas_tiles() -> Scene {
         Ok(serde_json::json!(nodes)),
     );
     let size = (440., 520.);
+    let mut first = crate::canvas::section::Home::new(size, true).layout(1, (-360., 100.));
+    first.folded = variant == Tiles::Folded;
+    // The part a shot is about on screen: the right end (the folded strip's dash, the chat's
+    // landing box) or the left (the waiting section's tab and dot).
+    first.x += match variant {
+        Tiles::Folded | Tiles::Chat => -400.,
+        Tiles::Waiting => 450.,
+        _ => 0.,
+    };
     let saved = clerse_protocol::CanvasLayout {
-        sections: vec![crate::canvas::section::Home::new(size, true).layout(1, (-360., 100.))],
+        sections: vec![first],
         ..Default::default()
     };
     m.on_response(
@@ -1060,10 +1091,55 @@ fn canvas_tiles() -> Scene {
             },
         });
     }
-    let ui = crate::derive::UiState {
+    if variant == Tiles::Waiting {
+        m.apply(Event::ControlRequest(clerse_protocol::PermissionRequest {
+            request_id: "r1".into(),
+            project_id: 1,
+            node_id: 8,
+            tool_name: "Bash".into(),
+            input: serde_json::json!({"command": "cargo test"}),
+            description: None,
+            decision_reason: None,
+            requested_at: None,
+            deadline_ms: 0,
+            tool_use_id: None,
+            mode: Default::default(),
+        }));
+    }
+    let mut ui = crate::derive::UiState {
         new_chat_size: Some(size),
         zoom_percent: 100,
         ..Default::default()
+    };
+    // Held mid-drag, the pointer where the release would land it (as `canvas::drag` holds it).
+    let d = crate::derive::derive(&m, &ui, NOW);
+    let s = &d.sections[0];
+    let solved = crate::canvas::section::solve(&s.layout, &s.open);
+    use crate::canvas::section::{Held, SectionDrop};
+    ui.section_drop = match variant {
+        Tiles::Drag => {
+            let t = clerse_protocol::SectionTile::Branch(7);
+            let (chat, own) = (solved.chat, solved.tile(t).expect("branch 7 is a tile"));
+            let at = (chat.x + 60., chat.y + chat.h / 2.);
+            let (_, mark) = crate::canvas::section::tile_drop(s, t, at).expect("a move");
+            let by = (at.0 - own.x - 120., at.1 - own.y - 20.);
+            Some(SectionDrop {
+                root: 1,
+                held: Held::Tile(7, by),
+                mark: Some(mark),
+            })
+        }
+        Tiles::Chat => {
+            let f = s.frame();
+            let at = (f.x + f.w - 200., f.y + 300.);
+            let (_, mark) = crate::canvas::section::chat_drop(s, at).expect("a flip");
+            Some(SectionDrop {
+                root: 1,
+                held: Held::Chat,
+                mark: Some(mark),
+            })
+        }
+        _ => None,
     };
     crate::derive::derive(&m, &ui, NOW).scene
 }

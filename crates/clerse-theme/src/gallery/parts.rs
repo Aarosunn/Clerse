@@ -15,7 +15,8 @@ fn mock_window(r: R) -> Div {
         .rounded(u(12.))
 }
 
-/// A waiting section at `r` (design px) with its chat, and the zones its handles take, outlined.
+/// A waiting section at `r` (design px) with its chat, the zones its handles take outlined, its
+/// fold dash, and a landing box over the chat's right half.
 fn section_demo(r: R) -> Div {
     let rect = Bounds::new(point(r.0, r.1), size(r.2, r.3));
     let zones = (HandleSpec::SECTION.rects(rect).into_iter()).map(|(_, b)| {
@@ -41,6 +42,8 @@ fn section_demo(r: R) -> Div {
             ),
         )
         .children(zones)
+        // A tile held over the chat's right half: where it would land.
+        .child(at((r.0 + r.2 / 2., r.1 + 12., r.2 / 2. - 14., r.3 - 26.)).child(landing_box()))
 }
 
 /// A Views list in the left popup shell on a chat at `chat` (design px).

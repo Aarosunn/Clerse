@@ -277,6 +277,10 @@ pub struct World<'a> {
     pub routes: &'a RouteCache,
     /// Drawn window rects this frame (`select::drawn_rects`), computed once by the workbench.
     pub rects: &'a [(WinId, Rect)],
+    /// Windows drawn other than plainly this frame: clipped, fading, lifted (`canvas::motion`).
+    pub look: &'a HashMap<WinId, crate::canvas::motion::Look>,
+    /// Sections drawn somewhere other than their rect this frame (gliding).
+    pub frames: &'a HashMap<SectionId, Rect>,
     /// The canvas area on screen (window px), for culling.
     pub screen: Rect,
     /// The dot stream's lit dots this frame (empty at rest).
@@ -344,6 +348,35 @@ fn at(r: Rect) -> gpui::Div {
         .h(u(r.h))
 }
 
+/// A window's view at `r` (world px) drawn as `look` has it: faded, its content scaled, and cut
+/// off below `look.clip` (its tab above it and its shadow at the sides still show).
+fn drawn_window(r: Rect, look: crate::canvas::motion::Look, view: AnyElement) -> gpui::Div {
+    let view = if look.scale == 1. {
+        view
+    } else {
+        ZoomScope {
+            scale: look.scale,
+            child: Some(view),
+        }
+        .into_any_element()
+    };
+    let win = at(r).when(look.opacity < 1., |d| d.opacity(look.opacity));
+    let Some(bottom) = look.clip else {
+        return win.child(view);
+    };
+    // The clip box: 60 px above the window for its tab, 20 px each side for its shadow.
+    let (above, side) = (60., 20.);
+    let clip = Rect {
+        x: r.x - side,
+        y: r.y - above,
+        w: r.w + 2. * side,
+        h: (bottom - r.y + above).max(0.),
+    };
+    at(clip)
+        .overflow_hidden()
+        .child(win.left(u(side)).top(u(above)).child(view))
+}
+
 /// The zoomed, panned world: sections, windows (culled), lines.
 pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
     let World {
@@ -353,6 +386,8 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         last,
         routes,
         rects,
+        look,
+        frames,
         screen,
         stream,
         on_section,
@@ -361,8 +396,11 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
 
     let sections = scene.sections.iter().map(|s| match &s.tiled {
         // A chat's section: its outline and folder tab, its edges and gutters (canvas::drag).
+        // While it glides it is drawn where the glide is, without its gutters.
         Some(t) => {
+            let rect = frames.get(&s.id).copied().unwrap_or(s.rect);
             let gutters = (t.gutters.iter())
+                .filter(|_| rect == s.rect)
                 .map(|g| {
                     let r = g.rect;
                     let beside = g.dir == clerse_protocol::SplitDir::Row;
@@ -370,10 +408,11 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                 })
                 .collect();
             let (id, on) = (s.id, on_section.clone());
-            at(s.rect)
+            at(rect)
                 .child(
-                    ui::section_frame(s.label.clone(), t.state, (s.rect.w, s.rect.h))
+                    ui::section_frame(s.label.clone(), t.state, (rect.w, rect.h))
                         .gutters(gutters)
+                        .folded(t.folded)
                         .on_down(move |hit, e, w, cx| on(id, hit, e, w, cx)),
                 )
                 .into_any_element()
@@ -408,10 +447,18 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         // its lines use the offsets measured when it last rendered (`LastOffsets`).
         .filter_map(|(id, r)| {
             windows.get(id).map(|e| {
-                at(*r)
-                    .child(AnyView::from(e.clone()).cached(StyleRefinement::default().size_full()))
+                let view = AnyView::from(e.clone()).cached(StyleRefinement::default().size_full());
+                drawn_window(
+                    *r,
+                    look.get(id).copied().unwrap_or_default(),
+                    view.into_any_element(),
+                )
             })
         });
+    // Where a held tile or chat would land, over every window.
+    let marks = (scene.sections.iter())
+        .filter_map(|s| s.tiled.as_ref()?.mark)
+        .map(|m| at(m).child(ui::landing_box()));
 
     let rect_of: HashMap<WinId, Rect> = rects.iter().copied().collect();
     let dimmed = |id: WinId| scene.windows.iter().any(|w| w.id == id && w.dimmed);
@@ -550,7 +597,8 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         .children(sections)
         .child(lines_under)
         .children(wins)
-        .child(lines);
+        .child(lines)
+        .children(marks);
     // The world is laid out at the canvas zoom; the enclosing rem is the chrome's 16 px.
     let inner = div()
         .absolute()

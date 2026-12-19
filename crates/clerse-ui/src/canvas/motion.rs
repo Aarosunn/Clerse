@@ -1,0 +1,573 @@
+//! Section motion (C26, C17, C18; UX page `glideTo`, `relax`, `.cwin.lifted`): what is drawn
+//! while a section's tiles move by themselves. Pure: no gpui; the workbench feeds it each new
+//! scene ([`Motion::arrived`]) and asks it every frame what to draw ([`Motion::show`]).
+//!
+//! The scene always holds the end state (the model and the stored layout are already there), so
+//! keys and gestures act on it at once. Only the drawing lags: when a section's layout changes
+//! by itself (a fold, a tile dropped, the chat moved to the other end, the default layout, an
+//! undo, a View that leaves or comes back) every rect of it tweens from where it was drawn last
+//! frame to its new place over [`motion::TILE_GLIDE_MS`], ease-out cubic. What is folding away
+//! stays where it was, clipped by the shrinking frame like a blind; what comes in is clipped by
+//! the growing one. A View card that comes back into its Views window fades in over
+//! [`motion::TILE_FADE_MS`]. A section that only moved (pushed out of another's way) glides over
+//! [`motion::RELAX_MS`]. A press of the pointer lands every glide at once ([`Motion::finish`]).
+//! With motion off every duration is 0 and the end state is drawn at once.
+//!
+//! A section held by its chat's head lifts the chat a touch ([`motion::LIFT_SCALE`]) and eases it
+//! back down when let go.
+
+use std::collections::{HashMap, HashSet};
+
+use clerse_protocol::{NodeId, SectionLayout};
+use clerse_theme::motion;
+
+use crate::canvas::scene::{Rect, Scene, SectionId, WinId};
+
+/// How a window is drawn this frame besides its rect.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Look {
+    /// Nothing of it below this y (canvas px) shows: its section's frame is closing over it.
+    pub clip: Option<f32>,
+    pub opacity: f32,
+    /// Its content's scale (a lifted chat); its rect is already scaled.
+    pub scale: f32,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Look {
+            clip: None,
+            opacity: 1.,
+            scale: 1.,
+        }
+    }
+}
+
+/// What to draw this frame.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Shown {
+    /// Every drawn window and its rect, in drawing order (windows still folding away last).
+    pub rects: Vec<(WinId, Rect)>,
+    /// The windows drawn other than plainly.
+    pub look: HashMap<WinId, Look>,
+    /// Sections drawn somewhere other than their rect.
+    pub frames: HashMap<SectionId, Rect>,
+    /// Something still moves: ask for another frame.
+    pub moving: bool,
+}
+
+/// One section's glide.
+#[derive(Debug, Clone, PartialEq)]
+struct Glide {
+    t0: f64,
+    ms: f64,
+    /// Its frame where it was drawn.
+    frame: Rect,
+    /// Its windows where they were drawn.
+    from: HashMap<WinId, Rect>,
+    /// Windows that left it: drawn where they were until the glide ends.
+    leaving: Vec<(WinId, Rect)>,
+    /// Windows that fade in.
+    fade: HashSet<WinId>,
+}
+
+impl Glide {
+    /// Linear progress at `now`, 0..1.
+    fn k(&self, now: f64) -> f32 {
+        ((now - self.t0) / self.ms).clamp(0., 1.) as f32
+    }
+}
+
+/// A chat picked up by its head, or being put down.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Lift {
+    win: WinId,
+    t0: f64,
+    /// Held (rising, then up); false: let go (easing back down).
+    held: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Motion {
+    glides: HashMap<SectionId, Glide>,
+    /// Each section's chat and frame as drawn last frame.
+    frames: HashMap<SectionId, (NodeId, Rect)>,
+    /// Each window as drawn last frame (unscaled), with its section.
+    wins: HashMap<WinId, (Rect, Option<SectionId>)>,
+    lift: Option<Lift>,
+    /// Each section's chat in the last scene.
+    roots: HashMap<SectionId, NodeId>,
+    /// The stored sections the last scene was derived from.
+    stored: Option<Vec<SectionLayout>>,
+    /// The next scene glides even if nothing stored changed (a held tile let go where it was).
+    armed: bool,
+}
+
+/// What a new scene came from ([`Motion::arrived`]).
+pub struct Arrival<'a> {
+    /// Each section's chat.
+    pub roots: HashMap<SectionId, NodeId>,
+    /// The stored sections (the canvas layout's).
+    pub stored: Option<&'a [SectionLayout]>,
+    /// A tile or View came or went in some section.
+    pub tiles_changed: bool,
+    /// The pointer holds a section, a tile or a chat: what it moves follows it, no glide.
+    pub held: bool,
+}
+
+fn lerp(a: Rect, b: Rect, e: f32) -> Rect {
+    let l = |x: f32, y: f32| x + (y - x) * e;
+    Rect {
+        x: l(a.x, b.x),
+        y: l(a.y, b.y),
+        w: l(a.w, b.w),
+        h: l(a.h, b.h),
+    }
+}
+
+/// `r` scaled by `s` about the point [`motion::LIFT_ORIGIN`] of it.
+pub fn scaled(r: Rect, s: f32) -> Rect {
+    let (ox, oy) = (
+        r.x + r.w * motion::LIFT_ORIGIN.0,
+        r.y + r.h * motion::LIFT_ORIGIN.1,
+    );
+    Rect {
+        x: ox - (ox - r.x) * s,
+        y: oy - (oy - r.y) * s,
+        w: r.w * s,
+        h: r.h * s,
+    }
+}
+
+impl Motion {
+    /// A new scene arrived from `a`. When its sections changed by themselves (a stored layout
+    /// changed, or tiles came or went, and the pointer holds none of it), a section drawn last
+    /// frame whose rects differ glides from there. `ms` maps a design duration to the one used
+    /// (0 with motion off).
+    pub fn arrived(&mut self, scene: &Scene, a: Arrival, now: f64, ms: impl Fn(u64) -> f64) {
+        let stored = a.stored.map(<[SectionLayout]>::to_vec);
+        let stored_changed = std::mem::replace(&mut self.stored, stored) != self.stored;
+        let fresh = std::mem::replace(&mut self.roots, a.roots);
+        let roots = &self.roots;
+        let armed = std::mem::take(&mut self.armed);
+        let by_itself = (stored_changed || a.tiles_changed || armed) && !a.held;
+        if !by_itself || scene.expanded.is_some() {
+            return;
+        }
+        for s in scene.sections.iter().filter(|s| s.tiled.is_some()) {
+            let Some(&(root, frame)) = self.frames.get(&s.id) else {
+                continue;
+            };
+            // Another chat now stands under this id (another workspace): nothing to glide from.
+            if roots.get(&s.id) != Some(&root) || fresh.get(&s.id) != Some(&root) {
+                continue;
+            }
+            let to: HashMap<WinId, Rect> = (scene.windows.iter())
+                .filter(|w| w.section == Some(s.id))
+                .map(|w| (w.id, w.rect))
+                .collect();
+            let from: HashMap<WinId, Rect> = (self.wins.iter())
+                .filter(|(_, (_, sec))| *sec == Some(s.id))
+                .map(|(id, (r, _))| (*id, *r))
+                .collect();
+            let leaving: Vec<(WinId, Rect)> = (from.iter())
+                .filter(|(id, _)| !to.contains_key(id))
+                .map(|(id, r)| (*id, *r))
+                .collect();
+            let came: Vec<WinId> = (to.keys())
+                .filter(|id| !from.contains_key(id))
+                .copied()
+                .collect();
+            let same = |a: Rect, b: Rect| a == b;
+            let moved = !same(frame, s.rect)
+                || !leaving.is_empty()
+                || !came.is_empty()
+                || to.iter().any(|(id, r)| !same(from[id], *r));
+            if !moved {
+                continue;
+            }
+            // Only pushed: the frame and every window moved by one delta, none resized.
+            let (dx, dy) = (s.rect.x - frame.x, s.rect.y - frame.y);
+            let pushed = leaving.is_empty()
+                && came.is_empty()
+                && (frame.w, frame.h) == (s.rect.w, s.rect.h)
+                && (to.iter()).all(|(id, r)| {
+                    let f = from[id];
+                    (r.x - f.x, r.y - f.y, r.w, r.h) == (dx, dy, f.w, f.h)
+                });
+            let ms = ms(if pushed {
+                motion::RELAX_MS
+            } else {
+                motion::TILE_GLIDE_MS
+            });
+            if ms <= 0. {
+                self.glides.remove(&s.id);
+                continue;
+            }
+            // A View card that comes back into a Views window standing there before fades in;
+            // not what an unfolding section uncovers.
+            let fade = (came.iter())
+                .filter(|id| crate::viewer::view_of_win(**id).is_some())
+                .filter(|_| frame.h == s.rect.h)
+                .copied()
+                .collect();
+            self.glides.insert(
+                s.id,
+                Glide {
+                    t0: now,
+                    ms,
+                    frame,
+                    from,
+                    leaving,
+                    fade,
+                },
+            );
+        }
+    }
+
+    /// The next scene glides back to its place whatever changed: a tile let go goes home.
+    pub fn arm(&mut self) {
+        self.armed = true;
+    }
+
+    /// The pointer went down: every glide lands now (UX page: "a pointer going down finishes
+    /// it at once"), so nothing slides on under the pointer.
+    pub fn finish(&mut self) {
+        self.glides.clear();
+    }
+
+    /// Window `id` still shows (folding away): keep its view.
+    pub fn keeps(&self, id: WinId) -> bool {
+        (self.glides.values()).any(|g| g.leaving.iter().any(|(w, _)| *w == id))
+    }
+
+    /// The chat `win` is picked up at `now` (`lift_ms`: the rise, 0 with motion off).
+    pub fn lift(&mut self, win: WinId, now: f64) {
+        if self.lift.is_none_or(|l| l.win != win || !l.held) {
+            self.lift = Some(Lift {
+                win,
+                t0: now,
+                held: true,
+            });
+        }
+    }
+
+    /// The lifted chat is let go at `now`: it eases back down.
+    pub fn drop_lift(&mut self, now: f64) {
+        if let Some(l) = &mut self.lift
+            && l.held
+        {
+            l.held = false;
+            l.t0 = now;
+        }
+    }
+
+    /// The lifted chat's scale at `now` (`ms` as in [`Motion::arrived`]), and whether it still
+    /// changes.
+    fn lift_scale(&self, now: f64, ms: &impl Fn(u64) -> f64) -> Option<(WinId, f32, bool)> {
+        let l = self.lift?;
+        let span = ms(if l.held {
+            motion::LIFT_MS
+        } else {
+            motion::DROP_MS
+        });
+        let k = if span <= 0. {
+            1.
+        } else {
+            ((now - l.t0) / span).clamp(0., 1.) as f32
+        };
+        let up = motion::LIFT_SCALE - 1.;
+        let s = if l.held {
+            1. + up * motion::ease_lift(k)
+        } else {
+            motion::LIFT_SCALE - up * motion::ease_lift(k)
+        };
+        Some((l.win, s, k < 1.))
+    }
+
+    /// What to draw at `now`: `rects` are the scene's (`drawn_rects`), at their end places.
+    pub fn show(
+        &mut self,
+        scene: &Scene,
+        rects: Vec<(WinId, Rect)>,
+        now: f64,
+        ms: impl Fn(u64) -> f64,
+    ) -> Shown {
+        let section_of: HashMap<WinId, SectionId> = (scene.windows.iter())
+            .filter_map(|w| Some((w.id, w.section?)))
+            .collect();
+        let mut out = Shown::default();
+        // Each gliding section's frame now, and the eased progress.
+        let mut at: HashMap<SectionId, (Rect, f32)> = HashMap::new();
+        for s in &scene.sections {
+            if let Some(g) = self.glides.get(&s.id) {
+                let e = motion::ease_out_cubic(g.k(now));
+                let f = lerp(g.frame, s.rect, e);
+                at.insert(s.id, (f, e));
+                if f != s.rect {
+                    out.frames.insert(s.id, f);
+                }
+            }
+        }
+        let clip = |f: Rect, r: Rect| {
+            let bottom = f.y + f.h - 2.;
+            (r.y + r.h - bottom > 0.5).then_some(bottom)
+        };
+        let lift = self.lift_scale(now, &ms);
+        let mut wins = HashMap::new();
+        for (id, r) in rects {
+            let sec = section_of.get(&id).copied();
+            let mut look = Look::default();
+            let mut r = r;
+            if let Some(g) = sec.and_then(|s| self.glides.get(&s))
+                && let Some(&(f, e)) = sec.and_then(|s| at.get(&s))
+            {
+                r = lerp(g.from.get(&id).copied().unwrap_or(r), r, e);
+                look.clip = clip(f, r);
+                if g.fade.contains(&id) {
+                    let fade = ms(motion::TILE_FADE_MS);
+                    let k = if fade <= 0. {
+                        1.
+                    } else {
+                        ((now - g.t0) / fade).clamp(0., 1.) as f32
+                    };
+                    look.opacity = motion::ease_hub_out(k);
+                }
+            }
+            wins.insert(id, (r, sec));
+            if let Some((_, s, _)) = lift.filter(|l| l.0 == id && l.1 != 1.) {
+                look.scale = s;
+                r = scaled(r, s);
+            }
+            if look != Look::default() {
+                out.look.insert(id, look);
+            }
+            out.rects.push((id, r));
+        }
+        for (sec, g) in &self.glides {
+            let Some(&(f, _)) = at.get(sec) else {
+                continue;
+            };
+            for &(id, r) in &g.leaving {
+                if wins.contains_key(&id) {
+                    continue;
+                }
+                wins.insert(id, (r, Some(*sec)));
+                out.look.insert(
+                    id,
+                    Look {
+                        clip: Some(f.y + f.h - 2.),
+                        ..Look::default()
+                    },
+                );
+                out.rects.push((id, r));
+            }
+        }
+        self.glides.retain(|_, g| g.k(now) < 1.);
+        if lift.is_some_and(|(_, s, going)| !going && s == 1.) {
+            self.lift = None;
+        }
+        out.moving = !self.glides.is_empty() || lift.is_some_and(|l| l.2);
+        self.wins = wins;
+        self.frames = (scene.sections.iter())
+            .filter(|s| s.tiled.is_some())
+            .filter_map(|s| {
+                let root = *self.roots.get(&s.id)?;
+                Some((
+                    s.id,
+                    (root, out.frames.get(&s.id).copied().unwrap_or(s.rect)),
+                ))
+            })
+            .collect();
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::canvas::scene::{Section, Tiled, Win};
+    use clerse_theme::components::SectionState;
+
+    const SEC: SectionId = 10;
+    const ON: fn(u64) -> f64 = |ms| ms as f64;
+    const OFF: fn(u64) -> f64 = |_| 0.;
+
+    fn r(x: f32, y: f32, w: f32, h: f32) -> Rect {
+        Rect { x, y, w, h }
+    }
+
+    fn scene(frame: Rect, wins: &[(WinId, Rect)]) -> Scene {
+        let mut s = crate::fixtures::load("canvas-1").unwrap();
+        let mut proto: Win = s.windows[0].clone();
+        proto.section = Some(SEC);
+        s.windows = (wins.iter())
+            .map(|&(id, rect)| Win {
+                id,
+                rect,
+                ..proto.clone()
+            })
+            .collect();
+        s.sections = vec![Section {
+            id: SEC,
+            label: "c".into(),
+            count: None,
+            detail: None,
+            dot: crate::canvas::scene::Dot::None,
+            label_inset: 0.,
+            rect: frame,
+            tiled: Some(Tiled {
+                state: SectionState::Idle,
+                gutters: vec![],
+                folded: false,
+                mark: None,
+            }),
+        }];
+        s.expanded = None;
+        s
+    }
+
+    fn arrival(stored: &[SectionLayout]) -> Arrival<'_> {
+        Arrival {
+            roots: [(SEC, 1)].into(),
+            stored: Some(stored),
+            tiles_changed: false,
+            held: false,
+        }
+    }
+
+    fn rects(s: &Scene) -> Vec<(WinId, Rect)> {
+        s.windows.iter().map(|w| (w.id, w.rect)).collect()
+    }
+
+    /// Draws `a`, then `b` arrives with its stored layout changed: the motion as it runs.
+    fn run(a: &Scene, b: &Scene, ms: fn(u64) -> f64) -> Motion {
+        let mut m = Motion::default();
+        m.arrived(a, arrival(&[]), 0., ms);
+        m.show(a, rects(a), 0., ms);
+        let s = vec![crate::canvas::section::Home::new((400., 300.), false).layout(1, (0., 0.))];
+        m.arrived(b, arrival(&s), 1000., ms);
+        m
+    }
+
+    /// C26: a changed section tweens every rect over 260 ms, ease-out cubic, and lands exactly.
+    #[test]
+    fn a_tile_change_glides_260_ms_ease_out_cubic() {
+        let a = scene(r(0., 0., 500., 400.), &[(1, r(14., 12., 200., 300.))]);
+        let b = scene(r(0., 0., 700., 400.), &[(1, r(14., 12., 400., 300.))]);
+        let mut m = run(&a, &b, ON);
+        let half = m.show(&b, rects(&b), 1130., ON);
+        let e = 1. - 0.5f32.powi(3);
+        assert!(
+            (half.rects[0].1.w - (200. + 200. * e)).abs() < 0.01,
+            "{half:?}"
+        );
+        assert!((half.frames[&SEC].w - (500. + 200. * e)).abs() < 0.01);
+        assert!(half.moving);
+        let end = m.show(&b, rects(&b), 1260., ON);
+        assert_eq!(end.rects, rects(&b));
+        assert!(end.frames.is_empty() && !end.moving);
+    }
+
+    /// C26: with motion off it is the end state at once.
+    #[test]
+    fn reduced_motion_is_instant() {
+        let a = scene(r(0., 0., 500., 400.), &[(1, r(14., 12., 200., 300.))]);
+        let b = scene(r(0., 0., 700., 400.), &[(1, r(14., 12., 400., 300.))]);
+        let mut m = run(&a, &b, OFF);
+        let now = m.show(&b, rects(&b), 1000., OFF);
+        assert_eq!(now.rects, rects(&b));
+        assert!(!now.moving && now.frames.is_empty());
+    }
+
+    /// C17: a section that was only pushed glides 300 ms; nothing glides while it is held.
+    #[test]
+    fn a_pushed_section_glides_300_ms_and_a_held_one_follows_at_once() {
+        let a = scene(r(0., 0., 500., 400.), &[(1, r(14., 12., 200., 300.))]);
+        let b = scene(r(0., 90., 500., 400.), &[(1, r(14., 102., 200., 300.))]);
+        let mut m = run(&a, &b, ON);
+        assert!(
+            m.show(&b, rects(&b), 1270., ON).moving,
+            "still going at 270 ms"
+        );
+        assert!(!m.show(&b, rects(&b), 1300., ON).moving);
+        let mut m = Motion::default();
+        m.arrived(&a, arrival(&[]), 0., ON);
+        m.show(&a, rects(&a), 0., ON);
+        let mut held = arrival(&[]);
+        held.held = true;
+        held.tiles_changed = true;
+        m.arrived(&b, held, 10., ON);
+        assert_eq!(m.show(&b, rects(&b), 20., ON).rects, rects(&b));
+    }
+
+    /// C32 / C26: folding, the windows stay where they were, clipped by the closing frame, until
+    /// the glide ends; a press lands it at once.
+    #[test]
+    fn a_folding_section_closes_over_its_windows() {
+        let a = scene(r(0., 0., 500., 400.), &[(1, r(14., 12., 200., 300.))]);
+        let b = scene(r(0., 0., 500., 56.), &[]);
+        let mut m = run(&a, &b, ON);
+        assert!(m.keeps(1));
+        let mid = m.show(&b, vec![], 1130., ON);
+        assert_eq!(mid.rects, [(1, r(14., 12., 200., 300.))]);
+        let f = mid.frames[&SEC];
+        assert_eq!(mid.look[&1].clip, Some(f.y + f.h - 2.));
+        m.finish();
+        assert!(!m.keeps(1));
+        assert!(m.show(&b, vec![], 1140., ON).rects.is_empty());
+    }
+
+    /// C26: a View card that comes back into its Views window fades in over 200 ms.
+    #[test]
+    fn a_returning_card_fades_in() {
+        let card = crate::viewer::view_win(7);
+        let a = scene(r(0., 0., 900., 400.), &[(1, r(14., 12., 400., 300.))]);
+        let b = scene(
+            r(0., 0., 900., 400.),
+            &[
+                (1, r(14., 12., 400., 300.)),
+                (card, r(430., 40., 300., 200.)),
+            ],
+        );
+        let mut m = Motion::default();
+        m.arrived(&a, arrival(&[]), 0., ON);
+        m.show(&a, rects(&a), 0., ON);
+        let mut came = arrival(&[]);
+        came.tiles_changed = true;
+        m.arrived(&b, came, 1000., ON);
+        let o = |m: &mut Motion, t| {
+            m.show(&b, rects(&b), t, ON)
+                .look
+                .get(&card)
+                .map(|l| l.opacity)
+        };
+        assert_eq!(o(&mut m, 1000.), Some(0.));
+        let mid = o(&mut m, 1100.).unwrap();
+        assert!(mid > 0. && mid < 1.);
+        assert_eq!(o(&mut m, 1200.), None, "opaque from 200 ms");
+    }
+
+    /// C18: a chat picked up scales to 1.012 about 30% / 10% of it over 160 ms; let go it eases
+    /// back down over 220 ms.
+    #[test]
+    fn a_lifted_chat_scales_up_and_drops_back() {
+        let a = scene(r(0., 0., 500., 400.), &[(1, r(100., 100., 200., 300.))]);
+        let mut m = Motion::default();
+        m.arrived(&a, arrival(&[]), 0., ON);
+        m.lift(1, 0.);
+        let up = m.show(&a, rects(&a), 160., ON);
+        assert_eq!(up.look[&1].scale, motion::LIFT_SCALE);
+        assert_eq!(
+            up.rects[0].1,
+            scaled(r(100., 100., 200., 300.), motion::LIFT_SCALE)
+        );
+        assert!((up.rects[0].1.x - (160. - 60. * 1.012)).abs() < 1e-3);
+        m.drop_lift(200.);
+        let down = m.show(&a, rects(&a), 310., ON);
+        assert!(down.look[&1].scale > 1. && down.look[&1].scale < motion::LIFT_SCALE);
+        assert!(down.moving);
+        let rest = m.show(&a, rects(&a), 420., ON);
+        assert!(rest.look.is_empty() && !rest.moving);
+    }
+}
