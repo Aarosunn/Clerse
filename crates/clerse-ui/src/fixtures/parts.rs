@@ -1,0 +1,497 @@
+//! The mock pieces the hand-built fixtures are made of: text spans, items, composers,
+//! windows, sections, breadcrumbs and links.
+
+use crate::canvas::scene::*;
+use crate::markdown::paragraph;
+
+/// The approval card of an edit: its change as a few rows.
+pub(crate) fn edit_card() -> Item {
+    let Item::Permission(mut p) = perm_card() else {
+        unreachable!()
+    };
+    p.title = "Claude wants to edit".into();
+    p.command = "src/settings.rs".into();
+    p.preview = crate::derive::unified(
+        "pub timeout: u64,",
+        "/// Seconds before denying.\npub timeout: u64,\npub per_tool: HashMap<String, u64>,",
+    );
+    Item::Permission(p)
+}
+
+/// A fold of file edits: closed "Edited 2 files +34 −6", or one still running.
+pub(crate) fn edit_group(running: bool, open: bool) -> Item {
+    use crate::canvas::scene::{ToolRow, ToolState};
+    let row = |verb: &str, target: &str, stat: &str, index, state| ToolRow {
+        verb: verb.into(),
+        target: target.into(),
+        stat: Some(stat.into()),
+        time: None,
+        state,
+        index,
+        opens: false,
+        also: None,
+    };
+    let last = if running {
+        ToolState::Running
+    } else {
+        ToolState::Done
+    };
+    Item::ToolGroup(crate::canvas::scene::ToolGroup {
+        lead: if running { "Editing" } else { "Edited 2 files" }.into(),
+        rest: if running {
+            "settings.rs".into()
+        } else {
+            String::new()
+        },
+        stat: Some("+34 \u{2212}6".into()),
+        state: last,
+        rows: vec![
+            row("Edit", "src/loop.rs", "+12 \u{2212}6", 0, ToolState::Done),
+            row("Write", "src/settings.rs", "+22", 1, last),
+        ],
+        open,
+        warn: None,
+    })
+}
+
+/// Each thread's branch name, from what its composer shows in the mockups: the full composer's
+/// branch tab ("main"), or the compact box's "Reply on <branch>".
+pub(crate) fn name_branches(windows: &mut [Win]) {
+    for w in windows {
+        let Body::Thread { composer, .. } = &w.body else {
+            continue;
+        };
+        w.branch = match composer {
+            Composer::Full { branch, .. } => Some(branch.clone()),
+            Composer::Compact { placeholder } => {
+                placeholder.strip_prefix("Reply on ").map(str::to_owned)
+            }
+        };
+    }
+}
+
+pub(crate) fn r(x: f32, y: f32, w: f32, h: f32) -> Rect {
+    Rect { x, y, w, h }
+}
+
+pub(crate) fn s(text: &str) -> Span {
+    Span::plain(text)
+}
+
+pub(crate) fn c(text: &str) -> Span {
+    Span::plain(text).code()
+}
+
+pub(crate) fn user(t: &str) -> Item {
+    Item::user(paragraph(vec![s(t)]))
+}
+
+pub(crate) fn asst(spans: Vec<Span>, attachments: Vec<Attachment>) -> Item {
+    Item::Assistant {
+        blocks: paragraph(spans),
+        attachments,
+        streaming: false,
+    }
+}
+
+pub(crate) fn att(kind: WinKind, opens: Option<WinId>, active: bool) -> Attachment {
+    Attachment {
+        kind,
+        opens,
+        active,
+    }
+}
+
+pub(crate) fn compact(p: &str) -> Composer {
+    Composer::Compact {
+        placeholder: p.into(),
+    }
+}
+
+/// The mockups give a tab a word and a dot; the scene wants a typed status for chats and a
+/// plain word for everything else. Returns (meta, status). A chat whose mockup tab has a dot
+/// but no word (board cards, the front tab of the canvas-2 stack, Ideas) gets no status: its
+/// tab has no room for one, and a board card says it in its footer.
+pub(crate) fn tab(kind: WinKind, meta: Option<&str>, dot: Dot) -> (Option<String>, TabStatus) {
+    if kind != WinKind::Thread {
+        return (meta.map(Into::into), TabStatus::None);
+    }
+    let status = match (dot, meta.filter(|m| !m.is_empty())) {
+        (Dot::Waiting, _) => TabStatus::Waiting,
+        (_, None) => TabStatus::None,
+        (Dot::Running, Some("writing")) => TabStatus::Writing,
+        (Dot::Running, Some(_)) => TabStatus::Running,
+        (_, Some(m)) => TabStatus::Idle(m.into()),
+    };
+    (None, status)
+}
+
+pub(crate) fn folded(
+    id: WinId,
+    section: SectionId,
+    kind: WinKind,
+    title: &str,
+    meta: &str,
+    dot: Dot,
+    rect: Rect,
+) -> Win {
+    let (meta, status) = tab(kind, Some(meta), dot);
+    Win {
+        about: None,
+        agents: None,
+        id,
+        section: Some(section),
+        kind,
+        title: title.into(),
+        meta,
+        status,
+        turn_time: None,
+        mode: None,
+        folded: true,
+        stack: None,
+        dimmed: false,
+        clay: false,
+        scroll_end: false,
+        picked: false,
+        linked: false,
+        scale: 1.0,
+        branch: None,
+        chat: false,
+        rect,
+        body: Body::Empty,
+    }
+}
+
+pub(crate) fn dl(number: u32, text: &str, kind: DiffKind) -> DiffLine {
+    DiffLine {
+        new_number: None,
+        number,
+        text: text.into(),
+        kind,
+    }
+}
+
+pub(crate) fn perm_card() -> Item {
+    let opt = |key: &str, label: &str, primary| PermOption {
+        key: key.into(),
+        label: label.into(),
+        primary,
+    };
+    Item::Permission(PermissionCard {
+        title: "Claude wants to run".into(),
+        command: "cargo clippy -p clerse-daemon -- -D warnings".into(),
+        seconds_left: 41,
+        // The mockups show keys 1/2/3; the product keys are y / a / n (spec wins).
+        options: vec![
+            opt("y", "Allow once", true),
+            opt("a", "Always allow clippy", false),
+            opt("n", "Deny", false),
+            opt("d", "Defer", false),
+        ],
+        preview: vec![],
+        preview_more: 0,
+    })
+}
+
+pub(crate) fn main_composer() -> Composer {
+    Composer::Full {
+        branch: "main".into(),
+        placeholder: "Reply, or press / for commands".into(),
+        mode: "normal".into(),
+        context_tokens: "11.8k".into(),
+        context_fill: 0.1,
+        context_rows: vec![("Context".into(), "11.8k".into())],
+        model: "Opus 5.5".into(),
+    }
+}
+
+/// The main thread of canvases 2–5. `turn2` = margin icons on the second reply;
+/// `tail` = the rest of the thread (settings reply and the permission card).
+pub(crate) fn main_items(turn2: Vec<Attachment>, tail: bool) -> Vec<Item> {
+    let mut v = vec![
+        user("Show permission requests on the canvas instead of denying them in headless mode."),
+        asst(
+            vec![
+                s(
+                    "Requests now appear as an inline card with the command, a countdown and three choices. Answers go back to Claude through ",
+                ),
+                c("permission.respond"),
+                s("."),
+            ],
+            vec![],
+        ),
+        user("Requests from Claude should time out after 60 seconds and be denied automatically."),
+        asst(
+            vec![s(
+                "Each pending request now gets a deadline. If you haven't answered when it passes, the daemon writes a deny back to Claude and the turn carries on.",
+            )],
+            turn2,
+        ),
+    ];
+    if tail {
+        v.extend([
+            user("Make the timeout configurable, up to 120 seconds."),
+            asst(
+                vec![
+                    s("Added "),
+                    c("permission.timeout"),
+                    s(" to settings, clamped to 10–120 s. I'd like to run clippy before finishing."),
+                ],
+                vec![att(WinKind::Diff, None, false)],
+            ),
+            perm_card(),
+        ]);
+    }
+    v
+}
+
+pub(crate) fn closed_icons() -> Vec<Attachment> {
+    vec![
+        att(WinKind::File, None, false),
+        att(WinKind::Diff, None, false),
+        att(WinKind::Terminal, None, false),
+    ]
+}
+
+/// A window with the common defaults: unfolded, not stacked, not dimmed.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn win(
+    id: WinId,
+    section: SectionId,
+    kind: WinKind,
+    title: &str,
+    meta: Option<&str>,
+    dot: Dot,
+    rect: Rect,
+    body: Body,
+) -> Win {
+    let (meta, status) = tab(kind, meta, dot);
+    Win {
+        about: None,
+        agents: None,
+        id,
+        section: Some(section),
+        kind,
+        title: title.into(),
+        meta,
+        status,
+        turn_time: None,
+        mode: None,
+        folded: false,
+        stack: None,
+        dimmed: false,
+        clay: false,
+        scroll_end: false,
+        picked: false,
+        linked: false,
+        scale: 1.0,
+        branch: None,
+        chat: false,
+        rect,
+        body,
+    }
+}
+
+pub(crate) fn thread(items: Vec<Item>, composer: Composer) -> Body {
+    Body::Thread { items, composer }
+}
+
+pub(crate) fn tool(verb: &str, target: &str, stat: Option<&str>) -> Item {
+    Item::Tool(crate::canvas::scene::ToolRow {
+        verb: verb.into(),
+        target: target.into(),
+        stat: stat.map(Into::into),
+        time: None,
+        state: crate::canvas::scene::ToolState::Done,
+        index: 0,
+        opens: false,
+        also: None,
+    })
+}
+
+/// "Read 2 files · 1 search": a folded run of reads, as under a reply that looked around first.
+pub(crate) fn tool_group() -> Item {
+    let row = |verb: &str, target: &str, index| crate::canvas::scene::ToolRow {
+        verb: verb.into(),
+        target: target.into(),
+        stat: None,
+        time: Some("0.2s".into()),
+        state: crate::canvas::scene::ToolState::Done,
+        index,
+        opens: false,
+        also: None,
+    };
+    Item::ToolGroup(crate::canvas::scene::ToolGroup {
+        lead: "Read 2 files".into(),
+        rest: "\u{b7} 1 search".into(),
+        stat: None,
+        state: crate::canvas::scene::ToolState::Done,
+        rows: vec![
+            row("Read", "src/permissions.rs", 0),
+            row("Search", "per_tool", 1),
+            row("Read", "src/settings.rs", 2),
+        ],
+        open: false,
+        warn: None,
+    })
+}
+
+pub(crate) fn streaming(spans: Vec<Span>) -> Item {
+    Item::Assistant {
+        blocks: paragraph(spans),
+        attachments: vec![],
+        streaming: true,
+    }
+}
+
+/// The "Per-tool timeouts" branch thread. `ask` = its opening user message (scrolled out in 1/4).
+pub(crate) fn per_tool_items(ask: bool) -> Vec<Item> {
+    let mut v = vec![];
+    if ask {
+        v.push(user("What if Bash got 30 s and file edits got 120 s?"));
+    }
+    v.extend([
+        asst(
+            vec![s(
+                "control_request already carries the tool name, so each pending entry can look up its own deadline. I'd keep one default and let a few tools override it.",
+            )],
+            vec![],
+        ),
+        // A reply looks around first, then edits (a node's tools come after its text).
+        tool_group(),
+        tool("Edit", "src/settings.rs", Some("+22 −4")),
+        streaming(vec![
+            s("Adding a "),
+            c("per_tool"),
+            s(" map to PermissionSettings. A tool that isn't listed falls back to the default"),
+        ]),
+    ]);
+    v
+}
+
+pub(crate) fn survive_items(long: bool) -> Vec<Item> {
+    let mut v = vec![];
+    if long {
+        v.extend([
+            user("Can pending requests survive a daemon restart?"),
+            asst(
+                vec![s(
+                    "Only if they're persisted. Claude's process exits with the daemon, so the turn would also have to be resumed once the daemon is back.",
+                )],
+                vec![],
+            ),
+        ]);
+    }
+    v.extend([
+        user("Is that worth doing for v0?"),
+        asst(
+            vec![s(
+                "Probably not. Restarts mid-request are rare and a denied request is easy to retry. I'd note it as a known limitation.",
+            )],
+            vec![],
+        ),
+    ]);
+    v
+}
+
+pub(crate) fn sec(id: SectionId, label: &str, count: Option<u32>, rect: Rect) -> Section {
+    Section {
+        id,
+        label: label.into(),
+        count,
+        detail: None,
+        dot: Dot::None,
+        label_inset: 0.0,
+        rect,
+        tiled: None,
+    }
+}
+
+pub(crate) fn crumb(text: &str, mono: bool, current: bool) -> Crumb {
+    Crumb {
+        text: text.into(),
+        mono,
+        current,
+    }
+}
+
+pub(crate) fn crumbs(mid: &str, last: &str) -> Vec<Crumb> {
+    vec![
+        crumb("clerse", false, false),
+        crumb(mid, false, true),
+        crumb(last, true, false),
+    ]
+}
+
+pub(crate) fn branch(from_win: WinId, from_item: usize, to_win: WinId) -> Link {
+    Link {
+        kind: LinkKind::Branch,
+        from_win,
+        from_item,
+        from_attachment: None,
+        to_win,
+    }
+}
+
+pub(crate) fn attach(
+    from_win: WinId,
+    from_item: usize,
+    from_attachment: Option<usize>,
+    to_win: WinId,
+) -> Link {
+    Link {
+        kind: LinkKind::Attachment,
+        from_win,
+        from_item,
+        from_attachment,
+        to_win,
+    }
+}
+
+/// Defaults shared by every fixture; callers override what differs.
+pub(crate) fn scene(
+    crumb: Vec<Crumb>,
+    sections: Vec<Section>,
+    windows: Vec<Win>,
+    links: Vec<Link>,
+) -> Scene {
+    Scene {
+        crumb,
+        sections,
+        windows,
+        links,
+        selected: Some(1),
+        zoom_percent: 72,
+        inbox: 1,
+        minimap: true,
+        sample_data: true,
+        focus: false,
+        expanded: None,
+    }
+}
+
+/// Folded windows from `(id, title, meta, dot)` rows stacked down a column.
+pub(crate) fn folded_col(
+    section: SectionId,
+    kind: WinKind,
+    x: f32,
+    y: f32,
+    w: f32,
+    step: f32,
+    rows: &[(WinId, &str, &str, Dot)],
+) -> Vec<Win> {
+    rows.iter()
+        .enumerate()
+        .map(|(i, &(id, title, meta, dot))| {
+            folded(
+                id,
+                section,
+                kind,
+                title,
+                meta,
+                dot,
+                r(x, y + step * i as f32, w, 64.0),
+            )
+        })
+        .collect()
+}
