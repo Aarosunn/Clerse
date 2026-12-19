@@ -90,6 +90,21 @@ A protocol change lands on `main` first; lanes rebase onto it.
 - A failing batch: up to 3 root-cause attempts (third at high effort or Opus), then revert that
   batch, log it in the state file, mark dependents, move on.
 
+## Working rules (copy into every builder brief)
+From a session where 15 minutes of edits took 3 hours because of test overhead.
+- Match the check to the change: one targeted test or probe of the exact behaviour, seconds long.
+  The wide suite is never the feedback loop for one change and never a debugger.
+- Tests the change makes stale: fix them in ONE pass at the end of the batch, with the batch's new
+  tests. Never rewrite tests step by step while building.
+- A test you just wrote fails: check the product directly first (a 30-second probe). If the product
+  is right, fix the test; do not rerun a slow run to find out.
+- Every command has a timeout, and every wait inside a test has one, so a cascade of failures ends
+  in seconds. A run far past its expected time is stopped and looked at, not waited on.
+- Before any step expected to take over 5 minutes, write the expected time in the log; when a batch
+  runs at twice its estimate, stop and find out why.
+- Say in the batch result what was not checked.
+- Orchestrator: full suite once per phase end, in the background, while the next work starts.
+
 ## Reliability
 - Heartbeat: `touch target-port-run/run3/heartbeat` at every step.
 - Any long job of your own writes its pid to `target-port-run/logs/<name>.pid` (emptied at exit),
