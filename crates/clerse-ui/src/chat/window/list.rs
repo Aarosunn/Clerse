@@ -1,0 +1,261 @@
+//! The scroll list of a window's body. A thread's messages go through `heights`: those near the
+//! view are built, the rest are blanks of their height, and messages never laid out are measured
+//! beside the list, a few per frame.
+
+use super::heights::{Basis, Frame, Goal, Heights, OVERDRAW, Part};
+use super::*;
+
+/// The list's padding in design px.
+struct Pads {
+    left: f32,
+    right: f32,
+    top: f32,
+    bottom: f32,
+}
+
+/// Heights measured beside the list, for the next draw to take.
+type Found = Rc<RefCell<Vec<(Basis, ItemKey, f32)>>>;
+
+/// What a thread's list keeps between frames.
+#[derive(Default)]
+pub(super) struct ThreadList {
+    heights: Heights,
+    /// The window and reply states the heights are of, with their keys.
+    of: Option<(Rc<Win>, Vec<ItemKey>, Vec<ReplyMeta>)>,
+    /// The last frame's built messages: child index in the scroll list, key.
+    built: Vec<(usize, ItemKey)>,
+    basis: Option<Basis>,
+    found: Found,
+}
+
+impl ThreadList {
+    /// Take the heights the last frame laid out, in the list and beside it.
+    fn harvest(&mut self, scroll: &ScrollHandle) {
+        if let Some(basis) = self.basis {
+            for (child, key) in self.built.drain(..) {
+                if let Some(b) = scroll.bounds_for_item(child) {
+                    (self.heights).laid(basis, key, b.size.height.into(), true);
+                }
+            }
+        }
+        for (basis, key, h) in self.found.borrow_mut().drain(..) {
+            self.heights.laid(basis, key, h, false);
+        }
+    }
+
+    /// Bring the heights to this frame's thread.
+    fn update(
+        &mut self,
+        basis: Basis,
+        win: &Rc<Win>,
+        items: &[Item],
+        keys: &[ItemKey],
+        metas: &[ReplyMeta],
+        guess: impl Fn(usize) -> f32,
+    ) {
+        let same = self.of.as_ref().is_some_and(|(w, k, m)| {
+            Rc::ptr_eq(w, win) && k.as_slice() == keys && m.as_slice() == metas
+        });
+        if same {
+            self.heights.update(basis, keys, |_| false, guess);
+            return;
+        }
+        let of = self.of.take();
+        let was: HashMap<ItemKey, (&Item, Option<&ReplyMeta>)> = match &of {
+            Some((w, keys, metas)) => match &w.body {
+                Body::Thread { items, .. } => (keys.iter().copied())
+                    .zip(items)
+                    .enumerate()
+                    .map(|(i, (k, it))| (k, (it, metas.get(i))))
+                    .collect(),
+                _ => HashMap::new(),
+            },
+            None => HashMap::new(),
+        };
+        let changed = |i: usize| was.get(&keys[i]) != Some(&(&items[i], metas.get(i)));
+        self.heights.update(basis, keys, changed, guess);
+        drop(was);
+        self.of = Some((win.clone(), keys.to_vec(), metas.to_vec()));
+    }
+}
+
+/// A plan goes by the offset the list is expected to land on; gpui settles the real one when it
+/// lays the list out, and asks for no further draw. Placed after the list, this sees where it
+/// landed: `margin` or more from the plan, blanks may be in view, so the window draws once more.
+fn redraw_after_jump(scroll: ScrollHandle, planned: Pixels, margin: Pixels) -> AnyElement {
+    canvas(
+        move |_, window, cx| {
+            if (scroll.offset().y - planned).abs() >= margin {
+                redraw(window, cx);
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_0()
+    .into_any_element()
+}
+
+/// Draw the current view again after this frame (a notify inside a draw is lost).
+fn redraw(window: &Window, cx: &mut App) {
+    let view = window.current_view();
+    cx.defer(move |cx| cx.notify(view));
+}
+
+/// Lays `batch` out in a column as wide as the list's less `pad_x`, without drawing it, and puts
+/// the heights in `found`; then the window draws again to use them.
+fn measure_beside(
+    batch: Vec<(ItemKey, AnyElement)>,
+    basis: Basis,
+    pad_x: Pixels,
+    found: Found,
+) -> AnyElement {
+    canvas(
+        move |b, window, cx| {
+            let w = (b.size.width - pad_x).max(px(1.));
+            let space = gpui::size(
+                gpui::AvailableSpace::Definite(w),
+                gpui::AvailableSpace::MinContent,
+            );
+            for (key, el) in batch {
+                let mut row = div().w(w).flex().flex_col().child(el).into_any_element();
+                let h = row.layout_as_root(space, window, cx).height;
+                found.borrow_mut().push((basis, key, h.into()));
+            }
+            redraw(window, cx);
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+    .into_any_element()
+}
+
+impl ThreadWindow {
+    fn list_pads(&self, big: bool) -> Pads {
+        if !big {
+            // Small windows keep a lane free on the right (canvas-1 text stops 44 px short).
+            return Pads {
+                left: 15.,
+                right: 44.,
+                top: 12.,
+                bottom: 12.,
+            };
+        }
+        // Full screen centres the text column (`expanded_column`).
+        let (left, right) = match self.expanded {
+            Some(r) => {
+                let e = expanded_column(r.w / self.win.scale);
+                (e.left, e.right)
+            }
+            None => (LIST_LEFT, LIST_RIGHT),
+        };
+        Pads {
+            left,
+            right,
+            top: 17.,
+            bottom: 4.,
+        }
+    }
+
+    /// The scroll container holding `children`, with the Body clamp probe outside it.
+    pub(super) fn scroll_area(&self, children: Vec<AnyElement>, big: bool) -> gpui::Div {
+        let id = self.win.id;
+        let pads = self.list_pads(big);
+        let list = div()
+            .id(("scroll", id as usize))
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .flex()
+            .flex_col()
+            .gap(u(item_gap(big)))
+            .pl(u(pads.left))
+            .pr(u(pads.right))
+            .pt(u(pads.top))
+            .pb(u(pads.bottom));
+        div()
+            .relative()
+            .child(probe(&self.anchors, Anchor::Body(id)))
+            .child(list.children(children))
+    }
+
+    /// The thread's scroll list, with what it leaves to measure or check after layout.
+    pub(super) fn thread_list(&self, items: &[Item], big: bool, column: Option<f32>) -> gpui::Div {
+        let list = &mut *self.list.borrow_mut();
+        let k = self.laid_out_zoom;
+        let size = if big { TYPE_BODY } else { TYPE_SMALL_WINDOW };
+        let basis = Basis {
+            scale: k,
+            width: self.rect().w / self.win.scale,
+            big,
+            column: column.is_some(),
+        };
+        list.harvest(&self.scroll);
+        // Half the type size is about a character's width.
+        let chars = ((basis.width / (size * 0.5)) as usize).max(1);
+        list.update(basis, &self.win, items, &self.keys, &self.reply_meta, |i| {
+            text_rows(&items[i], chars).0 as f32 * size * PROSE_LINE * k
+        });
+
+        let pads = self.list_pads(big);
+        let laid_out = f32::from(self.scroll.bounds().size.height);
+        let frame = Frame {
+            pad_top: pads.top * k,
+            pad_bottom: pads.bottom * k,
+            gap: item_gap(big) * k,
+            view: if laid_out > 0. {
+                laid_out
+            } else {
+                self.window_h
+            },
+        };
+        let mut from = self.scroll.offset();
+        let moved = list.heights.shift(frame, from.y.into());
+        if moved != 0. && !self.follow_tail {
+            from.y -= px(moved);
+            self.scroll.set_offset(from);
+        }
+        let show = self.scroll_to.take();
+        let at = list.heights.offset(
+            frame,
+            match show {
+                _ if self.follow_tail => Goal::Tail,
+                Some(i) => Goal::Show(i, from.y.into()),
+                None => Goal::Stay(from.y.into()),
+            },
+        );
+        let plan = list.heights.plan(frame, at, show);
+
+        let last = items.len().saturating_sub(1);
+        let draw = |i: usize| self.item(i, &items[i], big, column, i == last);
+        let blanks = (plan.parts.iter()).any(|p| matches!(p, Part::Blank(..)));
+        let rows: Vec<AnyElement> = (plan.parts.iter().enumerate())
+            .map(|(child, part)| match part {
+                Part::Item(i) => {
+                    list.built.push((child, self.keys[*i]));
+                    if show == Some(*i) {
+                        self.scroll.scroll_to_item(child);
+                    }
+                    self.arriving(*i, &items[*i], draw(*i))
+                }
+                Part::Blank(_, h) => div().flex_none().h(px(*h)).into_any_element(),
+            })
+            .collect();
+        list.basis = Some(basis);
+        let beside = (!plan.measure.is_empty()).then(|| {
+            let batch = (plan.measure.iter())
+                .map(|&i| (self.keys[i], draw(i)))
+                .collect();
+            let pad_x = px((pads.left + pads.right) * k);
+            measure_beside(batch, basis, pad_x, list.found.clone())
+        });
+        let recheck = blanks
+            .then(|| redraw_after_jump(self.scroll.clone(), px(at), px(frame.view * OVERDRAW)));
+        self.scroll_area(rows, big)
+            .children(beside)
+            .children(recheck)
+    }
+}

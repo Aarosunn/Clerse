@@ -20,6 +20,20 @@ impl Render for ThreadWindow {
 }
 
 impl ThreadWindow {
+    /// Bring `keys` up to the window and node ids now shown.
+    fn refresh_keys(&mut self) {
+        let same = (self.keys_of.as_ref())
+            .is_some_and(|(w, nodes)| Rc::ptr_eq(w, &self.win) && *nodes == self.nodes);
+        if same {
+            return;
+        }
+        self.keys = match &self.win.body {
+            Body::Thread { items, .. } => item_keys(items, &self.nodes),
+            _ => vec![],
+        };
+        self.keys_of = Some((self.win.clone(), self.nodes.clone()));
+    }
+
     /// How strongly the window is drawn: faint outside the focus stage's window, half while its
     /// chat is dragged by the tab.
     pub(super) fn rest_opacity(&self) -> f32 {
@@ -46,20 +60,12 @@ impl ThreadWindow {
         let lod = self.lod(zoom);
         let id = self.win.id;
         let k = zoom * self.win.scale;
-        let keys = match &self.win.body {
-            Body::Thread { items, .. } => item_keys(items, &self.nodes),
-            _ => vec![],
-        };
-        // A changed item list (tool lines folded) invalidates the index-keyed spacer heights too.
-        self.measure_all = self.laid_out_zoom != k || self.keys != keys;
-        if self.measure_all || self.follow_tail {
-            self.scroll_target = None;
-        }
         self.laid_out_zoom = k;
+        self.window_h = window.viewport_size().height.into();
+        self.refresh_keys();
         if self.settled.is_none() {
-            self.settled = Some(keys.iter().copied().collect());
+            self.settled = Some(self.keys.iter().copied().collect());
         }
-        self.keys = keys;
 
         // Follow the tail: applied during this frame's layout, so no frame lags behind.
         if self.follow_tail {

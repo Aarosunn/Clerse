@@ -1,4 +1,4 @@
-//! A window's body: items, their arrival, the scroll area and the thread body.
+//! A window's body: items, their arrival and the thread body.
 
 use super::*;
 use std::sync::Arc;
@@ -22,26 +22,6 @@ fn first_prompt() -> gpui::Div {
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .child("What are we working on?"),
         )
-}
-
-/// Culling (`thread_body`) goes by the scroll offset a draw starts from, but gpui applies a
-/// pending scroll (`scroll_to_item`, `scroll_to_bottom`) later, when the body lays out, and asks
-/// for no further draw. Placed after the scroll list, this sees the offset that landed. No item
-/// a draw culled is nearer than `margin` to the view it started from, so only a jump of `margin`
-/// or more can leave culled spacers in view: then the window draws once more.
-fn redraw_after_jump(scroll: gpui::ScrollHandle, culled_at: Pixels, margin: Pixels) -> AnyElement {
-    gpui::canvas(
-        move |_, window, cx| {
-            if (scroll.offset().y - culled_at).abs() >= margin {
-                let view = window.current_view();
-                cx.defer(move |cx| cx.notify(view));
-            }
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .size_0()
-    .into_any_element()
 }
 
 /// gpui's format for a View image's `image/*` type (the four the attachment rules allow).
@@ -383,37 +363,6 @@ impl ThreadWindow {
         row.child(icons.children(buttons)).into_any_element()
     }
 
-    /// The scroll container holding `children`, with the Body clamp probe outside it.
-    pub(super) fn scroll_area(&self, children: Vec<AnyElement>, big: bool) -> gpui::Div {
-        let id = self.win.id;
-        let list = div()
-            .id(("scroll", id as usize))
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .flex()
-            .flex_col();
-        let list = list.gap(u(item_gap(big)));
-        let list = if big {
-            // Full screen centres the text column (`expanded_column`).
-            let (left, right) = match self.expanded {
-                Some(r) => {
-                    let e = expanded_column(r.w / self.win.scale);
-                    (e.left, e.right)
-                }
-                None => (LIST_LEFT, LIST_RIGHT),
-            };
-            list.pl(u(left)).pr(u(right)).pt(u(17.)).pb(u(4.))
-        } else {
-            // Small windows keep a lane free on the right (canvas-1 text stops 44 px short).
-            list.pl(u(15.)).pr(u(44.)).pt(u(12.)).pb(u(12.))
-        };
-        div()
-            .relative()
-            .child(probe(&self.anchors, Anchor::Body(id)))
-            .child(list.children(children))
-    }
-
     pub(super) fn thread_body(&self, items: &[Item], composer: &Composer, lod: bool) -> AnyElement {
         let full = matches!(composer, Composer::Full { .. });
         // The front window of a stack reads at main-thread size too (canvas-2).
@@ -423,39 +372,11 @@ impl ThreadWindow {
             Some(_) => expanded_column(w).column,
             None => (w - GUTTER).max(40.),
         });
-        // With items culled, a check after layout (`redraw_after_jump`).
-        let (content, recheck): (Vec<AnyElement>, Option<AnyElement>) = if lod {
+        let list = if lod {
             let bars = lod_body(bar_rows(items, if big { 60 } else { 90 }));
-            (vec![bars.into_any_element()], None)
+            self.scroll_area(vec![bars.into_any_element()], big)
         } else {
-            // Far-off items (more than a viewport away) are spacers of their last laid-out
-            // height, so a 500-message thread only builds what is near the view (A6).
-            let view = self.scroll.bounds();
-            let margin = view.size.height;
-            // gpui keeps child bounds unscrolled: the offset places them where they show.
-            let off = self.scroll.offset().y;
-            let spacer = |i: usize| -> Option<Pixels> {
-                let b = self.scroll.bounds_for_item(i)?;
-                let far = b.bottom() + off < view.top() - margin
-                    || b.top() + off > view.bottom() + margin;
-                let cull = far && !self.measure_all && self.scroll_target != Some(i);
-                (cull && margin > px(0.)).then_some(b.size.height)
-            };
-            let spacers: Vec<Option<Pixels>> = (0..items.len()).map(spacer).collect();
-            let recheck = (spacers.iter().any(Option::is_some))
-                .then(|| redraw_after_jump(self.scroll.clone(), off, margin));
-            let content = items
-                .iter()
-                .zip(spacers)
-                .enumerate()
-                .map(|(i, (it, spacer))| match spacer {
-                    Some(h) => div().flex_none().h(h).into_any_element(),
-                    None => {
-                        self.arriving(i, it, self.item(i, it, big, column, i + 1 == items.len()))
-                    }
-                })
-                .collect();
-            (content, recheck)
+            self.thread_list(items, big, column)
         };
         // The description row stands above the messages (not at low zoom, where the body is bars).
         let about = if lod { None } else { self.about() };
@@ -637,7 +558,7 @@ impl ThreadWindow {
                             .relative()
                             .flex_1()
                             .min_h_0()
-                            .child((self.scroll_area(content, true).size_full()).children(recheck))
+                            .child(list.size_full())
                             .children(plan_overlay),
                     )
                     .child(composer_el)
@@ -666,12 +587,7 @@ impl ThreadWindow {
                             .flex()
                             .flex_col()
                             .children(about)
-                            .child(
-                                self.scroll_area(content, big)
-                                    .flex_1()
-                                    .min_h_0()
-                                    .children(recheck),
-                            ),
+                            .child(list.flex_1().min_h_0()),
                     )
                     .child(
                         div()
