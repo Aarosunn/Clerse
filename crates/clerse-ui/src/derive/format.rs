@@ -129,15 +129,23 @@ mod tests {
     #[test]
     fn context_rows_warns_at_75_percent() {
         let snap = clerse_protocol::ContextUsage {
+            node_id: 1,
+            captured_at: 0,
+            model: "claude-sonnet-4-6".into(),
             total_tokens: 75_000,
             max_tokens: 100_000,
+            auto_compact_threshold: None,
             categories: vec![],
         };
         let rows = context_rows(Some(&snap), None);
         assert!(rows[1].0.contains("auto-compact soon"), "{rows:?}");
         let low = clerse_protocol::ContextUsage {
+            node_id: 1,
+            captured_at: 0,
+            model: "claude-sonnet-4-6".into(),
             total_tokens: 74_000,
             max_tokens: 100_000,
+            auto_compact_threshold: None,
             categories: vec![],
         };
         let rows_low = context_rows(Some(&low), None);

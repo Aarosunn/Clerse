@@ -592,6 +592,27 @@ pub fn also_edited_in(
     Some(format!("also edited in {}", other.1))
 }
 
+/// Branch name from a title: lowercase words joined by dashes, at most three words.
+pub(super) fn slug(title: &str) -> String {
+    let words: Vec<String> = title
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .take(3)
+        .map(str::to_lowercase)
+        .collect();
+    if words.is_empty() {
+        return "branch".into();
+    }
+    // Capped so the crumb and the composer tab stay short.
+    let s = words.join("-");
+    match s.char_indices().nth(SLUG_MAX) {
+        Some((cut, _)) => s[..cut].trim_end_matches('-').to_string(),
+        None => s,
+    }
+}
+
+pub(super) const SLUG_MAX: usize = 24;
+
 #[cfg(test)]
 mod group2_tests {
     use super::*;
@@ -618,7 +639,10 @@ mod group2_tests {
                 resolved_at: None,
             }),
         };
-        assert_eq!(rejection_label(&make(PermissionOutcome::Denied)), Some("denied"));
+        assert_eq!(
+            rejection_label(&make(PermissionOutcome::Denied)),
+            Some("denied")
+        );
         assert_eq!(
             rejection_label(&make(PermissionOutcome::TimedOut)),
             Some("timed out")
@@ -673,24 +697,3 @@ mod group2_tests {
         assert_eq!(also_edited_in(&all, 2, "src/b.rs"), None);
     }
 }
-
-/// Branch name from a title: lowercase words joined by dashes, at most three words.
-pub(super) fn slug(title: &str) -> String {
-    let words: Vec<String> = title
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .take(3)
-        .map(str::to_lowercase)
-        .collect();
-    if words.is_empty() {
-        return "branch".into();
-    }
-    // Capped so the crumb and the composer tab stay short.
-    let s = words.join("-");
-    match s.char_indices().nth(SLUG_MAX) {
-        Some((cut, _)) => s[..cut].trim_end_matches('-').to_string(),
-        None => s,
-    }
-}
-
-pub(super) const SLUG_MAX: usize = 24;
