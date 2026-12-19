@@ -84,9 +84,14 @@ impl Workbench {
             && let Some(s) = now
         {
             // A chat came or went: keep the zoom. A tile did: fit anew.
-            if let Some(f) = section::chats_changed(&l.sections, &d.sections, s) {
-                // Only a chat that just appeared is placed: closing one moves no other.
-                let new = !l.sections.iter().any(|w| w.layout.root == s.layout.root);
+            if let Some(f) = section::chats_changed(&l.sections, &d.sections, s, &l.closed_chats) {
+                // Only a chat that just appeared is placed: closing one moves no other, a
+                // reopened one goes back to its row, and the "New chat" window (shown once the
+                // last chat closed) is no chat, so no place of its own is stored.
+                let root = s.layout.root;
+                let new = root != crate::derive::NO_CHAT
+                    && !l.closed_chats.contains(&root)
+                    && !l.sections.iter().any(|w| w.layout.root == root);
                 let placed = new.then(|| l.place_new_chat(s, &d.sections)).flatten();
                 self.section_fit = Some((placed.unwrap_or(f), true));
             } else if let Some(f) = section::refitted(&l.sections, s) {
@@ -111,6 +116,7 @@ impl Workbench {
         let now_ms = self.clock.elapsed().as_secs_f64() * 1e3;
         self.motion.arrived(&d.scene, arrival, now_ms, glide_ms);
         l.sections = d.sections;
+        l.closed_chats = l.model.closed_roots();
         l.derives += 1;
         l.derive_ms = Some(t.elapsed().as_secs_f64() * 1e3);
         let mut scene = d.scene;
@@ -239,16 +245,6 @@ impl Workbench {
             };
             self.glide_to(pan, zoom, ms);
         }
-    }
-
-    /// The empty project's home chat (derive sizes it to the canvas: `UiState::new_chat_size`).
-    /// None when the selection is anything else.
-    pub(crate) fn home_win(&self) -> Option<Rect> {
-        if self.scene.selected != Some(EMPTY_WIN) {
-            return None;
-        }
-        let w = self.scene.windows.iter().find(|w| w.id == EMPTY_WIN)?;
-        Some(w.rect)
     }
 
     /// Push scene state into the window entities (creating missing ones, dropping stale ones);

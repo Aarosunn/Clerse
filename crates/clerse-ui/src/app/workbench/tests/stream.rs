@@ -177,11 +177,11 @@ fn text_typed_before_the_composer_window_appears_is_kept(cx: &mut TestAppContext
         let top = t.target_camera().pan.y + win.rect.y * ZOOM_HOME;
         assert!((top - (c.y + 122. * ZOOM_HOME)).abs() < 1e-2);
     });
-    // Reset (0) after a manual zoom goes back to the same view.
+    // `0` after a manual zoom goes to 100 % (UX page `zoomTo(1)`), not to the opening 90 %.
     wb.update(cx, |t, cx| t.set_zoom(2., point(400., 300.), cx));
     cx.simulate_keystrokes("0");
     cx.run_until_parked();
-    wb.read_with(cx, |t, _| assert_eq!(t.target_camera().zoom, ZOOM_HOME));
+    wb.read_with(cx, |t, _| assert_eq!(t.target_camera().zoom, 1.));
 }
 
 #[gpui::test]
