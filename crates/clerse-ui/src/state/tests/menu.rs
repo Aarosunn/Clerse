@@ -225,6 +225,22 @@ fn with_no_projects_the_live_app_starts_on_the_hub_to_add_one() {
     );
 }
 
+/// Launched with no workspace, one added elsewhere opens from the Hub without the "no projects
+/// yet" status on its canvas.
+#[test]
+fn the_first_workspace_added_elsewhere_opens_with_a_clean_status() {
+    let mut m = Model::new("/w");
+    m.start_in_menu();
+    m.on_connected();
+    m.on_response(&Call::ProjectList {}, Ok(json!([])));
+    assert!(m.status.starts_with("no projects yet"), "{}", m.status);
+    m.apply(Event::ProjectUpdated {
+        project: project(3, "elsewhere"),
+    });
+    assert!(!press(&mut m, &["enter"]).is_empty());
+    assert_eq!((m.project, m.status.as_str()), (Some(3), ""));
+}
+
 /// Rewritten (H2b): a notice is the Hub's toast (menu.js `hubToast`, over the bottom of the Hub),
 /// not the footer's extra text, and a click no longer takes it down (the view does, after
 /// `TOAST_MS`). Leaving the Hub still does.

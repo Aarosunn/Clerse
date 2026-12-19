@@ -183,10 +183,11 @@ impl Model {
     /// Subscribe to and load project `id`.
     pub(super) fn open_project(&mut self, id: ProjectId) -> Vec<Call> {
         if self.project != Some(id) {
+            // The status said something about where we were: the workspace we leave (e.g.
+            // "redid delete branch"), or there being none yet.
+            self.status.clear();
             // The menu keeps the project we leave as a snapshot.
             if let Some(old) = self.project {
-                // Its status (e.g. "redid delete branch") said something about that workspace.
-                self.status.clear();
                 self.menu_nodes.insert(old, std::mem::take(&mut self.nodes));
                 self.menu_forks
                     .insert(old, std::mem::take(&mut self.fork_heads));
