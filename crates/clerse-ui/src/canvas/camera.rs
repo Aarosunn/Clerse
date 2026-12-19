@@ -557,7 +557,7 @@ mod tests {
             z = zoom_snap(z, false);
             assert_eq!(z, i as f32 / 10.);
         }
-        // The clamp floor (0.25) is not a multiple: up leaves it for 0.3.
+        // A zoom the wheel left between two multiples: up and down go to the next one.
         assert_eq!(zoom_snap(0.25, true), 0.3);
         assert_eq!(zoom_snap(0.25, false), 0.2);
     }
