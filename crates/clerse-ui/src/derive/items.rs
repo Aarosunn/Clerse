@@ -18,8 +18,8 @@ pub(crate) fn plan_steps(tasks: &[PlanTask]) -> Vec<PlanStep> {
         .collect()
 }
 
-/// Rows of an edit's diff a permission card shows.
-pub(super) const PREVIEW_ROWS: usize = 8;
+/// Rows of an edit's diff a permission card shows (M35: first 9 lines, then "... N more lines").
+pub(super) const PREVIEW_ROWS: usize = 9;
 
 /// An edit as diff rows: the old lines removed, then the new lines added, each numbered from 1
 /// in its own text (the file is not read, so these are relative to the edit, not the file).
@@ -132,18 +132,29 @@ pub(super) fn card(
     };
     let preview_more = preview.len().saturating_sub(PREVIEW_ROWS);
     preview.truncate(PREVIEW_ROWS);
+    let options = if req.tool_name == "Bash" {
+        vec![
+            opt("y", "Allow once", true),
+            opt("a", &format!("Always allow {}", req.tool_name), false),
+            opt("n", "Deny", false),
+            opt("d", "Defer", false),
+            opt("r", "Deny and tell Claude why", false),
+        ]
+    } else {
+        vec![
+            opt("y", "Allow once", true),
+            opt("a", &format!("Always allow {}", req.tool_name), false),
+            opt("n", "Deny", false),
+            opt("d", "Defer", false),
+        ]
+    };
     PermissionCard {
         title,
         command,
         seconds_left,
         preview,
         preview_more,
-        options: vec![
-            opt("y", "Allow once", true),
-            opt("a", &format!("Always allow {}", req.tool_name), false),
-            opt("n", "Deny", false),
-            opt("d", "Defer", false),
-        ],
+        options,
     }
 }
 
@@ -263,15 +274,19 @@ pub(super) fn tool_row(
     ToolRow {
         verb,
         target,
-        // A denied edit says so where its counts were.
-        stat: if rejected(t) {
-            Some("rejected".into())
+        // A denied or timed-out tool says so where its counts were (M37).
+        stat: if let Some(why) = rejection_label(t) {
+            Some(why.into())
         } else if failed_edit(t) {
             Some(format!("did not apply \u{b7} {}", reason(t)))
         } else {
             stat(t)
         },
-        time: tool_time(t, running, now_ms),
+        time: if t.result.is_none() && n.status != NodeStatus::Streaming {
+            Some("not run".into())
+        } else {
+            tool_time(t, running, now_ms)
+        },
         state: match (&t.result, t.is_error) {
             (_, true) => ToolState::Failed,
             (Some(_), _) => ToolState::Done,
@@ -286,10 +301,18 @@ pub(super) fn tool_row(
 
 /// The user denied the tool, or the approval timed out (the daemon's typed outcome).
 pub(super) fn rejected(t: &ToolCall) -> bool {
-    matches!(
-        t.permission.as_ref().map(|p| p.outcome),
-        Some(PermissionOutcome::Denied | PermissionOutcome::TimedOut)
-    )
+    rejection_label(t).is_some()
+}
+
+/// Quiet label for a denied or timed-out tool call (M37). Distinguishing "deferred" and
+/// "denied with a reply" across restarts requires lane 1 to expose decision/message on
+/// `ToolPermission`.
+pub(super) fn rejection_label(t: &ToolCall) -> Option<&'static str> {
+    match t.permission.as_ref().map(|p| p.outcome) {
+        Some(PermissionOutcome::Denied) => Some("denied"),
+        Some(PermissionOutcome::TimedOut) => Some("timed out"),
+        _ => None,
+    }
 }
 
 /// An edit tool that errored for a reason other than the user's denial: it changed nothing.
@@ -554,6 +577,100 @@ pub(crate) fn title_of(prompt: &str) -> String {
         format!("{}…", cut.trim_end())
     } else {
         line.to_string()
+    }
+}
+
+/// Other window titles that also edited `path` (M55: warn only, never block).
+pub fn also_edited_in(
+    edits_by_win: &[(WinId, String, BTreeSet<String>)],
+    win: WinId,
+    path: &str,
+) -> Option<String> {
+    let other = edits_by_win
+        .iter()
+        .find(|(w, _, paths)| *w != win && paths.contains(path))?;
+    Some(format!("also edited in {}", other.1))
+}
+
+#[cfg(test)]
+mod group2_tests {
+    use super::*;
+    use clerse_protocol::ToolPermission;
+
+    #[test]
+    fn preview_is_capped_at_nine_lines() {
+        assert_eq!(PREVIEW_ROWS, 9);
+    }
+
+    #[test]
+    fn rejection_label_names_denied_and_timed_out() {
+        let make = |outcome| ToolCall {
+            id: "t".into(),
+            name: "Bash".into(),
+            input: serde_json::json!({}),
+            result: None,
+            is_error: false,
+            started_at: None,
+            finished_at: None,
+            permission: Some(ToolPermission {
+                outcome,
+                requested_at: 0,
+                resolved_at: None,
+            }),
+        };
+        assert_eq!(rejection_label(&make(PermissionOutcome::Denied)), Some("denied"));
+        assert_eq!(
+            rejection_label(&make(PermissionOutcome::TimedOut)),
+            Some("timed out")
+        );
+        assert_eq!(rejection_label(&make(PermissionOutcome::Allowed)), None);
+    }
+
+    #[test]
+    fn stopped_tool_without_result_says_not_run() {
+        let n = Node {
+            id: 2,
+            project_id: 1,
+            parent_id: Some(1),
+            role: Role::Assistant,
+            status: NodeStatus::Error,
+            content: clerse_protocol::NodeContent {
+                end: Some(EndReason::Cancelled),
+                ..Default::default()
+            },
+            claude_session_id: None,
+            x: 0.,
+            y: 0.,
+            created_at: 0,
+        };
+        let t = ToolCall {
+            id: "t1".into(),
+            name: "Bash".into(),
+            input: serde_json::json!({"command": "sleep 5"}),
+            result: None,
+            is_error: false,
+            started_at: Some(100),
+            finished_at: None,
+            permission: None,
+        };
+        let row = tool_row(&n, 0, &t, &[], 500);
+        assert_eq!(row.state, ToolState::Stopped);
+        assert_eq!(row.time.as_deref(), Some("not run"));
+    }
+
+    #[test]
+    fn also_edited_in_warns_about_other_window_only() {
+        let main_paths: BTreeSet<String> = ["src/a.rs".into()].into();
+        let br_paths: BTreeSet<String> = ["src/a.rs".into(), "src/b.rs".into()].into();
+        let all = vec![
+            (1, "main".to_string(), main_paths),
+            (2, "fix-tests".to_string(), br_paths),
+        ];
+        assert_eq!(
+            also_edited_in(&all, 1, "src/a.rs").as_deref(),
+            Some("also edited in fix-tests")
+        );
+        assert_eq!(also_edited_in(&all, 2, "src/b.rs"), None);
     }
 }
 

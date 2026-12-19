@@ -609,7 +609,7 @@ impl Workbench {
     /// its key, through `model_key` (the `ModalGuard` grace period, then the model's "only the
     /// card on screen answers" rule). Nothing happens unless that card is the one the keys
     /// would answer: the front request of this project, on the canvas, with no popover or key
-    /// sheet over it. A queued card and a question card never answer a click.
+    /// sheet over it. Question card options (`1`..`9`, `n`) answer on click too (M38).
     /// One difference from the keys: a click also answers while the composer has the focus
     /// (there a key is text; a click on the button is not).
     pub(crate) fn click_decision(
@@ -629,16 +629,11 @@ impl Workbench {
         let m = &l.model;
         let front = m.front_request();
         let clicked = l.request_of_item.get(&(win, item)).map(String::as_str);
-        let question = m
-            .permissions
-            .iter()
-            .any(|p| Some(p.request_id.as_str()) == front && crate::state::is_question(p));
         if m.view != View::Canvas
             || m.mode != Mode::Modal
             || m.help
             || front.is_none()
             || clicked != front
-            || question
         {
             return;
         }

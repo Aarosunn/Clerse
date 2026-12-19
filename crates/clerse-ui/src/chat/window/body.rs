@@ -160,10 +160,11 @@ impl ThreadWindow {
                             .into_any_element()
                     })
                     .collect();
-                ui::permission_card_with(
+                ui::permission_card_with_soon(
                     &p.title,
                     &p.command,
-                    &format!("{} s left", p.seconds_left),
+                    &ui::perm_timeout_label(p.seconds_left),
+                    ui::perm_timeout_soon(p.seconds_left),
                     buttons,
                     perm_preview(p),
                 )
