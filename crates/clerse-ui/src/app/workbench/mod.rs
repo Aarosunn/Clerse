@@ -34,7 +34,7 @@ use crate::canvas::scene::{Body, Composer, Item, Rect, Scene, WinId};
 use crate::canvas::select::{drawn_rects, message_order, select_window, window_views};
 use crate::chat::input::{HistoryStep, Submitted, TextInput};
 use crate::chat::live::{self, Live, Splash, SplashPhase, unix_ms};
-use crate::chat::note_editor::{NoteEditor, PasteImage, chat_box};
+use crate::chat::note_editor::{CopyNothing, NoteEditor, PasteImage, chat_box};
 use crate::chat::stream::Stream;
 use crate::chat::window::{Anchor, Anchors, EventHandler, ThreadWindow, WinEvent};
 use crate::derive::{EMPTY_WIN, derive};
@@ -370,6 +370,15 @@ impl Workbench {
         .detach();
         cx.subscribe_in(&input, window, |t, _, _: &PasteImage, w, cx| {
             t.paste_attach(w, cx)
+        })
+        .detach();
+        // Ctrl+C with nothing selected stops the running turn; with a selection it copies.
+        cx.subscribe_in(&input, window, |t, _, _: &CopyNothing, w, cx| {
+            if t.composer_win
+                .is_some_and(|win| t.running_reply(win).is_some())
+            {
+                t.model_key("ctrl-c", false, w, cx);
+            }
         })
         .detach();
         // Every change of the input's text or caret re-filters the `/` list; losing the focus

@@ -344,21 +344,7 @@ impl Model {
             // V010-SPEC 2: cycle the chats; workspaces switch in the Hub.
             "[" => self.cycle_chat(-1),
             "]" => self.cycle_chat(1),
-            "ctrl-c" => {
-                // Stops the selected chat's turn (several chats may run at once, ADR 0008). With
-                // nothing selected it sends nothing: `turn.cancel {}` stops every turn in every
-                // workspace and window (the daemon keeps that for old clients; review-6 #6). The
-                // daemon's cancel is idempotent, and the turn may be one this window hasn't seen
-                // stream yet.
-                let Some(node_id) = self.live_selected() else {
-                    self.status = "no chat selected".into();
-                    return vec![];
-                };
-                self.status = "cancelling turn…".into();
-                return vec![Call::TurnCancel {
-                    node_id: Some(node_id),
-                }];
-            }
+            "ctrl-c" => return self.stop_turn(),
             "?" => self.help = true,
             _ => {}
         }
@@ -366,8 +352,25 @@ impl Model {
     }
 
     /// The composer's text input owns editing (ADR 0004 "UI layers"): here only Esc and Enter matter.
+    /// ctrl-c, and the composer's stop square: cancel the selected chat's turn (several chats may
+    /// run at once, ADR 0008). With nothing selected it sends nothing: `turn.cancel {}` stops
+    /// every turn in every workspace and window (the daemon keeps that for old clients; review-6
+    /// #6). The daemon's cancel is idempotent, and the turn may be one this window hasn't seen
+    /// stream yet.
+    pub(super) fn stop_turn(&mut self) -> Vec<Call> {
+        let Some(node_id) = self.live_selected() else {
+            self.status = "no chat selected".into();
+            return vec![];
+        };
+        self.status = "cancelling turn…".into();
+        vec![Call::TurnCancel {
+            node_id: Some(node_id),
+        }]
+    }
+
     pub(super) fn key_insert(&mut self, key: &str) -> Vec<Call> {
         match key {
+            "ctrl-c" => return self.stop_turn(),
             "escape" => self.set_mode(Mode::Normal),
             "enter" => return self.send(),
             _ => {}
