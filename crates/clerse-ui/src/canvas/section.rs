@@ -3,7 +3,7 @@
 //!
 //! The chat is one whole column, at the left end (the right one when flipped). Every other tile
 //! is a leaf of the section's split tree: each open branch, and one Views window. The same tree
-//! functions serve the cards inside the Views window ([`CARDS`]).
+//! functions serve the cards inside the Views window (`viewer::panel`).
 //!
 //! Two steps, both pure:
 //! - [`settle`] fits a stored layout to the tiles that are open now. A tile that is gone leaves
@@ -175,13 +175,6 @@ fn tile_mins(views_folded: bool) -> Mins<SectionTile> {
         gap: GAP,
     }
 }
-
-/// The cards inside a Views window (`VM`).
-pub const CARDS: Mins<clerse_protocol::ViewId> = Mins {
-    w: |_| 170.,
-    h: |_| 120.,
-    gap: 8.,
-};
 
 /// A box in section maths (f64, so a stored layout comes back exactly).
 #[derive(Debug, Clone, Copy, PartialEq)]

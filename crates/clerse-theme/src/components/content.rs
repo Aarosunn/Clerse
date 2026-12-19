@@ -751,25 +751,6 @@ pub fn quiet_row(size: f32, mark: Option<Icon>, lead: &str, rest: &str) -> Div {
         }))
 }
 
-/// A hairline across the window with a small hint label in the middle: where a `/clear` cut the
-/// session. The messages above stay; the next one starts fresh.
-pub fn divider_row(size: f32, label: &str) -> Div {
-    let line = || div().flex_1().h(u(1.)).bg(color(WINDOW_HAIRLINE));
-    div()
-        .w_full()
-        .py(u(size * 0.5))
-        .flex()
-        .items_center()
-        .gap(u(size * 0.8))
-        .child(line())
-        .child(
-            mono(size, TEXT_HINT)
-                .flex_none()
-                .child(SharedString::from(label.to_string())),
-        )
-        .child(line())
-}
-
 /// How a step of Claude's task list stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlanMark {
@@ -780,19 +761,6 @@ pub enum PlanMark {
 
 /// Click handler of the plan card's x.
 pub type PlanDismiss = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
-
-/// Claude's plan (the daemon's, from TaskCreate / TaskUpdate) as a card: "Plan  2 of 5", then
-/// numbered rows. Done rows are struck through and dim with a check, the one in progress has a
-/// turning ring, the rest are plain.
-/// `key` tells the spinner from other spinners.
-pub fn plan_card(
-    size: f32,
-    steps: Vec<(String, PlanMark)>,
-    key: usize,
-    dismiss: Option<PlanDismiss>,
-) -> Div {
-    plan_card_with(size, steps, key, None, dismiss)
-}
 
 /// Like [`plan_card`], with optional "Pin to View" and "Dismiss" footer actions (artifact `.cp-foot`).
 pub fn plan_card_with(
@@ -1063,65 +1031,6 @@ pub fn progress_list(
 
 /// A click on own item `i` of a progress tab.
 pub type ItemHandler = std::rc::Rc<dyn Fn(usize, &mut Window, &mut App)>;
-
-/// The progress tab's own items under Claude's plan (V010 §4/§10): a box per item (ticked
-/// when done, text struck through), a click toggles it; the last row adds one.
-pub fn progress_items(
-    size: f32,
-    items: Vec<(String, bool)>,
-    on_toggle: ItemHandler,
-    on_add: PlanDismiss,
-) -> Div {
-    let glyph = size * 0.95;
-    let rows = items.into_iter().enumerate().map(|(i, (t, done))| {
-        let on = on_toggle.clone();
-        let mark = div()
-            .flex_none()
-            .size(u(glyph))
-            .rounded(u(3.))
-            .border_1()
-            .border_color(color(KEYCAP_BORDER))
-            .flex()
-            .items_center()
-            .justify_center()
-            .children(done.then(|| icon(Icon::Check, u(glyph * 0.8), color(TOOL_OK))));
-        let body = text(size, if done { TEXT_HINT } else { TEXT_PROSE })
-            .flex_1()
-            .min_w_0()
-            .child(SharedString::from(t));
-        div()
-            .id(("own-step", i))
-            .debug_selector(move || format!("own-step-{i}"))
-            .flex()
-            .items_center()
-            .gap(u(size * 0.7))
-            .py(u(size * 0.15))
-            .cursor_pointer()
-            .child(mark)
-            .child(if done { body.line_through() } else { body })
-            .on_click(move |_, w, cx| on(i, w, cx))
-    });
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(u(size * 0.3))
-        .px(u(size))
-        .child(text_w(size, TEXT_PROSE, WEIGHT_MEDIUM).child("Your items"))
-        .children(rows)
-        .child(
-            div()
-                .id("own-step-add")
-                .debug_selector(|| "own-step-add".to_string())
-                .flex()
-                .items_center()
-                .gap(u(size * 0.7))
-                .cursor_pointer()
-                .child(icon(Icon::Plus, u(glyph), color(TEXT_HINT)))
-                .child(text(size, TEXT_HINT).child("Add a step"))
-                .on_click(move |_, w, cx| on_add(w, cx)),
-        )
-}
 
 /// The quiet "Progress · 2/5" line that stands for a dismissed or pinned plan card. It is the
 /// whole click target (artifact `.tplan`).

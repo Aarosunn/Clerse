@@ -3,7 +3,7 @@
 //! and the picked agent's detail. Read only: the caller wires the clicks.
 
 use gpui::{
-    AnyElement, Div, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    AnyElement, Div, FontWeight, InteractiveElement, IntoElement, ParentElement,
     SharedString, Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder,
 };
 
@@ -329,9 +329,4 @@ pub fn agent_strip(bar: impl IntoElement, panel: Option<Div>, down: bool) -> Div
             .child(div().absolute().top_full().left_0().right_0().child(p)),
         (None, _) => strip.child(bar),
     }
-}
-
-/// Stops a press on the strip from reaching the canvas under it (a pan, a window select).
-pub fn agent_press_stop(el: Stateful<Div>) -> Stateful<Div> {
-    el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }

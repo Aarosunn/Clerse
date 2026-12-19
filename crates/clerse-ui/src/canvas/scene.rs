@@ -498,10 +498,6 @@ pub enum Item {
     Failed(String),
     /// An inline approval card.
     Permission(PermissionCard),
-    /// A `/clear` boundary (ADR 0015): the messages above it are older and stay visible; the
-    /// next one starts a fresh session. `fresh`: nothing was sent since the clear, so this is
-    /// the window's last row.
-    Cleared { fresh: bool },
 }
 
 impl Item {
@@ -667,8 +663,6 @@ pub enum LinkKind {
     /// A View linked to a chat or branch (V010 §4): solid; its tabs go with the next message
     /// there. An unlinked View's line to where it was made is `Attachment`, drawn dotted.
     ViewLinked,
-    /// The chain's hover preview: where a click would link the View (dashed).
-    Preview,
 }
 
 /// A connection line from a message to a window.

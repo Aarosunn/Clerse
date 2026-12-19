@@ -2,7 +2,7 @@
 //! tree of the open Views, stored with the chat's section (`SectionLayout::views_tree` and
 //! `views_away`), so a reload, a fold and a minimise all keep it. Pure: no gpui, no daemon. The
 //! tree functions are the section's own (`canvas::section`), with the cards' minimums
-//! ([`section::CARDS`]).
+//! ([`CARDS`]).
 //!
 //! A new card splits the largest card along its longer side (side by side when that card is at
 //! least 1.15 times wider than tall, else stacked). A card that leaves (minimised, closed,
@@ -12,13 +12,19 @@
 use clerse_protocol::{AwayTile, SectionLayout, SplitDir, TileSide, TileSplit, TileTree, ViewId};
 
 use crate::canvas::scene::Rect;
-use crate::canvas::section::{self, Area, CARDS};
+use crate::canvas::section::{self, Area, Mins};
 
 /// Narrowest and shortest a card may be (artifact `VM`).
 pub const MIN_W: f32 = 170.;
 pub const MIN_H: f32 = 120.;
 /// Space between two cards.
 pub const GAP: f32 = 8.;
+/// The cards as the split tree sizes them.
+const CARDS: Mins<ViewId> = Mins {
+    w: |_| MIN_W as f64,
+    h: |_| MIN_H as f64,
+    gap: GAP as f64,
+};
 /// Between the Views window's border and its cards.
 pub const INSET: f32 = 8.;
 /// A card at least this many times wider than tall takes its new neighbour beside it.

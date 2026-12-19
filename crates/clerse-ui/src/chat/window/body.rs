@@ -174,7 +174,6 @@ impl ThreadWindow {
             | Item::ToolsFolded(_)
             | Item::Plan(_)
             | Item::PlanNote { .. }
-            | Item::Cleared { .. }
             | Item::Stopped(_)
             | Item::Failed(_) => {
                 let on = self.on_event.clone();

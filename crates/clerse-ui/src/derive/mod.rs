@@ -955,5 +955,5 @@ pub(crate) use docked::Swap;
 pub use docked::{Dock, DockPick, Pull, pull_out};
 pub use format::*;
 pub(crate) use items::*;
-pub use items::{also_edited_in, branch_point};
+pub use items::branch_point;
 pub(crate) use windows::*;

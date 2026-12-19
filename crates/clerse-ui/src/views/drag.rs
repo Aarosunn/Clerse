@@ -110,14 +110,6 @@ impl Workbench {
         };
         l.send_all(calls);
     }
-
-    /// A tiled card fills its Views window, or goes back to its tile (UX `vwMaxToggle`); the
-    /// session keeps it, the layout does not.
-    pub(crate) fn toggle_card_max(&mut self, id: WinId) {
-        if let (Some(view), Some(l)) = (viewer::view_of_win(id), self.live_mut()) {
-            max_toggle(l, view);
-        }
-    }
 }
 
 /// Card `view` fills its Views window, or goes back to its tile.

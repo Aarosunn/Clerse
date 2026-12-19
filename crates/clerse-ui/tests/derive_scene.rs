@@ -2163,7 +2163,7 @@ fn a_cleared_window_with_nothing_sent_ends_in_the_fresh_session_divider() {
 }
 
 #[test]
-fn the_chat_cleared_event_adds_the_trailing_divider_and_a_later_message_settles_it() {
+fn the_chat_cleared_event_empties_the_window_until_the_next_message() {
     let mut m = model(chain());
     m.apply(Event::ChatCleared {
         node_id: 1,
@@ -2179,21 +2179,6 @@ fn the_chat_cleared_event_adds_the_trailing_divider_and_a_later_message_settles_
     assert_eq!(it.len(), 2);
     assert!(matches!(&it[0], Item::User { .. }));
     assert!(matches!(&it[1], Item::Assistant { .. }));
-}
-
-#[test]
-fn a_branch_made_after_a_clear_has_no_divider_of_its_own_start() {
-    // Branch window 5 forks from node 2 and was created in epoch 1: nothing to divide.
-    let mut nodes = chain();
-    nodes.extend([u(5, Some(2)), a(6, 5)]);
-    nodes[4].content.session_epoch = 1;
-    nodes[5].content.session_epoch = 1;
-    let d = run(&model(nodes), &UiState::default());
-    assert!(
-        !items(&d, 5)
-            .iter()
-            .any(|i| matches!(i, Item::Cleared { .. }))
-    );
 }
 
 /// The subagent strip stands inside the section, above the chat (UX page `head = THEAD +

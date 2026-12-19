@@ -175,8 +175,6 @@ pub enum WinEvent {
     Grab(WinId, gpui::Point<gpui::Pixels>, usize),
     /// A Viewer's `-` (fold it to tab + base), or a click on its folded tab (restore).
     Minimise(WinId),
-    /// A tiled card's arrows: it fills its Views window, and back (UX `vwMaxToggle`).
-    CardMax(WinId),
     /// A double click on a branch or Viewer window's title text: open its rename field.
     Rename(WinId),
     /// The Choose button of an empty image or file card: pick the file that fills it.
@@ -688,7 +686,6 @@ fn bar_rows(items: &[Item], chars_per_line: usize) -> Vec<(usize, bool)> {
             | Item::ToolGroup(_)
             | Item::ToolsFolded(_)
             | Item::PlanNote { .. }
-            | Item::Cleared { .. }
             | Item::Stopped(_)
             | Item::Failed(_) => (1, false),
             Item::Plan(p) => (p.len() + 2, false),

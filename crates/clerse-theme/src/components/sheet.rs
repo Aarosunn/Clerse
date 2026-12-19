@@ -87,29 +87,3 @@ pub fn palette_footer(hints: &[(&str, &str)]) -> Div {
                 .child(text(TYPE_META, TEXT_HINT).child(SharedString::from(what.to_string())))
         }))
 }
-
-/// One key-help row: keycaps, then what they do.
-pub fn help_row(keys: &str, what: &str) -> Div {
-    div()
-        .h(u(26.))
-        .px(u(18.))
-        .flex()
-        .items_center()
-        .gap(u(14.))
-        .child(
-            div().w(u(120.)).flex_none().flex().gap(u(4.)).children(
-                keys.split(' ')
-                    .map(|k| kbd(SharedString::from(k.to_string()))),
-            ),
-        )
-        .child(text(TYPE_LABEL, TEXT_SECONDARY).child(SharedString::from(what.to_string())))
-}
-
-/// Section label inside a sheet ("Thread", "Canvas").
-pub fn sheet_label(t: &str) -> Div {
-    text(TYPE_META, TEXT_HINT)
-        .px(u(18.))
-        .pt(u(10.))
-        .pb(u(4.))
-        .child(SharedString::from(t.to_string()))
-}
