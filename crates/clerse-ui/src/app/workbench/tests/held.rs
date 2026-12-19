@@ -228,7 +228,16 @@ fn up_takes_the_held_text_back_into_the_box(cx: &mut TestAppContext) {
     cx.simulate_input("two");
     cx.simulate_keystrokes("enter");
     cx.simulate_keystrokes("up");
-    assert_eq!(box_text(&wb, cx), "one two");
+    assert_eq!(box_text(&wb, cx), "two");
+    assert_eq!(held(&wb, cx), vec!["one"]);
+    wb.update(cx, |t, cx| {
+        t.input.update(cx, |i, cx| {
+            i.set_text(String::new());
+            cx.notify();
+        });
+    });
+    cx.simulate_keystrokes("up");
+    assert_eq!(box_text(&wb, cx), "one");
     assert!(held(&wb, cx).is_empty());
     turn_ends(&wb, cx, done());
     assert_eq!(sent(&wb, cx), vec![], "edited text is not sent by itself");

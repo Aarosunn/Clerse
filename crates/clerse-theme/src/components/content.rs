@@ -630,17 +630,13 @@ pub fn tool_row(
                 .child(mark),
         );
     match subline {
-        Some(said) => div()
-            .flex()
-            .flex_col()
-            .child(row)
-            .child(
-                div()
-                    .pl(u(19.))
-                    .pt(u(2.))
-                    .pb(u(4.))
-                    .child(super::text(size * 0.95, TEXT_SECONDARY).child(s(said))),
-            ),
+        Some(said) => div().flex().flex_col().child(row).child(
+            div()
+                .pl(u(19.))
+                .pt(u(2.))
+                .pb(u(4.))
+                .child(super::text(size * 0.95, TEXT_SECONDARY).child(s(said))),
+        ),
         None => row,
     }
 }

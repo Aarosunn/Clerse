@@ -866,14 +866,17 @@ fn mode_and_clear_follow_the_head_the_daemons_answer_names(cx: &mut TestAppConte
         }),
         cx,
     );
-    let fresh = wb.read_with(cx, |t, _| {
+    let cleared_empty = wb.read_with(cx, |t, _| {
         let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
         let Body::Thread { items, .. } = &w.body else {
             panic!("a thread")
         };
-        (items.iter()).any(|i| matches!(i, Item::Cleared { fresh: true }))
+        items.is_empty()
     });
-    assert!(fresh, "the divider reads the answered head's epoch");
+    assert!(
+        cleared_empty,
+        "post-clear state reads the answered head's epoch (M72)"
+    );
     // A message sent here makes a new tip: until the daemon answers for it, the head already
     // named for the chain before it stands, never the guess (the root, in Bypass).
     let before = mode_of(cx);
@@ -901,15 +904,13 @@ fn slash_clear_asks_the_daemon_and_the_divider_waits_for_its_event(cx: &mut Test
     let (wb, cx) = open_live(cx);
     cx.update(|w, _| w.activate_window());
     sent(&wb, cx);
-    let divider = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+    let is_empty = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| {
             let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
             let Body::Thread { items, .. } = &w.body else {
                 panic!("a thread")
             };
-            items
-                .iter()
-                .any(|i| matches!(i, Item::Cleared { fresh: true }))
+            items.is_empty()
         })
     };
     cx.simulate_keystrokes("enter");
@@ -921,7 +922,7 @@ fn slash_clear_asks_the_daemon_and_the_divider_waits_for_its_event(cx: &mut Test
         sent(&wb, cx),
         vec![Call::ChatCommands { node_id: 1 }, clear.clone()]
     );
-    assert!(!divider(&wb, cx));
+    assert!(!is_empty(&wb, cx));
     incoming(
         &wb,
         cx,
@@ -930,7 +931,7 @@ fn slash_clear_asks_the_daemon_and_the_divider_waits_for_its_event(cx: &mut Test
             session_epoch: 1,
         })),
     );
-    assert!(divider(&wb, cx));
+    assert!(is_empty(&wb, cx));
     assert_eq!(
         wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone()),
         "chat cleared: your next message starts a fresh session"

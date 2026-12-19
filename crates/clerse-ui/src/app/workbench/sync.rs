@@ -266,7 +266,11 @@ impl Workbench {
         };
         if let (Some(r), Source::Live(l)) = (&self.perm_reply, &self.source)
             && !r.request_id.is_empty()
-            && !l.model.permissions.iter().any(|p| p.request_id == r.request_id)
+            && !l
+                .model
+                .permissions
+                .iter()
+                .any(|p| p.request_id == r.request_id)
         {
             self.perm_reply = None;
         }

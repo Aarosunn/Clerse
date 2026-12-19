@@ -689,7 +689,13 @@ impl Workbench {
     }
 
     /// Fixture helper: open the inline deny-reason box on `win` with sample text.
-    pub fn show_perm_reply(&mut self, win: WinId, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn show_perm_reply(
+        &mut self,
+        win: WinId,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let input = cx.new(|cx| {
             let mut i = TextInput::new("Tell Claude why", window, cx);
             i.set_text(text.to_string());
@@ -711,7 +717,12 @@ impl Workbench {
     /// permission card's inline deny-reason box on window 1.
     pub fn show_l3b_states(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.scene.selected.unwrap_or(1);
-        self.show_perm_reply(id, "Keep the previous screenshots for comparison", window, cx);
+        self.show_perm_reply(
+            id,
+            "Keep the previous screenshots for comparison",
+            window,
+            cx,
+        );
         if let Some(win) = self.windows.get(&id) {
             win.update(cx, |t, cx| {
                 t.reply_meta = vec![

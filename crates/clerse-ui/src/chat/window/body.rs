@@ -145,9 +145,11 @@ impl ThreadWindow {
                             .flex()
                             .flex_col()
                             .child(md)
-                            .child(ui::reply_edit_mark(i, !meta.showing_original, move |w, cx| {
-                                on(WinEvent::ReplyToggleOriginal(id, i), w, cx)
-                            }))
+                            .child(ui::reply_edit_mark(
+                                i,
+                                !meta.showing_original,
+                                move |w, cx| on(WinEvent::ReplyToggleOriginal(id, i), w, cx),
+                            ))
                             .into_any_element()
                     } else {
                         md

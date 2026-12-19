@@ -303,7 +303,12 @@ impl Workbench {
     }
 
     /// Toggle between display-edited text and the original reply (M26).
-    pub(crate) fn toggle_reply_original(&mut self, win: WinId, item: usize, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_reply_original(
+        &mut self,
+        win: WinId,
+        item: usize,
+        cx: &mut Context<Self>,
+    ) {
         let Source::Live(l) = &mut self.source else {
             return;
         };

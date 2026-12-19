@@ -42,7 +42,10 @@ impl Workbench {
         for (win, text) in sent_wins {
             self.controls.set_cache_reset(win, false);
             *self.queue_slide.entry(win).or_default() += 1;
-            self.history.entry(self.history_key()).or_default().push(text);
+            self.history
+                .entry(self.history_key())
+                .or_default()
+                .push(text);
         }
         for (win, text) in back {
             self.return_to_box(win, text, cx);

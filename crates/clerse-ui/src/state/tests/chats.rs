@@ -193,6 +193,7 @@ fn plans_load_per_task_tip_and_follow_plan_updated() {
 #[test]
 fn equal_calls_from_two_surfaces_settle_by_request_id() {
     let mut m = model();
+    m.upsert(node(20, None, Role::User));
     let close = Call::ChatCanvas {
         node_id: 1,
         off_canvas: true,
@@ -291,6 +292,7 @@ fn a_branch_is_not_closed_while_a_turn_for_it_is_on_its_way() {
 #[test]
 fn deletes_and_close_are_undone_and_redone_with_their_calls() {
     let mut m = model();
+    m.upsert(node(20, None, Role::User));
     assert_eq!(m.delete_branch(3), vec![Call::NodeDelete { node_id: 3 }]);
     assert_eq!(m.delete_aside(8), vec![Call::AsideDelete { aside_id: 8 }]);
     assert_eq!(
@@ -955,6 +957,7 @@ fn a_stale_project_files_answer_never_replaces_the_latest_querys() {
 #[test]
 fn hiding_children_offline_is_undone_and_redone() {
     let mut m = model();
+    m.upsert(node(20, None, Role::User));
     let close = Call::ChatCanvas {
         node_id: 1,
         off_canvas: true,

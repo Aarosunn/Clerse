@@ -58,7 +58,9 @@ pub fn context_rows(
 
 /// Build proportional bar segments for the context popover from `context_rows` (M61).
 /// Rows 0 and 1 are header/subtitle; rows 2.. are category entries with token counts.
-pub fn context_segments(rows: &[(String, String)]) -> Vec<clerse_theme::components::PopoverSegment> {
+pub fn context_segments(
+    rows: &[(String, String)],
+) -> Vec<clerse_theme::components::PopoverSegment> {
     use clerse_theme::tokens::{CTX_FREE, CTX_PALETTE, CTX_RESERVE};
     if rows.len() <= 2 {
         return vec![];

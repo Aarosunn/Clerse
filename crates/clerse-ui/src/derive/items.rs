@@ -161,6 +161,7 @@ pub(super) fn card(
 /// A reply's tool uses as thread items, in order: reads and searches that follow each other
 /// fold into one summary line, and so do file edits (a lone one stays a plain line); every
 /// other tool is its own line.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn tool_items(
     n: &Node,
     ui: &UiState,
@@ -235,7 +236,14 @@ pub(super) fn tool_items(
                 continue;
             }
         }
-        let row = tool_row(n, i, t, pending, permission_reasons.get(&t.id).map(String::as_str), now_ms);
+        let row = tool_row(
+            n,
+            i,
+            t,
+            pending,
+            permission_reasons.get(&t.id).map(String::as_str),
+            now_ms,
+        );
         let c = class(&t.name);
         if c == 0 || run.first().is_some_and(|(_, f)| class(&f.name) != c) {
             flush(&mut run, &mut items);
