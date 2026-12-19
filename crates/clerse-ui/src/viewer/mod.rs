@@ -16,7 +16,7 @@ pub use note::{
 };
 
 use crate::canvas::scene::{Body, CodeLang, Rect, Want, WinId, WinKind};
-use crate::derive::{attach_kind, attachment_window, file_name, str_of};
+use crate::derive::{attach_kind, attachment_window, file_name, rejected, str_of};
 use crate::state::Model;
 
 /// Window ids of Views carry this bit (thread windows are node ids; pinned files use bit 61).
@@ -466,6 +466,19 @@ pub fn open_tool(model: &Model, node: NodeId, t: usize) -> Vec<Call> {
         return vec![];
     };
     vec![create_call(project_id, node, None, item)]
+}
+
+/// A command that ran and failed opens its output by itself (M30; UX page `runCmd`). One the
+/// user refused never ran, so it opens nothing.
+pub fn open_failed_command(model: &Model, node: NodeId, tool_use_id: &str) -> Vec<Call> {
+    let failed = model.index_of(node).and_then(|i| {
+        model.nodes[i]
+            .content
+            .tools
+            .iter()
+            .position(|t| t.id == tool_use_id && t.name == "Bash" && t.is_error && !rejected(t))
+    });
+    failed.map_or_else(Vec::new, |t| open_tool(model, node, t))
 }
 
 fn create_call(
