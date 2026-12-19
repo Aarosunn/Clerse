@@ -400,19 +400,33 @@ pub(super) fn thread_win(
     } else {
         "New chat".to_string()
     };
+    let is_branch = head.is_some() && chat_root.is_none();
+    let first_msg = visible_nodes
+        .iter()
+        .find(|n| n.role == Role::User && !n.content.text.trim().is_empty())
+        .map(|n| title_of(&n.content.text));
     let title = stored.unwrap_or_else(|| {
-        visible_nodes
-            .iter()
-            .find(|n| n.role == Role::User && !n.content.text.trim().is_empty())
-            .map_or(unnamed, |n| title_of(&n.content.text))
+        if is_branch {
+            "Branch".to_string()
+        } else {
+            first_msg.clone().unwrap_or(unnamed)
+        }
     });
-    // Every chat's own chain is its "main" (rows = chats); a branch is named after its title.
+    // Every chat's own chain is its "main" (rows = chats); a branch is named after its renamed
+    // title (when set) or its first message.
     let branch = if head.is_none() || chat_root.is_some() {
         "main".to_string()
     } else {
-        slug(&title)
+        slug(
+            ctx.ui
+                .titles
+                .get(&key)
+                .map(String::as_str)
+                .or(first_msg.as_deref())
+                .unwrap_or(&title),
+        )
     };
-    let composer = if ctx.selected_win == Some(id) {
+    let composer = {
         // The daemon's snapshot at the end of the thread's last finished turn (exact total and
         // window); without one, the header-only meter from the last `result` event.
         let snapshot = visible_nodes
@@ -430,6 +444,7 @@ pub(super) fn thread_win(
                 .map(|(_, t)| t)
                 .sum()
         });
+        let selected = ctx.selected_win == Some(id);
         Composer::Full {
             branch: branch.clone(),
             placeholder: if items.is_empty() {
@@ -437,21 +452,21 @@ pub(super) fn thread_win(
             } else {
                 "Reply, or press / for commands".into()
             },
-            mode: match model.mode {
-                Mode::Normal => "normal",
-                Mode::Insert => "insert",
-                Mode::Modal => "request",
-                Mode::AddProject => "add-project",
+            mode: if selected {
+                match model.mode {
+                    Mode::Normal => "normal",
+                    Mode::Insert => "insert",
+                    Mode::Modal => "request",
+                    Mode::AddProject => "add-project",
+                }
+            } else {
+                "normal"
             }
             .into(),
             context_tokens: tokens.map(format_tokens).unwrap_or_default(),
             context_fill: tokens.map_or(0., |t| (t as f64 / window).min(1.) as f32),
             context_rows: context_rows(snapshot, tokens, linked),
             model: model.model_label().unwrap_or_else(|| "default".into()),
-        }
-    } else {
-        Composer::Compact {
-            placeholder: format!("Reply on {branch}"),
         }
     };
     Win {
@@ -482,11 +497,21 @@ pub(super) fn thread_win(
         branch: Some(branch),
         chat: head.is_none() || chat_root.is_some(),
         rect,
-        about: chat_root.filter(|_| !items.is_empty()).map(|root| About {
-            text: root.content.description.clone().unwrap_or_default(),
-            by_agent: root.content.described_by == Some(Author::Agent),
-            rewriting: model.rewriting(root.id),
-        }),
+        about: if let Some(root) = chat_root.filter(|_| !items.is_empty()) {
+            Some(About {
+                text: root.content.description.clone().unwrap_or_default(),
+                by_agent: root.content.described_by == Some(Author::Agent),
+                rewriting: model.rewriting(root.id),
+            })
+        } else if is_branch {
+            first_msg.map(|msg| About {
+                text: format!("Working on: {msg}"),
+                by_agent: false,
+                rewriting: false,
+            })
+        } else {
+            None
+        },
         agents: chat_root.and_then(|root| model.agents_strip(root.id, ctx.now_ms)),
         body: Body::Thread { items, composer },
     }

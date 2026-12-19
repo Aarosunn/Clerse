@@ -310,13 +310,15 @@ impl Workbench {
         let mut composer_win = None;
         let mut placeholder = None;
         for w in &self.scene.windows {
-            if let Body::Thread {
-                composer: Composer::Full { placeholder: p, .. },
-                ..
-            } = &w.body
+            if Some(w.id) == self.scene.selected
+                && let Body::Thread {
+                    composer: Composer::Full { placeholder: p, .. },
+                    ..
+                } = &w.body
             {
                 composer_win = Some(w.id);
                 placeholder = Some(p.clone());
+                break;
             }
         }
         if let Some(p) = placeholder {

@@ -724,19 +724,6 @@ impl Scene {
             }
         }
         for w in &self.windows {
-            let full = matches!(
-                w.body,
-                Body::Thread {
-                    composer: Composer::Full { .. },
-                    ..
-                }
-            );
-            if full != (self.selected == Some(w.id)) {
-                return Err(format!(
-                    "window {}: Full composer must match selection",
-                    w.id
-                ));
-            }
             if let Body::Thread { items, .. } = &w.body {
                 for it in items {
                     if let Item::Assistant { attachments, .. } = it {
