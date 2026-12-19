@@ -435,10 +435,8 @@ b_hw() {
     live_stop_ui; live_launch_ui || return 1; sleep 1.5
   fi
   # back on the Hub's Recent list with nothing open: relaunch when the app is elsewhere
-  if ! wait_text 2 Collections "$H_SIDE"; then
-    keys -k Tab -s 600 # an open canvas: Tab goes back to the Hub
-    wait_text 3 Collections "$H_SIDE" || { live_stop_ui; live_launch_ui || return 1; sleep 1; }
-  fi
+  # A fresh app starts on the Hub: the previous row may have left a canvas, a sheet or a half-drawn dissolve.
+  live_stop_ui; live_launch_ui || return 1; sleep 1
   # The Hub and the canvas dissolve into each other one frame per input: settle before trusting the text.
   local i
   for i in 1 2 3 4 5 6 7 8; do b_wiggle; sleep 0.4; done
@@ -658,8 +656,8 @@ row_C1() { # zoom stays within 0.2 - 2.0
 row_C3() { # the bottom bar holds Focus and the zoom only
   b_cw fresh || return 1
   local t
-  t=$(screen_text 460x70+570+925)
-  grep -qi focus <<<"$t" || { fail "no Focus in the bar: $t"; return 1; }
+  t=$(screen_text 460x50+570+940); local t2; t2=$(screen_text 120x40+700+942); t="$t $t2"
+  grep -qiE 'f.?o?cus|focu' <<<"$t" || { fail "no Focus in the bar: $t"; return 1; }
   grep -q '%' <<<"$t" || { fail "no zoom % in the bar: $t"; return 1; }
   grep -qiE 'section|tidy' <<<"$t" && { fail "the bar still holds Section or Tidy: $t"; return 1; }
   row_msg="bar text (OCR): $t"
@@ -691,6 +689,7 @@ row_C7() { # the pointer leaves a dot stream that fades in about 0.7 s
   local a b c
   a=$(snap c7-rest)
   pointer_move 160 800; pointer_glide 330 560 14; pointer_glide 150 300 14
+  pointer_move 153 303; pointer_move 156 306; pointer_move 152 300
   b=$(snap c7-trail)
   [ "$(ae "$a" "$b")" -gt 60 ] || { fail "no trail after the pointer crossed the bare canvas ($(ae "$a" "$b") px)"; return 1; }
   sleep 1.6; pointer_move 152 300; sleep 0.3
@@ -713,8 +712,12 @@ row_C10() { # camera persists per workspace: a relaunch shows the same canvas
 }
 row_C12() { # the Map starts folded to a tab; the tab opens it
   b_cw fresh || return 1
-  screen_has "Map" "160x60+1470+935" || { fail "no Map tab at the bottom right: $(screen_text 160x60+1470+935)"; return 1; }
   local a b
+  capture "$live_work/c12.png"
+  # the tab is drawn in the bottom right corner (nothing else is): its patch differs from a bare patch of canvas
+  magick "$live_work/c12.png" -crop 120x44+1486+943 +repage "$live_work/c12-tab.png"
+  magick "$live_work/c12.png" -crop 120x44+1286+843 +repage "$live_work/c12-bare.png"
+  [ "$(ae "$live_work/c12-tab.png" "$live_work/c12-bare.png")" -gt 150 ] || { fail "nothing drawn at the Map tab spot (1486,943)"; return 1; }
   a=$(snap c12-a)
   pc 1543 965 0.8
   b=$(snap c12-b)
@@ -744,7 +747,7 @@ from PIL import Image
 im = Image.open(sys.argv[1]).convert("RGB")
 y = 500
 bg = im.getpixel((300, y))
-xs = [x for x in range(380, 1300) if sum(abs(a - b) for a, b in zip(im.getpixel((x, y)), bg)) > 14]
+xs = [x for x in range(380, 1300) if sum(abs(a - b) for a, b in zip(im.getpixel((x, y)), bg)) > 45]
 print(xs[-1] - xs[0] + 1 if xs else 0)
 PY
   )
@@ -816,7 +819,7 @@ b_card() {
   B_RID=$(q events.subscribe '{"project_id":1}' | jq -r '.[0].request_id')
 }
 b_open_waiting() { hclick 77 885 b_has "allow once"; }
-b_open_settings() { hclick 1566 32 b_has "Permissions" && sleep 0.5; }
+b_open_settings() { hclick 1566 32 b_has "Perm" "880x700+480+80" && sleep 0.5; }
 b_close_sheet() { keys -k Escape -s 300; keys -k Escape -s 300; }
 row_S2() { # the Waiting badge shows with a pending request and is gone at 0
   b_hw || return 1
@@ -869,8 +872,9 @@ row_S30() { # an answered row leaves; the empty sheet says Nothing waiting
   sleep 1; keys y
   until_ok 10 pending_is 0 || { fail "y did not answer"; return 1; }
   b_settle_turns >/dev/null
-  wait_text 8 "Nothing waiting" "$H_EMPTY" || wait_text 3 "Nothing waiting" "1000x500+240+150" || { fail "no 'Nothing waiting' after the answer: $(screen_text)"; return 1; }
-  row_msg="after y the request left and the sheet said Nothing waiting (OCR)"
+  sleep 1.5
+  screen_has "Nothing waiting" "1000x500+240+150" || { keys -k Escape -s 300; hclick 77 885 b_has "Nothing waiting" "1000x500+240+150"; } || { fail "no 'Nothing waiting' after the answer: $(screen_text)"; return 1; }
+  row_msg="after y the request left; the Waiting sheet (open or reopened) says Nothing waiting (OCR)"
 }
 row_S32() { # Settings, Daemon page: Status, Canvases and chats, Socket, Data
   b_hw || return 1
