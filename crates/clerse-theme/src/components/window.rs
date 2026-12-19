@@ -416,7 +416,7 @@ pub(super) fn window_body(selected: bool, fill: u32, k: f32) -> Div {
 }
 
 impl RenderOnce for WindowFrame {
-    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let k = f32::from(window.rem_size()) / 16.;
         let look = HeadLook::of(self.selected, self.tile);
         let th = look.tab;
@@ -596,7 +596,8 @@ impl RenderOnce for WindowFrame {
                 let id = ElementId::Name(
                     format!("cwsb-v-{}", self.id.clone().unwrap_or("win".into())).into(),
                 );
-                floating_scrollbar_frac(id, ScrollAxis::Vertical, t, h)
+                let opacity = scroll_pill_opacity(&id, (t, h), window, cx);
+                floating_scrollbar_frac(id, ScrollAxis::Vertical, t, h).opacity(opacity)
             })
         });
         let content = div()

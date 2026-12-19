@@ -12,6 +12,8 @@ use gpui::{
     RenderOnce, StatefulInteractiveElement, Styled, Window, div,
 };
 use std::rc::Rc;
+use std::sync::OnceLock;
+use std::time::Instant;
 
 /// Fade-out duration once the 1.1 s hold expires (`.cwsb i { transition: opacity .35s }`).
 pub const SCROLL_FADE_OUT_MS: f64 = 350.;
@@ -151,6 +153,54 @@ impl ScrollbarState {
             self.wake(now_ms);
         }
     }
+}
+
+/// Milliseconds on a clock that only moves forward, for [`ScrollbarState`] timestamps.
+pub fn now_ms() -> f64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.
+}
+
+/// What a caller that only knows the thumb's `(top, height)` each frame keeps per window.
+#[derive(Default)]
+struct SeenThumb {
+    at: Option<(f32, f32)>,
+    state: ScrollbarState,
+}
+
+impl SeenThumb {
+    /// Record this frame's thumb and return the pill's opacity: a moved thumb wakes it, the very
+    /// first sighting does not.
+    fn observe(&mut self, thumb: (f32, f32), now_ms: f64) -> f32 {
+        let moved = self
+            .at
+            .is_some_and(|(t, h)| (t - thumb.0).abs() > 1e-3 || (h - thumb.1).abs() > 1e-3);
+        if moved {
+            self.state.wake(now_ms);
+        }
+        self.at = Some(thumb);
+        self.state.opacity(now_ms)
+    }
+}
+
+/// Opacity of a window's pill: the thumb moving wakes it, and it fades 1.1 s after the last move
+/// (`artifact/ux.html` `floatBar`). The first frame only records where the thumb is, so a window
+/// that is merely drawn shows no pill. Asks for frames while the pill is lit or fading.
+pub fn scroll_pill_opacity(
+    id: &ElementId,
+    thumb: (f32, f32),
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    let seen = window.use_keyed_state(ElementId::from((id.clone(), "seen")), cx, |_, _| {
+        SeenThumb::default()
+    });
+    let now = now_ms();
+    let opacity = seen.update(cx, |s, _| s.observe(thumb, now));
+    if opacity > 0. {
+        window.request_animation_frame();
+    }
+    opacity
 }
 
 /// Callback invoked when the user presses the scrollbar thumb or track.
@@ -362,6 +412,19 @@ mod tests {
         // Minimum thumb length is 24 px even for huge documents.
         let tiny = ScrollbarGeom::compute(400., 100., 50_000., 0.).unwrap();
         assert_eq!(tiny.thumb_len, SCROLL_THUMB_MIN);
+    }
+
+    #[test]
+    fn a_pill_shows_when_the_thumb_moves_and_not_for_a_window_merely_drawn() {
+        let mut s = SeenThumb::default();
+        // First sighting and an unmoved thumb: hidden.
+        assert_eq!(s.observe((0.1, 0.4), 0.), 0.);
+        assert_eq!(s.observe((0.1, 0.4), 16.), 0.);
+        // The thumb moves: lit for 1.1 s, then fades out over 350 ms.
+        assert_eq!(s.observe((0.2, 0.4), 32.), 1.);
+        assert_eq!(s.observe((0.2, 0.4), 1100.), 1.);
+        assert!(s.observe((0.2, 0.4), 1282.) < 1.);
+        assert_eq!(s.observe((0.2, 0.4), 1500.), 0.);
     }
 
     #[test]
