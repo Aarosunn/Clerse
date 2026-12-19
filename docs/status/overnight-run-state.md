@@ -8,13 +8,13 @@ worktrees: target-port-run/wt-1..4 (branches run3-1..4, target-1..4 seeded); wat
 briefs: target-port-run/run3/BRIEF.md (common, prepend to each batch brief) + target-port-run/run3/briefs/
 
 ## In flight
-(batch, account, worktree, started; briefs in target-port-run/run3/briefs/<batch>.md; logs target-port-run/logs/<batch>.*)
-- L2a, MOVED 03:20 to this session's Opus subagent (claude2 hit its 5-hour limit at ~03:10, resets 06:52; c2 retry superseded), wt-2, 2 commits + uncommitted step 3: sections + split-tree tiling (P1 P4 C21-C25 C27-C31 C33 C36 C3 M50)
-- L4a, MOVED 03:20 to this session's Sonnet subagent (same limit; c2 retry superseded), wt-4, 0 commits + 37 uncommitted files: one item per View + card content (P2 P3 P6 V26 V1 V13 V15 V16 V28-V32 V3-model V17-V24 V27)
-- lane 3 idle until L2a lands; then L3c-2: M20-M23 M32 M47 M51 M52 M55 (need sections)
-- lane 1 idle (agy Gemini 5-hour at 21%, kept for later batches); next for it: L2c misc canvas rows after L2a lands
-- later batches: L2b (C26 C32 C34 C35 + motion), L2c (C1 C4 C5 C8 C12-C19 C38), L3b (M20-M23 M25 M26 M52 M5 M7 M72), L4b (V2 V4 V5 V7-V12 in the section's Views column), L1b (S rows verify/fix, P16 P23 notes)
-- session subagents have no pid file: target-port-run/logs/session-subagents.pid holds a 90-minute sleep so the watchdog does not resume a live session; empty it when they end
+(batch, account, worktree, started; briefs in target-port-run/run3/briefs/<batch>.md; agy/c2 logs in target-port-run/logs/<batch>.*)
+- L4b, this session's Opus subagent, wt-4, 04:45: Views window in the section column, loose cards, Add drawer: V2 V3-wiring V4-V12 V14 V16 V24 V27 V30 V21-rest
+- L2b, this session's Opus subagent, wt-2, 04:25: C26 C32 C34 C35 C22 C33 + motion of C17-C19
+- lane 1 idle. LEFTOVERS batch (start when L2b, L3c-2, L4b have merged, any lane): C8 wire `cam_fit_keep` into glide.rs fit_section · C15 new section 120 below (layout.rs next_top uses 80) · C16 dim = clay tab #2F221E / ink #8F8076 instead of opacity 0.55 (chat/window/draw.rs) · C38 pill drag + track-click paging (needs each window's ScrollHandle) · plus whatever the three running batches report as not done
+- L3c-2, this session's Sonnet subagent, wt-3, 04:25: M20-M23 M32 M47 M51 M52 M55 M5 M69
+- claude2 is back at 06:52. Phases 3-5 follow the port; session review 1 at the end of phase 2.
+- session subagents have no pid file: target-port-run/logs/session-subagents.pid holds a 90-minute sleep so the watchdog does not resume a live session; empty it when they end. After a watchdog resume the subagents are gone: check each worktree's git status / log and restart the batch from its brief.
 - merge: target-port-run/run3/gate <n> "<message>" (merges main into the lane, builds, tests diff crates, merges to main)
 
 ## Merged
@@ -22,6 +22,9 @@ briefs: target-port-run/run3/BRIEF.md (common, prepend to each batch brief) + ta
 - parity list: docs/plans/parity.md, 204 rows (61 done, 46 part, 38 part?, 48 missing, 11 differs)
 - L1a (Neon), e08e82d, P7 P8 P9 P10 P12 P13 P14 P15 P18. Gate: 1426 passed, 13 skipped.
 - L3a (Helium), 2e2846a, M14 M16 M18 M19 M24(row only) M34 M35 M37(part) M40 M46; left helpers without wiring for M9 M36 M38 M60 M61 M63 M68 M70 (redone in L3b). Gate: 1085 passed.
+- L2c (Neon then Sonnet), 6ae4bf3: C1 C4 C5 C6 C12 C13 C14 S4 done, C7 equal, C8 and C38 part. Gate: 1112 passed.
+- L4a (Sonnet, c2 then session; merge by Opus), b6f4086: P2 P3 P6 V1 V3-model V13 V15-V23 V26 V28 V31 V32. Gate: 1449 passed, 13 skipped.
+- L2a (Opus, c2 then session), 76d2290: P1 P4 C21 C23-C25 C27-C31 C3 S1; tidy.rs removed. Open: C22 waiting shot, C33 real restart test (both in L2b). Gate: 1432 passed, 13 skipped.
 - L3c-1 (Sonnet), 6f19197: M67 multi-line composer + btw box (NoteEditor in composer mode). Gate: 1107 passed.
 - PERF0 (Neon), dee16e5: scripts/perf.sh (5 scenarios, median of 3, release). frame_ms is the time inside Workbench::render, not the frame interval. First reading before sections: UI RSS 290-343 MB, daemon 11-12 MB, start-up 715-1340 ms.
 - L3b (Neon), 65d1b93: M7 M9 M24-M26 M36-M38 M60 M61 M63 M68 M70 M72 wired; part? M1 M27 M30 M41 M54 M56 fixed. Left: M32 M47 (need canvas), M67. Gate: 1097 passed.

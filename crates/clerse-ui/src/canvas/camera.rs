@@ -64,20 +64,37 @@ pub fn chat_fit_box(section: Rect) -> Rect {
 
 /// How long the camera glides to a [`cam_fit`] (artifact `camFit`: 320 ms).
 pub const CAM_FIT_MS: u64 = 320;
+/// Lowest zoom at which [`cam_fit_keep`] keeps the user's current zoom instead of refitting
+/// (`artifact/ux.html` `camFit`: `keepZoom && zoom >= 0.7`).
+pub const CAM_FIT_KEEP_MIN: f32 = 0.7;
 
 /// Camera (pan, zoom) that shows world rect `r` whole in canvas `c` (artifact `camFit`): centred
 /// between the crumb notch (50 px) and the bottom bar (74 px), at least 32 px clear at the sides
 /// and 24 at the ends, never zoomed in past 100 % nor out past 40 % (a fit stops there; only the
 /// user zooms further out).
 pub fn cam_fit(r: Rect, c: Rect) -> ((f32, f32), f32) {
+    cam_fit_with(r, c, None)
+}
+
+/// [`cam_fit`] with `keepZoom` (`artifact/ux.html` `camFit(r, true)`): when `current_zoom` is at
+/// least [`CAM_FIT_KEEP_MIN`] (0.7), keeps that zoom and centres `r` in the clear area; below 0.7
+/// computes the fit zoom as [`cam_fit`] does.
+pub fn cam_fit_keep(r: Rect, c: Rect, current_zoom: f32) -> ((f32, f32), f32) {
+    cam_fit_with(r, c, Some(current_zoom))
+}
+
+fn cam_fit_with(r: Rect, c: Rect, keep_zoom: Option<f32>) -> ((f32, f32), f32) {
     const TOP: f32 = 50.;
     const BOTTOM: f32 = 74.;
     const FIT_MIN: f32 = 0.4;
     let h = c.h - BOTTOM - TOP;
-    let zoom = 1_f32
-        .min((c.w - 64.) / r.w)
-        .min((h - 48.) / r.h)
-        .max(FIT_MIN);
+    let zoom = match keep_zoom {
+        Some(z) if z >= CAM_FIT_KEEP_MIN => z,
+        _ => 1_f32
+            .min((c.w - 64.) / r.w)
+            .min((h - 48.) / r.h)
+            .max(FIT_MIN),
+    };
     let pan = (
         c.x + c.w / 2. - (r.x + r.w / 2.) * zoom,
         c.y + TOP + h / 2. - (r.y + r.h / 2.) * zoom,
@@ -87,6 +104,17 @@ pub fn cam_fit(r: Rect, c: Rect) -> ((f32, f32), f32) {
 
 /// The standard view: a little zoomed out, so some canvas shows round the home chat (preview v22).
 pub const ZOOM_HOME: f32 = 0.9;
+/// User zoom range (`artifact/ux.html` `ZOOM_MIN = 0.2, ZOOM_MAX = 2`).
+pub const ZOOM_MIN: f32 = 0.2;
+pub const ZOOM_MAX: f32 = 2.0;
+/// Wheel zoom sensitivity (`artifact/ux.html`: `zoom * Math.exp(-e.deltaY * 0.003)`).
+pub const WHEEL_ZOOM_SENS: f32 = 0.003;
+
+/// Target zoom after a ctrl/meta+wheel step of `dy` px (positive = zoom in, GPUI convention),
+/// clamped to [`ZOOM_MIN`]..=[`ZOOM_MAX`].
+pub fn wheel_zoom(zoom: f32, dy: f32) -> f32 {
+    (zoom * (dy * WHEEL_ZOOM_SENS).exp()).clamp(ZOOM_MIN, ZOOM_MAX)
+}
 /// Home chat top: world px below the canvas top (its bottom then ends 78 above the canvas
 /// bottom: the bar plus a gap).
 const HOME_TOP: f32 = 122.;
@@ -319,6 +347,56 @@ impl Glide {
     }
 }
 
+/// Exponentially eased keyboard pan (`Shift+H/J/K/L`, `artifact/ux.html` `kpStep`).
+/// A single press moves a quarter of the canvas view (0.25); a held key repeat adds 0.12.
+/// Each frame advances 22 % of the remaining distance until within 0.5 px on both axes.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct KeyPan {
+    goal: Option<(f32, f32)>,
+}
+
+impl KeyPan {
+    pub const PRESS_FRAC: f32 = 0.25;
+    pub const HELD_FRAC: f32 = 0.12;
+    pub const EASE: f32 = 0.22;
+    pub const EPS: f32 = 0.5;
+
+    pub fn active(&self) -> bool {
+        self.goal.is_some()
+    }
+
+    pub fn cancel(&mut self) {
+        self.goal = None;
+    }
+
+    pub fn goal(&self) -> Option<(f32, f32)> {
+        self.goal
+    }
+
+    /// Add one pan step in direction `(dx, dy)` (`+1` for H/K, `-1` for L/J) for canvas size `view`.
+    pub fn nudge(&mut self, pan: (f32, f32), dir: (f32, f32), view: (f32, f32), held: bool) {
+        let f = if held {
+            Self::HELD_FRAC
+        } else {
+            Self::PRESS_FRAC
+        };
+        let (gx, gy) = self.goal.unwrap_or(pan);
+        self.goal = Some((gx + dir.0 * view.0 * f, gy + dir.1 * view.1 * f));
+    }
+
+    /// Advance one frame from `pan`. Returns `Some((next_pan, still_running))` while active.
+    pub fn step(&mut self, pan: (f32, f32), reduced_motion: bool) -> Option<((f32, f32), bool)> {
+        let (gx, gy) = self.goal?;
+        let (dx, dy) = (gx - pan.0, gy - pan.1);
+        if reduced_motion || (dx.abs() < Self::EPS && dy.abs() < Self::EPS) {
+            self.goal = None;
+            Some(((gx, gy), false))
+        } else {
+            Some(((pan.0 + dx * Self::EASE, pan.1 + dy * Self::EASE), true))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -342,6 +420,108 @@ mod tests {
             chat_fit_box(r(100., 50., 1000., 600.)),
             r(84., 10., 1032., 656.)
         );
+    }
+
+    /// C8: fit with keepZoom preserves zoom >= 0.7 and refits below 0.7.
+    #[test]
+    fn cam_fit_keep_preserves_zoom_at_or_above_point_seven() {
+        let c = Rect {
+            x: 0.,
+            y: 0.,
+            w: 1600.,
+            h: 1000.,
+        };
+        let r = Rect {
+            x: 100.,
+            y: 50.,
+            w: 1000.,
+            h: 600.,
+        };
+        let (pan, z) = cam_fit_keep(r, c, 0.8);
+        assert_eq!(z, 0.8);
+        assert_eq!(pan, (800. - 600. * 0.8, 50. + 438. - 350. * 0.8));
+        // Below 0.7: recomputes the fit zoom (here 1.0).
+        assert_eq!(cam_fit_keep(r, c, 0.5), cam_fit(r, c));
+        // Exact boundary 0.7: keeps 0.7.
+        assert_eq!(cam_fit_keep(r, c, 0.7).1, 0.7);
+    }
+
+    /// C1: wheel zoom uses exp(dy * 0.003) and clamps to 0.2..=2.0; home is 0.9.
+    #[test]
+    fn wheel_zoom_exponential_and_clamped() {
+        assert_eq!(ZOOM_HOME, 0.9);
+        let z = wheel_zoom(1.0, 100.);
+        assert!((z - (0.3_f32).exp()).abs() < 1e-6, "{z}");
+        let z_out = wheel_zoom(1.0, -100.);
+        assert!((z_out - (-0.3_f32).exp()).abs() < 1e-6, "{z_out}");
+        assert_eq!(wheel_zoom(0.25, -500.), ZOOM_MIN);
+        assert_eq!(wheel_zoom(1.8, 500.), ZOOM_MAX);
+    }
+
+    /// C5: Shift+H/J/K/L pans a quarter screen (held 0.12), eased 0.22 per frame.
+    #[test]
+    fn key_pan_nudges_quarter_screen_and_eases_by_0_22() {
+        let mut kp = KeyPan::default();
+        assert!(!kp.active());
+        kp.nudge((0., 0.), (1., 0.), (1600., 1000.), false);
+        assert_eq!(kp.goal(), Some((400., 0.)));
+        // First frame moves 22% of 400 = 88 px.
+        let (p1, running) = kp.step((0., 0.), false).unwrap();
+        assert!(running);
+        assert!((p1.0 - 88.).abs() < 1e-4 && p1.1 == 0.);
+        // Held key repeat adds 12% of view (192 px) to the goal.
+        kp.nudge(p1, (1., 0.), (1600., 1000.), true);
+        assert_eq!(kp.goal(), Some((592., 0.)));
+        // Converges and stops once within 0.5 px.
+        let mut cur = p1;
+        let mut steps = 0;
+        while let Some((next, more)) = kp.step(cur, false) {
+            cur = next;
+            steps += 1;
+            if !more {
+                break;
+            }
+            assert!(steps < 200);
+        }
+        assert_eq!(cur, (592., 0.));
+        assert!(!kp.active());
+        // Reduced motion snaps immediately.
+        kp.nudge((10., 20.), (0., -1.), (1600., 1000.), false);
+        assert_eq!(kp.step((10., 20.), true), Some(((10., -230.), false)));
+        assert!(!kp.active());
+    }
+
+    /// C14: new chat size is min(860, W/0.9 - 140) x min(900, H/0.9 - 200), min 390x250,
+    /// and home_pan places its top at view.y + 122 at ZOOM_HOME.
+    #[test]
+    fn home_size_and_pan_for_1600x1000_window() {
+        let c = crate::canvas::fit::canvas_rect(1600., 1000.);
+        let (w, h) = home_size(c);
+        // 1518 / 0.9 - 140 = 1546.67 -> capped at 860; 976 / 0.9 - 200 = 884.44 < 900.
+        assert_eq!(w, 860.);
+        assert!((h - (c.h / ZOOM_HOME - 200.)).abs() < 1e-3, "{h}");
+        // Tiny canvas clamps to min 390 x 250.
+        assert_eq!(
+            home_size(Rect {
+                x: 0.,
+                y: 0.,
+                w: 300.,
+                h: 200.
+            }),
+            (390., 250.)
+        );
+        // home_pan places the window top at 122 world px below canvas top.
+        let win = Rect {
+            x: 382.,
+            y: 124.,
+            w,
+            h,
+        };
+        let (px, py) = home_pan(win, c);
+        let screen_top = py + win.y * ZOOM_HOME;
+        assert!((screen_top - (c.y + 122. * ZOOM_HOME)).abs() < 1e-3);
+        let screen_center_x = px + (win.x + win.w / 2.) * ZOOM_HOME;
+        assert!((screen_center_x - (c.x + c.w / 2.)).abs() < 1e-3);
     }
 
     #[test]

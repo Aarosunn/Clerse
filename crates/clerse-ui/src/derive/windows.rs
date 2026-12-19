@@ -2,19 +2,18 @@
 
 use super::*;
 
-/// View `v` as a window: the tab strip names its tabs, the body is the shown tab's. The window
-/// tab says "View" and how many tabs it holds; a minimised View is folded (drawn as tab + base).
+/// View `v` as a card: its name on the tab, its item as the body.
 pub(super) fn view_window(
     model: &Model,
     ui: &UiState,
     v: &clerse_protocol::View,
     rect: Rect,
 ) -> Win {
-    let shown = shown_tab(ui, v);
-    let (kind, _, mut body) =
-        viewer::tab_window_cached(model, (v.id, shown), &v.tabs[shown], &ui.image_cache);
-    if v.tabs[shown].kind == clerse_protocol::ViewKind::Progress {
-        body = viewer::progress_body(model, v, &v.tabs[shown]);
+    use clerse_protocol::ViewKind;
+    let (kind, _, mut body) = viewer::item_window_cached(model, v.id, &v.item, &ui.image_cache);
+    let checklist = matches!(v.item.kind, ViewKind::Progress | ViewKind::List);
+    if checklist {
+        body = viewer::progress_body(model, v);
     }
     Win {
         about: None,
@@ -22,12 +21,16 @@ pub(super) fn view_window(
         id: viewer::view_win(v.id),
         section: None,
         kind,
-        title: "View".into(),
-        meta: Some(v.tabs.len().to_string()),
+        title: if checklist {
+            viewer::progress_title(model, v)
+        } else {
+            v.item.title.clone()
+        },
+        meta: None,
         status: TabStatus::None,
         turn_time: None,
         mode: None,
-        folded: v.state == clerse_protocol::ViewState::Minimised,
+        folded: false,
         stack: None,
         dimmed: false,
         scroll_end: false,
@@ -38,20 +41,6 @@ pub(super) fn view_window(
         chat: false,
         rect,
         body,
-        tabs: v
-            .tabs
-            .iter()
-            .enumerate()
-            .map(|(i, t)| WinTab {
-                id: viewer::tab_id(v.id, i),
-                title: if t.kind == clerse_protocol::ViewKind::Progress {
-                    viewer::progress_title(model, v, t)
-                } else {
-                    t.title.clone()
-                },
-                active: i == shown,
-            })
-            .collect(),
     }
 }
 
@@ -442,7 +431,6 @@ pub(super) fn thread_win(
         scroll_end: true,
         picked: false,
         linked: false,
-        tabs: vec![],
         scale: 1.0,
         branch: Some(branch),
         chat: head.is_none() || chat_root.is_some(),

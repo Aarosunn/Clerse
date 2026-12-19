@@ -3,8 +3,8 @@
 use crate::events::Event;
 use crate::records::{
     AllowRuleId, AsideId, AttachmentId, AttachmentInput, Author, CanvasLayout, CollectionId,
-    Decision, ItemState, Node, NodeId, PermissionMode, ProjectId, TurnOptions, ViewId, ViewState,
-    ViewTab,
+    Decision, ItemState, Node, NodeId, PermissionMode, ProjectId, TurnOptions, ViewId, ViewItem,
+    ViewPlace, ViewState,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -222,10 +222,10 @@ pub enum Call {
         linked_id: Option<NodeId>,
         #[serde(default)]
         state: ViewState,
-        tabs: Vec<ViewTab>,
+        item: ViewItem,
     },
-    /// → [`View`](crate::View). Sets what is given: `state`, `tabs` (the whole list), `linked_id` (link) or
-    /// `unlink: true` (not both). Emits `view_updated`. Errors as `view.create`; `not_found` for an
+    /// → [`View`](crate::View). Sets what is given: `state`, `item`, `linked_id` (link) or
+    /// `unlink: true` (not both), `place` (loose) or `tile: true` (back in the window; not both). Emits `view_updated`. Errors as `view.create`; `not_found` for an
     /// unknown or deleted View.
     #[serde(rename = "view.update")]
     ViewUpdate {
@@ -233,11 +233,17 @@ pub enum Call {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         state: Option<ViewState>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        tabs: Option<Vec<ViewTab>>,
+        item: Option<ViewItem>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         linked_id: Option<NodeId>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         unlink: bool,
+        /// Make the View loose at this rect.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        place: Option<ViewPlace>,
+        /// Put a loose View back inside its chat's Views window (not with `place`).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        tile: bool,
     },
     /// → `null`. Hides a View (soft: `view.restore` brings it back). Emits `view_deleted`.
     /// `not_found` if unknown or already deleted.

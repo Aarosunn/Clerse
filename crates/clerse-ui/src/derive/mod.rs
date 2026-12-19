@@ -63,8 +63,6 @@ pub struct UiState {
     pub section_drop: Option<section::SectionDrop>,
     /// Pinned file windows minimised to tab + base (a View's state is the daemon's).
     pub win_min: BTreeSet<WinId>,
-    /// The tab each View shows (index into its tabs; the first if unset or gone).
-    pub view_tab: HashMap<clerse_protocol::ViewId, usize>,
     /// The selected View (clicked last), drawn with the lighter tab.
     pub view_sel: Option<clerse_protocol::ViewId>,
     /// Names the user gave renamable windows, by a key that outlives window ids (`TitleKey`).
@@ -109,7 +107,7 @@ pub enum TitleKey {
     Chat(NodeId),
     Branch(WinId),
     File(String),
-    /// Not a title: the field of a View's progress tab that adds one of your own items.
+    /// Not a title: the field of a progress or list card that adds one of your own steps.
     Step(clerse_protocol::ViewId),
 }
 
@@ -387,12 +385,9 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         let wins = parked_w.into_iter().zip(c.rects);
         d.scene.windows.extend(wins.map(|(w, r)| placed(w, r)));
     }
-    let diff = |v: &clerse_protocol::View| {
-        (v.tabs.get(shown_tab(ui, v))).is_some_and(|t| t.kind == clerse_protocol::ViewKind::Diff)
-    };
-    // A View shows a side-by-side diff only when it is wide enough (V010 §4).
+    // A diff is side by side only when its card is wide enough (V010 §4).
     let free_w = |v: &clerse_protocol::View| {
-        if diff(v) {
+        if v.item.kind == clerse_protocol::ViewKind::Diff {
             clerse_theme::tokens::DIFF_WIN_W
         } else {
             layout::VIEW_W
@@ -560,7 +555,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         let id = viewer::view_win(v.id);
         let mut w = view_window(model, ui, v, rect);
         w.section = section;
-        // A shown progress tab takes new items through the rename field (`TitleKey::Step`).
+        // A progress or list card takes new items through the rename field (`TitleKey::Step`).
         if matches!(w.body, Body::Progress { .. }) {
             d.title_key.insert(id, TitleKey::Step(v.id));
         }
@@ -582,16 +577,10 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
                 });
             }
         }
-        for tab in &v.tabs {
-            let Some((n, tool)) = viewer::tool_of(model, tab) else {
-                continue;
-            };
-            let Some(&chat) = d.win_of_node.get(&n.id) else {
-                continue;
-            };
-            let Some(from_item) = first_item(&d, chat, n.id) else {
-                continue;
-            };
+        if let Some((n, tool)) = viewer::tool_of(model, &v.item)
+            && let Some(&chat) = d.win_of_node.get(&n.id)
+            && let Some(from_item) = first_item(&d, chat, n.id)
+        {
             let slot = n.content.tools[..tool]
                 .iter()
                 .filter(|t| attach_kind(&t.name).is_some())
@@ -654,7 +643,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             scroll_end: false,
             picked: false,
             linked: false,
-            tabs: vec![],
             about: None,
             agents: None,
             scale: 1.0,
@@ -679,8 +667,8 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         if let Some(&(cw, ch)) = ui.win_size.get(&w.id) {
             (w.rect.w, w.rect.h) = (cw, ch);
         }
-        if w.kind != WinKind::Thread && (w.folded || ui.win_min.contains(&w.id)) {
-            // A minimised View shrinks to its tab (with restore and close beside it).
+        if w.kind != WinKind::Thread && ui.win_min.contains(&w.id) {
+            // A minimised pinned file shrinks to its tab (with restore beside it).
             w.folded = true;
             w.body = Body::Empty;
             (w.rect.w, w.rect.h) = (MIN_VIEW_W, FOLD_TAB);
@@ -819,15 +807,6 @@ fn last_item(d: &Derived, win: WinId) -> Option<usize> {
         .filter(|k| k.0 == win)
         .map(|k| k.1)
         .max()
-}
-
-/// The tab View `v` shows (UI state; the first one by default).
-fn shown_tab(ui: &UiState, v: &clerse_protocol::View) -> usize {
-    ui.view_tab
-        .get(&v.id)
-        .copied()
-        .filter(|&i| i < v.tabs.len())
-        .unwrap_or(0)
 }
 
 /// Every attempt of the message whose first attempt is `first` (ADR 0016), oldest first: `first`

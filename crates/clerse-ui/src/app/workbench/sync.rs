@@ -146,7 +146,6 @@ impl Workbench {
         if let Some(win) = hidden_sel {
             self.click_window(win, None, cx);
         }
-        self.add_link_preview();
         self.sync(cx);
         if moved
             && !fresh

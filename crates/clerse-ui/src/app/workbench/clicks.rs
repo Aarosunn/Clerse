@@ -71,7 +71,8 @@ impl Workbench {
     }
 
     /// A row of the Add drawer: Chat starts a new root chat; Note, Image and File make a View
-    /// (Image / File pick the file first) that is not linked and sits at the screen centre.
+    /// (Image and File start empty: drop a file on it, or Choose) that is not linked and sits at
+    /// the screen centre.
     pub(crate) fn add_pick(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         if ADD_ROWS.get(row).is_none_or(|r| r.disabled) {
             return;
@@ -79,7 +80,16 @@ impl Workbench {
         self.add_open = false;
         match ADD_ROWS[row].label {
             "Note" => return self.add_view(window, cx, crate::viewer::note_view),
-            "Image" | "File" => return self.add_file_view(window, cx),
+            "Image" => {
+                return self.add_view(window, cx, |m, n| {
+                    crate::viewer::blank_view(m, n, crate::canvas::scene::Want::Image)
+                });
+            }
+            "File" => {
+                return self.add_view(window, cx, |m, n| {
+                    crate::viewer::blank_view(m, n, crate::canvas::scene::Want::File)
+                });
+            }
             _ => {}
         }
         self.with_live(window, cx, |l| {
@@ -89,46 +99,15 @@ impl Workbench {
         cx.notify();
     }
 
-    /// The Add drawer's Image / File: the system file picker, then a View holding the file.
-    pub(crate) fn add_file_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: None,
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let paths = match rx.await {
-                Ok(Ok(Some(paths))) => paths,
-                // No picker (no desktop portal): say why nothing opens.
-                Ok(Err(e)) => {
-                    let msg = format!("no file picker: {e}");
-                    this.update_in(cx, |t, w, cx| {
-                        t.with_live(w, cx, |l| l.model.set_error(msg))
-                    })
-                    .ok();
-                    return;
-                }
-                _ => return, // cancelled: nothing to make
-            };
-            this.update_in(cx, |t, w, cx| {
-                for p in paths {
-                    t.add_view(w, cx, |m, node| crate::viewer::user_file_view(m, node, &p));
-                }
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// An image tab's Replace button: pick an image file and replace that tab's picture.
-    pub(crate) fn replace_image_tab(
+    /// An image card's Replace button, or an empty card's Choose: pick a file and put it in the
+    /// card (`viewer::fill_card`).
+    pub(crate) fn pick_file_for(
         &mut self,
-        tab: WinId,
+        win: WinId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((view, idx)) = crate::viewer::tab_of(tab) else {
+        let Some(view) = crate::viewer::view_of_win(win) else {
             return;
         };
         let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
@@ -154,7 +133,7 @@ impl Workbench {
             };
             this.update_in(cx, |t, w, cx| {
                 t.with_live(w, cx, |l| {
-                    match crate::viewer::replace_image_tab(&mut l.model, view, idx, &path) {
+                    match crate::viewer::fill_card(&mut l.model, view, &path) {
                         Ok(calls) => l.send_all(calls),
                         Err(e) => l.model.set_error(e),
                     }
@@ -163,6 +142,25 @@ impl Workbench {
             .ok();
         })
         .detach();
+    }
+
+    /// Files were dropped on card `win`: the first one goes in it (`viewer::fill_card`).
+    pub(crate) fn drop_files_on(
+        &mut self,
+        win: WinId,
+        paths: &[std::path::PathBuf],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(view), Some(path)) = (crate::viewer::view_of_win(win), paths.first()) else {
+            return;
+        };
+        self.with_live(window, cx, |l| {
+            match crate::viewer::fill_card(&mut l.model, view, path) {
+                Ok(calls) => l.send_all(calls),
+                Err(e) => l.model.set_error(e),
+            }
+        });
     }
 
     /// Crumb workspace name: the menu's home (`tab`).
@@ -463,9 +461,6 @@ impl Workbench {
             WinEvent::TabHold(id, at) => self.start_tab_hold(id, at),
             WinEvent::ResetSize(id) => self.reset_size(id, cx),
             WinEvent::Minimise(id) => self.minimise(id, cx),
-            WinEvent::ViewerTab(tab) => self.show_tab(tab, cx),
-            WinEvent::TabClose(tab) => self.close_tab(tab, cx),
-            WinEvent::TabGrab(tab, at) => self.tab_drag = Some((tab, at)),
             WinEvent::Rename(id) => {
                 if !std::mem::take(&mut self.suppress_head_click) {
                     self.start_rename(id, window, cx);
@@ -473,7 +468,6 @@ impl Workbench {
             }
             WinEvent::AboutEdit(id) => self.start_about_edit(id, window, cx),
             WinEvent::AboutHand(_) => self.finish_about_edit(AboutEnd::Hand, window, cx),
-            WinEvent::Link(id) => self.toggle_link(id, cx),
             WinEvent::ProgressItem(id, i) => self.toggle_item(id, i, cx),
             WinEvent::ProgressAdd(id) => {
                 let text = self
@@ -489,15 +483,19 @@ impl Workbench {
                     cx.notify();
                 }
             }
-            WinEvent::NoteEdited(tab) => self.note_edited(tab, window, cx),
+            WinEvent::NoteEdited(win) => self.note_edited(win, window, cx),
             WinEvent::NoteMade(win) => self.note_made(win, window, cx),
-            WinEvent::NoteBlurred(tab) => self.note_blurred(tab, cx),
-            WinEvent::ReplaceImage(tab) => self.replace_image_tab(tab, window, cx),
-            WinEvent::LinkHover(id, on) => self.link_hover(id, on, cx),
+            WinEvent::NoteBlurred(win) => self.note_blurred(win, cx),
+            WinEvent::ReplaceImage(win) | WinEvent::Choose(win) => {
+                self.pick_file_for(win, window, cx)
+            }
             WinEvent::Close(id) if crate::viewer::view_of_win(id).is_some() => {
                 self.close_view(id, cx)
             }
             WinEvent::Close(id) => self.close_window(id, window, cx),
+            WinEvent::DropFiles(id, paths) if crate::viewer::view_of_win(id).is_some() => {
+                self.drop_files_on(id, &paths, window, cx)
+            }
             WinEvent::DropFiles(id, paths) => {
                 if self.scene.selected != Some(id) {
                     self.click_window(id, None, cx);
@@ -537,22 +535,16 @@ impl Workbench {
             return;
         };
         if c == ToolClick::PinPlan {
-            let (calls, show) = crate::viewer::open_progress(&l.model, node);
-            if let Some((v, i)) = show {
-                l.ui.view_tab.insert(v, i);
-                l.ui.view_sel = Some(v);
-            }
+            let (calls, view) = crate::viewer::open_progress(&l.model, node);
+            l.ui.view_sel = view.or(l.ui.view_sel);
             l.send_all(calls);
             l.dirty = true;
             return cx.notify();
         }
         if c == ToolClick::Plan {
             if crate::viewer::plan_pinned(&l.model, node) {
-                let (calls, show) = crate::viewer::open_progress(&l.model, node);
-                if let Some((v, i)) = show {
-                    l.ui.view_tab.insert(v, i);
-                    l.ui.view_sel = Some(v);
-                }
+                let (calls, view) = crate::viewer::open_progress(&l.model, node);
+                l.ui.view_sel = view.or(l.ui.view_sel);
                 l.send_all(calls);
                 l.dirty = true;
                 return cx.notify();

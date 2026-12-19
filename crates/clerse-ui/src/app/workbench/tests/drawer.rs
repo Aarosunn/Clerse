@@ -87,15 +87,15 @@ fn the_note_row_makes_an_unlinked_empty_note_view_on_screen(cx: &mut TestAppCont
     let calls = sent(&wb, cx);
     let Some(Call::ViewCreate {
         linked_id: None,
-        tabs,
+        item,
         ..
     }) = calls.first()
     else {
         panic!("{calls:?}")
     };
-    assert_eq!(tabs[0].kind, clerse_protocol::ViewKind::Note);
+    assert_eq!(item.kind, clerse_protocol::ViewKind::Note);
     assert!(!wb.read_with(cx, |t, _| t.add_open), "picking closes it");
-    view_answer(&wb, cx, a_view(3, tabs.clone()));
+    view_answer(&wb, cx, a_view(3, item.clone()));
     let calls = sent(&wb, cx);
     assert!(matches!(&calls[..], [Call::CanvasSet { .. }]), "{calls:?}");
     let (r, cam) = (
@@ -127,10 +127,10 @@ fn a_new_note_before_the_canvas_loaded_is_focused_and_placed_later(cx: &mut Test
     sent(&wb, cx);
     click_on(cx, "add-row-1");
     let calls = sent(&wb, cx);
-    let Some(Call::ViewCreate { tabs, .. }) = calls.first() else {
+    let Some(Call::ViewCreate { item, .. }) = calls.first() else {
         panic!("{calls:?}")
     };
-    view_answer(&wb, cx, a_view(3, tabs.clone()));
+    view_answer(&wb, cx, a_view(3, item.clone()));
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     assert!(sent(&wb, cx).is_empty(), "no save before canvas.get");
@@ -151,35 +151,35 @@ fn a_new_note_before_the_canvas_loaded_is_focused_and_placed_later(cx: &mut Test
     assert!(matches!(&calls[..], [Call::CanvasSet { .. }]), "{calls:?}");
 }
 
-/// V010 §4: a chat's progress tab (its drawer row went in C2a; C25u reaches it from the chat)
-/// makes the chat's one progress tab; its own items tick by click.
+/// V010 §4: a chat's progress card (its drawer row went in C2a; C25u reaches it from the chat)
+/// makes the chat's one progress card; its own items tick by click.
 #[gpui::test]
-fn the_progress_tab_is_made_for_the_chat_and_its_items_tick_by_click(cx: &mut TestAppContext) {
+fn the_progress_card_is_made_for_the_chat_and_its_items_tick_by_click(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     wb.update(cx, |t, _| t.live_mut().unwrap().model.select(Some(2)));
     sent(&wb, cx);
     wb.update(cx, |t, cx| t.add_progress(cx));
     let calls = sent(&wb, cx);
-    let Some(Call::ViewCreate { tabs, .. }) = calls.first() else {
+    let Some(Call::ViewCreate { item, .. }) = calls.first() else {
         panic!("{calls:?}")
     };
-    assert_eq!(tabs[0].kind, clerse_protocol::ViewKind::Progress);
-    let mut tab = tabs[0].clone();
-    tab.text = Some("- [ ] write docs\n".into());
-    view_answer(&wb, cx, a_view(3, vec![tab]));
+    assert_eq!(item.kind, clerse_protocol::ViewKind::Progress);
+    let mut item = item.clone();
+    item.text = Some("- [ ] write docs\n".into());
+    view_answer(&wb, cx, a_view(3, item));
     click_on(cx, "own-step-0");
     let calls = sent(&wb, cx);
     assert!(
-        matches!(&calls[..], [Call::ViewUpdate { view_id: 3, tabs: Some(t), .. }]
-            if t[0].text.as_deref() == Some("- [x] write docs\n")),
+        matches!(&calls[..], [Call::ViewUpdate { view_id: 3, item: Some(i), .. }]
+            if i.text.as_deref() == Some("- [x] write docs\n")),
         "{calls:?}"
     );
 }
 
-/// C25u: typing a step + Enter in the Progress tab's inline input adds it, keeps focus, ignores
+/// C25u: typing a step + Enter in the progress card's inline input adds it, keeps focus, ignores
 /// blank Enter, and clicking the added item ticks it.
 #[gpui::test]
-fn typing_a_step_in_the_progress_tab_adds_it_keeps_focus_and_clicking_ticks(
+fn typing_a_step_in_the_progress_card_adds_it_keeps_focus_and_clicking_ticks(
     cx: &mut TestAppContext,
 ) {
     let (wb, cx) = open_live(cx);
@@ -187,10 +187,10 @@ fn typing_a_step_in_the_progress_tab_adds_it_keeps_focus_and_clicking_ticks(
     sent(&wb, cx);
     wb.update(cx, |t, cx| t.add_progress(cx));
     let calls = sent(&wb, cx);
-    let Some(Call::ViewCreate { tabs, .. }) = calls.first() else {
+    let Some(Call::ViewCreate { item, .. }) = calls.first() else {
         panic!("{calls:?}")
     };
-    view_answer(&wb, cx, a_view(3, tabs.clone()));
+    view_answer(&wb, cx, a_view(3, item.clone()));
     click_on(cx, "progress-step-input");
     cx.simulate_input("ship it");
     cx.simulate_keystrokes("enter");
@@ -199,14 +199,14 @@ fn typing_a_step_in_the_progress_tab_adds_it_keeps_focus_and_clicking_ticks(
     let [
         Call::ViewUpdate {
             view_id: 3,
-            tabs: Some(t1),
+            item: Some(t1),
             ..
         },
     ] = &calls[..]
     else {
         panic!("expected ViewUpdate after Enter: {calls:?}")
     };
-    assert_eq!(t1[0].text.as_deref(), Some("- [ ] ship it\n"));
+    assert_eq!(t1.text.as_deref(), Some("- [ ] ship it\n"));
     view_answer(&wb, cx, a_view(3, t1.clone()));
     // Blank Enter does nothing and keeps focus.
     cx.simulate_keystrokes("enter");
@@ -220,21 +220,21 @@ fn typing_a_step_in_the_progress_tab_adds_it_keeps_focus_and_clicking_ticks(
     let [
         Call::ViewUpdate {
             view_id: 3,
-            tabs: Some(t2),
+            item: Some(t2),
             ..
         },
     ] = &calls[..]
     else {
         panic!("input should keep focus for next step: {calls:?}")
     };
-    assert_eq!(t2[0].text.as_deref(), Some("- [ ] ship it\n- [ ] second\n"));
+    assert_eq!(t2.text.as_deref(), Some("- [ ] ship it\n- [ ] second\n"));
     view_answer(&wb, cx, a_view(3, t2.clone()));
     // Clicking the first own item ticks it.
     click_on(cx, "own-step-0");
     let calls = sent(&wb, cx);
     assert!(
-        matches!(&calls[..], [Call::ViewUpdate { view_id: 3, tabs: Some(t), .. }]
-            if t[0].text.as_deref() == Some("- [x] ship it\n- [ ] second\n")),
+        matches!(&calls[..], [Call::ViewUpdate { view_id: 3, item: Some(i), .. }]
+            if i.text.as_deref() == Some("- [x] ship it\n- [ ] second\n")),
         "{calls:?}"
     );
 }
