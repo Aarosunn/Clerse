@@ -3209,7 +3209,7 @@
   const vwReopen = v => { if (!v.gone) return false; vwGone.splice(vwGone.indexOf(v), 1); v.gone = false; v.hid = false; cam.appendChild(v.el); bLinks.appendChild(v.line); vws.splice(v.gi ?? vws.length, 0, v); vw = v; vwLink(); planRender(); return true; };   /* back at its old place in the list: Tidy tiles in list order */
   const vwReveal = v => {   /* the Views list: one click brings it back (closed: reopened; hidden: shown; minimised: restored; open: found) */
     const was = vwState(v); if (v.gone) vwReopen(v); v.hid = false; if (v.min) v.el.querySelector(".tv-min").click();
-    vw = v; vwLink(); const w = worldOf(v.el); panTo(w.x, w.y); flashEl(v.el); say(`View ${vwName(v)}: ${was === "open" ? "here it is" : "back (was " + was + ")"}`);
+    vw = v; vwLink(); if (!C.sect || v.loose) { const w = worldOf(v.el); panTo(w.x, w.y); }   /* a card in the section re-tiles beside the chat, which is already on screen: panning to it pushed the chat off the left edge */ flashEl(v.el); say(`View ${vwName(v)}: ${was === "open" ? "here it is" : "back (was " + was + ")"}`);
   };
   /* hide / show every child of a chat (its branches and Views) or of a branch (its sub-branches); a hidden View keeps its open / minimised state */
   const kidsOf = o => o === C ? { brs: topBr(), vs: vws.filter(v => !v.branch) } : { brs: branches.filter(k => k.parent === o && !k.at), vs: [] };
@@ -3793,7 +3793,7 @@
       const v = me() || vw, st = el.style; st.height = el.offsetHeight + "px"; if (!v.min) v.hKeep = st.height;
       v.min = !v.min; el.classList.toggle("vmin", v.min); el.classList.add("anim"); void el.offsetHeight;
       st.height = v.min ? el.querySelector(".vhead").offsetHeight + FOLD_STRIP + "px" : (v.hKeep || st.height); if (!v.min) v.hKeep = "";
-      const t0 = performance.now(), f = now => { vwLink(); if (now - t0 < 340) requestAnimationFrame(f); else { el.classList.remove("anim"); vwLink(); } }; requestAnimationFrame(f); minB.title = v.min ? "Bring it back" : "Minimise to its tab"; minB.setAttribute("aria-label", v.min ? "Restore this View" : "Minimise this View"); vwLink(); say(v.min ? "View minimised to its tab: the square brings it back" : "View back"); });
+      const t0 = performance.now(), f = now => { vwLink(); if (now - t0 < 340) requestAnimationFrame(f); else { el.classList.remove("anim"); vwLink(); } }; requestAnimationFrame(f); minB.title = v.min ? "Bring it back" : "Minimise to its tab"; minB.setAttribute("aria-label", v.min ? "Restore this View" : "Minimise this View"); vwLink(); say(!v.min ? "View back" : el.classList.contains("insec") ? "View minimised: it is still in the Views list (left radial), a click there brings it back" : "View minimised to its tab: the square brings it back"); });
     el.addEventListener("load", () => vwLink(), true);   // an image's size is known only once it loads
     const menu = el.querySelector(".tv-menu"), addB = el.querySelector(".tv-add"), pImg = el.querySelector(".tv-pick-img"), pFile = el.querySelector(".tv-pick-file");
     const menuOpen = on => { menu.hidden = !on; addB.setAttribute("aria-expanded", String(on)); };
@@ -4749,14 +4749,13 @@
      with the open Views tiled inside) and the open branches, stacked. Drag the gutters for the ratios, the section's right/bottom edge for its size.
      Not done yet: tabs below a minimum size, a new window splitting the focused tile, dragging a window into another section, sections without a chat. */
   const TG = 14, TPAD = 14, THEAD = 12, T_CTAB = 26, T_CHAT_MIN = 390, T_COL_MIN = 340, T_TILE_MIN = 200, T_BR_MIN = 440, T_PHEAD = 28, FOLD_P = T_CTAB + 22, SFOLD_H = 56;
-  const STUB_H = 24, STUB_P = T_CTAB + STUB_H + 20;   /* a minimised View leaves a stub in a row at the bottom of the Views window; only stubs left = the window is just that row */
+  /* a minimised card leaves the Views window (no stub, owner 2026-12-18): the Views list in the left radial still lists it and brings it back */
   const tMinViews = () => vws.filter(v => !v.branch && !v.hid && v.min && !v.loose);
   const minOf = k => k === "panel" ? (C.sect && C.sect.pinH || T_TILE_MIN) : T_BR_MIN;   /* a branch is a whole chat (composer row and all): it needs room for its messages */
   const tOpenViews = () => vws.filter(v => !v.branch && !v.hid && !v.min && !v.loose);
   const tOpenBranches = () => branches.filter(b => !b.at && !b.loose && !hidAll(b) && !b.el.classList.contains("min")).sort((a, b) => (a.ord ?? 1e6 + branches.indexOf(a)) - (b.ord ?? 1e6 + branches.indexOf(b)));   /* ord: where a header drag put the tile in the row; new tiles go last */
   const tSig = () => tOpenViews().map(v => vws.indexOf(v)).join(",") + "|" + tMinViews().map(v => vws.indexOf(v)).join(",") + "|" + tOpenBranches().map(b => branches.indexOf(b)).join(",");
   const vpanel = document.createElement("div"); vpanel.className = "vpanel"; vpanel.innerHTML = `<div class="ctab vptab"><svg class="ctab-bg" viewBox="0 0 300 42" preserveAspectRatio="none" aria-hidden="true"><path d="M0 42V11Q0 0 11 0H236C251 0 256 9 261 21S273 42 290 42H300Z"/></svg><span></span><button type="button" class="vpmin" title="Fold the Views window" aria-label="Fold the Views window"><svg viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 6.5h9"/></svg></button></div>`; vpanel.hidden = true;
-  const vstubs = document.createElement("div"); vstubs.className = "vstubs"; vstubs.hidden = true; vpanel.appendChild(vstubs);
   const gutV = document.createElement("i"); gutV.className = "sgut v"; gutV.hidden = true;
   const edges = ["e", "s", "se"].map(k => { const h = document.createElement("i"); h.className = "shd " + k; return h; });
   let gutH = [];
@@ -4783,10 +4782,6 @@
     const S = C.sect, R = S && S.rel; if (!R) return;
     const put = (el, r) => { el.hidden = !r; if (r) Object.assign(el.style, { left: r.x + "px", top: r.y + "px", width: r.w + "px", height: r.h + "px" }); };
     put(vpanel, R.panel); vpanel.classList.toggle("folded", !!S.vfold); if (R.panel) { const pb = vpanel.querySelector(".vpmin"), t = S.vfold ? "Unfold the Views window" : "Fold the Views window"; pb.title = t; pb.setAttribute("aria-label", t); vpanel.querySelector("span").textContent = (S.vname || "Views") + " · " + R.nv; fitTab(vpanel.firstChild); } put(gutV, R.gv);
-    { const ms = R.panel ? R.stubs : [], key = ms.map(v => vws.indexOf(v) + ":" + vwName(v)).join("|"); vstubs.hidden = !ms.length;   /* one stub per minimised View; a click brings it back (the Views list in the left radial still does too) */
-      if (key !== vstubs._k) { vstubs._k = key; vstubs.textContent = ""; ms.forEach(v => { const b = document.createElement("button"); b.type = "button"; b.className = "vstub"; b.title = `Bring ${vwName(v)} back`; b.setAttribute("aria-label", `Restore the View ${vwName(v)}`);
-        const s = document.createElement("i"); s.textContent = vwName(v);   /* not a span: .psection span is the section's title */ b.appendChild(s); b.insertAdjacentHTML("beforeend", '<svg viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="2.5" width="8" height="8" rx="1.5"/></svg>');
-        b.addEventListener("pointerdown", ev => ev.stopPropagation()); b.addEventListener("click", () => { if (v.min) v.el.querySelector(".tv-min").click(); }); vstubs.appendChild(b); }); } }
     while (gutH.length > R.gh.length) gutH.pop().remove();
     while (gutH.length < R.gh.length) { const g = document.createElement("i"); g.className = "sgut h"; sec.appendChild(g); gutH.push(g); }
     gutH.forEach((g, i) => { g.dataset.i = i; g.className = "sgut st " + (R.gh[i].v ? "v" : "h"); put(g, R.gh[i]); });
@@ -4861,7 +4856,7 @@
   C.tileSection = () => { glStop(); tileNow(); };   /* direct: gutter and edge drags, Tidy, the first layout */
   const tileNow = () => {
     if (box.before || win.classList.contains("min") || (C.sect && C.sect.sfold)) return;
-    const vs = tOpenViews(), ms = tMinViews(), bs = tOpenBranches(), tiles = vs.length || ms.length ? ["panel"] : [], head = THEAD + (C.agTop || 0);   /* tiles right of the main chat: each open branch, and ONE Views window */
+    const vs = tOpenViews(), ms = tMinViews(), bs = tOpenBranches(), tiles = vs.length ? ["panel"] : [], head = THEAD + (C.agTop || 0);   /* tiles right of the main chat: each open branch, and ONE Views window */
     let S = C.sect;
     if (!S) { const cw0 = tiles.length ? Math.round((box.w + TG + 620) * 0.52) : box.w;   /* the chat's width beside a Views window about as wide: the Views are not squeezed */
       S = C.sect = { x: box.x - TPAD, y: box.y - head, w: cw0 + 2 * TPAD, h: Math.max(box.h + head + TPAD, (tiles.length ? 300 : 0) + head + TPAD), fx: 1, cwpx: cw0, tree: null, vtree: null, mem: new Map(), wt: new Map() };   /* fx: the chat's share of the width; cwpx: its width as last drawn */
@@ -4878,8 +4873,9 @@
     if (refit) {   /* a tile came or went: the section grows or shrinks by its width, so every other tile keeps its size */
       const tw = S.tree ? tFixW(S.tree, TG) : 0, iw1 = S.cwpx + (S.tree ? TG + tw : 0); S.w = iw1 + 2 * TPAD; S.fx = S.cwpx / iw1;
       if (C === cur && S.rel) { clearTimeout(S.fitT); S.fitT = setTimeout(() => { if (C !== cur || !C.sect || box.before) return; const g = C.bbox(); camFit({ x: g.L - 16, y: g.T - 40, w: g.R - g.L + 32, h: g.B - g.T + 56 }); }, 40); } }   /* the camera follows, so the whole section stays on screen (as Tidy fits it) */
-    const pf =!!S.vfold && vs.length + ms.length > 0;   /* the Views window is folded to its tab: the Views inside are hidden and the tile is only a strip */
-    const pinH = S.pinH = pf ? FOLD_P : !vs.length && ms.length ? STUB_P : 0, sh = ms.length ? STUB_H + 8 : 0;   /* pinH: the panel's fixed height (folded, or only stubs); sh: room the stub row takes under the cards */
+    const pf = !!S.vfold && vs.length > 0;   /* the Views window is folded to its tab: the Views inside are hidden and the tile is only a strip */
+    const pinH = S.pinH = pf ? FOLD_P : 0;   /* pinH: the panel's fixed height when folded */
+    /* minimised cards keep .insec, so the CSS hides them; with every card minimised there is no Views window at all */
     ms.forEach(v => { v.el.classList.add("insec"); v.line.classList.add("insec-line"); });
     let iw = S.w - 2 * TPAD, ih = S.h - head - TPAD; const ix = S.x + TPAD, iy = S.y + head;
     if (S.tree) { const nw = T_CHAT_MIN + TG + tMinW(S.tree, TM), nh = tMinH(S.tree, TM); if (iw < nw) { iw = nw; S.w = iw + 2 * TPAD; } if (ih < nh) { ih = nh; S.h = ih + head + TPAD; } }   /* splits never push a tile under its minimum: the section grows instead */
@@ -4887,10 +4883,10 @@
     S.cwpx = cw; S.lay = { x: ix + cw + TG, y: iy, w: iw - cw - TG, h: ih }; if (S.tree) tLay(S.tree, S.lay.x, iy, S.lay.w, ih, TM, R, gs); S.trects = R;
     win.classList.add("insec"); box.x = ix; box.y = iy + T_CTAB; box.w = cw; box.h = ih - T_CTAB; place();
     bs.forEach(k => { const r = R.get(k); k.el.classList.add("insec"); k.path.classList.add("insec-line"); k.pos = { x: r.x, y: r.y }; k.el.style.width = r.w + "px"; k.el.style.height = r.h + "px"; k.h = r.h; fitTab(k.el.querySelector(":scope > .bw-head > .ctab")); });
-    const rel = { gh: [], nv: vs.length + ms.length, stubs: pf ? [] : ms };
+    const rel = { gh: [], nv: vs.length };
     if (tiles.length) { const r = R.get("panel"), h = pinH || r.h; S.hs.push(h);
       rel.panel = { x: r.x - S.x, y: r.y + T_CTAB - S.y, w: r.w, h: h - T_CTAB };   /* ONE Views window: its tab above, the Views tiled inside (no tabs of their own) */
-      const cr = pf || !vs.length ? { out: new Map(), gs: [] } : cardRects(vs, { x: r.x + 8, y: r.y + T_CTAB + 8, w: r.w - 16, h: h - T_CTAB - 16 - sh }); gs.push(...cr.gs);
+      const cr = pf || !vs.length ? { out: new Map(), gs: [] } : cardRects(vs, { x: r.x + 8, y: r.y + T_CTAB + 8, w: r.w - 16, h: h - T_CTAB - 16 }); gs.push(...cr.gs);
       vs.forEach(v => { v.el.classList.toggle("pfold", pf); if (pf) return; const q = cr.out.get(v); v.slot = q; v.free = true; vwPut(v, q); v.el.classList.add("tiled", "insec"); v.line.classList.add("insec-line"); }); }
     S.splits = gs; rel.gh = gs.map(g => { const v = g.n.dir === "h", top = v && g.g === TG ? T_CTAB : 0; return { x: g.x - S.x, y: g.y + top - S.y, w: g.w, h: g.h - top, v }; });   /* one gutter per split: drag it to change the share */
     if (S.tree) rel.gv = { x: ix + cw - S.x, y: iy + T_CTAB - S.y, w: TG, h: ih - T_CTAB };   /* the gutter between the main chat and the rest */
@@ -5067,7 +5063,7 @@
   const nameSection = v => { dTitle.textContent = v; if (C.metaState) C.metaState.S.t = "user"; const tt = C === cur && document.querySelector(".pcrumb .tt"); if (tt) tt.textContent = v; sec._pk = null; C.fitSection(); };   /* the chat's title IS the section's name: tab, chat and top crumb show the same text */
   const nameBranch = (b, v) => { const tab = b.el.querySelector(":scope > .bw-head > .ctab"), t = tab.querySelector(":scope > b"); if (v === "Branch") delete tab.dataset.name; else tab.dataset.name = v; if (t && v !== "Branch") t.textContent = v; fitTab(tab); };
   const nameViews = v => { const S = C.sect; S.vname = v === "Views" ? "" : v; sectChrome(); sectSave(); };
-  const nameCard = (w, n, v) => { const t = w.tabs[n]; if (!t) return; t.name = v; const s = w.el.querySelector(`.tf-t[data-n="${n}"] > span`); if (s) s.textContent = v; sectChrome(); };   /* the stub of a minimised card shows the same name */
+  const nameCard = (w, n, v) => { const t = w.tabs[n]; if (!t) return; t.name = v; const s = w.el.querySelector(`.tf-t[data-n="${n}"] > span`); if (s) s.textContent = v; };
   const renamed = (what, v, old, put) => { put(v); undoStep(`rename ${what} to ${v}`, () => put(old), () => put(v)); };
   const renameSection = () => inlineEdit(sec.firstChild, dTitle.textContent.trim() || "New chat", "Section and chat name", (v, old) => { renamed("section", v, old, nameSection); say(`renamed to ${v}: the section and its chat share the name (u undoes)`); });
   { let undoing = false;   /* minimise and restore of a card are undo steps too; the card's own button does the work */
@@ -6024,14 +6020,7 @@ seg.addEventListener('click',function(e){var b=e.target.closest('button');if(b)s
   .play .tview.insec .tf-head, .play .tview.insec .vhead { cursor: grab; }
   .play .tview.cdrag { z-index: 9 !important; opacity: .94; filter: drop-shadow(0 14px 22px rgba(0, 0, 0, .55)); } .play .tview.cdrag .tf-head, .play .tview.cdrag .vhead { cursor: grabbing; }
   .play .tview.cdrag.cout { opacity: 1; filter: drop-shadow(0 18px 30px rgba(0, 0, 0, .7)); }
-  .play .tview.pfold, .play .tview.insec.vmin { visibility: hidden !important; pointer-events: none !important; }   /* a minimised card is its stub in the Views window */
-  .play .psection .vpanel .vstubs { position: absolute; left: 8px; right: 8px; bottom: 8px; height: 24px; display: flex; gap: 6px; overflow: hidden; pointer-events: none; }
-  .play .psection .vpanel .vstubs[hidden], .play .psection .vpanel.folded .vstubs { display: none; }
-  .play .psection .vpanel .vstub { all: unset; box-sizing: border-box; flex: 0 1 auto; min-width: 56px; max-width: 220px; height: 24px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 9px; border-radius: 6px; background: #262422; color: #8D8A85; font: 500 11.5px var(--mono); cursor: pointer; pointer-events: auto; transition: background .15s, color .15s; animation: tfIn .22s cubic-bezier(.2, .8, .3, 1) both; }
-  .play .psection .vpanel .vstub i { font-style: normal; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .play .psection .vpanel .vstub svg { flex: none; width: 11px; height: 11px; }
-  .play .psection .vpanel .vstub:hover, .play .psection .vpanel .vstub:focus-visible { background: #33302E; color: #ECEBE7; }
-  @media (prefers-reduced-motion: reduce) { .play .psection .vpanel .vstub { animation: none; } }
+  .play .tview.pfold, .play .tview.insec.vmin { visibility: hidden !important; pointer-events: none !important; }   /* a minimised card is gone from the Views window; the Views list (left radial) brings it back */
   .play .sfold { visibility: hidden !important; pointer-events: none !important; }
   .play .psection.sfolded > :not(span):not(.spath):not(.smin) { display: none !important; }
   .pcrumb .tt { cursor: pointer; } .pcrumb .tt:hover { color: #fff; }

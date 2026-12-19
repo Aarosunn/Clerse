@@ -74,7 +74,7 @@ const inPage = async (size) => {
   add("section fold button above the frame, top right", R(smin).bottom <= R(sec).top + 2 && R(sec).right - R(smin).right < 40 * zoom && R(smin).right <= R(sec).right, [(R(sec).top - R(smin).bottom).toFixed(1), (R(sec).right - R(smin).right).toFixed(1)]);
   const snap = () => JSON.stringify([...document.querySelectorAll(".psection, .cwin, .tview.insec, .vpanel")].map(e => [e.style.left, e.style.top, e.style.width, e.style.height]));
   /* folds and reflows glide: wait until nothing moves any more (frames can run slow under load, so no fixed wait) */
-  const live = () => snap() + [...document.querySelectorAll(".tview, .cwin, .vpanel")].map(e => e.style.clipPath + (e.classList.contains("anim") ? "a" : "")).join() + document.querySelectorAll(".vstub").length;
+  const live = () => snap() + [...document.querySelectorAll(".tview, .cwin, .vpanel")].map(e => e.style.clipPath + (e.classList.contains("anim") ? "a" : "")).join() + document.querySelector(".vpanel").hidden;
   const settle = async () => { await sleep(350); for (let i = 0, same = 0, last = ""; i < 40 && same < 3; i++) { const now = live(); same = now === last ? same + 1 : 0; last = now; await sleep(120); } };
   { const a = snap(); vpmin.click(); await settle(); const folded = !!S.vfold && cards().length === 0; vpmin.click(); await settle();
     add("Views fold hides the cards", folded, folded); add("Views unfold restores the layout exactly", snap() === a, snap() === a ? "same" : "differs"); }
@@ -90,17 +90,20 @@ const inPage = async (size) => {
     const clipped = [...document.querySelectorAll(".tview, .cwin, .vpanel")].filter(e => e.style.clipPath).length;
     add("after a glide nothing stays clipped", clipped === 0, clipped); }
 
-  /* A2. a minimised View leaves a stub in the Views window; the stub brings it back */
-  { const a = snap(), all = cards(), n = all.length, panel = document.querySelector(".vpanel"); all[0].querySelector(".tv-min").click(); await settle();
-    const stubs = () => [...document.querySelectorAll(".vpanel .vstub")].filter(vis), s1 = stubs();
-    add("minimise: one stub in the Views window", s1.length === 1 && cs(all[0]).visibility === "hidden" && cards().filter(v => cs(v).visibility !== "hidden").length === n - 1, s1.length);
-    if (s1[0]) { const sr = R(s1[0]), over = cards().filter(v => cs(v).visibility !== "hidden" && R(v).bottom > sr.top + 1).length, pr = R(panel);
-      add("minimise: stub inside the window, under the cards", over === 0 && sr.bottom <= pr.bottom && sr.left >= pr.left && sr.right <= pr.right, [over, "stub top " + Math.round(sr.top), all.map(v => v.className.replace("tfloat tview ", "") + " " + [v.style.top, v.style.height].join(",") + " bottom " + Math.round(R(v).bottom)).join(" / "), "sig " + S.sig]);
-      add("minimise: stub names the View", s1[0].textContent.trim().length > 2, s1[0].textContent.trim()); }
+  /* A2, reversed 2026-12-18 (batch 3): a minimised card disappears from the Views window with no stub; the Views list (left radial, key a) still lists it and brings it back */
+  { const a = snap(), all = cards(), n = all.length, panel = document.querySelector(".vpanel"), shown = () => cards().filter(v => cs(v).visibility !== "hidden"), tab = () => panel.querySelector(".vptab span").textContent;
+    const fills = () => { const p = R(panel), area = shown().reduce((s, v) => s + R(v).width * R(v).height, 0); return area / (p.width * p.height); };   /* the cards left take the room the minimised one had */
+    all[0].querySelector(".tv-min").click(); await settle();
+    add("minimise: the card is gone, no stub, the rest fill the window", cs(all[0]).visibility === "hidden" && shown().length === n - 1 && document.querySelectorAll(".vstub").length === 0 && tab().endsWith(" · " + (n - 1)) && fills() > 0.8, [shown().length, document.querySelectorAll(".vstub").length, tab(), fills().toFixed(2)]);
+    const listBtn = document.querySelector('.radial[data-side="l"] .rbtn[data-k="art"]');   /* the left radial's Views button (the main chat's ring is the first) */
+    listBtn.click(); await sleep(300);
+    const rows = st => [...document.querySelectorAll(".vlib .vl-r")].filter(r => r.dataset.s === st);
+    add("minimise: the Views list still lists it, as minimised", !document.querySelector(".vlib").hidden && rows("minimised").length === 1 && rows("open").length === n - 1, [rows("minimised").length, rows("open").length]);
     for (const v of all.slice(1)) { v.querySelector(".tv-min").click(); await settle(); }   /* one at a time, as a person would */
-    add("minimise all: the window is its tab and a stub row", stubs().length === n && panel.offsetHeight < 70 && panel.offsetHeight > 30, [stubs().length, panel.offsetHeight, all.map(v => v.className.replace("tfloat tview ", "") + ":" + v.offsetHeight).join(" / ")]);
-    for (let k = 0; k < n; k++) { const s = stubs()[0]; if (!s) break; s.click(); await settle(); }
-    add("stubs bring every View back", stubs().length === 0 && cards().filter(v => cs(v).visibility !== "hidden").length === n, cards().length);
+    add("minimise all: the Views window goes away", (panel.hidden || panel.offsetWidth === 0) && shown().length === 0 && rows("minimised").length === n, [panel.hidden, shown().length, rows("minimised").length]);
+    for (let k = 0; k < n; k++) { const r = rows("minimised")[0]; if (!r) break; r.click(); await settle(); }
+    add("the Views list brings every View back", rows("minimised").length === 0 && shown().length === n && !panel.hidden && tab().endsWith(" · " + n), [rows("minimised").length, shown().length, tab()]);
+    listBtn.click(); await settle();
     add("restore: every View open again in its tile", JSON.parse(snap()).length === JSON.parse(a).length && cards().every(v => v.offsetHeight > 100), cards().map(v => v.offsetHeight)); }
 
   /* 7. start size */
