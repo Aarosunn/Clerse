@@ -557,6 +557,7 @@ mod clicks;
 mod held;
 mod jump;
 mod overlays;
+mod release;
 mod rename;
 mod routing;
 mod sync;
@@ -766,13 +767,7 @@ impl Render for Workbench {
             )
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|t, _: &MouseUpEvent, _, _| {
-                    t.drag = None;
-                    t.suppress_head_click = false;
-                    t.commit_drag();
-                    t.win_drag = None;
-                    t.map_drag = None;
-                }),
+                cx.listener(|t, _: &MouseUpEvent, _, _| t.left_dropped()),
             )
             // A press outside the rename field's box saves it (the press itself goes on). First,
             // so a shift-press below cannot stop the event before it.
@@ -833,19 +828,7 @@ impl Render for Workbench {
             // Windows stop the bubbling release, so a shift-drag over one would leave `drag` set.
             .capture_any_mouse_up(cx.listener(|t, e: &MouseUpEvent, _, cx| {
                 if e.button == MouseButton::Left {
-                    t.drag = None;
-                    t.version_released(e.position, cx);
-                    // A hold the canvas left (the Hub opened mid-drag) ends unsaved.
-                    if !t.on_canvas() {
-                        t.cancel_hold();
-                    }
-                    // Capture phase: a resize or a head drag ends wherever the button comes up.
-                    // A drag cancelled mid-way (Esc) has already set the suppression.
-                    let ended = t.end_hold();
-                    t.suppress_head_click |= ended == HoldEnd::Moved;
-                    if ended != HoldEnd::None {
-                        cx.notify();
-                    }
+                    t.left_released(e.position, cx);
                 }
             }))
             // Middle-drag pans from anywhere, windows included: they stop only the left button.
@@ -905,7 +888,8 @@ impl Render for Workbench {
             .children(self.version_ghost())
             .children(self.views_ghost())
             .children(fade)
-            .children(hold_cursor);
+            .children(hold_cursor)
+            .child(release::outside(cx));
         if let Some(t) = started {
             if let Some(l) = self.live_mut() {
                 let derive_ms = l.derive_ms.take();
