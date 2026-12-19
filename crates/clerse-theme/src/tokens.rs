@@ -907,6 +907,31 @@ pub const SHEET_SIDE: u32 = 0x1A1615;
 pub const SHEET_BORDER: u32 = 0x312C2A;
 pub const SHEET_CARD_BORDER: u32 = 0x2F2A28;
 
+// Run 3 L4b: a section's Views window (UX page `.vpanel`, `.vpadd`, `.vpmin`, `.bmark`).
+/// The Views window's frame: 2 px outline, its fill under the cards.
+pub const VIEWS_WIN_BORDER: u32 = 0x3B3634;
+pub const VIEWS_WIN_BORDER_W: f32 = 2.;
+pub const VIEWS_WIN_BG: u32 = 0x221E1D;
+/// Its corners: square top-left (where the tab stands), 12 elsewhere.
+pub const VIEWS_WIN_RADIUS: f32 = 12.;
+/// The frame's outline while a card is held over it (`.vpanel.vdrop`).
+pub const VIEWS_WIN_DROP: u32 = 0x8A4A3B;
+/// The + and fold buttons on the tab's right: 22 px, radius 6, glyph and hover.
+pub const VIEWS_WIN_BTN: f32 = 22.;
+pub const VIEWS_WIN_BTN_FG: u32 = 0xA9A7A2;
+pub const VIEWS_WIN_BTN_HOVER_BG: u32 = 0x2B2A29;
+/// The tab's label (700 13 px cream).
+pub const VIEWS_WIN_LABEL: u32 = 0xF1E3C8;
+pub const TYPE_VIEWS_WIN_LABEL: f32 = 13.;
+/// The tab leaves this much room on its right for the two buttons.
+pub const VIEWS_WIN_TAB_KEEP: f32 = 66.;
+/// The flash when Add > View finds the window there (`bFlash`: brick 16% fill, 30% ring).
+pub const VIEWS_WIN_FLASH_FILL: u32 = 0xB4473A29;
+pub const VIEWS_WIN_FLASH_RING: u32 = 0xB4473A4D;
+/// Where a dragged card lands (`.bmark`): coral 16% fill, 80% outline, radius 12.
+pub const VIEWS_LANDING_FILL: u32 = 0xE0705A29;
+pub const VIEWS_LANDING_BORDER: u32 = 0xE0705ACC;
+
 #[cfg(test)]
 mod tests {
     use super::*;

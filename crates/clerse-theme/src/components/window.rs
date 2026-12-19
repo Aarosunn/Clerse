@@ -57,8 +57,8 @@ impl HeadLook {
 }
 
 /// Window controls (`-` and the maximise glyph) on the right of the tab row, after `lead` (a
-/// chat's mode pill, artifact `.cwin-ctl`). `fold: false` leaves the `-` out (an expanded window
-/// does not fold, artifact `.cwin.maxed #win-min`).
+/// chat's mode pill, artifact `.cwin-ctl`). `shown`: the `-` and the arrows; an expanded window
+/// does not fold (artifact `.cwin.maxed #win-min`), a loose View card has neither (UX `.vcard`).
 pub(super) fn controls(
     lead: Option<AnyElement>,
     height: f32,
@@ -66,7 +66,7 @@ pub(super) fn controls(
     id: &Option<ElementId>,
     min: &Option<ClickHandler>,
     max: &Option<ClickHandler>,
-    fold: bool,
+    (fold, arrows): (bool, bool),
 ) -> Div {
     let HeadLook {
         glyph: isz,
@@ -103,7 +103,7 @@ pub(super) fn controls(
         .gap(u(gap))
         .children(lead)
         .children(fold.then(|| btn(Icon::Minus, "win-min", min)))
-        .child(btn(Icon::Maximize2, "win-max", max))
+        .children(arrows.then(|| btn(Icon::Maximize2, "win-max", max)))
 }
 
 /// A tab control keeps its press: the window under it would select on it, and a selected tab
@@ -158,6 +158,8 @@ pub struct WindowFrame {
     fill: Option<u32>,
     /// In full screen: no fold control, the canvas colour behind the head row, a deep shadow.
     expanded: bool,
+    /// A loose View card: its chain and x only.
+    loose: bool,
     children: Vec<AnyElement>,
 }
 
@@ -186,11 +188,18 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         tile: false,
         fill: None,
         expanded: false,
+        loose: false,
         children: vec![],
     }
 }
 
 impl WindowFrame {
+    /// A View card loose on the canvas (UX `.vcard`): no minimise and no maximise, only its
+    /// chain and x.
+    pub fn loose(mut self, on: bool) -> Self {
+        self.loose = on;
+        self
+    }
     /// The View look (V010 §4): grey header tab, strip-grey frame fill, code-dark content.
     pub fn viewer(mut self) -> Self {
         self.viewer = true;
@@ -500,7 +509,7 @@ impl RenderOnce for WindowFrame {
                 &self.id,
                 &self.on_min,
                 &self.on_max,
-                !self.expanded,
+                (!self.expanded && !self.loose, !self.loose),
             )
         });
         let close = self.on_close.clone().filter(|_| self.id.is_some());
