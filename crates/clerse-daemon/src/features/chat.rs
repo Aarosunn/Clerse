@@ -181,6 +181,154 @@ pub fn dock_branch(app: &Arc<App>, node_id: NodeId, docked: bool) -> Result<Node
     Ok(node)
 }
 
+/// `branch.promote` (P10): promote one attempt in a `resend_of` group (2+ attempts) to its own
+/// branch without copying any turns. Clears `resend_of` on the promoted attempt (or promotes the
+/// original by handing its slot to the next sibling attempt), marks it as a branch window head,
+/// and re-points any remaining sibling attempts.
+pub fn promote_attempt(app: &Arc<App>, node_id: NodeId) -> Result<Node, RpcError> {
+    let target = app
+        .store
+        .get_node(node_id)
+        .map_err(internal)?
+        .ok_or_else(|| not_found("node", node_id))?;
+    crate::drivers::claude::not_hidden(app, node_id)?;
+    if target.role != Role::User || target.status == NodeStatus::Draft {
+        return Err(bad_request("branch.promote takes a sent user message"));
+    }
+    let sub = app.store.subtree(node_id).map_err(internal)?;
+    if sub.iter().any(|n| n.status == NodeStatus::Streaming) {
+        return Err(RpcError::new(
+            ErrorCode::Busy,
+            "cannot promote an attempt while a turn is running in it",
+        ));
+    }
+
+    // Collect all visible sibling user nodes with the same parent_id.
+    let visible = app
+        .store
+        .list_visible_nodes(target.project_id)
+        .map_err(internal)?;
+    let siblings: Vec<&Node> = visible
+        .iter()
+        .filter(|n| n.parent_id == target.parent_id && n.role == Role::User)
+        .collect();
+    let by_id: std::collections::HashMap<NodeId, &Node> =
+        siblings.iter().map(|n| (n.id, *n)).collect();
+
+    // Resolve the canonical root of `id`'s resend_of chain among visible siblings.
+    let canonical = |mut id: NodeId| -> NodeId {
+        for _ in 0..siblings.len() {
+            let Some(n) = by_id.get(&id) else { break };
+            match n.content.resend_of {
+                Some(prev) if by_id.contains_key(&prev) => id = prev,
+                _ => break,
+            }
+        }
+        id
+    };
+
+    let orig_id = canonical(node_id);
+    let mut group: Vec<NodeId> = siblings
+        .iter()
+        .filter(|n| canonical(n.id) == orig_id)
+        .map(|n| n.id)
+        .collect();
+    group.sort_unstable();
+
+    if group.len() < 2 {
+        return Err(bad_request("this is the message's only attempt"));
+    }
+
+    let mut updated_nodes: Vec<Node> = Vec::new();
+    let promoted = if node_id != orig_id {
+        // Promoting a resend attempt (attempt 2+): re-point any sibling that referenced `node_id`
+        // to `orig_id`, clear `resend_of` on `node_id`, and ensure it is marked as a window head.
+        for &sid in &group {
+            if sid == node_id || sid == orig_id {
+                continue;
+            }
+            if by_id
+                .get(&sid)
+                .is_some_and(|n| n.content.resend_of == Some(node_id))
+                && let Some(n) = app
+                    .store
+                    .patch_visible_node(sid, |n| {
+                        n.content.resend_of = Some(orig_id);
+                        Ok::<(), RpcError>(())
+                    })
+                    .map_err(internal)?
+            {
+                updated_nodes.push(n?);
+            }
+        }
+        let promoted = app
+            .store
+            .patch_visible_node(node_id, |n| {
+                n.content.resend_of = None;
+                Ok::<(), RpcError>(())
+            })
+            .map_err(internal)?
+            .ok_or_else(|| not_found("node", node_id))??;
+        if promoted.parent_id.is_some() {
+            crate::features::mode::ensure_window_head(&app.store, promoted.id)?;
+        }
+        updated_nodes.push(promoted.clone());
+        promoted
+    } else {
+        // Promoting the original attempt (attempt 1): hand its continuation slot to the next
+        // attempt in the group, re-point any remaining attempts to that new original, and mark
+        // `node_id` as a branch window head.
+        let next_orig = *group
+            .iter()
+            .find(|&&id| id != node_id)
+            .expect("group has at least 2 attempts");
+        if target.parent_id.is_some() {
+            crate::features::mode::ensure_window_head(&app.store, node_id)?;
+            crate::features::mode::unmark_window_head(&app.store, next_orig)?;
+        }
+        if let Some(n) = app
+            .store
+            .patch_visible_node(next_orig, |n| {
+                n.content.resend_of = None;
+                Ok::<(), RpcError>(())
+            })
+            .map_err(internal)?
+        {
+            updated_nodes.push(n?);
+        }
+        for &sid in &group {
+            if sid == node_id || sid == next_orig {
+                continue;
+            }
+            if by_id
+                .get(&sid)
+                .is_some_and(|n| n.content.resend_of == Some(node_id))
+                && let Some(n) = app
+                    .store
+                    .patch_visible_node(sid, |n| {
+                        n.content.resend_of = Some(next_orig);
+                        Ok::<(), RpcError>(())
+                    })
+                    .map_err(internal)?
+            {
+                updated_nodes.push(n?);
+            }
+        }
+        let promoted = app
+            .store
+            .get_node(node_id)
+            .map_err(internal)?
+            .ok_or_else(|| not_found("node", node_id))?;
+        updated_nodes.push(promoted.clone());
+        promoted
+    };
+
+    for n in updated_nodes {
+        app.emit(n.project_id, Event::NodeUpdated { node: n });
+    }
+    Ok(promoted)
+}
+
 /// Owner beats agent; `""` clears. An agent's overlong text is cut, an owner's is refused.
 fn set_text(
     slot: &mut Option<String>,

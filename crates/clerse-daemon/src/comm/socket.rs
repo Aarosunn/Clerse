@@ -555,6 +555,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             to_value(node)
         }
         Call::BranchDock { node_id, docked } => to_value(chat::dock_branch(app, node_id, docked)?),
+        Call::BranchPromote { node_id } => to_value(chat::promote_attempt(app, node_id)?),
         Call::TurnSend {
             node_id,
             prompt,

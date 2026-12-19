@@ -7693,3 +7693,83 @@ async fn branch_dock_persists_across_restart_and_emits_node_updated() {
     c.wait_event(|e| matches!(e, Event::NodeUpdated { node } if node.id == b1 && !node.content.docked))
         .await;
 }
+
+#[tokio::test]
+async fn promoting_an_attempt_turns_it_into_a_branch_without_copying_turns() {
+    let mut env = Env::new("resume").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "first").await;
+    let (u2, _a2) = c.turn_with(a1, "second v1", json!({})).await;
+
+    // Sole attempt cannot be promoted.
+    assert_eq!(
+        c.try_call("branch.promote", json!({"node_id": u2}))
+            .await
+            .unwrap_err()
+            .0,
+        "bad_request"
+    );
+
+    // Retry u2 -> attempt 2 (u2_r1), then retry attempt 2 -> attempt 3 (u2_r2).
+    let r1 = c
+        .call("turn.resend", json!({"node_id": u2, "prompt": "second v2"}))
+        .await;
+    let u2_r1 = r1["user_node"]["id"].as_i64().unwrap();
+    let a2_r1 = r1["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a2_r1))
+        .await;
+    // Add a follow-up turn under attempt 2 to verify turns are NOT copied.
+    let (u3_r1, a3_r1) = c.turn_with(a2_r1, "follow up on v2", json!({})).await;
+
+    let r2 = c
+        .call(
+            "turn.resend",
+            json!({"node_id": u2_r1, "prompt": "second v3"}),
+        )
+        .await;
+    let u2_r2 = r2["user_node"]["id"].as_i64().unwrap();
+    let a2_r2 = r2["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a2_r2))
+        .await;
+
+    let count_before = c.nodes(pid).await.len();
+
+    // Promote attempt 2 (u2_r1) to its own branch.
+    let promoted = c.call("branch.promote", json!({"node_id": u2_r1})).await;
+    assert_eq!(promoted["id"], u2_r1);
+    assert_eq!(promoted["parent_id"], a1);
+    assert!(promoted["content"].get("resend_of").is_none(), "{promoted}");
+
+    // Same node count: zero turns copied!
+    let nodes = c.nodes(pid).await;
+    assert_eq!(nodes.len(), count_before, "no turns may be copied");
+    let find = |id: i64| nodes.iter().find(|n| n.id == id).unwrap();
+    assert_eq!(find(u2_r1).content.resend_of, None);
+    assert_eq!(find(a2_r1).parent_id, Some(u2_r1));
+    assert_eq!(find(u3_r1).parent_id, Some(a2_r1));
+    assert_eq!(find(a3_r1).parent_id, Some(u3_r1));
+    // Attempt 1 stays, and attempt 3 (which pointed to u2_r1) now points to u2.
+    assert_eq!(find(u2).content.resend_of, None);
+    assert_eq!(find(u2_r2).content.resend_of, Some(u2));
+
+    // Promoted branch is its own window head (can be docked as a branch).
+    let docked = c
+        .call("branch.dock", json!({"node_id": u2_r1, "docked": true}))
+        .await;
+    assert_eq!(docked["id"], u2_r1);
+    assert_eq!(docked["content"]["docked"], true);
+
+    // Persists across daemon restart.
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    let nodes = c.nodes(pid).await;
+    let find = |id: i64| nodes.iter().find(|n| n.id == id).unwrap();
+    assert_eq!(find(u2_r1).content.resend_of, None);
+    assert_eq!(find(u2_r2).content.resend_of, Some(u2));
+    assert_eq!(
+        c.call("chat.get_mode", json!({"node_id": a3_r1})).await["node_id"],
+        u2_r1
+    );
+}

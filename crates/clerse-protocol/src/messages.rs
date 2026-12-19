@@ -149,6 +149,14 @@ pub enum Call {
     /// `resend_of` attempt; `not_found` for an unknown or deleted node.
     #[serde(rename = "branch.dock")]
     BranchDock { node_id: NodeId, docked: bool },
+    /// → the promoted `Node`. Promotes a retried/edited attempt (`resend_of` group with 2+
+    /// attempts) into its own branch without copying its turns: clears `resend_of` (or swaps a
+    /// sibling into place if promoting the original), marks it as a branch window head, and
+    /// re-points any remaining sibling attempts. Emits `node_updated` for every changed node.
+    /// `bad_request` for a non-user node, draft, or sole attempt; `busy` while a turn streams in
+    /// it; `not_found` for an unknown or deleted node.
+    #[serde(rename = "branch.promote")]
+    BranchPromote { node_id: NodeId },
     /// → [`TurnStarted`]. Fills `node_id` if it is a draft, else adds a user child to it.
     /// Progress arrives as events on `events.subscribe`. One turn per chat (root), at most
     /// `global/max_concurrent_turns` (default 2) across chats; otherwise `busy` (ADR 0008).
@@ -771,5 +779,17 @@ mod tests {
             serde_json::from_value::<crate::NodeContent>(v).unwrap(),
             docked
         );
+    }
+
+    #[test]
+    fn branch_promote_round_trip() {
+        let req: Request = serde_json::from_value(json!({
+            "id": 33,
+            "method": "branch.promote",
+            "params": {"node_id": 15}
+        }))
+        .unwrap();
+        assert_eq!(req.call, Call::BranchPromote { node_id: 15 });
+        assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
     }
 }
