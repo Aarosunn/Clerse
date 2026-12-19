@@ -281,9 +281,7 @@ impl ThreadWindow {
         let margin = frame.view * OVERDRAW;
         let block_gap = size * MD_BLOCK_GAP * k;
 
-        let last = items.len().saturating_sub(1);
-        let draw =
-            |i: usize, md: Option<MdSpan>| self.item(i, &items[i], big, column, i == last, md);
+        let draw = |i: usize, md: Option<MdSpan>| self.item(items, i, big, column, md);
         let blanks = (plan.parts.iter()).any(|p| matches!(p, Part::Blank(..)));
         let rows: Vec<AnyElement> = (plan.parts.iter().enumerate())
             .map(|(child, part)| match part {

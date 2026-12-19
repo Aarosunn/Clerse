@@ -825,6 +825,9 @@ pub const MSG_ACTION: f32 = 26.;
 pub const MSG_ACTION_GAP: f32 = 2.;
 pub const MSG_ACTION_ICON: f32 = 14.;
 pub const MSG_ACTIONS_DROP: f32 = 2.;
+/// Extra room over a tool line that follows reply text, so the reply's action row does not sit on
+/// it and read as the line's own (`.prose + .tgroup { margin-top: 14px }`).
+pub const TOOL_AFTER_REPLY_ROOM: f32 = 14.;
 pub const MSG_ACTIONS_HIDE_MS: u64 = 260;
 /// Room under a message of yours for those buttons and the attempts pill (`.cwin .bubble
 /// { margin-bottom: 12px }`), on top of the gap between messages.
