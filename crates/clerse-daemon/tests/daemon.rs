@@ -405,6 +405,30 @@ async fn projects_start_empty_and_add_is_idempotent() {
     assert_eq!(missing.unwrap_err().0, "bad_request");
 }
 
+/// A new workspace is announced, also to a connection that has subscribed to none (a Hub with no
+/// canvas open); adding its folder again is not.
+#[tokio::test]
+async fn a_new_project_is_announced_to_every_connection_once() {
+    let env = Env::new("allow").await;
+    let mut hub = env.client().await;
+    hub.call("project.list", json!({})).await;
+    let mut other = env.client().await;
+    let first = other.call("project.add", json!({"path": env.proj()})).await;
+    let ev = hub
+        .wait_event(|e| matches!(e, Event::ProjectUpdated { .. }))
+        .await;
+    assert!(matches!(ev, Event::ProjectUpdated { project } if json!(project) == first));
+    // Again, then a second folder: the next announcement is the second folder's.
+    other.call("project.add", json!({"path": env.proj()})).await;
+    let second = other
+        .call("project.add", json!({"path": env.dir.path()}))
+        .await;
+    let ev = hub
+        .wait_event(|e| matches!(e, Event::ProjectUpdated { .. }))
+        .await;
+    assert!(matches!(ev, Event::ProjectUpdated { project } if json!(project) == second));
+}
+
 #[tokio::test]
 async fn turn_streams_deltas_and_persists_done_node() {
     let env = Env::new("allow").await;
@@ -2794,8 +2818,8 @@ async fn project_update_many_answers_each_and_announces_only_the_changed() {
     }
     let (b, d) = (ids[0], ids[1]);
     let work = c.call("collection.add", json!({"name": "Work"})).await["id"].clone();
-    // (The add's own list change comes first.)
-    assert_eq!(updated_until_list_change(&mut c).await, Vec::<i64>::new());
+    // (The three new workspaces and the collection's own list change come first.)
+    assert_eq!(updated_until_list_change(&mut c).await, [a, b, d]);
     let done = c
         .call(
             "project.update_many",
@@ -3007,6 +3031,9 @@ async fn deleting_a_collection_moves_its_workspaces_to_the_inbox_and_restore_mov
         .as_i64()
         .unwrap();
     let school = c.call("collection.add", json!({"name": "School"})).await["id"].clone();
+    // (The two new workspaces and each collection's own list change come first.)
+    assert_eq!(updated_until_list_change(&mut c).await, [a, b]);
+    assert!(updated_until_list_change(&mut c).await.is_empty());
     for pid in [a, b] {
         let p = c
             .call(

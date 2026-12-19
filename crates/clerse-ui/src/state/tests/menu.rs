@@ -1397,3 +1397,19 @@ fn what_the_hub_does_not_undo_leaves_its_stack_alone() {
     m.on_response(&again[0], Ok(serde_json::to_value(&b).unwrap()));
     assert!(!m.undo.can_undo(Surface::Hub) && !m.undo.can_redo(Surface::Hub));
 }
+
+/// A canvas another socket client adds while the Hub is open (`project_updated` for an id the
+/// UI has not listed) is in the Hub's list at once.
+#[test]
+fn a_project_added_elsewhere_appears_in_the_open_hub() {
+    let mut m = menu_model();
+    let listed = |m: &Model| {
+        let home = crate::hub::live::scene(&m.menu_live(0), &m.menu);
+        format!("{:?}", home.screen.unwrap()).contains("elsewhere")
+    };
+    assert!(!listed(&m));
+    m.apply(Event::ProjectUpdated {
+        project: project(3, "elsewhere"),
+    });
+    assert!(listed(&m));
+}

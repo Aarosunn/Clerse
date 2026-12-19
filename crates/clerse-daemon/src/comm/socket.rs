@@ -174,8 +174,8 @@ async fn read_line(rd: &mut BufReader<tokio::net::unix::OwnedReadHalf>, buf: &mu
 }
 
 /// What one connection receives. It listens from the moment it connects, for the events about no
-/// one workspace ([`NO_PROJECT`], e.g. `collections_updated`: a Hub with no workspace open still
-/// needs them); `events.subscribe` adds a workspace (see [`forwards`]).
+/// one workspace ([`NO_PROJECT`]: the lists a Hub with no workspace open still needs, e.g.
+/// `project_updated`, `collections_updated`); `events.subscribe` adds a workspace (see [`forwards`]).
 struct Sub {
     project: Option<ProjectId>,
     /// `None` once the channel closed (the daemon is going away).
@@ -184,16 +184,14 @@ struct Sub {
 
 /// Whether a connection subscribed to `want` (if any) gets an event tagged `pid`. Permission
 /// events go to every subscribed client: a user viewing project B must be able to approve a tool
-/// for a turn running in A. So do workspace changes: every window lists all workspaces.
+/// for a turn running in A.
 fn forwards(want: Option<ProjectId>, pid: ProjectId, ev: &Event) -> bool {
     pid == NO_PROJECT
         || want.is_some_and(|want| {
             pid == want
                 || matches!(
                     ev,
-                    Event::ControlRequest(_)
-                        | Event::PermissionResolved { .. }
-                        | Event::ProjectUpdated { .. }
+                    Event::ControlRequest(_) | Event::PermissionResolved { .. }
                 )
         })
 }
@@ -498,21 +496,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| path.to_owned());
-            let p = match collection_id {
-                // The Hub's New: a new workspace lands in the collection it views (H8a).
-                Some(c) => store
-                    .add_project_in(path, &name, c)
-                    .map_err(internal)?
-                    .map_err(collections::refused)?,
-                None => store.add_project(path, &name).map_err(internal)?,
-            };
-            // Adding an archived workspace again brings it back to the top of Recent (picking
-            // its folder restores it, menu.js; formerly trashed ones are archived since
-            // migration 0017).
-            if p.state == clerse_protocol::ItemState::Archived {
-                return to_value(chat::restore(app, p.id)?);
-            }
-            to_value(p)
+            to_value(chat::add_project(app, path, &name, collection_id)?)
         }
         Call::PlanGet { node_id } => {
             store
@@ -856,19 +840,11 @@ mod tests {
     #[test]
     fn a_no_project_event_reaches_every_connection_and_nothing_else_an_unsubscribed_one() {
         let any = Event::NodeDeleted { node_id: 1 };
-        let ws = Event::ProjectUpdated {
-            project: Default::default(),
-        };
         assert!(forwards(None, NO_PROJECT, &any));
         assert!(forwards(Some(5), NO_PROJECT, &any));
         assert!(!forwards(None, 5, &any));
-        assert!(!forwards(None, 5, &ws));
         assert!(forwards(Some(5), 5, &any));
         assert!(!forwards(Some(5), 6, &any));
-        assert!(
-            forwards(Some(5), 6, &ws),
-            "workspace changes reach every subscriber"
-        );
     }
 
     #[tokio::test]

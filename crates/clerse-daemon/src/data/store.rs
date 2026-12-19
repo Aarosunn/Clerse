@@ -237,6 +237,17 @@ impl Store {
         )
     }
 
+    /// The workspace of folder `path` (canonical), if it has one.
+    pub fn project_at(&self, path: &str) -> DbResult<Option<Project>> {
+        self.db()
+            .query_row(
+                &format!("SELECT {PROJECT_COLS} FROM projects WHERE path = ?1"),
+                [path],
+                project_from_row,
+            )
+            .optional()
+    }
+
     // ---------- nodes ----------
 
     pub fn insert_node(

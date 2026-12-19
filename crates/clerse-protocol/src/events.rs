@@ -81,9 +81,9 @@ pub enum Event {
     AsideUpdated {
         aside: Aside,
     },
-    /// A workspace changed (`project.update`, or a collection it was in was deleted or restored).
-    /// Sent to every connection, like permission events, because every window lists all
-    /// workspaces.
+    /// A workspace was added (`project.add` of a new folder) or changed (`project.update`, a
+    /// restore, or a collection it was in was deleted or restored). Sent to every connection,
+    /// subscribed or not, because every window lists all workspaces.
     ProjectUpdated {
         project: Project,
     },
