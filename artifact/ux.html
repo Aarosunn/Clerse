@@ -1274,15 +1274,16 @@
   .play #win.insec .ctab > b, .play #win.insec .ctab > span { display: none; }
   .play #win.insec .ctab::after { content: "Chat"; position: relative; }
   .play .cwin.insec .cwin-ctl { position: static; display: flex; align-items: center; gap: 12px; padding: 0 8px 4px; background: none; border: 0; box-shadow: none; opacity: 1; pointer-events: auto; }
-  .play .tview.insec .vhead > .ctab { display: none; }   /* Views have no folder tab: only tiling */
-  .play .tview.insec .vhead { position: absolute; top: 6px; right: 8px; left: auto; z-index: 6; width: auto; min-height: 0; padding: 0; background: none; border: 0; opacity: 0; pointer-events: none; transition: opacity .15s; cursor: default; }
-  .play .tview.insec:is(:hover, :focus-within) .vhead { opacity: 1; pointer-events: auto; }
-  .play .tview.insec .tv-body { border-radius: 12px; }
-  .play .tview.insec .tf-t:not(.on) { display: none; }   /* a View in a section is one file: its header, no tabs to switch */
-  .play .tview.insec .tf-t { pointer-events: none; cursor: default; }
-  .play .tview.insec .tf-head { flex: none; min-width: 0; } .play .tview.insec .tf-tabs { flex: 1 1 auto; min-width: 0; }   /* grow sideways only: the header must not grow tall */
-  .play .tview.insec .tf-t.on { flex: 1 1 auto; margin-right: 0; max-width: calc(100% - 30px); }   /* the file header runs as far right as it can */
-  .play .tview.insec .tf-tx, .play .tview.insec .tf-pin, .play .tview.insec .tf-all { display: none; }
+  /* .vcard (2026-12-18): a loose View floating outside the section looks like the same card, so the look rules below read :is(.insec, .vcard) */
+  .play .tview:is(.insec, .vcard) .vhead > .ctab { display: none; }   /* Views have no folder tab: only tiling */
+  .play .tview:is(.insec, .vcard) .vhead { position: absolute; top: 6px; right: 8px; left: auto; z-index: 6; width: auto; min-height: 0; padding: 0; background: none; border: 0; opacity: 0; pointer-events: none; transition: opacity .15s; cursor: default; }
+  .play .tview:is(.insec, .vcard):is(:hover, :focus-within) .vhead { opacity: 1; pointer-events: auto; }
+  .play .tview:is(.insec, .vcard) .tv-body { border-radius: 12px; }
+  .play .tview:is(.insec, .vcard) .tf-t:not(.on) { display: none; }   /* a View in a section is one file: its header, no tabs to switch */
+  .play .tview:is(.insec, .vcard) .tf-t { pointer-events: none; cursor: default; }
+  .play .tview:is(.insec, .vcard) .tf-head { flex: none; min-width: 0; } .play .tview:is(.insec, .vcard) .tf-tabs { flex: 1 1 auto; min-width: 0; }   /* grow sideways only: the header must not grow tall */
+  .play .tview:is(.insec, .vcard) .tf-t.on { flex: 1 1 auto; margin-right: 0; max-width: calc(100% - 30px); }   /* the file header runs as far right as it can */
+  .play .tview:is(.insec, .vcard) :is(.tf-tx, .tf-pin, .tf-all) { display: none; }
   .play .insec .rs { display: none !important; }   /* windows are not resizable: only the section is */
   .play .bwin.insec .ctab { flex: 1 1 auto; min-width: 0; max-width: none; height: 26px; font-size: 13px; padding: 0 44px 0 12px; }   /* the tab runs right up to the controls; its tail is drawn to the real width by fitTab */
   /* a branch is the chat component (.cwin): the same head (auto pill, fold, expand), body and composer */
@@ -1300,10 +1301,10 @@
   /* a branch is the chat: same tab ("Branch", fixed text, no rename), same composer look */
   .play .bwin.insec .ctab > b, .play .bwin.insec .ctab > .bw-pen, .play .bwin.insec .ctab > .bw-meta, .play .bwin.insec .ctab > .bw-warn { display: none !important; }
   .play .bwin.insec .ctab::after { content: "Branch"; position: relative; }
-  .play .insec .tf-t { border-top-left-radius: 6px; }   /* top-left: a little round, still straighter than the other corners */
+  .play :is(.insec, .vcard) .tf-t { border-top-left-radius: 6px; }   /* top-left: a little round, still straighter than the other corners */
   .play .bwin.insec .ctab { pointer-events: none; font-weight: 700; letter-spacing: -.005em; }
   .play .bwin.insec .bw-msgs { padding-bottom: 30px; }   /* last lines clear the branch label over the composer, as in the chat */
-  .play .tview.insec .vctl { padding: 0 4px 3px; gap: 2px; }
+  .play .tview:is(.insec, .vcard) .vctl { padding: 0 4px 3px; gap: 2px; }
   .play .bwin.insec .bw-ctl { display: flex; align-items: center; gap: 12px; padding: 0 8px 4px; }   /* the chat's control row */
   .play ::-webkit-scrollbar { width: 9px; height: 9px; } .play ::-webkit-scrollbar-track, .play ::-webkit-scrollbar-corner { background: transparent; } .play ::-webkit-scrollbar-button { display: none; }
   .play ::-webkit-scrollbar-thumb { background: transparent; border: 2px solid transparent; background-clip: padding-box; border-radius: 6px; } .play [data-sc]::-webkit-scrollbar-thumb { background: rgba(236, 235, 231, .26); background-clip: padding-box; }   /* bars show only while scrolling (data-sc is set by the scroll listener) */   /* slim floating bars inside the windows (Views, code) */
@@ -4930,7 +4931,7 @@
     const q = S.vlay, out = new Map(); tLay(sim, q.x, q.y, q.w, q.h, VM, out, []); return { sim, r: out.get(v) }; };
   const showMark = sp => { const r = sp && sp.r; vmark.hidden = true; vpanel.classList.toggle("vdrop", !!sp); bmark.style.display = r ? "block" : "none"; if (r) Object.assign(bmark.style, { left: r.x + "px", top: r.y + "px", width: r.w + "px", height: r.h + "px" }); };   /* the same see-through preview box as for tiles: no bar */
   const cardOrder = (v, i) => { const others = tOpenViews().filter(o => o !== v); vws.splice(vws.indexOf(v), 1); vws.splice(i < others.length ? vws.indexOf(others[i]) : others.length ? vws.indexOf(others.at(-1)) + 1 : vws.length, 0, v); };
-  const setLoose = (v, on) => { v.loose = on; v.linked = !on; v.to = on ? null : C; v.fromChat = !on; v.line.classList.toggle("on", !on); v.el.querySelector(".tv-link").setAttribute("aria-pressed", String(!on));
+  const setLoose = (v, on) => { v.loose = on; v.el.classList.toggle("vcard", on);   /* vcard: a loose View keeps the card look outside the section */ v.linked = !on; v.to = on ? null : C; v.fromChat = !on; v.line.classList.toggle("on", !on); v.el.querySelector(".tv-link").setAttribute("aria-pressed", String(!on));
     if (on) { v.slot = null; v.max = false; v.free = true; v.el.classList.remove("insec", "tiled", "vmax", "pfold"); v.line.classList.remove("insec-line"); } };
   const cardOut = (v, at) => {   /* out of the section: a floating View of a comfortable size where it was dropped */
     const r = vwRect(v); setLoose(v, true); vwPut(v, { x: at ? at.x : r.x, y: at ? at.y : r.y, w: at && at.w || Math.max(r.w, 420), h: at && at.h || Math.max(r.h, 300) }); glideTo(tileNow); vwLink(); needRelax = true; };
@@ -4947,17 +4948,20 @@
         undoStep(`move View ${vwName(v)}`, () => go(L0), () => go(L1)); say(`View ${vwName(v)} moved (u undoes)`); }
       else glideTo(tileNow); };   /* dropped on nothing: back to its tile */
     h.addEventListener("pointermove", mv); h.addEventListener("pointerup", up); h.addEventListener("pointercancel", up); };
-  const looseWatch = v => {   /* a loose View moves by its own head drag; this only watches for a drop on the Views window */
-    let moved = false; const r0 = vwRect(v), n0 = UNDO.st.length, mv = e => { moved = true; showMark(dropSpot(v, e.clientX, e.clientY)); };
-    const up = e => { removeEventListener("pointermove", mv, true); removeEventListener("pointerup", up); removeEventListener("pointercancel", up); showMark(null);
-      const sp = moved && v.loose && e.type === "pointerup" && vws.includes(v) ? dropSpot(v, e.clientX, e.clientY) : null; if (!sp) return;
-      if (UNDO.st.length === n0 + 1 && UNDO.st[n0].t.startsWith("move View")) UNDO.st.pop();   /* its own head drag logged a move: the drop-in replaces it, so one u puts the View back where it floated */
-      cardIn(v, sp.sim); const t1 = tCopy(C.sect.vtree), has = () => vws.includes(v); undoStep(`tile View ${vwName(v)}`, () => { if (!has()) return false; cardOut(v, r0); }, () => { if (!has()) return false; cardIn(v, t1); });
-      say(`View ${vwName(v)} tiled in the Views window again (u undoes)`); };
-    addEventListener("pointermove", mv, true); addEventListener("pointerup", up); addEventListener("pointercancel", up); };
+  const looseDrag = (v, ev) => {   /* a loose card drags by its file header, like a tiled one. Dropped anywhere on the Views window it tiles (the landing box shows where); anywhere else it stays floating there. One undo step either way. */
+    const el = v.el, h = ev.target.closest(".tf-head, .vhead"), sx = ev.clientX, sy = ev.clientY, r0 = vwRect(v), has = () => vws.includes(v); let on = false; h.setPointerCapture(ev.pointerId);
+    const mv = e => { if (!on) { if (Math.hypot(e.clientX - sx, e.clientY - sy) < 5) return; on = true; glStop(); vw = v; el.classList.add("dragging", "cdrag"); }   /* a press that does not move is a click */
+      el.style.left = r0.x + (e.clientX - sx) / zoom + "px"; el.style.top = r0.y + (e.clientY - sy) / zoom + "px"; showMark(dropSpot(v, e.clientX, e.clientY)); vwLink(); };
+    const up = e => { h.removeEventListener("pointermove", mv); h.removeEventListener("pointerup", up); h.removeEventListener("pointercancel", up); if (!on) return;
+      el.classList.remove("dragging", "cdrag"); showMark(null); const sp = e.type === "pointerup" && v.loose && has() ? dropSpot(v, e.clientX, e.clientY) : null;
+      if (sp) { cardIn(v, sp.sim); const t1 = tCopy(C.sect.vtree); undoStep(`tile View ${vwName(v)}`, () => { if (!has()) return false; cardOut(v, r0); }, () => { if (!has()) return false; cardIn(v, t1); });
+        say(`View ${vwName(v)} tiled in the Views window (u undoes)`); return; }
+      const to = vwRect(v), put = r => { if (!has() || !v.loose) return false; vwPut(v, r); vwLink(); }; v.sized = true; needRelax = true;
+      UNDO.push(`move View ${vwName(v)}`, () => put(r0), () => put(to)); };
+    h.addEventListener("pointermove", mv); h.addEventListener("pointerup", up); h.addEventListener("pointercancel", up); };
   cam.addEventListener("pointerdown", ev => { if (ev.button !== 0 || !ev.target.closest) return; const el = ev.target.closest(".tview"), v = el && vws.find(o => o.el === el); if (!v || v.min || ev.target.closest("button, .tp-body, .rs, .cpop")) return;
     if (el.classList.contains("insec")) { if (!ev.target.closest(".tf-head, .vhead")) return; ev.preventDefault(); ev.stopPropagation(); cardDrag(v, ev); }   /* capture phase: the old head drag (free tiles) never starts inside a section */
-    else if (v.loose && ev.target.closest(".vhead")) looseWatch(v); }, true);
+    else if (v.loose && el.classList.contains("vcard") && ev.target.closest(".tf-head, .vhead")) { ev.preventDefault(); ev.stopPropagation(); looseDrag(v, ev); } }, true);   /* capture: neither the old head drag nor the tab tear starts on a loose card */
   /* ---- Batch 2, message actions. Hover a message: a small row under it. Yours = retry, edit, copy, branch (the chat's old row plus branch).
      A reply = copy, hide, edit, branch. Hide folds the reply to one line (click it to open). Edit changes only what is DISPLAYED: Claude still has
      the original until a compact or a new session, so the original is kept, the reply is marked "edited" and a toggle shows either. ---- */
@@ -5159,7 +5163,7 @@
     const cand = [[0, 0]]; for (let d = 1; d <= 8; d++) cand.push([d, 0], [-d, 0], [0, d], [0, -d], [d, d], [-d, d], [d, -d], [-d, -d]);   /* half-View steps outward from the centre: the nearest clear spot wins */
     const seen = (x, y) => x * zoom + panX >= 0 && (x + s.w) * zoom + panX <= r.width && y * zoom + panY >= 0 && (y + s.h) * zoom + panY <= r.height;   /* on screen */
     const [i, j] = cand.find(([a, b]) => !hit(x + a * s.w / 2, y + b * s.h / 2) && seen(x + a * s.w / 2, y + b * s.h / 2)) || [0, 0]; x += i * s.w / 2; y += j * s.h / 2;   /* ponytail: rough rings, none clear = the centre; other chats' free Views not checked */
-    vwMake({ x, y, added: true }).loose = true;
+    vwMake({ x, y, added: true }).loose = true; vw.el.classList.add("vcard");   /* the card look, and it drags onto the Views window to tile */
     const tab = k === "note" ? { kind: "note", name: "note", title: "note " + ++noteSeq, text: "", focus: true }
       : { kind: "empty", want: k, name: k === "image" ? "image" : "file", title: `empty ${k} ${++blankSeq}` };
     vw.tabs.push(tab); vwShow(0, 0); vwLink(); say(`added ${k} as a free View, not linked: its chain links it to the closest chat`);
@@ -5955,19 +5959,20 @@ seg.addEventListener('click',function(e){var b=e.target.closest('button');if(b)s
   .play .tfloat.tview .tf-t.on { --tb: #1F1D1C; }
   /* Views window (UX): near-black panel; the cards' buttons always show on the card's own background, right of the file tab; no + and no x; the selected card is lit on its body */
   .play .psection .vpanel { background: #131110; }
-  .play .tview.insec .vhead { top: 8px; right: 8px; height: 30px; align-items: center; opacity: 1; pointer-events: auto; }
-  .play .tview.insec .vctl { padding: 0; gap: 2px; }
+  .play .tview:is(.insec, .vcard) .vhead { top: 8px; right: 8px; height: 30px; align-items: center; opacity: 1; pointer-events: auto; }
+  .play .tview:is(.insec, .vcard) .vctl { padding: 0; gap: 2px; }
   .play .tview.insec .tv-add, .play .tview.insec .tv-x, .play .bwin .bw-del { display: none; }
-  .play .tview.insec .tf-t.on { max-width: calc(100% - 80px); }   /* the tail ends 16px before the chain button */
-  .play .tview.insec .vbody { background: none; border: 0; }
-  .play .tview.insec .vbody .tf-head { background: none; padding: 0; margin-bottom: 0; position: relative; z-index: 2; }
-  .play .tview.insec .tf-t.on { height: 28px; box-shadow: none; top: -2px; background: #262422; --tb: #262422; color: #8D8A85; font-weight: 500; }   /* shorter and grey, like a chat or branch window's resting file header */
-  .play .tview.insec .tf-tabs { height: 30px; } .play .tview.insec .vbody .tf-head { height: 28px; }   /* no dead strip above the file header: rows of cards sit 8px apart, like the columns */
-  .play .tview.insec .vhead { top: -1px; }
-  .play .tview.insec .tp-body { overscroll-behavior: contain; }
-  .play .tview.insec .tf-head::after { content: ""; position: absolute; left: 0; right: 12px; bottom: -2px; height: 2px; background: var(--hairline); z-index: 9; pointer-events: none; }   /* the box's top line is drawn over the header edge: scrolled text could show through it */   /* the card scrolls itself; at its end the wheel no longer scrolls the chat behind it */   /* the tab has no outline: the box's top border runs between it and the body */
-  .play .tview.insec .tf-t.on .tf-cedge { stroke: none; }
-  .play .tfloat.tview.insec .vbody .tp-body { border: 2px solid var(--hairline); border-radius: 0 12px 12px 12px; }   /* the box starts under the file header, like the chat and branch windows; beside the tab the panel shows through */
+  .play .tview.vcard .tv-add, .play .tview.vcard .tv-min { display: none; }   /* a loose card: chain and close. No minimise: it is not in the Views list that would bring it back */
+  .play .tview:is(.insec, .vcard) .tf-t.on { max-width: calc(100% - 80px); }   /* the tail ends 16px before the chain button */
+  .play .tview:is(.insec, .vcard) .vbody { background: none; border: 0; }
+  .play .tview:is(.insec, .vcard) .vbody .tf-head { background: none; padding: 0; margin-bottom: 0; position: relative; z-index: 2; }
+  .play .tview:is(.insec, .vcard) .tf-t.on { height: 28px; box-shadow: none; top: -2px; background: #262422; --tb: #262422; color: #8D8A85; font-weight: 500; }   /* shorter and grey, like a chat or branch window's resting file header */
+  .play .tview:is(.insec, .vcard) .tf-tabs { height: 30px; } .play .tview:is(.insec, .vcard) .vbody .tf-head { height: 28px; }   /* no dead strip above the file header: rows of cards sit 8px apart, like the columns */
+  .play .tview:is(.insec, .vcard) .vhead { top: -1px; }
+  .play .tview:is(.insec, .vcard) .tp-body { overscroll-behavior: contain; }
+  .play .tview:is(.insec, .vcard) .tf-head::after { content: ""; position: absolute; left: 0; right: 12px; bottom: -2px; height: 2px; background: var(--hairline); z-index: 9; pointer-events: none; }   /* the box's top line is drawn over the header edge: scrolled text could show through it */   /* the card scrolls itself; at its end the wheel no longer scrolls the chat behind it */   /* the tab has no outline: the box's top border runs between it and the body */
+  .play .tview:is(.insec, .vcard) .tf-t.on .tf-cedge { stroke: none; }
+  .play .tfloat.tview:is(.insec, .vcard) .vbody .tp-body { border: 2px solid var(--hairline); border-radius: 0 12px 12px 12px; }   /* the box starts under the file header, like the chat and branch windows; beside the tab the panel shows through */
   .play .tview .tv-link .ul { display: none !important; }
   .play .tview .tv-link[aria-pressed="true"]:is(:hover, .hov) svg:not(.ul) { display: block; }   /* no swap to the broken chain while linking is off: hover keeps the same chain */
   .play .vctl .tv-link[aria-pressed="true"]:is(:hover, .hov) { color: #D9A592; }
@@ -6017,7 +6022,7 @@ seg.addEventListener('click',function(e){var b=e.target.closest('button');if(b)s
   .play .bwin.insec .ctab[data-name]::after { content: attr(data-name); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .play .vmark { position: absolute; z-index: 8; width: 3px; border-radius: 2px; background: var(--brick); box-shadow: 0 0 8px rgba(180, 71, 58, .6); pointer-events: none; } .play .vmark[hidden] { display: none; }
   .play .psection .vpanel { transition: border-color .15s; } .play .psection .vpanel.vdrop { border-color: #8A4A3B; }
-  .play .tview.insec .tf-head, .play .tview.insec .vhead { cursor: grab; }
+  .play .tview:is(.insec, .vcard) :is(.tf-head, .vhead) { cursor: grab; }
   .play .tview.cdrag { z-index: 9 !important; opacity: .94; filter: drop-shadow(0 14px 22px rgba(0, 0, 0, .55)); } .play .tview.cdrag .tf-head, .play .tview.cdrag .vhead { cursor: grabbing; }
   .play .tview.cdrag.cout { opacity: 1; filter: drop-shadow(0 18px 30px rgba(0, 0, 0, .7)); }
   .play .tview.pfold, .play .tview.insec.vmin { visibility: hidden !important; pointer-events: none !important; }   /* a minimised card is gone from the Views window; the Views list (left radial) brings it back */

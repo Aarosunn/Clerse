@@ -172,9 +172,13 @@ const dnd = async page => {
   const s1 = await st();
   { const a = await head(0), s = await page.locator(".psection").boundingBox(), vp = page.viewportSize(); await page.mouse.move(a.x, a.y); await page.mouse.down(); await slow(a.x, a.y, Math.min(vp.width - 20, s.x + s.width + 70), s.y + s.height * 0.55); await page.mouse.up(); await still();
     const s2 = await st(); add("card dropped outside the section floats loose; the rest re-tile", s2.loose === 1 && s2.order.length === s1.order.length - 1 && s2.inside && s2.tab === "Views · " + (s1.order.length - 1), s2);
-    const pressed = await page.locator(".tview:not(.insec) .tv-link").first().getAttribute("aria-pressed"); add("the loose View is unlinked", pressed === "false", pressed); }
-  /* back in: drag the loose View's head onto the Views window */
-  { const b = await page.locator(".tview:not(.insec) .vhead").first().boundingBox(), p = await page.locator(".vpanel").boundingBox(), x0 = b.x + 30, y0 = b.y + b.height / 2; await page.mouse.move(x0, y0); await page.mouse.down(); await slow(x0, y0, p.x + 40, p.y + 40);
+    const pressed = await page.locator(".tview:not(.insec) .tv-link").first().getAttribute("aria-pressed"); add("the loose View is unlinked", pressed === "false", pressed);
+    /* batch 3 (2026-12-18): a loose View looks like a card: the grey 28px file header, the box under it, no folder tab; its buttons are chain and close */
+    const look = await page.evaluate(() => { const v = [...document.querySelectorAll(".tview:not(.insec)")].find(e => e.offsetWidth), cs = e => getComputedStyle(e), R = e => e.getBoundingClientRect(), t = v.querySelector(".tf-t.on"), body = v.querySelector(".tp-body"), hd = v.querySelector(".tf-head"), z = R(v).width / v.offsetWidth;
+      return { h: t.offsetHeight, bg: cs(t).backgroundColor, folder: cs(v.querySelector(".vhead > .ctab")).display, btns: [...v.querySelectorAll(".vctl button")].filter(b => cs(b).display !== "none" && b.offsetWidth).map(b => b.className).join(), border: cs(body).borderTopWidth, seam: Math.round((R(body).top - R(hd).bottom) / z), top: Math.round((R(t).top - R(v).top) / z), frame: cs(v.querySelector(".vbody")).borderTopWidth }; });
+    add("the loose View looks like a card: grey 28px file header, box under it, no folder tab, chain and close only", Math.abs(look.h - 28) < 1 && look.bg === "rgb(38, 36, 34)" && look.folder === "none" && look.btns === "tv-link,tv-x" && look.border === "2px" && Math.abs(look.seam) <= 3 && Math.abs(look.top) <= 3 && look.frame === "0px", look); }
+  /* back in: drag the loose View by its file header onto the Views window */
+  { const b = await page.locator(".tview:not(.insec) .tf-head").first().boundingBox(), p = await page.locator(".vpanel").boundingBox(), x0 = b.x + 30, y0 = b.y + b.height / 2; await page.mouse.move(x0, y0); await page.mouse.down(); await slow(x0, y0, p.x + 40, p.y + 40);
     const mid = await st(); await page.mouse.up(); await still(); const s3 = await st();
     add("loose View over the Views window shows the landing box", mid.mark && !mid.bar, [mid.mark, mid.bar]);
     add("loose View dropped on the Views window tiles again", s3.loose === 0 && s3.order.length === s1.order.length && s3.inside && !s3.mark && s3.tab === "Views · " + s1.order.length, s3); }
@@ -183,6 +187,12 @@ const dnd = async page => {
     const b = await st(); add("chat tab drag does not pull the chat out of its section", b.chatDx === a.chatDx && b.chatDy === a.chatDy, [a.chatDx, a.chatDy, b.chatDx, b.chatDy]);
     const g = await page.locator(".psection > span").first().boundingBox(); await page.mouse.move(g.x + 20, g.y + g.height / 2); await page.mouse.down(); await slow(g.x + 20, g.y + g.height / 2, g.x + 60, g.y + g.height / 2 + 30); await page.mouse.up(); await still();
     const c = await st(); add("section tab drag moves the section with its chat", (c.secX !== b.secX || c.secY !== b.secY) && c.chatDx === b.chatDx && c.chatDy === b.chatDy && c.inside, [b.secX, b.secY, c.secX, c.secY]); }
+  /* batch 3 (2026-12-18): everything dragged onto the Views window tiles, also a View made from the Add menu (free, never in the section before) */
+  { const a = await st(); await page.evaluate(() => window.__chats.cur.addView("note")); await still(); const m = await st();
+    const hb = await page.locator(".tview.vcard .tf-head").first().boundingBox(), p = await page.locator(".vpanel").boundingBox(), x0 = hb.x + 30, y0 = hb.y + hb.height / 2;
+    await page.mouse.move(x0, y0); await page.mouse.down(); await slow(x0, y0, p.x + p.width * 0.25, p.y + p.height * 0.3);   /* over a card, not the gutter between them */ await page.mouse.up(); await still(); const z = await st();
+    add("a View from the Add menu floats as a card, and dragged onto the Views window it tiles", m.loose === 1 && z.loose === 0 && z.order.length === a.order.length + 1 && z.inside && z.tab === "Views · " + (a.order.length + 1), [a.order.length, m.loose, z.loose, z.order.length, z.inside, z.tab]);   /* the landing box is asserted in the pull-out and back check above */
+    await page.evaluate(() => document.activeElement && document.activeElement.blur());   /* the new note has the caret: u would be typed into it */ await page.keyboard.press("u"); await still(); const y = await st(); add("u floats it again", y.loose === 1 && y.order.length === a.order.length, [y.loose, y.order.length]); }
   return out;
 };
 
@@ -326,7 +336,7 @@ const renameUndo = async page => {
   { const p = await head(0), s = await page.locator(".psection").boundingBox(), vp = page.viewportSize(); await page.mouse.move(p.x, p.y); await page.mouse.down(); await slow(p.x, p.y, Math.min(vp.width - 20, s.x + s.width + 70), s.y + s.height * 0.55); await page.mouse.up(); await still();
     const o1 = await L(); await u(); const o2 = await L(); add("undo pulling a card out: it tiles again at its old place", o1.loose === 1 && o2.loose === 0 && same(s0, o2, ["cards"]), [o1.loose, o2.cards]);
     await redo(); const o3 = await L();
-    const hb = await page.locator(".tview:not(.insec) .vhead").first().boundingBox(), pb = await page.locator(".vpanel").boundingBox(); await page.mouse.move(hb.x + 30, hb.y + hb.height / 2); await page.mouse.down(); await slow(hb.x + 30, hb.y + hb.height / 2, pb.x + 40, pb.y + 40); await page.mouse.up(); await still();
+    const hb = await page.locator(".tview:not(.insec) .tf-head").first().boundingBox(), pb = await page.locator(".vpanel").boundingBox(); await page.mouse.move(hb.x + 30, hb.y + hb.height / 2); await page.mouse.down(); await slow(hb.x + 30, hb.y + hb.height / 2, pb.x + 40, pb.y + 40); await page.mouse.up(); await still();
     const o4 = await L(); await u(); const o5 = await L(); add("redo the pull-out, drop it back in, one u floats it again", o3.loose === 1 && o4.loose === 0 && o5.loose === 1 && o5.undo === o3.undo, [o3.loose, o4.loose, o5.loose, o3.undo, o5.undo]);
     await u(); const o6 = await L(); add("and one more u tiles it where it started", o6.loose === 0 && same(s0, o6, ["cards"]), o6.cards); }
   { const gb = await page.locator(".psection .sgut.v:not(.st)").boundingBox(); await page.mouse.move(gb.x + gb.width / 2, gb.y + 30); await page.mouse.down(); await slow(gb.x + gb.width / 2, gb.y + 30, gb.x + gb.width / 2 + 60, gb.y + 30, 4); await page.mouse.up(); await still();
