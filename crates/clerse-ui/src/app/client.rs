@@ -132,7 +132,7 @@ fn spawn_daemon() -> Result<(), String> {
         .and_then(|exe| exe.parent().map(|d| d.join("clerse-daemon")))
         .filter(|p| p.exists());
     let program = beside.unwrap_or_else(|| "clerse-daemon".into());
-    Command::new(&program)
+    super::gpu::own_environment(&mut Command::new(&program))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

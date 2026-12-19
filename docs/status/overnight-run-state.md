@@ -1,20 +1,22 @@
 # Overnight run 3 state (plan: docs/plans/overnight-run.md)
 
 status: RUNNING
-phase: 2 (port)
+phase: 4 (optimise) in progress; 2 and 3 done; 5 ran once (24/24), re-run after OPT; 6 open
 session: de4f86aa-4d48-4241-91ee-e067307e7965 (target-port-run/run3/session-id)
 rollback tag: pre-overnight-run = 05d3e59 (set 02:17)
 worktrees: target-port-run/wt-1..4 (branches run3-1..4, target-1..4 seeded); watchdog timer run-watchdog started
 briefs: target-port-run/run3/BRIEF.md (common, prepend to each batch brief) + target-port-run/run3/briefs/
 
 ## In flight
+REBOOTED 11:46 (owner awake; fan back to 2000 RPM). No unit, watchdog or builder is running. The owner now steers: this interactive session is the only orchestrator; do NOT restart the watchdog. Waiting for the owner's go on the parallel OPT plan. OPT so far (run3-2, 4 commits, not merged): Vulkan driver choice (idle 290 -> 48 MB, start-up 705 -> 226 ms, measured by the builder), long-thread virtualisation (long-chat 105 -> 53 MB), dot grid as one layer. claude2 session to resume: 5e44e42e-e7a9-4e4c-90b5-11c9ed0f9b0e. REAL (run3-3, aeb8c55): 24/24 scenarios pass, $0.83 on claude2, not gated. wt-1 and wt-4 synced to main.
 (batch, account, worktree, started; briefs in target-port-run/run3/briefs/<batch>.md; logs target-port-run/logs/<batch>.*; reports: jq -r .result <batch>.c2.json / jq -r .response <batch>.agy.json)
 HEADLESS since 08:00. Each resume: merge what finished, start next, end turn. Launch every job with `target-port-run/run3/launch <name> <cmd...>` (own systemd user unit; setsid/nohup children die with the turn).
 TWO ORCHESTRATOR PROCESSES EXIST: the owner's interactive terminal session (pid 9455 at 09:10) never ended; it sleeps until its E2E subagent (Sonnet, in wt-4, started 06:38, still editing scripts/e2e-fake.sh at 09:09) reports. IF YOU ARE THAT INTERACTIVE SESSION: the headless watchdog resumes own the run now. Do only this: if the E2E subagent finished with a clean wt-4, run `target-port-run/run3/gate 4 "merge(run3): E2E ..."` (the gate holds a lock), add one line under Merged, end your turn. Start nothing else.
 - E2E: the interactive session's Sonnet subagent, wt-4 (the claude2 E2E builder of 08:22 saw it and stood down; its report says typing + Enter DOES send in the live app; the first failure was script timing; possible product bug: a second `u` after a gutter drag did nothing: must be checked). Headless side: when wt-4 is clean and ahead of main and unit port-e2e-fix is gone, run `gate 4`. If wt-4 is still dirty with no file change for 30+ minutes, the subagent is dead: relaunch the E2E brief on claude2 (run-retry c2 E2E2 sonnet briefs/E2E.md wt-4).
-- CLEAN-ui (phase 3, UI side), claude2 sonnet, wt-2, 09:22. Then `gate 2`.
-- perf baseline: target-port-run/run3/perfrun baseline (release build in wt-1 + scripts/perf.sh), output target-port-run/run3/perf/baseline.{json,txt}, 09:22 (measured on c9209e4, after the port, before optimising; CLEAN-ui changes no behaviour).
-- NEXT, in order: gate CLEAN-ui (+ E2E) -> `target-port-run/run3/launch full target-port-run/run3/fullsuite p3` (wt-1 synced and idle) -> OPT (brief written: briefs/OPT.md) on claude2 opus in wt-2 -> perfrun after + fullsuite p4 -> phase 5 real tests (write brief REAL: daemon with CLERSE_CLAUDE_BIN=target-port-run/bin/real-claude, haiku, every parity workflow, ledger rows in docs/status/cost-ledger.csv; claude2 builder drives it) -> phase 6 report (docs/status/overnight-run-report.md), sheet refresh, PROGRESS.md run record, status DONE, `systemctl --user stop run-watchdog.timer`.
+- full suite p3 on main 8c58104, 09:52: `fullsuite p3`, log target-port-run/logs/full-p3.log (markers FMT_OK CLIPPY_OK NEXTEST_OK DOC_OK E2E_OK FULL_END; E2E is expected to fail until the E2E batch merges)
+- OPT (phase 4), claude2 opus, wt-2, 09:52: brief briefs/OPT.md; baseline in target-port-run/run3/perf/baseline.{json,txt}. Then `gate 2`, then `target-port-run/run3/launch perf target-port-run/run3/perfrun after` (wt-1 synced, idle) and fullsuite p4.
+- REAL (phase 5), agy neon drives, real claude = claude2 via target-port-run/bin/real-claude, wt-3, 10:00: 24 socket scenarios, results in target-port-run/run3/real/results.md, ledger rows. Started beside OPT to save time; after OPT merges, re-run it once on the optimised build (scripts/real-run3.py). Then `gate 3`.
+- NEXT, in order: gate OPT (+ E2E) -> perfrun after + fullsuite p4 -> phase 5 real tests (write brief REAL: daemon with CLERSE_CLAUDE_BIN=target-port-run/bin/real-claude, haiku, every parity workflow, ledger rows in docs/status/cost-ledger.csv; claude2 builder drives it) -> phase 6 report (docs/status/overnight-run-report.md), sheet refresh, docs/plans/component-map.md names (views_panel.rs was split, divider_row renamed), PROGRESS.md run record, status DONE, `systemctl --user stop run-watchdog.timer`.
 - merge: target-port-run/run3/gate <n> "<message>". A splash-test flake under load = rerun the gate.
 
 ## Merged
@@ -22,6 +24,8 @@ TWO ORCHESTRATOR PROCESSES EXIST: the owner's interactive terminal session (pid 
 - parity list: docs/plans/parity.md, 204 rows (61 done, 46 part, 38 part?, 48 missing, 11 differs)
 - L1a (Neon), e08e82d, P7 P8 P9 P10 P12 P13 P14 P15 P18. Gate: 1426 passed, 13 skipped.
 - L3a (Helium), 2e2846a, M14 M16 M18 M19 M24(row only) M34 M35 M37(part) M40 M46; left helpers without wiring for M9 M36 M38 M60 M61 M63 M68 M70 (redone in L3b). Gate: 1085 passed.
+- E2E (interactive session's Sonnet subagent), df89593, merged 10:34: scripts/e2e-fake.sh rewritten for sections / cards / versions (97 checks, 56 shots, green twice in the lane), wtype last-key drop fixed in scripts/lib/drive.sh. No product bug found: every failure was the script driving old UI; typing + Enter sends in the live app. Steps added: dock a branch, hide a reply, Add drawer, fold section, tile drags. NOT re-run on main after the CLEAN/FIX/LEFT merges: fullsuite p4 must show E2E_OK. The interactive session has now ended its part and starts nothing else.
+- CLEAN-ui (claude2 Sonnet), 8c58104: dead code out, renames (views_window, window_moves, loose card, drag_ghost), file splits, splash test on an injected clock. Gate: 1167 passed.
 - FIX (Neon), c9209e4: 18 sheet mismatches fixed (sheet now 39 matches, 0 mismatches), S7 fade out, C38. Gate: 1175 passed.
 - CLEAN-daemon (Neon), eebe2a3: PROTOCOL.md exact, ADRs, old-database upgrade test, dead code. Gate: 1523 passed, 13 skipped.
 - LEFT (claude2 Sonnet), 4429aef: C8 C9 C11 C15 C16 C38(part) M5 V21 (ToolCall.patch) V24 V27, parity.md statuses. Gate: 1522 passed, 13 skipped.
@@ -58,6 +62,15 @@ TWO ORCHESTRATOR PROCESSES EXIST: the owner's interactive terminal session (pid 
 
 ## Numbers
 (baseline and after: memory, frame time, start-up)
+BASELINE (c9209e4, release, median of 3, scripts/perf.sh; frame_ms = time inside Workbench::render):
+| scenario | UI RSS MB | daemon RSS MB | frame p50 / p95 ms | start-up ms |
+|---|---|---|---|---|
+| idle | 285 | 11.5 | 0.18 / 0.26 | 743 |
+| long-chat | 336 | - | 0.12 / 0.17 | 673 |
+| tiles-20 | 303 | - | 0.41 / 0.52 | 649 |
+| stream | 305 | 13.2 | 0.14 / 0.25 | 650 |
+| drag | 287 | - | 0.15 / 0.21 | 648 |
+Targets: UI RSS one fifth (about 57-67 MB), 2.5x faster (frame and start-up).
 
 ## Spend
 (real-test spend by account; account usage readings)

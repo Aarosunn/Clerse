@@ -112,7 +112,7 @@ pub fn progress_ring(frac: f32, track: Hsla, fill: Hsla) -> impl IntoElement {
 pub const DOT_SIZE: f32 = 2.5;
 
 /// Paint canvas dots over `bounds`: one circle per `DOT_GRID * zoom` px, phase locked to `origin`
-/// (where world (0,0) is on screen, i.e. the pan). Batched quads, one primitive each. When zoomed
+/// (where world (0,0) is on screen, i.e. the pan). One quad each, in one layer. When zoomed
 /// far out the grid thins (spacing doubles) instead of turning into noise.
 pub fn paint_dot_grid(
     window: &mut Window,
@@ -125,7 +125,6 @@ pub fn paint_dot_grid(
 }
 
 /// [`paint_dot_grid`] minus the dots inside `holes` (opaque surfaces painted over them anyway).
-/// Every dot is one primitive in gpui's draw-order tree, the largest per-frame cost of the canvas.
 pub fn paint_dot_grid_around(
     window: &mut Window,
     bounds: Bounds<Pixels>,
@@ -144,27 +143,30 @@ pub fn paint_dot_grid_around(
     let d = (DOT_SIZE * zoom).max(1.);
     let b = bf(bounds);
     let first = |lo: f32, o: f32| o + ((lo - o) / step).ceil() * step;
-    let mut y = first(b.origin.y, f(origin.y));
-    while y <= b.origin.y + b.size.height {
-        let mut x = first(b.origin.x, f(origin.x));
-        while x <= b.origin.x + b.size.width {
-            if holes.iter().any(|h| h.contains(&point(px(x), px(y)))) {
+    // One layer for the whole grid: the dots never overlap, so they share one paint order.
+    // Outside a layer gpui works out each quad's order against every quad already painted, and
+    // a few thousand dots made that a third of the frame.
+    window.paint_layer(bounds, |window| {
+        let mut y = first(b.origin.y, f(origin.y));
+        while y <= b.origin.y + b.size.height {
+            let mut x = first(b.origin.x, f(origin.x));
+            while x <= b.origin.x + b.size.width {
+                if !holes.iter().any(|h| h.contains(&point(px(x), px(y)))) {
+                    let q = Bounds::new(point(px(x - d / 2.), px(y - d / 2.)), size(px(d), px(d)));
+                    window.paint_quad(quad(
+                        q,
+                        px(d / 2.),
+                        color,
+                        px(0.),
+                        gpui::transparent_black(),
+                        Default::default(),
+                    ));
+                }
                 x += step;
-                continue;
             }
-            let q = Bounds::new(point(px(x - d / 2.), px(y - d / 2.)), size(px(d), px(d)));
-            window.paint_quad(quad(
-                q,
-                px(d / 2.),
-                color,
-                px(0.),
-                gpui::transparent_black(),
-                Default::default(),
-            ));
-            x += step;
+            y += step;
         }
-        y += step;
-    }
+    });
 }
 
 // ---------------------------------------------------------------------------------------------

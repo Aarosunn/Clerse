@@ -76,6 +76,12 @@ fn click(cx: &mut VisualTestContext, at: Point<Pixels>) {
 fn click_on(cx: &mut VisualTestContext, sel: &'static str) {
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
+    // A menu unrolls on the wall clock, and its lower rows take no press until it is open.
+    if sel.starts_with("popover-row") {
+        std::thread::sleep(motion::base());
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+    }
     let b = cx
         .debug_bounds(sel)
         .unwrap_or_else(|| panic!("{sel} is drawn"));

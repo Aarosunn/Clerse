@@ -59,7 +59,7 @@ pub fn pick_with_yazi() -> Result<Option<String>, String> {
     let file = dir.join(format!("cwd-{}", std::process::id()));
     let _ = std::fs::remove_file(&file);
     let mut cmd = yazi_command(&terminal, &file).ok_or("$TERMINAL is not set")?;
-    let status = cmd
+    let status = crate::app::gpu::own_environment(&mut cmd)
         .status()
         .map_err(|e| format!("could not start {terminal}: {e}"))?;
     let picked = read_cwd_file(&file);

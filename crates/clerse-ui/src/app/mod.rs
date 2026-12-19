@@ -4,6 +4,7 @@
 
 pub mod chrome;
 pub mod client;
+pub mod gpu;
 pub mod prefs;
 pub mod rename;
 pub mod route;
