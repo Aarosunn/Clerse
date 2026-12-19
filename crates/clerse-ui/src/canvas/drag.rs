@@ -1,12 +1,12 @@
 //! Arranging a section with the pointer (C27-C31; UX page `C.sect` `head` / `rsz` / gutters), and
-//! the hold that routes a held pointer to it or to a free View's resize.
+//! the hold that routes a held pointer to it or to a loose card's resize.
 //!
 //! A left press on a section's title (or its chat's head while the chat is alone in it) starts a
 //! move of the whole section, one on its right or bottom edge or corner a resize, one on a gutter
 //! a change of its tiles' shares ([`Grip`]), one on its fold dash folds it. With tiles beside the
 //! chat, a press on a branch tile's head reorders that tile, and one on the chat's tab (a tile's
 //! tab is its whole head) moves the chat to the other end of the row ([`WithinHold`]): both show
-//! a see-through landing box while held and land in one undo step. A press on a free View's handle starts a `canvas::resize::Resize`. All live in one
+//! a see-through landing box while held and land in one undo step. A press on a loose card's handle starts a `canvas::resize::Resize`. All live in one
 //! [`Hold`], so the workbench has one pointer path: a held move goes to the [`Hold`], the release
 //! (caught in the capture phase, wherever the button comes up) ends it.
 //!
@@ -66,7 +66,7 @@ pub enum HoldEnd {
 /// What the pointer holds.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Hold {
-    /// A free View by a handle.
+    /// A loose card by a handle.
     Resize(Resize),
     /// A section by its title, an edge or a gutter (boxed: it carries the section as pressed).
     Section(Box<SectionHold>),
@@ -291,7 +291,7 @@ fn arrange_live(
 
 impl Workbench {
     /// A left press on hit zone `zone` of window `id` at screen point `at`: a move by the head
-    /// (a chat's section, a free branch), or a free View's resize by an edge.
+    /// (a chat's section, a free branch), or a loose card's resize by an edge.
     pub(crate) fn start_hold(&mut self, id: WinId, zone: HitZone, at: Point<Pixels>) {
         self.motion.finish();
         if zone != HitZone::Head {

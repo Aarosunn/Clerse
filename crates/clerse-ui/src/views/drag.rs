@@ -2,7 +2,7 @@
 //! lands beside another card (the landing box shows where), out of its section it floats loose
 //! and unlinked, and a loose card dropped on the Views window tiles again. The card follows the
 //! pointer as any held window does (`Workbench::drag_window`); derive works out what its
-//! release would do (`views_column::held`, drawn as the landing box), and the release does it
+//! release would do (`views_window::held`, drawn as the landing box), and the release does it
 //! in one undo step. Impls on
 //! the workbench.
 
@@ -10,7 +10,7 @@ use gpui::{Pixels, Point};
 
 use crate::app::workbench::{Source, Workbench};
 use crate::canvas::scene::{Rect, WinId};
-use crate::canvas::views_column::{CardDrop, CardGrab};
+use crate::canvas::views_window::{CardDrop, CardGrab};
 use crate::chat::live::unix_ms;
 use crate::viewer::{self, place};
 

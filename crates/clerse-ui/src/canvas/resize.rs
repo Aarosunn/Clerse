@@ -1,4 +1,4 @@
-//! Resizing a free View by its handles (C6; artifact `.rs-r` / `.rs-b` / `.rs-c`, View index.html
+//! Resizing a loose card by its handles (C6; artifact `.rs-r` / `.rs-b` / `.rs-c`, View index.html
 //! 3690-3694): the right edge changes the width, the bottom edge the height, the corner both, by
 //! the pointer's move over the zoom. While the button is held the new size is a session override
 //! (`UiState::win_size`); the release saves it once as the View's placement (`canvas.set` w / h).
@@ -107,8 +107,8 @@ impl Workbench {
                     .find(|w| w.id == root)
                     .map(|w| w.rect.h)
             })
-            .unwrap_or(crate::viewer::place::FREE_W);
-        let (w, h) = crate::viewer::place::free_size(chat_h);
+            .unwrap_or(crate::viewer::place::LOOSE_W);
+        let (w, h) = crate::viewer::place::loose_size(chat_h);
         let Source::Live(l) = &mut self.source else {
             return;
         };

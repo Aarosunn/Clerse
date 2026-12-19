@@ -348,7 +348,7 @@ fn a_window_move_is_saved_and_undone_with_u(cx: &mut TestAppContext) {
 }
 
 /// Stand View `id` free at canvas (`x`, `y`), out of its chat's Views window: loose there, a
-/// new free View's size (`View::place`, as a drag off the section stores it).
+/// new loose card's size (`View::place`, as a drag off the section stores it).
 pub(super) fn stand_free(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -463,7 +463,7 @@ fn double_click(cx: &mut VisualTestContext, at: Point<Pixels>) {
 
 /// C7, V14: a View that stands free has handles (`HandleSpec::VIEW`, over the whole View): its
 /// corner resizes it down to 300 x 220 and stores its place once on the release; a double-click
-/// gives it a new free View's size (460 x its chat's height, kept between 320 and 460).
+/// gives it a new loose card's size (460 x its chat's height, kept between 320 and 460).
 #[gpui::test]
 fn a_views_corner_resizes_it_and_a_double_click_resets_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_view(cx);
@@ -515,7 +515,7 @@ fn a_views_corner_resizes_it_and_a_double_click_resets_it(cx: &mut TestAppContex
     assert_eq!(
         (p.w as f32, p.h as f32),
         (460., chat_h.clamp(320., 460.)),
-        "a new free View's size"
+        "a new loose card's size"
     );
     wb.read_with(cx, |t, _| {
         assert_eq!(

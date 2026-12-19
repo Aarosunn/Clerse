@@ -34,7 +34,9 @@ mod stack;
 mod suggest;
 mod tab;
 mod tools_panel;
-mod views_panel;
+mod tooltip;
+mod views_list;
+mod views_window;
 mod window;
 
 pub use about::*;
@@ -69,7 +71,9 @@ pub use stack::*;
 pub use suggest::*;
 pub use tab::*;
 pub use tools_panel::*;
-pub use views_panel::*;
+pub use tooltip::*;
+pub use views_list::*;
+pub use views_window::*;
 pub use window::*;
 
 use crate::tokens::*;

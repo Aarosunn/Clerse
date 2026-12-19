@@ -1029,9 +1029,9 @@ fn a_cards_place_and_link_move_together_in_one_undo_step() {
 
 #[test]
 fn a_free_view_is_460_wide_and_its_chats_height_kept_between_320_and_460() {
-    assert_eq!(place::free_size(200.), (460., 320.));
-    assert_eq!(place::free_size(400.), (460., 400.));
-    assert_eq!(place::free_size(900.), (460., 460.));
+    assert_eq!(place::loose_size(200.), (460., 320.));
+    assert_eq!(place::loose_size(400.), (460., 400.));
+    assert_eq!(place::loose_size(900.), (460., 460.));
 }
 
 /// V30: a linked View's estimate is its text over 4 plus 12; empty notes and other chats' Views

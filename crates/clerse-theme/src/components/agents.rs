@@ -3,8 +3,8 @@
 //! and the picked agent's detail. Read only: the caller wires the clicks.
 
 use gpui::{
-    AnyElement, Div, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder,
+    AnyElement, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder,
 };
 
 use super::{ClickHandler, ItemHandler, PlanMark, mono, progress_mark, text, text_w};

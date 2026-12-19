@@ -1,4 +1,5 @@
-//! Arranging free windows: minimise and drag.
+//! Windows the pointer moves off their place (a card, a parked chat's branch, a pinned file)
+//! and a card's `-`. Impls on the workbench.
 
 use gpui::{Context, Pixels, Point};
 

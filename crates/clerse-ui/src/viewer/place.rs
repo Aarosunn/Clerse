@@ -10,14 +10,14 @@ use crate::state::Model;
 
 /// The least a card pulled out of its window gets (`cardOut`: 420 x 300).
 pub const LOOSE_MIN: (f32, f32) = (420., 300.);
-/// A new free View's width and its height bounds (`vwSize`: 460 x min(max(320, chat h), 460)).
-pub const FREE_W: f32 = 460.;
-const FREE_H: (f32, f32) = (320., 460.);
+/// A new loose card's width and its height bounds (`vwSize`: 460 x min(max(320, chat h), 460)).
+pub const LOOSE_W: f32 = 460.;
+const LOOSE_H: (f32, f32) = (320., 460.);
 
-/// A free View's size beside a chat `chat_h` tall (`vwSize`); a double-click on its edge puts
+/// A loose card's size beside a chat `chat_h` tall (`vwSize`); a double-click on its edge puts
 /// it back.
-pub fn free_size(chat_h: f32) -> (f32, f32) {
-    (FREE_W, chat_h.clamp(FREE_H.0, FREE_H.1))
+pub fn loose_size(chat_h: f32) -> (f32, f32) {
+    (LOOSE_W, chat_h.clamp(LOOSE_H.0, LOOSE_H.1))
 }
 
 /// `r` as a View's place.

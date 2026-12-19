@@ -308,7 +308,7 @@ impl ThreadWindow {
                 .into_any_element()
         };
         let rect = self.rect();
-        // A free View's resize handles over its frame (their strips reach 5 px past the edges). A
+        // A loose card's resize handles over its frame (their strips reach 5 px past the edges). A
         // press starts a resize, a double-click resets. Tiles have none: their section's edges and
         // gutters size them.
         let handles = crate::canvas::resize::resizable(w).then(|| {

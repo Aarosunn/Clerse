@@ -16,9 +16,9 @@ pub mod resize;
 pub mod scene;
 pub mod section;
 pub mod select;
-pub mod views_column;
+pub mod views_window;
 
-mod arrange;
+mod window_moves;
 mod chats;
 mod glide;
 mod save;
