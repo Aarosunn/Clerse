@@ -45,8 +45,6 @@ pub struct UiState {
     pub zoom_percent: u32,
     /// Last known usage per thread head, from live `result` events.
     pub context_tokens: HashMap<NodeId, u64>,
-    /// Summary lines opened with a click: (assistant node, index of its first tool use).
-    pub tools_open: BTreeSet<(NodeId, usize)>,
     /// Every finished tool line in every chat folded to one chip per reply.
     pub tools_min: bool,
     /// Plan cards the user dismissed, by the reply that carries the list. ponytail: a newer list
@@ -82,6 +80,9 @@ pub struct UiState {
     pub attempt_pick: HashMap<NodeId, AttemptPick>,
     /// Edited assistant replies currently toggled to show their original text (M26).
     pub reply_show_orig: BTreeSet<NodeId>,
+    /// The docked branch each message shows in place (M20), by the message's first attempt. In
+    /// memory only; it holds while the chat's tip stays where it was.
+    pub dock_pick: HashMap<NodeId, DockPick>,
 }
 
 impl UiState {
@@ -178,6 +179,11 @@ pub struct Derived {
     pub hidden: std::collections::HashSet<NodeId>,
     /// Every chat's section as drawn, top chat first.
     pub sections: Vec<Drawn>,
+    /// The branches folded onto a message's version switcher (M52); none has a tile.
+    pub docks: Vec<Dock>,
+    /// The message a version pill flips, where that is not the node its item shows (a branch
+    /// shown in place stands where the message was).
+    pub attempt_node: HashMap<(WinId, usize), NodeId>,
 }
 
 /// Window of an empty project: a "New chat" whose composer sends the first prompt (the model
@@ -222,6 +228,8 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         daemon_window: HashMap::new(),
         hidden: Default::default(),
         sections: vec![],
+        docks: vec![],
+        attempt_node: HashMap::new(),
     };
     let Some(project) = model.current_project() else {
         return d;
@@ -273,6 +281,20 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             d.win_of_node.insert(hidden, w);
         }
     }
+    // A docked branch has no window: its nodes belong to the window of the message it sits on,
+    // and a selection inside it moves back to that window's own line.
+    let docks = docked::docks(&model.nodes, &index, &threads, &map.groups, &map.stand_in);
+    let swaps = docked::swaps(&docks, &threads, &ui.dock_pick);
+    let docked_heads: BTreeSet<NodeId> = docks.iter().map(|k| k.head).collect();
+    for k in &docks {
+        for t in threads.iter().filter(|t| t.head == k.head) {
+            for &i in &t.nodes {
+                d.win_of_node.insert(model.nodes[i].id, k.owner as WinId);
+                d.hidden.insert(model.nodes[i].id);
+            }
+        }
+    }
+    d.docks = docks.clone();
 
     // Which windows go where: one row per chat (its root thread), its branches under it.
     let mut parked = vec![];
@@ -282,6 +304,9 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         let chat = chat_of[&t.head];
         if t.head == chat {
             chats.push((chat, None, vec![]));
+        }
+        if docked_heads.contains(&t.head) {
+            continue;
         }
         if ui.parked.contains(&t.head) {
             parked.push(ti);
@@ -331,6 +356,8 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         model,
         index: &index,
         groups: &map.groups,
+        docks: &docks,
+        swaps: &swaps,
         ui,
         now_ms,
         selected_win,
@@ -675,8 +702,10 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         }
     }
 
+    items::mark_shared_edits(&mut d.scene.windows);
+
     // Branch lines: from the item showing a thread's parent to the thread's window.
-    for t in &threads {
+    for t in threads.iter().filter(|t| !docked_heads.contains(&t.head)) {
         let parent = model.nodes[t.nodes[0]].parent_id;
         // A fork inside a hidden attempt leaves from the attempt shown in its place.
         let Some(parent) = parent.filter(|p| index.contains_key(p)).map(shown_as) else {
@@ -845,12 +874,15 @@ pub(crate) fn any_under(nodes: &[Node], tops: &[NodeId], hit: impl Fn(&Node) -> 
 }
 
 mod attempts;
+mod docked;
 mod format;
 mod items;
 mod windows;
 use attempts::AttemptGroups;
 pub use attempts::{AttemptPick, FLIP_REFUSED};
+pub(crate) use docked::Swap;
+pub use docked::{Dock, DockPick, Pull, pull_out};
 pub use format::*;
-pub use items::also_edited_in;
 pub(crate) use items::*;
+pub use items::{also_edited_in, branch_point};
 pub(crate) use windows::*;

@@ -72,6 +72,11 @@ impl gpui::EventEmitter<NoteEvent> for NoteEditor {}
 impl gpui::EventEmitter<Submitted> for NoteEditor {}
 impl gpui::EventEmitter<HistoryStep> for NoteEditor {}
 impl gpui::EventEmitter<PasteImage> for NoteEditor {}
+impl gpui::EventEmitter<CopyNothing> for NoteEditor {}
+
+/// Ctrl+C in a composer with nothing selected: there is nothing to copy, so the owner may take
+/// the key (the workbench stops the running turn with it; M69).
+pub struct CopyNothing;
 
 /// Ctrl+V in a composer with no text on the clipboard: the owner may attach an image from it.
 pub struct PasteImage;
@@ -445,6 +450,8 @@ impl NoteEditor {
         let sel = self.buf.selected_text();
         if !sel.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(sel.to_string()));
+        } else if self.field.is_some_and(|f| f.enter == Enter::Send) {
+            cx.emit(CopyNothing);
         }
     }
     fn cut(&mut self, _: &Cut, w: &mut Window, cx: &mut Context<Self>) {

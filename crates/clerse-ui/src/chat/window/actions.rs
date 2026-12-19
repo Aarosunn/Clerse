@@ -143,10 +143,14 @@ impl ThreadWindow {
             out.push(under(ATTEMPTS_RIGHT).child(pill).into_any_element());
         } else if let Some(a) = attempts.filter(Attempts::shown) {
             let on = self.on_event.clone();
+            let grab = self.on_event.clone();
             let pill = attempts_pill(
                 format!("att-{id}-{i}"),
                 a,
                 Rc::new(move |hit: AttemptsHit, w, cx| on(WinEvent::Attempt(id, i, hit), w, cx)),
+                Some(Rc::new(move |at, w, cx| {
+                    grab(WinEvent::VersionGrab(id, i, at), w, cx)
+                })),
             );
             out.push(under(ATTEMPTS_RIGHT).child(pill).into_any_element());
         }

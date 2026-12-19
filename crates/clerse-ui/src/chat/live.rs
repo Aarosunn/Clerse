@@ -47,6 +47,10 @@ pub struct Live {
     /// derive): its tip is what `chat.get_mode`, `chat.set_mode` and `chat.clear` name.
     pub daemon_window:
         std::collections::HashMap<crate::canvas::scene::WinId, crate::derive::DaemonWindow>,
+    /// The branches folded onto a message's switcher, and the message each version pill flips
+    /// where an item stands for it (from the last derive).
+    pub docks: Vec<crate::derive::Dock>,
+    pub attempt_node: std::collections::HashMap<(crate::canvas::scene::WinId, usize), NodeId>,
     /// Scene derives so far (one per frame at most, however many events arrived).
     pub derives: u64,
     /// Time of the derive in the frame being built, for the frame stats.
@@ -83,6 +87,8 @@ impl Live {
             request_of_item: Default::default(),
             title_key: Default::default(),
             daemon_window: Default::default(),
+            docks: vec![],
+            attempt_node: Default::default(),
             derives: 0,
             derive_ms: None,
             follow: Default::default(),

@@ -563,6 +563,15 @@ pub struct ToolRow {
     pub index: usize,
     /// A click opens its attachment window (an edit, a command, a read; live threads only).
     pub opens: bool,
+    /// Another window of the project also edited this file (M55): a warning, never a block.
+    pub also: Option<AlsoEdited>,
+}
+
+/// The window that also edited a file, named on the edit row ("also edited in Per-tool timeouts").
+#[derive(Debug, Clone, PartialEq)]
+pub struct AlsoEdited {
+    pub win: WinId,
+    pub name: String,
 }
 
 /// "Read 3 files · 1 search": a run of reads and searches. While one of them runs the line
@@ -576,8 +585,10 @@ pub struct ToolGroup {
     pub state: ToolState,
     /// The uses themselves, shown under the line when it is opened.
     pub rows: Vec<ToolRow>,
-    /// Opened by a click (view state: `UiState::tools_open`).
+    /// Its rows show under the line: while the group still runs. A finished group opens a panel.
     pub open: bool,
+    /// What the amber mark on an edit group's line says: a file in it was also edited elsewhere.
+    pub warn: Option<String>,
 }
 
 pub use crate::markdown::Block;

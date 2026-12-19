@@ -204,6 +204,26 @@ fn a_gutter_drag_shares_the_room_and_a_double_click_resets(cx: &mut TestAppConte
     assert_eq!((rect_of(&wb, cx, 1), rect_of(&wb, cx, 3)), (chat, branch));
 }
 
+/// M5: a double click on the section's tab renames the chat (one shared name), and the field
+/// sends it as the chat's title.
+#[gpui::test]
+fn the_section_tab_renames_the_chat(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    let title = bounds(cx, "section-title").center();
+    double_click(cx, title);
+    assert!(
+        wb.read_with(cx, |t, _| t.renaming.is_some()),
+        "the field opens"
+    );
+    cx.simulate_input("Shared name");
+    cx.simulate_keystrokes("enter");
+    let calls = sent(&wb, cx);
+    assert!(
+        calls.iter().any(|c| matches!(c, Call::ChatUpdate { node_id: 1, title: Some(t), .. } if t == "Shared name")),
+        "{calls:?}"
+    );
+}
+
 /// `open_small` with branches `ids` (each a second answer to the chat's first message), and the
 /// camera back at 40% after they refit it, the heads clear of the crumb above them.
 fn with_branches(

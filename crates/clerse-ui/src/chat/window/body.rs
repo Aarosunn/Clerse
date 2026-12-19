@@ -278,6 +278,17 @@ impl ThreadWindow {
             );
         }
         // Mouse down on a message puts the cursor there (it selects the window too).
+        // Ctrl + press on a message of yours or a finished reply may start pulling it out.
+        let grabbable = !self.msg_edit.as_ref().is_some_and(|(at, _, _)| *at == i)
+            && matches!(
+                it,
+                Item::User { .. }
+                    | Item::Assistant {
+                        streaming: false,
+                        ..
+                    }
+            );
+        let on = self.on_event.clone();
         let mut row = div()
             .id(("msg", i))
             .group(TURN_GROUP)
@@ -286,7 +297,16 @@ impl ThreadWindow {
             .flex_none()
             .flex()
             .items_start()
-            .on_mouse_down(MouseButton::Left, self.emit_down(WinEvent::Message(id, i)))
+            .when(self.flash == Some(i), |d| {
+                d.bg(color(MESSAGE_FLASH)).rounded(u(8.))
+            })
+            .on_mouse_down(MouseButton::Left, move |e, w, cx| {
+                cx.stop_propagation();
+                on(WinEvent::Message(id, i), w, cx);
+                if grabbable && e.modifiers.control {
+                    on(WinEvent::MessageGrab(id, i, e.position), w, cx);
+                }
+            })
             .child(main);
         // A message of yours keeps room under it for its buttons and pill (`.bubble
         // { margin-bottom: 12px }`), and shows the buttons while the pointer is on it.

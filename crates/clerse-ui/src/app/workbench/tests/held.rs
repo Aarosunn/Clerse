@@ -325,3 +325,29 @@ fn the_tray_shows_held_lines_and_its_buttons_edit_and_clear(cx: &mut TestAppCont
     turn_ends(&wb, cx, done());
     assert_eq!(sent(&wb, cx), vec![], "a cleared message is never sent");
 }
+
+/// M69: ctrl-c in the composer stops the running turn only when nothing is selected there; with a
+/// selection it copies.
+#[gpui::test]
+fn ctrl_c_stops_a_running_turn_unless_text_is_selected(cx: &mut TestAppContext) {
+    let (wb, cx) = busy_live(cx);
+    cx.simulate_input("draft");
+    cx.simulate_keystrokes("ctrl-a ctrl-c");
+    let cancels = |calls: Vec<Call>| {
+        calls
+            .iter()
+            .filter(|c| matches!(c, Call::TurnCancel { .. }))
+            .count()
+    };
+    assert_eq!(
+        cancels(sent(&wb, cx)),
+        0,
+        "a selection is copied, not a stop"
+    );
+    cx.simulate_keystrokes("right ctrl-c");
+    assert_eq!(
+        cancels(sent(&wb, cx)),
+        1,
+        "nothing selected: ctrl-c stops the turn"
+    );
+}

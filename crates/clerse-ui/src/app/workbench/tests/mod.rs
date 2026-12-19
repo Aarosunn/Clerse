@@ -21,13 +21,16 @@ mod expand;
 mod held;
 mod hub_tapes;
 mod items;
+mod jump;
 mod new_canvas;
 mod notes;
+mod panels;
 mod rail;
 mod rename;
 mod requests;
 mod sections;
 mod stream;
+mod versions;
 mod views;
 mod windows;
 

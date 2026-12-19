@@ -44,6 +44,11 @@ impl Workbench {
             self.close_views_list(cx);
             return true;
         }
+        // The tool panel is open: Esc closes it.
+        if key == "escape" && !menu && l.model.mode == Mode::Normal && l.model.tools_open() {
+            self.close_tools_panel(cx);
+            return true;
+        }
         // A subagent directory is open: Esc closes it.
         if key == "escape" && !menu && self.on_canvas() && self.agents_escape(cx) {
             return true;

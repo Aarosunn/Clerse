@@ -137,6 +137,8 @@ pub struct WindowFrame {
     on_head_down: Option<DownHandler>,
     on_tab_down: Option<DownHandler>,
     on_title_dbl: Option<ClickHandler>,
+    /// A branch's chip in its tab: the message it forks (tooltip text, click).
+    on_from: Option<(SharedString, ClickHandler)>,
     title_field: Option<AnyElement>,
     scroll: Option<(f32, f32)>,
     floating_scroll_v: Option<FloatingScrollbar>,
@@ -170,6 +172,7 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         on_head_down: None,
         on_tab_down: None,
         on_title_dbl: None,
+        on_from: None,
         title_field: None,
         scroll: None,
         floating_scroll_v: None,
@@ -286,6 +289,16 @@ impl WindowFrame {
         f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_title_dbl = Some(Rc::new(f));
+        self
+    }
+    /// The branch point chip after the tab's label: an arrow up and left; a click goes to the
+    /// message this branch forks. `tip` is its tooltip ("from turn 3 in main"). Needs `id`.
+    pub fn branch_point(
+        mut self,
+        tip: impl Into<SharedString>,
+        f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_from = Some((tip.into(), Rc::new(f)));
         self
     }
     /// Draw `field` (an inline text field) in place of the title text, `width` design px wide.
@@ -471,7 +484,32 @@ impl RenderOnce for WindowFrame {
                 self.meta.as_ref().map(|m| m.as_ref()),
                 self.pill,
             ))
-            .children(self.time.as_ref().map(|t| tab_time(big, t)));
+            .children(self.time.as_ref().map(|t| tab_time(big, t)))
+            .children(
+                self.on_from
+                    .clone()
+                    .filter(|_| self.id.is_some())
+                    .map(|(tip, h)| {
+                        let sel = format!("win-from-{}", self.id.clone().unwrap_or("frame".into()));
+                        div()
+                            .id("win-from")
+                            .debug_selector(move || sel.clone())
+                            .flex_none()
+                            .h(u(18.))
+                            .px(u(6.))
+                            .ml(u(-7.))
+                            .flex()
+                            .items_center()
+                            .rounded(u(6.))
+                            .bg(color_a(BRANCH_CHIP_FILL_A))
+                            .hover(|s| s.bg(color_a(BRANCH_CHIP_HOVER_A)))
+                            .cursor_pointer()
+                            .tooltip(text_tip(tip))
+                            .on_mouse_down(gpui::MouseButton::Left, keep_press)
+                            .on_click(move |e, w, cx| h(e, w, cx))
+                            .child(icon(Icon::ArrowUpLeft, u(12.), color(BRANCH_CHIP_ICON)))
+                    }),
+            );
         let fill = (self.fill).unwrap_or(if self.viewer { VIEWER_BODY } else { WINDOW });
         let fade = color(scroll_fade_base(self.viewer, fill));
         let body = window_body(self.selected, fill, k)

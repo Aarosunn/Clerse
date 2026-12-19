@@ -287,6 +287,7 @@ fn canvas_page() -> impl IntoElement {
         ));
     let w2 = window_frame(false, "Per-tool timeouts")
         .id("win-pertool")
+        .branch_point("from turn 3 in main", |_, _, _| {})
         .meta("writing")
         .pill(Pill::Live)
         .scrolled(0.12, 0.5)
@@ -301,6 +302,26 @@ fn canvas_page() -> impl IntoElement {
                     .into_any_element(),
                 tool_row(TYPE_TOOL_LINE, true, ["Edit", "src/settings.rs", "+22 \u{2212}4"], None, ToolMark::Done, 0)
                     .into_any_element(),
+                tool_row_warned(
+                    TYPE_TOOL_LINE,
+                    true,
+                    ["Edit", "views/input.rs", "+2 \u{2212}4"],
+                    None,
+                    ToolMark::Done,
+                    1,
+                    Some(also_edited_line(TYPE_TOOL_LINE, "also edited in Per-tool timeouts").into_any_element()),
+                )
+                .into_any_element(),
+                tool_row_warned(
+                    TYPE_TOOL_LINE,
+                    true,
+                    ["Edited 2 files", "", "+24 \u{2212}8"],
+                    None,
+                    ToolMark::Done,
+                    2,
+                    Some(warn_mark(TYPE_TOOL_LINE).into_any_element()),
+                )
+                .into_any_element(),
                 prose(TYPE_SMALL_WINDOW)
                     .text("Adding a ")
                     .code("per_tool")

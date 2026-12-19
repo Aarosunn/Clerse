@@ -271,6 +271,9 @@ impl ThreadWindow {
                 self.emit_ring(WinEvent::Mode(id)),
             );
         }
+        if let Some(tip) = &self.branch_from {
+            frame = frame.branch_point(tip.clone(), self.emit_click(WinEvent::BranchPoint(id)));
+        }
         if let Some(m) = tab_meta(w) {
             frame = frame.meta(m);
         }

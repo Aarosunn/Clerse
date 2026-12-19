@@ -4,6 +4,7 @@
 //! The original and every resend of it, transitively, are the attempts of one message: the
 //! window draws one of them (the newest unless the user flipped) with a `‹ n/N ›` pill under it.
 
+use super::docked::{self, docks_on};
 use super::*;
 use clerse_theme::components::{Attempts, AttemptsHit};
 
@@ -112,6 +113,7 @@ impl AttemptGroups {
             index,
             count: m.len(),
             ran_tools,
+            branch: false,
         })
     }
 }
@@ -126,15 +128,17 @@ fn ran_tools(nodes: &[Node], user: NodeId) -> bool {
 }
 
 impl UiState {
-    /// Flip the message whose shown attempt is user node `user` one attempt along `hit`. Refused
-    /// (`FLIP_REFUSED`) while `running` (that window's turn runs). `Ok` holds the status line (the
-    /// artifact's `attGo` words); `Ok(None)` when there is nothing to flip to (an end, one attempt).
+    /// Flip the message whose shown attempt is user node `user` one version along `hit`: its
+    /// attempts, then the branches docked on it (`docks`). Refused (`FLIP_REFUSED`) while
+    /// `running` (that window's turn runs). `Ok` holds the status line (the artifact's `attGo`
+    /// words); `Ok(None)` when there is nothing to flip to (an end, one version).
     pub fn flip_attempt(
         &mut self,
         nodes: &[Node],
         user: NodeId,
         hit: AttemptsHit,
         running: bool,
+        docks: &[Dock],
     ) -> Result<Option<String>, &'static str> {
         let index: HashMap<NodeId, usize> =
             nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
@@ -143,15 +147,46 @@ impl UiState {
         };
         let groups = AttemptGroups::new(nodes, &index, &self.fork_heads);
         let shown = groups.shown(nodes, i, &self.attempt_pick);
-        let Some(to) = groups.pill(nodes, shown, false).and_then(|a| a.step(hit)) else {
+        let origin = groups.origin(user);
+        let on = docks_on(docks, origin);
+        let pick = self
+            .dock_pick
+            .get(&origin)
+            .filter(|p| on.iter().any(|d| d.head == p.head && d.tip == p.tip))
+            .map(|p| p.head);
+        let Some(pill) = docked::pill(&groups, nodes, shown, false, &on, pick) else {
+            return Ok(None);
+        };
+        let Some(to) = pill.step(hit) else {
             return Ok(None);
         };
         if running {
             return Err(FLIP_REFUSED);
         }
-        let origin = groups.origin(user);
+        let attempts = pill.count - on.len();
+        if let Some(d) = to.checked_sub(attempts).and_then(|k| on.get(k)) {
+            self.dock_pick.insert(
+                origin,
+                DockPick {
+                    head: d.head,
+                    tip: d.tip,
+                },
+            );
+            let name = index
+                .get(&d.head)
+                .map_or_else(String::new, |&h| title_of(&nodes[h].content.text));
+            return Ok(Some(format!(
+                "version {} of {}: the folded branch \u{201c}{name}\u{201d}, shown in place (drag the counter out to open it as its own chat)",
+                to + 1,
+                pill.count
+            )));
+        }
+        self.dock_pick.remove(&origin);
         let m = groups.members(origin);
-        let (next, newest) = (nodes[m[to]].id, nodes[m[m.len() - 1]].id);
+        let (Some(&next), Some(&newest)) = (m.get(to), m.last()) else {
+            return Ok(Some("back on the chat's own line".into()));
+        };
+        let (next, newest) = (nodes[next].id, nodes[newest].id);
         self.attempt_pick.insert(
             origin,
             AttemptPick {
@@ -164,7 +199,7 @@ impl UiState {
         } else {
             ""
         };
-        Ok(Some(format!("attempt {} of {}{tools}", to + 1, m.len())))
+        Ok(Some(format!("attempt {} of {}{tools}", to + 1, attempts)))
     }
 }
 
@@ -286,10 +321,10 @@ mod tests {
         let mut ui = UiState::default();
         // At the newest end, `›` has nowhere to go.
         assert_eq!(
-            ui.flip_attempt(&nodes, 7, AttemptsHit::Next, false),
+            ui.flip_attempt(&nodes, 7, AttemptsHit::Next, false, &[]),
             Ok(None)
         );
-        let said = ui.flip_attempt(&nodes, 7, AttemptsHit::Prev, false);
+        let said = ui.flip_attempt(&nodes, 7, AttemptsHit::Prev, false, &[]);
         assert_eq!(
             said,
             Ok(Some(
@@ -303,15 +338,15 @@ mod tests {
                 newest: 7
             }
         );
-        let said = ui.flip_attempt(&nodes, 5, AttemptsHit::Prev, false);
+        let said = ui.flip_attempt(&nodes, 5, AttemptsHit::Prev, false, &[]);
         assert_eq!(said, Ok(Some("attempt 1 of 3".into())));
         assert_eq!(
-            ui.flip_attempt(&nodes, 3, AttemptsHit::Prev, false),
+            ui.flip_attempt(&nodes, 3, AttemptsHit::Prev, false, &[]),
             Ok(None)
         );
         // A message with one attempt has no pill to flip.
         assert_eq!(
-            ui.flip_attempt(&nodes, 1, AttemptsHit::Prev, false),
+            ui.flip_attempt(&nodes, 1, AttemptsHit::Prev, false, &[]),
             Ok(None)
         );
     }
@@ -321,7 +356,7 @@ mod tests {
         let nodes = three_attempts();
         let mut ui = UiState::default();
         assert_eq!(
-            ui.flip_attempt(&nodes, 7, AttemptsHit::Prev, true),
+            ui.flip_attempt(&nodes, 7, AttemptsHit::Prev, true, &[]),
             Err(FLIP_REFUSED)
         );
         assert!(ui.attempt_pick.is_empty());

@@ -1,0 +1,269 @@
+//! The tool panel (M32; artifact `.tpanel`, `togglePanel`, `posPanel`): a click on the line of a
+//! finished group of reads or searches opens its uses as a list in the left popup, on the chat's
+//! left edge (inside the chat in full screen). A row opens that tool's output as a View, as a
+//! click on a single tool line does. A group of edits has no panel: each of its files opens as
+//! a diff View instead. Esc, the x or a second click on the same line closes the panel.
+//!
+//! The model says it is the open left popup (`Model::tools_open`, one popup at a time); `ToolsPanel`
+//! keeps what the model cannot: which window and reply it lists and the row opened last. A child
+//! module of the workbench.
+
+use std::rc::Rc;
+
+use clerse_protocol::NodeId;
+use clerse_theme::components as ui;
+use clerse_theme::tokens::*;
+use gpui::{
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
+};
+
+use crate::app::workbench::Workbench;
+use crate::canvas::scene::{Body, Item, Rect, ToolGroup, WinId};
+
+/// A group's rows are tool uses of one reply: `index` names each in its `NodeContent::tools`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PanelRow {
+    pub index: usize,
+    pub kind: String,
+    pub target: String,
+    pub time: Option<String>,
+    pub opens: bool,
+}
+
+/// The open panel.
+pub(crate) struct ToolsPanel {
+    /// The thread window it hangs from.
+    pub win: WinId,
+    /// The reply whose tools it lists, and the index of the group's first: what names the group.
+    pub node: NodeId,
+    pub first: usize,
+    pub rows: Vec<PanelRow>,
+    /// The row opened last.
+    pub sel: Option<usize>,
+    /// Keys the shell's open animation: a new opening restarts it.
+    serial: usize,
+}
+
+#[derive(Default)]
+pub(crate) struct ToolsPopup {
+    pub panel: Option<ToolsPanel>,
+    serial: usize,
+}
+
+/// What a click on a finished group's line does.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum GroupOpen {
+    /// A group of edits: each file opens as a diff View, `(tool index)` of its first use.
+    Diffs(Vec<usize>),
+    /// A group of reads or searches: the panel lists these.
+    Panel(Vec<PanelRow>),
+}
+
+/// Decide what a click on group `g` opens (M32). `None` for a group that still runs (its rows
+/// show in place) and for one use alone (it has no group).
+pub(crate) fn group_open(g: &ToolGroup) -> Option<GroupOpen> {
+    if g.state.busy() || g.rows.len() < 2 {
+        return None;
+    }
+    if g.rows[0].verb != "Read" && g.rows[0].verb != "Search" {
+        let mut seen = std::collections::BTreeSet::new();
+        let diffs = g
+            .rows
+            .iter()
+            .filter(|r| r.opens && seen.insert(r.target.clone()))
+            .map(|r| r.index)
+            .collect();
+        return Some(GroupOpen::Diffs(diffs));
+    }
+    Some(GroupOpen::Panel(
+        g.rows
+            .iter()
+            .map(|r| PanelRow {
+                index: r.index,
+                kind: r.verb.clone(),
+                target: r.target.clone(),
+                time: r.time.clone(),
+                opens: r.opens,
+            })
+            .collect(),
+    ))
+}
+
+impl Workbench {
+    /// The group at item `item` of thread window `win`, as drawn.
+    fn group_at(&self, win: WinId, item: usize) -> Option<ToolGroup> {
+        let w = self.scene.windows.iter().find(|w| w.id == win)?;
+        let Body::Thread { items, .. } = &w.body else {
+            return None;
+        };
+        match items.get(item)? {
+            Item::ToolGroup(g) => Some(g.clone()),
+            _ => None,
+        }
+    }
+
+    /// A click on the line of the group at (`win`, `item`), a reply's tools of `node`. False when
+    /// this is no finished group (the caller falls back to its own handling).
+    pub(crate) fn click_group(
+        &mut self,
+        win: WinId,
+        item: usize,
+        node: NodeId,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(open) = self.group_at(win, item).as_ref().and_then(group_open) else {
+            return false;
+        };
+        match open {
+            GroupOpen::Diffs(tools) => {
+                for t in tools {
+                    self.open_tool(node, t, cx);
+                }
+            }
+            GroupOpen::Panel(rows) => {
+                let first = rows[0].index;
+                let same = self
+                    .tools
+                    .panel
+                    .as_ref()
+                    .is_some_and(|p| p.node == node && p.first == first);
+                if same {
+                    self.close_tools_panel(cx);
+                } else {
+                    self.open_tools_panel(win, node, rows, cx);
+                }
+            }
+        }
+        true
+    }
+
+    fn open_tools_panel(
+        &mut self,
+        win: WinId,
+        node: NodeId,
+        rows: Vec<PanelRow>,
+        cx: &mut Context<Self>,
+    ) {
+        let first = rows[0].index;
+        self.tools.serial += 1;
+        self.tools.panel = Some(ToolsPanel {
+            win,
+            node,
+            first,
+            rows,
+            sel: None,
+            serial: self.tools.serial,
+        });
+        if let Some(l) = self.live_mut() {
+            l.model.open_tools();
+            l.model.status =
+                "tool panel: click a file to open it; Esc or the same line closes".into();
+            l.dirty = true;
+        }
+        self.pan_for_left_popup(win);
+        cx.notify();
+    }
+
+    /// Esc, the x, or the same line again.
+    pub(crate) fn close_tools_panel(&mut self, cx: &mut Context<Self>) {
+        self.tools.panel = None;
+        if let Some(l) = self.live_mut()
+            && l.model.tools_open()
+        {
+            l.model.close_left_popup();
+            l.dirty = true;
+        }
+        cx.notify();
+    }
+
+    /// A row: that tool's output opens, and the row is the lit one.
+    fn open_panel_row(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(p) = &mut self.tools.panel else {
+            return;
+        };
+        let Some(row) = p.rows.get(i) else {
+            return;
+        };
+        let (node, index, opens) = (p.node, row.index, row.opens);
+        p.sel = Some(i);
+        if opens {
+            self.open_tool(node, index, cx);
+        }
+        cx.notify();
+    }
+
+    /// Keep the panel and the model's left popup in step, every frame: it goes when another
+    /// popup took the spot or its window left the canvas.
+    pub(crate) fn sync_tools_panel(&mut self) {
+        let Some(p) = &self.tools.panel else {
+            return;
+        };
+        let gone = !self.scene.windows.iter().any(|w| w.id == p.win);
+        if gone
+            && self.live_ref().is_some_and(|l| l.model.tools_open())
+            && let Some(l) = self.live_mut()
+        {
+            l.model.close_left_popup();
+        }
+        if gone || !self.live_ref().is_some_and(|l| l.model.tools_open()) {
+            self.tools.panel = None;
+        }
+    }
+
+    /// The panel, in world units (the caller zooms and pans it): on the chat's left edge, or
+    /// inside the chat while it is in full screen.
+    pub(crate) fn tools_items(
+        &self,
+        rects: &[(WinId, Rect)],
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let Some(p) = &self.tools.panel else {
+            return vec![];
+        };
+        let Some((_, r)) = rects.iter().find(|(w, _)| *w == p.win) else {
+            return vec![];
+        };
+        let chat = gpui::Bounds::new(gpui::point(r.x, r.y), gpui::size(r.w, r.h));
+        let (top, max_h) = ui::left_popup_place(chat);
+        let rows = (p.rows.iter())
+            .map(|r| ui::ToolsRow {
+                kind: r.kind.clone().into(),
+                target: r.target.clone().into(),
+                time: r.time.clone().map(Into::into),
+            })
+            .collect();
+        let (a, b) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let body = ui::tools_list(
+            rows,
+            p.sel,
+            Rc::new(move |i, _: &mut Window, cx| {
+                a.update(cx, |t, cx| t.open_panel_row(i, cx)).ok();
+            }),
+            Rc::new(move |_, cx| {
+                b.update(cx, |t, cx| t.close_tools_panel(cx)).ok();
+            }),
+        );
+        let reveal = ("tools-panel", p.serial);
+        let inside = self.scene.expanded.is_some_and(|e| e.win == p.win);
+        let shell = if inside {
+            let x = r.x + ui::LEFT_POPUP_INSIDE_INSET;
+            div()
+                .absolute()
+                .left(u(x))
+                .top(u(top))
+                .child(ui::left_popup_inside(reveal, true, Some(max_h), body))
+        } else {
+            let o = ui::left_popup_origin(ui::left_popup_rect(chat, top, 0.));
+            div()
+                .absolute()
+                .left(u(o.x))
+                .top(u(o.y))
+                .child(ui::left_popup(reveal, false, true, Some(max_h), body))
+        };
+        vec![
+            shell
+                .debug_selector(|| "tools-panel".to_string())
+                .into_any_element(),
+        ]
+    }
+}

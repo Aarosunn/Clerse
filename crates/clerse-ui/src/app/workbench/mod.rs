@@ -34,7 +34,7 @@ use crate::canvas::scene::{Body, Composer, Item, Rect, Scene, WinId};
 use crate::canvas::select::{drawn_rects, message_order, select_window, window_views};
 use crate::chat::input::{HistoryStep, Submitted, TextInput};
 use crate::chat::live::{self, Live, Splash, SplashPhase, unix_ms};
-use crate::chat::note_editor::{NoteEditor, PasteImage, chat_box};
+use crate::chat::note_editor::{CopyNothing, NoteEditor, PasteImage, chat_box};
 use crate::chat::stream::Stream;
 use crate::chat::window::{Anchor, Anchors, EventHandler, ThreadWindow, WinEvent};
 use crate::derive::{EMPTY_WIN, derive};
@@ -156,6 +156,8 @@ pub struct Workbench {
     pub(crate) switcher: Option<usize>,
     /// When it opened (`now_ms`): a dismiss right after is the second click of a double click.
     pub(crate) switcher_at: f64,
+    /// A version, message or reply being pulled out of its window (`versions`).
+    pub(crate) ver_drag: Option<versions::VersionDrag>,
     /// New Views waiting for their place (a torn-off tab's drop point, the Add menu's screen
     /// centre, one spot per file of a multi-file pick).
     pub(crate) new_view_at: crate::views::PendingViews,
@@ -212,6 +214,8 @@ pub struct Workbench {
     pub(crate) btw: crate::btw::Btw,
     /// The Views list's drawing state (its model flag is `Model::left_popup`).
     pub(crate) views: crate::popups::ViewsPopup,
+    /// The tool panel's drawing state (its model flag is `Model::left_popup`).
+    pub(crate) tools: crate::popups::ToolsPopup,
     pub(crate) radial: crate::popups::radial::Radial,
     /// The folder picker `pick_project` runs off the UI thread (yazi in `$TERMINAL`); tests put
     /// a stub here so no terminal or portal opens.
@@ -372,6 +376,15 @@ impl Workbench {
             t.paste_attach(w, cx)
         })
         .detach();
+        // Ctrl+C with nothing selected stops the running turn; with a selection it copies.
+        cx.subscribe_in(&input, window, |t, _, _: &CopyNothing, w, cx| {
+            if t.composer_win
+                .is_some_and(|win| t.running_reply(win).is_some())
+            {
+                t.model_key("ctrl-c", false, w, cx);
+            }
+        })
+        .detach();
         // Every change of the input's text or caret re-filters the `/` list; losing the focus
         // closes it. (The blur arrives while a frame draws, when the input's own notify reaches
         // no observer and a sync would go undrawn: the update runs right after it.)
@@ -428,6 +441,7 @@ impl Workbench {
             cam_pending: None,
             switcher: None,
             switcher_at: 0.,
+            ver_drag: None,
             new_view_at: Default::default(),
             mid_drag: None,
             space_held: false,
@@ -460,6 +474,7 @@ impl Workbench {
             focus_note: None,
             btw: Default::default(),
             views: Default::default(),
+            tools: Default::default(),
             radial: Default::default(),
             folder_picker: crate::hub::picker::pick_with_yazi,
             expanded: None,
@@ -522,10 +537,12 @@ mod agents;
 mod attempts;
 mod clicks;
 mod held;
+mod jump;
 mod overlays;
 mod rename;
 mod routing;
 mod sync;
+mod versions;
 
 impl Focusable for Workbench {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -542,6 +559,7 @@ impl Render for Workbench {
         self.refresh(cx);
         self.sync_views_popup(cx);
         self.sync_btw_panel();
+        self.sync_tools_panel();
         self.sync_radial(cx);
         // Painted fields rewrite their bounds below; one not drawn this frame keeps no dead
         // rectangle for the shift-pan test.
@@ -643,6 +661,9 @@ impl Render for Workbench {
             .on_action(cx.listener(|t, _: &SelectPrev, w, cx| t.move_cursor(-1, w, cx)))
             .on_action(cx.listener(|t, _: &FocusComposer, w, cx| t.focus_composer(w, cx)))
             .on_action(cx.listener(|t, _: &FocusCanvas, w, cx| {
+                if t.cancel_version_drag(cx) {
+                    return;
+                }
                 if t.win_hold.is_some() {
                     t.cancel_hold();
                     return cx.notify();
@@ -756,6 +777,7 @@ impl Render for Workbench {
             .capture_any_mouse_up(cx.listener(|t, e: &MouseUpEvent, _, cx| {
                 if e.button == MouseButton::Left {
                     t.drag = None;
+                    t.version_released(e.position, cx);
                     // A hold the canvas left (the Hub opened mid-drag) ends unsaved.
                     if !t.on_canvas() {
                         t.cancel_hold();
@@ -783,6 +805,9 @@ impl Render for Workbench {
             )
             .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, w, cx| {
                 t.stream_move(e.position, w, cx);
+                if t.ver_drag.is_some() {
+                    return t.version_moved(e.position, e.pressed_button.is_some(), cx);
+                }
                 t.radial_move(e.position, e.pressed_button.is_some(), cx);
                 if let Some(proj) = t.map_drag
                     && e.dragging()
@@ -820,6 +845,7 @@ impl Render for Workbench {
             .children(adding.then(|| self.add_project_overlay(win_h)))
             .children(help.then(|| self.help_overlay(cx)))
             .children(splash)
+            .children(self.version_ghost())
             .children(fade)
             .children(hold_cursor);
         if let Some(t) = started {

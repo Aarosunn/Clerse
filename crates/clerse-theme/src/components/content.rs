@@ -533,6 +533,51 @@ pub fn tool_row(
     mark: ToolMark,
     key: usize,
 ) -> Div {
+    tool_row_warned(size, wrench, text, dash, mark, key, None)
+}
+
+/// "also edited in fix-tests": the amber line on an edit row (M55). Warns only; blocks nothing.
+pub fn also_edited_line(size: f32, text: &str) -> Div {
+    mono(size * 0.92, WARN_AMBER)
+        .flex_none()
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .border_b_1()
+        .border_dashed()
+        .border_color(color(WARN_AMBER))
+        .hover(|s| s.text_color(color(WARN_AMBER_HOVER)))
+        .child(SharedString::from(text.to_string()))
+}
+
+/// The amber disc with a triangle that marks a group (or a branch) holding a shared edit (M55).
+pub fn warn_mark(size: f32) -> Div {
+    let d = size * 1.15;
+    div()
+        .size(u(d))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(color(WARN_AMBER))
+        .child(icon(
+            Icon::TriangleAlert,
+            u(size * 0.7),
+            color(WARN_ON_AMBER),
+        ))
+}
+
+/// [`tool_row`] with `warn` (an [`also_edited_line`], or a [`warn_mark`] on a summary line)
+/// between the path and the counts.
+pub fn tool_row_warned(
+    size: f32,
+    wrench: bool,
+    text: [&str; 3],
+    dash: Option<AnyElement>,
+    mark: ToolMark,
+    key: usize,
+    warn: Option<AnyElement>,
+) -> Div {
     let s = |x: &str| SharedString::from(x.to_string());
     let [lead, rest, note_full] = text;
     let (note, subline) = match note_full.split_once('\n') {
@@ -598,6 +643,7 @@ pub fn tool_row(
                     ),
             ),
         )
+        .children(warn)
         .child(
             // "+22 \u{2212}4" counts are green and red; a time stays hint grey. A long status
             // ("did not apply · User denied in Clerse") shrinks, clipped, before the path does.

@@ -19,7 +19,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 38] = [
+pub const DEV: [&str; 39] = [
     "canvas-md",
     "splash",
     "canvas-turns",
@@ -80,6 +80,8 @@ pub const DEV: [&str; 38] = [
     "canvas-agents",
     // C18: canvas-1's chat whose last message has 3 attempts, the 2nd shown (it ran tools).
     "canvas-attempts",
+    // M20: the same chat with its 2nd version a docked branch (green branch icon on the pill).
+    "canvas-docked",
     // L3b: hidden reply (M25), edited reply (M26), denied-with-reply + question answer (M37/M38),
     // and permission card with the inline reason box open (M36).
     "canvas-l3b",
@@ -265,7 +267,8 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-draft" => canvas_1(),
         "canvas-description" => canvas_description(),
         "canvas-agents" | "canvas-agents-full" => canvas_agents(),
-        "canvas-attempts" => canvas_attempts(),
+        "canvas-attempts" => canvas_attempts(false),
+        "canvas-docked" => canvas_attempts(true),
         "canvas-l3b" => canvas_l3b(),
         "canvas-diff-failed" => canvas_diff(Some("Edit did not apply \u{b7} Nothing changed")),
         "canvas-resized" => canvas_resized(),
@@ -505,6 +508,7 @@ fn canvas_l3b() -> Scene {
                 state: ToolState::Failed,
                 index: 0,
                 opens: false,
+                also: None,
             }),
             Item::Tool(ToolRow {
                 verb: "You chose:".into(),
@@ -514,6 +518,7 @@ fn canvas_l3b() -> Scene {
                 state: ToolState::Done,
                 index: 1,
                 opens: false,
+                also: None,
             }),
             Item::Permission(PermissionCard {
                 title: "Allow Claude to run this command?".into(),
@@ -541,7 +546,7 @@ fn canvas_l3b() -> Scene {
 
 /// C18: the main chat of canvas-1 whose last message was retried twice; the 2nd of its 3 attempts
 /// is shown, and its answer ran tools (the pill carries "ran tools").
-fn canvas_attempts() -> Scene {
+fn canvas_attempts(docked: bool) -> Scene {
     let mut scene = canvas_1();
     scene.links.clear();
     let main = scene.selected;
@@ -560,6 +565,7 @@ fn canvas_attempts() -> Scene {
                         index: 1,
                         count: 3,
                         ran_tools: true,
+                        branch: docked,
                     }),
                 },
                 asst(
@@ -605,6 +611,7 @@ fn canvas_turns() -> Scene {
                     state: crate::canvas::scene::ToolState::Failed,
                     index: 2,
                     opens: false,
+                    also: None,
                 }),
                 edit_card(),
             ];
@@ -1259,6 +1266,7 @@ fn edit_group(running: bool, open: bool) -> Item {
         state,
         index,
         opens: false,
+        also: None,
     };
     let last = if running {
         ToolState::Running
@@ -1279,6 +1287,7 @@ fn edit_group(running: bool, open: bool) -> Item {
             row("Write", "src/settings.rs", "+22", 1, last),
         ],
         open,
+        warn: None,
     })
 }
 
@@ -1530,6 +1539,7 @@ fn tool(verb: &str, target: &str, stat: Option<&str>) -> Item {
         state: crate::canvas::scene::ToolState::Done,
         index: 0,
         opens: false,
+        also: None,
     })
 }
 
@@ -1543,6 +1553,7 @@ fn tool_group() -> Item {
         state: crate::canvas::scene::ToolState::Done,
         index,
         opens: false,
+        also: None,
     };
     Item::ToolGroup(crate::canvas::scene::ToolGroup {
         lead: "Read 2 files".into(),
@@ -1555,6 +1566,7 @@ fn tool_group() -> Item {
             row("Read", "src/settings.rs", 2),
         ],
         open: false,
+        warn: None,
     })
 }
 

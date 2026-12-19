@@ -208,6 +208,93 @@ impl Model {
         self.act("close chat", vec![canvas(false)], vec![canvas(true)])
     }
 
+    /// Fold branch `head` onto its message's version switcher (`docked`), or open it as a tile
+    /// again (M52, M20). Undoable with `u`: the step is the opposite dock.
+    pub fn dock_branch(&mut self, head: NodeId, docked: bool) -> Vec<Call> {
+        let (label, said) = if docked {
+            (
+                "fold a branch onto its message",
+                "folded onto its message: the \u{2039} \u{203a} left of the message flips to it (u undoes)",
+            )
+        } else {
+            (
+                "open a folded branch",
+                "the branch is its own chat tile again (u undoes)",
+            )
+        };
+        self.status = said.into();
+        self.act(
+            label,
+            vec![Call::BranchDock {
+                node_id: head,
+                docked: !docked,
+            }],
+            vec![Call::BranchDock {
+                node_id: head,
+                docked,
+            }],
+        )
+    }
+
+    /// Make the version of a message that user node `node` is (a retry or an edit attempt) a
+    /// branch of its own (M21, M22). The daemon cannot take it back, so there is no undo step.
+    pub fn promote_attempt(&mut self, node: NodeId) -> Vec<Call> {
+        if !self.connected {
+            self.status = "not connected".into();
+            return vec![];
+        }
+        self.status = "that version is now a branch in its own chat tile beside the chat; the message shows another version".into();
+        vec![Call::BranchPromote { node_id: node }]
+    }
+
+    /// Move reply `reply`, whose text is `text`, into a note View of its own and hide it in the
+    /// chat (M23): two calls, one undo step (taken once the note's id is known).
+    pub fn reply_to_note(&mut self, reply: NodeId, text: &str) -> Vec<Call> {
+        if !self.connected {
+            self.status = "not connected".into();
+            return vec![];
+        }
+        let mut calls = match crate::viewer::reply_note(self, reply, text) {
+            Ok(c) => c,
+            Err(why) => {
+                self.status = why;
+                return vec![];
+            }
+        };
+        calls.push(Call::ReplyUpdate {
+            node_id: reply,
+            hidden: Some(true),
+            display_text: None,
+        });
+        self.reply_notes.push((reply, text.to_string()));
+        self.status = "reply moved into a note View; the line in the chat opens it again".into();
+        calls
+    }
+
+    /// The note View made for a reply moved out answered: one step takes both back.
+    pub(super) fn reply_note_made(&mut self, view: &clerse_protocol::View) {
+        let tab = &view.item;
+        let Some(at) = self.reply_notes.iter().position(|(n, t)| {
+            view.node_id == Some(*n)
+                && tab.kind == clerse_protocol::ViewKind::Note
+                && tab.text.as_deref() == Some(t)
+        }) else {
+            return;
+        };
+        let (reply, _) = self.reply_notes.remove(at);
+        let hidden = |hidden| Call::ReplyUpdate {
+            node_id: reply,
+            hidden: Some(hidden),
+            display_text: None,
+        };
+        // The calls went out already: only the entry is wanted.
+        let _ = self.act(
+            "move a reply into a note View",
+            vec![hidden(false), Call::ViewDelete { view_id: view.id }],
+            vec![Call::ViewRestore { view_id: view.id }, hidden(true)],
+        );
+    }
+
     /// Hide or unhide an assistant reply (M24, M25, P7). Undoable with `u`.
     pub fn set_reply_hidden(&mut self, node_id: NodeId, hidden: bool) -> Vec<Call> {
         let label = if hidden { "hide reply" } else { "show reply" };
@@ -396,6 +483,16 @@ impl Model {
         if let Some(LeftPopup::Btw(BtwMode::History { open })) = &mut self.left_popup {
             *open = (*open != Some(id)).then_some(id);
         }
+    }
+
+    /// The tool panel is the open left popup.
+    pub fn tools_open(&self) -> bool {
+        self.left_popup == Some(LeftPopup::Tools)
+    }
+
+    /// Open the tool panel (the other left popups give way).
+    pub fn open_tools(&mut self) {
+        self.left_popup = Some(LeftPopup::Tools);
     }
 
     /// Close whichever left popup is open (Esc, its x, another popup taking the spot).

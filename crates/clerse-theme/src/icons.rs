@@ -52,6 +52,10 @@ icons! {
     Minus => "minus",
     Maximize2 => "maximize-2",
     ArrowUp => "arrow-up",
+    // The branch-point chip in a branch's tab (Lucide arrow-up-left, ISC) and the shared-file
+    // warning (Lucide triangle-alert, ISC).
+    ArrowUpLeft => "arrow-up-left",
+    TriangleAlert => "triangle-alert",
     ArrowUpBold => "arrow-up-bold", // the full composer's send: heavier strokes than Lucide's
     Folder => "folder",
     FolderOpen => "folder-open",
