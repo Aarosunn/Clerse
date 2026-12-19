@@ -420,6 +420,11 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                 off_canvas: Some(off_canvas),
             },
         )?),
+        Call::ReplyUpdate {
+            node_id,
+            hidden,
+            display_text,
+        } => to_value(chat::update_reply(app, node_id, hidden, display_text)?),
         Call::ProjectAdd {
             path,
             collection_id,
@@ -549,6 +554,8 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             app.emit(project_id, Event::NodeCreated { node: node.clone() });
             to_value(node)
         }
+        Call::BranchDock { node_id, docked } => to_value(chat::dock_branch(app, node_id, docked)?),
+        Call::BranchPromote { node_id } => to_value(chat::promote_attempt(app, node_id)?),
         Call::TurnSend {
             node_id,
             prompt,
