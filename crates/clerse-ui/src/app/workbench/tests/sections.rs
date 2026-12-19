@@ -1,5 +1,6 @@
 //! A chat's section, wired (C23-C31): a new branch joins it as a tile and the camera fits it; its
 //! title, edges and gutters arrange it in one `canvas.set` and one undo step each.
+use super::windows::head_of;
 use super::*;
 use crate::canvas::section::{self, GAP};
 use clerse_protocol::{CanvasLayout, SectionLayout};
@@ -201,4 +202,231 @@ fn a_gutter_drag_shares_the_room_and_a_double_click_resets(cx: &mut TestAppConte
     double_click(cx, at);
     cx.run_until_parked();
     assert_eq!((rect_of(&wb, cx, 1), rect_of(&wb, cx, 3)), (chat, branch));
+}
+
+/// M5: a double click on the section's tab renames the chat (one shared name), and the field
+/// sends it as the chat's title.
+#[gpui::test]
+fn the_section_tab_renames_the_chat(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    let title = bounds(cx, "section-title").center();
+    double_click(cx, title);
+    assert!(
+        wb.read_with(cx, |t, _| t.renaming.is_some()),
+        "the field opens"
+    );
+    cx.simulate_input("Shared name");
+    cx.simulate_keystrokes("enter");
+    let calls = sent(&wb, cx);
+    assert!(
+        calls.iter().any(|c| matches!(c, Call::ChatUpdate { node_id: 1, title: Some(t), .. } if t == "Shared name")),
+        "{calls:?}"
+    );
+}
+
+/// `open_small` with branches `ids` (each a second answer to the chat's first message), and the
+/// camera back at 40% after they refit it, the heads clear of the crumb above them.
+fn with_branches(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    ids: &[clerse_protocol::NodeId],
+) {
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        for &id in ids {
+            l.model.apply(Event::NodeCreated {
+                node: node(id, Some(1), Role::User),
+            });
+        }
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera.zoom = 0.4;
+        t.camera.pan = point(0., 100.);
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+}
+
+/// The screen point of canvas point `(x, y)`.
+fn screen(wb: &Entity<Workbench>, cx: &mut VisualTestContext, (x, y): (f32, f32)) -> Point<Pixels> {
+    wb.read_with(cx, |t, _| {
+        let c = t.camera;
+        point(px(c.pan.x + x * c.zoom), px(c.pan.y + y * c.zoom))
+    })
+}
+
+/// C32: the dash folds the section to a 56 px strip with no tiles; stored with the layout in one
+/// undo step; `u` unfolds it.
+#[gpui::test]
+fn the_dash_folds_the_section_to_its_tab_and_u_unfolds_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    let before = frame(&wb, cx);
+    let dash = bounds(cx, "section-fold").center();
+    drag(cx, dash, point(px(0.), px(0.)));
+    let saved = stored(&sent(&wb, cx));
+    assert_eq!(saved.len(), 1);
+    assert!(saved[0][0].folded, "stored folded");
+    assert_eq!(
+        saved[0][0].h,
+        f64::from(before.h),
+        "it keeps the height it unfolds to"
+    );
+    let now = frame(&wb, cx);
+    assert_eq!(
+        (now.x, now.y, now.w, now.h),
+        (before.x, before.y, before.w, 56.)
+    );
+    wb.read_with(cx, |t, _| {
+        assert!(t.scene.windows.iter().all(|w| w.id != 1), "the chat hides");
+        assert_eq!(
+            t.live_ref().unwrap().model.status,
+            "Section folded to its tab: the dash unfolds it"
+        );
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| {
+        let s = t.scene.sections.iter().find(|s| s.tiled.is_some()).unwrap();
+        assert!(
+            s.tiled.as_ref().unwrap().folded,
+            "drawn folded: no edges or gutters"
+        );
+    });
+    let undo = wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.dirty = true;
+        l.model.undo()
+    });
+    assert!(!stored(&undo)[0][0].folded);
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert_eq!(frame(&wb, cx), before);
+    wb.read_with(cx, |t, _| {
+        assert_eq!(t.live_ref().unwrap().model.status, "undid fold the section")
+    });
+}
+
+/// C34: a branch tile dragged by its head past 6 px shows the landing box; dropped on the
+/// chat's left half it lands first beside the chat, in one save and the undo step "move a tile".
+#[gpui::test]
+fn a_tile_dragged_onto_the_chat_lands_first_beside_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    with_branches(&wb, cx, &[3, 4]);
+    let (b3, b4) = (rect_of(&wb, cx, 3), rect_of(&wb, cx, 4));
+    assert!(b3.x < b4.x, "3 then 4");
+    let chat = rect_of(&wb, cx, 1);
+    let m = Modifiers::default();
+    let grab = head_of(cx, 4).center();
+    let to = screen(&wb, cx, (chat.x + 30., chat.y + chat.h / 2.));
+    cx.simulate_mouse_move(grab, None, m);
+    cx.simulate_mouse_down(grab, MouseButton::Left, m);
+    cx.simulate_mouse_move(grab + point(px(2.), px(0.)), Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| {
+        assert!(
+            t.live_ref().unwrap().ui.section_drop.is_none(),
+            "under 6 px: no drag"
+        )
+    });
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    let mark = bounds(cx, "landing-box");
+    // The box is where tile 4 lands: where tile 3 stands now (first beside the chat).
+    let want = screen(&wb, cx, (b3.x, b3.y));
+    assert!(
+        (mark.origin.x - want.x).abs() < px(1.) && (mark.origin.y - want.y).abs() < px(1.),
+        "{mark:?} vs {want:?}"
+    );
+    assert!(
+        stored(&sent(&wb, cx)).is_empty(),
+        "nothing saved while held"
+    );
+    cx.simulate_mouse_up(to, MouseButton::Left, m);
+    cx.run_until_parked();
+    let saved = stored(&sent(&wb, cx));
+    assert_eq!(saved.len(), 1);
+    let leaves: Vec<_> = saved[0][0]
+        .tree
+        .as_ref()
+        .unwrap()
+        .leaves()
+        .into_iter()
+        .copied()
+        .collect();
+    use clerse_protocol::SectionTile::Branch;
+    assert_eq!(leaves, [Branch(4), Branch(3)]);
+    assert!(rect_of(&wb, cx, 4).x < rect_of(&wb, cx, 3).x);
+    wb.read_with(cx, |t, _| {
+        assert!(
+            t.live_ref().unwrap().ui.section_drop.is_none(),
+            "the box goes on the release"
+        );
+        assert!(
+            t.scene
+                .sections
+                .iter()
+                .all(|s| s.tiled.as_ref().is_none_or(|t| t.mark.is_none()))
+        );
+    });
+    let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert!(status.ends_with("moved (u undoes)"), "{status}");
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.dirty = true;
+        l.model.undo();
+        assert_eq!(l.model.status, "undid move a tile");
+    });
+}
+
+/// C35: the chat's tab dragged past the section's middle dims the chat and shows its box at the
+/// other end; the release flips the section, one save, undo "move the chat".
+#[gpui::test]
+fn the_chat_tab_dragged_past_the_middle_moves_the_chat_to_the_other_end(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    with_branches(&wb, cx, &[3]);
+    let (chat, branch) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 3));
+    let f = frame(&wb, cx);
+    let m = Modifiers::default();
+    let tab = bounds(cx, "win-tab-frame-1").center();
+    let to = screen(&wb, cx, (f.x + f.w - 40., f.y + f.h / 2.));
+    cx.simulate_mouse_move(tab, None, m);
+    cx.simulate_mouse_down(tab, MouseButton::Left, m);
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| {
+        let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
+        assert!(w.dimmed, "the chat dims while its box shows");
+    });
+    let mark = bounds(cx, "landing-box");
+    let want = screen(&wb, cx, (f.x + f.w - section::PAD as f32 - chat.w, chat.y));
+    assert!(
+        (mark.origin.x - want.x).abs() < px(1.),
+        "{mark:?} vs {want:?}"
+    );
+    cx.simulate_mouse_up(to, MouseButton::Left, m);
+    cx.run_until_parked();
+    let saved = stored(&sent(&wb, cx));
+    assert_eq!(saved.len(), 1);
+    assert!(saved[0][0].flipped);
+    let (c2, b2) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 3));
+    assert_eq!(
+        (b2.x, c2.x + c2.w),
+        (chat.x, branch.x + branch.w),
+        "the chat is right"
+    );
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        assert!(
+            l.model.status.contains("to the right"),
+            "{}",
+            l.model.status
+        );
+        l.dirty = true;
+        l.model.undo();
+        assert_eq!(l.model.status, "undid move the chat");
+    });
 }

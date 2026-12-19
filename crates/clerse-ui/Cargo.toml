@@ -31,3 +31,8 @@ jiff.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+# C33's restart test runs a real daemon as its server (`tests/section_restart.rs`); the UI side
+# talks to it only over the socket.
+clerse-daemon = { path = "../clerse-daemon" }
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread"] }

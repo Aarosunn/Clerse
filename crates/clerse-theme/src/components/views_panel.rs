@@ -295,15 +295,3 @@ pub fn views_window(
         )
         .children(menu.map(|m| div().absolute().left(u(tab_w + 6.)).top(u(2.)).child(m)))
 }
-
-/// Where a dragged card or tile will land (UX page `.bmark`): a see-through coral box with its
-/// outline, filling its parent.
-pub fn landing_box() -> Div {
-    div()
-        .debug_selector(|| "landing-box".to_string())
-        .size_full()
-        .rounded(u(VIEWS_WIN_RADIUS))
-        .bg(color(VIEWS_LANDING_FILL))
-        .border(u(2.))
-        .border_color(color(VIEWS_LANDING_BORDER))
-}

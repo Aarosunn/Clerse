@@ -45,8 +45,6 @@ pub struct UiState {
     pub zoom_percent: u32,
     /// Last known usage per thread head, from live `result` events.
     pub context_tokens: HashMap<NodeId, u64>,
-    /// Summary lines opened with a click: (assistant node, index of its first tool use).
-    pub tools_open: BTreeSet<(NodeId, usize)>,
     /// Every finished tool line in every chat folded to one chip per reply.
     pub tools_min: bool,
     /// Plan cards the user dismissed, by the reply that carries the list. ponytail: a newer list
@@ -59,6 +57,8 @@ pub struct UiState {
     pub win_size: HashMap<WinId, (f32, f32)>,
     /// The section the pointer holds (moved, or resized), as it is now.
     pub section_hold: Option<SectionLayout>,
+    /// A branch tile or main chat held by its head or tab, and where it would land.
+    pub section_drop: Option<section::SectionDrop>,
     /// Pinned file windows minimised to tab + base (a View's state is the daemon's).
     pub win_min: BTreeSet<WinId>,
     /// The selected View (clicked last), drawn with the lighter tab.
@@ -87,6 +87,9 @@ pub struct UiState {
     pub card_grab: Option<views_column::CardGrab>,
     /// The tiled card that fills its Views window (its siblings are not drawn meanwhile).
     pub card_max: Option<clerse_protocol::ViewId>,
+    /// The docked branch each message shows in place (M20), by the message's first attempt. In
+    /// memory only; it holds while the chat's tip stays where it was.
+    pub dock_pick: HashMap<NodeId, DockPick>,
 }
 
 impl UiState {
@@ -189,6 +192,11 @@ pub struct Derived {
     pub sections: Vec<Drawn>,
     /// What releasing the held card would do (`UiState::card_grab`).
     pub card_drop: Option<views_column::CardDrop>,
+    /// The branches folded onto a message's version switcher (M52); none has a tile.
+    pub docks: Vec<Dock>,
+    /// The message a version pill flips, where that is not the node its item shows (a branch
+    /// shown in place stands where the message was).
+    pub attempt_node: HashMap<(WinId, usize), NodeId>,
 }
 
 /// Window of an empty project: a "New chat" whose composer sends the first prompt (the model
@@ -234,6 +242,8 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         hidden: Default::default(),
         sections: vec![],
         card_drop: None,
+        docks: vec![],
+        attempt_node: HashMap::new(),
     };
     let Some(project) = model.current_project() else {
         return d;
@@ -285,6 +295,20 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             d.win_of_node.insert(hidden, w);
         }
     }
+    // A docked branch has no window: its nodes belong to the window of the message it sits on,
+    // and a selection inside it moves back to that window's own line.
+    let docks = docked::docks(&model.nodes, &index, &threads, &map.groups, &map.stand_in);
+    let swaps = docked::swaps(&docks, &threads, &ui.dock_pick);
+    let docked_heads: BTreeSet<NodeId> = docks.iter().map(|k| k.head).collect();
+    for k in &docks {
+        for t in threads.iter().filter(|t| t.head == k.head) {
+            for &i in &t.nodes {
+                d.win_of_node.insert(model.nodes[i].id, k.owner as WinId);
+                d.hidden.insert(model.nodes[i].id);
+            }
+        }
+    }
+    d.docks = docks.clone();
 
     // Which windows go where: one row per chat (its root thread), its branches under it.
     let mut parked = vec![];
@@ -294,6 +318,9 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         let chat = chat_of[&t.head];
         if t.head == chat {
             chats.push((chat, None, vec![]));
+        }
+        if docked_heads.contains(&t.head) {
+            continue;
         }
         if ui.parked.contains(&t.head) {
             parked.push(ti);
@@ -343,6 +370,8 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         model,
         index: &index,
         groups: &map.groups,
+        docks: &docks,
+        swaps: &swaps,
         ui,
         now_ms,
         selected_win,
@@ -510,6 +539,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         }
         top = layout::next_top(top + solved.frame.h);
         widest = widest.max(layout::right(&solved.frame));
+        let drop = (ui.section_drop.as_ref()).filter(|p| p.root == *root);
         d.scene.sections.push(Section {
             id,
             label: main.title.clone(),
@@ -522,6 +552,8 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
                 state: section_state(&main, &bw),
                 gutters: solved.gutters.clone(),
                 views: views_win,
+                folded: settled.folded,
+                mark: drop.and_then(|p| p.mark),
             }),
         });
         for i in free {
@@ -534,13 +566,51 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             };
             view_rect[i] = Some((r, None));
         }
+        if settled.folded {
+            // Folded to its tab: the chat, its branches and every View of it hide, and no
+            // cursor or selection lands in them.
+            for i in own.iter().copied() {
+                view_rect[i] = None;
+            }
+            let gone: BTreeSet<WinId> = std::iter::once(main.id)
+                .chain(bw.iter().map(|w| w.id))
+                .collect();
+            d.node_of_item.retain(|(w, _), _| !gone.contains(w));
+            d.request_of_item.retain(|(w, _), _| !gone.contains(w));
+            d.win_of_node.retain(|_, w| !gone.contains(w));
+            d.sections.push(Drawn {
+                id,
+                layout: settled,
+                home,
+                open,
+                views: vec![],
+            });
+            continue;
+        }
+        let held = drop.map(|p| p.held);
+        let main = Win {
+            dimmed: main.dimmed || held == Some(section::Held::Chat),
+            ..main
+        };
         d.scene.windows.push(placed(main, solved.chat));
+        let mut lifted = None;
         for w in bw {
             let r = solved.tile(SectionTile::Branch(w.id as NodeId));
-            d.scene
-                .windows
-                .push(placed(w, r.expect("every open branch is a tile")));
+            let r = r.expect("every open branch is a tile");
+            match held {
+                // The held tile follows the pointer, over its neighbours.
+                Some(section::Held::Tile(id, (dx, dy))) if id == w.id => {
+                    let r = Rect {
+                        x: r.x + dx,
+                        y: r.y + dy,
+                        ..r
+                    };
+                    lifted = Some(placed(w, r));
+                }
+                _ => d.scene.windows.push(placed(w, r)),
+            }
         }
+        d.scene.windows.extend(lifted);
         d.sections.push(Drawn {
             id,
             layout: settled,
@@ -686,14 +756,19 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         }
     }
 
+    items::mark_shared_edits(&mut d.scene.windows);
+
     // Branch lines: from the item showing a thread's parent to the thread's window.
-    for t in &threads {
+    for t in threads.iter().filter(|t| !docked_heads.contains(&t.head)) {
         let parent = model.nodes[t.nodes[0]].parent_id;
         // A fork inside a hidden attempt leaves from the attempt shown in its place.
         let Some(parent) = parent.filter(|p| index.contains_key(p)).map(shown_as) else {
             continue;
         };
-        let from_win = d.win_of_node[&parent];
+        // A thread in a folded section has no window to leave from.
+        let Some(&from_win) = d.win_of_node.get(&parent) else {
+            continue;
+        };
         if ui.parked.contains(&t.head) || ui.parked.contains(&(from_win as NodeId)) {
             continue;
         }
@@ -721,6 +796,10 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         .enumerate()
         .map(|(i, w)| (w.id, i))
         .collect();
+    // A folded section's windows are not drawn: neither are their lines.
+    d.scene
+        .links
+        .retain(|l| order.contains_key(&l.from_win) && order.contains_key(&l.to_win));
     d.scene
         .links
         .sort_by_key(|l| (order[&l.from_win], l.from_item, l.from_attachment));
@@ -849,12 +928,15 @@ pub(crate) fn any_under(nodes: &[Node], tops: &[NodeId], hit: impl Fn(&Node) -> 
 }
 
 mod attempts;
+mod docked;
 mod format;
 mod items;
 mod windows;
 use attempts::AttemptGroups;
 pub use attempts::{AttemptPick, FLIP_REFUSED};
+pub(crate) use docked::Swap;
+pub use docked::{Dock, DockPick, Pull, pull_out};
 pub use format::*;
-pub use items::also_edited_in;
 pub(crate) use items::*;
+pub use items::{also_edited_in, branch_point};
 pub(crate) use windows::*;

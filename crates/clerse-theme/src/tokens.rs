@@ -64,6 +64,23 @@ pub const SECTION_TITLE: u32 = 0xECEBE7;
 pub const SECTION_DOT_IDLE: u32 = 0x57554F;
 pub const SECTION_DOT_WAITING: u32 = 0xD8A657;
 pub const GUTTER_BAR: u32 = 0x7A655B;
+/// The section's fold button (UX page `.smin`): its dash, and its fill and dash on hover.
+pub const SECTION_FOLD: u32 = 0xA9A7A2;
+pub const SECTION_FOLD_HOVER_BG: u32 = 0x2B2A29;
+pub const SECTION_FOLD_HOVER: u32 = 0xECEBE7;
+/// Where a dragged tile or chat would land (UX page `.bmark`): a see-through brick box,
+/// `rgba(224,112,90,.16)` filled, `rgba(224,112,90,.8)` lined 2 px, radius 12.
+pub const LANDING_FILL_A: u32 = 0xE0705A29;
+pub const LANDING_LINE_A: u32 = 0xE0705ACC;
+pub const LANDING_LINE_W: f32 = 2.;
+pub const LANDING_RADIUS: f32 = 12.;
+/// The fold button: 22 px square, radius 6, its dash 12 px; 16 px in from the section's right
+/// edge, 27 px above its top (in the tab row).
+pub const SECTION_FOLD_SIZE: f32 = 22.;
+pub const SECTION_FOLD_RADIUS: f32 = 6.;
+pub const SECTION_FOLD_ICON: f32 = 12.;
+pub const SECTION_FOLD_RIGHT: f32 = 16.;
+pub const SECTION_FOLD_TOP: f32 = 27.;
 /// A branch tiled in a section is a shade off its chat's [`WINDOW`].
 pub const BRANCH_WINDOW: u32 = 0x221D1C;
 /// Menu top bar and sidebar.
@@ -501,6 +518,8 @@ pub const VIEWS_ROW_TEXT: f32 = 13.5;
 pub const LEFT_POPUP_X_HOVER: u32 = 0x2E2927;
 /// A left popup's head tag (`.cside-tag`: 700 15px).
 pub const TYPE_LEFT_POPUP_TAG: f32 = 15.;
+/// The tool panel's rows (`.tp-item`: 12.5 px mono).
+pub const TYPE_TOOL_PANEL: f32 = 12.5;
 /// Narrower than this (canvas px) a View's diff stacks its rows instead of side by side.
 pub const VIEW_DIFF_STACK_W: f32 = 480.;
 
@@ -764,6 +783,37 @@ pub const ATTEMPTS_TEXT: u32 = 0x908983;
 pub const ATTEMPTS_HOVER: u32 = 0x2E2927;
 pub const ATTEMPTS_TOOLS_BG: u32 = 0x282322;
 pub const ATTEMPTS_TOOLS_TEXT: u32 = 0xACA69F;
+/// The blob that follows the pointer while a version or a reply is pulled out of its window
+/// (`.vghost`): frame, fill, the bubble and composer bar inside, text, a note's tab and text,
+/// and the opacity over the window it came from.
+pub const GHOST_BORDER: u32 = 0x3B3634;
+pub const GHOST_TAB: u32 = 0xB4473A;
+pub const GHOST_FILL: u32 = 0x221E1D;
+pub const GHOST_BUBBLE: u32 = 0x2B2A29;
+pub const GHOST_TEXT: u32 = 0xDAD9D5;
+pub const GHOST_NOTE_TAB: u32 = 0x262422;
+pub const GHOST_NOTE_TEXT: u32 = 0xC9C7C2;
+pub const GHOST_DIM: f32 = 0.45;
+/// The branch icon on a version that is a docked branch (`.ba-br`, `#9DB08C`), 13 px.
+pub const ATTEMPTS_BRANCH: u32 = 0x9DB08C;
+pub const ATTEMPTS_BRANCH_ICON: f32 = 13.;
+
+// ---- "also edited in X" warning (M55; ux.html .alsoin, .tsw, .bw-warn) ----
+/// The amber of the warning line, and of the disc behind its triangle.
+pub const WARN_AMBER: u32 = 0xE3A857;
+/// Its hover.
+pub const WARN_AMBER_HOVER: u32 = 0xF2C27E;
+/// The triangle on the amber disc.
+pub const WARN_ON_AMBER: u32 = 0x3A2410;
+
+// ---- branch point chip in a branch tile's tab (M51; ux.html .bw-turn) ----
+/// Its fill (black, .22), and on hover (.38).
+pub const BRANCH_CHIP_FILL_A: u32 = 0x00000038;
+pub const BRANCH_CHIP_HOVER_A: u32 = 0x00000061;
+/// Its arrow.
+pub const BRANCH_CHIP_ICON: u32 = 0xEFE3D7;
+/// The message a branch point jumped to, lit for a moment (ux.html .bflash).
+pub const MESSAGE_FLASH: u32 = 0x403B39;
 /// Geometry (design px): row height, arrow button, count width, gap from the message's right
 /// edge (where retry / edit / copy show on hover), and a disabled arrow's opacity.
 pub const ATTEMPTS_H: f32 = 26.;
@@ -928,9 +978,19 @@ pub const VIEWS_WIN_TAB_KEEP: f32 = 66.;
 /// The flash when Add > View finds the window there (`bFlash`: brick 16% fill, 30% ring).
 pub const VIEWS_WIN_FLASH_FILL: u32 = 0xB4473A29;
 pub const VIEWS_WIN_FLASH_RING: u32 = 0xB4473A4D;
-/// Where a dragged card lands (`.bmark`): coral 16% fill, 80% outline, radius 12.
-pub const VIEWS_LANDING_FILL: u32 = 0xE0705A29;
-pub const VIEWS_LANDING_BORDER: u32 = 0xE0705ACC;
+/// Floating pill scrollbars outside a window's right and bottom edges (C38, `artifact/ux.html`
+/// `.cwsb`): rgba(236, 235, 231, .40) resting (0.40 * 255 = 102 = 0x66), .65 hovered/dragged
+/// (0.65 * 255 = 166 = 0xA6).
+pub const SCROLL_THUMB_A: u32 = 0xECEBE766;
+pub const SCROLL_THUMB_HOVER_A: u32 = 0xECEBE7A6;
+pub const SCROLL_TRACK_W: f32 = 14.;
+pub const SCROLL_THUMB_W: f32 = 3.;
+pub const SCROLL_THUMB_HOVER_W: f32 = 5.;
+pub const SCROLL_GAP: f32 = 2.;
+pub const SCROLL_INSET: f32 = 8.;
+pub const SCROLL_THUMB_MIN: f32 = 24.;
+pub const SCROLL_TRACK_MIN: f32 = 20.;
+pub const SCROLL_PAGE_FRAC: f32 = 0.9;
 
 #[cfg(test)]
 mod tests {

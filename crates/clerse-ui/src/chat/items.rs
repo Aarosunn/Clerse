@@ -13,7 +13,7 @@ use gpui::{AnyElement, App, IntoElement, MouseButton, SharedString, Window, div,
 use super::live::TurnTime;
 use super::slash::{SuggestBody, SuggestView};
 use crate::app::ui_state::{ComposerView, Hit, Menu, Row};
-use crate::canvas::scene::{Dot, Item};
+use crate::canvas::scene::{Dot, Item, WinId};
 
 /// What a click on a tool line means.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,6 +28,8 @@ pub enum ToolClick {
     Restore,
     /// The plan card's Dismiss, or the quiet Progress note that stands for it.
     Plan,
+    /// "also edited in X" on an edit row (M55): go to that window.
+    Window(WinId),
     /// The plan card's "Pin to View" button: open or show the chat's Progress tab.
     PinPlan,
     /// The Retry button of a failed reply: `turn.resend` of its prompt (a new sibling turn).
@@ -96,14 +98,37 @@ pub fn tool_view(
             .on_click(move |_, w, cx| on(click, w, cx))
             .into_any_element()
     };
+    // The amber "also edited in X" on an edit row: a click goes to X, not to the row's own action.
+    let also = |r: &crate::canvas::scene::ToolRow| -> Option<AnyElement> {
+        let a = r.also.as_ref()?;
+        let line = ui::also_edited_line(size, &format!("also edited in {}", a.name))
+            .id(SharedString::from(format!("also-{key}-{}", r.index)))
+            .debug_selector({
+                let sel = format!("also-{key}-{}", r.index);
+                move || sel.clone()
+            });
+        let Some(on) = on.clone() else {
+            return Some(line.into_any_element());
+        };
+        let win = a.win;
+        Some(
+            line.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, w, cx| {
+                    cx.stop_propagation();
+                    on(ToolClick::Window(win), w, cx)
+                })
+                .into_any_element(),
+        )
+    };
     let one = |r: &crate::canvas::scene::ToolRow, wrench: bool, n: usize| {
-        let row = ui::tool_row(
+        let row = ui::tool_row_warned(
             size,
             wrench,
             [&r.verb, &r.target, &note(&r.stat, &r.time)],
             dash(format!("tool-min-{key}-{}", r.index), !r.state.busy()),
             tool_mark(r.state),
             n,
+            also(r),
         );
         line(
             row,
@@ -121,13 +146,24 @@ pub fn tool_view(
     match it {
         Item::Tool(r) => one(r, true, spin(r.index)),
         Item::ToolGroup(g) => {
-            let head = ui::tool_row(
+            let mark = g.warn.as_ref().map(|tip| {
+                ui::warn_mark(size)
+                    .id(SharedString::from(format!("tools-warn-{key}")))
+                    .debug_selector({
+                        let sel = format!("tools-warn-{key}");
+                        move || sel.clone()
+                    })
+                    .tooltip(ui::text_tip(tip.clone()))
+                    .into_any_element()
+            });
+            let head = ui::tool_row_warned(
                 size,
                 true,
                 [&g.lead, &g.rest, &note(&g.stat, &None)],
                 dash(format!("tools-min-{key}"), !g.state.busy()),
                 tool_mark(g.state),
                 spin(usize::MAX),
+                mark,
             );
             let head = line(
                 head,

@@ -79,10 +79,13 @@ pub type MapPressHandler = Rc<dyn Fn(Point<Pixels>, MapProjection, &mut Window, 
 
 /// Minimap clicks: the header's dash folds it (on the tab, the whole tab opens it); a press on
 /// the map centres the canvas there, through the projection it was drawn with (the workbench
-/// keeps that one while the drag that starts with it goes on).
+/// keeps that one frozen in `frozen` while the drag that starts with it goes on, C13).
 pub struct MinimapInput {
     pub toggle: Handler,
     pub press: MapPressHandler,
+    /// While dragging on the map, freeze the drawn projection to the one captured on press
+    /// (`artifact/ux.html` `drawMap`: `if (mapDrag) ({ S, ox, oy } = mapDrag)`).
+    pub frozen: Option<MapProjection>,
 }
 
 /// How the minimap draws the world (artifact `drawMap`): every drawn window and the visible
@@ -181,22 +184,18 @@ pub fn minimap(
     on: Option<MinimapInput>,
 ) -> Vec<AnyElement> {
     let (right, bottom) = (c.x + c.w, c.y + c.h);
-    let (toggle, press) = on.map_or((None, None), |on| (Some(on.toggle), Some(on.press)));
+    let (toggle, press, frozen) = on.map_or((None, None, None), |on| {
+        (Some(on.toggle), Some(on.press), on.frozen)
+    });
     let w = match p.minimap {
         MapFit::Open { w } => w,
         MapFit::Tab => {
-            // The whole tab is the button (artifact `.pmap.mini` onclick); its header sits 16 in,
-            // 11 down, 30 narrower than the tab (`.pmap.mini .pmap-hd`).
+            // The whole tab is the button (UX page `.pmap.mini` onclick); its "Map" label sits
+            // centred in the 76 x 44 tab (`.pmap.mini .pmap-hd`).
             let tab = (right - MAP_TAB_W, bottom - MAP_TAB_H, MAP_TAB_W, MAP_TAB_H);
             return vec![
                 ui::popout(tab)
-                    .child(
-                        ui::minimap_header_on(true, toggle)
-                            .size_full()
-                            .pl(u(16.))
-                            .pr(u(14.))
-                            .py(u(11.)),
-                    )
+                    .child(ui::minimap_header_on(true, toggle).size_full().py(u(11.)))
                     .into_any_element(),
             ];
         }
@@ -210,7 +209,8 @@ pub fn minimap(
         h: MAP_H - 44.,
     };
     let view = camera.visible(c);
-    let proj = MapProjection::fit(clip, rects.iter().map(|&(_, r)| r), view);
+    let proj =
+        frozen.unwrap_or_else(|| MapProjection::fit(clip, rects.iter().map(|&(_, r)| r), view));
     let mut body = div()
         .absolute()
         .left(u(clip.x))

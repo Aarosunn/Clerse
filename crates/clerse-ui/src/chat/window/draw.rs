@@ -251,6 +251,7 @@ impl ThreadWindow {
             }
         }
         // A chat or branch moves by its head (C8): the press selects it and starts the move.
+        // A chat's folder tab moves it within its section (C35).
         if crate::canvas::drag::movable(w) {
             let on = self.on_event.clone();
             frame = frame.on_head_down(move |e, w, cx| {
@@ -262,12 +263,23 @@ impl ThreadWindow {
                     cx,
                 )
             });
+            if w.chat {
+                let on = self.on_event.clone();
+                frame = frame.on_tab_down(move |e, w, cx| {
+                    cx.stop_propagation();
+                    on(WinEvent::Select(id), w, cx);
+                    on(WinEvent::TabHold(id, e.position), w, cx)
+                });
+            }
         }
         if let Some(mode) = w.mode.filter(|_| w.kind == WinKind::Thread) {
             frame = frame.mode_pill(
                 crate::chat::mode::pill(mode),
                 self.emit_ring(WinEvent::Mode(id)),
             );
+        }
+        if let Some(tip) = &self.branch_from {
+            frame = frame.branch_point(tip.clone(), self.emit_click(WinEvent::BranchPoint(id)));
         }
         if let Some(m) = tab_meta(w) {
             frame = frame.meta(m);

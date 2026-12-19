@@ -9,10 +9,11 @@ briefs: target-port-run/run3/BRIEF.md (common, prepend to each batch brief) + ta
 
 ## In flight
 (batch, account, worktree, started; briefs in target-port-run/run3/briefs/<batch>.md; agy/c2 logs in target-port-run/logs/<batch>.*)
-- L4a merge, this session's Opus subagent, wt-4, 04:25: L4a (one item per View, cards; done, 4 commits on run3-4) conflicts with main's sections in 9 files; the subagent resolves and commits the merge. Then: `gate 4`, then L4b (Views window in the section's Views column: V2 V4 V5 V7-V12 V16 + V24 V27 V30 + V21 unchanged-lines + use the stored `place`).
-- L2b, this session's Opus subagent, wt-2, 04:25: C26 C32 C34 C35 C22 C33 + motion of C17-C19
-- L2c, agy neon, wt-1, 04:24: C1 C4-C8 C12-C16 C38 S4 (agy 5-hour was at 21%)
-- L3c-2, this session's Sonnet subagent, wt-3, 04:25: M20-M23 M32 M47 M51 M52 M55 M5 M69
+- L4b, this session's Opus subagent, wt-4, 04:45: Views window in the section column, loose cards, Add drawer: V2 V3-wiring V4-V12 V14 V16 V24 V27 V30 V21-rest
+- lane 2 idle (session at 50% of its 5-hour window at 05:22: no new session builders before claude2/agy reset at 06:52)
+- lane 1 idle. LEFTOVERS batch (start when L2b, L3c-2, L4b have merged, any lane): C8 wire `cam_fit_keep` into glide.rs fit_section · C15 new section 120 below (layout.rs next_top uses 80) · C16 dim = clay tab #2F221E / ink #8F8076 instead of opacity 0.55 (chat/window/draw.rs) · C38 pill drag + track-click paging (needs each window's ScrollHandle) · M5 Views window name + rename field in the section tab · check `p` on a branch tile of a folded section (may dock an invisible tile) · M50/branch delete button stays (decided) · plus what L4b reports as not done
+- PHASE 3 list so far: `a_key_or_a_press_skips_the_splash` sleeps on the real clock and fails under load (fix the cause: injected clock) · L2a's `views_column` minimised flag is always false now · clerse-ui dev-deps on clerse-daemon (C33 test): check it does not break the UI/daemon guardrail (dev-dependency only)
+- lane 3 idle
 - claude2 is back at 06:52. Phases 3-5 follow the port; session review 1 at the end of phase 2.
 - session subagents have no pid file: target-port-run/logs/session-subagents.pid holds a 90-minute sleep so the watchdog does not resume a live session; empty it when they end. After a watchdog resume the subagents are gone: check each worktree's git status / log and restart the batch from its brief.
 - merge: target-port-run/run3/gate <n> "<message>" (merges main into the lane, builds, tests diff crates, merges to main)
@@ -22,6 +23,10 @@ briefs: target-port-run/run3/BRIEF.md (common, prepend to each batch brief) + ta
 - parity list: docs/plans/parity.md, 204 rows (61 done, 46 part, 38 part?, 48 missing, 11 differs)
 - L1a (Neon), e08e82d, P7 P8 P9 P10 P12 P13 P14 P15 P18. Gate: 1426 passed, 13 skipped.
 - L3a (Helium), 2e2846a, M14 M16 M18 M19 M24(row only) M34 M35 M37(part) M40 M46; left helpers without wiring for M9 M36 M38 M60 M61 M63 M68 M70 (redone in L3b). Gate: 1085 passed.
+- L3c-2 (Sonnet), 12a60ad: M20 M21 M22 M23 M32 M47 M51 M52 M55 M69; M5 part. Gate: 1153 passed (one earlier run failed on the splash flake under load).
+- L2b (Opus), 902ae98: C17-C19 motion, C22, C26, C32, C33 (real restart test), C34, C35. Workspace run in the lane: 1580 passed, 13 skipped. Open call for review: branch tiles keep the delete button (page hides it; decided call keeps close-branch).
+- L2c (Neon then Sonnet), 6ae4bf3: C1 C4 C5 C6 C12 C13 C14 S4 done, C7 equal, C8 and C38 part. Gate: 1112 passed.
+- L4a (Sonnet, c2 then session; merge by Opus), b6f4086: P2 P3 P6 V1 V3-model V13 V15-V23 V26 V28 V31 V32. Gate: 1449 passed, 13 skipped.
 - L2a (Opus, c2 then session), 76d2290: P1 P4 C21 C23-C25 C27-C31 C3 S1; tidy.rs removed. Open: C22 waiting shot, C33 real restart test (both in L2b). Gate: 1432 passed, 13 skipped.
 - L3c-1 (Sonnet), 6f19197: M67 multi-line composer + btw box (NoteEditor in composer mode). Gate: 1107 passed.
 - PERF0 (Neon), dee16e5: scripts/perf.sh (5 scenarios, median of 3, release). frame_ms is the time inside Workbench::render, not the frame interval. First reading before sections: UI RSS 290-343 MB, daemon 11-12 MB, start-up 715-1340 ms.

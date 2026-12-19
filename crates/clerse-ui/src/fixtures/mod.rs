@@ -19,7 +19,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 34] = [
+pub const DEV: [&str; 39] = [
     "canvas-md",
     "splash",
     "canvas-turns",
@@ -65,6 +65,14 @@ pub const DEV: [&str; 34] = [
     "canvas-plus",
     // C21: a derived chat's section: the chat, two branches and the Views window.
     "canvas-tiles",
+    // C22: that section while a branch waits on a permission request: brick outline, amber dot.
+    "canvas-tiles-waiting",
+    // C32: that section folded to its tab.
+    "canvas-tiles-folded",
+    // C34: its last branch held by its head over the chat: the landing box first beside it.
+    "canvas-tiles-drag",
+    // C35: its chat held by the tab past the middle: dimmed, its box at the right end.
+    "canvas-tiles-chat",
     // C19u: canvas-1 whose chats show the description row: the main chat's empty and being
     // written (main.rs opens its field), one chat has the owner's text, one Claude's.
     "canvas-description",
@@ -72,6 +80,8 @@ pub const DEV: [&str; 34] = [
     "canvas-agents",
     // C18: canvas-1's chat whose last message has 3 attempts, the 2nd shown (it ran tools).
     "canvas-attempts",
+    // M20: the same chat with its 2nd version a docked branch (green branch icon on the pill).
+    "canvas-docked",
     // L3b: hidden reply (M25), edited reply (M26), denied-with-reply + question answer (M37/M38),
     // and permission card with the inline reason box open (M36).
     "canvas-l3b",
@@ -257,7 +267,8 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-draft" => canvas_1(),
         "canvas-description" => canvas_description(),
         "canvas-agents" | "canvas-agents-full" => canvas_agents(),
-        "canvas-attempts" => canvas_attempts(),
+        "canvas-attempts" => canvas_attempts(false),
+        "canvas-docked" => canvas_attempts(true),
         "canvas-l3b" => canvas_l3b(),
         "canvas-diff-failed" => canvas_diff(Some("Edit did not apply \u{b7} Nothing changed")),
         "canvas-resized" => canvas_resized(),
@@ -267,10 +278,14 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-push" => canvas_push(None),
         "canvas-push-after" => canvas_push(Some((40., 220.))),
         "canvas-branches" => canvas_branches(),
-        "canvas-tiles" => canvas_tiles(),
         "canvas-views-window" => views::views_window(views::Look::Three),
         "canvas-views-folded" => views::views_window(views::Look::Folded),
         "canvas-views-loose" => views::views_window(views::Look::Loose),
+        "canvas-tiles" => canvas_tiles(Tiles::Plain),
+        "canvas-tiles-waiting" => canvas_tiles(Tiles::Waiting),
+        "canvas-tiles-folded" => canvas_tiles(Tiles::Folded),
+        "canvas-tiles-drag" => canvas_tiles(Tiles::Drag),
+        "canvas-tiles-chat" => canvas_tiles(Tiles::Chat),
         "splash" => splash(),
         _ => perf::load(name)?,
     };
@@ -496,6 +511,7 @@ fn canvas_l3b() -> Scene {
                 state: ToolState::Failed,
                 index: 0,
                 opens: false,
+                also: None,
             }),
             Item::Tool(ToolRow {
                 verb: "You chose:".into(),
@@ -505,6 +521,7 @@ fn canvas_l3b() -> Scene {
                 state: ToolState::Done,
                 index: 1,
                 opens: false,
+                also: None,
             }),
             Item::Permission(PermissionCard {
                 title: "Allow Claude to run this command?".into(),
@@ -532,7 +549,7 @@ fn canvas_l3b() -> Scene {
 
 /// C18: the main chat of canvas-1 whose last message was retried twice; the 2nd of its 3 attempts
 /// is shown, and its answer ran tools (the pill carries "ran tools").
-fn canvas_attempts() -> Scene {
+fn canvas_attempts(docked: bool) -> Scene {
     let mut scene = canvas_1();
     scene.links.clear();
     let main = scene.selected;
@@ -551,6 +568,7 @@ fn canvas_attempts() -> Scene {
                         index: 1,
                         count: 3,
                         ran_tools: true,
+                        branch: docked,
                     }),
                 },
                 asst(
@@ -596,6 +614,7 @@ fn canvas_turns() -> Scene {
                     state: crate::canvas::scene::ToolState::Failed,
                     index: 2,
                     opens: false,
+                    also: None,
                 }),
                 edit_card(),
             ];
@@ -951,7 +970,17 @@ fn canvas_push(drop_delta: Option<(f32, f32)>) -> Scene {
 /// last reply: one section, the chat a whole column, then the branches and the Views window in a
 /// row. Its saved section stands at (-360, 100), so the whole of it shows in a 2600 x 1200 shot at
 /// zoom 1.
-fn canvas_tiles() -> Scene {
+/// The states `canvas_tiles` shows its section in.
+#[derive(Clone, Copy, PartialEq)]
+enum Tiles {
+    Plain,
+    Waiting,
+    Folded,
+    Drag,
+    Chat,
+}
+
+fn canvas_tiles(variant: Tiles) -> Scene {
     use clerse_protocol::{
         Call, Event, Node, NodeContent, NodeStatus, Project, Role, View, ViewItem, ViewKind,
         ViewState,
@@ -1027,8 +1056,17 @@ fn canvas_tiles() -> Scene {
         Ok(serde_json::json!(nodes)),
     );
     let size = (440., 520.);
+    let mut first = crate::canvas::section::Home::new(size, true).layout(1, (-360., 100.));
+    first.folded = variant == Tiles::Folded;
+    // The part a shot is about on screen: the right end (the folded strip's dash, the chat's
+    // landing box) or the left (the waiting section's tab and dot).
+    first.x += match variant {
+        Tiles::Folded | Tiles::Chat => -400.,
+        Tiles::Waiting => 450.,
+        _ => 0.,
+    };
     let saved = clerse_protocol::CanvasLayout {
-        sections: vec![crate::canvas::section::Home::new(size, true).layout(1, (-360., 100.))],
+        sections: vec![first],
         ..Default::default()
     };
     m.on_response(
@@ -1063,10 +1101,55 @@ fn canvas_tiles() -> Scene {
             },
         });
     }
-    let ui = crate::derive::UiState {
+    if variant == Tiles::Waiting {
+        m.apply(Event::ControlRequest(clerse_protocol::PermissionRequest {
+            request_id: "r1".into(),
+            project_id: 1,
+            node_id: 8,
+            tool_name: "Bash".into(),
+            input: serde_json::json!({"command": "cargo test"}),
+            description: None,
+            decision_reason: None,
+            requested_at: None,
+            deadline_ms: 0,
+            tool_use_id: None,
+            mode: Default::default(),
+        }));
+    }
+    let mut ui = crate::derive::UiState {
         new_chat_size: Some(size),
         zoom_percent: 100,
         ..Default::default()
+    };
+    // Held mid-drag, the pointer where the release would land it (as `canvas::drag` holds it).
+    let d = crate::derive::derive(&m, &ui, NOW);
+    let s = &d.sections[0];
+    let solved = crate::canvas::section::solve(&s.layout, &s.open);
+    use crate::canvas::section::{Held, SectionDrop};
+    ui.section_drop = match variant {
+        Tiles::Drag => {
+            let t = clerse_protocol::SectionTile::Branch(7);
+            let (chat, own) = (solved.chat, solved.tile(t).expect("branch 7 is a tile"));
+            let at = (chat.x + 60., chat.y + chat.h / 2.);
+            let (_, mark) = crate::canvas::section::tile_drop(s, t, at).expect("a move");
+            let by = (at.0 - own.x - 120., at.1 - own.y - 20.);
+            Some(SectionDrop {
+                root: 1,
+                held: Held::Tile(7, by),
+                mark: Some(mark),
+            })
+        }
+        Tiles::Chat => {
+            let f = s.frame();
+            let at = (f.x + f.w - 200., f.y + 300.);
+            let (_, mark) = crate::canvas::section::chat_drop(s, at).expect("a flip");
+            Some(SectionDrop {
+                root: 1,
+                held: Held::Chat,
+                mark: Some(mark),
+            })
+        }
+        _ => None,
     };
     crate::derive::derive(&m, &ui, NOW).scene
 }
@@ -1186,6 +1269,7 @@ fn edit_group(running: bool, open: bool) -> Item {
         state,
         index,
         opens: false,
+        also: None,
     };
     let last = if running {
         ToolState::Running
@@ -1206,6 +1290,7 @@ fn edit_group(running: bool, open: bool) -> Item {
             row("Write", "src/settings.rs", "+22", 1, last),
         ],
         open,
+        warn: None,
     })
 }
 
@@ -1457,6 +1542,7 @@ fn tool(verb: &str, target: &str, stat: Option<&str>) -> Item {
         state: crate::canvas::scene::ToolState::Done,
         index: 0,
         opens: false,
+        also: None,
     })
 }
 
@@ -1470,6 +1556,7 @@ fn tool_group() -> Item {
         state: crate::canvas::scene::ToolState::Done,
         index,
         opens: false,
+        also: None,
     };
     Item::ToolGroup(crate::canvas::scene::ToolGroup {
         lead: "Read 2 files".into(),
@@ -1482,6 +1569,7 @@ fn tool_group() -> Item {
             row("Read", "src/settings.rs", 2),
         ],
         open: false,
+        warn: None,
     })
 }
 

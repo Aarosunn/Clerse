@@ -413,6 +413,13 @@ impl Workbench {
         {
             return cx.notify();
         }
+        // In a section a branch folds onto its message's version switcher (M52).
+        if let Toggle::Park(win) = &what
+            && let Some(w) = (*win).or(selected)
+            && self.fold_branch(w, cx)
+        {
+            return;
+        }
         match &mut self.source {
             Source::Live(l) => {
                 match what {
@@ -472,6 +479,9 @@ impl Workbench {
             WinEvent::ReplyToggleOriginal(id, i) => self.toggle_reply_original(id, i, cx),
             WinEvent::EditEnd(_, end) => self.finish_msg_edit(end, window, cx),
             WinEvent::Attempt(id, i, hit) => self.step_attempt(id, i, hit, cx),
+            WinEvent::BranchPoint(id) => self.jump_to_branch_point(id, window, cx),
+            WinEvent::VersionGrab(id, i, at) => self.grab_count(id, i, at, cx),
+            WinEvent::MessageGrab(id, i, at) => self.grab_version(id, i, at, cx),
             WinEvent::Tool(id, i, c) => self.tool_click(id, i, c, cx),
             WinEvent::Grab(id, at, n) => self.grab_card(id, at, n),
             WinEvent::CardMax(id) => {
@@ -479,6 +489,7 @@ impl Workbench {
                 cx.notify();
             }
             WinEvent::Hold(id, zone, at) => self.start_hold(id, zone, at),
+            WinEvent::TabHold(id, at) => self.start_tab_hold(id, at),
             WinEvent::ResetSize(id) => self.reset_size(id, cx),
             WinEvent::Minimise(id) => self.minimise(id, cx),
             WinEvent::Rename(id) => {
@@ -543,6 +554,9 @@ impl Workbench {
     ) {
         use crate::chat::items::ToolClick;
         let canvas = self.on_canvas();
+        if let ToolClick::Window(w) = c {
+            return self.go_to_window(w, cx);
+        }
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -598,22 +612,13 @@ impl Workbench {
             l.send_all(calls);
             return cx.notify();
         }
-        let (set, key) = match c {
-            ToolClick::Group(k) => (&mut l.ui.tools_open, (node, k)),
-            ToolClick::Open(_)
-            | ToolClick::Minimise
-            | ToolClick::Restore
-            | ToolClick::Plan
-            | ToolClick::PinPlan
-            | ToolClick::Retry => {
-                return;
-            }
-        };
-        if !set.remove(&key) {
-            set.insert(key);
+        // A finished group opens its panel (reads, searches) or its diffs (edits), M32; a group
+        // still running shows its rows in place and has nothing to open.
+        if let ToolClick::Group(_) = c
+            && canvas
+        {
+            self.click_group(win, item, node, cx);
         }
-        l.dirty = true;
-        cx.notify();
     }
 
     /// The copy button under message `item` of thread `win`: the message's

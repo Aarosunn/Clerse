@@ -64,6 +64,22 @@ impl Workbench {
             self.section_fit = Some(f);
         }
         l.canvas_shown = l.model.layout.is_some();
+        // A section that changed by itself glides there (`canvas::motion`).
+        let tiles_changed = (d.sections.iter()).any(|s| {
+            (l.sections.iter())
+                .find(|w| w.layout.root == s.layout.root)
+                .is_some_and(|w| !w.same_tiles(s) || w.views != s.views)
+        });
+        let arrival = crate::canvas::motion::Arrival {
+            roots: (d.sections.iter()).map(|s| (s.id, s.layout.root)).collect(),
+            stored: l.model.layout.as_ref().map(|c| c.sections.as_slice()),
+            tiles_changed,
+            held: self.win_hold.is_some()
+                || l.ui.section_hold.is_some()
+                || l.ui.section_drop.is_some(),
+        };
+        let now_ms = self.clock.elapsed().as_secs_f64() * 1e3;
+        self.motion.arrived(&d.scene, arrival, now_ms, glide_ms);
         l.sections = d.sections;
         l.derives += 1;
         l.derive_ms = Some(t.elapsed().as_secs_f64() * 1e3);
@@ -80,6 +96,8 @@ impl Workbench {
         l.request_of_item = d.request_of_item;
         l.title_key = d.title_key;
         l.daemon_window = d.daemon_window;
+        l.docks = d.docks;
+        l.attempt_node = d.attempt_node;
         // A selection inside an attempt that is not shown (a retry made elsewhere, a reload)
         // would send the next prompt into that attempt: it moves to the window's shown chain,
         // as a flip moves it (below, once the scene is in place).
@@ -208,7 +226,11 @@ impl Workbench {
     pub(crate) fn sync(&mut self, cx: &mut Context<Self>) {
         self.settle_expanded(cx);
         self.settle_agents(cx);
-        let ids: HashSet<WinId> = self.scene.windows.iter().map(|w| w.id).collect();
+        // A window folding away with its section is drawn until its glide ends.
+        let ids: HashSet<WinId> = (self.windows.keys().copied())
+            .filter(|id| self.motion.keeps(*id))
+            .chain(self.scene.windows.iter().map(|w| w.id))
+            .collect();
         // A field whose chat went away (closed, another project) has nowhere to be drawn.
         if self
             .about_edit
@@ -394,6 +416,9 @@ impl Workbench {
                     ),
                     _ => None,
                 };
+            let branch_from =
+                crate::derive::branch_point(&self.scene.windows, &self.scene.links, id)
+                    .map(|b| b.2);
             entity.update(cx, |t, cx| {
                 let mut changed = t.apply(v, selected, cursor);
                 if t.nodes != nodes {
@@ -443,6 +468,10 @@ impl Workbench {
                     && t.reply_meta != rm
                 {
                     t.reply_meta = rm;
+                    changed = true;
+                }
+                if t.branch_from != branch_from {
+                    t.branch_from = branch_from;
                     changed = true;
                 }
                 if t.can_close_chat != can_close_chat {

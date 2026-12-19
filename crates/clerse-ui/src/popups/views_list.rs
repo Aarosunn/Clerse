@@ -96,9 +96,17 @@ impl Workbench {
     /// it would be cut off), follows the selected window, and, once closed, stays drawn for the
     /// shell's close animation. Called every frame.
     pub(crate) fn sync_views_popup(&mut self, cx: &mut Context<Self>) {
-        // No left popup opens in full screen (`a` or a radial asked for one): it stays shut.
+        // The Views list does not open in full screen (`a` or a radial asked for one): it stays
+        // shut. The btw panel and the tool panel stand inside the chat there.
         if self.scene.is_expanded() {
-            self.shut_left_popups();
+            self.views.fixture = None;
+            self.views.shown = None;
+            if let Some(l) = self.live_mut()
+                && l.model.views_open()
+            {
+                l.model.close_left_popup();
+                l.dirty = true;
+            }
         }
         let owner = self.views_owner();
         match (owner, self.views.shown) {
@@ -156,6 +164,10 @@ impl Workbench {
 
     /// `panSide`: a popup whose left edge would be under the rail slides the canvas right.
     pub(crate) fn pan_for_left_popup(&mut self, win: WinId) {
+        // In full screen the popup stands inside the chat: nothing is cut off.
+        if self.scene.is_expanded() {
+            return;
+        }
         let Some(chat) = self.screen_rect(win) else {
             return;
         };

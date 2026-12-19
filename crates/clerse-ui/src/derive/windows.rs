@@ -50,6 +50,9 @@ pub(super) struct Ctx<'a> {
     pub(super) index: &'a HashMap<NodeId, usize>,
     /// The attempts of each message (ADR 0016).
     pub(super) groups: &'a AttemptGroups,
+    /// The branches docked on messages, and what each window shows of the one picked (M20).
+    pub(super) docks: &'a [Dock],
+    pub(super) swaps: &'a HashMap<NodeId, Swap>,
     pub(super) ui: &'a UiState,
     pub(super) now_ms: i64,
     pub(super) selected_win: Option<WinId>,
@@ -229,9 +232,27 @@ pub(super) fn thread_win(
         .and_then(|tip| model.plan_at(tip.id))
         .map(plan_steps)
         .filter(|s| !s.is_empty());
-    for (i, &(chain_idx, n)) in visible.iter().enumerate() {
+    // A docked branch picked on a message of this window (M20): the chain up to the node the
+    // branch forks stays, the branch's own messages follow as copies, read only. What follows
+    // the fork in the window's own chain waits, and sending still goes to its tip.
+    let swap = head.and_then(|h| ctx.swaps.get(&h));
+    let shown: Vec<(usize, &Node, bool)> = match swap {
+        None => visible.iter().map(|&(ix, n)| (ix, n, false)).collect(),
+        Some(s) => {
+            let kept = &chain[..s.cut.min(chain.len())];
+            (visible.iter().filter(|(ix, _)| kept.contains(ix)))
+                .map(|&(ix, n)| (ix, n, false))
+                .chain(s.copies.iter().map(|&ix| (ix, &model.nodes[ix], true)))
+                .collect()
+        }
+    };
+    let shown_nodes: Vec<&Node> = shown.iter().map(|&(_, n, _)| n).collect();
+    let mut copied_ask = false;
+    for (i, &(chain_idx, n, copy)) in shown.iter().enumerate() {
         let mut push = |items: &mut Vec<Item>, it: Item| {
-            d.node_of_item.insert((id, items.len()), n.id);
+            if !copy {
+                d.node_of_item.insert((id, items.len()), n.id);
+            }
             items.push(it);
         };
         match n.role {
@@ -252,14 +273,33 @@ pub(super) fn thread_win(
                         ))]));
                     }
                     blocks.extend(parsed(n.id, &n.content.text, false));
-                    // The shown attempt of a retried message carries its `‹ n/N ›` pill; "ran
-                    // tools" when the reply under it (next in the chain) used a tool.
-                    let ran_tools = visible_nodes.get(i + 1).is_some_and(|r| {
+                    // The shown version of a message with several carries its `‹ n/N ›` pill;
+                    // "ran tools" when the reply under it (next in the chain) used a tool.
+                    let ran_tools = shown_nodes.get(i + 1).is_some_and(|r| {
                         r.role == Role::Assistant
                             && r.parent_id == Some(n.id)
                             && !r.content.tools.is_empty()
                     });
-                    let attempts = ctx.groups.pill(&model.nodes, chain_idx, ran_tools);
+                    // A branch shown in place that replaces the message: its first message
+                    // stands where the message was and carries the pill (UX `attEnter`).
+                    let stands_for = swap.filter(|s| s.replaces && copy && !copied_ask);
+                    copied_ask |= copy;
+                    let attempts = if copy && stands_for.is_none() {
+                        None
+                    } else {
+                        let msg = stands_for.map_or(chain_idx, |s| s.msg);
+                        let on = ctx.groups.origin(model.nodes[msg].id);
+                        let pick = swap
+                            .filter(|s| s.msg == msg)
+                            .and_then(|_| ctx.ui.dock_pick.get(&on))
+                            .map(|p| p.head);
+                        if stands_for.is_some() {
+                            d.attempt_node
+                                .insert((id, items.len()), model.nodes[msg].id);
+                        }
+                        let docks = docked::docks_on(ctx.docks, on);
+                        docked::pill(ctx.groups, &model.nodes, msg, ran_tools, &docks, pick)
+                    };
                     push(&mut items, Item::User { blocks, attempts });
                 }
             }
