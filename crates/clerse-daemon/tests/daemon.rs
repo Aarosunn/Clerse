@@ -7834,3 +7834,46 @@ async fn deny_with_written_reason_reaches_the_cli() {
         "use rg instead of grep"
     );
 }
+
+#[tokio::test]
+async fn closing_a_chat_persists_across_daemon_restart_and_restores() {
+    let mut env = Env::new("resume").await;
+    let mut c = env.client().await;
+    let (pid, root1) = c.setup(&env.proj()).await;
+    let _a1 = c.turn(root1, "chat one").await;
+    let root2 = c
+        .call("branch.create", json!({"project_id": pid}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+
+    // Close chat 1.
+    let closed = c
+        .call("chat.canvas", json!({"node_id": root1, "off_canvas": true}))
+        .await;
+    assert_eq!(closed["content"]["off_canvas"], true);
+
+    // Restart daemon: chat 1 stays closed, chat 2 stays open.
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    c.call("events.subscribe", json!({"project_id": pid}))
+        .await;
+    let nodes = c.nodes(pid).await;
+    assert!(nodes.iter().find(|n| n.id == root1).unwrap().content.off_canvas);
+    assert!(!nodes.iter().find(|n| n.id == root2).unwrap().content.off_canvas);
+
+    // Restore chat 1 and confirm across another restart.
+    let reopened = c
+        .call("chat.canvas", json!({"node_id": root1, "off_canvas": false}))
+        .await;
+    assert!(reopened["content"].get("off_canvas").is_none(), "{reopened}");
+    c.wait_event(|e| matches!(e, Event::NodeUpdated { node } if node.id == root1 && !node.content.off_canvas))
+        .await;
+
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    let nodes = c.nodes(pid).await;
+    assert!(!nodes.iter().find(|n| n.id == root1).unwrap().content.off_canvas);
+}
