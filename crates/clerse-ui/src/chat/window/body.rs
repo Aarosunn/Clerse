@@ -68,6 +68,20 @@ impl ThreadWindow {
         let key =
             gpui::ElementId::Name(format!("bump-{}-{}-{}-{}", self.win.id, k.0, k.1, k.2).into());
         let rises = matches!(it, Item::User { .. });
+        let handoff = rises && self.queue_slide > 0 && i + 1 >= self.keys.len().saturating_sub(1);
+        if handoff {
+            return motion::animate(
+                div().relative().child(el),
+                gpui::ElementId::Name(
+                    format!("qslide-{}-{}-{}", self.win.id, self.queue_slide, k.0).into(),
+                ),
+                motion::dur(motion::QUEUE_SLIDE_MS),
+                move |d, t| {
+                    let ease = 1. - (1. - t).powi(3);
+                    d.top(u(44. * (1. - ease))).opacity(t.clamp(0., 1.))
+                },
+            );
+        }
         motion::animate(
             div().relative().child(el),
             key,
@@ -109,11 +123,38 @@ impl ThreadWindow {
                 attachments: a,
                 streaming,
             } => {
-                attachments = a;
-                ui::markdown(blocks, size)
-                    .caret(*streaming)
-                    .id(("md", i))
-                    .into_any_element()
+                let meta = self.reply_meta.get(i).copied().unwrap_or_default();
+                if meta.hidden {
+                    let on = self.on_event.clone();
+                    return ui::hidden_reply_line(i, move |w, cx| {
+                        on(WinEvent::ReplyUnhide(id, i), w, cx)
+                    })
+                    .into_any_element();
+                }
+                if let Some(ed) = self.msg_editor(i, size) {
+                    ed
+                } else {
+                    attachments = a;
+                    let md = ui::markdown(blocks, size)
+                        .caret(*streaming)
+                        .id(("md", i))
+                        .into_any_element();
+                    if meta.edited {
+                        let on = self.on_event.clone();
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(md)
+                            .child(ui::reply_edit_mark(
+                                i,
+                                !meta.showing_original,
+                                move |w, cx| on(WinEvent::ReplyToggleOriginal(id, i), w, cx),
+                            ))
+                            .into_any_element()
+                    } else {
+                        md
+                    }
+                }
             }
             Item::Tool(_)
             | Item::ToolGroup(_)
@@ -160,14 +201,33 @@ impl ThreadWindow {
                             .into_any_element()
                     })
                     .collect();
-                ui::permission_card_with(
-                    &p.title,
-                    &p.command,
-                    &format!("{} s left", p.seconds_left),
-                    buttons,
-                    perm_preview(p),
-                )
-                .into_any_element()
+                if let Some(input) = &self.perm_reply
+                    && p.options.iter().any(|o| o.key == "r")
+                {
+                    let on_back = self.on_event.clone();
+                    let on_send = self.on_event.clone();
+                    ui::permission_card_reply(
+                        &p.title,
+                        &p.command,
+                        &ui::perm_timeout_label(p.seconds_left),
+                        ui::perm_timeout_soon(p.seconds_left),
+                        perm_preview(p),
+                        input.clone().into_any_element(),
+                        move |w, cx| on_back(WinEvent::PermReplyBack(id), w, cx),
+                        move |w, cx| on_send(WinEvent::PermReplySend(id), w, cx),
+                    )
+                    .into_any_element()
+                } else {
+                    ui::permission_card_with_soon(
+                        &p.title,
+                        &p.command,
+                        &ui::perm_timeout_label(p.seconds_left),
+                        ui::perm_timeout_soon(p.seconds_left),
+                        buttons,
+                        perm_preview(p),
+                    )
+                    .into_any_element()
+                }
             }
         };
         let mut main = div().relative().child(content);
@@ -193,6 +253,15 @@ impl ThreadWindow {
         }
         if let Item::User { attempts, .. } = it {
             main = main.children(self.under_message(i, *attempts));
+        }
+        if matches!(
+            it,
+            Item::Assistant {
+                streaming: false,
+                ..
+            }
+        ) {
+            main = main.children(self.under_reply(i));
         }
         if self.cursor == Some(i) {
             main = main.child(
@@ -225,6 +294,16 @@ impl ThreadWindow {
             row = row
                 .debug_selector(move || format!("msg-{id}-{i}"))
                 .mb(u(MSG_BUBBLE_MB))
+                .on_hover(self.hover_listener(i));
+        } else if matches!(
+            it,
+            Item::Assistant {
+                streaming: false,
+                ..
+            }
+        ) {
+            row = row
+                .debug_selector(move || format!("reply-{id}-{i}"))
                 .on_hover(self.hover_listener(i));
         }
         if attachments.is_empty() {
@@ -395,6 +474,41 @@ impl ThreadWindow {
                 } else {
                     content
                 };
+                let composer_el = match self.expanded {
+                    // Full screen: centred, at most 1032 px wide.
+                    Some(_) => div()
+                        .flex()
+                        .justify_center()
+                        .child(div().w(u(expanded_composer(w))).child(composer)),
+                    None => div().px(u(15.)).child(composer),
+                };
+                let composer_el = if self.clear_glide > 0 && items.is_empty() {
+                    clerse_theme::motion::animate(
+                        composer_el.relative(),
+                        gpui::ElementId::Name(
+                            format!("clear-glide-{}-{}", self.win.id, self.clear_glide).into(),
+                        ),
+                        clerse_theme::motion::dur(clerse_theme::motion::CLEAR_COMPOSER_MS),
+                        |d, t| {
+                            let ease = clerse_theme::motion::ease_in_out(t);
+                            d.top(u(60. * (1. - ease))).opacity(0.6 + 0.4 * ease)
+                        },
+                    )
+                } else if self.first_send_glide > 0 {
+                    clerse_theme::motion::animate(
+                        composer_el.relative(),
+                        gpui::ElementId::Name(
+                            format!("cglide-{}-{}", self.win.id, self.first_send_glide).into(),
+                        ),
+                        clerse_theme::motion::dur(clerse_theme::motion::COMPOSER_GLIDE_MS),
+                        |d, t| {
+                            let ease = 1. - (1. - t).powi(3);
+                            d.top(u(-120. * (1. - ease)))
+                        },
+                    )
+                } else {
+                    composer_el.into_any_element()
+                };
                 div()
                     .size_full()
                     .flex()
@@ -402,14 +516,7 @@ impl ThreadWindow {
                     .pb(u(15.))
                     .children(about)
                     .child((self.scroll_area(content, true).flex_1().min_h_0()).children(recheck))
-                    .child(match self.expanded {
-                        // Full screen: centred, at most 1032 px wide.
-                        Some(_) => div()
-                            .flex()
-                            .justify_center()
-                            .child(div().w(u(expanded_composer(w))).child(composer)),
-                        None => div().px(u(15.)).child(composer),
-                    })
+                    .child(composer_el)
                     .into_any_element()
             }
             Composer::Compact { placeholder } => {

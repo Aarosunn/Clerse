@@ -10,9 +10,22 @@
 //! first frame to the last. Unset: nothing is recorded.
 
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
+
+static PROCESS_START: OnceLock<Instant> = OnceLock::new();
+
+/// Record process start at the top of `main()` so `FrameStats` can measure `startup_ms`
+/// (process start to first rendered frame).
+pub fn mark_process_start() {
+    let _ = PROCESS_START.set(Instant::now());
+}
+
+fn process_start() -> Instant {
+    *PROCESS_START.get_or_init(Instant::now)
+}
 
 struct Frame {
     at: Instant,
@@ -35,6 +48,8 @@ pub struct FrameStats {
     result_at: Option<Instant>,
     /// Main-thread time spent applying daemon messages (model + view follow-up), all frames.
     handle_ms: f64,
+    /// Elapsed ms from process start (`mark_process_start`) to the end of the first rendered frame.
+    startup_ms: Option<f64>,
     written: bool,
 }
 
@@ -51,6 +66,7 @@ impl FrameStats {
             last_delta: None,
             result_at: None,
             handle_ms: 0.,
+            startup_ms: None,
             written: false,
         })
     }
@@ -76,13 +92,21 @@ impl FrameStats {
     }
 
     pub fn frame(&mut self, start: Instant, derive_ms: Option<f64>) {
+        let first = self.startup_ms.is_none();
+        let render_ms = start.elapsed().as_secs_f64() * 1e3;
+        if first {
+            self.startup_ms = Some(process_start().elapsed().as_secs_f64() * 1e3);
+        }
         self.frames.push(Frame {
             at: start,
             cpu: cpu_ns(),
-            render_ms: start.elapsed().as_secs_f64() * 1e3,
+            render_ms,
             derive_ms,
             events: std::mem::take(&mut self.events_since_frame),
         });
+        if first && !self.path.as_os_str().is_empty() {
+            self.snapshot();
+        }
     }
 
     /// Write once the turn has ended and 2 s have passed with no event (called every second).
@@ -103,7 +127,15 @@ impl FrameStats {
     }
 
     fn snapshot(&self) {
-        if let Err(e) = std::fs::write(&self.path, self.summary().to_string()) {
+        if self.path.as_os_str().is_empty() {
+            return;
+        }
+        let body = self.summary().to_string();
+        let mut tmp = self.path.as_os_str().to_os_string();
+        tmp.push(".tmp");
+        let tmp = PathBuf::from(tmp);
+        if let Err(e) = std::fs::write(&tmp, &body).and_then(|()| std::fs::rename(&tmp, &self.path))
+        {
             eprintln!("clerse: frame stats to {}: {e}", self.path.display());
         }
     }
@@ -155,6 +187,7 @@ impl FrameStats {
             "events": self.events,
             "deltas": self.deltas,
             "handle_ms_total": self.handle_ms,
+            "startup_ms": self.startup_ms,
             "render_ms": spread(render),
             "derive_ms": spread(derive),
             "gap_ms": spread(gaps),
@@ -226,6 +259,7 @@ mod tests {
             last_delta: None,
             result_at: None,
             handle_ms: 0.,
+            startup_ms: None,
             written: true,
         };
         // 16 ms, 16 ms, then a 1 s idle pause (not a frame gap), then 32 ms
@@ -248,5 +282,34 @@ mod tests {
         assert_eq!(s["gap_ms"]["max"], 32.);
         assert_eq!(s["gap_ms"]["median"], 16.);
         assert_eq!(s["cpu_ms_per_frame"], 10.);
+    }
+
+    #[test]
+    fn first_frame_records_startup_ms_and_writes_snapshot() {
+        mark_process_start();
+        let path = std::env::temp_dir().join(format!(
+            "clerse-frame-stats-test-{}.json",
+            std::process::id()
+        ));
+        let mut st = FrameStats {
+            path: path.clone(),
+            frames: vec![],
+            events: 0,
+            events_since_frame: 0,
+            deltas: 0,
+            first_delta: None,
+            last_delta: None,
+            result_at: None,
+            handle_ms: 0.,
+            startup_ms: None,
+            written: false,
+        };
+        st.frame(Instant::now(), None);
+        let raw = std::fs::read_to_string(&path).expect("snapshot written on first frame");
+        let v: serde_json::Value = serde_json::from_str(&raw).expect("valid json");
+        assert_eq!(v["frames"], 1);
+        assert!(v["startup_ms"].as_f64().is_some_and(|ms| ms >= 0.));
+        assert!(v["render_ms"]["median"].as_f64().is_some());
+        let _ = std::fs::remove_file(&path);
     }
 }

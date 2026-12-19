@@ -26,7 +26,7 @@ use super::chrome;
 use super::rename::Rename;
 use super::ui_state::{Controls, Menu};
 use super::*;
-use crate::canvas::camera::{Glide, Target, reveal_pair};
+use crate::canvas::camera::{Glide, Target};
 use crate::canvas::drag::HoldEnd;
 use crate::canvas::fit;
 use crate::canvas::paint::{Camera, LastOffsets, RouteCache, World, canvas, size_f};
@@ -34,6 +34,7 @@ use crate::canvas::scene::{Body, Composer, Item, Rect, Scene, WinId};
 use crate::canvas::select::{drawn_rects, message_order, select_window, window_views};
 use crate::chat::input::{HistoryStep, Submitted, TextInput};
 use crate::chat::live::{self, Live, Splash, SplashPhase, unix_ms};
+use crate::chat::note_editor::{NoteEditor, PasteImage, chat_box};
 use crate::chat::stream::Stream;
 use crate::chat::window::{Anchor, Anchors, EventHandler, ThreadWindow, WinEvent};
 use crate::derive::{EMPTY_WIN, derive};
@@ -85,13 +86,21 @@ pub(crate) struct RenameField {
     _subs: [gpui::Subscription; 2],
 }
 
+/// Inline deny-reason input open inside a Bash permission card (M36).
+pub(crate) struct PermReply {
+    pub win: WinId,
+    pub request_id: String,
+    pub input: Entity<TextInput>,
+    pub _sub: gpui::Subscription,
+}
+
 pub struct Workbench {
     pub scene: Scene,
     pub(crate) focus: FocusHandle,
     pub camera: Camera,
     pub windows: HashMap<WinId, Entity<ThreadWindow>>,
     /// The composer's text input (one live input; it is drawn in the full composer's window).
-    pub input: Entity<TextInput>,
+    pub input: Entity<NoteEditor>,
     /// The rail's Add drawer is open (rail `+`).
     pub(crate) add_open: bool,
     /// The `canvas-keys` dev fixture: the keys sheet is up with no model behind it.
@@ -106,6 +115,8 @@ pub struct Workbench {
     pub(crate) about_edit: Option<AboutEdit>,
     /// A message of yours being edited in place (C18), while one is.
     pub(crate) msg_edit: Option<attempts::MsgEdit>,
+    /// Inline deny-reason box open in a Bash permission card (M36).
+    pub(crate) perm_reply: Option<PermReply>,
     /// The add-project field (ctrl-n).
     pub path_input: Entity<TextInput>,
     pub(crate) anchors: Anchors,
@@ -118,12 +129,11 @@ pub struct Workbench {
     pub(crate) composer_win: Option<WinId>,
     /// Prompts sent in this session, oldest first, per chat (V010-SPEC 2: a chat and its
     /// branches share one list; key: `history_key`). View state only: not persisted.
-    pub(crate) history: HashMap<WinId, Vec<String>>,
+    pub(crate) history: HashMap<WinId, crate::chat::SentHistory>,
     /// Messages sent while their window's turn runs: held until it ends (see `queue`).
     pub(crate) queue: crate::chat::queue::Queue,
-    /// While Up / Down steps through `history`: the entry shown, and the draft that was in the
-    /// input when the stepping began (Down past the newest entry brings it back).
-    pub(crate) recall: Option<(usize, String)>,
+    /// Incremented per window when a queued message hands off at turn end (M70: 380 ms slide).
+    pub(crate) queue_slide: HashMap<WinId, u64>,
     /// Attachment windows closed with `o` (fixture mode).
     pub hidden: HashSet<WinId>,
     /// Message cursor (window, item).
@@ -170,6 +180,9 @@ pub struct Workbench {
     pub(crate) map_drag: Option<chrome::MapProjection>,
     /// The camera move the app is making by itself (`camera::Glide`), if any.
     pub(crate) glide: Option<Glide>,
+    /// The selected chat's section whose tiles came or went: the camera fits it on the next
+    /// frame (UX page `camFit` after a refit), when the canvas size is known.
+    pub(crate) section_fit: Option<Rect>,
     /// The cursor's dot stream on the canvas grid (`stream`); empty and idle at rest.
     pub(crate) stream: Stream,
     pub(crate) clock: std::time::Instant,
@@ -208,6 +221,8 @@ pub struct Workbench {
     pub(crate) agents_pans: agents::AgentsPans,
     /// `--fixture canvas-agents`: glide for the open panel on the first canvas frame.
     pub(crate) agents_on_open: bool,
+    /// `CLERSE_FRAME_STATS` recording in fixture mode (live mode owns its own on `Live`).
+    fixture_stats: Option<super::stats::FrameStats>,
 }
 
 impl Workbench {
@@ -227,6 +242,24 @@ impl Workbench {
             cx,
         );
         this.cursor = cursor;
+        this.fixture_stats = super::stats::FrameStats::from_env();
+        if this.fixture_stats.is_some() {
+            this._tasks.push(cx.spawn_in(window, async move |wb, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(1))
+                        .await;
+                    let ok = wb.update(cx, |v, _| {
+                        if let Some(s) = &mut v.fixture_stats {
+                            s.maybe_write();
+                        }
+                    });
+                    if ok.is_err() {
+                        return;
+                    }
+                }
+            }));
+        }
         this.sync(cx);
         this
     }
@@ -308,7 +341,6 @@ impl Workbench {
             minimap: true,
             sample_data: false,
             focus: false,
-            sections_hidden: false,
             expanded: None,
         };
         let mut this = Self::build(empty, Source::Live(Box::new(l)), window, cx);
@@ -318,7 +350,7 @@ impl Workbench {
     }
 
     fn build(scene: Scene, source: Source, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| TextInput::new("", window, cx));
+        let input = cx.new(|cx| NoteEditor::composer("", chat_box(), window, cx));
         let path_input = cx.new(|cx| TextInput::new("", window, cx));
         cx.subscribe_in(&input, window, |t, _, e: &Submitted, w, cx| {
             t.on_submit(e.0.clone(), w, cx)
@@ -326,6 +358,10 @@ impl Workbench {
         .detach();
         cx.subscribe_in(&input, window, |t, _, e: &HistoryStep, _, cx| {
             t.recall(e.0, cx)
+        })
+        .detach();
+        cx.subscribe_in(&input, window, |t, _, _: &PasteImage, w, cx| {
+            t.paste_attach(w, cx)
         })
         .detach();
         // Every change of the input's text or caret re-filters the `/` list; losing the focus
@@ -364,15 +400,16 @@ impl Workbench {
             renaming: None,
             about_edit: None,
             msg_edit: None,
+            perm_reply: None,
             path_input,
             anchors: Rc::default(),
             last: Rc::new(RefCell::new(HashMap::new())),
             routes: Rc::default(),
             drafts: HashMap::new(),
             queue: Default::default(),
+            queue_slide: HashMap::new(),
             composer_win: None,
             history: HashMap::new(),
-            recall: None,
             hidden: HashSet::new(),
             cursor: None,
             cursor_shown: false,
@@ -398,6 +435,7 @@ impl Workbench {
             slash: Default::default(),
             map_drag: None,
             glide: None,
+            section_fit: None,
             stream: Stream::default(),
             clock: std::time::Instant::now(),
             #[cfg(test)]
@@ -418,6 +456,7 @@ impl Workbench {
             agents_pans: Default::default(),
             agents_on_open: false,
             expand_on_open: false,
+            fixture_stats: None,
         }
     }
 
@@ -461,8 +500,6 @@ impl Workbench {
 pub(crate) enum Toggle {
     Minimap,
     Focus,
-    /// The bottom bar's Section button: the chat frames off and on.
-    Sections,
     /// The given window, else the selected one.
     Park(Option<WinId>),
 }
@@ -478,7 +515,6 @@ mod overlays;
 mod rename;
 mod routing;
 mod sync;
-pub(crate) use sync::follow_target;
 
 impl Focusable for Workbench {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -488,10 +524,9 @@ impl Focusable for Workbench {
 
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let started = self
-            .live_ref()
-            .and_then(|l| l.stats.as_ref())
-            .map(|_| std::time::Instant::now());
+        let started = (self.live_ref().is_some_and(|l| l.stats.is_some())
+            || self.fixture_stats.is_some())
+        .then(std::time::Instant::now);
         self.measure_new_chat(window);
         self.refresh(cx);
         self.sync_views_popup(cx);
@@ -499,9 +534,10 @@ impl Render for Workbench {
         self.sync_radial(cx);
         // Painted fields rewrite their bounds below; one not drawn this frame keeps no dead
         // rectangle for the shift-pan test.
-        for i in [&self.input, &self.path_input] {
-            i.update(cx, |i, _| i.bounds = gpui::Bounds::default());
-        }
+        self.input
+            .update(cx, |i, _| i.bounds = gpui::Bounds::default());
+        self.path_input
+            .update(cx, |i, _| i.bounds = gpui::Bounds::default());
         let (adding, help) = match self.live_ref() {
             Some(l) => (l.model.mode == Mode::AddProject, l.model.help),
             None => (false, self.keys_fixture),
@@ -672,9 +708,8 @@ impl Render for Workbench {
                     && e.modifiers.shift
                     && t.on_canvas()
                     && t.pan_zone(e.position, w)
-                    && ![&t.input, &t.path_input]
-                        .iter()
-                        .any(|i| i.read(cx).bounds.contains(&e.position))
+                    && !t.input.read(cx).bounds.contains(&e.position)
+                    && !t.path_input.read(cx).bounds.contains(&e.position)
                     && !t
                         .renaming
                         .as_ref()
@@ -756,10 +791,14 @@ impl Render for Workbench {
             .children(splash)
             .children(fade)
             .children(hold_cursor);
-        if let (Some(t), Some(l)) = (started, self.live_mut()) {
-            let derive_ms = l.derive_ms.take();
-            if let Some(s) = &mut l.stats {
-                s.frame(t, derive_ms);
+        if let Some(t) = started {
+            if let Some(l) = self.live_mut() {
+                let derive_ms = l.derive_ms.take();
+                if let Some(s) = &mut l.stats {
+                    s.frame(t, derive_ms);
+                }
+            } else if let Some(s) = &mut self.fixture_stats {
+                s.frame(t, None);
             }
         }
         root

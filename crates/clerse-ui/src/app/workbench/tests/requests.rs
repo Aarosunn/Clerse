@@ -10,7 +10,7 @@ fn request_keys_are_ignored_while_typing(cx: &mut TestAppContext) {
     ));
     cx.simulate_input("y");
     let input = wb.read_with(cx, |t, _| t.input.clone());
-    assert_eq!(input.read_with(cx, |i, _| i.content.to_string()), "y");
+    assert_eq!(input.read_with(cx, |i, _| i.text().to_string()), "y");
     assert!(
         responses(&sent(&wb, cx)).is_empty(),
         "y was text, not an answer"

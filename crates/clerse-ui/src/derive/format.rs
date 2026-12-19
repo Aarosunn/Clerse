@@ -21,6 +21,7 @@ pub fn context_rows(
         };
     };
     let pct = (u.total_tokens as f64 * 100. / u.max_tokens.max(1) as f64).round();
+    let warn = pct >= 75.;
     let mut rows = vec![
         (
             "Context".to_string(),
@@ -30,7 +31,15 @@ pub fn context_rows(
                 format_window(u.max_tokens)
             ),
         ),
-        ("As of the last finished turn".into(), String::new()),
+        (
+            if warn {
+                "auto-compact soon · as of the last finished turn"
+            } else {
+                "As of the last finished turn"
+            }
+            .into(),
+            String::new(),
+        ),
     ];
     let rank = |k: ContextKind| match k {
         ContextKind::Deferred => 1, // listed, but not part of the total
@@ -45,6 +54,60 @@ pub fn context_rows(
             .map(|c| (c.name.clone(), format_tokens(c.tokens))),
     );
     rows
+}
+
+/// Build proportional bar segments for the context popover from `context_rows` (M61).
+/// Rows 0 and 1 are header/subtitle; rows 2.. are category entries with token counts.
+pub fn context_segments(
+    rows: &[(String, String)],
+) -> Vec<clerse_theme::components::PopoverSegment> {
+    use clerse_theme::tokens::{CTX_FREE, CTX_PALETTE, CTX_RESERVE};
+    if rows.len() <= 2 {
+        return vec![];
+    }
+    let parsed: Vec<(usize, &str, f32)> = rows
+        .iter()
+        .enumerate()
+        .skip(2)
+        .filter_map(|(i, (name, val))| parse_tokens(val).map(|n| (i, name.as_str(), n)))
+        .filter(|(_, _, n)| *n > 0.)
+        .collect();
+    let total: f32 = parsed.iter().map(|(_, _, n)| *n).sum();
+    if total <= 0. {
+        return vec![];
+    }
+    let mut cat_idx = 0usize;
+    parsed
+        .into_iter()
+        .map(|(row, name, n)| {
+            let lower = name.to_ascii_lowercase();
+            let color = if lower.contains("free") {
+                CTX_FREE
+            } else if lower.contains("buffer") || lower.contains("reserved") {
+                CTX_RESERVE
+            } else {
+                let c = CTX_PALETTE[cat_idx % CTX_PALETTE.len()];
+                cat_idx += 1;
+                c
+            };
+            clerse_theme::components::PopoverSegment {
+                row,
+                fraction: (n / total).clamp(0.01, 1.0),
+                color,
+            }
+        })
+        .collect()
+}
+
+fn parse_tokens(s: &str) -> Option<f32> {
+    let s = s.trim();
+    if let Some(n) = s.strip_suffix('M') {
+        n.parse::<f32>().ok().map(|v| v * 1_000_000.)
+    } else if let Some(n) = s.strip_suffix('k') {
+        n.parse::<f32>().ok().map(|v| v * 1_000.)
+    } else {
+        s.parse::<f32>().ok()
+    }
 }
 
 /// A context window: "1M", "200k".
@@ -110,5 +173,54 @@ pub(super) fn crumb(text: &str, mono: bool, current: bool) -> Crumb {
         text: text.into(),
         mono,
         current,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn context_rows_warns_at_75_percent() {
+        let snap = clerse_protocol::ContextUsage {
+            node_id: 1,
+            captured_at: 0,
+            model: "claude-sonnet-4-6".into(),
+            total_tokens: 75_000,
+            max_tokens: 100_000,
+            auto_compact_threshold: None,
+            categories: vec![],
+        };
+        let rows = context_rows(Some(&snap), None);
+        assert!(rows[1].0.contains("auto-compact soon"), "{rows:?}");
+        let low = clerse_protocol::ContextUsage {
+            node_id: 1,
+            captured_at: 0,
+            model: "claude-sonnet-4-6".into(),
+            total_tokens: 74_000,
+            max_tokens: 100_000,
+            auto_compact_threshold: None,
+            categories: vec![],
+        };
+        let rows_low = context_rows(Some(&low), None);
+        assert!(!rows_low[1].0.contains("auto-compact soon"), "{rows_low:?}");
+    }
+
+    #[test]
+    fn context_segments_maps_category_rows_proportionally() {
+        let rows = vec![
+            ("Context".into(), "100k of 1M · 10%".into()),
+            ("As of the last finished turn".into(), String::new()),
+            ("Messages".into(), "75k".into()),
+            ("System tools".into(), "25k".into()),
+            ("Free".into(), "900k".into()),
+        ];
+        let segs = context_segments(&rows);
+        assert_eq!(segs.len(), 3);
+        assert_eq!(segs[0].row, 2);
+        assert!((segs[0].fraction - 0.075).abs() < 0.001);
+        assert_eq!(segs[1].row, 3);
+        assert_eq!(segs[2].row, 4);
+        assert_eq!(segs[2].color, clerse_theme::tokens::CTX_FREE);
     }
 }

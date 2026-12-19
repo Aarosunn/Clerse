@@ -37,6 +37,7 @@ pub struct FolderTab {
     waiting: bool,
     viewer: bool,
     picked: bool,
+    tile: bool,
     pad_left: f32,
     pad_right: Option<f32>,
     gap: f32,
@@ -52,6 +53,7 @@ pub fn folder_tab(height: f32, selected: bool) -> FolderTab {
         waiting: false,
         viewer: false,
         picked: false,
+        tile: false,
         pad_left: 12.,
         pad_right: None,
         gap: 7.,
@@ -84,6 +86,12 @@ impl FolderTab {
         self.picked = on;
         self
     }
+    /// The tab of a window tiled in a section: as wide as its parent, with the section tab's
+    /// long tail (`shapes::tile_tab_outline`).
+    pub fn tile(mut self, on: bool) -> Self {
+        self.tile = on;
+        self
+    }
     pub fn pad_left(mut self, p: f32) -> Self {
         self.pad_left = p;
         self
@@ -107,7 +115,7 @@ impl ParentElement for FolderTab {
 
 impl RenderOnce for FolderTab {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let picked = self.picked;
+        let (picked, tile) = (self.picked, self.tile);
         let (selected, plain, two_sided, waiting, viewer, h) = (
             self.selected,
             self.plain,
@@ -142,6 +150,13 @@ impl RenderOnce for FolderTab {
                     if waiting {
                         style.outline = Some(wait);
                     }
+                    if tile {
+                        let (w, h) = (bounds.size.width / px(k), bounds.size.height / px(k));
+                        let o = shapes::tile_tab_outline(w, h, WINDOW_BORDER);
+                        let line = style.outline.map(|c| (1., c));
+                        shapes::paint_curves(window, bounds, &o, k, style.fill, line);
+                        return;
+                    }
                     shapes::paint_tab(window, bounds, &g, &style);
                 },
             )
@@ -164,6 +179,7 @@ impl RenderOnce for FolderTab {
             .relative()
             .h(u(h))
             .flex_none()
+            .when(tile, |d| d.w_full())
             // Never wider than a parent with a set width (`tab_slot`); the label shrinks inside.
             .max_w_full()
             .child(shape)
@@ -463,14 +479,15 @@ const META_SHRINK: f32 = 1000.;
 /// ponytail: the cut is a hard clip. gpui 0.2.2 only draws the ellipsis for text it shaped at
 /// the narrow width, and a flex-shrunk title was shaped at its natural one; measuring the
 /// title (as `Crumb` does) would give a real ellipsis.
-pub(super) fn tab_slot(tab: AnyElement, keep: f32) -> Div {
+/// `fill`: the tab takes the whole room up to the controls (a tile's).
+pub(super) fn tab_slot(tab: AnyElement, keep: f32, fill: bool) -> Div {
     div()
         .absolute()
         .top_0()
         .left_0()
         .right(u(keep))
         .flex()
-        .child(div().min_w_0().child(tab))
+        .child(div().min_w_0().when(fill, |d| d.flex_1()).child(tab))
 }
 
 pub type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;

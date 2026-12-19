@@ -368,13 +368,11 @@ impl RenderOnce for Crumb {
 /// What a bottom-bar control does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BarAction {
-    Section,
-    Tidy,
     ZoomOut,
     ZoomIn,
     /// The zoom percent: back to 100%.
     ZoomReset,
-    /// The focus stage's "Focus z" pill.
+    /// The Focus control: into the focus stage, and out again (`z`).
     Focus,
 }
 
@@ -402,12 +400,12 @@ fn bar_button(a: BarAction, on: &Option<BarHandler>, body: Div) -> AnyElement {
     }
 }
 
-/// Bottom bar content: Section, Tidy, divider, `-  72%  +`. Clicks go out through `on_action`.
+/// Bottom bar content (UX page `.pzoom`): Focus, divider, `-  72%  +`. Clicks go out through
+/// `on_action`.
 #[derive(IntoElement)]
 pub struct BottomBar {
     zoom_percent: u32,
     focus: bool,
-    icons_only: bool,
     on_action: Option<BarHandler>,
 }
 
@@ -415,20 +413,15 @@ pub fn bottom_bar(zoom_percent: u32) -> BottomBar {
     BottomBar {
         zoom_percent,
         focus: false,
-        icons_only: false,
         on_action: None,
     }
 }
 
 impl BottomBar {
-    /// Focus stage (canvas-5): one lit "Focus z" control replaces Section and Tidy.
+    /// The focus stage: the Focus control is lit (`.pb-focus`), in the same box as the plain one
+    /// (`.pb-fbtn`), so nothing moves.
     pub fn focus(mut self, on: bool) -> Self {
         self.focus = on;
-        self
-    }
-    /// A narrow canvas: Section and Tidy drop their labels (the bar's narrow length).
-    pub fn icons_only(mut self, on: bool) -> Self {
-        self.icons_only = on;
         self
     }
     pub fn on_action(mut self, f: impl Fn(BarAction, &mut Window, &mut App) + 'static) -> Self {
@@ -440,23 +433,6 @@ impl BottomBar {
 impl RenderOnce for BottomBar {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let on = self.on_action;
-        let icons_only = self.icons_only;
-        let tool = |a: BarAction, i: Icon, label: &str| {
-            bar_button(
-                a,
-                &on,
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(u(9.5))
-                    .child(bar_icon(i, 14., TEXT_SECONDARY))
-                    .children((!icons_only).then(|| {
-                        text(TYPE_BODY, TEXT_SECONDARY)
-                            .group_hover(BAR_GROUP, |s| s.text_color(color(TEXT)))
-                            .child(gpui::SharedString::from(label.to_string()))
-                    })),
-            )
-        };
         let zoom = div()
             .flex()
             .items_center()
@@ -478,45 +454,43 @@ impl RenderOnce for BottomBar {
                 &on,
                 div().child(bar_icon(Icon::Plus, 15., TEXT_SECONDARY)),
             ));
-        if self.focus {
-            let pill = div()
-                .h(u(34.))
-                .px(u(10.))
-                .flex()
-                .items_center()
-                .gap(u(9.))
-                .rounded(u(9.))
+        // `.pb-fbtn` / `.pb-focus`: 34 tall, 10 px in at the sides, 9 between icon and label.
+        let focus = div()
+            .h(u(34.))
+            .px(u(10.))
+            .flex()
+            .items_center()
+            .gap(u(9.))
+            .rounded(u(9.));
+        let focus = if self.focus {
+            focus
                 .bg(color(FOCUS_PILL))
                 .hover(|s| s.bg(color(hover_fill(FOCUS_PILL))))
                 .child(icon(Icon::Focus, u(14.), color(TEXT)))
                 .child(text(TYPE_BODY, TEXT).child("Focus"))
-                .child(kbd("z"));
-            return div()
-                .flex()
-                .items_center()
-                .child(bar_button(BarAction::Focus, &on, pill))
+        } else {
+            focus
+                .child(bar_icon(Icon::Focus, 14., TEXT_SECONDARY))
                 .child(
-                    div()
-                        .ml(u(19.))
-                        .child(div().w(px(1.)).h(u(18.)).bg(color(FRAME_DIVIDER))),
+                    text(TYPE_BODY, TEXT_SECONDARY)
+                        .group_hover(BAR_GROUP, |s| s.text_color(color(TEXT)))
+                        .child("Focus"),
                 )
-                .child(div().ml(u(30.)).child(zoom));
-        }
+        };
+        // `.pb-div`: 25 px after Focus, 30 before the zoom.
         div()
             .flex()
             .items_center()
-            .child(tool(BarAction::Section, Icon::PanelTop, "Section"))
-            .child(
-                div()
-                    .ml(u(31.))
-                    .child(tool(BarAction::Tidy, Icon::LayoutGrid, "Tidy")),
-            )
+            .child(bar_button(BarAction::Focus, &on, focus))
             .child(
                 div()
                     .ml(u(25.))
-                    .child(div().w(px(1.)).h(u(18.)).bg(color(FRAME_DIVIDER))),
+                    .mr(u(30.))
+                    .w(px(1.))
+                    .h(u(18.))
+                    .bg(color(FRAME_DIVIDER)),
             )
-            .child(div().ml(u(30.)).child(zoom))
+            .child(zoom)
     }
 }
 

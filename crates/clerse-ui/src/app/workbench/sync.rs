@@ -2,10 +2,11 @@
 
 use super::*;
 use crate::app::ui_state::ComposerView;
+use crate::canvas::section;
 
 /// What the camera follows (`camera::Follow`): the selected window `win` of `l` at `rect`, its
 /// footprint (`Win::footprint`: a chat's subagent strip with it), so a reveal shows the strip.
-pub(crate) fn follow_target(l: &Live, win: WinId, rect: Rect) -> Target {
+fn follow_target(l: &Live, win: WinId, rect: Rect) -> Target {
     Target {
         project: l.model.project,
         node: l.model.selected,
@@ -50,7 +51,20 @@ impl Workbench {
         // Fork heads live in the Model (persisted per project); UiState gets a copy per derive.
         l.ui.fork_heads = l.model.window_heads();
         let d = derive(&l.model, &l.ui, unix_ms());
-        l.ui.keep_chat_sizes(&d);
+        l.ui.keep_homes(&d);
+        // A tile came or went in the selected chat's section since the last derive (not the
+        // saved canvas arriving): the camera fits the section on the next frame.
+        let selected = (d.scene.windows.iter())
+            .find(|w| Some(w.id) == d.scene.selected)
+            .and_then(|w| w.section);
+        let now = (d.sections.iter()).find(|s| Some(s.id) == selected);
+        if l.canvas_shown
+            && let Some(f) = now.and_then(|s| section::refitted(&l.sections, s))
+        {
+            self.section_fit = Some(f);
+        }
+        l.canvas_shown = l.model.layout.is_some();
+        l.sections = d.sections;
         l.derives += 1;
         l.derive_ms = Some(t.elapsed().as_secs_f64() * 1e3);
         let mut scene = d.scene;
@@ -116,7 +130,6 @@ impl Workbench {
         if let Some(win) = hidden_sel {
             self.click_window(win, None, cx);
         }
-        self.place_new_branch();
         self.sync(cx);
         if moved
             && !fresh
@@ -159,21 +172,16 @@ impl Workbench {
             pan: point(g.to.0.0, g.to.0.1),
             zoom: g.to.1,
         });
-        let (minimap, focus) = (self.scene.minimap, self.scene.focus);
+        let minimap = self.scene.minimap;
         let stepped = l
             .follow
-            .step(t, (cam.pan.x, cam.pan.y), cam.zoom, c, minimap, focus);
+            .step(t, (cam.pan.x, cam.pan.y), cam.zoom, c, minimap);
         // Fitted on opening: resizes keep fitting until the camera moves for another reason.
         let fitted = stepped.is_some() && l.follow.fitted;
-        let ((mut pan, zoom), mut moved) = (
+        let ((pan, zoom), moved) = (
             stepped.unwrap_or(((cam.pan.x, cam.pan.y), cam.zoom)),
             stepped.is_some(),
         );
-        if let Some((a, b, alone)) = self.pair_to_show(sel, r) {
-            let (dx, dy) = reveal_pair(a, b, alone, pan, zoom, c, minimap, focus);
-            pan = (pan.0 + dx, pan.1 + dy);
-            moved |= (dx, dy) != (0., 0.);
-        }
         if moved {
             self.camera_auto = fitted;
             let ms = if fitted {
@@ -183,40 +191,6 @@ impl Workbench {
             };
             self.glide_to(pan, zoom, ms);
         }
-    }
-
-    /// Two windows the camera shows together once (placement unchanged): a branch this client
-    /// just made with the window it forks from, or a View it just asked for with the selected
-    /// window `sel` at `r`. (a, b, the one shown alone when both do not fit.) Each window is
-    /// framed with its footprint (`Win::footprint`: a chat's subagent strip with it).
-    pub(crate) fn pair_to_show(&mut self, sel: WinId, r: Rect) -> Option<(Rect, Rect, Rect)> {
-        let Source::Live(l) = &mut self.source else {
-            return None;
-        };
-        let rect = |id: WinId| {
-            self.scene
-                .windows
-                .iter()
-                .find(|w| w.id == id)
-                .map(Win::footprint)
-        };
-        if let Some(b) = l.model.new_branch.take() {
-            let parent = (l.model.selected == Some(b))
-                .then(|| l.model.index_of(b))
-                .flatten()
-                .and_then(|i| l.model.nodes[i].parent_id)
-                .and_then(|p| l.win_of_node.get(&p).copied())
-                .filter(|&w| w != sel)
-                .and_then(rect);
-            if let Some(p) = parent {
-                return Some((p, r, r));
-            }
-        }
-        let newest = l.view_wanted?;
-        let v = l.model.views.iter().map(|v| v.id).find(|&v| v > newest)?;
-        l.view_wanted = None;
-        let vr = rect(crate::viewer::view_win(v))?;
-        Some((r, vr, vr))
     }
 
     /// The empty project's home chat (derive sizes it to the canvas: `UiState::new_chat_size`).
@@ -256,13 +230,23 @@ impl Workbench {
                     });
                 items.and_then(|items| {
                     (0..items.len()).find(|&i| {
-                        matches!(items[i], Item::User { .. })
+                        matches!(items[i], Item::User { .. } | Item::Assistant { .. })
                             && l.node_of_item.get(&(e.win(), i)) == Some(&e.node())
                     })
                 })
             }
             _ => None,
         };
+        if let (Some(r), Source::Live(l)) = (&self.perm_reply, &self.source)
+            && !r.request_id.is_empty()
+            && !l
+                .model
+                .permissions
+                .iter()
+                .any(|p| p.request_id == r.request_id)
+        {
+            self.perm_reply = None;
+        }
         if edit_at.is_none() {
             self.msg_edit = None;
         }
@@ -304,6 +288,17 @@ impl Workbench {
         let on_event: EventHandler = Rc::new(move |ev, w, cx| {
             this.update(cx, |t, cx| t.win_event(ev, w, cx)).ok();
         });
+        let open_chat_count = self
+            .scene
+            .windows
+            .iter()
+            .filter(|w| {
+                w.kind == crate::canvas::scene::WinKind::Thread
+                    && w.chat
+                    && w.id != crate::derive::EMPTY_WIN
+            })
+            .count();
+        let can_close_chat = open_chat_count >= 2;
         for v in window_views(&self.scene, &self.hidden) {
             let id = v.win.id;
             let selected = self.scene.selected == Some(id);
@@ -321,12 +316,17 @@ impl Workbench {
             let msg_edit = (self.msg_edit.as_ref())
                 .filter(|e| e.win() == id)
                 .zip(edit_at)
-                .map(|(e, at)| (at, e.editor.clone()));
+                .map(|(e, at)| (at, e.editor.clone(), e.mode()));
             let about_edit = self
                 .about_edit
                 .as_ref()
                 .filter(|e| e.win() == id)
                 .map(|e| e.editor.clone());
+            let perm_reply = self
+                .perm_reply
+                .as_ref()
+                .filter(|r| r.win == id)
+                .map(|r| r.input.clone());
             let status = if full && status_win.is_none_or(|w| w == Some(id)) {
                 status.clone()
             } else {
@@ -355,6 +355,7 @@ impl Workbench {
                 Source::Fixture { .. } => vec![],
             };
             let queue = self.queue.paragraphs(id).to_vec();
+            let queue_slide = self.queue_slide.get(&id).copied().unwrap_or(0);
             let anchors = self.anchors.clone();
             let on = on_event.clone();
             let entity = self
@@ -368,6 +369,31 @@ impl Workbench {
                     .collect(),
                 _ => vec![],
             };
+            let reply_meta: Option<Vec<crate::chat::window::ReplyMeta>> =
+                match (&self.source, &v.win.body) {
+                    (Source::Live(l), Body::Thread { items, .. }) => Some(
+                        (0..items.len())
+                            .map(|i| {
+                                let Some(nid) = l.node_of_item.get(&(id, i)).copied() else {
+                                    return Default::default();
+                                };
+                                let Some(n) = l.model.nodes.iter().find(|n| n.id == nid) else {
+                                    return Default::default();
+                                };
+                                crate::chat::window::ReplyMeta {
+                                    hidden: n.content.hidden,
+                                    edited: n
+                                        .content
+                                        .display_text
+                                        .as_deref()
+                                        .is_some_and(|s| !s.is_empty()),
+                                    showing_original: l.ui.reply_show_orig.contains(&nid),
+                                }
+                            })
+                            .collect(),
+                    ),
+                    _ => None,
+                };
             entity.update(cx, |t, cx| {
                 let mut changed = t.apply(v, selected, cursor);
                 if t.nodes != nodes {
@@ -401,6 +427,26 @@ impl Workbench {
                 }
                 if t.queue != queue {
                     t.queue = queue;
+                    changed = true;
+                }
+                if t.queue_slide != queue_slide {
+                    t.queue_slide = queue_slide;
+                    changed = true;
+                }
+                if t.perm_reply.as_ref().map(Entity::entity_id)
+                    != perm_reply.as_ref().map(Entity::entity_id)
+                {
+                    t.perm_reply = perm_reply;
+                    changed = true;
+                }
+                if let Some(rm) = reply_meta
+                    && t.reply_meta != rm
+                {
+                    t.reply_meta = rm;
+                    changed = true;
+                }
+                if t.can_close_chat != can_close_chat {
+                    t.can_close_chat = can_close_chat;
                     changed = true;
                 }
                 if changed {

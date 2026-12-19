@@ -16,3 +16,4 @@ mod text_pos;
 pub mod window;
 
 mod composer;
+pub use composer::{CACHE_RESET_CUE, SentHistory};

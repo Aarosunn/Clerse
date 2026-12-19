@@ -15,27 +15,32 @@ fn mock_window(r: R) -> Div {
         .rounded(u(12.))
 }
 
-/// The hit zones of a window at `r` (design px), outlined, each with its cursor's name.
-fn hit_zones_demo(r: R, spec: &HandleSpec, head_h: f32) -> Div {
+/// A waiting section at `r` (design px) with its chat, and the zones its handles take, outlined.
+fn section_demo(r: R) -> Div {
     let rect = Bounds::new(point(r.0, r.1), size(r.2, r.3));
-    let mut d = div().absolute().size_full().child(mock_window(r));
-    let mut zones: Vec<(HitZone, (f32, f32, f32, f32))> = spec
-        .rects(handle_host(rect, Some(head_h)))
-        .iter()
-        .map(|(z, b)| (*z, (b.origin.x, b.origin.y, b.size.width, b.size.height)))
-        .collect();
-    zones.push((HitZone::Head, (r.0, r.1, r.2, head_h)));
-    for (z, b) in zones {
-        d = d.child(at(b).border(u(1.)).border_color(color(ACCENT_OUTLINE)));
-        let (x, y) = match z {
-            HitZone::Right => (b.0 + 14., b.1 + b.3 / 2.),
-            HitZone::Bottom => (b.0 + b.2 / 2. - 40., b.1 + 14.),
-            HitZone::Corner => (b.0 + 26., b.1 + 4.),
-            HitZone::Head => (b.0 + 10., b.1 + 8.),
-        };
-        d = d.child(at((x, y, 160., 14.)).child(caption(&format!("{:?}", z.cursor()))));
-    }
-    d
+    let zones = (HandleSpec::SECTION.rects(rect).into_iter()).map(|(_, b)| {
+        at((b.origin.x, b.origin.y, b.size.width, b.size.height))
+            .border(u(1.))
+            .border_color(color(ACCENT_OUTLINE))
+    });
+    div()
+        .absolute()
+        .size_full()
+        .child(
+            at(r).child(
+                section_frame("Fix the parser", SectionState::Waiting, (r.2, r.3))
+                    .on_down(|_, _, _, _| {}),
+            ),
+        )
+        .child(
+            at((r.0 + 14., r.1 + 12., r.2 - 28., r.3 - 26.)).child(
+                window_frame(false, "Chat")
+                    .tile(true)
+                    .fill(BRANCH_WINDOW)
+                    .child(div()),
+            ),
+        )
+        .children(zones)
 }
 
 /// A Views list in the left popup shell on a chat at `chat` (design px).
@@ -250,8 +255,8 @@ fn attempts_demo() -> Div {
         .child(pill("att-c", 2, 3, false))
 }
 
-/// Retry / edit / copy under a stand-in bubble (copy just used: its tick), and the bubble's edit
-/// form around a stand-in editor.
+/// Retry / edit / copy / branch under a stand-in bubble (copy just used: its tick), reply actions
+/// (copy / hide / edit), and the bubble's edit form around a stand-in editor.
 fn message_actions_demo() -> Div {
     let bubble = bubble_with(text(14., TEXT).child("Add retries to the client"), 14.);
     let editor = text(14., TEXT)
@@ -265,6 +270,11 @@ fn message_actions_demo() -> Div {
         .child(div().flex().justify_end().child(message_actions(
             s("gallery"),
             true,
+            std::rc::Rc::new(|_, _, _| {}),
+        )))
+        .child(div().flex().justify_start().child(reply_actions(
+            s("gallery"),
+            false,
             std::rc::Rc::new(|_, _, _| {}),
         )))
         .child(message_edit_form(
@@ -436,12 +446,8 @@ pub(super) fn parts_page() -> impl IntoElement {
         )
         .child(at((356., 640., 280., 16.)).child(caption("subagent strip, open (read only)")))
         .child(at((356., 660., 272., 260.)).child(agents_demo()))
-        .child(at((40., 640., 300., 16.)).child(caption("hit zones: chat (head 34)")))
-        .child(hit_zones_demo(
-            (40., 670., 300., 220.),
-            &HandleSpec::CHAT,
-            34.,
-        ))
+        .child(at((40., 640., 300., 16.)).child(caption("section: tab, tile, handles")))
+        .child(section_demo((40., 704., 300., 170.)))
         .child(at((1100., 950., 200., 16.)).child(caption("minimap folded: Map +")))
         .child(at((1300., 947., 58., 22.)).child(minimap_header(true).w_full()))
         .child(at((1100., 730., 440., 16.)).child(caption("image view (.tv-img checkerboard + .tv-bar)")))

@@ -334,20 +334,21 @@ fn edit_opens_on_the_first_message_after_a_clear(cx: &mut TestAppContext) {
     );
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    // The divider, then the message: only the message is node 3's (R-B4: the divider is no
-    // node's item, so the cursor never sits on it).
+    // M72: after `/clear`, only the new epoch's messages show; node 3 is item 0.
+    incoming(
+        &wb,
+        cx,
+        Incoming::msg(ServerMsg::event(Event::ChatCleared {
+            node_id: 1,
+            session_epoch: 1,
+        })),
+    );
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
     let i = wb.read_with(cx, |t, _| {
-        let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
-        let Body::Thread { items, .. } = &w.body else {
-            panic!("a thread")
-        };
-        let cleared = (items.iter())
-            .position(|it| matches!(it, Item::Cleared { fresh: false }))
-            .expect("the divider");
         let of_item = &t.live_ref().unwrap().node_of_item;
-        assert_eq!(of_item.get(&(1, cleared)), None);
-        assert_eq!(of_item.get(&(1, cleared + 1)), Some(&3));
-        cleared + 1
+        assert_eq!(of_item.get(&(1, 0)), Some(&3));
+        0
     });
     let b = cx
         .debug_bounds(sel(format!("msg-1-{i}")))

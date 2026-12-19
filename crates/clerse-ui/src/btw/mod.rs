@@ -32,15 +32,16 @@ use gpui::{
 
 use crate::app::workbench::Workbench;
 use crate::canvas::scene::{Rect, WinId, WinKind};
-use crate::chat::input::{Submitted, TextInput};
+use crate::chat::input::Submitted;
 use crate::chat::live::unix_ms;
+use crate::chat::note_editor::{NoteEditor, btw_box};
 use crate::state::{BtwMode, Mode};
 
 /// The open btw panel.
 pub(crate) struct Panel {
     /// The thread window it grows out of.
     pub win: WinId,
-    pub input: Entity<TextInput>,
+    pub input: Entity<NoteEditor>,
     /// What was asked from here (the node and the question): the answer is the newest aside
     /// that matches. `None` while the box is still open for typing.
     pub asked: Option<(NodeId, String)>,
@@ -283,7 +284,8 @@ impl Workbench {
         {
             self.model_key("escape", false, window, cx);
         }
-        let input = cx.new(|cx| TextInput::new("Ask something about this chat", window, cx));
+        let input = cx
+            .new(|cx| NoteEditor::composer("Ask something about this chat", btw_box(), window, cx));
         let sub = cx.subscribe_in(&input, window, |t, _, e: &Submitted, w, cx| {
             t.ask_btw(e.0.clone(), w, cx)
         });
@@ -354,7 +356,7 @@ impl Workbench {
         match &mut self.btw.panel {
             Some(p) if p.asked.as_ref() == Some(&(node, q.clone())) => {
                 p.asked = None;
-                p.input.update(cx, |i, _| i.set_text(q));
+                p.input.update(cx, |i, _| i.fill(q));
             }
             _ => {
                 if let Some(l) = self.live_mut() {
@@ -614,7 +616,8 @@ impl Workbench {
             (None, _) => {
                 body = body.child(
                     div()
-                        .min_h(u(66.))
+                        .min_h(u(3. * 21. + 16.))
+                        .max_h(u(180.))
                         .px(u(13.))
                         .py(u(11.))
                         .rounded(u(12.))

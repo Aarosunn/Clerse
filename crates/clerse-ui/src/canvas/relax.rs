@@ -1,19 +1,18 @@
 //! Overlap push-down with mover precedence (C10; artifact `relax`, `pickDir`, `heading`,
 //! `dirOf`: index.html 1959-1964, 4760-4788).
 //!
-//! When a dropped chat or branch lands on another chat's section, the other chat's whole section
-//! moves out of the way so no two chats' windows sit closer than [`GAP`] (section frames may
-//! overlap). The just-dropped chat's section (`mover`) never yields; without a mover, the lower
-//! chat yields. Each push takes the shortest of right / down / left / up that clears the pair,
-//! preferring directions that also land clear of every other chat and never into the mover; the
-//! drag's last heading breaks only a near-tie (within [`TIE_PX`]). Pure: no gpui.
+//! When a section is dropped on another, or grows into it, the other moves out of the way so no two
+//! sections sit closer than [`GAP`] (`canvas::section::pushed`). The section that moved or grew
+//! (`mover`) never yields; without a mover, the lower one yields. Each push takes the shortest of
+//! right / down / left / up that clears the pair, preferring directions that also land clear of
+//! every other section and never into the mover; the drag's last heading breaks only a near-tie
+//! (within [`TIE_PX`]). Pure: no gpui.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
-use crate::canvas::layout;
-use crate::canvas::scene::{Rect, SectionId, Win, WinId};
+use crate::canvas::scene::{Rect, SectionId};
 
-/// Minimum gap kept between windows of different chats (canvas px; artifact `GAP = 80`).
+/// Minimum gap kept between sections (canvas px; artifact `GAP = 80`).
 pub const GAP: f32 = 80.;
 /// Tolerance inside [`GAP`] below which two windows count as clear (artifact `E = 0.5`).
 pub const EPS: f32 = 0.5;
@@ -102,32 +101,11 @@ pub struct Mover {
     pub dir: Option<Dir>,
 }
 
-/// One chat section's colliding windows (chat, branches, Views) in canvas coordinates.
+/// The boxes of one chat that collide, in canvas coordinates.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChatSection {
     pub id: SectionId,
     pub rects: Vec<Rect>,
-}
-
-/// Group the open chat sections' windows (`section >= layout::MAIN`) from `windows`, applying
-/// `overrides` (newly dropped or tiled rects) on top. Deterministic order by `SectionId`.
-pub fn sections_from_windows(windows: &[Win], overrides: &[(WinId, Rect)]) -> Vec<ChatSection> {
-    let over: HashMap<WinId, Rect> = overrides.iter().copied().collect();
-    let mut by_section: BTreeMap<SectionId, Vec<Rect>> = BTreeMap::new();
-    for w in windows {
-        let Some(s) = w.section.filter(|&s| s >= layout::MAIN) else {
-            continue;
-        };
-        let mut r = over.get(&w.id).copied().unwrap_or(w.rect);
-        // A chat's subagent strip stands above its head: it collides too.
-        let up = w.strip_h();
-        (r.y, r.h) = (r.y - up, r.h + up);
-        by_section.entry(s).or_default().push(r);
-    }
-    by_section
-        .into_iter()
-        .map(|(id, rects)| ChatSection { id, rects })
-        .collect()
 }
 
 /// The worst-overlapping pair of windows `(p, q)` from `p_rects` and `q_rects` (with `q_rects`

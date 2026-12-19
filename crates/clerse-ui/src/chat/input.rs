@@ -1,10 +1,12 @@
-//! Single-line text input for the full composer, trimmed from gpui 0.2.2 `examples/input.rs`
+//! Single-line text input (the add-project path, the rename and deny-reason fields), trimmed from gpui 0.2.2 `examples/input.rs`
 //! (via `spikes/canvas/src/input.rs`).
 //! gpui ships no input widget; this is the minimum: an `EntityInputHandler` (IME-correct
 //! text entry) plus a custom element that shapes and paints one line and the cursor.
 //! Kept: insert, backspace, left/right, home/end, and select-all (set by `select_all`; the next
 //! typed text or Backspace replaces everything, any cursor key drops it: the rename field). Up/down are reported to the owner (one line:
 //! they have no meaning inside it). Dropped: selection by mouse, clipboard.
+//! The chat composer and the btw box are multi-line `NoteEditor`s (`Field::composer`); this file
+//! also holds their `Submit` / `Up` / `Down` actions and the `Submitted` / `HistoryStep` events.
 //! ponytail: char boundaries instead of graphemes (no unicode-segmentation dep); real impl
 //! should use graphemes.
 

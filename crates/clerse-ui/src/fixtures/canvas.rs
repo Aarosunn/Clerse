@@ -11,6 +11,7 @@ pub(super) fn canvas_1() -> Scene {
         dot: Dot::None,
         label_inset: 0.0,
         rect,
+        tiled: None,
     };
     let crumb = |text: &str, mono, current| Crumb {
         text: text.into(),
@@ -305,7 +306,6 @@ pub(super) fn canvas_1() -> Scene {
         minimap: true,
         sample_data: true,
         focus: false,
-        sections_hidden: false,
         expanded: None,
     }
 }

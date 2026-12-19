@@ -112,6 +112,62 @@ pub fn splash_out(t: f32) -> f32 {
 /// Dot stream (cursor effect on the canvas dots): how long a lit dot takes to fade.
 pub const STREAM_LIFE_MS: u64 = 700;
 
+/// First send glides the composer from centre to bottom (M9, artifact `420 ms`).
+pub const COMPOSER_GLIDE_MS: u64 = 420;
+
+/// A queued message sliding out when the turn ends (M70, artifact `380 ms`).
+pub const QUEUE_SLIDE_MS: u64 = 380;
+
+/// `/clear` motion tokens (M72, artifact `clearSoft`):
+/// messages fade & lift 260 ms with 18 ms stagger (capped at 8 items),
+/// branch lines retract 700 ms, composer glides 600 ms.
+pub const CLEAR_FADE_MS: u64 = 260;
+pub const CLEAR_STAGGER_MS: u64 = 18;
+pub const CLEAR_STAGGER_MAX: usize = 8;
+pub const CLEAR_LINES_MS: u64 = 700;
+pub const CLEAR_COMPOSER_MS: u64 = 600;
+
+/// Pure `/clear` animation schedule (M72): item stagger delays, line retract, composer glide.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClearSchedule {
+    pub item_delays_ms: Vec<u64>,
+    pub fade_ms: u64,
+    pub lines_ms: u64,
+    pub composer_ms: u64,
+}
+
+impl ClearSchedule {
+    pub fn new(item_count: usize, reduced_motion: bool) -> Self {
+        if reduced_motion {
+            return Self {
+                item_delays_ms: vec![0; item_count],
+                fade_ms: 0,
+                lines_ms: 0,
+                composer_ms: 0,
+            };
+        }
+        let item_delays_ms = (0..item_count)
+            .map(|i| (i.min(CLEAR_STAGGER_MAX) as u64) * CLEAR_STAGGER_MS)
+            .collect();
+        Self {
+            item_delays_ms,
+            fade_ms: CLEAR_FADE_MS,
+            lines_ms: CLEAR_LINES_MS,
+            composer_ms: CLEAR_COMPOSER_MS,
+        }
+    }
+
+    pub fn out_total_ms(&self) -> u64 {
+        let items_end = self
+            .item_delays_ms
+            .last()
+            .copied()
+            .unwrap_or(0)
+            .saturating_add(self.fade_ms);
+        items_end.max(self.lines_ms)
+    }
+}
+
 /// `CLERSE_NO_MOTION=1` (read once).
 pub fn disabled() -> bool {
     static OFF: OnceLock<bool> = OnceLock::new();
@@ -149,6 +205,73 @@ pub fn sidebar() -> Duration {
     dur(SIDEBAR_MS)
 }
 
+/// Hub and sheet cross-fade (`ux-menu.js`: 170 ms in on `cubic-bezier(.2,0,0,1)`, 140 ms out on
+/// CSS `ease-out`).
+pub const HUB_FADE_IN_MS: u64 = 170;
+pub const HUB_FADE_OUT_MS: u64 = 140;
+
+pub fn hub_fade_in() -> Duration {
+    dur(HUB_FADE_IN_MS)
+}
+
+pub fn hub_fade_out() -> Duration {
+    dur(HUB_FADE_OUT_MS)
+}
+
+/// CSS `cubic-bezier(.2, 0, 0, 1)` (Hub / sheet fade-in).
+pub fn ease_hub_in(t: f32) -> f32 {
+    cubic_bezier((0.2, 0., 0., 1.), t)
+}
+
+/// CSS `ease-out` = `cubic-bezier(0, 0, .58, 1)` (Hub / sheet fade-out).
+pub fn ease_hub_out(t: f32) -> f32 {
+    cubic_bezier((0., 0., 0.58, 1.), t)
+}
+
+/// "New collection" inline field slide (`ux-menu.css` `.cm-slide`: 280 ms in, 220 ms out) and
+/// Waiting sheet open / collapse (`ux-menu.css` `.wtsheet`: 380 ms open, 520 ms answered collapse)
+/// on `cubic-bezier(.32, .72, 0, 1)`.
+pub const SLIDE_OPEN_MS: u64 = 280;
+pub const SLIDE_CLOSE_MS: u64 = 220;
+pub const WAIT_OPEN_MS: u64 = 380;
+pub const WAIT_LEAVE_MS: u64 = 520;
+pub const WAIT_LEAVE_FADE_MS: u64 = 200;
+pub const WAIT_LEAVE_FOLD_AT_MS: u64 = 120;
+pub const WAIT_LEAVE_FOLD_MS: u64 = 380;
+
+pub fn slide_open() -> Duration {
+    dur(SLIDE_OPEN_MS)
+}
+
+pub fn slide_close() -> Duration {
+    dur(SLIDE_CLOSE_MS)
+}
+
+pub fn wait_open() -> Duration {
+    dur(WAIT_OPEN_MS)
+}
+
+pub fn wait_leave_dur() -> Duration {
+    dur(WAIT_LEAVE_MS)
+}
+
+/// CSS `cubic-bezier(.32, .72, 0, 1)` (collection field slide, Waiting row open / collapse).
+pub fn ease_slide(t: f32) -> f32 {
+    cubic_bezier((0.32, 0.72, 0., 1.), t)
+}
+
+/// An answered Waiting row at linear time `t` of [`WAIT_LEAVE_MS`]: `(opacity, height fraction
+/// left)`. Fades out over the first [`WAIT_LEAVE_FADE_MS`], collapses over [`WAIT_LEAVE_FOLD_MS`]
+/// starting at [`WAIT_LEAVE_FOLD_AT_MS`] (`ux-menu.css` `.wr.out`).
+pub fn wait_leave(t: f32) -> (f32, f32) {
+    let ms = t.clamp(0., 1.) * WAIT_LEAVE_MS as f32;
+    let fold = (ms - WAIT_LEAVE_FOLD_AT_MS as f32) / WAIT_LEAVE_FOLD_MS as f32;
+    (
+        1. - (ms / WAIT_LEAVE_FADE_MS as f32).min(1.),
+        1. - ease_slide(fold.clamp(0., 1.)),
+    )
+}
+
 /// CSS `cubic-bezier(.4, 0, .2, 1)` (the standard in-out curve): eased progress for time `t`.
 pub fn ease_in_out(t: f32) -> f32 {
     cubic_bezier((0.4, 0., 0.2, 1.), t)
@@ -162,6 +285,12 @@ pub fn ease_overshoot(t: f32) -> f32 {
 
 /// The CSS `cubic-bezier(x1, y1, x2, y2)` curve at time `t` (0..1).
 fn cubic_bezier((x1, y1, x2, y2): (f32, f32, f32, f32), t: f32) -> f32 {
+    if t <= 0. {
+        return 0.;
+    }
+    if t >= 1. {
+        return 1.;
+    }
     let b = |a: f32, b: f32, s: f32| {
         3. * a * (1. - s).powi(2) * s + 3. * b * (1. - s) * s * s + s.powi(3)
     };
@@ -331,5 +460,46 @@ mod tests {
         let (o, h) = rule_out(0.5);
         assert!(o == 0. && h > 0. && h < 1., "{o} {h}");
         assert_eq!(rule_out(1.), (0., 0.));
+    }
+
+    #[test]
+    fn clear_schedule_matches_ux_timings_and_reduced_motion() {
+        let s = ClearSchedule::new(10, false);
+        assert_eq!(s.fade_ms, 260);
+        assert_eq!(s.lines_ms, 700);
+        assert_eq!(s.composer_ms, 600);
+        assert_eq!(s.item_delays_ms[0], 0);
+        assert_eq!(s.item_delays_ms[1], 18);
+        assert_eq!(s.item_delays_ms[8], 144);
+        assert_eq!(s.item_delays_ms[9], 144, "stagger caps at 8 items");
+        assert_eq!(s.out_total_ms(), 700);
+
+        let r = ClearSchedule::new(5, true);
+        assert_eq!(r.fade_ms, 0);
+        assert_eq!(r.lines_ms, 0);
+        assert_eq!(r.composer_ms, 0);
+        assert!(r.item_delays_ms.iter().all(|&d| d == 0));
+    }
+
+    #[test]
+    fn hub_cross_fade_curves_and_durations_match_ux_menu() {
+        assert_eq!((HUB_FADE_IN_MS, HUB_FADE_OUT_MS), (170, 140));
+        for f in [ease_hub_in, ease_hub_out, ease_slide] {
+            assert!(f(0.).abs() < 1e-3 && (f(1.) - 1.).abs() < 1e-3);
+            assert!(f(0.5) > 0.5 && f(0.5) < 1., "{}", f(0.5));
+        }
+    }
+
+    /// ux-menu.css `.wr.out`: opacity fades over 200 ms; height collapses over 380 ms after a
+    /// 120 ms delay, total 520 ms.
+    #[test]
+    fn answered_waiting_row_fades_then_collapses_over_520_ms() {
+        assert_eq!(WAIT_LEAVE_MS, 520);
+        assert_eq!(wait_leave(0.), (1., 1.));
+        let (o, h) = wait_leave(100. / WAIT_LEAVE_MS as f32);
+        assert!((o - 0.5).abs() < 1e-5 && (h - 1.).abs() < 1e-5, "{o} {h}");
+        let (o, h) = wait_leave(200. / WAIT_LEAVE_MS as f32);
+        assert!(o.abs() < 1e-5 && h > 0. && h < 1., "{o} {h}");
+        assert_eq!(wait_leave(1.), (0., 0.));
     }
 }

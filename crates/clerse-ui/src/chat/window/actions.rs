@@ -4,9 +4,10 @@
 //! (`app::workbench::attempts`); this window only keeps which message shows its actions.
 
 use super::*;
-use crate::chat::note_editor::{Field, NoteEditor};
+use crate::chat::note_editor::{Enter, Field, NoteEditor};
 use clerse_theme::components::{
-    Attempts, AttemptsHit, EditEnd, MsgAction, attempts_pill, message_actions, message_edit_form,
+    Attempts, AttemptsHit, BRANCH_PLACEHOLDER, EditEnd, EditMode, MsgAction, ReplyAction,
+    attempts_pill, message_actions, message_edit_form_mode, pending_attempts_pill, reply_actions,
 };
 use std::time::Duration;
 
@@ -67,14 +68,29 @@ pub fn message_field() -> Field {
         line: 1.45,
         min_h: 44.,
         max_h: None,
+        enter: Enter::Save,
+    }
+}
+
+/// The new-version editor opened by the branch button (artifact `editBubble(b, true)`).
+pub fn branch_message_field() -> Field {
+    Field {
+        max_chars: 100_000,
+        hint: BRANCH_PLACEHOLDER,
+        size: TYPE_BODY,
+        line: 1.45,
+        min_h: 44.,
+        max_h: None,
+        enter: Enter::Save,
     }
 }
 
 impl ThreadWindow {
-    /// The editor of the message the workbench opened for editing (or closed): (item, editor).
-    pub fn set_msg_edit(&mut self, edit: Option<(usize, Entity<NoteEditor>)>) -> bool {
-        let id =
-            |e: &Option<(usize, Entity<NoteEditor>)>| e.as_ref().map(|(i, e)| (*i, e.entity_id()));
+    /// The editor of the message the workbench opened for editing (or closed): (item, editor, mode).
+    pub fn set_msg_edit(&mut self, edit: Option<(usize, Entity<NoteEditor>, EditMode)>) -> bool {
+        let id = |e: &Option<(usize, Entity<NoteEditor>, EditMode)>| {
+            e.as_ref().map(|(i, e, m)| (*i, e.entity_id(), *m))
+        };
         if id(&self.msg_edit) == id(&edit) {
             return false;
         }
@@ -87,16 +103,17 @@ impl ThreadWindow {
 
     /// The edit form standing in for user message `i`'s bubble, if it is being edited.
     pub(super) fn msg_editor(&self, i: usize, size: f32) -> Option<AnyElement> {
-        let (at, editor) = self.msg_edit.as_ref()?;
+        let (at, editor, mode) = self.msg_edit.as_ref()?;
         if *at != i {
             return None;
         }
         let on = self.on_event.clone();
         let id = self.win.id;
         Some(
-            message_edit_form(
+            message_edit_form_mode(
                 editor.clone().into_any_element(),
                 size,
+                *mode,
                 Rc::new(move |end: EditEnd, w, cx| on(WinEvent::EditEnd(id, end), w, cx)),
             )
             .into_any_element(),
@@ -104,7 +121,8 @@ impl ThreadWindow {
     }
 
     /// What hangs under user message `i` (no layout height: the row's bottom margin is its
-    /// room): the attempts pill, then retry / edit / copy while the message is hovered.
+    /// room): the attempts pill (or pending `‹ N/N ›` while branching), then retry / edit / copy /
+    /// branch while the message is hovered.
     pub(super) fn under_message(&self, i: usize, attempts: Option<Attempts>) -> Vec<AnyElement> {
         let id = self.win.id;
         let mut out = vec![];
@@ -115,7 +133,15 @@ impl ThreadWindow {
                 .pt(u(MSG_ACTIONS_DROP))
                 .right(u(right))
         };
-        if let Some(a) = attempts.filter(Attempts::shown) {
+        let editing_branch = self
+            .msg_edit
+            .as_ref()
+            .is_some_and(|(at, _, mode)| *at == i && *mode == EditMode::BranchNew);
+        if editing_branch {
+            let next_n = attempts.map_or(2, |a| a.count + 1);
+            let pill = pending_attempts_pill(format!("att-{id}-{i}"), next_n);
+            out.push(under(ATTEMPTS_RIGHT).child(pill).into_any_element());
+        } else if let Some(a) = attempts.filter(Attempts::shown) {
             let on = self.on_event.clone();
             let pill = attempts_pill(
                 format!("att-{id}-{i}"),
@@ -124,7 +150,7 @@ impl ThreadWindow {
             );
             out.push(under(ATTEMPTS_RIGHT).child(pill).into_any_element());
         }
-        let editing = self.msg_edit.as_ref().is_some_and(|(at, _)| *at == i);
+        let editing = self.msg_edit.as_ref().is_some_and(|(at, _, _)| *at == i);
         if self.hover.shown() == Some(i) && !editing {
             let on = self.on_event.clone();
             let me = self.me.clone();
@@ -136,6 +162,7 @@ impl ThreadWindow {
                         MsgAction::Retry => WinEvent::Retry(id, i),
                         MsgAction::Edit => WinEvent::Edit(id, i),
                         MsgAction::Copy => WinEvent::Copy(id, i),
+                        MsgAction::Branch => WinEvent::Branch(id, i),
                     };
                     if a == MsgAction::Copy
                         && let Some(me) = me.as_ref().and_then(|m| m.upgrade())
@@ -150,6 +177,44 @@ impl ThreadWindow {
             out.push(under(0.).child(row).into_any_element());
         }
         out
+    }
+
+    /// What hangs under assistant reply `i` while hovered: copy, hide, edit (no branch button).
+    pub(super) fn under_reply(&self, i: usize) -> Vec<AnyElement> {
+        if self.hover.shown() != Some(i) {
+            return vec![];
+        }
+        let id = self.win.id;
+        let on = self.on_event.clone();
+        let me = self.me.clone();
+        let row = reply_actions(
+            format!("{id}-{i}"),
+            self.copied == Some(i),
+            Rc::new(move |a: ReplyAction, w, cx| {
+                let ev = match a {
+                    ReplyAction::Copy => WinEvent::ReplyCopy(id, i),
+                    ReplyAction::Hide => WinEvent::ReplyHide(id, i),
+                    ReplyAction::Edit => WinEvent::ReplyEdit(id, i),
+                };
+                if a == ReplyAction::Copy
+                    && let Some(me) = me.as_ref().and_then(|m| m.upgrade())
+                {
+                    me.update(cx, |t, cx| t.flash_copied(i, cx));
+                }
+                on(ev, w, cx)
+            }),
+        )
+        .id(("reply-actions", i))
+        .on_hover(self.hover_listener(i));
+        vec![
+            div()
+                .absolute()
+                .top(gpui::relative(1.))
+                .pt(u(MSG_ACTIONS_DROP))
+                .left(u(-4.))
+                .child(row)
+                .into_any_element(),
+        ]
     }
 
     /// Hover in / out of user message `i` or its buttons.

@@ -1,5 +1,5 @@
 //! A new chat's size follows the canvas (preview `homeSize`, measured when the chat is made);
-//! a chat already laid out keeps its size (`UiState::chat_size`). Impls on the workbench.
+//! a chat already laid out keeps its size (`UiState::homes`). Impls on the workbench.
 
 use gpui::Window;
 

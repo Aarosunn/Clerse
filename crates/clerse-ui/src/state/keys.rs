@@ -137,6 +137,7 @@ impl Model {
         streaming(&self.nodes)
             || !self.permissions.is_empty()
             || self.agents.any_running()
+            || !hub && now_ms.div_euclid(15_000) != drawn_ms.div_euclid(15_000)
             || hub && hub_pill
             || hub && now_ms.div_euclid(60_000) != drawn_ms.div_euclid(60_000)
     }
@@ -495,12 +496,48 @@ impl Model {
         if let Some(obj) = input.as_object_mut() {
             obj.insert("answers".into(), Value::Object(self.answers.clone()));
         }
-        self.status = "answer sent".into();
+        let chosen = q.options[i].0.clone();
+        if let Some(tid) = &req.tool_use_id {
+            let summary: String = self
+                .answers
+                .values()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.question_answers.insert(
+                tid.clone(),
+                if summary.is_empty() {
+                    chosen.clone()
+                } else {
+                    summary
+                },
+            );
+        }
+        self.status = format!("You chose: {chosen}");
         vec![Call::PermissionRespond {
             request_id: req.request_id.clone(),
             decision: Decision::Allow,
             updated_input: Some(input),
             message: None,
+        }]
+    }
+
+    /// Deny a permission request with a written message to Claude (M36, P18).
+    pub fn deny_with_reply(&mut self, request_id: &str, text: &str) -> Vec<Call> {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return vec![];
+        }
+        let Some(req) = self.permissions.iter().find(|p| p.request_id == request_id) else {
+            return vec![];
+        };
+        let tool = req.tool_name.clone();
+        self.status = format!("{tool} → denied with a reply: \"{trimmed}\"");
+        vec![Call::PermissionRespond {
+            request_id: request_id.to_string(),
+            decision: Decision::Deny,
+            updated_input: None,
+            message: Some(trimmed.to_string()),
         }]
     }
 

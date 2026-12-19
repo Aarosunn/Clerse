@@ -112,7 +112,7 @@ fn both_in_view(wb: &Entity<Workbench>, cx: &mut VisualTestContext, a: WinId, b:
                 .expect("drawn")
                 .rect;
             let pan = (cam.pan.x, cam.pan.y);
-            let d = reveal(r, pan, cam.zoom, c, t.scene.minimap, t.scene.focus);
+            let d = reveal(r, pan, cam.zoom, c, t.scene.minimap);
             assert_eq!(d, (0., 0.), "window {id} at {r:?}, pan {pan:?}");
         }
     });
@@ -152,9 +152,10 @@ fn a_new_branch_is_shown_with_the_window_it_forks_from(cx: &mut TestAppContext) 
     both_in_view(&wb, cx, 1, branch);
 }
 
-/// review-p4 rec. 2: a View the user asked for is shown with the selected window.
+/// review-p4 rec. 2, C25: a View the user asked for tiles in its chat's section and the camera
+/// fits the section (UX page `refit`), so it shows with the chat.
 #[gpui::test]
-fn a_new_view_is_shown_with_the_selected_window(cx: &mut TestAppContext) {
+fn a_new_view_is_shown_with_its_chats_section(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     pan_away(&wb, cx);
@@ -191,7 +192,20 @@ fn a_new_view_is_shown_with_the_selected_window(cx: &mut TestAppContext) {
         l.model.apply(Event::ViewUpdated { view });
         l.dirty = true;
     });
-    both_in_view(&wb, cx, 1, crate::viewer::view_win(5));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let v = crate::viewer::view_win(5);
+    let section = |id| {
+        wb.read_with(cx, |t, _| {
+            (t.scene.windows.iter().find(|w| w.id == id)).and_then(|w| w.section)
+        })
+    };
+    assert_eq!(
+        section(v),
+        section(1),
+        "the View tiles in the chat's section"
+    );
+    fits_section(&wb, cx, 1);
 }
 
 #[gpui::test]
@@ -229,7 +243,16 @@ fn up_takes_the_held_text_back_into_the_box(cx: &mut TestAppContext) {
     cx.simulate_input("two");
     cx.simulate_keystrokes("enter");
     cx.simulate_keystrokes("up");
-    assert_eq!(box_text(&wb, cx), "one two");
+    assert_eq!(box_text(&wb, cx), "two");
+    assert_eq!(held(&wb, cx), vec!["one"]);
+    wb.update(cx, |t, cx| {
+        t.input.update(cx, |i, cx| {
+            i.fill(String::new());
+            cx.notify();
+        });
+    });
+    cx.simulate_keystrokes("up");
+    assert_eq!(box_text(&wb, cx), "one");
     assert!(held(&wb, cx).is_empty());
     turn_ends(&wb, cx, done());
     assert_eq!(sent(&wb, cx), vec![], "edited text is not sent by itself");
@@ -251,7 +274,7 @@ fn a_failed_turn_returns_the_held_text_and_keeps_what_is_typed(cx: &mut TestAppC
         },
     );
     assert_eq!(sent(&wb, cx), vec![]);
-    assert_eq!(box_text(&wb, cx), "held typed");
+    assert_eq!(box_text(&wb, cx), "held\n\ntyped");
     assert!(held(&wb, cx).is_empty());
 }
 
@@ -285,7 +308,7 @@ fn the_tray_shows_held_lines_and_its_buttons_edit_and_clear(cx: &mut TestAppCont
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     click_on(cx, "queue-edit");
-    assert_eq!(box_text(&wb, cx), "one two");
+    assert_eq!(box_text(&wb, cx), "one\n\ntwo");
     assert!(held(&wb, cx).is_empty());
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();

@@ -156,12 +156,7 @@ pub fn bottom_bar(
         len,
         BAR_DEPTH,
     ))
-    .child(
-        ui::bottom_bar(zoom_percent)
-            .focus(focus)
-            .icons_only(p.bar_icons)
-            .on_action(on),
-    )
+    .child(ui::bottom_bar(zoom_percent).focus(focus).on_action(on))
     .into_any_element()
 }
 

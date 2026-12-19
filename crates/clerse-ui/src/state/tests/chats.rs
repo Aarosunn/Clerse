@@ -120,6 +120,7 @@ fn views_and_the_canvas_layout_load_and_follow_events() {
     assert_eq!(m.layout, None, "not loaded yet");
     m.on_response(&Call::ViewList { project_id: 1 }, Ok(json!([view(5)])));
     let layout = CanvasLayout {
+        sections: vec![],
         camera: Some(clerse_protocol::Camera {
             x: 1.,
             y: 2.,
@@ -203,6 +204,7 @@ fn plans_load_per_task_tip_and_follow_plan_updated() {
 #[test]
 fn equal_calls_from_two_surfaces_settle_by_request_id() {
     let mut m = model();
+    m.upsert(node(20, None, Role::User));
     let close = Call::ChatCanvas {
         node_id: 1,
         off_canvas: true,
@@ -301,6 +303,7 @@ fn a_branch_is_not_closed_while_a_turn_for_it_is_on_its_way() {
 #[test]
 fn deletes_and_close_are_undone_and_redone_with_their_calls() {
     let mut m = model();
+    m.upsert(node(20, None, Role::User));
     assert_eq!(m.delete_branch(3), vec![Call::NodeDelete { node_id: 3 }]);
     assert_eq!(m.delete_aside(8), vec![Call::AsideDelete { aside_id: 8 }]);
     assert_eq!(
@@ -341,6 +344,7 @@ fn deletes_and_close_are_undone_and_redone_with_their_calls() {
 fn a_labelled_layout_save_is_undoable_and_shows_at_once() {
     let mut m = model();
     let at = |x: f64| CanvasLayout {
+        sections: vec![],
         camera: None,
         windows: vec![clerse_protocol::WindowPlacement {
             kind: clerse_protocol::WindowKind::Chat,
@@ -965,6 +969,7 @@ fn a_stale_project_files_answer_never_replaces_the_latest_querys() {
 #[test]
 fn hiding_children_offline_is_undone_and_redone() {
     let mut m = model();
+    m.upsert(node(20, None, Role::User));
     let close = Call::ChatCanvas {
         node_id: 1,
         off_canvas: true,
@@ -1000,6 +1005,7 @@ fn a_move_waits_for_the_layout_before_it_is_undone() {
     let get = Call::CanvasGet { project_id: 1 };
     m.on_response(&get, Ok(json!(CanvasLayout::default())));
     let moved = CanvasLayout {
+        sections: vec![],
         camera: None,
         windows: vec![clerse_protocol::WindowPlacement {
             kind: clerse_protocol::WindowKind::Chat,
@@ -1017,4 +1023,64 @@ fn a_move_waits_for_the_layout_before_it_is_undone() {
     m.on_response(&get, Ok(json!(moved)));
     assert_eq!(m.undo().len(), 1);
     assert_eq!(m.status, "undid move chat");
+}
+
+#[test]
+fn close_chat_requires_two_open_chats_and_u_reopens() {
+    let mut m = model();
+    // Only 1 root chat (id 1): close is refused.
+    assert!(m.close_chat(1).is_empty());
+    // Add a second root chat (id 20): close succeeds and `u` reopens it.
+    m.upsert(node(20, None, Role::User));
+    assert_eq!(
+        m.close_chat(1),
+        vec![Call::ChatCanvas {
+            node_id: 1,
+            off_canvas: true
+        }]
+    );
+    assert_eq!(
+        m.undo(),
+        vec![Call::ChatCanvas {
+            node_id: 1,
+            off_canvas: false
+        }]
+    );
+}
+
+#[test]
+fn reply_hide_and_display_edit_call_daemon_and_undo() {
+    let mut m = model();
+    assert_eq!(
+        m.set_reply_hidden(2, true),
+        vec![Call::ReplyUpdate {
+            node_id: 2,
+            hidden: Some(true),
+            display_text: None,
+        }]
+    );
+    assert_eq!(
+        m.undo(),
+        vec![Call::ReplyUpdate {
+            node_id: 2,
+            hidden: Some(false),
+            display_text: None,
+        }]
+    );
+    assert_eq!(
+        m.edit_reply_display(2, None, "clean summary".into()),
+        vec![Call::ReplyUpdate {
+            node_id: 2,
+            hidden: None,
+            display_text: Some("clean summary".into()),
+        }]
+    );
+    assert_eq!(
+        m.undo(),
+        vec![Call::ReplyUpdate {
+            node_id: 2,
+            hidden: None,
+            display_text: Some(String::new()),
+        }]
+    );
 }

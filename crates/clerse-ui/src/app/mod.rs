@@ -95,12 +95,14 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("right", input::Right, text),
         KeyBinding::new("home", input::Home, text),
         KeyBinding::new("end", input::End, text),
-        // The input is one line: up / down step through sent messages (never the canvas pan,
-        // which lives in "Canvas && !TextInput").
+        // Up / down move the caret in a text box; a one-line input and a composer's first / last
+        // row step through sent messages instead (never the canvas pan, which lives in
+        // "Canvas && !TextInput").
         KeyBinding::new("up", input::Up, text),
         KeyBinding::new("down", input::Down, text),
         // The note editor's own keys (its context adds to "TextInput"); the deeper context
-        // wins over the canvas chords, so ctrl-v pastes text there and attaches in the composer.
+        // wins over the canvas chords, so ctrl-v pastes text there and in the composer (which attaches
+        // an image when the clipboard holds no text).
         KeyBinding::new("delete", note::Delete, note),
         KeyBinding::new("shift-left", note::SelectLeft, note),
         KeyBinding::new("shift-right", note::SelectRight, note),

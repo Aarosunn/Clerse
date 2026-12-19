@@ -199,7 +199,6 @@ impl Model {
             self.views.clear();
             self.plans.clear();
             self.layout = None;
-            self.unplaced_branch = None;
             self.left_popup = None;
             self.depth.clear();
             self.selected = None;
@@ -595,8 +594,6 @@ impl Model {
                 let mut calls = vec![];
                 // A fork starts its own window; remember that across restarts (ADR 0004 D6).
                 if parent_id.is_some() && Some(*project_id) == self.project {
-                    self.new_branch = Some(id);
-                    self.unplaced_branch = Some(id);
                     self.fork_heads.insert(id);
                     calls.push(Call::SettingsSet {
                         scope: format!("project:{project_id}"),
@@ -838,6 +835,13 @@ impl Model {
                 resolved_at,
             } => {
                 // The node learns the typed outcome now; `node_updated` at turn end says the same.
+                if let Some(tid) = &tool_use_id
+                    && !allowed
+                    && !reason.trim().is_empty()
+                {
+                    self.permission_reasons
+                        .insert(tid.clone(), reason.trim().to_string());
+                }
                 if let (Some(tid), Some(outcome), Some(at)) = (&tool_use_id, outcome, resolved_at)
                     && let Some(t) = self
                         .nodes

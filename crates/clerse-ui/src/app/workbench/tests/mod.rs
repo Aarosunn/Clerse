@@ -13,7 +13,6 @@ use serde_json::json;
 
 mod agents;
 mod attempts;
-mod branches;
 mod canvas_input;
 mod composer;
 mod description;
@@ -27,6 +26,7 @@ mod notes;
 mod rail;
 mod rename;
 mod requests;
+mod sections;
 mod stream;
 mod views;
 mod windows;
@@ -217,7 +217,7 @@ fn turn_ends(wb: &Entity<Workbench>, cx: &mut VisualTestContext, ev: Event) {
 
 fn box_text(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
     let input = wb.read_with(cx, |t, _| t.input.clone());
-    input.read_with(cx, |i, _| i.content.to_string())
+    input.read_with(cx, |i, _| i.text().to_string())
 }
 
 /// Feeds a recorded daemon session straight into the model (no socket).
@@ -344,4 +344,30 @@ fn tool_item(
         let m = &w.live_ref().unwrap().model;
         crate::viewer::item_for_tool(&m.nodes[m.index_of(2).unwrap()], t).unwrap()
     })
+}
+
+/// The camera's target fits the section of window `id` (`camera::cam_fit` on its frame), as a
+/// section that grew (a new tile) refits it (UX page `refit`).
+fn fits_section(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: WinId) {
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let (got, want) = wb.read_with(cx, |t, _| {
+        use crate::canvas::camera;
+        let s = (t.scene.windows.iter().find(|w| w.id == id))
+            .and_then(|w| w.section)
+            .and_then(|s| t.scene.sections.iter().find(|x| x.id == s))
+            .expect("the window sits in a section");
+        let vp = t.last_canvas.unwrap();
+        (
+            t.target_camera(),
+            camera::cam_fit(camera::chat_fit_box(s.rect), vp),
+        )
+    });
+    let ((x, y), zoom) = want;
+    assert!(
+        (got.pan.x - x).abs() < 0.01
+            && (got.pan.y - y).abs() < 0.01
+            && (got.zoom - zoom).abs() < 1e-4,
+        "the camera fits the section: {got:?} vs {want:?}"
+    );
 }

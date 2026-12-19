@@ -12,6 +12,77 @@ use crate::app::workbench::{Source, Workbench};
 use crate::canvas::scene::{Body, Composer, WinId};
 use crate::state::{Mode, View};
 
+/// Shown in the composer after a model change until the next send (M63, artifact `#demo-cue`).
+pub const CACHE_RESET_CUE: &str = "Next message re-reads the chat (cache reset)";
+
+/// Per-chat sent message history walked with Up / Down (M68). Pure: restores the unsent draft
+/// when walking back down past the newest sent message.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct SentHistory {
+    sent: Vec<String>,
+    /// Index into `sent` while walking history; `None` when on the live draft.
+    cursor: Option<usize>,
+    /// Draft saved when Up first entered history.
+    draft: String,
+}
+
+impl SentHistory {
+    pub fn is_empty(&self) -> bool {
+        self.sent.is_empty()
+    }
+
+    pub fn is_walking(&self) -> bool {
+        self.cursor.is_some()
+    }
+
+    pub fn reset(&mut self) {
+        self.cursor = None;
+        self.draft.clear();
+    }
+
+    pub fn push(&mut self, text: impl Into<String>) {
+        let t = text.into();
+        let trimmed = t.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if self.sent.last().map(String::as_str) != Some(trimmed) {
+            self.sent.push(trimmed.to_string());
+        }
+        self.cursor = None;
+        self.draft.clear();
+    }
+
+    /// Move to an older sent message, saving `current` as the draft on first press.
+    pub fn up(&mut self, current: &str) -> Option<&str> {
+        if self.sent.is_empty() {
+            return None;
+        }
+        let next = match self.cursor {
+            None => {
+                self.draft = current.to_string();
+                self.sent.len() - 1
+            }
+            Some(0) => 0,
+            Some(i) => i - 1,
+        };
+        self.cursor = Some(next);
+        Some(&self.sent[next])
+    }
+
+    /// Move toward newer sent messages, restoring the saved draft at the end.
+    pub fn down(&mut self) -> Option<&str> {
+        let i = self.cursor?;
+        if i + 1 < self.sent.len() {
+            self.cursor = Some(i + 1);
+            Some(&self.sent[i + 1])
+        } else {
+            self.cursor = None;
+            Some(&self.draft)
+        }
+    }
+}
+
 /// How long typing in an `@word` pauses before its files are asked for.
 const FILES_PAUSE_MS: u64 = 80;
 
@@ -43,7 +114,7 @@ impl Workbench {
         }
         let Some(h) = super::items::hit(h) else {
             // The send button is Enter: a typed `/command` (or the lit `/` row) runs here too.
-            let text = self.input.read(cx).content.to_string();
+            let text = self.input.read(cx).text().to_string();
             let rows = self.slash_rows();
             match self.slash.key("enter", &text, &rows) {
                 Some(o) => self.slash_outcome(o, window, cx),
@@ -113,7 +184,7 @@ impl Workbench {
         if !input.focus.is_focused(window) || self.composer_now().is_none() {
             self.slash.blur();
         } else {
-            let (text, caret) = (input.content.to_string(), input.caret());
+            let (text, caret) = (input.text().to_string(), input.caret());
             let rows = self.slash_rows();
             self.slash.update(&text, caret, &rows);
         }
@@ -133,7 +204,17 @@ impl Workbench {
     pub fn show_slash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_composer(window, cx);
         self.input.update(cx, |i, cx| {
-            i.set_text("/".into());
+            i.fill("/".into());
+            cx.notify();
+        });
+    }
+
+    /// `--fixture canvas-draft`: the composer has the keys and a three-line draft, so its box is
+    /// three rows tall.
+    pub fn show_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_composer(window, cx);
+        self.input.update(cx, |i, cx| {
+            i.fill("Refactor the parser so it\nstreams its tokens instead of\nbuffering the whole file first.".into());
             cx.notify();
         });
     }
@@ -154,7 +235,7 @@ impl Workbench {
     ) {
         self.focus_composer(window, cx);
         self.input.update(cx, |i, cx| {
-            i.set_text("@".into());
+            i.fill("@".into());
             cx.notify();
         });
         // After the input's own change has been looked at (it needs the keys, which the focus
@@ -208,7 +289,7 @@ impl Workbench {
         if !input.focus.is_focused(window) || self.composer_now().is_none() {
             return;
         }
-        let text = input.content.to_string();
+        let text = input.text().to_string();
         let rows = self.slash_rows();
         if let Some(o) = self.slash.key(key, &text, &rows) {
             cx.stop_propagation();
@@ -218,7 +299,7 @@ impl Workbench {
 
     /// A click on row `i` of the `/` list.
     fn slash_pick(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.input.read(cx).content.to_string();
+        let text = self.input.read(cx).text().to_string();
         let rows = self.slash_rows();
         let o = self.slash.pick(i, &text, &rows);
         self.slash_outcome(o, window, cx);
@@ -228,7 +309,7 @@ impl Workbench {
         match o {
             Outcome::Handled => {}
             Outcome::Fill { text, caret } => self.input.update(cx, |i, cx| {
-                i.set_text_at(text, caret);
+                i.fill_at(text, caret);
                 cx.notify();
             }),
             // `/clear` or `/plan` on an empty project's "New chat": explained, not run, and the
@@ -240,7 +321,7 @@ impl Workbench {
             }
             Outcome::Native(n) => {
                 self.input.update(cx, |i, cx| {
-                    i.set_text(String::new());
+                    i.fill(String::new());
                     cx.notify();
                 });
                 self.slash_native(n, window, cx);
@@ -339,6 +420,17 @@ impl Workbench {
         }
     }
 
+    /// Whether thread window `win` has no messages yet (empty chat).
+    fn window_is_empty(&self, win: WinId) -> bool {
+        match self.scene.windows.iter().find(|w| w.id == win) {
+            Some(w) => match &w.body {
+                Body::Thread { items, .. } => items.is_empty(),
+                _ => true,
+            },
+            None => true,
+        }
+    }
+
     /// The full composer on screen: its window and the scene's model label.
     pub(crate) fn composer_now(&self) -> Option<(WinId, String)> {
         let win = self.composer_win?;
@@ -378,7 +470,17 @@ impl Workbench {
             }
             self.refocus_input = self.input.read(cx).focus.is_focused(window);
         }
+        let prev_model = match self.controls.open {
+            Some((Menu::Model, w)) => Some((w, self.controls.options(w))),
+            _ => None,
+        };
         self.controls.apply(a);
+        if let Some((w, old_opts)) = prev_model
+            && self.controls.options(w) != old_opts
+            && !self.window_is_empty(w)
+        {
+            self.controls.set_cache_reset(w, true);
+        }
         let open = self.controls.open.is_some();
         if open && !was_open {
             window.focus(&self.focus);
@@ -505,5 +607,31 @@ impl Workbench {
             }
             None => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+
+    #[test]
+    fn sent_history_walks_up_and_down_and_restores_draft() {
+        let mut h = SentHistory::default();
+        h.push("first");
+        h.push("second");
+        assert_eq!(h.up("draft"), Some("second"));
+        assert_eq!(h.up("draft"), Some("first"));
+        assert_eq!(h.up("draft"), Some("first"));
+        assert_eq!(h.down(), Some("second"));
+        assert_eq!(h.down(), Some("draft"));
+        assert_eq!(h.down(), None);
+    }
+
+    #[test]
+    fn cache_reset_cue_matches_ux_copy() {
+        assert_eq!(
+            CACHE_RESET_CUE,
+            "Next message re-reads the chat (cache reset)"
+        );
     }
 }

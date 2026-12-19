@@ -420,15 +420,15 @@ fn canvas_page() -> impl IntoElement {
 
     use TileState::{Active, InView, Outside};
     let tiles: Vec<Div> = [
-        ((1376., 875., 12., 22.), Outside),
-        ((1408., 887., 31., 44.), Active),
-        ((1443., 887., 35., 9.), InView),
-        ((1443., 900., 35., 9.), InView),
-        ((1443., 917., 35., 8.), InView),
-        ((1484., 887., 31., 25.), Outside),
-        ((1484., 917., 31., 16.), Outside),
-        ((1402., 940., 60., 24.), Outside),
-        ((1467., 940., 31., 19.), Outside),
+        ((1376., 881., 12., 22.), Outside),
+        ((1408., 893., 31., 44.), Active),
+        ((1443., 893., 35., 9.), InView),
+        ((1443., 906., 35., 9.), InView),
+        ((1443., 923., 35., 8.), InView),
+        ((1484., 893., 31., 25.), Outside),
+        ((1484., 923., 31., 16.), Outside),
+        ((1402., 946., 60., 24.), Outside),
+        ((1467., 946., 31., 19.), Outside),
     ]
     .iter()
     .map(|&(r, a)| minimap_tile(r, a))
@@ -437,22 +437,22 @@ fn canvas_page() -> impl IntoElement {
     frame(
         (
             RAIL_WIDTH,
-            FRAME_THICKNESS,
+            FRAME_TOP,
             1582. - RAIL_WIDTH,
-            1000. - 2. * FRAME_THICKNESS,
+            1000. - 2. * FRAME_TOP,
         ),
         vec![
-            top_popout(505., 500., 50.),
-            bottom_popout(562.5, 385., 54.),
+            top_popout(509., 500., 50.),
+            bottom_popout(609., 300., 54.),
             corner_popout(250., 148.),
         ],
     )
     .on_canvas(world)
     .overlay(rail(Some(1)))
-    .overlay(popout((577., 18., 500., 50.)).child(crumb("clerse", "Permission timeouts", "main")))
-    .overlay(popout((634.5, 928., 385., 54.)).child(bottom_bar(72)))
+    .overlay(popout((573., 12., 500., 50.)).child(crumb("clerse", "Permission timeouts", "main")))
+    .overlay(popout((673., 934., 300., 54.)).child(bottom_bar(72)))
     .overlay(
-        popout((1350., 844., 212., 22.))
+        popout((1350., 850., 212., 22.))
             .justify_between()
             .child(minimap_header(false).w_full()),
     )
@@ -460,9 +460,9 @@ fn canvas_page() -> impl IntoElement {
     .overlay(minimap_lines(
         1392.5,
         13.,
-        &[887., 890.3, 899.2, 902.5, 905.8, 909.],
+        &[893., 896.3, 905.2, 908.5, 911.8, 915.],
     ))
-    .overlay(minimap_viewport((1390., 878., 90., 58.)))
+    .overlay(minimap_viewport((1390., 884., 90., 58.)))
     .overlay(
         at((1090., 30., 300., 16.)).child(caption("canvas family: rail, popouts, windows, lines")),
     )

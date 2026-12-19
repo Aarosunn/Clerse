@@ -248,6 +248,27 @@ impl Store {
         Ok(())
     }
 
+    /// Detach a visible branch head `id` into its own root chat (`parent_id = NULL`), setting
+    /// `content.detached_from_clear = true` and `content.docked = false` (P15). Returns the
+    /// updated node, or `None` if `id` is missing or deleted.
+    pub fn detach_branch_to_root(&self, id: NodeId) -> DbResult<Option<Node>> {
+        let Some(mut node) = self.get_node(id)? else {
+            return Ok(None);
+        };
+        if self.is_hidden(id)? {
+            return Ok(None);
+        }
+        node.parent_id = None;
+        node.content.detached_from_clear = true;
+        node.content.docked = false;
+        let json = serde_json::to_string(&node.content).expect("NodeContent always serializes");
+        self.db().execute(
+            "UPDATE nodes SET parent_id = NULL, content_json = ?1 WHERE id = ?2",
+            params![json, id],
+        )?;
+        Ok(Some(node))
+    }
+
     /// Record a single replaced session row (used by tests).
     #[cfg(test)]
     pub fn record_replaced_session(

@@ -1,6 +1,8 @@
 //! Chats, views and asides: undo/redo, delete/close/reopen, layout, collection, plans, btw.
 
 use super::*;
+use crate::canvas::section;
+use clerse_protocol::SectionLayout;
 
 impl Model {
     /// The surface `u` / `ctrl-r` act on: the Hub while it shows, else this workspace's canvas.
@@ -180,14 +182,77 @@ impl Model {
         )
     }
 
+    /// Number of open (non-archived, on-canvas) root chats in the current project.
+    pub fn open_root_chat_count(&self) -> usize {
+        self.nodes
+            .iter()
+            .filter(|n| {
+                n.parent_id.is_none()
+                    && n.content.resend_of.is_none()
+                    && !n.content.off_canvas
+                    && n.content.state != clerse_protocol::ItemState::Archived
+            })
+            .count()
+    }
+
     /// Close a chat: it leaves the canvas, stays in the Hub, a running turn keeps running.
-    /// No confirm; `u` reopens it.
+    /// Only allowed when 2+ chats are open on the canvas (M7); no confirm; `u` reopens it.
     pub fn close_chat(&mut self, root: NodeId) -> Vec<Call> {
+        if self.open_root_chat_count() < 2 {
+            return vec![];
+        }
         let canvas = |off_canvas| Call::ChatCanvas {
             node_id: root,
             off_canvas,
         };
         self.act("close chat", vec![canvas(false)], vec![canvas(true)])
+    }
+
+    /// Hide or unhide an assistant reply (M24, M25, P7). Undoable with `u`.
+    pub fn set_reply_hidden(&mut self, node_id: NodeId, hidden: bool) -> Vec<Call> {
+        let label = if hidden { "hide reply" } else { "show reply" };
+        self.status = if hidden {
+            "reply hidden to one line: click it to open (u undoes)"
+        } else {
+            "reply opened"
+        }
+        .into();
+        self.act(
+            label,
+            vec![Call::ReplyUpdate {
+                node_id,
+                hidden: Some(!hidden),
+                display_text: None,
+            }],
+            vec![Call::ReplyUpdate {
+                node_id,
+                hidden: Some(hidden),
+                display_text: None,
+            }],
+        )
+    }
+
+    /// Set the owner's display-only text on an assistant reply (M24, M26, P8). Undoable with `u`.
+    pub fn edit_reply_display(
+        &mut self,
+        node_id: NodeId,
+        previous: Option<String>,
+        new_text: String,
+    ) -> Vec<Call> {
+        self.status = "reply edited for display only: Claude still has the original".into();
+        self.act(
+            "edit reply",
+            vec![Call::ReplyUpdate {
+                node_id,
+                hidden: None,
+                display_text: Some(previous.unwrap_or_default()),
+            }],
+            vec![Call::ReplyUpdate {
+                node_id,
+                hidden: None,
+                display_text: Some(new_text),
+            }],
+        )
     }
 
     /// Put a closed chat back on the canvas (from the Hub; not an undo entry).
@@ -198,32 +263,11 @@ impl Model {
         }]
     }
 
-    /// Save the canvas layout (the caller debounces: after a move or Tidy, not per frame). It
-    /// shows at once. With `label` it is undoable: `u` puts back the placements it changed, and
-    /// only those ([`Placements`]). Nothing before the saved layout has loaded: a save then would
-    /// hold only the caller's windows and wipe every stored placement and the camera.
+    /// Save the canvas layout (the caller debounces: after a move, not per frame). It shows at
+    /// once. With `label` it is undoable: `u` puts back the placements and sections it changed,
+    /// and only those ([`Placements`]). Nothing before the saved layout has loaded: a save then
+    /// would hold only the caller's windows and wipe every stored placement and the camera.
     pub fn set_layout(&mut self, layout: CanvasLayout, label: Option<&str>) -> Vec<Call> {
-        self.save_layout(layout, label, |_, _| None)
-    }
-
-    /// [`Model::set_layout`] for an undoable move: `drawn(kind, id)` is where a window was drawn
-    /// before it, so the undo of a window's first placement can keep a resize made since
-    /// ([`Placements::applied`]).
-    pub fn set_layout_moved(
-        &mut self,
-        layout: CanvasLayout,
-        label: &str,
-        drawn: impl Fn(clerse_protocol::WindowKind, i64) -> Option<(f64, f64)>,
-    ) -> Vec<Call> {
-        self.save_layout(layout, Some(label), drawn)
-    }
-
-    fn save_layout(
-        &mut self,
-        layout: CanvasLayout,
-        label: Option<&str>,
-        drawn: impl Fn(clerse_protocol::WindowKind, i64) -> Option<(f64, f64)>,
-    ) -> Vec<Call> {
         let Some(project_id) = self.project else {
             return vec![];
         };
@@ -231,12 +275,38 @@ impl Model {
             self.layout = None;
             return vec![];
         };
-        let placements = Placements::between(project_id, &before, &layout, drawn);
+        let placements = Placements::between(project_id, &before, &layout);
         let set = vec![Call::CanvasSet { project_id, layout }];
         match label {
             Some(l) => self.act_placements(l, placements, set),
             None => set,
         }
+    }
+
+    /// Store sections `new`, in one undo step with `label`. `drawn`: every section as it is
+    /// drawn, so the undo of a section's first arrangement puts it back where it stood. Nothing
+    /// (no call, no step) when none changed, or before the saved layout has loaded.
+    pub fn arrange(
+        &mut self,
+        drawn: &[SectionLayout],
+        new: &[SectionLayout],
+        label: Option<&str>,
+    ) -> Vec<Call> {
+        let Some(saved) = &self.layout else {
+            return vec![];
+        };
+        let unsaved: Vec<SectionLayout> = (drawn.iter())
+            .filter(|d| new.iter().any(|n| n.root == d.root))
+            .filter(|d| saved.sections.iter().all(|s| s.root != d.root))
+            .cloned()
+            .collect();
+        let before = section::store(saved, &unsaved);
+        let after = section::store(&before, new);
+        if after == before {
+            return vec![];
+        }
+        self.layout = Some(before);
+        self.set_layout(after, label)
     }
 
     /// [`Model::act`] for a canvas move: `p` is what it changed, `set` its `canvas.set`.

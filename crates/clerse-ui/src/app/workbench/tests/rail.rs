@@ -8,7 +8,8 @@ fn open_rail(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestCont
     (wb, cx)
 }
 
-/// The artifact's rail (index.html `.rail`) at 1600x1000: 40 px buttons in the 72 px column,
+/// The artifact's rail (index.html `.rail`) at 1600x1000: 40 px buttons centred in the 64 px
+/// column (UX page `.rail { width: 64px }`),
 /// logo and Add at the top; `?`, Waiting, Clerse, Settings stacked up from the bottom.
 #[gpui::test]
 fn the_rail_holds_the_artifacts_buttons_in_its_places(cx: &mut TestAppContext) {
@@ -24,7 +25,7 @@ fn the_rail_holds_the_artifacts_buttons_in_its_places(cx: &mut TestAppContext) {
         let b = cx.debug_bounds(sel).expect(sel);
         assert_eq!(
             (b.origin.x, b.size),
-            (px(16.), gpui::size(px(40.), px(40.))),
+            (px(12.), gpui::size(px(40.), px(40.))),
             "{sel}"
         );
         assert!((f32::from(b.origin.y) - top).abs() <= 0.5, "{sel}: {b:?}");

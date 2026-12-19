@@ -387,7 +387,7 @@ fn enter_focuses_the_composer_and_its_text_reaches_submit(cx: &mut TestAppContex
             attachments: vec![],
         }]
     );
-    assert_eq!(input.read_with(cx, |i, _| i.content.to_string()), "");
+    assert_eq!(input.read_with(cx, |i, _| i.text().to_string()), "");
     // A refused prompt (busy) comes back into the input.
     let call = Call::TurnSend {
         node_id: 2,
@@ -406,7 +406,7 @@ fn enter_focuses_the_composer_and_its_text_reaches_submit(cx: &mut TestAppContex
             );
         })
     });
-    assert_eq!(input.read_with(cx, |i, _| i.content.to_string()), "hello");
+    assert_eq!(input.read_with(cx, |i, _| i.text().to_string()), "hello");
     // Esc: normal mode, the canvas has the keys again.
     cx.simulate_keystrokes("escape");
     assert_eq!(
@@ -420,13 +420,14 @@ fn enter_focuses_the_composer_and_its_text_reaches_submit(cx: &mut TestAppContex
 fn up_and_down_in_the_composer_step_through_sent_messages(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     let input = wb.read_with(cx, |t, _| t.input.clone());
-    let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.content.to_string());
+    let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.text().to_string());
     // Nothing sent yet: Up has nowhere to go.
     cx.simulate_keystrokes("enter");
     cx.simulate_input("draft");
     cx.simulate_keystrokes("up");
     assert_eq!(text(cx), "draft");
-    cx.simulate_keystrokes("backspace backspace backspace backspace backspace");
+    // Up on the only row took the caret to the start, as in a text area: back to the end.
+    cx.simulate_keystrokes("end backspace backspace backspace backspace backspace");
     // Send "one", "two", and "two" again (kept once).
     for p in ["one", "two", "two"] {
         cx.simulate_input(p);
@@ -463,6 +464,41 @@ fn up_and_down_in_the_composer_step_through_sent_messages(cx: &mut TestAppContex
     assert_eq!(text(cx), "one");
 }
 
+/// M67 through the real keymap: Shift+Enter starts a second row, Up walks it before it asks for
+/// history, and Enter sends both rows as one prompt.
+#[gpui::test]
+fn shift_enter_adds_a_row_up_walks_it_before_history_and_enter_sends_both(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let input = wb.read_with(cx, |t, _| t.input.clone());
+    let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.text().to_string());
+    let turn = |prompt: &str| Call::TurnSend {
+        node_id: 2,
+        prompt: prompt.into(),
+        options: Default::default(),
+        attachments: vec![],
+    };
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("one");
+    cx.simulate_keystrokes("enter enter");
+    assert_eq!(sent(&wb, cx), vec![turn("one")]);
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("shift-enter");
+    cx.simulate_input("y");
+    assert_eq!(text(cx), "x\ny");
+    cx.simulate_keystrokes("up");
+    assert_eq!(text(cx), "x\ny", "from row 2 Up only moves the caret");
+    cx.simulate_keystrokes("up");
+    assert_eq!(
+        text(cx),
+        "one",
+        "from row 1 it recalls the last sent message"
+    );
+    cx.simulate_keystrokes("down");
+    assert_eq!(text(cx), "x\ny", "Down brings the draft back, both rows");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(sent(&wb, cx), vec![turn("x\ny")]);
+}
+
 /// V010 §2: each chat has its own composer history (a chat and its branches share one).
 #[gpui::test]
 fn each_chat_steps_through_its_own_sent_messages(cx: &mut TestAppContext) {
@@ -478,7 +514,7 @@ fn each_chat_steps_through_its_own_sent_messages(cx: &mut TestAppContext) {
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     let input = wb.read_with(cx, |t, _| t.input.clone());
-    let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.content.to_string());
+    let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.text().to_string());
     cx.simulate_keystrokes("enter");
     cx.simulate_input("first chat");
     cx.simulate_keystrokes("enter enter");
@@ -576,7 +612,7 @@ fn the_send_button_runs_a_typed_slash_command_as_enter_does(cx: &mut TestAppCont
     let click_send = |text: &str, cx: &mut VisualTestContext| {
         sent(&wb, cx);
         wb.update_in(cx, |t, w, cx| {
-            t.input.update(cx, |i, _| i.set_text(text.into()));
+            t.input.update(cx, |i, _| i.fill(text.into()));
             t.composer_hit(ComposerHit::Send, w, cx);
         });
         cx.run_until_parked();
@@ -676,7 +712,7 @@ fn ctrl_l_does_nothing_under_the_key_sheet_or_on_an_empty_projects_new_chat(
         assert_eq!(m.as_deref(), Some(crate::chat::slash::SEND_FIRST));
     };
     let text = |vcx: &mut VisualTestContext| {
-        wb.read_with(vcx, |t, cx| t.input.read(cx).content.to_string())
+        wb.read_with(vcx, |t, cx| t.input.read(cx).text().to_string())
     };
     vcx.update(|w, _| w.activate_window());
     vcx.simulate_keystrokes("enter ctrl-l");
@@ -684,7 +720,7 @@ fn ctrl_l_does_nothing_under_the_key_sheet_or_on_an_empty_projects_new_chat(
     said(vcx);
     for command in ["/plan", "/clear"] {
         wb.update(vcx, |t, cx| {
-            t.input.update(cx, |i, _| i.set_text(String::new()))
+            t.input.update(cx, |i, _| i.fill(String::new()))
         });
         vcx.simulate_input(command);
         vcx.simulate_keystrokes("enter");
@@ -711,7 +747,7 @@ fn the_slash_list_owns_the_composer_keys_runs_plan_and_sends_unknown_commands_as
     cx.update(|w, _| w.activate_window());
     sent(&wb, cx);
     let input = wb.read_with(cx, |t, _| t.input.clone());
-    let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.content.to_string());
+    let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.text().to_string());
     let lit = |cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, cx| {
             // What the chat's composer draws, as it draws it.
@@ -866,14 +902,17 @@ fn mode_and_clear_follow_the_head_the_daemons_answer_names(cx: &mut TestAppConte
         }),
         cx,
     );
-    let fresh = wb.read_with(cx, |t, _| {
+    let cleared_empty = wb.read_with(cx, |t, _| {
         let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
         let Body::Thread { items, .. } = &w.body else {
             panic!("a thread")
         };
-        (items.iter()).any(|i| matches!(i, Item::Cleared { fresh: true }))
+        items.is_empty()
     });
-    assert!(fresh, "the divider reads the answered head's epoch");
+    assert!(
+        cleared_empty,
+        "post-clear state reads the answered head's epoch (M72)"
+    );
     // A message sent here makes a new tip: until the daemon answers for it, the head already
     // named for the chain before it stands, never the guess (the root, in Bypass).
     let before = mode_of(cx);
@@ -901,15 +940,13 @@ fn slash_clear_asks_the_daemon_and_the_divider_waits_for_its_event(cx: &mut Test
     let (wb, cx) = open_live(cx);
     cx.update(|w, _| w.activate_window());
     sent(&wb, cx);
-    let divider = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+    let is_empty = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| {
             let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
             let Body::Thread { items, .. } = &w.body else {
                 panic!("a thread")
             };
-            items
-                .iter()
-                .any(|i| matches!(i, Item::Cleared { fresh: true }))
+            items.is_empty()
         })
     };
     cx.simulate_keystrokes("enter");
@@ -921,7 +958,7 @@ fn slash_clear_asks_the_daemon_and_the_divider_waits_for_its_event(cx: &mut Test
         sent(&wb, cx),
         vec![Call::ChatCommands { node_id: 1 }, clear.clone()]
     );
-    assert!(!divider(&wb, cx));
+    assert!(!is_empty(&wb, cx));
     incoming(
         &wb,
         cx,
@@ -930,7 +967,7 @@ fn slash_clear_asks_the_daemon_and_the_divider_waits_for_its_event(cx: &mut Test
             session_epoch: 1,
         })),
     );
-    assert!(divider(&wb, cx));
+    assert!(is_empty(&wb, cx));
     assert_eq!(
         wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone()),
         "chat cleared: your next message starts a fresh session"
@@ -1012,7 +1049,7 @@ fn an_at_word_asks_for_files_after_a_pause_lists_them_in_order_and_a_pick_writes
     cx.update(|w, _| w.activate_window());
     sent(&wb, cx);
     let input = wb.read_with(cx, |t, _| t.input.clone());
-    let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.content.to_string());
+    let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.text().to_string());
     // The rows the chat's composer draws: (label, lit part), and the lit row.
     let list = |cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, cx| {

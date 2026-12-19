@@ -936,7 +936,7 @@ pub(super) fn settings_key(st: &mut MenuState, live: &Live, key: &str) -> Option
 fn usage_key(st: &mut MenuState, key: &str) -> Option<Action> {
     match key {
         "j" | "down" | "k" | "up" => {}
-        "enter" | " " => st.sheet.usage_shut = !st.sheet.usage_shut,
+        "enter" | " " | "space" => st.sheet.usage_shut = !st.sheet.usage_shut,
         "h" | "left" => st.sheet.usage_shut = true,
         "l" | "right" => st.sheet.usage_shut = false,
         _ => {}

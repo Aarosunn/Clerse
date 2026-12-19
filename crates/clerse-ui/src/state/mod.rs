@@ -253,6 +253,10 @@ pub struct Model {
     pub path_input: Input,
     /// Pending permission requests, oldest first; the front one is on screen.
     pub permissions: Vec<PermissionRequest>,
+    /// Resolved denial/deferral reason text by `tool_use_id` (M37: carries custom reply text).
+    pub permission_reasons: HashMap<String, String>,
+    /// Answered AskUserQuestion choice labels by `tool_use_id` (M38: "You chose: X").
+    pub question_answers: HashMap<String, String>,
     /// AskUserQuestion: highlighted option, and answers so far (question → label).
     pub option_cursor: usize,
     answers: Map<String, Value>,
@@ -299,13 +303,6 @@ pub struct Model {
     /// The open project's saved canvas (`canvas.get`); `None` until it answers. `set_layout`
     /// changes it here at once and saves it.
     pub layout: Option<CanvasLayout>,
-    /// A branch this client just made (`branch.create` answer): the camera shows it with the
-    /// window it forks from when both fit (review-p4 rec. 3). Taken by the canvas.
-    pub new_branch: Option<NodeId>,
-    /// The same branch until its first spot is saved (`Workbench::place_new_branch`, which waits
-    /// for the saved canvas to load and the window to be drawn); apart from `new_branch`, which
-    /// the camera takes on the frame it shows.
-    pub unplaced_branch: Option<NodeId>,
     /// Requests this client answered whose `permission_resolved` has not arrived yet.
     answered: Vec<PermissionRequest>,
     /// The popup out of the selected chat's left edge, if one is open (canvas). One at a time:
@@ -433,6 +430,8 @@ impl Model {
             prompt: Input::default(),
             path_input: Input::default(),
             permissions: vec![],
+            permission_reasons: HashMap::new(),
+            question_answers: HashMap::new(),
             option_cursor: 0,
             answers: Map::new(),
             status: "connecting to daemon…".into(),
@@ -450,8 +449,6 @@ impl Model {
             plans: HashMap::new(),
             layout: None,
             answered: vec![],
-            new_branch: None,
-            unplaced_branch: None,
             left_popup: None,
             undo: Undo::default(),
             local_steps: Vec::new(),
@@ -665,7 +662,7 @@ impl Model {
         self.front().map(|p| p.request_id.as_str())
     }
 
-    fn front(&self) -> Option<&PermissionRequest> {
+    pub fn front(&self) -> Option<&PermissionRequest> {
         self.permissions.iter().find(|p| {
             Some(p.project_id) == self.project
                 && self.index_of(p.node_id).is_some()

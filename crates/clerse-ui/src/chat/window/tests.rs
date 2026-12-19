@@ -159,6 +159,7 @@ fn a_new_permission_card_refollows() {
             stack_back: vec![],
             closed: vec![],
             expanded: None,
+            tile: false,
         };
         t.apply(v, false, None);
     };

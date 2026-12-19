@@ -55,9 +55,10 @@ pub struct Live {
     pub stats: Option<FrameStats>,
     /// What the camera last followed (see `camera::Follow`).
     pub follow: crate::canvas::camera::Follow,
-    /// This client asked for a View (`view.create` sent): the newest View id known then. The
-    /// camera shows the new View with the selected window when it arrives (review-p4 rec. 2).
-    pub view_wanted: Option<clerse_protocol::ViewId>,
+    /// Every chat's section as drawn (`Derived::sections`): what gestures start from.
+    pub sections: Vec<crate::canvas::section::Drawn>,
+    /// The last derive had the saved canvas, so the next one can tell what changed since.
+    pub canvas_shown: bool,
     /// Tests: calls sent while there is no connection land here instead of failing.
     #[cfg(test)]
     pub outbox: Vec<Call>,
@@ -85,7 +86,8 @@ impl Live {
             derives: 0,
             derive_ms: None,
             follow: Default::default(),
-            view_wanted: None,
+            sections: vec![],
+            canvas_shown: false,
             stats: FrameStats::from_env(),
             #[cfg(test)]
             outbox: vec![],
@@ -112,9 +114,6 @@ impl Live {
             self.model.batch_tokens(&calls)
         };
         for (call, token) in calls.into_iter().zip(tokens) {
-            if matches!(call, Call::ViewCreate { .. }) && self.view_wanted.is_none() {
-                self.view_wanted = Some(self.model.views.iter().map(|v| v.id).max().unwrap_or(0));
-            }
             #[cfg(test)]
             if self.conn.is_none() {
                 self.outbox.push(call);

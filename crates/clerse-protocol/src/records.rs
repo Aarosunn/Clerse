@@ -227,6 +227,22 @@ pub struct NodeContent {
     /// `session_epoch`, a "cleared" divider sits at the bottom of the window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_session_epoch: Option<u32>,
+    /// Assistant node only: whether the reply is hidden (collapsed to a line in the UI).
+    /// Display-only: Claude's history / transcript is unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+    /// Assistant node only: owner's display-only replacement text for this reply.
+    /// Original `text` stays unchanged and is what Claude has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_text: Option<String>,
+    /// Branch head node only: whether the branch is docked onto its parent message's version
+    /// switcher rather than shown as its own tile. Persisted in `content_json`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub docked: bool,
+    /// Root node only: set when this chat was detached from a cleared parent chat by `chat.clear`,
+    /// so clients label it "forked from a cleared chat".
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub detached_from_clear: bool,
 }
 
 fn is_zero_u32(v: &u32) -> bool {
@@ -375,7 +391,137 @@ pub enum ViewKind {
 pub struct CanvasLayout {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub camera: Option<Camera>,
+    /// Windows that stand free on the canvas (a View outside its chat's section). Windows in a
+    /// section are placed by that section's layout.
     pub windows: Vec<WindowPlacement>,
+    /// One per chat whose section was arranged or moved; a chat without one gets the default.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<SectionLayout>,
+}
+
+/// A chat's section: the box on the canvas that tiles the chat, its open branches and its Views.
+/// The chat is one whole column; every other tile sits in [`SectionLayout::tree`]. Canvas units.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct SectionLayout {
+    /// The chat's root node.
+    pub root: NodeId,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    /// Width of the chat's column.
+    pub chat_w: f64,
+    /// The tiles beside the chat: open branches and the Views window. `None`: the chat is alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree: Option<TileTree<SectionTile>>,
+    /// Where tiles that left (folded, closed) go when they come back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub away: Vec<AwayTile<SectionTile>>,
+    /// The chat stands at the right end of the section, its tiles left of it.
+    #[serde(default)]
+    pub flipped: bool,
+    /// The whole section is folded to its tab.
+    #[serde(default)]
+    pub folded: bool,
+    /// The Views window is open with no View in it.
+    #[serde(default)]
+    pub views_open: bool,
+    /// The Views window is folded to its tab.
+    #[serde(default)]
+    pub views_folded: bool,
+    /// The Views window's name; empty = "Views".
+    #[serde(default)]
+    pub views_name: String,
+    /// The Views inside the Views window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub views_tree: Option<TileTree<ViewId>>,
+    /// [`SectionLayout::away`] for the Views inside the Views window.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub views_away: Vec<AwayTile<ViewId>>,
+}
+
+/// A tile beside the chat in its section.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum SectionTile {
+    /// A branch window, by the node it starts at.
+    Branch(NodeId),
+    /// The one Views window.
+    Views,
+}
+
+/// Tiles split like a tiling window manager splits them: a leaf is one tile, a split shares its
+/// room between two subtrees.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum TileTree<T> {
+    Leaf(T),
+    Split(Box<TileSplit<T>>),
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct TileSplit<T> {
+    pub dir: SplitDir,
+    /// The first child's share of the room both have, between 0 and 1.
+    pub share: f64,
+    pub a: TileTree<T>,
+    pub b: TileTree<T>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SplitDir {
+    /// Side by side, `a` on the left.
+    Row,
+    /// Stacked, `a` on top.
+    Column,
+}
+
+/// The place a tile left: beside which tiles, on which side of them, with what share and width.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct AwayTile<T> {
+    pub tile: T,
+    pub beside: Vec<T>,
+    pub side: TileSide,
+    /// The tile's own share of the split it left.
+    pub share: f64,
+    pub w: f64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TileSide {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+impl<T> TileTree<T> {
+    /// Its tiles, left to right and top to bottom.
+    pub fn leaves(&self) -> Vec<&T> {
+        match self {
+            TileTree::Leaf(t) => vec![t],
+            TileTree::Split(s) => {
+                let mut out = s.a.leaves();
+                out.extend(s.b.leaves());
+                out
+            }
+        }
+    }
+
+    /// Every split's share.
+    pub fn shares(&self) -> Vec<f64> {
+        match self {
+            TileTree::Leaf(_) => vec![],
+            TileTree::Split(s) => {
+                let mut out = s.a.shares();
+                out.extend(s.b.shares());
+                out.push(s.share);
+                out
+            }
+        }
+    }
 }
 
 /// The canvas camera: the canvas point at the window's top-left, and the zoom (> 0).

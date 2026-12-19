@@ -139,6 +139,8 @@ pub struct WinView<'a> {
     pub closed: Vec<WinId>,
     /// The window is in full screen, drawn at this rect (`Scene::expanded`).
     pub expanded: Option<Rect>,
+    /// A chat or branch tiled in its section: drawn with the tile's stretched tab.
+    pub tile: bool,
 }
 
 /// Every window's view, in scene order.
@@ -180,6 +182,7 @@ pub fn window_views<'a>(scene: &'a Scene, hidden: &HashSet<WinId>) -> Vec<WinVie
                 stack_back,
                 closed,
                 expanded: scene.expanded.filter(|e| e.win == w.id).map(|e| e.rect),
+                tile: scene.tiled(w),
             }
         })
         .collect()

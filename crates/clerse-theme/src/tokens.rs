@@ -55,6 +55,17 @@ pub const WINDOW: u32 = 0x221E1D;
 pub const WINDOW_RAISED: u32 = 0x2C2725;
 /// Very subtle greyish-red fill behind grouped windows: rgba(168,128,116,.042).
 pub const SECTION_FILL_A: u32 = 0xA880740B;
+/// A chat's section (UX page `.psection`): its box (`rgba(47,34,30,.22)`), its line (brick,
+/// [`BRICK`], while something in it waits), its title and its dot (live: [`AGENT_DOT_LIVE`],
+/// done: [`HISTORY_TAG`]), and the bar a hovered gutter shows.
+pub const SECTION_BOX_A: u32 = 0x2F221E38;
+pub const SECTION_LINE: u32 = 0x6B554C;
+pub const SECTION_TITLE: u32 = 0xECEBE7;
+pub const SECTION_DOT_IDLE: u32 = 0x57554F;
+pub const SECTION_DOT_WAITING: u32 = 0xD8A657;
+pub const GUTTER_BAR: u32 = 0x7A655B;
+/// A branch tiled in a section is a shade off its chat's [`WINDOW`].
+pub const BRANCH_WINDOW: u32 = 0x221D1C;
 /// Menu top bar and sidebar.
 pub const MENU_APP: u32 = 0x151110;
 /// Menu main pane and side pane.
@@ -158,6 +169,22 @@ pub const PILL: u32 = 0x2D2826;
 /// The full composer while you type in it: a step lighter than PILL instead of a focus border
 /// (owner's preview).
 pub const PILL_FOCUS: u32 = 0x302B29;
+/// Drop overlay over a chat window while dragging files over it (artifact `.play .cdrop`).
+pub const DROP_OVERLAY_BG_A: u32 = 0x201F1EDB;
+pub const DROP_OVERLAY_TEXT: u32 = 0xE9C9BC;
+/// Context breakdown bar segment palette (artifact `ctxRows` + free/reserve).
+pub const CTX_MSG: u32 = 0xD08A6E;
+pub const CTX_TOOLS: u32 = 0x8FA7BC;
+pub const CTX_SKILLS: u32 = 0xB5C98E;
+pub const CTX_PROMPT: u32 = 0xE3C27D;
+pub const CTX_MEMORY: u32 = 0xC79BC0;
+pub const CTX_MCP: u32 = 0x7FB8A8;
+pub const CTX_AGENTS: u32 = 0xA9A7A2;
+pub const CTX_FREE: u32 = 0x383634;
+pub const CTX_RESERVE: u32 = 0x5A5450;
+pub const CTX_PALETTE: [u32; 7] = [
+    CTX_MSG, CTX_TOOLS, CTX_SKILLS, CTX_PROMPT, CTX_MEMORY, CTX_MCP, CTX_AGENTS,
+];
 /// The full composer's send button on hover (its rest fill is BRICK; owner's preview).
 pub const SEND_HOVER: u32 = 0xC6523F;
 /// Secondary button, "Open" button, selected view switch. Sampled from design/menu/menu-1-home.png at (2500+150,1850+60); not in the handoff table.
@@ -278,9 +305,13 @@ pub const DIM_OPACITY: f32 = 0.55;
 pub const DIM_LINE_OPACITY: f32 = 0.45;
 
 // ---- Metrics (design px) ----
+/// The frame right of the canvas (UX page `.play { right: 18px }`).
 pub const FRAME_THICKNESS: f32 = 18.0;
+/// The frame above and below the canvas (UX page `.play { top: 12px; bottom: 12px }`).
+pub const FRAME_TOP: f32 = 12.0;
 pub const FRAME_RADIUS: f32 = 30.0;
-pub const RAIL_WIDTH: f32 = 72.0;
+/// The rail left of the canvas (UX page `.rail { width: 64px }`).
+pub const RAIL_WIDTH: f32 = 64.0;
 /// Rail button glyph: 16 px boxes give the mockups' 13.5–15 px marks (search 27, gear 30 px at 2x in canvas-1 and the 2026-11-27 reading mockup, since removed).
 pub const RAIL_GLYPH: f32 = 16.0;
 /// Window body corners (artifact `.cwin-body { border-radius: 0 12px 12px 12px }`).
@@ -296,6 +327,13 @@ pub const LINE_BRANCH_WIDTH: f32 = 1.75;
 /// smaller tab of the other windows is the canvas-1 hierarchy, kept for now (owner question).
 pub const TAB_SELECTED: f32 = 50.0;
 pub const TAB_WINDOW: f32 = 31.0;
+/// The tab of a window tiled in a section (`.insec .ctab`).
+pub const TILE_TAB: f32 = 26.0;
+/// A section: its folder tab's height, its corner radius, its line and its title.
+pub const SECTION_TAB: f32 = 32.0;
+pub const SECTION_RADIUS: f32 = 22.0;
+pub const SECTION_LINE_WIDTH: f32 = 1.5;
+pub const TYPE_SECTION: f32 = 13.5;
 pub const TAB_STACK: f32 = 34.0;
 pub const STACK_STEP: f32 = 38.0;
 /// Prose line height, relative to the text size.

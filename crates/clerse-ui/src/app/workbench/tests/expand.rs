@@ -124,42 +124,27 @@ fn an_expanded_chat_refuses_head_drag_reset_and_fold(cx: &mut TestAppContext) {
     assert_eq!(expanded(&wb, cx), Some(1), "still expanded");
 }
 
+/// C28: a chat's size is its section's, so a full-screen chat has no resize handles: a corner
+/// hold on it starts nothing, it stays full screen and nothing is saved.
 #[gpui::test]
-fn a_resize_drag_ends_full_screen_keeping_the_dragged_size(cx: &mut TestAppContext) {
+fn a_corner_hold_on_a_full_screen_chat_starts_nothing(cx: &mut TestAppContext) {
     let (wb, cx) = open_chat(cx);
     wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Expand(1), w, cx));
     let full = wb.read_with(cx, |t, _| t.scene.expanded.unwrap().rect);
     let cam = camera(&wb, cx);
+    sent(&wb, cx);
     let at = point(px(1500.), px(900.));
     wb.update_in(cx, |t, w, cx| {
         t.win_event(WinEvent::Hold(1, HitZone::Corner, at), w, cx);
         t.hold_moved(point(px(1420.), px(860.)), w, cx);
     });
-    assert_eq!(
-        expanded(&wb, cx),
-        Some(1),
-        "full screen while the drag lasts"
-    );
+    assert!(wb.read_with(cx, |t, _| t.win_hold.is_none()), "no hold");
     wb.update(cx, |t, _| t.end_hold());
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    assert_eq!(expanded(&wb, cx), None, "the drag ended full screen");
+    assert_eq!(expanded(&wb, cx), Some(1), "still full screen");
     assert_eq!(camera(&wb, cx), cam, "the camera stays");
-    let want = Rect {
-        w: full.w - 80. / ZOOM,
-        h: full.h - 40. / ZOOM,
-        ..full
-    };
-    let r = rect_of(&wb, cx, 1);
-    let close = |a: f32, b: f32| (a - b).abs() < 1e-2;
-    assert!(
-        close(r.x, want.x) && close(r.y, want.y) && close(r.w, want.w) && close(r.h, want.h),
-        "{r:?} != {want:?}"
-    );
-    assert!(
-        sent(&wb, cx)
-            .iter()
-            .any(|c| matches!(c, Call::CanvasSet { .. })),
-        "the new size is saved like any resize"
-    );
+    let now = wb.read_with(cx, |t, _| t.scene.expanded.unwrap().rect);
+    assert_eq!(now, full, "its size stays");
+    assert!(sent(&wb, cx).is_empty(), "nothing saved");
 }

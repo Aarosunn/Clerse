@@ -27,6 +27,7 @@ fn start_replay(tape: &str, speed: f32) -> std::io::Result<()> {
 }
 
 fn main() {
+    clerse_ui::app::stats::mark_process_start();
     let args: Vec<String> = std::env::args().collect();
     // Gallery fixtures show the theme components instead of a scene: page 0 canvas, page 1 menu.
     let mut gallery_page = None;
@@ -77,11 +78,21 @@ fn main() {
         .iter()
         .position(|a| a == "--fixture")
         .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-mention"));
+    // `--fixture canvas-draft`: a three-line draft in the composer.
+    let draft = args
+        .iter()
+        .position(|a| a == "--fixture")
+        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-draft"));
     // `--fixture canvas-plus`: the composer's `+` menu open.
     let plus = args
         .iter()
         .position(|a| a == "--fixture")
         .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-plus"));
+    // `--fixture canvas-l3b`: hidden reply, edited reply, and permission card with reason box open.
+    let l3b = args
+        .iter()
+        .position(|a| a == "--fixture")
+        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-l3b"));
     // `--fixture canvas-description`: the empty description row's field open.
     let describing = args
         .iter()
@@ -204,6 +215,12 @@ fn main() {
                             }
                             if plus {
                                 wb.show_plus(window, cx);
+                            }
+                            if draft {
+                                wb.show_draft(window, cx);
+                            }
+                            if l3b {
+                                wb.show_l3b_states(window, cx);
                             }
                             if describing {
                                 wb.show_about_edit(window, cx);
