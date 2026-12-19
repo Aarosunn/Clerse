@@ -59,9 +59,14 @@ impl Workbench {
             .and_then(|w| w.section);
         let now = (d.sections.iter()).find(|s| Some(s.id) == selected);
         if l.canvas_shown
-            && let Some(f) = now.and_then(|s| section::refitted(&l.sections, s))
+            && let Some(s) = now
         {
-            self.section_fit = Some(f);
+            // A chat came or went: keep the zoom. A tile did: fit anew.
+            if let Some(f) = section::chats_changed(&l.sections, &d.sections, s) {
+                self.section_fit = Some((f, true));
+            } else if let Some(f) = section::refitted(&l.sections, s) {
+                self.section_fit = Some((f, false));
+            }
         }
         l.canvas_shown = l.model.layout.is_some();
         // A section that changed by itself glides there (`canvas::motion`).
