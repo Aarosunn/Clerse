@@ -14,6 +14,7 @@ use gpui::{
 
 use crate::app::route::{LinkSpec, Point as RPoint, exits_left, route};
 use crate::canvas::branches::elbow;
+use crate::canvas::camera::{ZOOM_MAX, ZOOM_MIN};
 use crate::canvas::scene::{LinkKind, Rect, Scene, SectionId, WinId};
 use crate::chat::items::dot_state;
 use crate::chat::stream::Lit;
@@ -27,10 +28,10 @@ pub struct Camera {
 }
 
 impl Camera {
-    /// Zoom to `zoom` (clamped) keeping the screen point `at` fixed. Returns the scale ratio,
+    /// Zoom to `zoom` (clamped to [`ZOOM_MIN`]..=[`ZOOM_MAX`]) keeping the screen point `at` fixed. Returns the scale ratio,
     /// which px-valued state (scroll offsets) must be multiplied by.
     pub fn zoom_about(&mut self, zoom: f32, at: Point<f32>) -> f32 {
-        let zoom = zoom.clamp(0.25, 3.);
+        let zoom = zoom.clamp(ZOOM_MIN, ZOOM_MAX);
         let ratio = zoom / self.zoom;
         let pan = self.pan;
         self.pan = point(at.x - (at.x - pan.x) * ratio, at.y - (at.y - pan.y) * ratio);
@@ -698,6 +699,23 @@ mod tests {
 
     fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
         Rect { x, y, w, h }
+    }
+
+    /// C1: every way of zooming (buttons, keys, wheel) ends in `zoom_about`: the page's 20% to 200%,
+    /// and at a limit the camera stays put.
+    #[test]
+    fn zoom_about_keeps_the_pointer_fixed_and_stops_at_the_pages_limits() {
+        let at = point(300., 200.);
+        let mut cam = Camera {
+            pan: point(100., 50.),
+            zoom: 1.,
+        };
+        assert_eq!(cam.zoom_about(2.5, at), 2.);
+        assert_eq!((cam.zoom, cam.pan), (2., point(-100., -100.)));
+        assert_eq!(cam.zoom_about(2.1, at), 1.);
+        assert_eq!(cam.pan, point(-100., -100.));
+        cam.zoom_about(0.1, at);
+        assert_eq!(cam.zoom, 0.2);
     }
 
     #[test]
