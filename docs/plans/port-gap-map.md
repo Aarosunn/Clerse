@@ -32,6 +32,8 @@ Not verified by running anything (read-only). "unverified" marks things I did no
 | Fixtures merge (live-progress batch 21) | HELD: merge gallery + menu fixtures into one thing, with Hub/Settings trim (UI/fixtures/menu, TH/gallery) | n/a | n/a | M |
 
 ### Canvas basics
+> **Note (2026-12-19, overnight run 3):** The Section and Tidy buttons were removed, chats now tile with their branches and Views window inside a split-tree section, and the rail Add drawer holds Chat and View only. See `docs/plans/parity.md` (C1–C38, V7) as the current truth.
+
 | Area | Rust | Artifact | Backend | Size |
 |---|---|---|---|---|
 | Camera pan/zoom/fit/glide | DONE: canvas/camera.rs, glide.rs, fit.rs, save (camera saved per project) | IX `applyCam`, `setZoom`, `zoomTo`, `camFit` | `canvas.get/set` exist | - |
@@ -47,6 +49,8 @@ Not verified by running anything (read-only). "unverified" marks things I did no
 | Dot trail, status tag "sample data" | dot stream exists (chat/stream.rs); sample tag is preview-only | n/a | none | - |
 
 ### Chat windows / composer / turns
+> **Note (2026-12-19, overnight run 3):** `/clear` now empties the chat window and detaches branches (removing `divider_row`), replies support hide/edit, and branching moved onto the message action row and version switcher. See `docs/plans/parity.md` (M1–M72, P7–P18) as the current truth.
+
 | Area | Rust | Artifact | Backend | Size |
 |---|---|---|---|---|
 | Close / minimise / tabs | DONE: `Close`, `Park` (-), crumb switcher (app/switcher.rs), status dot | IX `closeChat`, `reopenChat`, `#win-min`, crumb `swOpen` | off-canvas flag exists (`chat.canvas`) | - |
@@ -67,6 +71,8 @@ Not verified by running anything (read-only). "unverified" marks things I did no
 | Full-screen tabs drop-down for agents | DONE (C24b): tabs close on expand and put back (`settle_agents`); an opened panel drops over the chat (`agent_strip(.., down)`) | IX `.cwin.maxed > .cagents .ag-panel` | - | - |
 
 ### Branches, btw, Views, radials
+> **Note (2026-12-19, overnight run 3):** Free branch windows, tabbed Views, Tidy (`canvas/tidy.rs`), and the right hover radial were replaced by tiled section branches (docking onto the version switcher on fold), one-item View cards inside a per-chat Views window (or loose), an inert chain button, and a left-only radial. See `docs/plans/parity.md` (C21–C35, M45–M55, V1–V32) as the current truth.
+
 | Area | Rust | Artifact | Backend | Size |
 |---|---|---|---|---|
 | Branches (placement, lines, nudge, Tidy) | DONE (C13; Tidy C14). Placement: parent's bottom-right corner + 24, siblings stacked (`canvas/branches.rs` `place`, `layout.rs`, derive moves an unsaved branch with its parent); nudge on every drop and when a new branch shows (`branches::nudge` in `drag::with_pushes`, `save.rs` `place_new_branch`); lines are the artifact's elbow (`branches::elbow`, `canvas/paint.rs`). Hover icon: hidden in the artifact (IX 65), not built. No 260 ms glide (Rust windows do not glide) | IX `posBranches`, `BCORNER`, `nudge`, `bPin`, `branchFrom`, `jumpToBranch`; hover icon `showHandle`, `BR_ICON` (hidden, IX 65) | none (`branch.create`, `canvas.set`) | M |
