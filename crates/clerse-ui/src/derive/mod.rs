@@ -569,6 +569,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             label_inset: 0.,
             rect: solved.frame,
             tiled: Some(Tiled {
+                chat: *root,
                 state: section_state(&main, &bw),
                 gutters: solved.gutters.clone(),
                 views: views_win,

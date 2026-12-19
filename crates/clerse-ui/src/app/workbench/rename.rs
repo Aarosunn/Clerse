@@ -33,6 +33,20 @@ impl Workbench {
         self.open_rename(r, key, title.unwrap_or_default(), window, cx);
     }
 
+    /// A double click on chat `root`'s section tab: the chat's one name, edited in that tab.
+    pub(crate) fn start_section_rename(
+        &mut self,
+        root: clerse_protocol::NodeId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_rename(root as WinId, window, cx);
+        if let Some(f) = &mut self.renaming {
+            f.section = Some(root);
+            self.sync(cx);
+        }
+    }
+
     /// Open the rename field `r` for `key`, holding `title` selected; it takes the keyboard.
     pub(crate) fn open_rename(
         &mut self,
@@ -57,6 +71,7 @@ impl Workbench {
         window.focus(&focus);
         self.renaming = Some(RenameField {
             r,
+            section: None,
             key,
             input,
             _subs: subs,

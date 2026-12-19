@@ -215,6 +215,13 @@ fn the_section_tab_renames_the_chat(cx: &mut TestAppContext) {
         wb.read_with(cx, |t, _| t.renaming.is_some()),
         "the field opens"
     );
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("section-rename").is_some(), "in the tab");
+    assert!(
+        cx.debug_bounds("rename-1").is_none(),
+        "not in the chat's window"
+    );
     cx.simulate_input("Shared name");
     cx.simulate_keystrokes("enter");
     let calls = sent(&wb, cx);

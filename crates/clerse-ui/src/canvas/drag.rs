@@ -433,7 +433,7 @@ impl Workbench {
         let double = e.click_count == 2;
         let grip = match hit {
             SectionHit::Title if double => {
-                return self.start_rename(s.layout.root as WinId, window, cx);
+                return self.start_section_rename(s.layout.root, window, cx);
             }
             _ if double => return self.reset_section(s, cx),
             SectionHit::Title => Grip::Move,

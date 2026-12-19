@@ -29,6 +29,8 @@ pub type ViewsPress = Rc<dyn Fn(NodeId, ViewsWinHit, &mut Window, &mut App)>;
 pub struct Parts {
     pub on: ViewsPress,
     pub field: Option<(NodeId, AnyElement)>,
+    /// The rename field of a chat's section tab, and its width (design px).
+    pub section_field: Option<(NodeId, AnyElement, f32)>,
     pub menu: Option<(NodeId, AnyElement)>,
 }
 
@@ -179,7 +181,24 @@ impl Workbench {
                 });
             (chat, pop.into_any_element())
         });
-        Parts { on, field, menu }
+        let section_field = (self.renaming.as_ref()).and_then(|f| {
+            let chat = f.section?;
+            let title = (self.scene.windows.iter())
+                .find(|w| w.id == f.r.win)
+                .map_or("", |w| w.title.as_str());
+            let width = crate::app::rename::field_width(title);
+            let field = div()
+                .debug_selector(|| "section-rename".to_string())
+                .child(f.input.clone())
+                .into_any_element();
+            Some((chat, field, width))
+        });
+        Parts {
+            on,
+            field,
+            section_field,
+            menu,
+        }
     }
 
     /// A press on chat `chat`'s Views window tab.

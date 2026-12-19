@@ -338,7 +338,7 @@ impl Workbench {
             let rename = self
                 .renaming
                 .as_ref()
-                .filter(|f| f.r.win == id)
+                .filter(|f| f.r.win == id && f.section.is_none())
                 .map(|f| f.input.clone());
             let msg_edit = (self.msg_edit.as_ref())
                 .filter(|e| e.win() == id)

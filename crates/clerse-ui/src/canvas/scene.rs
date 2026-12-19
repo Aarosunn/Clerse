@@ -114,6 +114,8 @@ pub struct Section {
 /// What a chat's section shows besides its windows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tiled {
+    /// The chat's root node.
+    pub chat: clerse_protocol::NodeId,
     pub state: clerse_theme::components::SectionState,
     /// The room between its tiles, each a handle.
     pub gutters: Vec<crate::canvas::section::Gutter>,
