@@ -734,7 +734,7 @@
 
   /* Subagents (proposal 2026-12-19, not approved), drawn with the UX chat's own parts: the window and tab, the left radial's arc fan,
      and the btw history side panel. A chip in the chat header is the always-visible signal; it and a third radial button open the Agents
-     panel on the chat's left edge; a line there opens that agent as a read-only window in the section. Fake data. */
+     panel on the chat's left edge; a line there opens that agent as a read-only window on the chat's left (owner 2026-12-19: everything goes left). Fake data. */
   const mountAgents = host => {
     const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
     const svg = (d, w = 2.2) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
@@ -765,7 +765,7 @@
     const mark = s => `<i class="sg-mk ${s}">${MARK[s]}</i>`;
     const scene = () => host.querySelector(".sg-scene");
     const fit = () => { const stg = host.querySelector(".sg"), sc = scene(); if (!stg || !sc) return;   /* like the canvas: zoom out until the row fits */
-      const need = (list ? 300 : 96) + 480 + tiles.length * 354 + 44; sc.style.zoom = Math.min(1, stg.clientWidth / need, stg.clientHeight / 600).toFixed(3); };
+      const need = 88 + (list ? 300 : 96) + 480 + tiles.length * 354; sc.style.zoom = Math.min(1, stg.clientWidth / need, stg.clientHeight / 600).toFixed(3); };
     const draw = () => {
       const L = ags(), n = k => L.filter(a => a.s === k).length, bad = n("perm") + n("stuck"), run = L.length - n("done"), mins = Math.max(...L.map(a => a.t));
       const chip = n("perm") ? `${n("perm")} needs permission` : n("stuck") ? `${n("stuck")} stuck` : run ? `${L.length} agents` : `${L.length} done`;
@@ -784,12 +784,11 @@
             <div class="sg-comp"><div class="sg-lab">via main</div>${fin ? `<div class="sg-fin">Finished. It cannot receive messages.</div>` : `<textarea rows="1" placeholder="Message this agent" aria-label="Message ${a.name}"></textarea>`}
               <div class="sg-row"><span class="sp"></span><span>${a.mod[0]} <em>${a.mod[1]}</em></span>${fin ? "" : `<button type="button" class="sg-snd" data-send="${id}" aria-label="Send">${IC.send}</button>`}</div></div></div></section>`; };
       const pass = Object.entries(sent).flatMap(([id, ms]) => ms.map(() => `<div class="sg-tool sg-pass" data-to="${id}"></div>`)).join("");
-      scene().style.paddingLeft = (list ? 300 : 96) + "px";
-      scene().innerHTML = `<div class="sg-win sg-chat">${panel}${radial}${head("", "Chat", `<button type="button" class="sg-pm sg-chip${bad ? " hot" : ""}${run ? " run" : ""}" data-act="list" aria-pressed="${list}" title="Agents"><i></i>${chip}</button><span class="sg-pm dot">auto</span>${IC.min}${IC.max}`)}
+      scene().innerHTML = `${tiles.map(tile).join("")}<div class="sg-win sg-chat" style="margin-left:${list ? 286 : 82}px">${panel}${radial}${head("", "Chat", `<button type="button" class="sg-pm sg-chip${bad ? " hot" : ""}${run ? " run" : ""}" data-act="list" aria-pressed="${list}" title="Agents"><i></i>${chip}</button><span class="sg-pm dot">auto</span>${IC.min}${IC.max}`)}
         <div class="sg-body"><div class="sg-sum">Make pending permission requests time out and deny instead of hanging.</div><div class="sg-msgs">
           <div class="sg-me">Review the timeout change, run the tests, and find who calls the timeout.</div><p class="sg-re">Started three agents: a reviewer, a test runner and an explorer.</p>${pass}
           <div class="sg-mark"><i></i><svg viewBox="38 38 436 436" aria-hidden="true"><path d="${MARK_PANE}"/></svg></div></div>
-          <div class="sg-comp"><div class="sg-lab">main</div><div class="sg-ph">Reply, or press / for commands</div><div class="sg-row"><kbd>N</kbd><span>+</span><span class="sp"></span><small>109k</small><span>Opus 5.5 <em>High</em></span><span class="sg-snd">${IC.send}</span></div></div></div></div>${tiles.map(tile).join("")}`;
+          <div class="sg-comp"><div class="sg-lab">main</div><div class="sg-ph">Reply, or press / for commands</div><div class="sg-row"><kbd>N</kbd><span>+</span><span class="sp"></span><small>109k</small><span>Opus 5.5 <em>High</em></span><span class="sg-snd">${IC.send}</span></div></div></div></div>`;
       /* typed text goes in as text, never as HTML */
       Object.entries(sent).forEach(([id, ms]) => { const nm = A.find(a => a.id === id).name;
         host.querySelectorAll(`.sg-pass[data-to="${id}"]`).forEach((e, i) => { e.innerHTML = `<b>To ${nm}</b> <span></span><em>queued</em>`; e.children[1].textContent = ms[i]; });
@@ -806,9 +805,9 @@
       .sg { --bg: #221E1D; --bd: #3B3634; --pill: #2E2927; --comp: #2C2725; --key: #38322F; --tx: #F0EAE1; --re: #DED8CF; --mut: #7B7570; --sub: #A9A29A; --brick: #B4473A; --cream: #F1E3C8; --canvas: #141313; --raised: #292827;
         box-sizing: border-box; width: 100%; height: min(640px, calc(100vh - 170px)); min-height: 360px; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 14px;
         background-color: var(--canvas); background-image: radial-gradient(#222120 1.2px, transparent 1.3px); background-size: 24px 24px; }
-      .sg-scene { flex: none; display: flex; gap: 14px; padding: 0 44px 0 96px; }
+      .sg-scene { flex: none; display: flex; gap: 14px; padding: 0 44px; }
       .sg-win { position: relative; flex: none; width: 480px; height: 546px; display: flex; flex-direction: column; font: 14px/1.5 "DM Sans", system-ui, sans-serif; color: var(--tx); }
-      .sg-tile { width: 340px; animation: sgIn .28s cubic-bezier(.2, .8, .3, 1) both; transform-origin: 0 30px; } @keyframes sgIn { from { opacity: 0; transform: translateX(-14px) scale(.97); } }
+      .sg-tile { width: 340px; animation: sgIn .28s cubic-bezier(.2, .8, .3, 1) both; transform-origin: 100% 30px; } @keyframes sgIn { from { opacity: 0; transform: translateX(14px) scale(.97); } }
       .sg-head { flex: none; height: 26px; display: flex; align-items: flex-end; }
       .sg-tab { position: relative; height: 26px; width: 72%; display: flex; align-items: center; padding: 0 14px; box-sizing: border-box; color: var(--cream); font-size: 13px; font-weight: 700; }
       .sg-tab > i { position: absolute; inset: 0; background: var(--brick); -webkit-mask: ${tabMask} 0 0 / 100% 100% no-repeat; mask: ${tabMask} 0 0 / 100% 100% no-repeat; }
@@ -848,7 +847,7 @@
       .sg-mk.run::before { content: ""; width: 8px; height: 8px; border-radius: 2.5px; background: var(--cream); animation: sgEye 1.1s cubic-bezier(.5, .1, .5, .9) infinite; }
       .sg-mk.stuck, .sg-mk.perm { background: var(--brick); color: var(--cream); } .sg-tab .sg-mk.done { color: #A9C9A4; }
       /* the Agents panel: the btw history panel's shape and rows, on the chat's left edge */
-      .sg-side { position: absolute; z-index: 3; right: calc(100% - 2px); top: calc(50% + 13px); transform: translateY(-50%); box-sizing: border-box; width: 284px; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; background: var(--bg); border: 2px solid var(--bd); border-right: 0; border-radius: 18px 0 0 18px; filter: drop-shadow(-10px 12px 18px rgba(0, 0, 0, .35)); font: 15px/1.5 Geist, system-ui, sans-serif; animation: sgSide .28s cubic-bezier(.2, .8, .3, 1) both; }
+      .sg-side { position: absolute; z-index: 3; right: calc(100% - 2px); top: calc(50% + 13px); transform: translateY(-50%); box-sizing: border-box; width: 284px; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; background: var(--bg); border: 2px solid var(--bd); border-right: 0; border-radius: 18px 0 0 18px; filter: drop-shadow(-10px 12px 18px rgba(0, 0, 0, .35)); clip-path: inset(-60px 0 -60px -60px); /* the shadow stops at the chat's edge: it darkened a band of the chat */ font: 15px/1.5 Geist, system-ui, sans-serif; animation: sgSide .28s cubic-bezier(.2, .8, .3, 1) both; }
       @keyframes sgSide { from { opacity: 0; transform: translate(18px, -50%); } }
       .sg-side::before, .sg-side::after { content: ""; position: absolute; right: 0; width: 22px; height: 21px; pointer-events: none; }
       .sg-side::before { top: -20px; background: radial-gradient(circle at 0 0, transparent 18px, var(--bd) 18px, var(--bd) 20px, var(--bg) 20.5px); }
