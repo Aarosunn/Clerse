@@ -732,16 +732,23 @@
   [["agy", "Antigravity"], ["codex", "Codex"], ["claude", "Claude"]].forEach(([k, n]) => PREVIEWS.unshift({ id: "chat-" + k, name: "Chat: " + n, sub: "UX chat window, " + n + " colours",
     note: "The UX chat window in " + n + "'s colours, taken from its mark in the Animation tab. The tab, send button and a faint tint follow the mark. Static mockup; you can type in the box.", mount: h => mountChatWin(h, k) }));
 
-  /* Subagents (side proposal 2026-12-19, not approved): strip that says what matters, a list of every agent instead of tabs,
-     an agent opens as a read-only tile, and a box that asks the main chat to pass a message on. v0 / New switch to compare. Fake data. */
+  /* Subagents (proposal 2026-12-19, not approved), drawn with the UX chat's own parts: the window and tab, the left radial's arc fan,
+     and the btw history side panel. A chip in the chat header is the always-visible signal; it and a third radial button open the Agents
+     panel on the chat's left edge; a line there opens that agent as a read-only window in the section. Fake data. */
   const mountAgents = host => {
     const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    const svg = (d, w = 2.2) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+    const IC = { hist: svg('<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/>'), views: svg('<rect x="3.5" y="3.5" width="7" height="17" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>'),
+      ag: svg('<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2M20 14h2M15 13v2M9 13v2"/>'), send: svg('<path d="M12 19.5V6.5M5.2 12.2 12 5l6.8 7.2"/>', 3.2),
+      min: svg('<path d="M5 12h14"/>'), max: svg('<path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/>') };
+    const mask = d => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" ${d}</svg>`)}")`;
+    const tabMask = mask('viewBox="0 0 300 26" preserveAspectRatio="none"><path d="M0 26V8Q0 0 8 0H268C279 0 282 6 286 13S293 26 300 26Z"/>'), bodyMask = mask(`viewBox="38 38 436 436"><path d="${MARK_BODY}"/>`);
     const A = [
-      { id: "rev", name: "Reviewer", mod: "Sonnet 5.5 · Medium", task: "Review the timeout change in the permission bridge.", steps: ["Read the diff", "Check the store", "Write findings"],
+      { id: "rev", name: "Reviewer", mod: ["Sonnet 5.5", "Medium"], task: "Review the timeout change in the permission bridge.", steps: ["Read the diff", "Check the store", "Write findings"],
         tools: ["Read control/permissions.rs", "Grep \"timeout\" in clerse-daemon", "Read data/store.rs"], ans: "Two issues, both in permissions.rs: the clamp runs after the timer starts (line 88), and an expired request is logged twice." },
-      { id: "test", name: "Test runner", mod: "Haiku 5.5 · Medium", task: "Run the daemon tests and report failures.", steps: ["Build", "Run tests", "Report"],
+      { id: "test", name: "Test runner", mod: ["Haiku 5.5", "Medium"], task: "Run the daemon tests and report failures.", steps: ["Build", "Run tests", "Report"],
         tools: ["Bash cargo build -p clerse-daemon", "Bash cargo nextest run -p clerse-daemon", "Bash cargo nextest run -p clerse-daemon"], ans: "212 passed, 0 failed." },
-      { id: "exp", name: "Explorer", mod: "Haiku 5.5 · Medium", task: "Find every caller of PermissionSettings::timeout.", steps: ["Search crates/", "List callers"],
+      { id: "exp", name: "Explorer", mod: ["Haiku 5.5", "Medium"], task: "Find every caller of PermissionSettings::timeout.", steps: ["Search crates/", "List callers"],
         tools: ["Grep \"timeout\" in crates/", "Read drivers/claude/turn.rs"], ans: "4 callers: turn.rs, pool.rs, socket.rs, settings.rs." }];
     /* per state, per agent: [status, what it is doing now (or its result), tool calls, minutes, steps done] */
     const REV = ["run", "reading store.rs", 12, 2, 1], EXP = ["done", "found 4 callers", 11, 1, 2];
@@ -749,107 +756,139 @@
       { k: "run", name: "Running", d: { rev: REV, test: ["run", "running the tests", 5, 4, 1], exp: ["run", "searching crates/", 7, 1, 0] } },
       { k: "stuck", name: "Stuck", d: { rev: REV, test: ["stuck", "same command failed 3×", 9, 4, 1], exp: EXP } },
       { k: "perm", name: "Permission", d: { rev: REV, test: ["perm", "wants to run cargo clean", 6, 4, 1], exp: EXP } },
-      { k: "done", name: "Finished", d: { rev: ["done", "2 issues in permissions.rs", 19, 3, 3], test: ["done", "212 passed, 0 failed", 8, 6, 3], exp: EXP } },
-      { k: "open", name: "One open", d: null, tiles: ["test"] }];
-    ST[4].d = ST[1].d;
-    const WHY = { stuck: "The same command failed 3 times with the same error.", perm: "Waiting for permission: Bash cargo clean. Answer it in the main chat." };
+      { k: "done", name: "Finished", d: { rev: ["done", "2 issues in permissions.rs", 19, 3, 3], test: ["done", "212 passed, 0 failed", 8, 6, 3], exp: EXP } }];
+    ST.push({ k: "open", name: "One open", d: ST[1].d, tiles: ["test"] });
+    const WHY = { stuck: "The same command failed 3 times with the same error.", perm: "Waiting for permission to run cargo clean. Answer it in the main chat." };
     const RANK = { perm: 0, stuck: 1, run: 2, done: 3 }, MARK = { run: "", stuck: "!", perm: "?", done: "✓" };
-    let mode = "new", st = ST[1], list = true, tiles = [], sel = 0; const sent = {};
+    let st = ST[1], list = true, tiles = [], rad = false, tRad = 0, focus = null; const sent = {};
     const ags = () => A.map(a => { const [s, now, n, t, at] = st.d[a.id]; return { ...a, s, now, n, t, at }; });
-    const mark = s => `<i class="sa-mk ${s}">${MARK[s]}</i>`;
-    const steps = a => `<ul class="sa-steps">${a.steps.map((t, i) => `<li class="${i < a.at ? "done" : i === a.at ? "doing" : ""}">${esc(t)}</li>`).join("")}</ul>`;
+    const mark = s => `<i class="sg-mk ${s}">${MARK[s]}</i>`;
+    const scene = () => host.querySelector(".sg-scene");
+    const fit = () => { const stg = host.querySelector(".sg"), sc = scene(); if (!stg || !sc) return;   /* like the canvas: zoom out until the row fits */
+      const need = (list ? 300 : 96) + 480 + tiles.length * 354 + 44; sc.style.zoom = Math.min(1, stg.clientWidth / need, stg.clientHeight / 600).toFixed(3); };
     const draw = () => {
-      const L = ags(), bad = L.filter(a => RANK[a.s] < 2), run = L.filter(a => a.s !== "done").length, mins = Math.max(...L.map(a => a.t));
-      const n = k => L.filter(a => a.s === k).length, parts = [`${L.length} agents`];
-      if (n("perm")) parts.push(`${n("perm")} needs permission`); if (n("stuck")) parts.push(`${n("stuck")} stuck`); if (!run) parts.push("done"); parts.push(mins + "m");
-      const strip = mode === "new"
-        ? `<button type="button" class="sa-bar${bad.length ? " lit" : ""}${run ? " run" : ""}" data-act="list" aria-expanded="${list}"><i class="sa-eye"></i><span>${parts.join(" · ")}</span><b class="sa-chev"></b></button>`
-        : `<button type="button" class="sa-bar${run ? " run" : ""}" data-act="list" aria-expanded="${list}"><i class="sa-eye"></i><span>${L.length} agents · ${run} running</span><em class="sa-seg">${L.flatMap(a => a.steps.map((_, i) => `<i class="${i < a.at ? "done" : i === a.at && a.s !== "done" ? "doing" : ""}"></i>`)).join("")}</em><b class="sa-chev"></b></button>`;
-      let drop = "";
-      if (list && mode === "new") drop = `<div class="sa-list">${[...L].sort((a, b) => RANK[a.s] - RANK[b.s]).map(a =>
-        `<button type="button" class="sa-ag ${a.s}${tiles.includes(a.id) ? " on" : ""}" data-ag="${a.id}">${mark(a.s)}<b>${a.name}</b><span>${esc(a.now)}</span>${a.s === "done" ? "" : `<em>${a.n} tools</em>`}<em class="t">${a.t}m</em></button>`).join("")}</div>`;
-      if (list && mode === "v0") { const a = L[sel], lab = a.s === "done" ? "done" : "running";
-        drop = `<div class="sa-list v0"><div class="sa-tabs">${L.map((x, i) => `<button type="button" class="${i === sel ? "sel" : ""}" data-tab="${i}"><i class="sa-dot${x.s === "done" ? " off" : ""}"></i>${x.name}<em>${x.s === "done" ? "done · " : ""}${x.n}</em></button>`).join("")}</div>
-          <div class="sa-v0b"><div class="sa-v0h"><b>${a.name}</b><em>${a.mod}</em><small>${lab} · ${a.n} tool calls</small></div>${steps(a)}<div class="sa-lab">last tool calls</div>${a.tools.map(t => `<div class="sa-tool">${esc(t)}</div>`).join("")}</div></div>`; }
-      const tile = id => { const a = L.find(x => x.id === id), fin = a.s === "done";
-        return `<section class="sa-tile ${a.s}" data-tile="${a.id}"><header>${mark(a.s)}<b>${a.name}</b><em>${a.mod}</em><button type="button" data-close="${a.id}" aria-label="Close ${a.name}">×</button></header>
-          <div class="sa-tb"><p class="sa-task">${esc(a.task)}</p>${WHY[a.s] ? `<p class="sa-why">${WHY[a.s]}</p>` : ""}${steps(a)}
-          <div class="sa-lab">${a.n} tool calls</div>${a.tools.map(t => `<div class="sa-tool">${esc(t)}</div>`).join("")}
-          ${fin ? `<div class="sa-lab">Answer</div><p class="sa-ans">${esc(a.ans)}</p>` : ""}${(sent[a.id] || []).map(() => `<p class="sa-q"></p>`).join("")}</div>
-          <footer>${fin ? `<span>Finished, cannot receive messages</span>` : `<textarea rows="1" placeholder="Message, sent through the main chat" aria-label="Message ${a.name}"></textarea><button type="button" data-send="${a.id}" aria-label="Send">↑</button>`}</footer></section>`; };
-      const says = Object.entries(sent).flatMap(([id, ms]) => ms.map(() => `<div class="sa-pass" data-to="${id}"></div>`)).join("");
-      host.querySelector(".sa-row").innerHTML = `<div class="sa-win">${strip}${drop}<div class="sa-chat"><div class="sa-me">Review the timeout change, run the tests, and find who calls the timeout.</div>
-        <p>Started three agents: a reviewer, a test runner and an explorer.</p>${says}</div><div class="sa-comp">Reply, or press / for commands</div></div>${mode === "new" ? tiles.map(tile).join("") : ""}`;
+      const L = ags(), n = k => L.filter(a => a.s === k).length, bad = n("perm") + n("stuck"), run = L.length - n("done"), mins = Math.max(...L.map(a => a.t));
+      const chip = n("perm") ? `${n("perm")} needs permission` : n("stuck") ? `${n("stuck")} stuck` : run ? `${L.length} agents` : `${L.length} done`;
+      const rows = [...L].sort((a, b) => RANK[a.s] - RANK[b.s]).map(a => `<button type="button" class="sg-r ${a.s}${tiles.includes(a.id) ? " on" : ""}" data-ag="${a.id}"><b>${mark(a.s)}${a.name}</b><span>${esc(a.now)}</span><small>${a.s === "done" ? "" : a.n + " tools · "}${a.t}m</small></button>`).join("");
+      const panel = list ? `<aside class="sg-side"><div class="sg-sh"><b>Agents</b><button type="button" data-act="list" aria-label="Close">×</button></div><div class="sg-sn">${run ? run + " running" : "All finished"} · ${mins}m</div><div class="sg-rows">${rows}</div></aside>` : "";
+      const RB = [["Views", IC.views, 4, -50], ["Agents", IC.ag, L.length, 0], ["btw history", IC.hist, 3, 50]];
+      const radial = list ? "" : `<div class="sg-rad${rad ? " show" : ""}"><div class="sg-hit"></div><div class="sg-hub" aria-hidden="true"><svg viewBox="-3 0 35 92.5" width="35" height="92.5"><path class="hf" d="M-1 0A10 10 0 0 0 5.2 9.25A40 40 0 0 1 5.2 83.25A10 10 0 0 0 -1 92.5Z"/><rect class="hf" x="-3" y="6.5" width="3" height="79.5"/><path class="he" d="M-1 0A10 10 0 0 0 5.2 9.25A40 40 0 0 1 5.2 83.25A10 10 0 0 0 -1 92.5"/></svg></div>${RB.map(([t, ic, c, a], i) => { const r = a * Math.PI / 180;
+        return `<div class="sg-fi" style="--x:${(-Math.cos(r) * 74).toFixed(1)}px;--y:${(Math.sin(r) * 74).toFixed(1)}px;--d:${50 + i * 40}ms"><button type="button" class="sg-rb" ${t === "Agents" ? 'data-act="list"' : "disabled"} title="${t}" aria-label="${t}">${ic}<span class="sg-n${t === "Agents" && bad ? " hot" : ""}">${c}</span></button></div>`; }).join("")}</div>`;
+      const head = (cls, name, ctl) => `<div class="sg-head"><div class="sg-tab ${cls}"><i></i><b>${name}</b></div><div class="sg-ctl">${ctl}</div></div>`;
+      const tile = id => { const a = L.find(x => x.id === id), fin = a.s === "done", ms = sent[id] || [];
+        return `<section class="sg-win sg-tile" data-tile="${id}">${head("grey", mark(a.s) + a.name, `<span class="sg-pm">read only</span><button type="button" class="sg-x" data-close="${id}" aria-label="Close ${a.name}">×</button>`)}
+          <div class="sg-body"><div class="sg-sum">${esc(a.task)}</div><div class="sg-msgs">${WHY[a.s] ? `<p class="sg-why">${WHY[a.s]}</p>` : ""}
+            <ul class="sg-steps">${a.steps.map((t, i) => `<li class="${i < a.at ? "done" : i === a.at ? "doing" : ""}">${esc(t)}</li>`).join("")}</ul>
+            <div class="sg-tools"><small>${a.n} tool calls</small>${a.tools.map(t => { const [v, ...r] = t.split(" "); return `<div class="sg-tool"><b>${v}</b> ${esc(r.join(" "))}</div>`; }).join("")}</div>
+            ${fin ? `<p class="sg-re">${esc(a.ans)}</p>` : ""}${ms.map(() => `<div class="sg-me"></div><div class="sg-q">queued for its next tool call</div>`).join("")}</div>
+            <div class="sg-comp"><div class="sg-lab">via main</div>${fin ? `<div class="sg-fin">Finished. It cannot receive messages.</div>` : `<textarea rows="1" placeholder="Message this agent" aria-label="Message ${a.name}"></textarea>`}
+              <div class="sg-row"><span class="sp"></span><span>${a.mod[0]} <em>${a.mod[1]}</em></span>${fin ? "" : `<button type="button" class="sg-snd" data-send="${id}" aria-label="Send">${IC.send}</button>`}</div></div></div></section>`; };
+      const pass = Object.entries(sent).flatMap(([id, ms]) => ms.map(() => `<div class="sg-tool sg-pass" data-to="${id}"></div>`)).join("");
+      scene().style.paddingLeft = (list ? 300 : 96) + "px";
+      scene().innerHTML = `<div class="sg-win sg-chat">${panel}${radial}${head("", "Chat", `<button type="button" class="sg-pm sg-chip${bad ? " hot" : ""}${run ? " run" : ""}" data-act="list" aria-pressed="${list}" title="Agents"><i></i>${chip}</button><span class="sg-pm dot">auto</span>${IC.min}${IC.max}`)}
+        <div class="sg-body"><div class="sg-sum">Make pending permission requests time out and deny instead of hanging.</div><div class="sg-msgs">
+          <div class="sg-me">Review the timeout change, run the tests, and find who calls the timeout.</div><p class="sg-re">Started three agents: a reviewer, a test runner and an explorer.</p>${pass}
+          <div class="sg-mark"><i></i><svg viewBox="38 38 436 436" aria-hidden="true"><path d="${MARK_PANE}"/></svg></div></div>
+          <div class="sg-comp"><div class="sg-lab">main</div><div class="sg-ph">Reply, or press / for commands</div><div class="sg-row"><kbd>N</kbd><span>+</span><span class="sp"></span><small>109k</small><span>Opus 5.5 <em>High</em></span><span class="sg-snd">${IC.send}</span></div></div></div></div>${tiles.map(tile).join("")}`;
       /* typed text goes in as text, never as HTML */
       Object.entries(sent).forEach(([id, ms]) => { const nm = A.find(a => a.id === id).name;
-        host.querySelectorAll(`.sa-pass[data-to="${id}"]`).forEach((e, i) => { e.textContent = `→ ${nm}: ${ms[i]}`; });
-        host.querySelectorAll(`[data-tile="${id}"] .sa-q`).forEach((e, i) => { e.textContent = `${ms[i]} · queued, arrives at its next tool call`; }); });
-      host.querySelectorAll("[data-mode]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.mode === mode)));
+        host.querySelectorAll(`.sg-pass[data-to="${id}"]`).forEach((e, i) => { e.innerHTML = `<b>To ${nm}</b> <span></span><em>queued</em>`; e.children[1].textContent = ms[i]; });
+        host.querySelectorAll(`[data-tile="${id}"] .sg-me`).forEach((e, i) => { e.textContent = ms[i]; }); });
       host.querySelectorAll("[data-st]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.st === st.k)));
+      if (focus) host.querySelector(`[data-tile="${focus}"] textarea`)?.focus(); focus = null; fit();
     };
-    const send = id => { const ta = host.querySelector(`[data-tile="${id}"] textarea`), v = ta && ta.value.trim(); if (!v) return; (sent[id] = sent[id] || []).push(v); draw(); };
+    const send = id => { const ta = host.querySelector(`[data-tile="${id}"] textarea`), v = ta && ta.value.trim(); if (!v) return; (sent[id] = sent[id] || []).push(v); focus = id; draw(); };
     host.innerHTML = `<style>
-      .sa { width: 100%; max-width: 1140px; max-height: calc(100vh - 96px); overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; align-items: center; gap: 16px; font: 13px/1.45 Geist, system-ui, sans-serif; color: #ECEBE7; }
-      .sa-ctl { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
-      .sa-ctl div { display: flex; background: #1D1C1B; border: 1px solid #33312F; border-radius: 9px; padding: 2px; }
-      .sa-ctl button { all: unset; cursor: pointer; padding: 4px 11px; border-radius: 7px; font-size: 12.5px; color: #A9A7A2; }
-      .sa-ctl button:hover { color: #ECEBE7; } .sa-ctl button[aria-pressed="true"] { background: #34312F; color: #ECEBE7; }
-      .sa-row { width: 100%; display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
-      .sa-win, .sa-tile { box-sizing: border-box; height: min(440px, calc(100vh - 190px)); min-height: 320px; display: flex; flex-direction: column; background: #201F1E; border: 1px solid #393736; border-radius: 14px; overflow: hidden; }
-      .sa-win { position: relative; flex: 1 1 380px; max-width: 520px; min-width: 300px; }
-      .sa-bar { all: unset; box-sizing: border-box; flex: none; display: flex; align-items: center; gap: 10px; height: 28px; padding: 0 12px; cursor: pointer; background: #272120; border-bottom: 1px solid #3B302B; font-weight: 500; font-size: 12px; color: #A9A7A2; }
-      .sa-bar:hover { background: #2E2725; } .sa-bar span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .sa-bar.lit { background: #3A2620; border-bottom-color: #6B3A2C; color: #F3D9CF; }
-      .sa-eye { flex: none; width: 10px; height: 10px; border-radius: 2.5px; background: #6F6C68; } .sa-bar.run .sa-eye { background: #F1E3C8; } .sa-bar.lit .sa-eye { background: #E8866C; }
-      .sa-seg { flex: 1; display: flex; gap: 2px; height: 5px; } .sa-seg i { flex: 1; max-width: 18px; border-radius: 1.5px; background: #3E3B39; } .sa-seg i.done { background: #8FBF7F; } .sa-seg i.doing { background: #E0A08C; }
-      .sa-bar:has(.sa-seg) span { flex: none; }
-      .sa-chev { flex: none; width: 6px; height: 6px; border-right: 1.5px solid #8D8A85; border-bottom: 1.5px solid #8D8A85; transform: translateY(-2px) rotate(45deg); } .sa-bar[aria-expanded="true"] .sa-chev { transform: translateY(1px) rotate(225deg); }
-      .sa-list { flex: none; background: #272120; border-bottom: 1px solid #3B302B; padding: 4px; }   /* in the flow: the chat moves down, nothing is covered */
-      .sa-ag { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 8px; border-radius: 7px; cursor: pointer; }
-      .sa-ag:hover { background: #312A28; } .sa-ag.on { background: #35302E; }
-      .sa-ag b { flex: none; width: 86px; font-weight: 500; white-space: nowrap; } .sa-ag span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #B9B6B1; }
-      .sa-ag em { flex: none; font: normal 11.5px "Geist Mono", ui-monospace, monospace; color: #8D8A85; } .sa-ag em.t { width: 22px; text-align: right; }
-      .sa-ag.stuck span, .sa-ag.perm span { color: #F0B8A6; } .sa-ag.done b, .sa-ag.done span { color: #8D8A85; }
-      .sa-mk { flex: none; width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; font: normal 600 11px Geist, sans-serif; color: #8FBF7F; }
-      .sa-mk.run::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #F1E3C8; animation: saPulse 1.4s ease-in-out infinite; }
-      .sa-mk.stuck, .sa-mk.perm { background: #C9573F; color: #FFF3EE; }
-      @keyframes saPulse { 50% { opacity: .35; } } @media (prefers-reduced-motion: reduce) { .sa-mk.run::before { animation: none; } }
-      .sa-chat { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 14px; padding: 18px 22px; color: #C9C7C2; font-size: 13.5px; }
-      .sa-chat p { margin: 0; } .sa-me { align-self: flex-end; max-width: 78%; background: #2B2A29; padding: 7px 12px; border-radius: 12px; color: #ECEBE7; }
-      .sa-pass { font: 12px "Geist Mono", ui-monospace, monospace; color: #8D8A85; overflow-wrap: anywhere; }
-      .sa-comp { flex: none; margin: 0 12px 12px; padding: 12px 14px; background: #292827; border-radius: 12px; color: #8D8A85; }
-      .sa-tile { flex: 1 1 250px; max-width: 300px; min-width: 230px; }
-      .sa-tile.stuck, .sa-tile.perm { border-color: #6B3A2C; }
-      .sa-tile header { flex: none; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 6px 0 10px; border-bottom: 1px solid #33312F; }
-      .sa-tile header b { font-weight: 600; white-space: nowrap; } .sa-tile header em { flex: 1; min-width: 0; font: normal 11px "Geist Mono", ui-monospace, monospace; color: #8D8A85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .sa-tile header button { all: unset; flex: none; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; cursor: pointer; color: #8D8A85; font-size: 16px; } .sa-tile header button:hover { background: #34312F; color: #ECEBE7; }
-      .sa-tb { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; padding: 10px 12px; } .sa-tb p { margin: 0 0 8px; }
-      .sa-task { color: #C9C7C2; } .sa-why { color: #F0B8A6; } .sa-ans { color: #ECEBE7; } .sa-q { font: 12px "Geist Mono", ui-monospace, monospace; color: #8D8A85; margin-top: 8px !important; overflow-wrap: anywhere; }
-      .sa-steps { list-style: none; margin: 0 0 6px; padding: 0; } .sa-steps li { display: flex; align-items: center; gap: 8px; height: 22px; color: #8D8A85; }
-      .sa-steps li::before { content: ""; box-sizing: border-box; flex: none; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid #5A5754; }
-      .sa-steps li.done::before { background: #8FBF7F; border-color: #8FBF7F; } .sa-steps li.doing { color: #ECEBE7; } .sa-steps li.doing::before { background: #E0A08C; border-color: #E0A08C; }
-      .sa-lab { margin: 8px 0 4px; font-size: 11.5px; color: #8D8A85; }
-      .sa-tool { font: 11.5px/1.7 "Geist Mono", ui-monospace, monospace; color: #A9A7A2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .sa-tile footer { flex: none; display: flex; align-items: center; gap: 6px; margin: 0 8px 8px; padding: 6px 6px 6px 10px; background: #292827; border-radius: 10px; min-height: 24px; color: #8D8A85; font-size: 12px; }
-      .sa-tile textarea { all: unset; flex: 1; min-width: 0; height: 20px; resize: none; white-space: nowrap; overflow: hidden; font: 12.5px Geist, system-ui, sans-serif; color: #ECEBE7; caret-color: #E0A08C; } .sa-tile textarea::placeholder { color: #8D8A85; }
-      .sa-tile footer button { all: unset; flex: none; width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center; cursor: pointer; background: #B9533F; color: #F6EDE8; font-size: 13px; }
-      .sa-list.v0 { padding: 0; } .sa-tabs { display: flex; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid #3B302B; }
-      .sa-tabs button { all: unset; flex: none; display: flex; align-items: center; gap: 7px; padding: 8px 12px; cursor: pointer; font-weight: 500; font-size: 12px; color: #C9C7C2; border-bottom: 2px solid transparent; }
-      .sa-tabs button.sel { border-bottom-color: #B9533F; color: #ECEBE7; } .sa-tabs em { font: normal 11px "Geist Mono", ui-monospace, monospace; color: #8D8A85; }
-      .sa-dot { width: 7px; height: 7px; border-radius: 50%; background: #8FBF7F; } .sa-dot.off { background: #6F6C68; }
-      .sa-v0b { padding: 8px 12px 10px; } .sa-v0h { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; } .sa-v0h b { font-weight: 500; } .sa-v0h em { font: normal 11px "Geist Mono", ui-monospace, monospace; color: #A9A7A2; } .sa-v0h small { color: #8D8A85; font-size: 11.5px; }
-    </style><div class="sa"><div class="sa-ctl"><div>${[["v0", "v0"], ["new", "New"]].map(([k, n]) => `<button type="button" data-mode="${k}">${n}</button>`).join("")}</div><div>${ST.map(s => `<button type="button" data-st="${s.k}">${s.name}</button>`).join("")}</div></div><div class="sa-row"></div></div>`;
-    host.addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; const d = b.dataset;
-      if (d.mode) mode = d.mode; else if (d.st) { st = ST.find(s => s.k === d.st); tiles = st.tiles ? [...st.tiles] : tiles; list = true; }
-      else if (d.act) list = !list; else if (d.tab) sel = +d.tab; else if (d.close) tiles = tiles.filter(t => t !== d.close);
+      .sg-wrap { width: 100%; max-width: 1240px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+      .sg-st { display: flex; background: #1D1C1B; border: 1px solid #33312F; border-radius: 9px; padding: 2px; }
+      .sg-st button { all: unset; cursor: pointer; padding: 4px 11px; border-radius: 7px; font: 12.5px Geist, system-ui, sans-serif; color: #A9A7A2; }
+      .sg-st button:hover { color: #ECEBE7; } .sg-st button[aria-pressed="true"] { background: #34312F; color: #ECEBE7; }
+      .sg { --bg: #221E1D; --bd: #3B3634; --pill: #2E2927; --comp: #2C2725; --key: #38322F; --tx: #F0EAE1; --re: #DED8CF; --mut: #7B7570; --sub: #A9A29A; --brick: #B4473A; --cream: #F1E3C8; --canvas: #141313; --raised: #292827;
+        box-sizing: border-box; width: 100%; height: min(640px, calc(100vh - 170px)); min-height: 360px; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 14px;
+        background-color: var(--canvas); background-image: radial-gradient(#222120 1.2px, transparent 1.3px); background-size: 24px 24px; }
+      .sg-scene { flex: none; display: flex; gap: 14px; padding: 0 44px 0 96px; }
+      .sg-win { position: relative; flex: none; width: 480px; height: 546px; display: flex; flex-direction: column; font: 14px/1.5 "DM Sans", system-ui, sans-serif; color: var(--tx); }
+      .sg-tile { width: 340px; animation: sgIn .28s cubic-bezier(.2, .8, .3, 1) both; transform-origin: 0 30px; } @keyframes sgIn { from { opacity: 0; transform: translateX(-14px) scale(.97); } }
+      .sg-head { flex: none; height: 26px; display: flex; align-items: flex-end; }
+      .sg-tab { position: relative; height: 26px; width: 72%; display: flex; align-items: center; padding: 0 14px; box-sizing: border-box; color: var(--cream); font-size: 13px; font-weight: 700; }
+      .sg-tab > i { position: absolute; inset: 0; background: var(--brick); -webkit-mask: ${tabMask} 0 0 / 100% 100% no-repeat; mask: ${tabMask} 0 0 / 100% 100% no-repeat; }
+      .sg-tab.grey { width: 64%; color: var(--tx); } .sg-tab.grey > i { background: #3A3533; }
+      .sg-tab b { position: relative; display: flex; align-items: center; gap: 8px; font-weight: 700; white-space: nowrap; }
+      .sg-ctl { margin-left: auto; display: flex; align-items: center; gap: 12px; padding: 0 8px 4px; color: var(--mut); } .sg-ctl > svg { width: 13px; height: 13px; }
+      .sg-pm { all: unset; box-sizing: border-box; height: 22px; display: flex; align-items: center; gap: 6px; padding: 0 9px; border-radius: 11px; background: #292423; color: #ACA69F; font: 500 12px "Geist Mono", ui-monospace, monospace; white-space: nowrap; }
+      .sg-pm.dot::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+      .sg-chip { cursor: pointer; transition: background-color .15s; } .sg-chip:hover, .sg-chip[aria-pressed="true"] { background: #38322F; color: var(--tx); }
+      .sg-chip i { width: 7px; height: 7px; border-radius: 2px; background: #6F6C68; } .sg-chip.run i { background: var(--cream); animation: sgEye 1.1s cubic-bezier(.5, .1, .5, .9) infinite; }
+      .sg-chip.hot, .sg-chip.hot:hover { background: var(--brick); color: var(--cream); }
+      @keyframes sgEye { to { transform: rotate(360deg); } }
+      .sg-x { all: unset; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 5px; cursor: pointer; font-size: 15px; color: #8D8A85; } .sg-x:hover { background: #2B2A29; color: var(--tx); }
+      .sg-body { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); border: 2px solid var(--bd); border-radius: 0 12px 12px 12px; box-shadow: 0 10px 28px rgba(0, 0, 0, .45); }
+      .sg-sum { padding: 10px 20px 0; color: var(--mut); font-size: 11.5px; }
+      .sg-msgs { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 22px; padding: 20px 34px 14px; } .sg-tile .sg-msgs { gap: 16px; padding: 16px 20px 12px; }
+      .sg-me { align-self: flex-end; max-width: 80%; background: var(--pill); border-radius: 12px; padding: 8px 14px; font-size: 14px; overflow-wrap: anywhere; }
+      .sg-re { margin: 0; color: var(--re); font: 16px/1.6 "Source Serif 4", Georgia, serif; } .sg-tile .sg-re { font-size: 15px; }
+      .sg-why { margin: 0; color: #E8A48F; font-size: 13.5px; }
+      .sg-tool { display: flex; align-items: baseline; gap: 8px; color: var(--mut); font: 12px/1.75 "Geist Mono", ui-monospace, monospace; white-space: nowrap; overflow: hidden; } .sg-tool b { color: var(--tx); font-weight: 500; }
+      .sg-pass { margin-top: -10px; } .sg-pass span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; } .sg-pass em { margin-left: auto; font-style: normal; }
+      .sg-tools small { display: block; margin-bottom: 2px; color: var(--mut); font-size: 11.5px; }
+      .sg-q { align-self: flex-end; margin-top: -12px; color: var(--mut); font: 11.5px "Geist Mono", ui-monospace, monospace; }
+      .sg-steps { list-style: none; margin: 0; padding: 0; } .sg-steps li { display: flex; align-items: center; gap: 9px; height: 24px; color: var(--mut); font-size: 13.5px; }
+      .sg-steps li::before { content: ""; box-sizing: border-box; flex: none; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid #5A5754; }
+      .sg-steps li.done::before { background: #8FB98A; border-color: #8FB98A; } .sg-steps li.doing { color: var(--tx); } .sg-steps li.doing::before { background: #E0A08C; border-color: #E0A08C; }
+      .sg-mark { position: relative; flex: none; width: 30px; height: 30px; } .sg-mark i { position: absolute; inset: 0; background: var(--brick); -webkit-mask: ${bodyMask} center / 100% 100% no-repeat; mask: ${bodyMask} center / 100% 100% no-repeat; }
+      .sg-mark svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: var(--cream); }
+      .sg-comp { position: relative; flex: none; margin: 24px 22px 14px; background: var(--comp); border-radius: 0 12px 12px 12px; padding: 13px 15px 11px; } .sg-tile .sg-comp { margin: 24px 14px 12px; }
+      .sg-lab { position: absolute; left: 0; top: -22px; height: 22px; padding: 0 10px; display: flex; align-items: center; background: var(--comp); border-radius: 8px 8px 0 0; font: 11.5px "Geist Mono", ui-monospace, monospace; }
+      .sg-ph, .sg-fin { height: 22px; color: var(--mut); } .sg-comp textarea { all: unset; display: block; width: 100%; height: 22px; resize: none; white-space: nowrap; overflow: hidden; color: var(--tx); font: 14px/1.5 "DM Sans", system-ui, sans-serif; caret-color: #E0A08C; } .sg-comp textarea::placeholder { color: var(--mut); }
+      .sg-row { display: flex; align-items: center; gap: 12px; margin-top: 11px; min-height: 28px; color: var(--sub); font-size: 12.5px; white-space: nowrap; } .sg-row .sp { flex: 1; }
+      .sg-row kbd { width: 20px; height: 20px; display: grid; place-items: center; border-radius: 5px; background: var(--key); font: 500 11px "Geist Mono", ui-monospace, monospace; }
+      .sg-row small { color: var(--mut); font: 11.5px "Geist Mono", ui-monospace, monospace; } .sg-row em { font-style: normal; color: var(--mut); }
+      .sg-snd { all: unset; flex: none; width: 28px; height: 28px; border-radius: 8px; background: var(--brick); color: #F6EDE8; display: grid; place-items: center; } button.sg-snd { cursor: pointer; } .sg-snd svg { width: 14px; height: 14px; }
+      .sg-mk { flex: none; width: 15px; height: 15px; border-radius: 50%; display: grid; place-items: center; font: normal 700 10.5px Geist, sans-serif; color: #8FB98A; }
+      .sg-mk.run::before { content: ""; width: 8px; height: 8px; border-radius: 2.5px; background: var(--cream); animation: sgEye 1.1s cubic-bezier(.5, .1, .5, .9) infinite; }
+      .sg-mk.stuck, .sg-mk.perm { background: var(--brick); color: var(--cream); } .sg-tab .sg-mk.done { color: #A9C9A4; }
+      /* the Agents panel: the btw history panel's shape and rows, on the chat's left edge */
+      .sg-side { position: absolute; z-index: 3; right: calc(100% - 2px); top: calc(50% + 13px); transform: translateY(-50%); box-sizing: border-box; width: 284px; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; background: var(--bg); border: 2px solid var(--bd); border-right: 0; border-radius: 18px 0 0 18px; filter: drop-shadow(-10px 12px 18px rgba(0, 0, 0, .35)); font: 15px/1.5 Geist, system-ui, sans-serif; animation: sgSide .28s cubic-bezier(.2, .8, .3, 1) both; }
+      @keyframes sgSide { from { opacity: 0; transform: translate(18px, -50%); } }
+      .sg-side::before, .sg-side::after { content: ""; position: absolute; right: 0; width: 22px; height: 21px; pointer-events: none; }
+      .sg-side::before { top: -20px; background: radial-gradient(circle at 0 0, transparent 18px, var(--bd) 18px, var(--bd) 20px, var(--bg) 20.5px); }
+      .sg-side::after { bottom: -20px; background: radial-gradient(circle at 0 100%, transparent 18px, var(--bd) 18px, var(--bd) 20px, var(--bg) 20.5px); }
+      .sg-sh { display: flex; align-items: center; } .sg-sh b { flex: 1; font: 700 15px Geist, system-ui, sans-serif; letter-spacing: -.005em; }
+      .sg-sh button { all: unset; width: 22px; height: 22px; margin-right: -4px; display: grid; place-items: center; border-radius: 5px; color: #8D8A85; cursor: pointer; font-size: 15px; } .sg-sh button:hover { background: #2B2A29; color: var(--tx); }
+      .sg-sn { margin-top: -6px; color: #8D8A85; font-size: 12.5px; }
+      .sg-rows { display: flex; flex-direction: column; gap: 2px; }
+      .sg-r { all: unset; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; padding: 7px 8px; border-radius: 8px; cursor: pointer; } .sg-r:hover { background: #2B2A29; } .sg-r.on { background: #1C1A19; }
+      .sg-r b { display: flex; align-items: center; gap: 7px; font: 600 13.5px Geist, system-ui, sans-serif; color: var(--tx); }
+      .sg-r span { padding-left: 22px; font: 13px Geist, system-ui, sans-serif; color: #A5A29D; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .sg-r small { padding-left: 22px; font: 12px Geist, system-ui, sans-serif; color: #8D8A85; }
+      .sg-r.stuck span, .sg-r.perm span { color: #E8A48F; } .sg-r.done b { color: #A5A29D; }
+      /* the left radial's arc fan, with a third button */
+      .sg-rad { position: absolute; z-index: 4; left: 0; top: calc(50% + 13px); width: 0; height: 0; }
+      .sg-hit { position: absolute; top: -108px; right: 0; width: 108px; height: 216px; border-radius: 108px 0 0 108px; }
+      .sg-hub { position: absolute; top: -46.25px; left: -32px; width: 35px; height: 92.5px; transform: scaleX(-1); pointer-events: none; } .sg-hub svg { position: absolute; inset: 0; overflow: visible; }
+      .sg-hub .hf { fill: var(--bg); } .sg-hub .he { fill: none; stroke: var(--bd); stroke-width: 2; }
+      .sg-fi { position: absolute; left: 0; top: 0; transform: translate(var(--x), var(--y)); } .sg-rad:not(.show) .sg-hub, .sg-rad:not(.show) .sg-fi { display: none; }
+      .sg-rad.show .sg-hub { animation: sgHub .16s cubic-bezier(.2, .8, .3, 1) both; } .sg-rad.show .sg-fi { animation: sgFan .22s cubic-bezier(.2, .9, .3, 1.2) both; animation-delay: var(--d); }
+      @keyframes sgHub { from { clip-path: inset(-2px 100% -2px 0); } to { clip-path: inset(-2px -4px -2px 0); } } @keyframes sgFan { from { opacity: 0; transform: translate(0, 0) scale(.3); } }
+      .sg-rb { all: unset; position: absolute; left: -18px; top: -18px; box-sizing: border-box; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--raised); border: 1.5px solid #393736; color: var(--tx); box-shadow: 0 8px 16px rgba(0, 0, 0, .35); cursor: pointer; }
+      .sg-rb:hover { background: #353331; } .sg-rb:disabled { cursor: default; color: #8D8A85; } .sg-rb svg { width: 17px; height: 17px; }
+      .sg-n { position: absolute; top: -4px; right: -4px; min-width: 16px; height: 16px; padding: 0 3px; box-sizing: border-box; border-radius: 8px; background: #3A3533; color: #C9C7C2; border: 2px solid var(--canvas); font: 700 9.5px/12px "Geist Mono", ui-monospace, monospace; text-align: center; }
+      .sg-n.hot { background: var(--brick); color: var(--cream); }
+      @media (prefers-reduced-motion: reduce) { .sg *, .sg *::before { animation: none !important; } }
+    </style><div class="sg-wrap"><div class="sg-st">${ST.map(s => `<button type="button" data-st="${s.k}">${s.name}</button>`).join("")}</div><div class="sg"><div class="sg-scene"></div></div></div>`;
+    host.addEventListener("click", e => { const b = e.target.closest("button"); if (!b || b.disabled) return; const d = b.dataset;
+      if (d.st) { st = ST.find(s => s.k === d.st); if (st.tiles) tiles = [...st.tiles]; list = true; }
+      else if (d.act) { list = !list; rad = false; } else if (d.close) tiles = tiles.filter(t => t !== d.close);
       else if (d.ag) tiles = tiles.includes(d.ag) ? tiles.filter(t => t !== d.ag) : [...tiles, d.ag].slice(-2);   /* two open at most: a third replaces the oldest */
-      else if (d.send) return send(d.send);
+      else if (d.send) return send(d.send); else return;
       draw(); });
     host.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && e.target.matches("textarea")) { e.preventDefault(); send(e.target.closest("[data-tile]").dataset.tile); } });
+    /* the radial opens while the pointer is just outside the chat's left edge, and closes a moment after it leaves */
+    host.addEventListener("mouseover", e => { const r = e.target.closest(".sg-rad"); if (r) { clearTimeout(tRad); if (!rad) { rad = true; r.classList.add("show"); } } else if (rad) { clearTimeout(tRad); tRad = setTimeout(() => { rad = false; host.querySelector(".sg-rad")?.classList.remove("show"); }, 220); } });
+    const ro = new ResizeObserver(fit); ro.observe(host.querySelector(".sg"));
     draw();
-    return { key: k => { if (k === "Escape" && list) { list = false; draw(); } }, stop: () => {} };
+    return { key: k => { if (k === "Escape" && list) { list = false; draw(); } }, stop: () => { ro.disconnect(); clearTimeout(tRad); } };
   };
-  PREVIEWS.unshift({ id: "agents", name: "Subagents", sub: "strip, list, open as a tile", note: "Proposal, not approved. Click the strip for the list, a line to open that agent. Still open: does an agent open as a tile, or as a View?", mount: mountAgents });
+  PREVIEWS.unshift({ id: "agents", name: "Subagents", sub: "header chip, radial, side panel", note: "Proposal, not approved. The chip in the chat header, or the middle button of the left radial (hover just left of the chat), opens Agents. Click an agent to open it.", mount: mountAgents });
 
   const items = document.getElementById("pv-items"), stage = document.getElementById("pv-stage");
   let live = null, curP = null;
