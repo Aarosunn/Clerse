@@ -1,6 +1,6 @@
 //! The canvas: camera and fit, the world layer, layout and placement of windows, the scene
-//! data, selection, and the workbench's canvas-side impls (arrange, drag and resize, glide, chat
-//! switcher, save).
+//! data, selection, chat sections and their Views windows, and the workbench's canvas-side impls
+//! (window moves, drag and resize, glide, chat switcher, save).
 
 pub mod branches;
 pub mod camera;
@@ -19,8 +19,8 @@ pub mod select;
 pub mod split_tree;
 pub mod views_window;
 
-mod window_moves;
 mod chats;
 mod glide;
 mod save;
 mod sizes;
+mod window_moves;

@@ -954,6 +954,6 @@ pub use attempts::{AttemptPick, FLIP_REFUSED};
 pub(crate) use docked::Swap;
 pub use docked::{Dock, DockPick, Pull, pull_out};
 pub use format::*;
-pub(crate) use items::*;
 pub use items::branch_point;
+pub(crate) use items::*;
 pub(crate) use windows::*;

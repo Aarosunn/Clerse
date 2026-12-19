@@ -145,7 +145,9 @@ impl CardTree {
             return false;
         };
         let m = self.away.remove(i);
-        self.tree.as_mut().is_some_and(|t| split_tree::recall(t, &m))
+        self.tree
+            .as_mut()
+            .is_some_and(|t| split_tree::recall(t, &m))
     }
 
     /// A new card splits the largest one along its longer side; the first fills the window.

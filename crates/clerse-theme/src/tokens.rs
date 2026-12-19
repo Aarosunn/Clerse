@@ -345,8 +345,8 @@ pub const LINE_ATTACHMENT_WIDTH: f32 = 2.5;
 pub const LINE_BRANCH_WIDTH: f32 = 1.75;
 /// Tab heights: selected window, other windows, stacked folders (their step is `STACK_STEP`).
 /// The selected tab is the artifact's `.play .ctab { height: 50px }` (measured 50 world px in
-/// Chromium, 2026-12-11; canvas-1 had 46). The artifact draws every window's tab at 50; the
-/// smaller tab of the other windows is the canvas-1 hierarchy, kept for now (owner question).
+/// Chromium, 2026-12-11; canvas-1 had 46). The artifact draws every window's tab at 50; here the
+/// other windows keep canvas-1's smaller tab, so the selected one stands out.
 pub const TAB_SELECTED: f32 = 50.0;
 pub const TAB_WINDOW: f32 = 31.0;
 /// The tab of a window tiled in a section (`.insec .ctab`).
