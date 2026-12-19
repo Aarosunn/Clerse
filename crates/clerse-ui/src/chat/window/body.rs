@@ -353,6 +353,7 @@ impl ThreadWindow {
             let base = if open { ATTACH_OPEN } else { WINDOW_RAISED };
             div()
                 .id(("attach", k))
+                .debug_selector(move || format!("attach-{id}-{i}-{k}"))
                 .relative()
                 .cursor_pointer()
                 .child(
@@ -360,7 +361,7 @@ impl ThreadWindow {
                         .hover(move |s| s.bg(color(ui::hover_fill(base)))),
                 )
                 .child(probe(&self.anchors, Anchor::Icon(id, i, k)))
-                .on_click(self.emit_click(WinEvent::Attachment(id, i)))
+                .on_click(self.emit_click(WinEvent::Attachment(id, i, k)))
         });
         row.child(icons.children(buttons)).into_any_element()
     }
