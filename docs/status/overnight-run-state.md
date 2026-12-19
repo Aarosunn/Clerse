@@ -8,7 +8,16 @@ worktrees: target-port-run/wt-1..4 (branches run3-1..4, target-1..4 seeded); wat
 briefs: target-port-run/run3/BRIEF.md (common, prepend to each batch brief) + target-port-run/run3/briefs/
 
 ## In flight
-REBOOTED 11:46 (owner awake; fan back to 2000 RPM). No unit, watchdog or builder is running. The owner now steers: this interactive session is the only orchestrator; do NOT restart the watchdog. Waiting for the owner's go on the parallel OPT plan. OPT so far (run3-2, 4 commits, not merged): Vulkan driver choice (idle 290 -> 48 MB, start-up 705 -> 226 ms, measured by the builder), long-thread virtualisation (long-chat 105 -> 53 MB), dot grid as one layer. claude2 session to resume: 5e44e42e-e7a9-4e4c-90b5-11c9ed0f9b0e. REAL (run3-3, aeb8c55): 24/24 scenarios pass, $0.83 on claude2, not gated. wt-1 and wt-4 synced to main.
+OWNER AWAKE AND STEERING since 11:46 (rebooted; no watchdog: this interactive session is the only orchestrator; jobs run in own units via target-port-run/run3/launch). Owner's rules for the rest: work heavily with agy Neon, never idle, claude2 for one lane, main-session quota only for small side checks. Integrated GPU stays the default (owner call flagged for the report).
+- 12:00 merged OPT part 1 (7b96fe2) and REAL (f55e4d9; 24/24 real scenarios, $0.83 claude2).
+- perf `mid` (wt-1, main f55e4d9): target-port-run/run3/perf/mid.{json,txt}; started 12:30 while lanes compile, so timings are noisy; re-measure quiet at each merge.
+- SCOUT, agy neon-high, read-only, 12:30: ranked optimisation list -> target-port-run/logs/SCOUT.agy.json
+- 13:25 agy Gemini 5-hour window hit 0% (three neon-high jobs drained 52% in 45 min; resets 17:30). OPT-A, OPT-B, DOCS stopped (A and B without a commit) and were superseded.
+- OPT-A (UI memory), this session's Sonnet subagent, wt-2, 13:30 · OPT-B (frame speed), this session's Opus subagent, wt-3, 13:30 · OPT-C (start-up, daemon, build profile), claude2 sonnet, wt-4, since 12:40. Briefs: briefs/OPT-{A,B,C}.md + the scout list in logs/SCOUT.agy.json.
+- DOCS merged (component-map.md, spec notes, report draft docs/status/overnight-run-report.md with TBD numbers). Still open for the end: PROGRESS.md run record, final numbers in the report.
+- OWNER 14:30: functionality matters as much as optimisation. Stop optimising after lanes A/B/C land. Phase 5b added (owner go):
+  FUNC0 harness, this session's Sonnet subagent, wt-1, 14:35: scripts/lib/live.sh (session + 10 s sampler = the soak), scripts/live-rows.sh (every parity row through the real window, PASS/FAIL/NOT-AUTOMATED + shot), scripts/live-break.sh (rough handling), scripts/live-e2e-real.sh (e2e script on real Claude as warm-up). Fake-claude proof runs only.
+- THEN, in order: gate lanes 2, 3, 4 + gate 1 (FUNC0) -> `launch perf perfrun after` on a QUIET machine -> fullsuite p4 (E2E_OK) -> phase 5b on the optimised build, in parallel, each with its own out dir under target-port-run/run3/func/: live-e2e-real (warm-up), live-rows --real, live-break --real (claude2 via bin/real-claude; Neon back 17:30 can drive break-it) -> fix loop, re-run only failures -> REAL socket re-run (scripts/real-run3.py) -> report final numbers + functional results, PROGRESS.md record, owner's 15-minute checklist, status DONE. No dedicated soak (owner: the sampler covers it).
 (batch, account, worktree, started; briefs in target-port-run/run3/briefs/<batch>.md; logs target-port-run/logs/<batch>.*; reports: jq -r .result <batch>.c2.json / jq -r .response <batch>.agy.json)
 HEADLESS since 08:00. Each resume: merge what finished, start next, end turn. Launch every job with `target-port-run/run3/launch <name> <cmd...>` (own systemd user unit; setsid/nohup children die with the turn).
 TWO ORCHESTRATOR PROCESSES EXIST: the owner's interactive terminal session (pid 9455 at 09:10) never ended; it sleeps until its E2E subagent (Sonnet, in wt-4, started 06:38, still editing scripts/e2e-fake.sh at 09:09) reports. IF YOU ARE THAT INTERACTIVE SESSION: the headless watchdog resumes own the run now. Do only this: if the E2E subagent finished with a clean wt-4, run `target-port-run/run3/gate 4 "merge(run3): E2E ..."` (the gate holds a lock), add one line under Merged, end your turn. Start nothing else.
@@ -70,6 +79,15 @@ BASELINE (c9209e4, release, median of 3, scripts/perf.sh; frame_ms = time inside
 | tiles-20 | 303 | - | 0.41 / 0.52 | 649 |
 | stream | 305 | 13.2 | 0.14 / 0.25 | 650 |
 | drag | 287 | - | 0.15 / 0.21 | 648 |
+MID (main f55e4d9 = OPT part 1; measured 12:56 while three lanes compiled, so timings are noisy):
+| scenario | UI RSS MB | daemon RSS MB | frame p50 / p95 ms (frames) | start-up ms |
+|---|---|---|---|---|
+| idle | 45 | 12.0 | 0.21 / 0.29 (134) | 202 |
+| long-chat | 50 | - | 0.11 / 0.16 (1279) | 194 |
+| tiles-20 | 60 | - | 0.41 / 0.55 (233) | 190 |
+| stream | 65 | 13.2 | 0.13 / 0.25 (468) | 181 |
+| drag | 44 | - | 0.16 / 0.24 (120) | 201 |
+Memory target met in 4 of 5 (stream 4.7x), start-up target met (3.4-3.7x), frame_ms unchanged, daemon unchanged.
 Targets: UI RSS one fifth (about 57-67 MB), 2.5x faster (frame and start-up).
 
 ## Spend
@@ -78,5 +96,6 @@ Targets: UI RSS one fifth (about 57-67 MB), 2.5x faster (frame and start-up).
 
 ## Agent efficiency notes
 (what was cut from briefs and why)
+- Neon at `-high` drains the agy 5-hour window about 4x faster than `-medium` (three high jobs: 52% in 45 min, no commit). Use neon-medium for builders; keep -high for one short read-only review at a time.
 - Trial L1a: Helium 6.4 min, 1 commit, 908 lines, attempt.promote only clears resend_of. Neon 22 min, 8 commits, 1319 lines, handles promoting attempt 1. Neon kept for agy builds (quality first); Helium's wt-5 result dropped. Helium stays on the L3a batch it already started.
 - This session's 5-hour window was at 67% at 02:40: orchestrator reads stats and tails only, never full diffs.
