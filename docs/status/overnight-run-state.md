@@ -11,8 +11,8 @@ briefs: target-port-run/run3/BRIEF.md (common, prepend to each batch brief) + ta
 (batch, account, worktree, started; briefs in target-port-run/run3/briefs/<batch>.md; logs target-port-run/logs/<batch>.*)
 - L2a, MOVED 03:20 to this session's Opus subagent (claude2 hit its 5-hour limit at ~03:10, resets 06:52; c2 retry superseded), wt-2, 2 commits + uncommitted step 3: sections + split-tree tiling (P1 P4 C21-C25 C27-C31 C33 C36 C3 M50)
 - L4a, MOVED 03:20 to this session's Sonnet subagent (same limit; c2 retry superseded), wt-4, 0 commits + 37 uncommitted files: one item per View + card content (P2 P3 P6 V26 V1 V13 V15 V16 V28-V32 V3-model V17-V24 V27)
-- L3c-1, this session's Sonnet subagent, wt-3, 03:36: M67 multi-line composer (app has a single-line input). L3c-2 after L2a: M20-M23 M32 M47 M51 M52 M55 (need sections)
-- PERF0, agy neon, wt-1, 03:15: scripts/perf.sh harness (idle, long-chat, tiles-20, stream, drag; RSS, frame ms, start-up) for phase 4
+- lane 3 idle until L2a lands; then L3c-2: M20-M23 M32 M47 M51 M52 M55 (need sections)
+- lane 1 idle (agy Gemini 5-hour at 21%, kept for later batches); next for it: L2c misc canvas rows after L2a lands
 - later batches: L2b (C26 C32 C34 C35 + motion), L2c (C1 C4 C5 C8 C12-C19 C38), L3b (M20-M23 M25 M26 M52 M5 M7 M72), L4b (V2 V4 V5 V7-V12 in the section's Views column), L1b (S rows verify/fix, P16 P23 notes)
 - session subagents have no pid file: target-port-run/logs/session-subagents.pid holds a 90-minute sleep so the watchdog does not resume a live session; empty it when they end
 - merge: target-port-run/run3/gate <n> "<message>" (merges main into the lane, builds, tests diff crates, merges to main)
@@ -22,6 +22,8 @@ briefs: target-port-run/run3/BRIEF.md (common, prepend to each batch brief) + ta
 - parity list: docs/plans/parity.md, 204 rows (61 done, 46 part, 38 part?, 48 missing, 11 differs)
 - L1a (Neon), e08e82d, P7 P8 P9 P10 P12 P13 P14 P15 P18. Gate: 1426 passed, 13 skipped.
 - L3a (Helium), 2e2846a, M14 M16 M18 M19 M24(row only) M34 M35 M37(part) M40 M46; left helpers without wiring for M9 M36 M38 M60 M61 M63 M68 M70 (redone in L3b). Gate: 1085 passed.
+- L3c-1 (Sonnet), 6f19197: M67 multi-line composer + btw box (NoteEditor in composer mode). Gate: 1107 passed.
+- PERF0 (Neon), dee16e5: scripts/perf.sh (5 scenarios, median of 3, release). frame_ms is the time inside Workbench::render, not the frame interval. First reading before sections: UI RSS 290-343 MB, daemon 11-12 MB, start-up 715-1340 ms.
 - L3b (Neon), 65d1b93: M7 M9 M24-M26 M36-M38 M60 M61 M63 M68 M70 M72 wired; part? M1 M27 M30 M41 M54 M56 fixed. Left: M32 M47 (need canvas), M67. Gate: 1097 passed.
 - L1b (Neon), 0ca8bbe: S2 S7 S8 S10 S27 S29 S30 S35 fixed, others verified equal. Open: S1 rail width is 72 in the app, 64 on the page (goes to lane 2, it owns fit.rs).
 
