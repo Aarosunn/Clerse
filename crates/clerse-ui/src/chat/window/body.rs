@@ -123,11 +123,36 @@ impl ThreadWindow {
                 attachments: a,
                 streaming,
             } => {
-                attachments = a;
-                ui::markdown(blocks, size)
-                    .caret(*streaming)
-                    .id(("md", i))
-                    .into_any_element()
+                let meta = self.reply_meta.get(i).copied().unwrap_or_default();
+                if meta.hidden {
+                    let on = self.on_event.clone();
+                    return ui::hidden_reply_line(i, move |w, cx| {
+                        on(WinEvent::ReplyUnhide(id, i), w, cx)
+                    })
+                    .into_any_element();
+                }
+                if let Some(ed) = self.msg_editor(i, size) {
+                    ed
+                } else {
+                    attachments = a;
+                    let md = ui::markdown(blocks, size)
+                        .caret(*streaming)
+                        .id(("md", i))
+                        .into_any_element();
+                    if meta.edited {
+                        let on = self.on_event.clone();
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(md)
+                            .child(ui::reply_edit_mark(i, !meta.showing_original, move |w, cx| {
+                                on(WinEvent::ReplyToggleOriginal(id, i), w, cx)
+                            }))
+                            .into_any_element()
+                    } else {
+                        md
+                    }
+                }
             }
             Item::Tool(_)
             | Item::ToolGroup(_)
@@ -455,7 +480,19 @@ impl ThreadWindow {
                         .child(div().w(u(expanded_composer(w))).child(composer)),
                     None => div().px(u(15.)).child(composer),
                 };
-                let composer_el = if self.first_send_glide > 0 {
+                let composer_el = if self.clear_glide > 0 && items.is_empty() {
+                    clerse_theme::motion::animate(
+                        composer_el.relative(),
+                        gpui::ElementId::Name(
+                            format!("clear-glide-{}-{}", self.win.id, self.clear_glide).into(),
+                        ),
+                        clerse_theme::motion::dur(clerse_theme::motion::CLEAR_COMPOSER_MS),
+                        |d, t| {
+                            let ease = clerse_theme::motion::ease_in_out(t);
+                            d.top(u(60. * (1. - ease))).opacity(0.6 + 0.4 * ease)
+                        },
+                    )
+                } else if self.first_send_glide > 0 {
                     clerse_theme::motion::animate(
                         composer_el.relative(),
                         gpui::ElementId::Name(

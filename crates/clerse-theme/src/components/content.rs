@@ -210,6 +210,73 @@ impl RenderOnce for Prose {
     }
 }
 
+/// A hidden assistant reply collapsed to a 2 px hairline inside a 16 px click target (M25,
+/// artifact `.play .rfold`). Consecutive hidden lines stack ~7 px apart. Click opens it.
+pub fn hidden_reply_line(
+    id: usize,
+    on_open: impl Fn(&mut Window, &mut App) + 'static,
+) -> gpui::Stateful<Div> {
+    div()
+        .id(("hidden-reply", id))
+        .debug_selector(move || format!("hidden-reply-{id}"))
+        .w_full()
+        .h(u(16.))
+        .my(u(-4.5))
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .group("rfold")
+        .on_click(move |_, w, cx| on_open(w, cx))
+        .child(
+            div()
+                .w_full()
+                .h(u(2.))
+                .rounded(u(2.))
+                .bg(color(WINDOW_HAIRLINE))
+                .group_hover("rfold", |s| s.bg(color(TEXT_PLACEHOLDER))),
+        )
+}
+
+/// Toggle mark shown under an edited assistant reply (M26, artifact `.play .rmark`):
+/// toggles between the owner's display edit and the original reply, with the note
+/// "Claude still has the original".
+pub fn reply_edit_mark(
+    id: usize,
+    showing_edit: bool,
+    on_toggle: impl Fn(&mut Window, &mut App) + 'static,
+) -> Div {
+    let label = if showing_edit {
+        "Edited \u{b7} Claude still has the original"
+    } else {
+        "Original reply \u{b7} click to show your edit"
+    };
+    div()
+        .mt(u(4.))
+        .flex()
+        .items_center()
+        .gap(u(6.))
+        .child(
+            div()
+                .id(("reply-edit-mark", id))
+                .debug_selector(move || format!("reply-edit-mark-{id}"))
+                .size(u(20.))
+                .rounded(u(6.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .when(showing_edit, |d| d.bg(color(RAISED_CARD)))
+                .hover(|s| s.bg(color(WINDOW_RAISED)))
+                .on_click(move |_, w, cx| on_toggle(w, cx))
+                .child(icon(
+                    Icon::MsgEdit,
+                    u(12.),
+                    color(if showing_edit { ACCENT_TEXT } else { TEXT_HINT }),
+                )),
+        )
+        .child(text(TYPE_META, TEXT_HINT).child(label))
+}
+
 /// User message: a raised rounded box. `size` is the text size.
 pub fn bubble(text_: &str, size: f32) -> Div {
     bubble_with(SharedString::from(text_.to_string()), size)

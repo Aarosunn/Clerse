@@ -1008,3 +1008,63 @@ fn a_move_waits_for_the_layout_before_it_is_undone() {
     assert_eq!(m.undo().len(), 1);
     assert_eq!(m.status, "undid move chat");
 }
+
+#[test]
+fn close_chat_requires_two_open_chats_and_u_reopens() {
+    let mut m = model();
+    // Only 1 root chat (id 1): close is refused.
+    assert!(m.close_chat(1).is_empty());
+    // Add a second root chat (id 20): close succeeds and `u` reopens it.
+    m.upsert(node(20, None, Role::User));
+    assert_eq!(
+        m.close_chat(1),
+        vec![Call::ChatCanvas {
+            node_id: 1,
+            off_canvas: true
+        }]
+    );
+    assert_eq!(
+        m.undo(),
+        vec![Call::ChatCanvas {
+            node_id: 1,
+            off_canvas: false
+        }]
+    );
+}
+
+#[test]
+fn reply_hide_and_display_edit_call_daemon_and_undo() {
+    let mut m = model();
+    assert_eq!(
+        m.set_reply_hidden(2, true),
+        vec![Call::ReplyUpdate {
+            node_id: 2,
+            hidden: Some(true),
+            display_text: None,
+        }]
+    );
+    assert_eq!(
+        m.undo(),
+        vec![Call::ReplyUpdate {
+            node_id: 2,
+            hidden: Some(false),
+            display_text: None,
+        }]
+    );
+    assert_eq!(
+        m.edit_reply_display(2, None, "clean summary".into()),
+        vec![Call::ReplyUpdate {
+            node_id: 2,
+            hidden: None,
+            display_text: Some("clean summary".into()),
+        }]
+    );
+    assert_eq!(
+        m.undo(),
+        vec![Call::ReplyUpdate {
+            node_id: 2,
+            hidden: None,
+            display_text: Some(String::new()),
+        }]
+    );
+}

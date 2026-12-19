@@ -208,9 +208,12 @@ impl ThreadWindow {
                     }
                 }
             });
-        // A real chat or branch (not the empty project's "New chat") can go: x closes a chat,
-        // the bin deletes a branch.
-        if w.kind == WinKind::Thread && id != crate::derive::EMPTY_WIN {
+        // A real chat or branch (not the empty project's "New chat") can go: x closes a chat
+        // only when 2+ chats are open (M7); the bin deletes a branch.
+        if w.kind == WinKind::Thread
+            && id != crate::derive::EMPTY_WIN
+            && (!w.chat || self.can_close_chat)
+        {
             let glyph = if w.chat { Icon::X } else { Icon::Trash2 };
             frame = frame.on_close(glyph, self.emit_click(WinEvent::Close(id)));
         }

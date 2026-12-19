@@ -118,6 +118,56 @@ pub const COMPOSER_GLIDE_MS: u64 = 420;
 /// A queued message sliding out when the turn ends (M70, artifact `380 ms`).
 pub const QUEUE_SLIDE_MS: u64 = 380;
 
+/// `/clear` motion tokens (M72, artifact `clearSoft`):
+/// messages fade & lift 260 ms with 18 ms stagger (capped at 8 items),
+/// branch lines retract 700 ms, composer glides 600 ms.
+pub const CLEAR_FADE_MS: u64 = 260;
+pub const CLEAR_STAGGER_MS: u64 = 18;
+pub const CLEAR_STAGGER_MAX: usize = 8;
+pub const CLEAR_LINES_MS: u64 = 700;
+pub const CLEAR_COMPOSER_MS: u64 = 600;
+
+/// Pure `/clear` animation schedule (M72): item stagger delays, line retract, composer glide.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClearSchedule {
+    pub item_delays_ms: Vec<u64>,
+    pub fade_ms: u64,
+    pub lines_ms: u64,
+    pub composer_ms: u64,
+}
+
+impl ClearSchedule {
+    pub fn new(item_count: usize, reduced_motion: bool) -> Self {
+        if reduced_motion {
+            return Self {
+                item_delays_ms: vec![0; item_count],
+                fade_ms: 0,
+                lines_ms: 0,
+                composer_ms: 0,
+            };
+        }
+        let item_delays_ms = (0..item_count)
+            .map(|i| (i.min(CLEAR_STAGGER_MAX) as u64) * CLEAR_STAGGER_MS)
+            .collect();
+        Self {
+            item_delays_ms,
+            fade_ms: CLEAR_FADE_MS,
+            lines_ms: CLEAR_LINES_MS,
+            composer_ms: CLEAR_COMPOSER_MS,
+        }
+    }
+
+    pub fn out_total_ms(&self) -> u64 {
+        let items_end = self
+            .item_delays_ms
+            .last()
+            .copied()
+            .unwrap_or(0)
+            .saturating_add(self.fade_ms);
+        items_end.max(self.lines_ms)
+    }
+}
+
 /// `CLERSE_NO_MOTION=1` (read once).
 pub fn disabled() -> bool {
     static OFF: OnceLock<bool> = OnceLock::new();
@@ -337,5 +387,24 @@ mod tests {
         let (o, h) = rule_out(0.5);
         assert!(o == 0. && h > 0. && h < 1., "{o} {h}");
         assert_eq!(rule_out(1.), (0., 0.));
+    }
+
+    #[test]
+    fn clear_schedule_matches_ux_timings_and_reduced_motion() {
+        let s = ClearSchedule::new(10, false);
+        assert_eq!(s.fade_ms, 260);
+        assert_eq!(s.lines_ms, 700);
+        assert_eq!(s.composer_ms, 600);
+        assert_eq!(s.item_delays_ms[0], 0);
+        assert_eq!(s.item_delays_ms[1], 18);
+        assert_eq!(s.item_delays_ms[8], 144);
+        assert_eq!(s.item_delays_ms[9], 144, "stagger caps at 8 items");
+        assert_eq!(s.out_total_ms(), 700);
+
+        let r = ClearSchedule::new(5, true);
+        assert_eq!(r.fade_ms, 0);
+        assert_eq!(r.lines_ms, 0);
+        assert_eq!(r.composer_ms, 0);
+        assert!(r.item_delays_ms.iter().all(|&d| d == 0));
     }
 }

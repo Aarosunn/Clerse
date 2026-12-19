@@ -77,6 +77,8 @@ pub struct UiState {
     /// The attempt each message with several shows, when the user flipped its `‹ n/N ›` pill
     /// (ADR 0016), by the message's first attempt. In memory only; default: the newest.
     pub attempt_pick: HashMap<NodeId, AttemptPick>,
+    /// Edited assistant replies currently toggled to show their original text (M26).
+    pub reply_show_orig: BTreeSet<NodeId>,
 }
 
 impl UiState {
