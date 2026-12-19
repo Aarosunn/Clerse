@@ -554,6 +554,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             app.emit(project_id, Event::NodeCreated { node: node.clone() });
             to_value(node)
         }
+        Call::BranchDock { node_id, docked } => to_value(chat::dock_branch(app, node_id, docked)?),
         Call::TurnSend {
             node_id,
             prompt,

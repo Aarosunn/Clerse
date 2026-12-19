@@ -149,6 +149,38 @@ pub fn update_reply(
     Ok(node)
 }
 
+/// `branch.dock` (P9): dock or undock the branch window `node_id` belongs to onto its parent
+/// message's version switcher. Persisted in the branch head's `content.docked`; emits
+/// `node_updated` when changed.
+pub fn dock_branch(app: &Arc<App>, node_id: NodeId, docked: bool) -> Result<Node, RpcError> {
+    crate::drivers::claude::not_hidden(app, node_id)?;
+    let head = crate::features::mode::window_head(&app.store, node_id)?;
+    let mut changed = false;
+    let node = app
+        .store
+        .patch_visible_node(head, |node| {
+            if node.parent_id.is_none() {
+                return Err(bad_request("cannot dock a root chat"));
+            }
+            if node.content.resend_of.is_some() {
+                return Err(bad_request(
+                    "cannot dock an attempt; promote it to a branch first",
+                ));
+            }
+            if node.content.docked != docked {
+                node.content.docked = docked;
+                changed = true;
+            }
+            Ok::<(), RpcError>(())
+        })
+        .map_err(internal)?
+        .ok_or_else(|| not_found("node", head))??;
+    if changed {
+        app.emit(node.project_id, Event::NodeUpdated { node: node.clone() });
+    }
+    Ok(node)
+}
+
 /// Owner beats agent; `""` clears. An agent's overlong text is cut, an owner's is refused.
 fn set_text(
     slot: &mut Option<String>,

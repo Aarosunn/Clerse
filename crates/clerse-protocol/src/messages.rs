@@ -143,6 +143,12 @@ pub enum Call {
         #[serde(default)]
         parent_id: Option<NodeId>,
     },
+    /// → the branch head `Node`. Docks (`true`) or undocks (`false`) the branch window `node_id`
+    /// belongs to onto its parent message's version switcher. Persisted on the branch head's
+    /// `content.docked`; emits `node_updated` when changed. `bad_request` for a root chat or a
+    /// `resend_of` attempt; `not_found` for an unknown or deleted node.
+    #[serde(rename = "branch.dock")]
+    BranchDock { node_id: NodeId, docked: bool },
     /// → [`TurnStarted`]. Fills `node_id` if it is a draft, else adds a user child to it.
     /// Progress arrives as events on `events.subscribe`. One turn per chat (root), at most
     /// `global/max_concurrent_turns` (default 2) across chats; otherwise `busy` (ADR 0008).
@@ -730,6 +736,40 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<crate::NodeContent>(v).unwrap(),
             edited
+        );
+    }
+
+    #[test]
+    fn branch_dock_and_node_content_docked_round_trip() {
+        let req: Request = serde_json::from_value(json!({
+            "id": 32,
+            "method": "branch.dock",
+            "params": {"node_id": 12, "docked": true}
+        }))
+        .unwrap();
+        assert_eq!(
+            req.call,
+            Call::BranchDock {
+                node_id: 12,
+                docked: true,
+            }
+        );
+        assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
+
+        let old: crate::NodeContent = serde_json::from_str(r#"{"text":"hi"}"#).unwrap();
+        assert!(!old.docked);
+        assert!(serde_json::to_value(&old).unwrap().get("docked").is_none());
+
+        let docked = crate::NodeContent {
+            text: "hi".into(),
+            docked: true,
+            ..Default::default()
+        };
+        let v = serde_json::to_value(&docked).unwrap();
+        assert_eq!(v["docked"], true);
+        assert_eq!(
+            serde_json::from_value::<crate::NodeContent>(v).unwrap(),
+            docked
         );
     }
 }

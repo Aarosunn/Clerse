@@ -7636,3 +7636,60 @@ async fn reply_display_edit_sets_and_clears_without_changing_original_text() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn branch_dock_persists_across_restart_and_emits_node_updated() {
+    let mut env = Env::new("resume").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "main turn").await;
+
+    // Create a branch under a1 and run a turn in it.
+    let b1 = c
+        .call("branch.create", json!({"project_id": pid, "parent_id": a1}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let b1_a = c.turn(b1, "branch turn").await;
+
+    // Cannot dock a root chat.
+    assert_eq!(
+        c.try_call("branch.dock", json!({"node_id": root, "docked": true}))
+            .await
+            .unwrap_err()
+            .0,
+        "bad_request"
+    );
+
+    // Dock using a child node inside the branch: resolves to branch head b1.
+    let docked = c
+        .call("branch.dock", json!({"node_id": b1_a, "docked": true}))
+        .await;
+    assert_eq!(docked["id"], b1);
+    assert_eq!(docked["content"]["docked"], true);
+    c.wait_event(|e| matches!(e, Event::NodeUpdated { node } if node.id == b1 && node.content.docked))
+        .await;
+
+    // Persists across daemon restart.
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    c.call("events.subscribe", json!({"project_id": pid}))
+        .await;
+    let b1_node = c
+        .nodes(pid)
+        .await
+        .into_iter()
+        .find(|n| n.id == b1)
+        .unwrap();
+    assert!(b1_node.content.docked);
+
+    // Undock clears the flag and omits it on the wire.
+    let undocked = c
+        .call("branch.dock", json!({"node_id": b1, "docked": false}))
+        .await;
+    assert_eq!(undocked["id"], b1);
+    assert!(undocked["content"].get("docked").is_none(), "{undocked}");
+    c.wait_event(|e| matches!(e, Event::NodeUpdated { node } if node.id == b1 && !node.content.docked))
+        .await;
+}

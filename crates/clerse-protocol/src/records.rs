@@ -235,6 +235,10 @@ pub struct NodeContent {
     /// Original `text` stays unchanged and is what Claude has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_text: Option<String>,
+    /// Branch head node only: whether the branch is docked onto its parent message's version
+    /// switcher rather than shown as its own tile. Persisted in `content_json`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub docked: bool,
 }
 
 fn is_zero_u32(v: &u32) -> bool {
