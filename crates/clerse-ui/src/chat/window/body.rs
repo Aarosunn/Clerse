@@ -68,6 +68,20 @@ impl ThreadWindow {
         let key =
             gpui::ElementId::Name(format!("bump-{}-{}-{}-{}", self.win.id, k.0, k.1, k.2).into());
         let rises = matches!(it, Item::User { .. });
+        let handoff = rises && self.queue_slide > 0 && i + 1 >= self.keys.len().saturating_sub(1);
+        if handoff {
+            return motion::animate(
+                div().relative().child(el),
+                gpui::ElementId::Name(
+                    format!("qslide-{}-{}-{}", self.win.id, self.queue_slide, k.0).into(),
+                ),
+                motion::dur(motion::QUEUE_SLIDE_MS),
+                move |d, t| {
+                    let ease = 1. - (1. - t).powi(3);
+                    d.top(u(44. * (1. - ease))).opacity(t.clamp(0., 1.))
+                },
+            );
+        }
         motion::animate(
             div().relative().child(el),
             key,
@@ -415,6 +429,29 @@ impl ThreadWindow {
                 } else {
                     content
                 };
+                let composer_el = match self.expanded {
+                    // Full screen: centred, at most 1032 px wide.
+                    Some(_) => div()
+                        .flex()
+                        .justify_center()
+                        .child(div().w(u(expanded_composer(w))).child(composer)),
+                    None => div().px(u(15.)).child(composer),
+                };
+                let composer_el = if self.first_send_glide > 0 {
+                    clerse_theme::motion::animate(
+                        composer_el.relative(),
+                        gpui::ElementId::Name(
+                            format!("cglide-{}-{}", self.win.id, self.first_send_glide).into(),
+                        ),
+                        clerse_theme::motion::dur(clerse_theme::motion::COMPOSER_GLIDE_MS),
+                        |d, t| {
+                            let ease = 1. - (1. - t).powi(3);
+                            d.top(u(-120. * (1. - ease)))
+                        },
+                    )
+                } else {
+                    composer_el.into_any_element()
+                };
                 div()
                     .size_full()
                     .flex()
@@ -422,14 +459,7 @@ impl ThreadWindow {
                     .pb(u(15.))
                     .children(about)
                     .child((self.scroll_area(content, true).flex_1().min_h_0()).children(recheck))
-                    .child(match self.expanded {
-                        // Full screen: centred, at most 1032 px wide.
-                        Some(_) => div()
-                            .flex()
-                            .justify_center()
-                            .child(div().w(u(expanded_composer(w))).child(composer)),
-                        None => div().px(u(15.)).child(composer),
-                    })
+                    .child(composer_el)
                     .into_any_element()
             }
             Composer::Compact { placeholder } => {

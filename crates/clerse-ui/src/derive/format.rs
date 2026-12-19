@@ -56,6 +56,58 @@ pub fn context_rows(
     rows
 }
 
+/// Build proportional bar segments for the context popover from `context_rows` (M61).
+/// Rows 0 and 1 are header/subtitle; rows 2.. are category entries with token counts.
+pub fn context_segments(rows: &[(String, String)]) -> Vec<clerse_theme::components::PopoverSegment> {
+    use clerse_theme::tokens::{CTX_FREE, CTX_PALETTE, CTX_RESERVE};
+    if rows.len() <= 2 {
+        return vec![];
+    }
+    let parsed: Vec<(usize, &str, f32)> = rows
+        .iter()
+        .enumerate()
+        .skip(2)
+        .filter_map(|(i, (name, val))| parse_tokens(val).map(|n| (i, name.as_str(), n)))
+        .filter(|(_, _, n)| *n > 0.)
+        .collect();
+    let total: f32 = parsed.iter().map(|(_, _, n)| *n).sum();
+    if total <= 0. {
+        return vec![];
+    }
+    let mut cat_idx = 0usize;
+    parsed
+        .into_iter()
+        .map(|(row, name, n)| {
+            let lower = name.to_ascii_lowercase();
+            let color = if lower.contains("free") {
+                CTX_FREE
+            } else if lower.contains("buffer") || lower.contains("reserved") {
+                CTX_RESERVE
+            } else {
+                let c = CTX_PALETTE[cat_idx % CTX_PALETTE.len()];
+                cat_idx += 1;
+                c
+            };
+            clerse_theme::components::PopoverSegment {
+                row,
+                fraction: (n / total).clamp(0.01, 1.0),
+                color,
+            }
+        })
+        .collect()
+}
+
+fn parse_tokens(s: &str) -> Option<f32> {
+    let s = s.trim();
+    if let Some(n) = s.strip_suffix('M') {
+        n.parse::<f32>().ok().map(|v| v * 1_000_000.)
+    } else if let Some(n) = s.strip_suffix('k') {
+        n.parse::<f32>().ok().map(|v| v * 1_000.)
+    } else {
+        s.parse::<f32>().ok()
+    }
+}
+
 /// A context window: "1M", "200k".
 pub(super) fn format_window(t: u64) -> String {
     if t >= 1_000_000 {
@@ -150,5 +202,23 @@ mod tests {
         };
         let rows_low = context_rows(Some(&low), None);
         assert!(!rows_low[1].0.contains("auto-compact soon"), "{rows_low:?}");
+    }
+
+    #[test]
+    fn context_segments_maps_category_rows_proportionally() {
+        let rows = vec![
+            ("Context".into(), "100k of 1M · 10%".into()),
+            ("As of the last finished turn".into(), String::new()),
+            ("Messages".into(), "75k".into()),
+            ("System tools".into(), "25k".into()),
+            ("Free".into(), "900k".into()),
+        ];
+        let segs = context_segments(&rows);
+        assert_eq!(segs.len(), 3);
+        assert_eq!(segs[0].row, 2);
+        assert!((segs[0].fraction - 0.075).abs() < 0.001);
+        assert_eq!(segs[1].row, 3);
+        assert_eq!(segs[2].row, 4);
+        assert_eq!(segs[2].color, clerse_theme::tokens::CTX_FREE);
     }
 }

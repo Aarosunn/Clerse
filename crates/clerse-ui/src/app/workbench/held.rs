@@ -25,15 +25,24 @@ impl Workbench {
             .queue
             .ended(|id| nodes.iter().find(|n| n.id == id).map(|n| n.status));
         let mut back = vec![];
+        let mut sent_wins = vec![];
         for (win, node, text, done) in ended {
             // A chat closed meanwhile gets no turn nobody sees: the text waits in its box.
             if done && !l.model.is_off_canvas(node) {
                 l.model.turn_options = self.controls.options(win);
                 let calls = l.model.submit_to(node, &text);
+                if !calls.is_empty() {
+                    sent_wins.push((win, text));
+                }
                 l.send_all(calls);
             } else {
                 back.push((win, text));
             }
+        }
+        for (win, text) in sent_wins {
+            self.controls.set_cache_reset(win, false);
+            *self.queue_slide.entry(win).or_default() += 1;
+            self.history.entry(self.history_key()).or_default().push(text);
         }
         for (win, text) in back {
             self.return_to_box(win, text, cx);
@@ -96,7 +105,9 @@ impl Workbench {
             if !text.trim().is_empty() {
                 self.queue.hold(win, node, &text);
             }
-            self.recall = None;
+            if let Some(h) = self.history.get_mut(&self.history_key()) {
+                h.reset();
+            }
             self.redraw_queue(cx);
             return;
         }
@@ -111,51 +122,71 @@ impl Workbench {
             sent = !calls.is_empty();
             l.send_all(calls);
         });
-        self.recall = None;
-        let text = text.trim();
-        let history = self.history.entry(self.history_key()).or_default();
-        if sent && history.last().map(String::as_str) != Some(text) {
-            history.push(text.into());
+        let key = self.history_key();
+        let history = self.history.entry(key).or_default();
+        if sent {
+            history.push(text.trim());
+            if let Some(win) = self.composer_win {
+                self.controls.set_cache_reset(win, false);
+            }
+        } else {
+            history.reset();
         }
     }
 
-    /// Up (`step` < 0) / Down in the composer: show the older / newer sent prompt. Up stops on
-    /// the oldest; Down past the newest puts back the draft that was being typed.
+    /// Seed `SentHistory` for `key` from existing sent user nodes in the live model if empty.
+    fn seed_history(&mut self, key: WinId) {
+        let needs = self.history.get(&key).is_none_or(|h| h.is_empty());
+        if !needs {
+            return;
+        }
+        let Some(l) = self.live_ref() else {
+            return;
+        };
+        let mut msgs: Vec<(clerse_protocol::NodeId, String)> = l
+            .model
+            .nodes
+            .iter()
+            .filter(|n| {
+                n.role == clerse_protocol::Role::User
+                    && n.status != clerse_protocol::NodeStatus::Draft
+                    && !n.content.text.trim().is_empty()
+                    && l.win_of_node.get(&n.id) == Some(&key)
+            })
+            .map(|n| (n.id, n.content.text.clone()))
+            .collect();
+        msgs.sort_by_key(|(id, _)| *id);
+        let h = self.history.entry(key).or_default();
+        for (_, text) in msgs {
+            h.push(text);
+        }
+    }
+
+    /// Up (`step` < 0) / Down in the composer: show the older / newer sent prompt (M68).
+    /// Up in an empty box while messages are queued pops the last queued message to edit (M70).
     pub(crate) fn recall(&mut self, step: i32, cx: &mut Context<Self>) {
-        // Up with messages held: take them back into the box to edit.
+        let current = self.input.read(cx).content.to_string();
+        let key = self.history_key();
+        // M70: Up in an empty box edits the last queued message.
         if step < 0
-            && self.recall.is_none()
+            && current.is_empty()
+            && !self.history.get(&key).is_some_and(|h| h.is_walking())
             && let Some(win) = self.composer_win
-            && let Some(text) = self.queue.take(win)
+            && let Some(text) = self.queue.pop_last(win)
         {
             self.return_to_box(win, text, cx);
             self.redraw_queue(cx);
             return;
         }
-        // `at == history.len()` stands for the draft.
-        let history = self
-            .history
-            .get(&self.history_key())
-            .cloned()
-            .unwrap_or_default();
-        let (at, draft) = match self.recall.take() {
-            Some(r) => r,
-            None if step < 0 && !history.is_empty() => {
-                (history.len(), self.input.read(cx).content.to_string())
-            }
-            None => return,
-        };
-        let at = if step < 0 {
-            at.saturating_sub(1)
+        self.seed_history(key);
+        let history = self.history.entry(key).or_default();
+        let next = if step < 0 {
+            history.up(&current).map(str::to_string)
         } else {
-            at + 1
+            history.down().map(str::to_string)
         };
-        let text = match history.get(at) {
-            Some(t) => {
-                self.recall = Some((at, draft));
-                t.clone()
-            }
-            None => draft,
+        let Some(text) = next else {
+            return;
         };
         self.input.update(cx, |i, cx| {
             i.set_text(text);

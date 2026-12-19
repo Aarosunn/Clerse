@@ -190,7 +190,9 @@ impl Workbench {
             return;
         }
         // What is in the input (a recalled prompt too) is this window's draft from here on.
-        self.recall = None;
+        if let Some(h) = self.history.get_mut(&self.history_key()) {
+            h.reset();
+        }
         let text = self.input.read(cx).content.to_string();
         // Live: the model's threads (the canvas scene is re-derived once a
         // frame, so it can lag a window that was just created).
@@ -495,6 +497,12 @@ impl Workbench {
                 self.close_view(id, cx)
             }
             WinEvent::Close(id) => self.close_window(id, window, cx),
+            WinEvent::DropFiles(id, paths) => {
+                if self.scene.selected != Some(id) {
+                    self.click_window(id, None, cx);
+                }
+                self.attach_paths(&paths, false, window, cx);
+            }
         }
     }
 

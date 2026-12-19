@@ -356,6 +356,7 @@ impl Workbench {
                 Source::Fixture { .. } => vec![],
             };
             let queue = self.queue.paragraphs(id).to_vec();
+            let queue_slide = self.queue_slide.get(&id).copied().unwrap_or(0);
             let anchors = self.anchors.clone();
             let on = on_event.clone();
             let entity = self
@@ -402,6 +403,10 @@ impl Workbench {
                 }
                 if t.queue != queue {
                     t.queue = queue;
+                    changed = true;
+                }
+                if t.queue_slide != queue_slide {
+                    t.queue_slide = queue_slide;
                     changed = true;
                 }
                 if changed {

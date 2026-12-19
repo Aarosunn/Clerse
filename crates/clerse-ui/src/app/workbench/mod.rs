@@ -121,12 +121,11 @@ pub struct Workbench {
     pub(crate) composer_win: Option<WinId>,
     /// Prompts sent in this session, oldest first, per chat (V010-SPEC 2: a chat and its
     /// branches share one list; key: `history_key`). View state only: not persisted.
-    pub(crate) history: HashMap<WinId, Vec<String>>,
+    pub(crate) history: HashMap<WinId, crate::chat::SentHistory>,
     /// Messages sent while their window's turn runs: held until it ends (see `queue`).
     pub(crate) queue: crate::chat::queue::Queue,
-    /// While Up / Down steps through `history`: the entry shown, and the draft that was in the
-    /// input when the stepping began (Down past the newest entry brings it back).
-    pub(crate) recall: Option<(usize, String)>,
+    /// Incremented per window when a queued message hands off at turn end (M70: 380 ms slide).
+    pub(crate) queue_slide: HashMap<WinId, u64>,
     /// Attachment windows closed with `o` (fixture mode).
     pub hidden: HashSet<WinId>,
     /// Message cursor (window, item).
@@ -378,9 +377,9 @@ impl Workbench {
             routes: Rc::default(),
             drafts: HashMap::new(),
             queue: Default::default(),
+            queue_slide: HashMap::new(),
             composer_win: None,
             history: HashMap::new(),
-            recall: None,
             hidden: HashSet::new(),
             cursor: None,
             cursor_shown: false,

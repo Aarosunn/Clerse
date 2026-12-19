@@ -73,8 +73,10 @@ pub struct Composer {
     large: bool,
     on_hit: Option<HitHandler>,
     menu: Option<(ComposerMenu, Vec<PopoverRow>, usize)>,
+    context_segments: Vec<PopoverSegment>,
     queue: Vec<SharedString>,
     chips: Vec<SharedString>,
+    cue: Option<SharedString>,
     suggest: Option<(AnyElement, Point<f32>)>,
 }
 
@@ -87,8 +89,10 @@ impl Composer {
             large: false,
             on_hit: None,
             menu: None,
+            context_segments: vec![],
             queue: vec![],
             chips: vec![],
+            cue: None,
             suggest: None,
         }
     }
@@ -100,8 +104,10 @@ impl Composer {
             large: false,
             on_hit: None,
             menu: None,
+            context_segments: vec![],
             queue: vec![],
             chips: vec![],
+            cue: None,
             suggest: None,
         }
     }
@@ -130,6 +136,16 @@ impl Composer {
     /// An open popover under `at` (full only): its rows and cursor row.
     pub fn menu(mut self, at: ComposerMenu, rows: Vec<PopoverRow>, cursor: usize) -> Self {
         self.menu = Some((at, rows, cursor));
+        self
+    }
+    /// Proportional segments for the Context popover bar (M61).
+    pub fn context_segments(mut self, segments: Vec<PopoverSegment>) -> Self {
+        self.context_segments = segments;
+        self
+    }
+    /// Cache-reset cue shown above the text area after a model/effort change until next send (M63).
+    pub fn cue(mut self, cue: Option<SharedString>) -> Self {
+        self.cue = cue;
         self
     }
     /// The suggestion list ([`super::suggest_list`] or [`super::suggest_message`]) bulging out
@@ -446,6 +462,8 @@ impl RenderOnce for Composer {
                     if at == ComposerMenu::Model {
                         // Models and Effort, then the levels beside them.
                         p = p.columns(rows.len() - 5).width(186.);
+                    } else if at == ComposerMenu::Context && !self.context_segments.is_empty() {
+                        p = p.segments(self.context_segments.clone());
                     }
                     if let Some(h) = &on {
                         let (a, b) = (h.clone(), h.clone());
@@ -527,6 +545,11 @@ impl RenderOnce for Composer {
                     .relative()
                     .children((!self.queue.is_empty()).then(|| queue_tray(self.queue, &on)))
                     .children((!self.chips.is_empty()).then(|| chip_row(self.chips, &on)))
+                    .children(self.cue.map(|cue| {
+                        text(TYPE_META, ACCENT_TEXT)
+                            .debug_selector(|| "composer-cache-cue".into())
+                            .child(cue)
+                    }))
                     .child(
                         div()
                             .h(u(20.))
