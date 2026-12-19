@@ -31,6 +31,7 @@ export LIVE_NO_MOTION=1 # deterministic shots; live-break.sh runs with motion on
 export LIVE_LEDGER_LABEL="live-rows"
 # shellcheck source=lib/live.sh
 source "$root/scripts/lib/live.sh"
+for f in "$(dirname "$0")"/live-rows.d/*.sh; do [ -r "$f" ] && . "$f"; done
 live_init "$out" $real || exit 1
 mkdir -p "$live_out/rows"
 printf 'id,status,detail,shot\n' >"$live_out/rows.csv"
@@ -51,8 +52,15 @@ done_rows=" "
 fail() { row_msg=$*; return 1; }
 # row <id> <step-function>: run the step, shoot, record.
 row() {
-  local id=$1 fn=$2 shot="rows/$1.png"
+  local id=$1 fn=$2 shot="rows/$1.png" h
   want "$id" || return 0
+  declare -F "row_$id" >/dev/null && fn=row_$id # a step in scripts/live-rows.d/ wins over the one here
+  # rowgate_<name> <id> prints the reason when a step of scripts/live-rows.d/ is not reliable headless
+  local why
+  for h in $(declare -F | awk '$3 ~ /^rowgate_/ {print $3}'); do
+    if why=$("$h" "$id") && [ -z "${LIVE_INCLUDE_UNRELIABLE:-}" ]; then done_rows+="$id "; na "$id" "step row_$id exists but was not reliable in the proof runs: $why"; return 0; fi
+  done
+  for h in $(declare -F | awk '$3 ~ /^rowhook_/ {print $3}'); do "$h" "$id"; done
   done_rows+="$id "
   if [ -n "$crashed" ] || live_failed; then
     crashed=1
@@ -75,6 +83,7 @@ row() {
 # run in the headless sway (a pointer press lost, a layout save that did not appear), so a FAIL from it
 # would say nothing about the app. Recorded NOT-AUTOMATED with the reason unless LIVE_INCLUDE_UNRELIABLE=1.
 unreliable() {
+  if declare -F "row_$1" >/dev/null; then row "$1" "$2"; return; fi # a step in live-rows.d/ replaces the unreliable one
   if [ -n "${LIVE_INCLUDE_UNRELIABLE:-}" ]; then row "$1" "$2"; else na "$1" "step $2 exists but was not reliable in the proof runs: $3"; fi
 }
 # na <id> <reason>
@@ -512,6 +521,7 @@ s_S31() { opens_and_closes pc 32 958; }
 # the canvas opened from the Hub). Keys that miss the composer pan the canvas and earlier rows move windows;
 # a group of rows that clicks fixed spots starts from here.
 reset_view() {
+  [ -z "${only_b:-}" ] || return 0 # only batch B's rows run: they prepare their own world
   q canvas.set '{"project_id":1,"layout":{"camera":{"x":-102.4444580078125,"y":-11.333333015441896,"zoom":0.8999999761581421},"windows":[]}}' >/dev/null
   live_stop_ui
   live_launch_ui || return 1
@@ -523,7 +533,10 @@ reset_view() {
 
 # ================================================================ run, in flow order
 # A run of chosen rows still needs a chat with a finished turn.
-if ! want M33; then
+only_b=1
+for a in "${ids[@]}"; do case "${B_IDS:- }" in *" $a "*) ;; *) only_b= ;; esac; done
+[ ${#ids[@]} -gt 0 ] || only_b=
+if ! want M33 && [ -z "$only_b" ]; then
   first_chat && prompt hello && until_ok 15 pending_is 1 && keys y && turn_done
 fi
 row M33 s_M33
@@ -589,7 +602,10 @@ reason_for() {
   esac
 }
 for id in $(grep -oE '^\| [A-Z][0-9]+ ' "$root/docs/plans/parity.md" | tr -d '| '); do
-  case "$done_rows" in *" $id "*) ;; *) na "$id" "$(reason_for "$id")" ;; esac
+  case "$done_rows" in
+    *" $id "*) ;;
+    *) if declare -F "row_$id" >/dev/null; then row "$id" "row_$id"; else na "$id" "$(reason_for "$id")"; fi ;;
+  esac
 done
 
 # ================================================================ summary
