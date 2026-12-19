@@ -327,8 +327,8 @@ pub const DIFF_GAP_BG: u32 = 0x1E1D1C;
 pub const CLAY_INK: u32 = 0x8F8076;
 pub const CLAY_HAIRLINE: u32 = 0x2F2824;
 pub const CLAY_CONTROL: u32 = 0x57524E;
-/// Branch lines that touch a receding window: lands #86503F on ~#472E26 over the canvas.
-pub const DIM_LINE_OPACITY: f32 = 0.45;
+/// The focus stage: everything but the focused window fades to this (UX page `.focus-stage`).
+pub const STAGE_OPACITY: f32 = 0.18;
 
 // ---- Metrics (design px) ----
 /// The frame right of the canvas (UX page `.play { right: 18px }`).

@@ -8,7 +8,7 @@ impl Render for ThreadWindow {
     /// instant. Opacity only: a rise would move the line anchors under the lines.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let key = format!("appear-{}-{}", self.win.id, self.win.folded);
-        let rest = if self.win.dimmed { DIM_OPACITY } else { 1. };
+        let rest = self.rest_opacity();
         let el = self.draw(window, cx);
         clerse_theme::motion::animate(
             el,
@@ -20,6 +20,16 @@ impl Render for ThreadWindow {
 }
 
 impl ThreadWindow {
+    /// How strongly the window is drawn: faint outside the focus stage's window, half while its
+    /// chat is dragged by the tab.
+    pub(super) fn rest_opacity(&self) -> f32 {
+        match (self.win.dimmed, self.staged) {
+            (false, _) => 1.,
+            (true, true) => STAGE_OPACITY,
+            (true, false) => DIM_OPACITY,
+        }
+    }
+
     pub(super) fn draw(
         &mut self,
         window: &mut Window,
@@ -64,7 +74,7 @@ impl ThreadWindow {
             .debug_selector(move || format!("win-{id}"))
             .size_full()
             .relative()
-            .when(self.win.dimmed, |d| d.opacity(DIM_OPACITY))
+            .opacity(self.rest_opacity())
             .when(is_thread, |d| {
                 d.on_drag_move::<gpui::ExternalPaths>(cx.listener(
                     |t, e: &gpui::DragMoveEvent<gpui::ExternalPaths>, _, cx| {

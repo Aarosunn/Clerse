@@ -160,6 +160,7 @@ fn a_new_permission_card_refollows() {
             closed: vec![],
             expanded: None,
             tile: false,
+            staged: false,
         };
         t.apply(v, false, None);
     };
@@ -190,4 +191,16 @@ fn the_message_buttons_outlast_the_pointer_until_their_timer_runs_out() {
     let t = h.leave();
     h.clear();
     assert!(!h.expire(t) && h.shown().is_none());
+}
+
+#[test]
+fn a_dimmed_window_all_but_vanishes_only_in_the_focus_stage() {
+    let mut win = crate::fixtures::load("canvas-1").unwrap().windows[0].clone();
+    win.dimmed = true;
+    let mut t = ThreadWindow::new(win, Default::default(), Rc::new(|_, _, _| {}));
+    assert_eq!(t.rest_opacity(), 0.55, "a chat held by its tab");
+    t.staged = true;
+    assert_eq!(t.rest_opacity(), 0.18, "outside the focused window");
+    t.win.dimmed = false;
+    assert_eq!(t.rest_opacity(), 1., "the focused window");
 }

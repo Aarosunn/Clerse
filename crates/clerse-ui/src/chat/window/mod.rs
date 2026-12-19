@@ -275,6 +275,8 @@ pub struct ThreadWindow {
     pub expanded: Option<crate::canvas::scene::Rect>,
     /// Tiled in its chat's section (`WinView::tile`).
     pub tile: bool,
+    /// The canvas is in the focus stage (`WinView::staged`).
+    pub staged: bool,
     /// Status line on the full composer's mode row (live mode): text, is-error.
     pub status: Option<(String, bool)>,
     /// UI-only composer state (model label, open popover); full composer only.
@@ -411,6 +413,10 @@ impl ThreadWindow {
             self.expanded = v.expanded;
             changed = true;
         }
+        if self.staged != v.staged {
+            self.staged = v.staged;
+            changed = true;
+        }
         if self.tile != v.tile {
             self.tile = v.tile;
             changed = true;
@@ -513,6 +519,7 @@ impl ThreadWindow {
             closed: vec![],
             expanded: None,
             tile: false,
+            staged: false,
             status: None,
             composer_ui: None,
             turn_times: vec![],
