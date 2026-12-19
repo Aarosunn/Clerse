@@ -1332,6 +1332,82 @@ mod tests {
     }
 
     #[test]
+    fn pre_overnight_run_database_upgrades_cleanly() {
+        // Build a v27 database (the exact schema at tag `pre-overnight-run`), seed it with
+        // pre-overnight-run nodes, a tabbed View with node_id/linked_id, and a legacy
+        // canvas_layout (no `sections`), then open it with the current Store.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pre-overnight.db");
+        let conn = Connection::open(&path).unwrap();
+        migrate(&conn, &MIGRATIONS[..27]).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO projects (id, path, name, created_at) VALUES (1, '/repo', 'repo', 100);
+               INSERT INTO nodes (id, project_id, parent_id, role, status, content_json, claude_session_id, x, y, created_at, updated_at)
+               VALUES
+                 (10, 1, NULL, 'user', 'done', '{"text":"hello","title":"Chat 1","title_by":"owner"}', NULL, 0, 0, 101, 101),
+                 (11, 1, 10, 'assistant', 'done', '{"text":"world"}', 'sess-1', 0, 0, 102, 102),
+                 (12, 1, 11, 'user', 'done', '{"text":"side branch"}', NULL, 0, 0, 103, 103);
+               INSERT INTO views (id, project_id, node_id, linked_id, state, tabs_json, created_at, updated_at, deleted_at)
+               VALUES (
+                 20, 1, 11, 10, 'open',
+                 '[{"kind":"note","title":"scratch","text":"keep"},{"kind":"diff","title":"a.rs","node_id":11,"tool_use_id":"t1","path":"a.rs"}]',
+                 200, 201, NULL
+               );
+               INSERT INTO settings (scope, key, value_json)
+               VALUES (
+                 'project:1', 'canvas_layout',
+                 '{"camera":{"x":10,"y":20,"zoom":1.25},"windows":[{"kind":"chat","id":10,"x":0,"y":0,"w":400,"h":600}]}'
+               );"#,
+        )
+        .unwrap();
+        drop(conn);
+
+        let s = Store::open(&path).unwrap();
+        let ver: i64 = s
+            .db()
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(ver, MIGRATIONS.len() as i64);
+
+        // Pre-overnight-run nodes load with default values for the new NodeContent fields.
+        let nodes = s.list_visible_nodes(1).unwrap();
+        assert_eq!(nodes.len(), 3);
+        for n in &nodes {
+            assert!(!n.content.hidden);
+            assert!(n.content.display_text.is_none());
+            assert!(!n.content.docked);
+            assert!(!n.content.detached_from_clear);
+        }
+
+        // The tabbed View split into two one-item Views preserving node_id, linked_id, and state.
+        let views = s.list_views(1).unwrap();
+        assert_eq!(views.len(), 2);
+        assert_eq!(views[0].id, 20);
+        assert_eq!(views[0].item.kind, clerse_protocol::ViewKind::Note);
+        assert_eq!(views[0].item.title, "scratch");
+        assert_eq!(views[0].item.text.as_deref(), Some("keep"));
+        assert_eq!(views[0].node_id, Some(11));
+        assert_eq!(views[0].linked_id, Some(10));
+        assert_eq!(views[0].state, ViewState::Open);
+        assert!(views[0].place.is_none());
+
+        assert_eq!(views[1].item.kind, clerse_protocol::ViewKind::Diff);
+        assert_eq!(views[1].item.title, "a.rs");
+        assert_eq!(views[1].item.node_id, Some(11));
+        assert_eq!(views[1].item.tool_use_id.as_deref(), Some("t1"));
+        assert_eq!(views[1].node_id, Some(11));
+        assert_eq!(views[1].linked_id, Some(10));
+        assert!(views[1].place.is_none());
+
+        // Legacy canvas_layout without `sections` reads cleanly.
+        let raw = s.get_setting("project:1", "canvas_layout").unwrap().unwrap();
+        let layout: clerse_protocol::CanvasLayout = serde_json::from_value(raw).unwrap();
+        assert!(layout.sections.is_empty());
+        assert_eq!(layout.windows.len(), 1);
+        assert_eq!(layout.camera.unwrap().zoom, 1.25);
+    }
+
+    #[test]
     fn patch_node_edits_on_the_row_as_it_is_so_two_writers_keep_both_fields() {
         // Review-6 #2: each writer used to save its own stale copy of the whole row.
         let dir = tempfile::tempdir().unwrap();
