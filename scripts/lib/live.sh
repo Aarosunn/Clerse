@@ -256,6 +256,22 @@ ui_responsive() {
   return 1
 }
 
+# live_still [seconds]: waits (default 8) until the window stands still: two shots in a row are equal. Screens
+# dissolve into each other and the headless sway may hold a frame back until input comes, so the pointer moves
+# between the shots; it ends on the same spot each time, so hover looks the same in both.
+live_still() {
+  local end=$(($(date +%s) + ${1:-8})) now last=
+  while [ "$(date +%s)" -le "$end" ]; do
+    pointer_move 700 700 && pointer_move 720 700 || return 1
+    sleep 0.2
+    capture "$live_work/still.png" || return 1
+    now=$(sha256sum <"$live_work/still.png")
+    [ "$now" = "$last" ] && return 0
+    last=$now
+  done
+  return 1
+}
+
 # live_canvas_ready: a chat window's head is under 800,133 (a head is brick red, or amber while it waits;
 # the bare canvas is near black there), for a chat at its default place on a 1600x1000 output.
 live_canvas_ready() {
