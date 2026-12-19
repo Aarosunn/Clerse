@@ -732,6 +732,125 @@
   [["agy", "Antigravity"], ["codex", "Codex"], ["claude", "Claude"]].forEach(([k, n]) => PREVIEWS.unshift({ id: "chat-" + k, name: "Chat: " + n, sub: "UX chat window, " + n + " colours",
     note: "The UX chat window in " + n + "'s colours, taken from its mark in the Animation tab. The tab, send button and a faint tint follow the mark. Static mockup; you can type in the box.", mount: h => mountChatWin(h, k) }));
 
+  /* Subagents (side proposal 2026-12-19, not approved): strip that says what matters, a list of every agent instead of tabs,
+     an agent opens as a read-only tile, and a box that asks the main chat to pass a message on. v0 / New switch to compare. Fake data. */
+  const mountAgents = host => {
+    const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    const A = [
+      { id: "rev", name: "Reviewer", mod: "Sonnet 5.5 · Medium", task: "Review the timeout change in the permission bridge.", steps: ["Read the diff", "Check the store", "Write findings"],
+        tools: ["Read control/permissions.rs", "Grep \"timeout\" in clerse-daemon", "Read data/store.rs"], ans: "Two issues, both in permissions.rs: the clamp runs after the timer starts (line 88), and an expired request is logged twice." },
+      { id: "test", name: "Test runner", mod: "Haiku 5.5 · Medium", task: "Run the daemon tests and report failures.", steps: ["Build", "Run tests", "Report"],
+        tools: ["Bash cargo build -p clerse-daemon", "Bash cargo nextest run -p clerse-daemon", "Bash cargo nextest run -p clerse-daemon"], ans: "212 passed, 0 failed." },
+      { id: "exp", name: "Explorer", mod: "Haiku 5.5 · Medium", task: "Find every caller of PermissionSettings::timeout.", steps: ["Search crates/", "List callers"],
+        tools: ["Grep \"timeout\" in crates/", "Read drivers/claude/turn.rs"], ans: "4 callers: turn.rs, pool.rs, socket.rs, settings.rs." }];
+    /* per state, per agent: [status, what it is doing now (or its result), tool calls, minutes, steps done] */
+    const REV = ["run", "reading store.rs", 12, 2, 1], EXP = ["done", "found 4 callers", 11, 1, 2];
+    const ST = [
+      { k: "run", name: "Running", d: { rev: REV, test: ["run", "running the tests", 5, 4, 1], exp: ["run", "searching crates/", 7, 1, 0] } },
+      { k: "stuck", name: "Stuck", d: { rev: REV, test: ["stuck", "same command failed 3×", 9, 4, 1], exp: EXP } },
+      { k: "perm", name: "Permission", d: { rev: REV, test: ["perm", "wants to run cargo clean", 6, 4, 1], exp: EXP } },
+      { k: "done", name: "Finished", d: { rev: ["done", "2 issues in permissions.rs", 19, 3, 3], test: ["done", "212 passed, 0 failed", 8, 6, 3], exp: EXP } },
+      { k: "open", name: "One open", d: null, tiles: ["test"] }];
+    ST[4].d = ST[1].d;
+    const WHY = { stuck: "The same command failed 3 times with the same error.", perm: "Waiting for permission: Bash cargo clean. Answer it in the main chat." };
+    const RANK = { perm: 0, stuck: 1, run: 2, done: 3 }, MARK = { run: "", stuck: "!", perm: "?", done: "✓" };
+    let mode = "new", st = ST[1], list = true, tiles = [], sel = 0; const sent = {};
+    const ags = () => A.map(a => { const [s, now, n, t, at] = st.d[a.id]; return { ...a, s, now, n, t, at }; });
+    const mark = s => `<i class="sa-mk ${s}">${MARK[s]}</i>`;
+    const steps = a => `<ul class="sa-steps">${a.steps.map((t, i) => `<li class="${i < a.at ? "done" : i === a.at ? "doing" : ""}">${esc(t)}</li>`).join("")}</ul>`;
+    const draw = () => {
+      const L = ags(), bad = L.filter(a => RANK[a.s] < 2), run = L.filter(a => a.s !== "done").length, mins = Math.max(...L.map(a => a.t));
+      const n = k => L.filter(a => a.s === k).length, parts = [`${L.length} agents`];
+      if (n("perm")) parts.push(`${n("perm")} needs permission`); if (n("stuck")) parts.push(`${n("stuck")} stuck`); if (!run) parts.push("done"); parts.push(mins + "m");
+      const strip = mode === "new"
+        ? `<button type="button" class="sa-bar${bad.length ? " lit" : ""}${run ? " run" : ""}" data-act="list" aria-expanded="${list}"><i class="sa-eye"></i><span>${parts.join(" · ")}</span><b class="sa-chev"></b></button>`
+        : `<button type="button" class="sa-bar${run ? " run" : ""}" data-act="list" aria-expanded="${list}"><i class="sa-eye"></i><span>${L.length} agents · ${run} running</span><em class="sa-seg">${L.flatMap(a => a.steps.map((_, i) => `<i class="${i < a.at ? "done" : i === a.at && a.s !== "done" ? "doing" : ""}"></i>`)).join("")}</em><b class="sa-chev"></b></button>`;
+      let drop = "";
+      if (list && mode === "new") drop = `<div class="sa-list">${[...L].sort((a, b) => RANK[a.s] - RANK[b.s]).map(a =>
+        `<button type="button" class="sa-ag ${a.s}${tiles.includes(a.id) ? " on" : ""}" data-ag="${a.id}">${mark(a.s)}<b>${a.name}</b><span>${esc(a.now)}</span>${a.s === "done" ? "" : `<em>${a.n} tools</em>`}<em class="t">${a.t}m</em></button>`).join("")}</div>`;
+      if (list && mode === "v0") { const a = L[sel], lab = a.s === "done" ? "done" : "running";
+        drop = `<div class="sa-list v0"><div class="sa-tabs">${L.map((x, i) => `<button type="button" class="${i === sel ? "sel" : ""}" data-tab="${i}"><i class="sa-dot${x.s === "done" ? " off" : ""}"></i>${x.name}<em>${x.s === "done" ? "done · " : ""}${x.n}</em></button>`).join("")}</div>
+          <div class="sa-v0b"><div class="sa-v0h"><b>${a.name}</b><em>${a.mod}</em><small>${lab} · ${a.n} tool calls</small></div>${steps(a)}<div class="sa-lab">last tool calls</div>${a.tools.map(t => `<div class="sa-tool">${esc(t)}</div>`).join("")}</div></div>`; }
+      const tile = id => { const a = L.find(x => x.id === id), fin = a.s === "done";
+        return `<section class="sa-tile ${a.s}" data-tile="${a.id}"><header>${mark(a.s)}<b>${a.name}</b><em>${a.mod}</em><button type="button" data-close="${a.id}" aria-label="Close ${a.name}">×</button></header>
+          <div class="sa-tb"><p class="sa-task">${esc(a.task)}</p>${WHY[a.s] ? `<p class="sa-why">${WHY[a.s]}</p>` : ""}${steps(a)}
+          <div class="sa-lab">${a.n} tool calls</div>${a.tools.map(t => `<div class="sa-tool">${esc(t)}</div>`).join("")}
+          ${fin ? `<div class="sa-lab">Answer</div><p class="sa-ans">${esc(a.ans)}</p>` : ""}${(sent[a.id] || []).map(() => `<p class="sa-q"></p>`).join("")}</div>
+          <footer>${fin ? `<span>Finished, cannot receive messages</span>` : `<textarea rows="1" placeholder="Message, sent through the main chat" aria-label="Message ${a.name}"></textarea><button type="button" data-send="${a.id}" aria-label="Send">↑</button>`}</footer></section>`; };
+      const says = Object.entries(sent).flatMap(([id, ms]) => ms.map(() => `<div class="sa-pass" data-to="${id}"></div>`)).join("");
+      host.querySelector(".sa-row").innerHTML = `<div class="sa-win">${strip}${drop}<div class="sa-chat"><div class="sa-me">Review the timeout change, run the tests, and find who calls the timeout.</div>
+        <p>Started three agents: a reviewer, a test runner and an explorer.</p>${says}</div><div class="sa-comp">Reply, or press / for commands</div></div>${mode === "new" ? tiles.map(tile).join("") : ""}`;
+      /* typed text goes in as text, never as HTML */
+      Object.entries(sent).forEach(([id, ms]) => { const nm = A.find(a => a.id === id).name;
+        host.querySelectorAll(`.sa-pass[data-to="${id}"]`).forEach((e, i) => { e.textContent = `→ ${nm}: ${ms[i]}`; });
+        host.querySelectorAll(`[data-tile="${id}"] .sa-q`).forEach((e, i) => { e.textContent = `${ms[i]} · queued, arrives at its next tool call`; }); });
+      host.querySelectorAll("[data-mode]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.mode === mode)));
+      host.querySelectorAll("[data-st]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.st === st.k)));
+    };
+    const send = id => { const ta = host.querySelector(`[data-tile="${id}"] textarea`), v = ta && ta.value.trim(); if (!v) return; (sent[id] = sent[id] || []).push(v); draw(); };
+    host.innerHTML = `<style>
+      .sa { width: 100%; max-width: 1140px; max-height: calc(100vh - 96px); overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; align-items: center; gap: 16px; font: 13px/1.45 Geist, system-ui, sans-serif; color: #ECEBE7; }
+      .sa-ctl { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+      .sa-ctl div { display: flex; background: #1D1C1B; border: 1px solid #33312F; border-radius: 9px; padding: 2px; }
+      .sa-ctl button { all: unset; cursor: pointer; padding: 4px 11px; border-radius: 7px; font-size: 12.5px; color: #A9A7A2; }
+      .sa-ctl button:hover { color: #ECEBE7; } .sa-ctl button[aria-pressed="true"] { background: #34312F; color: #ECEBE7; }
+      .sa-row { width: 100%; display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+      .sa-win, .sa-tile { box-sizing: border-box; height: min(440px, calc(100vh - 190px)); min-height: 320px; display: flex; flex-direction: column; background: #201F1E; border: 1px solid #393736; border-radius: 14px; overflow: hidden; }
+      .sa-win { position: relative; flex: 1 1 380px; max-width: 520px; min-width: 300px; }
+      .sa-bar { all: unset; box-sizing: border-box; flex: none; display: flex; align-items: center; gap: 10px; height: 28px; padding: 0 12px; cursor: pointer; background: #272120; border-bottom: 1px solid #3B302B; font-weight: 500; font-size: 12px; color: #A9A7A2; }
+      .sa-bar:hover { background: #2E2725; } .sa-bar span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .sa-bar.lit { background: #3A2620; border-bottom-color: #6B3A2C; color: #F3D9CF; }
+      .sa-eye { flex: none; width: 10px; height: 10px; border-radius: 2.5px; background: #6F6C68; } .sa-bar.run .sa-eye { background: #F1E3C8; } .sa-bar.lit .sa-eye { background: #E8866C; }
+      .sa-seg { flex: 1; display: flex; gap: 2px; height: 5px; } .sa-seg i { flex: 1; max-width: 18px; border-radius: 1.5px; background: #3E3B39; } .sa-seg i.done { background: #8FBF7F; } .sa-seg i.doing { background: #E0A08C; }
+      .sa-bar:has(.sa-seg) span { flex: none; }
+      .sa-chev { flex: none; width: 6px; height: 6px; border-right: 1.5px solid #8D8A85; border-bottom: 1.5px solid #8D8A85; transform: translateY(-2px) rotate(45deg); } .sa-bar[aria-expanded="true"] .sa-chev { transform: translateY(1px) rotate(225deg); }
+      .sa-list { flex: none; background: #272120; border-bottom: 1px solid #3B302B; padding: 4px; }   /* in the flow: the chat moves down, nothing is covered */
+      .sa-ag { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 8px; border-radius: 7px; cursor: pointer; }
+      .sa-ag:hover { background: #312A28; } .sa-ag.on { background: #35302E; }
+      .sa-ag b { flex: none; width: 86px; font-weight: 500; white-space: nowrap; } .sa-ag span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #B9B6B1; }
+      .sa-ag em { flex: none; font: normal 11.5px "Geist Mono", ui-monospace, monospace; color: #8D8A85; } .sa-ag em.t { width: 22px; text-align: right; }
+      .sa-ag.stuck span, .sa-ag.perm span { color: #F0B8A6; } .sa-ag.done b, .sa-ag.done span { color: #8D8A85; }
+      .sa-mk { flex: none; width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; font: normal 600 11px Geist, sans-serif; color: #8FBF7F; }
+      .sa-mk.run::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #F1E3C8; animation: saPulse 1.4s ease-in-out infinite; }
+      .sa-mk.stuck, .sa-mk.perm { background: #C9573F; color: #FFF3EE; }
+      @keyframes saPulse { 50% { opacity: .35; } } @media (prefers-reduced-motion: reduce) { .sa-mk.run::before { animation: none; } }
+      .sa-chat { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 14px; padding: 18px 22px; color: #C9C7C2; font-size: 13.5px; }
+      .sa-chat p { margin: 0; } .sa-me { align-self: flex-end; max-width: 78%; background: #2B2A29; padding: 7px 12px; border-radius: 12px; color: #ECEBE7; }
+      .sa-pass { font: 12px "Geist Mono", ui-monospace, monospace; color: #8D8A85; overflow-wrap: anywhere; }
+      .sa-comp { flex: none; margin: 0 12px 12px; padding: 12px 14px; background: #292827; border-radius: 12px; color: #8D8A85; }
+      .sa-tile { flex: 1 1 250px; max-width: 300px; min-width: 230px; }
+      .sa-tile.stuck, .sa-tile.perm { border-color: #6B3A2C; }
+      .sa-tile header { flex: none; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 6px 0 10px; border-bottom: 1px solid #33312F; }
+      .sa-tile header b { font-weight: 600; white-space: nowrap; } .sa-tile header em { flex: 1; min-width: 0; font: normal 11px "Geist Mono", ui-monospace, monospace; color: #8D8A85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .sa-tile header button { all: unset; flex: none; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; cursor: pointer; color: #8D8A85; font-size: 16px; } .sa-tile header button:hover { background: #34312F; color: #ECEBE7; }
+      .sa-tb { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; padding: 10px 12px; } .sa-tb p { margin: 0 0 8px; }
+      .sa-task { color: #C9C7C2; } .sa-why { color: #F0B8A6; } .sa-ans { color: #ECEBE7; } .sa-q { font: 12px "Geist Mono", ui-monospace, monospace; color: #8D8A85; margin-top: 8px !important; overflow-wrap: anywhere; }
+      .sa-steps { list-style: none; margin: 0 0 6px; padding: 0; } .sa-steps li { display: flex; align-items: center; gap: 8px; height: 22px; color: #8D8A85; }
+      .sa-steps li::before { content: ""; box-sizing: border-box; flex: none; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid #5A5754; }
+      .sa-steps li.done::before { background: #8FBF7F; border-color: #8FBF7F; } .sa-steps li.doing { color: #ECEBE7; } .sa-steps li.doing::before { background: #E0A08C; border-color: #E0A08C; }
+      .sa-lab { margin: 8px 0 4px; font-size: 11.5px; color: #8D8A85; }
+      .sa-tool { font: 11.5px/1.7 "Geist Mono", ui-monospace, monospace; color: #A9A7A2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .sa-tile footer { flex: none; display: flex; align-items: center; gap: 6px; margin: 0 8px 8px; padding: 6px 6px 6px 10px; background: #292827; border-radius: 10px; min-height: 24px; color: #8D8A85; font-size: 12px; }
+      .sa-tile textarea { all: unset; flex: 1; min-width: 0; height: 20px; resize: none; white-space: nowrap; overflow: hidden; font: 12.5px Geist, system-ui, sans-serif; color: #ECEBE7; caret-color: #E0A08C; } .sa-tile textarea::placeholder { color: #8D8A85; }
+      .sa-tile footer button { all: unset; flex: none; width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center; cursor: pointer; background: #B9533F; color: #F6EDE8; font-size: 13px; }
+      .sa-list.v0 { padding: 0; } .sa-tabs { display: flex; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid #3B302B; }
+      .sa-tabs button { all: unset; flex: none; display: flex; align-items: center; gap: 7px; padding: 8px 12px; cursor: pointer; font-weight: 500; font-size: 12px; color: #C9C7C2; border-bottom: 2px solid transparent; }
+      .sa-tabs button.sel { border-bottom-color: #B9533F; color: #ECEBE7; } .sa-tabs em { font: normal 11px "Geist Mono", ui-monospace, monospace; color: #8D8A85; }
+      .sa-dot { width: 7px; height: 7px; border-radius: 50%; background: #8FBF7F; } .sa-dot.off { background: #6F6C68; }
+      .sa-v0b { padding: 8px 12px 10px; } .sa-v0h { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; } .sa-v0h b { font-weight: 500; } .sa-v0h em { font: normal 11px "Geist Mono", ui-monospace, monospace; color: #A9A7A2; } .sa-v0h small { color: #8D8A85; font-size: 11.5px; }
+    </style><div class="sa"><div class="sa-ctl"><div>${[["v0", "v0"], ["new", "New"]].map(([k, n]) => `<button type="button" data-mode="${k}">${n}</button>`).join("")}</div><div>${ST.map(s => `<button type="button" data-st="${s.k}">${s.name}</button>`).join("")}</div></div><div class="sa-row"></div></div>`;
+    host.addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; const d = b.dataset;
+      if (d.mode) mode = d.mode; else if (d.st) { st = ST.find(s => s.k === d.st); tiles = st.tiles ? [...st.tiles] : tiles; list = true; }
+      else if (d.act) list = !list; else if (d.tab) sel = +d.tab; else if (d.close) tiles = tiles.filter(t => t !== d.close);
+      else if (d.ag) tiles = tiles.includes(d.ag) ? tiles.filter(t => t !== d.ag) : [...tiles, d.ag].slice(-2);   /* two open at most: a third replaces the oldest */
+      else if (d.send) return send(d.send);
+      draw(); });
+    host.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && e.target.matches("textarea")) { e.preventDefault(); send(e.target.closest("[data-tile]").dataset.tile); } });
+    draw();
+    return { key: k => { if (k === "Escape" && list) { list = false; draw(); } }, stop: () => {} };
+  };
+  PREVIEWS.unshift({ id: "agents", name: "Subagents", sub: "strip, list, open as a tile", note: "Proposal, not approved. Click the strip for the list, a line to open that agent. Still open: does an agent open as a tile, or as a View?", mount: mountAgents });
+
   const items = document.getElementById("pv-items"), stage = document.getElementById("pv-stage");
   let live = null, curP = null;
   const pick = p => {
