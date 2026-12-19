@@ -3337,9 +3337,9 @@
     const p = mSel && mSel.isConnected && own.includes(mSel) ? mSel : own.at(-1); if (!p) { say("New branch: nothing to branch from yet (no reply here)"); return; }
     selMsg(p); branchFrom(p);
   };
-  const ringDefs = (o, sd) => sd === "l" ? [
-      { k: "hist", t: () => "btw history", ic: () => RI.hist, n: () => btwFor(o === C ? null : o).length, on: () => !sideQ.hidden && !!sideQ.dataset.hv && pAt === (o === C ? null : o), go: () => C.openBtwHistory(o) },
-      { k: "art", t: () => "Views", ic: () => RI.views, n: () => o === C ? vws.filter(v => !v.branch).length + vwGone.length : 0, on: () => !lib.hidden && pAt === (o === C ? null : o), go: () => toggleLib(o) }]
+  const ringDefs = (o, sd) => sd === "l" ? [   /* the first is the top button: Views on top, btw history under it (owner 2026-12-18) */
+      { k: "art", t: () => "Views", ic: () => RI.views, n: () => o === C ? vws.filter(v => !v.branch).length + vwGone.length : 0, on: () => !lib.hidden && pAt === (o === C ? null : o), go: () => toggleLib(o) },
+      { k: "hist", t: () => "btw history", ic: () => RI.hist, n: () => btwFor(o === C ? null : o).length, on: () => !sideQ.hidden && !!sideQ.dataset.hv && pAt === (o === C ? null : o), go: () => C.openBtwHistory(o) }]
     : [{ k: "nb", t: () => "New branch", ic: () => RI.nbr, go: () => newBranchOf(o) },
       { k: "kids", t: () => kidsHid(o) ? "Show all children" : "Hide all children", ic: () => kidsHid(o) ? RI.eyeoff : RI.eye, n: () => { const k = kidsOf(o); return k.brs.length + k.vs.length; }, hot: () => kidsOf(o).brs.some(b => b.el.classList.contains("waiting")), on: () => kidsHid(o), go: () => toggleKids(o) }];
   const mkRing = (o, sd) => {
@@ -4983,9 +4983,12 @@
   { let dg = null; const ghost = document.createElement("div"); ghost.className = "vghost"; adopt(ghost);
     dMsgs.addEventListener("pointerdown", ev => { if (ev.button !== 0 || !ev.ctrlKey || !ev.target.closest) return; const m = ev.target.closest(".bubble:not(.vclone):not(.editing), .prose:not(.vclone):not(.rediting)"); if (!m || m.parentNode !== dMsgs || ev.target.closest("button, textarea, a")) return;
       ev.preventDefault(); ev.stopPropagation(); dMsgs.setPointerCapture(ev.pointerId); dg = { m, mine: m.matches(".bubble"), x: ev.clientX, y: ev.clientY, far: false }; }, true);
-    dMsgs.addEventListener("pointermove", ev => { if (!dg) return; dg.far = Math.hypot(ev.clientX - dg.x, ev.clientY - dg.y) > 24; if (ghost.parentNode !== document.body) document.body.appendChild(ghost); if (!ghost.firstChild) { ghost.innerHTML = "<i></i><span></span>"; ghost.lastChild.textContent = (dg.mine ? dg.m.dataset.text || dg.m.textContent : replyText(dg.m)).trim().slice(0, 120); ghost.classList.toggle("note", !dg.mine); }   /* a small window-shaped blob with the message in it, not a line of instructions */
+    /* owner 2026-12-18: the preview shows from the start of the drag (was after 24px); over the window it came from it is dimmed and a release there cancels, Esc cancels too */
+    docOn("keydown", ev => { if (dg && ev.key === "Escape") { ev.preventDefault(); end({ type: "cancel" }); } });
+    dMsgs.addEventListener("pointermove", ev => { if (!dg) return; dg.far = dg.far || Math.hypot(ev.clientX - dg.x, ev.clientY - dg.y) > 6; dg.home = inRect(win.getBoundingClientRect(), ev.clientX, ev.clientY); ghost.classList.toggle("dim", dg.home); if (ghost.parentNode !== document.body) document.body.appendChild(ghost); if (!ghost.firstChild) { ghost.innerHTML = "<i></i><span></span>"; ghost.lastChild.textContent = (dg.mine ? dg.m.dataset.text || dg.m.textContent : replyText(dg.m)).trim().slice(0, 120); ghost.classList.toggle("note", !dg.mine); }   /* a small window-shaped blob with the message in it, not a line of instructions */
       ghost.classList.toggle("show", dg.far); dg.m.classList.toggle("cdrag", dg.far); ghost.style.left = ev.clientX + 12 + "px"; ghost.style.top = ev.clientY + 12 + "px"; });
     const end = ev => { if (!dg) return; const d = dg; dg = null; ghost.classList.remove("show"); ghost.remove(); ghost.replaceChildren(); d.m.classList.remove("cdrag"); if (!d.far || ev.type !== "pointerup") return;
+      if (d.home) { say("dropped in the window it came from: nothing changed"); return; }
       if (d.mine) verOut(d.m); else { vwMake(); vwNewNote(replyText(d.m)); hideReply(d.m);   /* a View of its own */ say("reply moved into a note View; the line in the chat opens it again"); } };
     dMsgs.addEventListener("pointerup", end); dMsgs.addEventListener("pointercancel", end); }   /* capture: the row's own handler would read it as Retry */
   const ract = document.createElement("div"); ract.className = "mact ract";
@@ -5065,8 +5068,9 @@
   { let dg = null;   /* drag the n/N counter out */
     const ghost = document.createElement("div"); ghost.className = "vghost"; ghost.innerHTML = "<i></i><span></span>"; adopt(ghost);
     dMsgs.addEventListener("pointerdown", ev => { const n = ev.button === 0 && ev.target.closest && ev.target.closest(".batt .ba-n"); if (!n) return; const ub = n.parentNode.previousElementSibling; if (!ub || !ub._att) return; ev.preventDefault(); ev.stopPropagation(); n.setPointerCapture(ev.pointerId); dg = { n, ub, x: ev.clientX, y: ev.clientY, far: false }; ghost.lastChild.textContent = (ub.dataset.text || ub.textContent).trim().slice(0, 120); });
-    dMsgs.addEventListener("pointermove", ev => { if (!dg) return; dg.far = Math.hypot(ev.clientX - dg.x, ev.clientY - dg.y) > 24; if (ghost.parentNode !== document.body) document.body.appendChild(ghost); ghost.classList.toggle("show", dg.far); ghost.style.left = ev.clientX + 12 + "px"; ghost.style.top = ev.clientY + 12 + "px"; });
-    const end = ev => { if (!dg) return; const d = dg; dg = null; ghost.classList.remove("show"); ghost.remove(); if (d.far && ev.type === "pointerup") attOut(d.ub); };
+    dMsgs.addEventListener("pointermove", ev => { if (!dg) return; dg.far = dg.far || Math.hypot(ev.clientX - dg.x, ev.clientY - dg.y) > 6; dg.home = inRect(win.getBoundingClientRect(), ev.clientX, ev.clientY); ghost.classList.toggle("dim", dg.home); if (ghost.parentNode !== document.body) document.body.appendChild(ghost); ghost.classList.toggle("show", dg.far); ghost.style.left = ev.clientX + 12 + "px"; ghost.style.top = ev.clientY + 12 + "px"; });   /* same rule as a dragged message: shown from the start, dimmed over its own window, a release there cancels */
+    docOn("keydown", ev => { if (dg && ev.key === "Escape") { ev.preventDefault(); end({ type: "cancel" }); } });
+    const end = ev => { if (!dg) return; const d = dg; dg = null; ghost.classList.remove("show"); ghost.remove(); if (d.far && ev.type === "pointerup" && !d.home) attOut(d.ub); };
     dMsgs.addEventListener("pointerup", end); dMsgs.addEventListener("pointercancel", end); }
   /* ---- Rename: double-click a title, edit it in place. Enter (or clicking away) saves, Esc cancels, an empty name changes nothing.
      The section and its chat share ONE name (the section's tab shows it; the Chat tab edits the same one). A branch, the Views window and each card have their own. ---- */
@@ -6017,15 +6021,22 @@ seg.addEventListener('click',function(e){var b=e.target.closest('button');if(b)s
   .play .cwin .brnote button { color: #C9C7C2; text-decoration: underline dotted; text-underline-offset: 3px; font: inherit; } .play .cwin .brnote button:hover { color: #ECEBE7; }
   .play .cdrag { opacity: .45; }
   /* what follows the pointer while something is dragged out: a small window-shaped blob (a tab, then the first words), never a line of instructions */
-  .vghost { position: fixed; z-index: 99; display: none; box-sizing: border-box; width: 176px; height: 104px; padding: 22px 12px 10px; border-radius: 14px; background: rgba(38, 35, 34, .94); border: 1.5px solid rgba(224, 112, 90, .8); color: #C9C7C2; font: 11px/1.4 var(--ui, system-ui); pointer-events: none; box-shadow: 0 14px 34px rgba(0,0,0,.5); overflow: hidden; transform: rotate(-2deg); } .vghost.show { display: block; }
-  .vghost i { position: absolute; left: 0; top: 0; width: 46%; height: 12px; border-radius: 12px 0 10px 0; background: #C9503C; } .vghost.note i { background: #8D8A85; }
-  .vghost span { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+  /* owner 2026-12-18: a mini chat window (brick tab, the message as a bubble, a thin composer), no tilt and no red outline; a reply or the Views window (.note) is a mini View card with the grey file header */
+  .vghost { position: fixed; z-index: 99; display: none; box-sizing: border-box; width: 188px; height: 122px; color: #DAD9D5; font: 11px/1.4 var(--ui, system-ui); pointer-events: none; filter: drop-shadow(0 14px 22px rgba(0, 0, 0, .55)); transition: opacity .15s; } .vghost.show { display: block; }
+  .vghost.dim { opacity: .45; }   /* over the window it came from: a release here cancels */
+  .vghost::before { content: ""; position: absolute; inset: 15px 0 0 0; border: 1.5px solid #3B3634; border-radius: 0 10px 10px 10px; background: #221E1D; }
+  .vghost i { position: absolute; left: 0; top: 0; width: 44%; height: 16px; border-radius: 5px 9px 0 0; background: #B4473A; }
+  .vghost span { position: absolute; right: 10px; top: 27px; max-width: 150px; box-sizing: border-box; padding: 5px 9px 0; border-bottom: 5px solid #2B2A29;   /* a border, not padding: a clamped third line would show in the padding */ border-radius: 10px; background: #2B2A29; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .vghost::after { content: ""; position: absolute; left: 9px; right: 9px; bottom: 9px; height: 20px; border-radius: 7px; background: #2B2A29; }
+  .vghost.note i { background: #262422; width: 52%; } .vghost.note::after { display: none; }
+  .vghost.note span { left: 10px; right: 10px; top: 26px; max-width: none; padding: 0; border: 0; background: none; color: #C9C7C2; -webkit-line-clamp: 5; }
   .play .cwin-msgs > .mact:not(.ract) { transform: translateX(-28px); }   /* four buttons now: retry, edit, copy, branch */
   .play .mact [hidden] { display: none !important; }
   .play .rhid { display: none !important; }
   .play .rfold { all: unset; box-sizing: border-box; flex: none; align-self: stretch; position: relative; height: 16px; cursor: pointer; }   /* 16px to hit, 2px to see */
   .play .rfold::before { content: ""; position: absolute; left: 0; right: 0; top: 7px; height: 2px; border-radius: 2px; background: #3A3634; transition: background .15s; }
   .play .rfold:hover::before, .play .rfold:focus-visible::before { background: #8D8A85; }
+  .play .cwin-msgs > .rfold { margin: -21px 0 -8px; } .play .cwin-msgs > .bubble + .rfold { margin-top: -33px; }   /* your message has 12px of its own under it */   /* owner 2026-12-18: the line sits ~6px under the message above (the list's 20px gap is pulled in), and several hidden lines stack 7px apart; the click area stays 16px */
   .play .cwin-msgs .prose + .tgroup, .play .cwin-msgs .prose + .rfold + .tgroup { margin-top: 14px; }   /* room for the reply's action row, so it does not sit on the tool row and read as the tool row's */
   .play .cwin .rediting { align-self: stretch; padding-right: 0 !important; }   /* the padding is room for a folded tool's time + tick, which is not shown while editing */   /* the editor takes the full message width (the paragraph is only as wide as its text otherwise), so Save sits at the right edge */
   .play .redited { white-space: pre-wrap; }
