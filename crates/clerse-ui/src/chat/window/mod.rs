@@ -275,6 +275,8 @@ pub struct ThreadWindow {
     pub expanded: Option<crate::canvas::scene::Rect>,
     /// Tiled in its chat's section (`WinView::tile`).
     pub tile: bool,
+    /// The canvas is in the focus stage (`WinView::staged`).
+    pub staged: bool,
     /// Status line on the full composer's mode row (live mode): text, is-error.
     pub status: Option<(String, bool)>,
     /// UI-only composer state (model label, open popover); full composer only.
@@ -285,6 +287,8 @@ pub struct ThreadWindow {
     pub queue: Vec<String>,
     on_event: EventHandler,
     pub scroll: ScrollHandle,
+    /// The floating scrollbar beside the window (`bar`).
+    pill: bar::PillBar,
     anchors: Anchors,
     /// Streaming windows stick to the bottom until the user scrolls them.
     pub follow_tail: bool,
@@ -409,6 +413,10 @@ impl ThreadWindow {
             self.expanded = v.expanded;
             changed = true;
         }
+        if self.staged != v.staged {
+            self.staged = v.staged;
+            changed = true;
+        }
         if self.tile != v.tile {
             self.tile = v.tile;
             changed = true;
@@ -511,12 +519,14 @@ impl ThreadWindow {
             closed: vec![],
             expanded: None,
             tile: false,
+            staged: false,
             status: None,
             composer_ui: None,
             turn_times: vec![],
             queue: vec![],
             on_event,
             scroll: ScrollHandle::new(),
+            pill: Default::default(),
             anchors,
             follow_tail,
             laid_out_zoom: 0.,
@@ -648,8 +658,12 @@ fn diff_lines(v: &[crate::canvas::scene::DiffLine]) -> Vec<ui::DiffLine> {
                 DiffKind::Added => ui::DiffKind::Added,
                 DiffKind::Removed => ui::DiffKind::Removed,
                 DiffKind::Context => ui::DiffKind::Context,
+                DiffKind::Gap => ui::DiffKind::Gap,
             };
-            ui::diff_line(l.number, l.text.clone(), k)
+            ui::DiffLine {
+                new_n: l.new_number,
+                ..ui::diff_line(l.number, l.text.clone(), k)
+            }
         })
         .collect()
 }
@@ -707,6 +721,7 @@ fn item_gap(big: bool) -> f32 {
 
 mod about;
 mod actions;
+mod bar;
 mod body;
 mod draw;
 mod note;

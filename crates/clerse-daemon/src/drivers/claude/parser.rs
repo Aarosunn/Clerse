@@ -1,9 +1,10 @@
 //! Parsing `claude`'s stream-json stdout into `CliEvent`s. Defensive: unknown types are ignored.
 
-use clerse_protocol::UsageWindow;
+use clerse_protocol::{PatchHunk, UsageWindow};
 use serde_json::Value;
 
 const MAX_TOOL_RESULT_BYTES: usize = 4096;
+const MAX_PATCH_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, PartialEq)]
 pub enum CliEvent {
@@ -42,6 +43,8 @@ pub enum CliEvent {
         tool_use_id: String,
         content: String,
         is_error: bool,
+        /// The line's `tool_use_result.structuredPatch` (Edit, Write).
+        patch: Vec<PatchHunk>,
     },
     CanUseTool(AskLine),
     /// The CLI's answer to a control request WE sent (`response` is `None` for `subtype: "error"`).
@@ -365,6 +368,7 @@ pub fn parse_line(line: &str) -> Vec<CliEvent> {
                         tool_use_id,
                         content: tool_result_text(&block["content"]),
                         is_error: block["is_error"].as_bool().unwrap_or(false),
+                        patch: patch_hunks(&v["tool_use_result"]["structuredPatch"]),
                     });
                 }
             }
@@ -570,6 +574,30 @@ fn parse_rate_limit(info: &Value) -> Vec<(String, UsageWindow)> {
 }
 
 /// `tool_result.content` is a string or an array of blocks; keep the text, note anything else.
+fn patch_hunks(patch: &Value) -> Vec<PatchHunk> {
+    let number = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok());
+    let mut bytes = 0;
+    let hunks: Option<Vec<PatchHunk>> = (patch.as_array().into_iter().flatten())
+        .map(|h| {
+            let lines = h["lines"]
+                .as_array()?
+                .iter()
+                .map(|l| l.as_str().map(str::to_owned))
+                .collect::<Option<Vec<_>>>()?;
+            bytes += lines.iter().map(String::len).sum::<usize>();
+            Some(PatchHunk {
+                old_start: number(&h["oldStart"])?,
+                new_start: number(&h["newStart"])?,
+                lines,
+            })
+        })
+        .collect();
+    // Half a patch would show wrong gaps: all of it, or none.
+    hunks
+        .filter(|_| bytes <= MAX_PATCH_BYTES)
+        .unwrap_or_default()
+}
+
 fn tool_result_text(content: &Value) -> String {
     let full = match content {
         Value::String(s) => s.clone(),
@@ -678,6 +706,38 @@ mod tests {
                 request_id: "r".into()
             }]
         );
+    }
+
+    /// The shape of an Edit's `tool_use_result` (CLI 2.1.339; the recorded fixtures hold only the
+    /// empty patch of a new file).
+    #[test]
+    fn an_edits_structured_patch_rides_its_tool_result() {
+        let line = |patch: Value| {
+            let v = json!({"type":"user","parent_tool_use_id":null,
+                "message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"ok"}]},
+                "tool_use_result":{"filePath":"a.rs","structuredPatch":patch}});
+            match parse_line(&v.to_string()).pop() {
+                Some(CliEvent::ToolResult { patch, .. }) => patch,
+                other => panic!("{other:?}"),
+            }
+        };
+        let hunk =
+            json!({"oldStart":41,"oldLines":2,"newStart":43,"newLines":2,"lines":[" a","-b","+c"]});
+        assert_eq!(
+            line(json!([hunk])),
+            vec![PatchHunk {
+                old_start: 41,
+                new_start: 43,
+                lines: vec![" a".into(), "-b".into(), "+c".into()],
+            }]
+        );
+        assert!(line(json!([])).is_empty());
+        assert!(
+            line(json!([{"oldStart":1}])).is_empty(),
+            "a shape we do not know"
+        );
+        let huge = json!([{"oldStart":1,"newStart":1,"lines":["+".repeat(MAX_PATCH_BYTES + 1)]}]);
+        assert!(line(huge).is_empty());
     }
 
     #[test]
@@ -805,6 +865,7 @@ mod tests {
                     tool_use_id: "toolu_1".into(),
                     content: "done".into(),
                     is_error: false,
+                    patch: vec![],
                 },
                 CliEvent::SubagentResult(SubagentResultLine {
                     tool_use_id: "toolu_1".into(),

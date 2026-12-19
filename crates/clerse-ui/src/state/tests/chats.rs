@@ -1084,3 +1084,46 @@ fn reply_hide_and_display_edit_call_daemon_and_undo() {
         }]
     );
 }
+
+/// Project 1 with two chats, rooted at nodes 1 and 10, and an empty saved layout.
+fn two_chats() -> Model {
+    let mut m = model();
+    let nodes = vec![
+        node(1, None, Role::User),
+        node(2, Some(1), Role::Assistant),
+        node(10, None, Role::User),
+        node(11, Some(10), Role::Assistant),
+    ];
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    m.layout = Some(CanvasLayout {
+        camera: None,
+        windows: vec![],
+        sections: vec![],
+    });
+    m
+}
+
+#[test]
+fn only_the_other_chats_windows_recede_to_clay() {
+    let mut m = two_chats();
+    m.select(Some(11));
+    let d = crate::derive::derive(&m, &Default::default(), 0);
+    let clay: Vec<_> = d.scene.windows.iter().map(|w| (w.id, w.clay)).collect();
+    assert_eq!(clay, [(1, true), (10, false)]);
+}
+
+/// C11: a canvas undo or redo whose target is gone says so by name and drops the step.
+#[test]
+fn a_canvas_step_whose_target_is_gone_says_so() {
+    let mut m = two_chats();
+    let call = Call::ChatCanvas {
+        node_id: 1,
+        off_canvas: false,
+    };
+    m.act("close chat a", vec![call.clone()], vec![call.clone()]);
+    m.undo();
+    m.on_response(&call, Err(RpcError::new(ErrorCode::NotFound, "no node 1")));
+    assert_eq!(m.status, "cannot undo \"close chat a\": it is gone");
+    m.undo();
+    assert_eq!(m.status, "nothing to undo");
+}

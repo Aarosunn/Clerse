@@ -248,7 +248,7 @@ fn paint_lines(
             LinkKind::Branch => (LINE_BRANCH_WIDTH, LINE_BRANCH),
         };
         let c = if j.dim {
-            color(c).opacity(DIM_LINE_OPACITY)
+            color(c).opacity(STAGE_OPACITY)
         } else {
             color(c)
         };
@@ -397,6 +397,8 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
     } = world;
     let visible = camera.visible(screen);
 
+    // The focus stage fades every section box with its Views window (UX `.focus-stage .psection`).
+    let stage = if scene.focus { STAGE_OPACITY } else { 1. };
     let sections = scene.sections.iter().map(|s| match &s.tiled {
         // A chat's section: its outline and folder tab, its edges and gutters (canvas::drag).
         // While it glides it is drawn where the glide is, without its gutters.
@@ -412,9 +414,18 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                 .collect();
             let (id, on) = (s.id, on_section.clone());
             at(rect)
+                .opacity(stage)
                 .child(
                     ui::section_frame(s.label.clone(), t.state, (rect.w, rect.h))
                         .gutters(gutters)
+                        .map(|f| {
+                            let renamed =
+                                (views.section_field).take_if(|(chat, ..)| *chat == t.chat);
+                            match renamed {
+                                Some((_, field, width)) => f.title_field(field, width),
+                                None => f,
+                            }
+                        })
                         .folded(t.folded)
                         .on_down(move |hit, e, w, cx| on(id, hit, e, w, cx)),
                 )
@@ -432,6 +443,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                 ..s.rect
             };
             at(r)
+                .opacity(stage)
                 .child(
                     ui::section_with_detail(
                         &s.label,

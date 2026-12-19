@@ -1405,6 +1405,7 @@ fn folded(
         folded: true,
         stack: None,
         dimmed: false,
+        clay: false,
         scroll_end: false,
         picked: false,
         linked: false,
@@ -1418,6 +1419,7 @@ fn folded(
 
 fn dl(number: u32, text: &str, kind: DiffKind) -> DiffLine {
     DiffLine {
+        new_number: None,
         number,
         text: text.into(),
         kind,
@@ -1533,6 +1535,7 @@ fn win(
         folded: false,
         stack: None,
         dimmed: false,
+        clay: false,
         scroll_end: false,
         picked: false,
         linked: false,

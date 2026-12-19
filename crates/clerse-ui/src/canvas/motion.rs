@@ -417,6 +417,7 @@ mod tests {
             label_inset: 0.,
             rect: frame,
             tiled: Some(Tiled {
+                chat: 1,
                 state: SectionState::Idle,
                 gutters: vec![],
                 views: None,

@@ -16,7 +16,7 @@
 //! or it is pushed: until then every frame settles the same stored layout, so a tile that closes
 //! and opens again is back exactly where it was.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::hash::Hash;
 
 use clerse_protocol::{
@@ -24,8 +24,10 @@ use clerse_protocol::{
     TileTree,
 };
 
+use crate::canvas::layout;
 use crate::canvas::relax::{self, ChatSection, Mover};
 use crate::canvas::scene::{Rect, SectionId, WinId};
+use crate::derive::NO_CHAT;
 
 /// Between tiles (`TG`), and between the tiles and the section's edges (`TPAD`).
 pub const GAP: f64 = 14.;
@@ -886,6 +888,36 @@ pub fn refitted(was: &[Drawn], now: &Drawn) -> Option<Rect> {
     (!before.same_tiles(now)).then(|| now.frame())
 }
 
+/// The box of the selected chat's section `now` when the chats on the canvas changed (one was
+/// made, reopened or closed: UX page `fitChat(C, true)`), so the camera can show it at the zoom
+/// the user holds. `None` for the same chats, and while no real chat was drawn before (opening a
+/// canvas keeps its saved camera).
+pub fn chats_changed(was: &[Drawn], all: &[Drawn], now: &Drawn) -> Option<Rect> {
+    let roots = |d: &[Drawn]| -> BTreeSet<NodeId> {
+        (d.iter().map(|s| s.layout.root))
+            .filter(|&r| r != NO_CHAT)
+            .collect()
+    };
+    let (before, after) = (roots(was), roots(all));
+    let closed = !before.is_subset(&after);
+    let opened = !before.contains(&now.layout.root);
+    (!before.is_empty() && (closed || opened)).then(|| now.frame())
+}
+
+/// Where a newly made chat's section `new` goes: `GAP_BELOW` under the lowest of `others` (the
+/// other chats' sections, closed ones too), at their left edge (UX page `placeBelow`). It is
+/// placed once and stored; `None` with no other chat.
+pub fn below(new: &SectionLayout, others: &[SectionLayout]) -> Option<SectionLayout> {
+    let frames = || others.iter().filter(|s| s.root != new.root).map(frame);
+    let x = frames().map(|r| r.x).reduce(f32::min)?;
+    let bottom = frames().map(|r| r.y + r.h).reduce(f32::max)?;
+    Some(SectionLayout {
+        x: f64::from(x),
+        y: f64::from(layout::next_top(bottom)),
+        ..new.clone()
+    })
+}
+
 /// A section's box: its tab and a strip while it is folded (`SFOLD_H`; its stored height is the
 /// one it unfolds to).
 pub fn frame(s: &SectionLayout) -> Rect {
@@ -1415,5 +1447,42 @@ mod tests {
                 assert!((right + 14. - r.frame.x - r.frame.w).abs() < 0.01, "{at}");
             }
         }
+    }
+
+    #[test]
+    fn a_chat_made_or_closed_is_shown_at_the_held_zoom_but_opening_a_canvas_is_not() {
+        let drawn = |root: NodeId| Drawn {
+            id: 1,
+            layout: home().layout(root, (368., 112.)),
+            home: home(),
+            open: open(&[], false),
+            views: vec![],
+        };
+        let (a, b) = (drawn(ROOT), drawn(10));
+        let both = [a.clone(), b.clone()];
+        let one = [a.clone()];
+        // Made or reopened.
+        assert_eq!(chats_changed(&one, &both, &b), Some(b.frame()));
+        // Closed: the chat now selected is shown.
+        assert_eq!(chats_changed(&both, &one, &a), Some(a.frame()));
+        assert_eq!(chats_changed(&both, &both, &a), None);
+        // The canvas being opened, or the empty project's first chat.
+        assert_eq!(chats_changed(&[], &one, &a), None);
+        assert_eq!(chats_changed(&[drawn(NO_CHAT)], &one, &a), None);
+    }
+
+    #[test]
+    fn a_new_chat_is_placed_120_under_the_lowest_one_at_the_left_edge() {
+        let at = |root, x: f64, y: f64| SectionLayout {
+            x,
+            y,
+            h: 400.,
+            ..home().layout(root, (0., 0.))
+        };
+        let new = at(9, 0., 0.);
+        let others = [at(1, 900., 500.), at(2, 300., 100.), new.clone()];
+        let got = below(&new, &others).unwrap();
+        assert_eq!((got.x, got.y), (300., 1020.));
+        assert_eq!(below(&new, std::slice::from_ref(&new)), None);
     }
 }

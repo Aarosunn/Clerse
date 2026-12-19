@@ -218,6 +218,7 @@ mod tests {
             folded,
             stack: None,
             dimmed: false,
+            clay: false,
             scroll_end: false,
             picked: false,
             linked: false,

@@ -8,7 +8,7 @@ impl Render for ThreadWindow {
     /// instant. Opacity only: a rise would move the line anchors under the lines.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let key = format!("appear-{}-{}", self.win.id, self.win.folded);
-        let rest = if self.win.dimmed { DIM_OPACITY } else { 1. };
+        let rest = self.rest_opacity();
         let el = self.draw(window, cx);
         clerse_theme::motion::animate(
             el,
@@ -20,6 +20,16 @@ impl Render for ThreadWindow {
 }
 
 impl ThreadWindow {
+    /// How strongly the window is drawn: faint outside the focus stage's window, half while its
+    /// chat is dragged by the tab.
+    pub(super) fn rest_opacity(&self) -> f32 {
+        match (self.win.dimmed, self.staged) {
+            (false, _) => 1.,
+            (true, true) => STAGE_OPACITY,
+            (true, false) => DIM_OPACITY,
+        }
+    }
+
     pub(super) fn draw(
         &mut self,
         window: &mut Window,
@@ -55,8 +65,6 @@ impl ThreadWindow {
         if self.follow_tail {
             self.scroll.scroll_to_bottom();
         }
-        let max = self.scroll.max_offset().height;
-
         if !cx.has_active_drag() && self.dropping {
             self.dropping = false;
         }
@@ -66,7 +74,7 @@ impl ThreadWindow {
             .debug_selector(move || format!("win-{id}"))
             .size_full()
             .relative()
-            .when(self.win.dimmed, |d| d.opacity(DIM_OPACITY))
+            .opacity(self.rest_opacity())
             .when(is_thread, |d| {
                 d.on_drag_move::<gpui::ExternalPaths>(cx.listener(
                     |t, e: &gpui::DragMoveEvent<gpui::ExternalPaths>, _, cx| {
@@ -97,12 +105,13 @@ impl ThreadWindow {
             .on_mouse_down(MouseButton::Left, self.emit_down(WinEvent::Select(id)));
 
         // The window's content scale nests inside the canvas zoom (rem override).
-        let scaled = |e: AnyElement| -> AnyElement {
-            if self.win.scale == 1. {
+        let win_scale = self.win.scale;
+        let scaled = move |e: AnyElement| -> AnyElement {
+            if win_scale == 1. {
                 e
             } else {
                 ZoomScope {
-                    scale: self.win.scale,
+                    scale: win_scale,
                     child: Some(e),
                 }
                 .into_any_element()
@@ -177,11 +186,6 @@ impl ThreadWindow {
             return outer.child(scaled(stack.into_any_element()));
         }
 
-        let tab_h = if self.selected {
-            TAB_SELECTED
-        } else {
-            TAB_WINDOW
-        };
         // A chat's arrows put it in full screen and back (C12); a branch has no such control in
         // the artifact, so its glyph keeps the focus stage.
         let arrows = if w.chat {
@@ -193,6 +197,7 @@ impl ThreadWindow {
             .id(("frame", id as usize))
             .expanded(self.expanded.is_some())
             .tile(self.tile)
+            .clay(w.clay)
             .on_minimize(self.emit_click(WinEvent::Park(id)))
             .on_maximize(self.emit_click(arrows))
             // A double click on the tab = z (the first click already selected the window).
@@ -290,18 +295,6 @@ impl ThreadWindow {
         if let Some(t) = &w.turn_time {
             frame = frame.time(t.clone());
         }
-        // Scrollbar thumb from the scroll handle (one frame late; fine for a thumb), as fractions
-        // of the body under the tab: the scroll viewport's share of it, inset 6 px at each end.
-        let b = f32::from(self.scroll.bounds().size.height);
-        let rect = self.rect();
-        let body_px = rect.h * zoom - tab_h * k;
-        if max > px(0.) && b > 0. && body_px > 0. {
-            let content = b + f32::from(max);
-            let inset = 6. * k / body_px;
-            let r = (b / body_px - 2. * inset).max(0.);
-            let off = -f32::from(self.scroll.offset().y);
-            frame = frame.scrolled(inset + r * off / content, r * b / content);
-        }
         let body = if w.kind == WinKind::Thread {
             body
         } else {
@@ -319,6 +312,7 @@ impl ThreadWindow {
                 })
                 .into_any_element()
         };
+        let rect = self.rect();
         // A free View's resize handles over its frame (their strips reach 5 px past the edges). A
         // press starts a resize, a double-click resets. Tiles have none: their section's edges and
         // gutters size them.
@@ -340,7 +334,14 @@ impl ThreadWindow {
             .into_iter()
             .map(move |(z, h)| h.debug_selector(move || format!("resize-{id}-{z:?}")))
         });
+        let (bar, follow) = self
+            .pill_bar(rect.h / win_scale, zoom * win_scale, window, cx)
+            .unzip();
+        if let Some(bar) = bar {
+            frame = frame.floating_scroll_v(bar);
+        }
         outer
+            .children(follow)
             .child(scaled(frame.child(body).into_any_element()))
             .children(handles.into_iter().flatten())
             .children(self.agents())

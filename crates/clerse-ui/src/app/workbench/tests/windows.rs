@@ -170,12 +170,14 @@ fn a_turn_status_shows_only_in_its_own_window(cx: &mut TestAppContext) {
 fn the_x_closes_a_chat_and_the_bin_deletes_a_branch_and_u_takes_them_back(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     // M7: closing a chat requires 2+ open chats on the canvas.
-    wb.update(cx, |t, _| {
+    wb.update(cx, |t, cx| {
         let l = t.live_mut().unwrap();
         l.model.apply(Event::NodeCreated {
             node: node(20, None, Role::User),
         });
         l.dirty = true;
+        // Drawn before the close, as an event from the daemon is.
+        cx.notify();
     });
     cx.run_until_parked();
     let chat = wb.read_with(cx, |t, _| t.scene.selected.unwrap());

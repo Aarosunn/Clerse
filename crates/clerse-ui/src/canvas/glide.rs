@@ -50,17 +50,24 @@ impl Workbench {
         }
     }
 
-    /// A tile came or went in the selected chat's section (`section_fit`): the camera glides to
-    /// show the whole section in canvas `c` (UX page `camFit`), so it stays on screen. Not in
-    /// full screen, where the camera stays where the expand put it.
+    /// The selected chat's section is to be shown whole (`section_fit`): a tile came or went in
+    /// it, or a chat was made, reopened or closed, which keeps a zoom of 0.7 or more. The camera
+    /// glides there in canvas `c` (UX page `camFit`). Not in full screen, where the camera stays
+    /// where the expand put it.
     pub(crate) fn fit_section(&mut self, c: Rect, cx: &mut Context<Self>) {
-        let Some(frame) = self.section_fit.take() else {
+        let Some((frame, keep)) = self.section_fit.take() else {
             return;
         };
         if !self.on_canvas() || self.scene.is_expanded() || self.win_hold.is_some() {
             return;
         }
-        let (pan, zoom) = camera::cam_fit(camera::chat_fit_box(frame), c);
+        let around = camera::chat_fit_box(frame);
+        let (pan, zoom) = if keep {
+            let held = self.glide.map_or(self.camera.zoom, |g| g.to.1);
+            camera::cam_fit_keep(around, c, held)
+        } else {
+            camera::cam_fit(around, c)
+        };
         let ratio = zoom / self.camera.zoom;
         self.glide_to(pan, zoom, camera::CAM_FIT_MS);
         if self.glide.is_none() {

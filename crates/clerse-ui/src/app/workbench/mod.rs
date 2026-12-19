@@ -79,6 +79,8 @@ const ADD_ROWS: [ui::DrawerRow; 2] = [
 /// An open rename field: the rules (`Rename`), the text input, and the blur watch that saves it.
 pub(crate) struct RenameField {
     pub(crate) r: Rename,
+    /// The chat whose section tab holds the field; `None`: it is in its window.
+    pub(crate) section: Option<NodeId>,
     pub(crate) key: crate::derive::TitleKey,
     pub(crate) input: Entity<TextInput>,
     _subs: [gpui::Subscription; 2],
@@ -190,7 +192,7 @@ pub struct Workbench {
     pub(crate) glide: Option<Glide>,
     /// The selected chat's section whose tiles came or went: the camera fits it on the next
     /// frame (UX page `camFit` after a refit), when the canvas size is known.
-    pub(crate) section_fit: Option<Rect>,
+    pub(crate) section_fit: Option<(Rect, bool)>,
     /// Sections whose tiles move by themselves, and a lifted chat (`canvas::motion`).
     pub(crate) motion: crate::canvas::motion::Motion,
     /// The cursor's dot stream on the canvas grid (`stream`); empty and idle at rest.

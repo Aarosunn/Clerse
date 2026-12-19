@@ -281,6 +281,7 @@ pub fn perm_preview(p: &crate::canvas::scene::PermissionCard) -> Option<AnyEleme
                 K::Added => ui::DiffKind::Added,
                 K::Removed => ui::DiffKind::Removed,
                 K::Context => ui::DiffKind::Context,
+                K::Gap => ui::DiffKind::Gap,
             };
             ui::diff_line(l.number, l.text.clone(), kind)
         });

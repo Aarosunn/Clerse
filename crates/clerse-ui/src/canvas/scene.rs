@@ -114,6 +114,8 @@ pub struct Section {
 /// What a chat's section shows besides its windows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tiled {
+    /// The chat's root node.
+    pub chat: clerse_protocol::NodeId,
     pub state: clerse_theme::components::SectionState,
     /// The room between its tiles, each a handle.
     pub gutters: Vec<crate::canvas::section::Gutter>,
@@ -156,6 +158,8 @@ pub struct Win {
     pub stack: Option<StackId>,
     /// Drawn faded (focus stage: everything except the centred window).
     pub dimmed: bool,
+    /// A window of a chat other than the selected one: recoloured to clay.
+    pub clay: bool,
     /// The body starts scrolled to its end (a thread shown mid-conversation).
     pub scroll_end: bool,
     /// The selected View (the one clicked last): its tab is drawn a step lighter. The chat
@@ -419,6 +423,8 @@ impl From<std::sync::Arc<[u8]>> for ImageBytes {
 #[derive(Debug, Clone, PartialEq)]
 pub struct DiffLine {
     pub number: u32,
+    /// A context line's number in the new file, where it differs from `number` (the old one).
+    pub new_number: Option<u32>,
     pub text: String,
     pub kind: DiffKind,
 }
@@ -455,6 +461,8 @@ pub enum DiffKind {
     Added,
     Removed,
     Context,
+    /// The "n unchanged lines" row between two hunks; only `text` is shown.
+    Gap,
 }
 
 /// One entry in a thread.

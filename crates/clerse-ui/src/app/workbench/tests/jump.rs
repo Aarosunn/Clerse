@@ -14,6 +14,7 @@ fn said(id: NodeId, parent: Option<NodeId>, role: Role, text: &str) -> clerse_pr
 
 fn edit(path: &str, n: usize) -> ToolCall {
     ToolCall {
+        patch: vec![],
         id: format!("t{n}"),
         name: "Edit".into(),
         input: json!({"file_path": path, "old_string": "a", "new_string": "b"}),

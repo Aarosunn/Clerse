@@ -438,6 +438,12 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     let mut view_rect: Vec<Option<(Rect, Option<SectionId>)>> = vec![None; views.len()];
     let mut top = layout::FLOW_Y;
     let mut widest = 0f32;
+    let chat_of: HashMap<WinId, NodeId> = (chats.iter().zip(&chat_w))
+        .flat_map(|((root, ..), (main, branches))| {
+            (main.iter().chain(branches)).map(|w| (w.id, *root))
+        })
+        .chain((views.iter()).map(|(v, ci)| (viewer::view_win(v.id), chats[*ci].0)))
+        .collect();
     for (ci, ((root, _, branches), (main, bw))) in chats.iter().zip(chat_w).enumerate() {
         let own: Vec<usize> = (0..views.len()).filter(|&i| views[i].1 == ci).collect();
         let flow = (layout::FLOW_X, top);
@@ -552,6 +558,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             label_inset: 0.,
             rect: solved.frame,
             tiled: Some(Tiled {
+                chat: *root,
                 state: section_state(&main, &bw),
                 gutters: solved.gutters.clone(),
                 views: views_win,
@@ -724,6 +731,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             folded: false,
             stack: None,
             dimmed: false,
+            clay: false,
             scroll_end: false,
             picked: false,
             linked: false,
@@ -814,6 +822,12 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             .filter(|(_, v)| **v == s)
             .map(|(k, _)| *k)
             .min_by_key(|k| k.1);
+    }
+    // The other chats' windows recede to clay (UX page `.dim`).
+    if let Some(chat) = selected_win.and_then(|w| chat_of.get(&w)) {
+        for w in &mut d.scene.windows {
+            w.clay = chat_of.get(&w.id).is_some_and(|c| c != chat);
+        }
     }
     d.scene.focus = ui.focus && selected_win.is_some();
     if d.scene.focus {

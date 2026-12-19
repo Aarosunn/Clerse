@@ -65,6 +65,7 @@ mod tests {
             folded: false,
             stack: None,
             dimmed: false,
+            clay: false,
             scroll_end: false,
             picked: false,
             linked: false,

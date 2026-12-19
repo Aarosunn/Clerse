@@ -438,6 +438,7 @@ fn tool_events_attach_to_the_node() {
         started_at: None,
     });
     m.apply(Event::ToolResult {
+        patch: vec![],
         node_id: 2,
         tool_use_id: "t1".into(),
         content: "ok".into(),
