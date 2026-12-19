@@ -76,6 +76,21 @@ stream_prompt() { if [ -n "$real" ]; then echo "Count from 1 to 150, one number 
 msg() { if [ -n "$real" ]; then echo "Say only: ok$1"; else echo "msg$1"; fi; }
 
 # ---------------------------------------------------------------- helpers
+# ui_idle [seconds]: the app's CPU stays under 40 % for two seconds running (a quiet app with the motion on spends 3 to 15 %, an app
+# working through a long chat or a stream 100 %), so what is typed or pressed now is read at once, not behind a backlog.
+ui_idle() {
+  local end t0 t1 hz quiet=0
+  hz=$(getconf CLK_TCK)
+  end=$(($(date +%s) + ${1:-30}))
+  while [ "$(date +%s)" -lt "$end" ]; do
+    t0=$(awk '{ print $14 + $15 }' "/proc/$live_ui_pid/stat" 2>/dev/null) || return 1
+    sleep 1
+    t1=$(awk '{ print $14 + $15 }' "/proc/$live_ui_pid/stat" 2>/dev/null) || return 1
+    if [ $(((t1 - t0) * 100 / hz)) -lt 40 ]; then quiet=$((quiet + 1)); else quiet=0; fi
+    [ "$quiet" -ge 2 ] && return 0
+  done
+  return 1
+}
 # find_tab: TX TY = a point on the chat's folder tab, wherever the window stands: 35 right of and 26 above the
 # corner of its head (the head's brick). The strip right of the tab is bare canvas: a press there pans.
 # Two looks in a row must agree: a window still gliding to its place is not where the press will be.
@@ -530,22 +545,6 @@ recover() { # a dead app or daemon: start it again so later cases run
     [ -n "$live_daemon_pid" ] && kill -0 "$live_daemon_pid" 2>/dev/null || live_start_daemon || true
     [ -n "$live_ui_pid" ] && kill -0 "$live_ui_pid" 2>/dev/null || { : >"$live_work/ui.pid"; live_launch_ui || true; }
   fi
-}
-# ui_idle [seconds]: the app's CPU stays under 40 % for two seconds running (a quiet app with the motion on spends 3 to 15 %, an app
-# working through a long chat or a stream 100 %), so keys typed now are read at once. A key a busy app has not read when wtype's
-# virtual keyboard goes away is lost.
-ui_idle() {
-  local end t0 t1 hz quiet=0
-  hz=$(getconf CLK_TCK)
-  end=$(($(date +%s) + ${1:-30}))
-  while [ "$(date +%s)" -lt "$end" ]; do
-    t0=$(awk '{ print $14 + $15 }' "/proc/$live_ui_pid/stat" 2>/dev/null) || return 1
-    sleep 1
-    t1=$(awk '{ print $14 + $15 }' "/proc/$live_ui_pid/stat" 2>/dev/null) || return 1
-    if [ $(((t1 - t0) * 100 / hz)) -lt 40 ]; then quiet=$((quiet + 1)); else quiet=0; fi
-    [ "$quiet" -ge 2 ] && return 0
-  done
-  return 1
 }
 run_case() {
   local name=$1 fn=c_$1 rc shot="break/$1-$round.png" lost why
