@@ -78,6 +78,7 @@ row() {
 # run in the headless sway (a pointer press lost, a layout save that did not appear), so a FAIL from it
 # would say nothing about the app. Recorded NOT-AUTOMATED with the reason unless LIVE_INCLUDE_UNRELIABLE=1.
 unreliable() {
+  if declare -F "row_$1" >/dev/null; then row "$1" "$2"; return; fi # a step in live-rows.d/ replaces the unreliable one
   if [ -n "${LIVE_INCLUDE_UNRELIABLE:-}" ]; then row "$1" "$2"; else na "$1" "step $2 exists but was not reliable in the proof runs: $3"; fi
 }
 # na <id> <reason>
@@ -510,6 +511,7 @@ s_S31() { opens_and_closes pc 32 958; }
 # the canvas opened from the Hub). Keys that miss the composer pan the canvas and earlier rows move windows;
 # a group of rows that clicks fixed spots starts from here.
 reset_view() {
+  [ -z "${only_b:-}" ] || return 0 # only batch B's rows run: they prepare their own world
   q canvas.set '{"project_id":1,"layout":{"camera":{"x":-102.4444580078125,"y":-11.333333015441896,"zoom":0.8999999761581421},"windows":[]}}' >/dev/null
   live_stop_ui
   live_launch_ui || return 1
