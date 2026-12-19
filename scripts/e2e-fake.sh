@@ -768,19 +768,20 @@ shot agents                                       # chat 2 with its subagent str
 # place with the pill "2/2" under the message and no window opens for the old attempt (shot); the
 # pill's ‹ shows the first attempt and its answer again (shot), and sends nothing. (Pointer spots
 # are the message, its retry button and the pill's ‹ in the tidied shot's camera, whose fit takes in
-# chat 2's subagent strip: 13 px x 0.806 = 10.5 px lower than a fit without it.)
+# chat 2's subagent strip: 13 px x 0.806 = 10.5 px lower than a fit without it. The list stands on its
+# bottom edge, so each tool line after reply text, with its 14 px of room, lifts what is above it by 11 px.)
 agents_id=$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "user" and .content.text == "agents")][0].id')
 resent_once() { q node.list '{"project_id":1}' | jq -e --argjson a "$agents_id" '[.[] | select(.content.resend_of == $a)] | length == 1' >/dev/null; }
-pointer_move 1193 719                             # the "agents" message (chat 2 full screen)
+pointer_move 1193 709                             # the "agents" message (chat 2 full screen)
 sleep 0.8
 shot retry-hover                                  # retry / edit / copy under the message
-pointer_click 1148 748                            # retry, the first of the four
-until_ok 15 resent_once || fail "attempts: retry did not resend \"agents\" (retry at 1148,748?); nodes: $(nodes)"
+pointer_click 1148 737                            # retry, the first of the four
+until_ok 15 resent_once || fail "attempts: retry did not resend \"agents\" (retry at 1148,737?); nodes: $(nodes)"
 until_ok 30 last_reply_done || fail "attempts: the new attempt's answer did not finish; nodes: $(nodes)"
 sleep 2
 shot retried                                      # the same window, the pill "2/2" under "agents", no new window
 count=$(q node.list '{"project_id":1}' | jq length)
-pointer_click 454 720                             # the pill's ‹, left of the "agents" bubble (M18)
+pointer_click 454 709                             # the pill's ‹, left of the "agents" bubble (M18)
 sleep 1
 park
 sleep 0.5
@@ -791,12 +792,12 @@ shot first-attempt                                # "1/2": the first attempt's a
 # text is kept (the window collapses it to a line; the shot shows that).
 hidden_replies() { q node.list '{"project_id":1}' | jq -c '[.[] | select(.role == "assistant" and .content.hidden == true) | .content.text[0:11]]'; }
 hide_click() {
-  pointer_move 700 285; sleep 0.8; pointer_glide 500 600; pointer_glide 454 639; sleep 0.5
+  pointer_move 700 263; sleep 0.8; pointer_glide 500 579; pointer_glide 454 617; sleep 0.5
   [ "$1" = 1 ] && shot reply-hover               # copy / hide / edit under the reply's text
-  pointer_click 454 641; settle
+  pointer_click 454 619; settle
 }
 reply_hidden() { [ "$(hidden_replies)" = '["All 3 tasks"]' ]; }
-gesture_until reply_hidden hide_click || fail "hide: the reply's hide button did not mark it hidden (buttons not at 454,641?); hidden: $(hidden_replies)"
+gesture_until reply_hidden hide_click || fail "hide: the reply's hide button did not mark it hidden (buttons not at 454,619?); hidden: $(hidden_replies)"
 sleep 1; settle
 shot reply-hidden                                 # the reply is one line now
 no_hidden() { [ "$(hidden_replies)" = '[]' ]; }
