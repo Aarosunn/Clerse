@@ -34,6 +34,7 @@ use crate::canvas::scene::{Body, Composer, Item, Rect, Scene, WinId};
 use crate::canvas::select::{drawn_rects, message_order, select_window, window_views};
 use crate::chat::input::{HistoryStep, Submitted, TextInput};
 use crate::chat::live::{self, Live, Splash, SplashPhase, unix_ms};
+use crate::chat::note_editor::{NoteEditor, PasteImage, chat_box};
 use crate::chat::stream::Stream;
 use crate::chat::window::{Anchor, Anchors, EventHandler, ThreadWindow, WinEvent};
 use crate::derive::{EMPTY_WIN, derive};
@@ -102,7 +103,7 @@ pub struct Workbench {
     pub camera: Camera,
     pub windows: HashMap<WinId, Entity<ThreadWindow>>,
     /// The composer's text input (one live input; it is drawn in the full composer's window).
-    pub input: Entity<TextInput>,
+    pub input: Entity<NoteEditor>,
     /// The rail's Add drawer is open (rail `+`).
     pub(crate) add_open: bool,
     /// The `canvas-keys` dev fixture: the keys sheet is up with no model behind it.
@@ -355,7 +356,7 @@ impl Workbench {
     }
 
     fn build(scene: Scene, source: Source, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| TextInput::new("", window, cx));
+        let input = cx.new(|cx| NoteEditor::composer("", chat_box(), window, cx));
         let path_input = cx.new(|cx| TextInput::new("", window, cx));
         cx.subscribe_in(&input, window, |t, _, e: &Submitted, w, cx| {
             t.on_submit(e.0.clone(), w, cx)
@@ -363,6 +364,10 @@ impl Workbench {
         .detach();
         cx.subscribe_in(&input, window, |t, _, e: &HistoryStep, _, cx| {
             t.recall(e.0, cx)
+        })
+        .detach();
+        cx.subscribe_in(&input, window, |t, _, _: &PasteImage, w, cx| {
+            t.paste_attach(w, cx)
         })
         .detach();
         // Every change of the input's text or caret re-filters the `/` list; losing the focus
@@ -539,9 +544,10 @@ impl Render for Workbench {
         self.sync_radial(cx);
         // Painted fields rewrite their bounds below; one not drawn this frame keeps no dead
         // rectangle for the shift-pan test.
-        for i in [&self.input, &self.path_input] {
-            i.update(cx, |i, _| i.bounds = gpui::Bounds::default());
-        }
+        self.input
+            .update(cx, |i, _| i.bounds = gpui::Bounds::default());
+        self.path_input
+            .update(cx, |i, _| i.bounds = gpui::Bounds::default());
         let (adding, help) = match self.live_ref() {
             Some(l) => (l.model.mode == Mode::AddProject, l.model.help),
             None => (false, self.keys_fixture),
@@ -718,9 +724,8 @@ impl Render for Workbench {
                     && e.modifiers.shift
                     && t.on_canvas()
                     && t.pan_zone(e.position, w)
-                    && ![&t.input, &t.path_input]
-                        .iter()
-                        .any(|i| i.read(cx).bounds.contains(&e.position))
+                    && !t.input.read(cx).bounds.contains(&e.position)
+                    && !t.path_input.read(cx).bounds.contains(&e.position)
                     && !t
                         .renaming
                         .as_ref()

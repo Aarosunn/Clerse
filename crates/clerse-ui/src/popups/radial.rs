@@ -1208,7 +1208,7 @@ mod tests {
         );
         let composer = wb.read_with(cx, |t, _| t.input.clone());
         assert_eq!(
-            composer.read_with(cx, |i, _| i.content.to_string()),
+            composer.read_with(cx, |i, _| i.text().to_string()),
             "",
             "nothing in the chat"
         );
@@ -1292,10 +1292,10 @@ mod tests {
         });
         redraw(cx);
         let composer = wb.read_with(cx, |t, _| t.input.clone());
-        assert_eq!(composer.read_with(cx, |i, _| i.content.to_string()), "");
+        assert_eq!(composer.read_with(cx, |i, _| i.text().to_string()), "");
         let (asked, text) = wb.read_with(cx, |t, cx| {
             let p = t.btw.panel.as_ref().unwrap();
-            (p.asked.clone(), p.input.read(cx).content.to_string())
+            (p.asked.clone(), p.input.read(cx).text().to_string())
         });
         assert_eq!(asked, None, "the box is back, not \"asking…\"");
         assert_eq!(text, "fourth question");

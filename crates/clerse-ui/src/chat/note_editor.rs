@@ -4,7 +4,10 @@
 //! changed (`NoteEvent`). Enter is a newline here (the composer's `Submit` action, reused so
 //! both editors share the `TextInput` key context that keeps canvas letter keys out). As a
 //! [`Field`] (a chat's description) it is a short, capped text where Enter saves, Shift+Enter is
-//! the newline and Esc cancels.
+//! the newline and Esc cancels. As a composer ([`Field::composer`]: the chat's message box and the
+//! btw box) Enter sends the text out (`Submitted`), Shift+Enter is the newline, Up / Down step
+//! through the owner's sent messages (`HistoryStep`) once the caret is on the first / last row,
+//! and Ctrl+V with no text on the clipboard asks for an image (`PasteImage`).
 
 use std::ops::Range;
 
@@ -16,7 +19,7 @@ use gpui::{
     size,
 };
 
-use super::input::{Backspace, Down, End, Home, Left, Right, Submit, Up};
+use super::input::{Backspace, Down, End, HistoryStep, Home, Left, Right, Submit, Submitted, Up};
 use super::note_buffer::NoteBuffer;
 use super::text_pos::{range8, utf16_at};
 use clerse_theme::components as ui;
@@ -66,9 +69,24 @@ pub enum NoteEvent {
 }
 
 impl gpui::EventEmitter<NoteEvent> for NoteEditor {}
+impl gpui::EventEmitter<Submitted> for NoteEditor {}
+impl gpui::EventEmitter<HistoryStep> for NoteEditor {}
+impl gpui::EventEmitter<PasteImage> for NoteEditor {}
+
+/// Ctrl+V in a composer with no text on the clipboard: the owner may attach an image from it.
+pub struct PasteImage;
 
 /// Min height of the text area (artifact `min-height: 120px`), design px.
 const MIN_H: f32 = 120.;
+
+/// What Enter does in a [`Field`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Enter {
+    /// Ends the edit (`NoteEvent::Submitted`); Esc cancels it.
+    Save,
+    /// Sends the text out and empties the box (`Submitted`); Esc is the owner's.
+    Send,
+}
 
 /// What turns the page-sized note editor into a short field (a chat's description, artifact
 /// `.cdesc textarea`): a cap on the characters, its own type and height, Enter / Esc keys.
@@ -83,6 +101,37 @@ pub struct Field {
     pub min_h: f32,
     /// The most height, design px: past it the field scrolls (to the caret) instead of growing.
     pub max_h: Option<f32>,
+    pub enter: Enter,
+}
+
+impl Field {
+    /// A message box (artifact `textarea.cinput`, 14px / 1.5) from `min_h` to `max_h` design px:
+    /// past `max_h` the text scrolls.
+    pub fn composer(min_h: f32, max_h: f32) -> Self {
+        Field {
+            max_chars: usize::MAX,
+            hint: "",
+            size: TYPE_BODY,
+            line: COMPOSER_LINE,
+            min_h,
+            max_h: Some(max_h),
+            enter: Enter::Send,
+        }
+    }
+}
+
+/// Line height of a composer box, a multiple of its type size.
+pub const COMPOSER_LINE: f32 = 1.5;
+
+/// The chat composer's box: one row (`min-height: 21px`) to 110 px.
+pub fn chat_box() -> Field {
+    Field::composer(21., 110.)
+}
+
+/// The btw panel's box: three rows with its 11 px padding (`calc(3 * 1.5em + 16px)`, less the
+/// padding the panel draws) to 180 px.
+pub fn btw_box() -> Field {
+    Field::composer(3. * 21. + 16. - 22., 180. - 22.)
 }
 
 pub struct NoteEditor {
@@ -98,6 +147,8 @@ pub struct NoteEditor {
     layout: Option<Layout>,
     /// A short field rather than a page ([`NoteEditor::field`]).
     field: Option<Field>,
+    /// Shown while the text is empty.
+    pub placeholder: SharedString,
     _focus_watch: [Subscription; 2],
 }
 
@@ -131,6 +182,18 @@ impl Layout {
             .position_for_index(at - start, self.line_height)
             .unwrap_or_default();
         self.origin + point(p.x, self.top(k) + p.y)
+    }
+    /// Whether byte `at` is on the first visual row of the text.
+    fn first_row(&self, at: usize) -> bool {
+        self.point_of(at).y < self.origin.y + self.line_height
+    }
+    /// Whether byte `at` is on the last visual row of the text.
+    fn last_row(&self, at: usize) -> bool {
+        let Some((_, last)) = self.lines.last() else {
+            return true;
+        };
+        let bottom = self.top(self.lines.len() - 1) + last.size(self.line_height).height;
+        self.point_of(at).y + self.line_height >= self.origin.y + bottom
     }
     fn index_at(&self, p: Point<Pixels>) -> usize {
         if self.placeholder {
@@ -188,6 +251,7 @@ impl NoteEditor {
             scroll_to_caret: false,
             layout: None,
             field: None,
+            placeholder: "Write a note".into(),
             _focus_watch,
         }
     }
@@ -198,7 +262,46 @@ impl NoteEditor {
         let mut e = Self::new("", scroll, window, cx);
         e.buf = NoteBuffer::limited(text, field.max_chars);
         e.field = Some(field);
+        e.placeholder = field.hint.into();
         e
+    }
+
+    /// A message box: empty, with `placeholder` shown, Enter sending ([`Field::composer`]).
+    pub fn composer(
+        placeholder: &str,
+        field: Field,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut e = Self::field("", field, window, cx);
+        e.placeholder = placeholder.to_string().into();
+        e
+    }
+
+    /// Replace the whole text (a per-chat draft, a recalled message), caret at the end. The
+    /// undo history is dropped; nothing is emitted (the owner put it there).
+    pub fn fill(&mut self, text: String) {
+        let at = text.len();
+        self.fill_at(text, at);
+    }
+    /// As `fill`, with the caret at byte `caret` (clamped to the text, back to a char boundary).
+    pub fn fill_at(&mut self, text: String, caret: usize) {
+        self.buf = NoteBuffer::new(&text);
+        self.buf.move_to(caret, false);
+        self.wanted_x = None;
+        self.scroll_to_caret = true;
+    }
+    /// The caret's byte offset in the text.
+    pub fn caret(&self) -> usize {
+        self.buf.cursor()
+    }
+    /// What Enter does for a composer: hand the text to the owner and empty the box.
+    pub fn submit_now(&mut self, cx: &mut Context<Self>) {
+        let text = self.buf.text().to_string();
+        self.buf = NoteBuffer::new("");
+        self.wanted_x = None;
+        cx.emit(Submitted(text));
+        cx.notify();
     }
 
     pub fn text(&self) -> &str {
@@ -238,7 +341,8 @@ impl NoteEditor {
     }
 
     /// Up / Down by one visual row (`select` extends the selection); the first / last row goes
-    /// to the start / end of the text.
+    /// to the start / end of the text. In a composer, that same press (no selection) also asks
+    /// the owner for an older / newer sent message: the caret was already on the edge row.
     fn step_row(&mut self, down: bool, select: bool, cx: &mut Context<Self>) {
         let Some(l) = &self.layout else { return };
         let at = l.point_of(self.buf.cursor());
@@ -261,9 +365,17 @@ impl NoteEditor {
         } else {
             to
         };
+        let edge = if down {
+            l.last_row(self.buf.cursor())
+        } else {
+            l.first_row(self.buf.cursor())
+        };
         let wanted = self.wanted_x;
         self.moved(cx, |b| b.move_to(to, select));
         self.wanted_x = wanted;
+        if edge && !select && self.field.is_some_and(|f| f.enter == Enter::Send) {
+            cx.emit(HistoryStep(if down { 1 } else { -1 }));
+        }
     }
 
     fn backspace(&mut self, _: &Backspace, _: &mut Window, cx: &mut Context<Self>) {
@@ -276,12 +388,12 @@ impl NoteEditor {
             self.changed(cx);
         }
     }
-    /// Enter: a newline in a note, the end of a field.
+    /// Enter: a newline in a note, the end of a field, the send of a composer.
     fn enter(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
-        if self.field.is_some() {
-            cx.emit(NoteEvent::Submitted);
-        } else {
-            self.edited(cx, |b| b.replace(None, "\n"));
+        match self.field.map(|f| f.enter) {
+            Some(Enter::Send) => self.submit_now(cx),
+            Some(Enter::Save) => cx.emit(NoteEvent::Submitted),
+            None => self.edited(cx, |b| b.replace(None, "\n")),
         }
     }
     fn newline(&mut self, _: &NewLine, _: &mut Window, cx: &mut Context<Self>) {
@@ -346,6 +458,8 @@ impl NoteEditor {
     fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(t) = cx.read_from_clipboard().and_then(|c| c.text()) {
             self.edited(cx, |b| b.replace(None, &t.replace("\r\n", "\n")));
+        } else if self.field.is_some_and(|f| f.enter == Enter::Send) {
+            cx.emit(PasteImage);
         }
     }
     fn undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
@@ -716,7 +830,7 @@ fn selection_rows(a: Point<Pixels>, b: Point<Pixels>, lh: Pixels) -> usize {
 /// The text to draw (the hint while empty) and whether it is the hint.
 fn shown(e: &NoteEditor) -> (SharedString, bool) {
     if e.buf.text().is_empty() {
-        (e.field.map_or("Write a note", |f| f.hint).into(), true)
+        (e.placeholder.clone(), true)
     } else {
         (e.buf.text().to_string().into(), false)
     }
@@ -727,10 +841,9 @@ impl Render for NoteEditor {
         let (size, line, min_h) = self
             .field
             .map_or((TYPE_BODY, 1.6, MIN_H), |f| (f.size, f.line, f.min_h));
-        let context = if self.field.is_some() {
-            "TextInput NoteEditor NoteField"
-        } else {
-            "TextInput NoteEditor"
+        let context = match self.field.map(|f| f.enter) {
+            Some(Enter::Save) => "TextInput NoteEditor NoteField",
+            _ => "TextInput NoteEditor",
         };
         let editor = ui::text(size, TEXT)
             .line_height(relative(line))
@@ -772,6 +885,7 @@ impl Render for NoteEditor {
         match (self.field.and_then(|f| f.max_h), &self.scroll) {
             (Some(max_h), Some(scroll)) => gpui::div()
                 .id("note-field")
+                .debug_selector(|| "note-field".into())
                 .w_full()
                 .max_h(u(max_h))
                 .overflow_y_scroll()
@@ -979,6 +1093,119 @@ mod tests {
         e.read_with(cx, |e, _| {
             assert_eq!((e.text(), e.buf.marked()), ("hika", None));
         });
+    }
+
+    /// A chat composer box, drawn, holding `text`.
+    fn composer_drawn<'a>(
+        text: &str,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<NoteEditor>, &'a mut gpui::VisualTestContext) {
+        let (e, cx) = cx.add_window_view(|w, cx| NoteEditor::composer("Ask", chat_box(), w, cx));
+        e.update(cx, |e, _| e.fill(text.into()));
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        (e, cx)
+    }
+
+    /// What a composer says to its owner while `f` runs: "sent <text>", "history <step>", "image".
+    fn heard(
+        e: &Entity<NoteEditor>,
+        cx: &mut gpui::VisualTestContext,
+        f: impl FnOnce(&mut NoteEditor, &mut Window, &mut Context<NoteEditor>),
+    ) -> Vec<String> {
+        let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (a, b, c) = (log.clone(), log.clone(), log.clone());
+        let _subs = cx.update(|_, app| {
+            (
+                app.subscribe(e, move |_, ev: &Submitted, _| {
+                    a.borrow_mut().push(format!("sent {:?}", ev.0))
+                }),
+                app.subscribe(e, move |_, ev: &HistoryStep, _| {
+                    b.borrow_mut().push(format!("history {}", ev.0))
+                }),
+                app.subscribe(e, move |_, _: &PasteImage, _| {
+                    c.borrow_mut().push("image".into())
+                }),
+            )
+        });
+        e.update_in(cx, f);
+        log.take()
+    }
+
+    /// Enter hands the whole multi-line text to the owner and empties the box.
+    #[gpui::test]
+    fn enter_sends_the_text_and_empties_the_box(cx: &mut TestAppContext) {
+        let (e, cx) = composer_drawn("one\ntwo", cx);
+        let said = heard(&e, cx, |e, w, cx| e.enter(&Submit, w, cx));
+        assert_eq!(said, ["sent \"one\\ntwo\""]);
+        e.read_with(cx, |e, _| assert_eq!((e.text(), e.caret()), ("", 0)));
+    }
+
+    /// Shift+Enter (the `NewLine` action) adds a line at the caret and sends nothing.
+    #[gpui::test]
+    fn shift_enter_inserts_a_newline_and_sends_nothing(cx: &mut TestAppContext) {
+        let (e, cx) = composer_drawn("ab", cx);
+        let said = heard(&e, cx, |e, w, cx| {
+            e.buf.move_to(1, false);
+            e.newline(&NewLine, w, cx);
+        });
+        assert!(said.is_empty());
+        e.read_with(cx, |e, _| assert_eq!((e.text(), e.caret()), ("a\nb", 2)));
+    }
+
+    /// The box is one row (21 px) tall, grows a row at a time and stops at 110 px, where the
+    /// text scrolls (artifact `textarea.cinput`).
+    #[gpui::test]
+    fn the_box_is_21_px_for_one_row_63_for_three_and_stops_at_110(cx: &mut TestAppContext) {
+        let (e, cx) = composer_drawn("", cx);
+        for (rows, want) in [(1, 21.), (3, 63.), (10, 110.)] {
+            let text = vec!["x"; rows].join("\n");
+            e.update(cx, |e, _| e.fill(text));
+            cx.update(|w, _| w.refresh());
+            cx.run_until_parked();
+            let h = f32::from(cx.debug_bounds("note-field").expect("drawn").size.height);
+            assert!((h - want).abs() < 0.5, "{rows} rows are {h} px, not {want}");
+        }
+    }
+
+    /// Up / Down walk the owner's sent messages only from the first / last row; elsewhere they
+    /// move the caret a row (and a selection extended with shift never asks for history).
+    #[gpui::test]
+    fn up_and_down_ask_for_history_only_on_the_first_and_last_row(cx: &mut TestAppContext) {
+        let (e, cx) = composer_drawn("ab\ncd\nef", cx);
+        let said = heard(&e, cx, |e, w, cx| {
+            e.up(&Up, w, cx);
+            assert_eq!(e.caret(), 5, "row 3 to row 2, same column");
+            e.up(&Up, w, cx);
+            assert_eq!(e.caret(), 2, "row 2 to row 1");
+        });
+        assert!(said.is_empty(), "no history from inside the text: {said:?}");
+        let said = heard(&e, cx, |e, w, cx| e.up(&Up, w, cx));
+        assert_eq!(said, ["history -1"]);
+        let said = heard(&e, cx, |e, w, cx| {
+            e.down(&Down, w, cx);
+            e.down(&Down, w, cx);
+            assert_eq!(e.caret(), 8);
+        });
+        assert!(said.is_empty());
+        let said = heard(&e, cx, |e, w, cx| e.down(&Down, w, cx));
+        assert_eq!(said, ["history 1"]);
+        let said = heard(&e, cx, |e, w, cx| e.select_up(&SelectUp, w, cx));
+        assert!(said.is_empty());
+    }
+
+    /// A paste keeps its newlines (and turns CRLF into LF); with no text on the clipboard the
+    /// owner is asked for an image instead.
+    #[gpui::test]
+    fn a_paste_keeps_newlines_and_without_text_asks_for_an_image(cx: &mut TestAppContext) {
+        let (e, cx) = composer_drawn("", cx);
+        cx.write_to_clipboard(ClipboardItem::new_string("a\r\nb\nc".into()));
+        let said = heard(&e, cx, |e, w, cx| e.paste(&Paste, w, cx));
+        assert!(said.is_empty());
+        e.read_with(cx, |e, _| assert_eq!(e.text(), "a\nb\nc"));
+        cx.write_to_clipboard(ClipboardItem::new_image(&gpui::Image::empty()));
+        let said = heard(&e, cx, |e, w, cx| e.paste(&Paste, w, cx));
+        assert_eq!(said, ["image"]);
     }
 
     /// The editor in a short scrolling box, as a note window holds it.

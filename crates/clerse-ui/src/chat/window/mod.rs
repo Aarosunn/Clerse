@@ -28,6 +28,7 @@ use crate::canvas::select::{OptionRole, WinView, option_role};
 use crate::chat::input::{Submitted, TextInput};
 use crate::chat::items::*;
 use crate::chat::live::TurnTime;
+use crate::chat::note_editor::NoteEditor;
 use crate::markdown::text_len;
 
 /// Where a line can attach, recorded in screen space each frame.
@@ -234,7 +235,7 @@ pub struct ThreadWindow {
     /// Message cursor (j/k), drawn as a light grey marker. Never orange (ADR 0004 D5).
     pub cursor: Option<usize>,
     /// The live text input, only on the window with the full composer.
-    pub input: Option<Entity<TextInput>>,
+    pub input: Option<Entity<NoteEditor>>,
     /// The rename field, only on the window being renamed (drawn in place of its title).
     pub rename: Option<Entity<TextInput>>,
     /// The description field, only on the window whose description is being written.

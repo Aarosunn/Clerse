@@ -565,7 +565,7 @@ impl RenderOnce for Composer {
                     }))
                     .child(
                         div()
-                            .h(u(20.))
+                            .min_h(u(21.))
                             .font_family(ui_font())
                             .text_size(u(TYPE_BODY))
                             .text_color(color(TEXT_HINT))

@@ -127,10 +127,10 @@ impl Workbench {
         if let Some(text) = l.model.clipboard.take() {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         }
-        if !l.model.prompt.text.is_empty() && input.read(cx).content.is_empty() {
+        if !l.model.prompt.text.is_empty() && input.read(cx).text().is_empty() {
             let text = l.model.prompt.take();
             input.update(cx, |i, cx| {
-                i.set_text(text);
+                i.fill(text);
                 cx.notify();
             });
         }
