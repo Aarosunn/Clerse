@@ -193,6 +193,7 @@ impl ThreadWindow {
             .id(("frame", id as usize))
             .expanded(self.expanded.is_some())
             .tile(self.tile)
+            .clay(w.clay)
             .on_minimize(self.emit_click(WinEvent::Park(id)))
             .on_maximize(self.emit_click(arrows))
             // A double click on the tab = z (the first click already selected the window).

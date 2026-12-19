@@ -156,6 +156,8 @@ pub struct Win {
     pub stack: Option<StackId>,
     /// Drawn faded (focus stage: everything except the centred window).
     pub dimmed: bool,
+    /// A window of a chat other than the selected one: recoloured to clay.
+    pub clay: bool,
     /// The body starts scrolled to its end (a thread shown mid-conversation).
     pub scroll_end: bool,
     /// The selected View (the one clicked last): its tab is drawn a step lighter. The chat

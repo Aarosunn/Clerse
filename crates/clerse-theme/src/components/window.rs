@@ -1,6 +1,7 @@
 //! Windows: the folder-tab window frame, its controls and scrollbar.
 
 use super::*;
+use gpui::prelude::FluentBuilder;
 use crate::icons::{Icon, icon};
 use crate::shapes::{self, FadeEdge};
 use gpui::{
@@ -67,6 +68,7 @@ pub(super) fn controls(
     min: &Option<ClickHandler>,
     max: &Option<ClickHandler>,
     (fold, arrows): (bool, bool),
+    ink: u32,
 ) -> Div {
     let HeadLook {
         glyph: isz,
@@ -76,7 +78,7 @@ pub(super) fn controls(
     } = look;
     let btn = |i: Icon, name: &'static str, h: &Option<ClickHandler>| -> AnyElement {
         let b = div().child(
-            icon(i, u(isz), color(TEXT_HINT)).group_hover(name, |s| s.text_color(color(TEXT))),
+            icon(i, u(isz), color(ink)).group_hover(name, |s| s.text_color(color(TEXT))),
         );
         match (id, h) {
             (Some(win), Some(h)) => {
@@ -152,6 +154,8 @@ pub struct WindowFrame {
     expanded: bool,
     /// A loose View card: its chain and x only.
     loose: bool,
+    /// A window of a chat that is not the selected one (see `CLAY_INK`).
+    clay: bool,
     children: Vec<AnyElement>,
 }
 
@@ -185,11 +189,17 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         fill: None,
         expanded: false,
         loose: false,
+        clay: false,
         children: vec![],
     }
 }
 
 impl WindowFrame {
+    /// Recoloured to clay: the window belongs to a chat that is not the selected one.
+    pub fn clay(mut self, on: bool) -> Self {
+        self.clay = on;
+        self
+    }
     /// A View card loose on the canvas (UX `.vcard`): no minimise and no maximise, only its
     /// chain and x.
     pub fn loose(mut self, on: bool) -> Self {
@@ -458,12 +468,16 @@ impl RenderOnce for WindowFrame {
             .viewer(self.viewer)
             .picked(self.picked)
             .tile(self.tile)
+            .clay(self.clay)
             .pad_left(look.pad_left)
             .gap(if big { 9. } else { 7. });
         let tsize = if big { TYPE_WINDOW_TITLE } else { TYPE_LABEL };
         let mut label = title_text(tsize, &self.title);
         if self.tile {
             label = label.font_weight(WEIGHT_BOLD);
+        }
+        if self.clay {
+            label = label.text_color(color(CLAY_INK));
         }
         let title = match (self.title_field, self.id.is_some(), &self.on_title_dbl) {
             (Some(f), _, _) => f,
@@ -492,8 +506,16 @@ impl RenderOnce for WindowFrame {
                 title,
                 self.meta.as_ref().map(|m| m.as_ref()),
                 self.pill,
+                self.clay,
             ))
-            .children(self.time.as_ref().map(|t| tab_time(big, t)))
+            .children(self.time.as_ref().map(|t| {
+                let t = tab_time(big, t);
+                if self.clay {
+                    t.text_color(color(CLAY_INK))
+                } else {
+                    t
+                }
+            }))
             .children(
                 self.on_from
                     .clone()
@@ -522,6 +544,7 @@ impl RenderOnce for WindowFrame {
         let fill = (self.fill).unwrap_or(if self.viewer { VIEWER_BODY } else { WINDOW });
         let fade = color(scroll_fade_base(self.viewer, fill));
         let body = window_body(self.selected, fill, k)
+            .when(self.clay, |d| d.border_color(color(CLAY_HAIRLINE)))
             .mt(u(th))
             .child(div().size_full().children(self.children))
             .child(shapes::scroll_fade(FadeEdge::Top, u(14.), fade).rounded_tr(u(WINDOW_RADIUS)))
@@ -552,6 +575,7 @@ impl RenderOnce for WindowFrame {
             )
             .into_any_element()
         });
+        let ink = if self.clay { CLAY_CONTROL } else { TEXT_HINT };
         let ctl = self.show_controls.then(|| {
             controls(
                 lead,
@@ -561,6 +585,7 @@ impl RenderOnce for WindowFrame {
                 &self.on_min,
                 &self.on_max,
                 (!self.expanded && !self.loose, !self.loose),
+                ink,
             )
         });
         let close = self.on_close.clone().filter(|_| self.id.is_some());
@@ -575,7 +600,7 @@ impl RenderOnce for WindowFrame {
                         .group("win-link")
                         .on_mouse_down(gpui::MouseButton::Left, keep_press)
                         .child(
-                            icon(Icon::Link, u(isz), color(if on { TEXT } else { TEXT_HINT }))
+                            icon(Icon::Link, u(isz), color(if on { TEXT } else { ink }))
                                 .group_hover("win-link", |s| s.text_color(color(TEXT))),
                         ),
                 ),
@@ -596,7 +621,7 @@ impl RenderOnce for WindowFrame {
                             .on_mouse_down(gpui::MouseButton::Left, keep_press)
                             .on_click(move |e, w, cx| h(e, w, cx))
                             .child(
-                                icon(*i, u(isz), color(TEXT_HINT))
+                                icon(*i, u(isz), color(ink))
                                     .group_hover("win-close", |s| s.text_color(color(TEXT))),
                             ),
                     ),
