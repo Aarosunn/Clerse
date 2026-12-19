@@ -631,6 +631,7 @@ fn begin_turn(
                 n.content.effort = options.effort;
                 n.content.permission_mode = recorded_mode;
                 n.status = NodeStatus::Done;
+                crate::features::chat::apply_initial_auto_meta(n, &prompt);
                 Ok::<(), RpcError>(())
             })
             .map_err(internal)?
@@ -660,6 +661,18 @@ fn begin_turn(
             content.state = t.state;
             content.off_canvas = t.off_canvas;
         }
+        // A direct fork / branch turn gets its auto-title (<= 32) and auto-description (<= 200)
+        // from its first message (P12, P13).
+        if !resend && creates_new_window && parent.is_some() {
+            if let Some(t) = crate::features::chat::auto_branch_title(&prompt) {
+                content.title = Some(t);
+                content.title_by = Some(clerse_protocol::Author::Agent);
+            }
+            if let Some(d) = crate::features::chat::auto_branch_description(&prompt) {
+                content.description = Some(d);
+                content.described_by = Some(clerse_protocol::Author::Agent);
+            }
+        }
         let n = app
             .store
             .insert_node(project.id, parent, Role::User, NodeStatus::Done, content)
@@ -669,6 +682,26 @@ fn begin_turn(
                 mode::mark_window_head(&app.store, n.id)?;
             }
             app.set_turn_window(root, n.id);
+        } else if !resend
+            && let Some(head) = existing_head
+            && epoch_chain.is_empty()
+        {
+            // First message after `/clear`: set initial auto-title (and branch description) on the
+            // cleared window head unless the owner already wrote one.
+            let mut meta_changed = false;
+            if let Some(Ok(updated_head)) = app
+                .store
+                .patch_visible_node(head, |h| {
+                    let before = (h.content.title.clone(), h.content.description.clone());
+                    crate::features::chat::apply_initial_auto_meta(h, &prompt);
+                    meta_changed = (h.content.title.clone(), h.content.description.clone()) != before;
+                    Ok::<(), RpcError>(())
+                })
+                .map_err(internal)?
+                && meta_changed
+            {
+                app.emit(project.id, Event::NodeUpdated { node: updated_head });
+            }
         }
         app.emit(project.id, Event::NodeCreated { node: n.clone() });
         n
@@ -1406,6 +1439,9 @@ impl Turn {
                     && let Err(e) = self.app.store.set_resume_point(id, u)
                 {
                     eprintln!("clerse-daemon: could not save resume point for node {id}: {e}");
+                }
+                if !is_error {
+                    crate::features::chat::on_turn_completed(&self.app, self.window_head);
                 }
                 self.busy = None;
                 self.emit(Event::Result {

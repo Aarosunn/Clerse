@@ -2594,8 +2594,9 @@ async fn a_turn_end_does_not_auto_describe_the_chat() {
     let r = &nodes[0].content;
     assert_eq!(r.description, None);
     assert_eq!(r.described_by, None);
-    assert_eq!(r.title, None);
-    assert_eq!(r.title_by, None);
+    // P12: turn end sets the chat's short auto-title, while P13 keeps description unset.
+    assert_eq!(r.title.as_deref(), Some("Hi"));
+    assert_eq!(r.title_by, Some(clerse_protocol::Author::Agent));
     // A second reply still leaves description unset.
     c.turn(a1, "more").await;
     let r = &c.nodes(pid).await[0].content;
@@ -7965,4 +7966,161 @@ async fn chat_clear_detaches_branches_as_own_roots_resets_title_and_keeps_views(
     let views = views.as_array().unwrap();
     assert_eq!(views.len(), 1);
     assert_eq!(views[0]["id"], view_id);
+}
+
+#[tokio::test]
+async fn auto_names_for_chat_and_branch_and_owner_rename_always_wins() {
+    let env = Env::new("resume").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+
+    // 1. Chat with a polite prefix + long prompt gets refined short auto-title (<= 46 chars).
+    let a1 = c
+        .turn(
+            root,
+            "Please help me fix the timeout handling in permissions.rs? Also check tests.",
+        )
+        .await;
+    let nodes = c.nodes(pid).await;
+    let r = nodes.iter().find(|n| n.id == root).unwrap();
+    let title = r.content.title.as_deref().expect("chat must get auto-title");
+    assert!(title.chars().count() <= 46, "auto-title over 46: {title}");
+    assert!(
+        title.starts_with("Fix the timeout"),
+        "polite prefix must be stripped and capitalized: {title}"
+    );
+    assert_eq!(r.content.title_by, Some(clerse_protocol::Author::Agent));
+
+    // 2. Owner rename (limit 80) always wins over subsequent turns.
+    assert_eq!(
+        c.try_call(
+            "chat.update",
+            json!({"node_id": root, "title": "a".repeat(81), "by": "owner"})
+        )
+        .await
+        .unwrap_err()
+        .0,
+        "bad_request"
+    );
+    c.call(
+        "chat.update",
+        json!({"node_id": root, "title": "My hand-picked title", "by": "owner"}),
+    )
+    .await;
+    let a2 = c.turn(a1, "another turn after rename").await;
+    let r = c
+        .nodes(pid)
+        .await
+        .into_iter()
+        .find(|n| n.id == root)
+        .unwrap();
+    assert_eq!(r.content.title.as_deref(), Some("My hand-picked title"));
+    assert_eq!(r.content.title_by, Some(clerse_protocol::Author::Owner));
+
+    // 3. Branch gets auto-named from its first message (<= 32 chars), and owner can rename it.
+    let b1 = c
+        .call("branch.create", json!({"project_id": pid, "parent_id": a2}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let _b1_a = c
+        .turn(
+            b1,
+            "Explore a separate timeout strategy for Bash versus Edit tools",
+        )
+        .await;
+    let b1_node = c
+        .nodes(pid)
+        .await
+        .into_iter()
+        .find(|n| n.id == b1)
+        .unwrap();
+    let btitle = b1_node
+        .content
+        .title
+        .as_deref()
+        .expect("branch must get auto-title");
+    assert!(
+        btitle.chars().count() <= 32,
+        "branch auto-title over 32: {btitle}"
+    );
+    assert_eq!(
+        b1_node.content.title_by,
+        Some(clerse_protocol::Author::Agent)
+    );
+
+    // Owner rename on branch head works and sticks.
+    c.call(
+        "chat.update",
+        json!({"node_id": b1, "title": "Bash timeout experiment", "by": "owner"}),
+    )
+    .await;
+    let b1_node = c
+        .nodes(pid)
+        .await
+        .into_iter()
+        .find(|n| n.id == b1)
+        .unwrap();
+    assert_eq!(
+        b1_node.content.title.as_deref(),
+        Some("Bash timeout experiment")
+    );
+    assert_eq!(
+        b1_node.content.title_by,
+        Some(clerse_protocol::Author::Owner)
+    );
+}
+
+#[tokio::test]
+async fn new_branch_gets_auto_description_from_first_message_while_chat_stays_undescribed() {
+    let env = Env::new("resume").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "Main chat question about timeouts").await;
+
+    // Root chat stays undescribed unless owner writes it or asks chat.describe.
+    let r = c
+        .nodes(pid)
+        .await
+        .into_iter()
+        .find(|n| n.id == root)
+        .unwrap();
+    assert_eq!(r.content.description, None);
+    assert_eq!(r.content.described_by, None);
+
+    // Description limit is 200 characters.
+    assert_eq!(
+        c.try_call(
+            "chat.update",
+            json!({"node_id": root, "description": "d".repeat(201), "by": "owner"})
+        )
+        .await
+        .unwrap_err()
+        .0,
+        "bad_request"
+    );
+
+    // New branch automatically gets a description (<= 200 chars) from its first message.
+    let b1 = c
+        .call("branch.create", json!({"project_id": pid, "parent_id": a1}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let _b1_a = c
+        .turn(b1, "Try per-tool timeout overrides for shell commands")
+        .await;
+    let b1_node = c
+        .nodes(pid)
+        .await
+        .into_iter()
+        .find(|n| n.id == b1)
+        .unwrap();
+    assert_eq!(
+        b1_node.content.description.as_deref(),
+        Some("Try per-tool timeout overrides for shell commands")
+    );
+    assert_eq!(
+        b1_node.content.described_by,
+        Some(clerse_protocol::Author::Agent)
+    );
 }

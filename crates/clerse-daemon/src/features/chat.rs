@@ -15,10 +15,14 @@ use clerse_protocol::{
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-const MAX_TITLE: usize = 120;
-const MAX_DESCRIPTION: usize = 400;
+const MAX_TITLE: usize = 80;
+const MAX_DESCRIPTION: usize = 200;
 const MAX_COLLECTION: usize = 60;
 const MAX_DISPLAY_TEXT: usize = 1_000_000;
+/// Maximum length of an auto-derived branch title from its first message (P12).
+pub(crate) const MAX_BRANCH_AUTO_TITLE: usize = 32;
+/// Maximum length of a refined auto-title on a chat after a turn completes (P12, `niceTitle`).
+pub(crate) const MAX_AUTO_CHAT_TITLE: usize = 46;
 /// Maximum length of a Claude-generated chat description (matches `const MAX = 200` in
 /// `artifact/index.html`).
 pub(crate) const DESCRIBE_MAX: usize = 200;
@@ -52,8 +56,20 @@ pub fn update_chat(
         .get_node(node_id)
         .map_err(internal)?
         .ok_or_else(|| not_found("node", node_id))?;
-    if node.parent_id.is_some() {
-        return Err(bad_request("chat.update takes the chat's root node"));
+    let is_branch_head = node.parent_id.is_some()
+        && node.role == Role::User
+        && app.store.is_marked_window_head(node.id).map_err(internal)?;
+    if node.parent_id.is_some() && !is_branch_head {
+        return Err(bad_request(
+            "chat.update takes a chat root or branch head node",
+        ));
+    }
+    if is_branch_head
+        && (p.collection.is_some() || p.state.is_some() || p.off_canvas.is_some())
+    {
+        return Err(bad_request(
+            "collection, state and off_canvas require the chat's root node",
+        ));
     }
     if p.by == Author::Agent
         && (p.collection.is_some() || p.state.is_some() || p.off_canvas.is_some())
@@ -670,6 +686,145 @@ pub(crate) fn clean_description(raw: &str, max: usize) -> Option<String> {
 /// At most `max` characters, cut at a word and ended with "…".
 pub(crate) fn shorten(s: &str, max: usize) -> String {
     clean_description(s, max).unwrap_or_default()
+}
+
+/// Initial auto-title for a chat from its first message (at most 80 characters, P12).
+pub(crate) fn auto_chat_initial_title(prompt: &str) -> Option<String> {
+    clean_description(prompt, MAX_TITLE)
+}
+
+/// Auto-title for a branch from its first message (at most 32 characters, P12).
+pub(crate) fn auto_branch_title(prompt: &str) -> Option<String> {
+    clean_description(prompt, MAX_BRANCH_AUTO_TITLE)
+}
+
+/// Auto-description for a branch from its first message (at most 200 characters, P13).
+pub(crate) fn auto_branch_description(prompt: &str) -> Option<String> {
+    clean_description(prompt, MAX_DESCRIPTION)
+}
+
+/// Short auto-title for a chat after its turn completes (at most 46 characters; matches `niceTitle`
+/// in `artifact/ux.html`, P12).
+pub(crate) fn nice_title(prompt: &str) -> Option<String> {
+    let collapsed = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    // First sentence: split before whitespace immediately following `.`, `!`, or `?`.
+    let first_sentence = {
+        let bytes = collapsed.as_bytes();
+        let mut end = collapsed.len();
+        for i in 0..bytes.len().saturating_sub(1) {
+            if matches!(bytes[i], b'.' | b'!' | b'?') && bytes[i + 1] == b' ' {
+                end = i + 1;
+                break;
+            }
+        }
+        &collapsed[..end]
+    };
+    const PREFIXES: &[&str] = &[
+        "i want you to ",
+        "i need you to ",
+        "i want to ",
+        "i need to ",
+        "help me to ",
+        "help me ",
+        "could you ",
+        "would you ",
+        "can you ",
+        "please ",
+        "let's ",
+        "lets ",
+        "pls ",
+    ];
+    let mut stripped = first_sentence;
+    loop {
+        let lower = stripped.to_ascii_lowercase();
+        let Some(next) = PREFIXES
+            .iter()
+            .find_map(|p| lower.starts_with(p).then(|| &stripped[p.len()..]))
+        else {
+            break;
+        };
+        stripped = next.trim_start();
+    }
+    let trimmed = stripped.trim_end_matches(['?', '.', '!', ' ']).trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut chars = trimmed.chars();
+    let first = chars.next()?;
+    let mut titled = String::with_capacity(trimmed.len());
+    titled.extend(first.to_uppercase());
+    titled.push_str(chars.as_str());
+    clean_description(&titled, MAX_AUTO_CHAT_TITLE)
+}
+
+/// Apply initial auto-title (and for branches, auto-description) to a window head node when its
+/// first message is sent. Never overwrites an owner-written title or description.
+pub(crate) fn apply_initial_auto_meta(head: &mut Node, prompt: &str) {
+    let is_root = head.parent_id.is_none();
+    if head.content.title.is_none() && head.content.title_by != Some(Author::Owner) {
+        let auto = if is_root {
+            auto_chat_initial_title(prompt)
+        } else {
+            auto_branch_title(prompt)
+        };
+        if let Some(t) = auto {
+            head.content.title = Some(t);
+            head.content.title_by = Some(Author::Agent);
+        }
+    }
+    if !is_root
+        && head.content.description.is_none()
+        && head.content.described_by != Some(Author::Owner)
+        && let Some(d) = auto_branch_description(prompt)
+    {
+        head.content.description = Some(d);
+        head.content.described_by = Some(Author::Agent);
+    }
+}
+
+/// Called when a turn completes successfully on `window_head`: refines a root chat's auto-title
+/// using [`nice_title`] unless the owner has already renamed the chat (P12).
+pub(crate) fn on_turn_completed(app: &Arc<App>, window_head: NodeId) {
+    let Ok(Some(head)) = app.store.get_node(window_head) else {
+        return;
+    };
+    if head.parent_id.is_some() || head.content.title_by == Some(Author::Owner) {
+        return;
+    }
+    let Ok(epoch) = app.store.window_epoch(window_head) else {
+        return;
+    };
+    let Ok(line) = app.store.window_line(window_head) else {
+        return;
+    };
+    let Some(first_user) = line.iter().find(|n| {
+        n.role == Role::User && n.status != NodeStatus::Draft && n.content.session_epoch == epoch
+    }) else {
+        return;
+    };
+    let Some(nt) = nice_title(&first_user.content.text) else {
+        return;
+    };
+    let mut changed = false;
+    let Ok(Some(Ok(updated))) = app.store.patch_visible_node(window_head, |node| {
+        if node.content.title_by == Some(Author::Owner) {
+            return Ok::<(), RpcError>(());
+        }
+        if node.content.title.as_deref() != Some(nt.as_str()) {
+            node.content.title = Some(nt.clone());
+            node.content.title_by = Some(Author::Agent);
+            changed = true;
+        }
+        Ok::<(), RpcError>(())
+    }) else {
+        return;
+    };
+    if changed {
+        app.emit(updated.project_id, Event::NodeUpdated { node: updated });
+    }
 }
 
 #[cfg(test)]

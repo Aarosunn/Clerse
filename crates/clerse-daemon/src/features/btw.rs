@@ -240,6 +240,12 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                         effort: options.effort,
                         permission_mode: None,
                         session_epoch: fork_epoch,
+                        title: crate::features::chat::auto_branch_title(&a.question),
+                        title_by: crate::features::chat::auto_branch_title(&a.question)
+                            .map(|_| clerse_protocol::Author::Agent),
+                        description: crate::features::chat::auto_branch_description(&a.question),
+                        described_by: crate::features::chat::auto_branch_description(&a.question)
+                            .map(|_| clerse_protocol::Author::Agent),
                         ..Default::default()
                     },
                 )
