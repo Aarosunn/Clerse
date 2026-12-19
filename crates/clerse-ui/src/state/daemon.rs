@@ -287,10 +287,14 @@ impl Model {
     ) -> Vec<Call> {
         self.turn_answered(call);
         // An undo or redo the daemon refused left the stack (no half state); one whose target
-        // is already gone (`not_found`) does so quietly: there is nothing left to take back.
+        // is already gone (`not_found`) says so (UX page `UNDO.run`).
         // A refused action left it too: it did not happen, so `u` must not take it back.
         let step = carried.is_some_and(|k| k.kind == crate::undo::Kind::Step);
+        let refused = self.undo.take_refused();
         if step && matches!(&result, Err(e) if e.code == ErrorCode::NotFound) {
+            if let Some(what) = refused {
+                self.status = format!("cannot {what}: it is gone");
+            }
             return vec![];
         }
         let value = match result {

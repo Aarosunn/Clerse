@@ -24,6 +24,7 @@ use clerse_protocol::{
     TileTree,
 };
 
+use crate::canvas::layout;
 use crate::canvas::relax::{self, ChatSection, Mover};
 use crate::canvas::scene::{Rect, SectionId, WinId};
 use crate::derive::NO_CHAT;
@@ -903,6 +904,20 @@ pub fn chats_changed(was: &[Drawn], all: &[Drawn], now: &Drawn) -> Option<Rect> 
     (!before.is_empty() && (closed || opened)).then(|| now.frame())
 }
 
+/// Where a newly made chat's section `new` goes: `GAP_BELOW` under the lowest of `others` (the
+/// other chats' sections, closed ones too), at their left edge (UX page `placeBelow`). It is
+/// placed once and stored; `None` with no other chat.
+pub fn below(new: &SectionLayout, others: &[SectionLayout]) -> Option<SectionLayout> {
+    let frames = || others.iter().filter(|s| s.root != new.root).map(frame);
+    let x = frames().map(|r| r.x).reduce(f32::min)?;
+    let bottom = frames().map(|r| r.y + r.h).reduce(f32::max)?;
+    Some(SectionLayout {
+        x: f64::from(x),
+        y: f64::from(layout::next_top(bottom)),
+        ..new.clone()
+    })
+}
+
 /// A section's box: its tab and a strip while it is folded (`SFOLD_H`; its stored height is the
 /// one it unfolds to).
 pub fn frame(s: &SectionLayout) -> Rect {
@@ -1454,5 +1469,20 @@ mod tests {
         // The canvas being opened, or the empty project's first chat.
         assert_eq!(chats_changed(&[], &one, &a), None);
         assert_eq!(chats_changed(&[drawn(NO_CHAT)], &one, &a), None);
+    }
+
+    #[test]
+    fn a_new_chat_is_placed_120_under_the_lowest_one_at_the_left_edge() {
+        let at = |root, x: f64, y: f64| SectionLayout {
+            x,
+            y,
+            h: 400.,
+            ..home().layout(root, (0., 0.))
+        };
+        let new = at(9, 0., 0.);
+        let others = [at(1, 900., 500.), at(2, 300., 100.), new.clone()];
+        let got = below(&new, &others).unwrap();
+        assert_eq!((got.x, got.y), (300., 1020.));
+        assert_eq!(below(&new, &[new.clone()]), None);
     }
 }

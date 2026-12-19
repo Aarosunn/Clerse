@@ -1085,8 +1085,8 @@ fn reply_hide_and_display_edit_call_daemon_and_undo() {
     );
 }
 
-/// Project 1 with two chats, rooted at nodes 1 and 10, and `sections` as the saved layout.
-fn two_chats(sections: Vec<clerse_protocol::SectionLayout>) -> Model {
+/// Project 1 with two chats, rooted at nodes 1 and 10, and an empty saved layout.
+fn two_chats() -> Model {
     let mut m = model();
     let nodes = vec![
         node(1, None, Role::User),
@@ -1098,40 +1098,32 @@ fn two_chats(sections: Vec<clerse_protocol::SectionLayout>) -> Model {
     m.layout = Some(CanvasLayout {
         camera: None,
         windows: vec![],
-        sections,
+        sections: vec![],
     });
     m
 }
 
 #[test]
-fn a_chat_with_no_place_opens_120_under_the_lowest_one_at_its_left_edge() {
-    let first = clerse_protocol::SectionLayout {
-        root: 1,
-        x: 900.,
-        y: 500.,
-        w: 600.,
-        h: 400.,
-        chat_w: 560.,
-        tree: None,
-        away: vec![],
-        flipped: false,
-        folded: false,
-        views_open: false,
-        views_folded: false,
-        views_name: String::new(),
-        views_tree: None,
-        views_away: vec![],
-    };
-    let d = crate::derive::derive(&two_chats(vec![first]), &Default::default(), 0);
-    let second = d.sections.iter().find(|s| s.layout.root == 10).unwrap();
-    assert_eq!((second.layout.x, second.layout.y), (900., 1020.));
-}
-
-#[test]
 fn only_the_other_chats_windows_recede_to_clay() {
-    let mut m = two_chats(vec![]);
+    let mut m = two_chats();
     m.select(Some(11));
     let d = crate::derive::derive(&m, &Default::default(), 0);
     let clay: Vec<_> = d.scene.windows.iter().map(|w| (w.id, w.clay)).collect();
     assert_eq!(clay, [(1, true), (10, false)]);
+}
+
+/// C11: a canvas undo or redo whose target is gone says so by name and drops the step.
+#[test]
+fn a_canvas_step_whose_target_is_gone_says_so() {
+    let mut m = two_chats();
+    let call = Call::ChatCanvas {
+        node_id: 1,
+        off_canvas: false,
+    };
+    m.act("close chat a", vec![call.clone()], vec![call.clone()]);
+    m.undo();
+    m.on_response(&call, Err(RpcError::new(ErrorCode::NotFound, "no node 1")));
+    assert_eq!(m.status, "cannot undo \"close chat a\": it is gone");
+    m.undo();
+    assert_eq!(m.status, "nothing to undo");
 }

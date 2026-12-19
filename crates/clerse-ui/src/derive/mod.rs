@@ -436,16 +436,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     };
     // View rects by index into `views`; `None`: not drawn (inside a folded Views window).
     let mut view_rect: Vec<Option<(Rect, Option<SectionId>)>> = vec![None; views.len()];
-    // A chat with no stored place goes below every chat that has one (closed chats keep their
-    // rows), at their left edge (UX page `placeBelow`).
-    let stored: Vec<Rect> = (model.layout.iter())
-        .flat_map(|l| &l.sections)
-        .filter(|s| model.index_of(s.root).is_some())
-        .map(section::frame)
-        .collect();
-    let left = stored.iter().map(|r| r.x).reduce(f32::min);
-    let mut top = (stored.iter().map(layout::bottom).reduce(f32::max))
-        .map_or(layout::FLOW_Y, layout::next_top);
+    let mut top = layout::FLOW_Y;
     let mut widest = 0f32;
     let chat_of: HashMap<WinId, NodeId> = (chats.iter().zip(&chat_w))
         .flat_map(|((root, ..), (main, branches))| {
@@ -455,7 +446,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         .collect();
     for (ci, ((root, _, branches), (main, bw))) in chats.iter().zip(chat_w).enumerate() {
         let own: Vec<usize> = (0..views.len()).filter(|&i| views[i].1 == ci).collect();
-        let flow = (left.unwrap_or(layout::FLOW_X), top);
+        let flow = (layout::FLOW_X, top);
         let Some(main) = main else {
             // The chat is parked: its branches and Views stand free.
             let (w, h) = ui.new_chat_size();
@@ -552,7 +543,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             let key = TitleKey::ViewsWindow(*root);
             d.title_key.insert(views_column::window_id(*root), key);
         }
-        top = top.max(layout::next_top(layout::bottom(&solved.frame)));
+        top = layout::next_top(top + solved.frame.h);
         widest = widest.max(layout::right(&solved.frame));
         let drop = (ui.section_drop.as_ref()).filter(|p| p.root == *root);
         if let Some(win) = views_win.as_mut() {

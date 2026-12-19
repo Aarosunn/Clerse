@@ -528,3 +528,35 @@ fn p_on_a_branch_of_a_folded_section_does_nothing(cx: &mut TestAppContext) {
         assert!(t.live_ref().unwrap().ui.parked.is_empty());
     });
 }
+
+/// C15, C8: a new chat's section is stored 120 under the others, and the camera shows it without
+/// changing a zoom of 0.7 or more.
+#[gpui::test]
+fn a_new_chat_is_placed_under_the_others_once_and_shown_at_the_held_zoom(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    let first = frame(&wb, cx);
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera.zoom = 0.8;
+    });
+    sent(&wb, cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.apply(Event::NodeCreated {
+            node: node(10, None, Role::User),
+        });
+        l.model.select(Some(10));
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let calls = sent(&wb, cx);
+    let saved = stored(&calls);
+    let new = saved.iter().flatten().find(|s| s.root == 10);
+    let new = new.expect("the new chat's place is stored");
+    assert_eq!(
+        (new.x as f32, new.y as f32),
+        (first.x, first.y + first.h + 120.)
+    );
+    assert_eq!(wb.read_with(cx, |t, _| t.target_camera().zoom), 0.8);
+}

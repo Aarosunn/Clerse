@@ -17,6 +17,28 @@ fn follow_target(l: &Live, win: WinId, rect: Rect) -> Target {
     }
 }
 
+impl Live {
+    /// A chat was just made: its section goes under the others and is stored there, so it stays
+    /// put (`section::below`). Its box there; `None` when it already has a stored place (a chat
+    /// reopened) or is the only one.
+    fn place_new_chat(&mut self, new: &section::Drawn, all: &[section::Drawn]) -> Option<Rect> {
+        let saved = &self.model.layout.as_ref()?.sections;
+        if saved.iter().any(|s| s.root == new.layout.root) {
+            return None;
+        }
+        let others: Vec<_> = (saved.iter().cloned())
+            .chain(all.iter().map(|s| s.layout.clone()))
+            .collect();
+        let at = section::below(&new.layout, &others)?;
+        let frame = section::frame(&at);
+        // Nothing was there before it: no undo step, and no earlier place to keep.
+        let calls = self.model.arrange(&[], &[at], None);
+        self.send_all(calls);
+        self.dirty = true;
+        Some(frame)
+    }
+}
+
 impl Workbench {
     /// Camera, wheel, drag and the canvas toggles act only while the canvas is shown, so its
     /// pan, zoom and parked windows are as they were after a round trip through the menu.
@@ -63,7 +85,7 @@ impl Workbench {
         {
             // A chat came or went: keep the zoom. A tile did: fit anew.
             if let Some(f) = section::chats_changed(&l.sections, &d.sections, s) {
-                self.section_fit = Some((f, true));
+                self.section_fit = Some((l.place_new_chat(s, &d.sections).unwrap_or(f), true));
             } else if let Some(f) = section::refitted(&l.sections, s) {
                 self.section_fit = Some((f, false));
             }
