@@ -191,6 +191,8 @@ pub struct Workbench {
     /// The selected chat's section whose tiles came or went: the camera fits it on the next
     /// frame (UX page `camFit` after a refit), when the canvas size is known.
     pub(crate) section_fit: Option<Rect>,
+    /// Sections whose tiles move by themselves, and a lifted chat (`canvas::motion`).
+    pub(crate) motion: crate::canvas::motion::Motion,
     /// The cursor's dot stream on the canvas grid (`stream`); empty and idle at rest.
     pub(crate) stream: Stream,
     pub(crate) clock: std::time::Instant,
@@ -446,6 +448,7 @@ impl Workbench {
             map_drag: None,
             glide: None,
             section_fit: None,
+            motion: Default::default(),
             stream: Stream::default(),
             clock: std::time::Instant::now(),
             #[cfg(test)]

@@ -272,6 +272,31 @@ pub fn wait_leave(t: f32) -> (f32, f32) {
     )
 }
 
+/// A section's tiles moving by themselves (UX page `glideTo`): a fold, a drop, a flip, the default
+/// layout. Every rect tweens over this, ease-out cubic.
+pub const TILE_GLIDE_MS: u64 = 260;
+/// A View card that comes back into its Views window fades in (UX page `glideTo`, `ease-out`).
+pub const TILE_FADE_MS: u64 = 200;
+/// Sections pushed out of each other's way glide there (UX page `relax`, ease-out cubic).
+pub const RELAX_MS: u64 = 300;
+/// A chat picked up by its head lifts a touch (UX page `.cwin.lifted`, `.16s`) and eases back
+/// down when let go (`.cwin.dropped`, `.22s`), both on `cubic-bezier(.2, .8, .3, 1)`, scaled
+/// about 30% across and 10% down.
+pub const LIFT_MS: u64 = 160;
+pub const DROP_MS: u64 = 220;
+pub const LIFT_SCALE: f32 = 1.012;
+pub const LIFT_ORIGIN: (f32, f32) = (0.3, 0.1);
+
+/// Ease-out cubic, `1 - (1 - t)^3` (the section glide and the relax push).
+pub fn ease_out_cubic(t: f32) -> f32 {
+    1. - (1. - t.clamp(0., 1.)).powi(3)
+}
+
+/// CSS `cubic-bezier(.2, .8, .3, 1)` (a chat's lift and drop).
+pub fn ease_lift(t: f32) -> f32 {
+    cubic_bezier((0.2, 0.8, 0.3, 1.), t)
+}
+
 /// CSS `cubic-bezier(.4, 0, .2, 1)` (the standard in-out curve): eased progress for time `t`.
 pub fn ease_in_out(t: f32) -> f32 {
     cubic_bezier((0.4, 0., 0.2, 1.), t)

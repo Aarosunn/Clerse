@@ -41,6 +41,10 @@ pub const BRANCH_MIN_H: f64 = 440.;
 pub const VIEWS_MIN_W: f64 = 340.;
 pub const VIEWS_MIN_H: f64 = 200.;
 pub const VIEWS_FOLDED_H: f64 = TAB + 22.;
+/// A section folded to its tab is this tall (`SFOLD_H`).
+pub const FOLDED_H: f64 = 56.;
+/// A held tile or chat starts moving after the pointer travelled this far (screen px).
+pub const DRAG_SLOP: f32 = 6.;
 /// A section alone with its chat is at least this tall inside (`tMin`).
 const INNER_MIN_H: f64 = 250.;
 /// Default width for a Views window beside a chat, and the chat's part when the section is first
@@ -589,7 +593,8 @@ pub fn solve(s: &SectionLayout, open: &Open) -> Solved {
         tiles: vec![],
         gutters: vec![],
     };
-    let Some(tree) = &s.tree else {
+    out.frame.h = frame(s).h;
+    let Some(tree) = (s.tree.as_ref()).filter(|_| !s.folded) else {
         return out;
     };
     let laid = lay(tree, area, &tile_mins(s.views_folded));
@@ -688,6 +693,161 @@ fn settled_width(s: &mut SectionLayout, beside: f64) {
     s.chat_w = s.chat_w.clamp(CHAT_MIN_W.min(inner), inner - beside);
 }
 
+/// What a held tile is dropped onto: the chat, or another tile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Onto {
+    Chat,
+    Tile(SectionTile),
+}
+
+/// Which of `cands` the pointer at `at` points to and which of its edges is nearest
+/// (`dropSide`): the nearest box (0 when inside), then the nearest of its four edges, in the
+/// order left, right, top, bottom on a tie. `None` while the pointer is on `own`, the held
+/// tile's place (it stays).
+pub fn drop_side(cands: &[(Onto, Rect)], at: (f32, f32), own: Rect) -> Option<(Onto, TileSide)> {
+    let inside = |r: Rect| r.x <= at.0 && at.0 <= r.x + r.w && r.y <= at.1 && at.1 <= r.y + r.h;
+    if inside(own) {
+        return None;
+    }
+    let mut best = None;
+    let mut best_d = f32::INFINITY;
+    for &(k, r) in cands.iter().filter(|(_, r)| r.w > 0. && r.h > 0.) {
+        let dx = (r.x - at.0).max(0.).max(at.0 - r.x - r.w);
+        let dy = (r.y - at.1).max(0.).max(at.1 - r.y - r.h);
+        let d = dx * dx + dy * dy;
+        if d >= best_d {
+            continue;
+        }
+        best_d = d;
+        let nx = ((at.0 - r.x) / r.w).clamp(0., 1.);
+        let ny = ((at.1 - r.y) / r.h).clamp(0., 1.);
+        let m = nx.min(1. - nx).min(ny).min(1. - ny);
+        let side = if m == nx {
+            TileSide::Left
+        } else if m == 1. - nx {
+            TileSide::Right
+        } else if m == ny {
+            TileSide::Top
+        } else {
+            TileSide::Bottom
+        };
+        best = Some((k, side));
+    }
+    best
+}
+
+/// Tree `n` with leaf `at` split to hold `new` on `side` of it, half each (`tInsert`).
+fn insert_at<T: Copy + PartialEq>(n: TileTree<T>, at: T, new: T, side: TileSide) -> TileTree<T> {
+    match n {
+        TileTree::Leaf(k) if k == at => beside(TileTree::Leaf(k), new, side, 0.5),
+        TileTree::Leaf(k) => TileTree::Leaf(k),
+        TileTree::Split(s) => {
+            let s = *s;
+            split(
+                s.dir,
+                s.share,
+                insert_at(s.a, at, new, side),
+                insert_at(s.b, at, new, side),
+            )
+        }
+    }
+}
+
+/// `tree` with tile `t` taken out and put on `side` of `onto` (`tMove`). Onto the chat it takes
+/// the first place beside it, half the room: the row's first tile (its last when the section is
+/// flipped, so it still stands next to the chat). `None` when that changes nothing.
+pub fn move_tile(
+    tree: &TileTree<SectionTile>,
+    t: SectionTile,
+    onto: Onto,
+    side: TileSide,
+    flipped: bool,
+) -> Option<TileTree<SectionTile>> {
+    let (rest, _) = remove(tree.clone(), t, 0.);
+    let moved = match (onto, rest) {
+        (Onto::Chat, None) => TileTree::Leaf(t),
+        (Onto::Chat, Some(rest)) if flipped => split(SplitDir::Row, 0.5, rest, TileTree::Leaf(t)),
+        (Onto::Chat, Some(rest)) => split(SplitDir::Row, 0.5, TileTree::Leaf(t), rest),
+        (Onto::Tile(k), Some(rest)) => insert_at(rest, k, t, side),
+        (Onto::Tile(_), None) => return None,
+    };
+    (moved != *tree).then_some(moved)
+}
+
+/// Tile `t` of section `d` held with the pointer at `at` (canvas px): the layout a drop there
+/// gives and the box the tile takes in it (the see-through landing box), or `None` when the
+/// drop changes nothing.
+pub fn tile_drop(d: &Drawn, t: SectionTile, at: (f32, f32)) -> Option<(SectionLayout, Rect)> {
+    let s = &d.layout;
+    let tree = s.tree.as_ref().filter(|_| !s.folded)?;
+    let now = solve(s, &d.open);
+    let own = now.tile(t)?;
+    let cands: Vec<(Onto, Rect)> = std::iter::once((Onto::Chat, now.chat))
+        .chain(
+            (now.tiles.iter())
+                .filter(|(k, _)| *k != t)
+                .map(|&(k, r)| (Onto::Tile(k), r)),
+        )
+        .collect();
+    let (onto, side) = drop_side(&cands, at, own)?;
+    let side = if onto == Onto::Chat {
+        TileSide::Right
+    } else {
+        side
+    };
+    let moved = move_tile(tree, t, onto, side, s.flipped)?;
+    let new = settle(
+        &SectionLayout {
+            tree: Some(moved),
+            ..s.clone()
+        },
+        &d.home,
+        &d.open,
+    );
+    let mark = solve(&new, &d.open).tile(t)?;
+    Some((new, mark))
+}
+
+/// The main chat of section `d` held by its tab with the pointer at `at` (canvas px): past the
+/// section's middle it goes to that end of the row. The flip a drop there gives and the box the
+/// chat takes then, or `None` (it stays: the pointer is on its own half, or off the section).
+pub fn chat_drop(d: &Drawn, at: (f32, f32)) -> Option<(bool, Rect)> {
+    let s = &d.layout;
+    let f = frame(s);
+    let inside = f.x <= at.0 && at.0 <= f.x + f.w && f.y <= at.1 && at.1 <= f.y + f.h;
+    let want = at.0 > f.x + f.w / 2.;
+    if s.tree.is_none() || s.folded || !inside || want == s.flipped {
+        return None;
+    }
+    let head = d.open.head();
+    let inner = s.w - 2. * PAD;
+    let mark = Area {
+        x: s.x + PAD + if want { inner - s.chat_w } else { 0. },
+        y: s.y + head,
+        w: s.chat_w,
+        h: s.h - head - PAD,
+    };
+    Some((want, mark.into()))
+}
+
+/// What a held tile or chat shows while it is dragged (`UiState::section_drop`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SectionDrop {
+    /// The section's chat.
+    pub root: NodeId,
+    pub held: Held,
+    /// The see-through box where it would land; `None`: a drop here changes nothing.
+    pub mark: Option<Rect>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Held {
+    /// A branch tile, by its window, drawn this far (canvas px) from its place.
+    Tile(WinId, (f32, f32)),
+    /// The main chat by its tab: it dims where it is.
+    Chat,
+}
+
 // ---------------------------------------------------------------- the canvas's sections
 
 /// A chat's section as drawn: what gestures start from.
@@ -724,13 +884,14 @@ pub fn refitted(was: &[Drawn], now: &Drawn) -> Option<Rect> {
     (!before.same_tiles(now)).then(|| now.frame())
 }
 
-/// A section's box.
+/// A section's box: its tab and a strip while it is folded (`SFOLD_H`; its stored height is the
+/// one it unfolds to).
 pub fn frame(s: &SectionLayout) -> Rect {
     Rect {
         x: s.x as f32,
         y: s.y as f32,
         w: s.w as f32,
-        h: s.h as f32,
+        h: if s.folded { FOLDED_H } else { s.h } as f32,
     }
 }
 
@@ -1062,6 +1223,141 @@ mod tests {
         let r = solve(&settled(&o), &o);
         assert_eq!((r.chat.y, r.chat.h), (154., 870.));
         assert_eq!((r.tiles[0].1.y, r.frame.h), (154., 926.));
+    }
+
+    fn drawn(s: SectionLayout, o: Open) -> Drawn {
+        Drawn {
+            id: crate::canvas::layout::MAIN,
+            layout: s,
+            home: home(),
+            open: o,
+            views: vec![],
+        }
+    }
+
+    /// C32: folded, the section is its tab on a 56 px strip with no tiles or gutters; it keeps the
+    /// height it unfolds to.
+    #[test]
+    fn a_folded_section_is_a_56_px_strip() {
+        let o = open(&[2], true);
+        let mut s = settled(&o);
+        s.folded = true;
+        let r = solve(&s, &o);
+        assert_eq!(xywh(r.frame), (368., 112., s.w as f32, 56.));
+        assert!(r.tiles.is_empty() && r.gutters.is_empty());
+        assert_eq!(frame(&s).h, 56.);
+        assert_eq!(settle(&s, &home(), &o).h, 926., "the stored height stays");
+        assert_eq!(drawn(s.clone(), o.clone()).frame().h, 56.);
+        s.folded = false;
+        assert_eq!(solve(&s, &o).frame.h, 926.);
+    }
+
+    /// C34 (`dropSide`): the nearest box, then its nearest edge; nothing on the tile's own place.
+    #[test]
+    fn the_nearest_edge_of_the_nearest_tile_takes_the_drop() {
+        let r = |x: f32| Rect {
+            x,
+            y: 0.,
+            w: 100.,
+            h: 200.,
+        };
+        let cands = [(Onto::Chat, r(0.)), (Onto::Tile(B1), r(200.))];
+        let own = r(400.);
+        assert_eq!(drop_side(&cands, (450., 50.), own), None);
+        assert_eq!(
+            drop_side(&cands, (10., 100.), own),
+            Some((Onto::Chat, TileSide::Left))
+        );
+        assert_eq!(
+            drop_side(&cands, (290., 100.), own),
+            Some((Onto::Tile(B1), TileSide::Right))
+        );
+        assert_eq!(
+            drop_side(&cands, (250., 5.), own),
+            Some((Onto::Tile(B1), TileSide::Top))
+        );
+        assert_eq!(
+            drop_side(&cands, (250., 195.), own),
+            Some((Onto::Tile(B1), TileSide::Bottom))
+        );
+        // Off every box: the nearest one, clamped to its edge.
+        assert_eq!(
+            drop_side(&cands, (330., 100.), own),
+            Some((Onto::Tile(B1), TileSide::Right))
+        );
+    }
+
+    /// C34 (`tMove`): onto a tile it splits that tile on the side; onto the chat it goes first
+    /// beside the chat (last when flipped); a move that changes nothing is none.
+    #[test]
+    fn a_tile_moves_beside_another_or_next_to_the_chat() {
+        let row = |a, b| split(SplitDir::Row, 0.5, TileTree::Leaf(a), TileTree::Leaf(b));
+        let t = row(B1, B2);
+        assert_eq!(
+            move_tile(&t, B2, Onto::Chat, TileSide::Right, false),
+            Some(row(B2, B1))
+        );
+        assert_eq!(move_tile(&t, B1, Onto::Chat, TileSide::Left, false), None);
+        assert_eq!(
+            move_tile(&t, B1, Onto::Chat, TileSide::Right, true),
+            Some(row(B2, B1))
+        );
+        assert_eq!(
+            move_tile(&t, B1, Onto::Tile(B2), TileSide::Bottom, false),
+            Some(split(
+                SplitDir::Column,
+                0.5,
+                TileTree::Leaf(B2),
+                TileTree::Leaf(B1)
+            ))
+        );
+        assert_eq!(
+            move_tile(&t, B1, Onto::Tile(B2), TileSide::Left, false),
+            None
+        );
+    }
+
+    /// C34: the landing box is the place and size the tile takes after the drop.
+    #[test]
+    fn the_landing_box_is_where_the_tile_lands() {
+        let o = open(&[2, 3], false);
+        let d = drawn(settled(&o), o.clone());
+        let r = solve(&d.layout, &o);
+        let b1 = r.tile(B1).unwrap();
+        // Onto the lower half of B1's bottom edge: B2 stacks under B1.
+        let (new, mark) = tile_drop(&d, B2, (b1.x + b1.w / 2., b1.y + b1.h - 5.)).unwrap();
+        assert_eq!(solve(&new, &o).tile(B2), Some(mark));
+        // B2's room went to B1 when it left, so the pair stacks across the whole row.
+        let b2 = r.tile(B2).unwrap();
+        assert_eq!((mark.x, mark.w), (b1.x, b1.w + 14. + b2.w));
+        assert!(mark.y > b1.y);
+        // On its own place: no drop.
+        assert_eq!(tile_drop(&d, B2, (b2.x + 5., b2.y + 5.)), None);
+    }
+
+    /// C35: the chat held past the section's middle lands at the other end; on its own half, or
+    /// off the section, it stays.
+    #[test]
+    fn the_chat_lands_at_the_end_the_pointer_is_past_the_middle_of() {
+        let o = open(&[2], false);
+        let d = drawn(settled(&o), o.clone());
+        let f = d.frame();
+        let mid = f.x + f.w / 2.;
+        assert_eq!(chat_drop(&d, (mid - 10., 500.)), None);
+        assert_eq!(chat_drop(&d, (mid + 10., -500.)), None, "off the section");
+        let (flipped, mark) = chat_drop(&d, (mid + 10., 500.)).unwrap();
+        assert!(flipped);
+        let s = SectionLayout {
+            flipped,
+            ..d.layout.clone()
+        };
+        assert_eq!(solve(&s, &o).chat, mark);
+        let alone = drawn(settled(&open(&[], false)), open(&[], false));
+        assert_eq!(
+            chat_drop(&alone, (f.x + f.w - 5., 500.)),
+            None,
+            "nothing to swap with"
+        );
     }
 
     /// Whatever opens, closes and is dragged: tiles stand side by side without a hole, never under

@@ -28,7 +28,17 @@ impl Workbench {
         if self.stream.step(now) {
             window.request_animation_frame();
         }
-        let rects = drawn_rects(&self.scene, &self.hidden);
+        // Sections whose tiles move by themselves are drawn where their glide is now.
+        let shown = self.motion.show(
+            &self.scene,
+            drawn_rects(&self.scene, &self.hidden),
+            self.now_ms(),
+            glide_ms,
+        );
+        if shown.moving {
+            window.request_animation_frame();
+        }
+        let rects = shown.rects;
         let on_section: crate::canvas::paint::SectionPress = {
             let this = cx.entity().downgrade();
             Rc::new(move |id, hit, e, w, cx| {
@@ -44,6 +54,8 @@ impl Workbench {
                 last: &self.last,
                 routes: &self.routes,
                 rects: &rects,
+                look: &shown.look,
+                frames: &shown.frames,
                 screen: c,
                 stream: self.stream.lit(now),
                 on_section,

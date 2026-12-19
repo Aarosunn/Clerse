@@ -1,9 +1,12 @@
 //! Arranging a section with the pointer (C27-C31; UX page `C.sect` `head` / `rsz` / gutters), and
 //! the hold that routes a held pointer to it or to a free View's resize.
 //!
-//! A left press on a section's title or its chat's head starts a move of the whole section, one on
-//! its right or bottom edge or corner a resize, one on a gutter a change of its tiles' shares
-//! ([`Grip`]). A press on a free View's handle starts a `canvas::resize::Resize`. All live in one
+//! A left press on a section's title (or its chat's head while the chat is alone in it) starts a
+//! move of the whole section, one on its right or bottom edge or corner a resize, one on a gutter
+//! a change of its tiles' shares ([`Grip`]), one on its fold dash folds it. With tiles beside the
+//! chat, a press on a branch tile's head reorders that tile, and one on the chat's tab (a tile's
+//! tab is its whole head) moves the chat to the other end of the row ([`WithinHold`]): both show
+//! a see-through landing box while held and land in one undo step. A press on a free View's handle starts a `canvas::resize::Resize`. All live in one
 //! [`Hold`], so the workbench has one pointer path: a held move goes to the [`Hold`], the release
 //! (caught in the capture phase, wherever the button comes up) ends it.
 //!
@@ -16,10 +19,10 @@
 //! release of a real move does not also count as a click on the head (the workbench's
 //! `suppress_head_click`, from [`HoldEnd::Moved`]).
 //!
-//! A branch's head only selects it while it is a tile; a branch of a parked chat stands free and
-//! moves by its head like a View (`Workbench::drag_window`).
+//! A branch of a parked chat stands free and moves by its head like a View
+//! (`Workbench::drag_window`).
 
-use clerse_protocol::{Call, NodeId, SectionLayout, SplitDir};
+use clerse_protocol::{Call, NodeId, SectionLayout, SectionTile, SplitDir};
 use clerse_theme::components::{HitZone, SectionHit};
 use clerse_theme::tokens::SECTION_TAB;
 use gpui::{
@@ -32,7 +35,7 @@ use crate::canvas::paint::size_f;
 use crate::canvas::relax::{self, Heading, Mover};
 use crate::canvas::resize::Resize;
 use crate::canvas::scene::{Rect, SectionId, Win, WinId, WinKind};
-use crate::canvas::section::{self, Drawn, GutterId};
+use crate::canvas::section::{self, Drawn, GutterId, Held, SectionDrop};
 use crate::chat::live::Live;
 use crate::state::Model;
 
@@ -66,6 +69,31 @@ pub enum Hold {
     Resize(Resize),
     /// A section by its title, an edge or a gutter (boxed: it carries the section as pressed).
     Section(Box<SectionHold>),
+    /// A branch tile by its head, or the main chat by its tab: it moves within its section.
+    Within(Box<WithinHold>),
+}
+
+/// What moves within its section.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Moving {
+    /// A branch tile (its window), to any side of the chat or another tile.
+    Tile(WinId),
+    /// The main chat, to the other end of the row.
+    Chat,
+}
+
+/// A tile or the main chat held within its section (C34, C35; UX page `.bmark`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct WithinHold {
+    pub what: Moving,
+    /// The section as it was pressed.
+    pub pressed: Drawn,
+    /// The pointer where it was pressed (screen px).
+    pub from: Point<Pixels>,
+    /// True once the pointer travelled [`section::DRAG_SLOP`] screen px.
+    pub moved: bool,
+    /// The layout a release now gives; `None`: it changes nothing.
+    pub drop: Option<SectionLayout>,
 }
 
 impl Hold {
@@ -80,6 +108,7 @@ impl Hold {
                 Grip::Gutter(_, SplitDir::Row) => CursorStyle::ResizeColumn,
                 Grip::Gutter(_, SplitDir::Column) => CursorStyle::ResizeRow,
             },
+            Hold::Within(_) => CursorStyle::ClosedHand,
         }
     }
 }
@@ -107,6 +136,35 @@ impl Grip {
 
 /// The undo step of a double-click on an edge or gutter.
 const DEFAULT_LAYOUT: &str = "default section layout";
+
+impl WithinHold {
+    /// The pointer is at `at` (canvas px): what a release there does, and what shows meanwhile.
+    pub fn at(&mut self, at: (f32, f32), by: (f32, f32)) -> SectionDrop {
+        let d = &self.pressed;
+        let (drop, mark, held) = match self.what {
+            Moving::Tile(id) => {
+                let t = SectionTile::Branch(id as NodeId);
+                let hit = section::tile_drop(d, t, at);
+                let (drop, mark) = hit.map_or((None, None), |(l, m)| (Some(l), Some(m)));
+                (drop, mark, Held::Tile(id, by))
+            }
+            Moving::Chat => {
+                let hit = section::chat_drop(d, at);
+                let drop = hit.map(|(flipped, _)| SectionLayout {
+                    flipped,
+                    ..d.layout.clone()
+                });
+                (drop, hit.map(|(_, m)| m), Held::Chat)
+            }
+        };
+        self.drop = drop;
+        SectionDrop {
+            root: d.layout.root,
+            held,
+            mark,
+        }
+    }
+}
 
 /// A section drag in progress.
 #[derive(Clone, Debug, PartialEq)]
@@ -218,6 +276,7 @@ impl Workbench {
     /// A left press on hit zone `zone` of window `id` at screen point `at`: a move by the head
     /// (a chat's section, a free branch), or a free View's resize by an edge.
     pub(crate) fn start_hold(&mut self, id: WinId, zone: HitZone, at: Point<Pixels>) {
+        self.motion.finish();
         if zone != HitZone::Head {
             self.start_resize(id, zone, at);
         } else if self.expanded_win() != Some(id) {
@@ -225,15 +284,50 @@ impl Workbench {
                 return;
             };
             let chat = |s: &&Drawn| s.layout.root == id as NodeId;
-            match l.sections.iter().find(chat).cloned() {
-                Some(s) => self.hold_section(s, Grip::Move, at),
-                None if (self.scene.windows.iter()).any(|w| w.id == id && w.section.is_none()) => {
-                    self.win_drag = Some((id, at))
-                }
-                None => {}
+            let tile = SectionTile::Branch(id as NodeId);
+            // A branch tile reorders among the tiles of its section (two or more, unfolded).
+            let tiled = |s: &&Drawn| {
+                (s.layout.tree.as_ref()).is_some_and(|t| {
+                    let leaves = t.leaves();
+                    leaves.contains(&&tile) && leaves.len() >= 2 && !s.layout.folded
+                })
+            };
+            if let Some(s) = l.sections.iter().find(chat).cloned() {
+                self.hold_section(s, Grip::Move, at);
+            } else if let Some(s) = l.sections.iter().find(tiled).cloned() {
+                self.hold_within(s, Moving::Tile(id), at);
+            } else if (self.scene.windows.iter()).any(|w| w.id == id && w.section.is_none()) {
+                self.win_drag = Some((id, at));
             }
         }
         self.held();
+    }
+
+    /// A left press on chat `id`'s folder tab: in a section with other tiles it moves the chat
+    /// to the other end of the row (UX page "move the chat"); otherwise a press on its head.
+    pub(crate) fn start_tab_hold(&mut self, id: WinId, at: Point<Pixels>) {
+        let chat = (self.live_ref())
+            .and_then(|l| l.sections.iter().find(|s| s.layout.root == id as NodeId))
+            .filter(|s| s.layout.tree.is_some() && !s.layout.folded)
+            .cloned();
+        match chat {
+            Some(s) if self.expanded_win() != Some(id) => {
+                self.motion.finish();
+                self.hold_within(s, Moving::Chat, at);
+                self.held();
+            }
+            _ => self.start_hold(id, HitZone::Head, at),
+        }
+    }
+
+    fn hold_within(&mut self, pressed: Drawn, what: Moving, from: Point<Pixels>) {
+        self.win_hold = Some(Hold::Within(Box::new(WithinHold {
+            what,
+            pressed,
+            from,
+            moved: false,
+            drop: None,
+        })));
     }
 
     /// A hold that starts stops a camera glide (like a pan), so the camera does not slide on
@@ -275,6 +369,10 @@ impl Workbench {
         let Some(s) = l.sections.iter().find(|s| s.id == id).cloned() else {
             return;
         };
+        self.motion.finish();
+        if hit == SectionHit::Fold {
+            return self.fold_section(s, cx);
+        }
         let double = e.click_count == 2;
         let grip = match hit {
             SectionHit::Title if double => {
@@ -289,9 +387,44 @@ impl Workbench {
                 };
                 Grip::Gutter(g.which, g.dir)
             }
+            SectionHit::Fold => return,
         };
         self.hold_section(s, grip, e.position);
         self.held();
+        cx.notify();
+    }
+
+    /// The dash in section `s`'s tab row: the section folds to its tab, or unfolds, in one undo
+    /// step (UX page `foldSect`); it is stored with the layout, so it comes back after a restart.
+    fn fold_section(&mut self, s: Drawn, cx: &mut Context<Self>) {
+        self.cancel_hold();
+        if s.layout.root == crate::derive::NO_CHAT {
+            return;
+        }
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        let on = !s.layout.folded;
+        let now = SectionLayout {
+            folded: on,
+            ..s.layout.clone()
+        };
+        let mover = Mover {
+            section: s.id,
+            dir: None,
+        };
+        let label = if on {
+            "fold the section"
+        } else {
+            "unfold the section"
+        };
+        arrange_live(l, &s.layout, now, mover, label);
+        l.model.status = if on {
+            "Section folded to its tab: the dash unfolds it"
+        } else {
+            "Section unfolded"
+        }
+        .into();
         cx.notify();
     }
 
@@ -327,6 +460,7 @@ impl Workbench {
         let (w, h) = size_f(window.viewport_size());
         let view = self.camera.visible(chrome::canvas_rect(w, h));
         let zoom = self.camera.zoom;
+        let now = self.now_ms();
         let held = match &mut self.win_hold {
             Some(Hold::Resize(r)) => {
                 let r = *r;
@@ -339,9 +473,33 @@ impl Workbench {
                     return;
                 }
                 s.moved = true;
+                if s.grip == Grip::Move {
+                    let chat = s.pressed.layout.root as WinId;
+                    self.motion.lift(chat, now);
+                }
                 let d = (d.0 / zoom, d.1 / zoom);
                 s.heading.feed(d.0, d.1);
                 s.at(d, view)
+            }
+            Some(Hold::Within(h)) => {
+                let d = to - h.from;
+                let d = (f32::from(d.x), f32::from(d.y));
+                if !h.moved && d.0.hypot(d.1) < section::DRAG_SLOP {
+                    return;
+                }
+                h.moved = true;
+                let pan = self.camera.pan;
+                let at = (
+                    (f32::from(to.x) - pan.x) / zoom,
+                    (f32::from(to.y) - pan.y) / zoom,
+                );
+                let drop = h.at(at, (d.0 / zoom, d.1 / zoom));
+                if let Some(l) = self.live_mut() {
+                    l.ui.section_drop = Some(drop);
+                    l.dirty = true;
+                    cx.notify();
+                }
+                return;
             }
             None => return,
         };
@@ -364,12 +522,58 @@ impl Workbench {
                 HoldEnd::Moved
             }
             Some(Hold::Section(_)) => HoldEnd::Ended,
+            Some(Hold::Within(h)) if h.moved => {
+                self.end_within(*h);
+                HoldEnd::Moved
+            }
+            Some(Hold::Within(_)) => HoldEnd::Ended,
             None => HoldEnd::None,
         }
     }
 
+    /// A tile or the chat let go within its section: it lands where its box showed, in one undo
+    /// step, and glides there (`canvas::motion`).
+    fn end_within(&mut self, h: WithinHold) {
+        let title = match h.what {
+            Moving::Tile(id) => (self.scene.windows.iter())
+                .find(|w| w.id == id)
+                .map(|w| w.title.clone()),
+            Moving::Chat => None,
+        };
+        self.motion.arm();
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        l.ui.section_drop = None;
+        l.dirty = true;
+        let Some(now) = h.drop else {
+            return;
+        };
+        let mover = Mover {
+            section: h.pressed.id,
+            dir: None,
+        };
+        let (label, said) = match h.what {
+            Moving::Tile(_) => (
+                "move a tile",
+                format!("{} moved (u undoes)", title.unwrap_or_default()),
+            ),
+            Moving::Chat => (
+                "move the chat",
+                format!(
+                    "chat moved to the {} of its section (u undoes)",
+                    if now.flipped { "right" } else { "left" }
+                ),
+            ),
+        };
+        arrange_live(l, &h.pressed.layout, now, mover, label);
+        l.model.status = said;
+    }
+
     /// The section is stored as the drag left it, with the sections it pushes, in one undo step.
     fn end_section(&mut self, s: SectionHold) {
+        let now = self.now_ms();
+        self.motion.drop_lift(now);
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -397,15 +601,20 @@ impl Workbench {
             return;
         };
         // The button is still down on the head: its release must not click it.
-        if matches!(&hold, Hold::Section(s) if s.moved) {
+        if matches!(&hold, Hold::Section(s) if s.moved)
+            || matches!(&hold, Hold::Within(h) if h.moved)
+        {
             self.suppress_head_click = true;
         }
+        let now = self.now_ms();
+        self.motion.drop_lift(now);
         if let Some(l) = self.live_mut() {
             match hold {
                 Hold::Resize(r) => {
                     l.ui.win_size.remove(&r.id);
                 }
                 Hold::Section(_) => l.ui.section_hold = None,
+                Hold::Within(_) => l.ui.section_drop = None,
             }
             l.dirty = true;
         }

@@ -64,6 +64,23 @@ pub const SECTION_TITLE: u32 = 0xECEBE7;
 pub const SECTION_DOT_IDLE: u32 = 0x57554F;
 pub const SECTION_DOT_WAITING: u32 = 0xD8A657;
 pub const GUTTER_BAR: u32 = 0x7A655B;
+/// The section's fold button (UX page `.smin`): its dash, and its fill and dash on hover.
+pub const SECTION_FOLD: u32 = 0xA9A7A2;
+pub const SECTION_FOLD_HOVER_BG: u32 = 0x2B2A29;
+pub const SECTION_FOLD_HOVER: u32 = 0xECEBE7;
+/// Where a dragged tile or chat would land (UX page `.bmark`): a see-through brick box,
+/// `rgba(224,112,90,.16)` filled, `rgba(224,112,90,.8)` lined 2 px, radius 12.
+pub const LANDING_FILL_A: u32 = 0xE0705A29;
+pub const LANDING_LINE_A: u32 = 0xE0705ACC;
+pub const LANDING_LINE_W: f32 = 2.;
+pub const LANDING_RADIUS: f32 = 12.;
+/// The fold button: 22 px square, radius 6, its dash 12 px; 16 px in from the section's right
+/// edge, 27 px above its top (in the tab row).
+pub const SECTION_FOLD_SIZE: f32 = 22.;
+pub const SECTION_FOLD_RADIUS: f32 = 6.;
+pub const SECTION_FOLD_ICON: f32 = 12.;
+pub const SECTION_FOLD_RIGHT: f32 = 16.;
+pub const SECTION_FOLD_TOP: f32 = 27.;
 /// A branch tiled in a section is a shade off its chat's [`WINDOW`].
 pub const BRANCH_WINDOW: u32 = 0x221D1C;
 /// Menu top bar and sidebar.
