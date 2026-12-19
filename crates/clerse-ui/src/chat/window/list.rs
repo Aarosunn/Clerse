@@ -2,8 +2,10 @@
 //! view are built, the rest are blanks of their height, and messages never laid out are measured
 //! beside the list, a few per frame.
 
+use super::blocks::{BlockHeights, MIN_BLOCKS, block_hash};
 use super::heights::{Basis, Frame, Goal, Heights, OVERDRAW, Part};
 use super::*;
+use clerse_theme::components::{BlockSeen, BlockSpan, MD_BLOCK_GAP};
 
 /// The list's padding in design px.
 struct Pads {
@@ -16,6 +18,16 @@ struct Pads {
 /// Heights measured beside the list, for the next draw to take.
 type Found = Rc<RefCell<Vec<(Basis, ItemKey, f32)>>>;
 
+/// Block heights a long reply's blocks reported as they were laid out: (basis, reply, block,
+/// hash of the block, height).
+type BlocksFound = Rc<RefCell<Vec<(Basis, ItemKey, usize, u64, f32)>>>;
+
+/// Which blocks of a long reply to build, and where they report their heights.
+pub(super) struct MdSpan {
+    pub span: Option<BlockSpan>,
+    pub seen: BlockSeen,
+}
+
 /// What a thread's list keeps between frames.
 #[derive(Default)]
 pub(super) struct ThreadList {
@@ -26,6 +38,9 @@ pub(super) struct ThreadList {
     built: Vec<(usize, ItemKey)>,
     basis: Option<Basis>,
     found: Found,
+    /// The blocks of long replies (`blocks`).
+    blocks: BlockHeights,
+    blocks_found: BlocksFound,
 }
 
 impl ThreadList {
@@ -41,6 +56,39 @@ impl ThreadList {
         for (basis, key, h) in self.found.borrow_mut().drain(..) {
             self.heights.laid(basis, key, h, false);
         }
+        for (basis, key, i, hash, h) in self.blocks_found.borrow_mut().drain(..) {
+            self.blocks.laid(basis, key, i, hash, h);
+        }
+    }
+
+    /// The blocks of reply `key` to build when the view runs from `lo` to `hi` px below its top,
+    /// if it is long enough to build only some.
+    fn md_span(
+        &self,
+        basis: Basis,
+        key: ItemKey,
+        it: &Item,
+        gap: f32,
+        lo: f32,
+        hi: f32,
+    ) -> Option<MdSpan> {
+        let Item::Assistant { blocks, .. } = it else {
+            return None;
+        };
+        if blocks.len() < MIN_BLOCKS {
+            return None;
+        }
+        let hashes: Rc<[u64]> = blocks.iter().map(block_hash).collect();
+        let span = self.blocks.span(basis, key, &hashes, gap, lo, hi);
+        let found = self.blocks_found.clone();
+        Some(MdSpan {
+            span,
+            seen: Rc::new(move |i, h| {
+                found
+                    .borrow_mut()
+                    .push((basis, key, i, hashes[i], h.into()));
+            }),
+        })
     }
 
     /// Bring the heights to this frame's thread.
@@ -60,6 +108,7 @@ impl ThreadList {
             self.heights.update(basis, keys, |_| false, guess);
             return;
         }
+        self.blocks.retain(keys);
         let of = self.of.take();
         let was: HashMap<ItemKey, (&Item, Option<&ReplyMeta>)> = match &of {
             Some((w, keys, metas)) => match &w.body {
@@ -228,9 +277,13 @@ impl ThreadWindow {
             },
         );
         let plan = list.heights.plan(frame, at, show);
+        let tops = list.heights.tops(frame, at);
+        let margin = frame.view * OVERDRAW;
+        let block_gap = size * MD_BLOCK_GAP * k;
 
         let last = items.len().saturating_sub(1);
-        let draw = |i: usize| self.item(i, &items[i], big, column, i == last);
+        let draw =
+            |i: usize, md: Option<MdSpan>| self.item(i, &items[i], big, column, i == last, md);
         let blanks = (plan.parts.iter()).any(|p| matches!(p, Part::Blank(..)));
         let rows: Vec<AnyElement> = (plan.parts.iter().enumerate())
             .map(|(child, part)| match part {
@@ -239,7 +292,10 @@ impl ThreadWindow {
                     if show == Some(*i) {
                         self.scroll.scroll_to_item(child);
                     }
-                    self.arriving(*i, &items[*i], draw(*i))
+                    let top = tops.get(*i).copied().unwrap_or(0.);
+                    let (lo, hi) = (-margin - top, frame.view + margin - top);
+                    let md = list.md_span(basis, self.keys[*i], &items[*i], block_gap, lo, hi);
+                    self.arriving(*i, &items[*i], draw(*i, md))
                 }
                 Part::Blank(_, h) => div().flex_none().h(px(*h)).into_any_element(),
             })
@@ -247,7 +303,7 @@ impl ThreadWindow {
         list.basis = Some(basis);
         let beside = (!plan.measure.is_empty()).then(|| {
             let batch = (plan.measure.iter())
-                .map(|&i| (self.keys[i], draw(i)))
+                .map(|&i| (self.keys[i], draw(i, None)))
                 .collect();
             let pad_x = px((pads.left + pads.right) * k);
             measure_beside(batch, basis, pad_x, list.found.clone())

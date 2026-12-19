@@ -8,12 +8,14 @@
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
-    AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Window, div,
+    AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
+    SharedString, StatefulInteractiveElement, Styled, Window, canvas, div,
 };
+use std::ops::Range;
+use std::rc::Rc;
 
 /// A run of text with one style. `link` is the destination, if the run is inside a link.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Inline {
     pub text: String,
     pub bold: bool,
@@ -58,13 +60,13 @@ impl Inline {
 }
 
 /// One list item: `task` is `Some(checked)` for `- [ ]` / `- [x]`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ListItem {
     pub task: Option<bool>,
     pub blocks: Vec<Block>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Block {
     Paragraph(Vec<Inline>),
     Heading {
@@ -108,15 +110,32 @@ struct Ctx {
     line: f32,
 }
 
+/// Which of a long text's top-level blocks are built: `shown`; the blocks before it are one blank
+/// box `above` px tall and those after it one `below` px tall (screen px, gaps included), so the
+/// text keeps its height while only what is near the view is laid out and painted.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockSpan {
+    pub shown: Range<usize>,
+    pub above: f32,
+    pub below: f32,
+}
+
+/// Told the height (screen px) of top-level block `i` each time it is laid out.
+pub type BlockSeen = Rc<dyn Fn(usize, Pixels)>;
+
 /// Markdown blocks at a base text size. `.color()` / `.line()` as on [`Prose`]; `.caret(true)`
 /// puts the writing caret after the last text (the reply is still streaming); `.id()` must differ
 /// between two messages that are siblings (code blocks keep their scroll position under it).
+/// `.span()` / `.on_block_height()`: build only some top-level blocks, and learn the heights of
+/// those built (a long reply in a scroll list).
 #[derive(IntoElement)]
 pub struct Markdown {
     blocks: Vec<Block>,
     cx: Ctx,
     caret: bool,
     id: ElementId,
+    span: Option<BlockSpan>,
+    seen: Option<BlockSeen>,
 }
 
 pub fn markdown(blocks: &[Block], size: f32) -> Markdown {
@@ -129,6 +148,8 @@ pub fn markdown(blocks: &[Block], size: f32) -> Markdown {
         },
         caret: false,
         id: "md".into(),
+        span: None,
+        seen: None,
     }
 }
 
@@ -149,18 +170,82 @@ impl Markdown {
         self.id = id.into();
         self
     }
+    /// Build only `span`'s blocks (`None`: all of them).
+    pub fn span(mut self, span: Option<BlockSpan>) -> Self {
+        self.span = span;
+        self
+    }
+    /// Report each built top-level block's laid-out height.
+    pub fn on_block_height(mut self, f: BlockSeen) -> Self {
+        self.seen = Some(f);
+        self
+    }
 }
 
 impl RenderOnce for Markdown {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let path = self.id.to_string();
+        let column = if self.span.is_none() && self.seen.is_none() {
+            blocks(&self.blocks, self.cx, self.caret, &path)
+        } else {
+            spanned(
+                &self.blocks,
+                self.cx,
+                self.caret,
+                &path,
+                self.span,
+                self.seen,
+            )
+        };
         // Like `Prose`, the text stops short of the column's right edge.
-        div().id(self.id.clone()).w_full().pr(u(3.)).child(blocks(
-            &self.blocks,
-            self.cx,
-            self.caret,
-            &self.id.to_string(),
-        ))
+        div().id(self.id.clone()).w_full().pr(u(3.)).child(column)
     }
+}
+
+/// The top-level column with only `span`'s blocks built (each in a box that reports its height
+/// to `seen`), the rest as two blank boxes. Same gaps as [`blocks`], so the same height.
+fn spanned(
+    bs: &[Block],
+    cx: Ctx,
+    caret: bool,
+    path: &str,
+    span: Option<BlockSpan>,
+    seen: Option<BlockSeen>,
+) -> Div {
+    let span = span.unwrap_or(BlockSpan {
+        shown: 0..bs.len(),
+        above: 0.,
+        below: 0.,
+    });
+    let last = bs.len().saturating_sub(1);
+    let shown = span.shown.start.min(bs.len())..span.shown.end.min(bs.len());
+    let blank = |h: f32| div().flex_none().h(gpui::px(h)).into_any_element();
+    let built = bs[shown.clone()].iter().zip(shown.clone()).map(|(b, i)| {
+        let el = block(b, cx, caret && i == last, i == 0, &format!("{path}.{i}"));
+        let probe = seen.clone().map(|f| {
+            canvas(move |b, _, _| f(i, b.size.height), |_, _, _, _| {})
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+        });
+        div()
+            .relative()
+            .w_full()
+            .min_w_0()
+            .child(el)
+            .children(probe)
+            .into_any_element()
+    });
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(u(cx.size * MD_BLOCK_GAP))
+        .children((shown.start > 0).then(|| blank(span.above)))
+        .children(built)
+        .children((shown.end < bs.len()).then(|| blank(span.below)))
 }
 
 /// A column of blocks. `caret` goes to the last block.
