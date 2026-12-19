@@ -210,6 +210,73 @@ impl RenderOnce for Prose {
     }
 }
 
+/// A hidden assistant reply collapsed to a 2 px hairline inside a 16 px click target (M25,
+/// artifact `.play .rfold`). Consecutive hidden lines stack ~7 px apart. Click opens it.
+pub fn hidden_reply_line(
+    id: usize,
+    on_open: impl Fn(&mut Window, &mut App) + 'static,
+) -> gpui::Stateful<Div> {
+    div()
+        .id(("hidden-reply", id))
+        .debug_selector(move || format!("hidden-reply-{id}"))
+        .w_full()
+        .h(u(16.))
+        .my(u(-4.5))
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .group("rfold")
+        .on_click(move |_, w, cx| on_open(w, cx))
+        .child(
+            div()
+                .w_full()
+                .h(u(2.))
+                .rounded(u(2.))
+                .bg(color(WINDOW_HAIRLINE))
+                .group_hover("rfold", |s| s.bg(color(TEXT_PLACEHOLDER))),
+        )
+}
+
+/// Toggle mark shown under an edited assistant reply (M26, artifact `.play .rmark`):
+/// toggles between the owner's display edit and the original reply, with the note
+/// "Claude still has the original".
+pub fn reply_edit_mark(
+    id: usize,
+    showing_edit: bool,
+    on_toggle: impl Fn(&mut Window, &mut App) + 'static,
+) -> Div {
+    let label = if showing_edit {
+        "Edited \u{b7} Claude still has the original"
+    } else {
+        "Original reply \u{b7} click to show your edit"
+    };
+    div()
+        .mt(u(4.))
+        .flex()
+        .items_center()
+        .gap(u(6.))
+        .child(
+            div()
+                .id(("reply-edit-mark", id))
+                .debug_selector(move || format!("reply-edit-mark-{id}"))
+                .size(u(20.))
+                .rounded(u(6.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .when(showing_edit, |d| d.bg(color(RAISED_CARD)))
+                .hover(|s| s.bg(color(WINDOW_RAISED)))
+                .on_click(move |_, w, cx| on_toggle(w, cx))
+                .child(icon(
+                    Icon::MsgEdit,
+                    u(12.),
+                    color(if showing_edit { ACCENT_TEXT } else { TEXT_HINT }),
+                )),
+        )
+        .child(text(TYPE_META, TEXT_HINT).child(label))
+}
+
 /// User message: a raised rounded box. `size` is the text size.
 pub fn bubble(text_: &str, size: f32) -> Div {
     bubble_with(SharedString::from(text_.to_string()), size)
@@ -346,6 +413,103 @@ pub fn permission_card_with_soon(
         )
 }
 
+/// [`permission_card_with_soon`] with the inline deny-reason box open instead of the option buttons (M36).
+#[allow(clippy::too_many_arguments)]
+pub fn permission_card_reply(
+    title: &str,
+    command: &str,
+    time_left: &str,
+    soon: bool,
+    preview: Option<AnyElement>,
+    input: AnyElement,
+    on_back: impl Fn(&mut Window, &mut App) + 'static,
+    on_send: impl Fn(&mut Window, &mut App) + 'static,
+) -> Div {
+    let reply_box = div()
+        .debug_selector(|| "perm-reply-box".into())
+        .flex()
+        .flex_col()
+        .gap(u(8.))
+        .child(
+            div()
+                .px(u(11.))
+                .py(u(8.))
+                .rounded(u(8.))
+                .bg(color(WINDOW))
+                .border_1()
+                .border_color(color(ACCENT_OUTLINE))
+                .font_family(ui_font())
+                .text_size(u(TYPE_BODY))
+                .text_color(color(TEXT))
+                .child(input),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(u(8.))
+                .child(
+                    text(TYPE_KEYCAP, TEXT_HINT)
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child("Enter sends the reply and denies \u{b7} Esc backs out"),
+                )
+                .child(
+                    button("Back", ButtonKind::Secondary)
+                        .on_click("perm-reply-back", move |_, w, cx| on_back(w, cx)),
+                )
+                .child(
+                    button("Send and deny", ButtonKind::Warm)
+                        .on_click("perm-reply-send", move |_, w, cx| on_send(w, cx)),
+                ),
+        );
+    div()
+        .w_full()
+        .px(u(16.))
+        .pt(u(12.))
+        .pb(u(15.))
+        .flex()
+        .flex_col()
+        .gap(u(12.))
+        .rounded(u(12.))
+        .bg(color(RAISED_CARD))
+        .border_1()
+        .border_color(color(KEYCAP_BORDER))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    text_w(TYPE_BODY, TEXT, WEIGHT_MEDIUM)
+                        .child(SharedString::from(title.to_string())),
+                )
+                .child(
+                    mono(TYPE_MONO_CODE, if soon { DANGER } else { TEXT_HINT })
+                        .child(SharedString::from(time_left.to_string())),
+                ),
+        )
+        .child(
+            mono(TYPE_MONO_CODE, TEXT)
+                .px(u(13.))
+                .h(u(36.))
+                .flex()
+                .items_center()
+                .rounded(u(8.))
+                .bg(color(WINDOW))
+                .border_1()
+                .border_color(color(KEYCAP_BORDER))
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(SharedString::from(command.to_string())),
+        )
+        .children(preview)
+        .child(reply_box)
+}
+
 /// How a tool use stands: the mark at the right end of its line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolMark {
@@ -370,7 +534,11 @@ pub fn tool_row(
     key: usize,
 ) -> Div {
     let s = |x: &str| SharedString::from(x.to_string());
-    let [lead, rest, note] = text;
+    let [lead, rest, note_full] = text;
+    let (note, subline) = match note_full.split_once('\n') {
+        Some((a, b)) => (a, Some(b)),
+        None => (note_full, None),
+    };
     let glyph = size * 0.95;
     let mark: AnyElement = match mark {
         // The only moving part, and as small as it can be: while it shows, the window repaints
@@ -391,7 +559,7 @@ pub fn tool_row(
     };
     // No width of its own: the negative margin widens it past the column, the fill (and the
     // mark) then sit level with the text on both sides.
-    div()
+    let row = div()
         .group("tool-line")
         .px(u(size * 0.6))
         .mx(u(-size * 0.6))
@@ -460,7 +628,17 @@ pub fn tool_row(
                 .items_center()
                 .justify_center()
                 .child(mark),
-        )
+        );
+    match subline {
+        Some(said) => div().flex().flex_col().child(row).child(
+            div()
+                .pl(u(19.))
+                .pt(u(2.))
+                .pb(u(4.))
+                .child(super::text(size * 0.95, TEXT_SECONDARY).child(s(said))),
+        ),
+        None => row,
+    }
 }
 
 /// A quiet line that is not a tool: "stopped · 12s" under a cut-off reply (no icon, all hint
@@ -551,13 +729,29 @@ pub fn plan_card_with(
     dismiss: Option<PlanDismiss>,
 ) -> Div {
     let done = steps.iter().filter(|s| s.1 == PlanMark::Done).count();
+    let doing = steps.iter().any(|s| s.1 == PlanMark::Doing);
+    let total = steps.len();
+    let status_note = if total > 0 && done == total {
+        Some("All done")
+    } else if total > 0 && !doing {
+        Some("Paused \u{b7} picks up next turn")
+    } else {
+        None
+    };
     let glyph = size * 0.95;
     let head =
         div()
             .flex()
             .items_center()
             .justify_between()
-            .child(text_w(size, TEXT_PROSE, WEIGHT_MEDIUM).child("Plan"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(u(8.))
+                    .child(text_w(size, TEXT_PROSE, WEIGHT_MEDIUM).child("Plan"))
+                    .children(status_note.map(|s| text(size * 0.88, TEXT_HINT).child(s))),
+            )
             .child(
                 div()
                     .flex()
@@ -565,14 +759,14 @@ pub fn plan_card_with(
                     .gap(u(size * 0.4))
                     .child(div().flex_none().size(u(size * 0.95)).child(
                         crate::shapes::progress_ring(
-                            done as f32 / steps.len().max(1) as f32,
+                            done as f32 / total.max(1) as f32,
                             color(KEYCAP_BORDER),
                             color(TOOL_OK),
                         ),
                     ))
                     .child(
                         mono(size * 0.92, TEXT_HINT)
-                            .child(SharedString::from(format!("{done} of {}", steps.len()))),
+                            .child(SharedString::from(format!("{done}/{total}"))),
                     ),
             );
     let rows = steps.into_iter().enumerate().map(|(i, (t, m))| {

@@ -145,7 +145,11 @@ fn an_idle_hub_redraws_when_the_minute_turns() {
     assert!(!m.ticks(drawn + 54_999, drawn), "the same minute");
     assert!(m.ticks(drawn + 55_000, drawn), "the next one");
     press(&mut m, &["tab"]);
-    assert!(!m.ticks(drawn + 55_000, drawn), "not on the canvas");
+    assert!(!m.ticks(drawn + 9_999, drawn), "within 15 s on the canvas");
+    assert!(
+        m.ticks(drawn + 15_000, drawn),
+        "idle chat ages refresh every 15 s on the canvas (M1)"
+    );
 }
 
 /// The live app reads the system zone again each time the Hub opens (cheap), so a trip or a

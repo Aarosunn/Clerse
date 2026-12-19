@@ -209,6 +209,8 @@ pub enum EditMode {
     OlderAsk,
     /// Branch button: empty box with placeholder "New message: the current one is kept", Send button.
     BranchNew,
+    /// Display-only edit of an assistant reply (M26).
+    ReplyEdit,
 }
 
 /// Hears Cancel or Save / Send.
@@ -219,6 +221,9 @@ pub const EDIT_NOTE: &str = "a new attempt; the old one is kept";
 
 /// The note left of the buttons when editing an older message (artifact `editBubble`).
 pub const EDIT_NOTE_OLDER: &str = "the app would branch from here";
+
+/// The note left of the buttons when editing an assistant reply for display only (M26).
+pub const EDIT_NOTE_REPLY: &str = "Display only: Claude still has the original";
 
 /// Placeholder for the new-version box opened by the branch button (artifact `editBubble(b, true)`).
 pub const BRANCH_PLACEHOLDER: &str = "New message: the current one is kept";
@@ -240,6 +245,7 @@ pub fn message_edit_form_mode(
         EditMode::LastAsk => (EDIT_NOTE, "Save"),
         EditMode::OlderAsk => (EDIT_NOTE_OLDER, "Save"),
         EditMode::BranchNew => ("", "Send"),
+        EditMode::ReplyEdit => (EDIT_NOTE_REPLY, "Save"),
     };
     let button = |end: EditEnd| {
         let on_end = on_end.clone();

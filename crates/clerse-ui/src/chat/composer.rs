@@ -27,6 +27,19 @@ pub struct SentHistory {
 }
 
 impl SentHistory {
+    pub fn is_empty(&self) -> bool {
+        self.sent.is_empty()
+    }
+
+    pub fn is_walking(&self) -> bool {
+        self.cursor.is_some()
+    }
+
+    pub fn reset(&mut self) {
+        self.cursor = None;
+        self.draft.clear();
+    }
+
     pub fn push(&mut self, text: impl Into<String>) {
         let t = text.into();
         let trimmed = t.trim();
@@ -397,6 +410,17 @@ impl Workbench {
         }
     }
 
+    /// Whether thread window `win` has no messages yet (empty chat).
+    fn window_is_empty(&self, win: WinId) -> bool {
+        match self.scene.windows.iter().find(|w| w.id == win) {
+            Some(w) => match &w.body {
+                Body::Thread { items, .. } => items.is_empty(),
+                _ => true,
+            },
+            None => true,
+        }
+    }
+
     /// The full composer on screen: its window and the scene's model label.
     pub(crate) fn composer_now(&self) -> Option<(WinId, String)> {
         let win = self.composer_win?;
@@ -436,7 +460,17 @@ impl Workbench {
             }
             self.refocus_input = self.input.read(cx).focus.is_focused(window);
         }
+        let prev_model = match self.controls.open {
+            Some((Menu::Model, w)) => Some((w, self.controls.options(w))),
+            _ => None,
+        };
         self.controls.apply(a);
+        if let Some((w, old_opts)) = prev_model
+            && self.controls.options(w) != old_opts
+            && !self.window_is_empty(w)
+        {
+            self.controls.set_cache_reset(w, true);
+        }
         let open = self.controls.open.is_some();
         if open && !was_open {
             window.focus(&self.focus);

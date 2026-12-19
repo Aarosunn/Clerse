@@ -190,7 +190,9 @@ impl Workbench {
             return;
         }
         // What is in the input (a recalled prompt too) is this window's draft from here on.
-        self.recall = None;
+        if let Some(h) = self.history.get_mut(&self.history_key()) {
+            h.reset();
+        }
         let text = self.input.read(cx).content.to_string();
         // Live: the model's threads (the canvas scene is re-derived once a
         // frame, so it can lag a window that was just created).
@@ -452,7 +454,9 @@ impl Workbench {
             WinEvent::Branch(id, i) => self.start_branch_edit(id, i, window, cx),
             WinEvent::ReplyCopy(id, i) => self.copy_message(id, i, cx),
             WinEvent::ReplyHide(id, i) => self.hide_reply(id, i, cx),
-            WinEvent::ReplyEdit(id, i) => self.edit_reply(id, i, cx),
+            WinEvent::ReplyUnhide(id, i) => self.unhide_reply(id, i, cx),
+            WinEvent::ReplyEdit(id, i) => self.edit_reply(id, i, window, cx),
+            WinEvent::ReplyToggleOriginal(id, i) => self.toggle_reply_original(id, i, cx),
             WinEvent::EditEnd(_, end) => self.finish_msg_edit(end, window, cx),
             WinEvent::Attempt(id, i, hit) => self.step_attempt(id, i, hit, cx),
             WinEvent::Tool(id, i, c) => self.tool_click(id, i, c, cx),
@@ -495,6 +499,19 @@ impl Workbench {
                 self.close_view(id, cx)
             }
             WinEvent::Close(id) => self.close_window(id, window, cx),
+            WinEvent::DropFiles(id, paths) => {
+                if self.scene.selected != Some(id) {
+                    self.click_window(id, None, cx);
+                }
+                self.attach_paths(&paths, false, window, cx);
+            }
+            WinEvent::PermReplyBack(_) => self.cancel_perm_reply(window, cx),
+            WinEvent::PermReplySend(_) => {
+                if let Some(r) = &self.perm_reply {
+                    let text = r.input.read(cx).content.to_string();
+                    self.submit_perm_reply(text, window, cx);
+                }
+            }
         }
     }
 
@@ -637,6 +654,122 @@ impl Workbench {
         {
             return;
         }
+        if key == "r" {
+            self.start_perm_reply(window, cx);
+            return;
+        }
         self.model_key(key, false, window, cx);
+    }
+
+    /// Open the inline deny-reason box inside the front Bash permission card (M36).
+    pub(crate) fn start_perm_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((win, request_id)) = self.live_ref().and_then(|l| {
+            let req = l.model.front()?;
+            if req.tool_name != "Bash" {
+                return None;
+            }
+            let win = l.win_of_node.get(&req.node_id).copied()?;
+            Some((win, req.request_id.clone()))
+        }) else {
+            return;
+        };
+        let input = cx.new(|cx| TextInput::new("Tell Claude why", window, cx));
+        let focus = input.read(cx).focus.clone();
+        let _sub = cx.subscribe_in(&input, window, |t, _, e: &Submitted, w, cx| {
+            t.submit_perm_reply(e.0.clone(), w, cx);
+        });
+        self.perm_reply = Some(PermReply {
+            win,
+            request_id,
+            input,
+            _sub,
+        });
+        window.focus(&focus);
+        self.sync(cx);
+    }
+
+    /// Fixture helper: open the inline deny-reason box on `win` with sample text.
+    pub fn show_perm_reply(
+        &mut self,
+        win: WinId,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = cx.new(|cx| {
+            let mut i = TextInput::new("Tell Claude why", window, cx);
+            i.set_text(text.to_string());
+            i
+        });
+        let _sub = cx.subscribe_in(&input, window, |t, _, e: &Submitted, w, cx| {
+            t.submit_perm_reply(e.0.clone(), w, cx);
+        });
+        self.perm_reply = Some(PermReply {
+            win,
+            request_id: String::new(),
+            input,
+            _sub,
+        });
+        self.sync(cx);
+    }
+
+    /// Fixture helper (`--fixture canvas-l3b`): mark item 1 hidden, item 3 edited, and open the
+    /// permission card's inline deny-reason box on window 1.
+    pub fn show_l3b_states(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.scene.selected.unwrap_or(1);
+        self.show_perm_reply(
+            id,
+            "Keep the previous screenshots for comparison",
+            window,
+            cx,
+        );
+        if let Some(win) = self.windows.get(&id) {
+            win.update(cx, |t, cx| {
+                t.reply_meta = vec![
+                    Default::default(),
+                    crate::chat::window::ReplyMeta {
+                        hidden: true,
+                        edited: false,
+                        showing_original: false,
+                    },
+                    Default::default(),
+                    crate::chat::window::ReplyMeta {
+                        hidden: false,
+                        edited: true,
+                        showing_original: false,
+                    },
+                ];
+                cx.notify();
+            });
+        }
+    }
+
+    /// Send the written denial reason via `permission.respond` and close the box (M36).
+    pub(crate) fn submit_perm_reply(
+        &mut self,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if text.trim().is_empty() {
+            return;
+        }
+        let Some(reply) = self.perm_reply.take() else {
+            return;
+        };
+        self.with_live(window, cx, |l| {
+            let calls = l.model.deny_with_reply(&reply.request_id, &text);
+            l.send_all(calls);
+        });
+        window.focus(&self.focus);
+        self.sync(cx);
+    }
+
+    /// Close the inline deny-reason box and return to the permission card options (M36).
+    pub(crate) fn cancel_perm_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.perm_reply.take().is_some() {
+            window.focus(&self.focus);
+            self.sync(cx);
+        }
     }
 }

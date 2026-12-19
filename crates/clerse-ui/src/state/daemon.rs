@@ -838,6 +838,13 @@ impl Model {
                 resolved_at,
             } => {
                 // The node learns the typed outcome now; `node_updated` at turn end says the same.
+                if let Some(tid) = &tool_use_id
+                    && !allowed
+                    && !reason.trim().is_empty()
+                {
+                    self.permission_reasons
+                        .insert(tid.clone(), reason.trim().to_string());
+                }
                 if let (Some(tid), Some(outcome), Some(at)) = (&tool_use_id, outcome, resolved_at)
                     && let Some(t) = self
                         .nodes

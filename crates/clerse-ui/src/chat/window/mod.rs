@@ -110,7 +110,7 @@ fn probe(anchors: &Anchors, key: Anchor) -> impl IntoElement {
 
 /// What the mouse asks of the workbench. Each one is what a key already does (`app::bind_keys`),
 /// on an explicit window instead of the selected one.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum WinEvent {
     /// Mouse down anywhere on the window: select it.
     Select(WinId),
@@ -145,10 +145,14 @@ pub enum WinEvent {
     Branch(WinId, usize),
     /// The copy button under assistant reply `item`.
     ReplyCopy(WinId, usize),
-    /// The hide button under assistant reply `item` (UI hook for P7).
+    /// The hide button under assistant reply `item` (M24, M25).
     ReplyHide(WinId, usize),
-    /// The edit button under assistant reply `item` (UI hook for P8).
+    /// Click on a hidden reply's 2 px line to open it (M25).
+    ReplyUnhide(WinId, usize),
+    /// The edit button under assistant reply `item` (M24, M26).
     ReplyEdit(WinId, usize),
+    /// The edit mark toggle under an edited reply: flip between edit and original (M26).
+    ReplyToggleOriginal(WinId, usize),
     /// Cancel or Save / Send of the message editor open in this window.
     EditEnd(WinId, clerse_theme::components::EditEnd),
     /// An arrow of the `‹ n/N ›` pill under the user's message `item`: flip its attempt.
@@ -196,6 +200,12 @@ pub enum WinEvent {
     NoteBlurred(WinId),
     /// An image tab's Replace button was clicked (active tab id).
     ReplaceImage(WinId),
+    /// External files dropped onto this chat window (M60).
+    DropFiles(WinId, Vec<std::path::PathBuf>),
+    /// Back button in the permission card's deny-reason box (M36).
+    PermReplyBack(WinId),
+    /// "Send and deny" button in the permission card's deny-reason box (M36).
+    PermReplySend(WinId),
 }
 
 /// An image tab's bytes and the gpui image made from them.
@@ -207,6 +217,14 @@ struct StepSlot {
     focus: gpui::FocusHandle,
     pending: Option<String>,
     _sub: gpui::Subscription,
+}
+
+/// Per-item display state for assistant replies (M25 hidden line, M26 display-only edit toggle).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ReplyMeta {
+    pub hidden: bool,
+    pub edited: bool,
+    pub showing_original: bool,
 }
 
 pub struct ThreadWindow {
@@ -283,6 +301,20 @@ pub struct ThreadWindow {
     /// bump in once. Those it opened with stay still (opening a project must not animate every
     /// message).
     settled: Option<HashSet<ItemKey>>,
+    /// External files currently dragged over this chat window (M60).
+    pub(super) dropping: bool,
+    /// Incremented when this chat transitions from empty to non-empty (M9: 420 ms composer glide).
+    pub(super) first_send_glide: u64,
+    /// Incremented when this chat transitions from non-empty to empty via `/clear` (M72: 600 ms composer glide).
+    pub(super) clear_glide: u64,
+    /// Incremented when a queued message hands off at turn end (M70: 380 ms slide).
+    pub queue_slide: u64,
+    /// Inline deny-reason input open inside a Bash permission card (M36).
+    pub perm_reply: Option<Entity<TextInput>>,
+    /// Per-item reply metadata (hidden / edited / showing original) parallel to `items` (M25, M26).
+    pub reply_meta: Vec<ReplyMeta>,
+    /// Whether this root chat can show its close button (M7: only when 2+ root chats are open).
+    pub can_close_chat: bool,
 }
 
 /// (node id, or `-(index + 1)` without one; kind tag; nth item of that kind in the node).
@@ -325,6 +357,11 @@ impl ThreadWindow {
                 || cards(&v.win.body) > cards(&self.win.body)
             {
                 self.follow_tail = true;
+            }
+            if is_empty_thread(&self.win.body) && !is_empty_thread(&v.win.body) {
+                self.first_send_glide += 1;
+            } else if !is_empty_thread(&self.win.body) && is_empty_thread(&v.win.body) {
+                self.clear_glide += 1;
             }
             self.win = Rc::new(v.win.clone());
             changed = true;
@@ -369,12 +406,12 @@ impl ThreadWindow {
     /// A click handler that sends `ev` to the workbench.
     fn emit_click(&self, ev: WinEvent) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         let on = self.on_event.clone();
-        move |_, w, cx| on(ev, w, cx)
+        move |_, w, cx| on(ev.clone(), w, cx)
     }
     /// A click handler without the event (the theme's pill) that sends `ev`.
     fn emit_ring(&self, ev: WinEvent) -> impl Fn(&mut Window, &mut App) + 'static {
         let on = self.on_event.clone();
-        move |w, cx| on(ev, w, cx)
+        move |w, cx| on(ev.clone(), w, cx)
     }
     /// A mouse-down handler that sends `ev` and stops there (the canvas does not start a drag).
     fn emit_down(
@@ -384,7 +421,7 @@ impl ThreadWindow {
         let on = self.on_event.clone();
         move |_, w, cx| {
             cx.stop_propagation();
-            on(ev, w, cx)
+            on(ev.clone(), w, cx)
         }
     }
     /// Drawn below the LOD threshold (one painted element instead of items).
@@ -466,8 +503,20 @@ impl ThreadWindow {
             image: Default::default(),
             notes: HashMap::new(),
             step_input: None,
+            dropping: false,
+            first_send_glide: 0,
+            clear_glide: 0,
+            queue_slide: 0,
+            perm_reply: None,
+            reply_meta: vec![],
+            can_close_chat: false,
         }
     }
+}
+
+/// Whether `b` is a thread with no messages yet.
+fn is_empty_thread(b: &Body) -> bool {
+    matches!(b, Body::Thread { items, .. } if items.is_empty())
 }
 
 /// Whether a scroll view (`offset` is 0 at the top and goes negative, `max` is the furthest it

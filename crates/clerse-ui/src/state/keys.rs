@@ -137,6 +137,7 @@ impl Model {
         streaming(&self.nodes)
             || !self.permissions.is_empty()
             || self.agents.any_running()
+            || !hub && now_ms.div_euclid(15_000) != drawn_ms.div_euclid(15_000)
             || hub && hub_pill
             || hub && now_ms.div_euclid(60_000) != drawn_ms.div_euclid(60_000)
     }
@@ -495,7 +496,24 @@ impl Model {
         if let Some(obj) = input.as_object_mut() {
             obj.insert("answers".into(), Value::Object(self.answers.clone()));
         }
-        self.status = format!("You chose: {}", q.options[i].0);
+        let chosen = q.options[i].0.clone();
+        if let Some(tid) = &req.tool_use_id {
+            let summary: String = self
+                .answers
+                .values()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.question_answers.insert(
+                tid.clone(),
+                if summary.is_empty() {
+                    chosen.clone()
+                } else {
+                    summary
+                },
+            );
+        }
+        self.status = format!("You chose: {chosen}");
         vec![Call::PermissionRespond {
             request_id: req.request_id.clone(),
             decision: Decision::Allow,

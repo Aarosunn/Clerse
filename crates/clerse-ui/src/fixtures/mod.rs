@@ -18,7 +18,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 32] = [
+pub const DEV: [&str; 33] = [
     "canvas-md",
     "splash",
     "canvas-turns",
@@ -71,6 +71,9 @@ pub const DEV: [&str; 32] = [
     "canvas-agents",
     // C18: canvas-1's chat whose last message has 3 attempts, the 2nd shown (it ran tools).
     "canvas-attempts",
+    // L3b: hidden reply (M25), edited reply (M26), denied-with-reply + question answer (M37/M38),
+    // and permission card with the inline reason box open (M36).
+    "canvas-l3b",
     // C24c: the same, with the chat in full screen: the panel drops over it, nothing moves.
     "canvas-agents-full",
 ];
@@ -250,6 +253,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-description" => canvas_description(),
         "canvas-agents" | "canvas-agents-full" => canvas_agents(),
         "canvas-attempts" => canvas_attempts(),
+        "canvas-l3b" => canvas_l3b(),
         "canvas-diff-failed" => canvas_diff(Some("Edit did not apply \u{b7} Nothing changed")),
         "canvas-resized" => canvas_resized(),
         "canvas-moved" => canvas_moved(),
@@ -445,6 +449,82 @@ fn canvas_cleared() -> Scene {
         }
     }
     scene
+}
+
+/// L3b fixture: hidden reply (item 1), edited reply (item 3), denied-with-reply tool row (item 4),
+/// answered question row (item 5), and a Bash permission card (item 6) with the reason box open.
+fn canvas_l3b() -> Scene {
+    let mut s = canvas_1();
+    s.links.clear();
+    let main = s.selected;
+    if let Some(w) = s.windows.iter_mut().find(|w| Some(w.id) == main)
+        && let Body::Thread { items, .. } = &mut w.body
+    {
+        *items = vec![
+            Item::User {
+                blocks: crate::markdown::parse(
+                    "Check why the permission timeout test flaked.",
+                    false,
+                ),
+                attempts: None,
+            },
+            Item::Assistant {
+                blocks: crate::markdown::parse("This reply is collapsed to a 2 px line.", false),
+                attachments: vec![],
+                streaming: false,
+            },
+            Item::User {
+                blocks: crate::markdown::parse("Summarize the fix in one sentence.", false),
+                attempts: None,
+            },
+            Item::Assistant {
+                blocks: crate::markdown::parse(
+                    "Pin the fake clock before spawning the timeout task so the 10 s countdown is deterministic.",
+                    false,
+                ),
+                attachments: vec![],
+                streaming: false,
+            },
+            Item::Tool(ToolRow {
+                verb: "$".into(),
+                target: "grep -rn timeout crates/".into(),
+                stat: Some("denied with a reply\nyou: \u{201c}use rg instead\u{201d}".into()),
+                time: None,
+                state: ToolState::Failed,
+                index: 0,
+                opens: false,
+            }),
+            Item::Tool(ToolRow {
+                verb: "You chose:".into(),
+                target: "Update the test".into(),
+                stat: None,
+                time: None,
+                state: ToolState::Done,
+                index: 1,
+                opens: false,
+            }),
+            Item::Permission(PermissionCard {
+                title: "Allow Claude to run this command?".into(),
+                command: "rm -rf target/tmp-shots".into(),
+                seconds_left: 9,
+                preview: vec![],
+                preview_more: 0,
+                options: vec![
+                    PermOption {
+                        key: "y".into(),
+                        label: "Allow once".into(),
+                        primary: true,
+                    },
+                    PermOption {
+                        key: "r".into(),
+                        label: "Deny and tell Claude why".into(),
+                        primary: false,
+                    },
+                ],
+            }),
+        ];
+    }
+    s
 }
 
 /// C18: the main chat of canvas-1 whose last message was retried twice; the 2nd of its 3 attempts

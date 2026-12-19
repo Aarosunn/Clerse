@@ -200,6 +200,21 @@ impl Workbench {
                         l.model.status = "edit cancelled".into();
                     }
                 }
+                EditMode::ReplyEdit => {
+                    if end == EditEnd::Save && !typed.is_empty() && typed != edit.old.trim() {
+                        let prev = l
+                            .model
+                            .nodes
+                            .iter()
+                            .find(|n| n.id == edit.node)
+                            .and_then(|n| n.content.display_text.clone());
+                        l.ui.reply_show_orig.remove(&edit.node);
+                        let calls = l.model.edit_reply_display(edit.node, prev, typed);
+                        l.send_all(calls);
+                    } else {
+                        l.model.status = "reply edit cancelled".into();
+                    }
+                }
             }
             l.dirty = true;
         }
@@ -207,30 +222,102 @@ impl Workbench {
         self.sync(cx);
     }
 
-    /// The hide button under assistant reply `item` of `win`. Daemon persistence arrives with P7;
-    /// until then this records the action cleanly in the status line.
+    /// The hide button under assistant reply `item` of `win` (M24, M25): calls `reply.update`
+    /// with `hidden: true`, undoable with `u`.
     pub(crate) fn hide_reply(&mut self, win: WinId, item: usize, cx: &mut Context<Self>) {
         let Source::Live(l) = &mut self.source else {
             return;
         };
-        if !l.node_of_item.contains_key(&(win, item)) {
+        let Some(&node) = l.node_of_item.get(&(win, item)) else {
             return;
-        }
-        l.model.status = "hide reply is not available yet (needs daemon P7)".into();
+        };
+        let calls = l.model.set_reply_hidden(node, true);
+        l.send_all(calls);
         l.dirty = true;
         cx.notify();
     }
 
-    /// The edit button under assistant reply `item` of `win`. Daemon persistence arrives with P8;
-    /// until then this records the action cleanly in the status line.
-    pub(crate) fn edit_reply(&mut self, win: WinId, item: usize, cx: &mut Context<Self>) {
+    /// Click on a hidden reply's 2 px line (M25): calls `reply.update` with `hidden: false`.
+    pub(crate) fn unhide_reply(&mut self, win: WinId, item: usize, cx: &mut Context<Self>) {
         let Source::Live(l) = &mut self.source else {
             return;
         };
-        if !l.node_of_item.contains_key(&(win, item)) {
+        let Some(&node) = l.node_of_item.get(&(win, item)) else {
+            return;
+        };
+        let calls = l.model.set_reply_hidden(node, false);
+        l.send_all(calls);
+        l.dirty = true;
+        cx.notify();
+    }
+
+    /// The edit button under assistant reply `item` of `win` (M24, M26): opens an in-place
+    /// display-only editor whose Save sends `reply.update` with `display_text`.
+    pub(crate) fn edit_reply(
+        &mut self,
+        win: WinId,
+        item: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.msg_edit.is_some() {
             return;
         }
-        l.model.status = "edit reply is not available yet (needs daemon P8)".into();
+        let Source::Live(l) = &self.source else {
+            return;
+        };
+        let Some((node, cur)) = l
+            .node_of_item
+            .get(&(win, item))
+            .and_then(|&id| l.model.nodes.iter().find(|n| n.id == id))
+            .filter(|n| n.role == clerse_protocol::Role::Assistant)
+            .filter(|n| n.status != clerse_protocol::NodeStatus::Streaming)
+            .map(|n| {
+                let shown = match n.content.display_text.as_deref() {
+                    Some(e) if !e.is_empty() && !l.ui.reply_show_orig.contains(&n.id) => {
+                        e.to_string()
+                    }
+                    _ => n.content.text.clone(),
+                };
+                (n.id, shown)
+            })
+        else {
+            return;
+        };
+        let editor = cx.new(|cx| NoteEditor::field(&cur, message_field(), window, cx));
+        let _sub = cx.subscribe_in(&editor, window, |t, _, ev: &NoteEvent, w, cx| match ev {
+            NoteEvent::Submitted => t.finish_msg_edit(EditEnd::Save, w, cx),
+            NoteEvent::Cancelled => t.finish_msg_edit(EditEnd::Cancel, w, cx),
+            NoteEvent::Blurred | NoteEvent::Edited => {}
+        });
+        window.focus(&editor.read(cx).focus);
+        self.msg_edit = Some(MsgEdit {
+            win,
+            node,
+            old: cur,
+            mode: EditMode::ReplyEdit,
+            editor,
+            _sub,
+        });
+        self.sync(cx);
+    }
+
+    /// Toggle between display-edited text and the original reply (M26).
+    pub(crate) fn toggle_reply_original(
+        &mut self,
+        win: WinId,
+        item: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        let Some(&node) = l.node_of_item.get(&(win, item)) else {
+            return;
+        };
+        if !l.ui.reply_show_orig.remove(&node) {
+            l.ui.reply_show_orig.insert(node);
+        }
         l.dirty = true;
         cx.notify();
     }

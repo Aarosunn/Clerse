@@ -88,6 +88,14 @@ pub(crate) struct RenameField {
     _subs: [gpui::Subscription; 2],
 }
 
+/// Inline deny-reason input open inside a Bash permission card (M36).
+pub(crate) struct PermReply {
+    pub win: WinId,
+    pub request_id: String,
+    pub input: Entity<TextInput>,
+    pub _sub: gpui::Subscription,
+}
+
 pub struct Workbench {
     pub scene: Scene,
     pub(crate) focus: FocusHandle,
@@ -109,6 +117,8 @@ pub struct Workbench {
     pub(crate) about_edit: Option<AboutEdit>,
     /// A message of yours being edited in place (C18), while one is.
     pub(crate) msg_edit: Option<attempts::MsgEdit>,
+    /// Inline deny-reason box open in a Bash permission card (M36).
+    pub(crate) perm_reply: Option<PermReply>,
     /// The add-project field (ctrl-n).
     pub path_input: Entity<TextInput>,
     pub(crate) anchors: Anchors,
@@ -121,12 +131,11 @@ pub struct Workbench {
     pub(crate) composer_win: Option<WinId>,
     /// Prompts sent in this session, oldest first, per chat (V010-SPEC 2: a chat and its
     /// branches share one list; key: `history_key`). View state only: not persisted.
-    pub(crate) history: HashMap<WinId, Vec<String>>,
+    pub(crate) history: HashMap<WinId, crate::chat::SentHistory>,
     /// Messages sent while their window's turn runs: held until it ends (see `queue`).
     pub(crate) queue: crate::chat::queue::Queue,
-    /// While Up / Down steps through `history`: the entry shown, and the draft that was in the
-    /// input when the stepping began (Down past the newest entry brings it back).
-    pub(crate) recall: Option<(usize, String)>,
+    /// Incremented per window when a queued message hands off at turn end (M70: 380 ms slide).
+    pub(crate) queue_slide: HashMap<WinId, u64>,
     /// Attachment windows closed with `o` (fixture mode).
     pub hidden: HashSet<WinId>,
     /// Message cursor (window, item).
@@ -372,15 +381,16 @@ impl Workbench {
             renaming: None,
             about_edit: None,
             msg_edit: None,
+            perm_reply: None,
             path_input,
             anchors: Rc::default(),
             last: Rc::new(RefCell::new(HashMap::new())),
             routes: Rc::default(),
             drafts: HashMap::new(),
             queue: Default::default(),
+            queue_slide: HashMap::new(),
             composer_win: None,
             history: HashMap::new(),
-            recall: None,
             hidden: HashSet::new(),
             cursor: None,
             cursor_shown: false,
