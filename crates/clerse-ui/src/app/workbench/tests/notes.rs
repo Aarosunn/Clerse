@@ -277,3 +277,16 @@ fn flushing_two_pending_notes_sends_one_update_per_view(cx: &mut TestAppContext)
         "{calls:?}"
     );
 }
+
+/// V24: a note's box grows with what is typed, past the card's own height (the card scrolls).
+#[gpui::test]
+fn a_notes_box_grows_with_its_text(cx: &mut TestAppContext) {
+    let (_wb, cx) = focused_note(cx);
+    let empty = cx.debug_bounds("note-editor").unwrap().size.height;
+    for _ in 0..30 {
+        cx.simulate_keystrokes("enter");
+    }
+    cx.run_until_parked();
+    let full = cx.debug_bounds("note-editor").unwrap().size.height;
+    assert!(full > empty * 2., "{empty:?} -> {full:?}");
+}
