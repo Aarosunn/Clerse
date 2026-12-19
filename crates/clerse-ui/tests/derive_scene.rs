@@ -1469,7 +1469,7 @@ fn a_user_bubble_lists_what_was_attached() {
         panic!()
     };
     assert_eq!(
-        u.last(),
+        u.first(),
         Some(&Block::Paragraph(vec![Span::plain("Attached: shot.png")]))
     );
 }
@@ -1910,7 +1910,7 @@ fn a_retried_first_message_keeps_the_chats_window_but_shows_the_retrys_mode() {
 #[test]
 fn a_clear_of_the_shown_attempt_divides_only_its_chain() {
     use clerse_ui::derive::AttemptPick;
-    let fresh = |d: &Derived| items(d, 1).last() == Some(&Item::Cleared { fresh: true });
+    let cleared_empty = |d: &Derived| items(d, 1).is_empty();
     // 1 -> 2 -> 3 -> 4, and 5 -> 6 a retry of 3 (shown).
     let mut nodes = chain();
     let mut retry = u(5, Some(2));
@@ -1935,15 +1935,15 @@ fn a_clear_of_the_shown_attempt_divides_only_its_chain() {
         .into(),
         ..Default::default()
     };
-    // The retry's window cleared: the chain on screen ends in the divider, the first attempt's
-    // does not.
+    // The retry's window cleared: the chain on screen enters post-clear empty state, the first
+    // attempt's does not (M72).
     let m = cleared(5);
-    assert!(fresh(&run(&m, &UiState::default())));
-    assert!(!fresh(&run(&m, &first)));
+    assert!(cleared_empty(&run(&m, &UiState::default())));
+    assert!(!cleared_empty(&run(&m, &first)));
     // The chat's own window (1 -> 2 -> 3 -> 4) cleared: the retry's next message still resumes.
     let m = cleared(1);
-    assert!(!fresh(&run(&m, &UiState::default())));
-    assert!(fresh(&run(&m, &first)));
+    assert!(!cleared_empty(&run(&m, &UiState::default())));
+    assert!(cleared_empty(&run(&m, &first)));
 }
 
 #[test]
@@ -2097,23 +2097,23 @@ fn cleared_chain(e: u32) -> Vec<Node> {
 
 #[test]
 fn a_clear_between_two_messages_is_one_divider_between_them() {
-    let d = run(&model(cleared_chain(1)), &UiState::default());
+    // M72: `/clear` hides pre-clear epochs and shows only the current epoch's messages.
+    let mut nodes = cleared_chain(1);
+    nodes[0].content.window_session_epoch = Some(1);
+    let d = run(&model(nodes.clone()), &UiState::default());
     let it = items(&d, 1);
-    assert_eq!(it.len(), 5);
-    assert_eq!(it[2], Item::Cleared { fresh: false });
+    assert_eq!(it.len(), 2);
+    assert!(matches!(&it[0], Item::User { .. }));
     assert!(matches!(&it[1], Item::Assistant { .. }));
-    assert!(matches!(&it[3], Item::User { .. }));
-    // The divider is not a message (R-B4): selecting the message after it puts the cursor on
-    // that message's bubble, not on the hairline above it.
-    assert_eq!(d.node_of_item.get(&(1, 2)), None);
-    let mut m = model(cleared_chain(1));
+    let mut m = model(nodes);
     m.selected = Some(3);
     let d = run(&m, &UiState::default());
-    assert_eq!(d.cursor, Some((1, 3)));
+    assert_eq!(d.cursor, Some((1, 0)));
 }
 
 #[test]
 fn several_clears_are_several_dividers() {
+    // M72: after two clears (epoch 2), only epoch 2's messages are shown.
     let mut nodes = vec![
         u(1, None),
         a(2, 1),
@@ -2122,25 +2122,25 @@ fn several_clears_are_several_dividers() {
         u(5, Some(4)),
         a(6, 5),
     ];
+    nodes[0].content.window_session_epoch = Some(2);
     for (i, epoch) in [(2, 1), (3, 1), (4, 2), (5, 2)] {
         nodes[i].content.session_epoch = epoch;
     }
     let d = run(&model(nodes), &UiState::default());
-    let dividers: Vec<usize> = (items(&d, 1).iter().enumerate())
-        .filter(|(_, it)| matches!(it, Item::Cleared { .. }))
-        .map(|(i, _)| i)
-        .collect();
-    assert_eq!(dividers, [2, 5]);
+    assert_eq!(items(&d, 1).len(), 2);
+    assert_eq!(d.node_of_item.get(&(1, 0)), Some(&5));
+    assert_eq!(d.node_of_item.get(&(1, 1)), Some(&6));
 }
 
 #[test]
 fn a_cleared_window_with_nothing_sent_ends_in_the_fresh_session_divider() {
-    // Straight from `node.list` (a reconnect or a daemon restart): the head carries the epoch.
+    // Straight from `node.list` (a reconnect or a daemon restart): the head carries the epoch,
+    // so M72 shows the post-clear empty state ("New chat", empty items).
     let mut nodes = chain();
     nodes[0].content.window_session_epoch = Some(1);
     let d = run(&model(nodes), &UiState::default());
-    assert_eq!(items(&d, 1).last(), Some(&Item::Cleared { fresh: true }));
-    assert_eq!(items(&d, 1).len(), 5);
+    assert!(items(&d, 1).is_empty());
+    assert_eq!(win(&d, 1).title, "New chat");
 }
 
 #[test]
@@ -2151,14 +2151,15 @@ fn the_chat_cleared_event_adds_the_trailing_divider_and_a_later_message_settles_
         session_epoch: 1,
     });
     let d = run(&m, &UiState::default());
-    assert_eq!(items(&d, 1).last(), Some(&Item::Cleared { fresh: true }));
-    // The next message is created in epoch 1: the divider moves above it and loses its tail.
+    assert!(items(&d, 1).is_empty());
+    // The next message is created in epoch 1: only epoch 1's turn is shown.
     let mut sent = cleared_chain(1);
     sent[0].content.window_session_epoch = Some(1);
     let d = run(&model(sent), &UiState::default());
     let it = items(&d, 1);
-    assert_eq!(it[2], Item::Cleared { fresh: false });
-    assert!(!it.iter().skip(3).any(|i| matches!(i, Item::Cleared { .. })));
+    assert_eq!(it.len(), 2);
+    assert!(matches!(&it[0], Item::User { .. }));
+    assert!(matches!(&it[1], Item::Assistant { .. }));
 }
 
 #[test]

@@ -3,8 +3,8 @@
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
-    AnyElement, App, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div,
-    relative,
+    AnyElement, App, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
+    Styled, Window, div, relative,
 };
 
 /// A keycap: 18 x 18 minimum, hairline outline, Geist Mono. `on_warm` is for keys inside the
@@ -272,6 +272,26 @@ pub fn context_meter(filled: usize, label: &str) -> Div {
         .gap(u(8.))
         .child(div().flex().items_center().gap(u(2.)).children(bars))
         .child(mono(TYPE_KEYCAP, TEXT_HINT).child(SharedString::from(label.to_string())))
+}
+
+/// Overlay shown over a chat window while dragging files onto it (M60, artifact `.play .cdrop`).
+pub fn drop_overlay() -> Div {
+    div()
+        .debug_selector(|| "chat-drop-overlay".into())
+        .absolute()
+        .inset(u(10.))
+        .rounded(u(10.))
+        .border_2()
+        .border_color(color(ACCENT_OUTLINE))
+        .bg(color_a(DROP_OVERLAY_BG_A))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            text(TYPE_BODY, DROP_OVERLAY_TEXT)
+                .font_weight(WEIGHT_SEMIBOLD)
+                .child("Drop files or images to attach"),
+        )
 }
 
 /// Anything that can sit in a row: lets callers pass `AnyElement`s without ceremony.

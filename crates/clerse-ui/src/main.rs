@@ -83,6 +83,11 @@ fn main() {
         .iter()
         .position(|a| a == "--fixture")
         .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-plus"));
+    // `--fixture canvas-l3b`: hidden reply, edited reply, and permission card with reason box open.
+    let l3b = args
+        .iter()
+        .position(|a| a == "--fixture")
+        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-l3b"));
     // `--fixture canvas-description`: the empty description row's field open.
     let describing = args
         .iter()
@@ -205,6 +210,9 @@ fn main() {
                             }
                             if plus {
                                 wb.show_plus(window, cx);
+                            }
+                            if l3b {
+                                wb.show_l3b_states(window, cx);
                             }
                             if describing {
                                 wb.show_about_edit(window, cx);

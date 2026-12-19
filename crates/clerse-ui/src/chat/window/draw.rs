@@ -57,12 +57,35 @@ impl ThreadWindow {
         }
         let max = self.scroll.max_offset().height;
 
+        if !cx.has_active_drag() && self.dropping {
+            self.dropping = false;
+        }
+        let is_thread = self.win.kind == WinKind::Thread && !self.win.folded;
         let outer = div()
             .id(("win", id as usize))
             .debug_selector(move || format!("win-{id}"))
             .size_full()
             .relative()
             .when(self.win.dimmed, |d| d.opacity(DIM_OPACITY))
+            .when(is_thread, |d| {
+                d.on_drag_move::<gpui::ExternalPaths>(cx.listener(
+                    |t, e: &gpui::DragMoveEvent<gpui::ExternalPaths>, _, cx| {
+                        let over = e.bounds.contains(&e.event.position);
+                        if t.dropping != over {
+                            t.dropping = over;
+                            cx.notify();
+                        }
+                    },
+                ))
+                .on_drop::<gpui::ExternalPaths>(cx.listener(
+                    move |t, p: &gpui::ExternalPaths, w, cx| {
+                        t.dropping = false;
+                        cx.stop_propagation();
+                        (t.on_event)(WinEvent::DropFiles(id, p.paths().to_vec()), w, cx);
+                        cx.notify();
+                    },
+                ))
+            })
             // Wheel over a window scrolls only its body: the scroll div does not stop
             // propagation (gpui div.rs:2417), so stop it here, above the body. The body has
             // already scrolled (bubble phase), so back at the bottom re-arms follow-tail.
@@ -116,7 +139,16 @@ impl ThreadWindow {
             .on_click(self.emit_click(WinEvent::Park(id)));
             return outer.child(scaled(tab.into_any_element()));
         }
-        let body = self.body(lod);
+        let body = if self.dropping && w.kind == WinKind::Thread {
+            div()
+                .size_full()
+                .relative()
+                .child(self.body(lod))
+                .child(ui::drop_overlay())
+                .into_any_element()
+        } else {
+            self.body(lod)
+        };
 
         if !self.stack_back.is_empty() {
             let tab = |w: &Win| StackTab {
@@ -176,9 +208,12 @@ impl ThreadWindow {
                     }
                 }
             });
-        // A real chat or branch (not the empty project's "New chat") can go: x closes a chat,
-        // the bin deletes a branch.
-        if w.kind == WinKind::Thread && id != crate::derive::EMPTY_WIN {
+        // A real chat or branch (not the empty project's "New chat") can go: x closes a chat
+        // only when 2+ chats are open (M7); the bin deletes a branch.
+        if w.kind == WinKind::Thread
+            && id != crate::derive::EMPTY_WIN
+            && (!w.chat || self.can_close_chat)
+        {
             let glyph = if w.chat { Icon::X } else { Icon::Trash2 };
             frame = frame.on_close(glyph, self.emit_click(WinEvent::Close(id)));
         }
