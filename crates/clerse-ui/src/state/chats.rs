@@ -510,6 +510,14 @@ impl Model {
             .collect()
     }
 
+    /// The chats closed (`chat.canvas`): roots with `off_canvas`.
+    pub fn closed_roots(&self) -> std::collections::BTreeSet<NodeId> {
+        (self.nodes.iter())
+            .filter(|n| n.parent_id.is_none() && n.content.off_canvas)
+            .map(|n| n.id)
+            .collect()
+    }
+
     /// The chat `id` belongs to was closed (`chat.canvas`): it is not drawn on the canvas.
     pub fn is_off_canvas(&self, id: NodeId) -> bool {
         self.root_of(id)
