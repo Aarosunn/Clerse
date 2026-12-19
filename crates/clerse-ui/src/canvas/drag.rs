@@ -1,12 +1,12 @@
 //! Arranging a section with the pointer (C27-C31; UX page `C.sect` `head` / `rsz` / gutters), and
-//! the hold that routes a held pointer to it or to a free View's resize.
+//! the hold that routes a held pointer to it or to a loose card's resize.
 //!
 //! A left press on a section's title (or its chat's head while the chat is alone in it) starts a
 //! move of the whole section, one on its right or bottom edge or corner a resize, one on a gutter
 //! a change of its tiles' shares ([`Grip`]), one on its fold dash folds it. With tiles beside the
 //! chat, a press on a branch tile's head reorders that tile, and one on the chat's tab (a tile's
 //! tab is its whole head) moves the chat to the other end of the row ([`WithinHold`]): both show
-//! a see-through landing box while held and land in one undo step. A press on a free View's handle starts a `canvas::resize::Resize`. All live in one
+//! a see-through landing box while held and land in one undo step. A press on a loose card's handle starts a `canvas::resize::Resize`. All live in one
 //! [`Hold`], so the workbench has one pointer path: a held move goes to the [`Hold`], the release
 //! (caught in the capture phase, wherever the button comes up) ends it.
 //!
@@ -23,11 +23,11 @@
 //! (`Workbench::drag_window`).
 
 use clerse_protocol::{Call, NodeId, SectionLayout, SectionTile, SplitDir};
-use clerse_theme::components::{HitZone, SectionHit};
+use clerse_theme::components::{HitZone, SectionHit, drag_ghost};
 use clerse_theme::tokens::SECTION_TAB;
 use gpui::{
-    Context, CursorStyle, IntoElement, MouseDownEvent, ParentElement, Pixels, Point, Styled,
-    Window, canvas, div, px,
+    AnyElement, Context, CursorStyle, Div, IntoElement, MouseDownEvent, ParentElement, Pixels,
+    Point, Styled, Window, canvas, div, px,
 };
 
 use crate::app::chrome;
@@ -66,7 +66,7 @@ pub enum HoldEnd {
 /// What the pointer holds.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Hold {
-    /// A free View by a handle.
+    /// A loose card by a handle.
     Resize(Resize),
     /// A section by its title, an edge or a gutter (boxed: it carries the section as pressed).
     Section(Box<SectionHold>),
@@ -96,7 +96,7 @@ pub struct WithinHold {
     pub from: Point<Pixels>,
     /// The pointer now (screen px): the Views window's blob follows it.
     pub to: Point<Pixels>,
-    /// True once the pointer travelled [`section::DRAG_SLOP`] screen px.
+    /// True once the pointer travelled [`section::TILE_DRAG_SLOP`] screen px.
     pub moved: bool,
     /// The layout a release now gives; `None`: it changes nothing.
     pub drop: Option<SectionLayout>,
@@ -232,6 +232,16 @@ pub fn movable(w: &Win) -> bool {
     w.kind == WinKind::Thread && w.id != crate::derive::EMPTY_WIN && !w.folded
 }
 
+/// `ghost`, the blob a drag carries, 12 px right of and below the pointer at `at`.
+pub(crate) fn at_pointer(at: Point<Pixels>, ghost: Div) -> AnyElement {
+    div()
+        .absolute()
+        .left(at.x + px(12.))
+        .top(at.y + px(12.))
+        .child(ghost)
+        .into_any_element()
+}
+
 /// An empty element that, while drawn, sets the cursor of the whole window to `style` (over
 /// any element's own), so a held drag keeps its cursor wherever the pointer goes.
 pub fn hold_cursor(style: CursorStyle) -> impl IntoElement {
@@ -281,7 +291,7 @@ fn arrange_live(
 
 impl Workbench {
     /// A left press on hit zone `zone` of window `id` at screen point `at`: a move by the head
-    /// (a chat's section, a free branch), or a free View's resize by an edge.
+    /// (a chat's section, a free branch), or a loose card's resize by an edge.
     pub(crate) fn start_hold(&mut self, id: WinId, zone: HitZone, at: Point<Pixels>) {
         self.motion.finish();
         if zone != HitZone::Head {
@@ -353,8 +363,8 @@ impl Workbench {
     }
 
     /// The blob that follows the pointer while the Views window is dragged by its tab (UX
-    /// `.vghost.note` holding the tab's label), 12 px right of and below the pointer.
-    pub(crate) fn views_ghost(&self) -> Option<gpui::AnyElement> {
+    /// `.vghost.note` holding the tab's label).
+    pub(crate) fn views_ghost(&self) -> Option<AnyElement> {
         let Some(Hold::Within(h)) = &self.win_hold else {
             return None;
         };
@@ -366,14 +376,7 @@ impl Workbench {
             .filter_map(|s| s.tiled.as_ref()?.views.as_ref())
             .find(|v| v.chat == chat)?
             .label();
-        Some(
-            div()
-                .absolute()
-                .left(h.to.x + px(12.))
-                .top(h.to.y + px(12.))
-                .child(clerse_theme::components::version_ghost(&label, true, false))
-                .into_any_element(),
-        )
+        Some(at_pointer(h.to, drag_ghost(&label, true, false)))
     }
 
     fn hold_within(&mut self, pressed: Drawn, what: Moving, from: Point<Pixels>) {
@@ -541,7 +544,7 @@ impl Workbench {
             Some(Hold::Within(h)) => {
                 let d = to - h.from;
                 let d = (f32::from(d.x), f32::from(d.y));
-                if !h.moved && d.0.hypot(d.1) < section::DRAG_SLOP {
+                if !h.moved && d.0.hypot(d.1) < section::TILE_DRAG_SLOP {
                     return;
                 }
                 h.moved = true;

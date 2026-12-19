@@ -221,39 +221,6 @@ fn a_picked_image_or_text_file_makes_an_image_or_file_item() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// P6 / V19: the Add menu's Image and File rows make an empty card at the selected chat, drawn
-/// as "Drop an image" / "Drop a file" with a Choose button.
-#[test]
-fn the_add_menus_image_and_file_rows_make_empty_cards_that_draw_as_blank() {
-    let m = model();
-    for (want, kind, words) in [
-        (Want::Image, ViewKind::Image, Want::Image),
-        (Want::File, ViewKind::File, Want::File),
-    ] {
-        let calls = blank_view(&m, Some(2), want).unwrap();
-        let [
-            Call::ViewCreate {
-                node_id: Some(2),
-                linked_id: None,
-                item,
-                ..
-            },
-        ] = &calls[..]
-        else {
-            panic!("{calls:?}")
-        };
-        assert_eq!(
-            (item.kind, item.text.is_none(), item.data.is_none()),
-            (kind, true, true)
-        );
-        assert_eq!(item_window(&m, item).2, Body::Blank { want: words });
-    }
-    assert!(
-        blank_view(&m, None, Want::File).is_err(),
-        "a View belongs to a chat"
-    );
-}
-
 /// V19 / V20: an empty card is filled by a picked or dropped file, one undo step that empties it
 /// again; an image card takes only images; a card holding something else takes nothing.
 #[test]
@@ -1062,9 +1029,9 @@ fn a_cards_place_and_link_move_together_in_one_undo_step() {
 
 #[test]
 fn a_free_view_is_460_wide_and_its_chats_height_kept_between_320_and_460() {
-    assert_eq!(place::free_size(200.), (460., 320.));
-    assert_eq!(place::free_size(400.), (460., 400.));
-    assert_eq!(place::free_size(900.), (460., 460.));
+    assert_eq!(place::loose_size(200.), (460., 320.));
+    assert_eq!(place::loose_size(400.), (460., 400.));
+    assert_eq!(place::loose_size(900.), (460., 460.));
 }
 
 /// V30: a linked View's estimate is its text over 4 plus 12; empty notes and other chats' Views

@@ -221,10 +221,6 @@ impl Controls {
         }
     }
 
-    pub fn has_cache_reset(&self, win: WinId) -> bool {
-        self.cache_reset.contains(&win)
-    }
-
     /// What thread `win` sends with its next turn: only what the user (or `seed`) chose, so an
     /// untouched thread sends nothing and the daemon's defaults apply.
     pub fn options(&self, win: WinId) -> TurnOptions {

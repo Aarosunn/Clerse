@@ -458,8 +458,9 @@ fn a_key_or_a_press_skips_the_splash(cx: &mut TestAppContext) {
     use crate::chat::live::SplashPhase;
     let (wb, cx) = open_live(cx);
     let phase = |cx: &mut VisualTestContext| {
-        wb.update(cx, |t, _| {
-            (t.splash.as_mut()).map(|s| s.phase(std::time::Instant::now(), false))
+        wb.update(cx, |t, cx| {
+            let now = cx.background_executor().now();
+            (t.splash.as_mut()).map(|s| s.phase(now, false))
         })
     };
     let show = |cx: &mut VisualTestContext| {
@@ -469,7 +470,8 @@ fn a_key_or_a_press_skips_the_splash(cx: &mut TestAppContext) {
         });
         cx.run_until_parked();
         // Past the first 50 ms, when a press starts to count.
-        std::thread::sleep(std::time::Duration::from_millis(60));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(60));
     };
     show(cx);
     assert_eq!(phase(cx), Some(SplashPhase::Launch));

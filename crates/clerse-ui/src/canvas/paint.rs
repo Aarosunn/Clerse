@@ -235,16 +235,14 @@ fn paint_lines(
             .map(|p| point(px(ox + p.x * z), px(oy + p.y * z)))
             .collect();
         let viewer = j.kind == LinkKind::ViewLinked;
-        // View lines (V010 §4 look): linked solid, unlinked dotted, the chain's preview dashed.
+        // View lines (V010 §4 look): linked solid, unlinked dotted.
         let dash = match j.kind {
             LinkKind::Attachment => Some(VIEW_DOT),
-            LinkKind::Preview => Some(VIEW_DASH),
             _ => None,
         };
         let (w, c) = match j.kind {
             LinkKind::Attachment => (VIEWER_LINK_WIDTH, VIEW_LINK_OFF),
             LinkKind::ViewLinked => (VIEWER_LINK_WIDTH, VIEW_LINK_ON),
-            LinkKind::Preview => (VIEWER_LINK_WIDTH, VIEW_LINK_PREVIEW),
             LinkKind::Branch => (LINE_BRANCH_WIDTH, LINE_BRANCH),
         };
         let c = if j.dim {

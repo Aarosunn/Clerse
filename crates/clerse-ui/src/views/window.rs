@@ -1,6 +1,6 @@
 //! A chat's Views window on the canvas (UX page `.vpanel`, `foldViews`, `vpmenu`, Add > View):
 //! its tab's + menu, fold and rename, drawn over the section frame. What it shows is derived
-//! (`canvas::views_column`); what it changes is stored with the chat's section (`canvas.set`,
+//! (`canvas::views_window`); what it changes is stored with the chat's section (`canvas.set`,
 //! one undo step each) or made as Views (`view.create`). Impls on the workbench.
 
 use std::rc::Rc;
@@ -17,7 +17,7 @@ use crate::app::workbench::Workbench;
 use crate::canvas::drag;
 use crate::canvas::relax::Mover;
 use crate::canvas::scene::Rect;
-use crate::canvas::views_column::{self, ViewsWin};
+use crate::canvas::views_window::{self, ViewsWin};
 use crate::chat::live::{Live, unix_ms};
 use crate::derive::TitleKey;
 
@@ -238,7 +238,7 @@ impl Workbench {
     /// A double-click on chat `chat`'s Views window tab: its name becomes a selected field.
     fn start_views_rename(&mut self, chat: NodeId, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_rename(None, window, cx);
-        let id = views_column::window_id(chat);
+        let id = views_window::window_id(chat);
         let Some(name) = self.scene.sections.iter().find_map(|s| {
             let v = s.tiled.as_ref()?.views.as_ref()?;
             (v.chat == chat).then(|| v.name.clone())

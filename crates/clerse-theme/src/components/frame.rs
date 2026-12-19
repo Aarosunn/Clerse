@@ -45,12 +45,6 @@ impl Frame {
         self.canvas_children.push(e.into_any_element());
         self
     }
-    /// The canvas children paint their own (panning) dot grid: skip the fixed one. Every dot is
-    /// a primitive in gpui's draw-order tree, the costliest part of a frame.
-    pub fn own_grid(mut self) -> Self {
-        self.dots = false;
-        self
-    }
     /// Share the canvas's 24 px dot grid with the clay window frame around it (C6): skips the
     /// fixed canvas-interior grid (painted by the canvas child) and paints the same phase & zoom
     /// under the frame border only.

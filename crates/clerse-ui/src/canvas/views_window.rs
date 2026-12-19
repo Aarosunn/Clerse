@@ -130,10 +130,6 @@ pub enum CardDrop {
     Stay,
 }
 
-fn inside(r: Rect, (x, y): (f32, f32)) -> bool {
-    x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h
-}
-
 /// Card `grab` of chat `chat` held at canvas point `at`: what its release would do, and the
 /// window's look meanwhile (lit outline over it, the landing box). `win`: the chat's Views
 /// window, if it has one; `frame`: the section's box; `s` and `laid`: its cards as settled;
@@ -148,11 +144,11 @@ pub fn held(
     at: (f32, f32),
 ) -> CardDrop {
     let over = match &win {
-        Some(w) => inside(w.frame, at) || inside(w.tab(), at),
-        None => inside(frame, at),
+        Some(w) => w.frame.contains(at) || w.tab().contains(at),
+        None => frame.contains(at),
     };
     if !over {
-        return if !loose && !inside(frame, at) {
+        return if !loose && !frame.contains(at) {
             CardDrop::Out
         } else {
             CardDrop::Stay

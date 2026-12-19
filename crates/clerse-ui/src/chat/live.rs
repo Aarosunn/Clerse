@@ -238,7 +238,7 @@ impl Live {
 /// The launch splash: the mark plays once per app launch over the whole window, holds a moment,
 /// waits for the first connection, then fades out (artifact `wsplash`). A press or a key skips
 /// it. A reconnect never brings it back (it is dropped once `Gone`). The view only draws the
-/// phase.
+/// phase. Time comes from the caller (gpui's executor clock, which tests drive).
 pub struct Splash {
     started: Instant,
     launch: Duration,
@@ -262,14 +262,10 @@ pub enum SplashPhase {
 }
 
 impl Splash {
-    /// Starts now, with the motion tokens' durations (zero with motion off).
-    pub fn new() -> Self {
+    /// Starts at `now`, with the motion tokens' durations (zero with motion off).
+    pub fn new(now: Instant) -> Self {
         let launch = (clerse_theme::mark::LAUNCH_SECS * 1000.) as u64 + motion::SPLASH_HOLD_MS;
-        Self::with_durations(
-            Instant::now(),
-            motion::dur(launch),
-            motion::dur(motion::SPLASH_OUT_MS),
-        )
+        Self::with_durations(now, motion::dur(launch), motion::dur(motion::SPLASH_OUT_MS))
     }
 
     fn with_durations(started: Instant, launch: Duration, out: Duration) -> Self {
@@ -325,12 +321,6 @@ impl Splash {
         }
         self.leaving = Some(now);
         true
-    }
-}
-
-impl Default for Splash {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -627,7 +617,7 @@ mod tests {
     fn splash_holds_after_the_launch_and_a_press_skips_it() {
         use SplashPhase::*;
         if !motion::disabled() {
-            let launch = Splash::new().launch;
+            let launch = Splash::new(Instant::now()).launch;
             assert_eq!(
                 launch.as_millis() as u64,
                 (clerse_theme::mark::LAUNCH_SECS * 1000.) as u64 + 500

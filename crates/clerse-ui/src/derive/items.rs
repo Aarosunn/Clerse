@@ -755,15 +755,6 @@ pub(crate) fn title_of(prompt: &str) -> String {
     }
 }
 
-/// Other window titles that also edited `path` (M55: warn only, never block).
-pub fn also_edited_in(
-    edits_by_win: &[(WinId, String, BTreeSet<String>)],
-    win: WinId,
-    path: &str,
-) -> Option<String> {
-    also_edited_by(edits_by_win, win, path).map(|a| format!("also edited in {}", a.name))
-}
-
 /// The first other window that edited `path`.
 fn also_edited_by(
     edits_by_win: &[(WinId, String, BTreeSet<String>)],
@@ -1073,21 +1064,6 @@ mod group2_tests {
             Some(1),
             "and the other way round"
         );
-    }
-
-    #[test]
-    fn also_edited_in_warns_about_other_window_only() {
-        let main_paths: BTreeSet<String> = ["src/a.rs".into()].into();
-        let br_paths: BTreeSet<String> = ["src/a.rs".into(), "src/b.rs".into()].into();
-        let all = vec![
-            (1, "main".to_string(), main_paths),
-            (2, "fix-tests".to_string(), br_paths),
-        ];
-        assert_eq!(
-            also_edited_in(&all, 1, "src/a.rs").as_deref(),
-            Some("also edited in fix-tests")
-        );
-        assert_eq!(also_edited_in(&all, 2, "src/b.rs"), None);
     }
 
     #[test]

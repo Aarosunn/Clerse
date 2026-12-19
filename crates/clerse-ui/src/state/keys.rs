@@ -548,14 +548,4 @@ impl Model {
     pub fn question_index(&self) -> usize {
         self.answers.len()
     }
-
-    /// Text typed while not in a text mode is ignored; in Insert/AddProject it
-    /// lands at the cursor (clipboard paste).
-    pub fn paste(&mut self, text: &str) {
-        match self.mode {
-            Mode::Insert => self.prompt.insert(text),
-            Mode::AddProject => self.path_input.insert(text),
-            _ => {}
-        }
-    }
 }

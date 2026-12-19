@@ -426,11 +426,6 @@ impl KeysGrid {
     };
 }
 
-/// The Hub's keys panel ([`keys_panel_in`] with [`KeysGrid::HUB`]).
-pub fn keys_panel(title: &str, hint: &str, groups: &[(&str, Vec<(String, String)>)]) -> Div {
-    keys_panel_in(KeysGrid::HUB, title, hint, groups)
-}
-
 /// The panel of a keys sheet: at most 700 wide, 24 from the window's sides; `title` with `hint`
 /// at the right, then the groups side by side, each `(heading, [(keycaps, what it does)])` in
 /// columns of `grid.rows` rows.

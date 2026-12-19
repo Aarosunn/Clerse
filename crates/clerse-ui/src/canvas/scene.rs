@@ -119,8 +119,8 @@ pub struct Tiled {
     pub state: clerse_theme::components::SectionState,
     /// The room between its tiles, each a handle.
     pub gutters: Vec<crate::canvas::section::Gutter>,
-    /// Its Views window, when it has one (`views_column`).
-    pub views: Option<crate::canvas::views_column::ViewsWin>,
+    /// Its Views window, when it has one (`views_window`).
+    pub views: Option<crate::canvas::views_window::ViewsWin>,
     /// Folded to its tab: a strip with no tiles, edges or gutters.
     pub folded: bool,
     /// Where a held tile or chat would land: the see-through landing box.
@@ -134,6 +134,13 @@ pub struct Rect {
     pub y: f32,
     pub w: f32,
     pub h: f32,
+}
+
+impl Rect {
+    /// Whether point `(x, y)` is in the box, edges included.
+    pub fn contains(&self, (x, y): (f32, f32)) -> bool {
+        x >= self.x && x <= self.x + self.w && y >= self.y && y <= self.y + self.h
+    }
 }
 
 /// A folder-shaped window.
@@ -498,10 +505,6 @@ pub enum Item {
     Failed(String),
     /// An inline approval card.
     Permission(PermissionCard),
-    /// A `/clear` boundary (ADR 0015): the messages above it are older and stay visible; the
-    /// next one starts a fresh session. `fresh`: nothing was sent since the clear, so this is
-    /// the window's last row.
-    Cleared { fresh: bool },
 }
 
 impl Item {
@@ -667,8 +670,6 @@ pub enum LinkKind {
     /// A View linked to a chat or branch (V010 §4): solid; its tabs go with the next message
     /// there. An unlinked View's line to where it was made is `Attachment`, drawn dotted.
     ViewLinked,
-    /// The chain's hover preview: where a click would link the View (dashed).
-    Preview,
 }
 
 /// A connection line from a message to a window.

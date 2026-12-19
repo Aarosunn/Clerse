@@ -207,15 +207,6 @@ pub fn tool_view(
         Item::Stopped(t) => {
             ui::quiet_row(size, None, "stopped", t.as_deref().unwrap_or("")).into_any_element()
         }
-        Item::Cleared { fresh } => ui::divider_row(
-            size,
-            if *fresh {
-                "cleared \u{b7} next message starts a fresh session"
-            } else {
-                "cleared"
-            },
-        )
-        .into_any_element(),
         Item::Failed(why) => {
             let row = ui::quiet_row(size, Some(Icon::CircleAlert), "Failed", why);
             let Some(on) = on else {

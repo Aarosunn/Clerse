@@ -196,25 +196,6 @@ impl Workbench {
         self.windows.get(&win)?.read(cx).note_text(cx)
     }
 
-    /// The selected chat's one progress card, shown or made. The Add drawer no longer has the
-    /// row; C25u reaches it from the chat.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn add_progress(&mut self, cx: &mut Context<Self>) {
-        let Some(l) = self.live_mut() else {
-            return;
-        };
-        let Some(node) = l.model.live_selected() else {
-            l.model.status = "progress: select a chat first".into();
-            l.dirty = true;
-            return cx.notify();
-        };
-        let (calls, view) = viewer::open_progress(&l.model, node);
-        l.ui.view_sel = view.or(l.ui.view_sel);
-        l.send_all(calls);
-        l.dirty = true;
-        cx.notify();
-    }
-
     /// A View's x: it closes (kept in the collection; `u` reopens it).
     pub(crate) fn close_view(&mut self, id: WinId, cx: &mut Context<Self>) {
         self.flush_note_saves(cx);

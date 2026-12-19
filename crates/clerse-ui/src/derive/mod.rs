@@ -23,7 +23,7 @@ use clerse_theme::tokens::{FOLD_TAB, MIN_VIEW_W};
 use crate::canvas::branches::Spawn;
 use crate::canvas::scene::*;
 use crate::canvas::section::{self, Drawn, Home, Open};
-use crate::canvas::{layout, placement, views_column};
+use crate::canvas::{layout, placement, views_window};
 use crate::markdown;
 use crate::state::{Mode, Model, is_question, is_task_tool, questions};
 use crate::viewer;
@@ -84,7 +84,7 @@ pub struct UiState {
     /// found it there already.
     pub views_flash: Option<(NodeId, i64)>,
     /// The card the pointer holds by its header; where it is now is its `win_pos`.
-    pub card_grab: Option<views_column::CardGrab>,
+    pub card_grab: Option<views_window::CardGrab>,
     /// The tiled card that fills its Views window (its siblings are not drawn meanwhile).
     pub card_max: Option<clerse_protocol::ViewId>,
     /// The docked branch each message shows in place (M20), by the message's first attempt. In
@@ -191,7 +191,7 @@ pub struct Derived {
     /// Every chat's section as drawn, top chat first.
     pub sections: Vec<Drawn>,
     /// What releasing the held card would do (`UiState::card_grab`).
-    pub card_drop: Option<views_column::CardDrop>,
+    pub card_drop: Option<views_window::CardDrop>,
     /// The branches folded onto a message's version switcher (M52); none has a tile.
     pub docks: Vec<Dock>,
     /// The message a version pill flips, where that is not the node its item shows (a branch
@@ -502,7 +502,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
                 let flash = ui
                     .views_flash
                     .is_some_and(|(c, until)| c == *root && now_ms < until);
-                let (win, laid) = views_column::place(tile, *root, &mut settled, &ids, flash);
+                let (win, laid) = views_window::place(tile, *root, &mut settled, &ids, flash);
                 (Some(win), laid)
             }
             None => (None, Default::default()),
@@ -528,7 +528,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             let at = (x + g.off.0, y + g.off.1);
             let cards = (&settled, &laid, &ids[..]);
             let loose = held.place.is_some();
-            let drop = views_column::held(
+            let drop = views_window::held(
                 views_win.as_mut(),
                 *root,
                 solved.frame,
@@ -541,7 +541,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         }
         if views_win.is_some() {
             let key = TitleKey::ViewsWindow(*root);
-            d.title_key.insert(views_column::window_id(*root), key);
+            d.title_key.insert(views_window::window_id(*root), key);
         }
         top = layout::next_top(top + solved.frame.h);
         widest = widest.max(layout::right(&solved.frame));
@@ -954,6 +954,6 @@ pub use attempts::{AttemptPick, FLIP_REFUSED};
 pub(crate) use docked::Swap;
 pub use docked::{Dock, DockPick, Pull, pull_out};
 pub use format::*;
+pub use items::branch_point;
 pub(crate) use items::*;
-pub use items::{also_edited_in, branch_point};
 pub(crate) use windows::*;
