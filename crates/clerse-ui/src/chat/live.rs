@@ -17,6 +17,15 @@ use crate::app::workbench::Workbench;
 use crate::derive::UiState;
 use crate::state::{ModalGuard, Model};
 
+/// Deltas applied in one go at most (a long backlog still lets frames through).
+const MAX_BATCH: usize = 256;
+
+/// A streamed piece of text: many arrive per frame, and nothing reads the scene between two.
+fn is_delta(m: &Incoming) -> bool {
+    matches!(m, Incoming::Msg(m) if matches!(&**m, ServerMsg::Event(ev)
+        if matches!(**ev, Event::AssistantDelta { .. } | Event::AsideDelta { .. })))
+}
+
 /// A finished turn's time as a window draws it: under item `item`, the last one of the reply.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TurnTime {
@@ -384,10 +393,37 @@ pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> 
                     if ok.is_err() {
                         return; // window closed
                     }
-                    while let Some(msg) = rx.next().await {
+                    // A message taken while gathering deltas, applied on its own next.
+                    let mut held: Option<Incoming> = None;
+                    loop {
+                        let msg = match held.take() {
+                            Some(m) => m,
+                            None => match rx.next().await {
+                                Some(m) => m,
+                                None => break,
+                            },
+                        };
+                        // Deltas that have already arrived are applied at once: one derive and
+                        // one notify for a burst, not one per delta. Any other message is applied
+                        // alone, after a derive of everything before it (as it always was).
+                        let mut batch = vec![msg];
+                        while is_delta(&batch[0]) && batch.len() < MAX_BATCH {
+                            match rx.try_recv() {
+                                Ok(m) if is_delta(&m) => batch.push(m),
+                                Ok(m) => {
+                                    held = Some(m);
+                                    break;
+                                }
+                                _ => break,
+                            }
+                        }
                         let ok = this.update_in(cx, |v, window, cx| {
                             let t = std::time::Instant::now();
-                            v.with_live(window, cx, |l| l.on_incoming(msg));
+                            v.with_live(window, cx, |l| {
+                                for msg in batch {
+                                    l.on_incoming(msg);
+                                }
+                            });
                             if let Some(s) = v.live_mut().and_then(|l| l.stats.as_mut()) {
                                 s.handled(t);
                             }
@@ -483,6 +519,22 @@ pub fn key_name(ks: &Keystroke) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn only_streamed_text_is_gathered_into_one_batch() {
+        let ev = |e: Event| Incoming::Msg(Box::new(ServerMsg::Event(Box::new(e))));
+        let delta = ev(Event::AssistantDelta {
+            node_id: 2,
+            text: "a".into(),
+        });
+        let aside = ev(Event::AsideDelta {
+            aside_id: 1,
+            text: "b".into(),
+        });
+        assert!(is_delta(&delta) && is_delta(&aside));
+        assert!(!is_delta(&ev(Event::NodeDeleted { node_id: 2 })));
+        assert!(!is_delta(&Incoming::Closed("gone".into())));
+    }
 
     /// A connected model with one project holding a prompt (1) and its reply (2), which
     /// started streaming at `started`.
