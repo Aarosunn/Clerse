@@ -261,8 +261,7 @@ impl Store {
         node.parent_id = None;
         node.content.detached_from_clear = true;
         node.content.docked = false;
-        let json = serde_json::to_string(&node.content)
-            .expect("NodeContent always serializes");
+        let json = serde_json::to_string(&node.content).expect("NodeContent always serializes");
         self.db().execute(
             "UPDATE nodes SET parent_id = NULL, content_json = ?1 WHERE id = ?2",
             params![json, id],

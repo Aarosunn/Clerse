@@ -64,9 +64,7 @@ pub fn update_chat(
             "chat.update takes a chat root or branch head node",
         ));
     }
-    if is_branch_head
-        && (p.collection.is_some() || p.state.is_some() || p.off_canvas.is_some())
-    {
+    if is_branch_head && (p.collection.is_some() || p.state.is_some() || p.off_canvas.is_some()) {
         return Err(bad_request(
             "collection, state and off_canvas require the chat's root node",
         ));

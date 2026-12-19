@@ -694,7 +694,8 @@ fn begin_turn(
                 .patch_visible_node(head, |h| {
                     let before = (h.content.title.clone(), h.content.description.clone());
                     crate::features::chat::apply_initial_auto_meta(h, &prompt);
-                    meta_changed = (h.content.title.clone(), h.content.description.clone()) != before;
+                    meta_changed =
+                        (h.content.title.clone(), h.content.description.clone()) != before;
                     Ok::<(), RpcError>(())
                 })
                 .map_err(internal)?

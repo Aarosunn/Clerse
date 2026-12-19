@@ -7549,21 +7549,17 @@ async fn reply_hidden_flag_persists_emits_and_keeps_claude_history_unchanged() {
         .await;
     assert_eq!(updated["content"]["hidden"], true);
     assert_eq!(updated["content"]["text"], orig_text);
-    c.wait_event(|e| matches!(e, Event::NodeUpdated { node } if node.id == a1 && node.content.hidden))
-        .await;
+    c.wait_event(
+        |e| matches!(e, Event::NodeUpdated { node } if node.id == a1 && node.content.hidden),
+    )
+    .await;
 
     // Persists across daemon restart.
     drop(c);
     env.restart().await;
     let mut c = env.client().await;
-    c.call("events.subscribe", json!({"project_id": pid}))
-        .await;
-    let a1_node = c
-        .nodes(pid)
-        .await
-        .into_iter()
-        .find(|n| n.id == a1)
-        .unwrap();
+    c.call("events.subscribe", json!({"project_id": pid})).await;
+    let a1_node = c.nodes(pid).await.into_iter().find(|n| n.id == a1).unwrap();
     assert!(a1_node.content.hidden);
     assert_eq!(a1_node.content.text, orig_text);
 
@@ -7572,8 +7568,10 @@ async fn reply_hidden_flag_persists_emits_and_keeps_claude_history_unchanged() {
         .call("reply.update", json!({"node_id": a1, "hidden": false}))
         .await;
     assert!(unhidden["content"].get("hidden").is_none(), "{unhidden}");
-    c.wait_event(|e| matches!(e, Event::NodeUpdated { node } if node.id == a1 && !node.content.hidden))
-        .await;
+    c.wait_event(
+        |e| matches!(e, Event::NodeUpdated { node } if node.id == a1 && !node.content.hidden),
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -7609,14 +7607,8 @@ async fn reply_display_edit_sets_and_clears_without_changing_original_text() {
     drop(c);
     env.restart().await;
     let mut c = env.client().await;
-    c.call("events.subscribe", json!({"project_id": pid}))
-        .await;
-    let a1_node = c
-        .nodes(pid)
-        .await
-        .into_iter()
-        .find(|n| n.id == a1)
-        .unwrap();
+    c.call("events.subscribe", json!({"project_id": pid})).await;
+    let a1_node = c.nodes(pid).await.into_iter().find(|n| n.id == a1).unwrap();
     assert_eq!(
         a1_node.content.display_text.as_deref(),
         Some("owner summary")
@@ -7668,21 +7660,17 @@ async fn branch_dock_persists_across_restart_and_emits_node_updated() {
         .await;
     assert_eq!(docked["id"], b1);
     assert_eq!(docked["content"]["docked"], true);
-    c.wait_event(|e| matches!(e, Event::NodeUpdated { node } if node.id == b1 && node.content.docked))
-        .await;
+    c.wait_event(
+        |e| matches!(e, Event::NodeUpdated { node } if node.id == b1 && node.content.docked),
+    )
+    .await;
 
     // Persists across daemon restart.
     drop(c);
     env.restart().await;
     let mut c = env.client().await;
-    c.call("events.subscribe", json!({"project_id": pid}))
-        .await;
-    let b1_node = c
-        .nodes(pid)
-        .await
-        .into_iter()
-        .find(|n| n.id == b1)
-        .unwrap();
+    c.call("events.subscribe", json!({"project_id": pid})).await;
+    let b1_node = c.nodes(pid).await.into_iter().find(|n| n.id == b1).unwrap();
     assert!(b1_node.content.docked);
 
     // Undock clears the flag and omits it on the wire.
@@ -7691,8 +7679,10 @@ async fn branch_dock_persists_across_restart_and_emits_node_updated() {
         .await;
     assert_eq!(undocked["id"], b1);
     assert!(undocked["content"].get("docked").is_none(), "{undocked}");
-    c.wait_event(|e| matches!(e, Event::NodeUpdated { node } if node.id == b1 && !node.content.docked))
-        .await;
+    c.wait_event(
+        |e| matches!(e, Event::NodeUpdated { node } if node.id == b1 && !node.content.docked),
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -7842,9 +7832,7 @@ async fn closing_a_chat_persists_across_daemon_restart_and_restores() {
     let mut c = env.client().await;
     let (pid, root1) = c.setup(&env.proj()).await;
     let _a1 = c.turn(root1, "chat one").await;
-    let root2 = c
-        .call("branch.create", json!({"project_id": pid}))
-        .await["id"]
+    let root2 = c.call("branch.create", json!({"project_id": pid})).await["id"]
         .as_i64()
         .unwrap();
 
@@ -7858,17 +7846,36 @@ async fn closing_a_chat_persists_across_daemon_restart_and_restores() {
     drop(c);
     env.restart().await;
     let mut c = env.client().await;
-    c.call("events.subscribe", json!({"project_id": pid}))
-        .await;
+    c.call("events.subscribe", json!({"project_id": pid})).await;
     let nodes = c.nodes(pid).await;
-    assert!(nodes.iter().find(|n| n.id == root1).unwrap().content.off_canvas);
-    assert!(!nodes.iter().find(|n| n.id == root2).unwrap().content.off_canvas);
+    assert!(
+        nodes
+            .iter()
+            .find(|n| n.id == root1)
+            .unwrap()
+            .content
+            .off_canvas
+    );
+    assert!(
+        !nodes
+            .iter()
+            .find(|n| n.id == root2)
+            .unwrap()
+            .content
+            .off_canvas
+    );
 
     // Restore chat 1 and confirm across another restart.
     let reopened = c
-        .call("chat.canvas", json!({"node_id": root1, "off_canvas": false}))
+        .call(
+            "chat.canvas",
+            json!({"node_id": root1, "off_canvas": false}),
+        )
         .await;
-    assert!(reopened["content"].get("off_canvas").is_none(), "{reopened}");
+    assert!(
+        reopened["content"].get("off_canvas").is_none(),
+        "{reopened}"
+    );
     c.wait_event(|e| matches!(e, Event::NodeUpdated { node } if node.id == root1 && !node.content.off_canvas))
         .await;
 
@@ -7876,7 +7883,14 @@ async fn closing_a_chat_persists_across_daemon_restart_and_restores() {
     env.restart().await;
     let mut c = env.client().await;
     let nodes = c.nodes(pid).await;
-    assert!(!nodes.iter().find(|n| n.id == root1).unwrap().content.off_canvas);
+    assert!(
+        !nodes
+            .iter()
+            .find(|n| n.id == root1)
+            .unwrap()
+            .content
+            .off_canvas
+    );
 }
 
 #[tokio::test]
@@ -7922,7 +7936,10 @@ async fn chat_clear_detaches_branches_as_own_roots_resets_title_and_keeps_views(
     c.call("branch.dock", json!({"node_id": b1, "docked": true}))
         .await;
     let sub_b = c
-        .call("branch.create", json!({"project_id": pid, "parent_id": b1_a}))
+        .call(
+            "branch.create",
+            json!({"project_id": pid, "parent_id": b1_a}),
+        )
         .await["id"]
         .as_i64()
         .unwrap();
@@ -7942,8 +7959,10 @@ async fn chat_clear_detaches_branches_as_own_roots_resets_title_and_keeps_views(
         matches!(e, Event::NodeUpdated { node } if node.id == root && node.content.title.is_none() && node.content.description.is_none())
     })
     .await;
-    c.wait_event(|e| matches!(e, Event::ChatCleared { node_id, session_epoch: 1 } if *node_id == root))
-        .await;
+    c.wait_event(
+        |e| matches!(e, Event::ChatCleared { node_id, session_epoch: 1 } if *node_id == root),
+    )
+    .await;
 
     // Verify state persists across restart: b1 is its own root with sub_b still under b1_a,
     // root's title/description are reset, and the View is still present.
@@ -7983,7 +8002,11 @@ async fn auto_names_for_chat_and_branch_and_owner_rename_always_wins() {
         .await;
     let nodes = c.nodes(pid).await;
     let r = nodes.iter().find(|n| n.id == root).unwrap();
-    let title = r.content.title.as_deref().expect("chat must get auto-title");
+    let title = r
+        .content
+        .title
+        .as_deref()
+        .expect("chat must get auto-title");
     assert!(title.chars().count() <= 46, "auto-title over 46: {title}");
     assert!(
         title.starts_with("Fix the timeout"),
@@ -8029,12 +8052,7 @@ async fn auto_names_for_chat_and_branch_and_owner_rename_always_wins() {
             "Explore a separate timeout strategy for Bash versus Edit tools",
         )
         .await;
-    let b1_node = c
-        .nodes(pid)
-        .await
-        .into_iter()
-        .find(|n| n.id == b1)
-        .unwrap();
+    let b1_node = c.nodes(pid).await.into_iter().find(|n| n.id == b1).unwrap();
     let btitle = b1_node
         .content
         .title
@@ -8055,12 +8073,7 @@ async fn auto_names_for_chat_and_branch_and_owner_rename_always_wins() {
         json!({"node_id": b1, "title": "Bash timeout experiment", "by": "owner"}),
     )
     .await;
-    let b1_node = c
-        .nodes(pid)
-        .await
-        .into_iter()
-        .find(|n| n.id == b1)
-        .unwrap();
+    let b1_node = c.nodes(pid).await.into_iter().find(|n| n.id == b1).unwrap();
     assert_eq!(
         b1_node.content.title.as_deref(),
         Some("Bash timeout experiment")
@@ -8109,12 +8122,7 @@ async fn new_branch_gets_auto_description_from_first_message_while_chat_stays_un
     let _b1_a = c
         .turn(b1, "Try per-tool timeout overrides for shell commands")
         .await;
-    let b1_node = c
-        .nodes(pid)
-        .await
-        .into_iter()
-        .find(|n| n.id == b1)
-        .unwrap();
+    let b1_node = c.nodes(pid).await.into_iter().find(|n| n.id == b1).unwrap();
     assert_eq!(
         b1_node.content.description.as_deref(),
         Some("Try per-tool timeout overrides for shell commands")

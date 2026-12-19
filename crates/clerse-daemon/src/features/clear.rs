@@ -516,10 +516,7 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
     {
         let updated_head = res?;
         if head_meta_changed {
-            app.emit(
-                node.project_id,
-                Event::NodeUpdated { node: updated_head },
-            );
+            app.emit(node.project_id, Event::NodeUpdated { node: updated_head });
         }
     }
 
