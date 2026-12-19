@@ -468,6 +468,7 @@ row_S19() { # the four empty states
 # b_launch_splash: the app started WITHOUT the key that skips the splash (live_launch_ui sends it).
 b_launch_splash() {
   live_stop_ui
+  live_resident_keyboard || return 1
   : >"$live_work/ui.pid"
   cat >"$live_work/launch-splash.sh" <<EOS
 #!/usr/bin/env bash
@@ -628,7 +629,7 @@ B_CAM='{"project_id":1,"layout":{"camera":{"x":-102.4444580078125,"y":-11.333333
 b_cw() {
   b_world cw || return 1
   pointer_start >/dev/null 2>&1 || true
-  if ! projects_are 1; then live_add_project || return 1; return 0; fi
+  projects_are 1 || live_add_project || return 1
   if [ "${1:-}" = fresh ] || hub_up; then
     q canvas.set "$B_CAM" >/dev/null
     live_stop_ui; live_launch_ui || return 1; sleep 1
@@ -677,7 +678,11 @@ im = Image.open(sys.argv[1]).convert("L")
 w = [sum(im.getpixel((x, y)) for y in range(200, 700, 1)) / 500 for x in range(90, 400)]
 m = sum(w) / len(w)
 v = [a - m for a in w]
-best, lag = max((sum(v[i] * v[i + L] for i in range(len(v) - L)), L) for L in range(10, 60))
+c = {L: sum(v[i] * v[i + L] for i in range(len(v) - L)) / (len(v) - L) for L in range(10, 60)}
+# 21.6 px falls between two whole lags, so twice it (43.2) can score higher: take the first lag near the best.
+top = max(c.values())
+first = next(L for L in sorted(c) if c[L] > 0.6 * top)
+lag = max(range(first, first + 3), key=c.get)
 spread = max(w) - min(w)
 print(lag, round(spread, 2))
 PY

@@ -113,14 +113,19 @@ CONF
   live_sampler_pid=$!
 }
 
-# live_launch_ui: the app in the project folder; waits for its window and skips the splash.
-live_launch_ui() {
-  # A keyboard that stays: a bare Shift makes it the seat's current one, then it rests (wtype sleeps at most
-  # ~71 min at once). Without it each `keys` run adds the seat's only keyboard and takes it away again: an app
-  # busy drawing binds it too late and loses the keys, the change gives gpui a fresh pointer that has forgotten
-  # a held button, and an app started after the last one left gets no keymap, on which gpui panics.
+# live_resident_keyboard: a keyboard that stays, to run before every launch of the app: a bare Shift makes it the
+# seat's current one, then it rests (wtype sleeps at most ~71 min at once). Without it each `keys` run adds the
+# seat's only keyboard and takes it away again: an app busy drawing binds it too late and loses the keys, the
+# change gives gpui a fresh pointer that has forgotten a held button, and an app started after the last one left
+# gets no keymap, on which gpui panics.
+live_resident_keyboard() {
   swaymsg -q exec "wtype -k Shift_L -s 4000000 -s 4000000 -s 4000000 -s 4000000" || return
   sleep 0.3
+}
+
+# live_launch_ui: the app in the project folder; waits for its window and skips the splash.
+live_launch_ui() {
+  live_resident_keyboard || return
   : >"$live_work/ui.pid"
   cat >"$live_work/launch-ui.sh" <<EOF
 #!/usr/bin/env bash
