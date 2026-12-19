@@ -39,6 +39,32 @@ pub fn drawn(v: &View) -> bool {
     v.state == ViewState::Open
 }
 
+/// About how many tokens View `v` adds to its linked chat's next turn (UX `vwTokens`): its text
+/// over 4 plus 12 for the header; an image about 400; an empty note nothing.
+pub fn view_tokens(model: &Model, v: &View) -> u64 {
+    let item = &v.item;
+    if item.kind == ViewKind::Image {
+        return if item.data.is_some() { 400 } else { 0 };
+    }
+    let text = (item.text.clone())
+        .or_else(|| tool_of(model, item).and_then(|(n, t)| n.content.tools[t].result.clone()))
+        .unwrap_or_default();
+    if item.kind == ViewKind::Note && text.trim().is_empty() {
+        return 0;
+    }
+    (text.len() as u64).div_ceil(4) + 12
+}
+
+/// The Views linked to chat `chat` that are still around, with their token estimates (the
+/// context popup's "View (linked)" row).
+pub fn linked_tokens(model: &Model, chat: NodeId) -> Vec<(String, u64)> {
+    (model.views.iter())
+        .filter(|v| v.linked_id == Some(chat) && v.state != ViewState::Closed)
+        .map(|v| (v.item.title.clone(), view_tokens(model, v)))
+        .filter(|(_, t)| *t > 0)
+        .collect()
+}
+
 /// The tool call an item refers to: its node and the tool's index in `content.tools`.
 pub fn tool_of<'a>(model: &'a Model, item: &ViewItem) -> Option<(&'a Node, usize)> {
     let n = &model.nodes[model.index_of(item.node_id?)?];

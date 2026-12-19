@@ -9,16 +9,21 @@ use super::*;
 pub fn context_rows(
     snapshot: Option<&clerse_protocol::ContextUsage>,
     tokens: Option<u64>,
+    linked: u64,
 ) -> Vec<(String, String)> {
     use clerse_protocol::ContextKind;
+    // The Views linked to the chat ride its next turn (UX "View (linked)").
+    let linked_row = (linked > 0).then(|| (LINKED_ROW.to_string(), format_tokens(linked)));
     let Some(u) = snapshot else {
-        return match tokens {
+        let mut rows = match tokens {
             Some(t) => vec![
                 ("Context".into(), format_tokens(t)),
                 ("Breakdown".into(), "not available".into()),
             ],
             None => vec![("Context".into(), "no turn yet".into())],
         };
+        rows.extend(linked_row);
+        return rows;
     };
     let pct = (u.total_tokens as f64 * 100. / u.max_tokens.max(1) as f64).round();
     let warn = pct >= 75.;
@@ -47,14 +52,22 @@ pub fn context_rows(
         ContextKind::Free => 3,
         _ => 0,
     };
-    let mut cats: Vec<_> = u.categories.iter().collect();
-    cats.sort_by_key(|c| (rank(c.kind), std::cmp::Reverse(c.tokens)));
+    let mut cats: Vec<(u8, u64, String)> = (u.categories.iter())
+        .map(|c| (rank(c.kind), c.tokens, c.name.clone()))
+        .collect();
+    if linked > 0 {
+        cats.push((0, linked, LINKED_ROW.into()));
+    }
+    cats.sort_by_key(|c| (c.0, std::cmp::Reverse(c.1)));
     rows.extend(
         cats.into_iter()
-            .map(|c| (c.name.clone(), format_tokens(c.tokens))),
+            .map(|(_, t, name)| (name, format_tokens(t))),
     );
     rows
 }
+
+/// The context popup's row for the Views linked to the chat.
+pub const LINKED_ROW: &str = "View (linked)";
 
 /// Build proportional bar segments for the context popover from `context_rows` (M61).
 /// Rows 0 and 1 are header/subtitle; rows 2.. are category entries with token counts.
@@ -191,7 +204,7 @@ mod tests {
             auto_compact_threshold: None,
             categories: vec![],
         };
-        let rows = context_rows(Some(&snap), None);
+        let rows = context_rows(Some(&snap), None, 0);
         assert!(rows[1].0.contains("auto-compact soon"), "{rows:?}");
         let low = clerse_protocol::ContextUsage {
             node_id: 1,
@@ -202,8 +215,45 @@ mod tests {
             auto_compact_threshold: None,
             categories: vec![],
         };
-        let rows_low = context_rows(Some(&low), None);
+        let rows_low = context_rows(Some(&low), None, 0);
         assert!(!rows_low[1].0.contains("auto-compact soon"), "{rows_low:?}");
+    }
+
+    /// V30: Views linked to the chat show as a "View (linked)" row among the categories, by size.
+    #[test]
+    fn linked_views_are_a_row_of_the_context_popup() {
+        let cat = |name: &str, tokens| clerse_protocol::ContextCategory {
+            id: None,
+            name: name.into(),
+            kind: clerse_protocol::ContextKind::Used,
+            tokens,
+            items: vec![],
+        };
+        let snap = clerse_protocol::ContextUsage {
+            node_id: 1,
+            captured_at: 0,
+            model: "claude-sonnet-4-6".into(),
+            total_tokens: 20_000,
+            max_tokens: 100_000,
+            auto_compact_threshold: None,
+            categories: vec![cat("Messages", 9_000), cat("Skills", 1_000)],
+        };
+        let names = |rows: Vec<(String, String)>| -> Vec<String> {
+            rows.into_iter().skip(2).map(|r| r.0).collect()
+        };
+        assert_eq!(
+            names(context_rows(Some(&snap), None, 2_500)),
+            ["Messages", LINKED_ROW, "Skills"]
+        );
+        assert_eq!(
+            names(context_rows(Some(&snap), None, 0)),
+            ["Messages", "Skills"]
+        );
+        let rows = context_rows(None, Some(3_000), 300);
+        assert_eq!(
+            rows.last().unwrap(),
+            &(LINKED_ROW.to_string(), format_tokens(300))
+        );
     }
 
     #[test]

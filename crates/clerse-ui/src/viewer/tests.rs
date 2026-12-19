@@ -1066,3 +1066,24 @@ fn a_free_view_is_460_wide_and_its_chats_height_kept_between_320_and_460() {
     assert_eq!(place::free_size(400.), (460., 400.));
     assert_eq!(place::free_size(900.), (460., 460.));
 }
+
+/// V30: a linked View's estimate is its text over 4 plus 12; empty notes and other chats' Views
+/// count nothing.
+#[test]
+fn linked_views_count_about_a_token_per_four_characters() {
+    let mut m = model();
+    let mut add = |id, text: &str, link| {
+        let mut v = view(
+            id,
+            ViewState::Open,
+            item_of_kind(ViewKind::Note, Some(text), None),
+        );
+        v.linked_id = link;
+        m.apply(Event::ViewUpdated { view: v });
+    };
+    add(5, "abcdefgh", Some(1));
+    add(6, "  ", Some(1));
+    add(7, "abcd", Some(9));
+    add(8, "abcd", None);
+    assert_eq!(linked_tokens(&m, 1), [("t".to_string(), 2 + 12)]);
+}
