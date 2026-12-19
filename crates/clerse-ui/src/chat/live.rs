@@ -184,9 +184,23 @@ impl Live {
                         Event::ContextUsage { node_id, .. } => Some(*node_id),
                         _ => None,
                     };
+                    // Only a result arriving now, never one read back from history.
+                    let failed = match &ev {
+                        Event::ToolResult {
+                            node_id,
+                            tool_use_id,
+                            is_error: true,
+                            ..
+                        } => Some((*node_id, tool_use_id.clone())),
+                        _ => None,
+                    };
                     self.model.apply(ev);
                     if let Some(node_id) = fetch {
                         self.send_all(vec![Call::ContextUsage { node_id }]);
+                    }
+                    if let Some((node_id, tool)) = failed {
+                        let calls = crate::viewer::open_failed_command(&self.model, node_id, &tool);
+                        self.send_all(calls);
                     }
                 }
                 ServerMsg::Response(r) => {
@@ -616,6 +630,46 @@ mod tests {
             }]
         );
         assert!(turn_times(&l, 3).is_empty());
+    }
+
+    #[test]
+    fn a_command_that_fails_opens_its_output_and_a_passing_one_does_not() {
+        let mut l = live_with_streaming_reply(1_000);
+        let run = |l: &mut Live, id: &str, name: &str, is_error: bool| {
+            for ev in [
+                Event::ToolUse {
+                    node_id: 2,
+                    id: id.into(),
+                    name: name.into(),
+                    input: json!({"command": "false", "file_path": "/w/a"}),
+                    started_at: None,
+                },
+                Event::ToolResult {
+                    node_id: 2,
+                    tool_use_id: id.into(),
+                    content: "Exit code 1".into(),
+                    is_error,
+                    finished_at: None,
+                    patch: vec![],
+                },
+            ] {
+                l.on_incoming(Incoming::Msg(Box::new(ServerMsg::Event(Box::new(ev)))));
+            }
+            std::mem::take(&mut l.outbox)
+        };
+        assert_eq!(run(&mut l, "ok", "Bash", false), []);
+        assert_eq!(run(&mut l, "read", "Read", true), [], "only a command");
+        let calls = run(&mut l, "bad", "Bash", true);
+        assert!(
+            matches!(
+                calls[..],
+                [Call::ViewCreate {
+                    node_id: Some(2),
+                    ..
+                }]
+            ),
+            "{calls:?}"
+        );
     }
 
     #[test]

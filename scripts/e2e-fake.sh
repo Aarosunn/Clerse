@@ -71,6 +71,11 @@ export FAKE_CLAUDE_LOG=$work/fake.log
 # failed); with every driver loaded, as before that default, they are clean. Override with CLERSE_GPU.
 export CLERSE_GPU=${CLERSE_GPU:-any}
 
+# Defined before start_daemon, which sets the model through it for the real claude.
+q() {
+  printf '{"id":1,"method":"%s","params":%s}\n' "$1" "$2" |
+    socat -t2 - "UNIX-CONNECT:$CLERSE_SOCKET" | jq -c 'select(.id == 1) | .result' | head -1
+}
 daemon_pid=
 start_daemon() {
   "$bin_dir/clerse-daemon" >>"$work/daemon.log" 2>&1 &
@@ -124,10 +129,6 @@ shot() {
 }
 
 # q <method> <params-json>: one request on a fresh connection; prints its result.
-q() {
-  printf '{"id":1,"method":"%s","params":%s}\n' "$1" "$2" |
-    socat -t2 - "UNIX-CONNECT:$CLERSE_SOCKET" | jq -c 'select(.id == 1) | .result' | head -1
-}
 fail() { echo "e2e-fake.sh: FAIL: $*" >&2; shot failed >&2; exit 1; }
 # nodes_ok <jq filter over node.list of project 1 that must yield true>
 nodes_ok() { q node.list '{"project_id":1}' | jq -e "$1" >/dev/null; }

@@ -390,7 +390,7 @@ fn answer_from_input(input: &Value) -> Option<String> {
 }
 
 /// The user denied the tool, or the approval timed out (the daemon's typed outcome).
-pub(super) fn rejected(t: &ToolCall) -> bool {
+pub(crate) fn rejected(t: &ToolCall) -> bool {
     rejection_label(t).is_some()
 }
 
