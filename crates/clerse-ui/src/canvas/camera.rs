@@ -426,10 +426,10 @@ mod tests {
     }
 
     const C: Rect = Rect {
-        x: 72.,
-        y: 18.,
-        w: 1510.,
-        h: 964.,
+        x: 64.,
+        y: 12.,
+        w: 1518.,
+        h: 976.,
     };
     const MAIN: Rect = Rect {
         x: 382.,

@@ -52,9 +52,9 @@ fn canvas_shape() -> Outline {
     canvas_outline(
         bx(
             RAIL_WIDTH,
-            FRAME_THICKNESS,
+            FRAME_TOP,
             1582. - RAIL_WIDTH,
-            1000. - 2. * FRAME_THICKNESS,
+            1000. - 2. * FRAME_TOP,
         ),
         px(FRAME_RADIUS),
         &n,

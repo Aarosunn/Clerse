@@ -289,9 +289,13 @@ pub const DIM_OPACITY: f32 = 0.55;
 pub const DIM_LINE_OPACITY: f32 = 0.45;
 
 // ---- Metrics (design px) ----
+/// The frame right of the canvas (UX page `.play { right: 18px }`).
 pub const FRAME_THICKNESS: f32 = 18.0;
+/// The frame above and below the canvas (UX page `.play { top: 12px; bottom: 12px }`).
+pub const FRAME_TOP: f32 = 12.0;
 pub const FRAME_RADIUS: f32 = 30.0;
-pub const RAIL_WIDTH: f32 = 72.0;
+/// The rail left of the canvas (UX page `.rail { width: 64px }`).
+pub const RAIL_WIDTH: f32 = 64.0;
 /// Rail button glyph: 16 px boxes give the mockups' 13.5–15 px marks (search 27, gear 30 px at 2x in canvas-1 and the 2026-11-27 reading mockup, since removed).
 pub const RAIL_GLYPH: f32 = 16.0;
 /// Window body corners (artifact `.cwin-body { border-radius: 0 12px 12px 12px }`).

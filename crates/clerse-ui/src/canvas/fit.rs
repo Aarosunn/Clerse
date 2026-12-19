@@ -3,7 +3,7 @@
 //! Views call these and apply the result.
 
 use crate::canvas::scene::Rect;
-use clerse_theme::tokens::{FRAME_THICKNESS, RAIL_WIDTH};
+use clerse_theme::tokens::{FRAME_THICKNESS, FRAME_TOP, RAIL_WIDTH};
 
 /// The mockups' window.
 pub const DESIGN_W: f32 = 1600.;
@@ -15,13 +15,14 @@ pub const MIN_H: f32 = 520.;
 
 // ---------------------------------------------------------------- canvas
 
-/// The canvas rect inside the frame, in window px: rail on the left, frame elsewhere.
+/// The canvas rect inside the frame, in window px: rail on the left, frame elsewhere (UX page
+/// `.play { left: 64px; top: 12px; right: 18px; bottom: 12px }`).
 pub fn canvas_rect(w: f32, h: f32) -> Rect {
     Rect {
         x: RAIL_WIDTH,
-        y: FRAME_THICKNESS,
+        y: FRAME_TOP,
         w: w - RAIL_WIDTH - FRAME_THICKNESS,
-        h: h - 2. * FRAME_THICKNESS,
+        h: h - 2. * FRAME_TOP,
     }
 }
 
@@ -345,10 +346,10 @@ mod tests {
     use super::*;
 
     const DESIGN: Rect = Rect {
-        x: 72.,
-        y: 18.,
-        w: 1510.,
-        h: 964.,
+        x: 64.,
+        y: 12.,
+        w: 1518.,
+        h: 976.,
     };
 
     #[test]
