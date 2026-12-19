@@ -623,8 +623,15 @@ pub fn refitted(was: &[Drawn], now: &Drawn) -> Option<Rect> {
 /// The box of the selected chat's section `now` when the chats on the canvas changed (one was
 /// made, reopened or closed: UX page `fitChat(C, true)`), so the camera can show it at the zoom
 /// the user holds. `None` for the same chats, and while no real chat was drawn before (opening a
-/// canvas keeps its saved camera).
-pub fn chats_changed(was: &[Drawn], all: &[Drawn], now: &Drawn) -> Option<Rect> {
+/// canvas keeps its saved camera; an empty project's first chat takes the "New chat" window's
+/// place), unless `now` is a chat that was closed at the last derive (`was_closed`) coming back:
+/// it is shown even when only the "New chat" window was drawn before it.
+pub fn chats_changed(
+    was: &[Drawn],
+    all: &[Drawn],
+    now: &Drawn,
+    was_closed: &BTreeSet<NodeId>,
+) -> Option<Rect> {
     let roots = |d: &[Drawn]| -> BTreeSet<NodeId> {
         (d.iter().map(|s| s.layout.root))
             .filter(|&r| r != NO_CHAT)
@@ -633,7 +640,8 @@ pub fn chats_changed(was: &[Drawn], all: &[Drawn], now: &Drawn) -> Option<Rect> 
     let (before, after) = (roots(was), roots(all));
     let closed = !before.is_subset(&after);
     let opened = !before.contains(&now.layout.root);
-    (!before.is_empty() && (closed || opened)).then(|| now.frame())
+    let reopened = !was.is_empty() && was_closed.contains(&now.layout.root);
+    ((!before.is_empty() && (closed || opened)) || reopened).then(|| now.frame())
 }
 
 /// Where a newly made chat's section `new` goes: `GAP_BELOW` under the lowest of `others` (the
@@ -1193,14 +1201,38 @@ mod tests {
         let (a, b) = (drawn(ROOT), drawn(10));
         let both = [a.clone(), b.clone()];
         let one = [a.clone()];
+        let none = BTreeSet::new();
         // Made or reopened.
-        assert_eq!(chats_changed(&one, &both, &b), Some(b.frame()));
+        assert_eq!(chats_changed(&one, &both, &b, &none), Some(b.frame()));
         // Closed: the chat now selected is shown.
-        assert_eq!(chats_changed(&both, &one, &a), Some(a.frame()));
-        assert_eq!(chats_changed(&both, &both, &a), None);
+        assert_eq!(chats_changed(&both, &one, &a, &none), Some(a.frame()));
+        assert_eq!(chats_changed(&both, &both, &a, &none), None);
         // The canvas being opened, or the empty project's first chat.
-        assert_eq!(chats_changed(&[], &one, &a), None);
-        assert_eq!(chats_changed(&[drawn(NO_CHAT)], &one, &a), None);
+        assert_eq!(chats_changed(&[], &one, &a, &none), None);
+        assert_eq!(chats_changed(&[drawn(NO_CHAT)], &one, &a, &none), None);
+    }
+
+    #[test]
+    fn the_only_chat_reopened_from_the_new_chat_window_is_shown() {
+        let drawn = |root: NodeId| Drawn {
+            id: 1,
+            layout: home().layout(root, (368., 112.)),
+            home: home(),
+            open: open(&[], false),
+            views: vec![],
+        };
+        let a = drawn(ROOT);
+        let closed = BTreeSet::from([ROOT]);
+        // The only chat was closed (the "New chat" window was drawn) and came back.
+        assert_eq!(
+            chats_changed(&[drawn(NO_CHAT)], std::slice::from_ref(&a), &a, &closed),
+            Some(a.frame())
+        );
+        // The canvas being opened with that chat closed before: its saved camera stays.
+        assert_eq!(
+            chats_changed(&[], std::slice::from_ref(&a), &a, &closed),
+            None
+        );
     }
 
     #[test]

@@ -65,6 +65,11 @@ p_hello=hello
 [ -z "$real" ] || p_hello="Use the Write tool to create note.txt containing the word hello, then say done."
 export FAKE_CLAUDE_DELAY_MS=${FAKE_CLAUDE_DELAY_MS:-40}
 export FAKE_CLAUDE_LOG=$work/fake.log
+# The headless sway has no DRM device ("Failed to get backend DRM FD"), so the client's frames reach it
+# by copy. With only the boot GPU's driver loaded (the app's default, src/app/gpu.rs) that GPU was Intel
+# here and the captures came out torn (garbled rows mid-glide and in the first frames, so pixel checks
+# failed); with every driver loaded, as before that default, they are clean. Override with CLERSE_GPU.
+export CLERSE_GPU=${CLERSE_GPU:-any}
 
 daemon_pid=
 start_daemon() {
@@ -359,10 +364,28 @@ chat=$(q node.list '{"project_id":1}' | jq '[.[] | select(.parent_id == null)][0
 q chat.canvas "{\"node_id\":$chat,\"off_canvas\":true}" | jq -e '.content.off_canvas == true' >/dev/null ||
   fail "chat.canvas did not close the chat"
 sleep 2
-shot closed                                       # the chat left the canvas
+shot closed                                       # the chat left the canvas: the "New chat" window, fitted
+# The camera's saved zoom (canvas.get; saved once a glide has landed and the camera rested 1 s).
+zoom_saved() { q canvas.get '{"project_id":1}' | jq '.camera.zoom'; }
+zoom_is() { jq -en --argjson z "$(zoom_saved)" "\$z != null and ($1)" >/dev/null; }
+# A chat that comes back keeps a held zoom of 70 % or more (C8, UX page `camFit(r, true)`), and closing the
+# only chat fitted the "New chat" window at 83 %: the bar's `-` (848,960) takes the camera under 70 % first,
+# one step per click (80, 70, 60 %; 70 % is still kept, and is saved as 0.6999...), so the reopened
+# section is fitted whole (46 %), the view the pointer spots below are measured in.
+until_ok 10 canvas_still || fail "close: the canvas never settled after the chat closed"
+until_ok 5 zoom_is '$z >= 0.7' || fail "close: the New chat window was not fitted at 70 % or more; camera: $(q canvas.get '{"project_id":1}' | jq -c .camera)"
+for _ in 1 2 3 4 5; do
+  zoom_is '$z < 0.65' && break
+  was_zoom=$(zoom_saved)
+  pointer_click 848 960; park
+  until_ok 5 zoom_is "\$z < $was_zoom - 0.01" || true   # a lost click is clicked again
+done
+zoom_is '$z < 0.65' || fail "close: the bar's - did not take the camera under 70 %; camera: $(q canvas.get '{"project_id":1}' | jq -c .camera)"
 q chat.canvas "{\"node_id\":$chat,\"off_canvas\":false}" >/dev/null
 nodes_ok "[.[] | select(.id == $chat)][0].content.off_canvas | not" || fail "chat did not reopen"
-sleep 2
+until_ok 10 zoom_is '($z - 0.46 | fabs) < 0.03' ||
+  fail "reopen: the camera did not fit the reopened section (46 %); camera: $(q canvas.get '{"project_id":1}' | jq -c .camera)"
+sleep 1
 shot reopened                                     # back in its row with its branches
 
 # The section now holds four tiles in a row (the chat, the branch "second", the btw's branch "why" and the
@@ -596,7 +619,9 @@ shot expanded                                     # chat 2 full screen; nothing 
 capture "$work/exp-on.png"
 [ "$(sha256sum <"$work/exp-on.png")" != "$(sha256sum <"$work/exp-before.png")" ] ||
   fail "expand: the click on chat 2's arrows did not change the canvas (arrows not at 485,574?)"
-pointer_click 1543 80                             # the expanded window's arrows
+# The expanded window's arrows, at its head's right end: full screen shows only the mode pill and the arrows
+# (no - or x), so 1543 is the pill's right end, whose click cycles the mode.
+pointer_click 1563 80                             # the expanded window's arrows
 settle
 pointer_hover 485 574
 # Chat 2's box only (the other sections carry "n min ago" labels that tick over during the run), with the
@@ -609,7 +634,7 @@ back_as_before() {
 }
 until_ok 10 back_as_before || {
   cp "$work/exp-before.png" "$work/exp-back.png" "$out/"
-  fail "expand: the second click (1543,80) did not put chat 2 and the camera back exactly (captures kept in $out)"
+  fail "expand: the second click (1563,80) did not put chat 2 and the camera back exactly (captures kept in $out)"
 }
 until_ok 5 sections_are "$push_done" ||
   fail "expand: the layout changed (a click sent canvas.set?); was $push_done, now $(sections_now)"
@@ -754,7 +779,7 @@ until_ok 30 last_reply_done || fail "attempts: the new attempt's answer did not 
 sleep 2
 shot retried                                      # the same window, the pill "2/2" under "agents", no new window
 count=$(q node.list '{"project_id":1}' | jq length)
-pointer_click 1106 747                            # the pill's ‹
+pointer_click 454 720                             # the pill's ‹, left of the "agents" bubble (M18)
 sleep 1
 park
 sleep 0.5
@@ -765,12 +790,12 @@ shot first-attempt                                # "1/2": the first attempt's a
 # text is kept (the window collapses it to a line; the shot shows that).
 hidden_replies() { q node.list '{"project_id":1}' | jq -c '[.[] | select(.role == "assistant" and .content.hidden == true) | .content.text[0:11]]'; }
 hide_click() {
-  pointer_move 700 285; sleep 0.8; pointer_glide 500 526; pointer_glide 454 546; sleep 0.5
-  [ "$1" = 1 ] && shot reply-hover               # copy / hide / edit under the reply
-  pointer_click 454 548; settle
+  pointer_move 700 285; sleep 0.8; pointer_glide 500 600; pointer_glide 454 639; sleep 0.5
+  [ "$1" = 1 ] && shot reply-hover               # copy / hide / edit under the reply's text
+  pointer_click 454 641; settle
 }
 reply_hidden() { [ "$(hidden_replies)" = '["All 3 tasks"]' ]; }
-gesture_until reply_hidden hide_click || fail "hide: the reply's hide button did not mark it hidden (buttons not at 454,548?); hidden: $(hidden_replies)"
+gesture_until reply_hidden hide_click || fail "hide: the reply's hide button did not mark it hidden (buttons not at 454,641?); hidden: $(hidden_replies)"
 sleep 1; settle
 shot reply-hidden                                 # the reply is one line now
 no_hidden() { [ "$(hidden_replies)" = '[]' ]; }
@@ -780,17 +805,18 @@ fi
 # The rail's Add drawer (V7, UX `C.addView`): + opens it with Chat and View. Chat makes a third root chat
 # (`branch.create`, the same call as over the socket) and selects it; View then opens an empty Views window
 # in the selected chat's section, saved (`views_open`). (Chats 1 and 2 already have Views, so a View row
-# on them only lights the window; the gpui tests cover that.)
+# on them only lights the window; the gpui tests cover that.) The drawer's rows sit level with the rail's +
+# (Chat at 122,156, View at 122,191).
 root_count_is 2 || fail "drawer: there are not two root chats before the drawer's Chat row"
-drawer_chat() { pointer_click 32 160; sleep 0.8; pointer_move 34 162; sleep 0.4; [ "$1" = 1 ] && shot drawer; pointer_click 122 196; settle; }
+drawer_chat() { pointer_click 32 160; sleep 0.8; pointer_move 34 162; sleep 0.4; [ "$1" = 1 ] && shot drawer; pointer_click 122 156; settle; }
 three_roots() { root_count_is 3; }
-gesture_until three_roots drawer_chat || fail "drawer: the Chat row (122,196) did not make a third root chat; nodes: $(nodes)"
+gesture_until three_roots drawer_chat || fail "drawer: the Chat row (122,156) did not make a third root chat; nodes: $(nodes)"
 chat3_id=$(q node.list '{"project_id":1}' | jq '[.[] | select(.parent_id == null) | .id] | max')
 chat3_views_open() { q canvas.get '{"project_id":1}' | jq -e --argjson c "$chat3_id" '[.sections[] | select(.root == $c)][0].views_open == true' >/dev/null; }
 ! chat3_views_open || fail "drawer: chat 3's Views window is open before View was picked"
 sleep 2; settle                                   # the new chat is drawn (its section known to the UI) before the next pick
-drawer_view() { pointer_click 32 160; sleep 1; pointer_move 34 162; sleep 0.5; pointer_move 122 231; sleep 0.5; pointer_click 122 231; sleep 1; settle; }
-gesture_until chat3_views_open drawer_view || fail "drawer: the View row (122,231) did not open chat 3's Views window; sections: $(sections_now)"
+drawer_view() { pointer_click 32 160; sleep 1; pointer_move 34 162; sleep 0.5; pointer_move 122 191; sleep 0.5; pointer_click 122 191; sleep 1; settle; }
+gesture_until chat3_views_open drawer_view || fail "drawer: the View row (122,191) did not open chat 3's Views window; sections: $(sections_now)"
 sleep 1
 shot drawer-view                                  # chat 3 with its empty Views window
 q node.list '{"project_id":1}' | jq -c '.[] | {id, parent_id, role, status, text: .content.text[0:60], tools: [.content.tools[]? | .name], off: .content.off_canvas}' > "$out/nodes.ndjson"
