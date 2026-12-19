@@ -8,6 +8,7 @@ pub mod drag;
 pub mod expand;
 pub mod fit;
 pub mod layout;
+pub mod motion;
 pub mod paint;
 pub mod placement;
 pub mod relax;

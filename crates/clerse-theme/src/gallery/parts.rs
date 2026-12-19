@@ -15,7 +15,8 @@ fn mock_window(r: R) -> Div {
         .rounded(u(12.))
 }
 
-/// A waiting section at `r` (design px) with its chat, and the zones its handles take, outlined.
+/// A waiting section at `r` (design px) with its chat, the zones its handles take outlined, its
+/// fold dash, and a landing box over the chat's right half.
 fn section_demo(r: R) -> Div {
     let rect = Bounds::new(point(r.0, r.1), size(r.2, r.3));
     let zones = (HandleSpec::SECTION.rects(rect).into_iter()).map(|(_, b)| {
@@ -41,6 +42,8 @@ fn section_demo(r: R) -> Div {
             ),
         )
         .children(zones)
+        // A tile held over the chat's right half: where it would land.
+        .child(at((r.0 + r.2 / 2., r.1 + 12., r.2 / 2. - 14., r.3 - 26.)).child(landing_box()))
 }
 
 /// A Views list in the left popup shell on a chat at `chat` (design px).
@@ -514,12 +517,26 @@ pub(super) fn parts_page() -> impl IntoElement {
         )))
         .child(at((40., 316., 340., 190.)).child(message_actions_demo()))
         .child(at((640., 800., 400., 16.)).child(caption(
-            "expanded window: no fold, canvas behind the head, deep shadow",
+            "expanded window + floating pill scrollbars (right & bottom)",
         )))
         .child(
             at((640., 830., 400., 140.)).child(
                 window_frame(true, "Prefilled chat")
+                    .id("gallery-sb-win")
                     .expanded(true)
+                    .floating_scroll_v(floating_scrollbar(
+                        "gallery-sb-v",
+                        ScrollAxis::Vertical,
+                        ScrollbarGeom::compute(140., 140., 560., 140.).unwrap(),
+                    ))
+                    .floating_scroll_h(
+                        floating_scrollbar(
+                            "gallery-sb-h",
+                            ScrollAxis::Horizontal,
+                            ScrollbarGeom::compute(400., 400., 1200., 200.).unwrap(),
+                        )
+                        .active(true),
+                    )
                     .child(div().size_full()),
             ),
         )
@@ -537,8 +554,8 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((356., 660., 272., 260.)).child(agents_demo()))
         .child(at((40., 640., 300., 16.)).child(caption("section: tab, tile, handles")))
         .child(section_demo((40., 704., 300., 170.)))
-        .child(at((1100., 950., 200., 16.)).child(caption("minimap folded: Map +")))
-        .child(at((1300., 947., 58., 22.)).child(minimap_header(true).w_full()))
+        .child(at((1100., 950., 200., 16.)).child(caption("minimap folded: Map")))
+        .child(at((1300., 947., 76., 22.)).child(minimap_header(true).w_full()))
         .child(at((1100., 730., 440., 16.)).child(caption("image view (.tv-img checkerboard + .tv-bar)")))
         .child(
             at((1100., 756., 320., 180.))
@@ -558,5 +575,26 @@ pub(super) fn parts_page() -> impl IntoElement {
                     s("ref-t3code.png · 1280×720"),
                     std::rc::Rc::new(|_, _| {}),
                 )),
+        )
+        .child(at((1100., 520., 270., 16.)).child(caption("diff head, file row; empty card right")))
+        .child(
+            at((1100., 540., 270., 40.))
+                .child(diff_head("crates/clerse-daemon/src/settings.rs", true, 5, 3, 2)),
+        )
+        .child(
+            at((1100., 584., 270., 40.))
+                .child(code_row(
+                    12,
+                    vec![
+                        (s("pub"), SYN_KEYWORD),
+                        (s(" struct "), CODE_TEXT),
+                        (s("Settings"), SYN_TYPE),
+                        (s(" { // 4"), SYN_COMMENT),
+                    ],
+                )),
+        )
+        .child(
+            at((1380., 520., 190., 230.))
+                .child(blank_card(0, "Drop an image", std::rc::Rc::new(|_, _| {}))),
         )
 }

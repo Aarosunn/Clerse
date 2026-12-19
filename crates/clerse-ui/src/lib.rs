@@ -32,6 +32,9 @@ mod no_colour_literals_tests;
 #[cfg(test)]
 #[path = "../tests/route_props.rs"]
 mod route_props_tests;
+#[cfg(test)]
+#[path = "../tests/section_restart.rs"]
+mod section_restart_tests;
 
 /// Every file in tests/ is one of the modules above: a new one without its `mod` line would
 /// never run.

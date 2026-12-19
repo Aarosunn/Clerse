@@ -5066,11 +5066,11 @@ async fn views_are_stored_updated_and_soft_deleted_across_restarts() {
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     let a1 = c.turn(root, "hi").await;
-    let note = json!([{"kind": "note", "title": "idea", "text": "try x"}]);
+    let note = json!({"kind": "note", "title": "idea", "text": "try x"});
     let v = c
         .call(
             "view.create",
-            json!({"project_id": pid, "node_id": a1, "linked_id": root, "tabs": note}),
+            json!({"project_id": pid, "node_id": a1, "linked_id": root, "item": note}),
         )
         .await;
     let id = v["id"].as_i64().unwrap();
@@ -5092,18 +5092,18 @@ async fn views_are_stored_updated_and_soft_deleted_across_restarts() {
     for (m, p, code) in [
         (
             "view.create",
-            json!({"project_id": pid, "tabs": [{"kind": "terminal", "title": "t"}]}),
+            json!({"project_id": pid, "item": {"kind": "terminal", "title": "t"}}),
             "bad_request",
         ),
         (
             "view.create",
-            json!({"project_id": pid, "tabs": [{"kind": "image", "title": "i",
-                "media_type": "image/tiff", "data": "AAAA"}]}),
+            json!({"project_id": pid, "item": {"kind": "image", "title": "i",
+                "media_type": "image/tiff", "data": "AAAA"}}),
             "bad_request",
         ),
         (
             "view.create",
-            json!({"project_id": pid, "linked_id": 999, "tabs": []}),
+            json!({"project_id": pid, "linked_id": 999, "item": {"kind": "note", "title": "t"}}),
             "not_found",
         ),
         (
@@ -5148,7 +5148,7 @@ async fn views_are_stored_updated_and_soft_deleted_across_restarts() {
     let back = c.call("view.restore", json!({"view_id": id})).await;
     assert_eq!(back["state"], "minimised");
     let list = c.call("view.list", json!({"project_id": pid})).await;
-    assert_eq!(list[0]["tabs"][0]["text"], "try x");
+    assert_eq!(list[0]["item"]["text"], "try x");
     assert_eq!(list[0]["node_id"], a1);
 }
 
@@ -5162,8 +5162,8 @@ async fn view_events_are_logged_without_their_image_bytes() {
     let v = c
         .call(
             "view.create",
-            json!({"project_id": pid, "tabs": [{"kind": "image", "title": "shot",
-                "media_type": "image/png", "data": PNG_B64}]}),
+            json!({"project_id": pid, "item": {"kind": "image", "title": "shot",
+                "media_type": "image/png", "data": PNG_B64}}),
         )
         .await;
     for state in ["minimised", "open", "hidden"] {
@@ -5176,7 +5176,7 @@ async fn view_events_are_logged_without_their_image_bytes() {
     let Event::ViewUpdated { view } = ev else {
         unreachable!()
     };
-    assert_eq!(view.tabs[0].data.as_deref(), Some(PNG_B64));
+    assert_eq!(view.item.data.as_deref(), Some(PNG_B64));
     let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
     let (rows, with_bytes): (i64, i64) = db
         .query_row(
@@ -5187,10 +5187,10 @@ async fn view_events_are_logged_without_their_image_bytes() {
         )
         .unwrap();
     assert_eq!((rows, with_bytes), (4, 0));
-    // review-p4 low: events without a View are logged as sent (no stray `"view":{"tabs":null}`).
+    // review-p4 low: events without a View are logged as sent (no stray `"view":{"item":null}`).
     let stray: i64 = db
         .query_row(
-            "SELECT COUNT(*) FROM events WHERE instr(payload_json, '\"tabs\":null') > 0",
+            "SELECT COUNT(*) FROM events WHERE instr(payload_json, '\"item\":null') > 0",
             [],
             |r| r.get(0),
         )
@@ -5208,7 +5208,7 @@ async fn a_linked_view_sent_with_a_stopped_turn_is_sent_again_from_its_reply() {
     c.call(
         "view.create",
         json!({"project_id": pid, "linked_id": root,
-            "tabs": [{"kind": "note", "title": "idea", "text": "try x"}]}),
+            "item": {"kind": "note", "title": "idea", "text": "try x"}}),
     )
     .await;
     let send = async |c: &mut Client, from: i64, prompt: &str| {
@@ -5239,12 +5239,12 @@ async fn linked_views_go_into_the_context_when_missing_or_changed_and_unlinked_o
         .call(
             "view.create",
             json!({"project_id": pid, "linked_id": root,
-                "tabs": [{"kind": "note", "title": "idea", "text": "try x"}]}),
+                "item": {"kind": "note", "title": "idea", "text": "try x"}}),
         )
         .await;
     c.call(
         "view.create",
-        json!({"project_id": pid, "tabs": [{"kind": "note", "title": "secret", "text": "unlinked-text"}]}),
+        json!({"project_id": pid, "item": {"kind": "note", "title": "secret", "text": "unlinked-text"}}),
     )
     .await;
     // A Claude-made tab is read from its tool call in the DAG (recorded `allow`: one Bash call).
@@ -5260,8 +5260,8 @@ async fn linked_views_go_into_the_context_when_missing_or_changed_and_unlinked_o
     let own_tool = c
         .call(
             "view.create",
-            json!({"project_id": pid, "linked_id": root, "tabs": [{"kind": "output",
-                "title": "ls", "node_id": a1, "tool_use_id": tool.id}]}),
+            json!({"project_id": pid, "linked_id": root, "item": {"kind": "output",
+                "title": "ls", "node_id": a1, "tool_use_id": tool.id}}),
         )
         .await;
     let a2 = c.turn(a1, "next").await;
@@ -5316,7 +5316,7 @@ async fn linked_views_go_into_the_context_when_missing_or_changed_and_unlinked_o
     // Changed: sent again once, then not resent on the next turn.
     c.call(
         "view.update",
-        json!({"view_id": linked["id"], "tabs": [{"kind": "note", "title": "idea", "text": "try y"}]}),
+        json!({"view_id": linked["id"], "item": {"kind": "note", "title": "idea", "text": "try y"}}),
     )
     .await;
     let a4 = c.turn(a3, "more").await;
@@ -5328,7 +5328,7 @@ async fn linked_views_go_into_the_context_when_missing_or_changed_and_unlinked_o
     let line = last_stdin(&env);
     assert!(line.contains("try y") && line.contains("fork"), "{line}");
     // Unlinked: nothing more.
-    c.call("view.update", json!({"view_id": linked["id"], "unlink": true, "tabs": [{"kind": "note", "title": "idea", "text": "try z"}]}))
+    c.call("view.update", json!({"view_id": linked["id"], "unlink": true, "item": {"kind": "note", "title": "idea", "text": "try z"}}))
         .await;
     c.turn(a3, "last").await;
     assert!(!last_stdin(&env).contains("try z"), "{}", last_stdin(&env));
@@ -5346,7 +5346,7 @@ async fn a_linked_note_with_no_text_is_not_sent_until_it_has_some() {
         .call(
             "view.create",
             json!({"project_id": pid, "linked_id": root,
-                "tabs": [{"kind": "note", "title": "note", "text": "  \n"}]}),
+                "item": {"kind": "note", "title": "note", "text": "  \n"}}),
         )
         .await;
     let a2 = c.turn(a1, "empty").await;
@@ -5369,7 +5369,7 @@ async fn a_linked_note_with_no_text_is_not_sent_until_it_has_some() {
     assert_eq!(user(a2), 0, "a blank note sends nothing");
     c.call(
         "view.update",
-        json!({"view_id": note["id"], "tabs": [{"kind": "note", "title": "retry idea", "text": "retry idea\nmore"}]}),
+        json!({"view_id": note["id"], "item": {"kind": "note", "title": "retry idea", "text": "retry idea\nmore"}}),
     )
     .await;
     c.turn(a2, "written").await;
@@ -5381,8 +5381,8 @@ async fn a_linked_note_with_no_text_is_not_sent_until_it_has_some() {
 }
 
 #[tokio::test]
-async fn a_linked_view_sends_only_its_changed_tabs_and_keeps_the_message_limits() {
-    // review-p2: editing a note tab must not re-send the View's image tab; linked Views count
+async fn a_linked_view_sends_only_the_changed_views_and_keeps_the_message_limits() {
+    // review-p2: editing a note must not re-send a linked image; linked Views count
     // toward the message limits (refused up front, like a client's own attachments).
     let env = Env::new("allow").await;
     let mut c = env.client().await;
@@ -5391,12 +5391,15 @@ async fn a_linked_view_sends_only_its_changed_tabs_and_keeps_the_message_limits(
     let image =
         json!({"kind": "image", "title": "shot", "media_type": "image/png", "data": PNG_B64});
     let note = |t: &str| json!({"kind": "note", "title": "idea", "text": t});
-    let v = c
-        .call(
+    let make = async |c: &mut Client, item: Value| {
+        c.call(
             "view.create",
-            json!({"project_id": pid, "linked_id": root, "tabs": [image, note("try x")]}),
+            json!({"project_id": pid, "linked_id": root, "item": item}),
         )
-        .await;
+        .await
+    };
+    make(&mut c, image).await;
+    let v = make(&mut c, note("try x")).await;
     let names = |nodes: &[Node], a: i64| -> Vec<String> {
         let u = nodes.iter().find(|n| n.id == a).unwrap().parent_id.unwrap();
         let u = nodes.iter().find(|n| n.id == u).unwrap();
@@ -5410,7 +5413,7 @@ async fn a_linked_view_sends_only_its_changed_tabs_and_keeps_the_message_limits(
     assert_eq!(names(&c.nodes(pid).await, a2), ["shot", "idea"]);
     c.call(
         "view.update",
-        json!({"view_id": v["id"], "tabs": [image, note("try y")]}),
+        json!({"view_id": v["id"], "item": note("try y")}),
     )
     .await;
     let a3 = c.turn(a2, "more").await;
@@ -5418,14 +5421,13 @@ async fn a_linked_view_sends_only_its_changed_tabs_and_keeps_the_message_limits(
     assert!(!last_stdin(&env).contains(PNG_B64), "{}", last_stdin(&env));
     // Five 250 kB notes: over the 1 MB text total of one message.
     let big = "x".repeat(250_000);
-    let tabs: Vec<Value> = (0..5)
-        .map(|i| json!({"kind": "note", "title": format!("n{i}"), "text": big}))
-        .collect();
-    c.call(
-        "view.create",
-        json!({"project_id": pid, "linked_id": root, "tabs": tabs}),
-    )
-    .await;
+    for i in 0..5 {
+        let item = json!({"kind": "note", "title": format!("n{i}"), "text": big});
+        let id = make(&mut c, item).await["id"].as_i64().unwrap();
+        // This client reads only while it waits: take each large event before writing more.
+        c.wait_event(|e| matches!(e, Event::ViewUpdated { view } if view.id == id))
+            .await;
+    }
     let err = c
         .try_call("turn.send", json!({"node_id": a3, "prompt": "go"}))
         .await
@@ -5449,7 +5451,7 @@ async fn a_linked_view_tracks_seen_state_independently_per_chat() {
         .call(
             "view.create",
             json!({"project_id": pid, "linked_id": root1,
-                "tabs": [{"kind": "note", "title": "first version", "text": "first version\nbody one"}]}),
+                "item": {"kind": "note", "title": "first version", "text": "first version\nbody one"}}),
         )
         .await;
     let vid = v["id"].as_i64().unwrap();
@@ -5503,7 +5505,7 @@ async fn a_linked_view_tracks_seen_state_independently_per_chat() {
     c.call(
         "view.update",
         json!({"view_id": vid,
-            "tabs": [{"kind": "note", "title": "second version", "text": "second version\nbody two"}]}),
+            "item": {"kind": "note", "title": "second version", "text": "second version\nbody two"}}),
     )
     .await;
     let a5 = c.turn(a4, "c1 edited").await;
@@ -5550,7 +5552,7 @@ async fn a_linked_progress_tab_resends_when_its_plan_changes() {
     c.call(
         "view.create",
         json!({"project_id": pid, "node_id": a1, "linked_id": root2,
-            "tabs": [{"kind": "progress", "title": "progress"}]}),
+            "item": {"kind": "progress", "title": "progress"}}),
     )
     .await;
 
@@ -5622,13 +5624,13 @@ async fn a_branch_linked_view_is_not_sent_to_main_or_sibling_branch() {
     c.call(
         "view.create",
         json!({"project_id": pid, "node_id": ba1, "linked_id": br_b,
-            "tabs": [{"kind": "note", "title": "b-note", "text": "only-branch-b"}]}),
+            "item": {"kind": "note", "title": "b-note", "text": "only-branch-b"}}),
     )
     .await;
     c.call(
         "view.create",
         json!({"project_id": pid, "node_id": ba1,
-            "tabs": [{"kind": "note", "title": "unlinked", "text": "branch-unlinked"}]}),
+            "item": {"kind": "note", "title": "unlinked", "text": "branch-unlinked"}}),
     )
     .await;
 
@@ -7948,7 +7950,7 @@ async fn chat_clear_detaches_branches_as_own_roots_resets_title_and_keeps_views(
             json!({
                 "project_id": pid,
                 "node_id": root,
-                "tabs": [{"kind": "note", "title": "Scratch", "text": "keep me"}]
+                "item": {"kind": "note", "title": "Scratch", "text": "keep me"}
             }),
         )
         .await["id"]

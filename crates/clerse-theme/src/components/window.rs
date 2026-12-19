@@ -113,19 +113,6 @@ fn keep_press(_: &gpui::MouseDownEvent, _: &mut Window, cx: &mut App) {
     cx.stop_propagation();
 }
 
-/// Thin scrollbar thumb for a scrolled body: `top` and `height` are fractions of the body.
-/// On the left (owner's preview), in the 2..6 px lane before the message cursor marker.
-fn scrollbar(top: f32, height: f32) -> Div {
-    div()
-        .absolute()
-        .left(u(2.))
-        .top(gpui::relative(top))
-        .h(gpui::relative(height))
-        .w(u(4.))
-        .rounded_full()
-        .bg(color(CHECKBOX_BORDER))
-}
-
 /// Window: tab on the top-left, body below with radius 0 / 12 / 12 / 12, a 2 px border and a
 /// 14 px scroll fade at both ends (messages fade out under the top one). Fill the parent; children are the body content.
 #[derive(IntoElement)]
@@ -145,14 +132,17 @@ pub struct WindowFrame {
     /// A chat's permission-mode pill before the glyphs, and what its click does.
     mode_pill: Option<(ModePill, RingHandler)>,
     /// A View's chain (V010 §4): lit when linked; click toggles, hover previews.
-    on_link: Option<(bool, ClickHandler, HoverHandler)>,
+    chain: Option<bool>,
     on_tab: Option<ClickHandler>,
     on_head_down: Option<DownHandler>,
+    on_tab_down: Option<DownHandler>,
     on_title_dbl: Option<ClickHandler>,
     /// A branch's chip in its tab: the message it forks (tooltip text, click).
     on_from: Option<(SharedString, ClickHandler)>,
     title_field: Option<AnyElement>,
     scroll: Option<(f32, f32)>,
+    floating_scroll_v: Option<FloatingScrollbar>,
+    floating_scroll_h: Option<FloatingScrollbar>,
     viewer: bool,
     picked: bool,
     tile: bool,
@@ -177,13 +167,16 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         on_max: None,
         on_close: None,
         mode_pill: None,
-        on_link: None,
+        chain: None,
         on_tab: None,
         on_head_down: None,
+        on_tab_down: None,
         on_title_dbl: None,
         on_from: None,
         title_field: None,
         scroll: None,
+        floating_scroll_v: None,
+        floating_scroll_h: None,
         viewer: false,
         picked: false,
         tile: false,
@@ -221,15 +214,10 @@ impl WindowFrame {
         self.expanded = on;
         self
     }
-    /// A View's chain control before the close x: lit while `linked`. `hover` gets true on
-    /// enter and false on leave.
-    pub fn on_link(
-        mut self,
-        linked: bool,
-        click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-        hover: impl Fn(bool, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_link = Some((linked, Rc::new(click), Rc::new(hover)));
+    /// A View's chain before the close x, lit while `linked`. It lights under the pointer and
+    /// does nothing else: linking from it is off.
+    pub fn chain(mut self, linked: bool) -> Self {
+        self.chain = Some(linked);
         self
     }
     /// Scope for the control handlers; required for `on_minimize` / `on_maximize` to be attached.
@@ -348,9 +336,30 @@ impl WindowFrame {
         self.on_head_down = Some(Rc::new(f));
         self
     }
-    /// Show a scrollbar thumb: `top` and `height` as fractions (0..1) of the body.
+    /// A left press on the tab itself (needs [`WindowFrame::on_head_down`] too): the handler
+    /// takes it instead of the head's, so the tab and the rest of the head can do different
+    /// things (a chat's tab moves it in its section, the rest of the head moves the section).
+    pub fn on_tab_down(
+        mut self,
+        f: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_tab_down = Some(Rc::new(f));
+        self
+    }
+    /// Show a floating pill scrollbar outside the window's right edge: `top` and `height` as
+    /// fractions (0..1) of the track (C38).
     pub fn scrolled(mut self, top: f32, height: f32) -> Self {
         self.scroll = Some((top, height));
+        self
+    }
+    /// Attach an interactive vertical floating pill scrollbar outside the window's right edge (C38).
+    pub fn floating_scroll_v(mut self, bar: FloatingScrollbar) -> Self {
+        self.floating_scroll_v = Some(bar);
+        self
+    }
+    /// Attach an interactive horizontal floating pill scrollbar outside the window's bottom edge (C38).
+    pub fn floating_scroll_h(mut self, bar: FloatingScrollbar) -> Self {
+        self.floating_scroll_h = Some(bar);
         self
     }
 }
@@ -427,7 +436,7 @@ pub(super) fn window_body(selected: bool, fill: u32, k: f32) -> Div {
 }
 
 impl RenderOnce for WindowFrame {
-    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let k = f32::from(window.rem_size()) / 16.;
         let look = HeadLook::of(self.selected, self.tile);
         let th = look.tab;
@@ -511,8 +520,7 @@ impl RenderOnce for WindowFrame {
                 shapes::scroll_fade(FadeEdge::Bottom, u(14.), fade)
                     .rounded_bl(u(WINDOW_RADIUS))
                     .rounded_br(u(WINDOW_RADIUS)),
-            )
-            .children(self.scroll.map(|(t, h)| scrollbar(t, h)));
+            );
         let body = if waiting {
             waiting_frame(body, "wait-body")
         } else {
@@ -548,31 +556,21 @@ impl RenderOnce for WindowFrame {
         });
         let close = self.on_close.clone().filter(|_| self.id.is_some());
         let isz = look.glyph;
-        let link = self.on_link.clone().filter(|_| self.id.is_some());
-        let ctl = match (ctl, &link) {
-            (Some(c), Some((on, click, hover))) => {
-                let (click, hover) = (click.clone(), hover.clone());
-                Some(
-                    c.child(
-                        div()
-                            .id("win-link")
-                            .debug_selector(|| "win-link".to_string())
-                            .group("win-link")
-                            .cursor_pointer()
-                            .on_mouse_down(gpui::MouseButton::Left, keep_press)
-                            .on_click(move |e, w, cx| click(e, w, cx))
-                            .on_hover(move |h, w, cx| hover(*h, w, cx))
-                            .child(
-                                icon(
-                                    Icon::Link,
-                                    u(isz),
-                                    color(if *on { TEXT } else { TEXT_HINT }),
-                                )
+        let link = self.chain.filter(|_| self.id.is_some());
+        let ctl = match (ctl, link) {
+            (Some(c), Some(on)) => Some(
+                c.child(
+                    div()
+                        .id("win-link")
+                        .debug_selector(|| "win-link".to_string())
+                        .group("win-link")
+                        .on_mouse_down(gpui::MouseButton::Left, keep_press)
+                        .child(
+                            icon(Icon::Link, u(isz), color(if on { TEXT } else { TEXT_HINT }))
                                 .group_hover("win-link", |s| s.text_color(color(TEXT))),
-                            ),
-                    ),
-                )
-            }
+                        ),
+                ),
+            ),
             (c, _) => c,
         };
         let ctl = match (ctl, &close) {
@@ -598,8 +596,19 @@ impl RenderOnce for WindowFrame {
             (c, _) => c,
         };
         let drags = self.id.is_some() && self.on_head_down.is_some();
+        // A press on the tab itself, when it has its own handler, does not reach the head.
+        let tab = match self.on_tab_down.clone().filter(|_| drags) {
+            Some(down) => div()
+                .debug_selector({
+                    let sel = format!("win-tab-{}", self.id.clone().unwrap_or("frame".into()));
+                    move || sel.clone()
+                })
+                .child(tab)
+                .on_mouse_down(MouseButton::Left, move |e, w, cx| down(e, w, cx)),
+            None => div().child(tab),
+        };
         let head = tab_slot(
-            clickable_tab(div().child(tab), &self.id, &self.on_tab, drags),
+            clickable_tab(tab, &self.id, &self.on_tab, drags),
             // The two control glyphs and their gap, plus a little air.
             if !self.show_controls { 0. } else { look.keep }
                 + pill_w
@@ -628,6 +637,15 @@ impl RenderOnce for WindowFrame {
                 .into_any_element(),
             None => head.into_any_element(),
         };
+        let scroll_v = self.floating_scroll_v.or_else(|| {
+            self.scroll.map(|(t, h)| {
+                let id = ElementId::Name(
+                    format!("cwsb-v-{}", self.id.clone().unwrap_or("win".into())).into(),
+                );
+                let opacity = scroll_pill_opacity(&id, (t, h), window, cx);
+                floating_scrollbar_frac(id, ScrollAxis::Vertical, t, h).opacity(opacity)
+            })
+        });
         let content = div()
             .relative()
             .size_full()
@@ -636,7 +654,9 @@ impl RenderOnce for WindowFrame {
             .child(body)
             // Tab last: its fill covers the body's top border under it.
             .child(head)
-            .children(ctl);
+            .children(ctl)
+            .children(scroll_v)
+            .children(self.floating_scroll_h);
         let content = if self.expanded {
             content.bg(color(CANVAS)).shadow(expanded_shadow())
         } else {

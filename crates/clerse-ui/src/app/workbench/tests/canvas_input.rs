@@ -505,3 +505,265 @@ fn a_key_or_a_press_skips_the_splash(cx: &mut TestAppContext) {
         "a key in the first moment reaches nothing under it"
     );
 }
+
+/// C4: Space + left-drag pans the canvas even over a window, and releasing Space stops it.
+#[gpui::test]
+fn space_left_drag_pans_over_windows(cx: &mut TestAppContext) {
+    let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+    let pan = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.camera.pan);
+    let none = Modifiers::default();
+    let by = point(px(40.), px(-25.));
+    let body = wb.read_with(cx, |t, _| t.anchors.borrow()[&Anchor::Body(1)].center());
+    let pan0 = pan(cx);
+    // Hold Space on the canvas, then left-drag over the window body.
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("space").unwrap(),
+        is_held: false,
+    });
+    cx.simulate_mouse_down(body, MouseButton::Left, none);
+    cx.simulate_mouse_move(body + by, MouseButton::Left, none);
+    cx.simulate_mouse_up(body + by, MouseButton::Left, none);
+    assert_eq!(pan(cx), pan0 + point(40., -25.));
+    // Release Space: a plain left-drag over the window no longer pans.
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("space").unwrap(),
+    });
+    cx.simulate_mouse_down(body, MouseButton::Left, none);
+    cx.simulate_mouse_move(body + by, MouseButton::Left, none);
+    cx.simulate_mouse_up(body + by, MouseButton::Left, none);
+    assert_eq!(pan(cx), pan0 + point(40., -25.));
+}
+
+/// C5: Shift+H/J/K/L pans a quarter of the canvas view, eased 0.22 per frame.
+#[gpui::test]
+fn shift_hjkl_pans_quarter_screen(cx: &mut TestAppContext) {
+    let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    let c = crate::app::chrome::canvas_rect(1600., 1000.);
+    let pan0 = wb.read_with(cx, |t, _| t.camera.pan);
+    cx.simulate_keystrokes("shift-l");
+    let goal1 = wb.read_with(cx, |t, _| t.key_pan.goal()).expect("goal set");
+    assert!(
+        (goal1.0 - (pan0.x - c.w * 0.25)).abs() < 1e-2 && (goal1.1 - pan0.y).abs() < 1e-2,
+        "expected quarter-screen goal left: {goal1:?} from {pan0:?} (w={})",
+        c.w
+    );
+    // Stepping frames converges to the goal.
+    for _ in 0..40 {
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        if !wb.read_with(cx, |t, _| t.key_pan.active()) {
+            break;
+        }
+    }
+    let pan1 = wb.read_with(cx, |t, _| t.camera.pan);
+    assert!(
+        (pan1.x - (pan0.x - c.w * 0.25)).abs() < 1e-2,
+        "expected quarter-screen pan left: {pan0:?} -> {pan1:?} (w={})",
+        c.w
+    );
+    cx.simulate_keystrokes("shift-j");
+    for _ in 0..40 {
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        if !wb.read_with(cx, |t, _| t.key_pan.active()) {
+            break;
+        }
+    }
+    let pan2 = wb.read_with(cx, |t, _| t.camera.pan);
+    assert!(
+        (pan2.y - (pan1.y - c.h * 0.25)).abs() < 1e-2,
+        "expected quarter-screen pan down: {pan1:?} -> {pan2:?} (h={})",
+        c.h
+    );
+}
+
+/// C1: Ctrl+wheel and Meta+wheel zoom about the pointer by exp(dy * 0.003).
+#[gpui::test]
+fn ctrl_and_meta_wheel_zoom_about_pointer(cx: &mut TestAppContext) {
+    let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    // Bare canvas (left of the main window).
+    let at = point(px(355.), px(700.));
+    let (pan0, z0) = wb.read_with(cx, |t, _| (t.camera.pan, t.camera.zoom));
+    let world_before = ((355. - pan0.x) / z0, (700. - pan0.y) / z0);
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: at,
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(100.))),
+        modifiers: Modifiers::control(),
+        touch_phase: gpui::TouchPhase::Moved,
+    });
+    let (pan1, z1) = wb.read_with(cx, |t, _| (t.camera.pan, t.camera.zoom));
+    assert!(
+        (z1 - z0 * (100.0_f32 * 0.003).exp()).abs() < 1e-4,
+        "ctrl+wheel: {z0} -> {z1}"
+    );
+    let world_after = ((355. - pan1.x) / z1, (700. - pan1.y) / z1);
+    assert!(
+        (world_after.0 - world_before.0).abs() < 1e-2
+            && (world_after.1 - world_before.1).abs() < 1e-2,
+        "world point under pointer must stay fixed: {world_before:?} vs {world_after:?}"
+    );
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: at,
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-100.))),
+        modifiers: Modifiers::command(),
+        touch_phase: gpui::TouchPhase::Moved,
+    });
+    let z2 = wb.read_with(cx, |t, _| t.camera.zoom);
+    assert!((z2 - z0).abs() < 1e-4, "meta+wheel back: {z1} -> {z2}");
+}
+
+/// C12: a fresh live workbench starts with the minimap folded to its 76x44 "Map" tab.
+#[gpui::test]
+fn fresh_live_workbench_starts_with_minimap_folded(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    assert!(!wb.read_with(cx, |t, _| t.scene.minimap));
+    assert!(cx.debug_bounds("minimap-open").is_some());
+    assert!(cx.debug_bounds("minimap-hide").is_none());
+    click_on(cx, "minimap-open");
+    assert!(wb.read_with(cx, |t, _| t.scene.minimap));
+    assert!(cx.debug_bounds("minimap-hide").is_some());
+}
+
+/// C13: dragging on the minimap pans the camera and freezes the map projection until release.
+#[gpui::test]
+fn minimap_drag_pans_with_frozen_projection(cx: &mut TestAppContext) {
+    let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    let c = chrome::canvas_rect(1600., 1000.);
+    let p0 = point(px(c.x + c.w - 150.), px(c.y + c.h - 60.));
+    let p1 = point(px(c.x + c.w - 90.), px(c.y + c.h - 40.));
+    cx.simulate_mouse_down(p0, MouseButton::Left, Modifiers::default());
+    let frozen = wb.read_with(cx, |t, _| t.map_drag).expect("drag captured");
+    cx.simulate_mouse_move(p1, MouseButton::Left, Modifiers::default());
+    // Scale/projection stayed frozen across the drag move and drove the pan.
+    assert_eq!(wb.read_with(cx, |t, _| t.map_drag), Some(frozen));
+    let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+    let want = frozen.pan_to(c, zoom, (f32::from(p1.x), f32::from(p1.y)));
+    assert_eq!(
+        wb.read_with(cx, |t, _| (t.camera.pan.x, t.camera.pan.y)),
+        want
+    );
+    cx.simulate_mouse_up(p1, MouseButton::Left, Modifiers::default());
+    assert_eq!(wb.read_with(cx, |t, _| t.map_drag), None);
+}
+
+/// C38: floating pill scrollbars sit outside a window's right and bottom edges, show on scroll,
+/// fade after 1.1 s, drag the scroll offset, and page on track click.
+#[gpui::test]
+fn floating_scrollbar_sits_outside_window_edges_and_interacts(cx: &mut TestAppContext) {
+    use clerse_theme::components::{
+        ScrollAxis, ScrollbarGeom, ScrollbarState, floating_scrollbar, window_frame,
+    };
+    use clerse_theme::motion::SCROLL_FADE_MS;
+    use gpui::{Context, Render, Window};
+
+    struct SbHarness {
+        offset: f32,
+        now_ms: f64,
+        state: ScrollbarState,
+        track_clicks: usize,
+        thumb_downs: usize,
+    }
+    impl Render for SbHarness {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let geom_v = ScrollbarGeom::compute(300., 300., 1200., self.offset).unwrap();
+            let geom_h = ScrollbarGeom::compute(400., 400., 1200., 0.).unwrap();
+            let op = self.state.opacity(self.now_ms);
+            let me1 = cx.entity().downgrade();
+            let me2 = cx.entity().downgrade();
+            div().size_full().relative().child(
+                div()
+                    .id("sb-box")
+                    .debug_selector(|| "sb-box".to_string())
+                    .absolute()
+                    .left(px(100.))
+                    .top(px(100.))
+                    .w(px(400.))
+                    .h(px(300.))
+                    .child(
+                        window_frame(true, "Scrollable")
+                            .id("sb-win")
+                            .floating_scroll_v(
+                                floating_scrollbar("sb-v", ScrollAxis::Vertical, geom_v)
+                                    .opacity(op)
+                                    .active(self.state.dragging || self.state.hovered)
+                                    .on_thumb_down(move |_, _, cx| {
+                                        me1.update(cx, |t, _| t.thumb_downs += 1).ok();
+                                    })
+                                    .on_track_down(move |_, _, cx| {
+                                        me2.update(cx, |t, _| {
+                                            t.track_clicks += 1;
+                                            if let Some(next) = geom_v.page_offset(t.offset, 250.) {
+                                                t.offset = next;
+                                            }
+                                        })
+                                        .ok();
+                                    }),
+                            )
+                            .floating_scroll_h(
+                                floating_scrollbar("sb-h", ScrollAxis::Horizontal, geom_h)
+                                    .opacity(op),
+                            )
+                            .child(div().size_full()),
+                    ),
+            )
+        }
+    }
+
+    let (view, cx) = cx.add_window_view(|_, _| SbHarness {
+        offset: 0.,
+        now_ms: 0.,
+        state: ScrollbarState::default(),
+        track_clicks: 0,
+        thumb_downs: 0,
+    });
+    cx.simulate_resize(gpui::size(px(800.), px(600.)));
+    cx.run_until_parked();
+    let box_b = cx.debug_bounds("sb-box").expect("box");
+    let v_b = cx.debug_bounds("sb-v").expect("vertical floating bar");
+    let h_b = cx.debug_bounds("sb-h").expect("horizontal floating bar");
+    // Outside right edge (+2 px) and outside bottom edge (+2 px).
+    assert!(
+        v_b.origin.x >= box_b.origin.x + box_b.size.width + px(1.5),
+        "vertical bar outside right edge: {v_b:?} vs {box_b:?}"
+    );
+    assert!(
+        h_b.origin.y >= box_b.origin.y + box_b.size.height + px(1.5),
+        "horizontal bar outside bottom edge: {h_b:?} vs {box_b:?}"
+    );
+    // Scroll wakes pill; fades after 1.1 s (1100 ms).
+    view.update(cx, |t, cx| {
+        t.state.wake(100.);
+        t.now_ms = 100.;
+        assert_eq!(t.state.opacity(t.now_ms), 1.);
+        t.now_ms = 100. + SCROLL_FADE_MS as f64 + 400.;
+        assert_eq!(t.state.opacity(t.now_ms), 0.);
+        t.state.wake(2000.);
+        t.now_ms = 2000.;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    // Press on thumb fires thumb handler; press on track below thumb pages offset.
+    let thumb_b = cx.debug_bounds("sb-v-thumb").expect("thumb");
+    cx.simulate_mouse_down(thumb_b.center(), MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(thumb_b.center(), MouseButton::Left, Modifiers::default());
+    let track_below = point(v_b.center().x, v_b.origin.y + v_b.size.height - px(10.));
+    cx.simulate_mouse_down(track_below, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(track_below, MouseButton::Left, Modifiers::default());
+    view.read_with(cx, |t, _| {
+        assert_eq!(t.thumb_downs, 1);
+        assert_eq!(t.track_clicks, 1);
+        assert!(
+            (t.offset - 270.).abs() < 1e-3,
+            "paged by 90% of 300: {}",
+            t.offset
+        );
+    });
+}

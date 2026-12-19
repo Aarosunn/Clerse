@@ -275,7 +275,7 @@ fn ctrl_dragging_a_reply_makes_a_note_view_and_hides_it_in_one_undo_step(cx: &mu
         panic!("a note View is made: {calls:?}")
     };
     let Call::ViewCreate {
-        tabs,
+        item,
         node_id,
         linked_id,
         ..
@@ -284,7 +284,7 @@ fn ctrl_dragging_a_reply_makes_a_note_view_and_hides_it_in_one_undo_step(cx: &mu
         unreachable!()
     };
     assert_eq!(
-        (tabs[0].kind, tabs[0].text.as_deref()),
+        (item.kind, item.text.as_deref()),
         (ViewKind::Note, Some("Done"))
     );
     assert_eq!((*node_id, *linked_id), (Some(4), None));
@@ -301,7 +301,8 @@ fn ctrl_dragging_a_reply_makes_a_note_view_and_hides_it_in_one_undo_step(cx: &mu
         node_id: Some(4),
         linked_id: None,
         state: ViewState::Open,
-        tabs: tabs.clone(),
+        item: item.clone(),
+        place: None,
         created_at: 0,
         updated_at: 0,
     };

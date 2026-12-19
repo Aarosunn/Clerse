@@ -107,15 +107,50 @@ pub fn diff_preview(rows: Vec<DiffLine>, more: usize) -> Div {
         }))
 }
 
-/// The file path over a unified diff.
-pub fn diff_path(path: &str) -> Div {
-    mono(TYPE_MONO_TINY, TEXT_FAINT)
-        .h(u(34.))
+/// A unified diff's head (`.dv-head`): the file path, a "new file" badge for a whole new file,
+/// the `+added −removed` counts and "hunk 1 of n" at the right.
+pub fn diff_head(path: &str, new_file: bool, added: usize, removed: usize, hunks: usize) -> Div {
+    let count = |c: u32, t: String| {
+        mono(TYPE_MONO_TINY, c)
+            .flex_none()
+            .child(SharedString::from(t))
+    };
+    mono(TYPE_MONO_TINY, TEXT_SECONDARY)
         .flex_none()
-        .px(u(10.))
+        .pl(u(14.))
+        .pr(u(10.))
+        .py(u(9.))
+        .gap(u(10.))
         .flex()
         .items_center()
-        .child(SharedString::from(path.to_string()))
+        .bg(color(DIFF_HEAD_BG))
+        .border_b_1()
+        .border_color(color(WINDOW_HAIRLINE))
+        .child(
+            mono(TYPE_MONO_TINY, TEXT_SECONDARY)
+                .min_w_0()
+                .flex_1()
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(SharedString::from(path.to_string())),
+        )
+        .children(new_file.then(|| {
+            mono(TYPE_MONO_TINY, SUCCESS)
+                .flex_none()
+                .px(u(7.))
+                .py(u(1.))
+                .rounded(u(9.))
+                .bg(color_a(DIFF_BADGE_BG))
+                .child("new file")
+        }))
+        .child(count(SUCCESS, format!("+{added}")))
+        .child(count(DANGER, format!("\u{2212}{removed}")))
+        .child(
+            mono(TYPE_MONO_TINY, TEXT_HINT)
+                .flex_none()
+                .ml_auto()
+                .child(SharedString::from(format!("hunk 1 of {}", hunks.max(1)))),
+        )
 }
 
 /// A banner over a diff ("Edit did not apply · Nothing changed"): danger text on the removed tint.

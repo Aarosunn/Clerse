@@ -64,6 +64,23 @@ pub const SECTION_TITLE: u32 = 0xECEBE7;
 pub const SECTION_DOT_IDLE: u32 = 0x57554F;
 pub const SECTION_DOT_WAITING: u32 = 0xD8A657;
 pub const GUTTER_BAR: u32 = 0x7A655B;
+/// The section's fold button (UX page `.smin`): its dash, and its fill and dash on hover.
+pub const SECTION_FOLD: u32 = 0xA9A7A2;
+pub const SECTION_FOLD_HOVER_BG: u32 = 0x2B2A29;
+pub const SECTION_FOLD_HOVER: u32 = 0xECEBE7;
+/// Where a dragged tile or chat would land (UX page `.bmark`): a see-through brick box,
+/// `rgba(224,112,90,.16)` filled, `rgba(224,112,90,.8)` lined 2 px, radius 12.
+pub const LANDING_FILL_A: u32 = 0xE0705A29;
+pub const LANDING_LINE_A: u32 = 0xE0705ACC;
+pub const LANDING_LINE_W: f32 = 2.;
+pub const LANDING_RADIUS: f32 = 12.;
+/// The fold button: 22 px square, radius 6, its dash 12 px; 16 px in from the section's right
+/// edge, 27 px above its top (in the tab row).
+pub const SECTION_FOLD_SIZE: f32 = 22.;
+pub const SECTION_FOLD_RADIUS: f32 = 6.;
+pub const SECTION_FOLD_ICON: f32 = 12.;
+pub const SECTION_FOLD_RIGHT: f32 = 16.;
+pub const SECTION_FOLD_TOP: f32 = 27.;
 /// A branch tiled in a section is a shade off its chat's [`WINDOW`].
 pub const BRANCH_WINDOW: u32 = 0x221D1C;
 /// Menu top bar and sidebar.
@@ -504,7 +521,7 @@ pub const TYPE_LEFT_POPUP_TAG: f32 = 15.;
 /// The tool panel's rows (`.tp-item`: 12.5 px mono).
 pub const TYPE_TOOL_PANEL: f32 = 12.5;
 /// Narrower than this (canvas px) a View's diff stacks its rows instead of side by side.
-pub const VIEW_DIFF_STACK_W: f32 = 520.;
+pub const VIEW_DIFF_STACK_W: f32 = 480.;
 
 // H2b: the Hub sidebar (artifact/menu.css; hub-spec 0, 2)
 /// The soft keycap: no outline, a raised fill (`.cm-status .h .cm-kbd`, the `? keys` hint).
@@ -860,6 +877,33 @@ pub const IMAGE_BAR_TEXT: u32 = 0x908983;
 pub const IMAGE_BAR_BTN: u32 = 0x2E2927;
 pub const IMAGE_BAR_BTN_HOVER: u32 = 0x383331;
 
+/// A file card's syntax colours (`.sx-*`, `artifact/ux.html` 925-935): comment, string,
+/// keyword, type, macro, number, attribute, heading, the `$` prompt line, a passing test.
+pub const SYN_COMMENT: u32 = 0x6E6B67;
+pub const SYN_STRING: u32 = 0xB5C98E;
+pub const SYN_KEYWORD: u32 = 0xE0A08C;
+pub const SYN_TYPE: u32 = 0xE3C27D;
+pub const SYN_MACRO: u32 = 0xD99A73;
+pub const SYN_NUMBER: u32 = 0xD7A65F;
+pub const SYN_ATTR: u32 = 0x8FA7BC;
+pub const SYN_HEADING: u32 = 0xE0A08C;
+pub const SYN_PROMPT: u32 = 0x8FA7BC;
+pub const SYN_OK: u32 = 0x9DB38C;
+/// A file card's line (`.tp-body div`: 12 px mono on 1.6, 16 px side padding, a 26 px right-aligned
+/// number, 14 px gap) and its text colour `#C9C7C2`.
+pub const CODE_SIZE: f32 = 12.;
+pub const CODE_LINE: f32 = 1.6;
+pub const CODE_PAD_X: f32 = 16.;
+pub const CODE_NUM_W: f32 = 26.;
+pub const CODE_GAP: f32 = 14.;
+pub const CODE_TEXT: u32 = 0xC9C7C2;
+/// A diff card's head (`.dv-head`): its fill, and the "new file" badge's fill (green at 14 %).
+pub const DIFF_HEAD_BG: u32 = 0x1A1918;
+pub const DIFF_BADGE_BG: u32 = 0x8FBF7F24;
+/// An empty image or file card (`.tv-blank`): the 200 px panel's fill and its words.
+pub const BLANK_BG: u32 = 0x1A1918;
+pub const BLANK_MIN_H: f32 = 200.;
+
 /// A chat's description row (`.cdesc`, `artifact/index.html:5156-5168`): 12.5 px type on a 1.45
 /// line, 9 px above and 20 px beside it; the note after the text and the form's bar are 11 px;
 /// the form's field (`#2A2927`, hairline border, focus border [`TEXT_FAINT`]) is two rows high.
@@ -912,6 +956,20 @@ pub const SHEET_SIDE: u32 = 0x1A1615;
 /// Sheet outline and card borders sampled from misc-7.
 pub const SHEET_BORDER: u32 = 0x312C2A;
 pub const SHEET_CARD_BORDER: u32 = 0x2F2A28;
+
+/// Floating pill scrollbars outside a window's right and bottom edges (C38, `artifact/ux.html`
+/// `.cwsb`): rgba(236, 235, 231, .40) resting (0.40 * 255 = 102 = 0x66), .65 hovered/dragged
+/// (0.65 * 255 = 166 = 0xA6).
+pub const SCROLL_THUMB_A: u32 = 0xECEBE766;
+pub const SCROLL_THUMB_HOVER_A: u32 = 0xECEBE7A6;
+pub const SCROLL_TRACK_W: f32 = 14.;
+pub const SCROLL_THUMB_W: f32 = 3.;
+pub const SCROLL_THUMB_HOVER_W: f32 = 5.;
+pub const SCROLL_GAP: f32 = 2.;
+pub const SCROLL_INSET: f32 = 8.;
+pub const SCROLL_THUMB_MIN: f32 = 24.;
+pub const SCROLL_TRACK_MIN: f32 = 20.;
+pub const SCROLL_PAGE_FRAC: f32 = 0.9;
 
 #[cfg(test)]
 mod tests {

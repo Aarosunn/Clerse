@@ -21,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use clerse_protocol::{
-    Aside, AsideId, Call, Node, NodeId, NodeStatus, Role, ViewKind, ViewState, ViewTab,
+    Aside, AsideId, Call, Node, NodeId, NodeStatus, Role, ViewItem, ViewKind, ViewState,
 };
 use clerse_theme::components::{self as ui, BtwAction, RingHandler};
 use clerse_theme::tokens::*;
@@ -169,9 +169,9 @@ fn one_line(s: &str, max: usize) -> String {
     }
 }
 
-/// The note tab "Pin to View" makes: the question as its title, question and answer as text.
-pub(crate) fn pin_tab(a: &Aside) -> ViewTab {
-    ViewTab {
+/// The note "Pin to View" makes: the question as its title, question and answer as text.
+pub(crate) fn pin_item(a: &Aside) -> ViewItem {
+    ViewItem {
         kind: ViewKind::Note,
         title: one_line(&a.question, 40),
         node_id: None,
@@ -430,7 +430,7 @@ impl Workbench {
                 node_id: a.node_id,
                 linked_id: None,
                 state: ViewState::Open,
-                tabs: vec![pin_tab(a)],
+                item: pin_item(a),
             };
             l.send_all(vec![call]);
             l.model.status = "btw pinned as a note View".into();
@@ -898,7 +898,7 @@ mod tests {
         let mut a = aside(5, 2);
         a.question = "why is the sky blue".into();
         a.content.text = "Rayleigh.".into();
-        let t = pin_tab(&a);
+        let t = pin_item(&a);
         assert_eq!(t.kind, ViewKind::Note);
         assert_eq!(t.title, "why is the sky blue");
         assert_eq!(t.text.as_deref(), Some("why is the sky blue\n\nRayleigh."));

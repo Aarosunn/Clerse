@@ -99,16 +99,12 @@ impl App {
         // A View's image bytes live in its `views` row; logging them on every state change
         // would copy each image per minimise/link click (review-p2). Subscribers get them.
         // `get_mut`, not `v["view"]`: IndexMut inserts the missing keys into every other event.
-        if let Some(tabs) = v
+        if let Some(item) = v
             .get_mut("view")
-            .and_then(|w| w.get_mut("tabs"))
-            .and_then(|t| t.as_array_mut())
+            .and_then(|w| w.get_mut("item"))
+            .and_then(|t| t.as_object_mut())
         {
-            for t in tabs {
-                if let Some(t) = t.as_object_mut() {
-                    t.remove("data");
-                }
-            }
+            item.remove("data");
         }
         let kind = v["event"].as_str().unwrap_or("unknown");
         if let Err(e) = self

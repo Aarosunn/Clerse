@@ -74,7 +74,7 @@ fn a_group_of_edits_opens_one_diff_per_file(cx: &mut TestAppContext) {
     let opened: Vec<Option<&str>> = calls
         .iter()
         .map(|c| match c {
-            Call::ViewCreate { tabs, .. } => tabs[0].tool_use_id.as_deref(),
+            Call::ViewCreate { item, .. } => item.tool_use_id.as_deref(),
             _ => None,
         })
         .collect();

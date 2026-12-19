@@ -1,4 +1,4 @@
-//! Views (V010-SPEC 4, ADR 0011): floating windows with tabs, stored so the collection panel
+//! Views (V010-SPEC 4, ADR 0011): cards holding one item each, stored so the Views list
 //! survives restarts. Clients create and change them; delete is soft (undo).
 
 use crate::App;
@@ -8,11 +8,10 @@ use crate::drivers::claude::{
 };
 use clerse_protocol::{
     AttachmentInput, AttachmentKind, Event, Node, NodeId, NodeStatus, ProjectId, Role, RpcError,
-    TaskStatus, View, ViewId, ViewKind, ViewState, ViewTab,
+    TaskStatus, View, ViewId, ViewItem, ViewKind, ViewPlace, ViewState,
 };
 use std::collections::HashMap;
 
-const MAX_TABS: usize = 32;
 const MAX_TITLE: usize = 200;
 
 /// A node of `project` that is not in a deleted branch.
@@ -32,64 +31,108 @@ fn check_state(s: ViewState) -> Result<(), RpcError> {
     }
 }
 
-fn check_tabs(app: &App, project: ProjectId, tabs: &[ViewTab]) -> Result<(), RpcError> {
-    if tabs.len() > MAX_TABS {
-        return Err(bad_request(format!("at most {MAX_TABS} tabs per View")));
+fn check_item(app: &App, project: ProjectId, t: &ViewItem) -> Result<(), RpcError> {
+    if t.kind == ViewKind::Unknown {
+        return Err(bad_request(
+            "kind must be diff, file, output, note, image, progress or list",
+        ));
     }
-    for t in tabs {
-        if t.kind == ViewKind::Unknown {
-            return Err(bad_request(
-                "tab kind must be diff, file, output, note, image or progress",
-            ));
-        }
-        if t.title.chars().count() > MAX_TITLE || t.title.chars().any(char::is_control) {
-            return Err(bad_request(format!(
-                "tab title: at most {MAX_TITLE} characters, no control characters"
-            )));
-        }
-        if t.text
-            .as_ref()
-            .is_some_and(|x| x.len() as u64 > MAX_TEXT_BYTES)
+    if t.title.chars().count() > MAX_TITLE || t.title.chars().any(char::is_control) {
+        return Err(bad_request(format!(
+            "title: at most {MAX_TITLE} characters, no control characters"
+        )));
+    }
+    if t.text
+        .as_ref()
+        .is_some_and(|x| x.len() as u64 > MAX_TEXT_BYTES)
+    {
+        return Err(bad_request(format!(
+            "{}: text over {MAX_TEXT_BYTES} bytes",
+            t.title
+        )));
+    }
+    if let Some(d) = &t.data {
+        if !t
+            .media_type
+            .as_deref()
+            .is_some_and(|m| IMAGE_TYPES.contains(&m))
         {
             return Err(bad_request(format!(
-                "{}: text over {MAX_TEXT_BYTES} bytes",
+                "{}: media_type must be one of {}",
+                t.title,
+                IMAGE_TYPES.join(", ")
+            )));
+        }
+        if !base64_len(d).is_some_and(|n| n > 0 && n <= MAX_IMAGE_BYTES) {
+            return Err(bad_request(format!(
+                "{}: image data must be base64, at most {MAX_IMAGE_BYTES} bytes",
                 t.title
             )));
         }
-        if let Some(d) = &t.data {
-            if !t
-                .media_type
-                .as_deref()
-                .is_some_and(|m| IMAGE_TYPES.contains(&m))
-            {
-                return Err(bad_request(format!(
-                    "{}: media_type must be one of {}",
-                    t.title,
-                    IMAGE_TYPES.join(", ")
-                )));
-            }
-            if !base64_len(d).is_some_and(|n| n > 0 && n <= MAX_IMAGE_BYTES) {
-                return Err(bad_request(format!(
-                    "{}: image data must be base64, at most {MAX_IMAGE_BYTES} bytes",
-                    t.title
-                )));
-            }
-        }
-        if let Some(n) = t.node_id {
-            check_node(app, project, n)?;
-        }
+    }
+    if let Some(n) = t.node_id {
+        check_node(app, project, n)?;
     }
     Ok(())
 }
 
-/// `view.create`.
+fn check_place(p: ViewPlace) -> Result<(), RpcError> {
+    if [p.x, p.y, p.w, p.h].iter().all(|v| v.is_finite()) && p.w > 0. && p.h > 0. {
+        Ok(())
+    } else {
+        Err(bad_request("place needs finite x, y and w, h above 0"))
+    }
+}
+
+/// What makes two items the same thing, so that one View holds it: the kind and the file (else
+/// the title). Notes, lists, images and empty cards are each their own thing.
+fn same_thing_key(t: &ViewItem) -> Option<(ViewKind, &str)> {
+    let has_content = t.tool_use_id.is_some() || t.text.is_some() || t.data.is_some();
+    match t.kind {
+        ViewKind::Progress => Some((t.kind, "")),
+        ViewKind::Diff | ViewKind::File | ViewKind::Output if has_content => {
+            Some((t.kind, t.path.as_deref().unwrap_or(&t.title)))
+        }
+        _ => None,
+    }
+}
+
+/// The live View (not deleted, not closed) of `node_id`'s chat or branch that holds the same
+/// thing as `item`.
+fn holder(
+    app: &App,
+    project_id: ProjectId,
+    node_id: Option<NodeId>,
+    item: &ViewItem,
+) -> Result<Option<View>, RpcError> {
+    let Some(key) = same_thing_key(item) else {
+        return Ok(None);
+    };
+    let window = |n: Option<NodeId>| match n {
+        Some(n) => app.store.window_head(n).map_err(internal),
+        None => Ok(None),
+    };
+    let here = window(node_id)?;
+    for v in app.store.list_views(project_id).map_err(internal)? {
+        if v.state != ViewState::Closed
+            && same_thing_key(&v.item) == Some(key)
+            && window(v.node_id)? == here
+        {
+            return Ok(Some(v));
+        }
+    }
+    Ok(None)
+}
+
+/// `view.create`. The same thing twice is one View: it is returned (in `state`), and a newer
+/// content of it (a later edit of a file) replaces what it shows.
 pub fn create(
     app: &App,
     project_id: ProjectId,
     node_id: Option<NodeId>,
     linked_id: Option<NodeId>,
     state: ViewState,
-    tabs: Vec<ViewTab>,
+    item: ViewItem,
 ) -> Result<View, RpcError> {
     if app
         .store
@@ -103,46 +146,73 @@ pub fn create(
     for n in node_id.iter().chain(linked_id.iter()) {
         check_node(app, project_id, *n)?;
     }
-    check_tabs(app, project_id, &tabs)?;
+    check_item(app, project_id, &item)?;
+    if let Some(mut v) = holder(app, project_id, node_id, &item)? {
+        // The progress card's text is the user's own steps: asking for it again changes nothing.
+        let newer = item.kind != ViewKind::Progress && v.item != item;
+        if newer || v.state != state {
+            if newer {
+                v.item = item;
+            }
+            v.state = state;
+            app.store.save_view(&mut v).map_err(internal)?;
+            app.emit(project_id, Event::ViewUpdated { view: v.clone() });
+        }
+        return Ok(v);
+    }
     let v = app
         .store
-        .insert_view(project_id, node_id, linked_id, state, tabs)
+        .insert_view(project_id, node_id, linked_id, state, item)
         .map_err(internal)?;
     app.emit(project_id, Event::ViewUpdated { view: v.clone() });
     Ok(v)
 }
 
+/// What `view.update` changes; only what is given.
+#[derive(Debug, Default)]
+pub struct Patch {
+    pub state: Option<ViewState>,
+    pub item: Option<ViewItem>,
+    pub linked_id: Option<NodeId>,
+    pub unlink: bool,
+    pub place: Option<ViewPlace>,
+    pub tile: bool,
+}
+
 /// `view.update`: sets what is given.
-pub fn update(
-    app: &App,
-    id: ViewId,
-    state: Option<ViewState>,
-    tabs: Option<Vec<ViewTab>>,
-    linked_id: Option<NodeId>,
-    unlink: bool,
-) -> Result<View, RpcError> {
-    if unlink && linked_id.is_some() {
+pub fn update(app: &App, id: ViewId, patch: Patch) -> Result<View, RpcError> {
+    if patch.unlink && patch.linked_id.is_some() {
         return Err(bad_request("give linked_id or unlink, not both"));
+    }
+    if patch.tile && patch.place.is_some() {
+        return Err(bad_request("give place or tile, not both"));
     }
     let mut v = app
         .store
         .get_view(id)
         .map_err(internal)?
         .ok_or_else(|| not_found(format!("no view {id}")))?;
-    if let Some(s) = state {
+    if let Some(s) = patch.state {
         check_state(s)?;
         v.state = s;
     }
-    if let Some(t) = tabs {
-        check_tabs(app, v.project_id, &t)?;
-        v.tabs = t;
+    if let Some(t) = patch.item {
+        check_item(app, v.project_id, &t)?;
+        v.item = t;
     }
-    if let Some(n) = linked_id {
+    if let Some(n) = patch.linked_id {
         check_node(app, v.project_id, n)?;
         v.linked_id = Some(n);
     }
-    if unlink {
+    if patch.unlink {
         v.linked_id = None;
+    }
+    if let Some(p) = patch.place {
+        check_place(p)?;
+        v.place = Some(p);
+    }
+    if patch.tile {
+        v.place = None;
     }
     // ponytail: read-change-write without a lock; two clients editing one View at once: last wins.
     app.store.save_view(&mut v).map_err(internal)?;
@@ -176,11 +246,10 @@ pub fn restore(app: &App, id: ViewId) -> Result<View, RpcError> {
     Ok(v)
 }
 
-/// What linked Views add to a message (V010-SPEC 4 "Link"): every tab of a View linked to one of
+/// What linked Views add to a message (V010-SPEC 4 "Link"): every View linked to one of
 /// `windows` (the chat/branch nodes on the new message's path) whose rendering differs from what
-/// `chain` last sent for that tab, read back from the chain's own attachments. So a fork from
-/// before a View was sent gets it again, an unchanged tab is sent once, and editing one tab does
-/// not re-send the others. Unlinked Views send nothing.
+/// `chain` last sent for it, read back from the chain's own attachments. So a fork from before a
+/// View was sent gets it again, and an unchanged View is sent once. Unlinked Views send nothing.
 pub fn linked_context(
     app: &App,
     project_id: ProjectId,
@@ -197,11 +266,10 @@ pub fn linked_context(
     if views.is_empty() {
         return Ok(vec![]);
     }
-    // A tab is known by (View, tab title): the newest send with that title wins.
-    // ponytail: two tabs with one title share a key; editing one re-sends the other once.
+    // The newest send of each View.
     // ponytail: one query per user node of the chain. Ceiling: very long chains; index by
     // (view_id, node) if it ever shows.
-    let mut sent: HashMap<(ViewId, String), Vec<AttachmentInput>> = HashMap::new();
+    let mut sent: HashMap<ViewId, AttachmentInput> = HashMap::new();
     // A message whose reply failed or was stopped never reached Claude's session (its rows are
     // written before the process starts): its attachments do not count as sent (review-p4).
     let answered = |i: usize| {
@@ -215,12 +283,8 @@ pub fn linked_context(
         if ids.is_empty() {
             continue;
         }
-        let mut here: HashMap<(ViewId, String), Vec<AttachmentInput>> = HashMap::new();
         for (v, a) in app.store.view_attachments(&ids).map_err(internal)? {
-            here.entry((v, a.name.clone())).or_default().push(a);
-        }
-        for (k, atts) in here {
-            sent.entry(k).or_insert(atts);
+            sent.entry(v).or_insert(a);
         }
     }
     // The window the message lands in: `windows` ends at the node sent on (on a draft branch's
@@ -232,96 +296,90 @@ pub fn linked_context(
         .and_then(|id| app.store.window_head(id).ok().flatten());
     let mut out = vec![];
     for v in views {
-        for a in render(app, &v, chain, recv_window) {
-            if !sent
-                .get(&(v.id, a.name.clone()))
-                .is_some_and(|s| s.contains(&a))
-            {
-                out.push((v.id, a));
-            }
+        if let Some(a) = render(app, &v, chain, recv_window)
+            && sent.get(&v.id) != Some(&a)
+        {
+            out.push((v.id, a));
         }
     }
     Ok(out)
 }
 
-/// A View as attachments, one per tab. Tabs made by a reply already in `chain` (`t.node_id` in
-/// `chain`, matching the artifact's `t.from === T`) are skipped because this chat's session
-/// already has them; Progress tabs whose originating window (`window_head(t.node_id.or(v.node_id))`)
-/// is the receiving window are also skipped (so a branch window's plan linked to the main window
-/// is still sent to main); blank notes, empty tabs, and tabs whose tool call is gone are left out.
-/// Progress tabs include the originating chat's current plan items plus the user's own items.
+/// A View as an attachment. One made by a reply already in `chain` is skipped because this
+/// chat's session already has it; so is the progress card whose originating window
+/// (`window_head`) is the receiving one (a branch's plan linked to the main chat still goes
+/// there). Blank notes, empty cards and Views whose tool call is gone add nothing.
+/// The progress card holds the originating chat's plan items plus the user's own steps.
 fn render(
     app: &App,
     v: &View,
     chain: &[Node],
     recv_window: Option<NodeId>,
-) -> Vec<AttachmentInput> {
-    let mut out = vec![];
-    for t in &v.tabs {
-        if t.node_id.is_some_and(|n| chain.iter().any(|c| c.id == n)) {
-            continue;
+) -> Option<AttachmentInput> {
+    let t = &v.item;
+    if t.node_id.is_some_and(|n| chain.iter().any(|c| c.id == n)) {
+        return None;
+    }
+    if t.kind == ViewKind::Progress
+        && t.node_id.or(v.node_id).is_some_and(|n| {
+            chain.iter().any(|c| c.id == n)
+                || recv_window.is_some_and(|w| app.store.window_head(n).ok().flatten() == Some(w))
+        })
+    {
+        return None;
+    }
+    let name = if t.title.trim().is_empty() {
+        format!("View {}", v.id)
+    } else {
+        t.title.clone()
+    };
+    let note = |data: String| AttachmentInput {
+        kind: AttachmentKind::Note,
+        name: name.clone(),
+        media_type: None,
+        data: truncate(data, MAX_TEXT_BYTES as usize),
+    };
+    match t.kind {
+        ViewKind::Unknown => None,
+        // A note nobody has written in yet (the Add menu makes it empty) has nothing to send.
+        ViewKind::Note | ViewKind::List => {
+            t.text.clone().filter(|x| !x.trim().is_empty()).map(note)
         }
-        if t.kind == ViewKind::Progress {
-            let origin = t.node_id.or(v.node_id);
-            if origin.is_some_and(|n| {
-                chain.iter().any(|c| c.id == n)
-                    || recv_window
-                        .is_some_and(|w| app.store.window_head(n).ok().flatten() == Some(w))
-            }) {
-                continue;
-            }
+        ViewKind::Progress => progress_text(app, v).map(note),
+        ViewKind::Image => {
+            t.data
+                .as_deref()
+                .filter(|d| !d.is_empty())
+                .map(|data| AttachmentInput {
+                    kind: AttachmentKind::Image,
+                    name,
+                    media_type: t.media_type.clone(),
+                    data: data.to_owned(),
+                })
         }
-        let name = if t.title.trim().is_empty() {
-            format!("View {}", v.id)
-        } else {
-            t.title.clone()
-        };
-        let a = match t.kind {
-            ViewKind::Unknown => None,
-            // A note nobody has written in yet (the Add menu makes it empty) has nothing to send.
-            ViewKind::Note if t.text.as_deref().is_none_or(|x| x.trim().is_empty()) => None,
-            ViewKind::Progress => progress_text(app, v, t).map(|text| AttachmentInput {
-                kind: AttachmentKind::Note,
+        kind @ (ViewKind::Diff | ViewKind::File | ViewKind::Output) => t
+            .text
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or_else(|| tool_text(app, t).filter(|s| !s.is_empty()))
+            .map(|text| AttachmentInput {
+                kind: if kind == ViewKind::Diff {
+                    AttachmentKind::Diff
+                } else {
+                    AttachmentKind::File
+                },
                 name,
                 media_type: None,
                 data: truncate(text, MAX_TEXT_BYTES as usize),
             }),
-            ViewKind::Image => {
-                t.data
-                    .as_deref()
-                    .filter(|d| !d.is_empty())
-                    .map(|data| AttachmentInput {
-                        kind: AttachmentKind::Image,
-                        name,
-                        media_type: t.media_type.clone(),
-                        data: data.to_owned(),
-                    })
-            }
-            kind => t
-                .text
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .or_else(|| tool_text(app, t).filter(|s| !s.is_empty()))
-                .map(|text| AttachmentInput {
-                    kind: match kind {
-                        ViewKind::Diff => AttachmentKind::Diff,
-                        ViewKind::Note => AttachmentKind::Note,
-                        _ => AttachmentKind::File,
-                    },
-                    name,
-                    media_type: None,
-                    data: truncate(text, MAX_TEXT_BYTES as usize),
-                }),
-        };
-        out.extend(a);
     }
-    out
 }
 
-/// A Progress tab's content: the originating chat's current plan items (if any) plus the user's
-/// own checklist items in `t.text`. Returns `None` when neither has anything.
-fn progress_text(app: &App, v: &View, t: &ViewTab) -> Option<String> {
+/// The progress card's content: the originating chat's current plan items (if any) plus the
+/// user's own checklist steps in its text. Returns `None` when neither has anything.
+fn progress_text(app: &App, v: &View) -> Option<String> {
+    let t = &v.item;
     let mut parts = Vec::new();
     let plan_node = t.node_id.or(v.node_id);
     if let Some(node) = plan_node
@@ -359,9 +417,9 @@ fn progress_text(app: &App, v: &View, t: &ViewTab) -> Option<String> {
     }
 }
 
-/// A Claude-made tab's content from its tool call in the DAG: a diff's input (the edit), else
+/// A Claude-made item's content from its tool call in the DAG: a diff's input (the edit), else
 /// the result (or the written `content`). Returns `None` when the node is missing or soft-deleted.
-fn tool_text(app: &App, t: &ViewTab) -> Option<String> {
+fn tool_text(app: &App, t: &ViewItem) -> Option<String> {
     let node_id = t.node_id?;
     if app.store.is_hidden(node_id).ok().unwrap_or(true) {
         return None;
@@ -446,8 +504,22 @@ mod tests {
         }
     }
 
-    fn note_tab(title: &str, text: Option<&str>) -> ViewTab {
-        ViewTab {
+    fn link(to: NodeId) -> Patch {
+        Patch {
+            linked_id: Some(to),
+            ..Patch::default()
+        }
+    }
+
+    fn set_item(item: ViewItem) -> Patch {
+        Patch {
+            item: Some(item),
+            ..Patch::default()
+        }
+    }
+
+    fn note_item(title: &str, text: Option<&str>) -> ViewItem {
+        ViewItem {
             kind: ViewKind::Note,
             title: title.into(),
             node_id: None,
@@ -481,7 +553,7 @@ mod tests {
         let root2 = f.node(None, Role::User, NodeContent::default());
         let b1 = f.node(Some(root2.id), Role::Assistant, NodeContent::default());
 
-        let tool_tab = ViewTab {
+        let tool_tab = ViewItem {
             kind: ViewKind::Output,
             title: "ls".into(),
             node_id: Some(a1.id),
@@ -491,15 +563,17 @@ mod tests {
             media_type: None,
             data: None,
         };
-        let v = create(
-            &f.app,
-            f.pid,
-            Some(a1.id),
-            Some(root1.id),
-            ViewState::Open,
-            vec![tool_tab, note_tab("idea", Some("keep me"))],
-        )
-        .unwrap();
+        let views = [tool_tab, note_item("idea", Some("keep me"))].map(|item| {
+            create(
+                &f.app,
+                f.pid,
+                Some(a1.id),
+                Some(root1.id),
+                ViewState::Open,
+                item,
+            )
+            .unwrap()
+        });
 
         // Chat 1 itself made `a1`: its tool tab is skipped, while the user note tab is sent.
         let chain1 = vec![root1.clone(), a1.clone()];
@@ -514,7 +588,9 @@ mod tests {
         assert_eq!(names, ["ls", "idea"]);
 
         // Re-link to Chat 2: Chat 2 did not make `a1`, so it receives both tabs.
-        update(&f.app, v.id, None, None, Some(root2.id), false).unwrap();
+        for v in &views {
+            update(&f.app, v.id, link(root2.id)).unwrap();
+        }
         let chain2 = vec![root2.clone(), b1.clone()];
         let out2 = linked_context(&f.app, f.pid, &[root2.id, b1.id], &chain2).unwrap();
         let names: Vec<_> = out2.iter().map(|(_, a)| a.name.as_str()).collect();
@@ -523,14 +599,14 @@ mod tests {
     }
 
     #[test]
-    fn progress_tab_signature_includes_plan_items_and_user_items() {
+    fn progress_item_signature_includes_plan_items_and_user_items() {
         let f = Fixture::new();
         let root1 = f.node(None, Role::User, NodeContent::default());
         let a1 = f.node(Some(root1.id), Role::Assistant, NodeContent::default());
         let root2 = f.node(None, Role::User, NodeContent::default());
         let b1 = f.node(Some(root2.id), Role::Assistant, NodeContent::default());
 
-        let progress_tab = |text: Option<&str>| ViewTab {
+        let progress_item = |text: Option<&str>| ViewItem {
             kind: ViewKind::Progress,
             title: "progress".into(),
             node_id: None,
@@ -546,7 +622,7 @@ mod tests {
             Some(a1.id),
             Some(root2.id),
             ViewState::Open,
-            vec![progress_tab(Some(""))],
+            progress_item(Some("")),
         )
         .unwrap();
 
@@ -610,10 +686,7 @@ mod tests {
         update(
             &f.app,
             v.id,
-            None,
-            Some(vec![progress_tab(Some("- [ ] check edge case\n"))]),
-            None,
-            false,
+            set_item(progress_item(Some("- [ ] check edge case\n"))),
         )
         .unwrap();
         let (sent5, u6, a6) = f.send_turn(&chain2, &chain2);
@@ -629,7 +702,7 @@ mod tests {
     }
 
     #[test]
-    fn progress_tab_is_skipped_on_its_own_chat_and_does_not_fall_back_to_linked_id() {
+    fn progress_item_is_skipped_on_its_own_chat_and_does_not_fall_back_to_linked_id() {
         let f = Fixture::new();
         let root1 = f.node(None, Role::User, NodeContent::default());
         let a1 = f.node(Some(root1.id), Role::Assistant, NodeContent::default());
@@ -650,7 +723,7 @@ mod tests {
             })
             .unwrap();
 
-        let progress_tab = ViewTab {
+        let progress_item = ViewItem {
             kind: ViewKind::Progress,
             title: "progress".into(),
             node_id: None,
@@ -669,7 +742,7 @@ mod tests {
             Some(root1.id),
             Some(root1.id),
             ViewState::Open,
-            vec![progress_tab.clone()],
+            progress_item.clone(),
         )
         .unwrap();
 
@@ -689,7 +762,7 @@ mod tests {
         );
 
         // Re-linking that same Progress View to chat 2 DOES send chat 1's plan to chat 2.
-        update(&f.app, v_own.id, None, None, Some(root2.id), false).unwrap();
+        update(&f.app, v_own.id, link(root2.id)).unwrap();
         let chain2 = vec![root2.clone(), b1.clone()];
         let out2 = linked_context(&f.app, f.pid, &[root2.id, b1.id], &chain2).unwrap();
         assert_eq!(out2.len(), 1);
@@ -703,7 +776,7 @@ mod tests {
             None,
             Some(root1.id),
             ViewState::Open,
-            vec![progress_tab],
+            progress_item,
         )
         .unwrap();
         let out_unowned = linked_context(&f.app, f.pid, &[root1.id, a1.id], &chain1).unwrap();
@@ -735,10 +808,10 @@ mod tests {
         let root2 = f.node(None, Role::User, NodeContent::default());
         let b1 = f.node(Some(root2.id), Role::Assistant, NodeContent::default());
 
-        let tabs = vec![
-            note_tab("blank-note", Some("  \n")),
-            note_tab("none-note", None),
-            ViewTab {
+        let items = [
+            note_item("blank-note", Some("  \n")),
+            note_item("none-note", None),
+            ViewItem {
                 kind: ViewKind::File,
                 title: "empty-file-none".into(),
                 node_id: None,
@@ -748,7 +821,7 @@ mod tests {
                 media_type: None,
                 data: None,
             },
-            ViewTab {
+            ViewItem {
                 kind: ViewKind::File,
                 title: "empty-file-str".into(),
                 node_id: None,
@@ -758,7 +831,7 @@ mod tests {
                 media_type: None,
                 data: None,
             },
-            ViewTab {
+            ViewItem {
                 kind: ViewKind::Image,
                 title: "empty-image".into(),
                 node_id: None,
@@ -768,7 +841,7 @@ mod tests {
                 media_type: None,
                 data: None,
             },
-            ViewTab {
+            ViewItem {
                 kind: ViewKind::File,
                 title: "deleted-tool".into(),
                 node_id: Some(a1.id),
@@ -778,7 +851,7 @@ mod tests {
                 media_type: None,
                 data: None,
             },
-            ViewTab {
+            ViewItem {
                 kind: ViewKind::File,
                 title: "real.rs".into(),
                 node_id: None,
@@ -789,15 +862,17 @@ mod tests {
                 data: None,
             },
         ];
-        create(
-            &f.app,
-            f.pid,
-            Some(root2.id),
-            Some(root2.id),
-            ViewState::Open,
-            tabs,
-        )
-        .unwrap();
+        for item in items {
+            create(
+                &f.app,
+                f.pid,
+                Some(root2.id),
+                Some(root2.id),
+                ViewState::Open,
+                item,
+            )
+            .unwrap();
+        }
 
         // Soft-delete `a1` so the tool tab points at a deleted branch.
         f.app.store.soft_delete_node(a1.id).unwrap();
@@ -827,7 +902,7 @@ mod tests {
             Some(br_b_a.id),
             Some(br_b_u.id),
             ViewState::Open,
-            vec![note_tab("branch-note", Some("only for B"))],
+            note_item("branch-note", Some("only for B")),
         )
         .unwrap();
         // Owned by branch B but unlinked (`linked_id: None`).
@@ -837,7 +912,7 @@ mod tests {
             Some(br_b_a.id),
             None,
             ViewState::Open,
-            vec![note_tab("unlinked-branch-note", Some("for nobody"))],
+            note_item("unlinked-branch-note", Some("for nobody")),
         )
         .unwrap();
 
@@ -875,7 +950,7 @@ mod tests {
             Some(a1.id),
             Some(root.id),
             ViewState::Open,
-            vec![note_tab("idea", Some("v1"))],
+            note_item("idea", Some("v1")),
         )
         .unwrap();
 
@@ -886,22 +961,22 @@ mod tests {
         chain.extend([u2, a2]);
 
         // Unlink and re-link without changing: still seen, not resent.
-        update(&f.app, v.id, None, None, None, true).unwrap();
-        update(&f.app, v.id, None, None, Some(root.id), false).unwrap();
+        update(
+            &f.app,
+            v.id,
+            Patch {
+                unlink: true,
+                ..Patch::default()
+            },
+        )
+        .unwrap();
+        update(&f.app, v.id, link(root.id)).unwrap();
         let (sent2, u3, a3) = f.send_turn(&chain, &chain);
         assert!(sent2.is_empty());
         chain.extend([u3, a3]);
 
         // Edit text -> resent once, then not resent on the following turn.
-        update(
-            &f.app,
-            v.id,
-            None,
-            Some(vec![note_tab("idea", Some("v2"))]),
-            None,
-            false,
-        )
-        .unwrap();
+        update(&f.app, v.id, set_item(note_item("idea", Some("v2")))).unwrap();
         let (sent3, u4, a4) = f.send_turn(&chain, &chain);
         assert_eq!(sent3.len(), 1);
         assert_eq!(sent3[0].1.data, "v2");
@@ -912,15 +987,7 @@ mod tests {
         chain.extend([u5, a5]);
 
         // Revert back to "v1": differs from newest sent ("v2"), so resent once.
-        update(
-            &f.app,
-            v.id,
-            None,
-            Some(vec![note_tab("idea", Some("v1"))]),
-            None,
-            false,
-        )
-        .unwrap();
+        update(&f.app, v.id, set_item(note_item("idea", Some("v1")))).unwrap();
         let (sent5, u6, a6) = f.send_turn(&chain, &chain);
         assert_eq!(sent5.len(), 1);
         assert_eq!(sent5[0].1.data, "v1");
@@ -931,7 +998,7 @@ mod tests {
     }
 
     #[test]
-    fn branch_window_progress_tab_linked_to_main_window_is_sent_to_main() {
+    fn branch_window_progress_item_linked_to_main_window_is_sent_to_main() {
         let f = Fixture::new();
         let root = f.node(None, Role::User, NodeContent::default());
         let a1 = f.node(Some(root.id), Role::Assistant, NodeContent::default());
@@ -954,7 +1021,7 @@ mod tests {
             })
             .unwrap();
 
-        let progress_tab = ViewTab {
+        let progress_item = ViewItem {
             kind: ViewKind::Progress,
             title: "branch-progress".into(),
             node_id: None,
@@ -972,7 +1039,7 @@ mod tests {
             Some(br_b_a.id),
             Some(root.id),
             ViewState::Open,
-            vec![progress_tab],
+            progress_item,
         )
         .unwrap();
 
@@ -986,28 +1053,12 @@ mod tests {
             out_main[0].1.data
         );
 
-        // Branch B itself must still self-skip its own Progress tab if linked to branch B.
-        let (br_b_u_id, br_b_a_id) = (br_b_u.id, br_b_a.id);
+        // Branch B itself must still self-skip its own Progress card if linked to branch B.
+        let br_b_u_id = br_b_u.id;
         let br_b_chain = vec![root, a1, br_b_u, br_b_a];
         let br_b_wins: Vec<_> = br_b_chain.iter().map(|n| n.id).collect();
-        create(
-            &f.app,
-            f.pid,
-            Some(br_b_a_id),
-            Some(br_b_u_id),
-            ViewState::Open,
-            vec![ViewTab {
-                kind: ViewKind::Progress,
-                title: "self-branch-progress".into(),
-                node_id: None,
-                tool_use_id: None,
-                path: None,
-                text: None,
-                media_type: None,
-                data: None,
-            }],
-        )
-        .unwrap();
+        let card = f.app.store.list_views(f.pid).unwrap()[0].id;
+        update(&f.app, card, link(br_b_u_id)).unwrap();
         let out_b = linked_context(&f.app, f.pid, &br_b_wins, &br_b_chain).unwrap();
         assert!(
             out_b.is_empty(),
@@ -1046,7 +1097,7 @@ mod tests {
             Some(main_a.id),
             Some(draft.id),
             ViewState::Open,
-            vec![ViewTab {
+            ViewItem {
                 kind: ViewKind::Progress,
                 title: "main-progress".into(),
                 node_id: None,
@@ -1055,7 +1106,7 @@ mod tests {
                 text: None,
                 media_type: None,
                 data: None,
-            }],
+            },
         )
         .unwrap();
         let chain = vec![root.clone(), a1.clone()];
@@ -1069,8 +1120,8 @@ mod tests {
     mod blank_note {
         use super::*;
 
-        fn tab(kind: ViewKind, text: Option<&str>) -> ViewTab {
-            ViewTab {
+        fn tab(kind: ViewKind, text: Option<&str>) -> ViewItem {
+            ViewItem {
                 kind,
                 title: "t".into(),
                 node_id: None,
@@ -1082,14 +1133,15 @@ mod tests {
             }
         }
 
-        fn view(tabs: Vec<ViewTab>) -> View {
+        fn view(item: ViewItem) -> View {
             View {
                 id: 1,
                 project_id: 1,
                 node_id: None,
                 linked_id: None,
                 state: ViewState::Open,
-                tabs,
+                item,
+                place: None,
                 created_at: 0,
                 updated_at: 0,
             }
@@ -1099,14 +1151,116 @@ mod tests {
         fn a_blank_note_is_not_rendered_but_a_written_one_is() {
             let f = Fixture::new();
             for blank in [None, Some(""), Some("  \n")] {
-                let v = view(vec![tab(ViewKind::Note, blank)]);
-                assert!(render(&f.app, &v, &[], None).is_empty(), "{blank:?}");
+                let v = view(tab(ViewKind::Note, blank));
+                assert!(render(&f.app, &v, &[], None).is_none(), "{blank:?}");
             }
-            let v = view(vec![tab(ViewKind::Note, Some("try x"))]);
-            let out = render(&f.app, &v, &[], None);
-            assert_eq!(out.len(), 1);
-            assert_eq!(out[0].kind, AttachmentKind::Note);
-            assert_eq!(out[0].data, "try x");
+            let v = view(tab(ViewKind::Note, Some("try x")));
+            let out = render(&f.app, &v, &[], None).unwrap();
+            assert_eq!(out.kind, AttachmentKind::Note);
+            assert_eq!(out.data, "try x");
         }
+    }
+
+    fn file_edit(path: &str, call: &str, a1: NodeId) -> ViewItem {
+        ViewItem {
+            kind: ViewKind::Diff,
+            title: path.rsplit('/').next().unwrap().into(),
+            node_id: Some(a1),
+            tool_use_id: Some(call.into()),
+            path: Some(path.into()),
+            text: None,
+            media_type: None,
+            data: None,
+        }
+    }
+
+    #[test]
+    fn two_edits_of_one_file_leave_one_view_with_the_newer_diff() {
+        let f = Fixture::new();
+        let root = f.node(None, Role::User, NodeContent::default());
+        let a1 = f.node(Some(root.id), Role::Assistant, NodeContent::default());
+        let open = |item: ViewItem| {
+            create(&f.app, f.pid, Some(a1.id), None, ViewState::Open, item).unwrap()
+        };
+        let first = open(file_edit("/p/a.rs", "t1", a1.id));
+        let second = open(file_edit("/p/a.rs", "t2", a1.id));
+        assert_eq!(second.id, first.id);
+        assert_eq!(second.item.tool_use_id.as_deref(), Some("t2"));
+        // Another file with the same name is another View.
+        let other = open(file_edit("/q/a.rs", "t3", a1.id));
+        assert_ne!(other.id, first.id);
+        // Asking for the same thing shows a minimised View again; a closed one stays closed.
+        let state = |s| Patch {
+            state: Some(s),
+            ..Patch::default()
+        };
+        update(&f.app, first.id, state(ViewState::Minimised)).unwrap();
+        let back = open(file_edit("/p/a.rs", "t2", a1.id));
+        assert_eq!((back.id, back.state), (first.id, ViewState::Open));
+        update(&f.app, first.id, state(ViewState::Closed)).unwrap();
+        assert_ne!(open(file_edit("/p/a.rs", "t2", a1.id)).id, first.id);
+        assert_eq!(f.app.store.list_views(f.pid).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_branch_has_its_own_view_of_a_file_and_notes_never_share_one() {
+        let f = Fixture::new();
+        let root = f.node(None, Role::User, NodeContent::default());
+        let a1 = f.node(Some(root.id), Role::Assistant, NodeContent::default());
+        let main_u = f.node(Some(a1.id), Role::User, NodeContent::default());
+        let br_u = f.node(Some(a1.id), Role::User, NodeContent::default());
+        let open = |at: NodeId, item: ViewItem| {
+            create(&f.app, f.pid, Some(at), None, ViewState::Open, item)
+                .unwrap()
+                .id
+        };
+        let main = open(main_u.id, file_edit("/p/a.rs", "t1", a1.id));
+        assert_ne!(open(br_u.id, file_edit("/p/a.rs", "t1", a1.id)), main);
+        let note = || note_item("note", Some(""));
+        assert_ne!(open(main_u.id, note()), open(main_u.id, note()));
+    }
+
+    #[test]
+    fn an_empty_image_view_is_filled_later_and_a_loose_one_can_be_tiled_again() {
+        let f = Fixture::new();
+        let empty = ViewItem {
+            kind: ViewKind::Image,
+            ..note_item("image", None)
+        };
+        let new = || create(&f.app, f.pid, None, None, ViewState::Open, empty.clone()).unwrap();
+        let v = new();
+        assert_ne!(new().id, v.id, "each empty card is its own");
+        let filled = ViewItem {
+            media_type: Some("image/png".into()),
+            data: Some("aGk=".into()),
+            ..empty.clone()
+        };
+        let v = update(&f.app, v.id, set_item(filled.clone())).unwrap();
+        assert_eq!(v.item, filled);
+        let place = ViewPlace {
+            x: -5.,
+            y: 10.,
+            w: 460.,
+            h: 320.,
+        };
+        let loose = Patch {
+            place: Some(place),
+            ..Patch::default()
+        };
+        update(&f.app, v.id, loose).unwrap();
+        assert_eq!(
+            f.app.store.get_view(v.id).unwrap().unwrap().place,
+            Some(place)
+        );
+        let flat = Patch {
+            place: Some(ViewPlace { w: 0., ..place }),
+            ..Patch::default()
+        };
+        assert!(update(&f.app, v.id, flat).is_err());
+        let tile = Patch {
+            tile: true,
+            ..Patch::default()
+        };
+        assert_eq!(update(&f.app, v.id, tile).unwrap().place, None);
     }
 }

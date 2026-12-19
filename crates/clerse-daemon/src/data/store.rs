@@ -4,7 +4,7 @@
 use clerse_protocol::{
     Aside, AsideId, Attachment, AttachmentId, AttachmentInput, AttachmentRef, CollectionId,
     ItemState, Node, NodeContent, NodeId, NodeStatus, PermissionOutcome, PlanTask, Project,
-    ProjectId, ProjectPatch, Role, View, ViewId, ViewState, ViewTab,
+    ProjectId, ProjectPatch, Role, View, ViewId, ViewItem, ViewState,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
@@ -48,6 +48,7 @@ const MIGRATIONS: &[&str] = &[
     MARK_FORKED_OFF_HEADS,
     include_str!("../../migrations/0026_deny_note_node.sql"),
     include_str!("../../migrations/0027_tree_walk_indexes.sql"),
+    include_str!("../../migrations/0028_view_items.sql"),
 ];
 
 /// Marks every user child that the window rule's rule 4 classifies as forked off (an older
@@ -922,14 +923,14 @@ impl Store {
         node_id: Option<NodeId>,
         linked_id: Option<NodeId>,
         state: ViewState,
-        tabs: Vec<ViewTab>,
+        item: ViewItem,
     ) -> DbResult<View> {
         let now = now_ms();
         let db = self.db();
         db.execute(
-            "INSERT INTO views (project_id, node_id, linked_id, state, tabs_json, created_at, updated_at)
+            "INSERT INTO views (project_id, node_id, linked_id, state, item_json, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
-            params![project_id, node_id, linked_id, enum_str(&state), to_json(&tabs), now],
+            params![project_id, node_id, linked_id, enum_str(&state), to_json(&item), now],
         )?;
         Ok(View {
             id: db.last_insert_rowid(),
@@ -937,7 +938,8 @@ impl Store {
             node_id,
             linked_id,
             state,
-            tabs,
+            item,
+            place: None,
             created_at: now,
             updated_at: now,
         })
@@ -963,12 +965,20 @@ impl Store {
         stmt.query_map([project_id], view_from_row)?.collect()
     }
 
-    /// Writes the mutable fields (link, state, tabs) and stamps `updated_at` on `v`.
+    /// Writes the mutable fields (link, state, item, place) and stamps `updated_at` on `v`.
     pub fn save_view(&self, v: &mut View) -> DbResult<()> {
         v.updated_at = now_ms();
         self.db().execute(
-            "UPDATE views SET linked_id = ?2, state = ?3, tabs_json = ?4, updated_at = ?5 WHERE id = ?1",
-            params![v.id, v.linked_id, enum_str(&v.state), to_json(&v.tabs), v.updated_at],
+            "UPDATE views SET linked_id = ?2, state = ?3, item_json = ?4, place_json = ?5,
+                    updated_at = ?6 WHERE id = ?1",
+            params![
+                v.id,
+                v.linked_id,
+                enum_str(&v.state),
+                to_json(&v.item),
+                v.place.as_ref().map(to_json),
+                v.updated_at
+            ],
         )?;
         Ok(())
     }
@@ -1056,22 +1066,26 @@ const NODE_SELECT: &str = "SELECT id, project_id, parent_id, role, status, conte
 const ASIDE_SELECT: &str = "SELECT id, project_id, node_id, status, question, content_json,
     created_at, branch_node_id FROM asides";
 
-const VIEW_SELECT: &str = "SELECT id, project_id, node_id, linked_id, state, tabs_json,
-    created_at, updated_at FROM views";
+const VIEW_SELECT: &str = "SELECT id, project_id, node_id, linked_id, state, item_json,
+    created_at, updated_at, place_json FROM views";
 
 fn view_from_row(r: &Row) -> DbResult<View> {
     let bad = |i: usize, e: serde_json::Error| {
         rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, Box::new(e))
     };
     let state: String = r.get(4)?;
-    let tabs: String = r.get(5)?;
+    let item: String = r.get(5)?;
+    let place: Option<String> = r.get(8)?;
     Ok(View {
         id: r.get(0)?,
         project_id: r.get(1)?,
         node_id: r.get(2)?,
         linked_id: r.get(3)?,
         state: serde_json::from_value(Value::String(state)).map_err(|e| bad(4, e))?,
-        tabs: serde_json::from_str(&tabs).map_err(|e| bad(5, e))?,
+        item: serde_json::from_str(&item).map_err(|e| bad(5, e))?,
+        place: place
+            .map(|p| serde_json::from_str(&p).map_err(|e| bad(8, e)))
+            .transpose()?,
         created_at: r.get(6)?,
         updated_at: r.get(7)?,
     })
@@ -1261,6 +1275,62 @@ fn to_json<T: serde::Serialize>(v: &T) -> String {
 mod tests {
     use super::*;
 
+    fn note_item() -> ViewItem {
+        ViewItem {
+            kind: clerse_protocol::ViewKind::Note,
+            title: "note".into(),
+            node_id: None,
+            tool_use_id: None,
+            path: None,
+            text: None,
+            media_type: None,
+            data: None,
+        }
+    }
+
+    #[test]
+    fn migration_28_splits_a_tabbed_view_into_one_view_per_tab() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tabs.db");
+        let conn = Connection::open(&path).unwrap();
+        migrate(&conn, &MIGRATIONS[..27]).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO projects (id, path, name, created_at) VALUES (1, '/x', 'x', 0);
+               INSERT INTO views (id, project_id, state, tabs_json, created_at, updated_at, deleted_at)
+               VALUES
+                 (3, 1, 'open', '[{"kind":"note","title":"a","text":"1"},{"kind":"note","title":"b","text":"2"}]', 1, 2, NULL),
+                 (4, 1, 'open', '[]', 1, 1, NULL),
+                 (5, 1, 'closed', '[{"kind":"note","title":"c"}]', 1, 1, 9);
+               INSERT INTO attachments (project_id, kind, name, media_type, size, data, created_at, view_id)
+               VALUES (1, 'note', 'a', NULL, 1, x'31', 0, 3), (1, 'note', 'b', NULL, 1, x'32', 0, 3);"#,
+        )
+        .unwrap();
+        drop(conn);
+        let s = Store::open(&path).unwrap();
+        let views = s.list_views(1).unwrap();
+        let got: Vec<_> = views
+            .iter()
+            .map(|v| (v.id, v.item.title.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [(3, "a"), (6, "b")],
+            "the empty one goes, the deleted one stays deleted"
+        );
+        assert!(views.iter().all(|v| v.place.is_none()));
+        assert!(s.restore_view(5).unwrap());
+        assert_eq!(s.get_view(5).unwrap().unwrap().item.title, "c");
+        let sent: Vec<(i64, String)> = s
+            .db()
+            .prepare("SELECT view_id, name FROM attachments ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<DbResult<_>>()
+            .unwrap();
+        assert_eq!(sent, [(3, "a".into()), (6, "b".into())]);
+    }
+
     #[test]
     fn patch_node_edits_on_the_row_as_it_is_so_two_writers_keep_both_fields() {
         // Review-6 #2: each writer used to save its own stale copy of the whole row.
@@ -1341,10 +1411,10 @@ mod tests {
         s.set_aside_branch(linked.id, a).unwrap();
         let gone = s.insert_aside(p.id, Some(root), None, "q3").unwrap();
         let view_on_a2 = s
-            .insert_view(p.id, Some(a2), Some(a), ViewState::Open, vec![])
+            .insert_view(p.id, Some(a2), Some(a), ViewState::Open, note_item())
             .unwrap();
         let old_view = s
-            .insert_view(p.id, None, None, ViewState::Open, vec![])
+            .insert_view(p.id, None, None, ViewState::Open, note_item())
             .unwrap();
         assert!(s.soft_delete_view(old_view.id).unwrap());
         assert!(s.soft_delete_node(a).unwrap());
