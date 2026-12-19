@@ -293,7 +293,11 @@ pub fn message_edit_form_mode(
         .items_center()
         .gap(u(8.))
         .mt(u(8.))
-        .child(text(MSG_EDIT_NOTE_SIZE, MSG_ACTION_TEXT).flex_1().child(note))
+        .child(
+            text(MSG_EDIT_NOTE_SIZE, MSG_ACTION_TEXT)
+                .flex_1()
+                .child(note),
+        )
         .child(button(EditEnd::Cancel))
         .child(button(EditEnd::Save));
     div().w_full().flex().justify_end().child(

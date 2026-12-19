@@ -260,9 +260,7 @@ pub(super) fn decision_key(
 ) -> Option<&'static str> {
     let decisions = p.options.iter().any(|o| o.key == "y");
     if decisions {
-        ["y", "a", "n", "d", "r"]
-            .into_iter()
-            .find(|k| *k == o.key)
+        ["y", "a", "n", "d", "r"].into_iter().find(|k| *k == o.key)
     } else {
         ["1", "2", "3", "4", "5", "6", "7", "8", "9", "n"]
             .into_iter()

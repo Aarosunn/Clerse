@@ -602,16 +602,23 @@ mod tests {
     }
 
     #[test]
-    fn a_fan_is_hidden_in_full_screen_on_a_folded_window_on_the_right_and_under_its_own_left_popup() {
+    fn a_fan_is_hidden_in_full_screen_on_a_folded_window_on_the_right_and_under_its_own_left_popup()
+    {
         use Side::*;
         assert!(fan_allowed(Left, false, false, false));
-        assert!(!fan_allowed(Right, false, false, false), "no right radial (M46)");
+        assert!(
+            !fan_allowed(Right, false, false, false),
+            "no right radial (M46)"
+        );
         assert!(!fan_allowed(Left, true, false, false), "full screen");
         assert!(!fan_allowed(Right, true, false, false), "full screen");
         assert!(!fan_allowed(Left, false, true, false), "folded");
         assert!(!fan_allowed(Right, false, true, false), "folded");
         assert!(!fan_allowed(Left, false, false, true), "its panel is open");
-        assert!(!fan_allowed(Right, false, false, true), "no right radial (M46)");
+        assert!(
+            !fan_allowed(Right, false, false, true),
+            "no right radial (M46)"
+        );
     }
 
     #[test]

@@ -195,7 +195,13 @@ impl ThreadWindow {
         if let Item::User { attempts, .. } = it {
             main = main.children(self.under_message(i, *attempts));
         }
-        if matches!(it, Item::Assistant { streaming: false, .. }) {
+        if matches!(
+            it,
+            Item::Assistant {
+                streaming: false,
+                ..
+            }
+        ) {
             main = main.children(self.under_reply(i));
         }
         if self.cursor == Some(i) {
@@ -230,7 +236,13 @@ impl ThreadWindow {
                 .debug_selector(move || format!("msg-{id}-{i}"))
                 .mb(u(MSG_BUBBLE_MB))
                 .on_hover(self.hover_listener(i));
-        } else if matches!(it, Item::Assistant { streaming: false, .. }) {
+        } else if matches!(
+            it,
+            Item::Assistant {
+                streaming: false,
+                ..
+            }
+        ) {
             row = row
                 .debug_selector(move || format!("reply-{id}-{i}"))
                 .on_hover(self.hover_listener(i));

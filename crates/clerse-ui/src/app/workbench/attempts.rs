@@ -70,7 +70,11 @@ impl Workbench {
                 Body::Thread { items, .. } => Some(items),
                 _ => None,
             })
-            .is_none_or(|items| !items[item + 1..].iter().any(|it| matches!(it, Item::User { .. })));
+            .is_none_or(|items| {
+                !items[item + 1..]
+                    .iter()
+                    .any(|it| matches!(it, Item::User { .. }))
+            });
         let mode = if is_last_ask {
             EditMode::LastAsk
         } else {
