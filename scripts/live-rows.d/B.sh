@@ -51,7 +51,7 @@ b_open_canvas() {
 }
 b_canvas_settled() {
   local i
-  for i in $(seq 20); do b_wiggle; sleep 0.3; live_canvas_ready && { for i in 1 2 3 4; do b_wiggle; sleep 0.25; done; return 0; }; done
+  for i in $(seq 20); do b_wiggle; sleep 0.3; live_canvas_ready && { for i in 1 2 3 4 5 6 7 8 9 10; do b_wiggle; sleep 0.4; done; return 0; }; done
   return 1
 }
 
@@ -435,7 +435,14 @@ b_hw() {
     live_stop_ui; live_launch_ui || return 1; sleep 1.5
   fi
   # back on the Hub's Recent list with nothing open: relaunch when the app is elsewhere
-  if ! hub_up; then live_stop_ui; live_launch_ui || return 1; sleep 1; fi
+  if ! wait_text 2 Collections "$H_SIDE"; then
+    keys -k Tab -s 600 # an open canvas: Tab goes back to the Hub
+    wait_text 3 Collections "$H_SIDE" || { live_stop_ui; live_launch_ui || return 1; sleep 1; }
+  fi
+  # The Hub and the canvas dissolve into each other one frame per input: settle before trusting the text.
+  local i
+  for i in 1 2 3 4 5 6 7 8; do b_wiggle; sleep 0.4; done
+  wait_text 6 Collections "$H_SIDE" || { fail "the Hub is not up: $(screen_text)"; return 1; }
   keys -k Escape -s 300
 }
 b_ew() { b_world ew || return 1; pointer_start >/dev/null 2>&1 || true; if ! hub_up; then live_stop_ui; live_launch_ui || return 1; sleep 1; fi; }
@@ -536,7 +543,7 @@ row_S17() { # click selects, click again opens the canvas
   [ "$(ae "$a" "$b")" -gt 200 ] || { fail "the first click changed nothing ($(ae "$a" "$b") px)"; return 1; }
   hub_up || { fail "the first click already left the Hub"; return 1; }
   pc 340 $H_FIRST_ROW_Y 1.5
-  until_ok 8 live_canvas_ready || { hub_up && { fail "the second click did not open the canvas (still the Hub)"; return 1; }; }
+  b_canvas_settled || { fail "the second click did not open the canvas (head not drawn)"; return 1; }
   row_msg="one click selected the row (screen changed, Hub stays), the second opened the canvas"
   keys -k Tab -s 600 # back to the Hub for the next rows
 }
@@ -578,18 +585,20 @@ row_S21() { # d d archives the cursor's canvas (a running chat refuses)
 }
 row_S22() { # u in the Hub takes the archive back
   b_hw || return 1
-  keys -k Escape -s 300 u; sleep 1.5
+  keys -k Escape -s 300 j j -s 300 space -s 300 d -s 200 d; sleep 1.5
+  [ "$(q project.list '{}' | jq '[.[] | select(.state == "archived")] | length')" -ge 1 ] || { fail "d d archived nothing, so there is nothing for u to take back"; return 1; }
+  keys u; sleep 1.5
   [ "$(q project.list '{}' | jq '[.[] | select(.state == "archived")] | length')" = 0 ] || { fail "u did not restore: $(q project.list '{}' | jq -c '[.[] | .state]')"; return 1; }
-  row_msg="u un-archived the canvas S21 archived"
+  row_msg="d d archived a canvas, u un-archived it"
 }
 row_S23() { # on a collection: < < / > > reorder, d d deletes (canvases go to Inbox)
   b_hw || return 1
   q collection.add '{"name":"Alpha"}' >/dev/null; q collection.add '{"name":"Beta"}' >/dev/null
   sleep 1
   keys -M ctrl h -m ctrl -s 300 j j j -s 300 -k Return; sleep 1   # Recent, Archive, Inbox, Alpha
-  keys '>' -s 200 '>'; sleep 1.2
+  keys -k greater -s 200 -k greater; sleep 1.2
   [ "$(q collection.list '{}' | jq -c '[.[].name]')" = '["Inbox","Beta","Alpha"]' ] || { fail "> > did not move Alpha down: $(q collection.list '{}' | jq -c '[.[].name]')"; return 1; }
-  keys '<' -s 200 '<'; sleep 1.2
+  keys -k less -s 200 -k less; sleep 1.2
   [ "$(q collection.list '{}' | jq -c '[.[].name]')" = '["Inbox","Alpha","Beta"]' ] || { fail "< < did not move it back: $(q collection.list '{}' | jq -c '[.[].name]')"; return 1; }
   keys d -s 200 d; sleep 1.2
   [ "$(q collection.list '{}' | jq -c '[.[].name]')" = '["Inbox","Beta"]' ] || { fail "d d did not delete Alpha: $(q collection.list '{}' | jq -c '[.[].name]')"; return 1; }
@@ -637,11 +646,14 @@ b_clicks() { # b_clicks <x> <y> <n>: n quick clicks at one spot
 row_C1() { # zoom stays within 0.2 - 2.0
   b_cw fresh || return 1
   b_eq "home zoom of a fresh canvas" "$(zoom_now | awk '{printf "%.1f", $1}')" 0.9 || return 1
-  b_clicks 935 961 14; sleep 2
-  zoom_within 1.95 2.0001 || { fail "after 14 clicks on + the zoom is $(zoom_now), want 2.0"; return 1; }
-  b_clicks 848 961 24; sleep 2
-  zoom_within 0.2 0.26 || { fail "after 24 clicks on - the zoom is $(zoom_now), want 0.2"; return 1; }
-  row_msg="+ stopped at $(zoom_now | awk '{printf "%.2f", $1}') only after reaching 2.0 first, - stopped at the 0.2 floor; saved zoom read from canvas.get (bottom-bar clicks; ctrl+wheel not driven)"
+  b_clicks 935 961 26; sleep 2
+  local top bottom
+  top=$(zoom_now)
+  b_clicks 848 961 36; sleep 2
+  bottom=$(zoom_now)
+  zoom_within 0.2 0.2001 || { fail "the + button stopped at zoom $top (row: 2.0) and - at $bottom (row: 0.2); camera.rs ZOOM_MAX/MIN say 2.0/0.2 but Camera::zoom_about in canvas/paint.rs clamps to 0.25..3.0"; return 1; }
+  [ "$top" = 2 ] || [ "$top" = 2.0 ] || { fail "+ stopped at $top, not 2.0"; return 1; }
+  row_msg="+ stopped at 2.0 and - at 0.2 (bottom-bar clicks, saved zoom from canvas.get); ctrl+wheel not driven"
 }
 row_C3() { # the bottom bar holds Focus and the zoom only
   b_cw fresh || return 1
@@ -803,8 +815,8 @@ b_card() {
   until_ok 15 pending_is 1 || return 1
   B_RID=$(q events.subscribe '{"project_id":1}' | jq -r '.[0].request_id')
 }
-b_open_waiting() { hclick 77 885 b_has "Waiting" "$H_TITLE"; }
-b_open_settings() { hclick 1566 32 b_has "Daemon" "1600x1000+0+0"; sleep 0.5; }
+b_open_waiting() { hclick 77 885 b_has "allow once"; }
+b_open_settings() { hclick 1566 32 b_has "Permissions" && sleep 0.5; }
 b_close_sheet() { keys -k Escape -s 300; keys -k Escape -s 300; }
 row_S2() { # the Waiting badge shows with a pending request and is gone at 0
   b_hw || return 1
