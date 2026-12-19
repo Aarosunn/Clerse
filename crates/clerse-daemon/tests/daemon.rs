@@ -7773,3 +7773,64 @@ async fn promoting_an_attempt_turns_it_into_a_branch_without_copying_turns() {
         u2_r1
     );
 }
+
+#[tokio::test]
+async fn deny_with_written_reason_reaches_the_cli() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (_pid, root) = c.setup(&env.proj()).await;
+
+    let started = c
+        .call("turn.send", json!({"node_id": root, "prompt": "run cmd"}))
+        .await;
+    let aid = started["assistant_node"]["id"].as_i64().unwrap();
+
+    let Event::ControlRequest(req) = c
+        .wait_event(|e| matches!(e, Event::ControlRequest(_)))
+        .await
+    else {
+        unreachable!()
+    };
+
+    c.call(
+        "permission.respond",
+        json!({
+            "request_id": req.request_id,
+            "decision": "deny",
+            "message": "  use rg instead of grep  "
+        }),
+    )
+    .await;
+
+    let Event::PermissionResolved {
+        allowed,
+        reason,
+        outcome,
+        ..
+    } = c
+        .wait_event(|e| matches!(e, Event::PermissionResolved { .. }))
+        .await
+    else {
+        unreachable!()
+    };
+    assert!(!allowed);
+    assert_eq!(outcome, Some(PermissionOutcome::Denied));
+    assert_eq!(reason, "use rg instead of grep");
+
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == aid))
+        .await;
+
+    // Verify the exact control_response written to fake-claude's stdin carried the custom message.
+    let log = env.log();
+    let deny_resp: Value = log
+        .lines()
+        .filter_map(|l| l.strip_prefix("stdin "))
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .find(|v| v["type"] == "control_response")
+        .expect("fake-claude must receive a control_response");
+    assert_eq!(deny_resp["response"]["response"]["behavior"], "deny");
+    assert_eq!(
+        deny_resp["response"]["response"]["message"],
+        "use rg instead of grep"
+    );
+}
