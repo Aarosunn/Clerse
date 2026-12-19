@@ -83,13 +83,9 @@ pub(crate) fn zone_rect(r: Rect, side: Side) -> Rect {
     }
 }
 
-fn inside(r: Rect, p: (f32, f32)) -> bool {
-    p.0 >= r.x && p.0 <= r.x + r.w && p.1 >= r.y && p.1 <= r.y + r.h
-}
-
 /// The pointer `p` is where the open fan of `r` on `side` holds: its zone or the fan's hit area.
 pub(crate) fn over_fan(r: Rect, side: Side, p: (f32, f32)) -> bool {
-    inside(zone_rect(r, side), p) || ui::fan_hit(side, fan_anchor(r, side), gpui::point(p.0, p.1))
+    zone_rect(r, side).contains(p) || ui::fan_hit(side, fan_anchor(r, side), gpui::point(p.0, p.1))
 }
 
 /// Whether a fan may show on `side` of a window: only the left side has a radial (M46), not in
@@ -229,7 +225,7 @@ impl Workbench {
             None
         } else {
             fans.iter()
-                .find(|((_, s), r)| inside(zone_rect(*r, *s), p))
+                .find(|((_, s), r)| zone_rect(*r, *s).contains(p))
                 .map(|(t, _)| *t)
         };
         let over = self

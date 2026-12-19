@@ -242,8 +242,7 @@ pub fn drop_side(
     own: Option<Rect>,
     (x, y): (f32, f32),
 ) -> Option<(ViewId, TileSide)> {
-    let inside = |r: Rect| x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
-    if own.is_some_and(inside) {
+    if own.is_some_and(|r| r.contains((x, y))) {
         return None;
     }
     let mut best: Option<(f32, ViewId, TileSide)> = None;

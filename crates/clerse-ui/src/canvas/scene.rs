@@ -136,6 +136,13 @@ pub struct Rect {
     pub h: f32,
 }
 
+impl Rect {
+    /// Whether point `(x, y)` is in the box, edges included.
+    pub fn contains(&self, (x, y): (f32, f32)) -> bool {
+        x >= self.x && x <= self.x + self.w && y >= self.y && y <= self.y + self.h
+    }
+}
+
 /// A folder-shaped window.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Win {

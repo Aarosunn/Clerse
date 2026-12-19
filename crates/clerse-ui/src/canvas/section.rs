@@ -46,7 +46,7 @@ pub const VIEWS_FOLDED_H: f64 = TAB + 22.;
 /// A section folded to its tab is this tall (`SFOLD_H`).
 pub const FOLDED_H: f64 = 56.;
 /// A held tile or chat starts moving after the pointer travelled this far (screen px).
-pub const DRAG_SLOP: f32 = 6.;
+pub const TILE_DRAG_SLOP: f32 = 6.;
 /// A section alone with its chat is at least this tall inside (`tMin`).
 const INNER_MIN_H: f64 = 250.;
 /// Default width for a Views window beside a chat, and the chat's part when the section is first

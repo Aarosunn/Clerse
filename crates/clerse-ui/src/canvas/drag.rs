@@ -23,11 +23,11 @@
 //! (`Workbench::drag_window`).
 
 use clerse_protocol::{Call, NodeId, SectionLayout, SectionTile, SplitDir};
-use clerse_theme::components::{HitZone, SectionHit};
+use clerse_theme::components::{HitZone, SectionHit, drag_ghost};
 use clerse_theme::tokens::SECTION_TAB;
 use gpui::{
-    Context, CursorStyle, IntoElement, MouseDownEvent, ParentElement, Pixels, Point, Styled,
-    Window, canvas, div, px,
+    AnyElement, Context, CursorStyle, Div, IntoElement, MouseDownEvent, ParentElement, Pixels,
+    Point, Styled, Window, canvas, div, px,
 };
 
 use crate::app::chrome;
@@ -96,7 +96,7 @@ pub struct WithinHold {
     pub from: Point<Pixels>,
     /// The pointer now (screen px): the Views window's blob follows it.
     pub to: Point<Pixels>,
-    /// True once the pointer travelled [`section::DRAG_SLOP`] screen px.
+    /// True once the pointer travelled [`section::TILE_DRAG_SLOP`] screen px.
     pub moved: bool,
     /// The layout a release now gives; `None`: it changes nothing.
     pub drop: Option<SectionLayout>,
@@ -232,6 +232,16 @@ pub fn movable(w: &Win) -> bool {
     w.kind == WinKind::Thread && w.id != crate::derive::EMPTY_WIN && !w.folded
 }
 
+/// `ghost`, the blob a drag carries, 12 px right of and below the pointer at `at`.
+pub(crate) fn at_pointer(at: Point<Pixels>, ghost: Div) -> AnyElement {
+    div()
+        .absolute()
+        .left(at.x + px(12.))
+        .top(at.y + px(12.))
+        .child(ghost)
+        .into_any_element()
+}
+
 /// An empty element that, while drawn, sets the cursor of the whole window to `style` (over
 /// any element's own), so a held drag keeps its cursor wherever the pointer goes.
 pub fn hold_cursor(style: CursorStyle) -> impl IntoElement {
@@ -353,8 +363,8 @@ impl Workbench {
     }
 
     /// The blob that follows the pointer while the Views window is dragged by its tab (UX
-    /// `.vghost.note` holding the tab's label), 12 px right of and below the pointer.
-    pub(crate) fn views_ghost(&self) -> Option<gpui::AnyElement> {
+    /// `.vghost.note` holding the tab's label).
+    pub(crate) fn views_ghost(&self) -> Option<AnyElement> {
         let Some(Hold::Within(h)) = &self.win_hold else {
             return None;
         };
@@ -366,14 +376,7 @@ impl Workbench {
             .filter_map(|s| s.tiled.as_ref()?.views.as_ref())
             .find(|v| v.chat == chat)?
             .label();
-        Some(
-            div()
-                .absolute()
-                .left(h.to.x + px(12.))
-                .top(h.to.y + px(12.))
-                .child(clerse_theme::components::version_ghost(&label, true, false))
-                .into_any_element(),
-        )
+        Some(at_pointer(h.to, drag_ghost(&label, true, false)))
     }
 
     fn hold_within(&mut self, pressed: Drawn, what: Moving, from: Point<Pixels>) {
@@ -541,7 +544,7 @@ impl Workbench {
             Some(Hold::Within(h)) => {
                 let d = to - h.from;
                 let d = (f32::from(d.x), f32::from(d.y));
-                if !h.moved && d.0.hypot(d.1) < section::DRAG_SLOP {
+                if !h.moved && d.0.hypot(d.1) < section::TILE_DRAG_SLOP {
                     return;
                 }
                 h.moved = true;

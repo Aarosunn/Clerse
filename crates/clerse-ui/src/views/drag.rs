@@ -16,7 +16,7 @@ use crate::viewer::{self, place};
 
 /// Screen px a card must travel before its release counts as a drop (a press that does not move
 /// is a click).
-pub const DRAG_SLOP: f32 = 5.;
+pub const CARD_DRAG_SLOP: f32 = 5.;
 
 impl Workbench {
     /// A press on a window's header: it follows the pointer; a card remembers where it was
@@ -73,7 +73,7 @@ impl Workbench {
         let Some(g) = grab.filter(|g| viewer::view_of_win(id) == Some(g.view)) else {
             return;
         };
-        if (x - g.from.x).hypot(y - g.from.y) * zoom < DRAG_SLOP {
+        if (x - g.from.x).hypot(y - g.from.y) * zoom < CARD_DRAG_SLOP {
             return;
         }
         let Some(v) = l.model.views.iter().find(|v| v.id == g.view) else {

@@ -1,6 +1,7 @@
-//! The blob that follows the pointer while a version of a message or a reply is pulled out of
-//! its window (UX `.vghost`): a small window-shaped box holding the first words of what is
-//! dragged. Dimmed while the pointer is over the window it came from (a release there cancels).
+//! The blob that follows the pointer while something is dragged out of its place (UX `.vghost`):
+//! a version of a message, a reply, or the Views window by its tab. A small window-shaped box
+//! holding the first words of what is dragged, dimmed while the pointer is over the window it
+//! came from (a release there cancels).
 
 use gpui::{Div, ParentElement, Styled, div};
 
@@ -15,7 +16,7 @@ pub const GHOST_CHARS: usize = 120;
 
 /// The blob for `text`. `note`: a reply on its way to a note View (the text fills the box and
 /// there is no composer bar). `dim`: over the window it came from.
-pub fn version_ghost(text: &str, note: bool, dim: bool) -> Div {
+pub fn drag_ghost(text: &str, note: bool, dim: bool) -> Div {
     let words: String = text.trim().chars().take(GHOST_CHARS).collect();
     let tab = div()
         .absolute()
