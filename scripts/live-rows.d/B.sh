@@ -8,7 +8,7 @@
 #   main   the session's data dir (the earlier rows' chat, branches and Views)
 #   pw     one project, one chat with one finished turn (the contract rows)
 #   cw     one project, a bare New chat window (the camera rows)
-#   tw     one project, a chat with a finished turn and one branch tile (section rows)
+#   sw     one project, one chat with a finished turn (section rows)
 #   hw     one project with a chat, a finished turn and a pending permission card (Hub, Settings rows)
 #   ew     no project at all (the empty Hub, the splash)
 # Rows that touch the daemon only (the P lane) say so in their note: there is no window gesture to drive; their
@@ -46,14 +46,10 @@ b_register() { B_IDS+="$* "; }
 b_open_canvas() {
   pointer_start >/dev/null 2>&1 || true
   pointer_click 340 262; sleep 1.2; pointer_click 340 262
-  # The Hub dissolves into the canvas one frame per input under headless sway: wiggle until the chat's head shows.
   b_canvas_settled || echo "live-rows B: the canvas did not open from the Hub" >&2
 }
-b_canvas_settled() {
-  local i
-  for i in $(seq 20); do b_wiggle; sleep 0.3; live_canvas_ready && { for i in 1 2 3 4 5 6 7 8 9 10; do b_wiggle; sleep 0.4; done; return 0; }; done
-  return 1
-}
+# b_canvas_settled: the chat's head stands at its fresh place and the dissolve from the Hub has ended.
+b_canvas_settled() { until_ok 8 live_canvas_ready && live_still; }
 
 # b_answer_cards: allow every pending permission card over the socket; true once no turn streams.
 b_settle_turns() {
@@ -418,6 +414,12 @@ hub_up() { screen_has Collections "$H_SIDE"; }
 b_wiggle() { pointer_move 700 700 >/dev/null 2>&1; pointer_move 720 700 >/dev/null 2>&1; }
 b_has() { b_wiggle; sleep 0.2; screen_has "$@"; }
 wait_text() { until_ok "$1" b_has "$2" "${3:-}"; }
+# toast_says <text>: a shot taken at once (a toast stays 3.2 s, reading it takes longer) holds the text.
+H_TOAST=360x46+620+894 # centred, 62 px up
+toast_says() {
+  capture "$live_work/toast.png" || return 1
+  ocr "$live_work/toast.png" "$H_TOAST" | tr -s ' \n' ' ' | grep -qiF -- "$1"
+}
 # hclick <x> <y> <check...>: click until the check passes (a press right after a `keys` run is now and then lost).
 hclick() { local x=$1 y=$2; shift 2; gesture_until "$@" -- pc "$x" "$y" 0.6; }
 
@@ -431,15 +433,15 @@ b_hw() {
     for n in alpha beta gamma; do mkdir -p "$live_work/canvas-$n"; q project.add "{\"path\":\"$live_work/canvas-$n\"}" >/dev/null; done
     B_ROOT=$(q branch.create '{"project_id":1}' | jq .id)
     b_turn "$B_ROOT" hello >/dev/null || { fail "the hub world's first turn did not settle"; return 1; }
-    # The Hub reads the canvas list when it connects: canvases another client added meanwhile show after a relaunch.
-    live_stop_ui; live_launch_ui || return 1; sleep 1.5
   fi
-  # back on the Hub's Recent list with nothing open: relaunch when the app is elsewhere
-  # A fresh app starts on the Hub: the previous row may have left a canvas, a sheet or a half-drawn dissolve.
+  local id
+  for id in $(q project.list '{}' | jq '.[] | select(.state == "archived") | .id'); do # what an earlier row archived
+    q project.update "{\"project_id\":$id,\"state\":\"active\"}" >/dev/null
+  done
+  # A fresh app starts on the Hub: the previous row may have left a canvas or a sheet. It also reads the canvas
+  # list when it connects, and the daemon sends no event for a canvas another client adds.
   live_stop_ui; live_launch_ui || return 1; sleep 1
-  # The Hub and the canvas dissolve into each other one frame per input: settle before trusting the text.
-  local i
-  for i in 1 2 3 4 5 6 7 8; do b_wiggle; sleep 0.4; done
+  live_still || { fail "the Hub never stood still"; return 1; }
   wait_text 6 Collections "$H_SIDE" || { fail "the Hub is not up: $(screen_text)"; return 1; }
   keys -k Escape -s 300
 }
@@ -451,8 +453,7 @@ row_S8() { # no canvas: the Hub says so; Canvas row says "No canvas yet: + New a
   b_ew || return 1
   screen_has "No canvases yet" "$H_EMPTY" || { fail "the empty Recent list does not say \"No canvases yet\": $(screen_text)"; return 1; }
   screen_has "Open a folder to start" "$H_EMPTY" || { fail "the hint line is missing: $(screen_text)"; return 1; }
-  pc 77 929 0.3 # the sidebar's Canvas row: a toast says there is none
-  b_has "No canvas yet" "1600x1000+0+0" || b_has "No canvas yet" "900x200+240+800" || { fail "the Canvas row said nothing: $(screen_text)"; return 1; }
+  hclick 77 929 toast_says "No canvas yet" || { fail "the Canvas row said nothing: $(ocr "$live_work/toast.png" "$H_TOAST")"; return 1; }
   row_msg="empty Hub: \"No canvases yet / Open a folder to start your first chat\"; the Canvas row says \"No canvas yet\""
 }
 row_S19() { # the four empty states
@@ -467,6 +468,7 @@ row_S19() { # the four empty states
 # b_launch_splash: the app started WITHOUT the key that skips the splash (live_launch_ui sends it).
 b_launch_splash() {
   live_stop_ui
+  live_resident_keyboard || return 1
   : >"$live_work/ui.pid"
   cat >"$live_work/launch-splash.sh" <<EOS
 #!/usr/bin/env bash
@@ -541,7 +543,9 @@ row_S17() { # click selects, click again opens the canvas
   [ "$(ae "$a" "$b")" -gt 200 ] || { fail "the first click changed nothing ($(ae "$a" "$b") px)"; return 1; }
   hub_up || { fail "the first click already left the Hub"; return 1; }
   pc 340 $H_FIRST_ROW_Y 1.5
-  b_canvas_settled || { fail "the second click did not open the canvas (head not drawn)"; return 1; }
+  live_still
+  hub_up && { fail "the second click left the Hub up"; return 1; }
+  screen_has "canvas-" "500x50+573+12" || { fail "no canvas crumb after the second click: $(screen_text 500x50+573+12)"; return 1; }
   row_msg="one click selected the row (screen changed, Hub stays), the second opened the canvas"
   keys -k Tab -s 600 # back to the Hub for the next rows
 }
@@ -563,7 +567,7 @@ row_S18() { # / filters the list by name
 proj_state() { q project.list '{}' | jq -r ".[] | select(.id == $1) | .state // \"active\""; }
 row_S20() { # space marks, v a range, x cuts, Esc clears
   b_hw || return 1
-  keys -k Escape -s 200 j -s 200 space -s 400; sleep 0.8
+  keys -k Escape -s 200 j -s 200 -k space -s 400; sleep 0.8
   wait_text 3 "marked" "$H_FOOT" || { fail "space marked nothing: footer $(screen_text "$H_FOOT")"; return 1; }
   keys v -s 300 j -s 300 -k space -s 300; sleep 0.5
   keys x -s 300; sleep 0.8
@@ -575,7 +579,7 @@ row_S20() { # space marks, v a range, x cuts, Esc clears
 }
 row_S21() { # d d archives the cursor's canvas (a running chat refuses)
   b_hw || return 1
-  keys -k Escape -s 300 j j -s 300 space -s 300 d -s 200 d; sleep 1.5
+  keys -k Escape -s 300 j j -s 300 -k space -s 300 d -s 200 d; sleep 1.5
   local n
   n=$(q project.list '{}' | jq '[.[] | select(.state == "archived")] | length')
   [ "$n" -ge 1 ] || { fail "d d archived nothing; states: $(q project.list '{}' | jq -c '[.[] | .state]')"; return 1; }
@@ -583,7 +587,7 @@ row_S21() { # d d archives the cursor's canvas (a running chat refuses)
 }
 row_S22() { # u in the Hub takes the archive back
   b_hw || return 1
-  keys -k Escape -s 300 j j -s 300 space -s 300 d -s 200 d; sleep 1.5
+  keys -k Escape -s 300 j j -s 300 -k space -s 300 d -s 200 d; sleep 1.5
   [ "$(q project.list '{}' | jq '[.[] | select(.state == "archived")] | length')" -ge 1 ] || { fail "d d archived nothing, so there is nothing for u to take back"; return 1; }
   keys u; sleep 1.5
   [ "$(q project.list '{}' | jq '[.[] | select(.state == "archived")] | length')" = 0 ] || { fail "u did not restore: $(q project.list '{}' | jq -c '[.[] | .state]')"; return 1; }
@@ -593,7 +597,7 @@ row_S23() { # on a collection: < < / > > reorder, d d deletes (canvases go to In
   b_hw || return 1
   q collection.add '{"name":"Alpha"}' >/dev/null; q collection.add '{"name":"Beta"}' >/dev/null
   sleep 1
-  keys -M ctrl h -m ctrl -s 300 j j j -s 300 -k Return; sleep 1   # Recent, Archive, Inbox, Alpha
+  keys -M ctrl h -m ctrl -s 300 j j j -s 300; sleep 0.5 # Recent, Archive, Inbox, Alpha; no Enter: it hands the keys back to the list
   keys -k greater -s 200 -k greater; sleep 1.2
   [ "$(q collection.list '{}' | jq -c '[.[].name]')" = '["Inbox","Beta","Alpha"]' ] || { fail "> > did not move Alpha down: $(q collection.list '{}' | jq -c '[.[].name]')"; return 1; }
   keys -k less -s 200 -k less; sleep 1.2
@@ -625,7 +629,7 @@ B_CAM='{"project_id":1,"layout":{"camera":{"x":-102.4444580078125,"y":-11.333333
 b_cw() {
   b_world cw || return 1
   pointer_start >/dev/null 2>&1 || true
-  if ! projects_are 1; then live_add_project || return 1; return 0; fi
+  projects_are 1 || live_add_project || return 1
   if [ "${1:-}" = fresh ] || hub_up; then
     q canvas.set "$B_CAM" >/dev/null
     live_stop_ui; live_launch_ui || return 1; sleep 1
@@ -674,7 +678,11 @@ im = Image.open(sys.argv[1]).convert("L")
 w = [sum(im.getpixel((x, y)) for y in range(200, 700, 1)) / 500 for x in range(90, 400)]
 m = sum(w) / len(w)
 v = [a - m for a in w]
-best, lag = max((sum(v[i] * v[i + L] for i in range(len(v) - L)), L) for L in range(10, 60))
+c = {L: sum(v[i] * v[i + L] for i in range(len(v) - L)) / (len(v) - L) for L in range(10, 60)}
+# 21.6 px falls between two whole lags, so twice it (43.2) can score higher: take the first lag near the best.
+top = max(c.values())
+first = next(L for L in sorted(c) if c[L] > 0.6 * top)
+lag = max(range(first, first + 3), key=c.get)
 spread = max(w) - min(w)
 print(lag, round(spread, 2))
 PY
@@ -684,7 +692,16 @@ PY
   row_msg="dot columns repeat every $lag px (24 x 0.9 = 21.6), contrast $spread levels (autocorrelation of the bare canvas strip)"
 }
 row_C7() { # the pointer leaves a dot stream that fades in about 0.7 s
+  b_cw || return 1
+  local LIVE_NO_MOTION= # no dot stream with motion off: this row's app runs with it
   b_cw fresh || return 1
+  row_C7_trail
+  local rc=$?
+  LIVE_NO_MOTION=1
+  live_stop_ui; live_launch_ui && b_open_canvas
+  return $rc
+}
+row_C7_trail() {
   pointer_move 150 800; sleep 3
   local a b c
   a=$(snap c7-rest)
@@ -714,10 +731,8 @@ row_C12() { # the Map starts folded to a tab; the tab opens it
   b_cw fresh || return 1
   local a b
   capture "$live_work/c12.png"
-  # the tab is drawn in the bottom right corner (nothing else is): its patch differs from a bare patch of canvas
-  magick "$live_work/c12.png" -crop 120x44+1486+943 +repage "$live_work/c12-tab.png"
-  magick "$live_work/c12.png" -crop 120x44+1286+843 +repage "$live_work/c12-bare.png"
-  [ "$(ae "$live_work/c12-tab.png" "$live_work/c12-bare.png")" -gt 150 ] || { fail "nothing drawn at the Map tab spot (1486,943)"; return 1; }
+  # the tab's fill is lighter than the bare canvas (its corner of the screen holds nothing else)
+  [ "$(magick "$live_work/c12.png" -format '%[fx:(p{1550,950}.r - p{1300,850}.r) * 255 > 8 ? 1 : 0]' info:)" = 1 ] || { fail "nothing drawn at the Map tab spot (1550,950)"; return 1; }
   a=$(snap c12-a)
   pc 1543 965 0.8
   b=$(snap c12-b)
@@ -730,9 +745,9 @@ row_C13() { # a press on the map pans the canvas
   pc 1543 965 1
   local c0 c1
   c0=$(cvs | jq -c '.camera')
-  pc 1360 815 1.5; sleep 1.5
+  pc 1390 910 1.5; sleep 1.5 # inside the open map (1332-1582 x 840-988), left of its middle
   c1=$(cvs | jq -c '.camera')
-  [ "$c0" != "$c1" ] || { pc 1360 815 1.5; sleep 1.5; c1=$(cvs | jq -c '.camera'); }
+  [ "$c0" != "$c1" ] || { pc 1390 910 1.5; sleep 1.5; c1=$(cvs | jq -c '.camera'); }
   [ "$c0" != "$c1" ] || { fail "a press on the open map left the camera at $c0"; return 1; }
   row_msg="camera $c0 -> $c1 after a press on the map"
 }
@@ -754,20 +769,38 @@ PY
   [ "$w" -ge 795 ] && [ "$w" -le 804 ] || { fail "the chat's section is $w px wide on a 1600x1000 output; (860 + 28) x 0.9 = 799 expected"; return 1; }
   row_msg="section outline $w px wide ((860 + 28) x 0.9 = 799); height not measured"
 }
+# b_sw: a canvas holding one real chat (a finished turn) at the fresh layout, for the rows that arrange a section.
+# Not world cw: the New chat window of an empty project has no node, so the app stores no section for it
+# (canvas/drag.rs `hold_section`) and a drag on its tab row pans the canvas.
+b_sw() {
+  b_world sw || return 1
+  pointer_start >/dev/null 2>&1 || true
+  if ! projects_are 1; then
+    live_add_project || return 1
+    B_ROOT=$(q branch.create '{"project_id":1}' | jq .id)
+    b_turn "$B_ROOT" hello >/dev/null || { fail "the section world's first turn did not settle"; return 1; }
+  fi
+  q canvas.set "$B_CAM" >/dev/null
+  live_stop_ui; live_launch_ui || return 1; sleep 1
+  b_open_canvas
+}
 # the section rows: the chat's tab row, its corner, the arrows and the section's `-`, at the fresh layout
+sections_not() { [ "$(cvs | jq -c '[.sections[]? | [.x,.y]]')" != "$1" ]; }
 row_C18() { # drag the chat's tab row: the section is saved at the new place
-  b_cw fresh || return 1
+  b_sw || return 1
   local a b
   a=$(cvs | jq -c '[.sections[]? | [.x,.y]]')
-  gesture_until sec_saved -- pointer_drag 700 97 600 157
+  gesture_until sec_saved -- pointer_drag 700 133 600 193 # its tab row (the strip above, right of the title, is bare canvas)
   sleep 1
   b=$(cvs | jq -c '[.sections[]? | [.x,.y]]')
   [ "$b" != "[]" ] && [ "$a" != "$b" ] || { fail "no moved section saved (was $a, now $b) after 3 head drags"; return 1; }
-  S_MOVED=$b
-  row_msg="section $a -> $b"
+  gesture_until sections_not "$b" -- pointer_drag 380 157 430 137 # the section's title
+  S_MOVED=$(cvs | jq -c '[.sections[]? | [.x,.y]]')
+  [ "$S_MOVED" != "$b" ] || { fail "a drag on the section's title saved no move ($b)"; return 1; }
+  row_msg="section $a -> $b by the chat's tab row, -> $S_MOVED by its title"
 }
 row_C11() { # u puts the chat back, ctrl+r moves it again
-  b_cw || return 1
+  [ "$B_WORLD" = sw ] && [ -n "${S_MOVED:-}" ] || row_C18 || return 1 # the move to undo
   local a
   keys -k Escape -s 300 u; sleep 1.5
   a=$(cvs | jq -c '[.sections[]? | [.x,.y]]')
@@ -777,7 +810,7 @@ row_C11() { # u puts the chat back, ctrl+r moves it again
   row_msg="u took the move back, ctrl+r did it again"
 }
 row_C19() { # the corner handle resizes the chat
-  b_cw fresh || return 1
+  b_sw || return 1
   local a b
   a=$(cvs | jq -c '[.sections[]?][0] | [.w,.h]')
   gesture_until sec_saved -- pointer_drag 1222 931 1300 960
@@ -786,17 +819,17 @@ row_C19() { # the corner handle resizes the chat
   row_msg="section size $a -> $b"
 }
 row_C20() { # expand fills the screen; the same button restores
-  b_cw fresh || return 1
+  b_sw || return 1
   local a b c i
   a=$(snap c20-a)
-  for i in 1 2 3; do pc 1197 133 1.5; b=$(snap c20-b); [ "$(ae "$a" "$b")" -gt 3000 ] && break; done
+  for i in 1 2 3; do pc 1197 133 1.5; live_still; b=$(snap c20-b); [ "$(ae "$a" "$b")" -gt 3000 ] && break; done
   [ "$(ae "$a" "$b")" -gt 3000 ] || { fail "three presses on the expand arrows changed $(ae "$a" "$b") px"; return 1; }
-  for i in 1 2 3; do pc 1543 80 1.5; c=$(snap c20-c); [ "$(ae "$a" "$c")" -lt 3000 ] && break; done
+  for i in 1 2 3; do pc 1563 81 1.5; live_still; c=$(snap c20-c); [ "$(ae "$a" "$c")" -lt 3000 ] && break; done
   [ "$(ae "$a" "$c")" -lt 3000 ] || { fail "the arrows did not restore the canvas ($(ae "$a" "$c") px differ)"; return 1; }
   row_msg="expand changed $(ae "$a" "$b" || true) px, the same button put it back ($(ae "$a" "$c" || true) px apart)"
 }
 row_C32() { # the section's - folds it to its tab (saved); again opens it
-  b_cw fresh || return 1
+  b_sw || return 1
   local i
   for i in 1 2 3; do pc 1198 97 1.2; [ "$(cvs | jq '[.sections[]?][0].folded')" = true ] && break; done
   [ "$(cvs | jq '[.sections[]?][0].folded')" = true ] || { fail "the section was not stored folded: $(cvs | jq -c '.sections')"; return 1; }
@@ -818,8 +851,10 @@ b_card() {
   until_ok 15 pending_is 1 || return 1
   B_RID=$(q events.subscribe '{"project_id":1}' | jq -r '.[0].request_id')
 }
-b_open_waiting() { hclick 77 885 b_has "allow once"; }
-b_open_settings() { hclick 1566 32 b_has "Perm" "880x700+480+80" && sleep 0.5; }
+# Where the sheets stand over the Hub: the dimmed Hub beside a sheet spoils the OCR of a whole shot.
+W_SHEET=800x500+400+72 W_EMPTY=400x50+600+152 SET_NAV=236x200+240+90 SET_PAGE=880x800+478+88 SET_CARD=200x250+520+172 SET_KEYS=700x550+450+430 COST_HEAD=300x36+514+786
+b_open_waiting() { hclick 77 885 b_has "allow once" "$W_SHEET"; }
+b_open_settings() { hclick 1566 32 b_has "Permissions" "$SET_NAV" && sleep 0.5; }
 b_close_sheet() { keys -k Escape -s 300; keys -k Escape -s 300; }
 row_S2() { # the Waiting badge shows with a pending request and is gone at 0
   b_hw || return 1
@@ -839,9 +874,9 @@ row_S2() { # the Waiting badge shows with a pending request and is gone at 0
 row_S27() { # Waiting lists the request with its tool and canvas
   b_hw || return 1
   b_card || { fail "no pending card"; return 1; }
-  b_open_waiting || { fail "Waiting did not open: $(screen_text)"; return 1; }
+  b_open_waiting || { fail "Waiting did not open: $(screen_text "$W_SHEET")"; return 1; }
   sleep 1
-  screen_has "Write" || { fail "the request's tool (Write) is not on screen: $(screen_text)"; return 1; }
+  screen_has "Write" "$W_SHEET" || { fail "the request's tool (Write) is not on screen: $(screen_text "$W_SHEET")"; return 1; }
   row_msg="Waiting sheet shows the pending Write request (OCR)"
   live_shot rows/S27-sheet.png
 }
@@ -873,14 +908,14 @@ row_S30() { # an answered row leaves; the empty sheet says Nothing waiting
   until_ok 10 pending_is 0 || { fail "y did not answer"; return 1; }
   b_settle_turns >/dev/null
   sleep 1.5
-  screen_has "Nothing waiting" "1000x500+240+150" || { keys -k Escape -s 300; hclick 77 885 b_has "Nothing waiting" "1000x500+240+150"; } || { fail "no 'Nothing waiting' after the answer: $(screen_text)"; return 1; }
+  screen_has "Nothing waiting" "$W_EMPTY" || { keys -k Escape -s 300; hclick 77 885 b_has "Nothing waiting" "$W_EMPTY"; } || { fail "no 'Nothing waiting' after the answer: $(screen_text "$W_EMPTY")"; return 1; }
   row_msg="after y the request left; the Waiting sheet (open or reopened) says Nothing waiting (OCR)"
 }
 row_S32() { # Settings, Daemon page: Status, Canvases and chats, Socket, Data
   b_hw || return 1
   b_open_settings || return 1
   local t
-  t=$(screen_text)
+  t=$(screen_text "$SET_CARD")
   for w in Status "Canvases and chats" Socket Data; do grep -qi "$w" <<<"$t" || { fail "Daemon page lacks \"$w\": $t"; return 1; }; done
   row_msg="Daemon page shows Status, Canvases and chats, Socket, Data (OCR)"
 }
@@ -926,17 +961,18 @@ row_S35() { # Usage page: with no plan report the empty text shows
   b_hw || return 1
   b_open_settings || return 1
   settings_to 2
-  wait_text 4 "No report yet" || { fail "Usage page: $(screen_text)"; return 1; }
+  wait_text 4 "No report yet" "$SET_PAGE" || { fail "Usage page: $(screen_text "$SET_PAGE")"; return 1; }
   row_msg="Usage page says \"No report yet\" with no rate-limit report from the fake (OCR); bars and fold not driven"
 }
 row_S36() { # Cost page: 30-day total
   b_hw || return 1
   b_open_settings || return 1
   settings_to 3
-  local t
-  t=$(screen_text)
-  grep -qi "30" <<<"$t" && grep -qi "cost" <<<"$t" || { fail "Cost page: $t"; return 1; }
-  row_msg="Cost page open with its 30 day text (OCR: $t)"
+  local from t
+  from=$(date -d '29 days ago' '+%b %-d') # 30 days with today
+  t=$(screen_text 500x80+500+110)
+  grep -qi "cost" <<<"$t" && grep -qF "$from" <<<"$t" || { fail "Cost page: no Cost title with a range from $from: $t"; return 1; }
+  row_msg="Cost page open with its 30 day range from $from (OCR: $t)"
 }
 row_S37() { # c cycles Where it went: Canvas, Section, Model
   b_hw || return 1
@@ -946,28 +982,16 @@ row_S37() { # c cycles Where it went: Canvas, Section, Model
   a=$(snap s37-a)
   keys c -s 400; sleep 1; b=$(snap s37-b)
   [ "$(ae "$a" "$b")" -gt 50 ] || { fail "c changed nothing on the Cost page ($(ae "$a" "$b") px)"; return 1; }
-  screen_has "Section" || { fail "after c the grouping is not Section: $(screen_text)"; return 1; }
+  screen_has "Section" "$COST_HEAD" || { fail "after c the grouping is not Section: $(screen_text "$COST_HEAD")"; return 1; }
   keys c -s 400; sleep 1
-  screen_has "Model" || { fail "after a second c the grouping is not Model: $(screen_text)"; return 1; }
+  screen_has "Model" "$COST_HEAD" || { fail "after a second c the grouping is not Model: $(screen_text "$COST_HEAD")"; return 1; }
   row_msg="c took Where it went from Canvas to Section to Model (OCR)"
 }
 row_S38() { # Settings ?
   b_hw || return 1
   b_open_settings || return 1
   keys '?' -s 500; sleep 1
-  screen_has "Keys" || { fail "no keys sheet over Settings: $(screen_text)"; return 1; }
-  screen_has "Pick a section" || screen_has "Sections" || { fail "the keys sheet lacks the Settings rows: $(screen_text)"; return 1; }
+  screen_has "Keys" "$SET_KEYS" || { fail "no keys sheet over Settings: $(screen_text "$SET_KEYS")"; return 1; }
+  screen_has "Pick a section" "$SET_KEYS" || { fail "the keys sheet lacks the Settings rows: $(screen_text "$SET_KEYS")"; return 1; }
   row_msg="? over Settings shows the Settings keys sheet (OCR)"
-}
-
-# ---------------------------------------------------------------- steps that were written and run but are not reliable headless
-# The Hub / canvas dissolve is drawn one frame per input: grim often captured it half-faded (the shots show ghost
-# text of the other screen), and a relaunched app came back on the canvas instead of the Hub. A FAIL read off such a
-# screen says nothing about the app, so these rows are NOT-AUTOMATED unless LIVE_INCLUDE_UNRELIABLE=1 (they then run).
-rowgate_B() {
-  local stale="the screen read was a half-faded Hub/canvas dissolve or the wrong screen (stale frames under headless sway; shots in the proof runs show ghost text)"
-  case $1 in
-    C3|C7|C12|C13|C14|C20|S2|S8|S17|S20|S21|S22|S23|S30|S32|S34|S35|S36|S37|S38) echo "$stale" ;;
-    *) return 1 ;;
-  esac
 }
