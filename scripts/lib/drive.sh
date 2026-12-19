@@ -31,8 +31,9 @@ capture() {
 # keys <wtype args>: type into the focused window; returns when wtype has finished. Each wtype
 # run brings a new virtual keyboard and keymap, and the first key or two after it are dropped
 # while the client switches keymaps (seen in the UI log: the Shift and the next key never
-# arrive), so two bare Shifts go first. Not while a pointer button is held: the keyboard coming
-# and going changes the seat, gpui gets a fresh pointer and forgets the held button.
+# arrive), so two bare Shifts go first; a last pause keeps the keyboard until the client has the
+# final key (the key before wtype exits and its keyboard goes was now and then lost). Not while a
+# pointer button is held: the keyboard coming and going changes the seat, gpui gets a fresh pointer and forgets the held button.
 # The wait is capped at 10 s plus the args' `-s` pauses plus 0.1 s per character of the args
 # (wtype itself takes 30 ms a key), so a long sequence gets the time it needs; past the cap the
 # helper fails rather than shoot a half-typed state.
@@ -45,7 +46,7 @@ keys() {
   done
   tries=$((100 + pause_ms / 100 + ${#all}))
   rm -f "$drive_dir/keys.done" || return
-  swaymsg -q exec "wtype -d 30 -k Shift_L -s 300 -k Shift_L -s 300 $all && touch $drive_dir/keys.done" || return
+  swaymsg -q exec "wtype -d 30 -k Shift_L -s 300 -k Shift_L -s 300 $all -s 300 && touch $drive_dir/keys.done" || return
   drive_wait "$drive_dir/keys.done" "$tries" ||
     { echo "drive: wtype did not finish in $((tries / 10)) s: $all" >&2; return 1; }
 }

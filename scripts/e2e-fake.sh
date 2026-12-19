@@ -1,26 +1,24 @@
 #!/usr/bin/env bash
 # End-to-end run of the UI against the real daemon driving clerse-fake-claude (no quota):
-#   add project -> prompt -> permission card -> y -> the mode pill cycles -> `/` opens the
-#   composer's list, /plan runs and runs again -> b -> second prompt in a new window (saved
-#   at the chat's bottom-right corner)
-#   -> kill and restart the daemon -> the tree comes back -> o opens a View of the reply's
-#   tool row -> the pointer drags the View by its head (its spot is saved), then nudges it (the
-#   spot moves by the pointer's move) -> a prompt whose turn builds a plan from the task tools
-#   (plan card) -> B asks a btw -> btw -> branch -> chat close / reopen -> the pointer resizes
-#   the branch by its corner handle (its size is saved), nudges it, then double-clicks the handle
-#   (the default size comes back where it stands) -> the pointer drags the branch by its head
-#   (its new spot is saved as one undo step) -> u puts it back -> the pointer pans the canvas and
-#   drags the chat by its head (its branches and View move with it, all saved in one undo step),
-#   nudges it -> u, u put the whole section back -> a second chat dropped onto the first pushes
-#   it, u undoes -> the Section button hides and shows the frames -> chat 2's arrows expand it
-#   to full screen and its arrows again put it back -> in chat 2 a message, /clear (the window epoch moves, the
-#   divider shows), another message starts a fresh session without --resume -> `@` + letters of a
-#   project file lists it, Enter picks it, the message is stored with its @path -> the composer's `+`
-#   menu makes a note View -> Tidy tiles it beside chat 2, u puts it back -> the pointer on chat 2's
-#   last message retries it (a new attempt, the pill 2/2, no new window), the pill's ‹ shows the
-#   first attempt again (the final state).
+#   add project -> prompt typed in the composer, Enter sends -> permission card -> y -> the mode pill
+#   cycles -> `/` opens the composer's list, /plan runs and runs again -> b opens a branch draft, a
+#   second prompt makes the branch a tile in the chat's section -> the pointer drags the gutter between
+#   chat and branch (the saved section keeps the chat's width) -> kill and restart the daemon -> the
+#   tree and the section come back -> o opens a View in the section's Views window -> the Views tab is
+#   dropped on a branch's edge (one undo step) -> a prompt whose turn builds a plan from the task tools
+#   (plan card) -> B asks a btw -> btw -> branch -> chat close / reopen -> the gutter between two branch
+#   tiles, a branch tile's head, the chat's folder tab (flips the section) and the section's title are
+#   dragged, each saved and undone by `u` -> the section's `-` folds it and again opens it -> a branch's
+#   `-` docks it on its message's version switcher, `u` opens it again -> a second chat dropped onto
+#   the first pushes it, u undoes -> chat 2's arrows expand it to full screen and its arrows again put
+#   it back -> in chat 2 a message, /clear (the window epoch moves, the divider shows), another message
+#   starts a fresh session without --resume -> `@` + letters of a project file lists it, Enter picks it,
+#   the message is stored with its @path -> the composer's `+` menu makes a note View -> the description
+#   row is written by the owner and by Claude -> a subagent strip -> the pointer on chat 2's last message
+#   retries it (a new attempt, the pill 2/2, no new window), the pill's ‹ shows the first attempt again ->
+#   a reply is hidden from its hover row -> the rail's Add drawer opens a Views window (the final state).
 # The pointer is a virtual device on the headless seat (scripts/lib/drive.sh, as in shot.sh);
-# its coordinates are the View's spot in the `view` shot. Two other mouse-only actions (a chat's
+# its coordinates are spots in the shots (the zoom is 46 % for the section steps, 80 % in full screen). Two other mouse-only actions (a chat's
 # x, the btw's "Turn into branch") still make their daemon calls over the socket and the shots
 # show the UI following the events; those clicks are covered by the gpui tests in
 # crates/clerse-ui/src/app/workbench/tests/windows.rs (the x) and crates/clerse-ui/src/popups/radial.rs
@@ -129,8 +127,29 @@ until_ok() {
   "$@"
 }
 
+park() { pointer_move 4 500; }                    # the page margin left of the rail: nothing hovers there
+# A camera glide lands late and unevenly under headless sway (a fixed sleep was not always enough, so the
+# next click hit where things were still moving): wait until two captures 0.4 s apart are the same, i.e.
+# the camera has landed, before using what it moved to.
+canvas_still() {
+  capture "$work/exp-a.png"; sleep 0.4; capture "$work/exp-b.png"
+  [ "$(sha256sum <"$work/exp-a.png")" = "$(sha256sum <"$work/exp-b.png")" ]
+}
+# canvas_differs <png>: the screen is not the capture in <png> any more (something drew or moved).
+canvas_differs() {
+  capture "$work/differs.png"
+  [ "$(sha256sum <"$work/differs.png")" != "$(sha256sum <"$1")" ]
+}
 keys -M ctrl n -m ctrl -s 600 -k Return          # add the project (field prefilled with the cwd)
 until_ok 5 projects_are 1 || fail "project was not added"
+# The daemon has the project as soon as it answers, but the UI then loads it and draws its "New chat"
+# window: a key before that finds no window (typed `hello` is then canvas commands, h and l pan).
+# The chat's head is the first brick-red pixel run on the canvas, 800,133 in a 1600 x 1000 output.
+chat_drawn() {
+  capture "$work/ready.png" &&
+    [ "$(magick "$work/ready.png" -format '%[fx:p{800,133}.r > 0.4 ? 1 : 0]' info:)" = 1 ]
+}
+until_ok 10 chat_drawn || fail "project: the UI did not draw the New chat window (head at 800,133)"
 keys -k Return -s 400 hello -k Return             # first prompt in the "New chat" window
 until_ok 10 nodes_ok 'any(.[]; .role == "user" and .content.text == "hello") and any(.[]; .role == "assistant")' ||
   fail "first prompt: no user node \"hello\" with a reply; nodes: $(nodes)"
@@ -150,14 +169,14 @@ mode_is() { [ "$(mode_of "$1")" = "$2" ]; }
 [ "$(mode_of "$chat0")" = ask ] || fail "mode pill: a new chat did not start in ask: $(mode_of "$chat0")"
 pointer_start
 for m in auto plan bypass; do
-  pointer_click 1125 148                          # the pill, left of the head's controls in the allowed shot
-  until_ok 5 mode_is "$chat0" "$m" || fail "mode pill: the click did not store $m (pill at 1125,148?): $(mode_of "$chat0")"
+  pointer_click 1150 133                          # the pill, left of the head's controls (the right end of the pill, which grows to the left)
+  until_ok 5 mode_is "$chat0" "$m" || fail "mode pill: the click did not store $m (pill at 1150,133?): $(mode_of "$chat0")"
   sleep 0.6                                       # the pill cycles from the mode the UI holds: let the answer/event reach it
 done
 pointer_hover 4 500
 sleep 1
 shot mode-bypass                                  # the brick pill: approvals off
-pointer_click 1125 148                            # bypass -> ask: the later steps run in ask again
+pointer_click 1150 133                            # bypass -> ask: the later steps run in ask again
 until_ok 5 mode_is "$chat0" ask || fail "mode pill: a fourth click did not come back to ask: $(mode_of "$chat0")"
 pointer_hover 4 500
 # The composer's `/` list (C20b): `/` opens it over the chat's composer; `/pl` + Enter runs the
@@ -172,11 +191,9 @@ until_ok 5 mode_is "$chat0" ask || fail "slash: /plan + Enter did not come back 
 keys -k Escape -s 300
 nodes_ok '[.[] | select(.role == "user")] | length == 1' ||
   fail "slash: a / command went out as a turn; nodes: $(nodes)"
-# C17: the right hover radial. The pointer rests 90 ms in the zone beside the chat's right edge (x 1214, mid-height 520 in
-# the slash shot; the zone is 6..34 px out at 90 %), the arc fan opens (shot), and its upper round button
-# (New branch, 74 px out at -42 degrees: 50 px right, 45 px up) opens the branch draft on the reply, as `b` does;
-# the node exists once its prompt is sent, which the fork check below reads from node.list.
-# This replaces the `b` key here; the key is covered by the model's key tests.
+# Branch from the reply: the right hover radial and its New branch button are gone (the page hides them);
+# `b` on the cursor's reply opens the branch draft tile, and the node exists once its prompt is sent,
+# which the fork check below reads from node.list.
 # Fork isolation (ADR 0013, R-B3): the branch below is made from a Bypass parent and must still start in
 # ask and prompt. The pill clicks above already cover the UI path; the socket sets it here.
 q chat.set_mode "{\"node_id\":$chat0,\"mode\":\"bypass\"}" >/dev/null
@@ -185,12 +202,13 @@ sleep 0.6                                         # let the mode event reach the
 pointer_hover 422 520                             # the left zone first: btw history + Views (no btws or Views yet, so no counts)
 sleep 1
 shot fan-left                                     # the bump and the two round buttons left of the chat
-pointer_hover 1232 520
+pointer_hover 1232 520                            # the old right zone: no radial any more
 sleep 1
-shot fan-right                                    # the bump and the two round buttons right of the chat
-pointer_click 1264 475
-sleep 0.8                                         # the new branch is a draft window until its prompt is sent
-keys second -k Return                             # the prompt goes in the new window; the fork check below reads node.list
+shot fan-right-gone                               # nothing right of the chat
+keys b
+sleep 1
+shot branch-draft                                 # the branch draft tile beside the chat
+keys -k Return -s 400 second -k Return            # the prompt goes in the new tile; the fork check below reads node.list
 until_ok 10 nodes_ok '. as $n | any($n[]; .role == "user" and .content.text == "second" and
      (.parent_id as $p | any($n[]; .id == $p and .role == "assistant")))' ||
   fail "fork: no user node \"second\" under the assistant reply; nodes: $(nodes)"
@@ -202,21 +220,40 @@ branch0=$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "user" and
 mode_is "$chat0" bypass || fail "fork isolation: branching changed the parent's mode: $(mode_of "$chat0")"
 q chat.set_mode "{\"node_id\":$chat0,\"mode\":\"ask\"}" >/dev/null   # the later steps run in ask again
 until_ok 5 mode_is "$chat0" ask || fail "fork isolation: the chat did not come back to ask: $(mode_of "$chat0")"
-# C13: the new branch opens at its parent's bottom-right corner, 24 px clear, and that spot is
-# saved as soon as it shows (canvas.set, size 0 = derived). The chat is the first row's, at
-# layout (382, 124), a new chat's size on this output: 860 x 871.11 (see the size reset below).
-branch_at_corner() {
-  q canvas.get '{"project_id":1}' | jq -e --argjson b "$branch0" '[.windows[] | select(.kind == "branch" and .id == $b)][0]
-    | . != null and .x == 382 + 860 + 24 and ((.y - (124 + (964 / 0.9 - 200) + 24)) | fabs) < 0.01 and .w == 0 and .h == 0' >/dev/null
-}
-until_ok 5 branch_at_corner ||
-  fail "branch placement: the new branch was not saved at the chat's bottom-right corner + 24; layout: $(q canvas.get '{"project_id":1}')"
+# Sections (C21-C23): the chat and its open branches are one tiled box, the branch a tile right of the chat.
+# Nothing about the box is saved until the owner arranges it: the first arrangement below saves it.
+none_saved() { q canvas.get '{"project_id":1}' | jq -e '(.sections // []) | length == 0' >/dev/null; }
+none_saved || fail "branch placement: a new branch saved a section before any arrangement; layout: $(q canvas.get '{"project_id":1}')"
 sleep 1
 keys y
 until_ok 10 pending_is 0 || fail "second request still pending after y"
 [ "$(allows)" = 2 ] || fail "claude did not receive the second allow (allows: $(allows))"
 sleep 2
-shot forked                                       # two windows joined by the branch line
+shot forked                                       # the chat and its branch: two tiles of one section
+# The gutter between the two tiles (x 823 at the 81 % zoom the camera fits the section to): a drag
+# of the pointer moves the chat's column by exactly its move over the zoom and is the section's first
+# arrangement, so the section is saved now (canvas.set) with the branch as its one tile. A new
+# chat is 860 canvas px wide on this output.
+section_now() { q canvas.get '{"project_id":1}' | jq -c --argjson r "$chat0" '[.sections[]? | select(.root == $r)][0]'; }
+section_is_saved() { [ "$(section_now)" = "$section_saved" ]; }
+chat_w_is() { # chat_w_is WIDTH_AT_ZOOM_1 PX_MOVED: the chat's column is WIDTH less PX over the zoom
+  q canvas.get '{"project_id":1}' | jq -e --argjson r "$chat0" --argjson b "$branch0" --argjson w "$1" --argjson dx "$2" \
+    '.camera.zoom as $z | [.sections[]? | select(.root == $r)][0]
+      | . != null and .tree == {"leaf": {"branch": $b}} and (.chat_w - ($w - $dx / $z) | fabs) <= 1' >/dev/null
+}
+pointer_hover 823 500
+pointer_down
+pointer_glide 773 500
+sleep 0.5
+shot gutter-held                                  # half-way: the chat's column follows the held gutter
+pointer_glide 723 500
+pointer_up
+park
+until_ok 5 chat_w_is 860 100 ||
+  fail "gutter drag: the chat's column was not saved 100 px narrower (gutter no longer at 823,500?); layout: $(q canvas.get '{"project_id":1}')"
+sleep 1
+shot gutter-dropped                               # the chat narrower, its branch wider
+section_saved=$(section_now)
 before=$(q node.list '{"project_id":1}' | jq length)
 # The restarted daemon replays the task-tool fixtures (plan card, btw ticking).
 export FAKE_CLAUDE_FIXTURE=$root/fixtures/claude/plan_tasks.ndjson
@@ -229,52 +266,47 @@ until_ok 5 node_count_is "$before" ||
   fail "tree not recovered after restart"
 q settings.get '{"scope":"project:1","key":"ui.fork_heads"}' | jq -e 'length == 1' >/dev/null ||
   fail "fork head not persisted"
+[ "$(section_now)" = "$section_saved" ] || fail "restart: the arranged section did not come back; was $section_saved, now $(section_now)"
 sleep 4
 shot recovered                                    # reconnected: the tree reloads from SQLite
 
 views_are() { [ "$(q view.list '{"project_id":1}' | jq length)" = "$1" ]; }
+capture "$work/before-o.png"
 keys o                                            # the cursor's reply: its Write row opens a View
 until_ok 5 views_are 1 || fail "o: no View from the tool row; views: $(q view.list '{"project_id":1}')"
-sleep 1
+# The View is the section's Views window, a new tile, and the camera glides to fit the wider section.
+until_ok 10 canvas_differs "$work/before-o.png" || fail "o: the canvas did not change after the View opened"
+until_ok 10 canvas_still || fail "o: the canvas never settled after the View opened"
 shot view
 
-# Drag the View by its head with the pointer (scripts/lib/drive.sh): shot half-way with the
-# button held, then dropped; the drop saves the View's spot in the canvas layout (canvas.set).
-# Then a measured nudge from where the head was dropped: the saved spot must move by exactly the
-# pointer's move over the zoom. The press point is fixed px from the view shot: before its first
-# drag a View has no placement in canvas.get (the UI derives its spot) and the saved camera lags
-# the screen by up to a second, so the daemon cannot say where the head is drawn.
+# Drag the Views window by its tab (the View lives in the section's Views window, one card in it): held
+# with the pointer past the 6 px slop, dropped on the left edge of the branch tile, it takes the place left
+# of the branch. The drop is one canvas.set (one undo step): the section's tree is a row of the Views window
+# and the branch, the Views window holds the View (`views_tree`). The pointer spots are fixed px from the
+# `view` shot (the camera fitted the three tiles at 60 %): the Views tab at 1250,237, the branch's left edge
+# at 590,450. `u` puts the section back as it was.
 view_id=$(q view.list '{"project_id":1}' | jq '.[0].id')
-view_at() { q canvas.get '{"project_id":1}' | jq -c --argjson v "$view_id" '[.windows[] | select(.kind == "view" and .id == $v) | {x, y}][0]'; }
-view_spot=$(view_at)
-view_moved() { [ "$(view_at)" != null ] && [ "$(view_at)" != "$view_spot" ]; }
-# view_moved_by DX DY: the saved spot is $view_spot moved by DX DY screen px (1 px slack), at the
-# camera's zoom.
-view_moved_by() {
-  q canvas.get '{"project_id":1}' | jq -e --argjson v "$view_id" --argjson from "$view_spot" \
-    --argjson dx "$1" --argjson dy "$2" '.camera.zoom as $z
-      | [.windows[] | select(.kind == "view" and .id == $v)][0]
-      | ((.x - $from.x) * $z - $dx | fabs) <= 1 and ((.y - $from.y) * $z - $dy | fabs) <= 1' >/dev/null
+views_left_of_branch() {
+  section_now | jq -e --argjson b "$branch0" --argjson v "$view_id" \
+    '. != null and .tree == {"split": {"dir": "row", "share": 0.5, "a": {"leaf": "views"}, "b": {"leaf": {"branch": $b}}}}
+      and .views_tree == {"leaf": $v}' >/dev/null
 }
-park() { pointer_move 4 500; }                    # the page margin left of the rail: nothing hovers there
-pointer_start
-pointer_hover 965 98                              # the View's head, top right in the view shot
+pointer_hover 1250 237                            # the Views window's tab, right end of the section in the view shot
 pointer_down
-pointer_glide 915 248
+pointer_glide 900 350
+pointer_glide 590 450
 sleep 0.5
-shot view-held                                    # half-way: the View follows the held pointer
-pointer_glide 865 398
+shot view-held                                    # the Views window dims in place, a see-through box where it would land
 pointer_up
 park
-until_ok 5 view_moved ||
-  fail "drag: the View's spot was not saved (head no longer at 965,98, or the pointer not bound yet?); layout: $(q canvas.get '{"project_id":1}')"
+until_ok 5 views_left_of_branch ||
+  fail "views drag: the Views window was not saved left of the branch (tab no longer at 1250,237?); layout: $(q canvas.get '{"project_id":1}')"
 sleep 1
-shot view-dropped                                 # 100 px left, 300 px down from the view shot
-view_spot=$(view_at)
-pointer_drag 865 398 965 248                      # the nudge: +100, -150 px
-park
-until_ok 5 view_moved_by 100 -150 ||
-  fail "nudge: the View's spot did not move by (+100, -150) px at the zoom; was $view_spot, layout: $(q canvas.get '{"project_id":1}')"
+shot view-dropped                                 # the Views window between the chat and the branch
+keys -k Escape -s 300 u
+until_ok 5 section_is_saved ||
+  fail "views drag undo: u did not put the section back; was $section_saved, now $(section_now)"
+sleep 1
 
 last_reply() { q node.list '{"project_id":1}' | jq '[.[] | select(.role == "assistant")] | last | .id'; }
 plan_has() { [ "$(q plan.get "{\"node_id\":$(last_reply)}" | jq length)" = "$1" ]; }
@@ -294,7 +326,8 @@ sleep 1
 shot btw
 aside=$(q aside.list '{"project_id":1}' | jq '.[0].id')
 count=$(q node.list '{"project_id":1}' | jq length)
-q aside.branch "{\"aside_id\":$aside}" | jq -e '.branch_node_id != null' >/dev/null || fail "aside.branch gave no branch"
+aside_branch=$(q aside.branch "{\"aside_id\":$aside}" | jq '.branch_node_id')
+[ "$aside_branch" != null ] && [ -n "$aside_branch" ] || fail "aside.branch gave no branch"
 until_ok 5 nodes_ok "length > $count" || fail "btw -> branch: no new nodes"
 sleep 2
 shot btw-branch                                   # its branch window opens right of the chat, with its own plan card
@@ -309,273 +342,259 @@ nodes_ok "[.[] | select(.id == $chat)][0].content.off_canvas | not" || fail "cha
 sleep 2
 shot reopened                                     # back in its row with its branches
 
-# Resize the branch "second" (a branch is a chat: the same handles) by its bottom-right corner
-# handle, as the View drag above: a drag at fixed px from the reopened shot saves the branch's
-# placement with its new size (canvas.set w / h), then a measured nudge of the corner from
-# where it was dropped must change the saved size by exactly the pointer's move over the zoom.
-# The minimap covers the corner in that shot, so `m` hides it first.
-# A new branch's spot is saved when it opens (C13), with no size: the resize is what saves one.
-branches_sized() { q canvas.get '{"project_id":1}' | jq '[.windows[] | select(.kind == "branch" and (.w > 0 or .h > 0))] | length'; }
-[ "$(branches_sized)" = 0 ] || fail "resize: a branch had a saved size before its resize; layout: $(q canvas.get '{"project_id":1}')"
-branch_size() { q canvas.get '{"project_id":1}' | jq -c '[.windows[] | select(.kind == "branch") | {w, h}][0]'; }
-# branch_sized_by DX DY: the saved size is $branch_from grown by DX DY screen px (1 px slack),
-# at the camera's zoom.
-branch_sized_by() {
-  q canvas.get '{"project_id":1}' | jq -e --argjson from "$branch_from" --argjson dx "$1" --argjson dy "$2" \
-    '.camera.zoom as $z | [.windows[] | select(.kind == "branch")][0]
-      | ((.w - $from.w) * $z - $dx | fabs) <= 1 and ((.h - $from.h) * $z - $dy | fabs) <= 1' >/dev/null
+# The section now holds four tiles in a row (the chat, the branch "second", the btw's branch "why" and the
+# Views window) and the camera has fitted them (46 %). Gestures below are pointer spots fixed in px from that
+# settled screen. A held gesture is released where it was dragged to, so nothing may move the pointer while
+# one is held; after a release the pointer is wiggled until frames have drawn the result (a glide only steps
+# while frames come under headless sway).
+until_ok 10 canvas_still || fail "section: the canvas never settled after the chat reopened"
+settle() { # best effort: the screen is drawn up to date, and is not an animation or a status line away from it
+  local i
+  for i in 1 2 3 4 5 6; do
+    pointer_move 300 800; sleep 0.3; park; sleep 0.3
+    canvas_still && return 0
+  done
+  return 0
 }
-keys -k Escape -s 300 m
-sleep 1
-pointer_hover 1562 864                            # the branch's corner handle (its edges: x 1564, y 866)
-pointer_down
-pointer_glide 1512 834
-sleep 0.5
-shot resize-held                                  # half-way: the branch follows the held corner
-pointer_glide 1462 804
-pointer_up
-park
-branch_sized() { q canvas.get '{"project_id":1}' | jq -e '[.windows[] | select(.kind == "branch" and .w > 0 and .h > 0)] | length == 1' >/dev/null; }
-until_ok 5 branch_sized ||
-  fail "resize: the branch's size was not saved (corner no longer at 1562,864?); layout: $(q canvas.get '{"project_id":1}')"
-branch_from=$(branch_size)
-pointer_drag 1462 804 1522 844                    # the nudge: +60, +40 px
-park
-until_ok 5 branch_sized_by 60 40 ||
-  fail "resize nudge: the saved size did not grow by (+60, +40) px at the zoom; was $branch_from, layout: $(q canvas.get '{"project_id":1}')"
-sleep 1
-shot resized                                      # the branch 40 / 20 screen px narrower / shorter
-
-# Double-click the same corner handle (where the nudge left it): the branch takes a new chat's
-# size again where it stands, saved once. The default for this 1600 x 1000 output
-# (layout::default_chat_size of the canvas less the rail 72 and frames 18, at the home zoom
-# 0.9): w = min(860, 1510 / 0.9 - 140) = 860, h = min(900, 964 / 0.9 - 200) = 871.11.
-branch_at() { q canvas.get '{"project_id":1}' | jq -c '[.windows[] | select(.kind == "branch") | {x, y}][0]'; }
-branch_spot=$(branch_at)
-branch_reset() {
-  q canvas.get '{"project_id":1}' | jq -e --argjson at "$branch_spot" '[.windows[] | select(.kind == "branch")][0]
-    | {x, y} == $at and .w == 860 and ((.h - (964 / 0.9 - 200)) | fabs) < 0.001' >/dev/null
+# A `keys` run adds a virtual keyboard to the seat and the client binds its pointer again: a press right
+# after it is lost, so a gesture that follows a key waits, and presses after the pointer has rested a moment.
+undo() { keys -k Escape -s 300 u; sleep 1; }
+# undo_until CHECK...: `u` until CHECK holds. A key of a `keys` run is now and then dropped while the client
+# switches keymaps (the two leading Shifts are not always enough), so a `u` that did nothing is sent again.
+undo_until() {
+  local i
+  for i in 1 2 3; do
+    undo
+    until_ok 3 "$@" 2>/dev/null && return 0
+  done
+  return 1
 }
-pointer_dblclick 1522 844
-park
-until_ok 5 branch_reset ||
-  fail "reset: the branch did not take the default size 860 x 871.11 at $branch_spot; layout: $(q canvas.get '{"project_id":1}')"
-sleep 1
-shot size-reset                                   # the branch at a new chat's size
+grab() { pointer_hover "$1" "$2"; sleep 0.3; pointer_down; }
+# gesture_until CHECK GESTURE: run GESTURE (a function taking the attempt number) until CHECK holds on the
+# saved state. A press is sometimes not delivered to the client at all (seen after a `keys` run; the UI shows
+# no sign of it, not even the select), which leaves the state as it was, so the gesture is run again, up to
+# three times. A gesture that did take effect is never run again: CHECK sees it.
+gesture_until() {
+  local i
+  for i in 1 2 3; do
+    "$2" "$i"
+    until_ok 3 "$1" 2>/dev/null && return 0
+  done
+  return 1
+}
+leaves() { section_now | jq -c '[.tree | .. | .leaf? // empty]'; }
+inner_share() { section_now | jq '.tree.split.a.split.share'; }
+section_is() { [ "$(section_now)" = "$1" ]; }
+tile_row="[{\"branch\":$branch0},{\"branch\":$aside_branch},\"views\"]"
+section_0=$(section_now)
 
-# Drag the branch "second" by its head (a branch is a chat window: the same head drag, C8),
-# pressed on the free head between its tab and its controls at fixed px from the size-reset
-# shot: the saved spot (canvas.set x / y; the resize gave it a placement) must move by exactly
-# the pointer's move over the zoom (1 px slack), its size unchanged. The drop is one undo
-# step: `u` puts the spot back exactly.
-branch_rect() { q canvas.get '{"project_id":1}' | jq -c '[.windows[] | select(.kind == "branch") | {x, y, w, h}][0]'; }
-branch_from=$(branch_rect)
-# branch_moved_by DX DY: the saved spot is $branch_from moved by DX DY screen px (1 px slack),
-# at the camera's zoom, with the same size.
-branch_moved_by() {
-  q canvas.get '{"project_id":1}' | jq -e --argjson from "$branch_from" --argjson dx "$1" --argjson dy "$2" \
-    '.camera.zoom as $z | [.windows[] | select(.kind == "branch")][0]
+# Gutter between two branch tiles (C23 `gutV`): each drag saves the section with the new split; the
+# first one also settles the tiles that joined since it was saved (the btw's branch, the Views window).
+# The split is a share of the pair's room, so the pointer's move is checked by symmetry, not by a constant:
+# 60 px right widens "second", 60 px back narrows it by the same share, 60 px right again is the first
+# share again; `u` takes the drags back one by one, exactly.
+share_is() { jq -en --argjson s "$(inner_share)" "$1" >/dev/null; }
+gutter_right() { # the gutter between "second" and "why", +60 px
+  grab 906 500; pointer_glide 936 500; pointer_glide 966 500
+  sleep 0.5; [ "$1" = 1 ] && shot gutter-held
+  pointer_up; settle
+}
+gutter_left() { grab 966 500; pointer_glide 936 500; pointer_glide 906 500; pointer_up; settle; }   # -60 px
+leaves_are_row() { [ "$(leaves)" = "$tile_row" ]; }
+gesture_until leaves_are_row gutter_right ||
+  fail "gutter: dragging right did not save the four tiles in a row; layout: $(section_now)"
+share_wide=$(inner_share)
+section_1=$(section_now)
+shot gutter-wide                                  # "second" wider, "why" narrower
+narrower() { share_is "$share_wide - \$s > 0.04 and $share_wide - \$s < 0.15"; }
+gesture_until narrower gutter_left ||
+  fail "gutter: dragging 60 px back did not narrow \"second\" (share was $share_wide, now $(inner_share))"
+section_2=$(section_now)
+wide_again() { share_is "($share_wide - \$s | fabs) < 0.005"; }
+gesture_until wide_again gutter_right ||
+  fail "gutter: dragging 60 px right again did not bring back the share $share_wide (now $(inner_share))"
+undo_until section_is "$section_2" || fail "gutter undo: u did not take the third drag back; was $section_2, now $(section_now)"
+undo_until section_is "$section_1" || fail "gutter undo: a second u did not take the second drag back; was $section_1, now $(section_now)"
+settle
+
+# A branch tile by its head to another side of a tile (C34, `tMove`): "why" dropped on the left edge of
+# "second" takes the place left of it; one canvas.set, one undo step.
+tile_drag() { # "why"'s free head to the left edge of "second"
+  grab 1100 296; pointer_glide 800 400; pointer_glide 470 450
+  sleep 0.8; [ "$1" = 1 ] && shot tile-held     # "why" dims in place, a see-through box where it would land
+  pointer_up; settle
+}
+tile_row_moved() { [ "$(leaves)" = "[{\"branch\":$aside_branch},{\"branch\":$branch0},\"views\"]" ]; }
+gesture_until tile_row_moved tile_drag ||
+  fail "tile drag: \"why\" was not saved left of \"second\" (head no longer at 1100,296?); layout: $(section_now)"
+shot tile-dropped
+undo_until section_is "$section_1" || fail "tile drag undo: u did not put the tiles back; was $section_1, now $(section_now)"
+settle
+
+# The main chat by its tab to the other end of the row (C35): dropped past the section's middle it flips.
+chat_drag() { # the chat's tab (its name, not the free head), past the section's middle
+  grab 130 296; pointer_glide 600 400; pointer_glide 1100 450
+  sleep 0.8; [ "$1" = 1 ] && shot chat-held     # the chat dims in place, the box at the right end
+  pointer_up; settle
+}
+flipped_is() { [ "$(section_now | jq .flipped)" = "$1" ]; }
+chat_flipped() { flipped_is true; }
+gesture_until chat_flipped chat_drag ||
+  fail "chat drag: the chat was not flipped to the right end (tab no longer at 130,296?); layout: $(section_now)"
+shot chat-flipped
+undo_until section_is "$section_1" || fail "chat drag undo: u did not put the chat back; was $section_1, now $(section_now)"
+settle
+
+# The whole section by its title (C21): the saved x / y move by the pointer's move over the zoom, one undo step.
+section_moved_by() { # section_moved_by DX DY: from $section_1, by screen px at the camera's zoom
+  q canvas.get '{"project_id":1}' | jq -e --argjson from "$section_1" --argjson dx "$1" --argjson dy "$2" \
+    --argjson r "$chat0" '.camera.zoom as $z | [.sections[] | select(.root == $r)][0]
       | ((.x - $from.x) * $z - $dx | fabs) <= 1 and ((.y - $from.y) * $z - $dy | fabs) <= 1
-        and .w == $from.w and .h == $from.h' >/dev/null
+        and .w == $from.w and .h == $from.h and .tree == $from.tree' >/dev/null
 }
-branch_back() { [ "$(branch_rect)" = "$branch_from" ]; }
-pointer_hover 1200 104                            # the branch's head, right of its "second" tab
-pointer_down
-pointer_glide 1150 179
-sleep 0.5
-shot head-held                                    # half-way: the branch follows the held head
-pointer_glide 1100 254
-pointer_up
-park
-until_ok 5 branch_moved_by -100 150 ||
-  fail "head drag: the branch's spot did not move by (-100, +150) px at the zoom (head no longer at 1200,104?); was $branch_from, layout: $(q canvas.get '{"project_id":1}')"
-sleep 1
-shot head-dropped                                 # 100 px left, 150 px down from size-reset
-keys -k Escape -s 300 u
-until_ok 5 branch_back ||
-  fail "head drag undo: u did not put the branch back at $branch_from; layout: $(q canvas.get '{"project_id":1}')"
-sleep 1
-shot head-undone                                  # the branch back where it was
-
-# Drag the chat by its head (C9): its whole section rides along (artifact `moveOwned`): both
-# branches and the View move by the chat's delta and the release saves them all in one
-# canvas.set, one undo step "move chat". The chat's head is above the screen here, so a left
-# drag on the empty canvas first pans it into view (+300, +850 px). The first drag gives the chat
-# and the btw's branch (derived spots until now) placements and must move the saved spots of the
-# branch "second" and the View by the pointer's move over the zoom; then a measured nudge of the
-# chat's head from where it was dropped must move every saved window of the section (the chat,
-# both branches, the View) by exactly the nudge (1 px slack), sizes unchanged. `u` takes the
-# nudge back whole, a second `u` the first drag (the chat and the btw's branch derived again).
-layout_now() { q canvas.get '{"project_id":1}' | jq -c '.windows | sort_by(.kind, .id)'; }
-# moved_by FROM DX DY: every window placed in FROM (a layout_now) is placed DX DY screen px from
-# there now (1 px slack, at the camera's zoom), with its size.
-moved_by() {
-  q canvas.get '{"project_id":1}' | jq -e --argjson from "$1" --argjson dx "$2" --argjson dy "$3" \
-    '.camera.zoom as $z | .windows as $now | $from | length > 0 and all(. as $b
-      | [$now[] | select(.kind == $b.kind and .id == $b.id)][0]
-      | . != null and .w == $b.w and .h == $b.h
-        and ((.x - $b.x) * $z - $dx | fabs) <= 1 and ((.y - $b.y) * $z - $dy | fabs) <= 1)' >/dev/null
+section_drag() { # the section's title tab, +100, +100 px
+  grab 125 277; pointer_glide 175 327; pointer_glide 225 377
+  sleep 0.8; [ "$1" = 1 ] && shot section-held  # the whole section follows the held title
+  pointer_up; settle
 }
-section_placed() { [ "$(layout_now | jq '[.[] | select(.kind == "chat" or .kind == "branch")] | length')" = 3 ]; }
-layout_is() { [ "$(layout_now)" = "$1" ]; }
-section_from=$(layout_now)
-pointer_drag 300 100 600 950                      # pan: the chat comes down into view
-park
-sleep 1
-shot section-panned                               # the chat's head on screen
-pointer_hover 500 140                             # the chat's head (its tab row)
-pointer_down
-pointer_glide 550 200
-sleep 0.5
-shot section-held                                 # half-way: the chat, its branches and View move as one
-pointer_glide 600 260
-pointer_up
-park
-until_ok 5 section_placed ||
-  fail "section drag: the chat and its branches were not all saved (head no longer at 500,140?); layout: $(layout_now)"
-moved_by "$section_from" 100 120 ||
-  fail "section drag: the branch and View did not move by the chat's (+100, +120) px; was $section_from, layout: $(layout_now)"
-sleep 1
-shot section-dropped                              # the section 100 px right, 120 px down
-section_moved=$(layout_now)
-pointer_drag 600 260 540 310                      # the nudge: -60, +50 px
-park
-until_ok 5 moved_by "$section_moved" -60 50 ||
-  fail "section nudge: the chat, its branches and View did not all move by (-60, +50) px; was $section_moved, layout: $(layout_now)"
-keys -k Escape -s 300 u
-until_ok 5 layout_is "$section_moved" ||
-  fail "section undo: u did not put the whole section back before the nudge; layout: $(layout_now)"
-keys -s 300 u
-until_ok 5 layout_is "$section_from" ||
-  fail "section undo: a second u did not put the section back where it was; layout: $(layout_now)"
-sleep 1
-shot section-undone                               # the final state: the section back where it was
+section_dragged() { section_moved_by 100 100; }
+gesture_until section_dragged section_drag ||
+  fail "section drag: the section did not move by (+100, +100) px at the zoom (title no longer at 125,277?); layout: $(section_now)"
+shot section-dropped
+undo_until section_is "$section_1" || fail "section drag undo: u did not put the section back; was $section_1, now $(section_now)"
+settle
 
-# Drop a second chat onto the first (C10): overlap push-down with mover precedence (`canvas::relax`).
-# Create a second root chat via the rail's Add menu (`+` -> Chat): it derives 107 canvas px below
-# chat 1's bottommost branch (`ROW_PAD_BOTTOM 35 + SECTION_GAP 52 + ROW_PAD_TOP 20`) and `Follow`
-# centres the camera on it. Pan down +200 screen px so chat 2's head sits clear of the top edge
-# (no keep_reachable clamp), then drag chat 2's head (+800, -60) screen px onto chat 1's bottom
-# branch (the btw's branch, at the corner of the branch "second", C13), so pushing up
-# (60 / z - 27 = 39.7 canvas px) is shorter than pushing right (382 + 800 / z + 860 + 80 - 2150
-# = 60.9):
-# - chat 2 (the mover) stays where dropped;
-# - chat 1's whole section (chat 1, both branches, and its View) is pushed UP clear of chat 2 by
-#   exactly `60 / z - 107 + 80 = 60 / z - 27` canvas px (1 px slack), saved in the same
-#   `canvas.set` and one undo step "move chat";
-# - one `u` puts both chats back (chat 2 derived again, chat 1's saved windows back at push_from).
+# Fold (C23 `foldSect`): the section's `-` folds the box to its tab, saved (`folded`); the tab's `+` opens it
+# again; neither sends anything but one canvas.set each, and the layout is otherwise untouched.
+folded_is() { [ "$(section_now | jq .folded)" = "$1" ]; }
+fold_click() { pointer_click 1529 277; settle; }  # the section's `-`, right end of its tab row; the same spot opens it
+is_folded() { folded_is true; }
+is_open() { folded_is false; }
+gesture_until is_folded fold_click || fail "fold: the section's - did not fold it (button no longer at 1529,277?); layout: $(section_now)"
+settle
+shot section-folded                               # only the tab
+[ "$(section_now | jq 'del(.folded)')" = "$(jq 'del(.folded)' <<<"$section_1")" ] ||
+  fail "fold: folding changed more than the flag; was $section_1, now $(section_now)"
+gesture_until is_open fold_click || fail "fold: the button did not open the folded section again; layout: $(section_now)"
+section_is "$section_1" || fail "fold: opening the section did not bring it back as it was; was $section_1, now $(section_now)"
+settle
+shot section-unfolded                             # the four tiles again
+
+# Dock (M52): the `-` of the branch "second" folds it onto its message's version switcher (`branch.dock`,
+# the head's `content.docked`) instead of closing it, and `u` opens it as a tile again. The switcher's look
+# is the shot's (the pill beside the message); the daemon's flag and the undo are asserted.
+docked_is() { q node.list '{"project_id":1}' | jq -e --argjson b "$branch0" ".[] | select(.id == \$b) | (.content.docked // false) == $1" >/dev/null; }
+is_docked() { docked_is true; }
+is_undocked() { docked_is false; }
+dock_click() { pointer_click 934 297; settle; }   # the head's `-`, left of its arrows
+gesture_until is_docked dock_click || fail "dock: the branch's - did not dock it onto its message (button no longer at 934,297?); node: $(q node.list '{"project_id":1}' | jq -c --argjson b "$branch0" '.[] | select(.id == $b) | .content')"
+sleep 1; settle
+shot docked                                       # the branch is not a tile any more; its message carries the switcher
+undo_until is_undocked || fail "dock undo: u did not open the docked branch as a tile again"
+section_is "$section_1" || fail "dock: docking and undoing changed the saved section; was $section_1, now $(section_now)"
+settle
+shot undocked
+
+# Drop a second chat's section onto the first (C10, `canvas::relax`): overlap push with mover precedence.
+# A second root chat is made over the socket (the rail's Add menu makes the same call); the crumb's chat
+# switcher selects it and the camera follows (both sections on screen, 46 %). Chat 2's section is dragged
+# by its title (+700, -220 px) onto chat 1's section:
+# - chat 2 (the mover) is saved where it was dropped, exactly the pointer's move right of its row start;
+# - chat 1's section is pushed clear: the saved boxes do not overlap and chat 1's moved;
+# - it is one undo step "move section": one `u` puts both back (chat 2 derived again, chat 1 as it was).
+# A nudge of chat 2's title then moves its saved spot by exactly the pointer's move over the zoom.
 root_count_is() { [ "$(q node.list '{"project_id":1}' | jq '[.[] | select(.parent_id == null)] | length')" = "$1" ]; }
-push_from=$(layout_now)
+sections_now() { q canvas.get '{"project_id":1}' | jq -c '[.sections // [] | sort_by(.root)[]]'; }
+sections_are() { [ "$(sections_now)" = "$1" ]; }
 chat2_id=$(q branch.create '{"project_id":1}' | jq '.id')
 until_ok 5 root_count_is 2 ||
   fail "push: branch.create did not create a second root chat; nodes: $(nodes)"
-sleep 0.5
-pointer_click 820 42                              # crumb chat title opens chat switcher
-sleep 0.3
-keys -k Down -s 150 -k Return                     # select chat 2; Follow centres the camera on it
-sleep 1.5                                         # camera glide settles on chat 2
-pointer_drag 200 200 200 400                      # pan down 200 px so chat 2's head row is at ~750,348
-park
-sleep 1.2                                         # let camera save settle
-shot push-before                                  # chat 2 below chat 1's bottom branch
-# Every window of chat 1 before the drop: the saved ones (branch "second", the View) as push_from
-# has them; the derived ones (chat 1 itself and the btw's branch, back to derived since the C9
-# undo) where section_moved had them less the C9 drag's delta, measured on a window saved in both
-# (a carry moves every window by the same delta). Adding chat 2 in the row below does not move
-# chat 1's row, so these are its drawn spots now.
-pre_drop=$(jq -cn --argjson from "$push_from" --argjson moved "$section_moved" '
-  ($from | map({key: "\(.kind)/\(.id)", value: .}) | from_entries) as $f
-  | [$moved[] | select($f["\(.kind)/\(.id)"] != null)][0] as $s
-  | $f["\($s.kind)/\($s.id)"] as $s0
-  | [$moved[] | $f["\(.kind)/\(.id)"] // (.x -= $s.x - $s0.x | .y -= $s.y - $s0.y)]')
-[ "$(jq length <<<"$pre_drop")" = 4 ] ||
-  fail "push: chat 1 should have 4 windows (chat, 2 branches, View) before the drop; got $pre_drop"
-# pushed_ok FROM CHAT2 DY: chat 2 is placed, and every window in FROM (all of chat 1's, the
-# derived ones too) is saved moved up by (-DY/z - 107 + 80) = (-DY/z - 27) canvas px (1 px slack;
-# chat 2 derives 107 px below the btw branch, chat 1's bottommost window), sizes unchanged.
-pushed_ok() {
-  q canvas.get '{"project_id":1}' | jq -e --argjson from "$1" --argjson c2 "$2" --argjson dy "$3" \
-    '.camera.zoom as $z | .windows as $now | ((-$dy / $z) - 27) as $push
-      | ([$now[] | select(.kind == "chat" and .id == $c2)] | length == 1)
-      and ([$now[] | select(.kind == "chat")] | length == 2)
-      and ($from | length > 0 and all(. as $b
-          | [$now[] | select(.kind == $b.kind and .id == $b.id)][0]
-          | . != null and .w == $b.w and .h == $b.h
-            and ((.x - $b.x) | fabs) <= 1
-            and ((.y - ($b.y - $push)) | fabs) <= 1))' >/dev/null
+sleep 1
+switch_to_chat2() {
+  pointer_click 820 42                            # the crumb's chat title opens the chat switcher
+  settle
+  pointer_click 680 114                           # its second row: New chat, chat 2
+  settle
 }
-pointer_hover 750 348                             # chat 2's free head row
-pointer_down
-pointer_glide 1550 288                            # +800, -60 screen px onto chat 1's btw branch
-pointer_up
-park
-until_ok 5 pushed_ok "$pre_drop" "$chat2_id" -60 ||
-  fail "push: dropping chat 2 onto chat 1 did not push all of chat 1's section by -(60/z - 27) px; was $pre_drop, layout: $(layout_now)"
-# Where chat 2 is derived (the Tidy step at the end needs it): its spot saved by the drop less the
-# pointer's move over the zoom.
-chat2_home=$(q canvas.get '{"project_id":1}' | jq -c --argjson c "$chat2_id" '.camera.zoom as $z
-  | [.windows[] | select(.kind == "chat" and .id == $c)][0] | {x: (.x - 800 / $z), y: (.y + 60 / $z)}')
+# The selected window's head is brick red: chat 2's, at 300,573, once the camera has followed to it.
+chat2_selected() {
+  capture "$work/sel.png" &&
+    [ "$(magick "$work/sel.png" -format '%[fx:p{300,573}.r > 0.4 ? 1 : 0]' info:)" = 1 ]
+}
+gesture_until chat2_selected switch_to_chat2 || fail "push: the chat switcher did not select chat 2 (title at 820,42, its row at 680,114?)"
+until_ok 10 canvas_still || fail "push: the camera never settled on chat 2"
+shot push-before                                  # chat 2's section below chat 1's
+push_from=$(sections_now)
+[ "$(jq length <<<"$push_from")" = 1 ] || fail "push: only chat 1's section should be saved before the drop; got $push_from"
+push_drag() { # chat 2's section title, +700, -220 px, onto chat 1's section
+  grab 128 553; pointer_glide 400 440; pointer_glide 828 333
+  sleep 0.8; [ "$1" = 1 ] && shot push-held     # chat 2 follows the held title over chat 1's section
+  pointer_up; settle
+}
+disjoint_after_push() {
+  q canvas.get '{"project_id":1}' | jq -e --argjson c "$chat2_id" --argjson from "$push_from" '
+    ([.sections[] | select(.root == $c)][0]) as $m
+    | ([.sections[] | select(.root != $c)][0]) as $o
+    | $m != null and $o != null and $o != $from[0]
+      and ($m.x + $m.w <= $o.x or $o.x + $o.w <= $m.x or $m.y + $m.h <= $o.y or $o.y + $o.h <= $m.y)' >/dev/null
+}
+gesture_until disjoint_after_push push_drag ||
+  fail "push: dropping chat 2 onto chat 1 did not save chat 2 and push chat 1 clear; was $push_from, now $(sections_now)"
+chat2_x_is() { q canvas.get '{"project_id":1}' | jq -e --argjson c "$chat2_id" --argjson x "$1" '.camera.zoom as $z
+  | [.sections[] | select(.root == $c)][0].x | (. - ($x + 700 / $z) | fabs) <= 1' >/dev/null; }
+chat1_x=$(jq '.[0].x' <<<"$push_from")
+chat2_x_is "$chat1_x" || fail "push: chat 2 is not 700 px right of its row start where it was dropped; now $(sections_now)"
 sleep 1
-shot push-after                                   # chat 2 stayed put, chat 1's section pushed up clear
-keys -k Escape -s 300 u
-until_ok 5 layout_is "$push_from" ||
-  fail "push undo: u did not restore both chats to $push_from; layout: $(layout_now)"
-sleep 1
-shot push-undone                                  # both chats back where they were
-# The bottom bar's Section button (C11) hides the chats' section frames and a second click shows them
-# again. UI-only: neither click may send a `canvas.set`, so the saved layout stays what push-undone
-# left. The frames are pixels only, so the shots are compared: the click changes the canvas, the second
-# click restores it exactly (the pointer rests on the button for all three captures, so its hover is
-# the same in each).
-pointer_hover 705 954                             # the Section button, inside the bottom bar
-sleep 0.5
-capture "$work/sec-shown.png"
-pointer_click 705 954
-sleep 0.8
-shot sections-hidden                              # the frames gone, windows and lines as they were
-capture "$work/sec-hidden.png"
-[ "$(sha256sum <"$work/sec-hidden.png")" != "$(sha256sum <"$work/sec-shown.png")" ] ||
-  fail "section toggle: the click on the Section button did not change the canvas (button not at 705,954?)"
-pointer_click 705 954
-sleep 0.8
-capture "$work/sec-back.png"
-[ "$(sha256sum <"$work/sec-back.png")" = "$(sha256sum <"$work/sec-shown.png")" ] ||
-  fail "section toggle: the second click did not restore the frames exactly"
-until_ok 5 layout_is "$push_from" ||
-  fail "section toggle: the layout changed (a click sent canvas.set?); was $push_from, layout: $(layout_now)"
-# Full screen (C12): chat 2's arrows fill the canvas with it at 80% (between the crumb and the bar,
-# 8 px sides) and the expanded window's arrows put it back. UI-only: no `canvas.set`, so the layout
-# stays push-undone's, and once the camera's glide back has landed the canvas equals the capture
-# before the first click (the pointer rests on chat 2's arrows for both captures). The expanded
-# window's arrows sit 32 px left of the canvas's right edge less 8, in the middle of its head.
-pointer_hover 1038 347                            # chat 2's arrows (head right, after the mode pill)
+shot push-after                                   # chat 2 stayed where dropped, chat 1's section pushed clear
+# `u` puts both back: chat 1's box exactly as it was, chat 2's where it stood below it (the undo step saves
+# the derived spot it had, so chat 2 is a saved section from here on).
+pushed_back() {
+  q canvas.get '{"project_id":1}' | jq -e --argjson c "$chat2_id" --argjson from "$push_from" '
+    ([.sections[] | select(.root == $c)][0]) as $m
+    | [.sections[] | select(.root != $c)] == $from
+      and $m != null and $m.x == $from[0].x and $m.y >= $from[0].y + $from[0].h' >/dev/null
+}
+undo_until pushed_back ||
+  fail "push undo: u did not put chat 1 back and chat 2 below it; was $push_from, now $(sections_now)"
+settle
+# Full screen (C12): chat 2's arrows fill the canvas with it (between the crumb and the bar) and the expanded
+# window's arrows put it back. UI-only: no `canvas.set`, so the saved sections stay as the push undo left
+# them, and once the camera's glide back has landed the canvas equals the capture before the first click
+# (the pointer rests on chat 2's arrows for both captures).
+push_done=$(sections_now)
+pointer_hover 485 574                             # chat 2's arrows (head right, after the mode pill)
+until_ok 10 chat2_selected || fail "expand: chat 2 is not on screen with its head selected before the click"
 sleep 0.5
 capture "$work/exp-before.png"
-pointer_click 1038 347
-sleep 0.5
-# The 320 ms glide lands late and unevenly under headless sway (a fixed sleep 2 was not always
-# enough, so the next click hit where the arrows were still moving): wait until two captures
-# 0.4 s apart are the same, i.e. the camera has landed, before using the expanded window.
-canvas_still() {
-  capture "$work/exp-a.png"; sleep 0.4; capture "$work/exp-b.png"
-  [ "$(sha256sum <"$work/exp-a.png")" = "$(sha256sum <"$work/exp-b.png")" ]
-}
+pointer_click 485 574
+settle
 until_ok 10 canvas_still || fail "expand: the canvas never settled after the click on chat 2's arrows"
-shot expanded                                     # chat 2 full screen; no View, no other window
+shot expanded                                     # chat 2 full screen; nothing else
 capture "$work/exp-on.png"
 [ "$(sha256sum <"$work/exp-on.png")" != "$(sha256sum <"$work/exp-before.png")" ] ||
-  fail "expand: the click on chat 2's arrows did not change the canvas (arrows not at 1038,347?)"
-pointer_click 1543 94                             # the expanded window's arrows
-sleep 0.5
-pointer_hover 1038 347
+  fail "expand: the click on chat 2's arrows did not change the canvas (arrows not at 485,574?)"
+pointer_click 1543 80                             # the expanded window's arrows
+settle
+pointer_hover 485 574
+# Chat 2's box only (the other sections carry "n min ago" labels that tick over during the run), with the
+# composer's status line (it names the last action) and the head's buttons (the arrows' hover look is
+# drawn only once a frame follows the pointer) painted over.
+masked_sum() { magick "$1" -crop 420x440+95+545 +repage -fill black -draw "rectangle 200,358 410,378" -draw "rectangle 340,15 420,40" -format '%#' info:; }
 back_as_before() {
   capture "$work/exp-back.png"
-  [ "$(sha256sum <"$work/exp-back.png")" = "$(sha256sum <"$work/exp-before.png")" ]
+  [ "$(masked_sum "$work/exp-back.png")" = "$(masked_sum "$work/exp-before.png")" ]
 }
-until_ok 10 back_as_before ||
-  fail "expand: the second click (1543,94) did not put chat 2 and the camera back exactly"
-until_ok 5 layout_is "$push_from" ||
-  fail "expand: the layout changed (a click sent canvas.set?); was $push_from, layout: $(layout_now)"
+until_ok 10 back_as_before || {
+  cp "$work/exp-before.png" "$work/exp-back.png" "$out/"
+  fail "expand: the second click (1543,80) did not put chat 2 and the camera back exactly (captures kept in $out)"
+}
+until_ok 5 sections_are "$push_done" ||
+  fail "expand: the layout changed (a click sent canvas.set?); was $push_done, now $(sections_now)"
+# The steps below work in chat 2 at the size of a full screen (80 %: text and buttons are drawn at their
+# real size, where the 46 % overview of the sections draws chats as outlines).
+pointer_click 485 574
+settle
+until_ok 10 canvas_still || fail "expand: the canvas never settled after the second click on chat 2's arrows"
 # `/clear` (C21u, ADR 0015): in chat 2 (selected, back from full screen) a message, then `/clear` +
 # Enter. The daemon's window epoch moves (the head's `window_session_epoch`), the divider shows
 # (shot), and the next message starts a fresh session: its argv has no `--resume` and its node is
@@ -618,8 +637,9 @@ sleep 1
 [ "$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "user" and .content.text != "")] | length')" = "$users" ] ||
   fail "mention: picking the file sent a turn; nodes: $(nodes)"
 shot mention-picked                               # the composer reads "see @mention-target.txt "
-keys -k Return
 sent_with_mention() { q node.list '{"project_id":1}' | jq -e '[.[] | select(.role == "user" and (.content.text | contains("see @mention-target.txt")))] | length == 1' >/dev/null; }
+send_mention() { keys -k Return; }                # a lone key after the list is shut is now and then dropped: sent again
+gesture_until sent_with_mention send_mention || true   # the check below says what is missing
 until_ok 15 sent_with_mention || fail "mention: no user message holding @mention-target.txt; nodes: $(nodes)"
 q node.list '{"project_id":1}' | jq -e '[.[] | select(.role == "user" and (.content.text | contains("@mention-target.txt"))) | (.content.attachments // []) | length] == [0]' >/dev/null ||
   fail "mention: the file was attached to the message; nodes: $(nodes)"
@@ -629,7 +649,7 @@ shot mention-sent                                 # the message in chat 2 with t
 # The composer's `+` menu (C3): ctrl-u opens it (the same menu as the `+` button; its place in
 # chat 2's composer is not fixed here), the shot shows Upload a file / Add an image / New note /
 # btw, and New note (two rows down, Enter) makes a note View linked to chat 2: `view.list` has a
-# note tab made at chat 2's last turn and linked to chat 2's window (its head, as a View's chain
+# note item made at chat 2's last turn and linked to chat 2's window (its head, as a View's chain
 # links). The file and image rows open portal dialogs, so they are not driven here.
 views_before=$(q view.list '{"project_id":1}' | jq length)
 keys -M ctrl u -m ctrl
@@ -637,7 +657,7 @@ sleep 1
 shot plus                                         # the + menu over chat 2's composer, four rows with their notes
 keys -k j -k j -k Return
 note_view_linked() { q view.list '{"project_id":1}' | jq -e --argjson c "$chat2_id" --argjson b "$views_before" \
-  'length == $b + 1 and (map(select(.tabs[0].kind == "note" and .linked_id == $c)) | length == 1)' >/dev/null; }
+  'length == $b + 1 and (map(select(.item.kind == "note" and .linked_id == $c)) | length == 1)' >/dev/null; }
 until_ok 10 note_view_linked || fail "plus: New note did not make one linked note View; views: $(q view.list '{"project_id":1}')"
 q node.list '{"project_id":1}' | jq -e --argjson c "$chat2_id" --argjson v "$(q view.list '{"project_id":1}' | jq '[.[] | select(.linked_id != null)][0].linked_id')" \
   '(map({(.id | tostring): .parent_id}) | add) as $p | [$v | recurse(if $p[tostring] != null then $p[tostring] else empty end)] | index($c) != null' >/dev/null ||
@@ -649,25 +669,23 @@ shot plus-note                                    # the new note View beside cha
 # owner: `described_by` "owner"); the row again, then "Let Claude write it", asks `chat.describe`:
 # the fake answers the one-shot aside with the btw fixture's text and the root node reads
 # `described_by` "agent" with a new text. (Pointer positions are chat 2's row and the field's button
-# in the plus-note shot's layout.)
+# in the full-screen layout.)
 desc_of() { q node.list '{"project_id":1}' | jq -r --argjson c "$chat2_id" '[.[] | select(.id == $c)][0].content | "\(.description // "")|\(.described_by // "")"'; }
 desc_is() { [ "$(desc_of)" = "$1" ]; }
 described_by_claude() { case "$(desc_of)" in *"|agent") return 0 ;; *) return 1 ;; esac; }
-pointer_click 430 187                             # the row: "Add a description"
+pointer_click 130 106                             # the row: "Add a description" (chat 2 is full screen)
 sleep 0.8
 shot description-field                            # the field with its bar, "Let Claude write it" at the right
 keys Timeouts -k Return
 until_ok 5 desc_is "Timeouts|owner" || fail "description: typing + Enter did not store the owner's text; chat 2 reads $(desc_of)"
 sleep 0.8
 shot description                                  # the row now reads "Timeouts"
-pointer_click 430 187
+pointer_click 130 106
 sleep 0.8
-# 1000,238 (was 1085,241 before C13): chat 2 is as wide as ever (774 px) but 72 px further left on
-# screen since C13 (49da86d) put a branch at its parent's bottom-right corner. The camera follows
-# the branch "second" (same screen spot before and after), so its parent chat, and every window
-# after the section pan, sits 72 px further left: chat 2 spans 296..1070, not 368..1142 (C28).
-pointer_click 1000 238                            # "Let Claude write it", right end of the field's bar
-until_ok 20 described_by_claude || fail "description: Let Claude write it did not store Claude's text (button at 1000,238?); chat 2 reads $(desc_of)"
+shot description-field2                           # the field again, its bar with "Let Claude write it"
+# Chat 2 is full screen here: the button is at the right end of the field's bar (1510,152).
+pointer_click 1510 152                            # "Let Claude write it", right end of the field's bar
+until_ok 20 described_by_claude || fail "description: Let Claude write it did not store Claude's text (button at 1510,152?); chat 2 reads $(desc_of)"
 [ "$(desc_of)" != "Timeouts|agent" ] || fail "description: Claude's text is the owner's old one"
 sleep 0.8
 shot description-claude                           # the row reads Claude's sentence, "by Claude" after it
@@ -688,44 +706,7 @@ agent_done() { agents_of | jq -e 'length == 1 and .[0].status == "done" and .[0]
 until_ok 30 agent_done || fail "agents: no finished subagent for chat 2 after the message; list: $(agents_of); nodes: $(nodes)"
 sleep 2
 shot agents                                       # chat 2 with its subagent strip above the head
-# Tidy (C14): the bottom bar's Tidy tiles chat 2's open View (the note) beside it: one square as
-# tall as the chat (floor(871.11) = 871, a new chat's size on this output), 32 px right of it, level
-# with its top (`canvas::tidy::compact`), saved with its size in one canvas.set; chat 2 itself stays
-# derived where it is (chat2_home, from the push step; 0.5 px slack for that step's zoom division),
-# and nothing else moves (chat 1's section is 107 px above). `u` puts the layout back exactly.
-tidy_from=$(layout_now)
-note_id=$(q view.list '{"project_id":1}' | jq '[.[] | select(.tabs[0].kind == "note")][0].id')
-tiled_ok() {
-  q canvas.get '{"project_id":1}' | jq -e --argjson v "$note_id" --argjson c "$chat2_home" --argjson from "$tidy_from" \
-    '.windows as $now
-      | ([$now[] | select(.kind == "view" and .id == $v)][0]
-        | . != null and .w == 871 and .h == 871
-          and ((.x - ($c.x + 860 + 32)) | fabs) <= 0.5 and ((.y - $c.y) | fabs) <= 0.5)
-      and ([$now[] | select(.kind != "view" or .id != $v)] | sort_by(.kind, .id))
-        == [$from[] | select(.kind != "view" or .id != $v)]' >/dev/null
-}
-pointer_click 800 954                             # Tidy, right of Section in the bottom bar
-park
-until_ok 5 tiled_ok ||
-  fail "tidy: chat 2's note View was not tiled 871 x 871 at chat 2 + (892, 0) (Tidy not at 800,954?); chat 2 at $chat2_home, was $tidy_from, layout: $(layout_now)"
-# The camera then fits chat 2's section (artifact `camFit`): the box chat + 32 + tile, 16 px margins
-# each side, is 1795 px wide, so the zoom is (1510 - 64) / 1795 = 0.8056 (the height allows 0.854).
-# Under headless sway a glide only steps while frames come (seen: it stalled at 89% after this
-# click), so the pointer moves over the canvas until the saved camera is the fit.
-fitted() {
-  pointer_move 300 500; sleep 0.3; park; sleep 0.3
-  q canvas.get '{"project_id":1}' | jq -e '((.camera.zoom - 1446 / 1795) | fabs) < 0.001' >/dev/null
-}
-until_ok 10 fitted || fail "tidy: the camera did not fit chat 2's section (zoom 1446/1795); camera: $(q canvas.get '{"project_id":1}' | jq -c .camera)"
-until_ok 10 canvas_still || fail "tidy: the canvas never settled after the camera's fit"
-shot tidied                                       # the note View a square beside chat 2, the camera on chat 2's section
-keys -k Escape -s 300 u
-until_ok 5 layout_is "$tidy_from" ||
-  fail "tidy undo: u did not put the layout back; was $tidy_from, layout: $(layout_now)"
-# No zoomed-out overview after it: under headless sway a camera glide (the zoom keys) lands
-# seconds late and unevenly (seen: 89% or 80% two seconds after two steps from 90%).
-# Retry / edit attempts (C18, ADR 0016): the note View (back over chat 2's last message after the
-# undo) is minimised first with its `-`, so the message shows. The pointer on that message ("agents") shows
+# Retry / edit attempts (C18, ADR 0016): the pointer on chat 2's last message ("agents") shows
 # retry / edit / copy under it (shot); retry asks it again: the daemon stores one sibling user node
 # with `resend_of` = that message and answers it. The window shows the new attempt in the old one's
 # place with the pill "2/2" under the message and no window opens for the old attempt (shot); the
@@ -734,23 +715,52 @@ until_ok 5 layout_is "$tidy_from" ||
 # chat 2's subagent strip: 13 px x 0.806 = 10.5 px lower than a fit without it.)
 agents_id=$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "user" and .content.text == "agents")][0].id')
 resent_once() { q node.list '{"project_id":1}' | jq -e --argjson a "$agents_id" '[.[] | select(.content.resend_of == $a)] | length == 1' >/dev/null; }
-pointer_click 719 317                             # the note View's `-` (its head, over chat 2)
-note_minimised() { q view.list '{"project_id":1}' | jq -e --argjson v "$note_id" '[.[] | select(.id == $v)][0].state == "minimised"' >/dev/null; }
-until_ok 5 note_minimised || fail "attempts: the note View's - (719,317) did not minimise it; views: $(q view.list '{"project_id":1}')"
-pointer_move 731 656                              # the "agents" message
+pointer_move 1193 719                             # the "agents" message (chat 2 full screen)
 sleep 0.8
 shot retry-hover                                  # retry / edit / copy under the message
-pointer_click 709 681                             # retry, the first of the three
-until_ok 15 resent_once || fail "attempts: retry did not resend \"agents\" (retry at 709,681?); nodes: $(nodes)"
+pointer_click 1148 748                            # retry, the first of the four
+until_ok 15 resent_once || fail "attempts: retry did not resend \"agents\" (retry at 1148,748?); nodes: $(nodes)"
 until_ok 30 last_reply_done || fail "attempts: the new attempt's answer did not finish; nodes: $(nodes)"
 sleep 2
 shot retried                                      # the same window, the pill "2/2" under "agents", no new window
 count=$(q node.list '{"project_id":1}' | jq length)
-pointer_click 643 681                             # the pill's ‹
+pointer_click 1106 747                            # the pill's ‹
 sleep 1
 park
 sleep 0.5
 shot first-attempt                                # "1/2": the first attempt's answer again
 [ "$(q node.list '{"project_id":1}' | jq length)" = "$count" ] || fail "attempts: flipping sent something; nodes: $(nodes)"
+# Hide a reply (M25): the pointer on chat 2's earlier reply ("All 3 tasks done") shows copy / hide / edit
+# under it; hide (the middle one) sends `reply.update` hidden: the stored reply is marked `hidden` and its
+# text is kept (the window collapses it to a line; the shot shows that).
+hidden_replies() { q node.list '{"project_id":1}' | jq -c '[.[] | select(.role == "assistant" and .content.hidden == true) | .content.text[0:11]]'; }
+hide_click() {
+  pointer_move 700 285; sleep 0.8; pointer_glide 500 526; pointer_glide 454 546; sleep 0.5
+  [ "$1" = 1 ] && shot reply-hover               # copy / hide / edit under the reply
+  pointer_click 454 548; settle
+}
+reply_hidden() { [ "$(hidden_replies)" = '["All 3 tasks"]' ]; }
+gesture_until reply_hidden hide_click || fail "hide: the reply's hide button did not mark it hidden (buttons not at 454,548?); hidden: $(hidden_replies)"
+sleep 1; settle
+shot reply-hidden                                 # the reply is one line now
+no_hidden() { [ "$(hidden_replies)" = '[]' ]; }
+undo_until no_hidden || fail "hide: u did not show the reply again; hidden: $(hidden_replies)"
+settle
+# The rail's Add drawer (V7, UX `C.addView`): + opens it with Chat and View. Chat makes a third root chat
+# (`branch.create`, the same call as over the socket) and selects it; View then opens an empty Views window
+# in the selected chat's section, saved (`views_open`). (Chats 1 and 2 already have Views, so a View row
+# on them only lights the window; the gpui tests cover that.)
+root_count_is 2 || fail "drawer: there are not two root chats before the drawer's Chat row"
+drawer_chat() { pointer_click 32 160; sleep 0.8; pointer_move 34 162; sleep 0.4; [ "$1" = 1 ] && shot drawer; pointer_click 122 196; settle; }
+three_roots() { root_count_is 3; }
+gesture_until three_roots drawer_chat || fail "drawer: the Chat row (122,196) did not make a third root chat; nodes: $(nodes)"
+chat3_id=$(q node.list '{"project_id":1}' | jq '[.[] | select(.parent_id == null) | .id] | max')
+chat3_views_open() { q canvas.get '{"project_id":1}' | jq -e --argjson c "$chat3_id" '[.sections[] | select(.root == $c)][0].views_open == true' >/dev/null; }
+! chat3_views_open || fail "drawer: chat 3's Views window is open before View was picked"
+sleep 2; settle                                   # the new chat is drawn (its section known to the UI) before the next pick
+drawer_view() { pointer_click 32 160; sleep 1; pointer_move 34 162; sleep 0.5; pointer_move 122 231; sleep 0.5; pointer_click 122 231; sleep 1; settle; }
+gesture_until chat3_views_open drawer_view || fail "drawer: the View row (122,231) did not open chat 3's Views window; sections: $(sections_now)"
+sleep 1
+shot drawer-view                                  # chat 3 with its empty Views window
 q node.list '{"project_id":1}' | jq -c '.[] | {id, parent_id, role, status, text: .content.text[0:60], tools: [.content.tools[]? | .name], off: .content.off_canvas}' > "$out/nodes.ndjson"
 echo "e2e-fake.sh: all checks passed" >&2
