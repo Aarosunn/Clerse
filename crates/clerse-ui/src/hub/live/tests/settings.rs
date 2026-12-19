@@ -916,6 +916,10 @@ fn the_usage_header_folds_by_keys_and_click_and_summarises_when_shut() {
     key(&mut st, &l, " ");
     assert!(!st.sheet.usage_shut);
     assert_eq!(usage_page(&l, &st).summary, "");
+    key(&mut st, &l, "space");
+    assert!(st.sheet.usage_shut);
+    key(&mut st, &l, "space");
+    assert!(!st.sheet.usage_shut);
     key(&mut st, &l, "h");
     assert!(st.sheet.usage_shut);
     key(&mut st, &l, "h");
