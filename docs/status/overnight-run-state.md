@@ -75,6 +75,15 @@ BASELINE (c9209e4, release, median of 3, scripts/perf.sh; frame_ms = time inside
 | tiles-20 | 303 | - | 0.41 / 0.52 | 649 |
 | stream | 305 | 13.2 | 0.14 / 0.25 | 650 |
 | drag | 287 | - | 0.15 / 0.21 | 648 |
+MID (main f55e4d9 = OPT part 1; measured 12:56 while three lanes compiled, so timings are noisy):
+| scenario | UI RSS MB | daemon RSS MB | frame p50 / p95 ms (frames) | start-up ms |
+|---|---|---|---|---|
+| idle | 45 | 12.0 | 0.21 / 0.29 (134) | 202 |
+| long-chat | 50 | - | 0.11 / 0.16 (1279) | 194 |
+| tiles-20 | 60 | - | 0.41 / 0.55 (233) | 190 |
+| stream | 65 | 13.2 | 0.13 / 0.25 (468) | 181 |
+| drag | 44 | - | 0.16 / 0.24 (120) | 201 |
+Memory target met in 4 of 5 (stream 4.7x), start-up target met (3.4-3.7x), frame_ms unchanged, daemon unchanged.
 Targets: UI RSS one fifth (about 57-67 MB), 2.5x faster (frame and start-up).
 
 ## Spend
