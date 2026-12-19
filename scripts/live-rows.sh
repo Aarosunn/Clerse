@@ -31,6 +31,7 @@ export LIVE_NO_MOTION=1 # deterministic shots; live-break.sh runs with motion on
 export LIVE_LEDGER_LABEL="live-rows"
 # shellcheck source=lib/live.sh
 source "$root/scripts/lib/live.sh"
+for f in "$(dirname "$0")"/live-rows.d/*.sh; do [ -r "$f" ] && . "$f"; done
 live_init "$out" $real || exit 1
 mkdir -p "$live_out/rows"
 printf 'id,status,detail,shot\n' >"$live_out/rows.csv"
@@ -51,8 +52,10 @@ done_rows=" "
 fail() { row_msg=$*; return 1; }
 # row <id> <step-function>: run the step, shoot, record.
 row() {
-  local id=$1 fn=$2 shot="rows/$1.png"
+  local id=$1 fn=$2 shot="rows/$1.png" h
   want "$id" || return 0
+  declare -F "row_$id" >/dev/null && fn=row_$id # a step in scripts/live-rows.d/ wins over the one here
+  for h in $(declare -F | awk '$3 ~ /^rowhook_/ {print $3}'); do "$h" "$id"; done
   done_rows+="$id "
   if [ -n "$crashed" ] || live_failed; then
     crashed=1
@@ -518,7 +521,10 @@ reset_view() {
 
 # ================================================================ run, in flow order
 # A run of chosen rows still needs a chat with a finished turn.
-if ! want M33; then
+only_b=1
+for a in "${ids[@]}"; do case "${B_IDS:- }" in *" $a "*) ;; *) only_b= ;; esac; done
+[ ${#ids[@]} -gt 0 ] || only_b=
+if ! want M33 && [ -z "$only_b" ]; then
   first_chat && prompt hello && until_ok 15 pending_is 1 && keys y && turn_done
 fi
 row M33 s_M33
@@ -584,7 +590,10 @@ reason_for() {
   esac
 }
 for id in $(grep -oE '^\| [A-Z][0-9]+ ' "$root/docs/plans/parity.md" | tr -d '| '); do
-  case "$done_rows" in *" $id "*) ;; *) na "$id" "$(reason_for "$id")" ;; esac
+  case "$done_rows" in
+    *" $id "*) ;;
+    *) if declare -F "row_$id" >/dev/null; then row "$id" "row_$id"; else na "$id" "$(reason_for "$id")"; fi ;;
+  esac
 done
 
 # ================================================================ summary
