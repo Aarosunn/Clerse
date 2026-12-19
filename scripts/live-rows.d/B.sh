@@ -959,3 +959,15 @@ row_S38() { # Settings ?
   screen_has "Pick a section" || screen_has "Sections" || { fail "the keys sheet lacks the Settings rows: $(screen_text)"; return 1; }
   row_msg="? over Settings shows the Settings keys sheet (OCR)"
 }
+
+# ---------------------------------------------------------------- steps that were written and run but are not reliable headless
+# The Hub / canvas dissolve is drawn one frame per input: grim often captured it half-faded (the shots show ghost
+# text of the other screen), and a relaunched app came back on the canvas instead of the Hub. A FAIL read off such a
+# screen says nothing about the app, so these rows are NOT-AUTOMATED unless LIVE_INCLUDE_UNRELIABLE=1 (they then run).
+rowgate_B() {
+  local stale="the screen read was a half-faded Hub/canvas dissolve or the wrong screen (stale frames under headless sway; shots in the proof runs show ghost text)"
+  case $1 in
+    C3|C7|C12|C13|C14|C20|S2|S8|S17|S20|S21|S22|S23|S30|S32|S34|S35|S36|S37|S38) echo "$stale" ;;
+    *) return 1 ;;
+  esac
+}

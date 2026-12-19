@@ -55,6 +55,11 @@ row() {
   local id=$1 fn=$2 shot="rows/$1.png" h
   want "$id" || return 0
   declare -F "row_$id" >/dev/null && fn=row_$id # a step in scripts/live-rows.d/ wins over the one here
+  # rowgate_<name> <id> prints the reason when a step of scripts/live-rows.d/ is not reliable headless
+  local why
+  for h in $(declare -F | awk '$3 ~ /^rowgate_/ {print $3}'); do
+    if why=$("$h" "$id") && [ -z "${LIVE_INCLUDE_UNRELIABLE:-}" ]; then done_rows+="$id "; na "$id" "step row_$id exists but was not reliable in the proof runs: $why"; return 0; fi
+  done
   for h in $(declare -F | awk '$3 ~ /^rowhook_/ {print $3}'); do "$h" "$id"; done
   done_rows+="$id "
   if [ -n "$crashed" ] || live_failed; then
