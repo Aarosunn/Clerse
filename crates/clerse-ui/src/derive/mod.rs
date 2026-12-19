@@ -12,9 +12,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use clerse_protocol::{
-    Author, CanvasLayout, EndReason, Node, NodeId, NodeStatus, PermissionOutcome,
-    PermissionRequest, PlanTask, Role, SectionLayout, SectionTile, TaskStatus, ToolCall,
-    WindowKind,
+    Author, EndReason, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest, PlanTask,
+    ProjectId, Role, SectionLayout, SectionTile, TaskStatus, ToolCall, WindowKind,
 };
 use serde_json::Value;
 
@@ -55,6 +54,9 @@ pub struct UiState {
     pub win_pos: HashMap<WinId, (f32, f32)>,
     /// The size of a View held by a resize handle, by window id.
     pub win_size: HashMap<WinId, (f32, f32)>,
+    /// Where the user put each empty workspace's "New chat" ([`NO_CHAT`]). In memory: there is
+    /// no node to save it under until the first message makes one, which takes the box over.
+    pub new_chat_boxes: HashMap<ProjectId, SectionLayout>,
     /// The section the pointer holds (moved, or resized), as it is now.
     pub section_hold: Option<SectionLayout>,
     /// A branch tile or main chat held by its head or tab, and where it would land.
@@ -491,7 +493,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         };
         let home = (ui.homes.get(root).copied())
             .unwrap_or_else(|| Home::new(ui.new_chat_size(), open.views));
-        let base = stored_section(model.layout.as_ref(), ui, *root)
+        let base = stored_section(model, ui, *root)
             .unwrap_or_else(|| home.layout(*root, (f64::from(flow.0), f64::from(flow.1))));
         let mut settled = section::settle(&base, &home, &open);
         let solved = section::solve(&settled, &open);
@@ -855,13 +857,13 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
 
 /// The layout chat `root`'s section starts from: the one the pointer holds, else the stored one,
 /// else the place a canvas saved before there were sections gave the chat's window.
-fn stored_section(
-    saved: Option<&CanvasLayout>,
-    ui: &UiState,
-    root: NodeId,
-) -> Option<SectionLayout> {
+fn stored_section(model: &Model, ui: &UiState, root: NodeId) -> Option<SectionLayout> {
+    let saved = model.layout.as_ref();
     let held = ui.section_hold.as_ref().filter(|s| s.root == root);
-    let stored = || saved?.sections.iter().find(|s| s.root == root);
+    let stored = || match root {
+        NO_CHAT => ui.new_chat_boxes.get(&model.project?),
+        _ => saved?.sections.iter().find(|s| s.root == root),
+    };
     if let Some(s) = held.or_else(stored) {
         return Some(s.clone());
     }
