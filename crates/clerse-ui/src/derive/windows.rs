@@ -424,6 +424,11 @@ pub(super) fn thread_win(
                 .flatten()
         });
         let window = snapshot.map_or(CONTEXT_MAX, |u| u.max_tokens as f64);
+        let linked = chat_root.map_or(0, |r| {
+            (viewer::linked_tokens(model, r.id).iter())
+                .map(|(_, t)| t)
+                .sum()
+        });
         Composer::Full {
             branch: branch.clone(),
             placeholder: if items.is_empty() {
@@ -440,7 +445,7 @@ pub(super) fn thread_win(
             .into(),
             context_tokens: tokens.map(format_tokens).unwrap_or_default(),
             context_fill: tokens.map_or(0., |t| (t as f64 / window).min(1.) as f32),
-            context_rows: context_rows(snapshot, tokens),
+            context_rows: context_rows(snapshot, tokens, linked),
             model: model.model_label().unwrap_or_else(|| "default".into()),
         }
     } else {

@@ -62,31 +62,70 @@ fn opening_the_drawer_while_typing_leaves_insert(cx: &mut TestAppContext) {
 }
 
 #[test]
-fn the_add_menu_rows_are_the_artifacts_chat_note_image_file() {
+fn the_add_menu_rows_are_the_ux_pages_chat_and_view() {
     let labels: Vec<_> = ADD_ROWS.iter().map(|r| (r.label, r.disabled)).collect();
-    assert_eq!(
-        labels,
-        [
-            ("Chat", false),
-            ("Note", false),
-            ("Image", false),
-            ("File", false)
-        ]
-    );
+    assert_eq!(labels, [("Chat", false), ("View", false)]);
 }
 
-/// The Note row (artifact `addView("note")`): an empty note in a View that is not linked, at
-/// the screen centre (saved as a placement once the daemon made it), and the drawer closes.
+/// The chat's section as drawn last.
+fn section_of(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+) -> clerse_protocol::SectionLayout {
+    wb.read_with(cx, |t, _| {
+        let l = t.live_ref().unwrap();
+        l.sections
+            .iter()
+            .find(|s| s.layout.root == 1)
+            .unwrap()
+            .layout
+            .clone()
+    })
+}
+
+/// V7 (UX `C.addView("view")`): View opens an empty Views window in the selected chat's
+/// section (one undo step); a second View finds it there and flashes it, no new window.
 #[gpui::test]
-fn the_note_row_makes_an_unlinked_empty_note_view_on_screen(cx: &mut TestAppContext) {
+fn the_view_row_opens_an_empty_views_window_and_a_second_flashes_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     wb.update(cx, |t, _| t.live_mut().unwrap().model.select(Some(2)));
     open_drawer(cx);
     sent(&wb, cx);
     click_on(cx, "add-row-1");
     let calls = sent(&wb, cx);
+    assert!(matches!(&calls[..], [Call::CanvasSet { .. }]), "{calls:?}");
+    assert!(!wb.read_with(cx, |t, _| t.add_open), "picking closes it");
+    assert!(drawn(cx, "views-win"), "the empty window shows");
+    assert!(section_of(&wb, cx).views_open);
+    open_drawer(cx);
+    click_on(cx, "add-row-1");
+    assert!(sent(&wb, cx).is_empty(), "no second window");
+    let flash = wb.read_with(cx, |t, _| t.live_ref().unwrap().ui.views_flash);
+    assert_eq!(flash.map(|f| f.0), Some(1), "the chat's window is lit");
+    let calls = wb.update(cx, |t, _| t.live_mut().unwrap().model.undo());
+    assert!(
+        matches!(&calls[..], [Call::CanvasSet { layout, .. }] if !layout.sections[0].views_open),
+        "undo shuts it: {calls:?}"
+    );
+}
+
+/// V4 (UX `vpmenu`): the Views window's + menu makes a View of the chosen type in this chat,
+/// linked to it; it tiles into the window, and a new note takes the keyboard.
+#[gpui::test]
+fn the_views_window_plus_makes_a_linked_note_that_tiles_in_and_takes_the_keys(
+    cx: &mut TestAppContext,
+) {
+    let (wb, cx) = open_live(cx);
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.select(Some(2)));
+    open_drawer(cx);
+    click_on(cx, "add-row-1");
+    sent(&wb, cx);
+    click_on(cx, "views-win-add");
+    click_on(cx, "popover-row-0");
+    let calls = sent(&wb, cx);
     let Some(Call::ViewCreate {
-        linked_id: None,
+        linked_id: Some(1),
+        node_id: Some(2),
         item,
         ..
     }) = calls.first()
@@ -94,61 +133,32 @@ fn the_note_row_makes_an_unlinked_empty_note_view_on_screen(cx: &mut TestAppCont
         panic!("{calls:?}")
     };
     assert_eq!(item.kind, clerse_protocol::ViewKind::Note);
-    assert!(!wb.read_with(cx, |t, _| t.add_open), "picking closes it");
-    view_answer(&wb, cx, a_view(3, item.clone()));
-    let calls = sent(&wb, cx);
-    assert!(matches!(&calls[..], [Call::CanvasSet { .. }]), "{calls:?}");
-    let (r, cam) = (
-        rect_of(&wb, cx, crate::viewer::view_win(3)),
-        wb.read_with(cx, |t, _| t.camera),
-    );
-    let c = chrome::canvas_rect(1600., 1000.);
-    let (sx, sy) = (cam.pan.x + r.x * cam.zoom, cam.pan.y + r.y * cam.zoom);
     assert!(
-        sx >= c.x
-            && sy >= c.y
-            && sx + r.w * cam.zoom <= c.x + c.w
-            && sy + r.h * cam.zoom <= c.y + c.h,
-        "on screen: {r:?}"
+        wb.read_with(cx, |t, _| t.views_menu.is_none()),
+        "the menu shuts"
     );
-}
-
-/// R-A9: a new empty note that comes in before the saved canvas loaded takes the keyboard at
-/// once, and its spot is saved once `canvas.get` answers.
-#[gpui::test]
-fn a_new_note_before_the_canvas_loaded_is_focused_and_placed_later(cx: &mut TestAppContext) {
-    let (wb, cx) = open_live(cx);
-    wb.update(cx, |t, _| {
-        let l = t.live_mut().unwrap();
-        l.model.select(Some(2));
-        l.model.layout = None;
-    });
-    open_drawer(cx);
-    sent(&wb, cx);
-    click_on(cx, "add-row-1");
-    let calls = sent(&wb, cx);
-    let Some(Call::ViewCreate { item, .. }) = calls.first() else {
-        panic!("{calls:?}")
-    };
     view_answer(&wb, cx, a_view(3, item.clone()));
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-    assert!(sent(&wb, cx).is_empty(), "no save before canvas.get");
+    assert!(sent(&wb, cx).is_empty(), "no place is saved: it tiles");
+    let win = wb.read_with(cx, |t, _| {
+        let s = t
+            .scene
+            .sections
+            .iter()
+            .find_map(|s| s.tiled.as_ref()?.views.clone());
+        s.unwrap()
+    });
+    let r = rect_of(&wb, cx, crate::viewer::view_win(3));
+    assert_eq!(
+        (win.label(), r),
+        (
+            "Views \u{b7} 1".into(),
+            crate::viewer::panel::room(win.frame)
+        )
+    );
     assert!(
         cx.update(|w, app| wb.read(app).note_focused(w, app)),
         "the new note has the keys"
     );
-    wb.update(cx, |t, _| {
-        let l = t.live_mut().unwrap();
-        let get = Call::CanvasGet { project_id: 1 };
-        let layout = clerse_protocol::CanvasLayout::default();
-        l.model.on_response(&get, Ok(json!(layout)));
-        l.dirty = true;
-    });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-    let calls = sent(&wb, cx);
-    assert!(matches!(&calls[..], [Call::CanvasSet { .. }]), "{calls:?}");
 }
 
 /// V010 §4: a chat's progress card (its drawer row went in C2a; C25u reaches it from the chat)
@@ -256,4 +266,48 @@ fn esc_or_a_click_outside_closes_the_drawer(cx: &mut TestAppContext) {
         "a click outside closes it"
     );
     assert!(sent(&wb, cx).is_empty());
+}
+
+/// V7 (UX `rlExt`): the drawer extends from the rail; closed, it slides back in for 0.18 s
+/// (drawn, not clickable), then it is gone. (gpui's test `debug_bounds` keeps selectors from
+/// earlier frames, so "gone" is read from the workbench.)
+#[gpui::test]
+fn the_closed_drawer_slides_back_and_then_is_gone(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let state = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| (t.add_open, t.add_leaving));
+    open_drawer(cx);
+    assert!(drawn(cx, "add-drawer"));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(state(cx), (false, true));
+    assert!(drawn(cx, "add-drawer-out"), "it slides back in");
+    // Its rows answer nothing while it leaves.
+    sent(&wb, cx);
+    let row = cx
+        .debug_bounds("add-row-0")
+        .expect("its rows are still drawn")
+        .center();
+    cx.simulate_click(row, Modifiers::default());
+    assert!(
+        !matches!(&sent(&wb, cx)[..], [Call::BranchCreate { .. }]),
+        "the Chat row does nothing"
+    );
+    assert_eq!(state(cx), (false, true));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(
+            clerse_theme::motion::DRAWER_OUT_MS + 10,
+        ));
+    cx.run_until_parked();
+    assert_eq!(state(cx), (false, false), "then it is gone");
+    // Opening again while it leaves brings the full drawer back at once.
+    open_drawer(cx);
+    cx.simulate_keystrokes("escape");
+    open_drawer(cx);
+    assert_eq!(state(cx), (true, false));
+    assert_eq!(
+        (
+            clerse_theme::motion::DRAWER_IN_MS,
+            clerse_theme::motion::DRAWER_OUT_MS
+        ),
+        (280, 180)
+    );
 }

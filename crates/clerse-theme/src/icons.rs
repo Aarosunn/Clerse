@@ -136,6 +136,9 @@ icons! {
     MsgRetry => "msg-retry",
     MsgEdit => "msg-edit",
     MsgCopy => "msg-copy",
+
+    // Add > View on the rail (UX page `data-k="view"`: a window with a header and a split).
+    ViewWindow => "view-window",
 }
 
 impl Icon {

@@ -10,6 +10,7 @@ use clerse_protocol::{Call, Node, NodeId, View, ViewId, ViewItem, ViewKind, View
 pub mod highlight;
 mod note;
 pub mod panel;
+pub mod place;
 pub use note::{
     NOTE_NAME_MAX, NoteSaves, SAVE_AFTER_MS, apply_note_edits, note_name, note_text_call,
 };
@@ -36,6 +37,32 @@ pub fn view_of_win(w: WinId) -> Option<ViewId> {
 /// back.
 pub fn drawn(v: &View) -> bool {
     v.state == ViewState::Open
+}
+
+/// About how many tokens View `v` adds to its linked chat's next turn (UX `vwTokens`): its text
+/// over 4 plus 12 for the header; an image about 400; an empty note nothing.
+pub fn view_tokens(model: &Model, v: &View) -> u64 {
+    let item = &v.item;
+    if item.kind == ViewKind::Image {
+        return if item.data.is_some() { 400 } else { 0 };
+    }
+    let text = (item.text.clone())
+        .or_else(|| tool_of(model, item).and_then(|(n, t)| n.content.tools[t].result.clone()))
+        .unwrap_or_default();
+    if item.kind == ViewKind::Note && text.trim().is_empty() {
+        return 0;
+    }
+    (text.len() as u64).div_ceil(4) + 12
+}
+
+/// The Views linked to chat `chat` that are still around, with their token estimates (the
+/// context popup's "View (linked)" row).
+pub fn linked_tokens(model: &Model, chat: NodeId) -> Vec<(String, u64)> {
+    (model.views.iter())
+        .filter(|v| v.linked_id == Some(chat) && v.state != ViewState::Closed)
+        .map(|v| (v.item.title.clone(), view_tokens(model, v)))
+        .filter(|(_, t)| *t > 0)
+        .collect()
 }
 
 /// The tool call an item refers to: its node and the tool's index in `content.tools`.
@@ -763,6 +790,36 @@ pub fn blank_view(model: &Model, node: Option<NodeId>, want: Want) -> Result<Vec
         data: None,
     };
     Ok(vec![create_call(project_id, node, None, item)])
+}
+
+/// A row of a Views window's + menu (`kind`: "Note", "Image" or "File"): an empty View made at
+/// chat `chat`'s newest turn, linked to the chat (a View made from a chat is linked: owner
+/// 2026-12-07), so it tiles into the chat's Views window.
+pub fn window_view(model: &Model, chat: NodeId, kind: &str) -> Result<Vec<Call>, String> {
+    let project_id = model.project.ok_or("add a project first")?;
+    let node = model.chat_newest(chat).unwrap_or(chat);
+    let (kind, text) = match kind {
+        "Note" => (ViewKind::Note, Some(String::new())),
+        "Image" => (ViewKind::Image, None),
+        "File" => (ViewKind::File, None),
+        _ => return Err(format!("no View of kind {kind}")),
+    };
+    let title = match kind {
+        ViewKind::Note => "note",
+        ViewKind::Image => "image",
+        _ => "file",
+    };
+    let item = ViewItem {
+        kind,
+        title: title.into(),
+        node_id: None,
+        tool_use_id: None,
+        path: None,
+        text,
+        media_type: None,
+        data: None,
+    };
+    Ok(vec![create_call(project_id, node, Some(chat), item)])
 }
 
 /// The Add menu's Note row: an empty note in a View of its own at `node` (the live selection;

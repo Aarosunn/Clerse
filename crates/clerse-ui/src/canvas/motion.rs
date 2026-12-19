@@ -419,6 +419,7 @@ mod tests {
             tiled: Some(Tiled {
                 state: SectionState::Idle,
                 gutters: vec![],
+                views: None,
                 folded: false,
                 mark: None,
             }),

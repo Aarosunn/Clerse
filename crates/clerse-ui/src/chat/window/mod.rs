@@ -170,10 +170,14 @@ pub enum WinEvent {
     BranchPoint(WinId),
     /// A click on a tool line of message `item`.
     Tool(WinId, usize, ToolClick),
-    /// Mouse down on a Viewer's tab at this screen point: a drag of the window starts.
-    Grab(WinId, gpui::Point<gpui::Pixels>),
+    /// Mouse down on a Viewer's tab at this screen point: a drag of the window starts. The count
+    /// is the press's click count (a tiled card's double-click, released in place, fills its
+    /// Views window).
+    Grab(WinId, gpui::Point<gpui::Pixels>, usize),
     /// A Viewer's `-` (fold it to tab + base), or a click on its folded tab (restore).
     Minimise(WinId),
+    /// A tiled card's arrows: it fills its Views window, and back (UX `vwMaxToggle`).
+    CardMax(WinId),
     /// A double click on a branch or Viewer window's title text: open its rename field.
     Rename(WinId),
     /// The Choose button of an empty image or file card: pick the file that fills it.

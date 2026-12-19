@@ -228,20 +228,27 @@ impl ThreadWindow {
             frame = frame.icon(i);
         }
         if crate::viewer::view_of_win(id).is_some() {
+            // A loose card (in no section) has its chain and x only (V11).
             frame = frame
+                .loose(w.section.is_none())
                 .chain(w.linked)
                 .on_close(Icon::X, self.emit_click(WinEvent::Close(id)));
         }
         if w.kind != WinKind::Thread {
             let on = self.on_event.clone();
+            let tiled = crate::viewer::view_of_win(id).is_some() && w.section.is_some();
             frame = frame
                 .viewer()
                 .picked(w.picked)
                 .on_minimize(self.emit_click(WinEvent::Minimise(id)))
                 .on_head_down(move |e, w, cx| {
                     cx.stop_propagation();
-                    on(WinEvent::Grab(id, e.position), w, cx)
+                    on(WinEvent::Grab(id, e.position, e.click_count), w, cx)
                 });
+            // A tiled card's arrows (and a double-click on its head, V27) fill the Views window.
+            if tiled {
+                frame = frame.on_maximize(self.emit_click(WinEvent::CardMax(id)));
+            }
         }
         // A chat or branch moves by its head (C8): the press selects it and starts the move.
         // A chat's folder tab moves it within its section (C35).

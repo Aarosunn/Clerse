@@ -12,7 +12,6 @@ use gpui::{Context, Pixels, Point};
 
 use crate::app::workbench::{Source, Workbench};
 use crate::canvas::drag::Hold;
-use crate::canvas::placement;
 use crate::canvas::scene::{Rect, Win, WinId};
 use crate::chat::live::Live;
 
@@ -57,17 +56,18 @@ pub fn resizable(w: &Win) -> bool {
     crate::viewer::view_of_win(w.id).is_some() && w.section.is_none() && !w.folded
 }
 
-/// Save View `id` free at `rect` (`canvas.set`, no undo step); nothing is sent when it is
-/// already saved so.
+/// View `id` stands at `rect` (`View::place`, one undo step); nothing is sent when it already
+/// does.
 fn save_rect(l: &mut Live, id: WinId, rect: Rect) {
-    let Some(saved) = &l.model.layout else {
+    let Some(v) = crate::viewer::view_of_win(id) else {
         return;
     };
-    let layout = placement::place_free(saved, id, Some(rect));
-    if placement::find(&layout, id) != placement::find(saved, id) {
-        let calls = l.model.set_layout(layout, None);
-        l.send_all(calls);
-    }
+    let chat = (l.model.views.iter())
+        .find(|x| x.id == v)
+        .and_then(|x| x.node_id)
+        .map_or(0, |n| crate::viewer::root(&l.model, n));
+    let calls = crate::viewer::place::put(&mut l.model, v, Some(rect), chat, "resize View");
+    l.send_all(calls);
 }
 
 impl Workbench {
@@ -95,20 +95,25 @@ impl Workbench {
         let Some(rect) = w.map(|w| w.rect) else {
             return;
         };
+        // A new View's size beside its chat (`vwSize`).
+        let chat_h = (crate::viewer::view_of_win(id))
+            .zip(self.live_ref())
+            .and_then(|(v, l)| {
+                let n = l.model.views.iter().find(|x| x.id == v)?.node_id?;
+                let root = crate::viewer::root(&l.model, n) as WinId;
+                self.scene
+                    .windows
+                    .iter()
+                    .find(|w| w.id == root)
+                    .map(|w| w.rect.h)
+            })
+            .unwrap_or(crate::viewer::place::FREE_W);
+        let (w, h) = crate::viewer::place::free_size(chat_h);
         let Source::Live(l) = &mut self.source else {
             return;
         };
         l.ui.win_size.remove(&id);
-        // Size 0 reads as the derived size: a new View's.
-        save_rect(
-            l,
-            id,
-            Rect {
-                w: 0.,
-                h: 0.,
-                ..rect
-            },
-        );
+        save_rect(l, id, Rect { w, h, ..rect });
         l.model.status = SAY_RESET.into();
         l.dirty = true;
         cx.notify();

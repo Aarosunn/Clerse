@@ -1026,7 +1026,8 @@ fn a_held_section_moves_its_tiles_by_one_delta() {
         .map(|w| w.id)
         .collect();
     assert_eq!(tiles, [1, 5, view1()], "the chat, its branch, its View");
-    // The tiles stand inside the section, the chat first, then the branch, then the Views.
+    // The tiles stand inside the section, the chat first, then the branch, then the Views
+    // window, whose cards sit 8 px inside its frame.
     let f = frame(&before, MAIN);
     let (c, b, v) = (
         win(&before, 1).rect,
@@ -1038,8 +1039,9 @@ fn a_held_section_moves_its_tiles_by_one_delta() {
         (f.x + section::PAD as f32, f.y + section::HEAD as f32)
     );
     assert_eq!(b.x, c.x + c.w + section::GAP as f32);
-    assert_eq!(v.x, b.x + b.w + section::GAP as f32);
-    assert_eq!(v.x + v.w, f.x + f.w - section::PAD as f32);
+    let inset = clerse_ui::viewer::panel::INSET;
+    assert_eq!(v.x, b.x + b.w + section::GAP as f32 + inset);
+    assert_eq!(v.x + v.w, f.x + f.w - section::PAD as f32 - inset);
     let held = &before.sections[0].layout;
     ui.section_hold = Some(clerse_protocol::SectionLayout {
         x: held.x + 200.,

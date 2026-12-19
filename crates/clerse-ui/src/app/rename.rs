@@ -20,6 +20,14 @@ impl Rename {
         })
     }
 
+    /// Open the field on something with no window of its own (a Views window), keyed `win`.
+    pub fn named(win: WinId, old: &str) -> Self {
+        Rename {
+            win,
+            old: old.to_string(),
+        }
+    }
+
     /// Close the field. `typed` is its text to save, `None` for Esc. Returns the new title, or
     /// `None` to keep the old one (cancelled, blank, or unchanged).
     pub fn finish(self, typed: Option<&str>) -> Option<String> {

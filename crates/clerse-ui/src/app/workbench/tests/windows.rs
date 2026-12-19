@@ -292,8 +292,8 @@ fn closing_a_branch_with_a_running_attempt_sends_nothing(cx: &mut TestAppContext
     assert_eq!(status, crate::state::BRANCH_STILL_RUNNING);
 }
 
-/// V010 §1, §3: a drag is saved to the workspace's layout (`canvas.set`) and `u` / `ctrl-r`
-/// take the move back and do it again.
+/// V010 §1, §3, V9: a loose card's drag is stored as its place (`view.update`), and `u` /
+/// `ctrl-r` take the move back and do it again.
 #[gpui::test]
 fn a_window_move_is_saved_and_undone_with_u(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_view(cx);
@@ -301,54 +301,52 @@ fn a_window_move_is_saved_and_undone_with_u(cx: &mut TestAppContext) {
     stand_free(&wb, cx, id, 1400., 124.);
     let before = rect_of(&wb, cx, id);
     sent(&wb, cx);
-    let grab = cx
-        .debug_bounds(Box::leak(format!("win-{id}").into_boxed_str()))
-        .unwrap()
-        .origin
-        + point(px(20.), px(8.));
+    let grab = head_of(cx, id).origin + point(px(20.), px(8.));
     let m = Modifiers::default();
     cx.simulate_mouse_move(grab, None, m);
     cx.simulate_mouse_down(grab, MouseButton::Left, m);
     cx.simulate_mouse_move(grab + point(px(60.), px(-40.)), Some(MouseButton::Left), m);
     cx.simulate_mouse_up(grab + point(px(60.), px(-40.)), MouseButton::Left, m);
     cx.run_until_parked();
-    let moved = rect_of(&wb, cx, id);
-    assert_ne!(moved, before);
-    let saved = |c: &[Call]| {
-        c.iter().any(|c| {
-            matches!(c, Call::CanvasSet { layout, .. }
-                if layout.windows.iter().any(|p| p.kind == clerse_protocol::WindowKind::View && p.id == 1))
-        })
-    };
-    assert!(saved(&sent(&wb, cx)), "the move was saved");
+    let calls = sent(&wb, cx);
+    let p = places(&calls);
+    assert_eq!(p.len(), 1, "{calls:?}");
+    let p = p[0].expect("it stays loose");
+    assert_ne!((p.x as f32, p.y as f32), (before.x, before.y));
+    assert_eq!(
+        (p.w as f32, p.h as f32),
+        (before.w, before.h),
+        "its size stays"
+    );
     wb.read_with(cx, |t, _| {
         assert!(
             t.live_ref().unwrap().ui.win_pos.is_empty(),
-            "now a saved placement"
+            "the View holds its place now"
         )
     });
+    answer_updates(&wb, cx, &calls);
+    let moved = rect_of(&wb, cx, id);
+    assert_eq!((moved.x, moved.y), (p.x as f32, p.y as f32));
     cx.simulate_keystrokes("escape u");
-    cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    assert_eq!(rect_of(&wb, cx, id), before, "u put it back");
-    let back: Vec<_> = placements(&sent(&wb, cx))
-        .into_iter()
-        .filter(|p| p.kind == clerse_protocol::WindowKind::View && p.id == 1)
-        .map(|p| (p.x as f32, p.y as f32))
-        .collect();
+    let calls = sent(&wb, cx);
+    let back = places(&calls);
+    assert_eq!(back.len(), 1, "{calls:?}");
     assert_eq!(
-        back,
-        [(before.x, before.y)],
-        "the layout before is saved again"
+        back[0].map(|p| (p.x as f32, p.y as f32)),
+        Some((before.x, before.y))
     );
+    answer_updates(&wb, cx, &calls);
+    assert_eq!(rect_of(&wb, cx, id), before, "u put it back");
     cx.simulate_keystrokes("ctrl-r");
-    cx.update(|w, _| w.refresh());
     cx.run_until_parked();
+    let calls = sent(&wb, cx);
+    answer_updates(&wb, cx, &calls);
     assert_eq!(rect_of(&wb, cx, id), moved, "ctrl-r moves it again");
 }
 
-/// Stand View `id` free at canvas (`x`, `y`), out of its chat's Views tile: a placement of its
-/// own, as a drag off the section saves.
+/// Stand View `id` free at canvas (`x`, `y`), out of its chat's Views window: loose there, a
+/// new free View's size (`View::place`, as a drag off the section stores it).
 pub(super) fn stand_free(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -358,13 +356,68 @@ pub(super) fn stand_free(
 ) {
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
-        let saved = l.model.layout.clone().unwrap_or_default();
-        let at = crate::canvas::scene::Rect { x, y, w: 0., h: 0. };
-        l.model.layout = Some(crate::canvas::placement::place_free(&saved, id, Some(at)));
+        let v = crate::viewer::view_of_win(id).unwrap();
+        let mut view = l.model.views.iter().find(|x| x.id == v).unwrap().clone();
+        view.place = Some(clerse_protocol::ViewPlace {
+            x: f64::from(x),
+            y: f64::from(y),
+            w: 460.,
+            h: 460.,
+        });
+        l.model.apply(Event::ViewUpdated { view });
         l.dirty = true;
     });
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
+}
+
+/// The daemon's answer to each `view.update` in `calls`: the View as the update leaves it.
+pub(super) fn answer_updates(wb: &Entity<Workbench>, cx: &mut VisualTestContext, calls: &[Call]) {
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        for c in calls {
+            let Call::ViewUpdate {
+                view_id,
+                state,
+                linked_id,
+                unlink,
+                place,
+                tile,
+                ..
+            } = c
+            else {
+                continue;
+            };
+            let mut v = l
+                .model
+                .views
+                .iter()
+                .find(|v| v.id == *view_id)
+                .unwrap()
+                .clone();
+            v.state = state.unwrap_or(v.state);
+            if place.is_some() || *tile {
+                v.place = *place;
+            }
+            if linked_id.is_some() || *unlink {
+                v.linked_id = *linked_id;
+            }
+            l.model.apply(Event::ViewUpdated { view: v });
+        }
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+}
+
+/// The places each `view.update` in `calls` gives (`None`: tile it).
+pub(super) fn places(calls: &[Call]) -> Vec<Option<clerse_protocol::ViewPlace>> {
+    (calls.iter())
+        .filter_map(|c| match c {
+            Call::ViewUpdate { place, .. } => Some(*place),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The sections every `canvas.set` in `calls` stored, in order.
@@ -406,9 +459,9 @@ fn double_click(cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.run_until_parked();
 }
 
-/// C7: a View that stands free has handles (`HandleSpec::VIEW`, over the whole View): its corner
-/// resizes it down to 300 x 220 and saves the View's placement once on the release; a
-/// double-click saves size 0, so it takes a new View's derived size again.
+/// C7, V14: a View that stands free has handles (`HandleSpec::VIEW`, over the whole View): its
+/// corner resizes it down to 300 x 220 and stores its place once on the release; a double-click
+/// gives it a new free View's size (460 x its chat's height, kept between 320 and 460).
 #[gpui::test]
 fn a_views_corner_resizes_it_and_a_double_click_resets_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_view(cx);
@@ -436,10 +489,12 @@ fn a_views_corner_resizes_it_and_a_double_click_resets_it(cx: &mut TestAppContex
     cx.simulate_mouse_move(to, Some(MouseButton::Left), m);
     cx.simulate_mouse_up(to, MouseButton::Left, m);
     cx.run_until_parked();
-    let p = placements(&sent(&wb, cx));
+    let calls = sent(&wb, cx);
+    let p = places(&calls);
     assert_eq!(p.len(), 1);
-    assert_eq!(p[0].kind, clerse_protocol::WindowKind::View);
-    assert_eq!((p[0].w as f32, p[0].h as f32), (300., 220.), "its minimum");
+    let p = p[0].unwrap();
+    assert_eq!((p.w as f32, p.h as f32), (300., 220.), "its minimum");
+    answer_updates(&wb, cx, &calls);
     let small = rect_of(&wb, cx, id);
     assert_eq!(
         (small.x, small.y, small.w, small.h),
@@ -450,10 +505,16 @@ fn a_views_corner_resizes_it_and_a_double_click_resets_it(cx: &mut TestAppContex
         .unwrap()
         .center();
     double_click(cx, corner);
-    let p = placements(&sent(&wb, cx));
+    let calls = sent(&wb, cx);
+    let p = places(&calls);
     assert_eq!(p.len(), 1);
-    assert_eq!((p[0].w, p[0].h), (0., 0.), "the derived size again");
-    assert_eq!(rect_of(&wb, cx, id), before);
+    let p = p[0].unwrap();
+    let chat_h = rect_of(&wb, cx, 1).h;
+    assert_eq!(
+        (p.w as f32, p.h as f32),
+        (460., chat_h.clamp(320., 460.)),
+        "a new free View's size"
+    );
     wb.read_with(cx, |t, _| {
         assert_eq!(
             t.live_ref().unwrap().model.status,
@@ -504,6 +565,8 @@ fn a_view_drags_from_the_free_end_of_its_head(cx: &mut TestAppContext) {
         point(head.right() - px(4.), head.center().y),
         point(px(60.), px(30.)),
     );
+    let calls = sent(&wb, cx);
+    answer_updates(&wb, cx, &calls);
     let after = rect_of(&wb, cx, id);
     assert!(
         (after.x - (before.x + 60. / zoom)).abs() < 0.01,

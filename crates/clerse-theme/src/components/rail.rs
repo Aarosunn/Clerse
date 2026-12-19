@@ -103,8 +103,8 @@ type DrawerDismiss = Rc<dyn Fn(&mut Window, &mut App)>;
 
 struct AddDrawer {
     rows: Vec<DrawerRow>,
-    on_pick: DrawerPick,
-    on_dismiss: DrawerDismiss,
+    /// `None`: the drawer is going back into the rail (drawn, not clickable).
+    on: Option<(DrawerPick, DrawerDismiss)>,
 }
 
 impl Rail {
@@ -117,9 +117,15 @@ impl Rail {
     ) -> Self {
         self.drawer = Some(AddDrawer {
             rows,
-            on_pick: Rc::new(on_pick),
-            on_dismiss: Rc::new(on_dismiss),
+            on: Some((Rc::new(on_pick), Rc::new(on_dismiss))),
         });
+        self
+    }
+
+    /// The Add drawer just closed: it slides back into the rail (UX `.rl-drawer.out`); nothing in
+    /// it answers clicks.
+    pub fn add_drawer_leaving(mut self, rows: Vec<DrawerRow>) -> Self {
+        self.drawer = Some(AddDrawer { rows, on: None });
         self
     }
 }
@@ -128,23 +134,29 @@ impl Rail {
 /// transparent backdrop under it catches the click outside; `deferred` paints it above all).
 fn drawer_element(d: AddDrawer, window: &Window) -> AnyElement {
     let vp = window.viewport_size();
-    let dismiss = d.on_dismiss;
-    let backdrop = deferred(
-        anchored().position(point(px(0.), px(0.))).child(
-            div()
-                .id("add-drawer-backdrop")
-                .occlude()
-                // Not shrinkable: its containing block is the 40 px button.
-                .flex_none()
-                .w(vp.width)
-                .h(vp.height)
-                .on_mouse_down(gpui::MouseButton::Left, move |_, w, cx| {
-                    cx.stop_propagation();
-                    dismiss(w, cx)
-                }),
-        ),
-    )
-    .with_priority(1);
+    let leaving = d.on.is_none();
+    let (pick, dismiss) = match d.on {
+        Some((p, x)) => (Some(p), Some(x)),
+        None => (None, None),
+    };
+    let backdrop = dismiss.map(|dismiss| {
+        deferred(
+            anchored().position(point(px(0.), px(0.))).child(
+                div()
+                    .id("add-drawer-backdrop")
+                    .occlude()
+                    // Not shrinkable: its containing block is the 40 px button.
+                    .flex_none()
+                    .w(vp.width)
+                    .h(vp.height)
+                    .on_mouse_down(gpui::MouseButton::Left, move |_, w, cx| {
+                        cx.stop_propagation();
+                        dismiss(w, cx)
+                    }),
+            ),
+        )
+        .with_priority(1)
+    });
     let rows = d.rows.into_iter().enumerate().map(|(i, r)| {
         let row = div()
             .id(gpui::ElementId::Name(format!("add-row-{i}").into()))
@@ -175,21 +187,30 @@ fn drawer_element(d: AddDrawer, window: &Window) -> AnyElement {
                 )
                 .child(gpui::SharedString::from(r.label)),
             );
-        if r.disabled {
+        let Some(pick) = pick.clone().filter(|_| !r.disabled) else {
             return row.into_any_element();
-        }
-        let pick = d.on_pick.clone();
+        };
         row.cursor_pointer()
             .hover(|s| s.bg(color(RAIL_SELECTED)))
             .on_click(move |_: &ClickEvent, w, cx| pick(i, w, cx))
             .into_any_element()
     });
     let panel = div()
-        .id("add-drawer")
-        .debug_selector(|| "add-drawer".into())
-        .occlude()
+        .id(if leaving {
+            "add-drawer-out"
+        } else {
+            "add-drawer"
+        })
+        .debug_selector(move || {
+            if leaving {
+                "add-drawer-out"
+            } else {
+                "add-drawer"
+            }
+            .into()
+        })
         .flex_none()
-        .w(u(168.))
+        .w(u(DRAWER_W))
         .flex()
         .flex_col()
         .gap(u(1.))
@@ -218,18 +239,51 @@ fn drawer_element(d: AddDrawer, window: &Window) -> AnyElement {
             .right_0(),
         )
         .children(rows);
-    // The button's left edge is 16 px from the rail's right edge; the panel starts 8 px above it.
+    let panel = if leaving { panel } else { panel.occlude() };
+    // It extends from the rail edge (UX `rlExt`, a clip opening left to right): a box as tall
+    // as the panel and its flares, as wide as the motion has got, clips the full-width panel.
+    let (ms, ease): (u64, fn(f32) -> f32) = if leaving {
+        (motion::DRAWER_OUT_MS, motion::ease_drawer_out)
+    } else {
+        (motion::DRAWER_IN_MS, motion::ease_drawer_in)
+    };
+    let clip = div()
+        .flex_none()
+        .overflow_hidden()
+        .py(u(DRAWER_RADIUS))
+        .child(panel);
+    let clip = motion::animate_eased(
+        clip,
+        if leaving {
+            "add-drawer-out-clip"
+        } else {
+            "add-drawer-clip"
+        },
+        motion::dur(ms),
+        ease,
+        move |el, t| {
+            let open = if leaving { 1. - t } else { t };
+            el.w(u(DRAWER_W * open))
+        },
+    );
+    // The button's left edge is 16 px from the rail's right edge; the panel starts 8 px above it
+    // (the clip box starts its flare's height above that).
     let marker = div()
         .absolute()
         .left(u((RAIL_WIDTH - 40.) / 2. + 40.))
-        .top(u(-8.));
+        .top(u(-8. - DRAWER_RADIUS));
     div()
-        .child(backdrop)
-        .child(marker.child(
-            deferred(anchored().anchor(gpui::Corner::TopLeft).child(panel)).with_priority(2),
-        ))
+        .children(backdrop)
+        .child(
+            marker.child(
+                deferred(anchored().anchor(gpui::Corner::TopLeft).child(clip)).with_priority(2),
+            ),
+        )
         .into_any_element()
 }
+
+/// The Add drawer's width (UX `.rl-drawer` min-width).
+const DRAWER_W: f32 = 168.;
 
 /// A 40 px rail button around `face`. `open` (the Add button while its drawer is out) keeps it
 /// filled.
@@ -350,7 +404,7 @@ pub fn badge_count(inbox: Option<u32>) -> Option<u32> {
 impl RenderOnce for Rail {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let on = self.on_action;
-        let open = self.drawer.is_some();
+        let open = self.drawer.as_ref().is_some_and(|d| d.on.is_some());
         let plus = glyph(Icon::Plus, if open { TEXT } else { TEXT_SECONDARY });
         let new = div()
             .relative()

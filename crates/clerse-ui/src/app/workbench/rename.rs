@@ -30,9 +30,21 @@ impl Workbench {
             .iter()
             .find(|w| w.id == id)
             .map(|w| w.title.clone());
+        self.open_rename(r, key, title.unwrap_or_default(), window, cx);
+    }
+
+    /// Open the rename field `r` for `key`, holding `title` selected; it takes the keyboard.
+    pub(crate) fn open_rename(
+        &mut self,
+        r: Rename,
+        key: crate::derive::TitleKey,
+        title: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let input = cx.new(|cx| TextInput::new("", window, cx));
         input.update(cx, |i, _| {
-            i.set_text(title.unwrap_or_default());
+            i.set_text(title);
             i.select_all();
         });
         let focus = input.read(cx).focus.clone();
@@ -94,6 +106,13 @@ impl Workbench {
                 // A progress tab's field adds an item; it names nothing.
                 crate::derive::TitleKey::Step(v) => {
                     let calls = crate::viewer::add_item(&l.model, v, &t);
+                    l.send_all(calls);
+                }
+                crate::derive::TitleKey::ViewsWindow(root) => {
+                    crate::views::window::rename(l, root, t);
+                }
+                crate::derive::TitleKey::Card(v) => {
+                    let calls = crate::viewer::place::rename(&mut l.model, v, &t);
                     l.send_all(calls);
                 }
                 crate::derive::TitleKey::Chat(root) => {

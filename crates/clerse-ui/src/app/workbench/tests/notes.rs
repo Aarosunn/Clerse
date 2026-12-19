@@ -86,14 +86,14 @@ fn leaving_a_note_saves_it_at_once(cx: &mut TestAppContext) {
     );
 }
 
-/// Artifact `vwNewNote`: a note made empty from the Add menu takes the keyboard at once.
+/// Artifact `vwNewNote`: a note made empty from a menu (the composer's New note) takes the
+/// keyboard at once.
 #[gpui::test]
-fn a_new_empty_note_from_the_add_menu_takes_the_keyboard(cx: &mut TestAppContext) {
+fn a_new_empty_note_from_a_menu_takes_the_keyboard(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     wb.update(cx, |t, _| t.live_mut().unwrap().model.select(Some(2)));
-    click_on(cx, "rail-New");
-    click_on(cx, "add-row-1");
+    cx.update(|w, app| wb.update(app, |t, cx| t.add_view(w, cx, crate::viewer::note_view)));
     let calls = sent(&wb, cx);
     let Some(Call::ViewCreate { item, .. }) = calls.first() else {
         panic!("{calls:?}")

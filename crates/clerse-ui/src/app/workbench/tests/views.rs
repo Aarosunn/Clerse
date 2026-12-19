@@ -94,6 +94,87 @@ fn a_minimised_card_leaves_and_the_views_list_brings_it_back(cx: &mut TestAppCon
         ),
         "{calls:?}"
     );
+    // All minimised: the Views window goes with its last card.
+    let window = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            (t.scene.sections.iter()).any(|s| s.tiled.as_ref().is_some_and(|t| t.views.is_some()))
+        })
+    };
+    assert!(window(cx), "card 2 keeps the window");
+    let mut v = a_view(2, tool_item(&wb, cx, 1));
+    v.state = clerse_protocol::ViewState::Minimised;
+    view_answer(&wb, cx, v);
+    assert!(!window(cx), "no card left: no Views window");
+}
+
+/// V27: a double-click on a tiled card's head fills its Views window (its sibling is not drawn
+/// meanwhile), a second puts it back; a double-click on its title renames it instead.
+#[gpui::test]
+fn a_double_click_on_a_cards_head_fills_the_views_window_and_back(cx: &mut TestAppContext) {
+    use super::windows::head_of;
+    let (wb, cx) = open_with_views(cx);
+    let (a, b) = (crate::viewer::view_win(1), crate::viewer::view_win(2));
+    let (ra, rb) = (rect_of(&wb, cx, a), rect_of(&wb, cx, b));
+    let room = wb.read_with(cx, |t, _| {
+        let s = t
+            .scene
+            .sections
+            .iter()
+            .find_map(|s| s.tiled.as_ref()?.views.clone());
+        crate::viewer::panel::room(s.unwrap().frame)
+    });
+    let dbl = |cx: &mut VisualTestContext, at: Point<Pixels>| {
+        let m = Modifiers::default();
+        cx.simulate_mouse_move(at, None, m);
+        for click_count in [1, 2] {
+            cx.simulate_event(gpui::MouseDownEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: m,
+                click_count,
+                first_mouse: false,
+            });
+            cx.simulate_event(gpui::MouseUpEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: m,
+                click_count,
+            });
+        }
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+    };
+    let head = head_of(cx, a);
+    dbl(cx, point(head.right() - px(6.), head.center().y));
+    assert_eq!(rect_of(&wb, cx, a), room, "it fills the window");
+    let drawn = |cx: &mut VisualTestContext, id| {
+        wb.read_with(cx, |t, _| t.scene.windows.iter().any(|w| w.id == id))
+    };
+    assert!(!drawn(cx, b), "its sibling hides under it");
+    let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert_eq!(status, crate::views::drag::SAY_MAX);
+    let head = head_of(cx, a);
+    dbl(cx, point(head.right() - px(6.), head.center().y));
+    assert_eq!(
+        (rect_of(&wb, cx, a), rect_of(&wb, cx, b)),
+        (ra, rb),
+        "back in its tile"
+    );
+    // The title's double-click is a rename, not a maximise.
+    let title = cx.debug_bounds("win-title").expect("a View title").center();
+    dbl(cx, title);
+    assert_eq!(rect_of(&wb, cx, a), ra, "no card fills the window");
+    assert!(drawn(cx, b));
+    let renaming = wb.read_with(cx, |t, _| t.renaming.is_some());
+    assert!(renaming, "the title opened its rename field");
+    sent(&wb, cx);
+    cx.simulate_input("Spec notes");
+    cx.simulate_keystrokes("enter");
+    let calls = sent(&wb, cx);
+    assert!(
+        matches!(&calls[..], [Call::ViewUpdate { view_id: 2, item: Some(i), .. }] if i.title == "Spec notes"),
+        "{calls:?}"
+    );
 }
 
 /// V1: every View is one card with its own chat link; there are no tabs to switch.
@@ -334,13 +415,12 @@ fn g_in_the_views_panel_does_nothing_and_esc_closes_it(cx: &mut TestAppContext) 
     });
 }
 
-/// C21, lane 4's seam: a chat's View is drawn in its section's Views tile, right of the chat.
-/// One with a place of its own stands free there; dragged back with its centre on the section
-/// it joins the tile again and its place is dropped (one `canvas.set`). (Dragging a tile out of
-/// the section is lane 4's loose cards.)
+/// V9, V10 (UX `cardDrag`, `looseDrag`): a card tiles in its chat's Views window; dragged by
+/// its header out of the section it floats loose (unlinked, at least 420 x 300; undo "pull View
+/// out"), and dropped back on the section it tiles again in its old place (undo "tile View").
 #[gpui::test]
 fn a_view_tiles_in_its_section_and_a_free_one_dropped_on_it_rejoins(cx: &mut TestAppContext) {
-    use super::windows::{head_of, stand_free};
+    use super::windows::{answer_updates, head_of};
     let (wb, cx) = open_with_view(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     cx.update(|w, _| w.refresh());
@@ -355,36 +435,177 @@ fn a_view_tiles_in_its_section_and_a_free_one_dropped_on_it_rejoins(cx: &mut Tes
     };
     let (f, tiled) = section(&wb, cx);
     let (c, r) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, v));
-    assert!(tiled, "the View is a tile of its chat's section");
-    assert_eq!(r.x, c.x + c.w + crate::canvas::section::GAP as f32);
-    assert_eq!(r.x + r.w, f.x + f.w - crate::canvas::section::PAD as f32);
+    assert!(tiled, "the View is a card in its chat's Views window");
+    let inset = crate::viewer::panel::INSET;
+    assert_eq!(r.x, c.x + c.w + crate::canvas::section::GAP as f32 + inset);
+    assert_eq!(
+        r.x + r.w,
+        f.x + f.w - crate::canvas::section::PAD as f32 - inset
+    );
     sent(&wb, cx);
     let m = Modifiers::default();
     let drag = |cx: &mut VisualTestContext, at: Point<Pixels>, by: Point<Pixels>| {
         cx.simulate_mouse_move(at, None, m);
         cx.simulate_mouse_down(at, MouseButton::Left, m);
+        cx.simulate_mouse_move(at + by * 0.5, Some(MouseButton::Left), m);
         cx.simulate_mouse_move(at + by, Some(MouseButton::Left), m);
         cx.simulate_mouse_up(at + by, MouseButton::Left, m);
         cx.run_until_parked();
     };
+    // The section near the top-left, so the drop below it is still inside the window.
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera.zoom = 0.5;
+        t.camera.pan.x = 40. - f.x * 0.5;
+        t.camera.pan.y = 40. - f.y * 0.5;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
     let down = f.y + f.h + 100. - r.y;
-    stand_free(&wb, cx, v, r.x, r.y + down);
-    // The section lost its Views tile: the camera may have refit, so read the zoom now.
-    wb.update(cx, |t, _| t.glide = None);
-    let zoom = wb.read_with(cx, |t, _| t.target_camera().zoom);
-    let (_, tiled) = section(&wb, cx);
-    assert!(!tiled, "it stands free");
-    assert_eq!(rect_of(&wb, cx, v).y, r.y + down);
-    // Back with its centre on the section (which lost the Views tile, so ends at the chat): the
-    // tile takes it again and its place is dropped.
-    let left = r.w / 2. + 100.;
     let at = head_of(cx, v).center();
-    drag(cx, at, point(px(-left * zoom), px(-down * zoom)));
+    drag(cx, at, point(px(0.), px(down * zoom)));
+    let calls = sent(&wb, cx);
+    let [
+        Call::ViewUpdate {
+            view_id: 1,
+            place: Some(p),
+            unlink: true,
+            ..
+        },
+    ] = &calls[..]
+    else {
+        panic!("pulled out: {calls:?}")
+    };
+    assert!(p.w >= 420. && p.h >= 300., "{p:?}");
+    let label = wb.read_with(cx, |t, _| {
+        let m = &t.live_ref().unwrap().model;
+        m.undo
+            .next(m.surface().unwrap(), true)
+            .map(|e| e.label.clone())
+    });
+    assert_eq!(label.as_deref(), Some("pull View a.rs out"));
+    answer_updates(&wb, cx, &calls);
+    assert!(!section(&wb, cx).1, "it stands free");
+    // Back over the section (its Views window went with its last card): it tiles again. The
+    // camera shows both, clear of the bars at the window's edges.
+    let (f, _) = section(&wb, cx);
+    let zoom = 0.4;
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera.zoom = zoom;
+        t.camera.pan.x = 80. - f.x * zoom;
+        t.camera.pan.y = 80. - f.y * zoom;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let free = rect_of(&wb, cx, v);
+    let at = head_of(cx, v).center();
+    let to = (f.x + 40. - free.x, f.y + 60. - free.y);
+    drag(cx, at, point(px(to.0 * zoom), px(to.1 * zoom)));
     let calls = sent(&wb, cx);
     assert!(
-        matches!(&calls[..], [Call::CanvasSet { layout, .. }] if layout.windows.is_empty()),
+        matches!(
+            &calls[..],
+            [Call::ViewUpdate {
+                view_id: 1,
+                tile: true,
+                linked_id: Some(1),
+                ..
+            }]
+        ),
         "{calls:?}"
     );
+    let label = wb.read_with(cx, |t, _| {
+        let m = &t.live_ref().unwrap().model;
+        m.undo
+            .next(m.surface().unwrap(), true)
+            .map(|e| e.label.clone())
+    });
+    assert_eq!(label.as_deref(), Some("tile View a.rs"));
+    answer_updates(&wb, cx, &calls);
     assert!(section(&wb, cx).1, "it tiles again");
     assert_eq!(rect_of(&wb, cx, v), r);
+}
+
+/// V5, V6 (UX `foldViews`, the `.vpanel` tab's double-click): the Views window's `-` folds it
+/// to its tab (one `canvas.set`, undo "fold the Views window", `u` unfolds it); a double-click
+/// on its tab renames it, and the name is stored with the section.
+#[gpui::test]
+fn the_views_window_folds_with_undo_and_renames_from_its_tab(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_views(cx);
+    let stored = |calls: &[Call]| -> Vec<(bool, String)> {
+        (calls.iter())
+            .filter_map(|c| match c {
+                Call::CanvasSet { layout, .. } => layout.sections.iter().find(|s| s.root == 1),
+                _ => None,
+            })
+            .map(|s| (s.views_folded, s.views_name.clone()))
+            .collect()
+    };
+    let win = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            t.scene
+                .sections
+                .iter()
+                .find_map(|s| s.tiled.as_ref()?.views.clone())
+        })
+    };
+    sent(&wb, cx);
+    click_on(cx, "views-win-fold");
+    let calls = sent(&wb, cx);
+    assert_eq!(stored(&calls), [(true, String::new())], "{calls:?}");
+    let label = wb.read_with(cx, |t, _| {
+        let m = &t.live_ref().unwrap().model;
+        m.undo
+            .next(m.surface().unwrap(), true)
+            .map(|e| e.label.clone())
+    });
+    assert_eq!(label.as_deref(), Some("fold the Views window"));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert!(win(cx).unwrap().folded, "drawn folded at once");
+    let card = crate::viewer::view_win(1);
+    let drawn = wb.read_with(cx, |t, _| t.scene.windows.iter().any(|w| w.id == card));
+    assert!(!drawn, "a folded window draws no card");
+    cx.simulate_keystrokes("escape u");
+    cx.run_until_parked();
+    assert_eq!(
+        stored(&sent(&wb, cx)),
+        [(false, String::new())],
+        "u unfolds it"
+    );
+    // Rename from the tab.
+    let tab = cx.debug_bounds("views-win-tab").expect("the tab").center();
+    let m = Modifiers::default();
+    cx.simulate_mouse_move(tab, None, m);
+    for click_count in [1, 2] {
+        cx.simulate_event(gpui::MouseDownEvent {
+            button: MouseButton::Left,
+            position: tab,
+            modifiers: m,
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(gpui::MouseUpEvent {
+            button: MouseButton::Left,
+            position: tab,
+            modifiers: m,
+            click_count,
+        });
+    }
+    cx.run_until_parked();
+    assert!(
+        wb.read_with(cx, |t, _| t.renaming.is_some()),
+        "the field opens"
+    );
+    sent(&wb, cx);
+    cx.simulate_input("Refs");
+    cx.simulate_keystrokes("enter");
+    let calls = sent(&wb, cx);
+    assert_eq!(
+        stored(&calls).last().map(|s| s.1.as_str()),
+        Some("Refs"),
+        "{calls:?}"
+    );
 }

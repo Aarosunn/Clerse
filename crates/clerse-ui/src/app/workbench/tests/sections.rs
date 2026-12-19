@@ -430,3 +430,70 @@ fn the_chat_tab_dragged_past_the_middle_moves_the_chat_to_the_other_end(cx: &mut
         assert_eq!(l.model.status, "undid move the chat");
     });
 }
+
+/// V12: the Views window's tab dragged past 6 px dims the window, shows the blob and the landing
+/// box; dropped on the chat's left half it lands first beside the chat, one save, undo "move a
+/// tile". A press that does not move changes nothing.
+#[gpui::test]
+fn the_views_tab_dragged_onto_the_chat_lands_first_beside_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_views(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    with_branches(&wb, cx, &[3]);
+    sent(&wb, cx);
+    let chat = rect_of(&wb, cx, 1);
+    let views = |t: &Workbench| {
+        let s = t.scene.sections.iter().find_map(|s| s.tiled.as_ref());
+        s.and_then(|s| s.views.clone()).expect("a Views window")
+    };
+    let m = Modifiers::default();
+    let grab = bounds(cx, "views-win-tab").center();
+    let to = screen(&wb, cx, (chat.x + 30., chat.y + chat.h / 2.));
+    cx.simulate_mouse_move(grab, None, m);
+    cx.simulate_mouse_down(grab, MouseButton::Left, m);
+    cx.simulate_mouse_up(grab, MouseButton::Left, m);
+    cx.run_until_parked();
+    assert!(
+        stored(&sent(&wb, cx)).is_empty(),
+        "a plain press saves nothing"
+    );
+    cx.simulate_mouse_down(grab, MouseButton::Left, m);
+    cx.simulate_mouse_move(grab + point(px(2.), px(0.)), Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| {
+        assert!(t.views_ghost().is_none(), "under 6 px: no drag");
+    });
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    bounds(cx, "landing-box");
+    wb.read_with(cx, |t, _| {
+        assert!(views(t).held, "the window dims while its box shows");
+        assert!(t.views_ghost().is_some(), "the blob follows the pointer");
+    });
+    assert!(
+        stored(&sent(&wb, cx)).is_empty(),
+        "nothing saved while held"
+    );
+    cx.simulate_mouse_up(to, MouseButton::Left, m);
+    cx.run_until_parked();
+    let saved = stored(&sent(&wb, cx));
+    assert_eq!(saved.len(), 1);
+    let leaves: Vec<_> = saved[0][0]
+        .tree
+        .as_ref()
+        .unwrap()
+        .leaves()
+        .into_iter()
+        .copied()
+        .collect();
+    use clerse_protocol::SectionTile::{Branch, Views};
+    assert_eq!(leaves, [Views, Branch(3)]);
+    wb.read_with(cx, |t, _| {
+        assert!(!views(t).held && t.views_ghost().is_none(), "the hold ends");
+        let l = t.live_ref().unwrap();
+        assert!(l.ui.section_drop.is_none());
+        assert_eq!(l.model.status, "Views window moved (u undoes)");
+        let m = &l.model;
+        let next = m.undo.next(m.surface().unwrap(), true);
+        assert_eq!(next.map(|e| e.label.as_str()), Some("move a tile"));
+    });
+}
