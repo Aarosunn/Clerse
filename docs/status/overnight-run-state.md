@@ -9,11 +9,11 @@ briefs: target-port-run/run3/BRIEF.md (common, prepend to each batch brief) + ta
 
 ## In flight
 (batch, account, worktree, started; briefs in target-port-run/run3/briefs/<batch>.md; logs target-port-run/logs/<batch>.*; reports: jq -r .result <batch>.c2.json / jq -r .response <batch>.agy.json)
-HEADLESS since 08:00 (the interactive session ended ~06:56; watchdog resumed it). Each resume: merge what finished, start next, end turn. No session subagents in headless mode: only run-retry c2 / agy.
+HEADLESS since 08:00 (the interactive session ended ~06:56; watchdog resumed it). Each resume: merge what finished, start next, end turn. No session subagents in headless mode: only run-retry c2 / agy, and ALWAYS started with `target-port-run/run3/launch <name> bash target-port-run/bin/run-retry ...` (own systemd user unit): a setsid/nohup child is killed with the watchdog service's cgroup when the turn ends (that killed the 08:10 launches; relaunched 08:22). Long own jobs (gate, fullsuite, perf) the same way or inside the turn.
 - Phase 2 is merged incl. LEFT (main 4429aef, parity: 197 done, 5 part, 2 differs by decision). Tail still open:
-- E2E, claude2 sonnet, wt-4, 08:10: scripts/e2e-fake.sh fails at step 1 on main; root cause per step, fix product or script. Then `gate 4`.
-- FIX, agy neon, wt-3, 08:10: mismatches from the contact sheet (target-port-run/run3/sheet/mismatches.md, index.html) + part rows C38 S7 M37. Then `gate 3`.
-- CLEAN-daemon (phase 3, daemon/protocol/tape + ADRs + old-db upgrade test), agy neon, wt-1, 08:10. Then `gate 1`.
+- E2E, claude2 sonnet, wt-4, 08:22: scripts/e2e-fake.sh fails at step 1 on main; root cause per step, fix product or script. Then `gate 4`.
+- FIX, agy neon, wt-3, 08:22: mismatches from the contact sheet (target-port-run/run3/sheet/mismatches.md, index.html) + part rows C38 S7 M37. Then `gate 3`.
+- CLEAN-daemon (phase 3, daemon/protocol/tape + ADRs + old-db upgrade test), agy neon, wt-1, 08:22. Then `gate 1`.
 - NEXT, in order: CLEAN-ui (brief written; start in wt-2 when FIX and E2E are merged; wt-2 must be synced: `git -C target-port-run/wt-2 merge --ff-only main`) -> full suite (`target-port-run/run3/fullsuite p3`, needs wt-1 synced and idle) -> phase 4: `bash scripts/perf.sh target-port-run/run3/perf/baseline.json` on a release build (cap-build cargo build --release) saved with its table as baseline.txt, then OPT (brief written) on claude2 opus -> fullsuite p4 -> phase 5 real tests (brief not written yet: daemon with CLERSE_CLAUDE_BIN=target-port-run/bin/real-claude, haiku, each parity workflow, ledger rows in docs/status/cost-ledger.csv) -> phase 6 report, sheet refresh, PROGRESS.md, status DONE, `systemctl --user stop run-watchdog.timer`.
 - Session reviews: review 1 = sheet mismatches (15 found by SHEET, being fixed by FIX) + e2e failure (E2E) + LEFT's "not checked" visuals; no separate reading pass was done by the session (interactive session died).
 - merge: target-port-run/run3/gate <n> "<message>" (merges main into the lane, builds, tests diff crates, merges to main). A splash-test flake under load = rerun the gate.
