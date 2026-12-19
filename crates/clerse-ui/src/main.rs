@@ -27,6 +27,7 @@ fn start_replay(tape: &str, speed: f32) -> std::io::Result<()> {
 }
 
 fn main() {
+    clerse_ui::app::stats::mark_process_start();
     let args: Vec<String> = std::env::args().collect();
     // Gallery fixtures show the theme components instead of a scene: page 0 canvas, page 1 menu.
     let mut gallery_page = None;

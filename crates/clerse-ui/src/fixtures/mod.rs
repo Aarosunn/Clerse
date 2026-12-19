@@ -11,6 +11,7 @@ pub fn names() -> &'static [&'static str] {
 pub fn all_names() -> Vec<&'static str> {
     let mut v = names().to_vec();
     v.extend(DEV);
+    v.extend(perf::PERF);
     v.extend(MENU);
     v.extend(GALLERY);
     v
@@ -272,7 +273,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-branches" => canvas_branches(),
         "canvas-tidy" => canvas_tidy(),
         "splash" => splash(),
-        _ => return None,
+        _ => perf::load(name)?,
     };
     name_branches(&mut scene.windows);
     Some(scene)
@@ -1606,6 +1607,7 @@ fn folded_col(
 mod canvas;
 use canvas::*;
 pub mod menu;
+mod perf;
 
 /// C13: a derived chat (the artifact's Prefilled "Permission timeouts") with two sibling
 /// branches off its replies and a sub-branch off the first branch, placed by the real derive:
