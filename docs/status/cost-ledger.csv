@@ -16,3 +16,14 @@ date,test,model,total_cost_usd
 2026-12-12T01:06:55,probe-2026-12-11 part 1: installed app repro (fresh + owner-db copy + hand daemon; claude2),haiku,0.294911
 2026-12-12T01:06:55,probe-2026-12-11 part 2: entrypoint meter test A/B/C/D (11 runs + 25 meter reads; claude2),haiku,5.482760
 2026-12-12T01:50:04,FIX3 real check: owner-db copy on dev build; 2 main-chat sends; label clerse seen (claude2; 0.517 of it Opus from resuming the main account's session),haiku,0.528193
+2026-12-19T09:57:49,run3 real (claude2): core (1: send + stream),haiku,0.005401
+2026-12-19T09:57:49,run3 real (claude2): permissions (2-6: allow once / allow always + remove / deny / deny reason / 10s timeout),haiku,0.022438
+2026-12-19T09:57:49,run3 real (claude2): modes (7-9: plan / auto / bypass),haiku,0.142844
+2026-12-19T09:57:49,run3 real (claude2): branching (10-12: branch + turn / retry + edit + promote / dock + undock),haiku,0.011930
+2026-12-19T09:57:49,run3 real (claude2): chat features (13-14 16 23: reply.update / btw aside + branch / chat.clear / chat.describe + auto-title),haiku,0.018281
+2026-12-19T09:57:49,run3 real (claude2): views (15: view.create + linked view + view.update),haiku,0.003129
+2026-12-19T09:57:49,run3 real (claude2): model + effort switch (17: haiku -> sonnet -> haiku),haiku+sonnet,0.115332
+2026-12-19T09:57:49,run3 real (claude2): subagents (18: Agent tool + subagent.list),haiku,0.006977
+2026-12-19T09:57:49,run3 real (claude2): persistence (19 21: resume after daemon restart + canvas layout roundtrip),haiku,0.003442
+2026-12-19T09:57:49,run3 real (claude2): errors (20: turn.cancel + moved folder + attachment limit; 1 cancelled process cap charged),haiku,0.500000
+2026-12-19T09:57:49,run3 real (claude2): telemetry + attachments (22 24: context.usage + usage.cost + text and PNG attachments),haiku,0.004237
