@@ -112,6 +112,12 @@ pub fn splash_out(t: f32) -> f32 {
 /// Dot stream (cursor effect on the canvas dots): how long a lit dot takes to fade.
 pub const STREAM_LIFE_MS: u64 = 700;
 
+/// First send glides the composer from centre to bottom (M9, artifact `420 ms`).
+pub const COMPOSER_GLIDE_MS: u64 = 420;
+
+/// A queued message sliding out when the turn ends (M70, artifact `380 ms`).
+pub const QUEUE_SLIDE_MS: u64 = 380;
+
 /// `CLERSE_NO_MOTION=1` (read once).
 pub fn disabled() -> bool {
     static OFF: OnceLock<bool> = OnceLock::new();

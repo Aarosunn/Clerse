@@ -21,6 +21,7 @@ pub fn context_rows(
         };
     };
     let pct = (u.total_tokens as f64 * 100. / u.max_tokens.max(1) as f64).round();
+    let warn = pct >= 75.;
     let mut rows = vec![
         (
             "Context".to_string(),
@@ -30,7 +31,15 @@ pub fn context_rows(
                 format_window(u.max_tokens)
             ),
         ),
-        ("As of the last finished turn".into(), String::new()),
+        (
+            if warn {
+                "auto-compact soon · as of the last finished turn"
+            } else {
+                "As of the last finished turn"
+            }
+            .into(),
+            String::new(),
+        ),
     ];
     let rank = |k: ContextKind| match k {
         ContextKind::Deferred => 1, // listed, but not part of the total
@@ -110,5 +119,28 @@ pub(super) fn crumb(text: &str, mono: bool, current: bool) -> Crumb {
         text: text.into(),
         mono,
         current,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn context_rows_warns_at_75_percent() {
+        let snap = clerse_protocol::ContextUsage {
+            total_tokens: 75_000,
+            max_tokens: 100_000,
+            categories: vec![],
+        };
+        let rows = context_rows(Some(&snap), None);
+        assert!(rows[1].0.contains("auto-compact soon"), "{rows:?}");
+        let low = clerse_protocol::ContextUsage {
+            total_tokens: 74_000,
+            max_tokens: 100_000,
+            categories: vec![],
+        };
+        let rows_low = context_rows(Some(&low), None);
+        assert!(!rows_low[1].0.contains("auto-compact soon"), "{rows_low:?}");
     }
 }
