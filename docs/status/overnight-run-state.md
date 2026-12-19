@@ -12,8 +12,9 @@ OWNER AWAKE AND STEERING since 11:46 (rebooted; no watchdog: this interactive se
 - 12:00 merged OPT part 1 (7b96fe2) and REAL (f55e4d9; 24/24 real scenarios, $0.83 claude2).
 - perf `mid` (wt-1, main f55e4d9): target-port-run/run3/perf/mid.{json,txt}; started 12:30 while lanes compile, so timings are noisy; re-measure quiet at each merge.
 - SCOUT, agy neon-high, read-only, 12:30: ranked optimisation list -> target-port-run/logs/SCOUT.agy.json
-- OPT-A (UI memory), agy neon-high, wt-2, 12:32 · OPT-B (frame speed), agy neon-high, wt-3, 12:32 · OPT-C (start-up, daemon, build profile), claude2 sonnet, wt-4, 12:32. Briefs: briefs/OPT-{A,B,C}.md.
-- DOCS, agy neon-medium, wt-1, 13:06: component-map.md, spec notes, report draft (final numbers TBD), PROGRESS.md record; no builds. Then `gate 1`.
+- 13:25 agy Gemini 5-hour window hit 0% (three neon-high jobs drained 52% in 45 min; resets 17:30). OPT-A, OPT-B, DOCS stopped (A and B without a commit) and were superseded.
+- OPT-A (UI memory), this session's Sonnet subagent, wt-2, 13:30 · OPT-B (frame speed), this session's Opus subagent, wt-3, 13:30 · OPT-C (start-up, daemon, build profile), claude2 sonnet, wt-4, since 12:40. Briefs: briefs/OPT-{A,B,C}.md + the scout list in logs/SCOUT.agy.json.
+- DOCS merged (component-map.md, spec notes, report draft docs/status/overnight-run-report.md with TBD numbers). Still open for the end: PROGRESS.md run record, final numbers in the report.
 - THEN: gate each lane (2, 3, 4), `launch perf perfrun after` on a quiet machine, fullsuite p4 (must show E2E_OK), probe "second u after a gutter drag", REAL re-run on the optimised build (scripts/real-run3.py), sheet refresh, report docs/status/overnight-run-report.md, PROGRESS.md record, component-map.md names, status DONE.
 (batch, account, worktree, started; briefs in target-port-run/run3/briefs/<batch>.md; logs target-port-run/logs/<batch>.*; reports: jq -r .result <batch>.c2.json / jq -r .response <batch>.agy.json)
 HEADLESS since 08:00. Each resume: merge what finished, start next, end turn. Launch every job with `target-port-run/run3/launch <name> <cmd...>` (own systemd user unit; setsid/nohup children die with the turn).
@@ -93,5 +94,6 @@ Targets: UI RSS one fifth (about 57-67 MB), 2.5x faster (frame and start-up).
 
 ## Agent efficiency notes
 (what was cut from briefs and why)
+- Neon at `-high` drains the agy 5-hour window about 4x faster than `-medium` (three high jobs: 52% in 45 min, no commit). Use neon-medium for builders; keep -high for one short read-only review at a time.
 - Trial L1a: Helium 6.4 min, 1 commit, 908 lines, attempt.promote only clears resend_of. Neon 22 min, 8 commits, 1319 lines, handles promoting attempt 1. Neon kept for agy builds (quality first); Helium's wt-5 result dropped. Helium stays on the L3a batch it already started.
 - This session's 5-hour window was at 67% at 02:40: orchestrator reads stats and tails only, never full diffs.
