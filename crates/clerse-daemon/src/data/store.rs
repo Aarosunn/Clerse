@@ -1038,6 +1038,14 @@ impl Store {
         )?;
         Ok(())
     }
+
+    pub fn delete_setting(&self, scope: &str, key: &str) -> DbResult<()> {
+        self.db().execute(
+            "DELETE FROM settings WHERE scope = ?1 AND key = ?2",
+            params![scope, key],
+        )?;
+        Ok(())
+    }
 }
 
 const NODE_SELECT: &str = "SELECT id, project_id, parent_id, role, status, content_json,

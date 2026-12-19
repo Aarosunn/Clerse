@@ -101,6 +101,19 @@ pub enum Call {
     /// `node_id` is not a root, `not_found` if unknown.
     #[serde(rename = "chat.canvas")]
     ChatCanvas { node_id: NodeId, off_canvas: bool },
+    /// → the assistant `Node`. Sets display-only fields on a finished assistant reply: `hidden`
+    /// (hide/unhide in the UI) and `display_text` (`""` clears back to original; non-empty sets
+    /// the owner's display edit). Original `content.text` and Claude's history are unchanged.
+    /// Emits `node_updated` when something changed. `not_found` for an unknown or deleted node;
+    /// `bad_request` for a user node, a streaming reply, or overlong `display_text`.
+    #[serde(rename = "reply.update")]
+    ReplyUpdate {
+        node_id: NodeId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hidden: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        display_text: Option<String>,
+    },
     /// → `Project`. Adding an existing path returns the existing project (an archived one is
     /// restored to active, with `project_updated`). `collection_id` puts a new workspace in that
     /// collection (default: the Inbox; `not_found` when it is unknown or deleted); for an
@@ -130,6 +143,20 @@ pub enum Call {
         #[serde(default)]
         parent_id: Option<NodeId>,
     },
+    /// → the branch head `Node`. Docks (`true`) or undocks (`false`) the branch window `node_id`
+    /// belongs to onto its parent message's version switcher. Persisted on the branch head's
+    /// `content.docked`; emits `node_updated` when changed. `bad_request` for a root chat or a
+    /// `resend_of` attempt; `not_found` for an unknown or deleted node.
+    #[serde(rename = "branch.dock")]
+    BranchDock { node_id: NodeId, docked: bool },
+    /// → the promoted `Node`. Promotes a retried/edited attempt (`resend_of` group with 2+
+    /// attempts) into its own branch without copying its turns: clears `resend_of` (or swaps a
+    /// sibling into place if promoting the original), marks it as a branch window head, and
+    /// re-points any remaining sibling attempts. Emits `node_updated` for every changed node.
+    /// `bad_request` for a non-user node, draft, or sole attempt; `busy` while a turn streams in
+    /// it; `not_found` for an unknown or deleted node.
+    #[serde(rename = "branch.promote")]
+    BranchPromote { node_id: NodeId },
     /// → [`TurnStarted`]. Fills `node_id` if it is a draft, else adds a user child to it.
     /// Progress arrives as events on `events.subscribe`. One turn per chat (root), at most
     /// `global/max_concurrent_turns` (default 2) across chats; otherwise `busy` (ADR 0008).
@@ -653,19 +680,119 @@ mod tests {
         let old: crate::NodeContent = serde_json::from_str(r#"{"text":"hi"}"#).unwrap();
         assert_eq!(old.session_epoch, 0);
         assert_eq!(old.window_session_epoch, None);
+        assert!(!old.detached_from_clear);
 
         let cleared = crate::NodeContent {
             text: "hi".into(),
             session_epoch: 1,
             window_session_epoch: Some(2),
+            detached_from_clear: true,
             ..Default::default()
         };
         let cv = serde_json::to_value(&cleared).unwrap();
         assert_eq!(cv["session_epoch"], 1);
         assert_eq!(cv["window_session_epoch"], 2);
+        assert_eq!(cv["detached_from_clear"], true);
         assert_eq!(
             serde_json::from_value::<crate::NodeContent>(cv).unwrap(),
             cleared
         );
+    }
+
+    #[test]
+    fn reply_update_and_node_content_display_fields_round_trip() {
+        let req: Request = serde_json::from_value(json!({
+            "id": 30,
+            "method": "reply.update",
+            "params": {"node_id": 7, "hidden": true, "display_text": "edited"}
+        }))
+        .unwrap();
+        assert_eq!(
+            req.call,
+            Call::ReplyUpdate {
+                node_id: 7,
+                hidden: Some(true),
+                display_text: Some("edited".into()),
+            }
+        );
+        assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
+
+        let minimal: Request = serde_json::from_value(json!({
+            "id": 31,
+            "method": "reply.update",
+            "params": {"node_id": 7, "hidden": false}
+        }))
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(&minimal).unwrap(),
+            json!({"id": 31, "method": "reply.update", "params": {"node_id": 7, "hidden": false}})
+        );
+
+        let old: crate::NodeContent = serde_json::from_str(r#"{"text":"original"}"#).unwrap();
+        assert!(!old.hidden);
+        assert_eq!(old.display_text, None);
+        let v_old = serde_json::to_value(&old).unwrap();
+        assert!(v_old.get("hidden").is_none());
+        assert!(v_old.get("display_text").is_none());
+
+        let edited = crate::NodeContent {
+            text: "original".into(),
+            hidden: true,
+            display_text: Some("shortened".into()),
+            ..Default::default()
+        };
+        let v = serde_json::to_value(&edited).unwrap();
+        assert_eq!(v["hidden"], true);
+        assert_eq!(v["display_text"], "shortened");
+        assert_eq!(
+            serde_json::from_value::<crate::NodeContent>(v).unwrap(),
+            edited
+        );
+    }
+
+    #[test]
+    fn branch_dock_and_node_content_docked_round_trip() {
+        let req: Request = serde_json::from_value(json!({
+            "id": 32,
+            "method": "branch.dock",
+            "params": {"node_id": 12, "docked": true}
+        }))
+        .unwrap();
+        assert_eq!(
+            req.call,
+            Call::BranchDock {
+                node_id: 12,
+                docked: true,
+            }
+        );
+        assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
+
+        let old: crate::NodeContent = serde_json::from_str(r#"{"text":"hi"}"#).unwrap();
+        assert!(!old.docked);
+        assert!(serde_json::to_value(&old).unwrap().get("docked").is_none());
+
+        let docked = crate::NodeContent {
+            text: "hi".into(),
+            docked: true,
+            ..Default::default()
+        };
+        let v = serde_json::to_value(&docked).unwrap();
+        assert_eq!(v["docked"], true);
+        assert_eq!(
+            serde_json::from_value::<crate::NodeContent>(v).unwrap(),
+            docked
+        );
+    }
+
+    #[test]
+    fn branch_promote_round_trip() {
+        let req: Request = serde_json::from_value(json!({
+            "id": 33,
+            "method": "branch.promote",
+            "params": {"node_id": 15}
+        }))
+        .unwrap();
+        assert_eq!(req.call, Call::BranchPromote { node_id: 15 });
+        assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
     }
 }
