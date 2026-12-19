@@ -72,6 +72,8 @@ pub struct Live {
     pub follow: crate::canvas::camera::Follow,
     /// Every chat's section as drawn (`Derived::sections`): what gestures start from.
     pub sections: Vec<crate::canvas::section::Drawn>,
+    /// The chats that were closed at the last derive, so the next one can tell one came back.
+    pub closed_chats: std::collections::BTreeSet<NodeId>,
     /// The last derive had the saved canvas, so the next one can tell what changed since.
     pub canvas_shown: bool,
     /// Tests: calls sent while there is no connection land here instead of failing.
@@ -104,6 +106,7 @@ impl Live {
             derive_ms: None,
             follow: Default::default(),
             sections: vec![],
+            closed_chats: Default::default(),
             canvas_shown: false,
             stats: FrameStats::from_env(),
             #[cfg(test)]

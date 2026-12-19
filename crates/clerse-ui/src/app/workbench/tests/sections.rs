@@ -3,6 +3,7 @@
 use super::windows::head_of;
 use super::*;
 use crate::canvas::section::{self, GAP};
+use crate::derive::NO_CHAT;
 use clerse_protocol::{CanvasLayout, SectionLayout};
 
 /// Live, small chats, the saved canvas loaded (empty), the camera at 40% so all shows.
@@ -559,4 +560,59 @@ fn a_new_chat_is_placed_under_the_others_once_and_shown_at_the_held_zoom(cx: &mu
         (first.x, first.y + first.h + 120.)
     );
     assert_eq!(wb.read_with(cx, |t, _| t.target_camera().zoom), 0.8);
+}
+
+/// C8: the only chat closed (over the socket: the UI keeps two open) and opened again. The "New
+/// chat" window shown meanwhile is no chat, so no place is stored for it; the chat that comes back
+/// is shown whole (its section fitted, as the page's `reopenChat` does), wherever the camera was.
+#[gpui::test]
+fn the_only_chat_closed_and_reopened_stores_no_place_and_is_shown(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    let chat = frame(&wb, cx);
+    let set_canvas = |cx: &mut VisualTestContext, off: bool| {
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            let mut root = node(1, None, Role::User);
+            root.content.off_canvas = off;
+            l.model.apply(Event::NodeUpdated { node: root });
+            l.dirty = true;
+        });
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+    };
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.select(Some(2));
+        // The chat's place is stored (arranged once), so a new section would be placed below it.
+        let placed = l.sections[0].layout.clone();
+        l.model.layout.as_mut().unwrap().sections = vec![placed];
+    });
+    set_canvas(cx, true);
+    let calls = sent(&wb, cx);
+    assert!(
+        stored(&calls).iter().flatten().all(|s| s.root != NO_CHAT),
+        "a place was stored for the New chat window: {calls:?}"
+    );
+    // Somewhere else, under the zoom a reopen keeps.
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera.zoom = 0.5;
+        t.camera.pan = point(-3000., -3000.);
+    });
+    set_canvas(cx, false);
+    let (got, want) = wb.read_with(cx, |t, _| {
+        use crate::canvas::camera;
+        let vp = t.last_canvas.unwrap();
+        (
+            t.target_camera(),
+            camera::cam_fit(camera::chat_fit_box(chat), vp),
+        )
+    });
+    let ((x, y), zoom) = want;
+    assert!(
+        (got.pan.x - x).abs() < 0.01
+            && (got.pan.y - y).abs() < 0.01
+            && (got.zoom - zoom).abs() < 1e-4,
+        "the reopened chat's section is fitted: {got:?} vs {want:?}"
+    );
 }
