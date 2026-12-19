@@ -421,6 +421,14 @@ impl RenderOnce for Composer {
             &on,
             |s| s.bg(color(hover_fill(PILL))),
         );
+        let ctx_tip = if st.context_label.is_empty() {
+            "Context: how much of the model's window this chat has used".to_string()
+        } else {
+            format!(
+                "Context: how much of the model's window this chat has used ({})",
+                st.context_label
+            )
+        };
         let meter = clickable(
             div()
                 .flex_none()
@@ -433,6 +441,11 @@ impl RenderOnce for Composer {
             &on,
             |s| s.bg(color(hover_fill(PILL))),
         );
+        let meter = div()
+            .id("composer-context-tip")
+            .tooltip(text_tip(ctx_tip))
+            .child(meter)
+            .into_any_element();
         let send = clickable(
             send_button_full(st.busy),
             if st.busy {

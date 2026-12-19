@@ -308,6 +308,9 @@ pub(super) fn tool_row(
             Some(why)
         } else if failed_edit(t) {
             Some(format!("did not apply \u{b7} {}", reason(t)))
+        } else if t.name == "Bash" && t.is_error {
+            let r = reason(t);
+            (!r.is_empty()).then_some(r)
         } else {
             stat(t)
         },

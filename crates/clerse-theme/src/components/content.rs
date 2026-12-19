@@ -449,7 +449,7 @@ pub fn permission_card_reply(
                 .items_center()
                 .gap(u(8.))
                 .child(
-                    text(TYPE_META, TEXT_HINT)
+                    text(TYPE_KEYCAP, TEXT_HINT)
                         .flex_1()
                         .min_w_0()
                         .overflow_hidden()
@@ -733,13 +733,29 @@ pub fn plan_card_with(
     dismiss: Option<PlanDismiss>,
 ) -> Div {
     let done = steps.iter().filter(|s| s.1 == PlanMark::Done).count();
+    let doing = steps.iter().any(|s| s.1 == PlanMark::Doing);
+    let total = steps.len();
+    let status_note = if total > 0 && done == total {
+        Some("All done")
+    } else if total > 0 && !doing {
+        Some("Paused \u{b7} picks up next turn")
+    } else {
+        None
+    };
     let glyph = size * 0.95;
     let head =
         div()
             .flex()
             .items_center()
             .justify_between()
-            .child(text_w(size, TEXT_PROSE, WEIGHT_MEDIUM).child("Plan"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(u(8.))
+                    .child(text_w(size, TEXT_PROSE, WEIGHT_MEDIUM).child("Plan"))
+                    .children(status_note.map(|s| text(size * 0.88, TEXT_HINT).child(s))),
+            )
             .child(
                 div()
                     .flex()
@@ -747,14 +763,14 @@ pub fn plan_card_with(
                     .gap(u(size * 0.4))
                     .child(div().flex_none().size(u(size * 0.95)).child(
                         crate::shapes::progress_ring(
-                            done as f32 / steps.len().max(1) as f32,
+                            done as f32 / total.max(1) as f32,
                             color(KEYCAP_BORDER),
                             color(TOOL_OK),
                         ),
                     ))
                     .child(
                         mono(size * 0.92, TEXT_HINT)
-                            .child(SharedString::from(format!("{done} of {}", steps.len()))),
+                            .child(SharedString::from(format!("{done}/{total}"))),
                     ),
             );
     let rows = steps.into_iter().enumerate().map(|(i, (t, m))| {

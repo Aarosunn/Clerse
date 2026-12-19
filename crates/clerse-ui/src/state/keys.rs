@@ -137,6 +137,7 @@ impl Model {
         streaming(&self.nodes)
             || !self.permissions.is_empty()
             || self.agents.any_running()
+            || !hub && now_ms.div_euclid(15_000) != drawn_ms.div_euclid(15_000)
             || hub && hub_pill
             || hub && now_ms.div_euclid(60_000) != drawn_ms.div_euclid(60_000)
     }

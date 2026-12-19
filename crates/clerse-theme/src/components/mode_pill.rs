@@ -90,12 +90,19 @@ pub fn mode_pill(
         .bg(color(look.text))
         .opacity(0.8)
         .group_hover(group.clone(), move |st| st.bg(color(look.hover_text)));
-    let word = mono(12., look.text)
-        .font_weight(WEIGHT_MEDIUM)
-        .group_hover(group.clone(), move |st| {
-            st.text_color(color(look.hover_text))
-        })
-        .child(label.into());
+    let label: SharedString = label.into();
+    let swap_key = ElementId::Name(format!("mp-swap-{id}-{label}").into());
+    let word = crate::motion::animate(
+        mono(12., look.text)
+            .font_weight(WEIGHT_MEDIUM)
+            .group_hover(group.clone(), move |st| {
+                st.text_color(color(look.hover_text))
+            })
+            .child(label),
+        swap_key,
+        crate::motion::fast(),
+        |d, t| d.opacity(t),
+    );
     let pill = div()
         .id(ElementId::Name(id))
         .debug_selector(move || sel.to_string())

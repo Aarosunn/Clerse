@@ -248,8 +248,8 @@ pub(super) fn thread_win(
         match n.role {
             Role::User => {
                 if !n.content.text.is_empty() {
-                    let mut blocks = parsed(n.id, &n.content.text, false);
-                    // What was attached rides on the bubble (refs from the daemon, not the bytes).
+                    let mut blocks = vec![];
+                    // M27: attached files are listed above your bubble text (refs from the daemon).
                     if !n.content.attachments.is_empty() {
                         let names: Vec<_> = n
                             .content
@@ -262,6 +262,7 @@ pub(super) fn thread_win(
                             names.join(", ")
                         ))]));
                     }
+                    blocks.extend(parsed(n.id, &n.content.text, false));
                     // The shown attempt of a retried message carries its `‹ n/N ›` pill; "ran
                     // tools" when the reply under it (next in the chain) used a tool.
                     let ran_tools = visible_nodes.get(i + 1).is_some_and(|r| {
