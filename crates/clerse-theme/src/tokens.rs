@@ -296,6 +296,8 @@ pub const LINE_BRANCH_WIDTH: f32 = 1.75;
 /// smaller tab of the other windows is the canvas-1 hierarchy, kept for now (owner question).
 pub const TAB_SELECTED: f32 = 50.0;
 pub const TAB_WINDOW: f32 = 31.0;
+/// The tab of a window tiled in a section (`.insec .ctab`).
+pub const TILE_TAB: f32 = 26.0;
 pub const TAB_STACK: f32 = 34.0;
 pub const STACK_STEP: f32 = 38.0;
 /// Prose line height, relative to the text size.
