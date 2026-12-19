@@ -23,6 +23,7 @@ exec bash $root/scripts/claude-capped.sh \\
   /home/aaron/Dev/Projects/Clerse/target-port-run/bin/c2-claude 0.50 $max \\
   $out/claude "\$@"
 WRAP
+chmod +x "$out/real-claude"
 E2E_REAL=1 E2E_CLAUDE_BIN=$out/real-claude "$root/scripts/e2e-fake.sh" "$out"
 rc=$?
 # live.sh's ledger writer (sourced for it only; its init/start are not used)
