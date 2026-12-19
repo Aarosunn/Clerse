@@ -262,10 +262,8 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let connected = self.live_ref().is_some_and(|l| l.model.connected);
-        let phase = self
-            .splash
-            .as_mut()?
-            .phase(std::time::Instant::now(), connected);
+        let now = cx.background_executor().now();
+        let phase = self.splash.as_mut()?.phase(now, connected);
         if phase == SplashPhase::Gone {
             self.splash = None;
             self.splash_keys = None;
@@ -281,7 +279,7 @@ impl Workbench {
         let pose = self.splash.as_ref().and_then(|s| {
             let at = s
                 .frozen()
-                .or(moving.then(|| s.seconds(std::time::Instant::now())));
+                .or(moving.then(|| s.seconds(now)));
             at.map(mark::launch_pose)
         });
         // Artifact `.wsplash .splash`: the 190 px mark, its line 10 below.
@@ -336,7 +334,7 @@ impl Workbench {
             return;
         };
         cx.stop_propagation();
-        if s.skip(std::time::Instant::now()) {
+        if s.skip(cx.background_executor().now()) {
             cx.notify();
         }
     }

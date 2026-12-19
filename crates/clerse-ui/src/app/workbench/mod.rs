@@ -312,7 +312,7 @@ impl Workbench {
 
     /// Show the launch splash (live mode starts with it).
     pub fn show_splash(&mut self, cx: &mut Context<Self>) {
-        self.splash = Some(Splash::new());
+        self.splash = Some(Splash::new(cx.background_executor().now()));
         let wb = cx.entity().downgrade();
         self.splash_keys = Some(cx.intercept_keystrokes(move |_, _, cx| {
             wb.update(cx, |t, cx| {
