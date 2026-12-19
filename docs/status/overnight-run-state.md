@@ -23,6 +23,7 @@ TWO ORCHESTRATOR PROCESSES EXIST: the owner's interactive terminal session (pid 
 - parity list: docs/plans/parity.md, 204 rows (61 done, 46 part, 38 part?, 48 missing, 11 differs)
 - L1a (Neon), e08e82d, P7 P8 P9 P10 P12 P13 P14 P15 P18. Gate: 1426 passed, 13 skipped.
 - L3a (Helium), 2e2846a, M14 M16 M18 M19 M24(row only) M34 M35 M37(part) M40 M46; left helpers without wiring for M9 M36 M38 M60 M61 M63 M68 M70 (redone in L3b). Gate: 1085 passed.
+- E2E (interactive session's Sonnet subagent), df89593, merged 10:34: scripts/e2e-fake.sh rewritten for sections / cards / versions (97 checks, 56 shots, green twice in the lane), wtype last-key drop fixed in scripts/lib/drive.sh. No product bug found: every failure was the script driving old UI; typing + Enter sends in the live app. Steps added: dock a branch, hide a reply, Add drawer, fold section, tile drags. NOT re-run on main after the CLEAN/FIX/LEFT merges: fullsuite p4 must show E2E_OK. The interactive session has now ended its part and starts nothing else.
 - CLEAN-ui (claude2 Sonnet), 8c58104: dead code out, renames (views_window, window_moves, loose card, drag_ghost), file splits, splash test on an injected clock. Gate: 1167 passed.
 - FIX (Neon), c9209e4: 18 sheet mismatches fixed (sheet now 39 matches, 0 mismatches), S7 fade out, C38. Gate: 1175 passed.
 - CLEAN-daemon (Neon), eebe2a3: PROTOCOL.md exact, ADRs, old-database upgrade test, dead code. Gate: 1523 passed, 13 skipped.
