@@ -12,7 +12,7 @@ briefs: target-port-run/run3/BRIEF.md (common, prepend to each batch brief) + ta
 - ALL PORT BATCHES MERGED at 06:20 (main db57038). Phase 2 tail:
 - LEFT, claude2 sonnet via run-retry, wt-2, queued 06:21 (claude2 resets 06:52; run-retry waits then resumes): leftover rows C8 C15 C16 C38 M5 V24 V21 V14 V27 + remaining part? rows + parity.md status update
 - SHEET, agy neon via run-retry, wt-3, queued 06:25 (agy resets 06:53): fresh app shots + UX page shots, target-port-run/run3/sheet/index.html + mismatches.md (no product code). Its mismatch list feeds a FIX batch.
-- full suite p2 on main db57038: target-port-run/run3/fullsuite p2, log target-port-run/logs/full-p2.log (FMT_OK CLIPPY_OK NEXTEST_OK DOC_OK E2E_OK FULL_END markers)
+- full suite p2 on main db57038 (06:36): fmt, clippy, nextest 1618 passed, doc tests OK; scripts/e2e-fake.sh FAILS at its first step (no user node after typing a prompt). E2E batch: this session's Sonnet subagent, wt-4, 06:38: root cause per step (product vs stale script), fix, extend; then `gate 4`.
 - next: gate LEFT; FIX batch from SHEET mismatches; session review 1 (read mismatches.md + full-p2.log + a few shots); then phase 3 (cleanup list below), phase 4 (scripts/perf.sh baseline then optimise), phase 5 (real tests on claude2 via target-port-run/bin/real-claude, already set to $0.50 x 160), phase 6.
 - session subagents have no pid file: target-port-run/logs/session-subagents.pid holds a 90-minute sleep so the watchdog does not resume a live session; empty it when none run.
 - merge: target-port-run/run3/gate <n> "<message>" (merges main into the lane, builds, tests diff crates, merges to main)
