@@ -489,13 +489,32 @@ pub(crate) fn attachment_window(id: WinId, t: &ToolCall, rect: Rect) -> Win {
         WinKind::Diff => {
             let (old, new) = edit_strings(t);
             let path = str_of(&t.input, "file_path");
+            let hunks = match t.name.as_str() {
+                "MultiEdit" => t
+                    .input
+                    .get("edits")
+                    .and_then(Value::as_array)
+                    .map_or(1, |e| e.len().max(1)),
+                _ => 1,
+            };
+            let banner = if rejected(t) {
+                Some("You rejected this edit. Nothing changed.".to_string())
+            } else if failed_edit(t) {
+                Some(format!(
+                    "Edit did not apply: {}. Nothing changed.",
+                    reason(t).trim_end_matches('.')
+                ))
+            } else {
+                None
+            };
             (
                 file_name(&path),
                 Body::Unified {
                     rows: unified(&old, &new),
+                    new_file: t.name == "Write",
+                    hunks,
                     path,
-                    banner: failed_edit(t)
-                        .then(|| "Edit did not apply \u{b7} Nothing changed".into()),
+                    banner,
                 },
             )
         }
@@ -509,14 +528,19 @@ pub(crate) fn attachment_window(id: WinId, t: &ToolCall, rect: Rect) -> Win {
                 .map(|_| if t.is_error { "failed" } else { "ok" }.to_string());
             (cmd, Body::Terminal { lines: out, footer })
         }
-        // ponytail: a Read shows as plain lines in a terminal body; Body has no file variant.
-        _ => (
-            file_name(&str_of(&t.input, "file_path")),
-            Body::Terminal {
-                lines: t.result.as_deref().map(lines).unwrap_or_default(),
-                footer: None,
-            },
-        ),
+        _ => {
+            let path = str_of(&t.input, "file_path");
+            let (first, lines) = read_lines(t.result.as_deref().unwrap_or(""));
+            (
+                file_name(&path),
+                Body::Code {
+                    lang: CodeLang::of_path(&path),
+                    lines,
+                    first,
+                    footer: None,
+                },
+            )
+        }
     };
     Win {
         id,
@@ -533,7 +557,6 @@ pub(crate) fn attachment_window(id: WinId, t: &ToolCall, rect: Rect) -> Win {
         scroll_end: false,
         picked: false,
         linked: false,
-        tabs: vec![],
         about: None,
         agents: None,
         scale: 1.0,
@@ -541,6 +564,35 @@ pub(crate) fn attachment_window(id: WinId, t: &ToolCall, rect: Rect) -> Win {
         chat: false,
         rect,
         body,
+    }
+}
+
+/// The lines of a Read's result and the number the first one has. Claude numbers them itself
+/// (`cat -n`: a right-aligned number, then a tab or an arrow); that prefix is taken off so the
+/// card draws its own gutter.
+fn read_lines(result: &str) -> (u32, Vec<String>) {
+    let split = |l: &str| -> Option<(u32, String)> {
+        let rest = l.trim_start();
+        let digits = rest.find(|c: char| !c.is_ascii_digit())?;
+        let n = rest[..digits].parse().ok()?;
+        let body = rest[digits..].strip_prefix(['\t', '\u{2192}'])?;
+        Some((n, body.to_string()))
+    };
+    let lines: Vec<&str> = result.lines().collect();
+    let numbered: Option<Vec<(u32, String)>> = lines
+        .iter()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| split(l))
+        .collect();
+    match numbered {
+        Some(n) if !n.is_empty() => (
+            n[0].0,
+            lines
+                .iter()
+                .map(|l| split(l).map_or_else(String::new, |(_, b)| b))
+                .collect(),
+        ),
+        _ => (1, lines.iter().map(|l| l.to_string()).collect()),
     }
 }
 

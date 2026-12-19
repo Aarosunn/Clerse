@@ -296,7 +296,7 @@ fn closing_a_branch_with_a_running_attempt_sends_nothing(cx: &mut TestAppContext
 /// take the move back and do it again.
 #[gpui::test]
 fn a_window_move_is_saved_and_undone_with_u(cx: &mut TestAppContext) {
-    let (wb, cx) = open_with_tabs(cx);
+    let (wb, cx) = open_with_view(cx);
     let id = crate::viewer::view_win(1);
     stand_free(&wb, cx, id, 1400., 124.);
     let before = rect_of(&wb, cx, id);
@@ -411,7 +411,7 @@ fn double_click(cx: &mut VisualTestContext, at: Point<Pixels>) {
 /// double-click saves size 0, so it takes a new View's derived size again.
 #[gpui::test]
 fn a_views_corner_resizes_it_and_a_double_click_resets_it(cx: &mut TestAppContext) {
-    let (wb, cx) = open_with_tabs(cx);
+    let (wb, cx) = open_with_view(cx);
     let id = crate::viewer::view_win(1);
     stand_free(&wb, cx, id, 1400., 124.);
     sent(&wb, cx);
@@ -485,7 +485,7 @@ pub(super) fn head_of(cx: &mut VisualTestContext, id: WinId) -> gpui::Bounds<Pix
 /// controls moves it like a press on the tab (artifact `.cwin-head`, a row the window's width).
 #[gpui::test]
 fn a_view_drags_from_the_free_end_of_its_head(cx: &mut TestAppContext) {
-    let (wb, cx) = open_with_tabs(cx);
+    let (wb, cx) = open_with_view(cx);
     let id = crate::viewer::view_win(1);
     stand_free(&wb, cx, id, 1400., 124.);
     let before = rect_of(&wb, cx, id);
@@ -578,7 +578,7 @@ fn a_head_drag_moves_the_chats_section_and_saves_once(cx: &mut TestAppContext) {
 /// delta while held, and the release stores the section once, with no placement of the View's.
 #[gpui::test]
 fn a_head_drag_carries_the_chats_view_tile(cx: &mut TestAppContext) {
-    let (wb, cx) = open_with_tabs(cx);
+    let (wb, cx) = open_with_view(cx);
     let (chat, view) = (1, crate::viewer::view_win(1));
     let (c0, v0) = (rect_of(&wb, cx, chat), rect_of(&wb, cx, view));
     sent(&wb, cx);

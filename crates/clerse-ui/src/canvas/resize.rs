@@ -216,7 +216,6 @@ mod tests {
             scroll_end: false,
             picked: false,
             linked: false,
-            tabs: vec![],
             about: None,
             agents: None,
             scale: 1.,

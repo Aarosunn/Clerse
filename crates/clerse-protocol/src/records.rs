@@ -311,8 +311,8 @@ pub struct Aside {
     pub branch_node_id: Option<NodeId>,
 }
 
-/// A View: a floating window with tabs (V010-SPEC 4, ADR 0011). Stored by the daemon so the
-/// collection panel survives restarts. Geometry is canvas layout, not stored here.
+/// A View: one thing to look at, a card (V010-SPEC 4, ADR 0011). Stored by the daemon so the
+/// Views list and the cards survive restarts.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct View {
     pub id: ViewId,
@@ -325,16 +325,29 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linked_id: Option<NodeId>,
     pub state: ViewState,
-    pub tabs: Vec<ViewTab>,
+    pub item: ViewItem,
+    /// Where a loose View sits on the canvas. `None` = inside its chat's Views window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<ViewPlace>,
     pub created_at: i64,
     pub updated_at: i64,
 }
 
-/// One tab. Content is referenced where the DAG has it (`node_id` + `tool_use_id` for a diff,
-/// output or Claude's file) and stored otherwise (`text` for a note or a user's file, `data` for
-/// an image). The daemon never opens `path`; it is a label.
+/// A loose View's rect, in canvas units (`w` and `h` above 0).
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+pub struct ViewPlace {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// What a View holds. Content is referenced where the DAG has it (`node_id` + `tool_use_id` for
+/// a diff, output or Claude's file) and stored otherwise (`text` for a note, a list or a user's
+/// file, `data` for an image). An image or file item with no content is an empty card, filled
+/// later. The daemon never opens `path`; it is a label.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct ViewTab {
+pub struct ViewItem {
     pub kind: ViewKind,
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -360,8 +373,10 @@ pub enum ViewKind {
     Output,
     Note,
     Image,
-    /// The one shared progress tab (the plan card's content comes from `plan.get`).
+    /// The chat's one progress card (the plan card's content comes from `plan.get`).
     Progress,
+    /// A checklist the user keeps: `text` holds `- [ ] step` / `- [x] step` lines.
+    List,
     /// A value this build does not know (a newer daemon). Never accepted on create/update.
     #[serde(other)]
     Unknown,

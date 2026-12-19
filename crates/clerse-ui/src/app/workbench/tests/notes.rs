@@ -1,8 +1,8 @@
 use super::*;
-use clerse_protocol::{ViewKind, ViewTab};
+use clerse_protocol::{ViewItem, ViewKind};
 
-fn note_tab(text: &str) -> ViewTab {
-    ViewTab {
+fn note_item(text: &str) -> ViewItem {
+    ViewItem {
         kind: ViewKind::Note,
         title: "note".into(),
         node_id: None,
@@ -19,7 +19,7 @@ fn note_tab(text: &str) -> ViewTab {
 fn focused_note(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
-    view_answer(&wb, cx, a_view(3, vec![note_tab("")]));
+    view_answer(&wb, cx, a_view(3, note_item("")));
     let id = crate::viewer::view_win(3);
     let r = rect_of(&wb, cx, id);
     wb.update(cx, |t, _| {
@@ -45,17 +45,17 @@ fn saved_text(calls: &[Call]) -> Vec<(Option<String>, String)> {
         .iter()
         .filter_map(|c| match c {
             Call::ViewUpdate {
-                tabs: Some(tabs), ..
-            } => Some((tabs[0].text.clone(), tabs[0].title.clone())),
+                item: Some(item), ..
+            } => Some((item.text.clone(), item.title.clone())),
             _ => None,
         })
         .collect()
 }
 
 /// Wiring: a click focuses the note's editor, typed text reaches it, and it goes to the daemon
-/// once after the quiet moment, with the tab named after the first line.
+/// once after the quiet moment, with the card named after the first line.
 #[gpui::test]
-fn typing_into_a_note_tab_saves_its_text_once_after_a_quiet_moment(cx: &mut TestAppContext) {
+fn typing_into_a_note_saves_its_text_once_after_a_quiet_moment(cx: &mut TestAppContext) {
     let (wb, cx) = focused_note(cx);
     cx.simulate_input("retry idea");
     cx.simulate_keystrokes("enter");
@@ -95,10 +95,10 @@ fn a_new_empty_note_from_the_add_menu_takes_the_keyboard(cx: &mut TestAppContext
     click_on(cx, "rail-New");
     click_on(cx, "add-row-1");
     let calls = sent(&wb, cx);
-    let Some(Call::ViewCreate { tabs, .. }) = calls.first() else {
+    let Some(Call::ViewCreate { item, .. }) = calls.first() else {
         panic!("{calls:?}")
     };
-    view_answer(&wb, cx, a_view(3, tabs.clone()));
+    view_answer(&wb, cx, a_view(3, item.clone()));
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     assert!(cx.update(|w, app| wb.read(app).note_focused(w, app)));
@@ -216,8 +216,8 @@ fn closing_view_flushes_pending_note_before_closing(cx: &mut TestAppContext) {
     );
 }
 
-/// A pending note edit goes out before any key that may change the Views (`u` undoes a merge or a
-/// tear-off, which would leave the edit's tab index on another tab).
+/// A pending note edit goes out before any key that may change the Views (`u` undoes a close or
+/// a replace, which would leave the edit on a card that changed under it).
 #[gpui::test]
 fn a_canvas_key_flushes_pending_note_edits_first(cx: &mut TestAppContext) {
     let (wb, cx) = focused_note(cx);
@@ -246,52 +246,34 @@ fn picking_a_project_flushes_pending_note_edits(cx: &mut TestAppContext) {
     );
 }
 
-/// F4(2)+(3): tearing off a tab flushes pending note edits first so the torn-off tab carries the
-/// latest text, and two pending note tabs in one View merge into a single `view.update`.
+/// F4(3): two pending notes in two Views flush as one `view.update` each, oldest View first.
 #[gpui::test]
-fn flushing_two_note_tabs_merges_into_one_update_and_drop_tab_keeps_text(cx: &mut TestAppContext) {
+fn flushing_two_pending_notes_sends_one_update_per_view(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
-    view_answer(&wb, cx, a_view(3, vec![note_tab("old0"), note_tab("old1")]));
-    wb.update(cx, |t, _| {
-        t.frozen_ms = Some(1000.);
-        t.note_saves.edit((3, 0), "new0".into(), 1000);
-        t.note_saves.edit((3, 1), "new1".into(), 1000);
-    });
-    sent(&wb, cx);
-
-    // Tear off tab 0 into bare canvas: must flush both tabs in ONE ViewUpdate, and the torn-off
-    // ViewCreate must carry "new0".
-    let tab0 = crate::viewer::tab_id(3, 0);
+    view_answer(&wb, cx, a_view(3, note_item("old3")));
+    view_answer(&wb, cx, a_view(4, note_item("old4")));
     wb.update(cx, |t, cx| {
-        t.drop_tab(tab0, gpui::point(px(1500.), px(900.)), cx)
+        t.frozen_ms = Some(1000.);
+        t.note_saves.edit(4, "new4".into(), 1000);
+        t.note_saves.edit(3, "new3".into(), 1000);
+        t.flush_note_saves(cx);
     });
-    cx.run_until_parked();
-
     let calls = sent(&wb, cx);
-    let merged_updates: Vec<_> = calls
+    let updates: Vec<_> = calls
         .iter()
         .filter_map(|c| match c {
             Call::ViewUpdate {
-                view_id: 3,
-                tabs: Some(tabs),
+                view_id,
+                item: Some(item),
                 ..
-            } if tabs.len() == 2 => Some(tabs),
+            } => Some((*view_id, item.text.clone())),
             _ => None,
         })
         .collect();
     assert_eq!(
-        merged_updates.len(),
-        1,
-        "two pending note tabs in the same View must flush in one merged ViewUpdate: {calls:?}"
-    );
-    assert_eq!(merged_updates[0][0].text.as_deref(), Some("new0"));
-    assert_eq!(merged_updates[0][1].text.as_deref(), Some("new1"));
-    assert!(
-        calls.iter().any(|c| matches!(
-            c,
-            Call::ViewCreate { tabs, .. } if tabs.len() == 1 && tabs[0].text.as_deref() == Some("new0")
-        )),
-        "torn-off tab must carry the flushed text: {calls:?}"
+        updates,
+        [(3, Some("new3".into())), (4, Some("new4".into()))],
+        "{calls:?}"
     );
 }
