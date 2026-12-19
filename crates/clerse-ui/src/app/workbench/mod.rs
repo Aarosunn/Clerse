@@ -397,6 +397,14 @@ impl Workbench {
         cx.observe_in(&input, window, |t, _, w, cx| t.slash_update(w, cx))
             .detach();
         let input_focus = input.read(cx).focus.clone();
+        // The mode tag follows a click into the text box at once, not at the next event.
+        cx.on_focus(&input_focus, window, |_, w, cx| {
+            cx.defer_in(w, |t, w, cx| {
+                t.adopt_focus(w, cx);
+                cx.notify();
+            })
+        })
+        .detach();
         cx.on_blur(&input_focus, window, |_, w, cx| {
             cx.defer_in(w, |t, w, cx| t.slash_update(w, cx))
         })
@@ -518,6 +526,7 @@ impl Workbench {
         cx: &mut Context<Self>,
         f: impl FnOnce(&mut Live),
     ) {
+        self.adopt_focus(window, cx);
         if let Some(l) = self.live_mut() {
             f(l);
             self.pump_queue(cx);

@@ -398,3 +398,31 @@ fn enter_over_a_waiting_card_queues_the_text_and_answers_nothing(cx: &mut TestAp
         matches!(&sent(&wb, cx)[..], [Call::TurnSend { node_id: 2, prompt, .. }] if prompt == "and")
     );
 }
+
+/// A click into the text box gives it the keys for good: an event of the running turn right after
+/// it leaves them there, so the message typed is held, not read as canvas commands. A click on
+/// bare canvas gives them back the same way.
+#[gpui::test]
+fn a_click_keeps_the_keys_where_it_put_them_when_an_event_arrives(cx: &mut TestAppContext) {
+    let (wb, cx) = busy_live(cx);
+    cx.simulate_keystrokes("escape");
+    let delta = || {
+        Incoming::msg(ServerMsg::event(Event::AssistantDelta {
+            node_id: 2,
+            text: "more".into(),
+        }))
+    };
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let at = wb.read_with(cx, |t, cx| t.input.read(cx).bounds.center());
+    cx.simulate_click(at, Modifiers::default());
+    incoming(&wb, cx, delta());
+    cx.simulate_input("msg");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(held(&wb, cx), ["msg"]);
+    let bare = point(px(90.), px(500.));
+    cx.simulate_click(bare, Modifiers::default());
+    incoming(&wb, cx, delta());
+    cx.simulate_input("z");
+    assert_eq!(box_text(&wb, cx), "", "the canvas has the keys");
+}

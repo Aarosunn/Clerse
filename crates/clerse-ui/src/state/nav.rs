@@ -123,6 +123,23 @@ impl Model {
         self.enter_mode(Mode::Insert);
     }
 
+    /// The text box got the keys (`typing`) or the canvas did, by a click: the mode follows, so the
+    /// next model step does not hand them back (`Workbench::after_model` puts the focus where the
+    /// mode says). An armed edit keeps its box: only Esc or sending ends it.
+    pub fn keys_moved(&mut self, typing: bool) {
+        let armed = self.resend.is_some() || self.btw_armed || self.desc_armed.is_some();
+        match (self.mode, typing) {
+            (Mode::Normal, true) => self.mode = Mode::Insert,
+            (Mode::Insert, false) if !armed => self.set_mode(Mode::Normal),
+            // Over a waiting card: where the keys go once it is answered.
+            (Mode::Modal, true) => self.prev_mode = Mode::Insert,
+            (Mode::Modal, false) if !armed && self.prev_mode == Mode::Insert => {
+                self.prev_mode = Mode::Normal;
+            }
+            _ => {}
+        }
+    }
+
     /// Like `set_mode`, but while a modal is up the mode takes effect when it closes.
     pub(super) fn enter_mode(&mut self, mode: Mode) {
         if mode == Mode::Normal {
