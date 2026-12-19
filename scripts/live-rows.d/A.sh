@@ -94,6 +94,7 @@ a_session() {
   live_sway_pid= live_daemon_pid= live_ui_pid= live_sampler_pid=
   live_init "$main_out/sess-$g" || exit 1
   A_RESULTS_DIR=$main_out/a-results
+  mkdir -p "$A_RESULTS_DIR"
   # The replays: @repo/ is the committed captures, @fx/ the ones derived for this session (rows-a-fixtures.py).
   mkdir -p "$live_work/fx"
   python3 -I "$live_root/scripts/lib/rows-a-fixtures.py" "$live_root/fixtures/claude" "$live_work/fx" || exit 1
@@ -120,7 +121,9 @@ a_ocr() {
   local png=$live_work/ocr.png
   a_wake
   capture "$png" || return 1
-  magick "$png" -crop "$1" +repage -resize 300% -colorspace Gray -level "${OCR_LEVEL:-0%,100%}" -negate -sharpen 0x1 "$live_work/ocr-c.png" || return 1
+  local wh=${1%%+*} xy=${1#*+} sh
+  sh=$(a_shift "$png")
+  magick "$png" -crop "${wh}+$((${xy%%+*} + sh))+${xy#*+}" +repage -resize 300% -colorspace Gray -level "${OCR_LEVEL:-0%,100%}" -negate -sharpen 0x1 "$live_work/ocr-c.png" || return 1
   OCR_TEXT=$(tesseract "$live_work/ocr-c.png" - --psm 6 2>/dev/null)
 }
 # a_ocr_has <crop> <egrep regex>: the crop's text matches (case ignored).
@@ -216,8 +219,9 @@ a_still() { local a b; a_wake; a=$(snap st-a); a_wake; b=$(snap st-b); [ "$(crop
 a_settle() { until_ok "${1:-15}" a_still; }
 
 # ---------------------------------------------------------------- group tools: one reply with reads, edits, commands (no card)
-a_define tools "M29 M30 M31 M32 V23 V21 V1 V2 V16 V5" "FAKE_CLAUDE_FIXTURE=@fx/tools.ndjson"
+a_define tools "M29 M30 M31 V23 V21 V1 V2 V16 V5 M32" "FAKE_CLAUDE_FIXTURE=@fx/tools.ndjson"
 a_boot_tools() {
+  A_TRACK=1
   first_chat || return 1
   pointer_start
   prompt hello || return 1
@@ -227,32 +231,47 @@ a_boot_tools() {
 }
 views_json() { q view.list '{"project_id":1}' | jq -c '[.[] | {id, kind: .item.kind, title: .item.title, state}]'; }
 a_M29() { # reads and searches fold to "Read N files · M search"; edits to "Edited N files +a -d", one entry per file
-  a_ocr_want 10 520x30+440+306 'Read 2 files' || return 1
-  a_ocr_want 6 600x30+440+341 'Edited 3 files' || return 1
+  a_ocr_want 10 520x30+210+311 'Read 2 files' || return 1
+  a_ocr_want 6 600x30+210+343 'Edited 3 files' || return 1
   row_msg="Read 2 files · 1 search; Edited 3 files (four edits, hello.txt twice)"
 }
 a_M30() { # a command has its own $ row; a failed one opens its output by itself
-  a_ocr_want 6 400x30+440+376 'cat hello' || return 1
-  a_ocr_want 6 400x30+440+411 'false' || return 1
-  a_ocr_want 6 700x120+440+440 'boom' || return 1
-  row_msg="\$ rows for both commands, the failed one shows its output"
+  a_ocr_want 6 400x30+210+376 'cat hello' || return 1
+  a_ocr_want 6 400x30+210+408 'false' || return 1
+  has_view output:false || { fail "the failed command has no View: $(view_kinds)"; return 1; }
+  a_ocr_want 15 800x700+800+100 'boom' || return 1
+  row_msg="\$ rows for both commands; the failed one's output is an open View showing its text"
 }
 text_gone() { ! a_ocr_has "$1" "$2"; }
 a_M31() { # the dash of a finished tool line minimises every tool to one chip; the chip brings them back
-  pcw 1131 356 1.5
-  until_ok 20 text_gone 700x200+440+300 'Edited 3 files|cat hello' || { fail "the tool rows were still listed after the dash"; return 1; }
+  a_pcs 846 358 1.5
+  until_ok 20 text_gone 700x200+210+300 'Edited 3 files|cat hello' || { fail "the tool rows were still listed after the dash"; return 1; }
   a_settle 20
   live_shot rows/M31-min.png
-  pcw 500 321 1.5
-  a_ocr_want 20 700x200+440+300 'Edited 3 files' || return 1
+  for y in 312 322 332; do a_ocr_has 700x200+210+300 'Edited 3 files' && break; a_pcs 257 $y 1.5; done
+  a_ocr_want 20 700x200+210+300 'Edited 3 files' || return 1
   row_msg="the dash folded the tools to a chip (the rows left the list); the chip listed them again"
 }
-a_M32() { # a group of several items opens a panel on the chat's left edge; Esc closes
-  OC_MIN=250
-  opens_and_closes pcw 520 321
-  local rc=$?
-  OC_MIN=300
-  return $rc
+a_M32() { # a group of several items opens a panel on the chat's left edge; Esc closes. The camera moves the window
+  # while the panel is open and does not come back, so the before/after compare is of the chat's own region, found again.
+  local before after back sh0 sh1 i
+  a_wake; before=$(snap m32-before); sh0=$(a_shift "$before")
+  for i in 1 2 3; do
+    a_pcs 303 326 1.5
+    a_wake; after=$(snap m32-after)
+    [ "$(crop_ae "$before" "$after" "700x400+$((200 + sh0))+280")" -gt 250 ] && break
+  done
+  [ "$(crop_ae "$before" "$after" "700x400+$((200 + sh0))+280")" -gt 250 ] || { fail "the chat region did not change after the click on the group row"; return 1; }
+  for i in 1 2 3; do
+    keys -k Escape -s 2500
+    a_wake; back=$(snap m32-back); sh1=$(a_shift "$back")
+    # the crop of the later shot is moved by the camera's drift so the same part of the chat is compared
+    magick "$before" -crop "700x400+$((200 + sh0))+280" +repage "$live_work/m32-b.png"
+    magick "$back" -crop "700x400+$((200 + sh1))+280" +repage "$live_work/m32-k.png"
+    [ "$(ae "$live_work/m32-b.png" "$live_work/m32-k.png")" -le 300 ] && break
+  done
+  [ "$(ae "$live_work/m32-b.png" "$live_work/m32-k.png")" -le 300 ] || { fail "Esc did not bring the chat back: $(ae "$live_work/m32-b.png" "$live_work/m32-k.png") px differ"; return 1; }
+  row_msg="the group row opened a panel and Esc closed it (the camera moved by $((sh1 - sh0)) px meanwhile)"
 }
 view_kinds() { q view.list '{"project_id":1}' | jq -c '[.[] | "\(.item.kind):\(.item.title)"] | sort'; }
 views_are() { [ "$(view_kinds)" = "$1" ]; }
@@ -263,20 +282,21 @@ click_until() { # click_until <check...> -- <x> <y> [settle]: a click on a spot 
   gesture_until "${check[@]}" -- pc "$@"
 }
 a_open_output() { # a click on a tool row opens its View (V13: the page row is also driven by the main pass with `o`); nothing opens by itself
-  [ "$(view_kinds)" = '[]' ] || { fail "a View was open before any click: $(view_kinds)"; return 1; }
-  gesture_until views_are '["output:cat hello.txt"]' -- pcw 520 391 1.5 || { fail "the click on \$ cat hello.txt made: $(view_kinds)"; return 1; }
-  row_msg="no View before the click; the click on the command row opened one output card"
+  # The failed command's output View exists from the start (M30); nothing else is open before a click.
+  [ "$(view_kinds)" = '["output:false"]' ] || { fail "Views before any click: $(view_kinds)"; return 1; }
+  gesture_until views_are '["output:cat hello.txt","output:false"]' -- a_pcs 303 391 1.5 || { fail "the click on \$ cat hello.txt made: $(view_kinds)"; return 1; }
+  row_msg="only the failed command's View before the click; the click on the command row opened its output card"
 }
 a_V23() { # the command row opens its output card: the $ command line and the output
   a_open_output || return 1
-  a_ocr_want 15 760x400+840+100 'hi from the live' || return 1
-  a_ocr_has 760x400+840+100 'cat hello' || { fail "the card does not show its command line: $OCR_TEXT"; return 1; }
+  a_ocr_want 15 560x700+929+100 'hi from the live' || return 1
+  a_ocr_has 560x700+929+100 'cat hello' || { fail "the card does not show its command line: $OCR_TEXT"; return 1; }
 }
 a_V21() { # the Edited row opens the diffs: path header, hunk count, new-file badge
-  gesture_until views_are '["diff:README.md","diff:hello.txt","diff:notes.md","output:cat hello.txt"]' -- pc 300 346 1.5 ||
+  gesture_until views_are '["diff:README.md","diff:hello.txt","diff:notes.md","output:cat hello.txt","output:false"]' -- a_pcs 303 358 1.5 ||
     { fail "the Edited row made: $(view_kinds)"; return 1; }
-  a_ocr_want 15 760x700+840+100 'hunk 1 of 1' || return 1
-  a_ocr_has 760x700+840+100 'new file' || { fail "no new-file badge on notes.md's diff: $OCR_TEXT"; return 1; }
+  a_ocr_want 15 560x700+929+100 'hunk 1 of 1' || return 1
+  a_ocr_has 560x700+929+100 'new file' || { fail "no new-file badge on notes.md's diff: $OCR_TEXT"; return 1; }
 }
 a_V1() { # two edits of hello.txt are one card
   [ "$(q view.list '{"project_id":1}' | jq '[.[] | select(.item.kind == "diff" and .item.title == "hello.txt")] | length')" = 1 ] ||
@@ -284,19 +304,19 @@ a_V1() { # two edits of hello.txt are one card
   row_msg="four edits (hello.txt twice) made three diff cards, one per file"
 }
 a_V2() { # one Views window per chat: header "Views · n" (light text on the brick head: dark levels cut away)
-  OCR_LEVEL=45%,100% a_ocr_want 10 300x30+930+125 'Views' || return 1
+  OCR_LEVEL=45%,100% a_ocr_want 10 300x30+929+125 'Views' || return 1
   row_msg="the section's Views window is headed \"Views · 4\""
 }
 view_state() { q view.list '{"project_id":1}' | jq -r --arg t "$1" '[.[] | select(.item.title == $t)][0].state'; }
 a_V16() { # a minimised card leaves the window (the count drops); the Views window keeps the others
-  gesture_until a_state_is "cat hello.txt" minimised -- pc 1177 170 1.5 || { fail "minimise on the first card left it $(view_state 'cat hello.txt')"; return 1; }
-  OCR_LEVEL=45%,100% a_ocr_want 12 300x30+930+125 'Views.{0,4}3' || return 1
-  row_msg="the output card is minimised in the daemon and the header counts 3"
+  gesture_until a_state_is "cat hello.txt" minimised -- a_pcs 1177 523 1.5 || { fail "minimise on the first card left it $(view_state 'cat hello.txt')"; return 1; }
+  OCR_LEVEL=45%,100% a_ocr_want 12 300x30+929+125 'Views.{0,4}4' || return 1
+  row_msg="the output card is minimised in the daemon and the header counts 4"
 }
 a_state_is() { [ "$(view_state "$1")" = "$2" ]; }
 sec_field() { q canvas.get '{"project_id":1}' | jq -r ".sections[0].$1"; }
 a_V5() { # the Views window folds to a bar (persisted: views_folded); u opens it again
-  gesture_until a_sec_is views_folded true -- pc 1426 139 1.5 || { fail "views_folded is $(sec_field views_folded) after the fold click"; return 1; }
+  gesture_until a_sec_is views_folded true -- a_pcs 1426 139 1.5 || { fail "views_folded is $(sec_field views_folded) after the fold click"; return 1; }
   keys -k Escape -s 300 u; sleep 1.5
   a_sec_is views_folded false || { fail "u did not unfold the Views window (views_folded $(sec_field views_folded))"; return 1; }
   row_msg="fold saved views_folded=true, u put it back"
@@ -343,12 +363,12 @@ a_M45() { # the left edge radial: two round buttons appear on rest; none on the 
   row_msg="the buttons drew $top px at the left edge on rest (M49 and V32 click both); nothing on the right"
 }
 a_M49() { # btw history empty text
-  fan_hover; pointer_move 395 500; sleep 0.3; pc 382 475 1.5
+  fan_hover; pointer_move 395 540; sleep 0.3; pc 382 563 1.5
   OCR_LEVEL=0%,60% a_ocr_want 12 460x500+140+330 'No btw|side' || return 1
 }
 a_V32() { # Views list empty text
   keys -k Escape -s 500
-  fan_hover; pointer_move 395 540; sleep 0.3; pc 382 563 1.5
+  fan_hover; pointer_move 395 500; sleep 0.3; pc 382 475 1.5
   OCR_LEVEL=0%,60% a_ocr_want 12 360x160+130+190 'No Views|this chat' || return 1
 }
 asides_n() { [ "$(q aside.list '{"project_id":1}' | jq length)" = "$1" ]; }
@@ -487,17 +507,24 @@ a_na M25 "depends on M24's hover row: the hide button press did not land in 3 of
 a_define views2 "V17 V6 V27 V28 V4 V24" "FAKE_CLAUDE_FIXTURE=@fx/tools.ndjson"
 a_boot_views2() {
   a_boot_tools || return 1
-  gesture_until views_are '["output:cat hello.txt"]' -- pcw 520 391 1.5 || return 1
-  gesture_until views_are '["diff:README.md","diff:hello.txt","diff:notes.md","output:cat hello.txt"]' -- pc 300 346 1.5 || return 1
+  gesture_until views_are '["output:cat hello.txt","output:false"]' -- a_pcs 303 391 1.5 || return 1
+  gesture_until views_are '["diff:README.md","diff:hello.txt","diff:notes.md","output:cat hello.txt","output:false"]' -- a_pcs 303 358 1.5 || return 1
   a_settle 20
 }
 views_have() { q view.list '{"project_id":1}' | jq -e --arg t "$1" 'any(.[]; tostring | contains($t))' >/dev/null; }
-a_V6() { # a double click on a card's title renames it
-  pointer_dblclick 1010 170
-  sleep 1
-  keys -M ctrl a -m ctrl -s 200 "'Renamed card'" -s 200 -k Return
-  until_ok 8 views_have "Renamed card" || { fail "no View holds the new name: $(view_kinds)"; return 1; }
+a_V6() { # a double click on a card's title renames it (the notes.md card: third row, left, of the 3x2 tiles)
+  a_rename_card "Renamed card" || return 1
   row_msg="double click on the card title, typed the name + Enter: the View is stored under it"
+}
+# a_rename_card <name>: double click on the title of the card at the bottom left of the Views window, type, Enter.
+a_rename_card() {
+  local sh
+  a_wake; capture "$live_work/rn.png" || return 1
+  sh=$(a_shift "$live_work/rn.png")
+  pointer_dblclick $((988 + sh)) 700
+  sleep 1
+  keys -M ctrl a -m ctrl -s 200 "'$1'" -s 200 -k Return
+  until_ok 8 views_have "$1" || { fail "no View holds the new name $1: $(view_kinds)"; return 1; }
 }
 a_V28() { # the chain button is shown but inert (linking is off): the View stays unlinked
   local before
@@ -554,21 +581,48 @@ a_M46() { # no radial on the right of the chat
 }
 has_view() { q view.list '{"project_id":1}' | jq -e --arg k "$1" 'any(.[]; "\(.item.kind):\(.item.title)" == $k)' >/dev/null; }
 a_V17() { # a read opens a file card with line numbers and the file's text (the icon beside the reply opens its tools as Views)
-  gesture_until has_view file:hello.txt -- pc 890 258 1.5 || { fail "the read icon made: $(view_kinds)"; return 1; }
+  gesture_until has_view file:hello.txt -- a_pcs 891 258 1.5 || { fail "the read icon made: $(view_kinds)"; return 1; }
   a_settle 20
   row_msg="the read icon opened the reply's tools as Views, among them the file card hello.txt (its text not read from the shot)"
 }
-a_V27() { # the same double click on a tiled card's header renames it
-  a_V6
+a_V27() { # the same double click on a tiled card's header renames it (a second time, to another name)
+  a_rename_card "Tiled card" || return 1
+  row_msg="double click on a tiled card's title and typing renamed it"
 }
 # a_click_text "<words>": clicks the first place on screen where those words read (tesseract's word boxes).
-a_click_text() {
-  local png=$live_work/ct.png xy
+# a_shift [png]: how far the chat window sits from where the coordinates of these steps were measured (its left edge at
+# x 203, 83 % zoom, Views column open). The camera moves the window when the Views column appears or a panel opens,
+# so a fixed x from one shot misses in the next. Found from the brick header colour on the row at y 139; 0 when not found.
+a_shift() {
+  [ -n "${A_TRACK:-}" ] || { echo 0; return; }
+  python3 -I - "$1" <<'PY'
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGB")
+for x in range(1600):
+    r, g, b = im.getpixel((x, 139))
+    if abs(r - 138) < 14 and abs(g - 74) < 14 and abs(b - 59) < 14:
+        print(x - 203); break
+else:
+    print(0)
+PY
+}
+# a_pcs <x> <y> [settle]: pc with x given in the baseline layout, moved by the window's current shift.
+a_pcs() {
+  local sh
+  a_wake
+  capture "$live_work/px.png" || return 1
+  sh=$(a_shift "$live_work/px.png")
+  pc $(($1 + sh)) "$2" "${3:-0.7}"
+}
+# a_text_xy "<words>": sets A_XY to the middle of the first word of that phrase as tesseract reads it on a fresh capture.
+a_text_xy() {
+  local png=$live_work/ct.png
   a_wake
   capture "$png" || return 1
   magick "$png" -colorspace Gray -level 0%,60% -negate -resize 200% "$live_work/ct-c.png" || return 1
   tesseract "$live_work/ct-c.png" "$live_work/ct" --psm 11 tsv >/dev/null 2>&1 || return 1
-  xy=$(python3 -I - "$live_work/ct.tsv" "$1" <<'PY'
+  A_XY=$(python3 -I - "$live_work/ct.tsv" "$1" <<'PY'
 import csv, sys
 rows = [r for r in csv.DictReader(open(sys.argv[1]), delimiter="\t", quoting=csv.QUOTE_NONE) if r["text"].strip()]
 want = sys.argv[2].split()
@@ -579,6 +633,6 @@ for i in range(len(rows) - len(want) + 1):
         break
 PY
   )
-  [ -n "$xy" ] || return 1
-  pc ${xy% *} ${xy#* } 1
+  [ -n "$A_XY" ]
 }
+a_click_text() { a_text_xy "$1" || return 1; pc ${A_XY% *} ${A_XY#* } 1; }
