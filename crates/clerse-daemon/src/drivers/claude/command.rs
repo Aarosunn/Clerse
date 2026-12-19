@@ -135,7 +135,16 @@ pub(crate) fn aside_command(
     resume: Option<&str>,
     resume_at: Option<&str>,
 ) -> Command {
-    build_aside_command(bin, cwd, TOOLS, true, model, effort, resume, resume_at)
+    build_aside_command(AsideCommandSpec {
+        bin,
+        cwd,
+        tools: TOOLS,
+        persist_session: true,
+        model,
+        effort,
+        resume,
+        resume_at,
+    })
 }
 
 /// One-shot description aside process (`chat.describe`, ADR 0014): shares the aside command path
@@ -149,21 +158,31 @@ pub(crate) fn describe_command(
     resume: Option<&str>,
     resume_at: Option<&str>,
 ) -> Command {
-    build_aside_command(bin, cwd, "", false, model, None, resume, resume_at)
+    build_aside_command(AsideCommandSpec {
+        bin,
+        cwd,
+        tools: "",
+        persist_session: false,
+        model,
+        effort: None,
+        resume,
+        resume_at,
+    })
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build_aside_command(
-    bin: &Path,
-    cwd: &Path,
-    tools: &str,
+struct AsideCommandSpec<'a> {
+    bin: &'a Path,
+    cwd: &'a Path,
+    tools: &'a str,
     persist_session: bool,
-    model: Option<&str>,
+    model: Option<&'a str>,
     effort: Option<Effort>,
-    resume: Option<&str>,
-    resume_at: Option<&str>,
-) -> Command {
-    let mut cmd = Command::new(bin);
+    resume: Option<&'a str>,
+    resume_at: Option<&'a str>,
+}
+
+fn build_aside_command(spec: AsideCommandSpec<'_>) -> Command {
+    let mut cmd = Command::new(spec.bin);
     cmd.args([
         "-p",
         "--input-format",
@@ -173,23 +192,23 @@ fn build_aside_command(
         "--verbose",
         "--include-partial-messages",
         "--tools",
-        tools,
+        spec.tools,
         "--permission-mode",
         "manual",
         "--permission-prompts",
         "none",
     ]);
-    if !persist_session {
+    if !spec.persist_session {
         cmd.arg("--no-session-persistence");
     }
-    if let Some(m) = model {
+    if let Some(m) = spec.model {
         cmd.args(["--model", m]);
     }
-    if let Some(e) = effort {
+    if let Some(e) = spec.effort {
         cmd.args(["--effort", e.as_str()]);
     }
-    resume_args(&mut cmd, resume, resume_at);
-    finish_command(cmd, cwd)
+    resume_args(&mut cmd, spec.resume, spec.resume_at);
+    finish_command(cmd, spec.cwd)
 }
 
 fn finish_command(mut cmd: Command, cwd: &Path) -> Command {

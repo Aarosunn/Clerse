@@ -539,7 +539,7 @@ impl Store {
 
     /// Hard-deletes what was soft-deleted before `cutoff` (unix ms): btws, Views, and branches with
     /// their subtree, their plans and the btws asked from them. A btw or View pointing at a purged
-    /// branch loses the link (a View then renders that tab as gone). Returns the rows removed (nodes + asides). Nothing calls it yet.
+    /// branch loses the link (a View then renders that item as gone). Returns the rows removed (nodes + asides). Nothing calls it yet.
     // ponytail: no scheduler; call it from a startup sweep (e.g. 30 days) when soft-deleted rows grow.
     #[allow(dead_code)] // only the unit test calls it until then
     pub fn purge_deleted(&self, cutoff: i64) -> DbResult<usize> {
@@ -1400,7 +1400,10 @@ mod tests {
         assert!(views[1].place.is_none());
 
         // Legacy canvas_layout without `sections` reads cleanly.
-        let raw = s.get_setting("project:1", "canvas_layout").unwrap().unwrap();
+        let raw = s
+            .get_setting("project:1", "canvas_layout")
+            .unwrap()
+            .unwrap();
         let layout: clerse_protocol::CanvasLayout = serde_json::from_value(raw).unwrap();
         assert!(layout.sections.is_empty());
         assert_eq!(layout.windows.len(), 1);

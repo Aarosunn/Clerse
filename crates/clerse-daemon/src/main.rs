@@ -1,3 +1,6 @@
+//! Binary entry point for `clerse-daemon`: resolves socket, database, CLI, and transcript
+//! paths from the environment (or OS defaults) and runs the daemon server.
+
 use clerse_daemon::{Config, run};
 use std::path::PathBuf;
 
