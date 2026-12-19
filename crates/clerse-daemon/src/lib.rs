@@ -48,8 +48,9 @@ pub(crate) struct App {
     pub store: data::store::Store,
     pub perms: control::permissions::Permissions,
     /// Every emitted event, tagged with its project (or [`NO_PROJECT`]); each connection filters
-    /// by subscription.
-    pub events: broadcast::Sender<(ProjectId, Event)>,
+    /// by subscription. Shared, not copied, into each: the channel's slots are all allocated up
+    /// front, so they hold a pointer and not an [`Event`].
+    pub events: broadcast::Sender<(ProjectId, Arc<Event>)>,
     /// See [`App::workspace_changes`].
     workspace_changes: Mutex<()>,
     /// See [`App::usage_changes`].
@@ -107,7 +108,7 @@ impl App {
             Event::NodeCreated { .. } | Event::NodeUpdated { .. } | Event::NodeDeleted { .. }
         );
         // Err only means nobody is subscribed right now; the event is still in the DB.
-        let _ = self.events.send((project_id, event));
+        let _ = self.events.send((project_id, Arc::new(event)));
         if node_change && project_id != NO_PROJECT {
             self.note_activity(project_id);
         }

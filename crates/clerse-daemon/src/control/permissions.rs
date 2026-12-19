@@ -764,7 +764,7 @@ mod tests {
             assert_eq!(pending[0].mode, mode);
 
             let (_, ev) = rx.try_recv().expect("ControlRequest event emitted");
-            match ev {
+            match &*ev {
                 Event::ControlRequest(req) => {
                     assert_eq!(req.mode, mode);
                     assert_eq!(req.tool_name, "Bash");

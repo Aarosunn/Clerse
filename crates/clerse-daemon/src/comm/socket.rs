@@ -101,7 +101,7 @@ async fn serve(app: Arc<App>, stream: UnixStream) {
         let out = tokio::select! {
             biased;
             ev = next_event(&mut sub) => match ev {
-                Some(ev) => encode(&ev),
+                Some(ev) => encode(&*ev),
                 None => { sub.rx = None; continue } // channel closed; don't spin on it
             },
             Some(resp) = resp_rx.recv() => resp,
@@ -179,7 +179,7 @@ async fn read_line(rd: &mut BufReader<tokio::net::unix::OwnedReadHalf>, buf: &mu
 struct Sub {
     project: Option<ProjectId>,
     /// `None` once the channel closed (the daemon is going away).
-    rx: Option<broadcast::Receiver<(ProjectId, Event)>>,
+    rx: Option<broadcast::Receiver<(ProjectId, Arc<Event>)>>,
 }
 
 /// Whether a connection subscribed to `want` (if any) gets an event tagged `pid`. Permission
@@ -199,7 +199,7 @@ fn forwards(want: Option<ProjectId>, pid: ProjectId, ev: &Event) -> bool {
 }
 
 /// Next event this connection gets; pends forever once the channel closed.
-async fn next_event(sub: &mut Sub) -> Option<Event> {
+async fn next_event(sub: &mut Sub) -> Option<Arc<Event>> {
     let Sub { project, rx } = sub;
     let Some(rx) = rx else {
         return std::future::pending().await;
