@@ -16,6 +16,7 @@ pub mod resize;
 pub mod scene;
 pub mod section;
 pub mod select;
+pub mod split_tree;
 pub mod views_window;
 
 mod window_moves;
