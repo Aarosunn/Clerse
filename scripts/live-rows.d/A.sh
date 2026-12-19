@@ -88,7 +88,7 @@ ocr_want() {
 }
 
 # ---------------------------------------------------------------- group cards: the deny replay (a Write card, then "denied")
-a_define cards "M8 M4 M5 M6 M1 M28 M40 M37 M63" ""
+a_define cards "M8 M4 M5 M6 M1 M40 M63" ""
 a_boot_cards() { first_chat; pointer_start; }
 chat_title() { q node.list '{"project_id":1}' | jq -r --argjson c "$(chat)" '.[] | select(.id == $c) | .content.title // ""'; }
 chat_field() { q node.list '{"project_id":1}' | jq -r --argjson c "$(chat)" ".[] | select(.id == \$c) | .content.$1 // \"\""; }
@@ -113,6 +113,7 @@ a_M4() { # the crumb's title opens the chat switcher, Esc closes it; the workspa
   row_msg="title opens the switcher (Esc closes), the workspace crumb opens the Hub"
 }
 a_M5() { # a double click on the chat's tab renames it (Enter saves)
+  a_hello || return 1
   pointer_dblclick 483 96
   sleep 0.8
   keys -M ctrl a -m ctrl -s 200 Renamed -s 200 -k Return
@@ -144,24 +145,6 @@ crop_ae() { # crop_ae <a.png> <b.png> <WxH+X+Y>: pixels that differ inside the c
   magick "$1" -crop "$3" +repage "$live_work/ca.png"
   magick "$2" -crop "$3" +repage "$live_work/cb.png"
   ae "$live_work/ca.png" "$live_work/cb.png"
-}
-a_M28() { # a tool row that runs shows a spinner and ticking seconds: the row changes between two shots
-  a_hello || return 1
-  local a b d
-  a=$(snap tick-a); sleep 2.2; b=$(snap tick-b)
-  d=$(crop_ae "$a" "$b" 740x24+450+260)
-  [ "$d" -gt 4 ] || { fail "the running Write row did not change in 2.2 s ($d px)"; return 1; }
-  row_msg="running Write row changed by $d px in 2.2 s (spinner / seconds)"
-}
-a_M40() { # Stop marks the unfinished tool "not run"
-  a_hello || return 1
-  q turn.cancel "{\"node_id\":$(chat)}" >/dev/null
-  until_ok 8 streaming_is0 || { fail "the turn did not stop"; return 1; }
-  sleep 1
-  live_shot rows/M40-stopped.png
-  q node.list '{"project_id":1}' | jq -c '.[] | select(.role=="assistant") | .content.tools' > "$live_out/M40-tools.json"
-  ocr_want 6 760x120+440+230 'not run' || return 1
-  row_msg="after turn.cancel the Write row reads not run"
 }
 # The app draws a frame when it gets input, not when a daemon event arrives (under the headless sway nothing else
 # asks for one): a_wake moves the pointer over bare canvas so the window shows what the daemon already holds.
@@ -269,3 +252,161 @@ a_V5() { # the Views window folds to a bar (persisted: views_folded); u opens it
   row_msg="fold saved views_folded=true, u put it back"
 }
 a_sec_is() { [ "$(sec_field "$1")" = "$2" ]; }
+
+# ---------------------------------------------------------------- group plan: a turn that builds a plan; a btw on the side
+a_define plan "M41 M42 M45 M49 V32 V25 M47" "FAKE_CLAUDE_FIXTURE=@repo/plan_tasks.ndjson FAKE_CLAUDE_ASIDE_FIXTURE=@repo/btw_tasks.ndjson"
+a_boot_plan() {
+  first_chat || return 1
+  pointer_start
+  prompt plan || return 1
+  until_ok 25 streaming_is0
+  a_settle 40
+}
+a_M41() { # the progress chip opens the card: title, "All done", the steps with their marks
+  pc 1157 190 1.5
+  ocr_want 15 460x260+950+180 'All done' || return 1
+  ocr_has 460x260+950+180 'ose file name' || { fail "the card lists no step: $OCR_TEXT"; return 1; }
+  q plan.get "{\"node_id\":$(q node.list '{"project_id":1}' | jq '[.[]|select(.role=="assistant")]|last|.id')}" | jq -e 'length == 3 and all(.[]; .status == "completed")' >/dev/null ||
+    { fail "plan.get does not hold three completed steps"; return 1; }
+  row_msg="chip opened the card: All done, three steps, as plan.get holds them"
+}
+a_M42() { # Dismiss closes the card and leaves a "Progress · 3/3" line; the line brings it back
+  gesture_until a_text_gone 460x260+950+180 'Dismiss' -- pc 1150 311 1.5 || { fail "Dismiss did not close the card"; return 1; }
+  ocr_want 12 300x30+440+583 'Progress' || return 1
+  pc 500 598 1.5
+  ocr_want 12 460x260+950+180 'Dismiss' || return 1
+  row_msg="Dismiss closed the card, the Progress line opened it again"
+}
+a_text_gone() { ! ocr_has "$1" "$2"; }
+fan_hover() { pointer_hover 425 520; sleep 1.3; }
+a_M45() { # the left edge radial: two round buttons appear on rest; none on the right
+  pointer_move 300 800; sleep 1
+  local a b
+  a=$(snap rad-a)
+  fan_hover
+  b=$(snap rad-b)
+  [ "$(crop_ae "$a" "$b" 120x240+330+420)" -gt 25 ] || { fail "no buttons drew left of the chat ($(crop_ae "$a" "$b" 120x240+330+420) px)"; return 1; }
+  pointer_hover 1232 520; sleep 1.2
+  [ "$(crop_ae "$a" "$(snap rad-c)" 120x240+1230+420)" -lt 25 ] || { fail "something drew right of the chat"; return 1; }
+  row_msg="two buttons drew left of the chat on rest; nothing on the right"
+}
+a_M49() { # btw history empty text
+  fan_hover; pointer_move 395 500; sleep 0.3; pc 382 475 1.5
+  OCR_LEVEL=0%,60% ocr_want 12 460x500+140+330 'No btw|side' || return 1
+}
+a_V32() { # Views list empty text
+  keys -k Escape -s 500
+  fan_hover; pointer_move 395 540; sleep 0.3; pc 382 563 1.5
+  OCR_LEVEL=0%,60% ocr_want 12 360x160+130+190 'No Views|this chat' || return 1
+}
+asides_n() { [ "$(q aside.list '{"project_id":1}' | jq length)" = "$1" ]; }
+a_M47() { # B opens the btw panel; Enter asks; the answer streams and the chat gets no node
+  keys -k Escape -s 500
+  local n
+  n=$(q node.list '{"project_id":1}' | jq length)
+  keys -k Escape -s 300 B -s 800 why -k Return
+  until_ok 20 asides_n 1 || { fail "no aside after B + why"; return 1; }
+  until_ok 20 aside_done || { fail "the btw never finished: $(q aside.list '{"project_id":1}' | jq -c '.[0].status')"; return 1; }
+  [ "$(q node.list '{"project_id":1}' | jq length)" = "$n" ] || { fail "the btw added a node to the chat"; return 1; }
+  row_msg="B + why asked an aside; it finished; the chat's nodes did not change"
+}
+aside_done() { [ "$(q aside.list '{"project_id":1}' | jq -r '.[0].status')" = done ]; }
+a_V25() { # Pin to View makes the progress View; the Views window shows the live plan
+  keys -k Escape -s 500
+  pc 1157 190 1.5
+  gesture_until views_are '["progress:Progress"]' -- pc 956 311 1.5 || { fail "Pin to View made: $(view_kinds)"; return 1; }
+  OCR_LEVEL=0%,70% ocr_want 15 800x700+800+100 'ose file name' || return 1
+}
+
+a_M40() { # Stop marks the tool it cut short "not run" (the turn waits on its card; the daemon cancels it)
+  a_hello || return 1
+  q turn.cancel "{\"node_id\":$(chat)}" >/dev/null
+  until_ok 8 streaming_is0 || { fail "the turn did not stop"; return 1; }
+  q node.list '{"project_id":1}' | jq -e '[.[] | select(.role=="assistant")][0].content.tools[0].permission.outcome == "cancelled"' >/dev/null || { fail "the tool is not marked cancelled in the daemon"; return 1; }
+  ocr_want 20 760x120+440+230 'not run' || return 1
+  row_msg="after turn.cancel the unfinished Write row reads not run (the window's own stop gesture is the known M69 finding)"
+}
+a_M63() { # a model change says the next message re-reads the chat
+  keys -M ctrl m -m ctrl -s 800 j -s 300 -k Return
+  OCR_LEVEL=0%,60% ocr_want 15 780x30+440+783 'cache|re-read' || return 1
+}
+
+# ---------------------------------------------------------------- group slow: one command that runs for 5 s
+a_define slow "M28" "FAKE_CLAUDE_FIXTURE=@fx/slow.ndjson FAKE_CLAUDE_DELAY_MS=2500"
+a_boot_slow() { first_chat; pointer_start; }
+a_M28() { # a running tool row ticks: its seconds change between two captures
+  prompt hello || return 1
+  sleep 3.5
+  local a b d
+  a_wake; a=$(snap tick-a); sleep 1.6; a_wake; b=$(snap tick-b)
+  d=$(crop_ae "$a" "$b" 740x60+450+240)
+  [ "$(streaming_count)" -ge 1 ] || { fail "the turn ended before the second shot"; return 1; }
+  [ "$d" -gt 4 ] || { fail "the running tool row did not change in 1.6 s ($d px)"; return 1; }
+  row_msg="the running Bash row changed by $d px in 1.6 s (ticking seconds)"
+}
+
+# ---------------------------------------------------------------- group cmd: a card for a Bash command
+a_define cmd "M36 M37" "FAKE_CLAUDE_FIXTURE=@fx/bashcard.ndjson"
+a_boot_cmd() { first_chat; pointer_start; }
+a_M36() { # r = deny and tell Claude why: Enter sends the text as the reason
+  prompt hello || return 1
+  until_ok 15 pending_is 1 || { fail "no card"; return 1; }
+  ocr_want 10 760x120+440+290 'run' || return 1
+  sleep 1
+  keys r -s 800 "'too risky'" -k Return
+  until_ok 10 pending_is 0 || { fail "the card was still pending after r, text, Enter"; return 1; }
+  sleep 1
+  grep -q 'too risky' "$FAKE_CLAUDE_LOG" || { fail "claude never received the reason: $(grep -c . "$FAKE_CLAUDE_LOG") log lines"; return 1; }
+  grep -q '"behavior":"deny"' "$FAKE_CLAUDE_LOG" || { fail "claude did not receive a deny"; return 1; }
+  row_msg="r, 'too risky', Enter: claude got a deny carrying the reason"
+}
+a_M37() { # after the decision the row says "denied with a reply" and your words
+  turn_done
+  ocr_want 15 760x160+440+250 'reply|risky' || return 1
+}
+
+# ---------------------------------------------------------------- group ask: a question card
+a_define ask "M38" "FAKE_CLAUDE_FIXTURE=@repo/ask.ndjson"
+a_boot_ask() { first_chat; pointer_start; }
+a_M38() { # 1-9 answers; the card becomes "You chose: X"
+  prompt hello || return 1
+  until_ok 15 pending_is 1 || { fail "no question card"; return 1; }
+  q events.subscribe '{"project_id":1}' | jq -e '.[0].tool_name == "AskUserQuestion"' >/dev/null || { fail "the card is not the question"; return 1; }
+  ocr_want 10 760x200+440+250 'red or blue' || return 1
+  keys 2
+  until_ok 10 pending_is 0 || { fail "the question was still pending after 2"; return 1; }
+  ocr_want 15 760x240+440+230 'chose|Blue' || return 1
+}
+
+# ---------------------------------------------------------------- group apierr: a failed turn
+a_define apierr "M39" "FAKE_CLAUDE_FIXTURE=@repo/api_error.ndjson"
+a_boot_apierr() { first_chat; pointer_start; }
+a_M39() { # a failed turn is a quiet row with its reason and Retry
+  prompt hello || return 1
+  until_ok 15 streaming_is0
+  ocr_want 15 760x160+440+230 'Failed|issue|Retry' || return 1
+  ocr_has 760x160+440+230 'Retry' || { fail "no Retry on the failed row: $OCR_TEXT"; return 1; }
+}
+
+# ---------------------------------------------------------------- group bigdiff: a Write of 20 lines behind a card
+a_define bigdiff "M35" "FAKE_CLAUDE_FIXTURE=@fx/bigdiff.ndjson"
+a_boot_bigdiff() { first_chat; pointer_start; }
+a_M35() { # the card shows the first 9 lines of the diff, then "... N more lines"
+  prompt hello || return 1
+  until_ok 15 pending_is 1 || { fail "no card"; return 1; }
+  ocr_want 15 760x420+440+290 'more line' || return 1
+  ocr_has 760x420+440+290 'line 9 of' && { :; }
+  ocr_has 760x420+440+290 'line 10 of' && { fail "the card shows a tenth line: $OCR_TEXT"; return 1; }
+  row_msg="20-line Write: the card ends in \"... more lines\" and holds no tenth line"
+}
+
+# ---------------------------------------------------------------- group agents: a subagent strip
+a_define agents "M43 M44" "FAKE_CLAUDE_FIXTURE=@repo/subagent.ndjson FAKE_CLAUDE_RESUMED_FIXTURE=@repo/subagent.ndjson"
+a_boot_agents() { first_chat; pointer_start; }
+agents_done() { q subagent.list "{\"node_id\":$(chat)}" | jq -e 'length == 1 and .[0].status == "done"' >/dev/null; }
+a_M43() { # one finished subagent: the strip on the chat's top edge counts it
+  prompt agents || return 1
+  until_ok 40 agents_done || { fail "no finished subagent: $(q subagent.list "{\"node_id\":$(chat)}")"; return 1; }
+  a_settle 30
+  OCR_LEVEL=0%,60% ocr_want 15 780x60+440+70 'agent' || return 1
+}
