@@ -616,7 +616,7 @@ fn tool_result_text(content: &Value) -> String {
 }
 
 /// `s` cut to at most `max` bytes, the marker included, so the result still passes a `max`
-/// limit check (review-p4: a linked View's tab was cut to `max` and then grew past it).
+/// limit check (review-p4: a linked View's item was cut to `max` and then grew past it).
 pub(crate) fn truncate(mut s: String, max: usize) -> String {
     const MARK: &str = "\n[truncated by clerse]";
     if s.len() > max {
@@ -746,7 +746,7 @@ mod tests {
         assert_eq!(tool_result_text(&v), "a\n[image]");
         let long = tool_result_text(&json!("é".repeat(5000)));
         assert!(long.len() < MAX_TOOL_RESULT_BYTES + 40 && long.ends_with("[truncated by clerse]"));
-        // review-p4: the cut text, marker included, stays within the limit (a linked View tab
+        // review-p4: the cut text, marker included, stays within the limit (a linked View item
         // over 256 KiB must not fail every send's attachment check).
         let max = crate::drivers::claude::MAX_TEXT_BYTES as usize;
         for s in ["a".repeat(max + 1), "é".repeat(max)] {
