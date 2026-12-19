@@ -204,7 +204,7 @@ fn tools_panel_inside_demo(chat: R) -> Div {
 }
 
 /// Both arc fans open on a chat at `chat` (design px): right = New branch + children (with a
-/// count), left = btw history (hot count) + Views (lit).
+/// count), left = Views (lit) + btw history (hot count).
 fn fan_demo(chat: R) -> Div {
     let b = |id: &str, i: Icon, lit: bool, badge: Option<(usize, bool)>| RoundButton {
         id: s(id),
@@ -241,8 +241,8 @@ fn fan_demo(chat: R) -> Div {
             chat.0,
             Side::Left,
             vec![
-                b("fan-l-0", Icon::History, false, Some((2, true))),
-                b("fan-l-1", Icon::ViewsPanel, true, None),
+                b("fan-l-0", Icon::ViewsPanel, true, None),
+                b("fan-l-1", Icon::History, false, Some((2, true))),
             ],
             "gallery-fan-l",
         ))
