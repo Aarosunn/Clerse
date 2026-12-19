@@ -707,6 +707,32 @@ impl Workbench {
         self.sync(cx);
     }
 
+    /// Fixture helper (`--fixture canvas-l3b`): mark item 1 hidden, item 3 edited, and open the
+    /// permission card's inline deny-reason box on window 1.
+    pub fn show_l3b_states(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.scene.selected.unwrap_or(1);
+        self.show_perm_reply(id, "Keep the previous screenshots for comparison", window, cx);
+        if let Some(win) = self.windows.get(&id) {
+            win.update(cx, |t, cx| {
+                t.reply_meta = vec![
+                    Default::default(),
+                    crate::chat::window::ReplyMeta {
+                        hidden: true,
+                        edited: false,
+                        showing_original: false,
+                    },
+                    Default::default(),
+                    crate::chat::window::ReplyMeta {
+                        hidden: false,
+                        edited: true,
+                        showing_original: false,
+                    },
+                ];
+                cx.notify();
+            });
+        }
+    }
+
     /// Send the written denial reason via `permission.respond` and close the box (M36).
     pub(crate) fn submit_perm_reply(
         &mut self,
