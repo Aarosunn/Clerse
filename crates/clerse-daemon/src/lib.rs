@@ -91,11 +91,31 @@ struct ActiveTurn {
 }
 
 impl App {
-    /// Persist the event, then fan it out to subscribers.
+    /// Log the event ([`App::log_event`]), then fan it out to subscribers.
     pub fn emit(&self, project_id: ProjectId, event: Event) {
-        // ponytail: every assistant_delta becomes a row (one per few tokens). Fine for a personal
-        // log; if the table gets big, persist only turn-level events and drop deltas after Done.
-        let mut v = serde_json::to_value(&event).expect("events serialize");
+        // Text deltas are not logged (ADR 0021): the node or aside row holds the whole text, and
+        // a row per token was one SQLite write per token.
+        if !matches!(
+            event,
+            Event::AssistantDelta { .. } | Event::AsideDelta { .. }
+        ) {
+            self.log_event(&event);
+        }
+        // A node's change may start or end the workspace's running state: every Hub hears of it.
+        let node_change = matches!(
+            event,
+            Event::NodeCreated { .. } | Event::NodeUpdated { .. } | Event::NodeDeleted { .. }
+        );
+        // Err only means nobody is subscribed right now; the event is still in the DB.
+        let _ = self.events.send((project_id, event));
+        if node_change && project_id != NO_PROJECT {
+            self.note_activity(project_id);
+        }
+    }
+
+    /// Append `event` to the `events` table. A failure is reported, never fatal.
+    fn log_event(&self, event: &Event) {
+        let mut v = serde_json::to_value(event).expect("events serialize");
         // A View's image bytes live in its `views` row; logging them on every state change
         // would copy each image per minimise/link click (review-p2). Subscribers get them.
         // `get_mut`, not `v["view"]`: IndexMut inserts the missing keys into every other event.
@@ -112,16 +132,6 @@ impl App {
             .insert_event(v["node_id"].as_i64(), kind, &v.to_string())
         {
             eprintln!("clerse-daemon: could not persist {kind} event: {e}");
-        }
-        // A node's change may start or end the workspace's running state: every Hub hears of it.
-        let node_change = matches!(
-            event,
-            Event::NodeCreated { .. } | Event::NodeUpdated { .. } | Event::NodeDeleted { .. }
-        );
-        // Err only means nobody is subscribed right now; the event is still in the DB.
-        let _ = self.events.send((project_id, event));
-        if node_change && project_id != NO_PROJECT {
-            self.note_activity(project_id);
         }
     }
 
@@ -433,4 +443,44 @@ pub async fn run(config: Config) -> io::Result<()> {
     eprintln!("clerse-daemon: shutting down");
     handle.shutdown().await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_deltas_reach_subscribers_without_an_events_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("e.db");
+        let app = App::for_test(data::store::Store::open(&db).unwrap());
+        let mut events = app.events.subscribe();
+        app.emit(
+            1,
+            Event::AssistantDelta {
+                node_id: 7,
+                text: "a".into(),
+            },
+        );
+        app.emit(
+            1,
+            Event::AsideDelta {
+                aside_id: 3,
+                text: "b".into(),
+            },
+        );
+        app.emit(1, Event::NodeDeleted { node_id: 7 });
+        for _ in 0..3 {
+            assert!(events.try_recv().is_ok(), "every event is fanned out");
+        }
+        let kinds: Vec<String> = rusqlite::Connection::open(&db)
+            .unwrap()
+            .prepare("SELECT kind FROM events")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(kinds, ["node_deleted"]);
+    }
 }
