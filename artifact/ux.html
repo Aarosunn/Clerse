@@ -2142,7 +2142,7 @@
   const BI = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
   const zoomBar = document.createElement("div"); zoomBar.className = "pzoom";
   zoomBar.innerHTML = `<button type="button" class="pb-tool pb-add" title="New chat" aria-expanded="false">${BI('<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M8 12h8"/><path d="M12 8v8"/>')}<span>Add</span></button>`
-    + `<div class="cpop pb-menu" hidden><button type="button" data-k="chat">${BI('<path d="M7.5 4h9A4.5 4.5 0 0 1 21 8.5v5a4.5 4.5 0 0 1-4.5 4.5H9.8c-1.3 1.3-3 2.1-5.2 2.3.8-.9 1.2-1.9 1.3-2.9A4.5 4.5 0 0 1 3 13.5v-5A4.5 4.5 0 0 1 7.5 4Z"/>')}<span>Chat</span></button><button type="button" data-k="note">${BI('<path d="M15.5 3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h14a2 2 0 0 0 2-2V8.5L15.5 3Z"/><path d="M15 3v6h6"/>')}<span>Note</span></button><button type="button" data-k="image">${BI('<rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/>')}<span>Image</span></button><button type="button" data-k="file">${BI('<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>')}<span>File</span></button></div>`
+    + `<div class="cpop pb-menu" hidden><button type="button" data-k="chat">${BI('<path d="M7.5 4h9A4.5 4.5 0 0 1 21 8.5v5a4.5 4.5 0 0 1-4.5 4.5H9.8c-1.3 1.3-3 2.1-5.2 2.3.8-.9 1.2-1.9 1.3-2.9A4.5 4.5 0 0 1 3 13.5v-5A4.5 4.5 0 0 1 7.5 4Z"/>')}<span>Chat</span></button><button type="button" data-k="view">${BI('<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M12 9v12"/>')}<span>View</span></button></div>`   /* owner 2026-12-18: Add is Chat and View; the types (note, image, file) are on the Views window's + */
     + `<button type="button" class="pb-tool pb-fbtn" title="Focus: only this chat">${BI('<circle cx="12" cy="12" r="3"/><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/>')}<span>Focus</span></button>`
     + `<button type="button" class="pb-focus" title="Leave the focus stage">${BI('<circle cx="12" cy="12" r="3"/><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/>')}<span>Focus</span></button>`
     + `<i class="pb-div"></i><div class="pb-zoom"><button type="button" aria-label="Zoom out" title="Zoom out">${BI('<path d="M5 12h14"/>')}</button><button type="button" class="pct" title="Back to 100%">100%</button><button type="button" aria-label="Zoom in" title="Zoom in">${BI('<path d="M5 12h14"/><path d="M12 5v14"/>')}</button></div>`;
@@ -4750,6 +4750,7 @@
      Not done yet: tabs below a minimum size, a new window splitting the focused tile, dragging a window into another section, sections without a chat. */
   const TG = 14, TPAD = 14, THEAD = 12, T_CTAB = 26, T_CHAT_MIN = 390, T_COL_MIN = 340, T_TILE_MIN = 200, T_BR_MIN = 440, T_PHEAD = 28, FOLD_P = T_CTAB + 22, SFOLD_H = 56;
   /* a minimised card leaves the Views window (no stub, owner 2026-12-18): the Views list in the left radial still lists it and brings it back */
+  let vopen = false;   /* Add > View asked for a Views window while there is no card to put in it: the window shows empty until its first card */
   const tMinViews = () => vws.filter(v => !v.branch && !v.hid && v.min && !v.loose);
   const minOf = k => k === "panel" ? (C.sect && C.sect.pinH || T_TILE_MIN) : T_BR_MIN;   /* a branch is a whole chat (composer row and all): it needs room for its messages */
   const tOpenViews = () => vws.filter(v => !v.branch && !v.hid && !v.min && !v.loose);
@@ -4856,7 +4857,7 @@
   C.tileSection = () => { glStop(); tileNow(); };   /* direct: gutter and edge drags, Tidy, the first layout */
   const tileNow = () => {
     if (box.before || win.classList.contains("min") || (C.sect && C.sect.sfold)) return;
-    const vs = tOpenViews(), ms = tMinViews(), bs = tOpenBranches(), tiles = vs.length ? ["panel"] : [], head = THEAD + (C.agTop || 0);   /* tiles right of the main chat: each open branch, and ONE Views window */
+    const vs = tOpenViews(), ms = tMinViews(), bs = tOpenBranches(), tiles = vs.length || vopen ? ["panel"] : [], head = THEAD + (C.agTop || 0);   /* tiles right of the main chat: each open branch, and ONE Views window */
     let S = C.sect;
     if (!S) { const cw0 = tiles.length ? Math.round((box.w + TG + 620) * 0.52) : box.w;   /* the chat's width beside a Views window about as wide: the Views are not squeezed */
       S = C.sect = { x: box.x - TPAD, y: box.y - head, w: cw0 + 2 * TPAD, h: Math.max(box.h + head + TPAD, (tiles.length ? 300 : 0) + head + TPAD), fx: 1, cwpx: cw0, tree: null, vtree: null, mem: new Map(), wt: new Map() };   /* fx: the chat's share of the width; cwpx: its width as last drawn */
@@ -4873,6 +4874,7 @@
     if (refit) {   /* a tile came or went: the section grows or shrinks by its width, so every other tile keeps its size */
       const tw = S.tree ? tFixW(S.tree, TG) : 0, iw1 = S.cwpx + (S.tree ? TG + tw : 0); S.w = iw1 + 2 * TPAD; S.fx = S.cwpx / iw1;
       if (C === cur && S.rel) { clearTimeout(S.fitT); S.fitT = setTimeout(() => { if (C !== cur || !C.sect || box.before) return; const g = C.bbox(); camFit({ x: g.L - 16, y: g.T - 40, w: g.R - g.L + 32, h: g.B - g.T + 56 }); }, 40); } }   /* the camera follows, so the whole section stays on screen (as Tidy fits it) */
+    if (vs.length) vopen = false;   /* the window has a card: from here it lives and goes with its cards again */
     const pf = !!S.vfold && vs.length > 0;   /* the Views window is folded to its tab: the Views inside are hidden and the tile is only a strip */
     const pinH = S.pinH = pf ? FOLD_P : 0;   /* pinH: the panel's fixed height when folded */
     /* minimised cards keep .insec, so the CSS hides them; with every card minimised there is no Views window at all */
@@ -4903,6 +4905,16 @@
   const layoutDefault = () => { const S = C.sect; S.tree = S.vtree = null; S.mem = new Map(); S.cwpx = S.def.cw; S.w = S.def.cw + 2 * TPAD; S.fx = 1; S.h = S.def.h; tileNow(); };   /* every tile back in the row at its first size */
   const foldViews = (on, quiet) => { const S = C.sect; if (!S || !!S.vfold === on) return; if (win.classList.contains("min")) win.classList.remove("min"); glideTo(() => { S.vfold = on; tileNow(); }); sectSave(); if (!quiet) say(S.vfold ? "Views window folded to its tab: the dash unfolds it" : "Views window unfolded"); };
   vpanel.querySelector(".vpmin").addEventListener("click", () => { const S = C.sect; if (!S) return; const on = !S.vfold; foldViews(on); undoStep(on ? "fold the Views window" : "unfold the Views window", () => foldViews(!on, true), () => foldViews(on, true)); });
+  /* The Views window's + (owner 2026-12-18): a small menu of View types; the new View tiles into the window. The menu lives on the canvas, above the cards. */
+  const vpadd = document.createElement("button"); vpadd.type = "button"; vpadd.className = "vpadd"; vpadd.title = "Add a View"; vpadd.setAttribute("aria-label", "Add a View"); vpadd.setAttribute("aria-expanded", "false"); vpadd.textContent = "+"; vpanel.firstChild.appendChild(vpadd);
+  const vpmenu = document.createElement("div"); vpmenu.className = "cpop tv-menu vp-menu"; vpmenu.hidden = true; cam.appendChild(vpmenu); adopt(vpmenu);
+  vpmenu.innerHTML = '<button type="button" data-a="note">Note <small>you write it</small></button><button type="button" data-a="image">Image <small>screenshot, mock-up</small></button><button type="button" data-a="file">File <small>text or code</small></button>';
+  const vpMenuOpen = on => { vpmenu.hidden = !on; vpadd.setAttribute("aria-expanded", String(on)); if (!on) return;
+    const r = play.getBoundingClientRect(), b = vpadd.getBoundingClientRect(); vpmenu.style.left = (b.right - r.left - panX) / zoom - vpmenu.offsetWidth + "px"; vpmenu.style.top = (b.bottom - r.top - panY) / zoom + 6 + "px"; };   /* under the +, right edges level */
+  vpadd.addEventListener("pointerdown", ev => ev.stopPropagation()); vpadd.addEventListener("click", () => vpMenuOpen(vpmenu.hidden));
+  docOn("pointerdown", ev => { if (!vpmenu.hidden && !(ev.target.closest && ev.target.closest(".vp-menu, .vpadd"))) vpMenuOpen(false); });
+  vpmenu.addEventListener("click", ev => { const b = ev.target.closest("button"); if (!b) return; vpMenuOpen(false); const k = b.dataset.a; if (C.sect && C.sect.vfold) foldViews(false, true); revealAll();
+    if (k === "note") { vwMake(); vwNewNote(); } else vwAdd({ kind: "empty", want: k, name: k, title: `empty ${k} ${++blankSeq}` }); });   /* image and file start empty: drop one in, or Choose */
   smin.addEventListener("pointerdown", ev => ev.stopPropagation());
   smin.addEventListener("click", () => { const S = C.sect; if (!S) return; const on = !S.sfold; foldSect(on); undoStep(on ? "fold the section" : "unfold the section", () => { foldSect(!on); }, () => { foldSect(on); }); });
   const foldSect = (on, quiet) => {   /* fold the whole section to its tab: the chat, the Views window and the branches hide, the frame shrinks to a strip */
@@ -5155,6 +5167,10 @@
   /* Add: a new Viewer window holding one empty view of the chosen kind, beside this chat. */
   let blankSeq = 0;
   C.addView = k => {   /* the Add menu: a free View at the screen centre, not linked (owner 2026-12-07: from a chat = linked, from the menu = free) */
+    if (k === "view") {   /* owner 2026-12-18: Add > View is a Views window inside this chat's section, empty until its + adds something. A section holds one: if it is there already, show it */
+      if (box.before) return; if (win.classList.contains("min")) win.classList.remove("min"); if (C.sect && C.sect.sfold) foldSect(false);
+      if (tOpenViews().length) { if (C.sect && C.sect.vfold) foldViews(false, true); flashEl(vpanel, 900); say("this section already has its Views window: its + adds a note, image or file"); return; }
+      vopen = true; if (C.sect) glideTo(tileNow); else C.tileSection(); say("Views window added to this section: its + adds a note, image or file"); return; }
     revealAll(); const r = play.getBoundingClientRect(), s = vwSize();
     const rs = [...chatsHere().flatMap(T => T.rects()), ...vws.filter(v => v.loose && v.el.isConnected).map(v => [v.el.offsetLeft, v.el.offsetTop, v.el.offsetWidth, v.el.offsetHeight])];   /* every window: chats, branches, Views */
     const hit = (x, y) => rs.some(([a, b, w, h]) => x < a + w + 32 && x + s.w + 32 > a && y < b + h + 32 && y + s.h + 32 > b);
@@ -5977,6 +5993,12 @@ seg.addEventListener('click',function(e){var b=e.target.closest('button');if(b)s
   .play .vctl .tv-link[aria-pressed="true"]:is(:hover, .hov) { color: #D9A592; }
   .play .psection .vpanel .vpmin { all: unset; box-sizing: border-box; position: absolute; right: -28px; top: 2px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: #A9A7A2; opacity: 1; cursor: pointer; pointer-events: auto; z-index: 3; }
   .play .psection .vpanel .vpmin:hover { background: #2B2A29; color: #ECEBE7; } .play .psection .vpanel .vpmin svg { width: 12px; height: 12px; }
+  /* the Views window's + sits left of its fold button; the tab is 26px shorter to make room, so the fold button stays over the cards' own */
+  .play .psection .vpanel > .vptab { width: calc(100% - 66px); } .play .psection .vpanel .vpmin { right: -54px; }
+  .play .psection .vpanel .vpadd { all: unset; box-sizing: border-box; position: absolute; right: -28px; top: 2px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: #A9A7A2; font: 500 17px/1 var(--ui); cursor: pointer; pointer-events: auto; z-index: 3; }
+  .play .psection .vpanel .vpadd:hover, .play .psection .vpanel .vpadd[aria-expanded="true"] { background: #2B2A29; color: #ECEBE7; }
+  .play .psection .vpanel.folded .vpadd { display: none; }
+  .play .cpop.vp-menu { right: auto; bottom: auto; z-index: 70; }
   .play .psection .smin { all: unset; box-sizing: border-box; position: absolute; top: -27px; right: 16px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: #A9A7A2; cursor: pointer; pointer-events: auto; z-index: 2; }
   .play .psection .smin:hover { background: #2B2A29; color: #ECEBE7; } .play .psection .smin svg { width: 12px; height: 12px; }
   /* batch 2: branching is the action-row button only. The right-side hover ring (New branch / children) and the branch handle beside a reply are gone; the left ring (btw history, Views list) stays. */
