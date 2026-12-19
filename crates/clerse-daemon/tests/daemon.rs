@@ -7516,3 +7516,123 @@ async fn a_restore_after_clear_resumes_the_newer_lines_post_clear_session() {
         env.log()
     );
 }
+
+#[tokio::test]
+async fn reply_hidden_flag_persists_emits_and_keeps_claude_history_unchanged() {
+    let mut env = Env::new("resume").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "first question").await;
+    let orig_text = c
+        .nodes(pid)
+        .await
+        .into_iter()
+        .find(|n| n.id == a1)
+        .unwrap()
+        .content
+        .text;
+    assert!(!orig_text.is_empty());
+
+    // User node is refused.
+    assert_eq!(
+        c.try_call("reply.update", json!({"node_id": root, "hidden": true}))
+            .await
+            .unwrap_err()
+            .0,
+        "bad_request"
+    );
+
+    // Hide the reply: returns updated node, emits node_updated, appears in node.list.
+    let updated = c
+        .call("reply.update", json!({"node_id": a1, "hidden": true}))
+        .await;
+    assert_eq!(updated["content"]["hidden"], true);
+    assert_eq!(updated["content"]["text"], orig_text);
+    c.wait_event(|e| matches!(e, Event::NodeUpdated { node } if node.id == a1 && node.content.hidden))
+        .await;
+
+    // Persists across daemon restart.
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    c.call("events.subscribe", json!({"project_id": pid}))
+        .await;
+    let a1_node = c
+        .nodes(pid)
+        .await
+        .into_iter()
+        .find(|n| n.id == a1)
+        .unwrap();
+    assert!(a1_node.content.hidden);
+    assert_eq!(a1_node.content.text, orig_text);
+
+    // Unhide clears the flag and omits it on the wire.
+    let unhidden = c
+        .call("reply.update", json!({"node_id": a1, "hidden": false}))
+        .await;
+    assert!(unhidden["content"].get("hidden").is_none(), "{unhidden}");
+    c.wait_event(|e| matches!(e, Event::NodeUpdated { node } if node.id == a1 && !node.content.hidden))
+        .await;
+}
+
+#[tokio::test]
+async fn reply_display_edit_sets_and_clears_without_changing_original_text() {
+    let mut env = Env::new("resume").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "question").await;
+    let orig_text = c
+        .nodes(pid)
+        .await
+        .into_iter()
+        .find(|n| n.id == a1)
+        .unwrap()
+        .content
+        .text;
+
+    // Set display_text: original text stays untouched.
+    let edited = c
+        .call(
+            "reply.update",
+            json!({"node_id": a1, "display_text": "  owner summary  "}),
+        )
+        .await;
+    assert_eq!(edited["content"]["display_text"], "owner summary");
+    assert_eq!(edited["content"]["text"], orig_text);
+    c.wait_event(|e| {
+        matches!(e, Event::NodeUpdated { node } if node.id == a1 && node.content.display_text.as_deref() == Some("owner summary"))
+    })
+    .await;
+
+    // Persists across restart.
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    c.call("events.subscribe", json!({"project_id": pid}))
+        .await;
+    let a1_node = c
+        .nodes(pid)
+        .await
+        .into_iter()
+        .find(|n| n.id == a1)
+        .unwrap();
+    assert_eq!(
+        a1_node.content.display_text.as_deref(),
+        Some("owner summary")
+    );
+    assert_eq!(a1_node.content.text, orig_text);
+
+    // Clear display_text with empty string.
+    let cleared = c
+        .call("reply.update", json!({"node_id": a1, "display_text": ""}))
+        .await;
+    assert!(
+        cleared["content"].get("display_text").is_none(),
+        "{cleared}"
+    );
+    assert_eq!(cleared["content"]["text"], orig_text);
+    c.wait_event(|e| {
+        matches!(e, Event::NodeUpdated { node } if node.id == a1 && node.content.display_text.is_none())
+    })
+    .await;
+}

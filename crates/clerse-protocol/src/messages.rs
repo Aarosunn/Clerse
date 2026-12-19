@@ -101,6 +101,19 @@ pub enum Call {
     /// `node_id` is not a root, `not_found` if unknown.
     #[serde(rename = "chat.canvas")]
     ChatCanvas { node_id: NodeId, off_canvas: bool },
+    /// → the assistant `Node`. Sets display-only fields on a finished assistant reply: `hidden`
+    /// (hide/unhide in the UI) and `display_text` (`""` clears back to original; non-empty sets
+    /// the owner's display edit). Original `content.text` and Claude's history are unchanged.
+    /// Emits `node_updated` when something changed. `not_found` for an unknown or deleted node;
+    /// `bad_request` for a user node, a streaming reply, or overlong `display_text`.
+    #[serde(rename = "reply.update")]
+    ReplyUpdate {
+        node_id: NodeId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hidden: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        display_text: Option<String>,
+    },
     /// → `Project`. Adding an existing path returns the existing project (an archived one is
     /// restored to active, with `project_updated`). `collection_id` puts a new workspace in that
     /// collection (default: the Inbox; `not_found` when it is unknown or deleted); for an
@@ -666,6 +679,57 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<crate::NodeContent>(cv).unwrap(),
             cleared
+        );
+    }
+
+    #[test]
+    fn reply_update_and_node_content_display_fields_round_trip() {
+        let req: Request = serde_json::from_value(json!({
+            "id": 30,
+            "method": "reply.update",
+            "params": {"node_id": 7, "hidden": true, "display_text": "edited"}
+        }))
+        .unwrap();
+        assert_eq!(
+            req.call,
+            Call::ReplyUpdate {
+                node_id: 7,
+                hidden: Some(true),
+                display_text: Some("edited".into()),
+            }
+        );
+        assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
+
+        let minimal: Request = serde_json::from_value(json!({
+            "id": 31,
+            "method": "reply.update",
+            "params": {"node_id": 7, "hidden": false}
+        }))
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(&minimal).unwrap(),
+            json!({"id": 31, "method": "reply.update", "params": {"node_id": 7, "hidden": false}})
+        );
+
+        let old: crate::NodeContent = serde_json::from_str(r#"{"text":"original"}"#).unwrap();
+        assert!(!old.hidden);
+        assert_eq!(old.display_text, None);
+        let v_old = serde_json::to_value(&old).unwrap();
+        assert!(v_old.get("hidden").is_none());
+        assert!(v_old.get("display_text").is_none());
+
+        let edited = crate::NodeContent {
+            text: "original".into(),
+            hidden: true,
+            display_text: Some("shortened".into()),
+            ..Default::default()
+        };
+        let v = serde_json::to_value(&edited).unwrap();
+        assert_eq!(v["hidden"], true);
+        assert_eq!(v["display_text"], "shortened");
+        assert_eq!(
+            serde_json::from_value::<crate::NodeContent>(v).unwrap(),
+            edited
         );
     }
 }

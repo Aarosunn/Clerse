@@ -227,6 +227,14 @@ pub struct NodeContent {
     /// `session_epoch`, a "cleared" divider sits at the bottom of the window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_session_epoch: Option<u32>,
+    /// Assistant node only: whether the reply is hidden (collapsed to a line in the UI).
+    /// Display-only: Claude's history / transcript is unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+    /// Assistant node only: owner's display-only replacement text for this reply.
+    /// Original `text` stays unchanged and is what Claude has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_text: Option<String>,
 }
 
 fn is_zero_u32(v: &u32) -> bool {

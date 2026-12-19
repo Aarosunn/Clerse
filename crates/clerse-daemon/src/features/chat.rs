@@ -18,6 +18,7 @@ use std::sync::Arc;
 const MAX_TITLE: usize = 120;
 const MAX_DESCRIPTION: usize = 400;
 const MAX_COLLECTION: usize = 60;
+const MAX_DISPLAY_TEXT: usize = 1_000_000;
 /// Maximum length of a Claude-generated chat description (matches `const MAX = 200` in
 /// `artifact/index.html`).
 pub(crate) const DESCRIBE_MAX: usize = 200;
@@ -89,6 +90,53 @@ pub fn update_chat(
             }
             if let Some(st) = p.state {
                 c.state = st;
+            }
+            changed = node.content != before;
+            Ok::<(), RpcError>(())
+        })
+        .map_err(internal)?
+        .ok_or_else(|| not_found("node", node_id))??;
+    if changed {
+        app.emit(node.project_id, Event::NodeUpdated { node: node.clone() });
+    }
+    Ok(node)
+}
+
+/// `reply.update` (P7, P8): set or clear `hidden` and `display_text` on a finished assistant
+/// reply. Original `content.text` and Claude's history are untouched.
+pub fn update_reply(
+    app: &Arc<App>,
+    node_id: NodeId,
+    hidden: Option<bool>,
+    display_text: Option<String>,
+) -> Result<Node, RpcError> {
+    crate::drivers::claude::not_hidden(app, node_id)?;
+    if let Some(ref dt) = display_text
+        && dt.chars().count() > MAX_DISPLAY_TEXT
+    {
+        return Err(bad_request(format!(
+            "display_text over {MAX_DISPLAY_TEXT} characters"
+        )));
+    }
+    let mut changed = false;
+    let node = app
+        .store
+        .patch_visible_node(node_id, |node| {
+            if node.role != Role::Assistant {
+                return Err(bad_request("reply.update takes an assistant reply"));
+            }
+            if node.status == NodeStatus::Streaming {
+                return Err(bad_request(
+                    "wait for the reply to finish before editing or hiding it",
+                ));
+            }
+            let before = node.content.clone();
+            if let Some(h) = hidden {
+                node.content.hidden = h;
+            }
+            if let Some(dt) = display_text {
+                let t = dt.trim();
+                node.content.display_text = (!t.is_empty()).then(|| t.to_owned());
             }
             changed = node.content != before;
             Ok::<(), RpcError>(())

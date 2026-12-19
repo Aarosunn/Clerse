@@ -420,6 +420,11 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                 off_canvas: Some(off_canvas),
             },
         )?),
+        Call::ReplyUpdate {
+            node_id,
+            hidden,
+            display_text,
+        } => to_value(chat::update_reply(app, node_id, hidden, display_text)?),
         Call::ProjectAdd {
             path,
             collection_id,
