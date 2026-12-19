@@ -86,6 +86,7 @@ impl ThreadWindow {
         big: bool,
         column: Option<f32>,
         last: bool,
+        md: Option<super::list::MdSpan>,
     ) -> AnyElement {
         let id = self.win.id;
         let size = if big { TYPE_BODY } else { TYPE_SMALL_WINDOW };
@@ -127,10 +128,11 @@ impl ThreadWindow {
                     ed
                 } else {
                     attachments = a;
-                    let md = ui::markdown(blocks, size)
-                        .caret(*streaming)
-                        .id(("md", i))
-                        .into_any_element();
+                    let mut md_el = ui::markdown(blocks, size).caret(*streaming).id(("md", i));
+                    if let Some(m) = md {
+                        md_el = md_el.span(m.span).on_block_height(m.seen);
+                    }
+                    let md = md_el.into_any_element();
                     if meta.edited {
                         let on = self.on_event.clone();
                         div()
