@@ -80,6 +80,8 @@ impl Workbench {
         l.request_of_item = d.request_of_item;
         l.title_key = d.title_key;
         l.daemon_window = d.daemon_window;
+        l.docks = d.docks;
+        l.attempt_node = d.attempt_node;
         // A selection inside an attempt that is not shown (a retry made elsewhere, a reload)
         // would send the next prompt into that attempt: it moves to the window's shown chain,
         // as a flip moves it (below, once the scene is in place).

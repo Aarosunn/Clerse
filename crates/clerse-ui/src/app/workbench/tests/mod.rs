@@ -28,6 +28,7 @@ mod rename;
 mod requests;
 mod sections;
 mod stream;
+mod versions;
 mod views;
 mod windows;
 

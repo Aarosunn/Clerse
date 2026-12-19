@@ -764,6 +764,20 @@ pub const ATTEMPTS_TEXT: u32 = 0x908983;
 pub const ATTEMPTS_HOVER: u32 = 0x2E2927;
 pub const ATTEMPTS_TOOLS_BG: u32 = 0x282322;
 pub const ATTEMPTS_TOOLS_TEXT: u32 = 0xACA69F;
+/// The blob that follows the pointer while a version or a reply is pulled out of its window
+/// (`.vghost`): frame, fill, the bubble and composer bar inside, text, a note's tab and text,
+/// and the opacity over the window it came from.
+pub const GHOST_BORDER: u32 = 0x3B3634;
+pub const GHOST_TAB: u32 = 0xB4473A;
+pub const GHOST_FILL: u32 = 0x221E1D;
+pub const GHOST_BUBBLE: u32 = 0x2B2A29;
+pub const GHOST_TEXT: u32 = 0xDAD9D5;
+pub const GHOST_NOTE_TAB: u32 = 0x262422;
+pub const GHOST_NOTE_TEXT: u32 = 0xC9C7C2;
+pub const GHOST_DIM: f32 = 0.45;
+/// The branch icon on a version that is a docked branch (`.ba-br`, `#9DB08C`), 13 px.
+pub const ATTEMPTS_BRANCH: u32 = 0x9DB08C;
+pub const ATTEMPTS_BRANCH_ICON: f32 = 13.;
 /// Geometry (design px): row height, arrow button, count width, gap from the message's right
 /// edge (where retry / edit / copy show on hover), and a disabled arrow's opacity.
 pub const ATTEMPTS_H: f32 = 26.;

@@ -398,6 +398,13 @@ impl Workbench {
         {
             return cx.notify();
         }
+        // In a section a branch folds onto its message's version switcher (M52).
+        if let Toggle::Park(win) = &what
+            && let Some(w) = (*win).or(selected)
+            && self.fold_branch(w, cx)
+        {
+            return;
+        }
         match &mut self.source {
             Source::Live(l) => {
                 match what {
@@ -457,6 +464,8 @@ impl Workbench {
             WinEvent::ReplyToggleOriginal(id, i) => self.toggle_reply_original(id, i, cx),
             WinEvent::EditEnd(_, end) => self.finish_msg_edit(end, window, cx),
             WinEvent::Attempt(id, i, hit) => self.step_attempt(id, i, hit, cx),
+            WinEvent::VersionGrab(id, i, at) => self.grab_count(id, i, at, cx),
+            WinEvent::MessageGrab(id, i, at) => self.grab_version(id, i, at, cx),
             WinEvent::Tool(id, i, c) => self.tool_click(id, i, c, cx),
             WinEvent::Grab(id, at) => self.win_drag = Some((id, at)),
             WinEvent::Hold(id, zone, at) => self.start_hold(id, zone, at),

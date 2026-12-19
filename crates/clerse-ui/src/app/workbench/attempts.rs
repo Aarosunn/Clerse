@@ -347,13 +347,21 @@ impl Workbench {
             .find(|w| w.id == win)
             .is_some_and(|w| w.turn_time.is_some());
         let selected = self.scene.selected == Some(win);
+        if hit == AttemptsHit::Open {
+            return self.pull_version(win, item, cx);
+        }
         let Source::Live(l) = &mut self.source else {
             return;
         };
-        let Some(&user) = l.node_of_item.get(&(win, item)) else {
+        let Some(&user) = (l.attempt_node.get(&(win, item))).or(l.node_of_item.get(&(win, item)))
+        else {
             return;
         };
-        let flipped = match l.ui.flip_attempt(&l.model.nodes, user, hit, running) {
+        let docks = l.docks.clone();
+        let flipped = match l
+            .ui
+            .flip_attempt(&l.model.nodes, user, hit, running, &docks)
+        {
             Ok(None) => return,
             Ok(Some(said)) => {
                 l.model.status = said;

@@ -242,8 +242,10 @@ fn attempts_demo() -> Div {
                 index,
                 count,
                 ran_tools,
+                branch: false,
             },
             std::rc::Rc::new(|_, _, _| {}),
+            None,
         ))
     };
     div()
@@ -253,6 +255,17 @@ fn attempts_demo() -> Div {
         .child(pill("att-a", 0, 2, false))
         .child(pill("att-b", 1, 3, true))
         .child(pill("att-c", 2, 3, false))
+        .child(div().flex().justify_end().child(attempts_pill(
+            s("att-d"),
+            Attempts {
+                index: 2,
+                count: 3,
+                ran_tools: false,
+                branch: true,
+            },
+            std::rc::Rc::new(|_, _, _| {}),
+            Some(std::rc::Rc::new(|_, _, _| {})),
+        )))
 }
 
 /// Retry / edit / copy / branch under a stand-in bubble (copy just used: its tick), reply actions
@@ -420,6 +433,12 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((640., 466., 400., 160.)).child(about_demo()))
         .child(at((640., 640., 400., 16.)).child(caption("attempts pill: 1/2, 2/3 ran tools, 3/3")))
         .child(at((640., 670., 300., 120.)).child(attempts_demo()))
+        .child(at((960., 640., 400., 16.)).child(caption(
+            "pulled out: a version, a reply for a note, and dimmed over its own window",
+        )))
+        .child(at((960., 666., 190., 124.)).child(version_ghost("Try a table keyed by tool instead", false, false)))
+        .child(at((1160., 666., 190., 124.)).child(version_ghost("Bash 30 s, Edit 120 s, the rest the default.", true, false)))
+        .child(at((1360., 666., 190., 124.)).child(version_ghost("Try a table keyed by tool instead", false, true)))
         .child(at((40., 290., 340., 16.)).child(caption(
             "under your message: retry / edit / copy, and the edit form",
         )))

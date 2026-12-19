@@ -17,11 +17,16 @@ use std::rc::Rc;
 /// The chip's tooltip, the artifact's `title`.
 pub const RAN_TOOLS_TIP: &str = "This attempt ran tools. Switching to another attempt shows its answer; it does not undo what these tools did.";
 
+/// The branch icon's tooltip (`.ba-br`).
+pub const OPEN_BRANCH_TIP: &str = "A branch, folded onto this message. Click (or drag the counter out) to open it as its own chat tile";
+
 /// Which arrow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AttemptsHit {
     Prev,
     Next,
+    /// The branch icon of a docked branch: open it as its own chat tile again.
+    Open,
 }
 
 impl AttemptsHit {
@@ -30,6 +35,7 @@ impl AttemptsHit {
         match self {
             AttemptsHit::Prev => "Previous attempt",
             AttemptsHit::Next => "Next attempt",
+            AttemptsHit::Open => OPEN_BRANCH_TIP,
         }
     }
 }
@@ -41,6 +47,8 @@ pub struct Attempts {
     pub index: usize,
     pub count: usize,
     pub ran_tools: bool,
+    /// The shown version is a docked branch: a green branch icon opens it as a tile again.
+    pub branch: bool,
 }
 
 impl Attempts {
@@ -67,6 +75,7 @@ impl Attempts {
         match hit {
             AttemptsHit::Prev => self.can_prev().then(|| self.index - 1),
             AttemptsHit::Next => self.can_next().then_some(self.index + 1),
+            AttemptsHit::Open => None,
         }
     }
 
@@ -121,12 +130,17 @@ pub fn attempts_hit(a: &Attempts, l: &AttemptsLayout, p: Point<f32>) -> Option<A
 /// Hears an arrow click (only enabled arrows call it).
 pub type AttemptsHandler = Rc<dyn Fn(AttemptsHit, &mut Window, &mut App)>;
 
+/// Hears a press on the `n/N` count (at that screen point): a drag of the version out of the
+/// switcher may start.
+pub type CountGrab = Rc<dyn Fn(Point<gpui::Pixels>, &mut Window, &mut App)>;
+
 /// The pill: optional "ran tools" chip, `‹`, `n/N`, `›`. Right-align it in its row; the row is
 /// `ATTEMPTS_H` tall. `id` makes its arrows' ids unique (one pill per message).
 pub fn attempts_pill(
     id: impl Into<SharedString>,
     a: Attempts,
     on_step: AttemptsHandler,
+    on_grab: Option<CountGrab>,
 ) -> gpui::Div {
     let id: SharedString = id.into();
     let arrow = |hit: AttemptsHit, glyph: &'static str, enabled: bool| {
@@ -181,20 +195,59 @@ pub fn attempts_pill(
             .child(icon(Icon::Wrench, u(11.), color(ATTEMPTS_TOOLS_TEXT)))
             .tooltip(text_tip(RAN_TOOLS_TIP))
     });
+    let branch = a.branch.then(|| {
+        let on_step = on_step.clone();
+        let el_id = format!("{id}-open");
+        let sel = el_id.clone();
+        div()
+            .id(ElementId::Name(el_id.into()))
+            .debug_selector(move || sel.clone())
+            .size(u(ATTEMPTS_ARROW))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(u(6.))
+            .cursor_pointer()
+            .hover(|st| st.bg(color(ATTEMPTS_HOVER)))
+            .tooltip(text_tip(OPEN_BRANCH_TIP))
+            .child(icon(
+                Icon::GitBranch,
+                u(ATTEMPTS_BRANCH_ICON),
+                color(ATTEMPTS_BRANCH),
+            ))
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |_: &ClickEvent, w, cx| {
+                cx.stop_propagation();
+                on_step(AttemptsHit::Open, w, cx)
+            })
+    });
+    let count_id = format!("{id}-count");
+    let count_sel = count_id.clone();
+    let count = mono(11.5, ATTEMPTS_TEXT)
+        .id(ElementId::Name(count_id.into()))
+        .debug_selector(move || count_sel.clone())
+        .min_w(u(a.count_w()))
+        .flex()
+        .justify_center()
+        .child(a.label())
+        .when_some(on_grab, |d, grab| {
+            d.cursor_grab()
+                .rounded(u(6.))
+                .hover(|st| st.bg(color(ATTEMPTS_HOVER)).text_color(color(TEXT)))
+                .on_mouse_down(gpui::MouseButton::Left, move |e, w, cx| {
+                    cx.stop_propagation();
+                    grab(e.position, w, cx)
+                })
+        });
     div()
         .h(u(ATTEMPTS_H))
         .flex()
         .items_center()
         .gap(u(GAP))
         .children(tools)
+        .children(branch)
         .child(arrow(AttemptsHit::Prev, "\u{2039}", a.can_prev()))
-        .child(
-            mono(11.5, ATTEMPTS_TEXT)
-                .min_w(u(a.count_w()))
-                .flex()
-                .justify_center()
-                .child(a.label()),
-        )
+        .child(count)
         .child(arrow(AttemptsHit::Next, "\u{203a}", a.can_next()))
 }
 
@@ -249,6 +302,7 @@ mod tests {
             index,
             count,
             ran_tools: false,
+            branch: false,
         }
     }
 

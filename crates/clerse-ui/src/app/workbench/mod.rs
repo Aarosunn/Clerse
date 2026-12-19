@@ -162,6 +162,8 @@ pub struct Workbench {
     /// A Viewer's tab chip (attachment id) grabbed at this screen point: released elsewhere, it
     /// moves or tears off (`drop_tab`).
     pub(crate) tab_drag: Option<(WinId, Point<Pixels>)>,
+    /// A version, message or reply being pulled out of its window (`versions`).
+    pub(crate) ver_drag: Option<versions::VersionDrag>,
     /// New Views waiting for their place (a torn-off tab's drop point, the Add menu's screen
     /// centre, one spot per file of a multi-file pick).
     pub(crate) new_view_at: crate::views::PendingViews,
@@ -438,6 +440,7 @@ impl Workbench {
             switcher: None,
             switcher_at: 0.,
             tab_drag: None,
+            ver_drag: None,
             new_view_at: Default::default(),
             link_hover: None,
             mid_drag: None,
@@ -534,6 +537,7 @@ mod overlays;
 mod rename;
 mod routing;
 mod sync;
+mod versions;
 
 impl Focusable for Workbench {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -636,6 +640,9 @@ impl Render for Workbench {
             .on_action(cx.listener(|t, _: &SelectPrev, w, cx| t.move_cursor(-1, w, cx)))
             .on_action(cx.listener(|t, _: &FocusComposer, w, cx| t.focus_composer(w, cx)))
             .on_action(cx.listener(|t, _: &FocusCanvas, w, cx| {
+                if t.cancel_version_drag(cx) {
+                    return;
+                }
                 if t.win_hold.is_some() {
                     t.cancel_hold();
                     return cx.notify();
@@ -753,6 +760,7 @@ impl Render for Workbench {
             .capture_any_mouse_up(cx.listener(|t, e: &MouseUpEvent, _, cx| {
                 if e.button == MouseButton::Left {
                     t.drag = None;
+                    t.version_released(e.position, cx);
                     // A hold the canvas left (the Hub opened mid-drag) ends unsaved.
                     if !t.on_canvas() {
                         t.cancel_hold();
@@ -777,6 +785,9 @@ impl Render for Workbench {
             )
             .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, w, cx| {
                 t.stream_move(e.position, w, cx);
+                if t.ver_drag.is_some() {
+                    return t.version_moved(e.position, e.pressed_button.is_some(), cx);
+                }
                 t.radial_move(e.position, e.pressed_button.is_some(), cx);
                 if let Some(proj) = t.map_drag
                     && e.dragging()
@@ -814,6 +825,7 @@ impl Render for Workbench {
             .children(adding.then(|| self.add_project_overlay(win_h)))
             .children(help.then(|| self.help_overlay(cx)))
             .children(splash)
+            .children(self.version_ghost())
             .children(fade)
             .children(hold_cursor);
         if let Some(t) = started {

@@ -158,6 +158,12 @@ pub enum WinEvent {
     EditEnd(WinId, clerse_theme::components::EditEnd),
     /// An arrow of the `‹ n/N ›` pill under the user's message `item`: flip its attempt.
     Attempt(WinId, usize, clerse_theme::components::AttemptsHit),
+    /// Mouse down on the `n/N` count under the user's message `item`, at this screen point: a
+    /// drag of that version out of the switcher may start (M21).
+    VersionGrab(WinId, usize, gpui::Point<gpui::Pixels>),
+    /// Ctrl + mouse down on message or reply `item`, at this screen point: a drag of it out of
+    /// the window may start (M22, M23).
+    MessageGrab(WinId, usize, gpui::Point<gpui::Pixels>),
     /// A click on a tool line of message `item`.
     Tool(WinId, usize, ToolClick),
     /// Mouse down on a Viewer's tab at this screen point: a drag of the window starts.

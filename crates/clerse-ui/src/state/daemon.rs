@@ -535,7 +535,10 @@ impl Model {
                 vec![]
             }
             Call::ViewCreate { .. } | Call::ViewUpdate { .. } | Call::ViewRestore { .. } => {
-                if let Some(v) = parse(value) {
+                if let Some(v) = parse::<clerse_protocol::View>(value) {
+                    if matches!(call, Call::ViewCreate { .. }) {
+                        self.reply_note_made(&v);
+                    }
                     self.upsert_view(v);
                 }
                 vec![]
@@ -620,6 +623,26 @@ impl Model {
                     self.scope_status(id);
                 }
                 calls
+            }
+            // A dock changes only the head's `content.docked`; a promoted attempt becomes a
+            // branch window head, which this client remembers like any fork (ADR 0004 D6).
+            Call::BranchDock { .. } | Call::BranchPromote { .. } => {
+                let Some(node) = parse::<Node>(value) else {
+                    return vec![];
+                };
+                let (id, project) = (node.id, node.project_id);
+                self.upsert(node);
+                if matches!(call, Call::BranchPromote { .. })
+                    && Some(project) == self.project
+                    && self.fork_heads.insert(id)
+                {
+                    return vec![Call::SettingsSet {
+                        scope: format!("project:{project}"),
+                        key: FORK_HEADS_KEY.into(),
+                        value: Value::from(self.fork_heads.iter().copied().collect::<Vec<_>>()),
+                    }];
+                }
+                vec![]
             }
             Call::TurnSend { .. } | Call::TurnResend { .. } => {
                 if let Some(t) = parse::<TurnStarted>(value)
