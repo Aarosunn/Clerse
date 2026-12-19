@@ -283,6 +283,21 @@ pub fn ease_overshoot(t: f32) -> f32 {
     cubic_bezier((0.3, 1.5, 0.5, 1.), t)
 }
 
+/// The rail's Add drawer extending from the rail (UX `rlExt`: 280 ms in on
+/// `cubic-bezier(.2, .9, .25, 1)`, 180 ms back in on `ease-in`).
+pub const DRAWER_IN_MS: u64 = 280;
+pub const DRAWER_OUT_MS: u64 = 180;
+
+/// CSS `cubic-bezier(.2, .9, .25, 1)` (the Add drawer coming out).
+pub fn ease_drawer_in(t: f32) -> f32 {
+    cubic_bezier((0.2, 0.9, 0.25, 1.), t)
+}
+
+/// CSS `ease-in` = `cubic-bezier(.42, 0, 1, 1)` (the Add drawer going back).
+pub fn ease_drawer_out(t: f32) -> f32 {
+    cubic_bezier((0.42, 0., 1., 1.), t)
+}
+
 /// The CSS `cubic-bezier(x1, y1, x2, y2)` curve at time `t` (0..1).
 fn cubic_bezier((x1, y1, x2, y2): (f32, f32, f32, f32), t: f32) -> f32 {
     if t <= 0. {
