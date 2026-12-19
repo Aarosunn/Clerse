@@ -527,3 +527,85 @@ fn a_view_tiles_in_its_section_and_a_free_one_dropped_on_it_rejoins(cx: &mut Tes
     assert!(section(&wb, cx).1, "it tiles again");
     assert_eq!(rect_of(&wb, cx, v), r);
 }
+
+/// V5, V6 (UX `foldViews`, the `.vpanel` tab's double-click): the Views window's `-` folds it
+/// to its tab (one `canvas.set`, undo "fold the Views window", `u` unfolds it); a double-click
+/// on its tab renames it, and the name is stored with the section.
+#[gpui::test]
+fn the_views_window_folds_with_undo_and_renames_from_its_tab(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_views(cx);
+    let stored = |calls: &[Call]| -> Vec<(bool, String)> {
+        (calls.iter())
+            .filter_map(|c| match c {
+                Call::CanvasSet { layout, .. } => layout.sections.iter().find(|s| s.root == 1),
+                _ => None,
+            })
+            .map(|s| (s.views_folded, s.views_name.clone()))
+            .collect()
+    };
+    let win = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            t.scene
+                .sections
+                .iter()
+                .find_map(|s| s.tiled.as_ref()?.views.clone())
+        })
+    };
+    sent(&wb, cx);
+    click_on(cx, "views-win-fold");
+    let calls = sent(&wb, cx);
+    assert_eq!(stored(&calls), [(true, String::new())], "{calls:?}");
+    let label = wb.read_with(cx, |t, _| {
+        let m = &t.live_ref().unwrap().model;
+        m.undo
+            .next(m.surface().unwrap(), true)
+            .map(|e| e.label.clone())
+    });
+    assert_eq!(label.as_deref(), Some("fold the Views window"));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert!(win(cx).unwrap().folded, "drawn folded at once");
+    let card = crate::viewer::view_win(1);
+    let drawn = wb.read_with(cx, |t, _| t.scene.windows.iter().any(|w| w.id == card));
+    assert!(!drawn, "a folded window draws no card");
+    cx.simulate_keystrokes("escape u");
+    cx.run_until_parked();
+    assert_eq!(
+        stored(&sent(&wb, cx)),
+        [(false, String::new())],
+        "u unfolds it"
+    );
+    // Rename from the tab.
+    let tab = cx.debug_bounds("views-win-tab").expect("the tab").center();
+    let m = Modifiers::default();
+    cx.simulate_mouse_move(tab, None, m);
+    for click_count in [1, 2] {
+        cx.simulate_event(gpui::MouseDownEvent {
+            button: MouseButton::Left,
+            position: tab,
+            modifiers: m,
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(gpui::MouseUpEvent {
+            button: MouseButton::Left,
+            position: tab,
+            modifiers: m,
+            click_count,
+        });
+    }
+    cx.run_until_parked();
+    assert!(
+        wb.read_with(cx, |t, _| t.renaming.is_some()),
+        "the field opens"
+    );
+    sent(&wb, cx);
+    cx.simulate_input("Refs");
+    cx.simulate_keystrokes("enter");
+    let calls = sent(&wb, cx);
+    assert_eq!(
+        stored(&calls).last().map(|s| s.1.as_str()),
+        Some("Refs"),
+        "{calls:?}"
+    );
+}

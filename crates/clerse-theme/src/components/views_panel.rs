@@ -199,6 +199,7 @@ pub fn views_window(
         let on = on.clone();
         div()
             .id("views-win-tab")
+            .debug_selector(|| "views-win-tab".to_string())
             .absolute()
             .left_0()
             .top_0()
