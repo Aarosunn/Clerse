@@ -13,6 +13,7 @@ OWNER AWAKE AND STEERING since 11:46 (rebooted; no watchdog: this interactive se
 - perf `mid` (wt-1, main f55e4d9): target-port-run/run3/perf/mid.{json,txt}; started 12:30 while lanes compile, so timings are noisy; re-measure quiet at each merge.
 - SCOUT, agy neon-high, read-only, 12:30: ranked optimisation list -> target-port-run/logs/SCOUT.agy.json
 - OPT-A (UI memory), agy neon-high, wt-2, 12:32 · OPT-B (frame speed), agy neon-high, wt-3, 12:32 · OPT-C (start-up, daemon, build profile), claude2 sonnet, wt-4, 12:32. Briefs: briefs/OPT-{A,B,C}.md.
+- DOCS, agy neon-medium, wt-1, 13:06: component-map.md, spec notes, report draft (final numbers TBD), PROGRESS.md record; no builds. Then `gate 1`.
 - THEN: gate each lane (2, 3, 4), `launch perf perfrun after` on a quiet machine, fullsuite p4 (must show E2E_OK), probe "second u after a gutter drag", REAL re-run on the optimised build (scripts/real-run3.py), sheet refresh, report docs/status/overnight-run-report.md, PROGRESS.md record, component-map.md names, status DONE.
 (batch, account, worktree, started; briefs in target-port-run/run3/briefs/<batch>.md; logs target-port-run/logs/<batch>.*; reports: jq -r .result <batch>.c2.json / jq -r .response <batch>.agy.json)
 HEADLESS since 08:00. Each resume: merge what finished, start next, end turn. Launch every job with `target-port-run/run3/launch <name> <cmd...>` (own systemd user unit; setsid/nohup children die with the turn).
