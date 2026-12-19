@@ -22,6 +22,9 @@ pub struct Frame {
     canvas_children: Vec<AnyElement>,
     overlay: Vec<AnyElement>,
     dots: bool,
+    /// When `own_grid()` is used, optional `(origin_x, origin_y, zoom)` to paint the same 24 px
+    /// dot grid behind the semi-transparent clay window frame (outside the canvas rect, C6).
+    frame_dots: Option<(f32, f32, f32)>,
 }
 
 /// New frame around `canvas_rect` (x, y, w, h in design px) cut by `notches` (design px).
@@ -32,6 +35,7 @@ pub fn frame(canvas_rect: (f32, f32, f32, f32), notches: Vec<FrameNotch>) -> Fra
         canvas_children: vec![],
         overlay: vec![],
         dots: true,
+        frame_dots: None,
     }
 }
 
@@ -44,6 +48,14 @@ impl Frame {
     /// a primitive in gpui's draw-order tree, the costliest part of a frame.
     pub fn own_grid(mut self) -> Self {
         self.dots = false;
+        self
+    }
+    /// Share the canvas's 24 px dot grid with the clay window frame around it (C6): skips the
+    /// fixed canvas-interior grid (painted by the canvas child) and paints the same phase & zoom
+    /// under the frame border only.
+    pub fn frame_grid(mut self, origin: (f32, f32), zoom: f32) -> Self {
+        self.dots = false;
+        self.frame_dots = Some((origin.0, origin.1, zoom));
         self
     }
     pub fn overlay(mut self, e: impl IntoElement) -> Self {
@@ -115,6 +127,7 @@ impl RenderOnce for Frame {
         let notches = self.notches;
         let notches2 = notches.clone();
         let dots = self.dots;
+        let frame_dots = self.frame_dots;
         let surface = canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
@@ -124,13 +137,24 @@ impl RenderOnce for Frame {
                     bounds.origin + point(px(x * k), px(y * k)),
                     size(px(w * k), px(h * k)),
                 );
+                if let Some((ox, oy, zoom)) = frame_dots {
+                    shapes::paint_dot_grid_around(
+                        window,
+                        bounds,
+                        bounds.origin + point(px(ox), px(oy)),
+                        zoom,
+                        color(CANVAS_DOT),
+                        &[b],
+                    );
+                    return;
+                }
                 if !dots {
                     return;
                 }
                 // Phase measured from canvas-1: dots sit (-0.25, -6.25) from the canvas rect's corner grid.
                 shapes::paint_dot_grid(
                     window,
-                    b,
+                    bounds,
                     b.origin + point(px(-0.25 * k), px(-6.25 * k)),
                     k,
                     color(CANVAS_DOT),
@@ -536,14 +560,30 @@ pub fn minimap_header(folded: bool) -> Stateful<Div> {
 }
 
 /// [`minimap_header`] that calls `on_toggle` when clicked: open, its dash folds the map; folded,
-/// the whole header is the open button (artifact `.pmap.mini`: the whole tab opens it).
+/// the whole tab is the open button with the "Map" label alone centred in the tab (UX page
+/// `.pmap.mini .pmap-hd`, C12).
 pub fn minimap_header_on(folded: bool, on_toggle: Option<Handler>) -> Stateful<Div> {
-    let glyph = if folded { Icon::Plus } else { Icon::Minus };
+    let label = text(TYPE_LABEL, TEXT_HINT).child("Map");
+    if folded {
+        let row = div()
+            .id("minimap-header")
+            .flex()
+            .items_center()
+            .justify_center();
+        let Some(f) = on_toggle else {
+            return row.child(label);
+        };
+        return row
+            .debug_selector(|| "minimap-open".into())
+            .group(BAR_GROUP)
+            .cursor_pointer()
+            .on_click(move |_, w, cx| f(w, cx))
+            .child(label.group_hover(BAR_GROUP, |s| s.text_color(color(TEXT))));
+    }
     let button = div().flex().items_center().child(
-        icon(glyph, u(14.), color(TEXT_SECONDARY))
+        icon(Icon::Minus, u(14.), color(TEXT_SECONDARY))
             .group_hover(BAR_GROUP, |s| s.text_color(color(TEXT))),
     );
-    let label = text(TYPE_LABEL, TEXT_HINT).child("Map");
     let row = div()
         .id("minimap-header")
         .flex()
@@ -552,24 +592,14 @@ pub fn minimap_header_on(folded: bool, on_toggle: Option<Handler>) -> Stateful<D
     let Some(f) = on_toggle else {
         return row.child(label).child(button);
     };
-    if folded {
-        // The whole tab is the button; "Map" lights with the plus.
-        row.debug_selector(|| "minimap-open".into())
+    row.child(label).child(
+        button
+            .id("minimap-hide")
+            .debug_selector(|| "minimap-hide".into())
             .group(BAR_GROUP)
             .cursor_pointer()
-            .on_click(move |_, w, cx| f(w, cx))
-            .child(label.group_hover(BAR_GROUP, |s| s.text_color(color(TEXT))))
-            .child(button)
-    } else {
-        row.child(label).child(
-            button
-                .id("minimap-hide")
-                .debug_selector(|| "minimap-hide".into())
-                .group(BAR_GROUP)
-                .cursor_pointer()
-                .on_click(move |_, w, cx| f(w, cx)),
-        )
-    }
+            .on_click(move |_, w, cx| f(w, cx)),
+    )
 }
 
 /// Where a minimap tile sits relative to the viewport.

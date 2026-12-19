@@ -64,8 +64,8 @@ pub const MAP_W: f32 = 250.;
 pub const MAP_H: f32 = 148.;
 /// Narrowest the open map is drawn; with less room it folds to its tab (artifact `mw >= 170`).
 pub const MAP_MIN_W: f32 = 170.;
-/// The folded map: a "Map +" tab in the corner (artifact `.pmap.mini`).
-pub const MAP_TAB_W: f32 = 88.;
+/// The folded map: a "Map" tab in the corner (UX page `.pmap.mini`: 76 x 44).
+pub const MAP_TAB_W: f32 = 76.;
 pub const MAP_TAB_H: f32 = 44.;
 /// Least clay between a popout and the canvas corner, or between two popouts.
 const POPOUT_GAP: f32 = 24.;
@@ -453,9 +453,9 @@ mod tests {
         assert!(p.crumb_len <= m.w && p.bar_len <= m.w);
     }
 
-    /// C28 (artifact `geom`): the open map takes the room right of the bottom bar, at most 250
-    /// wide; under 170 it folds to its 88 px "Map +" tab, and with no room for that either it
-    /// is not drawn.
+    /// C12 (UX page `geom`): the open map takes the room right of the bottom bar, at most 250
+    /// wide; under 170 it folds to its 76 px "Map" tab, and with no room for that either it is
+    /// not drawn.
     #[test]
     fn the_map_narrows_to_170_then_folds_to_its_tab() {
         // Canvas width where the room beside the bar is `beside`.
@@ -469,7 +469,7 @@ mod tests {
         assert_eq!(fit(MAP_MIN_W), MapFit::Open { w: MAP_MIN_W });
         assert_eq!(fit(169.), MapFit::Tab);
         assert_eq!(fit(MAP_TAB_W), MapFit::Tab);
-        assert_eq!(fit(87.), MapFit::None);
+        assert_eq!(fit(75.), MapFit::None);
         // Too short for the map (it would reach the crumb's half): the tab.
         let short = Rect {
             h: 2. * (CRUMB_DEPTH + POPOUT_GAP + MAP_H) - 1.,

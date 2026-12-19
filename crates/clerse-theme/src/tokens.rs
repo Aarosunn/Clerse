@@ -880,6 +880,20 @@ pub const SHEET_SIDE: u32 = 0x1A1615;
 pub const SHEET_BORDER: u32 = 0x312C2A;
 pub const SHEET_CARD_BORDER: u32 = 0x2F2A28;
 
+/// Floating pill scrollbars outside a window's right and bottom edges (C38, `artifact/ux.html`
+/// `.cwsb`): rgba(236, 235, 231, .40) resting (0.40 * 255 = 102 = 0x66), .65 hovered/dragged
+/// (0.65 * 255 = 166 = 0xA6).
+pub const SCROLL_THUMB_A: u32 = 0xECEBE766;
+pub const SCROLL_THUMB_HOVER_A: u32 = 0xECEBE7A6;
+pub const SCROLL_TRACK_W: f32 = 14.;
+pub const SCROLL_THUMB_W: f32 = 3.;
+pub const SCROLL_THUMB_HOVER_W: f32 = 5.;
+pub const SCROLL_GAP: f32 = 2.;
+pub const SCROLL_INSET: f32 = 8.;
+pub const SCROLL_THUMB_MIN: f32 = 24.;
+pub const SCROLL_TRACK_MIN: f32 = 20.;
+pub const SCROLL_PAGE_FRAC: f32 = 0.9;
+
 #[cfg(test)]
 mod tests {
     use super::*;

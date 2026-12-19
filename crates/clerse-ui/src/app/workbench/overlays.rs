@@ -21,6 +21,17 @@ impl Workbench {
             self.restore_camera(c);
         }
         self.step_glide(window, cx);
+        if self.glide.is_some() {
+            self.key_pan.cancel();
+        } else if let Some((pan, running)) = self
+            .key_pan
+            .step((self.camera.pan.x, self.camera.pan.y), motion::disabled())
+        {
+            self.camera.pan = point(pan.0, pan.1);
+            if running {
+                window.request_animation_frame();
+            }
+        }
         self.save_camera_later(cx);
         // The dot stream advances once per frame and asks for the next frame only while a dot is
         // lit or its nozzle is still catching up: at rest it costs nothing.
@@ -64,7 +75,13 @@ impl Workbench {
         let pop = fit::popouts(c, self.scene.map_ask());
         let offline = self.live_ref().is_some_and(|l| !l.model.connected);
         let mut frame = ui::frame((c.x, c.y, c.w, c.h), chrome::notches(c, pop))
-            .own_grid()
+            .frame_grid(
+                (
+                    self.camera.pan.x + crate::canvas::paint::GRID_PHASE.0 * self.camera.zoom,
+                    self.camera.pan.y + crate::canvas::paint::GRID_PHASE.1 * self.camera.zoom,
+                ),
+                self.camera.zoom,
+            )
             .on_canvas(world)
             .on_canvas(self.side_layer(c, &rects, window, cx))
             .overlay({
@@ -141,6 +158,7 @@ impl Workbench {
                     })
                     .ok();
                 }),
+                frozen: self.map_drag,
             };
             for e in chrome::minimap(&self.scene, &rects, self.camera, c, pop, Some(on)) {
                 frame = frame.overlay(e);
@@ -358,6 +376,15 @@ pub(crate) fn canvas_keys() -> crate::hub::model::KeysSheet {
                         "\u{2191} \u{2193}",
                         "Earlier messages, or edit the queued one",
                     ),
+                ],
+            ),
+            group(
+                "Canvas",
+                &[
+                    ("shift hjkl", "Pan left, down, up, right"),
+                    ("space drag", "Pan with the mouse"),
+                    ("shift drag", "Pan over windows too"),
+                    ("ctrl scroll", "Zoom"),
                 ],
             ),
             group(
