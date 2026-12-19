@@ -88,6 +88,14 @@ pub(crate) struct RenameField {
     _subs: [gpui::Subscription; 2],
 }
 
+/// Inline deny-reason input open inside a Bash permission card (M36).
+pub(crate) struct PermReply {
+    pub win: WinId,
+    pub request_id: String,
+    pub input: Entity<TextInput>,
+    pub _sub: gpui::Subscription,
+}
+
 pub struct Workbench {
     pub scene: Scene,
     pub(crate) focus: FocusHandle,
@@ -109,6 +117,8 @@ pub struct Workbench {
     pub(crate) about_edit: Option<AboutEdit>,
     /// A message of yours being edited in place (C18), while one is.
     pub(crate) msg_edit: Option<attempts::MsgEdit>,
+    /// Inline deny-reason box open in a Bash permission card (M36).
+    pub(crate) perm_reply: Option<PermReply>,
     /// The add-project field (ctrl-n).
     pub path_input: Entity<TextInput>,
     pub(crate) anchors: Anchors,
@@ -371,6 +381,7 @@ impl Workbench {
             renaming: None,
             about_edit: None,
             msg_edit: None,
+            perm_reply: None,
             path_input,
             anchors: Rc::default(),
             last: Rc::new(RefCell::new(HashMap::new())),

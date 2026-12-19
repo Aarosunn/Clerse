@@ -346,6 +346,103 @@ pub fn permission_card_with_soon(
         )
 }
 
+/// [`permission_card_with_soon`] with the inline deny-reason box open instead of the option buttons (M36).
+#[allow(clippy::too_many_arguments)]
+pub fn permission_card_reply(
+    title: &str,
+    command: &str,
+    time_left: &str,
+    soon: bool,
+    preview: Option<AnyElement>,
+    input: AnyElement,
+    on_back: impl Fn(&mut Window, &mut App) + 'static,
+    on_send: impl Fn(&mut Window, &mut App) + 'static,
+) -> Div {
+    let reply_box = div()
+        .debug_selector(|| "perm-reply-box".into())
+        .flex()
+        .flex_col()
+        .gap(u(8.))
+        .child(
+            div()
+                .px(u(11.))
+                .py(u(8.))
+                .rounded(u(8.))
+                .bg(color(WINDOW))
+                .border_1()
+                .border_color(color(ACCENT_OUTLINE))
+                .font_family(ui_font())
+                .text_size(u(TYPE_BODY))
+                .text_color(color(TEXT))
+                .child(input),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(u(8.))
+                .child(
+                    text(TYPE_META, TEXT_HINT)
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child("Enter sends the reply and denies \u{b7} Esc backs out"),
+                )
+                .child(
+                    button("Back", ButtonKind::Secondary)
+                        .on_click("perm-reply-back", move |_, w, cx| on_back(w, cx)),
+                )
+                .child(
+                    button("Send and deny", ButtonKind::Warm)
+                        .on_click("perm-reply-send", move |_, w, cx| on_send(w, cx)),
+                ),
+        );
+    div()
+        .w_full()
+        .px(u(16.))
+        .pt(u(12.))
+        .pb(u(15.))
+        .flex()
+        .flex_col()
+        .gap(u(12.))
+        .rounded(u(12.))
+        .bg(color(RAISED_CARD))
+        .border_1()
+        .border_color(color(KEYCAP_BORDER))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    text_w(TYPE_BODY, TEXT, WEIGHT_MEDIUM)
+                        .child(SharedString::from(title.to_string())),
+                )
+                .child(
+                    mono(TYPE_MONO_CODE, if soon { DANGER } else { TEXT_HINT })
+                        .child(SharedString::from(time_left.to_string())),
+                ),
+        )
+        .child(
+            mono(TYPE_MONO_CODE, TEXT)
+                .px(u(13.))
+                .h(u(36.))
+                .flex()
+                .items_center()
+                .rounded(u(8.))
+                .bg(color(WINDOW))
+                .border_1()
+                .border_color(color(KEYCAP_BORDER))
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(SharedString::from(command.to_string())),
+        )
+        .children(preview)
+        .child(reply_box)
+}
+
 /// How a tool use stands: the mark at the right end of its line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolMark {
@@ -370,7 +467,11 @@ pub fn tool_row(
     key: usize,
 ) -> Div {
     let s = |x: &str| SharedString::from(x.to_string());
-    let [lead, rest, note] = text;
+    let [lead, rest, note_full] = text;
+    let (note, subline) = match note_full.split_once('\n') {
+        Some((a, b)) => (a, Some(b)),
+        None => (note_full, None),
+    };
     let glyph = size * 0.95;
     let mark: AnyElement = match mark {
         // The only moving part, and as small as it can be: while it shows, the window repaints
@@ -391,7 +492,7 @@ pub fn tool_row(
     };
     // No width of its own: the negative margin widens it past the column, the fill (and the
     // mark) then sit level with the text on both sides.
-    div()
+    let row = div()
         .group("tool-line")
         .px(u(size * 0.6))
         .mx(u(-size * 0.6))
@@ -460,7 +561,21 @@ pub fn tool_row(
                 .items_center()
                 .justify_center()
                 .child(mark),
-        )
+        );
+    match subline {
+        Some(said) => div()
+            .flex()
+            .flex_col()
+            .child(row)
+            .child(
+                div()
+                    .pl(u(19.))
+                    .pt(u(2.))
+                    .pb(u(4.))
+                    .child(super::text(size * 0.95, TEXT_SECONDARY).child(s(said))),
+            ),
+        None => row,
+    }
 }
 
 /// A quiet line that is not a tool: "stopped · 12s" under a cut-off reply (no icon, all hint

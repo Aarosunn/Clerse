@@ -198,6 +198,10 @@ pub enum WinEvent {
     ReplaceImage(WinId),
     /// External files dropped onto this chat window (M60).
     DropFiles(WinId, Vec<std::path::PathBuf>),
+    /// Back button in the permission card's deny-reason box (M36).
+    PermReplyBack(WinId),
+    /// "Send and deny" button in the permission card's deny-reason box (M36).
+    PermReplySend(WinId),
 }
 
 /// An image tab's bytes and the gpui image made from them.
@@ -291,6 +295,8 @@ pub struct ThreadWindow {
     pub(super) first_send_glide: u64,
     /// Incremented when a queued message hands off at turn end (M70: 380 ms slide).
     pub queue_slide: u64,
+    /// Inline deny-reason input open inside a Bash permission card (M36).
+    pub perm_reply: Option<Entity<TextInput>>,
 }
 
 /// (node id, or `-(index + 1)` without one; kind tag; nth item of that kind in the node).
@@ -480,6 +486,7 @@ impl ThreadWindow {
             dropping: false,
             first_send_glide: 0,
             queue_slide: 0,
+            perm_reply: None,
         }
     }
 }

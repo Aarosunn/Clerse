@@ -174,15 +174,33 @@ impl ThreadWindow {
                             .into_any_element()
                     })
                     .collect();
-                ui::permission_card_with_soon(
-                    &p.title,
-                    &p.command,
-                    &ui::perm_timeout_label(p.seconds_left),
-                    ui::perm_timeout_soon(p.seconds_left),
-                    buttons,
-                    perm_preview(p),
-                )
-                .into_any_element()
+                if let Some(input) = &self.perm_reply
+                    && p.options.iter().any(|o| o.key == "r")
+                {
+                    let on_back = self.on_event.clone();
+                    let on_send = self.on_event.clone();
+                    ui::permission_card_reply(
+                        &p.title,
+                        &p.command,
+                        &ui::perm_timeout_label(p.seconds_left),
+                        ui::perm_timeout_soon(p.seconds_left),
+                        perm_preview(p),
+                        input.clone().into_any_element(),
+                        move |w, cx| on_back(WinEvent::PermReplyBack(id), w, cx),
+                        move |w, cx| on_send(WinEvent::PermReplySend(id), w, cx),
+                    )
+                    .into_any_element()
+                } else {
+                    ui::permission_card_with_soon(
+                        &p.title,
+                        &p.command,
+                        &ui::perm_timeout_label(p.seconds_left),
+                        ui::perm_timeout_soon(p.seconds_left),
+                        buttons,
+                        perm_preview(p),
+                    )
+                    .into_any_element()
+                }
             }
         };
         let mut main = div().relative().child(content);

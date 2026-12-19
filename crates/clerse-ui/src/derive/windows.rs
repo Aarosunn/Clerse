@@ -292,7 +292,16 @@ pub(super) fn thread_win(
                     .collect();
                 let plan = plan.as_deref().filter(|_| plan_anchor == Some(n.id));
                 let pinned = plan.is_some() && viewer::plan_pinned(model, n.id);
-                for it in tool_items(n, ctx.ui, plan, pinned, &mine, ctx.now_ms) {
+                for it in tool_items(
+                    n,
+                    ctx.ui,
+                    plan,
+                    pinned,
+                    &mine,
+                    &model.permission_reasons,
+                    &model.question_answers,
+                    ctx.now_ms,
+                ) {
                     push(&mut items, it);
                 }
             }

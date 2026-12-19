@@ -264,6 +264,12 @@ impl Workbench {
             }
             _ => None,
         };
+        if let (Some(r), Source::Live(l)) = (&self.perm_reply, &self.source)
+            && !r.request_id.is_empty()
+            && !l.model.permissions.iter().any(|p| p.request_id == r.request_id)
+        {
+            self.perm_reply = None;
+        }
         if edit_at.is_none() {
             self.msg_edit = None;
         }
@@ -328,6 +334,11 @@ impl Workbench {
                 .as_ref()
                 .filter(|e| e.win() == id)
                 .map(|e| e.editor.clone());
+            let perm_reply = self
+                .perm_reply
+                .as_ref()
+                .filter(|r| r.win == id)
+                .map(|r| r.input.clone());
             let status = if full && status_win.is_none_or(|w| w == Some(id)) {
                 status.clone()
             } else {
@@ -407,6 +418,12 @@ impl Workbench {
                 }
                 if t.queue_slide != queue_slide {
                     t.queue_slide = queue_slide;
+                    changed = true;
+                }
+                if t.perm_reply.as_ref().map(Entity::entity_id)
+                    != perm_reply.as_ref().map(Entity::entity_id)
+                {
+                    t.perm_reply = perm_reply;
                     changed = true;
                 }
                 if changed {

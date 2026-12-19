@@ -503,6 +503,13 @@ impl Workbench {
                 }
                 self.attach_paths(&paths, false, window, cx);
             }
+            WinEvent::PermReplyBack(_) => self.cancel_perm_reply(window, cx),
+            WinEvent::PermReplySend(_) => {
+                if let Some(r) = &self.perm_reply {
+                    let text = r.input.read(cx).content.to_string();
+                    self.submit_perm_reply(text, window, cx);
+                }
+            }
         }
     }
 
@@ -645,6 +652,85 @@ impl Workbench {
         {
             return;
         }
+        if key == "r" {
+            self.start_perm_reply(window, cx);
+            return;
+        }
         self.model_key(key, false, window, cx);
+    }
+
+    /// Open the inline deny-reason box inside the front Bash permission card (M36).
+    pub(crate) fn start_perm_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((win, request_id)) = self.live_ref().and_then(|l| {
+            let req = l.model.front()?;
+            if req.tool_name != "Bash" {
+                return None;
+            }
+            let win = l.win_of_node.get(&req.node_id).copied()?;
+            Some((win, req.request_id.clone()))
+        }) else {
+            return;
+        };
+        let input = cx.new(|cx| TextInput::new("Tell Claude why", window, cx));
+        let focus = input.read(cx).focus.clone();
+        let _sub = cx.subscribe_in(&input, window, |t, _, e: &Submitted, w, cx| {
+            t.submit_perm_reply(e.0.clone(), w, cx);
+        });
+        self.perm_reply = Some(PermReply {
+            win,
+            request_id,
+            input,
+            _sub,
+        });
+        window.focus(&focus);
+        self.sync(cx);
+    }
+
+    /// Fixture helper: open the inline deny-reason box on `win` with sample text.
+    pub fn show_perm_reply(&mut self, win: WinId, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let input = cx.new(|cx| {
+            let mut i = TextInput::new("Tell Claude why", window, cx);
+            i.set_text(text.to_string());
+            i
+        });
+        let _sub = cx.subscribe_in(&input, window, |t, _, e: &Submitted, w, cx| {
+            t.submit_perm_reply(e.0.clone(), w, cx);
+        });
+        self.perm_reply = Some(PermReply {
+            win,
+            request_id: String::new(),
+            input,
+            _sub,
+        });
+        self.sync(cx);
+    }
+
+    /// Send the written denial reason via `permission.respond` and close the box (M36).
+    pub(crate) fn submit_perm_reply(
+        &mut self,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if text.trim().is_empty() {
+            return;
+        }
+        let Some(reply) = self.perm_reply.take() else {
+            return;
+        };
+        self.with_live(window, cx, |l| {
+            let calls = l.model.deny_with_reply(&reply.request_id, &text);
+            l.send_all(calls);
+        });
+        window.focus(&self.focus);
+        self.sync(cx);
+    }
+
+    /// Close the inline deny-reason box and return to the permission card options (M36).
+    pub(crate) fn cancel_perm_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.perm_reply.take().is_some() {
+            window.focus(&self.focus);
+            self.sync(cx);
+        }
     }
 }
