@@ -69,6 +69,8 @@ pub fn connect_or_spawn(socket: &Path) -> Result<(Conn, UnboundedReceiver<Incomi
     }
     spawn_daemon()?;
     let start = Instant::now();
+    // A new daemon answers within tens of milliseconds: ask soon, then ever less often.
+    let mut wait = Duration::from_millis(2);
     loop {
         match connect(socket) {
             Ok(c) => return Ok(c),
@@ -78,7 +80,10 @@ pub fn connect_or_spawn(socket: &Path) -> Result<(Conn, UnboundedReceiver<Incomi
                     socket.display()
                 ));
             }
-            Err(_) => std::thread::sleep(Duration::from_millis(100)),
+            Err(_) => {
+                std::thread::sleep(wait);
+                wait = (wait * 2).min(Duration::from_millis(100));
+            }
         }
     }
 }
