@@ -1,31 +1,35 @@
-//! The workbench arrangement (V010-SPEC 2, 6): one row per chat, oldest at the top. A row is the
-//! chat window, its branches (each at its parent's bottom-right corner, siblings stacked under
-//! each other, then nudged clear: `canvas::branches`, artifact `posBranches`) and its open Views
-//! in a column right of that tree. A row's height is its whole tree, so a growing tree pushes the
-//! later chats down. The Parked column stays on the left. Pure: no gpui.
-//!
-//! Lines: a branch's line is an elbow from its parent's side into its near side
-//! (`branches::elbow`); Viewer lines cross the gutter left of the Viewer column (route.rs). Rows never share a
-//! y-range, so route.rs routes each row on its own.
+//! The workbench arrangement (V010-SPEC 2, 6): every chat is a section (`canvas::section`) and
+//! the ones nobody placed stand in a column, oldest at the top, so a section that grows pushes the
+//! later ones down. The Parked column stays on the left, pinned files on the right. A chat that is
+//! parked has no section: its branches stand free, each at its parent's bottom-right corner
+//! (`canvas::branches`). Pure: no gpui.
 
 use crate::app::route::{LANE_OFFSET, lane_gap};
 use crate::canvas::branches::{self, Nudged, Spawn};
+use crate::canvas::relax::GAP as SECTION_GAP;
 use crate::canvas::scene::{Dot, Rect, Section, SectionId};
 use clerse_theme::tokens::{DIFF_WIN_W, FOLD_BASE, FOLD_TAB};
 
 pub const PARKED: SectionId = 1;
 pub const PINNED: SectionId = 2;
-/// The first chat's row; chat `i` is `chat_section(i)`.
+/// The first chat's section; chat `i` is `chat_section(i)`.
 pub const MAIN: SectionId = 10;
 
 pub fn chat_section(i: usize) -> SectionId {
     MAIN + i as SectionId
 }
 
-/// Top of the first fill (the 26 px section head sits above it).
+/// Where the first chat's section stands; a chat's window is then at (382, 124), canvas-1's.
+pub const FLOW_X: f32 = 368.;
+pub const FLOW_Y: f32 = 112.;
+
+/// The top of the section (or free tree) under one that ends at `bottom`.
+pub fn next_top(bottom: f32) -> f32 {
+    bottom + SECTION_GAP
+}
+
+/// Top of the Parked and Pinned fills (their 26 px head sits above it).
 const TOP: f32 = 104.;
-/// Fill bottom to the next fill top (head included).
-const SECTION_GAP: f32 = 52.;
 /// Between columns' fills.
 const COLUMN_GAP: f32 = 34.;
 
@@ -38,14 +42,11 @@ const PARKED_GAP: f32 = 11.;
 const PARKED_PAD_TOP: f32 = 13.;
 const PARKED_PAD_BOTTOM: f32 = 40.;
 
-/// A chat row's fill x and its padding round the windows (canvas-1's main column). `ROW_W`,
-/// canvas-1's main column width, only keeps the Pinned column at least that far right; a row's
-/// own fill is just its windows' union ([`row_fill`]).
-const ROW_X: f32 = 364.;
-const ROW_W: f32 = 547.;
-const ROW_INSET: f32 = 18.;
-const ROW_PAD_TOP: f32 = 20.;
-const ROW_PAD_BOTTOM: f32 = 35.;
+/// The Pinned column: at least this far right, and the fill's padding round its windows.
+const PINNED_MIN_X: f32 = 911.;
+const INSET: f32 = 18.;
+const PAD_TOP: f32 = 20.;
+const PAD_BOTTOM: f32 = 35.;
 
 /// A new chat's size caps (preview `homeSize`): a chat is never created wider or taller.
 pub const CHAT_MAX_W: f32 = 860.;
@@ -87,42 +88,18 @@ fn gutter_shift(lanes: usize) -> f32 {
     (2. * LANE_OFFSET + span - GUTTER).max(0.)
 }
 
-/// One chat row to lay out.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct ChatIn {
-    /// Section label (the chat's title).
-    pub label: String,
-    /// Its branch windows in tree order (a parent before its children).
-    pub branches: Vec<BranchIn>,
-    /// Its open Views' widths ([`VIEW_W`], or `DIFF_WIN_W` for one showing a diff).
-    pub viewers: Vec<f32>,
-    /// The chat window's size (w, h): [`default_chat_size`] as measured when it was made.
-    pub size: (f32, f32),
-}
-
-/// A branch window: its parent window (`None` = the chat window, `Some(i)` = branch `i` of the
-/// same chat, which comes earlier) and its size (w, h), like a chat's ([`ChatIn::size`]).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct BranchIn {
-    pub parent: Option<usize>,
-    pub size: (f32, f32),
-}
-
-/// One chat row's rects, in the order given.
+/// A column of windows and the fill round them.
 #[derive(Debug, Clone, PartialEq)]
-pub struct ChatOut {
-    pub main: Rect,
-    pub branches: Vec<Rect>,
-    pub viewers: Vec<Rect>,
+pub struct Column {
+    pub section: Section,
+    pub rects: Vec<Rect>,
 }
 
-/// Rects per section. Sections only exist when they have windows (every chat has one).
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Layout {
-    pub sections: Vec<Section>,
-    pub parked: Vec<Rect>,
-    pub chats: Vec<ChatOut>,
-    pub pinned: Vec<Rect>,
+/// The windows of a chat that is parked, in the order given.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tree {
+    pub branches: Vec<Rect>,
+    pub views: Vec<Rect>,
 }
 
 fn section(id: SectionId, label: &str, count: Option<u32>, rect: Rect) -> Section {
@@ -134,6 +111,7 @@ fn section(id: SectionId, label: &str, count: Option<u32>, rect: Rect) -> Sectio
         dot: Dot::None,
         label_inset: 0.,
         rect,
+        tiled: None,
     }
 }
 
@@ -149,141 +127,91 @@ fn column(x: f32, y: f32, w: f32, h: f32, gap: f32, n: usize) -> Vec<Rect> {
         .collect()
 }
 
-fn right(r: &Rect) -> f32 {
+pub fn right(r: &Rect) -> f32 {
     r.x + r.w
 }
 
-fn bottom(r: &Rect) -> f32 {
+pub fn bottom(r: &Rect) -> f32 {
     r.y + r.h
 }
 
-/// One row with its fill top at `top`.
-fn row(c: &ChatIn, top: f32) -> ChatOut {
-    let main = Rect {
-        x: ROW_X + ROW_INSET,
-        y: top + ROW_PAD_TOP,
-        w: c.size.0,
-        h: c.size.1,
-    };
-    let spawns: Vec<Spawn> = c
-        .branches
-        .iter()
-        .map(|b| Spawn {
-            parent: b.parent,
-            size: b.size,
-        })
-        .collect();
-    let mut nudged: Vec<Nudged> = branches::place(main, &spawns)
+/// The free windows of a parked chat whose own window would be at `chat`: its open branches (in
+/// tree order) each at its parent's corner, nudged clear of each other, and its Views (their
+/// widths) in a column right of them.
+pub fn free_tree(chat: Rect, open: &[Spawn], views: &[f32]) -> Tree {
+    let mut nudged: Vec<Nudged> = branches::place(chat, open)
         .into_iter()
         .map(|rect| Nudged {
             rect,
             pinned: false,
         })
         .collect();
-    branches::nudge(main, &[], &mut nudged, None);
+    branches::nudge(chat, &[], &mut nudged, None);
     let branches: Vec<Rect> = nudged.into_iter().map(|b| b.rect).collect();
-    let tree_right = branches.iter().map(right).fold(right(&main), f32::max);
-    let x = tree_right + GUTTER + gutter_shift(c.viewers.len());
-    let viewers = c
-        .viewers
-        .iter()
-        .enumerate()
+    let tree_right = branches.iter().map(right).fold(right(&chat), f32::max);
+    let x = tree_right + GUTTER + gutter_shift(views.len());
+    let views = (views.iter().enumerate())
         .map(|(i, &w)| Rect {
             x,
-            y: main.y + i as f32 * (VIEW_H + VIEWER_GAP),
+            y: chat.y + i as f32 * (VIEW_H + VIEWER_GAP),
             w,
             h: VIEW_H,
         })
         .collect();
-    ChatOut {
-        main,
-        branches,
-        viewers,
-    }
+    Tree { branches, views }
 }
 
-/// A chat row's fill round its windows `rects` (canvas px): their union padded by the row's
-/// insets, no least width; `None` without a window. [`workbench`] gives each row this fill, and
-/// derive fits it again round where the windows are drawn (a drag, a resize, a fold), so the
-/// frame follows its section (artifact `C.fitSection`, index.html 4553).
-pub fn row_fill(rects: impl IntoIterator<Item = Rect>) -> Option<Rect> {
-    let mut rects = rects.into_iter();
-    let first = rects.next()?;
-    let (l, t, r, b) = rects.fold(
-        (first.x, first.y, right(&first), bottom(&first)),
-        |(l, t, r, b), w| (l.min(w.x), t.min(w.y), r.max(right(&w)), b.max(bottom(&w))),
+/// The Parked column with `n` folded windows; `None` without one.
+pub fn parked(n: usize) -> Option<Column> {
+    if n == 0 {
+        return None;
+    }
+    let h = FOLD_TAB + FOLD_BASE;
+    let rects = column(
+        PARKED_X + PARKED_INSET,
+        TOP + PARKED_PAD_TOP,
+        PARKED_WIN_W,
+        h,
+        PARKED_GAP,
+        n,
     );
-    let (x, y) = (l - ROW_INSET, t - ROW_PAD_TOP);
-    Some(Rect {
-        x,
-        y,
-        w: r + ROW_INSET - x,
-        h: b + ROW_PAD_BOTTOM - y,
+    let inner = n as f32 * (h + PARKED_GAP) - PARKED_GAP;
+    let fill = Rect {
+        x: PARKED_X,
+        y: TOP,
+        w: PARKED_W,
+        h: PARKED_PAD_TOP + inner + PARKED_PAD_BOTTOM,
+    };
+    Some(Column {
+        section: section(PARKED, "Parked", Some(n as u32), fill),
+        rects,
     })
 }
 
-/// `parked` folded windows in the Parked column, one row per chat (oldest first), and `pinned`
-/// pinned files in a column right of the widest row.
-pub fn workbench(parked: usize, chats: &[ChatIn], pinned: usize) -> Layout {
-    let mut out = Layout::default();
-    if parked > 0 {
-        let h = FOLD_TAB + FOLD_BASE;
-        let rects = column(
-            PARKED_X + PARKED_INSET,
-            TOP + PARKED_PAD_TOP,
-            PARKED_WIN_W,
-            h,
-            PARKED_GAP,
-            parked,
-        );
-        let inner = parked as f32 * (h + PARKED_GAP) - PARKED_GAP;
-        let fill = Rect {
-            x: PARKED_X,
-            y: TOP,
-            w: PARKED_W,
-            h: PARKED_PAD_TOP + inner + PARKED_PAD_BOTTOM,
-        };
-        out.sections
-            .push(section(PARKED, "Parked", Some(parked as u32), fill));
-        out.parked = rects;
+/// The Pinned column with `n` files, right of everything that ends at `right`; `None` without one.
+pub fn pinned(n: usize, right: f32) -> Option<Column> {
+    if n == 0 {
+        return None;
     }
-    let mut top = TOP;
-    let mut widest = ROW_X + ROW_W;
-    for (i, c) in chats.iter().enumerate() {
-        let r = row(c, top);
-        let wins = std::iter::once(r.main)
-            .chain(r.branches.iter().copied())
-            .chain(r.viewers.iter().copied());
-        // The chat window is the row's top-left one (branches sit under it, Views right of the
-        // tree), so the fill starts at ROW_X, `top`.
-        let fill = row_fill(wins).expect("a row has its chat window");
-        widest = widest.max(right(&fill));
-        out.sections
-            .push(section(chat_section(i), &c.label, None, fill));
-        out.chats.push(r);
-        top = bottom(&fill) + SECTION_GAP;
-    }
-    if pinned > 0 {
-        let x = widest + COLUMN_GAP;
-        let rects = column(
-            x + ROW_INSET,
-            TOP + ROW_PAD_TOP,
-            DIFF_WIN_W,
-            VIEWER_H,
-            VIEWER_GAP,
-            pinned,
-        );
-        let fill = Rect {
-            x,
-            y: TOP,
-            w: DIFF_WIN_W + 2. * ROW_INSET,
-            h: rects.last().map_or(0., bottom) + ROW_PAD_BOTTOM - TOP,
-        };
-        out.sections
-            .push(section(PINNED, "Pinned", Some(pinned as u32), fill));
-        out.pinned = rects;
-    }
-    out
+    let x = right.max(PINNED_MIN_X) + COLUMN_GAP;
+    let rects = column(
+        x + INSET,
+        TOP + PAD_TOP,
+        DIFF_WIN_W,
+        VIEWER_H,
+        VIEWER_GAP,
+        n,
+    );
+    let fill = Rect {
+        x,
+        y: TOP,
+        w: DIFF_WIN_W + 2. * INSET,
+        h: rects.last().map_or(0., bottom) + PAD_BOTTOM - TOP,
+    };
+    Some(Column {
+        section: section(PINNED, "Pinned", Some(n as u32), fill),
+        rects,
+    })
 }
 
 #[cfg(test)]

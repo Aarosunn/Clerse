@@ -299,11 +299,13 @@ mod bumps;
 mod cost;
 mod frame;
 mod lines;
+mod section;
 mod tab;
 pub use bumps::*;
 pub use cost::*;
 pub use frame::*;
 pub use lines::*;
+pub use section::*;
 pub use tab::*;
 
 #[cfg(test)]

@@ -18,7 +18,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 32] = [
+pub const DEV: [&str; 31] = [
     "canvas-md",
     "splash",
     "canvas-turns",
@@ -38,11 +38,9 @@ pub const DEV: [&str; 32] = [
     "canvas-views",
     // C8: canvas-1 after its chat was dragged by its head.
     "canvas-moved",
-    // C9: a derived chat with a branch and a View, then after a head drag of the chat.
+    // C9: a derived chat with a branch and a View in its section, then during a title drag.
     "canvas-section",
     "canvas-section-moved",
-    // C11: canvas-section after the Section button hid the frames.
-    "canvas-nosec",
     // C10: two derived chats, before and after dropping the top chat onto the bottom one.
     "canvas-push",
     "canvas-push-after",
@@ -62,8 +60,8 @@ pub const DEV: [&str; 32] = [
     "canvas-mention",
     // C3: canvas-1 with the composer's `+` menu open (main.rs opens it).
     "canvas-plus",
-    // C14: a derived chat with three note Views, after Tidy tiled them beside it.
-    "canvas-tidy",
+    // C21: a derived chat's section: the chat, two branches and the Views window.
+    "canvas-tiles",
     // C19u: canvas-1 whose chats show the description row: the main chat's empty and being
     // written (main.rs opens its field), one chat has the owner's text, one Claude's.
     "canvas-description",
@@ -255,14 +253,10 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-moved" => canvas_moved(),
         "canvas-section" => canvas_section(None),
         "canvas-section-moved" => canvas_section(Some((100., 80.))),
-        "canvas-nosec" => Scene {
-            sections_hidden: true,
-            ..canvas_section(None)
-        },
         "canvas-push" => canvas_push(None),
         "canvas-push-after" => canvas_push(Some((40., 220.))),
         "canvas-branches" => canvas_branches(),
-        "canvas-tidy" => canvas_tidy(),
+        "canvas-tiles" => canvas_tiles(),
         "splash" => splash(),
         _ => return None,
     };
@@ -393,7 +387,6 @@ fn splash() -> Scene {
         minimap: true,
         sample_data: false,
         focus: false,
-        sections_hidden: false,
         expanded: None,
     }
 }
@@ -629,11 +622,10 @@ fn canvas_moved() -> Scene {
     scene
 }
 
-/// C9: a chat drawn by `derive` as the app draws it: two turns, a branch from its first reply
-/// and a note View made at its last reply, all in the chat's section; chats made 440 x 300 so
-/// the row fits a 1900 px wide shot at zoom 1. `drag` = the chat dragged by its head that far
-/// (canvas px): the carried windows (`canvas::drag::carried`) moved by `shifted` as session
-/// overrides, which derive draws and fits the frame round, as while the drag is held.
+/// C9 / C30: a chat drawn by `derive` as the app draws it: two turns, a branch from its first
+/// reply and a note View made at its last reply, tiled in the chat's section; chats made 440 x 300.
+/// `drag` = the section dragged by its title that far (canvas px) and still held: the layout the
+/// hold puts on (`UiState::section_hold`), which derive draws.
 fn canvas_section(drag: Option<(f32, f32)>) -> Scene {
     use clerse_protocol::{
         Call, Event, Node, NodeContent, NodeStatus, Project, Role, View, ViewKind, ViewState,
@@ -725,22 +717,19 @@ fn canvas_section(drag: Option<(f32, f32)>) -> Scene {
     };
     if let Some((dx, dy)) = drag {
         let d = crate::derive::derive(&m, &ui, NOW);
-        let windows = &d.scene.windows;
-        let start: Vec<_> = crate::canvas::drag::carried(windows, 1, true, |_| None)
-            .into_iter()
-            .filter_map(|id| windows.iter().find(|w| w.id == id))
-            .map(|w| (w.id, (w.rect.x, w.rect.y)))
-            .collect();
-        let (x, y) = start[0].1;
-        ui.win_pos
-            .extend(crate::canvas::drag::shifted(&start, (x + dx, y + dy)));
+        let s = &d.sections[0].layout;
+        ui.section_hold = Some(clerse_protocol::SectionLayout {
+            x: s.x + f64::from(dx),
+            y: s.y + f64::from(dy),
+            ..s.clone()
+        });
     }
     crate::derive::derive(&m, &ui, NOW).scene
 }
 
-/// C10: two derived chats (each with a note View, sized 440 x 260 so both rows fit a shot at
-/// zoom 1), before and after dropping chat 1 onto chat 2 through the real drop + `relax` path
-/// (`canvas::drag::{carried, shifted, with_pushes, save_move}`).
+/// C10 / C31: two derived chats (each with a note View, sized 440 x 260 so both sections fit a
+/// shot at zoom 1), before and after dropping chat 1's section onto chat 2's through the real
+/// drop path (`canvas::drag::arrange`: the dropped section stays, the other yields 80 px clear).
 fn canvas_push(drop_delta: Option<(f32, f32)>) -> Scene {
     use clerse_protocol::{
         Call, Event, Node, NodeContent, NodeStatus, Project, Role, View, ViewKind, ViewState,
@@ -818,30 +807,32 @@ fn canvas_push(drop_delta: Option<(f32, f32)>) -> Scene {
         zoom_percent: 100,
         ..Default::default()
     };
+    m.on_response(
+        &Call::CanvasGet { project_id: 1 },
+        Ok(serde_json::json!(clerse_protocol::CanvasLayout::default())),
+    );
     if let Some((dx, dy)) = drop_delta {
         let d = crate::derive::derive(&m, &ui, NOW);
-        let windows = &d.scene.windows;
-        let start: Vec<_> = crate::canvas::drag::carried(windows, 1, true, |_| None)
-            .into_iter()
-            .filter_map(|id| windows.iter().find(|w| w.id == id))
-            .map(|w| (w.id, (w.rect.x, w.rect.y)))
-            .collect();
-        let (x, y) = start[0].1;
-        let to = crate::canvas::drag::shifted(&start, (x + dx, y + dy));
-        let mover = Some(crate::canvas::relax::Mover {
-            section: crate::canvas::layout::chat_section(0),
+        let s = &d.sections[0];
+        let moved = clerse_protocol::SectionLayout {
+            x: s.layout.x + f64::from(dx),
+            y: s.layout.y + f64::from(dy),
+            ..s.layout.clone()
+        };
+        let mover = crate::canvas::relax::Mover {
+            section: s.id,
             dir: Some(crate::canvas::relax::dir_of(dx, dy)),
-        });
-        let to = crate::canvas::drag::with_pushes_in(&m, windows, to, mover, &[]);
-        let _ = crate::canvas::drag::save_move(&mut m, windows, &to, Some("move chat"));
+        };
+        let _ = crate::canvas::drag::arrange(&mut m, &d.sections, moved, mover, "move section");
     }
     crate::derive::derive(&m, &ui, NOW).scene
 }
 
-/// C14: a derived chat (the artifact's Prefilled size, 860 x 833) with three note Views, after
-/// the real Tidy path (`canvas::tidy::{tidy, save}`) tiled them beside it: one column of three
-/// 273 px squares 32 px right of the chat, the newest on top.
-fn canvas_tidy() -> Scene {
+/// C21-C25: a derived chat with two branches from its first reply and two note Views made at its
+/// last reply: one section, the chat a whole column, then the branches and the Views window in a
+/// row. Its saved section stands at (-360, 100), so the whole of it shows in a 2600 x 1200 shot at
+/// zoom 1.
+fn canvas_tiles() -> Scene {
     use clerse_protocol::{
         Call, Event, Node, NodeContent, NodeStatus, Project, Role, View, ViewKind, ViewState,
         ViewTab,
@@ -867,14 +858,39 @@ fn canvas_tidy() -> Scene {
             1,
             None,
             Role::User,
-            "Make pending permission requests time out and deny.",
+            "Make the permission timeout a setting.",
         ),
         node(
             2,
             Some(1),
             Role::Assistant,
-            "Two changes: a timeout field in PermissionSettings, clamped to a sane range, and \
-             the daemon denies the request when the timer fires.",
+            "A timeout field in PermissionSettings, clamped to a sane range.",
+        ),
+        node(3, Some(2), Role::User, "Deny when the timer fires."),
+        node(
+            4,
+            Some(3),
+            Role::Assistant,
+            "Done: the daemon denies on timeout.",
+        ),
+        node(5, Some(2), Role::User, "Try a table keyed by tool instead."),
+        node(
+            6,
+            Some(5),
+            Role::Assistant,
+            "Bash 30 s, Edit 120 s, the rest the default.",
+        ),
+        node(
+            7,
+            Some(2),
+            Role::User,
+            "What happens to a request on restart?",
+        ),
+        node(
+            8,
+            Some(7),
+            Role::Assistant,
+            "It is lost: I would deny on restart.",
         ),
     ];
     let mut m = crate::state::Model::new("/w");
@@ -891,29 +907,25 @@ fn canvas_tidy() -> Scene {
         &Call::NodeList { project_id: 1 },
         Ok(serde_json::json!(nodes)),
     );
+    let size = (440., 520.);
+    let saved = clerse_protocol::CanvasLayout {
+        sections: vec![crate::canvas::section::Home::new(size, true).layout(1, (-360., 100.))],
+        ..Default::default()
+    };
     m.on_response(
         &Call::CanvasGet { project_id: 1 },
-        Ok(serde_json::json!(clerse_protocol::CanvasLayout::default())),
+        Ok(serde_json::json!(saved)),
     );
-    m.select(Some(2));
+    m.select(Some(4));
     for (id, title, text) in [
-        (
-            1,
-            "store.rs",
-            "pub struct Message { id, parent_id, role, created_ms }",
-        ),
+        (1, "Retry idea", "Deny on restart rather than replay."),
         (2, "cargo test", "test result: ok. 12 passed; 0 failed"),
-        (
-            3,
-            "SIGTERM",
-            "Check what Claude Code does on SIGTERM before we persist anything.",
-        ),
     ] {
         m.apply(Event::ViewUpdated {
             view: View {
                 id,
                 project_id: 1,
-                node_id: Some(2),
+                node_id: Some(4),
                 linked_id: None,
                 state: ViewState::Open,
                 tabs: vec![ViewTab {
@@ -932,15 +944,10 @@ fn canvas_tidy() -> Scene {
         });
     }
     let ui = crate::derive::UiState {
-        new_chat_size: Some((860., 833.)),
+        new_chat_size: Some(size),
         zoom_percent: 100,
         ..Default::default()
     };
-    let d = crate::derive::derive(&m, &ui, NOW);
-    let owner = |w| crate::canvas::drag::owner_in(&m, &d.win_of_node, w);
-    let has_spot = |w| crate::canvas::drag::has_spot_in(&m, w);
-    let t = crate::canvas::tidy::tidy(&d.scene, 1, owner, has_spot).expect("a chat to tidy");
-    let _ = crate::canvas::tidy::save(&mut m, &d.scene.windows, &t);
     crate::derive::derive(&m, &ui, NOW).scene
 }
 
@@ -1431,6 +1438,7 @@ fn sec(id: SectionId, label: &str, count: Option<u32>, rect: Rect) -> Section {
         dot: Dot::None,
         label_inset: 0.0,
         rect,
+        tiled: None,
     }
 }
 
@@ -1488,7 +1496,6 @@ fn scene(crumb: Vec<Crumb>, sections: Vec<Section>, windows: Vec<Win>, links: Ve
         minimap: true,
         sample_data: true,
         focus: false,
-        sections_hidden: false,
         expanded: None,
     }
 }

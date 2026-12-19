@@ -6,16 +6,14 @@
 //! ([`full_screen`]: the canvas between the top crumb and the bottom bar, 8 px sides, in canvas
 //! px at zoom 0.8, round the chat's centre) while the camera glides there (320 ms, ease-out
 //! cubic). Its own rect (`Win::rect`, from the layout) never changes, so layout, C10's push, C9's
-//! carry and the section frame keep using it and nothing else moves (artifact `lay()`). Putting
+//! gestures and the section frame keep using it and nothing else moves (artifact `lay()`). Putting
 //! it back is dropping the full-screen rect and gliding to the remembered camera. Nothing is sent
 //! to the daemon either way: no `canvas.set`, no undo step, and the camera is not saved while a
 //! chat is expanded.
 //!
 //! While expanded (artifact `box.before` guards): Views, View links and the minimap are hidden
 //! (`Scene::is_expanded`, `select::drawn_rects`); its fold control is gone and folding it is
-//! refused with the artifact's line; its head does not move it, a double-click on a handle does
-//! not reset it, Tidy does nothing; a resize drag ends full screen, the dragged size becoming its
-//! own (saved like any resize). The left popups close on expand and do not open; selecting
+//! refused with the artifact's line; its head does not move its section. The left popups close on expand and do not open; selecting
 //! another window (or the window going away) puts it back first. Zoom reset ends it where the
 //! camera goes home. The artifact's bottom-bar rule (`.maxed-view .pzoom`) is never switched on
 //! there (no `maxed-view` class is set), so the bar stays.
@@ -164,8 +162,7 @@ impl Workbench {
         self.sync(cx);
     }
 
-    /// Full screen ends with the camera left where it is (a resize drag kept the size, zoom
-    /// reset sends the camera home): what it was, if anything.
+    /// Full screen ends with the camera left where it is (zoom reset sends the camera home): what it was, if anything.
     pub(crate) fn end_expand(&mut self) -> Option<Expand> {
         let e = self.expanded.take()?;
         self.scene.expanded = None;

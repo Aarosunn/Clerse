@@ -14,7 +14,7 @@ use gpui::{
 
 use crate::app::route::{LinkSpec, Point as RPoint, exits_left, route};
 use crate::canvas::branches::elbow;
-use crate::canvas::scene::{LinkKind, Rect, Scene, WinId};
+use crate::canvas::scene::{LinkKind, Rect, Scene, SectionId, WinId};
 use crate::chat::items::dot_state;
 use crate::chat::stream::Lit;
 use crate::chat::window::{Anchor, Anchors, ThreadWindow};
@@ -281,7 +281,13 @@ pub struct World<'a> {
     pub screen: Rect,
     /// The dot stream's lit dots this frame (empty at rest).
     pub stream: Vec<Lit>,
+    /// A left press on a chat section's title, edge or gutter.
+    pub on_section: SectionPress,
 }
+
+/// What a press on a chat section's title, edge or gutter does (`ui::SectionHit`).
+pub type SectionPress =
+    Rc<dyn Fn(SectionId, ui::SectionHit, &gpui::MouseDownEvent, &mut Window, &mut App)>;
 
 /// Height of a section head above its fill: 17 px label row + 9 px gap.
 const SECTION_HEAD: f32 = 26.;
@@ -349,27 +355,50 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         rects,
         screen,
         stream,
+        on_section,
     } = world;
     let visible = camera.visible(screen);
 
-    let sections = scene.drawn_sections().iter().map(|s| {
-        // The rect is the fill; the label sits above it (17 px head + 9 px gap).
-        let r = Rect {
-            y: s.rect.y - SECTION_HEAD,
-            h: s.rect.h + SECTION_HEAD,
-            ..s.rect
-        };
-        at(r).child(
-            ui::section_with_detail(
-                &s.label,
-                s.count,
-                s.detail.as_deref(),
-                dot_state(s.dot),
-                s.label_inset,
-            )
-            .size_full()
-            .child(ui::section_fill()),
-        )
+    let sections = scene.sections.iter().map(|s| match &s.tiled {
+        // A chat's section: its outline and folder tab, its edges and gutters (canvas::drag).
+        Some(t) => {
+            let gutters = (t.gutters.iter())
+                .map(|g| {
+                    let r = g.rect;
+                    let beside = g.dir == clerse_protocol::SplitDir::Row;
+                    ((r.x - s.rect.x, r.y - s.rect.y, r.w, r.h), beside)
+                })
+                .collect();
+            let (id, on) = (s.id, on_section.clone());
+            at(s.rect)
+                .child(
+                    ui::section_frame(s.label.clone(), t.state, (s.rect.w, s.rect.h))
+                        .gutters(gutters)
+                        .on_down(move |hit, e, w, cx| on(id, hit, e, w, cx)),
+                )
+                .into_any_element()
+        }
+        None => {
+            // The rect is the fill; the label sits above it (17 px head + 9 px gap).
+            let r = Rect {
+                y: s.rect.y - SECTION_HEAD,
+                h: s.rect.h + SECTION_HEAD,
+                ..s.rect
+            };
+            at(r)
+                .child(
+                    ui::section_with_detail(
+                        &s.label,
+                        s.count,
+                        s.detail.as_deref(),
+                        dot_state(s.dot),
+                        s.label_inset,
+                    )
+                    .size_full()
+                    .child(ui::section_fill()),
+                )
+                .into_any_element()
+        }
     });
     let wins = rects
         .iter()

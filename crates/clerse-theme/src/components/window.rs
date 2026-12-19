@@ -10,20 +10,70 @@ use gpui::{
 };
 use std::rc::Rc;
 
+/// How a window's head is drawn: its tab's height and its controls.
+#[derive(Clone, Copy)]
+pub(super) struct HeadLook {
+    tab: f32,
+    pad_left: f32,
+    /// Size of a control's glyph, the room between two, and from the last to the window's edge.
+    glyph: f32,
+    gap: f32,
+    right: f32,
+    /// What the two usual glyphs take of the head, with a little air.
+    keep: f32,
+}
+
+impl HeadLook {
+    /// Selected window: 14 px glyphs, centres 28 apart; other windows 11 px, 21 apart (canvas-1).
+    /// A tile's head is the same selected or not (UX page `.insec .cwin-ctl`).
+    pub(super) fn of(selected: bool, tile: bool) -> Self {
+        match (tile, selected) {
+            (true, _) => HeadLook {
+                tab: TILE_TAB,
+                pad_left: 14.,
+                glyph: 12.,
+                gap: 12.,
+                right: 8.,
+                keep: 44.,
+            },
+            (_, true) => HeadLook {
+                tab: TAB_SELECTED,
+                pad_left: 15.,
+                glyph: 14.,
+                gap: 14.,
+                right: 2.,
+                keep: 58.,
+            },
+            _ => HeadLook {
+                tab: TAB_WINDOW,
+                pad_left: 12.,
+                glyph: 11.,
+                gap: 10.,
+                right: 2.,
+                keep: 44.,
+            },
+        }
+    }
+}
+
 /// Window controls (`-` and the maximise glyph) on the right of the tab row, after `lead` (a
 /// chat's mode pill, artifact `.cwin-ctl`). `fold: false` leaves the `-` out (an expanded window
 /// does not fold, artifact `.cwin.maxed #win-min`).
 pub(super) fn controls(
     lead: Option<AnyElement>,
     height: f32,
-    selected: bool,
+    look: HeadLook,
     id: &Option<ElementId>,
     min: &Option<ClickHandler>,
     max: &Option<ClickHandler>,
     fold: bool,
 ) -> Div {
-    // Selected window: 14 px glyphs, centres 28 apart; other windows 11 px, 21 apart (canvas-1).
-    let (isz, gap) = if selected { (14., 14.) } else { (11., 10.) };
+    let HeadLook {
+        glyph: isz,
+        gap,
+        right,
+        ..
+    } = look;
     let btn = |i: Icon, name: &'static str, h: &Option<ClickHandler>| -> AnyElement {
         let b = div().child(
             icon(i, u(isz), color(TEXT_HINT)).group_hover(name, |s| s.text_color(color(TEXT))),
@@ -46,7 +96,7 @@ pub(super) fn controls(
     div()
         .absolute()
         .top_0()
-        .right(u(2.))
+        .right(u(right))
         .h(u(height))
         .flex()
         .items_center()
@@ -103,6 +153,9 @@ pub struct WindowFrame {
     scroll: Option<(f32, f32)>,
     viewer: bool,
     picked: bool,
+    tile: bool,
+    /// The body's fill, when it is not a chat's.
+    fill: Option<u32>,
     /// In full screen: no fold control, the canvas colour behind the head row, a deep shadow.
     expanded: bool,
     children: Vec<AnyElement>,
@@ -130,6 +183,8 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         scroll: None,
         viewer: false,
         picked: false,
+        tile: false,
+        fill: None,
         expanded: false,
         children: vec![],
     }
@@ -144,6 +199,16 @@ impl WindowFrame {
     /// The selected View (the one clicked last): its tab a step lighter.
     pub fn picked(mut self, on: bool) -> Self {
         self.picked = on;
+        self
+    }
+    /// A window tiled in a section: a low tab stretched up to the controls.
+    pub fn tile(mut self, on: bool) -> Self {
+        self.tile = on;
+        self
+    }
+    /// The body's fill instead of a chat's [`WINDOW`] (a token colour).
+    pub fn fill(mut self, c: u32) -> Self {
+        self.fill = Some(c);
         self
     }
     /// A chat window in full screen (artifact `.cwin.maxed`, index.html 416-417): its fold
@@ -238,16 +303,13 @@ impl WindowFrame {
     /// Draw `field` (an inline text field) in place of the title text, `width` design px wide.
     /// Pointer presses in it stop here, so they never start a window drag.
     pub fn title_field(mut self, field: impl IntoElement, width: f32) -> Self {
-        let tsize = if self.selected {
-            TYPE_WINDOW_TITLE
-        } else {
-            TYPE_LABEL
-        };
+        let big = self.selected && !self.tile;
+        let tsize = if big { TYPE_WINDOW_TITLE } else { TYPE_LABEL };
         self.title_field = Some(
             text_w(tsize, TEXT, WEIGHT_SEMIBOLD)
                 .w(u(width))
                 .flex_none()
-                .h(u(if self.selected { 28. } else { 22. }))
+                .h(u(if big { 28. } else { 22. }))
                 .px(u(6.))
                 .mx(u(-6.))
                 .flex()
@@ -321,14 +383,14 @@ pub fn expanded_shadow() -> Vec<gpui::BoxShadow> {
 
 /// What the body's scroll fades blend into: a Viewer's content sits on `VIEWER_SURFACE`
 /// (the window's own fill, `VIEWER_BODY`, is only the margin around it).
-fn scroll_fade_base(viewer: bool) -> u32 {
-    if viewer { VIEWER_SURFACE } else { WINDOW }
+fn scroll_fade_base(viewer: bool, fill: u32) -> u32 {
+    if viewer { VIEWER_SURFACE } else { fill }
 }
 
 /// A window body at canvas zoom `k` (design px per px, the rem size / 16). Its 2 px border is in
 /// design px, so it thins with the zoom like the artifact's (`.cwin-body { border: 2px }` inside
 /// the zoomed world): at 60% it is 1.2 px, not a fixed 2 px.
-pub(super) fn window_body(selected: bool, viewer: bool, k: f32) -> Div {
+pub(super) fn window_body(selected: bool, fill: u32, k: f32) -> Div {
     let mut d = div();
     d.style().border_widths = gpui::EdgesRefinement {
         top: Some(u(WINDOW_BORDER).into()),
@@ -339,7 +401,7 @@ pub(super) fn window_body(selected: bool, viewer: bool, k: f32) -> Div {
     d.relative()
         .shadow(body_shadow(k))
         .flex_1()
-        .bg(color(if viewer { VIEWER_BODY } else { WINDOW }))
+        .bg(color(fill))
         .border_color(color(if selected {
             SELECTED_BODY_BORDER
         } else {
@@ -354,29 +416,29 @@ pub(super) fn window_body(selected: bool, viewer: bool, k: f32) -> Div {
 impl RenderOnce for WindowFrame {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let k = f32::from(window.rem_size()) / 16.;
-        let (th, pad) = if self.selected {
-            (TAB_SELECTED, 15.)
-        } else {
-            (TAB_WINDOW, 12.)
-        };
+        let look = HeadLook::of(self.selected, self.tile);
+        let th = look.tab;
+        // A tile's label is the same size selected or not.
+        let big = self.selected && !self.tile;
         // A chat that waits for the user lights its whole frame, not just the pill.
         let waiting = self.pill == Some(Pill::Waiting);
         let tab = folder_tab(th, self.selected)
             .waiting(waiting)
             .viewer(self.viewer)
             .picked(self.picked)
-            .pad_left(pad)
-            .gap(if self.selected { 9. } else { 7. });
-        let tsize = if self.selected {
-            TYPE_WINDOW_TITLE
-        } else {
-            TYPE_LABEL
-        };
+            .tile(self.tile)
+            .pad_left(look.pad_left)
+            .gap(if big { 9. } else { 7. });
+        let tsize = if big { TYPE_WINDOW_TITLE } else { TYPE_LABEL };
+        let mut label = title_text(tsize, &self.title);
+        if self.tile {
+            label = label.font_weight(WEIGHT_BOLD);
+        }
         let title = match (self.title_field, self.id.is_some(), &self.on_title_dbl) {
             (Some(f), _, _) => f,
             (None, true, Some(h)) => {
                 let h = h.clone();
-                title_text(tsize, &self.title)
+                label
                     .id("win-title")
                     .debug_selector(|| "win-title".to_string())
                     .on_click(move |e, w, cx| {
@@ -389,22 +451,21 @@ impl RenderOnce for WindowFrame {
             }
             _ => {
                 let sel = format!("tab-title-{}", self.title);
-                title_text(tsize, &self.title)
-                    .debug_selector(move || sel.clone())
-                    .into_any_element()
+                label.debug_selector(move || sel.clone()).into_any_element()
             }
         };
         let tab = tab
             .children(tab_label_with(
-                self.selected,
+                big,
                 self.lead,
                 title,
                 self.meta.as_ref().map(|m| m.as_ref()),
                 self.pill,
             ))
-            .children(self.time.as_ref().map(|t| tab_time(self.selected, t)));
-        let fade = color(scroll_fade_base(self.viewer));
-        let body = window_body(self.selected, self.viewer, k)
+            .children(self.time.as_ref().map(|t| tab_time(big, t)));
+        let fill = (self.fill).unwrap_or(if self.viewer { VIEWER_BODY } else { WINDOW });
+        let fade = color(scroll_fade_base(self.viewer, fill));
+        let body = window_body(self.selected, fill, k)
             .mt(u(th))
             .child(div().size_full().children(self.children))
             .child(shapes::scroll_fade(FadeEdge::Top, u(14.), fade).rounded_tr(u(WINDOW_RADIUS)))
@@ -423,9 +484,9 @@ impl RenderOnce for WindowFrame {
             .mode_pill
             .clone()
             .filter(|_| self.show_controls && self.id.is_some());
-        let pill_w = pill.as_ref().map_or(0., |(p, _)| {
-            mode_pill_width(&p.label) + if self.selected { 14. } else { 10. }
-        });
+        let pill_w = pill
+            .as_ref()
+            .map_or(0., |(p, _)| mode_pill_width(&p.label) + look.gap);
         let lead = pill.map(|(p, on)| {
             mode_pill(
                 format!("win-mode-{}", self.id.clone().unwrap_or("frame".into())),
@@ -440,7 +501,7 @@ impl RenderOnce for WindowFrame {
             controls(
                 lead,
                 th,
-                self.selected,
+                look,
                 &self.id,
                 &self.on_min,
                 &self.on_max,
@@ -448,7 +509,7 @@ impl RenderOnce for WindowFrame {
             )
         });
         let close = self.on_close.clone().filter(|_| self.id.is_some());
-        let isz = if self.selected { 14. } else { 11. };
+        let isz = look.glyph;
         let link = self.on_link.clone().filter(|_| self.id.is_some());
         let ctl = match (ctl, &link) {
             (Some(c), Some((on, click, hover))) => {
@@ -502,13 +563,8 @@ impl RenderOnce for WindowFrame {
         let head = tab_slot(
             clickable_tab(div().child(tab), &self.id, &self.on_tab, drags),
             // The two control glyphs and their gap, plus a little air.
-            if !self.show_controls {
-                0.
-            } else if self.selected {
-                58.
-            } else {
-                44.
-            } + pill_w
+            if !self.show_controls { 0. } else { look.keep }
+                + pill_w
                 + if close.is_some() && self.show_controls {
                     WIN_CLOSE_SLOT
                 } else {
@@ -519,6 +575,7 @@ impl RenderOnce for WindowFrame {
                 } else {
                     0.
                 },
+            self.tile,
         );
         // The slot spans from the left edge to the controls: the whole free head is the drag zone.
         let head = match self.on_head_down.clone().filter(|_| drags) {
@@ -560,8 +617,8 @@ mod tests {
 
     #[test]
     fn a_viewers_scroll_fades_blend_into_its_content_surface() {
-        assert_eq!(scroll_fade_base(true), VIEWER_SURFACE);
-        assert_eq!(scroll_fade_base(false), WINDOW);
+        assert_eq!(scroll_fade_base(true, VIEWER_BODY), VIEWER_SURFACE);
+        assert_eq!(scroll_fade_base(false, BRANCH_WINDOW), BRANCH_WINDOW);
     }
 
     /// Artifact `.cwin-body` (index.html 368, measured in Chromium 2026-12-11): border 2 px,
@@ -571,7 +628,7 @@ mod tests {
     #[test]
     fn window_body_geometry_zooms_like_the_artifact() {
         use gpui::{AbsoluteLength, Styled};
-        let mut body = window_body(false, false, 0.6);
+        let mut body = window_body(false, WINDOW, 0.6);
         let w = body.style().border_widths.clone();
         for side in [w.top, w.right, w.bottom, w.left] {
             assert_eq!(

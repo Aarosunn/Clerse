@@ -112,7 +112,7 @@ fn both_in_view(wb: &Entity<Workbench>, cx: &mut VisualTestContext, a: WinId, b:
                 .expect("drawn")
                 .rect;
             let pan = (cam.pan.x, cam.pan.y);
-            let d = reveal(r, pan, cam.zoom, c, t.scene.minimap, t.scene.focus);
+            let d = reveal(r, pan, cam.zoom, c, t.scene.minimap);
             assert_eq!(d, (0., 0.), "window {id} at {r:?}, pan {pan:?}");
         }
     });

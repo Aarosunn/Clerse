@@ -14,14 +14,7 @@ const MARGIN: f32 = 16.;
 /// canvas `c`, below the crumb popout and above the bottom bar and the minimap where they overlap
 /// it horizontally (at their fitted sizes, `fit::popouts`; `minimap` = asked for). (0, 0) when it
 /// already is. A rect too big for that shows its top-left.
-pub fn reveal(
-    r: Rect,
-    pan: (f32, f32),
-    zoom: f32,
-    c: Rect,
-    minimap: bool,
-    focus: bool,
-) -> (f32, f32) {
+pub fn reveal(r: Rect, pan: (f32, f32), zoom: f32, c: Rect, minimap: bool) -> (f32, f32) {
     // Move [a, b] into [lo, hi]; the low end wins when it cannot fit.
     let fit = |a: f32, b: f32, lo: f32, hi: f32| {
         if a < lo {
@@ -41,7 +34,7 @@ pub fn reveal(
     } else {
         MapAsk::Folded
     };
-    let p = popouts(c, focus, map);
+    let p = popouts(c, map);
     let mut top = c.y + MARGIN;
     if under(popout_start(c, p.crumb_len), p.crumb_len) {
         top = c.y + CRUMB_DEPTH + MARGIN;
@@ -58,38 +51,7 @@ pub fn reveal(
     (dx, fit(y0, y1, top, bottom))
 }
 
-/// Pan step that shows windows `a` and `b` together (a new branch and the window it forks from,
-/// a new View and the selected window) when their union fits the canvas's clear part; else the
-/// step for `alone` (one of them). Placement is not changed, only the camera.
-#[allow(clippy::too_many_arguments)]
-pub fn reveal_pair(
-    a: Rect,
-    b: Rect,
-    alone: Rect,
-    pan: (f32, f32),
-    zoom: f32,
-    c: Rect,
-    minimap: bool,
-    focus: bool,
-) -> (f32, f32) {
-    let (dx, dy) = reveal(
-        crate::canvas::select::union(a, b),
-        pan,
-        zoom,
-        c,
-        minimap,
-        focus,
-    );
-    let moved = (pan.0 + dx, pan.1 + dy);
-    let shown = |r| reveal(r, moved, zoom, c, minimap, focus) == (0., 0.);
-    if shown(a) && shown(b) {
-        (dx, dy)
-    } else {
-        reveal(alone, pan, zoom, c, minimap, focus)
-    }
-}
-
-/// The box the camera fits round a chat's section (artifact `fitChat`, and `C.tidy`): 16 px at
+/// The box the camera fits round a chat's section (UX page `camFit` after a tile comes or goes): 16 px at
 /// the sides and below, 40 px above for its frame's title.
 pub fn chat_fit_box(section: Rect) -> Rect {
     Rect {
@@ -192,7 +154,6 @@ impl Follow {
         zoom: f32,
         c: Rect,
         minimap: bool,
-        focus: bool,
     ) -> Option<((f32, f32), f32)> {
         let (start, start_zoom) = (pan, zoom);
         let (mut pan, mut zoom) = (pan, zoom);
@@ -216,7 +177,7 @@ impl Follow {
         // Half a px of slack: a window revealed to the edge must still count as in view after
         // float rounding at a zoom like 0.9, or the camera stops following it as it grows.
         let in_view = |r: Rect| {
-            let (dx, dy) = reveal(r, pan, zoom, c, minimap, focus);
+            let (dx, dy) = reveal(r, pan, zoom, c, minimap);
             dx.abs() < 0.5 && dy.abs() < 0.5
         };
         let reveal_now = if self.key != Some(key) {
@@ -229,7 +190,7 @@ impl Follow {
         self.key = Some(key);
         self.rect = Some(t.rect);
         if reveal_now {
-            let (dx, dy) = reveal(t.rect, pan, zoom, c, minimap, focus);
+            let (dx, dy) = reveal(t.rect, pan, zoom, c, minimap);
             pan = (pan.0 + dx, pan.1 + dy);
             moved |= (dx, dy) != (0., 0.);
         }
@@ -388,7 +349,7 @@ mod tests {
         let mut f = Follow::default();
         let c = C;
         let saved = Some(((10., 20.), 0.5));
-        f.step(target(1, MAIN), (0., 0.), 1., c, false, false);
+        f.step(target(1, MAIN), (0., 0.), 1., c, false);
         assert_eq!(f.restore(None), None, "not loaded yet");
         assert_eq!(f.restore(Some(saved)), saved);
         assert!(!f.fitted);
@@ -396,9 +357,9 @@ mod tests {
         // Another project, then this one again: it comes back again.
         let mut t = target(1, MAIN);
         t.project = Some(2);
-        f.step(t, (0., 0.), 1., c, false, false);
+        f.step(t, (0., 0.), 1., c, false);
         assert_eq!(f.restore(Some(None)), None, "nothing saved: the fit stays");
-        f.step(target(1, MAIN), (0., 0.), 1., c, false, false);
+        f.step(target(1, MAIN), (0., 0.), 1., c, false);
         assert_eq!(f.restore(Some(saved)), saved);
     }
 
@@ -479,7 +440,7 @@ mod tests {
 
     #[test]
     fn reveal_moves_only_what_is_out_of_view() {
-        assert_eq!(reveal(MAIN, (0., 0.), 1., C, true, false), (0., 0.));
+        assert_eq!(reveal(MAIN, (0., 0.), 1., C, true), (0., 0.));
         // A window below the viewport, right of the bottom bar and under the minimap: its
         // bottom lands above the map.
         let low = Rect {
@@ -488,57 +449,21 @@ mod tests {
             w: 420.,
             h: 300.,
         };
-        let (dx, dy) = reveal(low, (0., 0.), 1., C, true, false);
+        let (dx, dy) = reveal(low, (0., 0.), 1., C, true);
         assert_eq!(dx, 0.);
         assert_eq!(900. + 300. + dy, C.y + C.h - MAP_H - MARGIN);
         // The map folded: its "Map +" tab still takes the corner, so the bottom lands above it.
-        let (_, dy) = reveal(low, (0., 0.), 1., C, false, false);
+        let (_, dy) = reveal(low, (0., 0.), 1., C, false);
         assert_eq!(900. + 300. + dy, C.y + C.h - MAP_TAB_H - MARGIN);
         // Clear of the tab, only the canvas edge counts.
-        let (_, dy) = reveal(Rect { w: 300., ..low }, (0., 0.), 1., C, false, false);
+        let (_, dy) = reveal(Rect { w: 300., ..low }, (0., 0.), 1., C, false);
         assert_eq!(900. + 300. + dy, C.y + C.h - MARGIN);
         // One reaching under the bottom bar stops above the bar.
-        let (_, dy) = reveal(Rect { x: 960., ..low }, (0., 0.), 1., C, false, false);
+        let (_, dy) = reveal(Rect { x: 960., ..low }, (0., 0.), 1., C, false);
         assert_eq!(900. + 300. + dy, C.y + C.h - BAR_DEPTH - MARGIN);
         // Above the viewport and under the crumb: down to just below the crumb.
-        let (_, dy) = reveal(MAIN, (0., -400.), 1., C, true, false);
+        let (_, dy) = reveal(MAIN, (0., -400.), 1., C, true);
         assert_eq!(124. - 400. + dy, C.y + CRUMB_DEPTH + MARGIN);
-    }
-
-    #[test]
-    fn a_pair_is_shown_together_when_it_fits_else_one_alone() {
-        // A View at the top right of the chat's row, the camera panned so the View is off
-        // screen: the union fits, both come into view.
-        let view = Rect {
-            x: 1300.,
-            y: 124.,
-            w: 400.,
-            h: 300.,
-        };
-        let pan = (100., 0.);
-        assert_ne!(
-            reveal(view, pan, 1., C, false, false),
-            (0., 0.),
-            "off screen at first"
-        );
-        let (dx, dy) = reveal_pair(MAIN, view, view, pan, 1., C, false, false);
-        let shown = |r| reveal(r, (pan.0 + dx, pan.1 + dy), 1., C, false, false) == (0., 0.);
-        assert!(shown(MAIN) && shown(view), "{dx} {dy}");
-        // A branch below the chat's bottom edge: together they are too tall; the branch alone.
-        let branch = Rect {
-            x: 382.,
-            y: 870.,
-            w: 511.,
-            h: 400.,
-        };
-        assert_eq!(
-            reveal_pair(MAIN, branch, branch, (0., 0.), 1., C, false, false),
-            reveal(branch, (0., 0.), 1., C, false, false)
-        );
-        // Zoomed out, they fit again.
-        let (dx, dy) = reveal_pair(MAIN, branch, branch, (0., 0.), 0.5, C, false, false);
-        let shown = |r| reveal(r, (dx, dy), 0.5, C, false, false) == (0., 0.);
-        assert!(shown(MAIN) && shown(branch));
     }
 
     fn target(node: NodeId, rect: Rect) -> Target {
@@ -562,24 +487,19 @@ mod tests {
             h: 220.,
         };
         // Selected: already in view, no move.
-        assert_eq!(f.step(target(5, r), (0., 0.), 1., C, true, false), None);
+        assert_eq!(f.step(target(5, r), (0., 0.), 1., C, true), None);
         // It grows past the bottom bar while in view: the camera keeps it shown.
         let taller = Rect { h: 400., ..r };
-        let (pan, _) = f
-            .step(target(5, taller), (0., 0.), 1., C, true, false)
-            .unwrap();
-        assert_eq!(reveal(taller, pan, 1., C, true, false), (0., 0.));
+        let (pan, _) = f.step(target(5, taller), (0., 0.), 1., C, true).unwrap();
+        assert_eq!(reveal(taller, pan, 1., C, true), (0., 0.));
         // The user pans away; it grows again: the camera stays where the user put it.
         let away = (pan.0, pan.1 + 900.);
         let taller2 = Rect { h: 420., ..r };
-        assert_eq!(f.step(target(5, taller2), away, 1., C, true, false), None);
+        assert_eq!(f.step(target(5, taller2), away, 1., C, true), None);
         // Nothing changed: nothing moves.
-        assert_eq!(f.step(target(5, taller2), away, 1., C, true, false), None);
+        assert_eq!(f.step(target(5, taller2), away, 1., C, true), None);
         // A new selection (j/k) brings it back.
-        assert!(
-            f.step(target(6, taller2), away, 1., C, true, false)
-                .is_some()
-        );
+        assert!(f.step(target(6, taller2), away, 1., C, true).is_some());
     }
 
     #[test]
@@ -591,19 +511,19 @@ mod tests {
             w: 588.,
             h: 220.,
         };
-        assert_eq!(f.step(target(5, r), (0., 0.), 1., C, true, false), None);
+        assert_eq!(f.step(target(5, r), (0., 0.), 1., C, true), None);
         // The press selected another window and the drag left it past the bottom bar.
         let low = Rect { y: 900., ..r };
         let mut untracked = f.clone();
         assert!(
             untracked
-                .step(target(6, low), (0., 0.), 1., C, true, false)
+                .step(target(6, low), (0., 0.), 1., C, true)
                 .is_some(),
             "followed without the hold"
         );
         f.track(target(6, low));
         assert_eq!(
-            f.step(target(6, low), (0., 0.), 1., C, true, false),
+            f.step(target(6, low), (0., 0.), 1., C, true),
             None,
             "released: the camera stays where it was"
         );
@@ -614,20 +534,20 @@ mod tests {
         let small = crate::canvas::fit::canvas_rect(1000., 640.);
         let mut f = Follow::default();
         let (pan, zoom) = f
-            .step(target(5, MAIN), (300., 300.), 1., small, true, false)
+            .step(target(5, MAIN), (300., 300.), 1., small, true)
             .unwrap();
         assert!(f.fitted);
         assert!(zoom < 1.);
-        assert_eq!(reveal(MAIN, pan, zoom, small, true, false), (0., 0.));
+        assert_eq!(reveal(MAIN, pan, zoom, small, true), (0., 0.));
         // Same project, the user zoomed back to 1: left alone.
-        assert_eq!(f.step(target(5, MAIN), pan, 1., small, true, false), None);
+        assert_eq!(f.step(target(5, MAIN), pan, 1., small, true), None);
         assert!(!f.fitted);
         // Another project: fitted again.
         let other = Target {
             project: Some(2),
             ..target(5, MAIN)
         };
-        assert!(f.step(other, (0., 0.), 1., small, true, false).is_some());
+        assert!(f.step(other, (0., 0.), 1., small, true).is_some());
         assert!(f.fitted);
     }
 
@@ -640,13 +560,13 @@ mod tests {
             fresh: true,
             ..target(0, MAIN)
         };
-        let (pan, zoom) = f.step(t, (0., 0.), 0.5, C, true, false).unwrap();
+        let (pan, zoom) = f.step(t, (0., 0.), 0.5, C, true).unwrap();
         assert_eq!(zoom, ZOOM_HOME);
         let k = ZOOM_HOME;
         assert!((pan.0 + (MAIN.x + MAIN.w / 2.) * k - (C.x + C.w / 2.)).abs() < 1e-3);
         assert!((pan.1 + MAIN.y * k - (C.y + HOME_TOP * k)).abs() < 1e-3);
         // Panned by hand afterwards: not centred again.
-        assert_eq!(f.step(t, (pan.0 - 300., pan.1), 1., C, true, false), None);
+        assert_eq!(f.step(t, (pan.0 - 300., pan.1), 1., C, true), None);
     }
 
     #[test]
@@ -677,7 +597,7 @@ mod tests {
             h: 220.,
         };
         let (mut pan, z) = ((0., 0.), ZOOM_HOME);
-        if let Some((p, _)) = f.step(target(5, r), pan, z, C, true, false) {
+        if let Some((p, _)) = f.step(target(5, r), pan, z, C, true) {
             pan = p;
         }
         for i in 1..6 {
@@ -685,10 +605,10 @@ mod tests {
                 h: r.h + 80. * i as f32,
                 ..r
             };
-            if let Some((p, _)) = f.step(target(5, g), pan, z, C, true, false) {
+            if let Some((p, _)) = f.step(target(5, g), pan, z, C, true) {
                 pan = p;
             }
-            assert!(reveal(g, pan, z, C, true, false).1.abs() < 0.5, "step {i}");
+            assert!(reveal(g, pan, z, C, true).1.abs() < 0.5, "step {i}");
         }
     }
 }

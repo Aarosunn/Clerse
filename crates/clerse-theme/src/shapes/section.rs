@@ -1,0 +1,150 @@
+//! Curved outlines of the section view (UX page `drawSect`, `fitTab`): a section's box and its
+//! folder tab as one line, and the stretched tab of a tile. Both end their tab in the same long
+//! tail. Pure geometry in design px from the shape's top-left corner; painting scales it.
+
+use super::*;
+use crate::tokens::{SECTION_RADIUS, SECTION_TAB};
+use gpui::{Bounds, Hsla, PathBuilder, Pixels, Window, point, px};
+
+/// One piece of a [`CurvePath`]; the last point is where it ends.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Curve {
+    Line(P),
+    Quad(P, P),
+    Cubic(P, P, P),
+}
+
+/// A closed path of lines and Bézier curves.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CurvePath {
+    pub start: P,
+    pub curves: Vec<Curve>,
+}
+
+/// The one line round a section `w` x `h` and its folder tab, [`SECTION_TAB`] tall above the
+/// box: out of the top-left corner, the tab `tab_w` wide with its tail sloping into the top edge.
+pub fn section_outline(w: f32, h: f32, tab_w: f32) -> CurvePath {
+    let (r, t) = (SECTION_RADIUS, -SECTION_TAB);
+    let p = |x: f32, y: f32| point(x, y);
+    CurvePath {
+        start: p(0., h - r),
+        curves: vec![
+            Curve::Line(p(0., t + 6.)),
+            Curve::Quad(p(0., t), p(6., t)),
+            Curve::Line(p(tab_w - 60., t)),
+            Curve::Cubic(
+                p(tab_w - 46., t),
+                p(tab_w - 41., t + 7.),
+                p(tab_w - 36., t + 16.),
+            ),
+            // The tail's second half mirrors the first through its middle.
+            Curve::Cubic(
+                p(tab_w - 31., t + 25.),
+                p(tab_w - 24., 0.),
+                p(tab_w - 8., 0.),
+            ),
+            Curve::Line(p(w - r, 0.)),
+            Curve::Quad(p(w, 0.), p(w, r)),
+            Curve::Line(p(w, h - r)),
+            Curve::Quad(p(w, h), p(w - r, h)),
+            Curve::Line(p(r, h)),
+            Curve::Quad(p(0., h), p(0., h - r)),
+        ],
+    }
+}
+
+/// A tile's tab `w` x `h`, stretched up to the window's controls: its tail keeps its length
+/// whatever the width. It reaches `cover` px further down, over the body's top border.
+pub fn tile_tab_outline(w: f32, h: f32, cover: f32) -> CurvePath {
+    let p = |x: f32, y: f32| point(x, y);
+    CurvePath {
+        start: p(0., h + cover),
+        curves: vec![
+            Curve::Line(p(0., 6.)),
+            Curve::Quad(p(0., 0.), p(6., 0.)),
+            Curve::Line(p(w - 64., 0.)),
+            Curve::Cubic(p(w - 49., 0.), p(w - 44., h * 0.21), p(w - 39., h / 2.)),
+            Curve::Cubic(p(w - 34., h * 0.79), p(w - 27., h), p(w - 10., h)),
+            Curve::Line(p(w - 10., h + cover)),
+        ],
+    }
+}
+
+impl CurvePath {
+    fn path(&self, mut b: PathBuilder, at: Point<Pixels>, k: f32) -> Option<gpui::Path<Pixels>> {
+        let q = |p: P| at + point(px(p.x * k), px(p.y * k));
+        b.move_to(q(self.start));
+        for c in &self.curves {
+            match *c {
+                Curve::Line(to) => b.line_to(q(to)),
+                Curve::Quad(c, to) => b.curve_to(q(to), q(c)),
+                Curve::Cubic(a, c, to) => b.cubic_bezier_to(q(to), q(a), q(c)),
+            }
+        }
+        b.close();
+        b.build().ok()
+    }
+}
+
+/// Paint `shape` from the top-left of `bounds`, `k` px per design px: filled, then its line.
+pub fn paint_curves(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    shape: &CurvePath,
+    k: f32,
+    fill: Hsla,
+    line: Option<(f32, Hsla)>,
+) {
+    if let Some(p) = shape.path(PathBuilder::fill(), bounds.origin, k) {
+        window.paint_path(p, fill);
+    }
+    if let Some((w, c)) = line {
+        let pen = PathBuilder::stroke(hairline(px(w * k)));
+        if let Some(p) = shape.path(pen, bounds.origin, k) {
+            window.paint_path(p, c);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// UX page `drawSect` for a section 600 x 400 with a 200 px tab.
+    #[test]
+    fn a_sections_outline_is_the_pages_path() {
+        let o = section_outline(600., 400., 200.);
+        let ends: Vec<(f32, f32)> = (o.curves.iter())
+            .map(|c| match *c {
+                Curve::Line(p) | Curve::Quad(_, p) | Curve::Cubic(_, _, p) => (p.x, p.y),
+            })
+            .collect();
+        assert_eq!((o.start.x, o.start.y), (0., 378.));
+        assert_eq!(
+            ends,
+            [
+                (0., -26.),
+                (6., -32.),
+                (140., -32.),
+                (164., -16.),
+                (192., 0.),
+                (578., 0.),
+                (600., 22.),
+                (600., 378.),
+                (578., 400.),
+                (22., 400.),
+                (0., 378.),
+            ]
+        );
+    }
+
+    /// The tail takes the same room in a narrow and a wide tile.
+    #[test]
+    fn a_tiles_tab_keeps_its_tail() {
+        for w in [200., 900.] {
+            let o = tile_tab_outline(w, 26., 2.);
+            assert_eq!(o.curves[2], Curve::Line(point(w - 64., 0.)));
+            assert_eq!(o.curves[5], Curve::Line(point(w - 10., 28.)));
+        }
+    }
+}

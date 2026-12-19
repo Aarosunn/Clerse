@@ -232,6 +232,8 @@ pub struct ThreadWindow {
     pub closed: Vec<WinId>,
     /// In full screen (C12): the rect it is drawn at instead of its own (`Win::rect`).
     pub expanded: Option<crate::canvas::scene::Rect>,
+    /// Tiled in its chat's section (`WinView::tile`).
+    pub tile: bool,
     /// Status line on the full composer's mode row (live mode): text, is-error.
     pub status: Option<(String, bool)>,
     /// UI-only composer state (model label, open popover); full composer only.
@@ -343,6 +345,10 @@ impl ThreadWindow {
             self.expanded = v.expanded;
             changed = true;
         }
+        if self.tile != v.tile {
+            self.tile = v.tile;
+            changed = true;
+        }
         if (self.selected, self.cursor) != (selected, cursor) {
             (self.selected, self.cursor) = (selected, cursor);
             changed = true;
@@ -440,6 +446,7 @@ impl ThreadWindow {
             stack_back: vec![],
             closed: vec![],
             expanded: None,
+            tile: false,
             status: None,
             composer_ui: None,
             turn_times: vec![],

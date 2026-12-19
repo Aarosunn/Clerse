@@ -2,8 +2,8 @@
 //! surface, `ctrl-r` redoes it. An entry is data: the daemon calls that take the action back and
 //! the ones that do it again (soft deletes and their restores, `chat.canvas`), or, for a canvas
 //! move, the placements it changed ([`Placements`]): those are applied onto the layout as it is
-//! when `u` / `ctrl-r` comes, so placements saved since by steps that are not undoable (a resize,
-//! a new branch's or View's first spot, the camera) survive. Ids survive a soft delete, so an entry
+//! when `u` / `ctrl-r` comes, so what was saved since by steps that are not undoable (a push, a
+//! new View's first spot, the camera) survives. Ids survive a soft delete, so an entry
 //! stays valid after any number of undo / redo rounds. Pure: the model sends what `undo` / `redo`
 //! hand back.
 //!
@@ -16,7 +16,9 @@
 //! ([`Undo::tokens_for`]): an equal call that carries no entry (a camera or resize save) has no
 //! token, so it can never take an entry's place.
 
-use clerse_protocol::{Call, CanvasLayout, ProjectId, WindowKind, WindowPlacement};
+use clerse_protocol::{
+    Call, CanvasLayout, NodeId, ProjectId, SectionLayout, WindowKind, WindowPlacement,
+};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 /// Where an action happened. The canvas has one stack per workspace (each has its own canvas).
@@ -95,114 +97,144 @@ impl Local {
     }
 }
 
-/// What a canvas move changed in a workspace's layout: each placement it touched, before and
-/// after (`None`: the window had no placement, it sat at its derived spot). The camera is never
-/// part of it.
+/// What a canvas move changed in a workspace's layout: each placement and section it touched,
+/// before and after (`None`: there was none, the window or section stood at its derived spot).
+/// The camera is never part of it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Placements {
     pub project_id: ProjectId,
-    changes: Vec<Change>,
+    windows: Vec<Change<(WindowKind, i64), WindowPlacement>>,
+    sections: Vec<Change<NodeId, SectionLayout>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-struct Change {
-    kind: WindowKind,
-    id: i64,
-    before: Option<WindowPlacement>,
-    after: Option<WindowPlacement>,
-    /// Where a window with no placement `before` was drawn (its derived spot then), if known:
-    /// the undo puts it back there when it has been resized since, so the resize is kept.
-    origin: Option<(f64, f64)>,
+struct Change<K, T> {
+    key: K,
+    before: Option<T>,
+    after: Option<T>,
+}
+
+/// What differs between lists `before` and `after`, by `key`.
+fn changes<K: PartialEq, T: PartialEq + Clone>(
+    before: &[T],
+    after: &[T],
+    key: impl Fn(&T) -> K,
+) -> Vec<Change<K, T>> {
+    let find = |l: &[T], k: &K| l.iter().find(|t| key(t) == *k).cloned();
+    let mut out: Vec<Change<K, T>> = vec![];
+    for t in before.iter().chain(after) {
+        let k = key(t);
+        if out.iter().any(|c| c.key == k) {
+            continue;
+        }
+        let (b, a) = (find(before, &k), find(after, &k));
+        if b != a {
+            out.push(Change {
+                key: k,
+                before: b,
+                after: a,
+            });
+        }
+    }
+    out
+}
+
+/// Take `cs` back (`back`) or do them again on `list`: one that has none on the target side goes,
+/// one that is not there comes whole, and for the rest `merge(now, from, to)` sets only what the
+/// step changed.
+fn apply_changes<K: PartialEq, T: Clone>(
+    list: &mut Vec<T>,
+    cs: &[Change<K, T>],
+    back: bool,
+    key: impl Fn(&T) -> K,
+    merge: impl Fn(&T, &T, &T) -> T,
+) {
+    for c in cs {
+        let (from, to) = if back {
+            (&c.after, &c.before)
+        } else {
+            (&c.before, &c.after)
+        };
+        let i = list.iter().position(|t| key(t) == c.key);
+        match (i, to) {
+            (Some(i), None) => {
+                list.remove(i);
+            }
+            (Some(i), Some(t)) => {
+                list[i] = (from.as_ref()).map_or_else(|| t.clone(), |f| merge(&list[i], f, t));
+            }
+            (None, Some(t)) => list.push(t.clone()),
+            (None, None) => {}
+        }
+    }
+}
+
+/// `to` where the step changed it (`from` differs), else `now`.
+fn pick<V: PartialEq + Clone>(now: &V, from: &V, to: &V) -> V {
+    if from == to { now } else { to }.clone()
+}
+
+fn merge_window(n: &WindowPlacement, f: &WindowPlacement, t: &WindowPlacement) -> WindowPlacement {
+    WindowPlacement {
+        x: pick(&n.x, &f.x, &t.x),
+        y: pick(&n.y, &f.y, &t.y),
+        w: pick(&n.w, &f.w, &t.w),
+        h: pick(&n.h, &f.h, &t.h),
+        ..*n
+    }
+}
+
+/// A section's sizes and split tree only make sense together, so they go as one.
+fn merge_section(n: &SectionLayout, f: &SectionLayout, t: &SectionLayout) -> SectionLayout {
+    let tiling = |s: &SectionLayout| (s.w, s.h, s.chat_w, s.tree.clone(), s.away.clone());
+    let cards = |s: &SectionLayout| (s.views_tree.clone(), s.views_away.clone());
+    let (w, h, chat_w, tree, away) = pick(&tiling(n), &tiling(f), &tiling(t));
+    let (views_tree, views_away) = pick(&cards(n), &cards(f), &cards(t));
+    SectionLayout {
+        root: n.root,
+        x: pick(&n.x, &f.x, &t.x),
+        y: pick(&n.y, &f.y, &t.y),
+        w,
+        h,
+        chat_w,
+        tree,
+        away,
+        flipped: pick(&n.flipped, &f.flipped, &t.flipped),
+        folded: pick(&n.folded, &f.folded, &t.folded),
+        views_open: pick(&n.views_open, &f.views_open, &t.views_open),
+        views_folded: pick(&n.views_folded, &f.views_folded, &t.views_folded),
+        views_name: pick(&n.views_name, &f.views_name, &t.views_name),
+        views_tree,
+        views_away,
+    }
 }
 
 impl Placements {
-    /// The placements that differ between layouts `before` and `after`. `drawn(kind, id)`: where
-    /// a window was drawn before the step ([`Change::origin`]; only asked for windows that had
-    /// no placement).
-    pub fn between(
-        project_id: ProjectId,
-        before: &CanvasLayout,
-        after: &CanvasLayout,
-        drawn: impl Fn(WindowKind, i64) -> Option<(f64, f64)>,
-    ) -> Self {
-        let find = |l: &CanvasLayout, kind, id| {
-            (l.windows.iter())
-                .find(|p| p.kind == kind && p.id == id)
-                .copied()
-        };
-        let mut changes: Vec<Change> = vec![];
-        for p in before.windows.iter().chain(&after.windows) {
-            if changes.iter().any(|c| c.kind == p.kind && c.id == p.id) {
-                continue;
-            }
-            let (b, a) = (find(before, p.kind, p.id), find(after, p.kind, p.id));
-            if b != a {
-                changes.push(Change {
-                    kind: p.kind,
-                    id: p.id,
-                    before: b,
-                    after: a,
-                    origin: b.map_or_else(|| drawn(p.kind, p.id), |_| None),
-                });
-            }
-        }
+    /// The placements and sections that differ between layouts `before` and `after`.
+    pub fn between(project_id: ProjectId, before: &CanvasLayout, after: &CanvasLayout) -> Self {
         Placements {
             project_id,
-            changes,
+            windows: changes(&before.windows, &after.windows, |p| (p.kind, p.id)),
+            sections: changes(&before.sections, &after.sections, |s| s.root),
         }
     }
 
-    /// `now` with this step taken back (`back`) or done again. Per placement, only what the step
-    /// changed is set (a move's x / y; a tile's size too) and the rest is kept as `now` has it: a
-    /// window moved and then resized keeps its new size when the move is undone. A placement the
-    /// step made is removed by its undo, one it removed comes back whole. A window that had no
-    /// placement counts as placed where it was drawn ([`Change::origin`]) with no size of its own:
-    /// its undo removes the placement again unless a resize since gave it a size, which it keeps
-    /// there. Everything else in `now`, the camera included, stays.
+    /// `now` with this step taken back (`back`) or done again. Only what the step changed is set
+    /// (a move's x / y; a tiling's sizes and shares) and the rest is kept as `now` has it: a
+    /// section moved and then resized keeps its new size when the move is undone. A placement
+    /// the step made is removed by its undo, one it removed comes back whole. Everything else in
+    /// `now`, the camera included, stays.
     pub fn applied(&self, now: &CanvasLayout, back: bool) -> CanvasLayout {
         let mut out = now.clone();
-        for c in &self.changes {
-            let unplaced = c.origin.map(|(x, y)| WindowPlacement {
-                kind: c.kind,
-                id: c.id,
-                x,
-                y,
-                w: 0.,
-                h: 0.,
-            });
-            let before = c.before.or(unplaced);
-            let (from, to) = if back {
-                (c.after, before)
-            } else {
-                (before, c.after)
-            };
-            let i = (out.windows.iter()).position(|p| p.kind == c.kind && p.id == c.id);
-            let at = i.map(|i| out.windows[i]);
-            let put = match (at, from, to) {
-                (_, _, None) => None,
-                (Some(n), Some(f), Some(t)) => {
-                    let pick = |n: f64, f: f64, t: f64| if f != t { t } else { n };
-                    Some(WindowPlacement {
-                        x: pick(n.x, f.x, t.x),
-                        y: pick(n.y, f.y, t.y),
-                        w: pick(n.w, f.w, t.w),
-                        h: pick(n.h, f.h, t.h),
-                        ..n
-                    })
-                }
-                (_, _, Some(t)) => Some(t),
-            };
-            // Back where it sat unplaced, with no size of its own: it follows its derived spot.
-            let put = put.filter(|p| !(back && c.before.is_none() && Some(*p) == unplaced));
-            match (i, put) {
-                (Some(i), Some(p)) => out.windows[i] = p,
-                (Some(i), None) => {
-                    out.windows.remove(i);
-                }
-                (None, Some(p)) => out.windows.push(p),
-                (None, None) => {}
-            }
-        }
+        let (windows, sections) = (&mut out.windows, &mut out.sections);
+        apply_changes(
+            windows,
+            &self.windows,
+            back,
+            |p| (p.kind, p.id),
+            merge_window,
+        );
+        apply_changes(sections, &self.sections, back, |s| s.root, merge_section);
         out
     }
 }

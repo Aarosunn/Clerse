@@ -20,10 +20,12 @@ use std::collections::HashMap;
 use std::hash::Hash;
 
 use clerse_protocol::{
-    AwayTile, NodeId, SectionLayout, SectionTile, SplitDir, TileSide, TileSplit, TileTree,
+    AwayTile, CanvasLayout, NodeId, SectionLayout, SectionTile, SplitDir, TileSide, TileSplit,
+    TileTree,
 };
 
-use crate::canvas::scene::Rect;
+use crate::canvas::relax::{self, ChatSection, Mover};
+use crate::canvas::scene::{Rect, SectionId, WinId};
 
 /// Between tiles (`TG`), and between the tiles and the section's edges (`TPAD`).
 pub const GAP: f64 = 14.;
@@ -684,6 +686,93 @@ pub fn drag_edges(s: &SectionLayout, open: &Open, (dx, dy): (f64, f64)) -> Secti
 fn settled_width(s: &mut SectionLayout, beside: f64) {
     let inner = s.w - 2. * PAD;
     s.chat_w = s.chat_w.clamp(CHAT_MIN_W.min(inner), inner - beside);
+}
+
+// ---------------------------------------------------------------- the canvas's sections
+
+/// A chat's section as drawn: what gestures start from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Drawn {
+    pub id: SectionId,
+    /// The settled layout (its `root` is the chat; 0: the empty project's "New chat").
+    pub layout: SectionLayout,
+    pub home: Home,
+    pub open: Open,
+    /// Windows of all the chat's drawn Views, the ones standing free too.
+    pub views: Vec<WinId>,
+}
+
+impl Drawn {
+    pub fn frame(&self) -> Rect {
+        frame(&self.layout)
+    }
+
+    /// The tiles open in it, whatever their order.
+    pub fn same_tiles(&self, other: &Drawn) -> bool {
+        let set = |d: &Drawn| -> std::collections::HashSet<SectionTile> {
+            d.open.tiles(&d.layout).into_iter().collect()
+        };
+        set(self) == set(other)
+    }
+}
+
+/// The box of section `now` when its tiles are not the ones it had in `was` (a tile came or
+/// went: UX page `refit`), so the camera can fit it; `None` when they are the same, or its chat
+/// was not drawn before.
+pub fn refitted(was: &[Drawn], now: &Drawn) -> Option<Rect> {
+    let before = was.iter().find(|w| w.layout.root == now.layout.root)?;
+    (!before.same_tiles(now)).then(|| now.frame())
+}
+
+/// A section's box.
+pub fn frame(s: &SectionLayout) -> Rect {
+    Rect {
+        x: s.x as f32,
+        y: s.y as f32,
+        w: s.w as f32,
+        h: s.h as f32,
+    }
+}
+
+/// The sections of `all` that must move so no two boxes are closer than `relax::GAP`, at their
+/// new places, when `changed` is how one of them is now. `mover` never yields.
+pub fn pushed(
+    all: &[Drawn],
+    changed: Option<&SectionLayout>,
+    mover: Option<Mover>,
+) -> Vec<SectionLayout> {
+    let now = |d: &Drawn| match changed {
+        Some(c) if c.root == d.layout.root => c.clone(),
+        _ => d.layout.clone(),
+    };
+    let boxes: Vec<ChatSection> = (all.iter())
+        .map(|d| ChatSection {
+            id: d.id,
+            rects: vec![frame(&now(d))],
+        })
+        .collect();
+    let deltas = relax::relax(&boxes, mover);
+    (all.iter())
+        .filter_map(|d| {
+            let &(dx, dy) = deltas.get(&d.id)?;
+            let mut s = now(d);
+            s.x += f64::from(dx);
+            s.y += f64::from(dy);
+            Some(s)
+        })
+        .collect()
+}
+
+/// `layout` with sections `new` stored, each in the place of the one its chat had.
+pub fn store(layout: &CanvasLayout, new: &[SectionLayout]) -> CanvasLayout {
+    let mut out = layout.clone();
+    for s in new {
+        match out.sections.iter_mut().find(|o| o.root == s.root) {
+            Some(o) => *o = s.clone(),
+            None => out.sections.push(s.clone()),
+        }
+    }
+    out
 }
 
 #[cfg(test)]

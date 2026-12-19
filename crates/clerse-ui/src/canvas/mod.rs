@@ -15,7 +15,7 @@ pub mod resize;
 pub mod scene;
 pub mod section;
 pub mod select;
-pub mod tidy;
+pub mod views_column;
 
 mod arrange;
 mod chats;

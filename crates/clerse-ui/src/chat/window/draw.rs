@@ -165,6 +165,7 @@ impl ThreadWindow {
         let mut frame = ui::window_frame(self.selected, w.title.clone())
             .id(("frame", id as usize))
             .expanded(self.expanded.is_some())
+            .tile(self.tile)
             .on_minimize(self.emit_click(WinEvent::Park(id)))
             .on_maximize(self.emit_click(arrows))
             // A double click on the tab = z (the first click already selected the window).
@@ -271,16 +272,15 @@ impl ThreadWindow {
         } else {
             self.with_tab_strip(body)
         };
-        // Resize handles over the frame (their strips reach 5 px past the edges): a chat's below
-        // the head, a View's over all of it. A press starts a resize, a double-click resets.
+        // A free View's resize handles over its frame (their strips reach 5 px past the edges). A
+        // press starts a resize, a double-click resets. Tiles have none: their section's edges and
+        // gutters size them.
         let handles = crate::canvas::resize::resizable(w).then(|| {
             let on = self.on_event.clone();
-            let (spec, below_head) = crate::canvas::resize::handle_spec(w);
             ui::resize_handles(
-                spec,
+                &ui::HandleSpec::VIEW,
                 rect.w,
                 rect.h,
-                below_head.then_some(tab_h * w.scale),
                 move |zone, e, w, cx| {
                     on(WinEvent::Select(id), w, cx);
                     if e.click_count == 2 {

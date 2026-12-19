@@ -1,23 +1,21 @@
-//! The workspace's saved canvas (V010-SPEC 1, 3): window moves and Tidy are saved to the
-//! daemon (`canvas.set`) as undoable actions; the camera is saved a moment after it comes to
-//! rest and put back when the workspace opens. Impls on the workbench.
+//! The workspace's saved canvas (V010-SPEC 1, 3): a free window's drop is saved to the daemon
+//! (`canvas.set`) as an undoable action (sections: `canvas::drag`); the camera is saved a moment
+//! after it comes to rest and put back when the workspace opens. Impls on the workbench.
 
-use std::collections::HashMap;
 use std::time::Duration;
 
-use clerse_protocol::CanvasLayout;
 use gpui::Context;
 
 use crate::app::workbench::{Source, Workbench};
-use crate::canvas::relax::{Dir, Mover};
-use crate::canvas::scene::{Rect, WinId};
-use crate::canvas::{drag, layout, placement};
+use crate::canvas::placement;
+use crate::canvas::scene::Rect;
 
 /// How long the camera has to rest before it is saved.
 const CAMERA_SAVE_MS: u64 = 1000;
 
 impl Workbench {
-    /// A window drag ended: its spot becomes a saved placement (`u` puts the layout back).
+    /// A window drag ended: its spot becomes a saved placement (`u` puts the layout back). A View
+    /// dropped with its centre on its own chat's section goes back into it instead.
     pub(crate) fn commit_drag(&mut self) {
         let Some((id, _)) = self.win_drag else {
             return;
@@ -32,90 +30,22 @@ impl Workbench {
         let Some((x, y)) = l.ui.win_pos.remove(&id) else {
             return; // a click, not a drag
         };
-        let saved = l.model.layout.clone().unwrap_or_default();
-        // A tiled window keeps its tile size; anything else keeps its derived size (0).
-        let (w, h) = placement::find(&saved, id).map_or((0., 0.), |p| (p.w as f32, p.h as f32));
-        let rects = HashMap::from([(id, Rect { x, y, w, h })]);
-        let nodes = &l.model.nodes;
-        let is_root = |w: WinId| {
-            nodes
-                .iter()
-                .any(|n| n.id as WinId == w && n.parent_id.is_none())
-        };
-        let layout = placement::place(&saved, &self.scene.windows, &rects, is_root);
-        let calls = l.model.set_layout(layout, Some("move window"));
-        l.send_all(calls);
         l.dirty = true;
-    }
-
-    /// A branch this client just made shows (`Model::unplaced_branch`): its spot (derived at its
-    /// parent's corner, `canvas::branches`) is saved at once, and whatever was there yields, as
-    /// after a drop of it (artifact `makeBwin`: the new branch is the mover). No undo step: the
-    /// artifact's new branch is not one either. Once saved it is not placed again.
-    pub(crate) fn place_new_branch(&mut self) {
-        let Source::Live(l) = &mut self.source else {
+        let (Some(saved), Some(w)) = (
+            &l.model.layout,
+            self.scene.windows.iter().find(|w| w.id == id),
+        ) else {
             return;
         };
-        let Some(id) = l.model.unplaced_branch.map(|b| b as WinId) else {
-            return;
-        };
-        // Not before the saved canvas loaded and the window is drawn (it stays pending till
-        // then), and only once: a saved spot is kept.
-        let Some(saved) = &l.model.layout else {
-            return;
-        };
-        let Some(w) = self.scene.windows.iter().find(|w| w.id == id) else {
-            return;
-        };
-        l.model.unplaced_branch = None;
-        if placement::find(saved, id).is_some() {
-            return;
-        }
-        let mover = w
-            .section
-            .filter(|&s| s >= layout::MAIN)
-            .map(|section| Mover {
-                section,
-                dir: Some(Dir::Down),
-            });
-        let to = vec![(id, (w.rect.x, w.rect.y))];
-        let to = drag::with_pushes_in(&l.model, &self.scene.windows, to, mover, &[id]);
-        let calls = drag::save_move(&mut l.model, &self.scene.windows, &to, None);
-        l.send_all(calls);
-    }
-
-    /// After Tidy or a zoom reset: the saved placements become exactly what it set (its tiles,
-    /// or none). One undo step; nothing is sent when nothing changed.
-    pub(crate) fn save_positions(&mut self, label: &str) {
-        let Source::Live(l) = &mut self.source else {
-            return;
-        };
-        let rects: HashMap<WinId, Rect> =
-            l.ui.win_pos
-                .iter()
-                .map(|(id, &(x, y))| {
-                    let (w, h) = l.ui.win_size.get(id).copied().unwrap_or((0., 0.));
-                    (*id, Rect { x, y, w, h })
-                })
-                .collect();
-        let saved = l.model.layout.clone().unwrap_or_default();
-        let fresh = CanvasLayout {
-            sections: vec![],
-            camera: saved.camera,
-            windows: vec![],
-        };
-        let nodes = &l.model.nodes;
-        let is_root = |w: WinId| {
-            nodes
-                .iter()
-                .any(|n| n.id as WinId == w && n.parent_id.is_none())
-        };
-        let layout = placement::place(&fresh, &self.scene.windows, &rects, is_root);
-        l.ui.win_pos.clear();
-        l.ui.win_size.clear();
-        l.dirty = true;
-        if layout.windows != saved.windows {
-            let calls = l.model.set_layout(layout, Some(label));
+        let home = (l.sections.iter().find(|s| s.views.contains(&id))).map(|s| s.frame());
+        let (cx, cy) = (x + w.rect.w / 2., y + w.rect.h / 2.);
+        let back =
+            home.is_some_and(|f| (f.x..f.x + f.w).contains(&cx) && (f.y..f.y + f.h).contains(&cy));
+        // It keeps the size it was given; one never resized keeps its derived size (0).
+        let (w, h) = placement::find(saved, id).map_or((0., 0.), |p| (p.w as f32, p.h as f32));
+        let layout = placement::place_free(saved, id, (!back).then_some(Rect { x, y, w, h }));
+        if layout != *saved {
+            let calls = l.model.set_layout(layout, Some("move window"));
             l.send_all(calls);
         }
     }

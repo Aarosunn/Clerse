@@ -31,21 +31,16 @@ pub struct Scene {
     pub sample_data: bool,
     /// Focus stage: the bottom bar shows "Focus z" lit; windows marked `dimmed` recede.
     pub focus: bool,
-    /// The bottom bar's Section button switched the chat frames off: they are neither drawn nor
-    /// hit. Windows, lines and every gesture on them are unchanged.
-    pub sections_hidden: bool,
     /// The chat window in full screen (C12), and the rect it fills; `None` on the plain canvas.
     pub expanded: Option<Expanded>,
 }
 
 impl Scene {
-    /// The frames to draw and to hit: none while the Section button has them hidden.
-    pub fn drawn_sections(&self) -> &[Section] {
-        if self.sections_hidden {
-            &[]
-        } else {
-            &self.sections
-        }
+    /// Window `w` is a chat or branch tiled in its chat's section.
+    pub fn tiled(&self, w: &Win) -> bool {
+        w.kind == WinKind::Thread
+            && !w.folded
+            && (self.sections.iter()).any(|s| Some(s.id) == w.section && s.tiled.is_some())
     }
 
     /// A chat window is in full screen: Views, View links and the minimap are hidden, the left
@@ -99,6 +94,16 @@ pub struct Section {
     /// Extra x offset of the label from the section's left edge (lanes leave room for the gutter lines).
     pub label_inset: f32,
     pub rect: Rect,
+    /// A chat's section, drawn with its folder tab; `None`: a plain labelled fill.
+    pub tiled: Option<Tiled>,
+}
+
+/// What a chat's section shows besides its windows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tiled {
+    pub state: clerse_theme::components::SectionState,
+    /// The room between its tiles, each a handle.
+    pub gutters: Vec<crate::canvas::section::Gutter>,
 }
 
 /// Canvas-space rectangle (fixtures: CSS px of a 1600x1000 screen).

@@ -1,6 +1,8 @@
 //! Chats, views and asides: undo/redo, delete/close/reopen, layout, collection, plans, btw.
 
 use super::*;
+use crate::canvas::section;
+use clerse_protocol::SectionLayout;
 
 impl Model {
     /// The surface `u` / `ctrl-r` act on: the Hub while it shows, else this workspace's canvas.
@@ -203,32 +205,11 @@ impl Model {
         }]
     }
 
-    /// Save the canvas layout (the caller debounces: after a move or Tidy, not per frame). It
-    /// shows at once. With `label` it is undoable: `u` puts back the placements it changed, and
-    /// only those ([`Placements`]). Nothing before the saved layout has loaded: a save then would
-    /// hold only the caller's windows and wipe every stored placement and the camera.
+    /// Save the canvas layout (the caller debounces: after a move, not per frame). It shows at
+    /// once. With `label` it is undoable: `u` puts back the placements and sections it changed,
+    /// and only those ([`Placements`]). Nothing before the saved layout has loaded: a save then
+    /// would hold only the caller's windows and wipe every stored placement and the camera.
     pub fn set_layout(&mut self, layout: CanvasLayout, label: Option<&str>) -> Vec<Call> {
-        self.save_layout(layout, label, |_, _| None)
-    }
-
-    /// [`Model::set_layout`] for an undoable move: `drawn(kind, id)` is where a window was drawn
-    /// before it, so the undo of a window's first placement can keep a resize made since
-    /// ([`Placements::applied`]).
-    pub fn set_layout_moved(
-        &mut self,
-        layout: CanvasLayout,
-        label: &str,
-        drawn: impl Fn(clerse_protocol::WindowKind, i64) -> Option<(f64, f64)>,
-    ) -> Vec<Call> {
-        self.save_layout(layout, Some(label), drawn)
-    }
-
-    fn save_layout(
-        &mut self,
-        layout: CanvasLayout,
-        label: Option<&str>,
-        drawn: impl Fn(clerse_protocol::WindowKind, i64) -> Option<(f64, f64)>,
-    ) -> Vec<Call> {
         let Some(project_id) = self.project else {
             return vec![];
         };
@@ -236,12 +217,38 @@ impl Model {
             self.layout = None;
             return vec![];
         };
-        let placements = Placements::between(project_id, &before, &layout, drawn);
+        let placements = Placements::between(project_id, &before, &layout);
         let set = vec![Call::CanvasSet { project_id, layout }];
         match label {
             Some(l) => self.act_placements(l, placements, set),
             None => set,
         }
+    }
+
+    /// Store sections `new`, in one undo step with `label`. `drawn`: every section as it is
+    /// drawn, so the undo of a section's first arrangement puts it back where it stood. Nothing
+    /// (no call, no step) when none changed, or before the saved layout has loaded.
+    pub fn arrange(
+        &mut self,
+        drawn: &[SectionLayout],
+        new: &[SectionLayout],
+        label: Option<&str>,
+    ) -> Vec<Call> {
+        let Some(saved) = &self.layout else {
+            return vec![];
+        };
+        let unsaved: Vec<SectionLayout> = (drawn.iter())
+            .filter(|d| new.iter().any(|n| n.root == d.root))
+            .filter(|d| saved.sections.iter().all(|s| s.root != d.root))
+            .cloned()
+            .collect();
+        let before = section::store(saved, &unsaved);
+        let after = section::store(&before, new);
+        if after == before {
+            return vec![];
+        }
+        self.layout = Some(before);
+        self.set_layout(after, label)
     }
 
     /// [`Model::act`] for a canvas move: `p` is what it changed, `set` its `canvas.set`.

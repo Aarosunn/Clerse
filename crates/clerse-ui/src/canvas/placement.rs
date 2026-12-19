@@ -1,21 +1,20 @@
 //! A workspace's saved canvas (V010-SPEC 1): window placements and the camera, as the daemon
 //! stores them (`canvas.get` / `canvas.set`, `CanvasLayout`). Pure: no gpui.
 //!
-//! Derive draws every window where the row layout puts it, then [`apply`] moves the ones with a
-//! stored placement. A placement with `w` or `h` of 0 keeps the derived size (a dragged window:
-//! a chat or branch keeps the size it was made with, `UiState::chat_size`); Tidy's tiles store
-//! their size.
-//! Ids: a chat's root node (`chat`), a branch's head node (`branch`), a View's id (`view`; its
-//! window id is `viewer::view_win`). Run 6 saved Viewer window ids (bit 62) as `view` ids: they
-//! match no View window and are skipped like any unknown id. Pinned files are not saved.
-
-use std::collections::HashMap;
+//! Derive draws a chat, its branches and its Views as its section lays them out
+//! (`canvas::section`, `CanvasLayout::sections`); a [`WindowPlacement`] is a window that stands
+//! free: a View the owner put somewhere, or a branch while its chat is parked. [`apply`] moves
+//! those. A size of 0 keeps the derived one. A `chat` placement is a canvas saved before there were
+//! sections: the chat's section starts there (`derive`).
+//! Ids: a branch's head node (`branch`), a View's id (`view`; its window id is
+//! `viewer::view_win`). Run 6 saved Viewer window ids (bit 62) as `view` ids: they match no View
+//! window and are skipped like any unknown id. Pinned files are not saved.
 
 use clerse_protocol::{CanvasLayout, WindowKind, WindowPlacement};
 
-use crate::canvas::scene::{Rect, Win, WinId, WinKind};
+use crate::canvas::scene::{Rect, Win, WinId};
 
-/// Move windows that have a stored placement; ids that are not on the canvas are skipped.
+/// Move the free windows (in no section) that have a stored placement; other ids are skipped.
 pub fn apply(layout: &CanvasLayout, windows: &mut [Win]) {
     for p in &layout.windows {
         if p.kind == WindowKind::Unknown {
@@ -28,7 +27,7 @@ pub fn apply(layout: &CanvasLayout, windows: &mut [Win]) {
         if p.kind == WindowKind::View && crate::viewer::view_of_win(id) != Some(p.id) {
             continue; // not a View id (an old Viewer window id)
         }
-        let Some(w) = windows.iter_mut().find(|w| w.id == id) else {
+        let Some(w) = (windows.iter_mut()).find(|w| w.id == id && w.section.is_none()) else {
             continue;
         };
         (w.rect.x, w.rect.y) = (p.x as f32, p.y as f32);
@@ -47,36 +46,23 @@ pub fn find(layout: &CanvasLayout, id: WinId) -> Option<&WindowPlacement> {
     })
 }
 
-/// `layout` with these windows placed at `rects` (a size of 0 keeps the derived one): replaces
-/// their old placements. `is_root(id)`: a thread window that is a chat (else a branch).
-pub fn place(
-    layout: &CanvasLayout,
-    windows: &[Win],
-    rects: &HashMap<WinId, Rect>,
-    is_root: impl Fn(WinId) -> bool,
-) -> CanvasLayout {
+/// `layout` with window `id` (a View, or a branch of a parked chat) standing free at `rect` (a size
+/// of 0 keeps the derived one), or with no place of its own (`None`).
+pub fn place_free(layout: &CanvasLayout, id: WinId, rect: Option<Rect>) -> CanvasLayout {
+    let (kind, id) = match crate::viewer::view_of_win(id) {
+        Some(v) => (WindowKind::View, v),
+        None => (WindowKind::Branch, id as i64),
+    };
     let mut out = layout.clone();
-    for w in windows {
-        let Some(r) = rects.get(&w.id) else {
-            continue;
-        };
-        let (kind, id) = match (w.kind, crate::viewer::view_of_win(w.id)) {
-            (WinKind::Thread, _) if is_root(w.id) => (WindowKind::Chat, w.id as i64),
-            (WinKind::Thread, _) => (WindowKind::Branch, w.id as i64),
-            (_, Some(v)) => (WindowKind::View, v),
-            _ => continue, // a pinned file: not saved
-        };
-        out.windows
-            .retain(|p| (p.kind == WindowKind::View) != (kind == WindowKind::View) || p.id != id);
-        out.windows.push(WindowPlacement {
-            kind,
-            id,
-            x: r.x as f64,
-            y: r.y as f64,
-            w: r.w as f64,
-            h: r.h as f64,
-        });
-    }
+    (out.windows).retain(|p| p.kind != kind || p.id != id);
+    out.windows.extend(rect.map(|r| WindowPlacement {
+        kind,
+        id,
+        x: f64::from(r.x),
+        y: f64::from(r.y),
+        w: f64::from(r.w),
+        h: f64::from(r.h),
+    }));
     out
 }
 

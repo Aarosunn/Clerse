@@ -55,6 +55,17 @@ pub const WINDOW: u32 = 0x221E1D;
 pub const WINDOW_RAISED: u32 = 0x2C2725;
 /// Very subtle greyish-red fill behind grouped windows: rgba(168,128,116,.042).
 pub const SECTION_FILL_A: u32 = 0xA880740B;
+/// A chat's section (UX page `.psection`): its box (`rgba(47,34,30,.22)`), its line (brick,
+/// [`BRICK`], while something in it waits), its title and its dot (live: [`AGENT_DOT_LIVE`],
+/// done: [`HISTORY_TAG`]), and the bar a hovered gutter shows.
+pub const SECTION_BOX_A: u32 = 0x2F221E38;
+pub const SECTION_LINE: u32 = 0x6B554C;
+pub const SECTION_TITLE: u32 = 0xECEBE7;
+pub const SECTION_DOT_IDLE: u32 = 0x57554F;
+pub const SECTION_DOT_WAITING: u32 = 0xD8A657;
+pub const GUTTER_BAR: u32 = 0x7A655B;
+/// A branch tiled in a section is a shade off its chat's [`WINDOW`].
+pub const BRANCH_WINDOW: u32 = 0x221D1C;
 /// Menu top bar and sidebar.
 pub const MENU_APP: u32 = 0x151110;
 /// Menu main pane and side pane.
@@ -298,6 +309,11 @@ pub const TAB_SELECTED: f32 = 50.0;
 pub const TAB_WINDOW: f32 = 31.0;
 /// The tab of a window tiled in a section (`.insec .ctab`).
 pub const TILE_TAB: f32 = 26.0;
+/// A section: its folder tab's height, its corner radius, its line and its title.
+pub const SECTION_TAB: f32 = 32.0;
+pub const SECTION_RADIUS: f32 = 22.0;
+pub const SECTION_LINE_WIDTH: f32 = 1.5;
+pub const TYPE_SECTION: f32 = 13.5;
 pub const TAB_STACK: f32 = 34.0;
 pub const STACK_STEP: f32 = 38.0;
 /// Prose line height, relative to the text size.
