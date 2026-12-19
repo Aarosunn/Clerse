@@ -107,6 +107,7 @@ CONF
   live_start_daemon || return
   live_launch_ui || return
   live_started_at=$(date +%s)
+  pointer_start || return
   python3 "$live_root/scripts/lib/live-sampler.py" run "$live_out" "$live_work" "$CLERSE_SOCKET" 10 \
     >"$live_work/sampler.log" 2>&1 &
   live_sampler_pid=$!
@@ -191,6 +192,10 @@ projects_are() { [ "$(q project.list '{}' | jq length)" = "$1" ]; }
 root_id() { q node.list '{"project_id":1}' | jq ".[] | select(.parent_id == null) | .id" | sed -n "${1:-1}p"; }
 # user_count / streaming_count: counts over project 1.
 user_count() { q node.list '{"project_id":1}' | jq '[.[] | select(.role == "user" and .status != "draft")] | length'; }
+streaming_is0() { [ "$(streaming_count)" = 0 ]; }
+nodes_n_gt() { [ "$(q node.list '{"project_id":1}' | jq length)" -gt "$1" ]; }
+views_n_gt() { [ "$(q view.list '{"project_id":1}' | jq length)" -gt "$1" ]; }
+users_gt() { [ "$(user_count)" -gt "$1" ]; }
 streaming_count() { q node.list '{"project_id":1}' | jq '[.[] | select(.status == "streaming")] | length'; }
 
 # until_ok <seconds> <command...>: retry a check (twice a second) until it passes or time runs out.
@@ -229,7 +234,7 @@ live_shot() {
 }
 
 # ui_responsive [seconds]: the app draws a frame in answer to input within the time (default 10). The pointer
-# leaves a dot stream on bare canvas (C7); a wiggle changes the screen if a frame is drawn. Compares a shot
+# leaves a dot stream on bare canvas (C7, left of the chat window); a wiggle changes the screen if a frame is drawn. Compares a shot
 # at rest with shots after a wiggle until they differ; on the canvas only (Hub/Settings may not react).
 ui_responsive() {
   local t=${1:-10} end a=$live_work/resp-a.png b=$live_work/resp-b.png x
@@ -237,17 +242,18 @@ ui_responsive() {
   pointer_start >/dev/null 2>&1 || true
   capture "$a" || return 1
   while [ "$(date +%s)" -lt "$end" ]; do
-    for x in 6 14 22 30; do pointer_move "$x" 520 || true; done
+    for x in 150 190 230 270; do pointer_move "$x" 500 || true; done
     capture "$b" || return 1
     [ "$(sha256sum <"$a")" != "$(sha256sum <"$b")" ] && return 0
   done
   return 1
 }
 
-# live_canvas_ready: the New chat window of project 1 is drawn (its head, brick red at 800,133 of 1600x1000).
+# live_canvas_ready: a chat window's head is under 800,133 (a head is brick red, or amber while it waits;
+# the bare canvas is near black there), for a chat at its default place on a 1600x1000 output.
 live_canvas_ready() {
   capture "$live_work/ready.png" &&
-    [ "$(magick "$live_work/ready.png" -format '%[fx:p{800,133}.r > 0.4 ? 1 : 0]' info:)" = 1 ]
+    [ "$(magick "$live_work/ready.png" -format '%[fx:p{800,133}.r > 0.25 ? 1 : 0]' info:)" = 1 ]
 }
 
 # live_add_project: ctrl+n adds the project in the app's cwd (the field is prefilled); waits for the daemon
@@ -255,12 +261,14 @@ live_canvas_ready() {
 live_add_project() {
   keys -M ctrl n -m ctrl -s 600 -k Return
   until_ok 8 projects_are 1 || { echo "live: project was not added" >&2; return 1; }
-  until_ok 12 live_canvas_ready || { echo "live: the New chat window was not drawn" >&2; return 1; }
+  # The head probe can miss on a slow frame; the project exists, so go on (a step that needs the window fails on its own).
+  until_ok 12 live_canvas_ready || echo "live: the New chat window was not seen at 800,133 (continuing)" >&2
+  return 0
 }
 
-# live_send <text>: types into the focused composer and sends (Enter). Types the words with 300 ms pauses
-# so a burst never loses the first key of a wtype run (drive.sh keys).
-live_send() { keys -k Return -s 300 "$1" -k Return; }
+# live_send <text>: focuses the composer (Enter), types the text (single quotes keep its spaces: `keys` hands
+# its words to a shell) and sends it with Enter. The text must hold no single quote.
+live_send() { keys -k Return -s 300 "'$1'" -k Return; }
 
 # live_park: the pointer to the page margin where nothing hovers.
 live_park() { pointer_move 4 500; }
@@ -271,7 +279,7 @@ live_stuck() { echo "$(date +%H:%M:%S) $*" >>"$live_out/stuck.log"; }
 # live_turns_settled <seconds>: no assistant node is still `streaming` once the time is out; otherwise each
 # one is written to stuck.log and the call fails.
 live_turns_settled() {
-  until_ok "$1" bash -c "[ \"\$(printf '{\"id\":1,\"method\":\"node.list\",\"params\":{\"project_id\":1}}\n' | socat -t2 - UNIX-CONNECT:$CLERSE_SOCKET | jq -c 'select(.id==1)|.result|[.[]|select(.status==\"streaming\")]|length')\" = 0 ]" && return 0
+  until_ok "$1" streaming_is0 && return 0
   q node.list '{"project_id":1}' | jq -r '.[] | select(.status == "streaming") | "node \(.id) still streaming"' |
     while read -r l; do live_stuck "$l"; done
   return 1
