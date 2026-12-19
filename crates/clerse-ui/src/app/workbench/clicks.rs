@@ -408,6 +408,13 @@ impl Workbench {
             return;
         }
         let selected = self.scene.selected;
+        // The selection can outlive its window (its section folded): nothing to fold there.
+        if let Toggle::Park(win) = &what
+            && let Some(w) = (*win).or(selected)
+            && !self.scene.windows.iter().any(|x| x.id == w)
+        {
+            return;
+        }
         if let Toggle::Park(win) = &what
             && self.fold_refused((*win).or(selected))
         {

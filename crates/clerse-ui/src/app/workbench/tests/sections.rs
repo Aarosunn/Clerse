@@ -504,3 +504,27 @@ fn the_views_tab_dragged_onto_the_chat_lands_first_beside_it(cx: &mut TestAppCon
         assert_eq!(next.map(|e| e.label.as_str()), Some("move a tile"));
     });
 }
+
+/// With its section folded, a branch tile is not on screen: `p` must neither dock it nor park it.
+#[gpui::test]
+fn p_on_a_branch_of_a_folded_section_does_nothing(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    with_branches(&wb, cx, &[3]);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.select(Some(3));
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let dash = bounds(cx, "section-fold").center();
+    drag(cx, dash, point(px(0.), px(0.)));
+    sent(&wb, cx);
+    cx.simulate_keystrokes("p");
+    cx.run_until_parked();
+    let calls = sent(&wb, cx);
+    assert!(calls.is_empty(), "{calls:?}");
+    wb.read_with(cx, |t, _| {
+        assert!(t.live_ref().unwrap().ui.parked.is_empty());
+    });
+}
