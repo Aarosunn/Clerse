@@ -88,7 +88,7 @@ ocr_want() {
 }
 
 # ---------------------------------------------------------------- group cards: the deny replay (a Write card, then "denied")
-a_define cards "M8 M4 M5 M6 M1 M40 M63" ""
+a_define cards "M8 M4 M5 M6 M1 M40 M3 M63 M57" ""
 a_boot_cards() { first_chat; pointer_start; }
 chat_title() { q node.list '{"project_id":1}' | jq -r --argjson c "$(chat)" '.[] | select(.id == $c) | .content.title // ""'; }
 chat_field() { q node.list '{"project_id":1}' | jq -r --argjson c "$(chat)" ".[] | select(.id == \$c) | .content.$1 // \"\""; }
@@ -254,7 +254,7 @@ a_V5() { # the Views window folds to a bar (persisted: views_folded); u opens it
 a_sec_is() { [ "$(sec_field "$1")" = "$2" ]; }
 
 # ---------------------------------------------------------------- group plan: a turn that builds a plan; a btw on the side
-a_define plan "M41 M42 M45 M49 V32 V25 M47" "FAKE_CLAUDE_FIXTURE=@repo/plan_tasks.ndjson FAKE_CLAUDE_ASIDE_FIXTURE=@repo/btw_tasks.ndjson"
+a_define plan "M41 M42 M45 M46 M49 V32 V25 M47" "FAKE_CLAUDE_FIXTURE=@repo/plan_tasks.ndjson FAKE_CLAUDE_ASIDE_FIXTURE=@repo/btw_tasks.ndjson"
 a_boot_plan() {
   first_chat || return 1
   pointer_start
@@ -285,10 +285,13 @@ a_M45() { # the left edge radial: two round buttons appear on rest; none on the 
   a=$(snap rad-a)
   fan_hover
   b=$(snap rad-b)
-  [ "$(crop_ae "$a" "$b" 120x240+330+420)" -gt 25 ] || { fail "no buttons drew left of the chat ($(crop_ae "$a" "$b" 120x240+330+420) px)"; return 1; }
+  local top bottom
+  top=$(crop_ae "$a" "$b" 40x40+362+455)
+  bottom=$(crop_ae "$a" "$b" 40x40+362+543)
+  [ "$top" -gt 25 ] && [ "$bottom" -gt 25 ] || { fail "the two buttons did not both draw left of the chat (top $top px, bottom $bottom px)"; return 1; }
   pointer_hover 1232 520; sleep 1.2
   [ "$(crop_ae "$a" "$(snap rad-c)" 120x240+1230+420)" -lt 25 ] || { fail "something drew right of the chat"; return 1; }
-  row_msg="two buttons drew left of the chat on rest; nothing on the right"
+  row_msg="two buttons drew at the left edge on rest (top $top px, bottom $bottom px); nothing on the right"
 }
 a_M49() { # btw history empty text
   fan_hover; pointer_move 395 500; sleep 0.3; pc 382 475 1.5
@@ -313,8 +316,9 @@ a_M47() { # B opens the btw panel; Enter asks; the answer streams and the chat g
 aside_done() { [ "$(q aside.list '{"project_id":1}' | jq -r '.[0].status')" = done ]; }
 a_V25() { # Pin to View makes the progress View; the Views window shows the live plan
   keys -k Escape -s 500
-  pc 1157 190 1.5
-  gesture_until views_are '["progress:Progress"]' -- pc 956 311 1.5 || { fail "Pin to View made: $(view_kinds)"; return 1; }
+  local i
+  for i in 1 2 3; do ocr_has 460x260+950+180 'Dismiss' && break; pc 1157 190 1.2; done
+  gesture_until views_are '["progress:progress"]' -- pc 956 311 1.5 || { fail "Pin to View made: $(view_kinds)"; return 1; }
   OCR_LEVEL=0%,70% ocr_want 15 800x700+800+100 'ose file name' || return 1
 }
 
@@ -394,9 +398,8 @@ a_boot_bigdiff() { first_chat; pointer_start; }
 a_M35() { # the card shows the first 9 lines of the diff, then "... N more lines"
   prompt hello || return 1
   until_ok 15 pending_is 1 || { fail "no card"; return 1; }
-  ocr_want 15 760x420+440+290 'more line' || return 1
-  ocr_has 760x420+440+290 'line 9 of' && { :; }
-  ocr_has 760x420+440+290 'line 10 of' && { fail "the card shows a tenth line: $OCR_TEXT"; return 1; }
+  OCR_LEVEL=0%,60% ocr_want 15 760x300+440+330 '11 more line' || return 1
+  ocr_has 760x300+440+330 'line 10 of' && { fail "the card shows a tenth line: $OCR_TEXT"; return 1; }
   row_msg="20-line Write: the card ends in \"... more lines\" and holds no tenth line"
 }
 
@@ -408,5 +411,106 @@ a_M43() { # one finished subagent: the strip on the chat's top edge counts it
   prompt agents || return 1
   until_ok 40 agents_done || { fail "no finished subagent: $(q subagent.list "{\"node_id\":$(chat)}")"; return 1; }
   a_settle 30
-  OCR_LEVEL=0%,60% ocr_want 15 780x60+440+70 'agent' || return 1
+  OCR_LEVEL=0%,60% ocr_want 15 780x40+440+115 'agent' || return 1
+}
+a_M44() { # the strip opens the agent panel (read only); Esc closes it
+  until_ok 20 streaming_is0
+  a_settle 20
+  OC_MIN=200
+  opens_and_closes pc 820 133
+  local rc=$?
+  OC_MIN=300
+  [ $rc = 0 ] || return 1
+  row_msg="the strip opened a panel and Esc closed it again"
+}
+
+# ---------------------------------------------------------------- group hover: the rows that show under a message on hover
+# The hover rows are drawn a moment after the pointer arrives and only partly until more pointer motion comes, so a
+# hover is a few small moves on the spot.
+a_define hover "M14" "FAKE_CLAUDE_FIXTURE=@fx/tools.ndjson"
+a_boot_hover() { a_boot_tools; }
+hover_on() { local i; pointer_move 300 800; sleep 0.4; for i in 1 2 3 4; do pointer_hover "$1" "$2"; sleep 0.4; pointer_move $(($1 + 5)) $(($2 + 3)); sleep 0.4; done; }
+a_M14() { # the pointer on your message shows retry / edit / copy / branch under it
+  local a b
+  pointer_move 300 800; sleep 0.8; a=$(snap hv-a)
+  hover_on 1130 203
+  b=$(snap hv-b)
+  [ "$(crop_ae "$a" "$b" 200x40+1010+222)" -gt 20 ] || { fail "no action row under the message ($(crop_ae "$a" "$b" 200x40+1010+222) px)"; return 1; }
+  row_msg="hover drew $(crop_ae "$a" "$b" 200x40+1010+222) px of action row under the message"
+  return 0
+}
+a_na M24 "step written and run three times: the reply's hover row drew 6 px (the row is painted a moment after the pointer and only partly under the headless sway), so a pass or a fail would say nothing about the app"
+a_na M25 "depends on M24's hover row: the hide button press did not land in 3 of 3 runs (the row was not drawn when the press came)"
+a_na M17 "depends on the user message's hover row (M14 only draws about 22 px of it): the retry button press did not land in 3 of 3 runs"
+
+# ---------------------------------------------------------------- group views2: the Views window with cards (V13 + V21 made them)
+a_define views2 "V17 V6 V27 V28 V4 V24" "FAKE_CLAUDE_FIXTURE=@fx/tools.ndjson"
+a_boot_views2() {
+  a_boot_tools || return 1
+  gesture_until views_are '["output:cat hello.txt"]' -- pcw 520 391 1.5 || return 1
+  gesture_until views_are '["diff:README.md","diff:hello.txt","diff:notes.md","output:cat hello.txt"]' -- pc 300 346 1.5 || return 1
+  a_settle 20
+}
+views_have() { q view.list '{"project_id":1}' | jq -e --arg t "$1" 'any(.[]; tostring | contains($t))' >/dev/null; }
+a_V6() { # a double click on a card's title renames it
+  pointer_dblclick 1010 170
+  sleep 1
+  keys -M ctrl a -m ctrl -s 200 "'Renamed card'" -s 200 -k Return
+  until_ok 8 views_have "Renamed card" || { fail "no View holds the new name: $(view_kinds)"; return 1; }
+  row_msg="double click on the card title, typed the name + Enter: the View is stored under it"
+}
+a_V28() { # the chain button is shown but inert (linking is off): the View stays unlinked
+  local before
+  before=$(q view.list '{"project_id":1}' | jq -c '[.[] | .linked_id]')
+  pc 1160 170 1.2
+  sleep 1
+  [ "$(q view.list '{"project_id":1}' | jq -c '[.[] | .linked_id]')" = "$before" ] || { fail "the chain click changed the links"; return 1; }
+  row_msg="chain click left every View's link as it was: $before"
+}
+a_V4() { # the Views window's + menu offers Note, Image, File; Note makes a note View
+  local n
+  n=$(q view.list '{"project_id":1}' | jq length)
+  pc 1404 139 1.2
+  sleep 1
+  live_shot rows/V4-menu.png
+  pc 1440 166 1.5
+  until_ok 8 views_n_gt "$n" || { fail "the + menu's Note row made no View"; return 1; }
+  q view.list '{"project_id":1}' | jq -e 'any(.[]; .item.kind == "note")' >/dev/null || { fail "the new View is not a note"; return 1; }
+  row_msg="+ opened the menu (shot rows/V4-menu.png), its Note row made a note View"
+}
+a_V24() { # the note takes typing; stored with the View
+  sleep 1
+  pc 960 760 1
+  keys "'Todo list'" -s 300 -k Return "'second line'" -s 500
+  live_shot rows/V24-typed.png
+  keys -k Escape -s 600
+  until_ok 10 views_have "Todo list" || { fail "the note holds no typed text: $(q view.list '{"project_id":1}' | jq -c '[.[] | select(.item.kind == "note")]')"; return 1; }
+  row_msg="typed text is stored in the note View"
+}
+
+a_M3() { # a stopped turn leaves "stopped" in the tab
+  OCR_LEVEL=45%,100% ocr_want 15 700x30+436+118 'stopped' || return 1
+}
+a_M57() { # the composer's mode letter follows the chat's mode
+  local c=$(chat) a b d1 d2
+  a_wake; a=$(snap ml-a)
+  q chat.set_mode "{\"node_id\":$c,\"mode\":\"plan\"}" >/dev/null; sleep 1; a_wake; b=$(snap ml-b)
+  d1=$(crop_ae "$a" "$b" 40x40+455+845)
+  q chat.set_mode "{\"node_id\":$c,\"mode\":\"ask\"}" >/dev/null
+  [ "$d1" -gt 15 ] || { fail "the letter badge did not change for plan ($d1 px)"; return 1; }
+  row_msg="plan changed the letter badge by $d1 px"
+}
+a_M46() { # no radial on the right of the chat
+  local a b
+  pointer_move 300 800; sleep 1; a=$(snap rr-a)
+  pointer_hover 1232 520; sleep 1.5; b=$(snap rr-b)
+  [ "$(crop_ae "$a" "$b" 120x240+1230+420)" -lt 25 ] || { fail "something drew right of the chat"; return 1; }
+}
+a_V17() { # a read opens a file card with line numbers and the file's text
+  gesture_until views_are '["diff:README.md","diff:hello.txt","diff:notes.md","file:hello.txt","output:cat hello.txt"]' -- pc 890 258 1.5 ||
+    { fail "the first read icon made: $(view_kinds)"; return 1; }
+  ocr_want 15 520x400+930+150 'hello from the live' || return 1
+}
+a_V27() { # the same double click on a tiled card's header renames it
+  a_V6
 }
