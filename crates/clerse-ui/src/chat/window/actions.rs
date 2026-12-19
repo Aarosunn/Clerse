@@ -11,12 +11,22 @@ use clerse_theme::components::{
 };
 use std::time::Duration;
 
+/// The two places that keep a message's buttons up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoverPart {
+    Message,
+    Buttons,
+}
+
 /// Which message shows retry / edit / copy: the one under the pointer, kept for
 /// `MSG_ACTIONS_HIDE_MS` after the pointer leaves it (long enough to reach the buttons, which hang
 /// under the bubble). Pure: the window feeds it hovers and runs the timer.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct HoverHold {
     shown: Option<usize>,
+    /// Where the pointer is now. One motion can enter a part and leave another, and gpui may tell
+    /// the entered part first: only leaving this one counts as leaving.
+    over: Option<(usize, HoverPart)>,
     /// Bumped by every hover change: a hide timer only acts if nothing happened since it started.
     seq: u64,
 }
@@ -26,19 +36,25 @@ impl HoverHold {
         self.shown
     }
 
-    /// The pointer is on message `i` (or its buttons): it shows now, any pending hide is off.
+    /// The pointer is on this part of message `i`: its buttons show now, any pending hide is off.
     /// True when what shows changed.
-    pub fn enter(&mut self, i: usize) -> bool {
+    pub fn enter(&mut self, i: usize, part: HoverPart) -> bool {
         self.seq += 1;
+        self.over = Some((i, part));
         let changed = self.shown != Some(i);
         self.shown = Some(i);
         changed
     }
 
-    /// The pointer left: the ticket a hide timer hands back to `expire`.
-    pub fn leave(&mut self) -> u64 {
+    /// The pointer left this part of message `i`: the ticket a hide timer hands back to `expire`,
+    /// or `None` when it is already on another part (nothing to hide).
+    pub fn leave(&mut self, i: usize, part: HoverPart) -> Option<u64> {
+        if self.over != Some((i, part)) {
+            return None;
+        }
+        self.over = None;
         self.seq += 1;
-        self.seq
+        Some(self.seq)
     }
 
     /// The hide timer of `ticket` ran out: hide, unless the pointer came back since. True when
@@ -54,6 +70,7 @@ impl HoverHold {
     /// Hide at once (the message became an editor, or its edit was asked for).
     pub fn clear(&mut self) {
         self.seq += 1;
+        self.over = None;
         self.shown = None;
     }
 }
@@ -187,7 +204,7 @@ impl ThreadWindow {
                 }),
             )
             .id(("msg-actions", i))
-            .on_hover(self.hover_listener(i));
+            .on_hover(self.hover_listener(i, HoverPart::Buttons));
             out.push(under(0.).child(row).into_any_element());
         }
         out
@@ -219,7 +236,7 @@ impl ThreadWindow {
             }),
         )
         .id(("reply-actions", i))
-        .on_hover(self.hover_listener(i));
+        .on_hover(self.hover_listener(i, HoverPart::Buttons));
         vec![
             div()
                 .absolute()
@@ -231,27 +248,30 @@ impl ThreadWindow {
         ]
     }
 
-    /// Hover in / out of user message `i` or its buttons.
+    /// Hover in / out of message `i` or its buttons.
     pub(super) fn hover_listener(
         &self,
         i: usize,
+        part: HoverPart,
     ) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
         let me = self.me.clone();
         move |hovered, _, cx| {
             if let Some(me) = me.as_ref().and_then(|m| m.upgrade()) {
-                me.update(cx, |t, cx| t.msg_hover(i, *hovered, cx));
+                me.update(cx, |t, cx| t.msg_hover(i, part, *hovered, cx));
             }
         }
     }
 
-    fn msg_hover(&mut self, i: usize, hovered: bool, cx: &mut Context<Self>) {
+    fn msg_hover(&mut self, i: usize, part: HoverPart, hovered: bool, cx: &mut Context<Self>) {
         if hovered {
-            if self.hover.enter(i) {
+            if self.hover.enter(i, part) {
                 cx.notify();
             }
             return;
         }
-        let ticket = self.hover.leave();
+        let Some(ticket) = self.hover.leave(i, part) else {
+            return;
+        };
         cx.spawn(async move |this, cx| {
             let wait = Duration::from_millis(MSG_ACTIONS_HIDE_MS);
             cx.background_executor().timer(wait).await;
