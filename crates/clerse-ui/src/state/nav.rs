@@ -108,17 +108,17 @@ impl Model {
             self.disarm();
         }
         self.mode = mode;
-        // Out of a new chat's composer (`focus_new_composer`): a waiting card takes the keys back.
+        // Out of a new chat's composer (`focus_composer_over_card`): a waiting card takes the keys back.
         if mode == Mode::Normal {
             self.sync_modal();
         }
     }
 
-    /// The user just made a new chat or branch: its composer takes the keys, even over a waiting
-    /// request, so what they type is text, never y / a / n for a card (F verify4 t2: a stray `a`
-    /// became "always allow"). The card keeps its buttons and takes the keys back once the
+    /// The user made a new chat or branch, or pressed Enter: the composer takes the keys, even
+    /// over a waiting request, so what they type is text, never y / a / n for a card (F verify4
+    /// t2: a stray `a` became "always allow"). The card keeps its buttons and takes the keys back once the
     /// composer is left (`set_mode` / `enter_mode` to Normal).
-    pub(super) fn focus_new_composer(&mut self) {
+    pub(super) fn focus_composer_over_card(&mut self) {
         self.leave_modal();
         self.enter_mode(Mode::Insert);
     }

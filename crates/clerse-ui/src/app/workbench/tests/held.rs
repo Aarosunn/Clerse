@@ -371,3 +371,30 @@ fn a_turn_waiting_on_a_card_stops_by_key_and_by_square(cx: &mut TestAppContext) 
     });
     assert_eq!(sent(&wb, cx), stop, "the stop square");
 }
+
+/// M70: with a card waiting and the canvas holding the keys, Enter opens the text box: what
+/// follows is a queued message, never an answer to the card, and it goes out at the turn's end.
+#[gpui::test]
+fn enter_over_a_waiting_card_queues_the_text_and_answers_nothing(cx: &mut TestAppContext) {
+    let (wb, cx) = busy_live(cx);
+    cx.simulate_keystrokes("escape");
+    incoming(&wb, cx, request("r1", 1));
+    std::thread::sleep(std::time::Duration::from_millis(
+        crate::state::MODAL_GRACE_MS + 50,
+    ));
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("and");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(sent(&wb, cx), vec![], "a, n and d are text, not decisions");
+    assert_eq!(held(&wb, cx), ["and"]);
+    // Esc gives the keys back to the card.
+    cx.simulate_keystrokes("escape y");
+    assert!(
+        matches!(&sent(&wb, cx)[..], [Call::PermissionRespond { decision, .. }]
+            if *decision == clerse_protocol::Decision::Allow)
+    );
+    turn_ends(&wb, cx, done());
+    assert!(
+        matches!(&sent(&wb, cx)[..], [Call::TurnSend { node_id: 2, prompt, .. }] if prompt == "and")
+    );
+}

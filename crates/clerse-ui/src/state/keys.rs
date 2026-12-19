@@ -425,6 +425,12 @@ impl Model {
         if is_question(&req) {
             return self.key_question(&req, key);
         }
+        if key == "enter" {
+            // Enter is the composer's key here too: what follows is text for the queue, never
+            // the card's y / a / n / d.
+            self.focus_composer_over_card();
+            return vec![];
+        }
         if key == "escape" {
             // Esc leaves the composer: once the card is answered, stay on the canvas. The card
             // may belong to another thread than the one typed in: bring it on screen. An armed
