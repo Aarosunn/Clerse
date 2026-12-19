@@ -101,6 +101,8 @@ pub struct Workbench {
     pub input: Entity<NoteEditor>,
     /// The rail's Add drawer is open (rail `+`).
     pub(crate) add_open: bool,
+    /// The Add drawer just closed and is sliding back into the rail (UX `.rl-drawer.out`).
+    pub(crate) add_leaving: bool,
     /// The chat whose Views window has its + menu open.
     pub(crate) views_menu: Option<NodeId>,
     /// The `canvas-keys` dev fixture: the keys sheet is up with no model behind it.
@@ -428,6 +430,7 @@ impl Workbench {
             source,
             controls: Controls::default(),
             add_open: false,
+            add_leaving: false,
             views_menu: None,
             keys_fixture: false,
             menu_was_shown: false,

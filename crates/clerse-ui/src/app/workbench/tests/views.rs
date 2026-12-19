@@ -94,6 +94,87 @@ fn a_minimised_card_leaves_and_the_views_list_brings_it_back(cx: &mut TestAppCon
         ),
         "{calls:?}"
     );
+    // All minimised: the Views window goes with its last card.
+    let window = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            (t.scene.sections.iter()).any(|s| s.tiled.as_ref().is_some_and(|t| t.views.is_some()))
+        })
+    };
+    assert!(window(cx), "card 2 keeps the window");
+    let mut v = a_view(2, tool_item(&wb, cx, 1));
+    v.state = clerse_protocol::ViewState::Minimised;
+    view_answer(&wb, cx, v);
+    assert!(!window(cx), "no card left: no Views window");
+}
+
+/// V27: a double-click on a tiled card's head fills its Views window (its sibling is not drawn
+/// meanwhile), a second puts it back; a double-click on its title renames it instead.
+#[gpui::test]
+fn a_double_click_on_a_cards_head_fills_the_views_window_and_back(cx: &mut TestAppContext) {
+    use super::windows::head_of;
+    let (wb, cx) = open_with_views(cx);
+    let (a, b) = (crate::viewer::view_win(1), crate::viewer::view_win(2));
+    let (ra, rb) = (rect_of(&wb, cx, a), rect_of(&wb, cx, b));
+    let room = wb.read_with(cx, |t, _| {
+        let s = t
+            .scene
+            .sections
+            .iter()
+            .find_map(|s| s.tiled.as_ref()?.views.clone());
+        crate::viewer::panel::room(s.unwrap().frame)
+    });
+    let dbl = |cx: &mut VisualTestContext, at: Point<Pixels>| {
+        let m = Modifiers::default();
+        cx.simulate_mouse_move(at, None, m);
+        for click_count in [1, 2] {
+            cx.simulate_event(gpui::MouseDownEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: m,
+                click_count,
+                first_mouse: false,
+            });
+            cx.simulate_event(gpui::MouseUpEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: m,
+                click_count,
+            });
+        }
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+    };
+    let head = head_of(cx, a);
+    dbl(cx, point(head.right() - px(6.), head.center().y));
+    assert_eq!(rect_of(&wb, cx, a), room, "it fills the window");
+    let drawn = |cx: &mut VisualTestContext, id| {
+        wb.read_with(cx, |t, _| t.scene.windows.iter().any(|w| w.id == id))
+    };
+    assert!(!drawn(cx, b), "its sibling hides under it");
+    let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert_eq!(status, crate::views::drag::SAY_MAX);
+    let head = head_of(cx, a);
+    dbl(cx, point(head.right() - px(6.), head.center().y));
+    assert_eq!(
+        (rect_of(&wb, cx, a), rect_of(&wb, cx, b)),
+        (ra, rb),
+        "back in its tile"
+    );
+    // The title's double-click is a rename, not a maximise.
+    let title = cx.debug_bounds("win-title").expect("a View title").center();
+    dbl(cx, title);
+    assert_eq!(rect_of(&wb, cx, a), ra, "no card fills the window");
+    assert!(drawn(cx, b));
+    let renaming = wb.read_with(cx, |t, _| t.renaming.is_some());
+    assert!(renaming, "the title opened its rename field");
+    sent(&wb, cx);
+    cx.simulate_input("Spec notes");
+    cx.simulate_keystrokes("enter");
+    let calls = sent(&wb, cx);
+    assert!(
+        matches!(&calls[..], [Call::ViewUpdate { view_id: 2, item: Some(i), .. }] if i.title == "Spec notes"),
+        "{calls:?}"
+    );
 }
 
 /// V1: every View is one card with its own chat link; there are no tabs to switch.

@@ -2,7 +2,7 @@
 //! daemon (`viewer` builds the calls; answers and `view_updated` redraw). Impls on the
 //! workbench.
 
-mod drag;
+pub(crate) mod drag;
 mod pending;
 pub(crate) mod window;
 

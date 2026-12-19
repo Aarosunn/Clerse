@@ -230,8 +230,7 @@ impl Workbench {
         if self.add_open {
             cx.stop_propagation();
             if e.keystroke.key == "escape" {
-                self.add_open = false;
-                cx.notify();
+                self.close_add(cx);
             }
             return;
         }

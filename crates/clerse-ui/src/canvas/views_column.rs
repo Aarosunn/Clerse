@@ -110,6 +110,8 @@ pub struct CardGrab {
     pub off: (f32, f32),
     /// The card's rect when it was pressed.
     pub from: Rect,
+    /// The press was a double-click's second: released in place it fills the Views window.
+    pub double: bool,
 }
 
 /// What releasing a held card here does.
@@ -252,6 +254,7 @@ mod tests {
             view,
             off: (10., 10.),
             from,
+            double: false,
         }
     }
 

@@ -80,3 +80,29 @@ pub fn pulled_out(at: Rect) -> Rect {
         ..at
     }
 }
+
+/// View `id` named `title` (its item's title; a head double-click's field), one undo step
+/// "rename View". Nothing when the View is gone, or the name is empty or unchanged.
+pub fn rename(model: &mut Model, id: ViewId, title: &str) -> Vec<Call> {
+    let title = title.trim();
+    let Some(v) = model.views.iter().find(|v| v.id == id) else {
+        return vec![];
+    };
+    if title.is_empty() || v.item.title == title {
+        return vec![];
+    }
+    let item = |t: &str| Call::ViewUpdate {
+        view_id: id,
+        state: None,
+        item: Some(clerse_protocol::ViewItem {
+            title: t.to_string(),
+            ..v.item.clone()
+        }),
+        linked_id: None,
+        unlink: false,
+        place: None,
+        tile: false,
+    };
+    let (undo, redo) = (item(&v.item.title), item(title));
+    model.act("rename View", vec![undo], vec![redo])
+}

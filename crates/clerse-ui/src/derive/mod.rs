@@ -85,6 +85,8 @@ pub struct UiState {
     pub views_flash: Option<(NodeId, i64)>,
     /// The card the pointer holds by its header; where it is now is its `win_pos`.
     pub card_grab: Option<views_column::CardGrab>,
+    /// The tiled card that fills its Views window (its siblings are not drawn meanwhile).
+    pub card_max: Option<clerse_protocol::ViewId>,
 }
 
 impl UiState {
@@ -114,6 +116,8 @@ pub enum TitleKey {
     Step(clerse_protocol::ViewId),
     /// A chat's Views window (root node): its name is stored with the chat's section.
     ViewsWindow(NodeId),
+    /// A View card: its name is its item's title (`view.update`).
+    Card(clerse_protocol::ViewId),
 }
 
 /// A pinned local file, read once when pinned.
@@ -468,8 +472,18 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             }
             None => (None, Default::default()),
         };
+        // A card that fills the window covers its siblings: only it is drawn.
+        let max = (ui.card_max)
+            .filter(|m| ids.contains(m))
+            .zip(views_win.as_ref().filter(|w| !w.folded));
         for &i in &tiled {
-            view_rect[i] = laid.rect(views[i].0.id).map(|r| (r, Some(id)));
+            let v = views[i].0.id;
+            view_rect[i] = match max {
+                Some((m, w)) if m == v => Some(viewer::panel::room(w.frame)),
+                Some(_) => None,
+                None => laid.rect(v),
+            }
+            .map(|r| (r, Some(id)));
         }
         // A card the pointer holds: where it would land.
         if let Some(g) = ui.card_grab
@@ -553,6 +567,8 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         // A progress or list card takes new items through the rename field (`TitleKey::Step`).
         if matches!(w.body, Body::Progress { .. }) {
             d.title_key.insert(id, TitleKey::Step(v.id));
+        } else {
+            d.title_key.insert(id, TitleKey::Card(v.id));
         }
         // Linked: one solid line from the chat or branch it feeds (from the message it was
         // made at when that is in the window, else the window's last item).

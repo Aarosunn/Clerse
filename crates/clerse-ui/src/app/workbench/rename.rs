@@ -111,6 +111,10 @@ impl Workbench {
                 crate::derive::TitleKey::ViewsWindow(root) => {
                     crate::views::window::rename(l, root, t);
                 }
+                crate::derive::TitleKey::Card(v) => {
+                    let calls = crate::viewer::place::rename(&mut l.model, v, &t);
+                    l.send_all(calls);
+                }
                 crate::derive::TitleKey::Chat(root) => {
                     l.send_all(vec![clerse_protocol::Call::ChatUpdate {
                         node_id: root,

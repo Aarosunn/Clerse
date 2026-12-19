@@ -267,3 +267,47 @@ fn esc_or_a_click_outside_closes_the_drawer(cx: &mut TestAppContext) {
     );
     assert!(sent(&wb, cx).is_empty());
 }
+
+/// V7 (UX `rlExt`): the drawer extends from the rail; closed, it slides back in for 0.18 s
+/// (drawn, not clickable), then it is gone. (gpui's test `debug_bounds` keeps selectors from
+/// earlier frames, so "gone" is read from the workbench.)
+#[gpui::test]
+fn the_closed_drawer_slides_back_and_then_is_gone(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let state = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| (t.add_open, t.add_leaving));
+    open_drawer(cx);
+    assert!(drawn(cx, "add-drawer"));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(state(cx), (false, true));
+    assert!(drawn(cx, "add-drawer-out"), "it slides back in");
+    // Its rows answer nothing while it leaves.
+    sent(&wb, cx);
+    let row = cx
+        .debug_bounds("add-row-0")
+        .expect("its rows are still drawn")
+        .center();
+    cx.simulate_click(row, Modifiers::default());
+    assert!(
+        !matches!(&sent(&wb, cx)[..], [Call::BranchCreate { .. }]),
+        "the Chat row does nothing"
+    );
+    assert_eq!(state(cx), (false, true));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(
+            clerse_theme::motion::DRAWER_OUT_MS + 10,
+        ));
+    cx.run_until_parked();
+    assert_eq!(state(cx), (false, false), "then it is gone");
+    // Opening again while it leaves brings the full drawer back at once.
+    open_drawer(cx);
+    cx.simulate_keystrokes("escape");
+    open_drawer(cx);
+    assert_eq!(state(cx), (true, false));
+    assert_eq!(
+        (
+            clerse_theme::motion::DRAWER_IN_MS,
+            clerse_theme::motion::DRAWER_OUT_MS
+        ),
+        (280, 180)
+    );
+}

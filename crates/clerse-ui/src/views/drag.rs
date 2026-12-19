@@ -21,7 +21,7 @@ pub const DRAG_SLOP: f32 = 5.;
 impl Workbench {
     /// A press on a window's header: it follows the pointer; a card remembers where it was
     /// pressed, so derive can show where it would land.
-    pub(crate) fn grab_card(&mut self, id: WinId, at: Point<Pixels>) {
+    pub(crate) fn grab_card(&mut self, id: WinId, at: Point<Pixels>, clicks: usize) {
         self.win_drag = Some((id, at));
         let cam = self.camera;
         let rect = self
@@ -42,12 +42,14 @@ impl Workbench {
             view,
             off: (p.0 - r.x, p.1 - r.y),
             from: r,
+            double: clicks == 2,
         });
     }
 
     /// The held card `id` came down where it is drawn now.
     pub(crate) fn drop_card(&mut self, id: WinId) {
         let zoom = self.camera.zoom;
+        let tiled = (self.scene.windows.iter()).any(|w| w.id == id && w.section.is_some());
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -58,7 +60,14 @@ impl Workbench {
             .unwrap_or(CardDrop::Stay);
         let grab = l.ui.card_grab.take();
         let Some((x, y)) = l.ui.win_pos.remove(&id) else {
-            return; // a click, not a drag
+            // A click, not a drag. A double-click on a tiled card's head (its title's opens the
+            // rename field, which drops the drag first) fills its Views window (V27).
+            if let Some(g) =
+                grab.filter(|g| g.double && tiled && viewer::view_of_win(id) == Some(g.view))
+            {
+                max_toggle(l, g.view);
+            }
+            return;
         };
         l.dirty = true;
         let Some(g) = grab.filter(|g| viewer::view_of_win(id) == Some(g.view)) else {
@@ -101,4 +110,24 @@ impl Workbench {
         };
         l.send_all(calls);
     }
+
+    /// A tiled card fills its Views window, or goes back to its tile (UX `vwMaxToggle`); the
+    /// session keeps it, the layout does not.
+    pub(crate) fn toggle_card_max(&mut self, id: WinId) {
+        if let (Some(view), Some(l)) = (viewer::view_of_win(id), self.live_mut()) {
+            max_toggle(l, view);
+        }
+    }
 }
+
+/// Card `view` fills its Views window, or goes back to its tile.
+fn max_toggle(l: &mut crate::chat::live::Live, view: clerse_protocol::ViewId) {
+    let max = l.ui.card_max != Some(view);
+    l.ui.card_max = max.then_some(view);
+    l.model.status = if max { SAY_MAX } else { SAY_UNMAX }.into();
+    l.dirty = true;
+}
+
+/// What the status line says when a card fills its window, and when it goes back.
+pub const SAY_MAX: &str = "View fills the Views window; double-click its header to restore";
+pub const SAY_UNMAX: &str = "View back in its tile";

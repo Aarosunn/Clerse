@@ -81,13 +81,11 @@ impl Workbench {
                             a.update(cx, |t, cx| t.add_pick(i, w, cx)).ok();
                         },
                         move |_, cx| {
-                            b.update(cx, |t, cx| {
-                                t.add_open = false;
-                                cx.notify();
-                            })
-                            .ok();
+                            b.update(cx, |t, cx| t.close_add(cx)).ok();
                         },
                     )
+                } else if self.add_leaving {
+                    rail.add_drawer_leaving(ADD_ROWS.to_vec())
                 } else {
                     rail
                 };

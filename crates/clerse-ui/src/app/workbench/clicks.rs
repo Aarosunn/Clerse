@@ -11,8 +11,11 @@ impl Workbench {
             // `+` opens the Add drawer (ctrl-n and the menu's "Add a workspace" still add one).
             R::New => {
                 if self.on_canvas() {
-                    self.add_open = !self.add_open;
                     if self.add_open {
+                        self.close_add(cx);
+                    } else {
+                        self.add_open = true;
+                        self.add_leaving = false;
                         // The rail click already blurred the composer: leave Insert with it.
                         self.focus_canvas(window, cx);
                     }
@@ -70,6 +73,31 @@ impl Workbench {
         }
     }
 
+    /// Close the Add drawer: it slides back into the rail, then is gone.
+    pub(crate) fn close_add(&mut self, cx: &mut Context<Self>) {
+        if !self.add_open {
+            return;
+        }
+        self.add_open = false;
+        self.add_leaving = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(
+                    clerse_theme::motion::DRAWER_OUT_MS,
+                ))
+                .await;
+            this.update(cx, |t, cx| {
+                if !t.add_open && t.add_leaving {
+                    t.add_leaving = false;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// A row of the Add drawer: Chat starts a new root chat; Note, Image and File make a View
     /// (Image and File start empty: drop a file on it, or Choose) that is not linked and sits at
     /// the screen centre.
@@ -77,7 +105,7 @@ impl Workbench {
         if ADD_ROWS.get(row).is_none_or(|r| r.disabled) {
             return;
         }
-        self.add_open = false;
+        self.close_add(cx);
         if ADD_ROWS[row].label == "View" {
             return self.add_views_window(cx);
         }
@@ -445,7 +473,11 @@ impl Workbench {
             WinEvent::EditEnd(_, end) => self.finish_msg_edit(end, window, cx),
             WinEvent::Attempt(id, i, hit) => self.step_attempt(id, i, hit, cx),
             WinEvent::Tool(id, i, c) => self.tool_click(id, i, c, cx),
-            WinEvent::Grab(id, at) => self.grab_card(id, at),
+            WinEvent::Grab(id, at, n) => self.grab_card(id, at, n),
+            WinEvent::CardMax(id) => {
+                self.toggle_card_max(id);
+                cx.notify();
+            }
             WinEvent::Hold(id, zone, at) => self.start_hold(id, zone, at),
             WinEvent::ResetSize(id) => self.reset_size(id, cx),
             WinEvent::Minimise(id) => self.minimise(id, cx),

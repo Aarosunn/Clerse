@@ -93,11 +93,7 @@ fn a_new_empty_note_from_a_menu_takes_the_keyboard(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     wb.update(cx, |t, _| t.live_mut().unwrap().model.select(Some(2)));
-    cx.update(|w, app| {
-        wb.update(app, |t, cx| {
-            t.add_view(w, cx, crate::viewer::note_view)
-        })
-    });
+    cx.update(|w, app| wb.update(app, |t, cx| t.add_view(w, cx, crate::viewer::note_view)));
     let calls = sent(&wb, cx);
     let Some(Call::ViewCreate { item, .. }) = calls.first() else {
         panic!("{calls:?}")
