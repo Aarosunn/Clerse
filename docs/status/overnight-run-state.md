@@ -9,20 +9,21 @@ briefs: target-port-run/run3/BRIEF.md (common, prepend to each batch brief) + ta
 
 ## In flight
 (batch, account, worktree, started; briefs in target-port-run/run3/briefs/<batch>.md; logs target-port-run/logs/<batch>.*; reports: jq -r .result <batch>.c2.json / jq -r .response <batch>.agy.json)
-HEADLESS since 08:00 (the interactive session ended ~06:56; watchdog resumed it). Each resume: merge what finished, start next, end turn. No session subagents in headless mode: only run-retry c2 / agy, and ALWAYS started with `target-port-run/run3/launch <name> bash target-port-run/bin/run-retry ...` (own systemd user unit): a setsid/nohup child is killed with the watchdog service's cgroup when the turn ends (that killed the 08:10 launches; relaunched 08:22). Long own jobs (gate, fullsuite, perf) the same way or inside the turn.
-- Phase 2 is merged incl. LEFT (main 4429aef, parity: 197 done, 5 part, 2 differs by decision). Tail still open:
-- E2E, claude2 sonnet, wt-4, 08:22: scripts/e2e-fake.sh fails at step 1 on main; root cause per step, fix product or script. Then `gate 4`.
-- FIX, agy neon, wt-3, 08:22: mismatches from the contact sheet (target-port-run/run3/sheet/mismatches.md, index.html) + part rows C38 S7 M37. Then `gate 3`.
-- CLEAN-daemon (phase 3, daemon/protocol/tape + ADRs + old-db upgrade test), agy neon, wt-1, 08:22. Then `gate 1`.
-- NEXT, in order: CLEAN-ui (brief written; start in wt-2 when FIX and E2E are merged; wt-2 must be synced: `git -C target-port-run/wt-2 merge --ff-only main`) -> full suite (`target-port-run/run3/fullsuite p3`, needs wt-1 synced and idle) -> phase 4: `bash scripts/perf.sh target-port-run/run3/perf/baseline.json` on a release build (cap-build cargo build --release) saved with its table as baseline.txt, then OPT (brief written) on claude2 opus -> fullsuite p4 -> phase 5 real tests (brief not written yet: daemon with CLERSE_CLAUDE_BIN=target-port-run/bin/real-claude, haiku, each parity workflow, ledger rows in docs/status/cost-ledger.csv) -> phase 6 report, sheet refresh, PROGRESS.md, status DONE, `systemctl --user stop run-watchdog.timer`.
-- Session reviews: review 1 = sheet mismatches (15 found by SHEET, being fixed by FIX) + e2e failure (E2E) + LEFT's "not checked" visuals; no separate reading pass was done by the session (interactive session died).
-- merge: target-port-run/run3/gate <n> "<message>" (merges main into the lane, builds, tests diff crates, merges to main). A splash-test flake under load = rerun the gate.
+HEADLESS since 08:00. Each resume: merge what finished, start next, end turn. Launch every job with `target-port-run/run3/launch <name> <cmd...>` (own systemd user unit; setsid/nohup children die with the turn).
+TWO ORCHESTRATOR PROCESSES EXIST: the owner's interactive terminal session (pid 9455 at 09:10) never ended; it sleeps until its E2E subagent (Sonnet, in wt-4, started 06:38, still editing scripts/e2e-fake.sh at 09:09) reports. IF YOU ARE THAT INTERACTIVE SESSION: the headless watchdog resumes own the run now. Do only this: if the E2E subagent finished with a clean wt-4, run `target-port-run/run3/gate 4 "merge(run3): E2E ..."` (the gate holds a lock), add one line under Merged, end your turn. Start nothing else.
+- E2E: the interactive session's Sonnet subagent, wt-4 (the claude2 E2E builder of 08:22 saw it and stood down; its report says typing + Enter DOES send in the live app; the first failure was script timing; possible product bug: a second `u` after a gutter drag did nothing: must be checked). Headless side: when wt-4 is clean and ahead of main and unit port-e2e-fix is gone, run `gate 4`. If wt-4 is still dirty with no file change for 30+ minutes, the subagent is dead: relaunch the E2E brief on claude2 (run-retry c2 E2E2 sonnet briefs/E2E.md wt-4).
+- CLEAN-ui (phase 3, UI side), claude2 sonnet, wt-2, 09:22. Then `gate 2`.
+- perf baseline: target-port-run/run3/perfrun baseline (release build in wt-1 + scripts/perf.sh), output target-port-run/run3/perf/baseline.{json,txt}, 09:22 (measured on c9209e4, after the port, before optimising; CLEAN-ui changes no behaviour).
+- NEXT, in order: gate CLEAN-ui (+ E2E) -> `target-port-run/run3/launch full target-port-run/run3/fullsuite p3` (wt-1 synced and idle) -> OPT (brief written: briefs/OPT.md) on claude2 opus in wt-2 -> perfrun after + fullsuite p4 -> phase 5 real tests (write brief REAL: daemon with CLERSE_CLAUDE_BIN=target-port-run/bin/real-claude, haiku, every parity workflow, ledger rows in docs/status/cost-ledger.csv; claude2 builder drives it) -> phase 6 report (docs/status/overnight-run-report.md), sheet refresh, PROGRESS.md run record, status DONE, `systemctl --user stop run-watchdog.timer`.
+- merge: target-port-run/run3/gate <n> "<message>". A splash-test flake under load = rerun the gate.
 
 ## Merged
 (batch, commit, rows)
 - parity list: docs/plans/parity.md, 204 rows (61 done, 46 part, 38 part?, 48 missing, 11 differs)
 - L1a (Neon), e08e82d, P7 P8 P9 P10 P12 P13 P14 P15 P18. Gate: 1426 passed, 13 skipped.
 - L3a (Helium), 2e2846a, M14 M16 M18 M19 M24(row only) M34 M35 M37(part) M40 M46; left helpers without wiring for M9 M36 M38 M60 M61 M63 M68 M70 (redone in L3b). Gate: 1085 passed.
+- FIX (Neon), c9209e4: 18 sheet mismatches fixed (sheet now 39 matches, 0 mismatches), S7 fade out, C38. Gate: 1175 passed.
+- CLEAN-daemon (Neon), eebe2a3: PROTOCOL.md exact, ADRs, old-database upgrade test, dead code. Gate: 1523 passed, 13 skipped.
 - LEFT (claude2 Sonnet), 4429aef: C8 C9 C11 C15 C16 C38(part) M5 V21 (ToolCall.patch) V24 V27, parity.md statuses. Gate: 1522 passed, 13 skipped.
 - SHEET (Neon): target-port-run/run3/sheet/index.html, 57 app shots + UX shots, 15 mismatches listed.
 - L4b (Opus; merge + V12 by Sonnet), db57038: V2-V12 V14 V16 V27 V30; duplicate landing box removed. Lane workspace run: 1616 passed. Gate: 1165 passed.
