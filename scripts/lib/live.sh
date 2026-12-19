@@ -115,6 +115,12 @@ CONF
 
 # live_launch_ui: the app in the project folder; waits for its window and skips the splash.
 live_launch_ui() {
+  # A keyboard that stays: a bare Shift makes it the seat's current one, then it rests (wtype sleeps at most
+  # ~71 min at once). Without it each `keys` run adds the seat's only keyboard and takes it away again: an app
+  # busy drawing binds it too late and loses the keys, the change gives gpui a fresh pointer that has forgotten
+  # a held button, and an app started after the last one left gets no keymap, on which gpui panics.
+  swaymsg -q exec "wtype -k Shift_L -s 4000000 -s 4000000 -s 4000000 -s 4000000" || return
+  sleep 0.3
   : >"$live_work/ui.pid"
   cat >"$live_work/launch-ui.sh" <<EOF
 #!/usr/bin/env bash
@@ -123,6 +129,7 @@ printf '%s\n' "\$\$" >"$live_work/ui.pid"
 export CLERSE_SOCKET="$CLERSE_SOCKET" CLERSE_DATA_DIR="$CLERSE_DATA_DIR" CLERSE_TRANSCRIPTS_DIR="$CLERSE_TRANSCRIPTS_DIR"
 export CLERSE_TASKS_DIR="$CLERSE_TASKS_DIR" CLERSE_CLAUDE_BIN="$CLERSE_CLAUDE_BIN"
 ${LIVE_NO_MOTION:+export CLERSE_NO_MOTION=1}
+${LIVE_WAYLAND_DEBUG:+export WAYLAND_DEBUG=1}
 exec "$live_bin/clerse"
 EOF
   swaymsg -q exec "bash $live_work/launch-ui.sh >>$live_work/ui.log 2>&1" || return

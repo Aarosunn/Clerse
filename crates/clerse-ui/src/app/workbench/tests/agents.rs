@@ -344,6 +344,10 @@ fn the_glide_estimate_matches_the_panel_layout_gives(cx: &mut TestAppContext) {
 #[gpui::test]
 fn closing_the_directory_after_a_zoom_reset_leaves_the_camera_put(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_agents(cx);
+    // Away from 100 %, so the reset has a zoom to take back.
+    wb.update(cx, |t, cx| t.set_zoom(0.9, point(400., 300.), cx));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
     click_on(cx, "agents-bar-1");
     assert!(open_directory(&wb, cx));
     cx.simulate_keystrokes("0");

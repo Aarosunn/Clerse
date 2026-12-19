@@ -223,7 +223,7 @@ impl Model {
         if let Some(id) = draft.map(|n| n.id) {
             self.select(Some(id));
             // The ring's New branch can run while a request waits: the composer takes the keys.
-            self.focus_new_composer();
+            self.focus_composer_over_card();
             return vec![];
         }
         vec![Call::BranchCreate {

@@ -1,13 +1,13 @@
 # Batch ROWS-A of scripts/live-rows.sh: the M lane (chat) and the V lane (Views) of docs/plans/parity.md.
-# Sourced by live-rows.sh (bash), never run. It defines row_<ID> functions; live-rows.sh calls the one it finds
-# for a row id instead of recording the row NOT-AUTOMATED.
+# Sourced by live-rows.sh (bash), never run. It defines row_<ID> functions in the convention of live-rows.sh: row()
+# runs the row_<ID> it finds for a row id, shoots and records it.
 #
 # Rows that need a special replay (a card for a command, a plan, a subagent, tool rows with no card, an API error)
 # cannot share the main session, whose daemon replays the deny fixture: the daemon takes its fixture from the
 # environment it starts with. Rows are therefore grouped by fixture. The first row of a group to be reached runs
 # the whole group in its own short session (a subshell with its own sway, daemon, app and work dir: live.sh
-# sessions are independent) with the group's FAKE_CLAUDE_* variables, and records each of its rows in the main
-# rows.csv / rows/ through the same `row` helper. Fake claude only: with --real a group's rows are NOT-AUTOMATED.
+# sessions are independent) with the group's FAKE_CLAUDE_* variables; each row's outcome and shot are kept under
+# <out>/a-results and handed to row() by that row's row_<ID>. Fake claude only: with --real a group's rows are NOT-AUTOMATED.
 #
 #   a_define <group> "<ids>" "<VAR=value ...>"   the rows of a group and the replay it needs (@repo/x = fixtures/claude/x,
 #                                                @fx/x = a replay derived by scripts/lib/rows-a-fixtures.py)
@@ -16,15 +16,37 @@
 
 declare -gA A_IDS=() A_ENV=() A_RAN=() A_NA_REASON=()
 
+# row_<ID> is the step convention of live-rows.sh (return 0 / 1, row() records and shoots). A group's row_<ID> runs
+# the group's session once, then hands back the result its session stored for that row: the message in row_msg, the
+# shot it took in row_shot (row() files it as the row's shot), pass or fail as the return value.
 a_define() {
   local g=$1 id
   A_IDS[$g]=$2
   A_ENV[$g]=$3
-  for id in $2; do eval "row_$id() { a_run_group $g; }"; done
+  for id in $2; do eval "row_$id() { a_row $g $id; }"; done
 }
+# a_na <id> <reason>: a row that stays NOT-AUTOMATED (rowgate_a hands the reason to row(); the step is never run)
 a_na() {
   A_NA_REASON[$1]=$2
-  eval "row_$1() { na $1 \"\${A_NA_REASON[$1]}\"; }"
+  eval "row_$1() { return 1; }"
+}
+rowgate_a() { [ -n "${A_NA_REASON[$1]:-}" ] && echo "${A_NA_REASON[$1]}"; }
+
+a_results() { echo "$live_out/a-results"; }
+
+a_row() {
+  local g=$1 id=$2 r st
+  a_run_group "$g"
+  r=$(a_results)
+  if [ -r "$r/$id.status" ]; then
+    st=$(<"$r/$id.status")
+    row_msg=$(<"$r/$id.msg")
+    row_shot=$r/$id.png
+    [ "$st" = PASS ]
+  else
+    row_msg="the session of group $g left no result for $id (see $live_out/sess-$g)"
+    return 1
+  fi
 }
 
 a_run_group() {
@@ -33,21 +55,45 @@ a_run_group() {
   A_RAN[$g]=1
   for id in ${A_IDS[$g]}; do want "$id" && any=1; done
   [ -n "$any" ] || return 0
-  for id in ${A_IDS[$g]}; do done_rows+="$id "; done
+  mkdir -p "$(a_results)"
   if [ -n "$real" ]; then
-    for id in ${A_IDS[$g]}; do na "$id" "needs the fake claude's $g replay; not run with --real"; done
+    for id in ${A_IDS[$g]}; do
+      printf 'FAIL' >"$(a_results)/$id.status"
+      printf 'needs the fake claude replay of group %s; not run with --real' "$g" >"$(a_results)/$id.msg"
+    done
     return 0
   fi
   ( a_session "$g" )
 }
 
-# a_session <group>: its own sway, daemon and app under <out>/sess-<group>; the rows land in the main out dir.
+# a_step <id>: one row of a group inside its session; the outcome goes to the results dir for a_row.
+a_step() {
+  local id=$1 r st
+  want "$id" || return 0
+  r=$(a_results)
+  row_msg=
+  if live_failed; then
+    st=FAIL row_msg="not run: the group's app or daemon crashed earlier (see sess FAILED)"
+  elif "a_$id"; then
+    st=PASS
+  else
+    st=FAIL
+  fi
+  sleep 0.3
+  live_shot "$r/$id.png" 2>/dev/null
+  printf '%s' "$st" >"$r/$id.status"
+  printf '%s' "${row_msg:-${st/PASS/ok}}" >"$r/$id.msg"
+  keys -k Escape -s 200 2>/dev/null
+}
+
+# a_session <group>: its own sway, daemon and app under <out>/sess-<group>.
 a_session() {
   local g=$1 main_out=$live_out kv id
   pointer_live=
   unset POINTER POINTER_PID
   live_sway_pid= live_daemon_pid= live_ui_pid= live_sampler_pid=
   live_init "$main_out/sess-$g" || exit 1
+  A_RESULTS_DIR=$main_out/a-results
   # The replays: @repo/ is the committed captures, @fx/ the ones derived for this session (rows-a-fixtures.py).
   mkdir -p "$live_work/fx"
   python3 -I "$live_root/scripts/lib/rows-a-fixtures.py" "$live_root/fixtures/claude" "$live_work/fx" || exit 1
@@ -56,33 +102,32 @@ a_session() {
     kv=${kv//@fx\//$live_work/fx/}
     export "${kv%%=*}=${kv#*=}"
   done
-  ln -s "$main_out/rows" "$live_out/rows"
-  ln -s "$main_out/rows.csv" "$live_out/rows.csv"
   trap 'live_stop' EXIT
   live_start || exit 1
+  a_results() { echo "$A_RESULTS_DIR"; }
   if declare -F "a_boot_$g" >/dev/null; then "a_boot_$g" || echo "live-rows A: boot of group $g failed" >&2; fi
-  for id in ${A_IDS[$g]}; do row "$id" "a_$id"; done
+  for id in ${A_IDS[$g]}; do a_step "$id"; done
   live_stop
   trap - EXIT
 }
 
 # ---------------------------------------------------------------- helpers
-# ocr <WxH+X+Y>: sets OCR_TEXT to the text in a crop of a fresh capture (UI text is light on dark: negated and
+# a_ocr <WxH+X+Y>: sets OCR_TEXT to the text in a crop of a fresh capture (UI text is light on dark: negated and
 # enlarged for tesseract). Runs in the calling shell: the virtual pointer must never be used from a subshell (a
 # pipeline or $( ) closes bash's coprocess descriptors there and the failed write kills the pointer for good).
 OCR_TEXT=
-ocr() {
+a_ocr() {
   local png=$live_work/ocr.png
   a_wake
   capture "$png" || return 1
   magick "$png" -crop "$1" +repage -resize 300% -colorspace Gray -level "${OCR_LEVEL:-0%,100%}" -negate -sharpen 0x1 "$live_work/ocr-c.png" || return 1
   OCR_TEXT=$(tesseract "$live_work/ocr-c.png" - --psm 6 2>/dev/null)
 }
-# ocr_has <crop> <egrep regex>: the crop's text matches (case ignored).
-ocr_has() { ocr "$1" && grep -qiE "$2" <<<"$OCR_TEXT"; }
-# ocr_want <seconds> <crop> <regex>: retried until it matches or the time is out; says what was read when it did not.
-ocr_want() {
-  until_ok "$1" ocr_has "$2" "$3" && return 0
+# a_ocr_has <crop> <egrep regex>: the crop's text matches (case ignored).
+a_ocr_has() { a_ocr "$1" && grep -qiE "$2" <<<"$OCR_TEXT"; }
+# a_ocr_want <seconds> <crop> <regex>: retried until it matches or the time is out; says what was read when it did not.
+a_ocr_want() {
+  until_ok "$1" a_ocr_has "$2" "$3" && return 0
   fail "the text /$3/ is not at $2; the crop reads: ${OCR_TEXT//$'\n'/ }"
   return 1
 }
@@ -94,8 +139,8 @@ chat_title() { q node.list '{"project_id":1}' | jq -r --argjson c "$(chat)" '.[]
 chat_field() { q node.list '{"project_id":1}' | jq -r --argjson c "$(chat)" ".[] | select(.id == \$c) | .content.$1 // \"\""; }
 
 a_M8() { # an empty chat: the mark, "What are we working on?", the composer's placeholder
-  ocr_want 6 700x200+470+380 'working on' || return 1
-  ocr_want 4 600x40+450+540 'help you today' || return 1
+  a_ocr_want 6 700x200+470+380 'working on' || return 1
+  a_ocr_want 4 600x40+450+540 'help you today' || return 1
   row_msg="empty chat reads \"What are we working on?\" and the placeholder"
 }
 a_M4() { # the crumb's title opens the chat switcher, Esc closes it; the workspace opens the Hub
@@ -142,7 +187,7 @@ a_M6() { # the description row: click, type, Enter; stored as the owner's
 a_desc_is() { [ "$(chat_field description)|$(chat_field described_by)" = "$1" ]; }
 a_M1() { # a card waits: the tab says "waiting for you"
   a_hello || return 1
-  ocr_want 10 700x30+436+118 'ting for|waiting' || return 1
+  a_ocr_want 10 700x30+436+118 'ting for|waiting' || return 1
   row_msg="head strip reads waiting for you while the card is pending"
 }
 crop_ae() { # crop_ae <a.png> <b.png> <WxH+X+Y>: pixels that differ inside the crop
@@ -182,24 +227,24 @@ a_boot_tools() {
 }
 views_json() { q view.list '{"project_id":1}' | jq -c '[.[] | {id, kind: .item.kind, title: .item.title, state}]'; }
 a_M29() { # reads and searches fold to "Read N files · M search"; edits to "Edited N files +a -d", one entry per file
-  ocr_want 10 520x30+440+306 'Read 2 files' || return 1
-  ocr_want 6 600x30+440+341 'Edited 3 files' || return 1
+  a_ocr_want 10 520x30+440+306 'Read 2 files' || return 1
+  a_ocr_want 6 600x30+440+341 'Edited 3 files' || return 1
   row_msg="Read 2 files · 1 search; Edited 3 files (four edits, hello.txt twice)"
 }
 a_M30() { # a command has its own $ row; a failed one opens its output by itself
-  ocr_want 6 400x30+440+376 'cat hello' || return 1
-  ocr_want 6 400x30+440+411 'false' || return 1
-  ocr_want 6 700x120+440+440 'boom' || return 1
+  a_ocr_want 6 400x30+440+376 'cat hello' || return 1
+  a_ocr_want 6 400x30+440+411 'false' || return 1
+  a_ocr_want 6 700x120+440+440 'boom' || return 1
   row_msg="\$ rows for both commands, the failed one shows its output"
 }
-text_gone() { ! ocr_has "$1" "$2"; }
+text_gone() { ! a_ocr_has "$1" "$2"; }
 a_M31() { # the dash of a finished tool line minimises every tool to one chip; the chip brings them back
   pcw 1131 356 1.5
   until_ok 20 text_gone 700x200+440+300 'Edited 3 files|cat hello' || { fail "the tool rows were still listed after the dash"; return 1; }
   a_settle 20
   live_shot rows/M31-min.png
   pcw 500 321 1.5
-  ocr_want 20 700x200+440+300 'Edited 3 files' || return 1
+  a_ocr_want 20 700x200+440+300 'Edited 3 files' || return 1
   row_msg="the dash folded the tools to a chip (the rows left the list); the chip listed them again"
 }
 a_M32() { # a group of several items opens a panel on the chat's left edge; Esc closes
@@ -224,14 +269,14 @@ a_open_output() { # a click on a tool row opens its View (V13: the page row is a
 }
 a_V23() { # the command row opens its output card: the $ command line and the output
   a_open_output || return 1
-  ocr_want 15 760x400+840+100 'hi from the live' || return 1
-  ocr_has 760x400+840+100 'cat hello' || { fail "the card does not show its command line: $OCR_TEXT"; return 1; }
+  a_ocr_want 15 760x400+840+100 'hi from the live' || return 1
+  a_ocr_has 760x400+840+100 'cat hello' || { fail "the card does not show its command line: $OCR_TEXT"; return 1; }
 }
 a_V21() { # the Edited row opens the diffs: path header, hunk count, new-file badge
   gesture_until views_are '["diff:README.md","diff:hello.txt","diff:notes.md","output:cat hello.txt"]' -- pc 300 346 1.5 ||
     { fail "the Edited row made: $(view_kinds)"; return 1; }
-  ocr_want 15 760x700+840+100 'hunk 1 of 1' || return 1
-  ocr_has 760x700+840+100 'new file' || { fail "no new-file badge on notes.md's diff: $OCR_TEXT"; return 1; }
+  a_ocr_want 15 760x700+840+100 'hunk 1 of 1' || return 1
+  a_ocr_has 760x700+840+100 'new file' || { fail "no new-file badge on notes.md's diff: $OCR_TEXT"; return 1; }
 }
 a_V1() { # two edits of hello.txt are one card
   [ "$(q view.list '{"project_id":1}' | jq '[.[] | select(.item.kind == "diff" and .item.title == "hello.txt")] | length')" = 1 ] ||
@@ -239,13 +284,13 @@ a_V1() { # two edits of hello.txt are one card
   row_msg="four edits (hello.txt twice) made three diff cards, one per file"
 }
 a_V2() { # one Views window per chat: header "Views · n" (light text on the brick head: dark levels cut away)
-  OCR_LEVEL=45%,100% ocr_want 10 300x30+930+125 'Views' || return 1
+  OCR_LEVEL=45%,100% a_ocr_want 10 300x30+930+125 'Views' || return 1
   row_msg="the section's Views window is headed \"Views · 4\""
 }
 view_state() { q view.list '{"project_id":1}' | jq -r --arg t "$1" '[.[] | select(.item.title == $t)][0].state'; }
 a_V16() { # a minimised card leaves the window (the count drops); the Views window keeps the others
   gesture_until a_state_is "cat hello.txt" minimised -- pc 1177 170 1.5 || { fail "minimise on the first card left it $(view_state 'cat hello.txt')"; return 1; }
-  OCR_LEVEL=45%,100% ocr_want 12 300x30+930+125 'Views.{0,4}3' || return 1
+  OCR_LEVEL=45%,100% a_ocr_want 12 300x30+930+125 'Views.{0,4}3' || return 1
   row_msg="the output card is minimised in the daemon and the header counts 3"
 }
 a_state_is() { [ "$(view_state "$1")" = "$2" ]; }
@@ -269,20 +314,20 @@ a_boot_plan() {
 }
 a_M41() { # the progress chip opens the card: title, "All done", the steps with their marks
   pc 1157 190 1.5
-  ocr_want 15 460x260+950+180 'All done' || return 1
-  ocr_has 460x260+950+180 'ose file name' || { fail "the card lists no step: $OCR_TEXT"; return 1; }
+  a_ocr_want 15 460x260+950+180 'All done' || return 1
+  a_ocr_has 460x260+950+180 'ose file name' || { fail "the card lists no step: $OCR_TEXT"; return 1; }
   q plan.get "{\"node_id\":$(q node.list '{"project_id":1}' | jq '[.[]|select(.role=="assistant")]|last|.id')}" | jq -e 'length == 3 and all(.[]; .status == "completed")' >/dev/null ||
     { fail "plan.get does not hold three completed steps"; return 1; }
   row_msg="chip opened the card: All done, three steps, as plan.get holds them"
 }
 a_M42() { # Dismiss closes the card and leaves a "Progress · 3/3" line; the line brings it back
   gesture_until a_text_gone 460x260+950+180 'Dismiss' -- pc 1150 311 1.5 || { fail "Dismiss did not close the card"; return 1; }
-  ocr_want 12 300x30+440+583 'Progress' || return 1
+  a_ocr_want 12 300x30+440+583 'Progress' || return 1
   pc 500 598 1.5
-  ocr_want 12 460x260+950+180 'Dismiss' || return 1
+  a_ocr_want 12 460x260+950+180 'Dismiss' || return 1
   row_msg="Dismiss closed the card, the Progress line opened it again"
 }
-a_text_gone() { ! ocr_has "$1" "$2"; }
+a_text_gone() { ! a_ocr_has "$1" "$2"; }
 fan_hover() { pointer_hover 425 520; sleep 1.3; }
 a_M45() { # the left edge radial: two round buttons appear on rest; none on the right
   pointer_move 300 800; sleep 1
@@ -299,12 +344,12 @@ a_M45() { # the left edge radial: two round buttons appear on rest; none on the 
 }
 a_M49() { # btw history empty text
   fan_hover; pointer_move 395 500; sleep 0.3; pc 382 475 1.5
-  OCR_LEVEL=0%,60% ocr_want 12 460x500+140+330 'No btw|side' || return 1
+  OCR_LEVEL=0%,60% a_ocr_want 12 460x500+140+330 'No btw|side' || return 1
 }
 a_V32() { # Views list empty text
   keys -k Escape -s 500
   fan_hover; pointer_move 395 540; sleep 0.3; pc 382 563 1.5
-  OCR_LEVEL=0%,60% ocr_want 12 360x160+130+190 'No Views|this chat' || return 1
+  OCR_LEVEL=0%,60% a_ocr_want 12 360x160+130+190 'No Views|this chat' || return 1
 }
 asides_n() { [ "$(q aside.list '{"project_id":1}' | jq length)" = "$1" ]; }
 a_M47() { # B opens the btw panel; Enter asks; the answer streams and the chat gets no node
@@ -321,9 +366,9 @@ aside_done() { [ "$(q aside.list '{"project_id":1}' | jq -r '.[0].status')" = do
 a_V25() { # Pin to View makes the progress View; the Views window shows the live plan
   keys -k Escape -s 500
   local i
-  for i in 1 2 3; do ocr_has 460x260+950+180 'Dismiss' && break; pc 1157 190 1.2; done
+  for i in 1 2 3; do a_ocr_has 460x260+950+180 'Dismiss' && break; pc 1157 190 1.2; done
   gesture_until views_are '["progress:progress"]' -- pc 956 311 1.5 || { fail "Pin to View made: $(view_kinds)"; return 1; }
-  OCR_LEVEL=0%,70% ocr_want 15 800x700+800+100 'file.name' || return 1
+  OCR_LEVEL=0%,70% a_ocr_want 15 800x700+800+100 'file.name' || return 1
 }
 
 a_M40() { # Stop marks the tool it cut short "not run" (the turn waits on its card; the daemon cancels it)
@@ -331,12 +376,12 @@ a_M40() { # Stop marks the tool it cut short "not run" (the turn waits on its ca
   q turn.cancel "{\"node_id\":$(chat)}" >/dev/null
   until_ok 8 streaming_is0 || { fail "the turn did not stop"; return 1; }
   q node.list '{"project_id":1}' | jq -e '[.[] | select(.role=="assistant")][0].content.tools[0].permission.outcome == "cancelled"' >/dev/null || { fail "the tool is not marked cancelled in the daemon"; return 1; }
-  ocr_want 20 760x120+440+230 'not run' || return 1
+  a_ocr_want 20 760x120+440+230 'not run' || return 1
   row_msg="after turn.cancel the unfinished Write row reads not run (the window's own stop gesture is the known M69 finding)"
 }
 a_M63() { # a model change says the next message re-reads the chat
   keys -M ctrl m -m ctrl -s 800 j -s 300 -k Return
-  OCR_LEVEL=0%,60% ocr_want 15 780x30+440+783 'cache|re-read' || return 1
+  OCR_LEVEL=0%,60% a_ocr_want 15 780x30+440+783 'cache|re-read' || return 1
 }
 
 # ---------------------------------------------------------------- group slow: one command that runs for 5 s
@@ -359,7 +404,7 @@ a_boot_cmd() { first_chat; pointer_start; }
 a_M36() { # r = deny and tell Claude why: Enter sends the text as the reason
   prompt hello || return 1
   until_ok 15 pending_is 1 || { fail "no card"; return 1; }
-  ocr_want 10 760x120+440+290 'run' || return 1
+  a_ocr_want 10 760x120+440+290 'run' || return 1
   sleep 1
   keys r -s 800 "'too risky'" -k Return
   until_ok 10 pending_is 0 || { fail "the card was still pending after r, text, Enter"; return 1; }
@@ -370,7 +415,7 @@ a_M36() { # r = deny and tell Claude why: Enter sends the text as the reason
 }
 a_M37() { # after the decision the row says "denied with a reply" and your words
   turn_done
-  ocr_want 15 760x160+440+250 'reply|risky' || return 1
+  a_ocr_want 15 760x160+440+250 'reply|risky' || return 1
 }
 
 # ---------------------------------------------------------------- group ask: a question card
@@ -380,10 +425,10 @@ a_M38() { # 1-9 answers; the card becomes "You chose: X"
   prompt hello || return 1
   until_ok 15 pending_is 1 || { fail "no question card"; return 1; }
   q events.subscribe '{"project_id":1}' | jq -e '.[0].tool_name == "AskUserQuestion"' >/dev/null || { fail "the card is not the question"; return 1; }
-  ocr_want 10 760x200+440+250 'red or blue' || return 1
+  a_ocr_want 10 760x200+440+250 'red or blue' || return 1
   keys 2
   until_ok 10 pending_is 0 || { fail "the question was still pending after 2"; return 1; }
-  ocr_want 15 760x240+440+230 'chose|Blue' || return 1
+  a_ocr_want 15 760x240+440+230 'chose|Blue' || return 1
 }
 
 # ---------------------------------------------------------------- group apierr: a failed turn
@@ -392,8 +437,8 @@ a_boot_apierr() { first_chat; pointer_start; }
 a_M39() { # a failed turn is a quiet row with its reason and Retry
   prompt hello || return 1
   until_ok 15 streaming_is0
-  ocr_want 15 760x160+440+230 'Failed|issue|Retry' || return 1
-  ocr_has 760x160+440+230 'Retry' || { fail "no Retry on the failed row: $OCR_TEXT"; return 1; }
+  a_ocr_want 15 760x160+440+230 'Failed|issue|Retry' || return 1
+  a_ocr_has 760x160+440+230 'Retry' || { fail "no Retry on the failed row: $OCR_TEXT"; return 1; }
 }
 
 # ---------------------------------------------------------------- group bigdiff: a Write of 20 lines behind a card
@@ -402,8 +447,8 @@ a_boot_bigdiff() { first_chat; pointer_start; }
 a_M35() { # the card shows the first 9 lines of the diff, then "... N more lines"
   prompt hello || return 1
   until_ok 15 pending_is 1 || { fail "no card"; return 1; }
-  OCR_LEVEL=0%,60% ocr_want 15 760x300+440+330 '11 more line' || return 1
-  ocr_has 760x300+440+330 'line 10 of' && { fail "the card shows a tenth line: $OCR_TEXT"; return 1; }
+  OCR_LEVEL=0%,60% a_ocr_want 15 760x300+440+330 '11 more line' || return 1
+  a_ocr_has 760x300+440+330 'line 10 of' && { fail "the card shows a tenth line: $OCR_TEXT"; return 1; }
   row_msg="20-line Write: the card ends in \"... more lines\" and holds no tenth line"
 }
 
@@ -415,7 +460,7 @@ a_M43() { # one finished subagent: the strip on the chat's top edge counts it
   [ "$(user_count)" = 0 ] && { prompt agents || return 1; }
   until_ok 40 agents_done || { fail "no finished subagent: $(q subagent.list "{\"node_id\":$(chat)}")"; return 1; }
   a_settle 30
-  OCR_LEVEL=0%,60% ocr_want 15 780x40+440+115 'agent' || return 1
+  OCR_LEVEL=0%,60% a_ocr_want 15 780x40+440+115 'agent' || return 1
 }
 a_M44() { # the strip opens the agent panel (read only); Esc closes it
   [ "$(user_count)" = 0 ] && { prompt agents || return 1; until_ok 40 agents_done || return 1; }
@@ -484,7 +529,7 @@ a_V24() { # the note takes typing; stored with the View
 }
 
 a_M3() { # a stopped turn leaves "stopped" in the tab
-  OCR_LEVEL=45%,100% ocr_want 15 700x30+436+118 'pped' || return 1
+  OCR_LEVEL=45%,100% a_ocr_want 15 700x30+436+118 'pped' || return 1
 }
 a_M57() { # the composer's mode letter follows the chat's mode
   a_hello || return 1

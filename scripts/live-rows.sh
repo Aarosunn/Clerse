@@ -50,10 +50,24 @@ record() { # id status detail shot
 }
 done_rows=" "
 fail() { row_msg=$*; return 1; }
+# row_take_shot <file>: the shot of a row. A step that ran in a session of its own (live-rows.d/A.sh) leaves the shot
+# it took in row_shot; any other step is shot here, now.
+row_shot=
+row_take_shot() {
+  if [ -n "$row_shot" ] && [ -r "$row_shot" ]; then cp "$row_shot" "$live_out/$1"; else live_shot "$1" 2>/dev/null; fi
+  row_shot=
+}
 # row <id> <step-function>: run the step, shoot, record.
 row() {
-  local id=$1 fn=$2 shot="rows/$1.png"
+  local id=$1 fn=$2 shot="rows/$1.png" h
   want "$id" || return 0
+  declare -F "row_$id" >/dev/null && fn=row_$id # a step in scripts/live-rows.d/ wins over the one here
+  # rowgate_<name> <id> prints the reason when a step of scripts/live-rows.d/ is not reliable headless
+  local why
+  for h in $(declare -F | awk '$3 ~ /^rowgate_/ {print $3}'); do
+    if why=$("$h" "$id") && [ -z "${LIVE_INCLUDE_UNRELIABLE:-}" ]; then done_rows+="$id "; na "$id" "step row_$id exists but was not reliable in the proof runs: $why"; return 0; fi
+  done
+  for h in $(declare -F | awk '$3 ~ /^rowhook_/ {print $3}'); do "$h" "$id"; done
   done_rows+="$id "
   if [ -n "$crashed" ] || live_failed; then
     crashed=1
@@ -63,11 +77,11 @@ row() {
   row_msg=
   if "$fn"; then
     sleep 0.3
-    live_shot "$shot" 2>/dev/null
+    row_take_shot "$shot"
     record "$id" PASS "${row_msg:-ok}" "$shot"
   else
     sleep 0.3
-    live_shot "$shot" 2>/dev/null
+    row_take_shot "$shot"
     record "$id" FAIL "${row_msg:-check failed}" "$shot"
   fi
   keys -k Escape -s 200 2>/dev/null # leave any popup the step left open
@@ -76,6 +90,7 @@ row() {
 # run in the headless sway (a pointer press lost, a layout save that did not appear), so a FAIL from it
 # would say nothing about the app. Recorded NOT-AUTOMATED with the reason unless LIVE_INCLUDE_UNRELIABLE=1.
 unreliable() {
+  if declare -F "row_$1" >/dev/null; then row "$1" "$2"; return; fi # a step in live-rows.d/ replaces the unreliable one
   if [ -n "${LIVE_INCLUDE_UNRELIABLE:-}" ]; then row "$1" "$2"; else na "$1" "step $2 exists but was not reliable in the proof runs: $3"; fi
 }
 # na <id> <reason>
@@ -199,21 +214,24 @@ s_M34() { # the card carries its deadline (60 s default) that the countdown coun
   [ "${left%.*}" -ge 10 ] && [ "${left%.*}" -le 120 ] || { fail "deadline window $left s is outside 10-120 s"; return 1; }
   row_msg="deadline window $left s"
 }
-s_M69() { # Esc never stops; ctrl+c stops the running turn
+s_M69() { # Esc never stops; ctrl+c stops a turn that waits on a card, and so does the stop square
   pcw 700 833 0.5 # focus the composer: ctrl+c and Esc are keys of the text box
   keys -k Escape -s 400
   [ "$(streaming_count)" -ge 1 ] || { fail "Esc stopped the turn"; return 1; }
   pcw 700 833 0.5
   keys -M ctrl c -m ctrl
-  if ! until_ok 6 streaming_is0; then
-    pcw 1168 869 0.5 # the stop square
-    if ! until_ok 6 streaming_is0; then
-      q turn.cancel "{\"node_id\":$(chat)}" >/dev/null # cleanup so the next rows have a quiet chat
-      fail "neither ctrl+c nor the stop square stopped a turn that waits on a permission card (daemon turn.cancel does)"
-      return 1
-    fi
-  fi
-  row_msg="Esc left the turn running, ctrl+c / the stop square stopped it"
+  stopped "ctrl+c" || return 1
+  prompt "stop by square" || return 1
+  until_ok 15 pending_is 1 || { fail "no card for the second turn"; return 1; }
+  pcw 1168 869 0.5 # the stop square
+  stopped "the stop square" || return 1
+  row_msg="Esc left the waiting turn running; ctrl+c stopped it, the stop square stopped the next one"
+}
+stopped() { # <what was used>: no turn streams; else cancel it so the next rows have a quiet chat
+  until_ok 6 streaming_is0 && return 0
+  q turn.cancel "{\"node_id\":$(chat)}" >/dev/null
+  fail "$1 did not stop a turn that waits on a permission card (daemon turn.cancel does)"
+  return 1
 }
 s_M70() { # Enter while busy queues; the queued text goes out when the turn ends
   prompt "third" || return 1
@@ -221,6 +239,8 @@ s_M70() { # Enter while busy queues; the queued text goes out when the turn ends
   keys -k Return -s 300 queued-one -k Return
   sleep 1
   user_is queued-one && { fail "the queued text was sent while the turn ran"; return 1; }
+  pending_is 1 || { fail "typing the queued text answered the card"; return 1; }
+  keys -k Escape -s 300 # out of the text box: the card has the keys again
   answer y || return 1
   until_ok 20 user_is queued-one || { fail "the queued text was not sent after the turn ended; users: $(users)"; return 1; }
   until_ok 15 pending_is 1 || true
@@ -508,6 +528,7 @@ s_S31() { opens_and_closes pc 32 958; }
 # the canvas opened from the Hub). Keys that miss the composer pan the canvas and earlier rows move windows;
 # a group of rows that clicks fixed spots starts from here.
 reset_view() {
+  [ -z "${only_b:-}" ] || return 0 # only batch B's rows run: they prepare their own world
   q canvas.set '{"project_id":1,"layout":{"camera":{"x":-102.4444580078125,"y":-11.333333015441896,"zoom":0.8999999761581421},"windows":[]}}' >/dev/null
   live_stop_ui
   live_launch_ui || return 1
@@ -519,7 +540,10 @@ reset_view() {
 
 # ================================================================ run, in flow order
 # A run of chosen rows still needs a chat with a finished turn.
-if ! want M33; then
+only_b=1
+for a in "${ids[@]}"; do case "${B_IDS:- }" in *" $a "*) ;; *) only_b= ;; esac; done
+[ ${#ids[@]} -gt 0 ] || only_b=
+if ! want M33 && [ -z "$only_b" ]; then
   first_chat && prompt hello && until_ok 15 pending_is 1 && keys y && turn_done
 fi
 row M33 s_M33
@@ -587,7 +611,7 @@ reason_for() {
 for id in $(grep -oE '^\| [A-Z][0-9]+ ' "$root/docs/plans/parity.md" | tr -d '| '); do
   case "$done_rows" in
     *" $id "*) ;;
-    *) if declare -F "row_$id" >/dev/null; then "row_$id"; else na "$id" "$(reason_for "$id")"; fi ;;
+    *) if declare -F "row_$id" >/dev/null; then row "$id" "row_$id"; else na "$id" "$(reason_for "$id")"; fi ;;
   esac
 done
 
