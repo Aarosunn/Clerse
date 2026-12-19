@@ -3,9 +3,9 @@
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
-    AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, StyledText, TextRun, Window, div,
-    prelude::FluentBuilder,
+    AnyElement, App, ClickEvent, ElementId, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, RenderOnce, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    StyledText, TextRun, Window, div, prelude::FluentBuilder,
 };
 
 /// Assistant message: one flowing paragraph with inline code, built on `StyledText` runs so words
@@ -244,37 +244,31 @@ pub fn reply_edit_mark(
     id: usize,
     showing_edit: bool,
     on_toggle: impl Fn(&mut Window, &mut App) + 'static,
-) -> Div {
+) -> Stateful<Div> {
     let label = if showing_edit {
         "Edited \u{b7} Claude still has the original"
     } else {
         "Original reply \u{b7} click to show your edit"
     };
     div()
-        .mt(u(4.))
+        .id(("reply-edit-mark", id))
+        .debug_selector(move || format!("reply-edit-mark-{id}"))
+        .flex_none()
+        .size(u(20.))
+        .rounded(u(5.))
         .flex()
         .items_center()
-        .gap(u(6.))
-        .child(
-            div()
-                .id(("reply-edit-mark", id))
-                .debug_selector(move || format!("reply-edit-mark-{id}"))
-                .size(u(20.))
-                .rounded(u(6.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .when(showing_edit, |d| d.bg(color(RAISED_CARD)))
-                .hover(|s| s.bg(color(WINDOW_RAISED)))
-                .on_click(move |_, w, cx| on_toggle(w, cx))
-                .child(icon(
-                    Icon::MsgEdit,
-                    u(12.),
-                    color(if showing_edit { ACCENT_TEXT } else { TEXT_HINT }),
-                )),
-        )
-        .child(text(TYPE_META, TEXT_HINT).child(label))
+        .justify_center()
+        .cursor_pointer()
+        .when(showing_edit, |d| d.bg(color(RAISED_CARD)))
+        .hover(|s| s.bg(color(WINDOW_RAISED)))
+        .tooltip(text_tip(label))
+        .on_click(move |_, w, cx| on_toggle(w, cx))
+        .child(icon(
+            Icon::MsgEdit,
+            u(12.),
+            color(if showing_edit { ACCENT_TEXT } else { TEXT_HINT }),
+        ))
 }
 
 /// User message: a raised rounded box. `size` is the text size.
@@ -349,6 +343,100 @@ pub fn permission_card_with(
     permission_card_with_soon(title, command, time_left, false, buttons, preview)
 }
 
+/// Compact inline keycap + label button for a permission card (UX `.tperm-keys button`).
+pub fn perm_key_button(
+    id: impl Into<ElementId>,
+    key: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    primary: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let (kbg, kfg) = if primary {
+        (ACCENT, WINDOW)
+    } else {
+        (PILL, TEXT)
+    };
+    div()
+        .id(id)
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(u(5.))
+        .pl(u(3.))
+        .pr(u(7.))
+        .py(u(3.))
+        .rounded(u(7.))
+        .cursor_pointer()
+        .hover(|s| s.bg(color(WINDOW)))
+        .on_click(on_click)
+        .child(
+            div()
+                .min_w(u(19.))
+                .h(u(19.))
+                .px(u(4.))
+                .rounded(u(5.))
+                .bg(color(kbg))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    mono(TYPE_META, kfg)
+                        .font_weight(WEIGHT_SEMIBOLD)
+                        .child(key.into()),
+                ),
+        )
+        .child(
+            text(TYPE_META, TEXT_SECONDARY)
+                .whitespace_nowrap()
+                .child(label.into()),
+        )
+}
+
+/// Inline header row of a permission card (UX `.tperm-q`): `"Claude wants to run <cmd>"` + countdown.
+fn perm_header(title: &str, command: &str, time_left: &str, soon: bool) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(u(8.))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .flex_wrap()
+                .gap_x(u(6.))
+                .gap_y(u(3.))
+                .child(
+                    text_w(TYPE_LABEL, TEXT, WEIGHT_MEDIUM)
+                        .whitespace_nowrap()
+                        .child(SharedString::from(title.to_string())),
+                )
+                .when(!command.is_empty(), |d| {
+                    d.child(
+                        mono(TYPE_META, TEXT)
+                            .px(u(6.))
+                            .py(u(2.))
+                            .rounded(u(4.))
+                            .bg(color(WINDOW))
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(SharedString::from(command.to_string())),
+                    )
+                }),
+        )
+        .when(!time_left.is_empty(), |d| {
+            d.child(
+                mono(TYPE_META, if soon { DANGER } else { TEXT_HINT })
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .child(SharedString::from(time_left.to_string())),
+            )
+        })
+}
+
 /// [`permission_card_with`] with an urgent flag that colours the countdown red (M34).
 pub fn permission_card_with_soon(
     title: &str,
@@ -360,55 +448,24 @@ pub fn permission_card_with_soon(
 ) -> Div {
     div()
         .w_full()
-        .px(u(16.))
-        .pt(u(12.))
-        .pb(u(15.))
+        .px(u(13.))
+        .py(u(11.))
         .flex()
         .flex_col()
-        .gap(u(12.))
-        .rounded(u(12.))
+        .gap(u(9.))
+        .rounded(u(9.))
         .bg(color(RAISED_CARD))
         .border_1()
         .border_color(color(KEYCAP_BORDER))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    text_w(TYPE_BODY, TEXT, WEIGHT_MEDIUM)
-                        .child(SharedString::from(title.to_string())),
-                )
-                .child(
-                    mono(TYPE_MONO_CODE, if soon { DANGER } else { TEXT_HINT })
-                        .child(SharedString::from(time_left.to_string())),
-                ),
-        )
-        .child(
-            mono(TYPE_MONO_CODE, TEXT)
-                .px(u(13.))
-                .h(u(36.))
-                .flex()
-                .items_center()
-                .rounded(u(8.))
-                .bg(color(WINDOW))
-                .border_1()
-                .border_color(color(KEYCAP_BORDER))
-                .min_w_0()
-                .overflow_hidden()
-                .text_ellipsis()
-                .child(SharedString::from(command.to_string())),
-        )
+        .child(perm_header(title, command, time_left, soon))
         .children(preview)
         .child(
             div()
                 .flex()
                 .items_center()
-                // Four options do not fit a narrow window on one line: they wrap (as in the preview).
                 .flex_wrap()
-                .gap_x(u(8.))
+                .gap_x(u(6.))
                 .gap_y(u(4.))
-                // Every option label reads at TEXT_SECONDARY or brighter (mockup); only the keycap is hint grey.
                 .children(buttons),
         )
 }
@@ -467,45 +524,16 @@ pub fn permission_card_reply(
         );
     div()
         .w_full()
-        .px(u(16.))
-        .pt(u(12.))
-        .pb(u(15.))
+        .px(u(13.))
+        .py(u(11.))
         .flex()
         .flex_col()
-        .gap(u(12.))
-        .rounded(u(12.))
+        .gap(u(9.))
+        .rounded(u(9.))
         .bg(color(RAISED_CARD))
         .border_1()
         .border_color(color(KEYCAP_BORDER))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    text_w(TYPE_BODY, TEXT, WEIGHT_MEDIUM)
-                        .child(SharedString::from(title.to_string())),
-                )
-                .child(
-                    mono(TYPE_MONO_CODE, if soon { DANGER } else { TEXT_HINT })
-                        .child(SharedString::from(time_left.to_string())),
-                ),
-        )
-        .child(
-            mono(TYPE_MONO_CODE, TEXT)
-                .px(u(13.))
-                .h(u(36.))
-                .flex()
-                .items_center()
-                .rounded(u(8.))
-                .bg(color(WINDOW))
-                .border_1()
-                .border_color(color(KEYCAP_BORDER))
-                .min_w_0()
-                .overflow_hidden()
-                .text_ellipsis()
-                .child(SharedString::from(command.to_string())),
-        )
+        .child(perm_header(title, command, time_left, soon))
         .children(preview)
         .child(reply_box)
 }
@@ -1097,6 +1125,69 @@ pub fn progress_items(
 
 /// The quiet "Progress · 2/5" line that stands for a dismissed or pinned plan card. It is the
 /// whole click target (artifact `.tplan`).
+/// Floating top-right expandable progress pill inside a chat body (UX `.plan-pill`, M41/M42).
+pub fn plan_pill(
+    id: impl Into<ElementId>,
+    done: usize,
+    total: usize,
+    current: &str,
+    open: bool,
+    on_toggle: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let frac = if total > 0 {
+        done as f32 / total as f32
+    } else {
+        0.
+    };
+    div()
+        .id(id)
+        .debug_selector(|| "plan-pill".to_string())
+        .flex()
+        .items_center()
+        .gap(u(8.))
+        .px(u(10.))
+        .py(u(5.))
+        .rounded(u(8.))
+        .bg(color(RAISED_CARD))
+        .border_1()
+        .border_color(color(WINDOW_HAIRLINE))
+        .cursor_pointer()
+        .hover(|s| s.bg(color(WINDOW_RAISED)))
+        .on_click(move |_, w, cx| on_toggle(w, cx))
+        .child(
+            div()
+                .flex_none()
+                .size(u(12.))
+                .child(crate::shapes::progress_ring(
+                    frac,
+                    color(KEYCAP_BORDER),
+                    color(TOOL_OK),
+                )),
+        )
+        .child(
+            mono(TYPE_META, TEXT)
+                .font_weight(WEIGHT_MEDIUM)
+                .whitespace_nowrap()
+                .child(SharedString::from(format!("{done}/{total}"))),
+        )
+        .when(!current.is_empty(), |d| {
+            d.child(
+                text(TYPE_META, TEXT_SECONDARY)
+                    .max_w(u(190.))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(SharedString::from(current.to_string())),
+            )
+        })
+        .child(if open {
+            icon(Icon::ChevronDown, u(12.), color(TEXT_HINT))
+                .with_transformation(gpui::Transformation::rotate(gpui::percentage(0.5)))
+        } else {
+            icon(Icon::ChevronDown, u(12.), color(TEXT_HINT))
+        })
+}
+
 pub fn plan_note(size: f32, done: usize, total: usize) -> Div {
     div()
         .flex()

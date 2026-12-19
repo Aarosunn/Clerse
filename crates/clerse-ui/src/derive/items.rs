@@ -151,15 +151,12 @@ pub(super) fn card(
         };
     }
     let (title, command) = match req.tool_name.as_str() {
-        "Bash" => (
-            "Allow Claude to run this command?".into(),
-            str_of(&req.input, "command"),
-        ),
+        "Bash" => ("Claude wants to run".into(), str_of(&req.input, "command")),
         "Edit" | "Write" | "MultiEdit" => (
-            "Allow Claude to edit this file?".into(),
+            "Claude wants to edit".into(),
             str_of(&req.input, "file_path"),
         ),
-        t => (format!("Allow Claude to use {t}?"), String::new()),
+        t => (format!("Claude wants to use {t}"), String::new()),
     };
     let command = if command.is_empty() {
         serde_json::to_string(&req.input).unwrap_or_default()

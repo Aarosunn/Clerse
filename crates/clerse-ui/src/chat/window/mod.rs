@@ -11,8 +11,7 @@ use std::{
 use clerse_theme::{
     Icon,
     components::{
-        self as ui, AttachKind, ButtonKind, ComposerHit, DotState, FullComposer, Pill, StackTab,
-        TabLead,
+        self as ui, AttachKind, ComposerHit, DotState, FullComposer, Pill, StackTab, TabLead,
     },
     tokens::*,
 };
@@ -287,8 +286,11 @@ pub struct ThreadWindow {
     pub queue: Vec<String>,
     on_event: EventHandler,
     pub scroll: ScrollHandle,
-    /// The floating scrollbar beside the window (`bar`).
+    /// The floating vertical and horizontal scrollbars beside the window (`bar`, C38).
     pill: bar::PillBar,
+    pill_h: bar::PillBar,
+    /// Whether the floating top-right plan pill dropdown is expanded (M41).
+    plan_open: bool,
     anchors: Anchors,
     /// Streaming windows stick to the bottom until the user scrolls them.
     pub follow_tail: bool,
@@ -527,6 +529,8 @@ impl ThreadWindow {
             on_event,
             scroll: ScrollHandle::new(),
             pill: Default::default(),
+            pill_h: Default::default(),
+            plan_open: false,
             anchors,
             follow_tail,
             laid_out_zoom: 0.,
@@ -618,6 +622,11 @@ fn lead(w: &Win) -> TabLead {
 
 /// The small word beside a tab title: a chat's status, any other window's meta.
 fn tab_meta(w: &Win) -> Option<String> {
+    if (!w.chat && w.section.is_some() || w.meta.is_some())
+        && matches!(w.status, TabStatus::Idle(_))
+    {
+        return w.meta.clone();
+    }
     let word = w.status.word();
     if word.is_empty() {
         w.meta.clone()

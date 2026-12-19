@@ -264,57 +264,41 @@ fn shown(
 #[gpui::test]
 fn the_plan_card_under_a_long_reply_is_drawn_when_scrolled_to(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
-    // The card arrives under a long reply read from the top, so it is not drawn in view yet
-    // (gpui keeps the last painted bounds of a selector).
+    // The floating plan pill is always pinned at the top-right of the chat body (M41).
     long_reply_read_from_top(&wb, cx);
     add_plan(&wb, cx);
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     assert!(item_of(&wb, cx, |i| matches!(i, Item::Plan(_))).is_some());
     let view = wb.read_with(cx, |t, cx| t.windows[&1].read(cx).scroll.bounds());
-    let card = cx.debug_bounds("plan-dismiss");
+    let pill = cx.debug_bounds("plan-pill");
     assert!(
-        card.is_none_or(|b| b.top() > view.bottom()),
-        "not drawn in view yet: {card:?} vs {view:?}"
+        pill.is_some_and(|b| b.top() >= view.top() && b.bottom() <= view.bottom()),
+        "floating plan pill is pinned in view: {pill:?} vs {view:?}"
     );
-    // Follow re-armed on a settled thread: one draw, which culls by the top and then jumps to
-    // the end. The window draws again by itself; nothing else asks for a frame here.
-    wb.update(cx, |t, cx| {
-        t.windows[&1].update(cx, |w, cx| {
-            w.follow_tail = true;
-            cx.notify();
-        })
-    });
+    click_on(cx, "plan-pill");
+    cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    let (off, max) = wb.read_with(cx, |t, cx| {
-        let s = &t.windows[&1].read(cx).scroll;
-        (s.offset().y, s.max_offset().height)
-    });
-    assert!(max > px(0.), "the reply overflows the window");
-    assert_eq!(off, -max, "read at the end");
     let card = cx.debug_bounds("plan-dismiss");
     assert!(
         card.is_some_and(|b| b.top() >= view.top() && b.bottom() <= view.bottom()),
-        "the card is drawn in view: {card:?} vs {view:?}"
+        "expanded plan card is drawn in view: {card:?} vs {view:?}"
     );
 }
 
-/// `scroll_to_item` onto an item that changed while it was culled (a 1-line plan note that
-/// became the 3-line card): the scroll goes by the card's height, not the note's stale spacer,
-/// so the whole card lands in view.
+/// `scroll_to_item` onto a plan note that reopened the plan brings the floating pill back.
 #[gpui::test]
 fn scrolling_to_an_item_that_grew_while_culled_shows_all_of_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     add_plan(&wb, cx);
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
+    click_on(cx, "plan-pill");
     click_on(cx, "plan-dismiss");
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     let note = item_of(&wb, cx, |i| matches!(i, Item::PlanNote { .. })).expect("the note");
     long_reply_read_from_top(&wb, cx);
-    // The note's click brings the card back and scrolls to it (it is below the fold, so not
-    // through the pointer).
     wb.update(cx, |t, cx| {
         t.tool_click(1, note, crate::chat::items::ToolClick::Plan, cx)
     });
@@ -325,12 +309,7 @@ fn scrolling_to_an_item_that_grew_while_culled_shows_all_of_it(cx: &mut TestAppC
         top >= view.top() && bottom <= view.bottom(),
         "{top:?}..{bottom:?} in {view:?}"
     );
-    // Its x was painted there (a stale paint from when the card sat near the top would not be).
-    let x = cx.debug_bounds("plan-dismiss");
-    assert!(
-        x.is_some_and(|b| b.top() >= top && b.bottom() <= bottom),
-        "the card is drawn there: {x:?}"
-    );
+    assert!(cx.debug_bounds("plan-pill").is_some());
 }
 
 #[gpui::test]
@@ -352,6 +331,7 @@ fn the_plan_card_dismisses_to_a_note_and_the_note_reopens_it(cx: &mut TestAppCon
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     assert!(has(&wb, cx, true));
+    click_on(cx, "plan-pill");
     click_on(cx, "plan-dismiss");
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
@@ -365,7 +345,6 @@ fn the_plan_card_dismisses_to_a_note_and_the_note_reopens_it(cx: &mut TestAppCon
     });
     cx.run_until_parked();
     assert!(has(&wb, cx, true), "the note brought the card back");
-    // ...scrolled into view (F verify4 05), not left under the composer.
     let item = item_of(&wb, cx, |i| matches!(i, Item::Plan(_))).unwrap();
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
@@ -383,6 +362,7 @@ fn the_plan_card_pins_to_a_progress_view_and_its_note_shows_it(cx: &mut TestAppC
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     sent(&wb, cx);
+    click_on(cx, "plan-pill");
     click_on(cx, "plan-pin");
     let calls = sent(&wb, cx);
     let [

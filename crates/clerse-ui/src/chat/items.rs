@@ -144,6 +144,9 @@ pub fn tool_view(
         h.finish() as usize
     };
     match it {
+        Item::Tool(r) if r.verb == "You chose:" => ui::text(size, TEXT_SECONDARY)
+            .child(SharedString::from(format!("{} {}", r.verb, r.target)))
+            .into_any_element(),
         Item::Tool(r) => one(r, true, spin(r.index)),
         Item::ToolGroup(g) => {
             let mark = g.warn.as_ref().map(|tip| {
@@ -181,17 +184,12 @@ pub fn tool_view(
             div().w_full().child(head).children(rows).into_any_element()
         }
         Item::Plan(steps) => {
-            let rows = steps
+            let done = steps
                 .iter()
-                .map(|s| (s.text.clone(), s.state.into()))
-                .collect();
-            let pin = on.clone().map(|on| {
-                Rc::new(move |w: &mut Window, cx: &mut App| on(ToolClick::PinPlan, w, cx)) as _
-            });
-            let x = on.clone().map(|on| {
-                Rc::new(move |w: &mut Window, cx: &mut App| on(ToolClick::Plan, w, cx)) as _
-            });
-            ui::plan_card_with(size, rows, spin(0), pin, x).into_any_element()
+                .filter(|s| s.state == crate::canvas::scene::PlanState::Done)
+                .count();
+            let note = ui::plan_note(size, done, steps.len());
+            div().flex().child(note).into_any_element()
         }
         Item::PlanNote { done, total } => {
             let note = ui::plan_note(size, *done, *total);
@@ -219,7 +217,7 @@ pub fn tool_view(
         )
         .into_any_element(),
         Item::Failed(why) => {
-            let row = ui::quiet_row(size, Some(Icon::X), "Failed", why);
+            let row = ui::quiet_row(size, Some(Icon::CircleAlert), "Failed", why);
             let Some(on) = on else {
                 return row.into_any_element();
             };
@@ -229,17 +227,13 @@ pub fn tool_view(
                 .flex_none()
                 .flex()
                 .items_center()
-                .gap(u(size * 0.5))
-                .px(u(size * 0.6))
-                .py(u(size * 0.2))
+                .px(u(size * 0.7))
+                .py(u(size * 0.25))
                 .rounded(u(5.))
+                .border_1()
+                .border_color(color(WINDOW_HAIRLINE))
                 .cursor_pointer()
                 .hover(|s| s.bg(color(WINDOW_RAISED)))
-                .child(clerse_theme::icons::icon(
-                    Icon::RotateCw,
-                    u(size),
-                    color(TEXT_HINT),
-                ))
                 .child(ui::mono(size, TEXT_SECONDARY).child("Retry"))
                 .on_click(move |_, w, cx| on(ToolClick::Retry, w, cx));
             div()
