@@ -111,13 +111,25 @@ impl ThreadWindow {
         let size = if big { TYPE_BODY } else { TYPE_SMALL_WINDOW };
         let mut attachments: &[crate::canvas::scene::Attachment] = &[];
         let content: AnyElement = match it {
-            Item::User { .. } => self.msg_editor(i, size).unwrap_or_else(|| {
-                let Item::User { blocks, .. } = it else {
-                    unreachable!()
-                };
-                ui::bubble_with(ui::markdown(blocks, size).color(TEXT).id(("md", i)), size)
-                    .into_any_element()
-            }),
+            Item::User { blocks, attempts } => {
+                let bubble = self.msg_editor(i, size).unwrap_or_else(|| {
+                    ui::bubble_with(ui::markdown(blocks, size).color(TEXT).id(("md", i)), size)
+                        .into_any_element()
+                });
+                if let Some(pill) = self.attempts_beside(i, *attempts) {
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(u(8.))
+                        .child(pill)
+                        .child(bubble)
+                        .into_any_element()
+                } else {
+                    bubble
+                }
+            }
             Item::Assistant {
                 blocks,
                 attachments: a,
@@ -143,8 +155,9 @@ impl ThreadWindow {
                         let on = self.on_event.clone();
                         div()
                             .flex()
-                            .flex_col()
-                            .child(md)
+                            .items_end()
+                            .gap(u(4.))
+                            .child(div().min_w_0().child(md))
                             .child(ui::reply_edit_mark(
                                 i,
                                 !meta.showing_original,
@@ -183,19 +196,24 @@ impl ThreadWindow {
                     .iter()
                     .enumerate()
                     .map(|(k, o)| {
-                        let kind = match option_role(o) {
-                            OptionRole::Primary => ButtonKind::Warm,
-                            OptionRole::Secondary => ButtonKind::Secondary,
-                            OptionRole::Deny => ButtonKind::Ghost,
-                        };
-                        let b = ui::button(o.label.clone(), kind).key(o.key.clone());
+                        let primary = option_role(o) == OptionRole::Primary;
                         let Some(key) = decision_key(p, o) else {
-                            return b.into_any_element();
+                            return ui::perm_key_button(
+                                ("decide", k),
+                                o.key.clone(),
+                                o.label.clone(),
+                                primary,
+                                |_, _, _| {},
+                            )
+                            .into_any_element();
                         };
                         div()
                             .debug_selector(move || format!("decide-{id}-{i}-{key}"))
-                            .child(b.on_click(
+                            .child(ui::perm_key_button(
                                 ("decide", k),
+                                o.key.clone(),
+                                o.label.clone(),
+                                primary,
                                 self.emit_click(WinEvent::Decide(id, i, key)),
                             ))
                             .into_any_element()
@@ -487,13 +505,6 @@ impl ThreadWindow {
                         .map(|l| SharedString::from(l.clone()))
                         .collect(),
                 );
-                // A thread with nothing in it yet asks what we are working on (owner's preview,
-                // after Claude's first-prompt screen); the composer stays where it will be.
-                let content = if items.is_empty() && !lod {
-                    vec![first_prompt().into_any_element()]
-                } else {
-                    content
-                };
                 let composer_el = match self.expanded {
                     // Full screen: centred, at most 1032 px wide.
                     Some(_) => div()
@@ -529,13 +540,107 @@ impl ThreadWindow {
                 } else {
                     composer_el.into_any_element()
                 };
+                // A thread with nothing in it yet asks what we are working on (owner's preview,
+                // after Claude's first-prompt screen); the prompt and composer sit centred together.
+                if items.is_empty() && !lod {
+                    return div()
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .justify_center()
+                        .gap(u(20.))
+                        .pb(u(24.))
+                        .child(first_prompt().flex_none())
+                        .child(composer_el)
+                        .into_any_element();
+                }
+                // Floating top-right progress pill when the thread has an active plan (M41/M42).
+                let plan_overlay = (!lod)
+                    .then(|| {
+                        items.iter().enumerate().rev().find_map(|(i, it)| {
+                            let Item::Plan(steps) = it else {
+                                return None;
+                            };
+                            let total = steps.len();
+                            let done = steps
+                                .iter()
+                                .filter(|s| s.state == crate::canvas::scene::PlanState::Done)
+                                .count();
+                            let current = steps
+                                .iter()
+                                .find(|s| s.state == crate::canvas::scene::PlanState::Doing)
+                                .or_else(|| {
+                                    steps
+                                        .iter()
+                                        .find(|s| s.state == crate::canvas::scene::PlanState::Todo)
+                                })
+                                .map_or("", |s| s.text.as_str());
+                            let me = self.me.clone();
+                            let pill = ui::plan_pill(
+                                ("plan-pill", self.win.id as usize),
+                                done,
+                                total,
+                                current,
+                                self.plan_open,
+                                move |_, cx| {
+                                    if let Some(m) = me.as_ref().and_then(|m| m.upgrade()) {
+                                        m.update(cx, |t, cx| {
+                                            t.plan_open = !t.plan_open;
+                                            cx.notify();
+                                        });
+                                    }
+                                },
+                            );
+                            let card = self.plan_open.then(|| {
+                                let rows = steps
+                                    .iter()
+                                    .map(|s| (s.text.clone(), s.state.into()))
+                                    .collect();
+                                let id = self.win.id;
+                                let on_pin = self.on_event.clone();
+                                let on_x = self.on_event.clone();
+                                div().w(u(320.)).child(ui::plan_card_with(
+                                    if big { TYPE_TOOL_ROW } else { TYPE_TOOL_LINE },
+                                    rows,
+                                    i,
+                                    Some(Rc::new(move |w, cx| {
+                                        on_pin(WinEvent::Tool(id, i, ToolClick::PinPlan), w, cx)
+                                    })),
+                                    Some(Rc::new(move |w, cx| {
+                                        on_x(WinEvent::Tool(id, i, ToolClick::Plan), w, cx)
+                                    })),
+                                ))
+                            });
+                            Some(
+                                div()
+                                    .absolute()
+                                    .top(u(8.))
+                                    .right(u(14.))
+                                    .flex()
+                                    .flex_col()
+                                    .items_end()
+                                    .gap(u(6.))
+                                    .occlude()
+                                    .child(pill)
+                                    .children(card),
+                            )
+                        })
+                    })
+                    .flatten();
                 div()
                     .size_full()
                     .flex()
                     .flex_col()
                     .pb(u(15.))
                     .children(about)
-                    .child((self.scroll_area(content, true).flex_1().min_h_0()).children(recheck))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_h_0()
+                            .child((self.scroll_area(content, true).size_full()).children(recheck))
+                            .children(plan_overlay),
+                    )
                     .child(composer_el)
                     .into_any_element()
             }

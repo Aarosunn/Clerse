@@ -120,10 +120,41 @@ impl ThreadWindow {
         )
     }
 
+    /// The attempts / version switcher pill drawn to the LEFT of user message `i`, vertically
+    /// centered with the bubble (UX `canvas-attempts`, `canvas-docked`).
+    pub(super) fn attempts_beside(
+        &self,
+        i: usize,
+        attempts: Option<Attempts>,
+    ) -> Option<AnyElement> {
+        let id = self.win.id;
+        let editing_branch = self
+            .msg_edit
+            .as_ref()
+            .is_some_and(|(at, _, mode)| *at == i && *mode == EditMode::BranchNew);
+        if editing_branch {
+            let next_n = attempts.map_or(2, |a| a.count + 1);
+            return Some(pending_attempts_pill(format!("att-{id}-{i}"), next_n).into_any_element());
+        }
+        let a = attempts.filter(Attempts::shown)?;
+        let on = self.on_event.clone();
+        let grab = self.on_event.clone();
+        Some(
+            attempts_pill(
+                format!("att-{id}-{i}"),
+                a,
+                Rc::new(move |hit: AttemptsHit, w, cx| on(WinEvent::Attempt(id, i, hit), w, cx)),
+                Some(Rc::new(move |at, w, cx| {
+                    grab(WinEvent::VersionGrab(id, i, at), w, cx)
+                })),
+            )
+            .into_any_element(),
+        )
+    }
+
     /// What hangs under user message `i` (no layout height: the row's bottom margin is its
-    /// room): the attempts pill (or pending `‹ N/N ›` while branching), then retry / edit / copy /
-    /// branch while the message is hovered.
-    pub(super) fn under_message(&self, i: usize, attempts: Option<Attempts>) -> Vec<AnyElement> {
+    /// room): retry / edit / copy / branch while the message is hovered.
+    pub(super) fn under_message(&self, i: usize, _attempts: Option<Attempts>) -> Vec<AnyElement> {
         let id = self.win.id;
         let mut out = vec![];
         let under = |right: f32| {
@@ -133,27 +164,6 @@ impl ThreadWindow {
                 .pt(u(MSG_ACTIONS_DROP))
                 .right(u(right))
         };
-        let editing_branch = self
-            .msg_edit
-            .as_ref()
-            .is_some_and(|(at, _, mode)| *at == i && *mode == EditMode::BranchNew);
-        if editing_branch {
-            let next_n = attempts.map_or(2, |a| a.count + 1);
-            let pill = pending_attempts_pill(format!("att-{id}-{i}"), next_n);
-            out.push(under(ATTEMPTS_RIGHT).child(pill).into_any_element());
-        } else if let Some(a) = attempts.filter(Attempts::shown) {
-            let on = self.on_event.clone();
-            let grab = self.on_event.clone();
-            let pill = attempts_pill(
-                format!("att-{id}-{i}"),
-                a,
-                Rc::new(move |hit: AttemptsHit, w, cx| on(WinEvent::Attempt(id, i, hit), w, cx)),
-                Some(Rc::new(move |at, w, cx| {
-                    grab(WinEvent::VersionGrab(id, i, at), w, cx)
-                })),
-            );
-            out.push(under(ATTEMPTS_RIGHT).child(pill).into_any_element());
-        }
         let editing = self.msg_edit.as_ref().is_some_and(|(at, _, _)| *at == i);
         if self.hover.shown() == Some(i) && !editing {
             let on = self.on_event.clone();

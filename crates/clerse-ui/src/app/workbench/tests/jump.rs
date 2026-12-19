@@ -131,13 +131,10 @@ fn a_file_two_windows_edited_is_warned_about_on_both_sides(cx: &mut TestAppConte
     };
     assert_eq!(
         g.rows[0].also.as_ref().map(|a| (a.win, a.name.as_str())),
-        Some((5, "Try a table keyed by tool"))
+        Some((5, "Branch"))
     );
     assert_eq!(g.rows[1].also, None, "other.rs is only here");
-    assert_eq!(
-        g.warn.as_deref(),
-        Some("input.rs: also edited in Try a table keyed by tool")
-    );
+    assert_eq!(g.warn.as_deref(), Some("input.rs: also edited in Branch"));
     let Item::Tool(r) = &branch[0] else {
         panic!("{branch:?}")
     };

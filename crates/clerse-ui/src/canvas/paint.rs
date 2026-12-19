@@ -429,10 +429,13 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                         .folded(t.folded)
                         .on_down(move |hit, e, w, cx| on(id, hit, e, w, cx)),
                 )
-                .children(
-                    (t.views.as_ref())
-                        .map(|v| crate::views::window::element(v, s.rect, &mut views)),
-                )
+                .children((t.views.as_ref()).map(|v| {
+                    let accent = scene
+                        .windows
+                        .iter()
+                        .any(|w| w.section == Some(s.id) && !w.clay);
+                    crate::views::window::element(v, s.rect, accent, &mut views)
+                }))
                 .into_any_element()
         }
         None => {

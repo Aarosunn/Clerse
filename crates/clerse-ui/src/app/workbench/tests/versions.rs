@@ -213,7 +213,7 @@ fn dragging_the_counter_out_promotes_the_attempt(cx: &mut TestAppContext) {
     click(cx, at);
     assert!(sent(&wb, cx).is_empty());
     // Out of the window: the attempt shown becomes a branch.
-    drag(cx, at, point(px(700.), px(300.)), Modifiers::default());
+    drag(cx, at, point(px(900.), px(300.)), Modifiers::default());
     assert_eq!(sent(&wb, cx), vec![Call::BranchPromote { node_id: 7 }]);
 }
 

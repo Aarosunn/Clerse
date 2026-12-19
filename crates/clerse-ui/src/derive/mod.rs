@@ -694,21 +694,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
                 }
             }
         }
-        // A View with no tool of a drawn message (notes, images) hangs off the message it was
-        // made at.
-        if !d.scene.links.iter().any(|l| l.to_win == id)
-            && let Some(node) = v.node_id
-            && let Some(&chat) = d.win_of_node.get(&node)
-            && let Some(from_item) = first_item(&d, chat, shown_as(node))
-        {
-            d.scene.links.push(Link {
-                kind: LinkKind::Attachment,
-                from_win: chat,
-                from_item,
-                from_attachment: None,
-                to_win: id,
-            });
-        }
         d.scene.windows.push(w);
     }
     // Pinned files follow the attachments in the same column; no chat link (they belong to none).
@@ -847,6 +832,21 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         d.scene
             .crumb
             .push(crumb(w.branch.as_deref().unwrap_or_default(), true, false));
+    } else if let Some(s) = model.selected {
+        // Folded sections hide their windows, but the selected chat's breadcrumb stays visible
+        // (UX `canvas-tiles-folded`: `clerse / <chat title> / main`).
+        let root = map.groups.origin(viewer::root(model, s));
+        if let Some(sec) = d
+            .scene
+            .sections
+            .iter()
+            .find(|sec| sec.tiled.as_ref().is_some_and(|t| t.chat == root))
+        {
+            d.scene.crumb.push(crumb(&sec.label, false, true));
+            d.scene.crumb.push(crumb("main", true, false));
+        } else {
+            d.scene.crumb[0].current = true;
+        }
     } else {
         d.scene.crumb[0].current = true;
     }

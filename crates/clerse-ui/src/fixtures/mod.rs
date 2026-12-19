@@ -256,10 +256,18 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-btw" => canvas_1(),
         // Its chat goes full screen on the first frame (main.rs); the label is the live app's
         // (100% base), so it reads 80% there.
-        "canvas-expanded" => Scene {
-            zoom_percent: 100,
-            ..canvas_1()
-        },
+        "canvas-expanded" => {
+            let mut s = Scene {
+                zoom_percent: 100,
+                ..canvas_1()
+            };
+            let main = s.selected;
+            for w in s.windows.iter_mut().filter(|w| Some(w.id) == main) {
+                w.mode = Some(clerse_protocol::PermissionMode::Auto);
+                w.status = TabStatus::Idle(String::new());
+            }
+            s
+        }
         // main.rs types `/` into the composer; the scene is the plain canvas.
         "canvas-slash" => canvas_1(),
         // main.rs types `@` and hands the list the files of `mention_files`.
@@ -450,26 +458,142 @@ fn canvas_md() -> Scene {
     scene
 }
 
-/// C21u: the main chat of canvas-1 with two messages, a `/clear` divider, then one more message.
+/// P15 / M8 / M72: a chat after `/clear` — empty welcome state ("What are we working on?"),
+/// title reset to "New chat", and its former branch detached ("forked from a cleared chat").
 fn canvas_cleared() -> Scene {
-    let mut scene = canvas_1();
-    scene.links.clear();
-    let main = scene.selected;
-    for w in scene.windows.iter_mut().filter(|w| Some(w.id) == main) {
-        w.scroll_end = true;
-        if let Body::Thread { items, .. } = &mut w.body {
-            *items = vec![
-                user("Rewrite the retry loop"),
-                asst(
-                    vec![s("Done: the loop backs off twice, then gives up")],
-                    vec![],
-                ),
-                Item::Cleared { fresh: false },
-                user("Now the settings"),
-                asst(vec![s("Fresh session: I read the settings file")], vec![]),
-            ];
+    use clerse_protocol::{Call, Node, NodeContent, NodeStatus, Project, Role};
+    const NOW: i64 = 1_764_200_000_000;
+    let mut m = crate::state::Model::new("/w");
+    m.on_connected();
+    let project = Project {
+        id: 1,
+        path: "/w".into(),
+        name: "clerse".into(),
+        created_at: 0,
+        ..Default::default()
+    };
+    m.on_response(&Call::ProjectList {}, Ok(serde_json::json!([project])));
+    let nodes = vec![
+        Node {
+            id: 10,
+            project_id: 1,
+            parent_id: None,
+            role: Role::User,
+            status: NodeStatus::Done,
+            content: NodeContent {
+                text: "Try a table keyed by tool instead of one number.".into(),
+                detached_from_clear: true,
+                ..Default::default()
+            },
+            claude_session_id: None,
+            x: 0.,
+            y: 0.,
+            created_at: NOW - 4 * 60_000,
+        },
+        Node {
+            id: 11,
+            project_id: 1,
+            parent_id: Some(10),
+            role: Role::Assistant,
+            status: NodeStatus::Done,
+            content: NodeContent {
+                text: "Bash 30 s, Edit and Write 120 s, the rest the default.".into(),
+                ..Default::default()
+            },
+            claude_session_id: None,
+            x: 0.,
+            y: 0.,
+            created_at: NOW - 3 * 60_000,
+        },
+    ];
+    m.on_response(
+        &Call::NodeList { project_id: 1 },
+        Ok(serde_json::json!(nodes)),
+    );
+    let size = (440., 520.);
+    let detached = crate::canvas::section::Home::new(size, true).layout(10, (560., 100.));
+    let saved = clerse_protocol::CanvasLayout {
+        sections: vec![detached],
+        ..Default::default()
+    };
+    m.on_response(
+        &Call::CanvasGet { project_id: 1 },
+        Ok(serde_json::json!(saved)),
+    );
+    m.select(None);
+    let ui = crate::derive::UiState {
+        new_chat_size: Some(size),
+        zoom_percent: 83,
+        ..Default::default()
+    };
+    let mut scene = crate::derive::derive(&m, &ui, NOW).scene;
+    // Place the cleared "New chat" beside the detached branch.
+    let cleared_id = crate::derive::EMPTY_WIN;
+    let cleared = Win {
+        id: cleared_id,
+        section: Some(crate::canvas::layout::MAIN),
+        kind: WinKind::Thread,
+        title: "New chat".into(),
+        meta: None,
+        status: TabStatus::Idle(String::new()),
+        turn_time: None,
+        mode: Some(clerse_protocol::PermissionMode::Auto),
+        folded: false,
+        stack: None,
+        dimmed: false,
+        clay: false,
+        scroll_end: true,
+        picked: false,
+        linked: false,
+        scale: 1.,
+        branch: Some("main".into()),
+        chat: true,
+        rect: Rect {
+            x: 60.,
+            y: 100.,
+            w: size.0,
+            h: size.1,
+        },
+        about: None,
+        agents: None,
+        body: Body::Thread {
+            items: vec![],
+            composer: Composer::Full {
+                branch: "main".into(),
+                placeholder: "How can I help you today?".into(),
+                mode: "normal".into(),
+                context_tokens: String::new(),
+                context_fill: 0.,
+                context_rows: vec![],
+                model: "Opus 5.5".into(),
+            },
+        },
+    };
+    for w in &mut scene.windows {
+        if w.id == 10 {
+            w.title = "Branch".into();
+            w.status = TabStatus::Idle(String::new());
         }
     }
+    scene.windows.insert(0, cleared);
+    scene.selected = Some(cleared_id);
+    scene.crumb = vec![
+        Crumb {
+            text: "clerse".into(),
+            mono: false,
+            current: false,
+        },
+        Crumb {
+            text: "New chat".into(),
+            mono: false,
+            current: true,
+        },
+        Crumb {
+            text: "main".into(),
+            mono: true,
+            current: false,
+        },
+    ];
     scene
 }
 
@@ -528,7 +652,7 @@ fn canvas_l3b() -> Scene {
                 also: None,
             }),
             Item::Permission(PermissionCard {
-                title: "Allow Claude to run this command?".into(),
+                title: "Claude wants to run".into(),
                 command: "rm -rf target/tmp-shots".into(),
                 seconds_left: 9,
                 preview: vec![],
@@ -556,6 +680,7 @@ fn canvas_l3b() -> Scene {
 fn canvas_attempts(docked: bool) -> Scene {
     let mut scene = canvas_1();
     scene.links.clear();
+    scene.minimap = false;
     let main = scene.selected;
     for w in scene.windows.iter_mut().filter(|w| Some(w.id) == main) {
         w.scroll_end = true;
@@ -725,8 +850,9 @@ fn canvas_cards() -> Scene {
 fn canvas_note() -> Scene {
     let mut scene = canvas_1();
     for w in scene.windows.iter_mut().filter(|w| w.kind == WinKind::Diff) {
-        w.title = "View".into();
-        w.meta = Some("1".into());
+        w.section = None;
+        w.title = "Retry idea".into();
+        w.meta = None;
         w.kind = WinKind::Note;
         w.body = Body::Note {
             text: "Retry idea\nBack off 200 ms, then double it up to 5 s.\nCheck the permission bridge first. Then wrap a long line to see it wrap".into(),
@@ -1063,11 +1189,12 @@ fn canvas_tiles(variant: Tiles) -> Scene {
     let size = (440., 520.);
     let mut first = crate::canvas::section::Home::new(size, true).layout(1, (-360., 100.));
     first.folded = variant == Tiles::Folded;
-    // The part a shot is about on screen: the right end (the folded strip's dash, the chat's
-    // landing box) or the left (the waiting section's tab and dot).
+    // The part a shot is about on screen: the right end (the chat's landing box) or the left
+    // (the waiting section's tab and dot). Folded fits in full at 62% zoom.
     first.x += match variant {
-        Tiles::Folded | Tiles::Chat | Tiles::Views => -400.,
-        Tiles::Waiting => 450.,
+        Tiles::Chat | Tiles::Views => -400.,
+        Tiles::Waiting => 120.,
+        Tiles::Folded => 420.,
         _ => 0.,
     };
     let saved = clerse_protocol::CanvasLayout {
@@ -1201,7 +1328,7 @@ fn canvas_plan() -> Scene {
                 asst(vec![s("Here is the plan.")], vec![]),
                 match tool_group() {
                     Item::ToolGroup(g) => {
-                        Item::ToolGroup(crate::canvas::scene::ToolGroup { open: true, ..g })
+                        Item::ToolGroup(crate::canvas::scene::ToolGroup { open: false, ..g })
                     }
                     it => it,
                 },
@@ -1240,8 +1367,8 @@ fn canvas_progress() -> Scene {
         }
     }
     for w in scene.windows.iter_mut().filter(|w| w.kind == WinKind::Diff) {
-        w.title = "View".into();
-        w.meta = Some("1".into());
+        w.title = "progress 2/5".into();
+        w.meta = None;
         w.kind = WinKind::Note;
         w.rect.h = 340.;
         w.body = Body::Progress {
@@ -1264,7 +1391,7 @@ fn edit_card() -> Item {
     let Item::Permission(mut p) = perm_card() else {
         unreachable!()
     };
-    p.title = "Allow Claude to edit this file?".into();
+    p.title = "Claude wants to edit".into();
     p.command = "src/settings.rs".into();
     p.preview = crate::derive::unified(
         "pub timeout: u64,",
@@ -1433,7 +1560,7 @@ pub(crate) fn perm_card() -> Item {
         primary,
     };
     Item::Permission(PermissionCard {
-        title: "Allow Claude to run this command?".into(),
+        title: "Claude wants to run".into(),
         command: "cargo clippy -p clerse-daemon -- -D warnings".into(),
         seconds_left: 41,
         // The mockups show keys 1/2/3; the product keys are y / a / n (spec wins).

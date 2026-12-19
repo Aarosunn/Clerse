@@ -45,7 +45,8 @@ pub const MENU: [(&str, &str); 3] = [
 pub const FLASH_MS: i64 = 900;
 
 /// Views window `v` of a section whose box is `section`, positioned in that box.
-pub fn element(v: &ViewsWin, section: Rect, parts: &mut Parts) -> AnyElement {
+/// `accent`: true when this section is the selected chat's section (UX `.psection.csel`).
+pub fn element(v: &ViewsWin, section: Rect, accent: bool, parts: &mut Parts) -> AnyElement {
     let chat = v.chat;
     let mine = |p: &mut Option<(NodeId, AnyElement)>| p.take_if(|(c, _)| *c == chat).map(|p| p.1);
     let (field, menu) = (mine(&mut parts.field), mine(&mut parts.menu));
@@ -56,7 +57,7 @@ pub fn element(v: &ViewsWin, section: Rect, parts: &mut Parts) -> AnyElement {
         v.label(),
         (w, h),
         v.folded,
-        (v.drop, v.flash),
+        (v.drop, v.flash, accent),
         field,
         menu,
         Rc::new(move |hit, w, cx| on(chat, hit, w, cx)),
