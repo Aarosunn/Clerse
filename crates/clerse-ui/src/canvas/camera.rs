@@ -571,10 +571,10 @@ mod tests {
 
     #[test]
     fn home_chat_numbers() {
-        // 1510x964 canvas at 90%: 860 wins the width, 871 (= 1071 - 200) the height.
+        // 1518x976 canvas at 90%: 860 wins the width, 884 (= 1084 - 200) the height.
         let (w, h) = home_size(C);
         assert_eq!(w, 860.);
-        assert!((h - (964. / 0.9 - 200.)).abs() < 1e-3);
+        assert!((h - (976. / 0.9 - 200.)).abs() < 1e-3);
         let small = Rect {
             w: 900.,
             h: 600.,

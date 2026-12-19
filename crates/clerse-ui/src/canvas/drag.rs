@@ -64,7 +64,8 @@ pub enum HoldEnd {
 pub enum Hold {
     /// A free View by a handle.
     Resize(Resize),
-    Section(SectionHold),
+    /// A section by its title, an edge or a gutter (boxed: it carries the section as pressed).
+    Section(Box<SectionHold>),
 }
 
 impl Hold {
@@ -248,13 +249,13 @@ impl Workbench {
     fn hold_section(&mut self, pressed: Drawn, grip: Grip, from: Point<Pixels>) {
         // The empty project's "New chat" has no node to save a place for.
         if pressed.layout.root != crate::derive::NO_CHAT {
-            self.win_hold = Some(Hold::Section(SectionHold {
+            self.win_hold = Some(Hold::Section(Box::new(SectionHold {
                 grip,
                 pressed,
                 from,
                 heading: Heading::default(),
                 moved: false,
-            }));
+            })));
         }
     }
 
@@ -359,7 +360,7 @@ impl Workbench {
                 HoldEnd::Ended
             }
             Some(Hold::Section(s)) if s.moved => {
-                self.end_section(s);
+                self.end_section(*s);
                 HoldEnd::Moved
             }
             Some(Hold::Section(_)) => HoldEnd::Ended,

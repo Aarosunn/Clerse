@@ -452,7 +452,7 @@ fn a_view_tiles_in_its_section_and_a_free_one_dropped_on_it_rejoins(cx: &mut Tes
         matches!(&calls[..], [Call::CanvasSet { layout, .. }] if layout.windows.is_empty()),
         "{calls:?}"
     );
-    assert_eq!(section(&wb, cx).1, true);
+    assert!(section(&wb, cx).1, "it tiles again");
     assert_eq!(rect_of(&wb, cx, v), r);
 }
 
