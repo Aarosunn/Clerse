@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # The break-it pass: rough handling of the real window, one long session with the sampler on.
 #
-#   scripts/live-break.sh <out-dir> [--real] [minutes] [--cases=a,b,c]      (default 60 minutes, all cases)
+#   scripts/live-break.sh <out-dir> [--real] [minutes] [--cases=a,b,c] [--jobs=N]   (default 60 minutes, all cases)
+#
+# --jobs=N deals the cases over N sessions run side by side (each has its own sway, daemon and data) into
+# <out>/job<i>/, then merges their rows into <out>/break.csv. A busy machine slows the app: read a
+# "no frame within 10 s" from a parallel pass next to a run of that case alone.
 #
 # One session (scripts/lib/live.sh: private sway, daemon, app, 10 s sampler, motion ON). A list of cases
 # runs once through the REAL WINDOW (wtype keys, the virtual pointer, swaymsg for window resizes); while
@@ -24,14 +28,49 @@ out=${1:?usage: live-break.sh <out-dir> [--real] [minutes]}
 shift
 real=
 minutes=60
+jobs=1
 for a in "$@"; do
   case $a in
     --real) real=--real ;;
+    --jobs=*[!0-9]* | --jobs= | --jobs=0) echo "live-break.sh: --jobs takes a number of sessions" >&2; exit 2 ;;
+    --jobs=*) jobs=${a#--jobs=} ;;
     --cases=*) LIVE_CASES=${a#--cases=}; LIVE_CASES=${LIVE_CASES//,/ } ;;
     *[!0-9]*) echo "live-break.sh: unknown argument $a" >&2; exit 2 ;;
     *) minutes=$a ;;
   esac
 done
+all_cases="drag_outside drag_esc drag_20x resize_during_drag fast_typing odd_keys send_while_running stop_midstream resize_during_stream zoom_limits_stream fold_streaming clear_during_turn permission_timeout oversize_attachment daemon_kill socket_removed long_thread 12_chats"
+quick_cases="fast_typing odd_keys send_while_running stop_midstream drag_esc drag_20x resize_during_stream zoom_limits_stream fold_streaming clear_during_turn"
+# --cases=a,b,c (or LIVE_CASES="a b c") runs just those cases once (proof runs); LIVE_QUICK sets the repeated ones.
+[ -z "${LIVE_CASES:-}" ] || all_cases=$LIVE_CASES
+[ -z "${LIVE_QUICK:-}" ] || quick_cases=$LIVE_QUICK
+if [ "$jobs" -gt 1 ]; then
+  read -ra cases <<<"$all_cases"
+  mkdir -p "$out"
+  for ((j = 0; j < jobs && j < ${#cases[@]}; j++)); do
+    group= again=
+    for ((i = j; i < ${#cases[@]}; i += jobs)); do
+      group+="${cases[i]} "
+      [[ " $quick_cases " != *" ${cases[i]} "* ]] || again+="${cases[i]} "
+    done
+    LIVE_CASES=$group LIVE_QUICK=${again:-$group} "$0" "$out/job$j" $real "$minutes" >"$out/job$j.log" 2>&1 &
+  done
+  wait
+  {
+    echo 'case,round,status,detail,shot'
+    for d in "$out"/job*/; do
+      j=$(basename "$d")
+      if [ -f "$d/break.csv" ]; then
+        tail -n +2 "$d/break.csv" | sed "s#,break/\([^,]*\)\$#,$j/break/\1#"
+      else
+        echo "session_$j,0,FAIL,\"the session did not start, see $j.log\","
+      fi
+    done
+  } >"$out/break.csv"
+  grep -v ',PASS,' "$out/break.csv" | tail -n +2
+  echo "$(grep -c ',PASS,' "$out/break.csv") PASS, $(grep -c ',FAIL,' "$out/break.csv") FAIL: $out/break.csv"
+  exit 0
+fi
 export LIVE_LEDGER_LABEL="live-break"
 export LIVE_REAL_MAX=${LIVE_REAL_MAX:-150}
 # shellcheck source=lib/live.sh
@@ -72,8 +111,9 @@ profile() { # cards | stream | slow | text | default   (default: the real claude
     default) if [ -n "$real" ]; then daemon_with "$real_bin" - 0; else daemon_with "$fake_bin" - 40; fi ;;
   esac
 }
-stream_prompt() { if [ -n "$real" ]; then echo "Count from 1 to 150, one number per line, nothing else."; else echo "stream please"; fi; }
-msg() { if [ -n "$real" ]; then echo "Say only: ok$1"; else echo "msg$1"; fi; }
+# Every prompt differs from all earlier ones (a later round repeats the cases): "is it stored" must not be answered by an old node.
+stream_prompt() { if [ -n "$real" ]; then echo "Count from 1 to 150, one number per line, nothing else."; else echo "stream please $RANDOM"; fi; }
+msg() { if [ -n "$real" ]; then echo "Say only: ok$1r$round"; else echo "msg$1r$round"; fi; }
 
 # ---------------------------------------------------------------- helpers
 # ui_idle [seconds]: the app's CPU stays under 40 % for two seconds running (a quiet app with the motion on spends 3 to 15 %, an app
@@ -142,6 +182,7 @@ cvs() { q canvas.get '{"project_id":1}'; }
 secpos() { cvs | jq -c '[[(.sections // [])[] | [.x, .y]], [(.windows // [])[] | [.x, .y]]]'; }
 # window_seen: a chat's head is on screen, wherever the window stands
 window_seen() { look_for_tab; [ -n "$TX" ]; }
+window_gone() { ! window_seen; }
 relaunch_ui() { # the app again, the canvas opened from the Hub
   live_stop_ui; live_launch_ui
   sleep 2
@@ -171,14 +212,14 @@ quiesce() {
 }
 streaming_started() { [ "$(streaming_count)" -ge 1 ]; }
 has_text() { q node.list '{"project_id":1}' | jq -e --arg t "$1" 'any(.[]; .role == "user" and .content.text == $t)' >/dev/null; }
-focus_composer() { pointer_click 700 833; sleep 0.5; }
+focus_composer() { click_slow 700 833; sleep 0.5; }
 undo_all() { keys -k Escape -s 300 -k u -k u -k u -k u; sleep 1; }
 resize_output() { swaymsg -q output HEADLESS-1 resolution "$1" 2>/dev/null; }
 
 # ---------------------------------------------------------------- cases
 c_fast_typing() {
   profile text
-  local t="the quick brown fox jumps over the lazy dog 0123456789 abcdefghijklmnopqrstuvwxyz"
+  local t="the quick brown fox jumps over the lazy dog 0123456789 abcdefghijklmnopqrstuvwxyz $round"
   keys -k Return -s 300 -d 2 "'$t'" -k Return -k Return -k Return -k Return -k Return
   echo "$t" >>"$live_work/sent.txt"
   until_ok 15 has_text "$t" || { fail "the fast-typed message is not stored as typed; stored user texts: $(q node.list '{"project_id":1}' | jq -c '[.[] | select(.role == "user") | .content.text]')"; return 1; }
@@ -216,16 +257,35 @@ c_send_while_running() {
   quiesce 60 || { fail "second turn did not end"; return 1; }
   detail="second message sent during a running turn: stored, both turns ended"
 }
+# press_stop: the stop square (the brick button right of the composer), found on screen: the window's height follows what
+# else is open on the canvas.
+press_stop() {
+  local x y
+  capture "$live_work/stop.png" || return
+  read -r x y < <(python3 -I - "$live_work/stop.png" <<'PY2'
+import sys
+from PIL import Image
+px = Image.open(sys.argv[1]).convert("RGB").load()
+# brick in its resting and hovered shades
+hit = [(x, y) for y in range(640, 960) for x in range(1140, 1200)
+       for r, g, b in [px[x, y]] if 130 <= r <= 200 and 60 <= g <= 85 and 50 <= b <= 70]
+if len(hit) > 100:
+    print(sum(x for x, _ in hit) // len(hit), sum(y for _, y in hit) // len(hit))
+PY2
+  )
+  [ -n "$x" ] || return 1
+  click_slow "$x" "$y"
+}
 last_stopped() { nodes_ok '[.[] | select(.role == "assistant")] | last | .status == "error"'; }
 c_stop_midstream() { # the stop square, then ctrl+c in the text box
   profile slow
   local t by
-  t=$(stream_prompt)
   for by in square ctrl-c; do
+    t=$(stream_prompt)
     send_msg "$t"
     until_ok 20 streaming_started || { fail "no stream started (for $by)"; return 1; }
     sleep 1.5
-    if [ $by = square ]; then pointer_click 1168 869; else focus_composer; keys -M ctrl c -m ctrl; fi
+    if [ $by = square ]; then press_stop || { fail "no stop square on screen while a reply streams"; return 1; }; else focus_composer; keys -M ctrl c -m ctrl; fi
     until_ok 10 streaming_is0 || { fail "$by did not stop the turn"; return 1; }
     last_stopped || { fail "$by: the turn ran to its end, it was not stopped"; return 1; }
     sleep 4
@@ -354,7 +414,7 @@ c_zoom_limits_stream() {
   quiesce 90 || { fail "the second stream did not end"; return 1; }
   settle_ui || return 1
   z1=$(saved_zoom)
-  click_slow 891 961 # back to the standard view
+  click_slow 891 961; click_slow 848 961 # 100 %, then one step out: the 90 % the next cases' positions are for
   awk -v a="$z0" -v b="$z1" 'BEGIN { exit !(a >= 0.199 && a <= 0.21 && b >= 1.99 && b <= 2.001) }' ||
     { fail "zoom limits were $z0 (want 0.2) and $z1 (want 2.0)"; return 1; }
   detail="zoom clamped at $z0 and $z1 with presses past each limit while a reply streamed (the app needed ${caught_up}s after the replies to work through the presses)"
@@ -365,10 +425,12 @@ c_fold_streaming() {
   t=$(stream_prompt)
   send_msg "$t"
   until_ok 20 streaming_started || { fail "no stream started"; return 1; }
-  pointer_click 1198 97 # the section's `-`
-  sleep 1.5
+  click_slow 1198 97 # the section's `-`
+  until_ok 10 window_gone || { fail "the section did not fold within 10 s: its chat is still on screen"; return 1; }
   live_shot break/fold-while-streaming.png
-  pointer_click 1198 97
+  streaming_started || { fail "the reply ended before the fold: this case proved nothing"; return 1; }
+  click_slow 1198 97
+  until_ok 10 window_seen || { fail "the section did not unfold"; return 1; }
   quiesce 90 || { fail "the stream did not end while folded"; return 1; }
   detail="section folded and unfolded during a stream; the turn ended"
 }
@@ -528,8 +590,6 @@ warmup() {
   sleep 2
 }
 warmup
-all_cases="drag_outside drag_esc drag_20x resize_during_drag fast_typing odd_keys send_while_running stop_midstream resize_during_stream zoom_limits_stream fold_streaming clear_during_turn permission_timeout oversize_attachment daemon_kill socket_removed long_thread 12_chats"
-quick_cases="fast_typing odd_keys send_while_running stop_midstream drag_esc drag_20x resize_during_stream zoom_limits_stream fold_streaming clear_during_turn"
 record() { # case status detail shot
   local d=${3//\"/\'}
   d=${d//$'\n'/ }
@@ -580,9 +640,6 @@ run_case() {
   if live_failed; then recover; fi
 }
 
-# --cases=a,b,c (or LIVE_CASES="a b c") runs just those cases once (proof runs); LIVE_QUICK sets the repeated ones.
-[ -z "${LIVE_CASES:-}" ] || all_cases=$LIVE_CASES
-[ -z "${LIVE_QUICK:-}" ] || quick_cases=$LIVE_QUICK
 end=$(($(date +%s) + minutes * 60))
 for c in $all_cases; do run_case "$c"; done
 while [ "$(date +%s)" -lt "$end" ]; do
