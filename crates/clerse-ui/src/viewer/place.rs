@@ -1,0 +1,82 @@
+//! Where a card sits (V010 §4, UX page `cardOut`, `cardIn`, `looseDrag`): in its chat's Views
+//! window, or loose on the canvas at the rect its View stores (`View::place`, one source of
+//! truth). A loose card is unlinked; a card that tiles again is linked to its chat. Each move is
+//! one `view.update` and one undo step. Pure: no gpui.
+
+use clerse_protocol::{Call, NodeId, ViewId, ViewPlace};
+
+use crate::canvas::scene::Rect;
+use crate::state::Model;
+
+/// The least a card pulled out of its window gets (`cardOut`: 420 x 300).
+pub const LOOSE_MIN: (f32, f32) = (420., 300.);
+/// A new free View's width and its height bounds (`vwSize`: 460 x min(max(320, chat h), 460)).
+pub const FREE_W: f32 = 460.;
+const FREE_H: (f32, f32) = (320., 460.);
+
+/// A free View's size beside a chat `chat_h` tall (`vwSize`); a double-click on its edge puts
+/// it back.
+pub fn free_size(chat_h: f32) -> (f32, f32) {
+    (FREE_W, chat_h.clamp(FREE_H.0, FREE_H.1))
+}
+
+/// `r` as a View's place.
+pub fn place_of(r: Rect) -> ViewPlace {
+    ViewPlace {
+        x: f64::from(r.x),
+        y: f64::from(r.y),
+        w: f64::from(r.w),
+        h: f64::from(r.h),
+    }
+}
+
+/// A `view.update` that only moves View `id`: `place` (loose there) or `None` (tile it), and
+/// links it to `link` or unlinks it.
+fn update(id: ViewId, place: Option<ViewPlace>, link: Option<NodeId>) -> Call {
+    Call::ViewUpdate {
+        view_id: id,
+        state: None,
+        item: None,
+        linked_id: link,
+        unlink: link.is_none(),
+        place,
+        tile: place.is_none(),
+    }
+}
+
+/// View `id` goes to `to` (`None`: into its chat's Views window, linked to `chat`; `Some`: loose
+/// there, unlinked when it leaves the window, its link kept when it only moves), as undo step
+/// `label`. Nothing when the View is gone or already there.
+pub fn put(
+    model: &mut Model,
+    id: ViewId,
+    to: Option<Rect>,
+    chat: NodeId,
+    label: &str,
+) -> Vec<Call> {
+    let Some(v) = model.views.iter().find(|v| v.id == id) else {
+        return vec![];
+    };
+    let (place, link) = (v.place, v.linked_id);
+    let to = to.map(place_of);
+    if to == place {
+        return vec![];
+    }
+    let new_link = match (place, to) {
+        (_, None) => Some(chat),
+        (None, Some(_)) => None,
+        (Some(_), Some(_)) => link,
+    };
+    let undo = update(id, place, link);
+    let redo = update(id, to, new_link);
+    model.act(label, vec![undo], vec![redo])
+}
+
+/// The rect a card pulled out to `at` gets: its own size, at least [`LOOSE_MIN`].
+pub fn pulled_out(at: Rect) -> Rect {
+    Rect {
+        w: at.w.max(LOOSE_MIN.0),
+        h: at.h.max(LOOSE_MIN.1),
+        ..at
+    }
+}

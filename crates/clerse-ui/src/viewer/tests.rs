@@ -972,3 +972,97 @@ fn replacing_an_image_is_one_undo_step_and_only_an_image_card_takes_it() {
     assert_eq!(m.redo(), vec![item_call(7, new.clone())]);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// V9, V10: a card leaves its Views window loose and unlinked, moves keeping its link, and tiles
+/// again linked to its chat; each move is one undo step whose undo puts the place and link back.
+#[test]
+fn a_cards_place_and_link_move_together_in_one_undo_step() {
+    let mut m = model();
+    let mut v = view(
+        4,
+        ViewState::Open,
+        item_of_kind(ViewKind::Note, Some(""), None),
+    );
+    v.linked_id = Some(1);
+    m.apply(Event::ViewUpdated { view: v });
+    let r = Rect {
+        x: 50.,
+        y: 60.,
+        w: 200.,
+        h: 100.,
+    };
+    let out = place::pulled_out(r);
+    assert_eq!((out.x, out.y, out.w, out.h), (50., 60., 420., 300.));
+    let calls = place::put(&mut m, 4, Some(out), 1, "pull View t out");
+    let [
+        Call::ViewUpdate {
+            view_id: 4,
+            place: Some(p),
+            unlink: true,
+            linked_id: None,
+            tile: false,
+            ..
+        },
+    ] = &calls[..]
+    else {
+        panic!("{calls:?}")
+    };
+    assert_eq!((p.x, p.y, p.w, p.h), (50., 60., 420., 300.));
+    let surface = m.surface().unwrap();
+    let e = m.undo.next(surface, true).unwrap();
+    assert_eq!(e.label, "pull View t out");
+    assert!(
+        matches!(
+            &e.undo[..],
+            [Call::ViewUpdate {
+                tile: true,
+                linked_id: Some(1),
+                ..
+            }]
+        ),
+        "{:?}",
+        e.undo
+    );
+    // Loose now (the daemon's answer); a move keeps its link as it is.
+    let mut v = m.views.iter().find(|v| v.id == 4).unwrap().clone();
+    (v.place, v.linked_id) = (Some(*p), None);
+    m.apply(Event::ViewUpdated { view: v });
+    let calls = place::put(&mut m, 4, Some(Rect { x: 0., ..out }), 1, "move View t");
+    assert!(
+        matches!(
+            &calls[..],
+            [Call::ViewUpdate {
+                place: Some(_),
+                unlink: true,
+                ..
+            }]
+        ),
+        "{calls:?}"
+    );
+    assert_eq!(
+        place::put(&mut m, 4, Some(out), 1, "move View t"),
+        vec![],
+        "already there"
+    );
+    let calls = place::put(&mut m, 4, None, 1, "tile View t");
+    assert!(
+        matches!(
+            &calls[..],
+            [Call::ViewUpdate {
+                place: None,
+                tile: true,
+                linked_id: Some(1),
+                ..
+            }]
+        ),
+        "{calls:?}"
+    );
+    assert_eq!(place::put(&mut m, 99, None, 1, "x"), vec![], "no such View");
+}
+
+#[test]
+fn a_free_view_is_460_wide_and_its_chats_height_kept_between_320_and_460() {
+    assert_eq!(place::free_size(200.), (460., 320.));
+    assert_eq!(place::free_size(400.), (460., 400.));
+    assert_eq!(place::free_size(900.), (460., 460.));
+}

@@ -78,19 +78,8 @@ impl Workbench {
             return;
         }
         self.add_open = false;
-        match ADD_ROWS[row].label {
-            "Note" => return self.add_view(window, cx, crate::viewer::note_view),
-            "Image" => {
-                return self.add_view(window, cx, |m, n| {
-                    crate::viewer::blank_view(m, n, crate::canvas::scene::Want::Image)
-                });
-            }
-            "File" => {
-                return self.add_view(window, cx, |m, n| {
-                    crate::viewer::blank_view(m, n, crate::canvas::scene::Want::File)
-                });
-            }
-            _ => {}
+        if ADD_ROWS[row].label == "View" {
+            return self.add_views_window(cx);
         }
         self.with_live(window, cx, |l| {
             let calls = l.model.new_root_chat();
@@ -456,7 +445,7 @@ impl Workbench {
             WinEvent::EditEnd(_, end) => self.finish_msg_edit(end, window, cx),
             WinEvent::Attempt(id, i, hit) => self.step_attempt(id, i, hit, cx),
             WinEvent::Tool(id, i, c) => self.tool_click(id, i, c, cx),
-            WinEvent::Grab(id, at) => self.win_drag = Some((id, at)),
+            WinEvent::Grab(id, at) => self.grab_card(id, at),
             WinEvent::Hold(id, zone, at) => self.start_hold(id, zone, at),
             WinEvent::ResetSize(id) => self.reset_size(id, cx),
             WinEvent::Minimise(id) => self.minimise(id, cx),

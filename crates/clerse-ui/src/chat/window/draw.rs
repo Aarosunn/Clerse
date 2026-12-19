@@ -228,7 +228,9 @@ impl ThreadWindow {
             frame = frame.icon(i);
         }
         if crate::viewer::view_of_win(id).is_some() {
+            // A loose card (in no section) has its chain and x only (V11).
             frame = frame
+                .loose(w.section.is_none())
                 .chain(w.linked)
                 .on_close(Icon::X, self.emit_click(WinEvent::Close(id)));
         }

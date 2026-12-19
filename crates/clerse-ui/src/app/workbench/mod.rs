@@ -69,13 +69,11 @@ pub enum Source {
     Live(Box<Live>),
 }
 
-/// The rail Add drawer's rows, as the artifact's `.pb-menu`: Progress is not here, a chat's
-/// progress tab is reached from the chat.
-const ADD_ROWS: [ui::DrawerRow; 4] = [
+/// The rail Add drawer's rows, as the UX page's `.pb-menu` (owner 2026-12-18): Chat and View;
+/// the View types (note, image, file) are on the Views window's +.
+const ADD_ROWS: [ui::DrawerRow; 2] = [
     ui::DrawerRow::new("Chat", Icon::MessageSquare, false),
-    ui::DrawerRow::new("Note", Icon::Note, false),
-    ui::DrawerRow::new("Image", Icon::Image, false),
-    ui::DrawerRow::new("File", Icon::File, false),
+    ui::DrawerRow::new("View", Icon::ViewWindow, false),
 ];
 
 /// An open rename field: the rules (`Rename`), the text input, and the blur watch that saves it.
@@ -103,6 +101,8 @@ pub struct Workbench {
     pub input: Entity<NoteEditor>,
     /// The rail's Add drawer is open (rail `+`).
     pub(crate) add_open: bool,
+    /// The chat whose Views window has its + menu open.
+    pub(crate) views_menu: Option<NodeId>,
     /// The `canvas-keys` dev fixture: the keys sheet is up with no model behind it.
     keys_fixture: bool,
     /// The Hub showed on the last frame, and how many times it has closed: the rail's logo turns
@@ -428,6 +428,7 @@ impl Workbench {
             source,
             controls: Controls::default(),
             add_open: false,
+            views_menu: None,
             keys_fixture: false,
             menu_was_shown: false,
             logo_turn: 0,

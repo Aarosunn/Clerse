@@ -268,6 +268,9 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-push-after" => canvas_push(Some((40., 220.))),
         "canvas-branches" => canvas_branches(),
         "canvas-tiles" => canvas_tiles(),
+        "canvas-views-window" => views::views_window(views::Look::Three),
+        "canvas-views-folded" => views::views_window(views::Look::Folded),
+        "canvas-views-loose" => views::views_window(views::Look::Loose),
         "splash" => splash(),
         _ => perf::load(name)?,
     };
@@ -1641,6 +1644,7 @@ mod canvas;
 use canvas::*;
 pub mod menu;
 mod perf;
+mod views;
 
 /// C13: a derived chat (the artifact's Prefilled "Permission timeouts") with two sibling
 /// branches off its replies and a sub-branch off the first branch, placed by the real derive:

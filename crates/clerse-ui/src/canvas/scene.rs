@@ -117,6 +117,8 @@ pub struct Tiled {
     pub state: clerse_theme::components::SectionState,
     /// The room between its tiles, each a handle.
     pub gutters: Vec<crate::canvas::section::Gutter>,
+    /// Its Views window, when it has one (`views_column`).
+    pub views: Option<crate::canvas::views_column::ViewsWin>,
 }
 
 /// Canvas-space rectangle (fixtures: CSS px of a 1600x1000 screen).

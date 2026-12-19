@@ -80,6 +80,11 @@ pub struct UiState {
     pub attempt_pick: HashMap<NodeId, AttemptPick>,
     /// Edited assistant replies currently toggled to show their original text (M26).
     pub reply_show_orig: BTreeSet<NodeId>,
+    /// The chat (root node) whose Views window is lit until the time given (unix ms): Add > View
+    /// found it there already.
+    pub views_flash: Option<(NodeId, i64)>,
+    /// The card the pointer holds by its header; where it is now is its `win_pos`.
+    pub card_grab: Option<views_column::CardGrab>,
 }
 
 impl UiState {
@@ -107,6 +112,8 @@ pub enum TitleKey {
     File(String),
     /// Not a title: the field of a progress or list card that adds one of your own steps.
     Step(clerse_protocol::ViewId),
+    /// A chat's Views window (root node): its name is stored with the chat's section.
+    ViewsWindow(NodeId),
 }
 
 /// A pinned local file, read once when pinned.
@@ -176,6 +183,8 @@ pub struct Derived {
     pub hidden: std::collections::HashSet<NodeId>,
     /// Every chat's section as drawn, top chat first.
     pub sections: Vec<Drawn>,
+    /// What releasing the held card would do (`UiState::card_grab`).
+    pub card_drop: Option<views_column::CardDrop>,
 }
 
 /// Window of an empty project: a "New chat" whose composer sends the first prompt (the model
@@ -220,6 +229,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         daemon_window: HashMap::new(),
         hidden: Default::default(),
         sections: vec![],
+        card_drop: None,
     };
     let Some(project) = model.current_project() else {
         return d;
@@ -429,11 +439,9 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             continue;
         };
         let id = layout::chat_section(ci);
-        // A View the owner put somewhere stands free; the others share the Views tile.
-        let (free, tiled): (Vec<usize>, Vec<usize>) = (own.iter()).partition(|&&i| {
-            (model.layout.as_ref())
-                .is_some_and(|l| placement::find(l, viewer::view_win(views[i].0.id)).is_some())
-        });
+        // A loose View (`View::place`) stands free; the others are cards in the Views window.
+        let (free, tiled): (Vec<usize>, Vec<usize>) =
+            (own.iter()).partition(|&&i| views[i].0.place.is_some());
         let mut open_branches: Vec<NodeId> =
             branches.iter().map(|&(ti, _)| threads[ti].head).collect();
         open_branches.sort_unstable();
@@ -446,8 +454,46 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             .unwrap_or_else(|| Home::new(ui.new_chat_size(), open.views));
         let base = stored_section(model.layout.as_ref(), ui, *root)
             .unwrap_or_else(|| home.layout(*root, (f64::from(flow.0), f64::from(flow.1))));
-        let settled = section::settle(&base, &home, &open);
+        let mut settled = section::settle(&base, &home, &open);
         let solved = section::solve(&settled, &open);
+        // The Views window and its cards (the cards' tree is kept in `settled`).
+        let ids: Vec<clerse_protocol::ViewId> = tiled.iter().map(|&i| views[i].0.id).collect();
+        let (mut views_win, laid) = match solved.tile(SectionTile::Views) {
+            Some(tile) => {
+                let flash = ui
+                    .views_flash
+                    .is_some_and(|(c, until)| c == *root && now_ms < until);
+                let (win, laid) = views_column::place(tile, *root, &mut settled, &ids, flash);
+                (Some(win), laid)
+            }
+            None => (None, Default::default()),
+        };
+        for &i in &tiled {
+            view_rect[i] = laid.rect(views[i].0.id).map(|r| (r, Some(id)));
+        }
+        // A card the pointer holds: where it would land.
+        if let Some(g) = ui.card_grab
+            && let Some(held) = own.iter().map(|&i| views[i].0).find(|v| v.id == g.view)
+            && let Some(&(x, y)) = ui.win_pos.get(&viewer::view_win(g.view))
+        {
+            let at = (x + g.off.0, y + g.off.1);
+            let cards = (&settled, &laid, &ids[..]);
+            let loose = held.place.is_some();
+            let drop = views_column::held(
+                views_win.as_mut(),
+                *root,
+                solved.frame,
+                cards,
+                &g,
+                loose,
+                at,
+            );
+            d.card_drop = Some(drop);
+        }
+        if views_win.is_some() {
+            let key = TitleKey::ViewsWindow(*root);
+            d.title_key.insert(views_column::window_id(*root), key);
+        }
         top = layout::next_top(top + solved.frame.h);
         widest = widest.max(layout::right(&solved.frame));
         d.scene.sections.push(Section {
@@ -461,26 +507,18 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             tiled: Some(Tiled {
                 state: section_state(&main, &bw),
                 gutters: solved.gutters.clone(),
+                views: views_win,
             }),
         });
         for i in free {
-            // Its place and size are its placement's, put on below.
+            let p = views[i].0.place.expect("a loose View has its place");
             let r = Rect {
-                w: free_w(views[i].0),
-                h: layout::VIEW_H,
-                ..ZERO
+                x: p.x as f32,
+                y: p.y as f32,
+                w: p.w as f32,
+                h: p.h as f32,
             };
             view_rect[i] = Some((r, None));
-        }
-        if let Some(column) = solved.tile(SectionTile::Views)
-            && !settled.views_folded
-        {
-            let folded: Vec<bool> = (tiled.iter())
-                .map(|&i| views[i].0.state == clerse_protocol::ViewState::Minimised)
-                .collect();
-            for (i, r) in (tiled.into_iter()).zip(views_column::place(column, *root, &folded)) {
-                view_rect[i] = Some((r, Some(id)));
-            }
         }
         d.scene.windows.push(placed(main, solved.chat));
         for w in bw {

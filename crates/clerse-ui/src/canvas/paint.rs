@@ -283,6 +283,8 @@ pub struct World<'a> {
     pub stream: Vec<Lit>,
     /// A left press on a chat section's title, edge or gutter.
     pub on_section: SectionPress,
+    /// The Views windows' handlers and open field or menu.
+    pub views: crate::views::window::Parts,
 }
 
 /// What a press on a chat section's title, edge or gutter does (`ui::SectionHit`).
@@ -356,6 +358,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         screen,
         stream,
         on_section,
+        mut views,
     } = world;
     let visible = camera.visible(screen);
 
@@ -375,6 +378,10 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                     ui::section_frame(s.label.clone(), t.state, (s.rect.w, s.rect.h))
                         .gutters(gutters)
                         .on_down(move |hit, e, w, cx| on(id, hit, e, w, cx)),
+                )
+                .children(
+                    (t.views.as_ref())
+                        .map(|v| crate::views::window::element(v, s.rect, &mut views)),
                 )
                 .into_any_element()
         }

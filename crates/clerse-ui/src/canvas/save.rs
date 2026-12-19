@@ -1,5 +1,5 @@
 //! The workspace's saved canvas (V010-SPEC 1, 3): a free window's drop is saved to the daemon
-//! (`canvas.set`) as an undoable action (sections: `canvas::drag`); the camera is saved a moment
+//! (`canvas.set`) as an undoable action (a card's: `views::drag`) (sections: `canvas::drag`); the camera is saved a moment
 //! after it comes to rest and put back when the workspace opens. Impls on the workbench.
 
 use std::time::Duration;
@@ -14,12 +14,15 @@ use crate::canvas::scene::Rect;
 const CAMERA_SAVE_MS: u64 = 1000;
 
 impl Workbench {
-    /// A window drag ended: its spot becomes a saved placement (`u` puts the layout back). A View
-    /// dropped with its centre on its own chat's section goes back into it instead.
+    /// A window drag ended: a card lands (`Workbench::drop_card`); any other window's spot (a
+    /// branch of a parked chat) becomes a saved placement (`u` puts the layout back).
     pub(crate) fn commit_drag(&mut self) {
         let Some((id, _)) = self.win_drag else {
             return;
         };
+        if crate::viewer::view_of_win(id).is_some() {
+            return self.drop_card(id);
+        }
         // A pinned file is not in the layout (it is not kept across launches): its drag stays.
         if id & crate::derive::pinned_win(0) != 0 {
             return;
@@ -31,19 +34,12 @@ impl Workbench {
             return; // a click, not a drag
         };
         l.dirty = true;
-        let (Some(saved), Some(w)) = (
-            &l.model.layout,
-            self.scene.windows.iter().find(|w| w.id == id),
-        ) else {
+        let Some(saved) = &l.model.layout else {
             return;
         };
-        let home = (l.sections.iter().find(|s| s.views.contains(&id))).map(|s| s.frame());
-        let (cx, cy) = (x + w.rect.w / 2., y + w.rect.h / 2.);
-        let back =
-            home.is_some_and(|f| (f.x..f.x + f.w).contains(&cx) && (f.y..f.y + f.h).contains(&cy));
         // It keeps the size it was given; one never resized keeps its derived size (0).
         let (w, h) = placement::find(saved, id).map_or((0., 0.), |p| (p.w as f32, p.h as f32));
-        let layout = placement::place_free(saved, id, (!back).then_some(Rect { x, y, w, h }));
+        let layout = placement::place_free(saved, id, Some(Rect { x, y, w, h }));
         if layout != *saved {
             let calls = l.model.set_layout(layout, Some("move window"));
             l.send_all(calls);

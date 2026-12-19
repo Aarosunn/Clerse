@@ -2,18 +2,17 @@
 //! daemon (`viewer` builds the calls; answers and `view_updated` redraw). Impls on the
 //! workbench.
 
+mod drag;
 mod pending;
+pub(crate) mod window;
 
 pub(crate) use pending::PendingViews;
 
-use clerse_protocol::{Call, NodeId, ViewId, ViewState, WindowKind, WindowPlacement};
+use clerse_protocol::{Call, NodeId, ViewId, ViewState};
 use gpui::{Context, Window};
 
-use crate::app::chrome;
 use crate::app::workbench::{Source, Workbench};
-use crate::canvas::paint::size_f;
 use crate::canvas::scene::{Rect, WinId};
-use crate::canvas::{layout, placement};
 use crate::state::Model;
 use crate::viewer;
 
@@ -229,36 +228,15 @@ impl Workbench {
         }
     }
 
-    /// A View from the Add menu (artifact `addView`): `make` builds its calls from the model and
-    /// the selected chat. It is not linked, and once the daemon has made it, it is saved at the
-    /// screen centre (the nearest clear spot, `placement::centre_spot`).
+    /// A View made from a menu (a Views window's +, the composer's New note): `make` builds its
+    /// calls from the model and the selected chat. It tiles into its chat's Views window; a new
+    /// empty note takes the keyboard once the daemon has made it.
     pub(crate) fn add_view(
         &mut self,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
         make: impl FnOnce(&Model, Option<NodeId>) -> Result<Vec<Call>, String>,
     ) {
-        let (w, h) = size_f(window.viewport_size());
-        // Spots still waiting for their View (earlier files of one pick) count as taken.
-        let taken: Vec<Rect> = self
-            .scene
-            .windows
-            .iter()
-            .map(|w| w.rect)
-            .chain(self.new_view_at.spots().map(|(x, y)| Rect {
-                x,
-                y,
-                w: layout::VIEW_W,
-                h: layout::VIEW_H,
-            }))
-            .collect();
-        let (x, y) = placement::centre_spot(
-            (self.camera.pan.x, self.camera.pan.y),
-            self.camera.zoom,
-            chrome::canvas_rect(w, h),
-            (layout::VIEW_W, layout::VIEW_H),
-            &taken,
-        );
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -266,7 +244,7 @@ impl Workbench {
             Ok(calls) => {
                 if calls.iter().any(|c| matches!(c, Call::ViewCreate { .. })) {
                     let newest = l.model.views.iter().map(|v| v.id).max().unwrap_or(0);
-                    self.new_view_at.push(newest, x, y);
+                    self.new_view_at.push(newest);
                 }
                 l.send_all(calls);
             }
@@ -276,16 +254,16 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Before a derive: a View made by the Add menu has arrived, so save it where it was put.
+    /// Before a derive: a View made from a menu has arrived; a new empty note takes the keyboard
+    /// (artifact `vwNewNote`: focus when empty), on the frame it comes in, before its editor is
+    /// made (`note_made`).
     pub(crate) fn place_new_view(&mut self) {
         let Source::Live(l) = &mut self.source else {
             return;
         };
         self.new_view_at
             .refused(std::mem::take(&mut l.model.views_refused));
-        // A new empty note takes the keyboard (artifact `vwNewNote`: focus when empty), on the
-        // frame it comes in, before its editor is made (`note_made`), placed yet or not.
-        for id in self.new_view_at.fresh(l.model.views.iter().map(|v| v.id)) {
+        for id in self.new_view_at.arrived(l.model.views.iter().map(|v| v.id)) {
             if l.model.views.iter().any(|v| {
                 v.id == id
                     && v.item.kind == clerse_protocol::ViewKind::Note
@@ -294,27 +272,6 @@ impl Workbench {
                 self.focus_note = Some(viewer::view_win(id));
             }
         }
-        // Not before the saved canvas loaded (`Model::set_layout` would save nothing): the spot
-        // waits until it has.
-        let Some(mut layout) = l.model.layout.clone() else {
-            return;
-        };
-        let arrived = self.new_view_at.arrived(l.model.views.iter().map(|v| v.id));
-        if arrived.is_empty() {
-            return;
-        }
-        for (id, x, y) in arrived {
-            layout.windows.push(WindowPlacement {
-                kind: WindowKind::View,
-                id,
-                x: x as f64,
-                y: y as f64,
-                w: 0.,
-                h: 0.,
-            });
-        }
-        let calls = l.model.set_layout(layout, None);
-        l.send_all(calls);
     }
 }
 

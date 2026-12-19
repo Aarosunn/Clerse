@@ -36,6 +36,7 @@ impl Workbench {
                     .ok();
             })
         };
+        let views = self.views_parts(cx);
         let world = canvas(
             World {
                 scene: &self.scene,
@@ -47,6 +48,7 @@ impl Workbench {
                 screen: c,
                 stream: self.stream.lit(now),
                 on_section,
+                views,
             },
             self.camera,
         );
