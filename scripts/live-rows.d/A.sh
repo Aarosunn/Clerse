@@ -1,0 +1,224 @@
+# Batch ROWS-A of scripts/live-rows.sh: the M lane (chat) and the V lane (Views) of docs/plans/parity.md.
+# Sourced by live-rows.sh (bash), never run. It defines row_<ID> functions; live-rows.sh calls the one it finds
+# for a row id instead of recording the row NOT-AUTOMATED.
+#
+# Rows that need a special replay (a card for a command, a plan, a subagent, tool rows with no card, an API error)
+# cannot share the main session, whose daemon replays the deny fixture: the daemon takes its fixture from the
+# environment it starts with. Rows are therefore grouped by fixture. The first row of a group to be reached runs
+# the whole group in its own short session (a subshell with its own sway, daemon, app and work dir: live.sh
+# sessions are independent) with the group's FAKE_CLAUDE_* variables, and records each of its rows in the main
+# rows.csv / rows/ through the same `row` helper. Fake claude only: with --real a group's rows are NOT-AUTOMATED.
+#
+#   a_define <group> "<ids>" "<VAR=value ...>"   the rows of a group and the replay it needs (@repo/x = fixtures/claude/x,
+#                                                @fx/x = a replay derived by scripts/lib/rows-a-fixtures.py)
+#   a_na <id> <reason>                           a row that stays NOT-AUTOMATED, with its own reason
+# A group's steps are the functions a_<ID> (like s_<ID> of live-rows.sh) and the optional a_boot_<group>.
+
+declare -gA A_IDS=() A_ENV=() A_RAN=() A_NA_REASON=()
+
+a_define() {
+  local g=$1 id
+  A_IDS[$g]=$2
+  A_ENV[$g]=$3
+  for id in $2; do eval "row_$id() { a_run_group $g; }"; done
+}
+a_na() {
+  A_NA_REASON[$1]=$2
+  eval "row_$1() { na $1 \"\${A_NA_REASON[$1]}\"; }"
+}
+
+a_run_group() {
+  local g=$1 id any=
+  [ -z "${A_RAN[$g]:-}" ] || return 0
+  A_RAN[$g]=1
+  for id in ${A_IDS[$g]}; do want "$id" && any=1; done
+  [ -n "$any" ] || return 0
+  for id in ${A_IDS[$g]}; do done_rows+="$id "; done
+  if [ -n "$real" ]; then
+    for id in ${A_IDS[$g]}; do na "$id" "needs the fake claude's $g replay; not run with --real"; done
+    return 0
+  fi
+  ( a_session "$g" )
+}
+
+# a_session <group>: its own sway, daemon and app under <out>/sess-<group>; the rows land in the main out dir.
+a_session() {
+  local g=$1 main_out=$live_out kv id
+  pointer_live=
+  unset POINTER POINTER_PID
+  live_sway_pid= live_daemon_pid= live_ui_pid= live_sampler_pid=
+  live_init "$main_out/sess-$g" || exit 1
+  # The replays: @repo/ is the committed captures, @fx/ the ones derived for this session (rows-a-fixtures.py).
+  mkdir -p "$live_work/fx"
+  python3 -I "$live_root/scripts/lib/rows-a-fixtures.py" "$live_root/fixtures/claude" "$live_work/fx" || exit 1
+  for kv in ${A_ENV[$g]}; do
+    kv=${kv//@repo\//$live_root/fixtures/claude/}
+    kv=${kv//@fx\//$live_work/fx/}
+    export "${kv%%=*}=${kv#*=}"
+  done
+  ln -s "$main_out/rows" "$live_out/rows"
+  ln -s "$main_out/rows.csv" "$live_out/rows.csv"
+  trap 'live_stop' EXIT
+  live_start || exit 1
+  if declare -F "a_boot_$g" >/dev/null; then "a_boot_$g" || echo "live-rows A: boot of group $g failed" >&2; fi
+  for id in ${A_IDS[$g]}; do row "$id" "a_$id"; done
+  live_stop
+  trap - EXIT
+}
+
+# ---------------------------------------------------------------- helpers
+# ocr <WxH+X+Y>: sets OCR_TEXT to the text in a crop of a fresh capture (UI text is light on dark: negated and
+# enlarged for tesseract). Runs in the calling shell: the virtual pointer must never be used from a subshell (a
+# pipeline or $( ) closes bash's coprocess descriptors there and the failed write kills the pointer for good).
+OCR_TEXT=
+ocr() {
+  local png=$live_work/ocr.png
+  a_wake
+  capture "$png" || return 1
+  magick "$png" -crop "$1" +repage -resize 300% -colorspace Gray -negate -sharpen 0x1 "$live_work/ocr-c.png" || return 1
+  OCR_TEXT=$(tesseract "$live_work/ocr-c.png" - --psm 6 2>/dev/null)
+}
+# ocr_has <crop> <egrep regex>: the crop's text matches (case ignored).
+ocr_has() { ocr "$1" && grep -qiE "$2" <<<"$OCR_TEXT"; }
+# ocr_want <seconds> <crop> <regex>: retried until it matches or the time is out; says what was read when it did not.
+ocr_want() {
+  until_ok "$1" ocr_has "$2" "$3" && return 0
+  fail "the text /$3/ is not at $2; the crop reads: ${OCR_TEXT//$'\n'/ }"
+  return 1
+}
+
+# ---------------------------------------------------------------- group cards: the deny replay (a Write card, then "denied")
+a_define cards "M8 M4 M5 M6 M1 M28 M40 M37 M63" ""
+a_boot_cards() { first_chat; pointer_start; }
+chat_title() { q node.list '{"project_id":1}' | jq -r --argjson c "$(chat)" '.[] | select(.id == $c) | .content.title // ""'; }
+chat_field() { q node.list '{"project_id":1}' | jq -r --argjson c "$(chat)" ".[] | select(.id == \$c) | .content.$1 // \"\""; }
+
+a_M8() { # an empty chat: the mark, "What are we working on?", the composer's placeholder
+  ocr_want 6 700x200+470+380 'working on' || return 1
+  ocr_want 4 600x40+450+540 'help you today' || return 1
+  row_msg="empty chat reads \"What are we working on?\" and the placeholder"
+}
+a_M4() { # the crumb's title opens the chat switcher, Esc closes it; the workspace opens the Hub
+  OC_MIN=150
+  opens_and_closes pc 819 37
+  local rc=$?
+  OC_MIN=300
+  [ $rc = 0 ] || return 1
+  local a b
+  a=$(snap crumb-a)
+  pc 747 37 1.5
+  b=$(snap crumb-b)
+  [ "$(ae "$a" "$b")" -gt 5000 ] || { fail "the workspace crumb did not open another screen ($(ae "$a" "$b") px)"; return 1; }
+  pc 32 40 1.5 # back to the canvas: the logo opens the Hub, the second click on its chat row opens the canvas
+  row_msg="title opens the switcher (Esc closes), the workspace crumb opens the Hub"
+}
+a_M5() { # a double click on the chat's tab renames it (Enter saves)
+  pointer_dblclick 483 96
+  sleep 0.8
+  keys -M ctrl a -m ctrl -s 200 Renamed -s 200 -k Return
+  until_ok 6 a_title_is Renamed || { fail "the chat's title is \"$(chat_title)\", not Renamed"; return 1; }
+  row_msg="double click on the tab, typed Renamed + Enter: the node's title is Renamed"
+}
+a_title_is() { [ "$(chat_title)" = "$1" ]; }
+# a_hello: the first prompt, once; the Write card is then pending.
+a_hello() {
+  [ "$(user_count)" = 0 ] || return 0
+  prompt hello || return 1
+  until_ok 15 pending_is 1 || { fail "no card after hello"; return 1; }
+  sleep 1
+}
+a_M6() { # the description row: click, type, Enter; stored as the owner's
+  a_hello || return 1
+  pcw 500 163 0.8
+  keys "'my notes'" -k Return
+  until_ok 6 a_desc_is "my notes|owner" || { fail "description reads \"$(chat_field description)|$(chat_field described_by)\""; return 1; }
+  row_msg="description row written by the owner"
+}
+a_desc_is() { [ "$(chat_field description)|$(chat_field described_by)" = "$1" ]; }
+a_M1() { # a card waits: the tab says "waiting for you"
+  a_hello || return 1
+  ocr_want 6 700x30+436+118 'waiting' || return 1
+  row_msg="head strip reads waiting for you while the card is pending"
+}
+crop_ae() { # crop_ae <a.png> <b.png> <WxH+X+Y>: pixels that differ inside the crop
+  magick "$1" -crop "$3" +repage "$live_work/ca.png"
+  magick "$2" -crop "$3" +repage "$live_work/cb.png"
+  ae "$live_work/ca.png" "$live_work/cb.png"
+}
+a_M28() { # a tool row that runs shows a spinner and ticking seconds: the row changes between two shots
+  a_hello || return 1
+  local a b d
+  a=$(snap tick-a); sleep 2.2; b=$(snap tick-b)
+  d=$(crop_ae "$a" "$b" 740x24+450+260)
+  [ "$d" -gt 4 ] || { fail "the running Write row did not change in 2.2 s ($d px)"; return 1; }
+  row_msg="running Write row changed by $d px in 2.2 s (spinner / seconds)"
+}
+a_M40() { # Stop marks the unfinished tool "not run"
+  a_hello || return 1
+  q turn.cancel "{\"node_id\":$(chat)}" >/dev/null
+  until_ok 8 streaming_is0 || { fail "the turn did not stop"; return 1; }
+  sleep 1
+  live_shot rows/M40-stopped.png
+  q node.list '{"project_id":1}' | jq -c '.[] | select(.role=="assistant") | .content.tools' > "$live_out/M40-tools.json"
+  ocr_want 6 760x120+440+230 'not run' || return 1
+  row_msg="after turn.cancel the Write row reads not run"
+}
+# The app draws a frame when it gets input, not when a daemon event arrives (under the headless sway nothing else
+# asks for one): a_wake moves the pointer over bare canvas so the window shows what the daemon already holds.
+a_wake() {
+  local y
+  for y in 270 330 390 450; do pointer_move 760 "$y" 2>/dev/null || { a_pointer_restart; break; }; done
+  sleep 0.2
+  pointer_move 300 800 2>/dev/null
+  sleep 0.5
+}
+# a_pointer_restart: the virtual pointer stopped answering (a slow sway): a new one takes its place.
+a_pointer_restart() {
+  [ -z "${POINTER_PID:-}" ] || kill "$POINTER_PID" 2>/dev/null || true
+  unset POINTER POINTER_PID
+  pointer_live=
+  pointer_start && pointer_move 300 800
+}
+# a_settle [seconds]: the window has stopped changing: two captures after a wake agree inside the chat window.
+a_still() { local a b; a_wake; a=$(snap st-a); a_wake; b=$(snap st-b); [ "$(crop_ae "$a" "$b" 780x760+440+150)" -lt 12 ]; }
+a_settle() { until_ok "${1:-15}" a_still; }
+
+# ---------------------------------------------------------------- group tools: one reply with reads, edits, commands (no card)
+a_define tools "M29 M30 M31 M32 V13 V23 V21 V1 V2" "FAKE_CLAUDE_FIXTURE=@fx/tools.ndjson"
+a_boot_tools() {
+  first_chat || return 1
+  pointer_start
+  prompt hello || return 1
+  until_ok 20 streaming_is0
+  a_settle 40
+  sleep 3
+}
+views_json() { q view.list '{"project_id":1}' | jq -c '[.[] | {id, kind: .item.kind, title: .item.title, state}]'; }
+a_M29() { # reads and searches fold to "Read N files · M search"; edits to "Edited N files +a -d", one entry per file
+  ocr_want 10 520x30+440+306 'Read 2 files' || return 1
+  ocr_want 6 600x30+440+341 'Edited 3 files' || return 1
+  row_msg="Read 2 files · 1 search; Edited 3 files (four edits, hello.txt twice)"
+}
+a_M30() { # a command has its own $ row; a failed one opens its output by itself
+  ocr_want 6 400x30+440+376 'cat hello' || return 1
+  ocr_want 6 400x30+440+411 'false' || return 1
+  ocr_want 6 700x120+440+440 'boom' || return 1
+  row_msg="\$ rows for both commands, the failed one shows its output"
+}
+text_gone() { ! ocr_has "$1" "$2"; }
+a_M31() { # the dash of a finished tool line minimises every tool to one chip; the chip brings them back
+  pcw 1131 356 1.5
+  until_ok 20 text_gone 700x200+440+300 'Edited 3 files|cat hello' || { fail "the tool rows were still listed after the dash"; return 1; }
+  a_settle 20
+  live_shot rows/M31-min.png
+  pcw 500 321 1.5
+  ocr_want 20 700x200+440+300 'Edited 3 files' || return 1
+  row_msg="the dash folded the tools to a chip (the rows left the list); the chip listed them again"
+}
+a_M32() { # a group of several items opens a panel on the chat's left edge; Esc closes
+  OC_MIN=250
+  opens_and_closes pcw 520 321
+  local rc=$?
+  OC_MIN=300
+  return $rc
+}

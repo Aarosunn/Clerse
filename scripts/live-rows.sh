@@ -31,6 +31,7 @@ export LIVE_NO_MOTION=1 # deterministic shots; live-break.sh runs with motion on
 export LIVE_LEDGER_LABEL="live-rows"
 # shellcheck source=lib/live.sh
 source "$root/scripts/lib/live.sh"
+for f in "$(dirname "$0")"/live-rows.d/*.sh; do [ -r "$f" ] && . "$f"; done
 live_init "$out" $real || exit 1
 mkdir -p "$live_out/rows"
 printf 'id,status,detail,shot\n' >"$live_out/rows.csv"
@@ -584,7 +585,10 @@ reason_for() {
   esac
 }
 for id in $(grep -oE '^\| [A-Z][0-9]+ ' "$root/docs/plans/parity.md" | tr -d '| '); do
-  case "$done_rows" in *" $id "*) ;; *) na "$id" "$(reason_for "$id")" ;; esac
+  case "$done_rows" in
+    *" $id "*) ;;
+    *) if declare -F "row_$id" >/dev/null; then "row_$id"; else na "$id" "$(reason_for "$id")"; fi ;;
+  esac
 done
 
 # ================================================================ summary
