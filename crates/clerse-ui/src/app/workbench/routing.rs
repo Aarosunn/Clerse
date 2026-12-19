@@ -127,10 +127,10 @@ impl Workbench {
         if let Some(text) = l.model.clipboard.take() {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         }
-        if !l.model.prompt.text.is_empty() && input.read(cx).content.is_empty() {
+        if !l.model.prompt.text.is_empty() && input.read(cx).text().is_empty() {
             let text = l.model.prompt.take();
             input.update(cx, |i, cx| {
-                i.set_text(text);
+                i.fill(text);
                 cx.notify();
             });
         }
@@ -195,6 +195,10 @@ impl Workbench {
             cx.notify();
             return;
         }
+        // Esc in the permission card's deny-reason box returns to the card options (M36).
+        if self.perm_reply.is_some() {
+            return self.cancel_perm_reply(window, cx);
+        }
         // Esc in the rename field cancels it and nothing else.
         if self.renaming.is_some() {
             return self.finish_rename(None, window, cx);
@@ -256,6 +260,7 @@ impl Workbench {
             || self.path_input.read(cx).focus.is_focused(window)
             || self.renaming.is_some()
             || self.about_edit.is_some()
+            || self.perm_reply.is_some()
             || self.msg_edit_focused(window, cx)
             || self.btw_focused(window, cx)
             || self.note_focused(window, cx)
@@ -265,6 +270,18 @@ impl Workbench {
         let Some(key) = live::key_name(&e.keystroke) else {
             return;
         };
+        // M36: `r` on a front Bash permission card opens the inline deny-reason textarea.
+        if key == "r"
+            && self.on_canvas()
+            && self.live_ref().is_some_and(|l| {
+                l.model.mode == Mode::Modal
+                    && l.model.front().is_some_and(|p| p.tool_name == "Bash")
+            })
+        {
+            cx.stop_propagation();
+            self.start_perm_reply(window, cx);
+            return;
+        }
         // Canvas `e`: rename the selected chat or branch (the same field a double click opens).
         if key == "e"
             && self.on_canvas()

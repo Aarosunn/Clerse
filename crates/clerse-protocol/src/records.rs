@@ -227,6 +227,22 @@ pub struct NodeContent {
     /// `session_epoch`, a "cleared" divider sits at the bottom of the window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_session_epoch: Option<u32>,
+    /// Assistant node only: whether the reply is hidden (collapsed to a line in the UI).
+    /// Display-only: Claude's history / transcript is unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+    /// Assistant node only: owner's display-only replacement text for this reply.
+    /// Original `text` stays unchanged and is what Claude has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_text: Option<String>,
+    /// Branch head node only: whether the branch is docked onto its parent message's version
+    /// switcher rather than shown as its own tile. Persisted in `content_json`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub docked: bool,
+    /// Root node only: set when this chat was detached from a cleared parent chat by `chat.clear`,
+    /// so clients label it "forked from a cleared chat".
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub detached_from_clear: bool,
 }
 
 fn is_zero_u32(v: &u32) -> bool {

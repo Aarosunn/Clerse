@@ -2,9 +2,9 @@
 //! one list of rows (the selected one open in place: countdown bar, why, the code box, the
 //! buttons, the reply box), the say line, and the `?` keys sheet over it all.
 //!
-//! Motion: the sheet fades in, the bar drains with its clock ([`motion::drain`]); a decided
-//! row leaves at once (the artifact's 520 ms collapse is not drawn). Keys and clicks act on the
-//! model's state at once.
+//! Motion: the sheet fades in (170 ms), the selected row opens in place (380 ms), the bar drains
+//! with its clock ([`motion::drain`]), and an answered row collapses over 520 ms
+//! ([`motion::wait_leave`]). Keys and clicks act on the model's state at once.
 use super::Tx;
 use super::shell::icon_of;
 use crate::hub::live::{Click, KeyBtn};
@@ -21,12 +21,23 @@ fn sh(s: &str) -> SharedString {
     SharedString::from(s.to_string())
 }
 
-/// What the view keeps showing for a while (see `MenuView::wait_ui`): the say line's text, and
-/// whether the open row's Copy reads "Copied".
+/// An answered Waiting row collapsing out of the list over 520 ms (`ux-menu.js` `leave`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct WaitLeaving {
+    pub index: usize,
+    pub row: WaitRow,
+    pub serial: u64,
+}
+
+/// What the view keeps showing for a while (see `MenuView::wait_ui`): the say line's text,
+/// whether the open row's Copy reads "Copied", an opening row's animation serial (only when
+/// switching rows while Waiting is already open), and an answered row while it collapses.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaitUi {
     pub say: Option<String>,
     pub copied: bool,
+    pub opening: Option<(String, u64)>,
+    pub leaving: Option<WaitLeaving>,
 }
 
 /// A code character's advance (Geist Mono at 12.5 px is 0.6 em wide): wraps are counted with it.
@@ -485,12 +496,103 @@ fn row(i: usize, r: &WaitRow, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> AnyElement
         el = el.border_t_1().border_color(color(ROW_DIVIDER));
     }
     if let Some(o) = &r.open {
+        let body = open_body(o, sheet_w, ui_, tx);
+        let divider = if i == 0 { 0. } else { 1. };
+        let body_h = (open_h(o, sheet_w, i == 0) - divider - WAIT_ROW_H).max(0.);
+        let req_id = o.bar.as_ref().map(|c| c.request.as_str());
+        let child = match (&ui_.opening, req_id) {
+            (Some((id, serial)), Some(cur)) if id == cur => motion::animate_eased(
+                div().overflow_hidden().child(body),
+                ("wait-open-body", *serial as usize),
+                motion::wait_open(),
+                motion::ease_slide,
+                move |d, k| {
+                    if k >= 1. {
+                        d.opacity(1.)
+                    } else {
+                        d.max_h(u(body_h * k)).opacity(k)
+                    }
+                },
+            ),
+            _ => body.into_any_element(),
+        };
         el = el
             .bg(color(WAIT_ROW_OPEN))
             .debug_selector(|| "wait-open".into())
-            .child(open_body(o, sheet_w, ui_, tx));
+            .child(child);
     }
     el.into_any_element()
+}
+
+/// An answered row collapsing out of the list over 520 ms (`ux-menu.css` `.wr.out`). Non-interactive
+/// and without the live row's debug selectors so clicks and queries target the new open row.
+fn leaving_row(l: &WaitLeaving, sheet_w: f32) -> AnyElement {
+    let full_h = match &l.row.open {
+        Some(o) => open_h(o, sheet_w, l.index == 0),
+        None => WAIT_ROW_H + if l.index == 0 { 0. } else { 1. },
+    };
+    let open = l.row.open.is_some();
+    let (glyph_c, place_c, clock_c) = if open {
+        (CURSOR_TEXT, WAIT_PLACE_ON_ACCENT, WAIT_LIT)
+    } else if l.row.soon {
+        (TEXT_HINT, TEXT_HINT, WAIT_COUNTDOWN)
+    } else {
+        (TEXT_HINT, TEXT_HINT, WAIT_MUTED)
+    };
+    let mut head = div()
+        .h(u(WAIT_ROW_H))
+        .px(u(20.))
+        .flex()
+        .items_center()
+        .gap(u(14.))
+        .child(icon(icon_of(l.row.glyph), u(14.), color(glyph_c)));
+    if open {
+        head = head.bg(color(ACCENT));
+    } else {
+        head = head.child(
+            mono(TYPE_LABEL, TEXT)
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(sh(&l.row.text)),
+        );
+    }
+    head = head
+        .child(
+            text(TYPE_MONO_CODE, place_c)
+                .whitespace_nowrap()
+                .mr(u(8.))
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(sh(&l.row.place)),
+        )
+        .child(
+            mono(TYPE_META, clock_c)
+                .min_w(u(36.))
+                .flex_none()
+                .flex()
+                .justify_end()
+                .child(sh(&l.row.clock)),
+        );
+    let mut inner = div().flex().flex_col().h(u(full_h)).child(head);
+    if open {
+        inner = inner.bg(color(WAIT_ROW_OPEN));
+    }
+    motion::animate_eased(
+        div()
+            .debug_selector(|| "wait-row-leaving".into())
+            .overflow_hidden()
+            .child(inner),
+        ("wait-row-leaving", l.serial as usize),
+        motion::wait_leave_dur(),
+        |t| t,
+        move |d, t| {
+            let (o, h) = motion::wait_leave(t);
+            d.max_h(u(full_h * h)).opacity(o)
+        },
+    )
 }
 
 /// The sheet in a `w` x `h` window, with its keys sheet over everything when it is up.
@@ -524,18 +626,23 @@ pub fn sheet(s: &Waiting, (w, h): (f32, f32), tx: &Tx, ui_: &WaitUi) -> AnyEleme
                 .child(kbd(sh(&s.keys_hint.keys)).soft())
                 .child(text(TYPE_META, TEXT_HINT).child(sh(&s.keys_hint.label))),
         );
+    let mut items: Vec<AnyElement> = s
+        .rows
+        .iter()
+        .enumerate()
+        .map(|(i, r)| row(i, r, sheet_w, ui_, tx))
+        .collect();
+    if let Some(l) = &ui_.leaving {
+        let at = l.index.min(items.len());
+        items.insert(at, leaving_row(l, sheet_w));
+    }
     let body = div()
         .id("wait-list")
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
-        .children(
-            s.rows
-                .iter()
-                .enumerate()
-                .map(|(i, r)| row(i, r, sheet_w, ui_, tx)),
-        )
-        .children(s.empty.as_ref().map(|e| {
+        .children(items)
+        .children(s.empty.as_ref().filter(|_| ui_.leaving.is_none()).map(|e| {
             text(TYPE_LABEL, TEXT_HINT)
                 .debug_selector(|| "wait-empty".into())
                 .py(u(40.))
@@ -580,9 +687,13 @@ pub fn sheet(s: &Waiting, (w, h): (f32, f32), tx: &Tx, ui_: &WaitUi) -> AnyEleme
         .absolute()
         .left(u(((w - sheet_w) / 2.).max(0.)))
         .child(card);
-    let placed = motion::animate(placed, "wait-sheet", motion::base(), |p, t| {
-        p.top(u(WAIT_TOP + (1. - t) * motion::RISE)).opacity(t)
-    });
+    let placed = motion::animate_eased(
+        placed,
+        "wait-sheet",
+        motion::hub_fade_in(),
+        motion::ease_hub_in,
+        |p, t| p.top(u(WAIT_TOP + (1. - t) * motion::RISE)).opacity(t),
+    );
     div()
         .absolute()
         .top_0()

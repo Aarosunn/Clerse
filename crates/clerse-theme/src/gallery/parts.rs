@@ -255,8 +255,8 @@ fn attempts_demo() -> Div {
         .child(pill("att-c", 2, 3, false))
 }
 
-/// Retry / edit / copy under a stand-in bubble (copy just used: its tick), and the bubble's edit
-/// form around a stand-in editor.
+/// Retry / edit / copy / branch under a stand-in bubble (copy just used: its tick), reply actions
+/// (copy / hide / edit), and the bubble's edit form around a stand-in editor.
 fn message_actions_demo() -> Div {
     let bubble = bubble_with(text(14., TEXT).child("Add retries to the client"), 14.);
     let editor = text(14., TEXT)
@@ -270,6 +270,11 @@ fn message_actions_demo() -> Div {
         .child(div().flex().justify_end().child(message_actions(
             s("gallery"),
             true,
+            std::rc::Rc::new(|_, _, _| {}),
+        )))
+        .child(div().flex().justify_start().child(reply_actions(
+            s("gallery"),
+            false,
             std::rc::Rc::new(|_, _, _| {}),
         )))
         .child(message_edit_form(

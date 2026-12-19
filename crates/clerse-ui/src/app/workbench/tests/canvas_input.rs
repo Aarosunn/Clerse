@@ -85,7 +85,7 @@ fn typing_in_the_composer_does_not_trigger_canvas_keys(cx: &mut TestAppContext) 
     );
     cx.simulate_input("jk-0mo hl");
     assert_eq!(
-        input.read_with(cx, |i, _| i.content.to_string()),
+        input.read_with(cx, |i, _| i.text().to_string()),
         "jk-0mo hl"
     );
     let after = wb.read_with(cx, |t, _| {
@@ -94,7 +94,7 @@ fn typing_in_the_composer_does_not_trigger_canvas_keys(cx: &mut TestAppContext) 
     assert_eq!(before, after, "no canvas key fired while typing");
     // Enter in the input submits (fixture mode: clears); Esc returns to the canvas keys.
     cx.simulate_keystrokes("enter");
-    assert_eq!(input.read_with(cx, |i, _| i.content.to_string()), "");
+    assert_eq!(input.read_with(cx, |i, _| i.text().to_string()), "");
     cx.simulate_keystrokes("escape j");
     assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(2));
 }
@@ -170,7 +170,7 @@ fn zoom_keys(cx: &mut TestAppContext) {
 fn each_window_keeps_its_own_draft(cx: &mut TestAppContext) {
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
     let input = wb.read_with(cx, |t, _| t.input.clone());
-    let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.content.to_string());
+    let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.text().to_string());
     // Type in window 1 (A), then select window 2 (B): B starts empty.
     cx.simulate_keystrokes("enter");
     cx.simulate_input("draft for A");

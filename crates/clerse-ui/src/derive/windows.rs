@@ -215,33 +215,41 @@ pub(super) fn thread_win(
     let session_node = session_head
         .and_then(|h| ctx.index.get(&h))
         .map(|&i| &model.nodes[i]);
+    // M72: `/clear` starts a fresh session in the same window; only nodes from the current
+    // `session_epoch` are shown so a freshly cleared chat displays the empty-chat welcome screen
+    // instead of pre-clear history behind a divider.
+    let current_epoch = session_node
+        .and_then(|h| h.content.window_session_epoch)
+        .unwrap_or(0);
+    let visible: Vec<(usize, &Node)> = chain
+        .iter()
+        .zip(nodes.iter())
+        .filter(|(_, n)| n.content.session_epoch >= current_epoch)
+        .map(|(&idx, &n)| (idx, n))
+        .collect();
+    let visible_nodes: Vec<&Node> = visible.iter().map(|(_, n)| *n).collect();
     // The plan card (V010-SPEC 10) stands where the thread last used a Task tool and shows the
     // daemon's plan at the thread's tip (`Model::plan_at`); Task tool lines are not drawn.
-    let plan_anchor = nodes
+    let plan_anchor = visible_nodes
         .iter()
         .rev()
         .find(|n| n.content.tools.iter().any(|t| is_task_tool(&t.name)))
         .map(|n| n.id);
     let plan = plan_anchor
-        .and(nodes.last())
+        .and(visible_nodes.last())
         .and_then(|tip| model.plan_at(tip.id))
         .map(plan_steps)
         .filter(|s| !s.is_empty());
-    for (i, n) in nodes.iter().enumerate() {
+    for (i, &(chain_idx, n)) in visible.iter().enumerate() {
         let mut push = |items: &mut Vec<Item>, it: Item| {
             d.node_of_item.insert((id, items.len()), n.id);
             items.push(it);
         };
-        // A `/clear` happened between the previous message and this one. The divider is not
-        // the message's: unmapped, so the cursor and links on this node land on its bubble.
-        if i > 0 && n.content.session_epoch > nodes[i - 1].content.session_epoch {
-            items.push(Item::Cleared { fresh: false });
-        }
         match n.role {
             Role::User => {
                 if !n.content.text.is_empty() {
-                    let mut blocks = parsed(n.id, &n.content.text, false);
-                    // What was attached rides on the bubble (refs from the daemon, not the bytes).
+                    let mut blocks = vec![];
+                    // M27: attached files are listed above your bubble text (refs from the daemon).
                     if !n.content.attachments.is_empty() {
                         let names: Vec<_> = n
                             .content
@@ -254,23 +262,31 @@ pub(super) fn thread_win(
                             names.join(", ")
                         ))]));
                     }
+                    blocks.extend(parsed(n.id, &n.content.text, false));
                     // The shown attempt of a retried message carries its `‹ n/N ›` pill; "ran
                     // tools" when the reply under it (next in the chain) used a tool.
-                    let ran_tools = nodes.get(i + 1).is_some_and(|r| {
+                    let ran_tools = visible_nodes.get(i + 1).is_some_and(|r| {
                         r.role == Role::Assistant
                             && r.parent_id == Some(n.id)
                             && !r.content.tools.is_empty()
                     });
-                    let attempts = ctx.groups.pill(&model.nodes, chain[i], ran_tools);
+                    let attempts = ctx.groups.pill(&model.nodes, chain_idx, ran_tools);
                     push(&mut items, Item::User { blocks, attempts });
                 }
             }
             Role::Assistant => {
                 let streaming = n.status == NodeStatus::Streaming;
+                // M26: display-only reply edit; toggle back to original via `reply_show_orig`.
+                let shown_text = match n.content.display_text.as_deref() {
+                    Some(edit) if !edit.is_empty() && !ctx.ui.reply_show_orig.contains(&n.id) => {
+                        edit
+                    }
+                    _ => n.content.text.as_str(),
+                };
                 push(
                     &mut items,
                     Item::Assistant {
-                        blocks: parsed(n.id, &n.content.text, streaming),
+                        blocks: parsed(n.id, shown_text, streaming),
                         attachments: n
                             .content
                             .tools
@@ -292,7 +308,16 @@ pub(super) fn thread_win(
                     .collect();
                 let plan = plan.as_deref().filter(|_| plan_anchor == Some(n.id));
                 let pinned = plan.is_some() && viewer::plan_pinned(model, n.id);
-                for it in tool_items(n, ctx.ui, plan, pinned, &mine, ctx.now_ms) {
+                for it in tool_items(
+                    n,
+                    ctx.ui,
+                    plan,
+                    pinned,
+                    &mine,
+                    &model.permission_reasons,
+                    &model.question_answers,
+                    ctx.now_ms,
+                ) {
                     push(&mut items, it);
                 }
             }
@@ -306,18 +331,12 @@ pub(super) fn thread_win(
             push(&mut items, it);
         }
     }
-    // Cleared with nothing sent since: the divider closes the window. The daemon window's head
-    // node carries its epoch (`window_session_epoch`), also after a reconnect.
-    if let (Some(head), Some(last)) = (session_node, nodes.last())
-        && head.content.window_session_epoch > Some(last.content.session_epoch)
-    {
-        d.node_of_item.insert((id, items.len()), last.id);
-        items.push(Item::Cleared { fresh: true });
-    }
-    // Pending requests for this thread's nodes (current project only).
+    // Pending requests for this thread's visible nodes (current project only).
     let mut waiting = false;
     for req in &model.permissions {
-        if Some(req.project_id) != model.project || !nodes.iter().any(|n| n.id == req.node_id) {
+        if Some(req.project_id) != model.project
+            || !visible_nodes.iter().any(|n| n.id == req.node_id)
+        {
             continue;
         }
         waiting = true;
@@ -352,7 +371,7 @@ pub(super) fn thread_win(
         "New chat".to_string()
     };
     let title = stored.unwrap_or_else(|| {
-        nodes
+        visible_nodes
             .iter()
             .find(|n| n.role == Role::User && !n.content.text.trim().is_empty())
             .map_or(unnamed, |n| title_of(&n.content.text))
@@ -366,14 +385,23 @@ pub(super) fn thread_win(
     let composer = if ctx.selected_win == Some(id) {
         // The daemon's snapshot at the end of the thread's last finished turn (exact total and
         // window); without one, the header-only meter from the last `result` event.
-        let snapshot = nodes.iter().rev().find_map(|n| model.context.get(&n.id));
-        let tokens = snapshot
-            .map(|u| u.total_tokens)
-            .or_else(|| head.and_then(|h| ctx.ui.context_tokens.get(&h)).copied());
+        let snapshot = visible_nodes
+            .iter()
+            .rev()
+            .find_map(|n| model.context.get(&n.id));
+        let tokens = snapshot.map(|u| u.total_tokens).or_else(|| {
+            (!visible_nodes.is_empty())
+                .then(|| head.and_then(|h| ctx.ui.context_tokens.get(&h)).copied())
+                .flatten()
+        });
         let window = snapshot.map_or(CONTEXT_MAX, |u| u.max_tokens as f64);
         Composer::Full {
             branch: branch.clone(),
-            placeholder: "Reply, or press / for commands".into(),
+            placeholder: if items.is_empty() {
+                "How can I help you today?".into()
+            } else {
+                "Reply, or press / for commands".into()
+            },
             mode: match model.mode {
                 Mode::Normal => "normal",
                 Mode::Insert => "insert",
@@ -396,10 +424,12 @@ pub(super) fn thread_win(
         section: Some(layout::MAIN),
         kind: WinKind::Thread,
         title,
-        meta: None,
-        status: tab_status(&nodes, waiting, ctx.now_ms),
+        meta: chat_root
+            .is_some_and(|n| n.content.detached_from_clear)
+            .then(|| "forked from a cleared chat".into()),
+        status: tab_status(&visible_nodes, waiting, ctx.now_ms),
         // The daemon creates the reply node when the turn starts, so its age is the turn's.
-        turn_time: nodes
+        turn_time: visible_nodes
             .iter()
             .find(|n| n.status == NodeStatus::Streaming)
             .map(|n| format_duration(ctx.now_ms - n.created_at)),

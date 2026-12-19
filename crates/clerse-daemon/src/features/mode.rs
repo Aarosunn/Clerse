@@ -38,6 +38,22 @@ pub(crate) fn mark_window_head(store: &Store, head: NodeId) -> Result<(), RpcErr
         .map_err(internal)
 }
 
+/// Ensure a non-root node is marked as a window head without overwriting any mode already set.
+pub(crate) fn ensure_window_head(store: &Store, head: NodeId) -> Result<(), RpcError> {
+    if !store.is_marked_window_head(head).map_err(internal)? {
+        mark_window_head(store, head)?;
+    }
+    Ok(())
+}
+
+/// Remove the explicit window-head mark from a non-root node (used when another attempt takes
+/// over the parent's continuation slot during `branch.promote`).
+pub(crate) fn unmark_window_head(store: &Store, head: NodeId) -> Result<(), RpcError> {
+    store
+        .delete_setting(&scope(head), SETTING_KEY)
+        .map_err(internal)
+}
+
 /// True when a new child of `parent_id` would not continue `parent_id`'s own window: a visible
 /// child (not a `resend_of` sibling, not an explicitly marked branch/fork head) already continues
 /// it or forked off it ([`Store::child_left`]).

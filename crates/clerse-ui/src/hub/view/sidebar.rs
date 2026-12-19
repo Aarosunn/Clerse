@@ -248,8 +248,8 @@ fn label_rows(s: &Sidebar, tx: &Tx) -> Stateful<Div> {
         )))
 }
 
-/// The name field, sliding open over the sidebar's time (menu.js `.cm-slide`). A press anywhere
-/// else closes it, nothing added.
+/// The name field, sliding open over 280 ms (`ux-menu.css` `.cm-slide`: height + opacity on
+/// `cubic-bezier(.32,.72,0,1)`). A press anywhere else closes it, nothing added.
 fn name_field(typed: &str, tx: &Tx) -> AnyElement {
     let away = tx.clone();
     let field = div()
@@ -260,16 +260,18 @@ fn name_field(typed: &str, tx: &Tx) -> AnyElement {
         .overflow_hidden()
         .on_mouse_down_out(move |_, w, cx| away.send(Click::FieldAway, w, cx))
         .child(menu_name_field(typed, FIELD_HINT));
-    super::tween_eased(
+    clerse_theme::motion::animate_eased(
         div().w_full().flex_none().child(field),
-        ("menu-name-field", 0),
-        |d, k| d.h(u(ROW_H * k)).overflow_hidden(),
+        ("menu-name-field", 0usize),
+        clerse_theme::motion::slide_open(),
+        clerse_theme::motion::ease_slide,
+        |d, k| d.h(u(ROW_H * k)).opacity(k).overflow_hidden(),
     )
 }
 
-/// The name field that just closed, sliding back up over the sidebar's time with what it held
-/// (`.cm-slide` reversed). Only drawn: it takes no clicks. `n`: the close's serial, so each close
-/// plays from the start.
+/// The name field that just closed, sliding back up over 220 ms with what it held
+/// (`ux-menu.css` `.cm-slide.out`). Only drawn: it takes no clicks. `n`: the close's serial, so
+/// each close plays from the start.
 fn closing_field(typed: &str, n: u64) -> AnyElement {
     let field = div()
         .debug_selector(|| "menu-name-field-closing".into())
@@ -277,10 +279,12 @@ fn closing_field(typed: &str, n: u64) -> AnyElement {
         .flex_none()
         .overflow_hidden()
         .child(menu_name_field(typed, FIELD_HINT));
-    super::tween_eased(
+    clerse_theme::motion::animate_eased(
         div().w_full().flex_none().child(field),
         ("menu-name-field-closing", n as usize),
-        |d, k| d.h(u(ROW_H * (1. - k))).overflow_hidden(),
+        clerse_theme::motion::slide_close(),
+        clerse_theme::motion::ease_slide,
+        |d, k| d.h(u(ROW_H * (1. - k))).opacity(1. - k).overflow_hidden(),
     )
 }
 

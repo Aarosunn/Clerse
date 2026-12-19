@@ -127,6 +127,14 @@ impl PopoverRow {
 type PickFn = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 type DismissFn = Rc<dyn Fn(&mut Window, &mut App)>;
 
+/// One proportional bar segment in a context popover, linked to row `row` on hover (M61).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PopoverSegment {
+    pub row: usize,
+    pub fraction: f32,
+    pub color: u32,
+}
+
 /// An anchor element with a row list attached to it. See the module doc for the API.
 #[derive(IntoElement)]
 pub struct Popover {
@@ -138,6 +146,7 @@ pub struct Popover {
     below: bool,
     width: f32,
     columns: Option<usize>,
+    segments: Vec<PopoverSegment>,
     on_pick: Option<PickFn>,
     on_dismiss: Option<DismissFn>,
 }
@@ -157,6 +166,7 @@ pub fn popover(
         below: false,
         width: 200.,
         columns: None,
+        segments: vec![],
         on_pick: None,
         on_dismiss: None,
     }
@@ -177,6 +187,11 @@ impl Popover {
     }
     pub fn columns(mut self, left: usize) -> Self {
         self.columns = Some(left);
+        self
+    }
+    /// Proportional bar segments shown above the rows; hovering a segment lights its row and vice versa.
+    pub fn segments(mut self, segments: Vec<PopoverSegment>) -> Self {
+        self.segments = segments;
         self
     }
     pub fn on_pick(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
@@ -213,11 +228,62 @@ impl RenderOnce for Popover {
         let rows_n = self.columns.unwrap_or(self.rows.len());
         let cursor = self.cursor;
         let cols = self.columns;
+        let has_segments = !self.segments.is_empty();
+        let hovered_row = has_segments.then(|| {
+            window.use_keyed_state(
+                ElementId::from((self.id.clone(), "ctx-hover")),
+                cx,
+                |_, _| Option::<usize>::None,
+            )
+        });
+        let active_seg: Option<usize> = hovered_row.as_ref().and_then(|s| *s.read(cx));
         // The last left row leads into the right column: lit while the cursor is in there.
         let leads = |i: usize| cols == Some(i + 1) && cursor > i;
+        let seg_bar = has_segments.then(|| {
+            div()
+                .h(u(8.))
+                .mx(u(6.))
+                .my(u(4.))
+                .rounded(u(4.))
+                .overflow_hidden()
+                .flex()
+                .gap(gpui::px(1.))
+                .bg(color(WINDOW))
+                .children(self.segments.iter().enumerate().map(|(si, seg)| {
+                    let row_idx = seg.row;
+                    let lit = active_seg == Some(row_idx);
+                    let dim = active_seg.is_some() && !lit;
+                    let state = hovered_row.clone();
+                    div()
+                        .id(("ctx-seg", si))
+                        .debug_selector(move || format!("ctx-seg-{row_idx}"))
+                        .h_full()
+                        .flex_basis(relative(seg.fraction.max(0.01)))
+                        .bg(color(seg.color))
+                        .when(dim, |d| d.opacity(0.35))
+                        .when(lit, |d| d.border_b_2().border_color(color(TEXT)))
+                        .on_hover(move |&on, _, cx| {
+                            if let Some(st) = &state {
+                                st.update(cx, |h, cx| {
+                                    if on {
+                                        *h = Some(row_idx);
+                                    } else if *h == Some(row_idx) {
+                                        *h = None;
+                                    }
+                                    cx.notify();
+                                });
+                            }
+                        })
+                }))
+        });
+        let seg_for_row = |i: usize| self.segments.iter().find(|s| s.row == i).map(|s| s.color);
         let rows = self.rows.into_iter().enumerate().map(|(i, r)| {
             let on_pick = self.on_pick.clone().filter(|_| self.open);
-            let (fg, right_fg) = if r.disabled {
+            let seg_color = seg_for_row(i);
+            let lit = seg_color.is_some() && active_seg == Some(i);
+            let (fg, right_fg) = if lit {
+                (TEXT, TEXT)
+            } else if r.disabled {
                 (TEXT_FAINT, TEXT_FAINT)
             } else {
                 (TEXT, TEXT_HINT)
@@ -234,8 +300,20 @@ impl RenderOnce for Popover {
                 .rounded(u(7.))
                 .child(
                     div().w(u(12.)).flex_none().children(
-                        r.selected
-                            .then(|| icon(Icon::Check, u(12.), color(TEXT_SECONDARY))),
+                        seg_color
+                            .map(|c| {
+                                div()
+                                    .size(u(8.))
+                                    .rounded(u(2.))
+                                    .bg(color(c))
+                                    .into_any_element()
+                            })
+                            .or_else(|| {
+                                r.selected.then(|| {
+                                    icon(Icon::Check, u(12.), color(TEXT_SECONDARY))
+                                        .into_any_element()
+                                })
+                            }),
                     ),
                 )
                 .children(r.dot.map(dot))
@@ -253,10 +331,27 @@ impl RenderOnce for Popover {
                 );
             // The cursor row is a grey step, not the accent: the selected window's tab already
             // holds the screen's one solid orange.
-            if i == cursor {
+            if lit {
+                row = row.bg(color(hover_fill(RAISED_CARD)));
+            } else if i == cursor {
                 row = row.bg(color(CONTROL_FILL));
             } else if leads(i) {
                 row = row.bg(color(hover_fill(RAISED_CARD)));
+            }
+            if seg_color.is_some() {
+                let state = hovered_row.clone();
+                row = row.on_hover(move |&on, _, cx| {
+                    if let Some(st) = &state {
+                        st.update(cx, |h, cx| {
+                            if on {
+                                *h = Some(i);
+                            } else if *h == Some(i) {
+                                *h = None;
+                            }
+                            cx.notify();
+                        });
+                    }
+                });
             }
             if !r.disabled {
                 row = row
@@ -280,7 +375,7 @@ impl RenderOnce for Popover {
             .shadow(window_shadow());
         let column = |w: f32| div().w(u(w)).p(u(5.)).flex().flex_col().gap(u(1.));
         let panel = match cols {
-            None => panel.child(column(self.width).children(rows)),
+            None => panel.child(column(self.width).children(seg_bar).children(rows)),
             Some(n) => {
                 let mut rows: Vec<_> = rows.collect();
                 let right = rows.split_off(n);

@@ -2594,8 +2594,9 @@ async fn a_turn_end_does_not_auto_describe_the_chat() {
     let r = &nodes[0].content;
     assert_eq!(r.description, None);
     assert_eq!(r.described_by, None);
-    assert_eq!(r.title, None);
-    assert_eq!(r.title_by, None);
+    // P12: turn end sets the chat's short auto-title, while P13 keeps description unset.
+    assert_eq!(r.title.as_deref(), Some("Hi"));
+    assert_eq!(r.title_by, Some(clerse_protocol::Author::Agent));
     // A second reply still leaves description unset.
     c.turn(a1, "more").await;
     let r = &c.nodes(pid).await[0].content;
@@ -7543,5 +7544,620 @@ async fn a_restore_after_clear_resumes_the_newer_lines_post_clear_session() {
         !env.log().contains("--permission-mode auto"),
         "no window got Auto: {}",
         env.log()
+    );
+}
+
+#[tokio::test]
+async fn reply_hidden_flag_persists_emits_and_keeps_claude_history_unchanged() {
+    let mut env = Env::new("resume").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "first question").await;
+    let orig_text = c
+        .nodes(pid)
+        .await
+        .into_iter()
+        .find(|n| n.id == a1)
+        .unwrap()
+        .content
+        .text;
+    assert!(!orig_text.is_empty());
+
+    // User node is refused.
+    assert_eq!(
+        c.try_call("reply.update", json!({"node_id": root, "hidden": true}))
+            .await
+            .unwrap_err()
+            .0,
+        "bad_request"
+    );
+
+    // Hide the reply: returns updated node, emits node_updated, appears in node.list.
+    let updated = c
+        .call("reply.update", json!({"node_id": a1, "hidden": true}))
+        .await;
+    assert_eq!(updated["content"]["hidden"], true);
+    assert_eq!(updated["content"]["text"], orig_text);
+    c.wait_event(
+        |e| matches!(e, Event::NodeUpdated { node } if node.id == a1 && node.content.hidden),
+    )
+    .await;
+
+    // Persists across daemon restart.
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    c.call("events.subscribe", json!({"project_id": pid})).await;
+    let a1_node = c.nodes(pid).await.into_iter().find(|n| n.id == a1).unwrap();
+    assert!(a1_node.content.hidden);
+    assert_eq!(a1_node.content.text, orig_text);
+
+    // Unhide clears the flag and omits it on the wire.
+    let unhidden = c
+        .call("reply.update", json!({"node_id": a1, "hidden": false}))
+        .await;
+    assert!(unhidden["content"].get("hidden").is_none(), "{unhidden}");
+    c.wait_event(
+        |e| matches!(e, Event::NodeUpdated { node } if node.id == a1 && !node.content.hidden),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn reply_display_edit_sets_and_clears_without_changing_original_text() {
+    let mut env = Env::new("resume").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "question").await;
+    let orig_text = c
+        .nodes(pid)
+        .await
+        .into_iter()
+        .find(|n| n.id == a1)
+        .unwrap()
+        .content
+        .text;
+
+    // Set display_text: original text stays untouched.
+    let edited = c
+        .call(
+            "reply.update",
+            json!({"node_id": a1, "display_text": "  owner summary  "}),
+        )
+        .await;
+    assert_eq!(edited["content"]["display_text"], "owner summary");
+    assert_eq!(edited["content"]["text"], orig_text);
+    c.wait_event(|e| {
+        matches!(e, Event::NodeUpdated { node } if node.id == a1 && node.content.display_text.as_deref() == Some("owner summary"))
+    })
+    .await;
+
+    // Persists across restart.
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    c.call("events.subscribe", json!({"project_id": pid})).await;
+    let a1_node = c.nodes(pid).await.into_iter().find(|n| n.id == a1).unwrap();
+    assert_eq!(
+        a1_node.content.display_text.as_deref(),
+        Some("owner summary")
+    );
+    assert_eq!(a1_node.content.text, orig_text);
+
+    // Clear display_text with empty string.
+    let cleared = c
+        .call("reply.update", json!({"node_id": a1, "display_text": ""}))
+        .await;
+    assert!(
+        cleared["content"].get("display_text").is_none(),
+        "{cleared}"
+    );
+    assert_eq!(cleared["content"]["text"], orig_text);
+    c.wait_event(|e| {
+        matches!(e, Event::NodeUpdated { node } if node.id == a1 && node.content.display_text.is_none())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn branch_dock_persists_across_restart_and_emits_node_updated() {
+    let mut env = Env::new("resume").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "main turn").await;
+
+    // Create a branch under a1 and run a turn in it.
+    let b1 = c
+        .call("branch.create", json!({"project_id": pid, "parent_id": a1}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let b1_a = c.turn(b1, "branch turn").await;
+
+    // Cannot dock a root chat.
+    assert_eq!(
+        c.try_call("branch.dock", json!({"node_id": root, "docked": true}))
+            .await
+            .unwrap_err()
+            .0,
+        "bad_request"
+    );
+
+    // Dock using a child node inside the branch: resolves to branch head b1.
+    let docked = c
+        .call("branch.dock", json!({"node_id": b1_a, "docked": true}))
+        .await;
+    assert_eq!(docked["id"], b1);
+    assert_eq!(docked["content"]["docked"], true);
+    c.wait_event(
+        |e| matches!(e, Event::NodeUpdated { node } if node.id == b1 && node.content.docked),
+    )
+    .await;
+
+    // Persists across daemon restart.
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    c.call("events.subscribe", json!({"project_id": pid})).await;
+    let b1_node = c.nodes(pid).await.into_iter().find(|n| n.id == b1).unwrap();
+    assert!(b1_node.content.docked);
+
+    // Undock clears the flag and omits it on the wire.
+    let undocked = c
+        .call("branch.dock", json!({"node_id": b1, "docked": false}))
+        .await;
+    assert_eq!(undocked["id"], b1);
+    assert!(undocked["content"].get("docked").is_none(), "{undocked}");
+    c.wait_event(
+        |e| matches!(e, Event::NodeUpdated { node } if node.id == b1 && !node.content.docked),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn promoting_an_attempt_turns_it_into_a_branch_without_copying_turns() {
+    let mut env = Env::new("resume").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "first").await;
+    let (u2, _a2) = c.turn_with(a1, "second v1", json!({})).await;
+
+    // Sole attempt cannot be promoted.
+    assert_eq!(
+        c.try_call("branch.promote", json!({"node_id": u2}))
+            .await
+            .unwrap_err()
+            .0,
+        "bad_request"
+    );
+
+    // Retry u2 -> attempt 2 (u2_r1), then retry attempt 2 -> attempt 3 (u2_r2).
+    let r1 = c
+        .call("turn.resend", json!({"node_id": u2, "prompt": "second v2"}))
+        .await;
+    let u2_r1 = r1["user_node"]["id"].as_i64().unwrap();
+    let a2_r1 = r1["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a2_r1))
+        .await;
+    // Add a follow-up turn under attempt 2 to verify turns are NOT copied.
+    let (u3_r1, a3_r1) = c.turn_with(a2_r1, "follow up on v2", json!({})).await;
+
+    let r2 = c
+        .call(
+            "turn.resend",
+            json!({"node_id": u2_r1, "prompt": "second v3"}),
+        )
+        .await;
+    let u2_r2 = r2["user_node"]["id"].as_i64().unwrap();
+    let a2_r2 = r2["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a2_r2))
+        .await;
+
+    let count_before = c.nodes(pid).await.len();
+
+    // Promote attempt 2 (u2_r1) to its own branch.
+    let promoted = c.call("branch.promote", json!({"node_id": u2_r1})).await;
+    assert_eq!(promoted["id"], u2_r1);
+    assert_eq!(promoted["parent_id"], a1);
+    assert!(promoted["content"].get("resend_of").is_none(), "{promoted}");
+
+    // Same node count: zero turns copied!
+    let nodes = c.nodes(pid).await;
+    assert_eq!(nodes.len(), count_before, "no turns may be copied");
+    let find = |id: i64| nodes.iter().find(|n| n.id == id).unwrap();
+    assert_eq!(find(u2_r1).content.resend_of, None);
+    assert_eq!(find(a2_r1).parent_id, Some(u2_r1));
+    assert_eq!(find(u3_r1).parent_id, Some(a2_r1));
+    assert_eq!(find(a3_r1).parent_id, Some(u3_r1));
+    // Attempt 1 stays, and attempt 3 (which pointed to u2_r1) now points to u2.
+    assert_eq!(find(u2).content.resend_of, None);
+    assert_eq!(find(u2_r2).content.resend_of, Some(u2));
+
+    // Promoted branch is its own window head (can be docked as a branch).
+    let docked = c
+        .call("branch.dock", json!({"node_id": u2_r1, "docked": true}))
+        .await;
+    assert_eq!(docked["id"], u2_r1);
+    assert_eq!(docked["content"]["docked"], true);
+
+    // Persists across daemon restart.
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    let nodes = c.nodes(pid).await;
+    let find = |id: i64| nodes.iter().find(|n| n.id == id).unwrap();
+    assert_eq!(find(u2_r1).content.resend_of, None);
+    assert_eq!(find(u2_r2).content.resend_of, Some(u2));
+    assert_eq!(
+        c.call("chat.get_mode", json!({"node_id": a3_r1})).await["node_id"],
+        u2_r1
+    );
+}
+
+#[tokio::test]
+async fn deny_with_written_reason_reaches_the_cli() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (_pid, root) = c.setup(&env.proj()).await;
+
+    let started = c
+        .call("turn.send", json!({"node_id": root, "prompt": "run cmd"}))
+        .await;
+    let aid = started["assistant_node"]["id"].as_i64().unwrap();
+
+    let Event::ControlRequest(req) = c
+        .wait_event(|e| matches!(e, Event::ControlRequest(_)))
+        .await
+    else {
+        unreachable!()
+    };
+
+    c.call(
+        "permission.respond",
+        json!({
+            "request_id": req.request_id,
+            "decision": "deny",
+            "message": "  use rg instead of grep  "
+        }),
+    )
+    .await;
+
+    let Event::PermissionResolved {
+        allowed,
+        reason,
+        outcome,
+        ..
+    } = c
+        .wait_event(|e| matches!(e, Event::PermissionResolved { .. }))
+        .await
+    else {
+        unreachable!()
+    };
+    assert!(!allowed);
+    assert_eq!(outcome, Some(PermissionOutcome::Denied));
+    assert_eq!(reason, "use rg instead of grep");
+
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == aid))
+        .await;
+
+    // Verify the exact control_response written to fake-claude's stdin carried the custom message.
+    let log = env.log();
+    let deny_resp: Value = log
+        .lines()
+        .filter_map(|l| l.strip_prefix("stdin "))
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .find(|v| v["type"] == "control_response")
+        .expect("fake-claude must receive a control_response");
+    assert_eq!(deny_resp["response"]["response"]["behavior"], "deny");
+    assert_eq!(
+        deny_resp["response"]["response"]["message"],
+        "use rg instead of grep"
+    );
+}
+
+#[tokio::test]
+async fn closing_a_chat_persists_across_daemon_restart_and_restores() {
+    let mut env = Env::new("resume").await;
+    let mut c = env.client().await;
+    let (pid, root1) = c.setup(&env.proj()).await;
+    let _a1 = c.turn(root1, "chat one").await;
+    let root2 = c.call("branch.create", json!({"project_id": pid})).await["id"]
+        .as_i64()
+        .unwrap();
+
+    // Close chat 1.
+    let closed = c
+        .call("chat.canvas", json!({"node_id": root1, "off_canvas": true}))
+        .await;
+    assert_eq!(closed["content"]["off_canvas"], true);
+
+    // Restart daemon: chat 1 stays closed, chat 2 stays open.
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    c.call("events.subscribe", json!({"project_id": pid})).await;
+    let nodes = c.nodes(pid).await;
+    assert!(
+        nodes
+            .iter()
+            .find(|n| n.id == root1)
+            .unwrap()
+            .content
+            .off_canvas
+    );
+    assert!(
+        !nodes
+            .iter()
+            .find(|n| n.id == root2)
+            .unwrap()
+            .content
+            .off_canvas
+    );
+
+    // Restore chat 1 and confirm across another restart.
+    let reopened = c
+        .call(
+            "chat.canvas",
+            json!({"node_id": root1, "off_canvas": false}),
+        )
+        .await;
+    assert!(
+        reopened["content"].get("off_canvas").is_none(),
+        "{reopened}"
+    );
+    c.wait_event(|e| matches!(e, Event::NodeUpdated { node } if node.id == root1 && !node.content.off_canvas))
+        .await;
+
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    let nodes = c.nodes(pid).await;
+    assert!(
+        !nodes
+            .iter()
+            .find(|n| n.id == root1)
+            .unwrap()
+            .content
+            .off_canvas
+    );
+}
+
+#[tokio::test]
+async fn chat_clear_detaches_branches_as_own_roots_resets_title_and_keeps_views() {
+    let mut env = Env::new("resume").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "initial message").await;
+
+    // Give the chat an owner title and description.
+    c.call(
+        "chat.update",
+        json!({
+            "node_id": root,
+            "title": "My custom title",
+            "description": "My custom description",
+            "by": "owner"
+        }),
+    )
+    .await;
+
+    // Create a View attached to the chat root.
+    let view_id = c
+        .call(
+            "view.create",
+            json!({
+                "project_id": pid,
+                "node_id": root,
+                "tabs": [{"kind": "note", "title": "Scratch", "text": "keep me"}]
+            }),
+        )
+        .await["id"]
+        .as_i64()
+        .unwrap();
+
+    // Create a branch under a1, dock it, run a turn in it, and add a sub-branch under it.
+    let b1 = c
+        .call("branch.create", json!({"project_id": pid, "parent_id": a1}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let b1_a = c.turn(b1, "branch question").await;
+    c.call("branch.dock", json!({"node_id": b1, "docked": true}))
+        .await;
+    let sub_b = c
+        .call(
+            "branch.create",
+            json!({"project_id": pid, "parent_id": b1_a}),
+        )
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let _sub_b_a = c.turn(sub_b, "sub branch question").await;
+
+    // Clear the main chat.
+    let cleared = c.call("chat.clear", json!({"node_id": a1})).await;
+    assert_eq!(cleared["node_id"], root);
+    assert_eq!(cleared["session_epoch"], 1);
+
+    // Wait for node_updated on the detached branch and on the reset root, then chat_cleared.
+    c.wait_event(|e| {
+        matches!(e, Event::NodeUpdated { node } if node.id == b1 && node.parent_id.is_none() && node.content.detached_from_clear && !node.content.docked)
+    })
+    .await;
+    c.wait_event(|e| {
+        matches!(e, Event::NodeUpdated { node } if node.id == root && node.content.title.is_none() && node.content.description.is_none())
+    })
+    .await;
+    c.wait_event(
+        |e| matches!(e, Event::ChatCleared { node_id, session_epoch: 1 } if *node_id == root),
+    )
+    .await;
+
+    // Verify state persists across restart: b1 is its own root with sub_b still under b1_a,
+    // root's title/description are reset, and the View is still present.
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    let nodes = c.nodes(pid).await;
+    let find = |id: i64| nodes.iter().find(|n| n.id == id).unwrap();
+    assert_eq!(find(b1).parent_id, None);
+    assert!(find(b1).content.detached_from_clear);
+    assert!(!find(b1).content.docked);
+    assert_eq!(find(sub_b).parent_id, Some(b1_a));
+    assert!(!find(sub_b).content.detached_from_clear);
+    assert_eq!(find(root).content.title, None);
+    assert_eq!(find(root).content.title_by, None);
+    assert_eq!(find(root).content.description, None);
+    assert_eq!(find(root).content.described_by, None);
+
+    let views = c.call("view.list", json!({"project_id": pid})).await;
+    let views = views.as_array().unwrap();
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0]["id"], view_id);
+}
+
+#[tokio::test]
+async fn auto_names_for_chat_and_branch_and_owner_rename_always_wins() {
+    let env = Env::new("resume").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+
+    // 1. Chat with a polite prefix + long prompt gets refined short auto-title (<= 46 chars).
+    let a1 = c
+        .turn(
+            root,
+            "Please help me fix the timeout handling in permissions.rs? Also check tests.",
+        )
+        .await;
+    let nodes = c.nodes(pid).await;
+    let r = nodes.iter().find(|n| n.id == root).unwrap();
+    let title = r
+        .content
+        .title
+        .as_deref()
+        .expect("chat must get auto-title");
+    assert!(title.chars().count() <= 46, "auto-title over 46: {title}");
+    assert!(
+        title.starts_with("Fix the timeout"),
+        "polite prefix must be stripped and capitalized: {title}"
+    );
+    assert_eq!(r.content.title_by, Some(clerse_protocol::Author::Agent));
+
+    // 2. Owner rename (limit 80) always wins over subsequent turns.
+    assert_eq!(
+        c.try_call(
+            "chat.update",
+            json!({"node_id": root, "title": "a".repeat(81), "by": "owner"})
+        )
+        .await
+        .unwrap_err()
+        .0,
+        "bad_request"
+    );
+    c.call(
+        "chat.update",
+        json!({"node_id": root, "title": "My hand-picked title", "by": "owner"}),
+    )
+    .await;
+    let a2 = c.turn(a1, "another turn after rename").await;
+    let r = c
+        .nodes(pid)
+        .await
+        .into_iter()
+        .find(|n| n.id == root)
+        .unwrap();
+    assert_eq!(r.content.title.as_deref(), Some("My hand-picked title"));
+    assert_eq!(r.content.title_by, Some(clerse_protocol::Author::Owner));
+
+    // 3. Branch gets auto-named from its first message (<= 32 chars), and owner can rename it.
+    let b1 = c
+        .call("branch.create", json!({"project_id": pid, "parent_id": a2}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let _b1_a = c
+        .turn(
+            b1,
+            "Explore a separate timeout strategy for Bash versus Edit tools",
+        )
+        .await;
+    let b1_node = c.nodes(pid).await.into_iter().find(|n| n.id == b1).unwrap();
+    let btitle = b1_node
+        .content
+        .title
+        .as_deref()
+        .expect("branch must get auto-title");
+    assert!(
+        btitle.chars().count() <= 32,
+        "branch auto-title over 32: {btitle}"
+    );
+    assert_eq!(
+        b1_node.content.title_by,
+        Some(clerse_protocol::Author::Agent)
+    );
+
+    // Owner rename on branch head works and sticks.
+    c.call(
+        "chat.update",
+        json!({"node_id": b1, "title": "Bash timeout experiment", "by": "owner"}),
+    )
+    .await;
+    let b1_node = c.nodes(pid).await.into_iter().find(|n| n.id == b1).unwrap();
+    assert_eq!(
+        b1_node.content.title.as_deref(),
+        Some("Bash timeout experiment")
+    );
+    assert_eq!(
+        b1_node.content.title_by,
+        Some(clerse_protocol::Author::Owner)
+    );
+}
+
+#[tokio::test]
+async fn new_branch_gets_auto_description_from_first_message_while_chat_stays_undescribed() {
+    let env = Env::new("resume").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "Main chat question about timeouts").await;
+
+    // Root chat stays undescribed unless owner writes it or asks chat.describe.
+    let r = c
+        .nodes(pid)
+        .await
+        .into_iter()
+        .find(|n| n.id == root)
+        .unwrap();
+    assert_eq!(r.content.description, None);
+    assert_eq!(r.content.described_by, None);
+
+    // Description limit is 200 characters.
+    assert_eq!(
+        c.try_call(
+            "chat.update",
+            json!({"node_id": root, "description": "d".repeat(201), "by": "owner"})
+        )
+        .await
+        .unwrap_err()
+        .0,
+        "bad_request"
+    );
+
+    // New branch automatically gets a description (<= 200 chars) from its first message.
+    let b1 = c
+        .call("branch.create", json!({"project_id": pid, "parent_id": a1}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let _b1_a = c
+        .turn(b1, "Try per-tool timeout overrides for shell commands")
+        .await;
+    let b1_node = c.nodes(pid).await.into_iter().find(|n| n.id == b1).unwrap();
+    assert_eq!(
+        b1_node.content.description.as_deref(),
+        Some("Try per-tool timeout overrides for shell commands")
+    );
+    assert_eq!(
+        b1_node.content.described_by,
+        Some(clerse_protocol::Author::Agent)
     );
 }

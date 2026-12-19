@@ -169,6 +169,15 @@ fn a_turn_status_shows_only_in_its_own_window(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_x_closes_a_chat_and_the_bin_deletes_a_branch_and_u_takes_them_back(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
+    // M7: closing a chat requires 2+ open chats on the canvas.
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.apply(Event::NodeCreated {
+            node: node(20, None, Role::User),
+        });
+        l.dirty = true;
+    });
+    cx.run_until_parked();
     let chat = wb.read_with(cx, |t, _| t.scene.selected.unwrap());
     sent(&wb, cx);
     let close = |cx: &mut VisualTestContext, id: WinId| {
@@ -603,6 +612,15 @@ fn a_head_drag_carries_the_chats_view_tile(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_press_on_a_head_button_does_not_drag(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
+    // M7: chat 1 shows its close x only with 2+ open chats.
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.apply(Event::NodeCreated {
+            node: node(20, None, Role::User),
+        });
+        l.dirty = true;
+    });
+    cx.run_until_parked();
     let id: WinId = 1;
     let before = rect_of(&wb, cx, id);
     sent(&wb, cx);

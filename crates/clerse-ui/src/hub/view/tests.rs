@@ -1214,7 +1214,12 @@ fn the_open_row_is_as_tall_as_its_parts_capped_until_e(cx: &mut TestAppContext) 
         waiting::open_h(&o, w, true)
     );
     // The script is capped at seven rows with its footer; e opens all twelve.
+    // Wait out the 380 ms open-in-place animation before checking the settled height.
     cx.simulate_keystrokes("j");
+    std::thread::sleep(std::time::Duration::from_millis(
+        clerse_theme::motion::WAIT_OPEN_MS + 60,
+    ));
+    cx.update(|w, _| w.refresh());
     let (o, w) = open_row(&wb, cx);
     assert!(waiting::long(&o.code, waiting::code_w(w)));
     let capped = h(cx);
@@ -1239,6 +1244,10 @@ fn the_open_row_is_as_tall_as_its_parts_capped_until_e(cx: &mut TestAppContext) 
 fn the_capped_codes_fade_ends_where_show_all_begins(cx: &mut TestAppContext) {
     let (_, cx) = open_waiting(cx);
     cx.simulate_keystrokes("j");
+    std::thread::sleep(std::time::Duration::from_millis(
+        clerse_theme::motion::WAIT_OPEN_MS + 60,
+    ));
+    cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     let fade = cx.debug_bounds("wait-fade").expect("fade");
     let pre = cx.debug_bounds("wait-pre").expect("pre");
@@ -1311,4 +1320,81 @@ fn c_and_the_copy_button_put_the_request_on_the_clipboard(cx: &mut TestAppContex
     cx.write_to_clipboard(gpui::ClipboardItem::new_string("other".into()));
     click_on(cx, "wait-copy");
     assert_eq!(clip(cx).as_deref(), Some("cargo test"));
+}
+
+/// S8: with no canvas open, clicking the Canvas row or the top-bar logo stays in the Hub and
+/// toasts "No canvas yet: + New adds one".
+#[gpui::test]
+fn clicking_canvas_row_or_logo_with_no_canvas_toasts(cx: &mut TestAppContext) {
+    let (wb, cx) = open_menu(cx);
+    wb.update(cx, |w, cx| {
+        let l = w.live_mut().unwrap();
+        l.model.project = None;
+        l.model.menu.toast = None;
+        w.sync(cx);
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+
+    click_on(cx, "menu-canvas");
+    assert_eq!(
+        wb.read_with(cx, |w, _| w
+            .live_ref()
+            .unwrap()
+            .model
+            .menu
+            .toast_text()
+            .map(str::to_string)),
+        Some("No canvas yet: + New adds one".into())
+    );
+    assert!(cx.debug_bounds("menu-toast").is_some());
+
+    wb.update(cx, |w, cx| {
+        w.live_mut().unwrap().model.menu.toast = None;
+        w.sync(cx);
+    });
+    cx.update(|w, _| w.refresh());
+    click_on(cx, "menu-logo");
+    assert_eq!(
+        wb.read_with(cx, |w, _| w
+            .live_ref()
+            .unwrap()
+            .model
+            .menu
+            .toast_text()
+            .map(str::to_string)),
+        Some("No canvas yet: + New adds one".into())
+    );
+}
+
+/// S29: clicking `wait-btn-N` opens the deny-reason reply box, and Enter holds a Deny with the
+/// written message sent through `permission.respond`.
+#[gpui::test]
+fn capital_n_button_opens_reply_box_and_sends_deny_message(cx: &mut TestAppContext) {
+    let (wb, cx) = open_waiting(cx);
+    assert!(cx.debug_bounds("wait-reply").is_none());
+    click_on(cx, "wait-btn-N");
+    assert!(cx.debug_bounds("wait-reply").is_some());
+    cx.simulate_keystrokes("u s e space c h e c k enter");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let (editing, text, held_call) = wb.read_with(cx, |w, _| {
+        let m = &w.live_ref().unwrap().model.menu;
+        (
+            m.editing,
+            m.text.clone(),
+            m.held.last().map(|h| h.call.clone()),
+        )
+    });
+    assert_eq!(editing, crate::hub::live::Editing::None, "text={text:?}");
+    assert_eq!(
+        held_call,
+        Some(Call::PermissionRespond {
+            request_id: "r1".into(),
+            decision: clerse_protocol::Decision::Deny,
+            updated_input: None,
+            message: Some("use check".into()),
+        })
+    );
+    assert_eq!(open_row(&wb, cx).0.reply, None);
 }

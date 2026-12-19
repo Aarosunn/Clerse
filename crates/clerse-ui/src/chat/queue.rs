@@ -32,6 +32,16 @@ impl Queue {
         self.held.remove(&win).map(|h| h.1.join("\n\n"))
     }
 
+    /// Pop the most recently queued paragraph for `win` (M70: Up in an empty box edits the last queued).
+    pub fn pop_last(&mut self, win: WinId) -> Option<String> {
+        let h = self.held.get_mut(&win)?;
+        let last = h.1.pop()?;
+        if h.1.is_empty() {
+            self.held.remove(&win);
+        }
+        Some(last)
+    }
+
     /// Remove the held paragraph `i` (the tray's x on a line); the last one empties the window.
     pub fn remove(&mut self, win: WinId, i: usize) {
         if let Some(h) = self.held.get_mut(&win) {
@@ -126,5 +136,17 @@ mod tests {
         });
         assert_eq!(out, vec![(1, 7, "a".to_string(), true)]);
         assert_eq!(q.paragraphs(2), ["b"]);
+    }
+
+    #[test]
+    fn pop_last_edits_only_the_last_queued_paragraph() {
+        let mut q = Queue::default();
+        q.hold(1, 7, "first");
+        q.hold(1, 7, "second");
+        assert_eq!(q.pop_last(1).as_deref(), Some("second"));
+        assert_eq!(q.paragraphs(1), ["first"]);
+        assert_eq!(q.pop_last(1).as_deref(), Some("first"));
+        assert!(q.paragraphs(1).is_empty());
+        assert_eq!(q.pop_last(1), None);
     }
 }

@@ -187,14 +187,77 @@ impl Model {
         )
     }
 
+    /// Number of open (non-archived, on-canvas) root chats in the current project.
+    pub fn open_root_chat_count(&self) -> usize {
+        self.nodes
+            .iter()
+            .filter(|n| {
+                n.parent_id.is_none()
+                    && n.content.resend_of.is_none()
+                    && !n.content.off_canvas
+                    && n.content.state != clerse_protocol::ItemState::Archived
+            })
+            .count()
+    }
+
     /// Close a chat: it leaves the canvas, stays in the Hub, a running turn keeps running.
-    /// No confirm; `u` reopens it.
+    /// Only allowed when 2+ chats are open on the canvas (M7); no confirm; `u` reopens it.
     pub fn close_chat(&mut self, root: NodeId) -> Vec<Call> {
+        if self.open_root_chat_count() < 2 {
+            return vec![];
+        }
         let canvas = |off_canvas| Call::ChatCanvas {
             node_id: root,
             off_canvas,
         };
         self.act("close chat", vec![canvas(false)], vec![canvas(true)])
+    }
+
+    /// Hide or unhide an assistant reply (M24, M25, P7). Undoable with `u`.
+    pub fn set_reply_hidden(&mut self, node_id: NodeId, hidden: bool) -> Vec<Call> {
+        let label = if hidden { "hide reply" } else { "show reply" };
+        self.status = if hidden {
+            "reply hidden to one line: click it to open (u undoes)"
+        } else {
+            "reply opened"
+        }
+        .into();
+        self.act(
+            label,
+            vec![Call::ReplyUpdate {
+                node_id,
+                hidden: Some(!hidden),
+                display_text: None,
+            }],
+            vec![Call::ReplyUpdate {
+                node_id,
+                hidden: Some(hidden),
+                display_text: None,
+            }],
+        )
+    }
+
+    /// Set the owner's display-only text on an assistant reply (M24, M26, P8). Undoable with `u`.
+    pub fn edit_reply_display(
+        &mut self,
+        node_id: NodeId,
+        previous: Option<String>,
+        new_text: String,
+    ) -> Vec<Call> {
+        self.status = "reply edited for display only: Claude still has the original".into();
+        self.act(
+            "edit reply",
+            vec![Call::ReplyUpdate {
+                node_id,
+                hidden: None,
+                display_text: Some(previous.unwrap_or_default()),
+            }],
+            vec![Call::ReplyUpdate {
+                node_id,
+                hidden: None,
+                display_text: Some(new_text),
+            }],
+        )
     }
 
     /// Put a closed chat back on the canvas (from the Hub; not an undo entry).

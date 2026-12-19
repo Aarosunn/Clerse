@@ -1,11 +1,12 @@
-//! Hover radials (V010-SPEC 7, artifact `mkRing`), impls on the workbench. After 90 ms of hover
-//! in a 28 px zone just outside a chat's (or a branch's) left or right edge, an arc fan grows out
-//! of that edge: a bump and two round buttons, no labels. Left: btw history + the Views list.
-//! Right: New branch + hide / show all children (`X`). Only the selected chat and its branches
-//! have fans; none in full screen, on a folded window, or on the left while a left popup hangs
-//! from that window. The fan stays while the pointer is on its zone or the fan and closes
-//! 200 ms after it left both (`fan.rs` holds that state machine; this file feeds it).
-//! Keys for the rest: `ctrl-b` btw history, `B` the btw panel (`H` would be `h`, the pan).
+//! Hover radial (V010-SPEC 7, artifact `mkRing`), impls on the workbench. After 90 ms of hover
+//! in a 28 px zone just outside a chat's (or a branch's) left edge, an arc fan grows out of that
+//! edge: a bump and two round buttons, no labels (btw history + the Views list). The right radial
+//! and branch handle were removed (M46): branching lives in the message action row (M14/M19).
+//! Only the selected chat and its branches have the left fan; none in full screen, on a folded
+//! window, or while a left popup hangs from that window. The fan stays while the pointer is on its
+//! zone or the fan and closes 200 ms after it left both (`fan.rs` holds that state machine; this
+//! file feeds it). Keys for the rest: `ctrl-b` btw history, `B` the btw panel, `X` hide / show
+//! all children.
 //!
 //! "Children" are the windows reached through the window's links (branches and Views); hiding
 //! puts them in the workbench's `hidden` set, so each keeps its own open / folded state and
@@ -91,10 +92,10 @@ pub(crate) fn over_fan(r: Rect, side: Side, p: (f32, f32)) -> bool {
     inside(zone_rect(r, side), p) || ui::fan_hit(side, fan_anchor(r, side), gpui::point(p.0, p.1))
 }
 
-/// Whether a fan may show on `side` of a window: not in full screen, not on a folded window,
-/// and not on the left while a left popup hangs from this window (it takes that spot).
+/// Whether a fan may show on `side` of a window: only the left side has a radial (M46), not in
+/// full screen, not on a folded window, and not while a left popup hangs from this window.
 pub(crate) fn fan_allowed(side: Side, expanded: bool, folded: bool, popup_here: bool) -> bool {
-    !expanded && !folded && !(side == Side::Left && popup_here)
+    side == Side::Left && !expanded && !folded && !popup_here
 }
 
 /// The count badges of the two buttons of the fan on `side` of window `win` (artifact
@@ -194,16 +195,14 @@ impl Workbench {
         self.views_owner()
     }
 
-    /// Every fan that may show now, with the window's rect.
+    /// Every fan that may show now, with the window's rect (left edge only, M46).
     fn allowed_fans(&self) -> Vec<(Target, Rect)> {
         let popup = self.left_popup_owner();
         let mut out = vec![];
         for (id, r) in self.ring_windows() {
             let folded = self.scene.windows.iter().any(|w| w.id == id && w.folded);
-            for side in [Side::Left, Side::Right] {
-                if fan_allowed(side, false, folded, popup == Some(id)) {
-                    out.push(((id, side), r));
-                }
+            if fan_allowed(Side::Left, false, folded, popup == Some(id)) {
+                out.push(((id, Side::Left), r));
             }
         }
         out
@@ -279,15 +278,6 @@ impl Workbench {
             }
             l.dirty = true;
         }
-    }
-
-    /// Right ring / `b`: New branch from the window's picked (or newest) reply.
-    fn ring_branch(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
-        self.ring_select(win);
-        self.with_live(window, cx, |l| {
-            let calls = l.model.branch();
-            l.send_all(calls);
-        });
     }
 
     /// Left ring: the Views list of `win` (`views_list` draws it from `Model::left_popup` beside
@@ -495,32 +485,7 @@ impl Workbench {
                     },
                 ]
             }
-            Side::Right => {
-                let hidden = self.radial.kids.contains_key(&id);
-                vec![
-                    RoundButton {
-                        id: "radial-branch".into(),
-                        tip: "New branch".into(),
-                        icon: Icon::Split,
-                        lit: false,
-                        badge: None,
-                        on_click: act(|t, w, win, cx| t.ring_branch(w, win, cx)),
-                    },
-                    RoundButton {
-                        id: "radial-kids".into(),
-                        tip: if hidden {
-                            "Show all children"
-                        } else {
-                            "Hide all children"
-                        }
-                        .into(),
-                        icon: if hidden { Icon::EyeOff } else { Icon::Eye },
-                        lit: hidden,
-                        badge: badges[1],
-                        on_click: act(|t, w, _, cx| t.toggle_kids(w, cx)),
-                    },
-                ]
-            }
+            Side::Right => vec![],
         }
     }
 }
@@ -637,16 +602,23 @@ mod tests {
     }
 
     #[test]
-    fn a_fan_is_hidden_in_full_screen_on_a_folded_window_and_under_its_own_left_popup() {
+    fn a_fan_is_hidden_in_full_screen_on_a_folded_window_on_the_right_and_under_its_own_left_popup()
+    {
         use Side::*;
         assert!(fan_allowed(Left, false, false, false));
-        assert!(fan_allowed(Right, false, false, false));
+        assert!(
+            !fan_allowed(Right, false, false, false),
+            "no right radial (M46)"
+        );
         assert!(!fan_allowed(Left, true, false, false), "full screen");
         assert!(!fan_allowed(Right, true, false, false), "full screen");
         assert!(!fan_allowed(Left, false, true, false), "folded");
         assert!(!fan_allowed(Right, false, true, false), "folded");
         assert!(!fan_allowed(Left, false, false, true), "its panel is open");
-        assert!(fan_allowed(Right, false, false, true), "the right is free");
+        assert!(
+            !fan_allowed(Right, false, false, true),
+            "no right radial (M46)"
+        );
     }
 
     #[test]
@@ -805,58 +777,32 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_ring_opens_after_90_ms_in_the_zone_and_its_buttons_act(cx: &mut TestAppContext) {
+    fn no_right_ring_opens_in_the_right_zone(cx: &mut TestAppContext) {
         let (wb, cx) = open(cx);
         rest_in_zone(&wb, cx, Side::Right);
-        assert_eq!(
-            wb.read_with(cx, |t, _| t.radial.fan.shown()),
-            None,
-            "not at once"
-        );
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(FAN_OPEN_DELAY_MS + 10));
         cx.run_until_parked();
         assert_eq!(
             wb.read_with(cx, |t, _| t.radial.fan.shown()),
-            Some((1, Side::Right))
+            None,
+            "right radial is removed (M46)"
         );
-        settle(cx);
-        let b = cx
-            .debug_bounds("radial-branch")
-            .expect("New branch drawn")
-            .center();
-        cx.simulate_click(b, Modifiers::none());
-        let calls = sent(&wb, cx);
-        assert!(
-            matches!(
-                &calls[..],
-                [Call::BranchCreate {
-                    parent_id: Some(2),
-                    ..
-                }]
-            ),
-            "{calls:?}"
-        );
-        // Moving off the zone and the fan onto bare canvas closes it after the linger.
-        let r = chat_rect(&wb, cx);
-        let far = screen(&wb, cx, (r.x + r.w + 300., r.y + r.h / 2.));
-        cx.simulate_mouse_move(far, None, Modifiers::none());
-        assert!(wb.read_with(cx, |t, _| t.radial.fan.shown()).is_some());
-        linger(cx);
-        assert_eq!(wb.read_with(cx, |t, _| t.radial.fan.shown()), None);
+        assert!(cx.debug_bounds("radial-branch").is_none());
+        assert!(cx.debug_bounds("radial-kids").is_none());
     }
 
     #[gpui::test]
     fn a_ring_still_opens_while_a_request_waits(cx: &mut TestAppContext) {
         let (wb, cx) = open(cx);
         wb.update(cx, |t, _| t.live_mut().unwrap().model.mode = Mode::Modal);
-        rest_in_zone(&wb, cx, Side::Right);
+        rest_in_zone(&wb, cx, Side::Left);
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(FAN_OPEN_DELAY_MS + 10));
         cx.run_until_parked();
         assert_eq!(
             wb.read_with(cx, |t, _| t.radial.fan.shown()),
-            Some((1, Side::Right))
+            Some((1, Side::Left))
         );
     }
 
@@ -908,11 +854,6 @@ mod tests {
         let rail = crate::canvas::fit::canvas_rect(0., 0.).x;
         wb.update(cx, |t, _| t.camera.pan.x = rail + 10. - r.x * t.camera.zoom);
         redraw(cx);
-        rest_in_zone(&wb, cx, Side::Right);
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(FAN_OPEN_DELAY_MS + 10));
-        cx.run_until_parked();
-        assert_eq!(shown(&wb, cx), Some((1, Side::Right)));
         let z = zone_rect(chat_rect(&wb, cx), Side::Left);
         let at = screen(&wb, cx, (z.x + z.w / 2., z.y + z.h / 2.));
         assert!(
@@ -1136,24 +1077,6 @@ mod tests {
         open_left(&wb, cx);
         assert!(hover_shows(cx, "radial-views", "text-tip: Views"));
         assert!(hover_shows(cx, "radial-history", "text-tip: btw history"));
-        rest_in_zone(&wb, cx, Side::Right);
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(FAN_OPEN_DELAY_MS + 10));
-        cx.run_until_parked();
-        settle(cx);
-        assert!(hover_shows(cx, "radial-branch", "text-tip: New branch"));
-        assert!(hover_shows(
-            cx,
-            "radial-kids",
-            "text-tip: Hide all children"
-        ));
-        wb.update(cx, |t, cx| t.toggle_kids(1, cx));
-        redraw(cx);
-        assert!(hover_shows(
-            cx,
-            "radial-kids",
-            "text-tip: Show all children"
-        ));
     }
 
     /// Rest the pointer on fan button `id` (after a step off the fan, which hides the last tip,
@@ -1285,7 +1208,7 @@ mod tests {
         );
         let composer = wb.read_with(cx, |t, _| t.input.clone());
         assert_eq!(
-            composer.read_with(cx, |i, _| i.content.to_string()),
+            composer.read_with(cx, |i, _| i.text().to_string()),
             "",
             "nothing in the chat"
         );
@@ -1369,10 +1292,10 @@ mod tests {
         });
         redraw(cx);
         let composer = wb.read_with(cx, |t, _| t.input.clone());
-        assert_eq!(composer.read_with(cx, |i, _| i.content.to_string()), "");
+        assert_eq!(composer.read_with(cx, |i, _| i.text().to_string()), "");
         let (asked, text) = wb.read_with(cx, |t, cx| {
             let p = t.btw.panel.as_ref().unwrap();
-            (p.asked.clone(), p.input.read(cx).content.to_string())
+            (p.asked.clone(), p.input.read(cx).text().to_string())
         });
         assert_eq!(asked, None, "the box is back, not \"asking…\"");
         assert_eq!(text, "fourth question");

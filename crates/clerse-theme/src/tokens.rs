@@ -169,6 +169,22 @@ pub const PILL: u32 = 0x2D2826;
 /// The full composer while you type in it: a step lighter than PILL instead of a focus border
 /// (owner's preview).
 pub const PILL_FOCUS: u32 = 0x302B29;
+/// Drop overlay over a chat window while dragging files over it (artifact `.play .cdrop`).
+pub const DROP_OVERLAY_BG_A: u32 = 0x201F1EDB;
+pub const DROP_OVERLAY_TEXT: u32 = 0xE9C9BC;
+/// Context breakdown bar segment palette (artifact `ctxRows` + free/reserve).
+pub const CTX_MSG: u32 = 0xD08A6E;
+pub const CTX_TOOLS: u32 = 0x8FA7BC;
+pub const CTX_SKILLS: u32 = 0xB5C98E;
+pub const CTX_PROMPT: u32 = 0xE3C27D;
+pub const CTX_MEMORY: u32 = 0xC79BC0;
+pub const CTX_MCP: u32 = 0x7FB8A8;
+pub const CTX_AGENTS: u32 = 0xA9A7A2;
+pub const CTX_FREE: u32 = 0x383634;
+pub const CTX_RESERVE: u32 = 0x5A5450;
+pub const CTX_PALETTE: [u32; 7] = [
+    CTX_MSG, CTX_TOOLS, CTX_SKILLS, CTX_PROMPT, CTX_MEMORY, CTX_MCP, CTX_AGENTS,
+];
 /// The full composer's send button on hover (its rest fill is BRICK; owner's preview).
 pub const SEND_HOVER: u32 = 0xC6523F;
 /// Secondary button, "Open" button, selected view switch. Sampled from design/menu/menu-1-home.png at (2500+150,1850+60); not in the handoff table.

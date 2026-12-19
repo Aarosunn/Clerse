@@ -359,6 +359,15 @@ fn resolve(
         return Resolved::NotPending;
     };
     let allowed = matches!(decision, Decision::Allow | Decision::AllowAlways);
+    let custom_deny = (decision == Decision::Deny)
+        .then(|| {
+            message
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        })
+        .flatten();
     let line = match decision {
         Decision::Allow | Decision::AllowAlways => {
             // Stored before the allow goes out, so the turn's next request already finds it.
@@ -373,16 +382,16 @@ fn resolve(
         }
         Decision::Deny => deny_line(
             &p.cli_id,
-            &message.unwrap_or("User denied in Clerse".into()),
+            custom_deny.as_deref().unwrap_or("User denied in Clerse"),
         ),
         Decision::Defer => deny_line(&p.cli_id, "Deferred (not supported in v0)"),
     };
     let reason = match (outcome, decision) {
-        (PermissionOutcome::TimedOut, _) => "timed out",
-        (_, Decision::Allow) => "allowed",
-        (_, Decision::AllowAlways) => "allowed always",
-        (_, Decision::Deny) => "denied",
-        (_, Decision::Defer) => "deferred",
+        (PermissionOutcome::TimedOut, _) => "timed out".to_owned(),
+        (_, Decision::Allow) => "allowed".to_owned(),
+        (_, Decision::AllowAlways) => "allowed always".to_owned(),
+        (_, Decision::Deny) => custom_deny.unwrap_or_else(|| "denied".to_owned()),
+        (_, Decision::Defer) => "deferred".to_owned(),
     };
     let now = now_ms();
     // The turn hears first, so its node shows the outcome before the CLI's tool_result lands.
@@ -402,7 +411,7 @@ fn resolve(
         Event::PermissionResolved {
             request_id: request_id.into(),
             allowed,
-            reason: reason.into(),
+            reason,
             tool_use_id: p.req.tool_use_id,
             outcome: Some(outcome),
             resolved_at: Some(now),

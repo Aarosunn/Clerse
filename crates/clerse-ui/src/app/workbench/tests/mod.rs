@@ -216,7 +216,7 @@ fn turn_ends(wb: &Entity<Workbench>, cx: &mut VisualTestContext, ev: Event) {
 
 fn box_text(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
     let input = wb.read_with(cx, |t, _| t.input.clone());
-    input.read_with(cx, |i, _| i.content.to_string())
+    input.read_with(cx, |i, _| i.text().to_string())
 }
 
 /// Feeds a recorded daemon session straight into the model (no socket).

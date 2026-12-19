@@ -6,7 +6,7 @@
 //! `Controls::options`, which the workbench hands to the model at send time: they ride the
 //! turn (`turn.send`), and the daemon keeps them on the user node (ADR 0006).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use clerse_protocol::{Effort, TurnOptions};
 
@@ -106,6 +106,8 @@ pub struct ComposerView {
     pub menu: Option<(Menu, Vec<Row>, usize)>,
     /// Names of the attachments the next message carries (mirrors `Model::attachments`).
     pub chips: Vec<String>,
+    /// Cache-reset cue shown after a model/effort change until the next send (M63).
+    pub cue: Option<String>,
     /// The `/` list over it (the workbench's `SlashMenu`), if open or showing a message.
     pub suggest: Option<crate::chat::slash::SuggestView>,
 }
@@ -128,6 +130,8 @@ pub struct Controls {
     model: HashMap<WinId, usize>,
     /// Index into `EFFORTS` chosen per thread (default High).
     effort: HashMap<WinId, usize>,
+    /// Windows showing the cache-reset cue until their next send (M63).
+    cache_reset: HashSet<WinId>,
     /// Attachment chip names, set by the workbench from the model before it draws.
     pub chips: Vec<String>,
 }
@@ -208,6 +212,19 @@ impl Controls {
         ATTACH_ROWS.get(i).copied()
     }
 
+    /// Mark or clear the cache-reset cue for `win` (M63).
+    pub fn set_cache_reset(&mut self, win: WinId, on: bool) {
+        if on {
+            self.cache_reset.insert(win);
+        } else {
+            self.cache_reset.remove(&win);
+        }
+    }
+
+    pub fn has_cache_reset(&self, win: WinId) -> bool {
+        self.cache_reset.contains(&win)
+    }
+
     /// What thread `win` sends with its next turn: only what the user (or `seed`) chose, so an
     /// untouched thread sends nothing and the daemon's defaults apply.
     pub fn options(&self, win: WinId) -> TurnOptions {
@@ -280,6 +297,10 @@ impl Controls {
             model: self.model_label(win, default_model),
             menu: self.menu(win, default_model),
             chips: self.chips.clone(),
+            cue: self
+                .cache_reset
+                .contains(&win)
+                .then(|| crate::chat::CACHE_RESET_CUE.to_string()),
             suggest: None,
         }
     }
