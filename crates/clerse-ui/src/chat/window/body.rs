@@ -194,6 +194,9 @@ impl ThreadWindow {
         if let Item::User { attempts, .. } = it {
             main = main.children(self.under_message(i, *attempts));
         }
+        if matches!(it, Item::Assistant { streaming: false, .. }) {
+            main = main.children(self.under_reply(i));
+        }
         if self.cursor == Some(i) {
             main = main.child(
                 div()
@@ -225,6 +228,10 @@ impl ThreadWindow {
             row = row
                 .debug_selector(move || format!("msg-{id}-{i}"))
                 .mb(u(MSG_BUBBLE_MB))
+                .on_hover(self.hover_listener(i));
+        } else if matches!(it, Item::Assistant { streaming: false, .. }) {
+            row = row
+                .debug_selector(move || format!("reply-{id}-{i}"))
                 .on_hover(self.hover_listener(i));
         }
         if attachments.is_empty() {
