@@ -487,6 +487,32 @@ fn a_view_tiles_in_its_section_and_a_free_one_dropped_on_it_rejoins(cx: &mut Tes
     assert_eq!(label.as_deref(), Some("pull View a.rs out"));
     answer_updates(&wb, cx, &calls);
     assert!(!section(&wb, cx).1, "it stands free");
+    // V27: only a tiled card's head maximises; a double-click on a loose one changes nothing.
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let loose = rect_of(&wb, cx, v);
+    let head = head_of(cx, v);
+    let at = point(head.right() - px(6.), head.center().y);
+    cx.simulate_mouse_move(at, None, m);
+    for click_count in [1, 2] {
+        cx.simulate_event(gpui::MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: m,
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(gpui::MouseUpEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: m,
+            click_count,
+        });
+    }
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert_eq!(rect_of(&wb, cx, v), loose);
+    sent(&wb, cx);
     // Back over the section (its Views window went with its last card): it tiles again. The
     // camera shows both, clear of the bars at the window's edges.
     let (f, _) = section(&wb, cx);
