@@ -164,6 +164,8 @@ pub enum WinEvent {
     /// Ctrl + mouse down on message or reply `item`, at this screen point: a drag of it out of
     /// the window may start (M22, M23).
     MessageGrab(WinId, usize, gpui::Point<gpui::Pixels>),
+    /// The branch point chip in a branch's tab: go to the message it forks (M51).
+    BranchPoint(WinId),
     /// A click on a tool line of message `item`.
     Tool(WinId, usize, ToolClick),
     /// Mouse down on a Viewer's tab at this screen point: a drag of the window starts.
@@ -324,6 +326,10 @@ pub struct ThreadWindow {
     pub reply_meta: Vec<ReplyMeta>,
     /// Whether this root chat can show its close button (M7: only when 2+ root chats are open).
     pub can_close_chat: bool,
+    /// A branch's chip tooltip ("from turn 3 in main"): the chip shows when it is set (M51).
+    pub branch_from: Option<String>,
+    /// The message lit for a moment after a branch point jumped to it.
+    pub flash: Option<usize>,
 }
 
 /// (node id, or `-(index + 1)` without one; kind tag; nth item of that kind in the node).
@@ -524,6 +530,8 @@ impl ThreadWindow {
             perm_reply: None,
             reply_meta: vec![],
             can_close_chat: false,
+            branch_from: None,
+            flash: None,
         }
     }
 }

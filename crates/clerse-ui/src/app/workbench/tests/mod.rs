@@ -21,6 +21,7 @@ mod expand;
 mod held;
 mod hub_tapes;
 mod items;
+mod jump;
 mod new_canvas;
 mod notes;
 mod rail;

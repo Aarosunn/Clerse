@@ -464,6 +464,7 @@ impl Workbench {
             WinEvent::ReplyToggleOriginal(id, i) => self.toggle_reply_original(id, i, cx),
             WinEvent::EditEnd(_, end) => self.finish_msg_edit(end, window, cx),
             WinEvent::Attempt(id, i, hit) => self.step_attempt(id, i, hit, cx),
+            WinEvent::BranchPoint(id) => self.jump_to_branch_point(id, window, cx),
             WinEvent::VersionGrab(id, i, at) => self.grab_count(id, i, at, cx),
             WinEvent::MessageGrab(id, i, at) => self.grab_version(id, i, at, cx),
             WinEvent::Tool(id, i, c) => self.tool_click(id, i, c, cx),
@@ -533,6 +534,9 @@ impl Workbench {
     ) {
         use crate::chat::items::ToolClick;
         let canvas = self.on_canvas();
+        if let ToolClick::Window(w) = c {
+            return self.go_to_window(w, cx);
+        }
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -601,6 +605,7 @@ impl Workbench {
             | ToolClick::Restore
             | ToolClick::Plan
             | ToolClick::PinPlan
+            | ToolClick::Window(_)
             | ToolClick::Retry => {
                 return;
             }

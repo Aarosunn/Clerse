@@ -297,6 +297,9 @@ impl ThreadWindow {
             .flex_none()
             .flex()
             .items_start()
+            .when(self.flash == Some(i), |d| {
+                d.bg(color(MESSAGE_FLASH)).rounded(u(8.))
+            })
             .on_mouse_down(MouseButton::Left, move |e, w, cx| {
                 cx.stop_propagation();
                 on(WinEvent::Message(id, i), w, cx);

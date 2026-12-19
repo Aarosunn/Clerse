@@ -778,6 +778,23 @@ pub const GHOST_DIM: f32 = 0.45;
 /// The branch icon on a version that is a docked branch (`.ba-br`, `#9DB08C`), 13 px.
 pub const ATTEMPTS_BRANCH: u32 = 0x9DB08C;
 pub const ATTEMPTS_BRANCH_ICON: f32 = 13.;
+
+// ---- "also edited in X" warning (M55; ux.html .alsoin, .tsw, .bw-warn) ----
+/// The amber of the warning line, and of the disc behind its triangle.
+pub const WARN_AMBER: u32 = 0xE3A857;
+/// Its hover.
+pub const WARN_AMBER_HOVER: u32 = 0xF2C27E;
+/// The triangle on the amber disc.
+pub const WARN_ON_AMBER: u32 = 0x3A2410;
+
+// ---- branch point chip in a branch tile's tab (M51; ux.html .bw-turn) ----
+/// Its fill (black, .22), and on hover (.38).
+pub const BRANCH_CHIP_FILL_A: u32 = 0x00000038;
+pub const BRANCH_CHIP_HOVER_A: u32 = 0x00000061;
+/// Its arrow.
+pub const BRANCH_CHIP_ICON: u32 = 0xEFE3D7;
+/// The message a branch point jumped to, lit for a moment (ux.html .bflash).
+pub const MESSAGE_FLASH: u32 = 0x403B39;
 /// Geometry (design px): row height, arrow button, count width, gap from the message's right
 /// edge (where retry / edit / copy show on hover), and a disabled arrow's opacity.
 pub const ATTEMPTS_H: f32 = 26.;

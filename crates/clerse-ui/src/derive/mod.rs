@@ -673,6 +673,8 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         }
     }
 
+    items::mark_shared_edits(&mut d.scene.windows);
+
     // Branch lines: from the item showing a thread's parent to the thread's window.
     for t in threads.iter().filter(|t| !docked_heads.contains(&t.head)) {
         let parent = model.nodes[t.nodes[0]].parent_id;
@@ -854,6 +856,6 @@ pub use attempts::{AttemptPick, FLIP_REFUSED};
 pub(crate) use docked::Swap;
 pub use docked::{Dock, DockPick, Pull, pull_out};
 pub use format::*;
-pub use items::also_edited_in;
 pub(crate) use items::*;
+pub use items::{also_edited_in, branch_point};
 pub(crate) use windows::*;

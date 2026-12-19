@@ -397,6 +397,9 @@ impl Workbench {
                     ),
                     _ => None,
                 };
+            let branch_from =
+                crate::derive::branch_point(&self.scene.windows, &self.scene.links, id)
+                    .map(|b| b.2);
             entity.update(cx, |t, cx| {
                 let mut changed = t.apply(v, selected, cursor);
                 if t.nodes != nodes {
@@ -446,6 +449,10 @@ impl Workbench {
                     && t.reply_meta != rm
                 {
                     t.reply_meta = rm;
+                    changed = true;
+                }
+                if t.branch_from != branch_from {
+                    t.branch_from = branch_from;
                     changed = true;
                 }
                 if t.can_close_chat != can_close_chat {

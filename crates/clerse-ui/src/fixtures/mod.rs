@@ -494,6 +494,7 @@ fn canvas_l3b() -> Scene {
                 state: ToolState::Failed,
                 index: 0,
                 opens: false,
+                also: None,
             }),
             Item::Tool(ToolRow {
                 verb: "You chose:".into(),
@@ -503,6 +504,7 @@ fn canvas_l3b() -> Scene {
                 state: ToolState::Done,
                 index: 1,
                 opens: false,
+                also: None,
             }),
             Item::Permission(PermissionCard {
                 title: "Allow Claude to run this command?".into(),
@@ -595,6 +597,7 @@ fn canvas_turns() -> Scene {
                     state: crate::canvas::scene::ToolState::Failed,
                     index: 2,
                     opens: false,
+                    also: None,
                 }),
                 edit_card(),
             ];
@@ -1161,6 +1164,7 @@ fn edit_group(running: bool, open: bool) -> Item {
         state,
         index,
         opens: false,
+        also: None,
     };
     let last = if running {
         ToolState::Running
@@ -1181,6 +1185,7 @@ fn edit_group(running: bool, open: bool) -> Item {
             row("Write", "src/settings.rs", "+22", 1, last),
         ],
         open,
+        warn: None,
     })
 }
 
@@ -1434,6 +1439,7 @@ fn tool(verb: &str, target: &str, stat: Option<&str>) -> Item {
         state: crate::canvas::scene::ToolState::Done,
         index: 0,
         opens: false,
+        also: None,
     })
 }
 
@@ -1447,6 +1453,7 @@ fn tool_group() -> Item {
         state: crate::canvas::scene::ToolState::Done,
         index,
         opens: false,
+        also: None,
     };
     Item::ToolGroup(crate::canvas::scene::ToolGroup {
         lead: "Read 2 files".into(),
@@ -1459,6 +1466,7 @@ fn tool_group() -> Item {
             row("Read", "src/settings.rs", 2),
         ],
         open: false,
+        warn: None,
     })
 }
 

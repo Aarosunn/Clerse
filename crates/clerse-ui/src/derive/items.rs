@@ -232,6 +232,7 @@ pub(super) fn tool_items(
                     state: ToolState::Done,
                     index: i,
                     opens: false,
+                    also: None,
                 }));
                 continue;
             }
@@ -336,6 +337,7 @@ pub(super) fn tool_row(
         },
         index,
         opens: attach_kind(&t.name).is_some(),
+        also: None,
     }
 }
 
@@ -479,6 +481,7 @@ pub(super) fn tool_group(rows: Vec<ToolRow>, tools: &[&ToolCall]) -> ToolGroup {
         state,
         rows,
         open: false,
+        warn: None,
     }
 }
 
@@ -659,10 +662,109 @@ pub fn also_edited_in(
     win: WinId,
     path: &str,
 ) -> Option<String> {
+    also_edited_by(edits_by_win, win, path).map(|a| format!("also edited in {}", a.name))
+}
+
+/// The first other window that edited `path`.
+fn also_edited_by(
+    edits_by_win: &[(WinId, String, BTreeSet<String>)],
+    win: WinId,
+    path: &str,
+) -> Option<AlsoEdited> {
     let other = edits_by_win
         .iter()
         .find(|(w, _, paths)| *w != win && paths.contains(path))?;
-    Some(format!("also edited in {}", other.1))
+    Some(AlsoEdited {
+        win: other.0,
+        name: other.1.clone(),
+    })
+}
+
+/// The message a branch window forks, by the branch line drawn to it: (window, item) and the
+/// chip's tooltip ("from turn 3 in main"). `None` for a window nothing branches from.
+pub fn branch_point(windows: &[Win], links: &[Link], win: WinId) -> Option<(WinId, usize, String)> {
+    let link = links
+        .iter()
+        .find(|l| l.kind == LinkKind::Branch && l.to_win == win)?;
+    let from = windows.iter().find(|w| w.id == link.from_win)?;
+    let Body::Thread { items, .. } = &from.body else {
+        return None;
+    };
+    let turn = items
+        .iter()
+        .take(link.from_item + 1)
+        .filter(|i| matches!(i, Item::User { .. }))
+        .count()
+        .max(1);
+    Some((
+        link.from_win,
+        link.from_item,
+        format!("from turn {turn} in {}", from.title),
+    ))
+}
+
+/// A row that edits the file it names.
+fn edits_file(r: &ToolRow) -> bool {
+    matches!(r.verb.as_str(), "Edit" | "Write" | "NotebookEdit")
+}
+
+/// M55: mark every edit row whose file another thread window also edited with that window's name,
+/// and the group holding it with a warning. Reads the rows already built, so it sees what each
+/// window shows (a branch holds its own edits only; the chat holds the ones before the fork too).
+/// A warning only: nothing is blocked.
+pub(super) fn mark_shared_edits(windows: &mut [Win]) {
+    let edits: Vec<(WinId, String, BTreeSet<String>)> = windows
+        .iter()
+        .filter_map(|w| match &w.body {
+            Body::Thread { items, .. } => {
+                let mut paths = BTreeSet::new();
+                for it in items {
+                    match it {
+                        Item::Tool(r) if edits_file(r) => {
+                            paths.insert(r.target.clone());
+                        }
+                        Item::ToolGroup(g) => paths.extend(
+                            g.rows
+                                .iter()
+                                .filter(|r| edits_file(r))
+                                .map(|r| r.target.clone()),
+                        ),
+                        _ => {}
+                    }
+                }
+                (!paths.is_empty()).then(|| (w.id, w.title.clone(), paths))
+            }
+            _ => None,
+        })
+        .collect();
+    if edits.len() < 2 {
+        return;
+    }
+    for w in windows {
+        let id = w.id;
+        let Body::Thread { items, .. } = &mut w.body else {
+            continue;
+        };
+        let mark = |r: &mut ToolRow| {
+            if edits_file(r) {
+                r.also = also_edited_by(&edits, id, &r.target);
+            }
+        };
+        for it in items {
+            match it {
+                Item::Tool(r) => mark(r),
+                Item::ToolGroup(g) => {
+                    g.rows.iter_mut().for_each(mark);
+                    g.warn = g.rows.iter().find_map(|r| {
+                        r.also
+                            .as_ref()
+                            .map(|a| format!("{}: also edited in {}", file_name(&r.target), a.name))
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 /// Branch name from a title: lowercase words joined by dashes, at most three words.
@@ -753,6 +855,123 @@ mod group2_tests {
         let row = tool_row(&n, 0, &t, &[], None, 500);
         assert_eq!(row.state, ToolState::Stopped);
         assert_eq!(row.time.as_deref(), Some("not run"));
+    }
+
+    fn bare_thread(id: WinId, title: &str, items: Vec<Item>) -> Win {
+        Win {
+            about: None,
+            agents: None,
+            id,
+            section: None,
+            kind: WinKind::Thread,
+            title: title.into(),
+            meta: None,
+            status: TabStatus::None,
+            turn_time: None,
+            mode: None,
+            folded: false,
+            stack: None,
+            dimmed: false,
+            scroll_end: false,
+            picked: false,
+            linked: false,
+            scale: 1.0,
+            branch: None,
+            chat: false,
+            rect: ZERO,
+            body: Body::Thread {
+                items,
+                composer: Composer::Compact {
+                    placeholder: String::new(),
+                },
+            },
+            tabs: vec![],
+        }
+    }
+
+    #[test]
+    fn a_branch_points_at_the_message_it_forks_and_says_which_turn() {
+        let user = || Item::User {
+            blocks: vec![],
+            attempts: None,
+        };
+        let windows = vec![
+            bare_thread(1, "main", vec![user(), Item::ToolsFolded(1), user()]),
+            bare_thread(5, "Per-tool timeouts", vec![]),
+        ];
+        let links = vec![Link {
+            kind: LinkKind::Branch,
+            from_win: 1,
+            from_item: 2,
+            from_attachment: None,
+            to_win: 5,
+        }];
+        assert_eq!(
+            branch_point(&windows, &links, 5),
+            Some((1, 2, "from turn 2 in main".to_string()))
+        );
+        assert_eq!(
+            branch_point(&windows, &links, 1),
+            None,
+            "a chat forks nothing"
+        );
+    }
+
+    #[test]
+    fn marking_shared_edits_names_the_other_window_on_the_row_and_warns_on_its_group() {
+        let edit = |path: &str, index| ToolRow {
+            verb: "Edit".into(),
+            target: path.into(),
+            stat: None,
+            time: None,
+            state: ToolState::Done,
+            index,
+            opens: true,
+            also: None,
+        };
+        let group = |rows: Vec<ToolRow>| {
+            Item::ToolGroup(ToolGroup {
+                lead: "Edited".into(),
+                rest: String::new(),
+                stat: None,
+                state: ToolState::Done,
+                rows,
+                open: false,
+                warn: None,
+            })
+        };
+        let thread = |id: WinId, title: &str, items| bare_thread(id, title, items);
+        let mut wins = vec![
+            thread(
+                1,
+                "Permission timeouts",
+                vec![group(vec![edit("a.rs", 0), edit("b.rs", 1)])],
+            ),
+            thread(5, "Per-tool timeouts", vec![Item::Tool(edit("b.rs", 0))]),
+        ];
+        mark_shared_edits(&mut wins);
+        let Body::Thread { items, .. } = &wins[0].body else {
+            panic!()
+        };
+        let Item::ToolGroup(g) = &items[0] else {
+            panic!()
+        };
+        assert_eq!(g.rows[0].also, None, "a.rs is only here");
+        let also = g.rows[1].also.as_ref().expect("b.rs is in both");
+        assert_eq!((also.win, also.name.as_str()), (5, "Per-tool timeouts"));
+        assert_eq!(
+            g.warn.as_deref(),
+            Some("b.rs: also edited in Per-tool timeouts")
+        );
+        let Body::Thread { items, .. } = &wins[1].body else {
+            panic!()
+        };
+        let Item::Tool(r) = &items[0] else { panic!() };
+        assert_eq!(
+            r.also.as_ref().map(|a| a.win),
+            Some(1),
+            "and the other way round"
+        );
     }
 
     #[test]
