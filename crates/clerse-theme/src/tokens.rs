@@ -323,6 +323,10 @@ pub const RAISED_BUTTON_BORDER: u32 = 0x544E4B;
 pub const ATTACH_OPEN: u32 = 0x403B39;
 /// Soft drop shadow under open windows (darkens the canvas to ~#0F0D0D). Sampled from design/canvas/canvas-2-folder-canvas.png below the main window; not in the handoff table.
 pub const WINDOW_SHADOW_A: u32 = 0x00000073;
+/// How far a window body's shadow drops (artifact `.cwin-body`: `0 10px 28px`), design px.
+pub const BODY_SHADOW_Y: f32 = 10.;
+/// The blur of a window body's shadow (CSS blur radius: twice the Gaussian's sigma), design px.
+pub const BODY_SHADOW_BLUR: f32 = 28.;
 /// Deep shadow of a chat window in full screen (artifact `.cwin.maxed`: `rgba(0, 0, 0, .55)`).
 pub const EXPANDED_SHADOW_A: u32 = 0x0000008C;
 /// Focus control pill in the bottom bar (focus stage). Sampled from design/canvas/canvas-5-focus-stage.png at (1490,1910); not in the handoff table.

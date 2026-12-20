@@ -379,6 +379,19 @@ mod tests {
     use super::*;
     use gpui::{Bounds, size};
 
+    #[test]
+    fn the_bodys_shadow_darkens_a_tab_as_much_as_on_the_ux_page() {
+        // Sampled from the page in full screen (zoom 0.8) down a brick tab: #A24034 1 px above
+        // the body (10% darker than #B4473A), #AF4538 at 10 px (2.8%), #B34639 at 17 px.
+        let near = body_shade(1., 0.8);
+        assert!((0.09..0.11).contains(&near), "{near}");
+        let mid = body_shade(10., 0.8);
+        assert!((0.02..0.03).contains(&mid), "{mid}");
+        assert!(body_shade(17., 0.8) < 0.008);
+        // Zoom scales it: the same share at the same design distance.
+        assert!((body_shade(2., 0.4) - body_shade(4., 0.8)).abs() < 1e-4);
+    }
+
     fn bx(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
         Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
     }

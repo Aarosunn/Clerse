@@ -184,6 +184,9 @@ impl RenderOnce for FolderTab {
                         return;
                     }
                     shapes::paint_tab(window, bounds, &g, &style);
+                    if !plain {
+                        shapes::paint_tab_shade(window, bounds, &g, k);
+                    }
                 },
             )
         };
