@@ -336,7 +336,7 @@ impl ThreadWindow {
                     if show == Some(i) {
                         self.scroll.scroll_to_item(child);
                     }
-                    self.arriving(i, &items[i], draw(i, md))
+                    self.arriving(i, &items[i], big, draw(i, md))
                 }
                 Row::Blank(h) => div().flex_none().h(px(h)).into_any_element(),
             })

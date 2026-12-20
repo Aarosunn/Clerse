@@ -233,6 +233,10 @@ fn the_message_buttons_outlast_the_pointer_until_their_timer_runs_out() {
     let t = h.leave(m3, Message).unwrap();
     assert!(h.expire(t));
     assert_eq!(h.shown(), None);
+    // They fade out for a moment first; coming back cuts the fade short.
+    assert_eq!(h.leaving(), Some(m3));
+    assert!(h.end_leave(m3) && h.leaving().is_none());
+    assert!(!h.end_leave(m3));
     // Another message takes over at once; clearing (an edit opened) hides at once.
     h.enter(m3, Message);
     assert!(h.enter(m5, Message));

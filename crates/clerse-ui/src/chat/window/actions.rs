@@ -25,6 +25,9 @@ pub enum HoverPart {
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct HoverHold {
     shown: Option<ItemKey>,
+    /// The message whose buttons just hid and are fading out (`.mact { transition: opacity
+    /// .12s }`): still drawn, going, until the fade's timer ends it.
+    leaving: Option<ItemKey>,
     /// Where the pointer is now. One motion can enter a part and leave another, and gpui may tell
     /// the entered part first: only leaving this one counts as leaving.
     over: Option<(ItemKey, HoverPart)>,
@@ -37,11 +40,26 @@ impl HoverHold {
         self.shown
     }
 
+    /// The message whose buttons are fading out, if any.
+    pub fn leaving(&self) -> Option<ItemKey> {
+        self.leaving
+    }
+
+    /// The fade-out of `key` ran its course. True when something was still fading.
+    pub fn end_leave(&mut self, key: ItemKey) -> bool {
+        if self.leaving != Some(key) {
+            return false;
+        }
+        self.leaving = None;
+        true
+    }
+
     /// The pointer is on this part of message `key`: its buttons show now, any pending hide is off.
     /// True when what shows changed.
     pub fn enter(&mut self, key: ItemKey, part: HoverPart) -> bool {
         self.seq += 1;
         self.over = Some((key, part));
+        self.leaving = None;
         let changed = self.shown != Some(key);
         self.shown = Some(key);
         changed
@@ -64,14 +82,16 @@ impl HoverHold {
         if ticket != self.seq || self.shown.is_none() {
             return false;
         }
-        self.shown = None;
+        self.leaving = self.shown.take();
         true
     }
 
     /// The thread now has these messages: hide at once if the shown one is gone (a retry put a new
     /// attempt in its place), as its buttons go without a "left".
     pub fn retain(&mut self, keys: &[ItemKey]) {
-        if self.shown.is_some_and(|k| !keys.contains(&k)) {
+        if self.shown.is_some_and(|k| !keys.contains(&k))
+            || self.leaving.is_some_and(|k| !keys.contains(&k))
+        {
             self.clear();
         }
     }
@@ -81,6 +101,7 @@ impl HoverHold {
         self.seq += 1;
         self.over = None;
         self.shown = None;
+        self.leaving = None;
     }
 }
 
@@ -191,7 +212,7 @@ impl ThreadWindow {
                 .right(u(right))
         };
         let editing = self.msg_edit.as_ref().is_some_and(|(at, _, _)| *at == i);
-        if self.shows_buttons(i) && !editing {
+        if self.row_visible(i) && !editing {
             let on = self.on_event.clone();
             let me = self.me.clone();
             let row = message_actions(
@@ -214,14 +235,14 @@ impl ThreadWindow {
             )
             .id(("msg-actions", i))
             .on_hover(self.hover_listener(i, HoverPart::Buttons));
-            out.push(under(0.).child(row).into_any_element());
+            out.push(self.fade_row(i, under(0.).child(row)));
         }
         out
     }
 
     /// What hangs under assistant reply `i` while hovered: copy, hide, edit (no branch button).
     pub(super) fn under_reply(&self, i: usize) -> Vec<AnyElement> {
-        if !self.shows_buttons(i) {
+        if !self.row_visible(i) {
             return vec![];
         }
         let id = self.win.id;
@@ -247,18 +268,48 @@ impl ThreadWindow {
         .id(("reply-actions", i))
         .on_hover(self.hover_listener(i, HoverPart::Buttons));
         vec![
-            div()
-                .absolute()
-                .top(gpui::relative(1.))
-                .pt(u(MSG_ACTIONS_DROP))
-                .left(u(-4.))
-                .child(row)
-                .into_any_element(),
+            self.fade_row(
+                i,
+                div()
+                    .absolute()
+                    .top(gpui::relative(1.))
+                    .pt(u(MSG_ACTIONS_DROP))
+                    .left(u(-4.))
+                    .child(row),
+            ),
         ]
     }
 
     fn shows_buttons(&self, i: usize) -> bool {
         self.hover.shown().is_some() && self.hover.shown() == self.keys.get(i).copied()
+    }
+
+    /// Message `i`'s buttons are drawn: shown, or fading out.
+    fn row_visible(&self, i: usize) -> bool {
+        let key = self.keys.get(i).copied();
+        key.is_some() && (self.hover.shown() == key || self.hover.leaving() == key)
+    }
+
+    /// The buttons' row fading in as it shows and out as it hides (`.mact { transition: opacity
+    /// .12s }`). The in and out are different elements, so each plays from its own start.
+    fn fade_row(&self, i: usize, row: gpui::Div) -> AnyElement {
+        use clerse_theme::motion;
+        let shown = self.shows_buttons(i);
+        let key = self.keys[i];
+        let id = gpui::ElementId::Name(
+            format!(
+                "mact-{}-{}-{}-{}-{}",
+                if shown { "in" } else { "out" },
+                self.win.id,
+                key.0,
+                key.1,
+                key.2
+            )
+            .into(),
+        );
+        motion::animate_eased(row, id, motion::fast(), motion::ease_css, move |d, t| {
+            d.opacity(if shown { t } else { 1. - t })
+        })
     }
 
     /// Hover in / out of message `i` or its buttons.
@@ -289,8 +340,22 @@ impl ThreadWindow {
         cx.spawn(async move |this, cx| {
             let wait = Duration::from_millis(MSG_ACTIONS_HIDE_MS);
             cx.background_executor().timer(wait).await;
+            let fading = this
+                .update(cx, |t, cx| {
+                    let hid = t.hover.expire(ticket);
+                    if hid {
+                        cx.notify();
+                    }
+                    hid.then(|| t.hover.leaving()).flatten()
+                })
+                .ok()
+                .flatten();
+            let Some(key) = fading else { return };
+            cx.background_executor()
+                .timer(clerse_theme::motion::dur(crate::chat::items::TURN_FADE_MS))
+                .await;
             this.update(cx, |t, cx| {
-                if t.hover.expire(ticket) {
+                if t.hover.end_leave(key) {
                     cx.notify();
                 }
             })
