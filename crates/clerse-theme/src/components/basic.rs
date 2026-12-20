@@ -56,6 +56,11 @@ impl Kbd {
 
 impl RenderOnce for Kbd {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        // The return key is drawn, not typed (menu.js `kbd`).
+        let cap = |c: u32| match self.label.as_ref() {
+            "\u{21b5}" => icon(Icon::CornerDownLeft, u(11.), color(c)).into_any_element(),
+            _ => self.label.clone().into_any_element(),
+        };
         if self.soft {
             let (size, side, px, radius) = if self.large {
                 (TYPE_KEYCAP_LARGE, 24., 7., 6.)
@@ -72,7 +77,7 @@ impl RenderOnce for Kbd {
                 .rounded(u(radius))
                 .flex_none()
                 .bg(color(KEYCAP_SOFT))
-                .child(self.label);
+                .child(cap(TEXT));
         }
         let (border, c) = if self.warm {
             (TEXT_SECONDARY, TEXT)
@@ -93,7 +98,7 @@ impl RenderOnce for Kbd {
         } else {
             base.border_1().border_color(color(border))
         };
-        base.child(self.label)
+        base.child(cap(if self.dim { TEXT_FAINT } else { c }))
     }
 }
 

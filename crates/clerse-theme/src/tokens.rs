@@ -332,7 +332,9 @@ pub const FOCUS_PILL_HOVER: u32 = 0x4F413B;
 /// Scrim over the canvas behind a modal field or sheet (misc-5: canvas #1A1817 dims to #0F0E0D).
 pub const SCRIM_A: u32 = 0x00000070;
 /// Dim over the menu behind the settings sheet (misc-7: #131211 lands on #0D0C0B).
-pub const SCRIM_MENU_A: u32 = 0x0C0C_0BAD;
+pub const SCRIM_MENU_A: u32 = 0x0F0B_0AAD;
+/// The dim of a sheet alone over the canvas (`.cm-root.cm-only`), a shade lighter.
+pub const SCRIM_ONLY_A: u32 = 0x0F0B_0AA3;
 /// A swatch's name over its colour in the type specimen example (white at 75%).
 pub const SWATCH_LABEL_A: u32 = 0xFFFFFFC0;
 /// Opacity of windows that recede in the focus stage: lands the mockup's titles on #8A8885.
@@ -644,8 +646,6 @@ pub const USAGE_BAR_RADIUS: f32 = 3.;
 pub const USAGE_PCT_W: f32 = 36.;
 
 // H7d: Settings > Cost (artifact/menu.js 562-648, artifact/menu.css 438-501; Claude only)
-/// Claude's daily chart block colour (menu.js `CPROV[0].blk`).
-pub const COST_CLAUDE_BLOCK: u32 = 0xB9826D;
 /// Faint horizontal gridlines at quarters behind the daily columns
 /// (`.cs-cols`: `rgba(255,255,255,.05)`; .05 * 255 = 12.75 -> 0x0D).
 pub const COST_GRIDLINE_A: u32 = 0xFFFFFF0D;
@@ -673,7 +673,6 @@ pub const COST_PLOT_H: f32 = 236.;
 pub const COST_COLS_H: f32 = 210.;
 pub const COST_COL_GAP: f32 = 4.;
 pub const COST_BLOCK_MIN_H: f32 = 4.;
-pub const COST_BLOCK_RADIUS: f32 = 1.5;
 pub const COST_HALO_PAD: f32 = 3.;
 pub const COST_HALO_RADIUS: f32 = 6.;
 pub const COST_TIP_W: f32 = 256.;
@@ -711,6 +710,8 @@ pub const WAIT_KBD: u32 = 0x45403D;
 pub const WAIT_CODE: u32 = 0x191514;
 /// The code box's Copy button (`.full .cp`).
 pub const WAIT_COPY: u32 = 0x25201F;
+/// The Copy button under the pointer (`.wtsheet .full .cp:hover`).
+pub const WAIT_COPY_HOVER: u32 = 0x2C2726;
 /// Shell colours in the code box (`.s-fl`, `.s-st`, `.s-va`, `.s-cm`); a command word is
 /// [`CREAM`], a keyword [`ACCENT_TEXT`].
 pub const WAIT_FLAG: u32 = 0xA9BA9B;

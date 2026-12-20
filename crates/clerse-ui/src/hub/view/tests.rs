@@ -1,4 +1,5 @@
 use super::*;
+use crate::hub::live::KeyBtn;
 use gpui::{Modifiers, TestAppContext, px, size};
 
 #[gpui::test]
@@ -53,6 +54,7 @@ fn each_sidebar_control_sends_its_own_click(cx: &mut TestAppContext) {
         "menu-canvas",
         "menu-daemon",
         "menu-logo",
+        "menu-status-keys",
     ] {
         let at = cx.debug_bounds(sel).expect(sel).center();
         cx.simulate_click(at, Modifiers::default());
@@ -69,6 +71,7 @@ fn each_sidebar_control_sends_its_own_click(cx: &mut TestAppContext) {
             Click::Canvas,
             Click::Daemon,
             Click::Canvas,
+            Click::Key(KeyBtn::Keys),
         ]
     );
 }
@@ -95,7 +98,8 @@ fn the_empty_lists_new_canvas_button_is_new(cx: &mut TestAppContext) {
 }
 
 /// hub-spec 2's measures, at 1600 x 1000: rows 38 tall (their pill 36), New 118 x 44 (icons
-/// 44 x 44), the sidebar 240 or 68, the daemon card its full width.
+/// 48 x 48), the sidebar 240 or 64, the daemon card its full width. Icons stand where the canvas
+/// rail's buttons do (menu.css `.ic`): New 58 down, the rows 9 and the daemon card 8.5 lower.
 #[gpui::test]
 fn the_sidebar_has_the_previews_measures(cx: &mut TestAppContext) {
     // Rows: Recent, Archive, the last collection, New collection, Waiting, Canvas.
@@ -116,26 +120,31 @@ fn the_sidebar_has_the_previews_measures(cx: &mut TestAppContext) {
         "menu-icon-canvas",
     ];
     // The daemon card: labels the sidebar's full width; icons inside its 12 px padding (menu.css
-    // `.ic .cm-daemon` margin 0), 14 + 2 + 13 + 14 tall with its rule, 20 off the foot. The search
-    // bar: centred between the sidebar and the 67 px controls, 8 px clear of each (`.cm-sw`).
-    for (fixture, w, new_w, rows, (daemon_x, daemon_w), daemon_foot, search_x) in [
+    // `.ic .cm-daemon` margin 0), 14 + 2 + 13 + 14 tall with its rule, 20 off the foot (drawn
+    // 8.5 lower). The search bar: centred between the sidebar and the 67 px controls, 8 px clear
+    // of each (`.cm-sw`).
+    for (fixture, w, new, recent_y, rows, (daemon_x, daemon_w), daemon_foot, search_x, lift) in [
         (
             "hub-sidebar",
             fit::SIDEBAR_W,
-            118.,
+            (118., 44.),
+            64. + 5. + 44. + 14.,
             LABELS,
             (0., fit::SIDEBAR_W),
             0.,
             606.5,
+            0.,
         ),
         (
             "hub-sidebar-icons",
             fit::SIDEBAR_ICONS_W,
-            44.,
+            (48., 48.),
+            64. + 5. + 58. + 48. + 14. + 9.,
             ICONS,
-            (12., 44.),
-            20.,
-            520.5,
+            (12., 40.),
+            11.5,
+            518.5,
+            0.5,
         ),
     ] {
         let scene = menu_fixtures::load(fixture).unwrap();
@@ -144,8 +153,8 @@ fn the_sidebar_has_the_previews_measures(cx: &mut TestAppContext) {
         cx.run_until_parked();
         let mut b = |sel: &'static str| cx.debug_bounds(sel).expect(sel);
         assert_eq!(b("menu-sidebar").size.width, px(w), "{fixture}");
-        let new = b("menu-new");
-        assert_eq!((new.size.width, new.size.height), (px(new_w), px(44.)));
+        let got = b("menu-new").size;
+        assert_eq!((got.width, got.height), (px(new.0), px(new.1)), "{fixture}");
         let daemon = b("menu-daemon");
         assert_eq!(
             (daemon.origin.x, daemon.size.width),
@@ -164,13 +173,88 @@ fn the_sidebar_has_the_previews_measures(cx: &mut TestAppContext) {
         for row in rows {
             assert_eq!(b(row).size.height, px(38.), "{row}");
         }
-        // Recent starts under New (5 + 44 + 14), Archive right under it.
+        // Recent starts under New, Archive right under it.
         let (recent, archive) = (b(rows[0]), b(rows[1]));
-        assert_eq!(recent.origin.y, px(64. + 5. + 44. + 14.), "{fixture}");
+        assert_eq!(recent.origin.y, px(recent_y), "{fixture}");
         assert_eq!(archive.origin.y, recent.origin.y + px(38.), "{fixture}");
         // The pinned rows sit on the daemon card.
-        assert_eq!(b(rows[5]).origin.y + px(38.), daemon.origin.y, "{fixture}");
+        assert_eq!(
+            b(rows[5]).origin.y + px(38.),
+            daemon.origin.y + px(lift),
+            "{fixture}"
+        );
     }
+}
+
+/// A wheel over `at`, `by` px down the content.
+fn wheel(cx: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>, by: f32) {
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: at,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-by))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+}
+
+/// The frame the list asked for after it moved itself (the test window draws none on its own).
+fn next_frame(cx: &mut gpui::VisualTestContext) {
+    cx.run_until_parked();
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+}
+
+/// A settings page taller than the sheet scrolls to its end; the footer stays put.
+#[gpui::test]
+fn a_wheel_moves_a_cost_page_taller_than_the_sheet(cx: &mut TestAppContext) {
+    let scene = menu_fixtures::load("hub-settings-cost").unwrap();
+    let (_, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+    cx.simulate_resize(size(px(1600.), px(700.)));
+    cx.run_until_parked();
+    let b = |cx: &mut gpui::VisualTestContext, sel| cx.debug_bounds(sel).expect(sel);
+    let keys = b(cx, "settings-keys");
+    let table = b(cx, "settings-cost-table");
+    assert!(
+        table.bottom() > keys.top(),
+        "the page is taller than the sheet"
+    );
+    let at = b(cx, "settings-cost-total").center();
+    wheel(cx, at, 2000.);
+    let table_after = b(cx, "settings-cost-table");
+    assert!(table_after.top() < table.top(), "the page moved");
+    assert!(table_after.bottom() <= keys.top(), "its end is reachable");
+    assert_eq!(b(cx, "settings-keys"), keys);
+}
+
+/// A list taller than the card scrolls: the wheel moves it, and a cursor that walks past the edge
+/// brings its row into view.
+#[gpui::test]
+fn a_long_canvas_list_scrolls_and_follows_the_cursor(cx: &mut TestAppContext) {
+    let (_, cx) = open_menu_with(cx, 40);
+    cx.simulate_resize(size(px(1200.), px(700.)));
+    cx.run_until_parked();
+    let b = |cx: &mut gpui::VisualTestContext, sel| cx.debug_bounds(sel).expect(sel);
+    let view = b(cx, "menu-main-scroll");
+    let first = b(cx, "ws-row-0");
+    wheel(cx, view.center(), 300.);
+    assert_eq!(b(cx, "ws-row-0").top(), first.top() - px(300.));
+    for _ in 0..39 {
+        cx.simulate_keystrokes("j");
+    }
+    next_frame(cx);
+    let last = b(cx, "ws-row-39");
+    assert!(
+        last.bottom() <= view.bottom() && last.top() >= view.top(),
+        "{last:?}"
+    );
+    for _ in 0..39 {
+        cx.simulate_keystrokes("k");
+    }
+    next_frame(cx);
+    let top = b(cx, "ws-row-0");
+    assert!(
+        top.top() >= view.top() && top.bottom() <= view.bottom(),
+        "{top:?}"
+    );
 }
 
 use crate::app::workbench::Workbench;
@@ -181,17 +265,31 @@ use serde_json::json;
 
 /// A connected model with two workspaces, the menu open.
 fn open_menu(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut gpui::VisualTestContext) {
+    open_menu_with(cx, 2)
+}
+
+/// [`open_menu`] with `n` workspaces.
+fn open_menu_with(
+    cx: &mut TestAppContext,
+    n: i64,
+) -> (Entity<Workbench>, &mut gpui::VisualTestContext) {
     cx.update(crate::app::bind_keys);
     let mut m = Model::new("/w");
     m.on_connected();
-    let ps: Vec<Project> = [(1, "alpha"), (2, "beta")]
-        .iter()
-        .map(|&(id, name)| Project {
-            id,
-            path: format!("/{name}"),
-            name: name.into(),
-            created_at: id,
-            ..Default::default()
+    let ps: Vec<Project> = (1..=n)
+        .map(|id| {
+            let name = match id {
+                1 => "alpha".to_string(),
+                2 => "beta".to_string(),
+                _ => format!("w{id}"),
+            };
+            Project {
+                id,
+                path: format!("/{name}"),
+                name,
+                created_at: id,
+                ..Default::default()
+            }
         })
         .collect();
     m.on_response(&Call::ProjectList {}, Ok(json!(ps)));

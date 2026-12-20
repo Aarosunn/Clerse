@@ -44,43 +44,47 @@ pub fn icon_of(g: Glyph) -> Icon {
     }
 }
 
+/// The brand block's hover group: its mark and wordmark brighten together.
+const BRAND: &str = "menu-brand";
+
 /// `m`: the sidebar's width and icon state. The brand block is exactly the sidebar's width in both states
 /// (the toggle hangs out past it), so the search bar centres over the main card.
 pub fn top_bar(t: &TopBar, m: &fit::MenuFit, brand_from: Option<f32>, tx: &Tx) -> Div {
     let icons = m.icons;
-    let brand =
-        div()
-            .relative()
-            .w_full()
-            .pl(u(if icons { 24. } else { 26. }))
-            .flex()
-            .items_center()
-            .child(
-                // The mark and the wordmark go back to the canvas (menu.js `.cm-brand`); the toggle
-                // beside them is its own control.
-                div()
-                    .id("menu-logo")
-                    .debug_selector(|| "menu-logo".into())
-                    .cursor_pointer()
-                    .on_click(tx.on(Click::Canvas))
-                    .flex()
-                    .items_center()
-                    .gap(u(10.))
-                    .child(
-                        // The box is the old glyph's footprint, so the wordmark stays put.
-                        div()
-                            .w(u(20.5))
-                            .flex_none()
-                            .flex()
-                            .justify_center()
-                            .child(brand_mark(24., TEXT_SECONDARY, tx.turn)),
-                    )
-                    .children((!icons).then(|| {
-                        text_w(TYPE_BRAND, TEXT_SECONDARY, WEIGHT_SEMIBOLD).child("clerse")
-                    })),
-            )
-            // In a narrow window too: `[` and the chevron open the sidebar there (`wide_anyway`).
-            .child(sidebar_toggle(icons, tx));
+    let brand = div()
+        .relative()
+        .w_full()
+        .group(BRAND)
+        .pl(u(if icons { 22. } else { 26. }))
+        // Icons: the mark stands where the canvas rail's does (`.cm-brand` top -8).
+        .top(u(if icons { -8. } else { 0. }))
+        .flex()
+        .items_center()
+        .child(
+            // The mark and the wordmark go back to the canvas (menu.js `.cm-brand`); the toggle
+            // beside them is its own control.
+            div()
+                .id("menu-logo")
+                .debug_selector(|| "menu-logo".into())
+                .cursor_pointer()
+                .on_click(tx.on(Click::Canvas))
+                .flex()
+                .items_center()
+                .gap(u(10.))
+                .child(
+                    // The box is the old glyph's footprint, so the wordmark stays put.
+                    div().w(u(20.5)).flex_none().flex().justify_center().child(
+                        brand_mark(24., TEXT_SECONDARY, tx.turn).hover_in(BRAND, TEXT_PROSE),
+                    ),
+                )
+                .children((!icons).then(|| {
+                    text_w(TYPE_BRAND, TEXT_SECONDARY, WEIGHT_SEMIBOLD)
+                        .group_hover(BRAND, |s| s.text_color(color(TEXT_PROSE)))
+                        .child("clerse")
+                })),
+        )
+        // In a narrow window too: `[` and the chevron open the sidebar there (`wide_anyway`).
+        .child(sidebar_toggle(icons, tx));
     // The brand block follows the sidebar's slide (same curve and time), so the chevron and the
     // search bar move with it instead of snapping.
     let to = m.sidebar_w;
@@ -194,32 +198,22 @@ fn sidebar_toggle(icons: bool, tx: &Tx) -> gpui::Stateful<Div> {
         )
 }
 
-/// `w`: the line's width (the main card's). Hints that would run into the left text drop from
-/// the right.
-pub fn status(s: &StatusLine, w: f32) -> Div {
-    let left = fit::est_text(&s.location, TYPE_META)
-        + fit::est_text(&s.position, TYPE_META)
-        + fit::est_text(&s.extra, TYPE_META)
-        + 44.;
-    let widths: Vec<f32> = s
-        .hints
-        .iter()
-        .map(|h| {
-            let keys: Vec<&str> = h.keys.split_whitespace().collect();
-            keys.iter().map(|k| fit::est_kbd(k)).sum::<f32>()
-                + 6. * keys.len().saturating_sub(1) as f32
-                + 7.
-                + fit::est_text(&h.label, TYPE_META)
-        })
-        .collect();
-    let n = fit::hints_that_fit(w, left, &widths);
-    let hints: Vec<(&str, &str)> = s
-        .hints
-        .iter()
-        .take(n)
-        .map(|h| (h.keys.as_str(), h.label.as_str()))
-        .collect();
-    menu_status_line(&s.location, &s.position, &s.extra, &hints)
+/// The line under the list. Its hints never give way (the left text truncates instead); `?` opens
+/// the keys on a click.
+pub fn status(s: &StatusLine, tx: &Tx) -> Div {
+    let hints = s.hints.iter().map(|h| {
+        let hint = menu_key_hint(&h.keys, &h.label);
+        match KeyBtn::of(&h.keys) {
+            Some(k) => hint
+                .id(SharedString::from(format!("menu-status-{}", h.label)))
+                .debug_selector(|| "menu-status-keys".into())
+                .cursor_pointer()
+                .on_click(tx.on(Click::Key(k)))
+                .into_any_element(),
+            None => hint.into_any_element(),
+        }
+    });
+    menu_status_line(&s.location, &s.position, &s.extra, hints)
 }
 
 /// A menu button with its keycap. Known keycaps (`↵`, `y`, `a`, `n`, `N`, `c`, `e`, `?`) run

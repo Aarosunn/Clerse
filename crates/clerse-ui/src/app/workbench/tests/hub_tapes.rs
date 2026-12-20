@@ -149,7 +149,8 @@ fn an_archived_chat_keeps_its_place_and_an_archived_canvas_moves_to_the_archive(
 fn collections_are_added_moved_deleted_and_restored_with_their_canvas(cx: &mut TestAppContext) {
     let tape = "hub-collections.ndjson";
     let (wb, cx) = open_empty(cx);
-    let inbox = |n| ("Inbox".to_string(), Some(n));
+    // An empty Inbox shows no count (menu.js `sidebarRaw`); an empty collection shows 0.
+    let inbox = |n: u32| ("Inbox".to_string(), (n > 0).then_some(n));
     let work = |n| ("Work".to_string(), Some(n));
     let play = |n| ("Play".to_string(), Some(n));
 

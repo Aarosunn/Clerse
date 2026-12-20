@@ -404,10 +404,24 @@ pub struct BrandMark {
     size: f32,
     color: u32,
     turn: f32,
+    hover: Option<(&'static str, u32)>,
 }
 
 pub fn brand_mark(size: f32, color: u32, turn: f32) -> BrandMark {
-    BrandMark { size, color, turn }
+    BrandMark {
+        size,
+        color,
+        turn,
+        hover: None,
+    }
+}
+
+impl BrandMark {
+    /// The mark takes `color` while the pointer is over the hover group `group`.
+    pub fn hover_in(mut self, group: &'static str, color: u32) -> Self {
+        self.hover = Some((group, color));
+        self
+    }
 }
 
 impl RenderOnce for BrandMark {
@@ -417,12 +431,26 @@ impl RenderOnce for BrandMark {
         let pose =
             (self.turn < 1.).then(|| MarkPose::turned(deg * (1. - t), from + (1. - from) * t));
         let (k, button) = press_scale(window, cx);
+        let face = |c: u32| mark(u(self.size * k)).mono(color(c)).pose(pose.clone());
         button
+            .relative()
             .size(u(self.size))
             .flex()
             .items_center()
             .justify_center()
-            .child(mark(u(self.size * k)).mono(color(self.color)).pose(pose))
+            .child(face(self.color))
+            .children(self.hover.map(|(group, c)| {
+                // Laid over the resting mark, shown while the group is hovered.
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .invisible()
+                    .group_hover(group, |s| s.visible())
+                    .child(face(c))
+            }))
     }
 }
 

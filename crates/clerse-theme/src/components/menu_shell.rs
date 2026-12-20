@@ -218,13 +218,15 @@ fn ellipsis(t: impl Into<SharedString>) -> Div {
 /// Top-bar search field: 36 px grey pill, as wide as its box up to 560 (menu top bar).
 pub fn top_search(placeholder: &str, key: Option<&str>) -> Div {
     search_bar(search_field_sized(placeholder, key, 560., TYPE_SEARCH_HINT))
+        .hover(|s| s.border_color(color(KEYCAP_BORDER)))
 }
 
 fn search_bar(d: Div) -> Div {
     d.w_full()
         .max_w(u(560.))
         .h(u(36.))
-        .px(u(12.))
+        .pl(u(12.))
+        .pr(u(10.))
         .gap(u(10.))
         .border_color(gpui::transparent_black())
         .min_w_0()
@@ -268,14 +270,14 @@ pub fn top_filter(typed: &str, typing: bool) -> Div {
     )
 }
 
-/// The menu dim: the whole window.
-pub fn menu_scrim() -> Div {
+/// The menu dim: the whole window. `alone`: the sheet shows over the canvas, with no Hub behind.
+pub fn menu_scrim(alone: bool) -> Div {
     div()
         .absolute()
         .top_0()
         .left_0()
         .size_full()
-        .bg(color_a(SCRIM_MENU_A))
+        .bg(color_a(if alone { SCRIM_ONLY_A } else { SCRIM_MENU_A }))
 }
 
 /// Group header inside a table ("Today 6"): a 38 px band with the rule at its foot.
@@ -511,25 +513,49 @@ pub fn menu_side_icon_lead(
     div().w_full().h(u(38.)).flex().items_center().child(r)
 }
 
+/// A status line's key hint (`.cm-status .h`): its soft keycaps, then what they do.
+pub fn menu_key_hint(keys: &str, label: &str) -> Div {
+    let sh = |s: &str| SharedString::from(s.to_string());
+    div()
+        .flex()
+        .items_center()
+        .gap(u(7.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(u(6.))
+                .children(keys.split_whitespace().map(|k| kbd(sh(k)).soft())),
+        )
+        .child(
+            text(TYPE_META, TEXT_HINT)
+                .line_height(gpui::relative(HUB_LINE_HEIGHT))
+                .child(sh(label)),
+        )
+}
+
+/// The canvas rail's vertical "clerse" at the Hub's 16.4 px (menu.css
+/// `.cm-sidebar.ic::before`).
+pub fn menu_side_wordmark() -> Div {
+    div().child(
+        gpui::svg()
+            .path(crate::icons::WORDMARK_PATH)
+            .w(u(16.4))
+            .h(u(49.5))
+            .text_color(color(TEXT_SECONDARY)),
+    )
+}
+
 /// Status line (menu mockups): wider gaps between the position, the sort and the hint groups.
 /// The caller passes only the hints that fit (`hints` drop from the right); the left texts end
 /// in an ellipsis rather than run under them.
-pub fn menu_status_line(location: &str, position: &str, sort: &str, hints: &[(&str, &str)]) -> Div {
+pub fn menu_status_line(
+    location: &str,
+    position: &str,
+    sort: &str,
+    hints: impl IntoIterator<Item = gpui::AnyElement>,
+) -> Div {
     let sh = |s: &str| SharedString::from(s.to_string());
-    let hint = |(k, a): &(&str, &str)| {
-        div()
-            .flex()
-            .items_center()
-            .gap(u(7.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(u(6.))
-                    .children(k.split_whitespace().map(|k| kbd(sh(k)).soft())),
-            )
-            .child(text(TYPE_META, TEXT_HINT).child(sh(a)))
-    };
     div()
         .w_full()
         .h(u(36.))
@@ -567,7 +593,7 @@ pub fn menu_status_line(location: &str, position: &str, sort: &str, hints: &[(&s
                 .flex()
                 .items_center()
                 .gap(u(22.))
-                .children(hints.iter().map(hint)),
+                .children(hints),
         )
 }
 
