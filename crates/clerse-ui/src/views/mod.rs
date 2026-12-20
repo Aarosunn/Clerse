@@ -192,11 +192,7 @@ impl Workbench {
     /// window drawn on top at `p` must be an unfolded note. The editors' own bounds are from
     /// their last paint, so a folded, hidden or covered note still has them.
     pub(crate) fn in_note_editor(&self, p: gpui::Point<gpui::Pixels>, cx: &gpui::App) -> bool {
-        let cam = self.camera;
-        let (x, y) = (
-            (f32::from(p.x) - cam.pan.x) / cam.zoom,
-            (f32::from(p.y) - cam.pan.y) / cam.zoom,
-        );
+        let (x, y) = self.drawn_camera().world(p);
         shown_at(&self.scene, &self.hidden, x, y)
             .and_then(|id| self.windows.get(&id))
             .is_some_and(|w| w.read(cx).in_note_editor(p, cx))

@@ -7,7 +7,7 @@ use crate::app::chrome;
 use crate::app::workbench::{Workbench, glide_ms, stream_on};
 use crate::canvas::camera::{self, Ease, Glide, zoom_snap};
 use crate::canvas::fit;
-use crate::canvas::paint::{Camera, GRID_PHASE, size_f};
+use crate::canvas::paint::{Camera, GRID_PHASE, quantize_zoom, size_f};
 use crate::canvas::scene::Rect;
 use crate::canvas::select::drawn_rects;
 
@@ -18,6 +18,12 @@ impl Workbench {
             return ms;
         }
         self.clock.elapsed().as_secs_f64() * 1e3
+    }
+
+    /// The camera the canvas is drawn with ([`Camera::snapped`]): the one to turn a pointer
+    /// position or a pointer's move into canvas px with, and a canvas rect into window px.
+    pub(crate) fn drawn_camera(&self) -> Camera {
+        (self.last_canvas).map_or(self.camera, |c| self.camera.snapped(c))
     }
 
     /// Where the camera is going (a running glide's end), else where it is.
@@ -68,10 +74,10 @@ impl Workbench {
         } else {
             camera::cam_fit(around, c)
         };
-        let ratio = zoom / self.camera.zoom;
+        let from = self.camera.zoom;
         self.glide_to(pan, zoom, camera::CAM_FIT_MS);
         if self.glide.is_none() {
-            self.rescale_scrolls(ratio, cx);
+            self.rescale_scrolls(from, zoom, cx);
         }
         self.camera_auto = false;
     }
@@ -81,7 +87,7 @@ impl Workbench {
         let Some(g) = self.glide else { return };
         let now = self.now_ms();
         let (pan, zoom) = g.at(now);
-        self.rescale_scrolls(zoom / self.camera.zoom, cx);
+        self.rescale_scrolls(self.camera.zoom, zoom, cx);
         self.camera = Camera {
             pan: point(pan.0, pan.1),
             zoom,
@@ -93,15 +99,21 @@ impl Workbench {
         }
     }
 
-    /// Zoom keeping the screen point `at` fixed. Scroll offsets are px, so rescale them too.
+    /// Zoom keeping what is drawn at the screen point `at` there. Scroll offsets are px, so rescale them too.
     pub fn set_zoom(&mut self, zoom: f32, at: Point<f32>, cx: &mut Context<Self>) {
         if !self.on_canvas() {
             return;
         }
         self.camera_auto = false;
         self.glide = None;
-        let ratio = self.camera.zoom_about(zoom, at);
-        self.rescale_scrolls(ratio, cx);
+        let from = self.camera.zoom;
+        match self.last_canvas {
+            Some(c) => self.camera.zoom_drawn_about(zoom, at, c),
+            None => {
+                self.camera.zoom_about(zoom, at);
+            }
+        }
+        self.rescale_scrolls(from, self.camera.zoom, cx);
         cx.notify();
     }
 
@@ -132,11 +144,11 @@ impl Workbench {
         };
         t.zoom_about(zoom, point(c.x + c.w / 2., c.y + c.h / 2.));
         self.camera_auto = false;
-        let ratio = t.zoom / self.camera.zoom;
+        let from = self.camera.zoom;
         self.glide_to((t.pan.x, t.pan.y), t.zoom, motion::BASE_MS);
         if self.glide.is_none() {
             // Landed at once (motion off): scroll offsets follow the zoom now.
-            self.rescale_scrolls(ratio, cx);
+            self.rescale_scrolls(from, t.zoom, cx);
         }
         cx.notify();
     }
@@ -158,14 +170,14 @@ impl Workbench {
         cx.notify();
     }
 
+    /// Pan the canvas as drawn by (`dx`, `dy`) screen px, so it stays under a dragging pointer.
     pub(crate) fn pan_by(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
         if !self.on_canvas() {
             return;
         }
         self.camera_auto = false;
         self.glide = None;
-        self.camera.pan.x += dx;
-        self.camera.pan.y += dy;
+        self.camera.pan_drawn(dx, dy);
         cx.notify();
     }
 
@@ -191,8 +203,7 @@ impl Workbench {
         let c = chrome::canvas_rect(w, h);
         let pop = fit::popouts(c, self.scene.map_ask());
         let (x, y) = (f32::from(at.x), f32::from(at.y));
-        let cam = self.camera;
-        let (wx, wy) = ((x - cam.pan.x) / cam.zoom, (y - cam.pan.y) / cam.zoom);
+        let (wx, wy) = self.drawn_camera().world(at);
         let bare = inside(c, x, y)
             && !fit::on_popout(c, pop, x, y)
             && !drawn_rects(&self.scene, &self.hidden)
@@ -230,7 +241,7 @@ impl Workbench {
             _ if self.camera_auto => {
                 self.glide = None;
                 let (pan, zoom) = fit::initial_camera(c);
-                self.rescale_scrolls(zoom / self.camera.zoom, cx);
+                self.rescale_scrolls(self.camera.zoom, zoom, cx);
                 self.camera = Camera {
                     pan: point(pan.0, pan.1),
                     zoom,
@@ -245,8 +256,10 @@ impl Workbench {
         self.last_canvas = Some(c);
     }
 
-    /// Window scroll offsets are px: a zoom by `ratio` scales them too.
-    pub(crate) fn rescale_scrolls(&self, ratio: f32, cx: &mut Context<Self>) {
+    /// Window scroll offsets are px of the drawn content: a zoom `from` one level `to` another
+    /// scales them by as much as it scales what is drawn (`quantize_zoom`).
+    pub(crate) fn rescale_scrolls(&self, from: f32, to: f32, cx: &mut Context<Self>) {
+        let ratio = quantize_zoom(to) / quantize_zoom(from);
         if ratio == 1. {
             return;
         }

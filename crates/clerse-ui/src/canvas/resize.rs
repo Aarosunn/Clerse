@@ -126,7 +126,7 @@ impl Workbench {
         let size = resized(
             r.start,
             (f32::from(d.x), f32::from(d.y)),
-            self.camera.zoom,
+            self.drawn_camera().zoom,
             r.zone,
             VIEW_MIN,
         );

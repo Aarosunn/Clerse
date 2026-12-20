@@ -515,8 +515,9 @@ impl Workbench {
             return cx.notify();
         }
         let (w, h) = size_f(window.viewport_size());
-        let view = self.camera.visible(chrome::canvas_rect(w, h));
-        let zoom = self.camera.zoom;
+        let cam = self.drawn_camera();
+        let view = cam.visible(chrome::canvas_rect(w, h));
+        let zoom = cam.zoom;
         let now = self.now_ms();
         let held = match &mut self.win_hold {
             Some(Hold::Resize(r)) => {
@@ -546,12 +547,7 @@ impl Workbench {
                 }
                 h.moved = true;
                 h.to = to;
-                let pan = self.camera.pan;
-                let at = (
-                    (f32::from(to.x) - pan.x) / zoom,
-                    (f32::from(to.y) - pan.y) / zoom,
-                );
-                let drop = h.at(at, (d.0 / zoom, d.1 / zoom));
+                let drop = h.at(cam.world(to), (d.0 / zoom, d.1 / zoom));
                 if let Some(l) = self.live_mut() {
                     l.ui.section_drop = Some(drop);
                     l.dirty = true;
