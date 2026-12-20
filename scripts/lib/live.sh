@@ -50,7 +50,7 @@ live_init() {
 # Copy of target-port-run/bin/real-claude with this session's own run dir (so its spend is its own).
 set -euo pipefail
 exec bash $live_root/scripts/claude-capped.sh \\
-  /home/aaron/Dev/Projects/Clerse/target-port-run/bin/c2-claude 0.50 $real_max \\
+  ${LIVE_REAL_CLAUDE:-/home/aaron/Dev/Projects/Clerse/target-port-run/bin/c2-claude} 0.50 $real_max \\
   $live_out/claude "\$@"
 WRAP
     chmod +x "$live_out/real-claude"
@@ -383,6 +383,6 @@ for p in sorted(glob.glob(sys.argv[1] + "/claude-*.ndjson")):
 print(f"{total:.6f}")
 PY
   ) || return 0
-  printf '%s,%s,haiku,%s\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$1 (claude2, run dir $(basename "$live_out"))" "$usd" >>"$ledger"
+  printf '%s,%s,haiku,%s\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$1 (${LIVE_REAL_ACCOUNT:-claude2}, run dir $(basename "$live_out"))" "$usd" >>"$ledger"
   echo "live: real spend $usd USD appended to $ledger" >&2
 }
