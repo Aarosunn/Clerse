@@ -287,14 +287,15 @@ impl ThreadWindow {
         // Half the type size is about a character's width.
         let chars = ((basis.width / (size * 0.5)) as usize).max(1);
         list.update(basis, &self.win, items, &self.keys, &self.reply_meta, |i| {
-            text_rows(&items[i], chars).0 as f32 * size * PROSE_LINE * k
+            text_rows(&items[i], chars) as f32 * size * PROSE_LINE * k
         });
 
         let pads = self.list_pads(big);
         let laid_out = f32::from(self.scroll.bounds().size.height);
         let frame = Frame {
             pad_top: pads.top * k,
-            pad_bottom: pads.bottom * k,
+            // The mark after the last message is part of the space below it.
+            pad_bottom: (pads.bottom + item_gap(big) + TAIL_MARK + TAIL_MARK_BELOW) * k,
             gap: item_gap(big) * k,
             view: if laid_out > 0. {
                 laid_out
@@ -328,7 +329,7 @@ impl ThreadWindow {
         let draw = |i: usize, md: Option<MdSpan>| self.item(items, i, big, column, md);
         let (planned, blanks) =
             list.rows((basis, frame), &plan, &tops, items, &self.keys, block_gap);
-        let rows: Vec<AnyElement> = (planned.into_iter().enumerate())
+        let mut rows: Vec<AnyElement> = (planned.into_iter().enumerate())
             .map(|(child, row)| match row {
                 Row::Item(i, md) => {
                     list.built.push((child, self.keys[i]));
@@ -340,6 +341,15 @@ impl ThreadWindow {
                 Row::Blank(h) => div().flex_none().h(px(h)).into_any_element(),
             })
             .collect();
+        // The mark at the end, left-aligned under the last message.
+        rows.push(
+            div()
+                .flex_none()
+                .size(u(TAIL_MARK))
+                .mb(u(TAIL_MARK_BELOW))
+                .child(self.tail_mark())
+                .into_any_element(),
+        );
         list.basis = Some(basis);
         let beside = (!plan.measure.is_empty()).then(|| {
             let batch = (plan.measure.iter())

@@ -152,3 +152,19 @@ Targets: UI RSS one fifth (about 57-67 MB), 2.5x faster (frame and start-up).
 - Neon at `-high` drains the agy 5-hour window about 4x faster than `-medium` (three high jobs: 52% in 45 min, no commit). Use neon-medium for builders; keep -high for one short read-only review at a time.
 - Trial L1a: Helium 6.4 min, 1 commit, 908 lines, attempt.promote only clears resend_of. Neon 22 min, 8 commits, 1319 lines, handles promoting attempt 1. Neon kept for agy builds (quality first); Helium's wt-5 result dropped. Helium stays on the L3a batch it already started.
 - This session's 5-hour window was at 67% at 02:40: orchestrator reads stats and tails only, never full diffs.
+
+## Owner fix round (2026-12-20, after the owner's first hand test; owner away about 8 h from 03:20, runs autonomously)
+Owner found by hand: look and motion differ from the page. Rule for this round: fidelity to artifact/ux.html first; no new
+features. Owner approved (03:10, 03:20): look audit, capture tool, hand-test checklist, fix rounds from the audits, cost /
+usage number check on real Claude (cents, Haiku), full suite + e2e + rows on final main, re-measure perf, clear disk as
+lanes free (delete target-port-run/target-N only when lane N is merged and idle; never target/release = owner's app).
+- MERGED: OWN-ZOOM 65bfa5f (pinch via vendored gpui in vendor/gpui, ctrl+wheel, fit on open / resize, continuous zoom);
+  OWN-CHAT 43e74b7 (placeholder bars removed = ADR 0022, paced reveal, working mark, cursor bar only on j/k, no empty
+  description row); ROWFIX last commits 30a6189. Hand-test list: docs/status/hand-test.md.
+- Audits: run3/owner/motion-audit.md (46 rows). Briefs: run3/briefs/{OWN-*,MOTION-A,MOTION-B,MOTION-C,LOOK-AUDIT,OBSERVE}.md.
+- IN FLIGHT 03:20: OWN-COMP (session Sonnet, wt-4), MOTION-C (session Sonnet, wt-3), MOTION-A (claude2 Sonnet, wt-2),
+  MOTION-B (claude2 Sonnet, wt-1), LOOKAUDIT (Neon read, log logs/LOOKAUDIT.agy.json), OBSERVE (Neon, wt-5 branch run3-5b).
+- NEXT: gate each lane as it reports; composer motion rows (send press, recoil, queue tray) after OWN-COMP; fix lanes from
+  the look audit (include: every label / hint the app shows that the page does not = owner's "stray messages"); COSTCHECK
+  (Cost and Usage page figures vs CLI numbers on real Haiku); then fullsuite, rows, perf on final main; update report and
+  PROGRESS.md; owner decisions pending: Hub size at scale 1.5, mark colour, vendored gpui, bare-canvas scroll pans.

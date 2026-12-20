@@ -94,7 +94,12 @@ fn selected_body() -> Div {
             TYPE_BODY,
         ))
         .child(prose(TYPE_BODY).text("Each pending request now gets a deadline. If you haven't answered when it passes, the daemon writes a deny back to Claude and the turn carries on."))
-        .child(bubble("Make the timeout configurable, up to 120 seconds.", TYPE_BODY))
+        // The message j / k picked in a chat: the bar left of its bubble.
+        .child(bubble_marked(
+            "Make the timeout configurable, up to 120 seconds.",
+            TYPE_BODY,
+            Some(MessageMark::Bar),
+        ))
         .child(
             prose(TYPE_BODY)
                 .text("Added ")
@@ -276,8 +281,13 @@ fn canvas_page() -> impl IntoElement {
         .pill(Pill::Failed)
         .child(branch_body(
             vec![
-                bubble("Is that worth doing for v0?", TYPE_SMALL_WINDOW)
-                    .w(u(528.))
+                // The message j / k picked in a branch: an outline round it.
+                bubble_marked(
+                    "Is that worth doing for v0?",
+                    TYPE_SMALL_WINDOW,
+                    Some(MessageMark::Outline),
+                )
+                .w(u(528.))
                     .into_any_element(),
                 prose(TYPE_SMALL_WINDOW)
                     .text("Probably not. Restarts mid-request are rare and a denied request is easy to retry. I'd note it as a known limitation.")
@@ -650,6 +660,13 @@ fn markdown_page() -> impl IntoElement {
             566.,
             300.,
             "streaming: cut mid-**bold",
-            div().child(markdown(&streaming, TYPE_BODY).caret(true).id("m-stream")),
+            div().child(
+                markdown(&streaming, TYPE_BODY)
+                    .fade(Some(Fade {
+                        len: 40,
+                        newest: 0.1,
+                    }))
+                    .id("m-stream"),
+            ),
         ))
 }

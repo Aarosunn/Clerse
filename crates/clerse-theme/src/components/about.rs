@@ -11,18 +11,18 @@ use crate::tokens::*;
 /// What the form's button does when pressed.
 pub type OnHand = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// The read-only row: `label` clamped to one line (its newlines read as spaces, an ellipsis cuts
-/// it), then the small `note` ("by Claude"). `empty`: the label is the invitation, dim and
-/// underlined (the artifact's dotted underline; gpui draws a solid one). The caller makes it
-/// clickable.
-pub fn about_row(label: impl Into<SharedString>, empty: bool, note: Option<&str>) -> Div {
+/// The read-only row: the description `label` clamped to one line (its newlines read as spaces,
+/// an ellipsis cuts it). The page draws it only once there is a description, and never a "by
+/// Claude" note (`.cdesc[data-empty]` hidden, `.cdesc .cby { display: none !important }`). The
+/// caller makes it clickable.
+pub fn about_row(label: impl Into<SharedString>) -> Div {
     let label: SharedString = label.into();
     let label = if label.contains('\n') {
         SharedString::from(label.replace('\n', " "))
     } else {
         label
     };
-    let label = text(ABOUT_SIZE, if empty { TEXT_HINT } else { TEXT_PLACEHOLDER })
+    let label = text(ABOUT_SIZE, TEXT_PLACEHOLDER)
         .line_height(gpui::relative(ABOUT_LINE))
         .whitespace_nowrap()
         .line_clamp(1)
@@ -33,25 +33,15 @@ pub fn about_row(label: impl Into<SharedString>, empty: bool, note: Option<&str>
         .text_ellipsis()
         .cursor_pointer()
         .hover(|s| s.text_color(color(TEXT_SECONDARY)))
-        .when(empty, |d| d.underline())
         .child(label);
-    let row = div()
+    div()
         .flex_none()
         .flex()
         .items_end()
         .gap(u(8.))
         .px(u(ABOUT_PAD_X))
         .pt(u(ABOUT_PAD_TOP))
-        .child(label);
-    match note {
-        Some(n) => row.child(
-            text(ABOUT_NOTE_SIZE, TEXT_HINT)
-                .debug_selector(|| "about-note".to_string())
-                .flex_none()
-                .child(SharedString::from(n.to_string())),
-        ),
-        None => row,
-    }
+        .child(label)
 }
 
 /// The row while it is written: the `editor` in its field, and under it the bar with the keys

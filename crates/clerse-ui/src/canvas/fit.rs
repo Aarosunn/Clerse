@@ -26,9 +26,9 @@ pub fn canvas_rect(w: f32, h: f32) -> Rect {
     }
 }
 
-/// Lowest zoom a fit goes to: the threshold where windows turn into line sketches (LOD), so
-/// fitted text stays text.
-pub const FIT_MIN_ZOOM: f32 = crate::chat::window::LOD_ZOOM;
+/// Lowest zoom a fit goes to, so a fitted thread stays comfortable to read (only the user zooms
+/// further out).
+pub const FIT_MIN_ZOOM: f32 = 0.6;
 
 /// Camera (pan, zoom) that shows the mockup's composition in canvas `c`: the 1600 x 1000 canvas
 /// scaled down to fit (never below [`FIT_MIN_ZOOM`], never above 1) with its centre on `c`'s
@@ -390,7 +390,7 @@ mod tests {
         assert_eq!(z, 1.);
         assert_eq!(px + DESIGN.x + DESIGN.w / 2., big.x + big.w / 2.);
         assert_eq!(py + DESIGN.y + DESIGN.h / 2., big.y + big.h / 2.);
-        // Small: scaled to fit, but never into line sketches.
+        // Small: scaled to fit, but never below the fit minimum.
         let mid = canvas_rect(1280., 800.);
         let (_, z) = initial_camera(mid);
         assert!(
