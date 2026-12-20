@@ -2328,10 +2328,25 @@ async fn two_chats_stream_at_once_and_one_chat_twice_is_busy() {
     let reply = first["assistant_node"]["id"].as_i64().unwrap();
     let again = c.start(reply, "more").await;
     assert_eq!(again.unwrap_err().0, "busy");
-    // Both finish with their own result; the slot comes back.
-    for s in [&first, &second] {
-        let id = s["assistant_node"]["id"].as_i64().unwrap();
-        assert!(matches!(c.finished(id).await, Event::Result { .. }));
+    // Both finish with their own result, in either order (they run side by side, and `wait_event`
+    // discards what it skips); the slot comes back.
+    let mut left: Vec<i64> = [&first, &second]
+        .iter()
+        .map(|s| s["assistant_node"]["id"].as_i64().unwrap())
+        .collect();
+    while !left.is_empty() {
+        let ended = |e: &Event| match e {
+            Event::Result { node_id, .. }
+            | Event::Error {
+                node_id: Some(node_id),
+                ..
+            } => left.iter().position(|id| id == node_id),
+            _ => None,
+        };
+        let e = c.wait_event(|e| ended(e).is_some()).await;
+        assert!(matches!(e, Event::Result { .. }), "{e:?}");
+        let at = ended(&e).unwrap();
+        left.remove(at);
     }
     assert!(c.start(reply, "after").await.is_ok());
 }

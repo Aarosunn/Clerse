@@ -104,13 +104,11 @@ fn a_margin_icon_opens_only_its_own_tools_view(cx: &mut TestAppContext) {
     );
 }
 
-/// The reply's action row hangs under its text; a tool line below leaves it that room.
-#[gpui::test]
-fn the_replys_action_row_does_not_sit_on_the_tool_line_under_it(cx: &mut TestAppContext) {
-    let (wb, cx) = open_live(cx);
+/// A finished reply with text and a tool line under it, the pointer on the text: its window and item.
+fn hovered_reply(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (u64, usize) {
     let ev = |e| Incoming::msg(ServerMsg::event(e));
     incoming(
-        &wb,
+        wb,
         cx,
         ev(Event::AssistantDelta {
             node_id: 2,
@@ -118,7 +116,7 @@ fn the_replys_action_row_does_not_sit_on_the_tool_line_under_it(cx: &mut TestApp
         }),
     );
     incoming(
-        &wb,
+        wb,
         cx,
         ev(Event::ToolUse {
             node_id: 2,
@@ -143,20 +141,52 @@ fn the_replys_action_row_does_not_sit_on_the_tool_line_under_it(cx: &mut TestApp
         let at = l.node_of_item.iter().filter(|(_, n)| **n == 2);
         at.map(|(k, _)| *k).min_by_key(|k| k.1).unwrap()
     });
-    let bounds = |cx: &mut VisualTestContext, sel: String| {
-        cx.debug_bounds(Box::leak(sel.into_boxed_str()))
-            .expect("drawn")
-    };
-    let text = bounds(cx, format!("reply-{win}-{reply}"));
+    let text = drawn(cx, format!("reply-{win}-{reply}")).expect("drawn");
     cx.simulate_mouse_move(text.center(), None, Modifiers::none());
     cx.run_until_parked();
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    let button = bounds(cx, format!("rhide-{win}-{reply}"));
-    let line = bounds(cx, format!("tool-{win}-{}-0", reply + 1));
+    (win, reply)
+}
+
+fn drawn(cx: &mut VisualTestContext, selector: String) -> Option<gpui::Bounds<Pixels>> {
+    cx.debug_bounds(Box::leak(selector.into_boxed_str()))
+}
+
+/// The reply's action row hangs under its text; a tool line below leaves it that room.
+#[gpui::test]
+fn the_replys_action_row_does_not_sit_on_the_tool_line_under_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let (win, reply) = hovered_reply(&wb, cx);
+    let button = drawn(cx, format!("rhide-{win}-{reply}")).expect("drawn");
+    let line = drawn(cx, format!("tool-{win}-{}-0", reply + 1)).expect("drawn");
     assert!(
         button.bottom() <= line.top(),
         "the action row {button:?} overlaps the tool line {line:?}"
+    );
+}
+
+/// One motion can carry the pointer from the text onto the buttons: gpui tells the buttons it came
+/// before it tells the text it left, and a button pressed after a rest there still works.
+#[gpui::test]
+fn the_replys_buttons_stay_when_the_pointer_jumps_onto_them(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let (win, reply) = hovered_reply(&wb, cx);
+    let hide = drawn(cx, format!("rhide-{win}-{reply}")).expect("drawn");
+    sent(&wb, cx);
+    cx.simulate_mouse_move(hide.center(), None, Modifiers::none());
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(
+            2 * clerse_theme::tokens::MSG_ACTIONS_HIDE_MS,
+        ));
+    cx.run_until_parked();
+    // No motion before the press: the pointer rests (`click_on` would move it).
+    cx.simulate_click(hide.center(), Modifiers::none());
+    let calls = sent(&wb, cx);
+    assert!(
+        calls.iter().any(|c| matches!(c, Call::ReplyUpdate { .. })),
+        "the press on hide was lost: {calls:?}"
     );
 }
 
