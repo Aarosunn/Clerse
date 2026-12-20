@@ -235,3 +235,8 @@ lanes free (delete target-port-run/target-N only when lane N is merged and idle;
   from the head?) and C7 (dot trail short) against the page, fix the app where it regressed.
   Running: LOOK-C2 (session Opus, wt-2), REGR2 (session Sonnet, wt-4). VERIFY1 (c2, wt-1) resumes 08:42.
   When all three land: fullsuite (must be all green incl. e2e) on final main, update report + PROGRESS.md, hand-test.md.
+- 10:15 MERGED LOOK-C2 df60556 (inline wrenches, inline notes, diff colours, tab shading), REGR2 10fc440 (e2e passes every
+  stage; rows 161 PASS / 2 FAIL (C7 dot trail, C15 drag of a derived chat's tab) / 41 NA; row outputs
+  run3/func/rows-owner-{cp,m,vs}), VERIFY1 e39e4b1 (picture-level fixes; pairs run3/shots/verify1/). fullsuite p14 running
+  (LANE=1) on e39e4b1. LAST (session Sonnet, wt-4): apply run3/owner/verify1-slash-rows.patch, settle C15 and C7.
+  Then: fill @END@ @LANES@ @HEAD2@ @SUITE2@ @REGR@ in the report, PROGRESS.md record, delete target-1 / target-4.
