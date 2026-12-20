@@ -7,7 +7,7 @@ use clerse_protocol::SectionLayout;
 
 /// What the camera follows (`camera::Follow`): the selected window `win` of `l` at `rect`, its
 /// footprint (`Win::footprint`: a chat's subagent strip with it), so a reveal shows the strip.
-fn follow_target(l: &Live, win: WinId, rect: Rect) -> Target {
+fn follow_target(l: &Live, win: WinId, rect: Rect, section: Option<Rect>) -> Target {
     Target {
         project: l.model.project,
         node: l.model.selected,
@@ -15,6 +15,7 @@ fn follow_target(l: &Live, win: WinId, rect: Rect) -> Target {
         fresh: win == EMPTY_WIN,
         rect,
         requests: l.model.permissions.len(),
+        section,
     }
 }
 
@@ -236,6 +237,7 @@ impl Workbench {
 
     /// Live: keep the selected window in view and centre a fresh project (`camera::Follow`).
     pub(crate) fn follow(&mut self, c: Rect) {
+        let section = self.selected_section();
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -251,7 +253,7 @@ impl Workbench {
         else {
             return;
         };
-        let t = follow_target(l, sel, r);
+        let t = follow_target(l, sel, r, section);
         // A window held by the pointer: the camera does not chase it (`Follow::track`). Nor in
         // full screen: the camera stays where the expand put it (artifact `refill`, a no-op).
         if self.win_hold.is_some() || self.scene.is_expanded() {

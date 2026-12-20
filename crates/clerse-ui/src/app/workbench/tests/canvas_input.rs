@@ -36,23 +36,26 @@ fn the_fixture_fits_the_window_until_the_user_moves_the_camera(cx: &mut TestAppC
         },
         "design: the mockup"
     );
-    // The user pans: from now on a resize keeps the centre point and never zooms.
-    cx.simulate_keystrokes("h");
+    // The user zooms in past the fit (the section no longer shows whole): from now on a resize
+    // keeps the centre point and never zooms. (A camera still showing the selected chat's section
+    // whole refits it instead: `camera::resized`, owner 2026-12-20.)
+    let c = chrome::canvas_rect(1600., 1000.);
+    wb.update(cx, |t, cx| {
+        t.set_zoom(1.6, point(c.x + c.w / 2., c.y + c.h / 2.), cx)
+    });
     let before = cam(cx);
     resize(cx, 1000., 640.);
     let after = cam(cx);
     assert_eq!(after.zoom, before.zoom);
-    let (a, b) = (
-        chrome::canvas_rect(1600., 1000.),
-        chrome::canvas_rect(1000., 640.),
-    );
+    let (a, b) = (c, chrome::canvas_rect(1000., 640.));
     let centre = |c: Rect, cam: Camera| {
         (
             (c.x + c.w / 2. - cam.pan.x) / cam.zoom,
             (c.y + c.h / 2. - cam.pan.y) / cam.zoom,
         )
     };
-    assert_eq!(centre(a, before), centre(b, after));
+    let (p, q) = (centre(a, before), centre(b, after));
+    assert!((p.0 - q.0).abs() < 1e-3 && (p.1 - q.1).abs() < 1e-3, "{p:?} {q:?}");
 }
 
 #[gpui::test]

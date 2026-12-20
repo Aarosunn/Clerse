@@ -7,7 +7,7 @@ use std::time::Duration;
 use gpui::Context;
 
 use crate::app::workbench::{Source, Workbench};
-use crate::canvas::placement;
+use crate::canvas::{camera, placement};
 use crate::canvas::scene::Rect;
 
 /// How long the camera has to rest before it is saved.
@@ -47,8 +47,11 @@ impl Workbench {
     }
 
     /// Opening a workspace: once its layout has loaded, glide to the camera it saved (`c`: the
-    /// canvas area), raised to a readable zoom (`placement::camera_restored`).
+    /// canvas area), raised to a readable zoom (`placement::camera_restored`), unless the selected
+    /// chat's section would not fit the window at that zoom: then, and when nothing was saved,
+    /// to the section fitted (`camera::opened_camera`, the page's `camFit`).
     pub(crate) fn restore_camera(&mut self, c: Rect) {
+        let section = self.selected_section();
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -57,9 +60,12 @@ impl Workbench {
                 .as_ref()
                 .map(|cam| placement::camera_restored(cam, c))
         });
-        if let Some((pan, zoom)) = l.follow.restore(saved) {
+        let Some(saved) = l.follow.restore(saved) else {
+            return;
+        };
+        if let Some((pan, zoom)) = camera::opened_camera(saved, section, c) {
             self.camera_auto = false;
-            self.glide_to(pan, zoom, clerse_theme::motion::BASE_MS);
+            self.glide_eased(pan, zoom, camera::CAM_FIT_MS, camera::Ease::Glide);
         }
     }
 
