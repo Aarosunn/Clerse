@@ -150,15 +150,31 @@ a_M8() { # an empty chat: the mark, "What are we working on?", the composer's pl
   a_ocr_want 4 600x40+450+470 'help you today' || return 1
   row_msg="empty chat reads \"What are we working on?\" and the placeholder"
 }
+# a_word_xy <WxH+X+Y> <word>: sets A_XY to the middle of the first line word of that crop that reads <word> (tesseract,
+# light text on dark). The crumb is centred, so where its words sit depends on the chat's own title.
+a_word_xy() {
+  local png=$live_work/wx.png xy=${1#*+} x0 y0
+  x0=${xy%%+*} y0=${xy#*+}
+  a_wake
+  capture "$png" || return 1
+  magick "$png" -crop "$1" +repage -resize 300% -colorspace Gray -level 20%,80% -negate "$live_work/wx-c.png" || return 1
+  A_XY=$(tesseract "$live_work/wx-c.png" - --psm 6 tsv 2>/dev/null |
+    awk -F'\t' -v w="$2" -v x0="$x0" -v y0="$y0" 'NR > 1 && tolower($12) ~ tolower(w) { printf "%d %d\n", x0 + ($7 + $9 / 2) / 3, y0 + ($8 + $10 / 2) / 3; exit }')
+  [ -n "$A_XY" ]
+}
+a_click_crumb() { a_word_xy 700x50+450+10 "$1" || { fail "the crumb shows no \"$1\""; return 1; }; pc ${A_XY% *} ${A_XY#* } 1; }
 a_M4() { # the crumb's title opens the chat switcher, Esc closes it; the workspace opens the Hub
   OC_MIN=150
-  opens_and_closes pc 819 37
+  local word
+  word=$(chat_title); word=${word%% *}
+  opens_and_closes a_click_crumb "${word:-New}"
   local rc=$?
   OC_MIN=300
   [ $rc = 0 ] || return 1
   local a b
   a=$(snap crumb-a)
-  pc 747 37 1.5
+  a_click_crumb project || return 1
+  sleep 1.5
   b=$(snap crumb-b)
   [ "$(ae "$a" "$b")" -gt 800 ] || { fail "the workspace crumb did not open another screen ($(ae "$a" "$b") px)"; return 1; }
   local i
@@ -192,10 +208,30 @@ a_M6() { # the description row: click, type, Enter; stored as the owner's
   row_msg="description row written by the owner"
 }
 a_desc_is() { [ "$(chat_field description)|$(chat_field described_by)" = "$1" ]; }
-a_M1() { # a card waits: the tab says "waiting for you"
+# a_colour_count <WxH+X+Y> <rrggbb> [tolerance]: sets A_COUNT to the pixels of that crop of a fresh capture within the
+# tolerance (per channel) of the colour.
+a_colour_count() {
+  local png=$live_work/cc.png
+  a_wake
+  capture "$png" || return 1
+  A_COUNT=$(python3 -I - "$png" "$1" "$2" "${3:-10}" <<'PY'
+import re, sys
+from PIL import Image
+w, h, x, y = map(int, re.match(r"(\d+)x(\d+)\+(\d+)\+(\d+)", sys.argv[2]).groups())
+want = [int(sys.argv[3][i:i + 2], 16) for i in (0, 2, 4)]
+tol = int(sys.argv[4])
+im = Image.open(sys.argv[1]).convert("RGB").crop((x, y, x + w, y + h))
+print(sum(all(abs(a - b) <= tol for a, b in zip(p, want)) for p in im.getdata()))
+PY
+  )
+}
+a_colour_has() { a_colour_count "$1" "$2" "${4:-10}" && [ "${A_COUNT:-0}" -ge "$3" ]; }
+a_M1() { # a card waits: a tiled chat shows it as the section tab's orange dot and the window's frame (the page hides the
+  # pill words of a chat inside a section: `.insec .ctab > span { display: none }`)
   a_hello || return 1
-  a_ocr_want 10 700x30+436+118 'ting for|waiting' || return 1
-  row_msg="head strip reads waiting for you while the card is pending"
+  until_ok 10 a_colour_has 1500x60+70+80 d8a657 6 || { fail "the section tab has no waiting dot (d8a657 pixels: ${A_COUNT:-0})"; return 1; }
+  a_colour_has 1500x900+70+90 c27a4e 250 6 || { fail "the waiting chat's frame is not drawn in the waiting colour (c27a4e pixels: ${A_COUNT:-0})"; return 1; }
+  row_msg="while the card is pending the section tab shows the waiting dot and the chat's frame the waiting outline"
 }
 crop_ae() { # crop_ae <a.png> <b.png> <WxH+X+Y>: pixels that differ inside the crop
   magick "$1" -crop "$3" +repage "$live_work/ca.png"
@@ -581,8 +617,9 @@ a_V24() { # the note takes typing; stored with the View
   row_msg="typed text is stored in the note View"
 }
 
-a_M3() { # a stopped turn leaves "stopped" in the tab
-  OCR_LEVEL=45%,100% a_ocr_want 15 700x30+436+118 'pped' || return 1
+a_M3() { # a stopped turn leaves its own "stopped" row with the turn's time in the thread
+  a_ocr_want 15 1100x700+200+150 'stopped' || return 1
+  row_msg="the thread shows the stopped turn's own row (\"stopped\" with its time)"
 }
 # a_tag_fill: the fill colour of the composer's mode tag square (N / I / R), read from a fresh capture.
 a_tag_fill() {

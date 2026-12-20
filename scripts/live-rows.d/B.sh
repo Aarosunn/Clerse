@@ -730,14 +730,16 @@ row_C7() { # the pointer leaves a dot stream that fades in about 0.7 s
   return $rc
 }
 row_C7_trail() {
-  pointer_move 150 800; sleep 3
+  # The stroke stays in the bare strip left of the chat's section (the section fits the canvas on open, so
+  # its tab starts about x 190): a window under the pointer lets the stream go.
+  pointer_move 100 800; sleep 3
   local a b c
   a=$(snap c7-rest)
-  pointer_move 160 800; pointer_glide 330 560 14; pointer_glide 150 300 14
-  pointer_move 153 303; pointer_move 156 306; pointer_move 152 300
+  pointer_move 110 800; pointer_glide 170 560 14; pointer_glide 100 300 14
+  pointer_move 103 303; pointer_move 106 306; pointer_move 102 300
   b=$(snap c7-trail)
   [ "$(ae "$a" "$b")" -gt 60 ] || { fail "no trail after the pointer crossed the bare canvas ($(ae "$a" "$b") px)"; return 1; }
-  sleep 1.6; pointer_move 152 300; sleep 0.3
+  sleep 1.6; pointer_move 102 300; sleep 0.3
   c=$(snap c7-later)
   [ "$(ae "$a" "$c")" -lt "$(ae "$a" "$b")" ] || { fail "the trail did not fade ($(ae "$a" "$b") px at once, $(ae "$a" "$c") px 1.9 s later)"; return 1; }
   row_msg="trail $(ae "$a" "$b" || true) px at once, $(ae "$a" "$c" || true) px 1.9 s later (fading); the splash on click is not driven"

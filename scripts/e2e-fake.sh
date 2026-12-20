@@ -616,10 +616,25 @@ chat2_id=$(q branch.create '{"project_id":1}' | jq '.id')
 until_ok 5 root_count_is 2 ||
   fail "push: branch.create did not create a second root chat; nodes: $(nodes)"
 sleep 1
+# word_spot <WxH+X+Y> <word>: sets spot_x / spot_y to the centre of the first occurrence of <word> inside that
+# crop of the screen now (tesseract reads the crop negated and enlarged: UI text is light on dark). The crumb and
+# its chat switcher are laid out from the chat's own title, so their words are found, not fixed.
+word_spot() {
+  capture "$work/word.png" || return 1
+  local xy=${1#*+} x0 y0
+  x0=${xy%%+*} y0=${xy#*+}
+  magick "$work/word.png" -crop "${1}" +repage -resize 300% -colorspace Gray -level 20%,80% -negate "$work/word-c.png" || return 1
+  read -r spot_x spot_y < <(tesseract "$work/word-c.png" - --psm 6 tsv 2>/dev/null |
+    awk -F'\t' -v w="$2" -v x0="$x0" -v y0="$y0" 'NR > 1 && tolower($12) ~ tolower(w) {
+      printf "%d %d\n", x0 + ($7 + $9 / 2) / 3, y0 + ($8 + $10 / 2) / 3; exit }')
+  [ -n "${spot_x:-}" ]
+}
 switch_to_chat2() {
-  pointer_click 864 31                            # the crumb's chat title opens the chat switcher
+  local title
+  title=$(q node.list '{"project_id":1}' | jq -r --argjson c "$chat0" '.[] | select(.id == $c) | .content.title // ""')
+  word_spot 600x50+500+10 "${title%% *}" && pointer_click "$spot_x" "$spot_y"   # the crumb's chat title opens the chat switcher
   settle
-  pointer_click 680 114                           # its second row: New chat, chat 2
+  word_spot 500x150+700+55 "New" && pointer_click "$spot_x" "$spot_y"            # its row for chat 2 (a New chat)
   settle
 }
 # The selected window's head is brick red: chat 2's, at 300,573, once the camera has followed to it.
@@ -681,20 +696,38 @@ capture "$work/exp-on.png"
   fail "expand: the click on chat 2's arrows did not change the canvas (arrows not at 485,574?)"
 # The expanded window's arrows, at its head's right end: full screen shows only the mode pill and the arrows
 # (no - or x), so 1543 is the pill's right end, whose click cycles the mode.
-pointer_click 1563 80                             # the expanded window's arrows
+# The expanded window fills the canvas: its brick head starts at the canvas's top and the frame's right border
+# marks the end of its head, whose arrows sit 15 px inside that border, 9 px below the head's top.
+expanded_arrows() {
+  capture "$work/arrows.png" || return 1
+  read -r spot_x spot_y < <(python3 -I - "$work/arrows.png" <<'PY'
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGB")
+top = next((y for y in range(40, 200) if (lambda p: p[0] > 150 and p[1] < 90)(im.getpixel((300, y)))), None)
+edge = next((x for x in range(1599, 1000, -1) if im.getpixel((x, 500))[0] > 60), None)
+if top is not None and edge is not None:
+    print(edge - 15, top + 9)
+PY
+  )
+  [ -n "${spot_x:-}" ]
+}
+expanded_arrows || fail "expand: the expanded window's head and frame were not found on the screen"
+pointer_click "$spot_x" "$spot_y"                 # the expanded window's arrows
 settle
 hover_spot 485 574
 # Chat 2's box only (the other sections carry "n min ago" labels that tick over during the run), with the
 # composer's status line (it names the last action) and the head's buttons (the arrows' hover look is
-# drawn only once a frame follows the pointer) painted over.
-masked_sum() { magick "$1" -crop 420x440+95+545 +repage -fill black -draw "rectangle 200,358 410,378" -draw "rectangle 340,15 420,40" -format '%#' info:; }
+# drawn only once a frame follows the pointer, and the "Expand" tooltip that appears under the resting pointer)
+# painted over, and the empty chat's mark (its eye looks around by itself).
+masked_sum() { magick "$1" -crop 420x440+95+545 +repage -fill black -draw "rectangle 200,358 410,378" -draw "rectangle 340,15 420,60" -draw "rectangle 190,140 240,190" -format '%#' info:; }
 back_as_before() {
   capture "$work/exp-back.png"
   [ "$(masked_sum "$work/exp-back.png")" = "$(masked_sum "$work/exp-before.png")" ]
 }
 until_ok 10 back_as_before || {
   cp "$work/exp-before.png" "$work/exp-back.png" "$out/"
-  fail "expand: the second click (1563,80) did not put chat 2 and the camera back exactly (captures kept in $out)"
+  fail "expand: the second click on the expanded window's arrows did not put chat 2 and the camera back exactly (captures kept in $out)"
 }
 until_ok 5 sections_are "$push_done" ||
   fail "expand: the layout changed (a click sent canvas.set?); was $push_done, now $(sections_now)"
