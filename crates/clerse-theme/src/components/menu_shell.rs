@@ -5,8 +5,9 @@ use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
     AnyElement, Bounds, InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels,
-    SharedString, Styled, canvas, div, point, px,
+    SharedString, Styled, canvas, div, point, prelude::FluentBuilder, px,
 };
+use std::{cell::Cell as StdCell, rc::Rc};
 
 /// Like [`table_header`] without the icon spacer: the first column is widened by the icon box and
 /// gap (16 + 12 px) so every later column still lines up with [`table_row`].
@@ -315,9 +316,31 @@ impl SideLit {
     }
 }
 
+/// What motion does to a labelled sidebar row: the label's and count's opacity (they fade in as
+/// the sidebar expands) and how far into its swell a count that just grew is
+/// ([`crate::motion::count_bump`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RowFx {
+    pub ink: f32,
+    pub bump: f32,
+}
+
+impl Default for RowFx {
+    fn default() -> Self {
+        Self { ink: 1., bump: 0. }
+    }
+}
+
 /// Sidebar item: [`side_row`] with the menu mockups' text offset, count position and
 /// the folder-closed glyph left to the caller.
-pub fn menu_side_row(i: Icon, label: &str, count: Option<u32>, alert: bool, lit: SideLit) -> Div {
+pub fn menu_side_row(
+    i: Icon,
+    label: &str,
+    count: Option<u32>,
+    alert: bool,
+    lit: SideLit,
+    fx: RowFx,
+) -> Div {
     menu_side_row_lead(
         icon(
             i,
@@ -332,6 +355,7 @@ pub fn menu_side_row(i: Icon, label: &str, count: Option<u32>, alert: bool, lit:
         count,
         alert,
         lit,
+        fx,
     )
 }
 
@@ -359,6 +383,7 @@ pub fn menu_side_row_lead(
     count: Option<u32>,
     alert: bool,
     lit: SideLit,
+    fx: RowFx,
 ) -> Div {
     let sh = |s: &str| SharedString::from(s.to_string());
     let label_color = match lit {
@@ -375,18 +400,26 @@ pub fn menu_side_row_lead(
         .items_center()
         .rounded(u(8.))
         .child(lead)
-        .child(text(TYPE_BODY, label_color).ml(u(13.)).child(sh(label)))
+        .child(
+            text(TYPE_BODY, label_color)
+                .ml(u(13.))
+                .opacity(fx.ink)
+                .child(sh(label)),
+        )
         .child(div().flex_1());
     if let Some(fill) = lit.fill() {
         r = r.bg(color(fill));
     }
     if let Some(n) = count {
         r = r.child(if alert {
-            side_badge(n).into_any_element()
+            side_badge(n).opacity(fx.ink).into_any_element()
         } else {
-            mono(TYPE_META, TEXT_HINT)
+            let grow = 1. + (crate::motion::COUNT_BUMP_SCALE - 1.) * fx.bump;
+            mono(TYPE_META * grow, TEXT_HINT)
+                .text_color(color(TEXT_HINT).blend(color(ACCENT).opacity(fx.bump)))
                 .relative()
                 .top(u(1.5))
+                .opacity(fx.ink)
                 .child(sh(&n.to_string()))
                 .into_any_element()
         });
@@ -414,23 +447,24 @@ pub fn menu_sidebar_header(label: &str, add: bool) -> Div {
 
 /// Sidebar item as an icon only (a narrow window): the row's pill when current, a small accent
 /// dot when it needs you.
-/// `hot`: the pointer is on it and its bulge is open: the icon grows (x1.18) and brightens, the
-/// badge hides (the bulge carries it).
-pub fn menu_side_icon(i: Icon, count: Option<u32>, alert: bool, lit: SideLit, hot: bool) -> Div {
+/// `grow`: how far (0..1) the row's bulge has taken it over: the icon grows (x1.18) and
+/// brightens, the badge fades out (the bulge carries it).
+pub fn menu_side_icon(i: Icon, count: Option<u32>, alert: bool, lit: SideLit, grow: f32) -> Div {
+    let rest = color(if lit == SideLit::Pill {
+        TEXT
+    } else {
+        TEXT_HINT
+    });
     menu_side_icon_lead(
         icon(
             i,
-            u(if hot { 15. * 1.18 } else { 15. }),
-            color(if lit == SideLit::Pill || hot {
-                TEXT
-            } else {
-                TEXT_HINT
-            }),
+            u(15. * (1. + 0.18 * grow)),
+            rest.blend(color(TEXT).opacity(grow)),
         ),
         count,
         alert,
         lit,
-        hot,
+        grow,
     )
 }
 
@@ -441,7 +475,7 @@ pub fn menu_side_icon_lead(
     count: Option<u32>,
     alert: bool,
     lit: SideLit,
-    hot: bool,
+    grow: f32,
 ) -> Div {
     let r = div()
         .relative()
@@ -452,14 +486,16 @@ pub fn menu_side_icon_lead(
         .justify_center()
         .rounded(u(8.))
         .child(lead)
-        .children((alert && !hot).then(|| {
+        .children((alert && grow < 1.).then(|| {
             match count {
                 Some(n) => div()
+                    .opacity(1. - grow)
                     .absolute()
                     .top(u(2.))
                     .left(u(21.))
                     .child(side_badge(n)),
                 None => div()
+                    .opacity(1. - grow)
                     .absolute()
                     .top(u(7.))
                     .right(u(9.))
@@ -615,7 +651,16 @@ pub const BULGE_LEAD: f32 = 12.;
 /// right edge (x = `BULGE_LEAD` here), `BULGE_H` tall, convex 12 px right corners and concave 12 px fillets
 /// where it leaves the edge. The element is `BULGE_H + 2 * BULGE_FILLET` tall: the fillets stick
 /// out above and below the body. Shows the label and the count; the caller places it.
-pub fn menu_bulge(label: &str, count: Option<u32>, alert: bool) -> Div {
+/// `width`: the whole element's width while it glides from another row's (None: its own);
+/// `ink`: the label's opacity; `natural` gets the element's own width in design px.
+pub fn menu_bulge(
+    label: &str,
+    count: Option<u32>,
+    alert: bool,
+    width: Option<f32>,
+    ink: f32,
+    natural: Rc<StdCell<f32>>,
+) -> Div {
     let shape = canvas(
         |_, _, _| {},
         |b: Bounds<Pixels>, _, window, _| {
@@ -647,21 +692,36 @@ pub fn menu_bulge(label: &str, count: Option<u32>, alert: bool) -> Div {
     .right_0()
     .left(u(BULGE_LEAD));
     let sh = |s: &str| SharedString::from(s.to_string());
+    // The label's box keeps its own width whatever the element's is, so it can be measured.
+    let measure = canvas(
+        move |b, window, _| {
+            let scale = f32::from(window.rem_size()) / 16.;
+            natural.set(f32::from(b.size.width) / scale + BULGE_LEAD);
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full();
     div()
         .relative()
+        .flex_none()
         .pl(u(BULGE_LEAD))
         .h(u(BULGE_H + 2. * BULGE_FILLET))
+        .when_some(width, |d, w| d.w(u(w)))
         .flex()
         .items_center()
         .child(shape)
         .child(
             div()
                 .relative()
+                .flex_none()
                 .pl(u(6.))
                 .pr(u(18.))
                 .flex()
                 .items_center()
                 .gap(u(12.))
+                .opacity(ink)
+                .child(measure)
                 .child(text(TYPE_BODY, TEXT).child(sh(label)))
                 .children(count.map(|n| {
                     if alert {

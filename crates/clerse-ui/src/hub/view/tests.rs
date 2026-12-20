@@ -550,6 +550,7 @@ fn hovering_a_collapsed_row_opens_its_bulge_and_leaving_closes_it(cx: &mut TestA
     assert!(cx.debug_bounds("menu-bulge").is_none());
     let row = cx.debug_bounds("menu-icon-nav-1").expect("row").center();
     cx.simulate_mouse_move(row, None, Modifiers::default());
+    bulge_out(cx);
     let b = cx.debug_bounds("menu-bulge").expect("bulge open");
     // Its body starts at the sidebar's right edge (after the 12 px lead) and is 52 px tall
     // plus the two fillets.
@@ -657,6 +658,7 @@ fn a_click_on_the_bulge_does_not_also_click_the_table_row_under_it(cx: &mut Test
             .center();
         cx.simulate_mouse_move(at, None, Modifiers::default());
         cx.run_until_parked();
+        bulge_out(cx);
         let b = cx.debug_bounds("menu-bulge").expect("bulge open");
         // Over the bulge's body, to the right of the label's start: inside the main card,
         // where the workspace table's rows are.
@@ -673,6 +675,15 @@ fn a_click_on_the_bulge_does_not_also_click_the_table_row_under_it(cx: &mut Test
             "row {row} shows its collection"
         );
     }
+}
+
+/// Let the bulge finish sliding out (`motion::BULGE_OPEN_MS`, on the wall clock) and draw it.
+fn bulge_out(cx: &mut gpui::VisualTestContext) {
+    std::thread::sleep(std::time::Duration::from_millis(
+        clerse_theme::motion::BULGE_GLIDE_MS.max(clerse_theme::motion::BULGE_OPEN_MS) + 40,
+    ));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
 }
 
 /// `names` as the daemon's collection list (the Inbox first).

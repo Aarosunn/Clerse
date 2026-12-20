@@ -21,6 +21,7 @@ use gpui::{
 };
 use std::time::{Duration, Instant};
 
+mod bulge;
 pub mod home;
 pub mod settings;
 pub mod shell;
@@ -41,6 +42,8 @@ pub struct MenuView {
     side_slide: Option<(u64, Instant)>,
     /// The sidebar the running slide started from: (collapsed, wide_anyway).
     slide_from: (bool, bool),
+    /// Collection rows whose count just grew, and when.
+    bumped: Vec<(SideItem, Instant)>,
     /// The toast on screen: its serial and when it was first drawn (it shows for `TOAST_MS`).
     toast_at: Option<(u64, Instant)>,
     /// Waiting's say line and "Copied" on screen: like `toast_at`.
@@ -80,6 +83,27 @@ fn side_state(s: &MenuScene) -> Option<(bool, bool)> {
     Some((sb.collapsed, sb.wide_anyway))
 }
 
+/// The collections whose count is higher in `new` than in `old` (canvases were moved in).
+fn grown(old: &MenuScene, new: &MenuScene) -> Vec<SideItem> {
+    let rows = |s: &MenuScene| {
+        s.screen
+            .as_ref()
+            .map(|s| s.shell.sidebar.collections.clone())
+            .unwrap_or_default()
+    };
+    let before = rows(old);
+    rows(new)
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| {
+            before
+                .iter()
+                .any(|b| b.label == r.label && b.count.unwrap_or(0) < r.count.unwrap_or(0))
+        })
+        .map(|(i, _)| SideItem::Collection(i))
+        .collect()
+}
+
 /// `&str` to `SharedString`, for the screens.
 fn sh(s: &str) -> SharedString {
     SharedString::from(s.to_string())
@@ -99,6 +123,11 @@ pub struct Tx {
     pub slide: Option<u64>,
     /// The sidebar state the slide starts from: (collapsed, wide_anyway).
     pub slide_from: (bool, bool),
+    /// The labelled sidebar's text opacity: below 1 while an expanding sidebar's labels wait and
+    /// fade in.
+    pub ink: f32,
+    /// Collection counts that just grew, and how far into their swell each is.
+    pub bumps: Vec<(SideItem, f32)>,
     /// The name field that just closed, sliding back up: what was typed and its serial.
     pub closing: Option<(String, u64)>,
     /// The collection row a dragged canvas is over: drawn in the accent, the drop's target.
@@ -148,6 +177,15 @@ impl Tx {
     /// Send `c` to the model (emitted; delivered after the event being handled finishes).
     pub fn send(&self, c: Click, _: &mut Window, cx: &mut App) {
         self.me.update(cx, |_, cx| cx.emit(c)).ok();
+    }
+
+    /// What motion does to row `item` of the labelled sidebar now.
+    pub fn row_fx(&self, item: SideItem) -> RowFx {
+        let bump = self.bumps.iter().find(|(i, _)| *i == item);
+        RowFx {
+            ink: self.ink,
+            bump: bump.map_or(0., |(_, t)| motion::count_bump(*t)),
+        }
     }
 
     /// A click handler that sends `c`.
@@ -244,6 +282,7 @@ impl MenuView {
             side_on: (None, None),
             side_scroll: Default::default(),
             side_slide: None,
+            bumped: Vec::new(),
             toast_at: None,
             say_at: None,
             copied_at: None,
@@ -319,6 +358,32 @@ impl MenuView {
             *at = Some(Instant::now());
             Self::redraw_after_slide(cx);
         }
+    }
+
+    /// The labelled sidebar's text opacity and count swells in a window `w` px wide; asks for
+    /// frames while either moves.
+    fn sidebar_motion(&mut self, w: f32, window: &mut Window) -> (f32, Vec<(SideItem, f32)>) {
+        let dur = Duration::from_millis(motion::COUNT_BUMP_MS);
+        self.bumped.retain(|(_, at)| at.elapsed() < dur);
+        let bumps: Vec<(SideItem, f32)> = self
+            .bumped
+            .iter()
+            .map(|(i, at)| (*i, at.elapsed().as_secs_f32() / dur.as_secs_f32()))
+            .collect();
+        let expanding = |s: &Screen| {
+            let (collapsed, wide) = self.slide_from;
+            fit::menu_with(w, collapsed, wide).icons && !fit_of(s, w).icons
+        };
+        let ink = match (self.side_slide, &self.scene.screen) {
+            (Some((_, at)), Some(s)) if !motion::disabled() && expanding(s) => {
+                motion::label_in(at.elapsed().as_secs_f32() * 1000.)
+            }
+            _ => 1.,
+        };
+        if ink < 1. || !bumps.is_empty() {
+            window.request_animation_frame();
+        }
+        (ink, bumps)
     }
 
     /// The sidebar row whose bulge shows for the pointer.
@@ -436,6 +501,13 @@ impl MenuView {
                 Self::redraw_after_slide(cx);
                 // The row under the pointer is not the one it was.
                 self.side_on = (None, None);
+            }
+            if !motion::disabled() {
+                let now = Instant::now();
+                for item in grown(&self.scene, &scene) {
+                    self.bumped.retain(|(i, _)| *i != item);
+                    self.bumped.push((item, now));
+                }
             }
             // The name field closed (Enter, Esc, a press elsewhere): it slides back up.
             if let (Some(typed), None) = (name_field(&self.scene), name_field(&scene)) {
@@ -682,6 +754,7 @@ pub(crate) fn keys_sheet_element(
 impl Render for MenuView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let size = size_f(window.viewport_size());
+        let (ink, bumps) = self.sidebar_motion(size.0, window);
         // The drag ended, dropped or released anywhere: nothing is over a target any more.
         if !cx.has_active_drag() {
             self.drop_over = (None, None);
@@ -692,6 +765,8 @@ impl Render for MenuView {
             scroll: self.side_scroll.clone(),
             slide: playing(self.side_slide),
             slide_from: self.slide_from,
+            ink,
+            bumps,
             closing: self.closing(),
             drop: self.dropping(),
             covered: self.scene.overlay.is_some() || self.scene.keys.is_some(),
