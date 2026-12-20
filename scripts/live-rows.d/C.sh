@@ -787,8 +787,25 @@ row_C37() { # Chat window folds to a 32 px Parked strip; u unfolds it back
   c_two_reset || return 1
   # Chat 1 is at (100,100) w=888 h=626, chat_w=860; with 2 chats, head buttons are [ask] [-] [expand] [x].
   # `-` sits at world x ~ 890 (the head's pill, `-`, expand, x end 14 px inside the chat's column), y ~ 125.
+  # The selected chat's head is found on the screen (the camera fits the chat on selecting it, so its place is not the
+  # saved camera's): the brick bar's top, and the window frame's right border, from which the head's `-` is 84 px
+  # in (after the mode pill, before the arrows and x), 11 px below the bar's top.
   local fx fy a b c
-  read -r fx fy < <(c_w2s 890 125)
+  capture "$live_work/c37-find.png" || return 1
+  read -r fx fy < <(python3 -I - "$live_work/c37-find.png" <<'PY'
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGB")
+brick = lambda p: p[0] > 150 and p[1] < 90 and p[2] < 80
+top = next(((x, y) for y in range(60, 900) for x in range(80, 1500, 4) if brick(im.getpixel((x, y)))), None)
+if top:
+    x0, y0 = top
+    edge = next((x for x in range(1100, 1599) if im.getpixel((x, y0 + 250))[0] > 60), None)
+    if edge:
+        print(edge - 84, y0 + 11)
+PY
+  )
+  [ -n "${fx:-}" ] || { fail "the selected chat's head was not found on the screen"; return 1; }
   a=$(snap c37-open)
   pc "$fx" "$fy" 1.0; c_settle
   b=$(snap c37-folded)

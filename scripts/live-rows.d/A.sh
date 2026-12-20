@@ -140,14 +140,14 @@ a_ocr_want() {
 }
 
 # ---------------------------------------------------------------- group cards: the deny replay (a Write card, then "denied")
-a_define cards "M8 M4 M5 M6 M1 M40 M3 M63 M57" ""
-a_boot_cards() { first_chat; pointer_start; }
+a_define cards "M8 M4 M5 M1 M6 M40 M3 M63 M57" ""
+a_boot_cards() { A_TRACK=1; first_chat; pointer_start; }
 chat_title() { q node.list '{"project_id":1}' | jq -r --argjson c "$(chat)" '.[] | select(.id == $c) | .content.title // ""'; }
 chat_field() { q node.list '{"project_id":1}' | jq -r --argjson c "$(chat)" ".[] | select(.id == \$c) | .content.$1 // \"\""; }
 
 a_M8() { # an empty chat: the mark, "What are we working on?", the composer's placeholder
   a_ocr_want 6 700x200+470+380 'working on' || return 1
-  a_ocr_want 4 600x40+450+470 'help you today' || return 1
+  a_ocr_want 10 600x40+450+470 'help you today' || return 1
   row_msg="empty chat reads \"What are we working on?\" and the placeholder"
 }
 # a_word_xy <WxH+X+Y> <word>: sets A_XY to the middle of the first line word of that crop that reads <word> (tesseract,
@@ -200,12 +200,15 @@ a_hello() {
   until_ok 15 pending_is 1 || { fail "no card after hello"; return 1; }
   sleep 1
 }
-a_M6() { # the description row: click, type, Enter; stored as the owner's
+a_M6() { # the description row: click, type, Enter; stored as the owner's. The page draws the row only once the chat has a
+  # description (owner 2026-12-20), so Claude's first one comes over the socket; the click and the typing are the window's.
   a_hello || return 1
-  pcw 500 163 0.8
-  keys "'my notes'" -k Return
+  q chat.update "{\"node_id\":$(chat),\"description\":\"Seeded note\",\"by\":\"agent\"}" >/dev/null || { fail "chat.update could not seed a description"; return 1; }
+  until_ok 8 a_word_xy 1000x120+200+120 Seeded || { fail "the description row does not show Claude's text under the head"; return 1; }
+  pc ${A_XY% *} ${A_XY#* } 0.8
+  keys -M ctrl a -m ctrl -s 200 "'my notes'" -k Return
   until_ok 6 a_desc_is "my notes|owner" || { fail "description reads \"$(chat_field description)|$(chat_field described_by)\""; return 1; }
-  row_msg="description row written by the owner"
+  row_msg="description row written by the owner (over Claude's seeded text)"
 }
 a_desc_is() { [ "$(chat_field description)|$(chat_field described_by)" = "$1" ]; }
 # a_colour_count <WxH+X+Y> <rrggbb> [tolerance]: sets A_COUNT to the pixels of that crop of a fresh capture within the
@@ -450,17 +453,24 @@ a_V25() { # Pin to View makes the progress View; the Views window shows the live
   OCR_LEVEL=0%,70% a_ocr_want 15 800x700+800+100 'file.name' || return 1
 }
 
-a_M40() { # Stop marks the tool it cut short "not run" (the turn waits on its card; the daemon cancels it)
+# a_card: a Write card is pending (a new prompt makes one when an earlier card timed out or was answered).
+a_card() {
   a_hello || return 1
+  [ "$(q events.subscribe '{"project_id":1}' | jq length)" = 1 ] && return 0
+  prompt hello || return 1
+  until_ok 15 pending_is 1 || { fail "no card after a new prompt"; return 1; }
+}
+a_M40() { # Stop marks the tool it cut short "not run" (the turn waits on its card; the daemon cancels it)
+  a_card || return 1
   q turn.cancel "{\"node_id\":$(chat)}" >/dev/null
   until_ok 8 streaming_is0 || { fail "the turn did not stop"; return 1; }
   q node.list '{"project_id":1}' | jq -e '[.[] | select(.role=="assistant")][0].content.tools[0].permission.outcome == "cancelled"' >/dev/null || { fail "the tool is not marked cancelled in the daemon"; return 1; }
-  a_ocr_want 20 760x120+440+230 'not ?[Ilr1]un' || return 1
+  a_ocr_want 20 760x120+440+230 'not ?[IlrTt1]un' || return 1
   row_msg="after turn.cancel the unfinished Write row reads not run (the window's own stop gesture is the known M69 finding)"
 }
 a_M63() { # a model change says the next message re-reads the chat
-  keys -M ctrl m -m ctrl -s 800 j -s 300 -k Return
-  OCR_LEVEL=0%,60% a_ocr_want 15 780x30+440+783 'cache|re-read' || return 1
+  keys -M ctrl m -m ctrl -s 800 k -s 300 -k Return # the picker opens on the chat's model (Haiku, last in the list): k is the one above
+  OCR_LEVEL=0%,60% a_ocr_want 15 1000x160+200+690 'cache|re-read' || return 1
 }
 
 # ---------------------------------------------------------------- group slow: one command that runs for 5 s
@@ -625,11 +635,12 @@ a_M3() { # a stopped turn leaves its own "stopped" row with the turn's time in t
 a_tag_fill() {
   a_wake
   capture "$live_work/tag.png" || return 1
-  python3 -I - "$live_work/tag.png" <<'PY'
+  # the tag's square sits at x 281-297, y 815-831 with the chat's left edge at x 203 (a corner of it, off the letter)
+  python3 -I - "$live_work/tag.png" "$(a_shift "$live_work/tag.png")" <<'PY'
 import sys
 from PIL import Image
 im = Image.open(sys.argv[1]).convert("RGB")
-print("%02x%02x%02x" % im.getpixel((469, 861)))
+print("%02x%02x%02x" % im.getpixel((283 + int(sys.argv[2]), 821)))
 PY
 }
 a_M57() { # the composer's tag is N in the normal mode, I after i (typing), R while a request waits for an answer
@@ -677,7 +688,7 @@ from PIL import Image
 im = Image.open(sys.argv[1]).convert("RGB")
 for x in range(1600):
     r, g, b = im.getpixel((x, 139))
-    if abs(r - 138) < 14 and abs(g - 74) < 14 and abs(b - 59) < 14:
+    if abs(r - 180) < 14 and abs(g - 71) < 14 and abs(b - 58) < 14:
         print(x - 203); break
 else:
     print(0)

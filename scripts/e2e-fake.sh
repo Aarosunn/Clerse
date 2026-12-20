@@ -629,6 +629,22 @@ word_spot() {
       printf "%d %d\n", x0 + ($7 + $9 / 2) / 3, y0 + ($8 + $10 / 2) / 3; exit }')
   [ -n "${spot_x:-}" ]
 }
+# light_spot <WxH+X+Y>: sets spot_x / spot_y to the middle of the pixels in that crop that are lighter than the
+# dark ground (text too faint for tesseract).
+light_spot() {
+  capture "$work/light.png" || return 1
+  read -r spot_x spot_y < <(python3 -I - "$work/light.png" "$1" <<'PY'
+import re, sys
+from PIL import Image
+w, h, x, y = map(int, re.match(r"(\d+)x(\d+)\+(\d+)\+(\d+)", sys.argv[2]).groups())
+im = Image.open(sys.argv[1]).convert("RGB").crop((x, y, x + w, y + h))
+pts = [(i % w, i // w) for i, p in enumerate(im.getdata()) if p[0] > 70]
+if pts:
+    print(x + (min(p[0] for p in pts) + max(p[0] for p in pts)) // 2, y + (min(p[1] for p in pts) + max(p[1] for p in pts)) // 2)
+PY
+  )
+  [ -n "${spot_x:-}" ]
+}
 switch_to_chat2() {
   local title
   title=$(q node.list '{"project_id":1}' | jq -r --argjson c "$chat0" '.[] | select(.id == $c) | .content.title // ""')
@@ -826,19 +842,28 @@ shot plus-note                                    # the new note View beside cha
 desc_of() { q node.list '{"project_id":1}' | jq -r --argjson c "$chat2_id" '[.[] | select(.id == $c)][0].content | "\(.description // "")|\(.described_by // "")"'; }
 desc_is() { [ "$(desc_of)" = "$1" ]; }
 described_by_claude() { case "$(desc_of)" in *"|agent") return 0 ;; *) return 1 ;; esac; }
-pointer_click 130 106                             # the row: "Add a description" (chat 2 is full screen)
+# The page draws the row only once the chat has a description (owner 2026-12-20: no "Add a description"
+# line), so Claude's first one comes over the socket (what a chat message that asks for it makes); the
+# click, the typing and the owner's text are the UI's.
+q chat.update "{\"node_id\":$chat2_id,\"description\":\"Seeded note\",\"by\":\"agent\"}" >/dev/null || fail "description: chat.update could not seed Claude's description"
+sleep 1
+word_spot 900x80+70+80 "Seeded" || fail "description: the row with Claude's text is not under chat 2's head"
+pointer_click "$spot_x" "$spot_y"                 # the row (chat 2 is full screen)
 sleep 0.8
 shot description-field                            # the field with its bar, "Let Claude write it" at the right
-keys Timeouts -k Return
+keys -M ctrl a -m ctrl -s 200 Timeouts -k Return   # the field opens holding Claude's text: select it, type over it
 until_ok 5 desc_is "Timeouts|owner" || fail "description: typing + Enter did not store the owner's text; chat 2 reads $(desc_of)"
 sleep 0.8
 shot description                                  # the row now reads "Timeouts"
-pointer_click 130 106
+word_spot 900x80+70+80 "Timeouts" || fail "description: the row does not read the owner's text"
+pointer_click "$spot_x" "$spot_y"
 sleep 0.8
 shot description-field2                           # the field again, its bar with "Let Claude write it"
-# Chat 2 is full screen here: the button is at the right end of the field's bar (1510,152).
-pointer_click 1510 152                            # "Let Claude write it", right end of the field's bar
-until_ok 20 described_by_claude || fail "description: Let Claude write it did not store Claude's text (button at 1510,152?); chat 2 reads $(desc_of)"
+# Chat 2 is full screen here: the button is at the right end of the field's bar.
+# (its grey 10 px text is too faint for tesseract: the bar's right end is scanned for the lit pixels of the words)
+light_spot 280x18+1300+134 || fail "description: no \"Let Claude write it\" button at the right end of the field's bar"
+pointer_click "$spot_x" "$spot_y"                 # "Let Claude write it"
+until_ok 20 described_by_claude || fail "description: Let Claude write it did not store Claude's text; chat 2 reads $(desc_of)"
 [ "$(desc_of)" != "Timeouts|agent" ] || fail "description: Claude's text is the owner's old one"
 sleep 0.8
 shot description-claude                           # the row reads Claude's sentence, "by Claude" after it
@@ -873,16 +898,22 @@ shot agents                                       # chat 2 with its subagent str
 # came after the reply text.)
 agents_id=$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "user" and .content.text == "agents")][0].id')
 resent_once() { q node.list '{"project_id":1}' | jq -e --argjson a "$agents_id" '[.[] | select(.content.resend_of == $a)] | length == 1' >/dev/null; }
-pointer_move 1193 719                             # the "agents" message (chat 2 full screen)
+# The message and the buttons under it are found on the screen: the thread is bottom-anchored, so where the
+# message sits depends on everything above it. The buttons are right-aligned under the bubble, the retry one
+# 45 px left of the bubble's middle and 28 px below it.
+word_spot 400x700+900+150 "agents" || fail "attempts: the \"agents\" message is not on the screen"
+agents_x=$spot_x agents_y=$spot_y
+pointer_move "$agents_x" "$agents_y"              # the "agents" message (chat 2 full screen)
 sleep 0.8
 shot retry-hover                                  # retry / edit / copy under the message
-pointer_click 1148 747                            # retry, the first of the four
-until_ok 15 resent_once || fail "attempts: retry did not resend \"agents\" (retry at 1148,747?); nodes: $(nodes)"
+pointer_click $((agents_x - 45)) $((agents_y + 28))   # retry, the first of the four
+until_ok 15 resent_once || fail "attempts: retry did not resend \"agents\" (the buttons under the message at $agents_x,$agents_y); nodes: $(nodes)"
 until_ok 30 last_reply_done || fail "attempts: the new attempt's answer did not finish; nodes: $(nodes)"
 sleep 2
 shot retried                                      # the same window, the pill "2/2" under "agents", no new window
 count=$(q node.list '{"project_id":1}' | jq length)
-pointer_click 454 720                             # the pill's ‹, left of the "agents" bubble (M18)
+word_spot 400x700+900+150 "agents" || fail "attempts: the retried \"agents\" message is not on the screen"
+pointer_click $((spot_x - 87)) "$spot_y"          # the pill's ‹ ("‹ 2/2 ›" stands left of the bubble, on its row; M18)
 sleep 1
 park
 sleep 0.5
@@ -893,12 +924,16 @@ shot first-attempt                                # "1/2": the first attempt's a
 # text is kept (the window collapses it to a line; the shot shows that).
 hidden_replies() { q node.list '{"project_id":1}' | jq -c '[.[] | select(.role == "assistant" and .content.hidden == true) | .content.text[0:11]]'; }
 hide_click() {
-  pointer_move 700 450; sleep 0.8; pointer_glide 500 660; pointer_glide 454 701; sleep 0.5
+  # The last line of a reply ("Or skip chmod ...") starts with "Or" at the reply column's left edge; the reply's
+  # copy / hide / edit buttons show under it on hover, the hide one (the middle) 24 px right of the "Or" and 22 px below.
+  word_spot 400x500+400+160 '^Or$' || return 1
+  local hx=$((spot_x + 24)) hy=$((spot_y + 22))
+  pointer_move 700 450; sleep 0.8; pointer_glide "$spot_x" "$spot_y"; sleep 0.5; pointer_glide "$hx" "$hy"; sleep 0.5
   [ "$1" = 1 ] && shot reply-hover               # copy / hide / edit under the reply's text
-  pointer_click 454 701; settle
+  pointer_click "$hx" "$hy"; settle
 }
 reply_hidden() { [ "$(hidden_replies)" = '["All 3 tasks"]' ]; }
-gesture_until reply_hidden hide_click || fail "hide: the reply's hide button did not mark it hidden (buttons not at 454,701?); hidden: $(hidden_replies)"
+gesture_until reply_hidden hide_click || fail "hide: the reply's hide button did not mark it hidden (the buttons under a reply's last line not found?); hidden: $(hidden_replies)"
 sleep 1; settle
 shot reply-hidden                                 # the reply is one line now
 no_hidden() { [ "$(hidden_replies)" = '[]' ]; }
