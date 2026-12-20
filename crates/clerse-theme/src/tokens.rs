@@ -497,6 +497,8 @@ pub const TOOL_FAILED_TEXT: u32 = 0xE9B4A4;
 pub const TOOL_SAID: u32 = 0xC4BDB5;
 /// The fold dash's hover fill (`.tfold:hover`, warmed `#3A3836`).
 pub const TOOL_FOLD_HOVER: u32 = 0x3C3735;
+/// A tool's mark (UX page `.tst`): a 14 px wide box, the glyph centred.
+pub const TOOL_TAIL_MARK_W: f32 = 14.0;
 /// A failed turn's line (UX page `.terr`): the alert, the word, Retry's outline and hover fill
 /// (warmed `#3A3735`, `#2B2A29`).
 pub const FAILED_ICON: u32 = 0xD9736A;

@@ -483,6 +483,26 @@ pub enum ToolMark {
     Waiting,
 }
 
+/// A tool's mark as the UX page writes it (`.tst`, text in the line's mono): `✓` green when done,
+/// `✗` red when it failed, `■` grey when it never finished, `…` grey while it waits for you; a
+/// 14 px wide box at type scale `k`, the glyph centred. A running tool has its ring instead
+/// ([`tool_row`]). Geist Mono has none of these glyphs: like the page, the text falls back to
+/// the system's monospace face.
+pub fn status_glyph(size: f32, k: f32, mark: ToolMark) -> Div {
+    let (glyph, c) = match mark {
+        ToolMark::Done => ("\u{2713}", TOOL_OK),
+        ToolMark::Failed => ("\u{2717}", TOOL_BAD),
+        ToolMark::Stopped => ("\u{25a0}", TEXT_HINT),
+        ToolMark::Waiting | ToolMark::Running => ("\u{2026}", TEXT_HINT),
+    };
+    mono(size, c)
+        .flex_none()
+        .w(u(TOOL_TAIL_MARK_W * k))
+        .flex()
+        .justify_center()
+        .child(glyph)
+}
+
 /// The ring of a running tool (UX page `.tspin`): a 9 px circle, its 1.5 px track in
 /// `TOOL_SPIN_TRACK` with a quarter in `ACCENT_TEXT` that turns. `k` scales it with the row.
 fn tool_spinner(k: f32, key: usize) -> AnyElement {
@@ -572,20 +592,12 @@ pub fn tool_row_warned(
     };
     // UX page `.trow` at 13 px: padded 5 / 8, 9 px gaps, 12 px times; other sizes scale it.
     let k = size / TOOL_ROW_TYPE;
-    let glyph = size * 0.95;
     let failed = mark == ToolMark::Failed;
     let mark: AnyElement = match mark {
         // The only moving part, and as small as it can be: while it shows, the window repaints
         // every frame (`motion::pulse`).
         ToolMark::Running => tool_spinner(k, key),
-        ToolMark::Done => icon(Icon::Check, u(glyph), color(TOOL_OK)).into_any_element(),
-        ToolMark::Failed => icon(Icon::X, u(glyph), color(TOOL_BAD)).into_any_element(),
-        ToolMark::Waiting => mono(size, TEXT_HINT).child("\u{2026}").into_any_element(),
-        ToolMark::Stopped => div()
-            .size(u(size * 0.5))
-            .rounded(u(1.))
-            .bg(color(TEXT_HINT))
-            .into_any_element(),
+        m => status_glyph(size, k, m).into_any_element(),
     };
     // A failed command's verb and target turn pink (UX page `.tcmd.failed .tk, .ta`).
     let (lead_c, rest_c) = if failed {
