@@ -583,6 +583,13 @@ impl ThreadWindow {
         !self.revealed.is_empty()
     }
 
+    /// Screen px per design px inside this window at its last draw (canvas zoom times the
+    /// window's own scale, each rem quantised as drawn).
+    #[cfg(test)]
+    pub(crate) fn drawn_scale(&self) -> f32 {
+        crate::canvas::paint::quantize_rem(16. * self.laid_out_zoom) / 16.
+    }
+
     /// Step the thread's mark to now: it works while this window's turn runs (or waits on the
     /// user) and comes back after. True while it moves, or while an empty thread's mark idles:
     /// the window then wants the next frame. With motion off it stays still.

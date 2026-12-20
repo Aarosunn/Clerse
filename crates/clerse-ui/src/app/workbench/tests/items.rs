@@ -713,7 +713,13 @@ fn only_j_and_k_mark_a_message_and_a_chats_reply_has_no_mark(cx: &mut TestAppCon
     let row = cx
         .debug_bounds(sel(format!("msg-{win}-{mine}")))
         .expect("the message is drawn");
-    assert_eq!(bar.size.width, px(3.));
+    // The page's 3 px bar, at the scale the window is drawn at (fit on open may zoom it); its
+    // edges snap to device pixels (half px in tests).
+    let k = wb.read_with(cx, |t, cx| t.windows[&win].read(cx).drawn_scale());
+    assert!(
+        (f32::from(bar.size.width) - 3. * k).abs() <= 0.5,
+        "{bar:?} at scale {k}"
+    );
     assert!(
         bar.left() > row.left() + px(40.),
         "beside the bubble: {bar:?} in {row:?}"
