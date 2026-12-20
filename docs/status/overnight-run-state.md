@@ -55,7 +55,8 @@ OWNER AWAKE AND STEERING since 11:46 (rebooted; no watchdog: this interactive se
 - Report drafted (docs/status/overnight-run-report.md, placeholders @SUITE@ @E2E@ @ROWSFAKE@ @ROWSREAL@ @C2@ @MAIN@ @NA@ @HEAD@ still to fill).
 - MERGED 00:38 ROWSREAL a9bbf57 (session Sonnet, main account, $4.66; 21 real runs against a brief limit of 10): final real pass run3/func/rows-real-final2: 118 PASS, 5 FAIL, 81 NA; 3 of the 5 pass alone (rows-real-19) -> 121 PASS, 2 FAIL (S4, S31: also fail on fake), 81 NA (about 40 need fixture replays). Earlier real FAILs were step cascades, not app bugs. Finding: "/" list with the real CLI's 125 commands takes ~15 s to draw on debug -> SLASH lane.
 - Ledger (conservative): main account $12.90 today, claude2 $9.50.
-- IN FLIGHT 00:40: ROWFIX (claude2 Sonnet, wt-1, final full fake pass), SLASH (Neon medium, wt-4, briefs/SLASH.md). Then fullsuite p12 if product code changed, fill report, PROGRESS.md, DONE.
+- MERGED 00:57 SLASH ca731ae (Neon medium): "/" list with 150 commands: release open 259 -> 77 ms, per key 80-104 -> 35-57 ms; debug open 7.7 s -> 0.5 s (only visible rows built, filter cached).
+- IN FLIGHT 00:58: ROWFIX (claude2 Sonnet, wt-1: 2 commits, second full fake pass running), fullsuite p12 (LANE=4, ca731ae). Then fill report, PROGRESS.md, DONE.
 - AFTER REVFIX merges: fullsuite p9; quick perf re-check not needed (no-trim numbers already measured: perf/after-notrim.*).
 - BLOCKED on real claude (claude2 back 22:42, or owner OK for main account): ROWSREAL (briefs/ROWSREAL.md, wt-2), break pass --real, real-run3.py 26.
 - STILL OWED after these: gate 1 (ROWS-A) and 5 (BREAK1); break pass on real (`live-break.sh <out> --real 30 --jobs=N`); copy ledger rows from lane worktrees into main (gate merges do it when committed there; rows-real writes to wt-2's file uncommitted: commit in wt-2 then gate 2); final review; report; PROGRESS.md; DONE.
