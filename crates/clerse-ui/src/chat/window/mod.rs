@@ -347,8 +347,6 @@ pub struct ThreadWindow {
     pub(super) suggest_ghost: Option<(crate::chat::slash::SuggestView, Option<std::time::Instant>)>,
     /// `composer_ui` as drawn this frame (with a closing `/` list kept in).
     pub(super) composer_drawn: Option<ComposerView>,
-    /// When this window was last jumped to (ms): a brick ring fades round it.
-    pub ring_at: Option<f64>,
     /// Incremented when a message is sent: the composer settles from 3 px low (UX `sent`).
     pub(super) send_recoil: u64,
     /// A change the page plays out before showing it (`hold`), and how many there were.
@@ -368,6 +366,8 @@ pub struct ThreadWindow {
     pub branch_from: Option<String>,
     /// The message lit for a moment after a branch point jumped to it.
     pub flash: Option<usize>,
+    /// Lit as a whole after a jump to it: (when, how long the page keeps its class).
+    lit: Option<(f64, u64)>,
     /// Streamed replies shown at the page's pace (`chat::reveal`), and what of each shows this
     /// frame.
     reveals: crate::chat::reveal::Reveals<ItemKey>,
@@ -569,7 +569,6 @@ impl ThreadWindow {
             clear_glide: 0,
             send_recoil: 0,
             suggest_ghost: None,
-            ring_at: None,
             composer_drawn: None,
             queue_slide: 0,
             hold: None,
@@ -580,6 +579,7 @@ impl ThreadWindow {
             can_close_chat: false,
             branch_from: None,
             flash: None,
+            lit: None,
             reveals: Default::default(),
             revealed: HashMap::new(),
             born: std::time::Instant::now(),

@@ -123,6 +123,21 @@ pub fn left_popup(
                 point(f32::from(b.origin.x), f32::from(b.origin.y) + j),
                 size(f32::from(b.size.width), f32::from(b.size.height) - 2. * j),
             );
+            // The drop shadow goes under everything and, painted here with the rem size in hand,
+            // zooms with the canvas (`BoxShadow` takes `Pixels` only).
+            let r = px(LEFT_POPUP_RADIUS * k);
+            window.paint_shadows(
+                Bounds::new(
+                    point(px(popup.origin.x), px(popup.origin.y)),
+                    size(px(popup.size.width), px(popup.size.height)),
+                ),
+                gpui::Corners {
+                    top_left: r,
+                    bottom_left: r,
+                    ..Default::default()
+                },
+                &popup_shadow(k),
+            );
             // Painted first, so the joins' hairline ends stay on top of it.
             let seam = left_popup_seam(popup, k);
             window.paint_quad(fill(
@@ -171,12 +186,6 @@ pub fn left_popup(
         .flex_col()
         .rounded_tl(u(LEFT_POPUP_RADIUS))
         .rounded_bl(u(LEFT_POPUP_RADIUS))
-        .shadow(vec![BoxShadow {
-            color: color_a(LEFT_POPUP_SHADOW_A),
-            offset: point(px(-10.), px(12.)),
-            blur_radius: px(18.),
-            spread_radius: px(0.),
-        }])
         // A press inside never reaches the canvas or the chat behind it (the room around the
         // panel, kept for joins and shadow, lets presses through).
         .occlude()
@@ -200,10 +209,24 @@ pub fn left_popup(
         .flex()
         .justify_end()
         .child(inner);
-    let clip = if closing {
+    let clip = wipe(clip, reveal.into(), closing, full);
+    div()
+        .flex()
+        .justify_end()
+        .w(u(full))
+        .child(clip)
+        .into_any_element()
+}
+
+/// The wipe of the popup's clip, `full` design px wide: it grows from the chat's edge on open
+/// (UX `libIn` / `spOpen`) and shrinks back into it on close (`libOut` / `spClose`, ease-in).
+/// The close runs under its own id: under the open's id gpui would find that animation already
+/// finished and draw the popup shut at once.
+fn wipe(clip: gpui::Div, reveal: ElementId, closing: bool, full: f32) -> AnyElement {
+    if closing {
         motion::animate_eased(
             clip,
-            reveal,
+            (reveal, "close"),
             motion::dur(LEFT_POPUP_CLOSE_MS),
             motion::ease_drawer_out,
             move |d, t| d.w(u(full * (1. - t))),
@@ -216,13 +239,18 @@ pub fn left_popup(
             motion::ease_lift,
             move |d, t| d.w(u(full * t)),
         )
-    };
-    div()
-        .flex()
-        .justify_end()
-        .w(u(full))
-        .child(clip)
-        .into_any_element()
+    }
+}
+
+/// The popup's drop shadow at canvas zoom `k` (`.vlib`, `.cside`, `.tpanel`:
+/// `drop-shadow(-10px 12px 18px rgba(0, 0, 0, .35))` in world px).
+pub fn popup_shadow(k: f32) -> [BoxShadow; 1] {
+    [BoxShadow {
+        color: color_a(LEFT_POPUP_SHADOW_A),
+        offset: point(px(-10. * k), px(12. * k)),
+        blur_radius: px(18. * k),
+        spread_radius: px(0.),
+    }]
 }
 
 /// Where a popup hangs while its chat is in full screen (`.tpanel.inside`, `posSide`): over the
@@ -233,9 +261,10 @@ pub const LEFT_POPUP_INSIDE_INSET: f32 = 14.;
 
 /// The left popup over its chat, for a chat in full screen: no room beside it, so it stands
 /// inside, a closed 2 px hairline round it, every corner 18 and no joins. `lit` = the lighter
-/// hairline; `max_h`, `body` and the open animation key `reveal` as in [`left_popup`].
+/// hairline; `closing`, `max_h`, `body` and the animation key `reveal` as in [`left_popup`].
 pub fn left_popup_inside(
     reveal: impl Into<ElementId>,
+    closing: bool,
     lit: bool,
     max_h: Option<f32>,
     pad: Pad,
@@ -254,12 +283,6 @@ pub fn left_popup_inside(
         .bg(color(LEFT_POPUP_BG))
         .border(u(POPOUT_LINE_W))
         .border_color(color(if lit { POPOUT_LINE_FOCUS } else { POPOUT_LINE }))
-        .shadow(vec![BoxShadow {
-            color: color_a(LEFT_POPUP_SHADOW_A),
-            offset: point(px(-10.), px(12.)),
-            blur_radius: px(18.),
-            spread_radius: px(0.),
-        }])
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
@@ -285,13 +308,7 @@ pub fn left_popup_inside(
         .justify_end()
         .min_h_0()
         .child(panel);
-    let clip = motion::animate_eased(
-        clip,
-        reveal,
-        motion::dur(LEFT_POPUP_OPEN_MS),
-        motion::ease_lift,
-        |d, t| d.w(u(LEFT_POPUP_W * t)),
-    );
+    let clip = wipe(clip, reveal.into(), closing, LEFT_POPUP_W);
     div()
         .flex()
         .justify_end()
@@ -390,6 +407,13 @@ mod tests {
             assert!(seam.origin.x < left_popup_outline(r, k).start.x);
             assert!((seam.origin.x + seam.size.width - right).abs() < 0.01);
         }
+    }
+
+    #[test]
+    fn the_shadow_scales_with_zoom() {
+        let [s] = popup_shadow(0.5);
+        assert_eq!(s.offset, point(px(-5.), px(6.)));
+        assert_eq!(s.blur_radius, px(9.));
     }
 
     #[test]
