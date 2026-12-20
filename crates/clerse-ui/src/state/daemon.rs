@@ -823,6 +823,7 @@ impl Model {
                 name,
                 input,
                 started_at,
+                text_offset,
             } => {
                 if let Some(n) = self.node_mut(node_id) {
                     n.content.tools.push(ToolCall {
@@ -830,6 +831,7 @@ impl Model {
                         name,
                         input,
                         started_at,
+                        text_offset,
                         ..Default::default()
                     });
                 }

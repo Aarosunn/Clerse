@@ -273,7 +273,7 @@ pub(super) fn thread_win(
                             names.join(", ")
                         ))]));
                     }
-                    blocks.extend(parsed(n.id, &n.content.text, false));
+                    blocks.extend(parsed(n.id, 0, &n.content.text, false));
                     // The shown version of a message with several carries its `‹ n/N ›` pill;
                     // "ran tools" when the reply under it (next in the chain) used a tool.
                     let ran_tools = shown_nodes.get(i + 1).is_some_and(|r| {
@@ -307,30 +307,31 @@ pub(super) fn thread_win(
             Role::Assistant => {
                 let streaming = n.status == NodeStatus::Streaming;
                 // M26: display-only reply edit; toggle back to original via `reply_show_orig`.
-                let shown_text = match n.content.display_text.as_deref() {
-                    Some(edit) if !edit.is_empty() && !ctx.ui.reply_show_orig.contains(&n.id) => {
-                        edit
-                    }
-                    _ => n.content.text.as_str(),
-                };
-                push(
-                    &mut items,
-                    Item::Assistant {
-                        blocks: parsed(n.id, shown_text, streaming),
-                        attachments: n
-                            .content
-                            .tools
-                            .iter()
-                            .filter_map(|t| attach_kind(&t.name))
-                            .map(|kind| Attachment {
-                                kind,
-                                opens: None,
-                                active: false,
-                            })
-                            .collect(),
-                        streaming,
-                    },
-                );
+                let edit = (n.content.display_text.as_deref())
+                    .filter(|e| !e.is_empty() && !ctx.ui.reply_show_orig.contains(&n.id));
+                let whole = n.content.hidden || ctx.ui.reply_editing == Some(n.id);
+                let instead = edit.or(whole.then_some(n.content.text.as_str()));
+                let pieces = reply_pieces(&n.content, instead);
+                // The margin icons of all its tools hang beside its first piece.
+                let mut attachments: Vec<Attachment> = (n.content.tools.iter())
+                    .filter_map(|t| attach_kind(&t.name))
+                    .map(|kind| Attachment {
+                        kind,
+                        opens: None,
+                        active: false,
+                    })
+                    .collect();
+                let last = pieces.len() - 1;
+                let said = (pieces.into_iter().enumerate())
+                    .map(|(k, (at, text))| {
+                        let it = Item::Assistant {
+                            blocks: parsed(n.id, k, text, streaming && k == last),
+                            attachments: std::mem::take(&mut attachments),
+                            streaming,
+                        };
+                        (at, it)
+                    })
+                    .collect();
                 let mine: Vec<&PermissionRequest> = model
                     .permissions
                     .iter()
@@ -338,8 +339,9 @@ pub(super) fn thread_win(
                     .collect();
                 let plan = plan.as_deref().filter(|_| plan_anchor == Some(n.id));
                 let pinned = plan.is_some() && viewer::plan_pinned(model, n.id);
-                for it in tool_items(
+                for it in reply_items(
                     n,
+                    said,
                     ctx.ui,
                     plan,
                     pinned,

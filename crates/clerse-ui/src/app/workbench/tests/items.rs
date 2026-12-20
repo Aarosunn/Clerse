@@ -68,6 +68,7 @@ fn a_margin_icon_opens_only_its_own_tools_view(cx: &mut TestAppContext) {
                 name: "Read".into(),
                 input: json!({"file_path": path}),
                 started_at: None,
+                text_offset: None,
             }),
         );
         incoming(
@@ -125,6 +126,7 @@ fn the_replys_action_row_does_not_sit_on_the_tool_line_under_it(cx: &mut TestApp
             name: "Bash".into(),
             input: json!({"command": "ls"}),
             started_at: None,
+            text_offset: None,
         }),
     );
     // Done: a streaming reply has no action row.
@@ -182,6 +184,7 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
                 name: name.into(),
                 input,
                 started_at: None,
+                text_offset: None,
             }),
         );
         incoming(
@@ -296,6 +299,7 @@ fn add_plan(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
             name: "TaskCreate".into(),
             input: json!({"subject": "b"}),
             started_at: None,
+            text_offset: None,
         })),
     );
     let task = |id: &str, status| clerse_protocol::PlanTask {
@@ -542,4 +546,54 @@ fn the_plan_card_pins_to_a_progress_view_and_its_note_shows_it(cx: &mut TestAppC
         ),
         "clicking Progress note while pinned opens the View: {calls:?}"
     );
+}
+
+/// A reply in pieces around a tool call: "edit" on any piece opens one editor with the whole text,
+/// and the saved edit is one piece.
+#[gpui::test]
+fn editing_a_reply_in_pieces_edits_the_whole_reply(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let n = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
+        n.status = clerse_protocol::NodeStatus::Done;
+        n.content.text = "First.\n\nDone.".into();
+        n.content.tools = vec![clerse_protocol::ToolCall {
+            id: "t0".into(),
+            name: "Bash".into(),
+            input: json!({"command": "ls"}),
+            result: Some("ok".into()),
+            text_offset: Some(6),
+            ..Default::default()
+        }];
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let of_reply = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let l = t.live_ref().unwrap();
+            let mut v: Vec<_> = (l.node_of_item.iter())
+                .filter(|(_, n)| **n == 2)
+                .map(|(k, _)| *k)
+                .collect();
+            v.sort();
+            v
+        })
+    };
+    let pieces = of_reply(cx);
+    assert_eq!(pieces.len(), 3, "words, the command, words");
+    wb.update_in(cx, |t, w, cx| t.edit_reply(pieces[0].0, pieces[0].1, w, cx));
+    cx.run_until_parked();
+    assert_eq!(of_reply(cx).len(), 2, "the command and the editor");
+    let text = wb.read_with(cx, |t, cx| {
+        let e = t.msg_edit.as_ref().expect("still open");
+        e.editor.read(cx).text().to_string()
+    });
+    assert_eq!(text, "First.\n\nDone.");
+    wb.update_in(cx, |t, w, cx| {
+        t.finish_msg_edit(clerse_theme::components::EditEnd::Cancel, w, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(of_reply(cx), pieces, "cancelled: in pieces again");
 }

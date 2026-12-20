@@ -869,6 +869,8 @@ impl AsideSink for BtwSink<'_> {
             name,
             input,
             started_at: Some(now_ms()),
+            // The answer kept is the CLI's final one, written after every call.
+            text_offset: Some(0),
             ..Default::default()
         });
     }

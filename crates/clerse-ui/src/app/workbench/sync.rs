@@ -103,6 +103,9 @@ impl Workbench {
         let t = std::time::Instant::now();
         // Fork heads live in the Model (persisted per project); UiState gets a copy per derive.
         l.ui.fork_heads = l.model.window_heads();
+        l.ui.reply_editing = (self.msg_edit.as_ref())
+            .filter(|e| e.mode() == clerse_theme::components::EditMode::ReplyEdit)
+            .map(|e| e.node());
         let d = derive(&l.model, &l.ui, unix_ms());
         l.ui.keep_homes(&d);
         // A tile came or went in the selected chat's section since the last derive (not the
@@ -308,7 +311,8 @@ impl Workbench {
                         _ => None,
                     });
                 items.and_then(|items| {
-                    (0..items.len()).find(|&i| {
+                    // A reply in pieces: its last, where its whole text goes while edited.
+                    (0..items.len()).rev().find(|&i| {
                         matches!(items[i], Item::User { .. } | Item::Assistant { .. })
                             && l.node_of_item.get(&(e.win(), i)) == Some(&e.node())
                     })
@@ -468,13 +472,17 @@ impl Workbench {
                                 let Some(n) = node_at.get(&nid).map(|&k| &l.model.nodes[k]) else {
                                     return Default::default();
                                 };
+                                // One "edited" mark per reply, after its last words.
+                                let goes_on = (i + 1..items.len())
+                                    .take_while(|&j| nodes[j] == nodes[i])
+                                    .any(|j| matches!(items[j], Item::Assistant { .. }));
                                 crate::chat::window::ReplyMeta {
                                     hidden: n.content.hidden,
-                                    edited: n
-                                        .content
-                                        .display_text
-                                        .as_deref()
-                                        .is_some_and(|s| !s.is_empty()),
+                                    edited: !goes_on
+                                        && n.content
+                                            .display_text
+                                            .as_deref()
+                                            .is_some_and(|s| !s.is_empty()),
                                     showing_original: l.ui.reply_show_orig.contains(&nid),
                                 }
                             })
