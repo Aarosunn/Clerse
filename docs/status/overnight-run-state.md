@@ -1,6 +1,6 @@
 # Overnight run 3 state (plan: docs/plans/overnight-run.md)
 
-status: RUNNING
+status: DONE
 phase: 4 (optimise) in progress; 2 and 3 done; 5 ran once (24/24), re-run after OPT; 6 open
 session: de4f86aa-4d48-4241-91ee-e067307e7965 (target-port-run/run3/session-id)
 rollback tag: pre-overnight-run = 05d3e59 (set 02:17)
@@ -56,7 +56,9 @@ OWNER AWAKE AND STEERING since 11:46 (rebooted; no watchdog: this interactive se
 - MERGED 00:38 ROWSREAL a9bbf57 (session Sonnet, main account, $4.66; 21 real runs against a brief limit of 10): final real pass run3/func/rows-real-final2: 118 PASS, 5 FAIL, 81 NA; 3 of the 5 pass alone (rows-real-19) -> 121 PASS, 2 FAIL (S4, S31: also fail on fake), 81 NA (about 40 need fixture replays). Earlier real FAILs were step cascades, not app bugs. Finding: "/" list with the real CLI's 125 commands takes ~15 s to draw on debug -> SLASH lane.
 - Ledger (conservative): main account $12.90 today, claude2 $9.50.
 - MERGED 00:57 SLASH ca731ae (Neon medium): "/" list with 150 commands: release open 259 -> 77 ms, per key 80-104 -> 35-57 ms; debug open 7.7 s -> 0.5 s (only visible rows built, filter cached).
-- IN FLIGHT 00:58: ROWFIX (claude2 Sonnet, wt-1: 2 commits, second full fake pass running), fullsuite p12 (LANE=4, ca731ae). Then fill report, PROGRESS.md, DONE.
+- p12 suite on ca731ae: ALL GREEN (fmt, clippy, nextest 1678 passed / 13 skipped, doc, E2E_OK). Scripts-only merges after it (ROWSREAL was before; ROWFIX ed0d1f6).
+- CLOSED 01:35 (2026-12-20). ROWFIX (claude2 Sonnet, wt-1) was still on its second full fake pass; its 4 committed step fixes are merged (ed0d1f6); its first full pass: 156 PASS, 7 FAIL, 41 NA (run3/func/rows-fake-final). Its later commits, if any, stay on branch run3-1 for the owner / next session to merge. Open: S4, S31, V7 Esc-restore rows (app or step not settled).
+- Report: docs/status/overnight-run-report.md. Run record: docs/status/PROGRESS.md. Watchdog timer: off since the 11:15 reboot. Nothing pushed.
 - AFTER REVFIX merges: fullsuite p9; quick perf re-check not needed (no-trim numbers already measured: perf/after-notrim.*).
 - BLOCKED on real claude (claude2 back 22:42, or owner OK for main account): ROWSREAL (briefs/ROWSREAL.md, wt-2), break pass --real, real-run3.py 26.
 - STILL OWED after these: gate 1 (ROWS-A) and 5 (BREAK1); break pass on real (`live-break.sh <out> --real 30 --jobs=N`); copy ledger rows from lane worktrees into main (gate merges do it when committed there; rows-real writes to wt-2's file uncommitted: commit in wt-2 then gate 2); final review; report; PROGRESS.md; DONE.

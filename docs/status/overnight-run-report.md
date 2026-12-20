@@ -45,7 +45,7 @@ All through the real window, headless, each session with a 10 s memory / crash s
 | End-to-end script, fake Claude (`scripts/e2e-fake.sh`, 97 checks) | green on `ca731ae` (56 shots) |
 | End-to-end script, real Claude (`scripts/live-e2e-real.sh`) | green twice (`run3/func/e2e-real-2`, `-3`) |
 | 26 daemon scenarios, real Claude (`scripts/real-run3.py`) | 26 / 26 PASS on the final build (`run3/real/results-final.md`, `s26.log`) |
-| Row-by-row, fake Claude (`scripts/live-rows.sh`, 204 parity rows) | @ROWSFAKE@ |
+| Row-by-row, fake Claude (`scripts/live-rows.sh`, 204 parity rows) | 156 PASS, 7 FAIL, 41 not automatable headless (`run3/func/rows-fake-final`). The 7: S4, S31, V7 (Esc does not restore a Hub / Settings / Views screen: app or step, not settled), C15, C16, C37 (two-chat canvas rows: step positions), S2, S24 (pass alone, fail in the long session). A recheck lane was still on these when the run closed |
 | Row-by-row, real Claude | 121 PASS, 2 FAIL (S4, S31: a Hub / Settings screen not restored by Esc; same on fake), 81 not automatable on real (about 40 need canned replies) (`run3/func/rows-real-final2`, `rows-real-19`) |
 | Break-it, real Claude, release build (`scripts/live-break.sh`, 18 cases, 4 sessions x 27 min) | 16 cases PASS every round; 0 crashes, 0 hung turns, 0 lost messages, 0 leftover `claude` processes. `stop_midstream` and `fold_streaming` failed for harness reasons (session process cap used up; fake and real sessions mixed in one chat) and pass on fake Claude |
 | Heavy content on release (400-turn thread, zoom / resize / fold while streaming) | a frame within 1.1 s of input in 12 of 12 runs (debug builds lag badly: 16-48 s) |
@@ -119,6 +119,6 @@ Check in order:
 
 - A real display: everything visual ran in headless sway (frame tearing with the Intel-only driver was seen there only).
 - A long human session: the longest automated sessions were 27 to 57 minutes.
-- @NA@ parity rows cannot be driven headless (animation timings, system file picker, OS drag and drop, wheel scrolling): they rest on unit tests and the contact sheet.
+- 41 parity rows cannot be driven headless (animation timings, system file picker, OS drag and drop, wheel scrolling): they rest on unit tests and the contact sheet.
 - The contact sheet was not regenerated after the afternoon's fixes (reply order, hover spacing, zoom steps move a few states by some pixels).
 - gpui 0.2.2 panics if the compositor sends key modifiers before a keymap (seen twice, only when the test harness relaunched the app).

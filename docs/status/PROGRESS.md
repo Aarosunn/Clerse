@@ -392,4 +392,4 @@ Plan `docs/plans/overnight-run.md`; state log `docs/status/overnight-run-state.m
   icon column beside a reply (not on the page); `/pl` + Enter prefers a skill over `/plan`; section stops at the window
   edge; integrated-GPU default unverified on a real display; frame-time target missed. Not checked: a real display, a
   human session, sessions longer than an hour, 41 rows that cannot be driven headless; the contact sheet was not
-  regenerated after the afternoon's fixes; two rows (S4, S31: Esc does not restore a Hub / Settings screen) still fail.
+  regenerated after the afternoon's fixes; the last fake row pass has 7 failing rows (S4, S31, V7: Esc does not restore a Hub / Settings / Views screen, app or step not settled; C15, C16, C37, S2, S24: step or session-order issues), 156 pass.
