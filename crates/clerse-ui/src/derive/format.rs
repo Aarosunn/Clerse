@@ -123,6 +123,36 @@ fn parse_tokens(s: &str) -> Option<f32> {
     }
 }
 
+/// The name the composer shows for a model, as the page spells it ("Sonnet 5.5"), from whatever the
+/// daemon or the settings hold: a picker alias ("sonnet"), or a claude id ("claude-sonnet-5-5",
+/// "claude-opus-4-1-20250805", "claude-sonnet-4-6[1m]"). An alias gets its picker row's name; an id
+/// gets its family and its own version. Anything else ("default", a name this app does not know)
+/// is shown as it is.
+pub fn model_display(raw: &str) -> String {
+    use crate::app::ui_state::{MODEL_ALIASES, MODELS};
+    let lower = raw.trim().to_ascii_lowercase();
+    let id = lower.split('[').next().unwrap_or("");
+    let parts: Vec<&str> = id
+        .split(['-', ' ', '.'])
+        .filter(|p| !p.is_empty())
+        .collect();
+    let Some(family) = MODEL_ALIASES.iter().position(|a| parts.contains(a)) else {
+        return raw.trim().to_string();
+    };
+    // Version digits: short numbers only (a date like 20250805 is not one), the first two.
+    let digits: Vec<&str> = parts
+        .iter()
+        .copied()
+        .filter(|p| p.len() <= 2 && p.bytes().all(|b| b.is_ascii_digit()))
+        .take(2)
+        .collect();
+    if digits.is_empty() {
+        return MODELS[family].to_string();
+    }
+    let name = MODELS[family].split(' ').next().unwrap_or(MODELS[family]);
+    format!("{name} {}", digits.join("."))
+}
+
 /// A context window: "1M", "200k".
 pub(super) fn format_window(t: u64) -> String {
     if t >= 1_000_000 {
@@ -192,6 +222,32 @@ pub(super) fn crumb(text: &str, mono: bool, current: bool) -> Crumb {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_model_shows_the_pages_display_name_not_its_id() {
+        assert_eq!(model_display("claude-sonnet-5-5"), "Sonnet 5.5");
+        assert_eq!(model_display("claude-opus-5-5"), "Opus 5.5");
+        assert_eq!(model_display("claude-fable-5-2"), "Fable 5.2");
+        assert_eq!(
+            model_display("sonnet"),
+            "Sonnet 5.5",
+            "an alias is the picker's row"
+        );
+        assert_eq!(model_display("haiku"), "Haiku 5.5");
+        assert_eq!(
+            model_display("Opus 5.5"),
+            "Opus 5.5",
+            "a display name stays"
+        );
+        assert_eq!(model_display("claude-sonnet-4-6[1m]"), "Sonnet 4.6");
+        assert_eq!(
+            model_display("claude-opus-4-1-20250805"),
+            "Opus 4.1",
+            "a date is no version"
+        );
+        assert_eq!(model_display("claude-3-5-haiku-20241022"), "Haiku 3.5");
+        assert_eq!(model_display("default"), "default", "unknown words stay");
+    }
 
     #[test]
     fn context_rows_warns_at_75_percent() {

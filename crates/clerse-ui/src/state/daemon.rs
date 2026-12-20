@@ -359,6 +359,7 @@ impl Model {
         match call {
             Call::ProjectList { .. } => {
                 self.projects = parse(value).unwrap_or_default();
+                self.loaded = true;
                 let keep = self
                     .project
                     .filter(|id| self.projects.iter().any(|p| p.id == *id));

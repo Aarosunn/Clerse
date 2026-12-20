@@ -470,7 +470,9 @@ pub(super) fn thread_win(
             context_tokens: tokens.map(format_tokens).unwrap_or_default(),
             context_fill: tokens.map_or(0., |t| (t as f64 / window).min(1.) as f32),
             context_rows: context_rows(snapshot, tokens, linked),
-            model: model.model_label().unwrap_or_else(|| "default".into()),
+            model: model
+                .model_label()
+                .map_or_else(|| "default".into(), |m| model_display(&m)),
         }
     };
     Win {

@@ -270,7 +270,7 @@ impl Live {
 }
 
 /// The launch splash: the mark plays once per app launch over the whole window, holds a moment,
-/// waits for the first connection, then fades out (artifact `wsplash`). A press or a key skips
+/// waits for the first project list, then fades out (artifact `wsplash`). A press or a key skips
 /// it. A reconnect never brings it back (it is dropped once `Gone`). The view only draws the
 /// phase. Time comes from the caller (gpui's executor clock, which tests drive).
 pub struct Splash {
@@ -287,9 +287,9 @@ pub struct Splash {
 pub enum SplashPhase {
     /// The launch animation is playing (or the settled mark holds after it).
     Launch,
-    /// Played, but the daemon has not answered yet: the mark hovers, its eye turning.
+    /// Played, but the daemon has not sent the project list yet: the mark hovers, its eye turning.
     Waiting,
-    /// Played and connected, or skipped: fading out.
+    /// Played and loaded, or skipped: fading out.
     Leaving,
     /// Faded out: drop it.
     Gone,
@@ -328,14 +328,14 @@ impl Splash {
     }
 
     /// The phase at `now`. Leaving starts the first time it is asked after the launch has played
-    /// with the daemon connected (or at a skip), and then runs to `Gone` whatever the connection
+    /// with the project list in (or at a skip), and then runs to `Gone` whatever the connection
     /// does.
-    pub fn phase(&mut self, now: Instant, connected: bool) -> SplashPhase {
+    pub fn phase(&mut self, now: Instant, loaded: bool) -> SplashPhase {
         let leaving = match self.leaving {
             _ if self.frozen.is_some() => return SplashPhase::Launch,
             Some(t) => t,
             None if now < self.started + self.launch => return SplashPhase::Launch,
-            None if !connected => return SplashPhase::Waiting,
+            None if !loaded => return SplashPhase::Waiting,
             None => *self.leaving.insert(now),
         };
         if now < leaving + self.out {
@@ -709,21 +709,17 @@ mod tests {
     }
 
     #[test]
-    fn splash_plays_waits_for_the_daemon_then_leaves_for_good() {
+    fn splash_plays_waits_for_the_project_list_then_leaves_for_good() {
         use SplashPhase::*;
         let t0 = Instant::now();
         let ms = Duration::from_millis;
         let mut s = Splash::with_durations(t0, ms(1000), ms(200));
-        assert_eq!(
-            s.phase(t0 + ms(500), true),
-            Launch,
-            "plays even if connected"
-        );
+        assert_eq!(s.phase(t0 + ms(500), true), Launch, "plays even if loaded");
         assert_eq!(s.phase(t0 + ms(1500), false), Waiting);
         assert_eq!(
             s.phase(t0 + ms(3000), true),
             Leaving,
-            "fade starts when it connects"
+            "fade starts when the project list is in"
         );
         assert_eq!(
             s.phase(t0 + ms(3100), false),
@@ -734,7 +730,7 @@ mod tests {
     }
 
     /// C28 (artifact `wsplash`): the launch holds its settled mark 0.5 s before leaving, and a
-    /// press or key skips the splash, connected or not, once it has been up 50 ms.
+    /// press or key skips the splash, loaded or not, once it has been up 50 ms.
     #[test]
     fn splash_holds_after_the_launch_and_a_press_skips_it() {
         use SplashPhase::*;

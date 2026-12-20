@@ -164,6 +164,22 @@ fn failed_send_restores_prompt_only_into_an_empty_input() {
     assert!(m.status_is_error());
 }
 
+/// The launch splash ("Connecting to the daemon") waits for the first project list, not for the
+/// socket: a daemon that has connected but not answered yet is still being waited for.
+#[test]
+fn loaded_means_the_first_project_list_is_in_not_that_the_socket_is_up() {
+    let mut m = Model::new("/");
+    assert!(!m.loaded);
+    m.on_connected();
+    assert!(m.connected && !m.loaded, "connected is not loaded");
+    m.on_response(&Call::ProjectList {}, Err(rpc(ErrorCode::Internal)));
+    assert!(!m.loaded, "an error is not the list");
+    m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
+    assert!(m.loaded);
+    m.on_disconnected("gone");
+    assert!(m.loaded, "a reconnect never brings the splash back");
+}
+
 #[test]
 fn disconnect_returns_queued_prompt_and_it_never_auto_sends() {
     let mut m = Model::new("/");
