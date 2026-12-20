@@ -65,3 +65,5 @@ date,test,model,total_cost_usd
 2026-12-19T23:17:16,live-rows (main, run dir rows-real-final),haiku,1.598726
 2026-12-19T23:22:31,live-rows (main, run dir rows-real-17),haiku,0.511258
 2026-12-19T23:38:18,live-rows (main, run dir rows-real-18),haiku,0.041230
+2026-12-20T00:31:33,live-rows (main, run dir rows-real-final2),haiku,1.090659
+2026-12-20T00:35:33,live-rows (main, run dir rows-real-19),haiku,0.015030

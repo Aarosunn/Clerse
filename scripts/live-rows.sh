@@ -521,6 +521,7 @@ s_V13() { # o on the cursor's reply opens its tool row as a View
   local n
   # the cursor is on the last reply; the fake's replies all carry a Write row, a real reply only when asked for one
   if [ -n "$real" ]; then
+    pc 370 705 0.6 # the chat's composer in the layout the branch rows leave (Return alone opened the title editor)
     prompt "Use the Write tool to create v13.txt containing the word view, then say done." || return 1
     until_ok 20 pending_is 1 || { fail "no card for the turn that makes the tool row"; return 1; }
     turn_done || return 1
