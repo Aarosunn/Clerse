@@ -27,3 +27,21 @@ date,test,model,total_cost_usd
 2026-12-19T09:57:49,run3 real (claude2): persistence (19 21: resume after daemon restart + canvas layout roundtrip),haiku,0.003442
 2026-12-19T09:57:49,run3 real (claude2): errors (20: turn.cancel + moved folder + attachment limit; 1 cancelled process cap charged),haiku,0.500000
 2026-12-19T09:57:49,run3 real (claude2): telemetry + attachments (22 24: context.usage + usage.cost + text and PNG attachments),haiku,0.004237
+2026-12-19T18:17:08,live-e2e-real (e2e-fake.sh flow, exit 127) (claude2, run dir e2e-real),haiku,0.000000
+2026-12-19T18:17:25,live-e2e-real (e2e-fake.sh flow, exit 127) (claude2, run dir e2e-real),haiku,0.000000
+2026-12-19T18:19:16,live-e2e-real (e2e-fake.sh flow, exit 1) (claude2, run dir e2e-real),haiku,0.000000
+2026-12-19T18:23:47,live-e2e-real (e2e-fake.sh flow, exit 1) (claude2, run dir e2e-real),haiku,0.004951
+2026-12-19T18:33:34,live-e2e-real (e2e-fake.sh flow, exit 0) (claude2, run dir e2e-real-2),haiku,0.014980
+2026-12-19T18:47:36,live-e2e-real (e2e-fake.sh flow, exit 0) (claude2, run dir e2e-real-3),haiku,0.014784
+2026-12-19T19:21:00,run3 REAL2 final (claude2): core (1: send + stream),haiku,0.003612
+2026-12-19T19:21:00,run3 REAL2 final (claude2): permissions (2-6: allow once / allow always + remove / deny / deny reason / 10s timeout),haiku,0.022699
+2026-12-19T19:21:00,run3 REAL2 final (claude2): modes (7-9: plan / auto / bypass),haiku,0.143050
+2026-12-19T19:21:00,run3 REAL2 final (claude2): branching (10-12: branch + turn / retry + edit + promote / dock + undock),haiku,0.010245
+2026-12-19T19:21:00,run3 REAL2 final (claude2): chat features (13-14 16 23: reply.update / btw aside + branch / chat.clear / chat.describe + auto-title),haiku,0.017841
+2026-12-19T19:21:00,run3 REAL2 final (claude2): views (15: view.create + linked view + view.update),haiku,0.003136
+2026-12-19T19:21:00,run3 REAL2 final (claude2): model + effort switch (17: haiku -> sonnet -> haiku),haiku+sonnet,0.116268
+2026-12-19T19:21:00,run3 REAL2 final (claude2): subagents (18: Agent tool + subagent.list; parked process killed after turn cap charged),haiku,0.500000
+2026-12-19T19:21:00,run3 REAL2 final (claude2): persistence (19 21 26: resume after restart + canvas layout + crash recovery attempt 1 timeout cap),haiku,0.503375
+2026-12-19T19:21:00,run3 REAL2 final (claude2): errors (20: turn.cancel + moved folder + attachment limit; 1 cancelled process cap charged),haiku,0.500000
+2026-12-19T19:21:00,run3 REAL2 final (claude2): telemetry + attachments (22 24: context.usage + usage.cost + text and PNG attachments),haiku,0.004222
+2026-12-19T19:21:00,run3 REAL2 final (claude2): ordering (25: tool_call text_offset before/after text),haiku,0.003910

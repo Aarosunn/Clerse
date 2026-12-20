@@ -740,7 +740,7 @@ mod list;
 mod note;
 mod strip;
 pub use about::{ABOUT_CONTEXT, about_field};
-pub use actions::{HoverHold, branch_message_field, message_field};
+pub use actions::{HoverHold, HoverPart, branch_message_field, message_field};
 
 #[cfg(test)]
 mod tests;

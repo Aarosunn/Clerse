@@ -33,6 +33,9 @@ pub enum Event {
         input: Value,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         started_at: Option<i64>,
+        /// The call's [`ToolCall::text_offset`](crate::ToolCall).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text_offset: Option<u32>,
     },
     ToolResult {
         node_id: NodeId,
@@ -81,9 +84,9 @@ pub enum Event {
     AsideUpdated {
         aside: Aside,
     },
-    /// A workspace changed (`project.update`, or a collection it was in was deleted or restored).
-    /// Sent to every connection, like permission events, because every window lists all
-    /// workspaces.
+    /// A workspace was added (`project.add` of a new folder) or changed (`project.update`, a
+    /// restore, or a collection it was in was deleted or restored). Sent to every connection,
+    /// subscribed or not, because every window lists all workspaces.
     ProjectUpdated {
         project: Project,
     },

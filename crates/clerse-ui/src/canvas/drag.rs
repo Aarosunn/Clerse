@@ -225,11 +225,10 @@ pub fn keep_reachable(at: (f32, f32), w: f32, view: Rect) -> (f32, f32) {
 }
 
 /// Whether window `w` moves something by its head: a chat its section, a free branch itself. Not
-/// the empty project's "New chat", which has no node to save a place for, nor a folded window,
-/// which is a tab (a click unparks it). A chat in full screen is refused where the press arrives
+/// a folded window, which is a tab (a click unparks it). A chat in full screen is refused where the press arrives
 /// (`Workbench::start_hold`): full screen is the workbench's, not the window's.
 pub fn movable(w: &Win) -> bool {
-    w.kind == WinKind::Thread && w.id != crate::derive::EMPTY_WIN && !w.folded
+    w.kind == WinKind::Thread && !w.folded
 }
 
 /// `ghost`, the blob a drag carries, 12 px right of and below the pointer at `at`.
@@ -276,7 +275,8 @@ pub fn arrange(
     model.arrange(&drawn, &new, Some(label))
 }
 
-/// [`arrange`] on the live model, sent.
+/// [`arrange`] on the live model, sent. The empty workspace's "New chat" has no node to save a
+/// place under: its box stays in the UI, without an undo step.
 fn arrange_live(
     l: &mut Live,
     was: &SectionLayout,
@@ -284,9 +284,15 @@ fn arrange_live(
     mover: Mover,
     label: &str,
 ) {
+    l.dirty = true;
+    if changed.root == crate::derive::NO_CHAT {
+        if let Some(project) = l.model.project {
+            l.ui.new_chat_boxes.insert(project, changed);
+        }
+        return;
+    }
     let calls = arrange(&mut l.model, &l.sections, was, changed, mover, label);
     l.send_all(calls);
-    l.dirty = true;
 }
 
 impl Workbench {
@@ -401,16 +407,13 @@ impl Workbench {
     }
 
     fn hold_section(&mut self, pressed: Drawn, grip: Grip, from: Point<Pixels>) {
-        // The empty project's "New chat" has no node to save a place for.
-        if pressed.layout.root != crate::derive::NO_CHAT {
-            self.win_hold = Some(Hold::Section(Box::new(SectionHold {
-                grip,
-                pressed,
-                from,
-                heading: Heading::default(),
-                moved: false,
-            })));
-        }
+        self.win_hold = Some(Hold::Section(Box::new(SectionHold {
+            grip,
+            pressed,
+            from,
+            heading: Heading::default(),
+            moved: false,
+        })));
     }
 
     /// A left press on section `id`'s title, an edge or a gutter: the drag starts. A double-click
@@ -456,11 +459,8 @@ impl Workbench {
 
     /// The dash in section `s`'s tab row: the section folds to its tab, or unfolds, in one undo
     /// step (UX page `foldSect`); it is stored with the layout, so it comes back after a restart.
-    fn fold_section(&mut self, s: Drawn, cx: &mut Context<Self>) {
+    pub(crate) fn fold_section(&mut self, s: Drawn, cx: &mut Context<Self>) {
         self.cancel_hold();
-        if s.layout.root == crate::derive::NO_CHAT {
-            return;
-        }
         let Some(l) = self.live_mut() else {
             return;
         };
@@ -491,9 +491,6 @@ impl Workbench {
     /// Section `s` back at its first layout where it stands, in one undo step.
     fn reset_section(&mut self, s: Drawn, cx: &mut Context<Self>) {
         self.cancel_hold();
-        if s.layout.root == crate::derive::NO_CHAT {
-            return;
-        }
         let Some(l) = self.live_mut() else {
             return;
         };

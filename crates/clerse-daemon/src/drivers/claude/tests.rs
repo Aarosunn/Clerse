@@ -145,8 +145,8 @@ fn per_turn_cost_subtracts_the_source_sessions_total() {
     // multiturn.ndjson: two turns in ONE live session, so the totals are cumulative.
     let totals = costs(&fixture("multiturn"));
     assert_eq!(totals.len(), 2);
-    let first = per_turn_cost(Some(totals[0]), 0.0).unwrap();
-    let second = per_turn_cost(Some(totals[1]), totals[0]).unwrap();
+    let first = per_turn_cost(None, Some(totals[0]), 0.0).unwrap();
+    let second = per_turn_cost(None, Some(totals[1]), totals[0]).unwrap();
     assert_eq!(first, totals[0]);
     assert!((second - (totals[1] - totals[0])).abs() < 1e-12 && second > 0.0 && second < first);
     assert!(
@@ -158,12 +158,51 @@ fn per_turn_cost_subtracts_the_source_sessions_total() {
     // here is invented (the fixture does not record its source): the fix is just the subtraction.
     let resumed = costs(&fixture("resume"))[0];
     let base = 0.005;
-    let turn = per_turn_cost(Some(resumed), base).unwrap();
+    let turn = per_turn_cost(None, Some(resumed), base).unwrap();
     assert!(turn > 0.0 && turn < resumed);
     assert!((turn + base - resumed).abs() < 1e-12);
 
-    assert_eq!(per_turn_cost(None, 1.0), None);
-    assert_eq!(per_turn_cost(Some(1.0), 2.0), Some(0.0), "never negative");
+    assert_eq!(per_turn_cost(None, None, 1.0), None);
+    assert_eq!(
+        per_turn_cost(None, Some(1.0), 2.0),
+        Some(0.0),
+        "never negative"
+    );
+}
+
+/// Each recorded `result`'s own cost for its turn.
+fn turn_costs(events: &[CliEvent]) -> Vec<Option<f64>> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            CliEvent::Result {
+                cost_usd,
+                turn_cost_usd,
+                ..
+            } => Some(per_turn_cost(*turn_cost_usd, *cost_usd, f64::MAX)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_turns_cost_is_the_clis_figure_whether_or_not_the_total_is_inherited() {
+    // A base of `f64::MAX` would clamp the subtraction to 0: the reported figure is what counts.
+    let micros_of = |name| -> Vec<i64> {
+        turn_costs(&fixture(name))
+            .into_iter()
+            .map(|c| micros(c.unwrap()))
+            .collect()
+    };
+    // Resumed sessions whose totals (7041, 5206) include their source's.
+    assert_eq!(micros_of("resume"), [1051]);
+    assert_eq!(micros_of("session_resumed"), [816]);
+    // Two turns of one live process: the second total is 6308.
+    assert_eq!(micros_of("multiturn"), [5261, 1047]);
+    // A btw forked from a live chat: its total starts again, below the chat's.
+    assert_eq!(micros_of("tasks_btw"), [3601]);
+    // The subagent's own spend is part of the turn's: the figure is the whole total.
+    assert_eq!(micros_of("subagent"), [11148]);
 }
 
 #[test]
@@ -443,7 +482,10 @@ fn a_resumed_fork_remembers_and_a_fresh_session_does_not() {
     let source = costs(&fixture("session_clear"))[0];
     let total = costs(&resumed)[0];
     assert_eq!((micros(source), micros(total)), (4390, 5206));
-    assert_eq!(micros(per_turn_cost(Some(total), source).unwrap()), 816);
+    assert_eq!(
+        micros(per_turn_cost(None, Some(total), source).unwrap()),
+        816
+    );
     // A btw forked from a live chat (its process parked, ADR 0009) does not: tasks_btw's total
     // 0.00360085 is below tasks_chat's 0.00691687, so it is the btw's own turn only.
     let chat = costs(&fixture("tasks_chat"))[0];

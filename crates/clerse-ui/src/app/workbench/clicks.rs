@@ -432,6 +432,17 @@ impl Workbench {
         {
             return cx.notify();
         }
+        // The empty workspace's "New chat" is no thread to park: it folds where it stands.
+        if let Toggle::Park(win) = &what
+            && (*win).or(selected) == Some(crate::derive::EMPTY_WIN)
+            && let Some(s) = self.live_ref().and_then(|l| {
+                (l.sections.iter())
+                    .find(|s| s.layout.root == crate::derive::NO_CHAT)
+                    .cloned()
+            })
+        {
+            return self.fold_section(s, cx);
+        }
         // In a section a branch folds onto its message's version switcher (M52).
         if let Toggle::Park(win) = &what
             && let Some(w) = (*win).or(selected)

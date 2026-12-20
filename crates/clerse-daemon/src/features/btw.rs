@@ -712,6 +712,7 @@ async fn run_aside_attempt(
                             text,
                             is_error,
                             cost_usd,
+                            turn_cost_usd,
                             usage,
                             api_status,
                             model,
@@ -743,7 +744,7 @@ async fn run_aside_attempt(
                             };
                             sink.on_denials(denials);
                             result_session_cost_usd = cost_usd;
-                            result_cost_usd = per_turn_cost(cost_usd, cost_base);
+                            result_cost_usd = per_turn_cost(turn_cost_usd, cost_usd, cost_base);
                             result_usage = clerse_protocol::TurnUsage::from_cli_usage(&usage);
                             result_api_status = api_status.filter(|_| is_error);
                             outcome = Some((
@@ -868,6 +869,8 @@ impl AsideSink for BtwSink<'_> {
             name,
             input,
             started_at: Some(now_ms()),
+            // The answer kept is the CLI's final one, written after every call.
+            text_offset: Some(0),
             ..Default::default()
         });
     }

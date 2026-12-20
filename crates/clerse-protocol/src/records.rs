@@ -144,7 +144,8 @@ pub struct Node {
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct NodeContent {
-    /// Prompt (user node) or all assistant text of the turn (assistant node).
+    /// Prompt (user node) or all assistant text of the turn (assistant node). Where a tool call
+    /// fell in it is [`ToolCall::text_offset`].
     #[serde(default)]
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -708,6 +709,12 @@ pub struct ToolCall {
     /// other tools, a new file, a failed edit, and a patch too large to keep.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub patch: Vec<PatchHunk>,
+    /// Where the call falls in the reply: the length of `NodeContent.text` in UTF-8 bytes when the
+    /// `tool_use` arrived. The text before it was written before the call, the rest after. Calls
+    /// are stored in the order they arrived, so it never goes down along `NodeContent.tools`.
+    /// `None` on rows older than the field: the order is unknown and clients draw the text first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_offset: Option<u32>,
 }
 
 /// One hunk of an edit.

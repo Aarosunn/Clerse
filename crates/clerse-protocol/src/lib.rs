@@ -284,6 +284,31 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_calls_place_in_the_text_is_optional_and_omitted_when_unknown() {
+        let old: ToolCall = serde_json::from_str(r#"{"id":"t","name":"X","input":{}}"#).unwrap();
+        assert_eq!(old.text_offset, None);
+        let v = serde_json::to_value(&old).unwrap();
+        assert!(v.get("text_offset").is_none());
+        let first = ToolCall {
+            text_offset: Some(0),
+            ..Default::default()
+        };
+        // 0 (before any text) is not "unknown": it stays on the wire.
+        assert_eq!(serde_json::to_value(&first).unwrap()["text_offset"], 0);
+        let ev: Event = serde_json::from_str(
+            r#"{"event":"tool_use","node_id":1,"id":"t","name":"X","input":{}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            ev,
+            Event::ToolUse {
+                text_offset: None,
+                ..
+            }
+        ));
+    }
+
+    #[test]
     fn end_reason_unknown_values_do_not_break_a_node() {
         let c: NodeContent = serde_json::from_str(r#"{"end":"some_future_reason"}"#).unwrap();
         assert_eq!(c.end, Some(EndReason::Unknown));

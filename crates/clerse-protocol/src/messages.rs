@@ -115,8 +115,8 @@ pub enum Call {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         display_text: Option<String>,
     },
-    /// → `Project`. Adding an existing path returns the existing project (an archived one is
-    /// restored to active, with `project_updated`). `collection_id` puts a new workspace in that
+    /// → `Project`. A new one emits `project_updated`. Adding an existing path returns the
+    /// existing project (an archived one is restored to active, with `project_updated`). `collection_id` puts a new workspace in that
     /// collection (default: the Inbox; `not_found` when it is unknown or deleted); for an
     /// existing path it is ignored, so the Hub's New never moves a canvas.
     #[serde(rename = "project.add")]

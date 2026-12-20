@@ -436,6 +436,7 @@ fn tool_events_attach_to_the_node() {
         name: "Write".into(),
         input: json!({}),
         started_at: None,
+        text_offset: None,
     });
     m.apply(Event::ToolResult {
         patch: vec![],
