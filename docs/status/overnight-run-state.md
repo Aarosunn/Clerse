@@ -217,3 +217,10 @@ lanes free (delete target-port-run/target-N only when lane N is merged and idle;
   Running: VERIFY1 (c2, wt-1), REGR (session Sonnet, wt-4), fullsuite p13 (LANE=2; e2e may fail on stale steps until REGR
   lands), perfrun owner1 (LANE=3, true release; result run3/perf/owner1.{json,txt}; compare with perf/final.txt).
   Then: gate 1, gate 4, fullsuite again, update report + PROGRESS.md, clear target-port-run/target-* not in use.
+- 07:00 fullsuite p13 on 04e3e36: fmt, clippy, nextest 1739 passed / 13 skipped, doc OK; e2e FAIL at a stale step (mode pill
+  click position) -> REGR fixes steps. perfrun owner1 (04e3e36, true release, median of 3): UI RSS 46.7 / 50.7 / 61.3 / 50.0
+  / 45.3 MB (idle / long-chat / tiles-20 / stream / drag; before the owner round 44.8 / 49.3 / 59.7 / 48.5 / 43.3); start-up
+  216 / 152 / 141 / 143 / 156 ms; daemon 7.5 / 8.7 MB; frame p50 0.14 / 0.10 / 0.27 / 0.12 / 0.13 ms. So removing the
+  placeholder bars and the zoom steps cost about 2 MB.
+- claude2 hit its 5-hour limit 06:58: VERIFY1 (wt-1) resumes by itself at 08:42 (run-retry). REGR (session Sonnet, wt-4)
+  running. Deleted target-port-run/target-2 and target-3 (lanes idle; recreate on demand).
