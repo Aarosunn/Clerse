@@ -13,6 +13,7 @@ use gpui::{Context, Window};
 
 use crate::app::workbench::{Source, Workbench};
 use crate::canvas::scene::{Rect, WinId};
+use crate::derive::attach_kind;
 use crate::state::Model;
 use crate::viewer;
 
@@ -28,9 +29,15 @@ impl Workbench {
         cx.notify();
     }
 
-    /// `o` (or a margin icon) on a reply: each of its tools opens as a View; when every one of
-    /// them is already open, those Views close instead (undoable).
-    pub(crate) fn toggle_message_views(&mut self, node: NodeId, cx: &mut Context<Self>) {
+    /// `o` on a reply: each of its tools opens as a View; when every one of them is already
+    /// open, those Views close instead (undoable). A margin icon (`icon`, counted over the
+    /// tools that have one) does the same for its own tool alone.
+    pub(crate) fn toggle_message_views(
+        &mut self,
+        node: NodeId,
+        icon: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(l) = self.live_mut() else {
             return;
         };
@@ -38,6 +45,10 @@ impl Workbench {
             return;
         };
         let tools: Vec<usize> = (0..n.content.tools.len())
+            .filter(|&t| attach_kind(&n.content.tools[t].name).is_some())
+            .enumerate()
+            .filter(|&(k, _)| icon.is_none_or(|icon| icon == k))
+            .map(|(_, t)| t)
             .filter(|&t| viewer::item_for_tool(&n, t).is_some())
             .collect();
         let held: Vec<Option<ViewId>> = tools

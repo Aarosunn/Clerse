@@ -405,6 +405,30 @@ async fn projects_start_empty_and_add_is_idempotent() {
     assert_eq!(missing.unwrap_err().0, "bad_request");
 }
 
+/// A new workspace is announced, also to a connection that has subscribed to none (a Hub with no
+/// canvas open); adding its folder again is not.
+#[tokio::test]
+async fn a_new_project_is_announced_to_every_connection_once() {
+    let env = Env::new("allow").await;
+    let mut hub = env.client().await;
+    hub.call("project.list", json!({})).await;
+    let mut other = env.client().await;
+    let first = other.call("project.add", json!({"path": env.proj()})).await;
+    let ev = hub
+        .wait_event(|e| matches!(e, Event::ProjectUpdated { .. }))
+        .await;
+    assert!(matches!(ev, Event::ProjectUpdated { project } if json!(project) == first));
+    // Again, then a second folder: the next announcement is the second folder's.
+    other.call("project.add", json!({"path": env.proj()})).await;
+    let second = other
+        .call("project.add", json!({"path": env.dir.path()}))
+        .await;
+    let ev = hub
+        .wait_event(|e| matches!(e, Event::ProjectUpdated { .. }))
+        .await;
+    assert!(matches!(ev, Event::ProjectUpdated { project } if json!(project) == second));
+}
+
 #[tokio::test]
 async fn turn_streams_deltas_and_persists_done_node() {
     let env = Env::new("allow").await;
@@ -1215,9 +1239,12 @@ async fn text_tool_text_is_joined_with_a_blank_line() {
     let aid = c.turn(root, "go").await;
     // `turn` discarded the events; replay from the stored node instead, and compare to the
     // delta stream of a second turn.
-    let stored = c.nodes(pid).await.pop().unwrap().content.text;
-    assert_eq!(stored, "Hello\n\nWorld");
+    let stored = c.nodes(pid).await.pop().unwrap().content;
+    assert_eq!(stored.text, "Hello\n\nWorld");
+    // The call is stored and sent with its place: after "Hello", before the rest.
+    assert_eq!(stored.tools[0].text_offset, Some(5));
 
+    let placed = std::cell::Cell::new(None);
     let deltas = std::cell::RefCell::new(String::new());
     let started = c
         .call("turn.send", json!({"node_id": aid, "prompt": "again"}))
@@ -1227,10 +1254,14 @@ async fn text_tool_text_is_joined_with_a_blank_line() {
         if let Event::AssistantDelta { text, .. } = e {
             deltas.borrow_mut().push_str(text);
         }
+        if let Event::ToolUse { text_offset, .. } = e {
+            placed.set(*text_offset);
+        }
         matches!(e, Event::Result { node_id, .. } if *node_id == a2)
     })
     .await;
     assert_eq!(deltas.into_inner(), "Hello\n\nWorld");
+    assert_eq!(placed.get(), Some(5));
 }
 
 #[tokio::test]
@@ -2297,10 +2328,25 @@ async fn two_chats_stream_at_once_and_one_chat_twice_is_busy() {
     let reply = first["assistant_node"]["id"].as_i64().unwrap();
     let again = c.start(reply, "more").await;
     assert_eq!(again.unwrap_err().0, "busy");
-    // Both finish with their own result; the slot comes back.
-    for s in [&first, &second] {
-        let id = s["assistant_node"]["id"].as_i64().unwrap();
-        assert!(matches!(c.finished(id).await, Event::Result { .. }));
+    // Both finish with their own result, in either order (they run side by side, and `wait_event`
+    // discards what it skips); the slot comes back.
+    let mut left: Vec<i64> = [&first, &second]
+        .iter()
+        .map(|s| s["assistant_node"]["id"].as_i64().unwrap())
+        .collect();
+    while !left.is_empty() {
+        let ended = |e: &Event| match e {
+            Event::Result { node_id, .. }
+            | Event::Error {
+                node_id: Some(node_id),
+                ..
+            } => left.iter().position(|id| id == node_id),
+            _ => None,
+        };
+        let e = c.wait_event(|e| ended(e).is_some()).await;
+        assert!(matches!(e, Event::Result { .. }), "{e:?}");
+        let at = ended(&e).unwrap();
+        left.remove(at);
     }
     assert!(c.start(reply, "after").await.is_ok());
 }
@@ -2794,8 +2840,8 @@ async fn project_update_many_answers_each_and_announces_only_the_changed() {
     }
     let (b, d) = (ids[0], ids[1]);
     let work = c.call("collection.add", json!({"name": "Work"})).await["id"].clone();
-    // (The add's own list change comes first.)
-    assert_eq!(updated_until_list_change(&mut c).await, Vec::<i64>::new());
+    // (The three new workspaces and the collection's own list change come first.)
+    assert_eq!(updated_until_list_change(&mut c).await, [a, b, d]);
     let done = c
         .call(
             "project.update_many",
@@ -3007,6 +3053,9 @@ async fn deleting_a_collection_moves_its_workspaces_to_the_inbox_and_restore_mov
         .as_i64()
         .unwrap();
     let school = c.call("collection.add", json!({"name": "School"})).await["id"].clone();
+    // (The two new workspaces and each collection's own list change come first.)
+    assert_eq!(updated_until_list_change(&mut c).await, [a, b]);
+    assert!(updated_until_list_change(&mut c).await.is_empty());
     for pid in [a, b] {
         let p = c
             .call(
@@ -6201,8 +6250,9 @@ async fn subagent_fixture_emits_updates_lists_agent_and_isolates_subagent_tools(
 
 #[tokio::test]
 async fn chat_describe_runs_no_tools_aside_stores_agent_description_and_records_cost() {
-    // Replays recorded `model_haiku` (cost 0) for the turn and recorded `aside_A` (cost 0.0031064)
-    // for the one-shot describe aside turn.
+    // Replays recorded `model_haiku` (cost 0) for the turn and recorded `aside_A` for the one-shot
+    // describe aside turn: its own cost is 0.00034604 (its total, 0.0031064, includes the source
+    // session's).
     let env = Env::with_aside("model_haiku", "aside_A", "").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
@@ -6307,10 +6357,10 @@ for adding a README, then mark step 1 done and update the list. Do not run anyth
             .await,
     )
     .unwrap();
-    assert!((cost.total_usd - 0.0031064).abs() < 1e-9, "{cost:?}");
+    assert!((cost.total_usd - 0.000_346_04).abs() < 1e-9, "{cost:?}");
     assert_eq!(cost.by_chat.len(), 1);
     assert_eq!(cost.by_chat[0].root_node, root);
-    assert!((cost.by_chat[0].usd - 0.0031064).abs() < 1e-9);
+    assert!((cost.by_chat[0].usd - 0.000_346_04).abs() < 1e-9);
 
     // Explicit `chat.describe` ("Let Claude write it") replaces a prior owner description.
     c.call(

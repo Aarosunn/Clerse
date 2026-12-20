@@ -32,6 +32,7 @@ impl ThreadWindow {
             _ => vec![],
         };
         self.keys_of = Some((self.win.clone(), self.nodes.clone()));
+        self.hover.retain(&self.keys);
     }
 
     /// How strongly the window is drawn: faint outside the focus stage's window, half while its

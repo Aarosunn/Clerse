@@ -324,7 +324,7 @@ impl Workbench {
     /// o: show / hide the attachment windows of the cursor's message.
     pub fn toggle_attachment(&mut self, cx: &mut Context<Self>) {
         if let Some((wid, i)) = self.cursor {
-            self.toggle_attachment_at(wid, i, cx);
+            self.toggle_attachment_at(wid, i, None, cx);
         }
     }
 
@@ -367,8 +367,15 @@ impl Workbench {
         cx.notify();
     }
 
-    /// `o` on message `i` of window `wid` (also its margin icons' click).
-    pub(crate) fn toggle_attachment_at(&mut self, wid: WinId, i: usize, cx: &mut Context<Self>) {
+    /// `o` on message `i` of window `wid` (all its attachments), or a click on its margin icon
+    /// `icon` (that one alone).
+    pub(crate) fn toggle_attachment_at(
+        &mut self,
+        wid: WinId,
+        i: usize,
+        icon: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
         if !self.on_canvas() {
             return;
         }
@@ -376,7 +383,7 @@ impl Workbench {
             let Some(node) = l.node_of_item.get(&(wid, i)).copied() else {
                 return;
             };
-            return self.toggle_message_views(node, cx);
+            return self.toggle_message_views(node, icon, cx);
         }
         let Some(w) = self.scene.windows.iter().find(|w| w.id == wid) else {
             return;
@@ -387,7 +394,12 @@ impl Workbench {
         let Some(Item::Assistant { attachments, .. }) = items.get(i) else {
             return;
         };
-        let targets: Vec<WinId> = attachments.iter().filter_map(|a| a.opens).collect();
+        let targets: Vec<WinId> = attachments
+            .iter()
+            .enumerate()
+            .filter(|&(k, _)| icon.is_none_or(|icon| icon == k))
+            .filter_map(|(_, a)| a.opens)
+            .collect();
         if targets.is_empty() {
             return;
         }
@@ -419,6 +431,17 @@ impl Workbench {
             && self.fold_refused((*win).or(selected))
         {
             return cx.notify();
+        }
+        // The empty workspace's "New chat" is no thread to park: it folds where it stands.
+        if let Toggle::Park(win) = &what
+            && (*win).or(selected) == Some(crate::derive::EMPTY_WIN)
+            && let Some(s) = self.live_ref().and_then(|l| {
+                (l.sections.iter())
+                    .find(|s| s.layout.root == crate::derive::NO_CHAT)
+                    .cloned()
+            })
+        {
+            return self.fold_section(s, cx);
         }
         // In a section a branch folds onto its message's version switcher (M52).
         if let Toggle::Park(win) = &what
@@ -471,7 +494,7 @@ impl Workbench {
             }
             WinEvent::Expand(id) => self.toggle_expand(id, window, cx),
             WinEvent::Agents(id, hit) => self.agents_hit(id, hit, window, cx),
-            WinEvent::Attachment(id, i) => self.toggle_attachment_at(id, i, cx),
+            WinEvent::Attachment(id, i, k) => self.toggle_attachment_at(id, i, Some(k), cx),
             WinEvent::Composer(h) => self.composer_hit(h, window, cx),
             WinEvent::Mode(id) => self.step_mode(id, crate::chat::mode::next, window, cx),
             WinEvent::Decide(id, i, key) => self.click_decision(id, i, key, window, cx),

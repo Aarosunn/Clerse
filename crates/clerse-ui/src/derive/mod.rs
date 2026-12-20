@@ -12,9 +12,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use clerse_protocol::{
-    Author, CanvasLayout, EndReason, Node, NodeId, NodeStatus, PermissionOutcome,
-    PermissionRequest, PlanTask, Role, SectionLayout, SectionTile, TaskStatus, ToolCall,
-    WindowKind,
+    Author, EndReason, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest, PlanTask,
+    ProjectId, Role, SectionLayout, SectionTile, TaskStatus, ToolCall, WindowKind,
 };
 use serde_json::Value;
 
@@ -55,6 +54,9 @@ pub struct UiState {
     pub win_pos: HashMap<WinId, (f32, f32)>,
     /// The size of a View held by a resize handle, by window id.
     pub win_size: HashMap<WinId, (f32, f32)>,
+    /// Where the user put each empty workspace's "New chat" ([`NO_CHAT`]). In memory: there is
+    /// no node to save it under until the first message makes one, which takes the box over.
+    pub new_chat_boxes: HashMap<ProjectId, SectionLayout>,
     /// The section the pointer holds (moved, or resized), as it is now.
     pub section_hold: Option<SectionLayout>,
     /// A branch tile or main chat held by its head or tab, and where it would land.
@@ -80,6 +82,8 @@ pub struct UiState {
     pub attempt_pick: HashMap<NodeId, AttemptPick>,
     /// Edited assistant replies currently toggled to show their original text (M26).
     pub reply_show_orig: BTreeSet<NodeId>,
+    /// The reply whose display text is being edited: drawn whole, under one editor.
+    pub reply_editing: Option<NodeId>,
     /// The chat (root node) whose Views window is lit until the time given (unix ms): Add > View
     /// found it there already.
     pub views_flash: Option<(NodeId, i64)>,
@@ -491,7 +495,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         };
         let home = (ui.homes.get(root).copied())
             .unwrap_or_else(|| Home::new(ui.new_chat_size(), open.views));
-        let base = stored_section(model.layout.as_ref(), ui, *root)
+        let base = stored_section(model, ui, *root)
             .unwrap_or_else(|| home.layout(*root, (f64::from(flow.0), f64::from(flow.1))));
         let mut settled = section::settle(&base, &home, &open);
         let solved = section::solve(&settled, &open);
@@ -670,7 +674,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         }
         if let Some((n, tool)) = viewer::tool_of(model, &v.item)
             && let Some(&chat) = d.win_of_node.get(&n.id)
-            && let Some(from_item) = first_item(&d, chat, n.id)
+            && let Some(from_item) = icons_item(&d, chat, n.id)
         {
             let slot = n.content.tools[..tool]
                 .iter()
@@ -855,13 +859,13 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
 
 /// The layout chat `root`'s section starts from: the one the pointer holds, else the stored one,
 /// else the place a canvas saved before there were sections gave the chat's window.
-fn stored_section(
-    saved: Option<&CanvasLayout>,
-    ui: &UiState,
-    root: NodeId,
-) -> Option<SectionLayout> {
+fn stored_section(model: &Model, ui: &UiState, root: NodeId) -> Option<SectionLayout> {
+    let saved = model.layout.as_ref();
     let held = ui.section_hold.as_ref().filter(|s| s.root == root);
-    let stored = || saved?.sections.iter().find(|s| s.root == root);
+    let stored = || match root {
+        NO_CHAT => ui.new_chat_boxes.get(&model.project?),
+        _ => saved?.sections.iter().find(|s| s.root == root),
+    };
     if let Some(s) = held.or_else(stored) {
         return Some(s.clone());
     }
@@ -898,6 +902,18 @@ fn first_item(d: &Derived, win: WinId, node: NodeId) -> Option<usize> {
         .filter(|(k, v)| **v == node && k.0 == win)
         .map(|(k, _)| k.1)
         .min()
+}
+
+/// The item of window `win` the margin icons of reply `node` hang beside: its first piece of text.
+fn icons_item(d: &Derived, win: WinId, node: NodeId) -> Option<usize> {
+    let w = d.scene.windows.iter().find(|w| w.id == win)?;
+    let Body::Thread { items, .. } = &w.body else {
+        return None;
+    };
+    (items.iter().enumerate())
+        .filter(|(_, it)| matches!(it, Item::Assistant { .. }))
+        .map(|(i, _)| i)
+        .find(|&i| d.node_of_item.get(&(win, i)) == Some(&node))
 }
 
 /// The last item of window `win`.

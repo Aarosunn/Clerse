@@ -299,6 +299,10 @@ impl Workbench {
             editor,
             _sub,
         });
+        // The reply is drawn whole while it is edited (`UiState::reply_editing`).
+        if let Some(l) = self.live_mut() {
+            l.dirty = true;
+        }
         self.sync(cx);
     }
 

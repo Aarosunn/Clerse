@@ -71,11 +71,13 @@ impl<T> Drop for AbortOnDrop<T> {
     }
 }
 
-/// The CLI's `total_cost_usd` is cumulative per session, and a resumed session inherits the whole
-/// source session's total (even past the fork point). This turn cost `total - base`, where `base`
-/// is the total last seen for the session we resumed (0 for a fresh one). Never negative.
-pub(crate) fn per_turn_cost(total: Option<f64>, base: f64) -> Option<f64> {
-    total.map(|t| (t - base).max(0.0))
+/// What this turn cost. `reported` is the CLI's own figure for it (`turn_cost_usd`). A `result`
+/// without one only has `total_cost_usd`, which is cumulative for the session: the turn then cost
+/// `total - base`, `base` being the total last seen for the session we resumed (0 for a fresh
+/// one), never negative. The subtraction alone is wrong where a resumed process starts its total
+/// again (CLI 2.1.353; a btw forked from a live chat).
+pub(crate) fn per_turn_cost(reported: Option<f64>, total: Option<f64>, base: f64) -> Option<f64> {
+    reported.or_else(|| total.map(|t| (t - base).max(0.0)))
 }
 
 /// A stop was asked for and not seen yet (`App::cancel_turns` stores a `notify_one` permit when
@@ -1189,12 +1191,14 @@ impl Turn {
                             resolved_at: answer.map(|u| u.resolved_at.max(requested_at)),
                         });
                 let is_spawn = matches!(name.as_str(), "Agent" | "Task");
+                let text_offset = u32::try_from(self.node.content.text.len()).ok();
                 self.node.content.tools.push(ToolCall {
                     id: tid.clone(),
                     name: name.clone(),
                     input: input.clone(),
                     started_at,
                     permission,
+                    text_offset,
                     ..Default::default()
                 });
                 self.save();
@@ -1204,6 +1208,7 @@ impl Turn {
                     name,
                     input: input.clone(),
                     started_at,
+                    text_offset,
                 });
                 if is_spawn {
                     crate::features::subagents::on_spawn(
@@ -1386,6 +1391,7 @@ impl Turn {
                 is_error,
                 session_id,
                 cost_usd,
+                turn_cost_usd,
                 usage,
                 api_status,
                 model,
@@ -1416,7 +1422,7 @@ impl Turn {
                     c.text = text.clone();
                 }
                 c.session_cost_usd = cost_usd;
-                let cost_usd = per_turn_cost(cost_usd, self.cost_base);
+                let cost_usd = per_turn_cost(turn_cost_usd, cost_usd, self.cost_base);
                 let c = &mut self.node.content;
                 c.cost_usd = cost_usd;
                 c.usage = clerse_protocol::TurnUsage::from_cli_usage(&usage);

@@ -174,23 +174,44 @@ fn a_new_permission_card_refollows() {
 #[test]
 fn the_message_buttons_outlast_the_pointer_until_their_timer_runs_out() {
     let mut h = HoverHold::default();
-    assert!(h.enter(3), "the pointer on message 3 shows its buttons");
-    let t = h.leave();
+    use HoverPart::{Buttons, Message};
+    let (m3, m5): (ItemKey, ItemKey) = ((3, 1, 0), (5, 0, 0));
+    assert!(
+        h.enter(m3, Message),
+        "the pointer on message 3 shows its buttons"
+    );
+    let t = h.leave(m3, Message).unwrap();
     // Back on the message (or onto its buttons) before the timer: the old timer does nothing.
-    assert!(!h.enter(3));
+    assert!(!h.enter(m3, Message));
     assert!(!h.expire(t));
-    assert_eq!(h.shown(), Some(3));
+    assert_eq!(h.shown(), Some(m3));
     // Left for good: the timer hides them.
-    let t = h.leave();
+    let t = h.leave(m3, Message).unwrap();
     assert!(h.expire(t));
     assert_eq!(h.shown(), None);
     // Another message takes over at once; clearing (an edit opened) hides at once.
-    h.enter(3);
-    assert!(h.enter(5));
-    assert_eq!(h.shown(), Some(5));
-    let t = h.leave();
+    h.enter(m3, Message);
+    assert!(h.enter(m5, Message));
+    assert_eq!(h.shown(), Some(m5));
+    let t = h.leave(m5, Message).unwrap();
     h.clear();
     assert!(!h.expire(t) && h.shown().is_none());
+    // One motion from the message onto its buttons, or onto another message, told in the order
+    // "entered, left": the pointer is still on something, so nothing hides.
+    h.enter(m3, Message);
+    assert!(!h.enter(m3, Buttons));
+    assert_eq!(h.leave(m3, Message), None);
+    assert!(h.enter(m5, Message));
+    assert_eq!(h.leave(m3, Buttons), None);
+    assert_eq!(h.shown(), Some(m5));
+    let t = h.leave(m5, Message).unwrap();
+    assert!(h.expire(t), "off everything: the timer hides them");
+    // The message leaves the thread under the pointer (a retry): nothing tells that it was left.
+    h.enter(m3, Buttons);
+    h.retain(&[m3, m5]);
+    assert_eq!(h.shown(), Some(m3));
+    h.retain(&[m5]);
+    assert_eq!(h.shown(), None);
 }
 
 #[test]

@@ -199,12 +199,52 @@ pub(super) fn card(
     }
 }
 
-/// A reply's tool uses as thread items, in order: reads and searches that follow each other
+/// What a reply says, cut where its tool calls fell: each piece and the index in `content.tools`
+/// of the call it stands before (`tools.len()`: after the last). Never empty: a reply with no
+/// words yet has one empty piece where its next words will land. A call that does not say where it
+/// fell (a row older than `ToolCall::text_offset`) comes after the text.
+///
+/// `instead` is one text shown for the whole reply (your edit of it, the editor, a hidden
+/// reply's line): it stands where the reply's last piece does.
+pub(super) fn reply_pieces<'a>(
+    c: &'a clerse_protocol::NodeContent,
+    instead: Option<&'a str>,
+) -> Vec<(usize, &'a str)> {
+    let (text, tools) = (c.text.as_str(), &c.tools);
+    let mut pieces: Vec<(usize, &str)> = vec![];
+    let mut from = 0;
+    let ends = (tools.iter())
+        .map(|t| {
+            t.text_offset
+                .map_or(text.len(), |o| text.floor_char_boundary(o as usize))
+        })
+        .chain([text.len()]);
+    for (i, to) in ends.enumerate() {
+        let to = to.max(from);
+        let piece = text[from..to].trim_matches('\n');
+        if !piece.trim().is_empty() {
+            pieces.push((i, piece));
+        }
+        from = to;
+    }
+    if pieces.is_empty() {
+        let placed = tools.iter().all(|t| t.text_offset.is_some());
+        pieces.push((if placed { tools.len() } else { 0 }, ""));
+    }
+    match (instead, pieces.last()) {
+        (Some(whole), Some(&(at, _))) => vec![(at, whole)],
+        _ => pieces,
+    }
+}
+
+/// A reply as thread items, in the order it happened: `said` (its text, from [`reply_pieces`],
+/// each with the index of the tool call it stands before) among its tool uses. Reads and searches that follow each other
 /// fold into one summary line, and so do file edits (a lone one stays a plain line); every
 /// other tool is its own line.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn tool_items(
+pub(super) fn reply_items(
     n: &Node,
+    said: Vec<(usize, Item)>,
     ui: &UiState,
     plan: Option<&[PlanStep]>,
     plan_pinned: bool,
@@ -232,7 +272,12 @@ pub(super) fn tool_items(
         }
     };
     let last_task = n.content.tools.iter().rposition(|t| is_task_tool(&t.name));
+    let mut said = said.into_iter().peekable();
     for (i, t) in n.content.tools.iter().enumerate() {
+        while let Some((_, it)) = said.next_if(|(at, _)| *at <= i) {
+            flush(&mut run, &mut items);
+            items.push(it);
+        }
         if is_task_tool(&t.name) {
             // The card takes the place of the reply's last Task tool line; the others draw nothing.
             if let Some(steps) = plan
@@ -297,6 +342,7 @@ pub(super) fn tool_items(
         }
     }
     flush(&mut run, &mut items);
+    items.extend(said.map(|(_, it)| it));
     if !ui.tools_min {
         return items;
     }
@@ -390,7 +436,7 @@ fn answer_from_input(input: &Value) -> Option<String> {
 }
 
 /// The user denied the tool, or the approval timed out (the daemon's typed outcome).
-pub(super) fn rejected(t: &ToolCall) -> bool {
+pub(crate) fn rejected(t: &ToolCall) -> bool {
     rejection_label(t).is_some()
 }
 
@@ -724,20 +770,25 @@ pub(crate) fn file_name(path: &str) -> String {
 pub(super) type Parse = (String, Vec<markdown::Block>);
 
 thread_local! {
-    static PARSED: std::cell::RefCell<HashMap<(NodeId, bool), Parse>> = Default::default();
+    static PARSED: std::cell::RefCell<HashMap<(NodeId, usize, bool), Parse>> = Default::default();
 }
 
-/// `markdown::parse`, remembered per node while its text is unchanged: a streaming reply
-/// re-parses only its own node on each delta, not every finished message of every thread.
+/// `markdown::parse`, remembered per node and piece (`reply_pieces`; 0 for a message of yours)
+/// while its text is unchanged: a streaming reply re-parses only its last piece on each delta, not every finished message of every thread.
 /// Measured (debug build): a 770-byte reply parses in ~0.2 ms, so 40 messages cost ~8 ms a derive
 /// without this. ponytail: a thread-local map cleared past 4096 entries, not an LRU.
-pub(super) fn parsed(id: NodeId, text: &str, streaming: bool) -> Vec<markdown::Block> {
+pub(super) fn parsed(
+    id: NodeId,
+    piece: usize,
+    text: &str,
+    streaming: bool,
+) -> Vec<markdown::Block> {
     PARSED.with(|c| {
         let mut c = c.borrow_mut();
         if c.len() > 4096 {
             c.clear();
         }
-        let e = c.entry((id, streaming)).or_default();
+        let e = c.entry((id, piece, streaming)).or_default();
         if e.0 != text || e.1.is_empty() && !text.is_empty() {
             *e = (text.to_string(), markdown::parse(text, streaming));
         }
@@ -904,6 +955,7 @@ mod group2_tests {
                 requested_at: 0,
                 resolved_at: None,
             }),
+            text_offset: None,
         };
         assert_eq!(
             rejection_label(&make(PermissionOutcome::Denied)),
@@ -943,6 +995,7 @@ mod group2_tests {
             started_at: Some(100),
             finished_at: None,
             permission: None,
+            text_offset: None,
         };
         let row = tool_row(&n, 0, &t, &[], None, 500);
         assert_eq!(row.state, ToolState::Stopped);
@@ -1082,6 +1135,7 @@ mod group2_tests {
                 requested_at: 0,
                 resolved_at: Some(10),
             }),
+            text_offset: None,
         };
         assert_eq!(
             rejection_stat(&mk(PermissionOutcome::Denied), None).as_deref(),
@@ -1106,6 +1160,52 @@ mod group2_tests {
     }
 
     #[test]
+    fn a_reply_is_cut_where_its_tool_calls_fell() {
+        let reply = |text: &str, offsets: &[Option<u32>]| clerse_protocol::NodeContent {
+            text: text.into(),
+            tools: (offsets.iter())
+                .map(|&text_offset| ToolCall {
+                    text_offset,
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let cut = |text: &str, offsets: &[Option<u32>]| {
+            (reply_pieces(&reply(text, offsets), None).into_iter())
+                .map(|(at, t)| (at, t.to_string()))
+                .collect::<Vec<_>>()
+        };
+        let s = String::from;
+        // Text, tool, text; and a tool first.
+        assert_eq!(
+            cut("Hello\n\nWorld", &[Some(5)]),
+            [(0, s("Hello")), (1, s("World"))]
+        );
+        assert_eq!(cut("Done.", &[Some(0), Some(0)]), [(2, s("Done."))]);
+        // Rows older than the field: the text, then every tool.
+        assert_eq!(cut("Done.", &[None, None]), [(0, s("Done."))]);
+        // No words yet: they will land after the calls that say where they fell.
+        assert_eq!(cut("", &[]), [(0, s(""))]);
+        assert_eq!(cut("", &[Some(0)]), [(1, s(""))]);
+        assert_eq!(cut("", &[None]), [(0, s(""))]);
+        // Offsets no daemon sends (past the end, inside a character, going down) never panic and
+        // lose no text.
+        assert_eq!(cut("ab", &[Some(99)]), [(0, s("ab"))]);
+        assert_eq!(
+            cut("a\u{e9}b", &[Some(2)]),
+            [(0, s("a")), (1, s("\u{e9}b"))]
+        );
+        assert_eq!(
+            cut("abcd", &[Some(3), Some(1)]),
+            [(0, s("abc")), (2, s("d"))]
+        );
+        // One text for the whole reply stands where its last words do.
+        let r = reply("Hello\n\nWorld", &[Some(5)]);
+        assert_eq!(reply_pieces(&r, Some("Mine")), [(1, "Mine")]);
+    }
+
+    #[test]
     fn answered_question_becomes_you_chose_row() {
         let n = Node {
             id: 2,
@@ -1124,6 +1224,7 @@ mod group2_tests {
                     started_at: None,
                     finished_at: None,
                     permission: None,
+                    text_offset: None,
                 }],
                 ..Default::default()
             },
@@ -1134,8 +1235,9 @@ mod group2_tests {
         };
         let mut answers = HashMap::new();
         answers.insert("q1".to_string(), "Update the test".to_string());
-        let items = tool_items(
+        let items = reply_items(
             &n,
+            vec![],
             &UiState::default(),
             None,
             false,

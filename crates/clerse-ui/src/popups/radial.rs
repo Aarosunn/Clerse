@@ -1,6 +1,6 @@
 //! Hover radial (V010-SPEC 7, artifact `mkRing`), impls on the workbench. After 90 ms of hover
 //! in a 28 px zone just outside a chat's (or a branch's) left edge, an arc fan grows out of that
-//! edge: a bump and two round buttons, no labels (btw history + the Views list). The right radial
+//! edge: a bump and two round buttons, no labels (the Views list on top, btw history under it). The right radial
 //! and branch handle were removed (M46): branching lives in the message action row (M14/M19).
 //! Only the selected chat and its branches have the left fan; none in full screen, on a folded
 //! window, or while a left popup hangs from that window. The fan stays while the pointer is on its
@@ -95,9 +95,9 @@ pub(crate) fn fan_allowed(side: Side, expanded: bool, folded: bool, popup_here: 
 }
 
 /// The count badges of the two buttons of the fan on `side` of window `win` (artifact
-/// `ringDefs` `n` / `hot`), `(count, hot)` or none for zero. Left: the window's btws, and the
-/// Views its Views list shows (`viewer::collection`), on the chat only: a branch's fan counts
-/// none. Right: New branch has none; the eye counts the window's children, hot when a branch
+/// `ringDefs` `n` / `hot`), `(count, hot)` or none for zero. Left, top button first: the Views
+/// its Views list shows (`viewer::collection`), on the chat only (a branch's fan counts none),
+/// then the window's btws. Right: New branch has none; the eye counts the window's children, hot when a branch
 /// among them waits on a request.
 pub(crate) fn fan_badges(
     model: &Model,
@@ -117,7 +117,7 @@ pub(crate) fn fan_badges(
             } else {
                 0
             };
-            [count(btws, false), count(views, false)]
+            [count(views, false), count(btws, false)]
         }
         Side::Right => {
             let kids = descendants(scene, win);
@@ -460,6 +460,14 @@ impl Workbench {
             Side::Left => {
                 vec![
                     RoundButton {
+                        id: "radial-views".into(),
+                        tip: "Views".into(),
+                        icon: Icon::ViewsPanel,
+                        lit: self.views_owner() == Some(id),
+                        badge: badges[0],
+                        on_click: act(|t, w, win, cx| t.ring_collection(w, win, cx)),
+                    },
+                    RoundButton {
                         id: "radial-history".into(),
                         tip: "btw history".into(),
                         icon: Icon::History,
@@ -468,16 +476,8 @@ impl Workbench {
                                 l.model.btw_mode(),
                                 Some(crate::state::BtwMode::History { .. })
                             ),
-                        badge: badges[0],
-                        on_click: act(|t, w, win, cx| t.toggle_btw_history(w, win, cx)),
-                    },
-                    RoundButton {
-                        id: "radial-views".into(),
-                        tip: "Views".into(),
-                        icon: Icon::ViewsPanel,
-                        lit: self.views_owner() == Some(id),
                         badge: badges[1],
-                        on_click: act(|t, w, win, cx| t.ring_collection(w, win, cx)),
+                        on_click: act(|t, w, win, cx| t.toggle_btw_history(w, win, cx)),
                     },
                 ]
             }
@@ -733,12 +733,12 @@ mod tests {
         let left = |m: &Model, w| fan_badges(m, &wins, &s, w, Side::Left);
         assert_eq!(left(&m, 1), [None, None], "nothing yet");
         m.views = vec![a_view(5, 3)];
-        assert_eq!(left(&m, 1)[1], None, "a branch's View is not the chat's");
+        assert_eq!(left(&m, 1)[0], None, "a branch's View is not the chat's");
         m.views.push(a_view(6, 2));
-        assert_eq!(left(&m, 1)[1], Some((1, false)));
-        assert_eq!(left(&m, 3)[1], None, "a branch's fan counts no Views");
+        assert_eq!(left(&m, 1)[0], Some((1, false)));
+        assert_eq!(left(&m, 3)[0], None, "a branch's fan counts no Views");
         m.asides = vec![aside(1), aside(2)];
-        assert_eq!(left(&m, 1)[0], Some((2, false)), "the window's btws");
+        assert_eq!(left(&m, 1)[1], Some((2, false)), "the window's btws");
     }
 
     /// The right fan: New branch has no badge; the eye counts every child, hot while a child
@@ -990,7 +990,7 @@ mod tests {
         let lit = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: WinId| {
             wb.update(cx, |t, cx| {
                 let l = t.live_ref().unwrap();
-                t.fan_buttons(l, id, Side::Left, cx)[1].lit
+                t.fan_buttons(l, id, Side::Left, cx)[0].lit
             })
         };
         let owner = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {

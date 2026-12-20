@@ -23,6 +23,7 @@ fn edit(path: &str, n: usize) -> ToolCall {
         started_at: Some(0),
         finished_at: Some(1),
         permission: None,
+        text_offset: None,
     }
 }
 

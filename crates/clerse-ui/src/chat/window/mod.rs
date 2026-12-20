@@ -130,8 +130,8 @@ pub enum WinEvent {
     Agents(WinId, crate::chat::agents::AgentHit),
     /// A chat's arrows control: full screen, or back from it (C12, artifact `#win-max`).
     Expand(WinId),
-    /// A margin attachment icon of message `item` (o).
-    Attachment(WinId, usize),
+    /// Margin attachment icon `k` of message `item`: that one tool's View.
+    Attachment(WinId, usize, usize),
     /// A full-composer control (Enter for send; the rest is UI-only state).
     Composer(ComposerHit),
     /// An option of the request card at message `item`: its decision key (y / a / n / d).
@@ -740,7 +740,7 @@ mod list;
 mod note;
 mod strip;
 pub use about::{ABOUT_CONTEXT, about_field};
-pub use actions::{HoverHold, branch_message_field, message_field};
+pub use actions::{HoverHold, HoverPart, branch_message_field, message_field};
 
 #[cfg(test)]
 mod tests;
