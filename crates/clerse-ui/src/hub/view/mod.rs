@@ -42,6 +42,8 @@ pub struct MenuView {
     side_slide: Option<(u64, Instant)>,
     /// The sidebar the running slide started from: (collapsed, wide_anyway).
     slide_from: (bool, bool),
+    /// When the Hub was last entered: its logo turns into place from then.
+    entered: Option<Instant>,
     /// Collection rows whose count just grew, and when.
     bumped: Vec<(SideItem, Instant)>,
     /// The toast on screen: its serial and when it was first drawn (it shows for `TOAST_MS`).
@@ -128,6 +130,8 @@ pub struct Tx {
     pub ink: f32,
     /// Collection counts that just grew, and how far into their swell each is.
     pub bumps: Vec<(SideItem, f32)>,
+    /// How far (linear 0..1) the logo's turn into place is.
+    pub turn: f32,
     /// The name field that just closed, sliding back up: what was typed and its serial.
     pub closing: Option<(String, u64)>,
     /// The collection row a dragged canvas is over: drawn in the accent, the drop's target.
@@ -282,6 +286,7 @@ impl MenuView {
             side_on: (None, None),
             side_scroll: Default::default(),
             side_slide: None,
+            entered: None,
             bumped: Vec::new(),
             toast_at: None,
             say_at: None,
@@ -358,6 +363,17 @@ impl MenuView {
             *at = Some(Instant::now());
             Self::redraw_after_slide(cx);
         }
+    }
+
+    /// How far the logo's turn is since the Hub was entered; asks for frames while it turns.
+    fn logo_turn(&mut self, window: &mut Window) -> f32 {
+        let at = *self.entered.get_or_insert_with(Instant::now);
+        let dur = motion::dur(motion::HUB_TURN_MS);
+        if at.elapsed() >= dur {
+            return 1.;
+        }
+        window.request_animation_frame();
+        at.elapsed().as_secs_f32() / dur.as_secs_f32()
     }
 
     /// The labelled sidebar's text opacity and count swells in a window `w` px wide; asks for
@@ -454,6 +470,8 @@ impl MenuView {
     /// the hovered row would still be open when the menu comes back.
     pub fn leave(&mut self) {
         self.side_on = (None, None);
+        // The logo turns again on the way back in.
+        self.entered = None;
         // Nor should a field that closed as the Hub went slide on its return.
         self.field_closing = None;
         self.wait_opening = None;
@@ -741,20 +759,33 @@ pub(crate) fn keys_sheet_element(
     let panel = keys_panel_in(grid, &k.title, "? or esc closes", &groups)
         .occlude()
         .debug_selector(|| "keys-panel".into());
+    // The panel rises while the dim fades in behind it (`cmKeysUp`, `cmKeysFade`).
+    let panel = motion::animate_eased(
+        panel,
+        "keys-panel-up",
+        motion::dur(motion::KEYS_PANEL_MS),
+        motion::ease_slide,
+        |p, t| p.relative().top(u(motion::KEYS_RISE * (1. - t))).opacity(t),
+    );
     let wrap = keys_sheet(panel)
         .id("keys-sheet")
         .debug_selector(|| "keys-sheet".into())
         .occlude()
         .on_mouse_down(MouseButton::Left, move |_, w, cx| on_close(w, cx));
-    motion::animate(wrap, "keys-sheet", motion::base(), |w, t| {
-        w.pb(u(20. - 16. * (1. - t))).opacity(t)
-    })
+    motion::animate_eased(
+        wrap,
+        "keys-sheet",
+        motion::dur(motion::KEYS_DIM_MS),
+        motion::ease_css,
+        |w, t| w.bg(color_a(KEYS_SCRIM_A).opacity(t)),
+    )
 }
 
 impl Render for MenuView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let size = size_f(window.viewport_size());
         let (ink, bumps) = self.sidebar_motion(size.0, window);
+        let turn = self.logo_turn(window);
         // The drag ended, dropped or released anywhere: nothing is over a target any more.
         if !cx.has_active_drag() {
             self.drop_over = (None, None);
@@ -767,6 +798,7 @@ impl Render for MenuView {
             slide_from: self.slide_from,
             ink,
             bumps,
+            turn,
             closing: self.closing(),
             drop: self.dropping(),
             covered: self.scene.overlay.is_some() || self.scene.keys.is_some(),

@@ -398,6 +398,61 @@ fn rail_group(buttons: Vec<AnyElement>) -> Div {
         .children(buttons)
 }
 
+/// The mark under a press: how small it gets, and how long it takes (`.cm-brand:active`).
+const PRESS_MS: u64 = 120;
+
+/// The Hub's brand mark (`.cm-brand .mk`): `turn` (linear 0..1) into the Hub it turns into
+/// place from a quarter round and smaller (`cmTurn`), and a press shrinks it.
+#[derive(IntoElement)]
+pub struct BrandMark {
+    size: f32,
+    color: u32,
+    turn: f32,
+}
+
+pub fn brand_mark(size: f32, color: u32, turn: f32) -> BrandMark {
+    BrandMark { size, color, turn }
+}
+
+impl RenderOnce for BrandMark {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let pressed = window.use_keyed_state("brand-mark-pressed", cx, |_, _| false);
+        let down = *pressed.read(cx);
+        let k = motion::tween(
+            "brand-mark-press",
+            if down { LOGO_PRESSED } else { 1. },
+            PRESS_MS,
+            motion::ease_hub_out,
+            window,
+            cx,
+        );
+        let t = motion::ease_overshoot(self.turn);
+        let (deg, from) = (-LOGO_TURN_FROM.0, LOGO_TURN_FROM.1);
+        let pose =
+            (self.turn < 1.).then(|| MarkPose::turned(deg * (1. - t), from + (1. - from) * t));
+        let set = |v: bool| {
+            let pressed = pressed.clone();
+            move |cx: &mut App| {
+                pressed.update(cx, |p, cx| {
+                    *p = v;
+                    cx.notify();
+                })
+            }
+        };
+        let (on, off, out) = (set(true), set(false), set(false));
+        div()
+            .id("brand-mark")
+            .size(u(self.size))
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| on(cx))
+            .on_mouse_up(gpui::MouseButton::Left, move |_, _, cx| off(cx))
+            .on_mouse_up_out(gpui::MouseButton::Left, move |_, _, cx| out(cx))
+            .child(mark(u(self.size * k)).mono(color(self.color)).pose(pose))
+    }
+}
+
 /// Badge count shown on the Waiting button: 0 hides the badge (`ux.html` `.rl-badge[data-n="0"]`).
 pub fn badge_count(inbox: Option<u32>) -> Option<u32> {
     inbox.filter(|&n| n > 0)

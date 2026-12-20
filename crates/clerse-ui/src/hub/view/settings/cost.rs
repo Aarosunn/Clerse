@@ -6,6 +6,7 @@ use super::super::sh;
 use crate::hub::live::{Click, SheetAction, SheetUi};
 use crate::hub::model::*;
 use clerse_theme::components::*;
+use clerse_theme::motion::{self, Tween};
 use clerse_theme::shapes::{CostBarGeom, cost_tip_position, cost_tip_shadow, paint_cost_chart};
 use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon};
@@ -372,6 +373,15 @@ pub(super) fn cost(c: &Cost, tx: &Tx, local: &SheetUi) -> Div {
 /// row 24 + footer mt 8 + pt 9 + border 1 + line 15 = 110 design px), used to clamp tooltip y.
 const COST_TIP_H: f32 = 110.;
 
+/// How far column `i` should dim with the pointer on day `hovered`: every other day does.
+fn column_dim(hovered: Option<usize>, i: usize) -> f32 {
+    if hovered.is_some_and(|h| h != i) {
+        1.
+    } else {
+        0.
+    }
+}
+
 /// The interactive daily plot area (`.cs-plot`): custom-painted gridlines/columns via
 /// `clerse_theme::shapes::paint_cost_chart`, nearest-column pointer tracking, and floating hover
 /// tooltip (`.cs-tip`).
@@ -400,17 +410,44 @@ impl RenderOnce for CostPlot {
             774.
         };
 
+        let motion_state = window.use_keyed_state("settings-cost-motion", cx, |_, _| {
+            (Vec::<Tween>::new(), None::<usize>)
+        });
+        let n = usd.len();
+        let now = motion::now_ms();
+        let hovered = self.hovered;
+        let (dims, shown, running) = motion_state.update(cx, |(cols, last), _| {
+            cols.resize(n, Tween::new(0.));
+            let dims: Vec<f32> = cols
+                .iter_mut()
+                .enumerate()
+                .map(|(i, t)| {
+                    let to = column_dim(hovered, i);
+                    if motion::disabled() {
+                        return to;
+                    }
+                    t.retarget(to, now, motion::COST_TIP_MS, motion::ease_css);
+                    t.value(now, motion::COST_TIP_MS, motion::ease_css)
+                })
+                .collect();
+            // The summary stays on its day while it fades out.
+            *last = hovered.or(*last);
+            let running = cols.iter().any(|t| t.running(now, motion::COST_TIP_MS));
+            (dims, *last, running)
+        });
+        if running {
+            window.request_animation_frame();
+        }
         let paint_usd = usd.clone();
         let paint_bounds = cols_bounds.clone();
         let max_usd = self.max_day_usd;
-        let hovered = self.hovered;
         let bars_canvas = canvas(
             move |bd, _, _| {
                 paint_bounds.set(bd);
                 bd
             },
             move |bd, _, window, _| {
-                paint_cost_chart(bd, &paint_usd, max_usd, hovered, window);
+                paint_cost_chart(bd, &paint_usd, max_usd, hovered, &dims, window);
             },
         )
         .absolute()
@@ -452,7 +489,7 @@ impl RenderOnce for CostPlot {
             }
         };
 
-        let tip = hovered.and_then(|hi| {
+        let tip = shown.filter(|&i| i < n).and_then(|hi| {
             let day = self.days.get(hi)?;
             let geom = CostBarGeom::layout(
                 &usd,
@@ -470,13 +507,19 @@ impl RenderOnce for CostPlot {
                 COST_TIP_W,
                 COST_TIP_H,
             );
-            Some(cost_tooltip(
-                day,
-                self.days.len(),
-                &self.avg_cents,
-                tx_pos,
-                ty_pos,
-            ))
+            let mut glide = |id: &'static str, to: f32, ease: fn(f32) -> f32| {
+                motion::tween(id, to, motion::COST_TIP_MS, ease, window, cx)
+            };
+            let left = glide("settings-cost-tip-x", tx_pos, motion::ease_hub_in);
+            let top = glide("settings-cost-tip-y", ty_pos, motion::ease_hub_in);
+            let opacity = glide(
+                "settings-cost-tip-fade",
+                if hovered.is_some() { 1. } else { 0. },
+                motion::ease_css,
+            );
+            (opacity > 0.).then(|| {
+                cost_tooltip(day, self.days.len(), &self.avg_cents, left, top).opacity(opacity)
+            })
         });
 
         div()
@@ -601,4 +644,15 @@ fn cost_tooltip(day: &CostDayBar, n_days: usize, avg_cents: &str, left: f32, top
                 .border_color(color(COST_TIP_BORDER))
                 .child(footer),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_other_days_dim_and_only_while_one_is_hovered() {
+        assert_eq!((column_dim(None, 0), column_dim(Some(1), 1)), (0., 0.));
+        assert_eq!(column_dim(Some(1), 0), 1.);
+    }
 }
