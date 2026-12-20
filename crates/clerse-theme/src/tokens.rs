@@ -993,6 +993,12 @@ pub const VIEWS_WIN_LABEL: u32 = 0xF1E3C8;
 pub const TYPE_VIEWS_WIN_LABEL: f32 = 13.;
 /// The tab leaves this much room on its right for the two buttons.
 pub const VIEWS_WIN_TAB_KEEP: f32 = 66.;
+/// A window lit after a jump to it (ux.html `.bflash`): a branch's fill, ring and body ring
+/// (brick 16 %, 30 %, 50 %), a View card's one patch (12 %).
+pub const FLASH_FILL: u32 = 0xB4473A29;
+pub const FLASH_RING: u32 = 0xB4473A4D;
+pub const FLASH_BODY_RING: u32 = 0xB4473A80;
+pub const FLASH_CARD: u32 = 0xB4473A1F;
 /// The flash when Add > View finds the window there (`bFlash`: brick 16% fill, 30% ring).
 pub const VIEWS_WIN_FLASH_FILL: u32 = 0xB4473A29;
 pub const VIEWS_WIN_FLASH_RING: u32 = 0xB4473A4D;

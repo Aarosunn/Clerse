@@ -611,6 +611,28 @@ pub fn drain<E: IntoElement + 'static>(
         .into_any_element()
 }
 
+/// How long a window stays lit after a jump to it (UX page `flashEl`: the class goes after
+/// 1400 ms; 900 ms for a View opened from a tool row).
+pub const FLASH_MS: u64 = 1400;
+pub const FLASH_TOOL_MS: u64 = 900;
+/// A branch window's flash (UX page `bFlash` / `bFlashW`): 1.3 s, held for the first 35 %,
+/// then gone on `ease-out`.
+pub const BRANCH_FLASH_MS: u64 = 1300;
+pub const BRANCH_FLASH_HOLD: f32 = 0.35;
+
+/// How strong a branch window's flash is `ms` after the jump.
+pub fn branch_flash(ms: f64) -> f32 {
+    let t = (ms / BRANCH_FLASH_MS as f64) as f32;
+    let fade = (t - BRANCH_FLASH_HOLD) / (1. - BRANCH_FLASH_HOLD);
+    1. - ease_hub_out(fade.clamp(0., 1.))
+}
+
+/// How strong a View card's flash is `ms` after the jump, with its class on for `hold_ms`: the
+/// page's `bFlashM` holds past that, so the card is lit and then goes out at once.
+pub fn card_flash(ms: f64, hold_ms: u64) -> f32 {
+    if ms < hold_ms as f64 { 1. } else { 0. }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -802,5 +824,14 @@ mod tests {
         let (o, h) = wait_leave(200. / WAIT_LEAVE_MS as f32);
         assert!(o.abs() < 1e-5 && h > 0. && h < 1., "{o} {h}");
         assert_eq!(wait_leave(1.), (0., 0.));
+    }
+
+    #[test]
+    fn a_branch_flash_holds_a_third_then_eases_out_and_a_card_goes_out_at_once() {
+        assert_eq!((branch_flash(0.), branch_flash(455.)), (1., 1.));
+        let (a, b) = (branch_flash(700.), branch_flash(1000.));
+        assert!(a > b && b > 0. && a < 1., "{a} {b}");
+        assert_eq!(branch_flash(1300.), 0.);
+        assert_eq!((card_flash(899., 900), card_flash(900., 900)), (1., 0.));
     }
 }

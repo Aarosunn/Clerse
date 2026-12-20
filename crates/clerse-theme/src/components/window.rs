@@ -210,6 +210,8 @@ pub struct WindowFrame {
     tiled_view: bool,
     /// A window of a chat that is not the selected one (see `CLAY_INK`).
     clay: bool,
+    /// How strongly it is lit after a jump to it (0: not).
+    lit: f32,
     children: Vec<AnyElement>,
 }
 
@@ -245,6 +247,7 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         loose: false,
         tiled_view: false,
         clay: false,
+        lit: 0.,
         children: vec![],
     }
 }
@@ -438,6 +441,13 @@ impl WindowFrame {
         self.floating_scroll_v = Some(bar);
         self
     }
+    /// Light the window at `strength` (0..1) after a jump to it: a View card's soft patch with
+    /// its ring (UX `bFlashM`), else a branch window's brick ring (`bFlash` / `bFlashW`).
+    pub fn lit(mut self, strength: f32) -> Self {
+        self.lit = strength;
+        self
+    }
+
     /// Attach an interactive horizontal floating pill scrollbar outside the window's bottom edge (C38).
     pub fn floating_scroll_h(mut self, bar: FloatingScrollbar) -> Self {
         self.floating_scroll_h = Some(bar);
@@ -625,6 +635,16 @@ impl RenderOnce for WindowFrame {
             .when(card, |d| d.border_color(color(WINDOW_HAIRLINE)))
             .when(self.clay && !card, |d| d.border_color(color(CLAY_HAIRLINE)))
             .mt(u(th))
+            .when(self.lit > 0. && !card, |d| {
+                let mut shadows = vec![gpui::BoxShadow {
+                    color: color_a(FLASH_BODY_RING).opacity(self.lit),
+                    offset: gpui::point(px(0.), px(0.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(5. * k),
+                }];
+                shadows.extend(body_shadow(k));
+                d.shadow(shadows)
+            })
             .child(div().size_full().children(self.children));
         // Message lists fade out at both ends; a card's content runs to its frame.
         let body = if card {
@@ -796,6 +816,7 @@ impl RenderOnce for WindowFrame {
             .size_full()
             .flex()
             .flex_col()
+            .children(flash_layers(self.lit, card))
             .child(body)
             // Tab last: its fill covers the body's top border under it.
             .child(head)
@@ -812,6 +833,42 @@ impl RenderOnce for WindowFrame {
             None => content.into_any_element(),
         }
     }
+}
+
+/// What lies behind a lit window, at `strength`: a card's patch padded 9 px all round (the fill
+/// and its ring are one colour); a branch's fill over its box and a 6 px ring outside it.
+fn flash_layers(strength: f32, card: bool) -> Vec<Div> {
+    if strength <= 0. {
+        return vec![];
+    }
+    let around = |by: f32| {
+        div()
+            .absolute()
+            .top(u(-by))
+            .bottom(u(-by))
+            .left(u(-by))
+            .right(u(-by))
+    };
+    if card {
+        return vec![
+            around(9.)
+                .rounded(u(7. + 9.))
+                .bg(color_a(FLASH_CARD).opacity(strength)),
+        ];
+    }
+    let mut ring = around(6.).rounded(u(6. + 6.));
+    ring.style().border_widths = gpui::EdgesRefinement {
+        top: Some(u(6.).into()),
+        right: Some(u(6.).into()),
+        bottom: Some(u(6.).into()),
+        left: Some(u(6.).into()),
+    };
+    vec![
+        ring.border_color(color_a(FLASH_RING).opacity(strength)),
+        around(0.)
+            .rounded(u(6.))
+            .bg(color_a(FLASH_FILL).opacity(strength)),
+    ]
 }
 
 #[cfg(test)]
