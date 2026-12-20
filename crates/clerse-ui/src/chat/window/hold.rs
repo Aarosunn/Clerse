@@ -65,6 +65,18 @@ pub(super) fn length(change: Change, n: usize) -> Duration {
     }
 }
 
+/// The window's click handler, gated: while `held` is set (a change plays out and the old
+/// thread is still drawn) an event naming an item index is dropped, because the workbench
+/// would resolve that index against the new thread. Everything else goes through.
+pub(super) fn gate(on: EventHandler, held: Rc<std::cell::Cell<bool>>) -> EventHandler {
+    Rc::new(move |e, w, cx| {
+        if held.get() && e.item().is_some() {
+            return;
+        }
+        on(e, w, cx)
+    })
+}
+
 /// A change being played out.
 pub(super) struct Hold {
     pub change: Change,
@@ -111,6 +123,7 @@ impl ThreadWindow {
                 heights,
                 armed: false,
             });
+            self.held.set(true);
             return true;
         }
         if !motion::disabled() && unfolds(&self.win.body, &new.body) {
@@ -146,13 +159,20 @@ impl ThreadWindow {
 
     /// The held change has played: show the thread that was waiting.
     pub(super) fn end_hold(&mut self) {
+        self.held.set(false);
         if let Some(h) = self.hold.take() {
             self.swap_win(&h.pending);
         }
     }
 
-    /// Start the timer that ends the hold, once, from a draw.
-    pub(super) fn arm_hold(&mut self, cx: &mut Context<Self>) {
+    /// A change is being played out: the thread drawn is not the one the workbench has.
+    pub fn in_hold(&self) -> bool {
+        self.hold.is_some()
+    }
+
+    /// Start the timer that ends the hold, once. The workbench calls it right after it hands the
+    /// window its thread (`apply`), so the hold ends on time whether or not the window draws.
+    pub fn arm_hold(&mut self, cx: &mut Context<Self>) {
         let Some(h) = &mut self.hold else { return };
         if h.armed {
             return;

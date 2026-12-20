@@ -327,3 +327,80 @@ fn a_clear_holds_the_old_thread_until_its_fade_has_played() {
     assert_eq!(shown(&t), 1);
     assert!(t.hold.is_none());
 }
+
+/// LOOK-C extra: during a /clear the window still draws the old thread, so its clicks that name
+/// an item index are dropped (the workbench would read them against the new, empty thread);
+/// the hold ends on its timer from the state change alone, without any draw.
+#[gpui::test]
+fn input_during_a_clear_hold_is_dropped_and_the_hold_ends_without_a_draw(
+    cx: &mut gpui::TestAppContext,
+) {
+    if clerse_theme::motion::disabled() {
+        return; // CLERSE_NO_MOTION=1: nothing is held.
+    }
+    let thread = |items| Body::Thread {
+        items,
+        composer: Composer::Compact {
+            placeholder: String::new(),
+        },
+    };
+    let base = crate::fixtures::load("canvas-1").unwrap().windows[0].clone();
+    let win = move |items| Win {
+        body: thread(items),
+        ..base.clone()
+    };
+    let got: Rc<RefCell<Vec<WinEvent>>> = Default::default();
+    let log = got.clone();
+    let first = win(vec![Item::user(vec![]), Item::user(vec![])]);
+    // An empty window only lends a `Window` to the click handler; the chat is never drawn.
+    let (_, cx) = cx.add_window_view(|_, _| gpui::EmptyView);
+    let t = cx.new(|_| {
+        ThreadWindow::new(
+            first,
+            Default::default(),
+            Rc::new(move |e, _, _| log.borrow_mut().push(e)),
+        )
+    });
+    let cleared = win(vec![]);
+    let id = cleared.id;
+    t.update(cx, |t, cx| {
+        let v = WinView {
+            win: &cleared,
+            anchored: vec![],
+            stack_back: vec![],
+            closed: vec![],
+            expanded: None,
+            tile: false,
+            staged: false,
+        };
+        t.apply(v, false, None);
+        t.arm_hold(cx);
+        assert!(t.in_hold(), "a /clear holds the old thread");
+    });
+    let on = t.read_with(cx, |t, _| t.on_event.clone());
+    let click = |cx: &mut gpui::VisualTestContext, e: WinEvent| cx.update(|w, cx| on(e, w, cx));
+    click(cx, WinEvent::Copy(id, 1));
+    click(cx, WinEvent::Select(id));
+    assert_eq!(
+        *got.borrow(),
+        vec![WinEvent::Select(id)],
+        "the copy of a message no longer there is dropped; selecting goes through"
+    );
+    // The hold's timer was started by the state change: no draw is needed to end it.
+    cx.executor()
+        .advance_clock(hold::length(hold::Change::Clear, 2) + std::time::Duration::from_millis(50));
+    cx.run_until_parked();
+    t.read_with(cx, |t, _| {
+        assert!(!t.in_hold(), "the hold ended on time");
+        assert!(
+            matches!(&t.win.body, Body::Thread { items, .. } if items.is_empty()),
+            "the new thread shows"
+        );
+    });
+    click(cx, WinEvent::Copy(id, 0));
+    assert_eq!(
+        got.borrow().len(),
+        2,
+        "after the hold, item clicks go through again"
+    );
+}

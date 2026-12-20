@@ -322,6 +322,9 @@ pub struct ThreadWindow {
     pub(super) clear_glide: u64,
     /// A change the page plays out before showing it (`hold`), and how many there were.
     hold: Option<hold::Hold>,
+    /// Set while `hold` is on: the window's own clicks that name an item index are dropped then
+    /// (`hold::gate`), since the workbench already resolves them against the new thread.
+    held: Rc<Cell<bool>>,
     hold_serial: u64,
     /// The tool lines last came back from their chip (serial, when): they grow in.
     unfolded: Option<(u64, std::time::Instant)>,
@@ -369,6 +372,33 @@ fn item_keys(items: &[Item], nodes: &[Option<clerse_protocol::NodeId>]) -> Vec<I
             (node, tag, *n - 1)
         })
         .collect()
+}
+
+impl WinEvent {
+    /// The thread item this event names by its index, if any: such an index means the thread
+    /// as drawn, so it is wrong while a held change still draws the old one (`hold`).
+    pub fn item(&self) -> Option<usize> {
+        use WinEvent as E;
+        match self {
+            E::Message(_, i)
+            | E::Attachment(_, i, _)
+            | E::Decide(_, i, _)
+            | E::Copy(_, i)
+            | E::Edit(_, i)
+            | E::Retry(_, i)
+            | E::Branch(_, i)
+            | E::ReplyCopy(_, i)
+            | E::ReplyHide(_, i)
+            | E::ReplyUnhide(_, i)
+            | E::ReplyEdit(_, i)
+            | E::ReplyToggleOriginal(_, i)
+            | E::Attempt(_, i, _)
+            | E::VersionGrab(_, i, _)
+            | E::MessageGrab(_, i, _)
+            | E::Tool(_, i, _) => Some(*i),
+            _ => None,
+        }
+    }
 }
 
 /// Where a window's clicks go (the workbench), with the window for focus changes.
@@ -486,6 +516,8 @@ impl ThreadWindow {
 impl ThreadWindow {
     pub fn new(win: Win, anchors: Anchors, on_event: EventHandler) -> Self {
         let follow_tail = streaming(&win.body) || win.scroll_end;
+        let held = Rc::new(Cell::new(false));
+        let on_event = hold::gate(on_event, held.clone());
         ThreadWindow {
             nodes: vec![],
             keys: vec![],
@@ -534,6 +566,7 @@ impl ThreadWindow {
             clear_glide: 0,
             queue_slide: 0,
             hold: None,
+            held,
             hold_serial: 0,
             unfolded: None,
             perm_reply: None,

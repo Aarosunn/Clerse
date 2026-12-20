@@ -101,8 +101,8 @@ impl ThreadWindow {
         if self.step_reveals() {
             window.request_animation_frame();
         }
-        // A change played out before it shows (`hold`): draw every frame, and end it on time.
-        self.arm_hold(cx);
+        // A change played out before it shows (`hold`): draw every frame. Its end is timed from
+        // when it started (`arm_hold`, called by the workbench), not from here.
         if self.holding() {
             window.request_animation_frame();
         }

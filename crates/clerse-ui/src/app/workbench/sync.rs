@@ -513,6 +513,8 @@ impl Workbench {
                     .map(|b| b.2);
             entity.update(cx, |t, cx| {
                 let mut changed = t.apply(v, selected, cursor);
+                // A /clear or a fold starts a hold: time its end now, from the state change.
+                t.arm_hold(cx);
                 if t.nodes != nodes {
                     t.nodes = nodes;
                     changed = true;
