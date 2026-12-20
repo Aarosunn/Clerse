@@ -3,8 +3,9 @@
 //! and the picked agent's detail. Read only: the caller wires the clicks.
 
 use gpui::{
-    AnyElement, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder,
+    AnyElement, Bounds, Div, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    PathBuilder, Pixels, SharedString, Stateful, StatefulInteractiveElement, Styled, canvas, div,
+    point, prelude::FluentBuilder, px,
 };
 
 use super::{ClickHandler, ItemHandler, PlanMark, mono, progress_mark, text, text_w};
@@ -27,14 +28,79 @@ pub struct AgentTabView {
     pub count: SharedString,
 }
 
+const AGENT_EYE: f32 = 10.;
+const EYE_RADIUS: f32 = 2.5;
+const EYE_MS: u64 = 2600;
+
+/// The running eye at phase `t` of its loop: (degrees turned, scale). UX `agLook`: it rests for
+/// an eighth of the loop, then turns a quarter over the next eighth; half way round it is 0.9.
+fn eye_pose(t: f32) -> (f32, f32) {
+    /// (loop fraction, degrees, scale) keyframes.
+    const KEYS: [(f32, f32, f32); 10] = [
+        (0., 0., 1.),
+        (0.12, 0., 1.),
+        (0.25, 90., 0.9),
+        (0.37, 90., 0.9),
+        (0.50, 180., 1.),
+        (0.62, 180., 1.),
+        (0.75, 270., 0.9),
+        (0.87, 270., 0.9),
+        (1., 360., 1.),
+        (1., 360., 1.),
+    ];
+    let t = t.clamp(0., 1.);
+    let i = KEYS
+        .iter()
+        .rposition(|k| k.0 <= t)
+        .unwrap_or(0)
+        .min(KEYS.len() - 3);
+    let (a, b) = (KEYS[i], KEYS[i + 1]);
+    let e = motion::ease_look((t - a.0) / (b.0 - a.0));
+    (a.1 + (b.1 - a.1) * e, a.2 + (b.2 - a.2) * e)
+}
+
+/// The cream rounded square of the eye, turned and scaled about its middle.
+fn turned_eye(t: f32) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |b: Bounds<Pixels>, _, window, _| {
+            let (deg, scale) = eye_pose(t);
+            let (sin, cos) = deg.to_radians().sin_cos();
+            let k = f32::from(window.rem_size()) / 16.;
+            let (half, r) = (AGENT_EYE / 2. * scale * k, EYE_RADIUS * scale * k);
+            let mid = b.center();
+            let at = |x: f32, y: f32| mid + point(px(x * cos - y * sin), px(x * sin + y * cos));
+            let mut path = PathBuilder::fill();
+            path.move_to(at(-half + r, -half));
+            path.line_to(at(half - r, -half));
+            path.curve_to(at(half, -half + r), at(half, -half));
+            path.line_to(at(half, half - r));
+            path.curve_to(at(half - r, half), at(half, half));
+            path.line_to(at(-half + r, half));
+            path.curve_to(at(-half, half - r), at(-half, half));
+            path.line_to(at(-half, -half + r));
+            path.curve_to(at(-half + r, -half), at(-half, -half));
+            if let Ok(path) = path.build() {
+                window.paint_path(path, color(CREAM));
+            }
+        },
+    )
+    .size_full()
+}
+
 /// The bar (`.ag-bar`): the eye (lit while something runs), `summary`, one segment per step
 /// and the chevron. The caller adds the click.
 pub fn agent_bar(summary: &str, running: bool, open: bool, marks: &[PlanMark]) -> Stateful<Div> {
-    let eye = div()
-        .flex_none()
-        .size(u(10.))
-        .rounded(u(2.5))
-        .bg(color(if running { CREAM } else { AGENT_MUTE_INK }));
+    let eye = div().flex_none().size(u(AGENT_EYE));
+    let eye = if running {
+        // Quarter turns for as long as something runs (UX `agLook`); a square turned a quarter
+        // looks the same, so it is painted, turning, rather than laid out.
+        motion::pulse(eye, "agent-eye", EYE_MS, |eye, t| eye.child(turned_eye(t)))
+    } else {
+        eye.rounded(u(EYE_RADIUS))
+            .bg(color(AGENT_MUTE_INK))
+            .into_any_element()
+    };
     let segs = marks.iter().map(|m| {
         div()
             .flex_1()
@@ -317,16 +383,46 @@ pub fn agent_detail(
         }))
 }
 
+const PANEL_IN_MS: u64 = 200;
+const PANEL_SLIDE: f32 = 10.;
+
 /// The whole strip: `bar` fused to the window, and the open `panel` above it, or in full
 /// screen (`down`) hanging below it over the chat without moving anything. Placed by the caller
 /// (absolute, its bottom on the window's top).
 pub fn agent_strip(bar: impl IntoElement, panel: Option<Div>, down: bool) -> Div {
     let strip = div().w_full().flex().flex_col();
+    // It opens out of the bar (UX `agUp`, in full screen `agDown`).
+    let from = if down { -PANEL_SLIDE } else { PANEL_SLIDE };
+    let panel = panel.map(|p| {
+        motion::animate_eased(
+            p.relative(),
+            "agent-panel",
+            motion::dur(PANEL_IN_MS),
+            motion::ease_lift,
+            move |d, t| d.top(u(from * (1. - t))).opacity(t),
+        )
+    });
     match (panel, down) {
         (Some(p), false) => strip.child(p).child(bar),
         (Some(p), true) => strip
             .child(bar)
             .child(div().absolute().top_full().left_0().right_0().child(p)),
         (None, _) => strip.child(bar),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_eye_rests_then_turns_a_quarter_and_shrinks_on_the_odd_ones() {
+        assert_eq!(eye_pose(0.), (0., 1.));
+        assert_eq!(eye_pose(0.12), (0., 1.));
+        let (deg, scale) = eye_pose(0.3);
+        assert!((deg - 90.).abs() < 1e-3 && (scale - 0.9).abs() < 1e-3);
+        assert!((eye_pose(0.56).0 - 180.).abs() < 1e-3);
+        let (deg, scale) = eye_pose(1.);
+        assert!((deg - 360.).abs() < 1e-3 && (scale - 1.).abs() < 1e-3);
     }
 }
