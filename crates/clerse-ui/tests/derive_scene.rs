@@ -666,11 +666,11 @@ fn pending_request_is_a_card_in_its_thread() {
     assert_eq!(
         opts,
         [
-            ("y", "Allow once"),
-            ("a", "Always allow Bash"),
-            ("n", "Deny"),
-            ("d", "Defer"),
-            ("r", "Deny and tell Claude why"),
+            ("y", "allow once"),
+            ("a", "always allow Bash"),
+            ("n", "deny"),
+            ("d", "defer"),
+            ("r", "deny and tell Claude why"),
         ]
     );
     assert_eq!(d.request_of_item[&(5, it.len() - 1)], "r1");
@@ -724,7 +724,7 @@ fn ask_user_question_lists_its_options_with_the_cursor() {
         .collect();
     assert_eq!(
         opts,
-        [("1", "A", false), ("2", "B", true), ("n", "Decline", false)]
+        [("1", "A", false), ("2", "B", true), ("n", "decline", false)]
     );
 }
 

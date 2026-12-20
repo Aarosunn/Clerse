@@ -180,24 +180,40 @@ impl ThreadWindow {
         let mut attachments: &[crate::canvas::scene::Attachment] = &[];
         let content: AnyElement = match it {
             Item::User { blocks, attempts } => {
+                let bsize = size * TYPE_BUBBLE / TYPE_BODY;
+                let pill = self.attempts_beside(i, *attempts);
                 let bubble = self.msg_editor(i, size).unwrap_or_else(|| {
-                    ui::bubble_marked(
-                        ui::markdown_arc(blocks.as_arc(), size)
-                            .color(TEXT)
-                            .id(("md", i)),
-                        size,
-                        self.mark(i),
-                    )
-                    .into_any_element()
+                    let md = ui::markdown_arc(blocks.as_arc(), bsize)
+                        .color(TEXT)
+                        .line(BUBBLE_LINE)
+                        .id(("md", i));
+                    match (&pill, column) {
+                        // Beside its switcher the bubble keeps 118 px of the column clear (UX
+                        // page `.bubble.hasatt { max-width: calc(100% - 118px) }`).
+                        (Some(_), Some(c)) => {
+                            ui::bubble_capped(md, bsize, self.mark(i), (c - ATTEMPTS_ROOM).max(40.))
+                                .into_any_element()
+                        }
+                        _ => ui::bubble_marked(md, bsize, self.mark(i)).into_any_element(),
+                    }
                 });
-                if let Some(pill) = self.attempts_beside(i, *attempts) {
+                if let Some(pill) = pill {
+                    // The switcher sits 6 px left of the bubble, centred on its first 44 px
+                    // (UX page `attPos`: top + (min(height, 44) - 26) / 2).
                     div()
                         .w_full()
                         .flex()
-                        .items_center()
                         .justify_end()
-                        .gap(u(8.))
-                        .child(pill)
+                        .gap(u(ATTEMPTS_BESIDE_GAP))
+                        .child(
+                            div()
+                                .flex_none()
+                                .max_h(u(ATTEMPTS_ALIGN_H))
+                                .flex()
+                                .flex_col()
+                                .justify_center()
+                                .child(pill),
+                        )
                         .child(bubble)
                         .into_any_element()
                 } else {
@@ -212,7 +228,8 @@ impl ThreadWindow {
                 let meta = self.reply_meta.get(i).copied().unwrap_or_default();
                 if meta.hidden {
                     let on = self.on_event.clone();
-                    return ui::hidden_reply_line(i, move |w, cx| {
+                    let after_bubble = i > 0 && matches!(items[i - 1], Item::User { .. });
+                    return ui::hidden_reply_line(i, after_bubble, move |w, cx| {
                         on(WinEvent::ReplyUnhide(id, i), w, cx)
                     })
                     .into_any_element();
@@ -234,7 +251,7 @@ impl ThreadWindow {
                         div()
                             .flex()
                             .items_end()
-                            .gap(u(4.))
+                            .gap(u(6.))
                             .child(div().min_w_0().child(md))
                             .child(ui::reply_edit_mark(
                                 i,
@@ -264,6 +281,43 @@ impl ThreadWindow {
                     Some(handler),
                     true,
                 )
+            }
+            Item::Permission(p) if p.is_question() => {
+                // Claude asks (UX page `.tq`): the answers stacked, a click is the answer's key.
+                let rows = p
+                    .options
+                    .iter()
+                    .enumerate()
+                    .map(|(k, o)| {
+                        let primary = option_role(o) == OptionRole::Primary;
+                        let on = decision_key(p, o)
+                            .map(|key| (key, self.emit_click(WinEvent::Decide(id, i, key))));
+                        let sel = on.as_ref().map(|(key, _)| format!("decide-{id}-{i}-{key}"));
+                        let row = ui::question_option(
+                            ("decide", k),
+                            o.key.clone(),
+                            o.label.clone(),
+                            primary,
+                            move |e, w, cx| {
+                                if let Some((_, f)) = &on {
+                                    f(e, w, cx)
+                                }
+                            },
+                        );
+                        match sel {
+                            Some(sel) => div().debug_selector(move || sel.clone()).child(row),
+                            None => div().child(row),
+                        }
+                        .into_any_element()
+                    })
+                    .collect();
+                ui::question_card(
+                    &p.title,
+                    &ui::perm_timeout_label(p.seconds_left),
+                    ui::perm_timeout_soon(p.seconds_left),
+                    rows,
+                )
+                .into_any_element()
             }
             Item::Permission(p) => {
                 // A click on a decision is its key (`WinEvent::Decide`): the workbench sends it
@@ -326,8 +380,8 @@ impl ThreadWindow {
             }
         };
         let mut main = div().relative().child(content);
-        // A request card spans the window's content width, not the text column (canvas-3).
-        main = match column.filter(|_| !matches!(it, Item::Permission(_))) {
+        // A request card sits in the text column, 19 px in (UX page `.tperm`).
+        main = match column {
             Some(c) => main.w(u(c)).flex_none(),
             None => main.flex_1().min_w_0(),
         };
@@ -476,16 +530,18 @@ impl ThreadWindow {
         row.child(icons.children(buttons)).into_any_element()
     }
 
+    /// The body's colour: a branch's is a touch browner than its chat's.
+    pub(super) fn fill(&self) -> u32 {
+        if self.win.chat { WINDOW } else { BRANCH_WINDOW }
+    }
+
     pub(super) fn thread_body(&self, items: &[Item], composer: &Composer) -> AnyElement {
         let items = &*self.revealed_items(items);
         let full = matches!(composer, Composer::Full { .. });
         // The front window of a stack reads at main-thread size too (canvas-2).
         let big = full || !self.stack_back.is_empty();
         let w = self.rect().w / self.win.scale;
-        let column = full.then(|| match self.expanded {
-            Some(_) => expanded_column(w).column,
-            None => (w - GUTTER).max(40.),
-        });
+        let column = full.then(|| self.reading(self.expanded.map(|r| r.w)).column);
         let list = self.thread_list(items, big, column);
         // The description row stands above the messages.
         let about = self.about();
@@ -595,73 +651,47 @@ impl ThreadWindow {
                         .child(composer_el)
                         .into_any_element();
                 }
-                // Floating top-right progress pill when the thread has an active plan (M41/M42).
+                // The floating plan card at the top right while the thread has a plan (UX page
+                // `.cprog`, M41/M42): its head folds and unfolds the steps.
                 let plan_overlay = items.iter().enumerate().rev().find_map(|(i, it)| {
                     let Item::Plan(steps) = it else {
                         return None;
                     };
-                    let total = steps.len();
-                    let done = steps
-                        .iter()
-                        .filter(|s| s.state == crate::canvas::scene::PlanState::Done)
-                        .count();
-                    let current = steps
-                        .iter()
-                        .find(|s| s.state == crate::canvas::scene::PlanState::Doing)
-                        .or_else(|| {
-                            steps
+                    let (me, id) = (self.me.clone(), self.win.id);
+                    let (on_pin, on_x) = (self.on_event.clone(), self.on_event.clone());
+                    let card = ui::plan_float(
+                        ("plan-float", self.win.id as usize),
+                        ui::PlanFloat {
+                            steps: steps
                                 .iter()
-                                .find(|s| s.state == crate::canvas::scene::PlanState::Todo)
-                        })
-                        .map_or("", |s| s.text.as_str());
-                    let me = self.me.clone();
-                    let pill = ui::plan_pill(
-                        ("plan-pill", self.win.id as usize),
-                        done,
-                        total,
-                        current,
-                        self.plan_open,
-                        move |_, cx| {
-                            if let Some(m) = me.as_ref().and_then(|m| m.upgrade()) {
-                                m.update(cx, |t, cx| {
-                                    t.plan_open = !t.plan_open;
-                                    cx.notify();
-                                });
-                            }
+                                .map(|s| (s.text.clone(), s.state.into()))
+                                .collect(),
+                            open: self.plan_open,
+                            on_toggle: Rc::new(move |_, cx| {
+                                if let Some(m) = me.as_ref().and_then(|m| m.upgrade()) {
+                                    m.update(cx, |t, cx| {
+                                        t.plan_open = !t.plan_open;
+                                        cx.notify();
+                                    });
+                                }
+                            }),
+                            on_pin: Rc::new(move |w, cx| {
+                                on_pin(WinEvent::Tool(id, i, ToolClick::PinPlan), w, cx)
+                            }),
+                            on_dismiss: Rc::new(move |w, cx| {
+                                on_x(WinEvent::Tool(id, i, ToolClick::Plan), w, cx)
+                            }),
                         },
                     );
-                    let card = self.plan_open.then(|| {
-                        let rows = steps
-                            .iter()
-                            .map(|s| (s.text.clone(), s.state.into()))
-                            .collect();
-                        let id = self.win.id;
-                        let on_pin = self.on_event.clone();
-                        let on_x = self.on_event.clone();
-                        div().w(u(320.)).child(ui::plan_card_with(
-                            if big { TYPE_TOOL_ROW } else { TYPE_TOOL_LINE },
-                            rows,
-                            i,
-                            Some(Rc::new(move |w, cx| {
-                                on_pin(WinEvent::Tool(id, i, ToolClick::PinPlan), w, cx)
-                            })),
-                            Some(Rc::new(move |w, cx| {
-                                on_x(WinEvent::Tool(id, i, ToolClick::Plan), w, cx)
-                            })),
-                        ))
-                    });
                     Some(
                         div()
                             .absolute()
-                            .top(u(8.))
+                            .top(u(10.))
+                            .left(u(14.))
                             .right(u(14.))
                             .flex()
-                            .flex_col()
-                            .items_end()
-                            .gap(u(6.))
-                            .occlude()
-                            .child(pill)
-                            .children(card),
+                            .justify_end()
+                            .child(card),
                     )
                 });
                 div()
@@ -676,6 +706,7 @@ impl ThreadWindow {
                             .flex_1()
                             .min_h_0()
                             .child(list.size_full())
+                            .child(ui::list_fade(self.fill()))
                             .children(plan_overlay),
                     )
                     .child(composer_el)
@@ -704,7 +735,14 @@ impl ThreadWindow {
                             .flex()
                             .flex_col()
                             .children(about)
-                            .child(list.flex_1().min_h_0()),
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .child(list.size_full())
+                                    .child(ui::list_fade(self.fill())),
+                            ),
                     )
                     .child(
                         div()

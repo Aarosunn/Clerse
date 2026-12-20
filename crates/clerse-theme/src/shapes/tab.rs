@@ -127,21 +127,23 @@ pub struct TabStyle {
 }
 
 impl TabStyle {
-    /// Selected window: solid accent with the strong outline. `zoom` scales the 1 px outline.
+    /// Selected window: solid brick, no outline (UX page `.bwin.sel .ctab-bg path { fill:
+    /// var(--brick) }`). `zoom` scales the 1 px outline a caller adds (a waiting window's).
     pub fn selected(zoom: f32) -> Self {
         use crate::tokens::*;
         TabStyle {
-            fill: color(ACCENT),
-            outline: Some(color(ACCENT_OUTLINE)),
+            fill: color(TAB_SELECTED_FILL),
+            outline: None,
             outline_width: hairline(px(zoom)),
         }
     }
-    /// Every other window: raised grey with the faint accent outline.
+    /// Every other window: the grey tab, no outline (UX page `.bwin .ctab-bg path { fill:
+    /// #3A3533 }`).
     pub fn unselected(zoom: f32) -> Self {
         use crate::tokens::*;
         TabStyle {
-            fill: color(WINDOW_RAISED),
-            outline: Some(color_a(ACCENT_OUTLINE_FAINT_A)),
+            fill: color(TAB_UNSELECTED_FILL),
+            outline: None,
             outline_width: hairline(px(zoom)),
         }
     }

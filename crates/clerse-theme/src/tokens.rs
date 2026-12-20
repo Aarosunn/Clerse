@@ -374,6 +374,23 @@ pub const LINE_BRANCH_WIDTH: f32 = 2.;
 /// other windows keep canvas-1's smaller tab, so the selected one stands out.
 pub const TAB_SELECTED: f32 = 50.0;
 pub const TAB_WINDOW: f32 = 31.0;
+/// A window tab's fill: the selected window's brick, every other one's grey (UX page
+/// `.ctab-bg path`; no outline on either).
+pub const TAB_SELECTED_FILL: u32 = BRICK;
+pub const TAB_UNSELECTED_FILL: u32 = 0x3A3533;
+/// A chat's or branch's age on its tab (UX page `.bw-meta[data-s="idle"]`: `#E3C9C1` at .8).
+pub const TAB_AGE: u32 = 0xE3C9C1;
+pub const TAB_AGE_OPACITY: f32 = 0.8;
+/// A window control (`-`, the arrows, x): 13 px glyph in a 4 px padded box, radius 5, that
+/// fills on hover (UX page `.cwin-ctl button`, hover `#2A2928` warmed).
+pub const WIN_CTL_GLYPH: f32 = 13.0;
+pub const WIN_CTL_PAD: f32 = 4.0;
+pub const WIN_CTL_RADIUS: f32 = 5.0;
+pub const WIN_CTL_HOVER: u32 = 0x2D2826;
+/// The top of a chat's message list: a band that never scrolls, then the fade the messages
+/// scroll under (UX page `.cwin-bar { height: 14px }`, `.cwin-msgs` mask to 28 px).
+pub const LIST_BAND: f32 = 14.0;
+pub const LIST_FADE: f32 = 28.0;
 /// The tab of a window tiled in a section (`.insec .ctab`).
 pub const TILE_TAB: f32 = 26.0;
 /// A section: its folder tab's height, its corner radius, its line and its title.
@@ -383,8 +400,26 @@ pub const SECTION_LINE_WIDTH: f32 = 1.5;
 pub const TYPE_SECTION: f32 = 13.5;
 pub const TAB_STACK: f32 = 34.0;
 pub const STACK_STEP: f32 = 38.0;
-/// Prose line height, relative to the text size.
-pub const PROSE_LINE: f32 = 1.62;
+/// Prose line height, relative to the text size (UX page `.cwin .prose { line-height: 1.58 }`).
+pub const PROSE_LINE: f32 = 1.58;
+/// A message of yours (UX page `.cwin .bubble`): 15 px text at 1.45, padded 10 / 16, radius 18,
+/// on the warmed `#2B2A29`. Small windows scale it down with their type.
+pub const TYPE_BUBBLE: f32 = 15.0;
+pub const BUBBLE_LINE: f32 = 1.45;
+pub const BUBBLE_PAD_X: f32 = 16.0;
+pub const BUBBLE_PAD_Y: f32 = 10.0;
+pub const BUBBLE_RADIUS: f32 = 18.0;
+pub const BUBBLE_FILL: u32 = 0x2E2927;
+/// A message's attempts switcher (UX page `.batt`, `attPos`): 6 px left of the bubble, centred
+/// on the bubble's first 44 px; the bubble beside it keeps 118 px of the column clear.
+pub const ATTEMPTS_BESIDE_GAP: f32 = 6.0;
+pub const ATTEMPTS_ALIGN_H: f32 = 44.0;
+pub const ATTEMPTS_ROOM: f32 = 118.0;
+/// An edited reply's toggle (UX page `.rmark`): lit `#C9A27E` on `#2A2625` while the edit
+/// shows, `#34302E` under the pointer (warmed).
+pub const RMARK_ON: u32 = 0xC9A27E;
+pub const RMARK_ON_FILL: u32 = 0x2A2624;
+pub const RMARK_HOVER: u32 = 0x35302E;
 /// Margin attachment chip (canvas-1: 26 px, 4 px apart).
 pub const ATTACH_SIZE: f32 = 26.0;
 pub const ATTACH_GAP: f32 = 4.0;
@@ -392,9 +427,9 @@ pub const ATTACH_GAP: f32 = 4.0;
 // ---- Type scale (CSS px at 1x), measured from the 2x mockups: cap height / 0.71 (Geist) ----
 /// Top crumb "Permission timeouts" in canvas-1-workbench.png: text width 144 px at 1x (re-measured; the cap-height estimate gave 16). Regular for the path, medium for the current part.
 pub const TYPE_CRUMB: f32 = 15.0;
-/// Selected window's tab title. Semibold, the heaviest bundled face (the owner's preview
-/// draws it larger and at 800; the mockups had 15).
-pub const TYPE_WINDOW_TITLE: f32 = 17.0;
+/// A chat's or branch's tab title (UX page `.play .ctab`: 18.5 px at 800; drawn in Geist
+/// Bold, the heaviest bundled face).
+pub const TYPE_WINDOW_TITLE: f32 = 18.5;
 /// Tab status pill on the selected tab: height, corner radius, text (Geist Mono medium) and
 /// the dot before it. Other tabs are lower, so theirs is the `_SMALL` set.
 pub const TAB_PILL: f32 = 23.0;
@@ -443,9 +478,78 @@ pub const TYPE_MONO_TINY: f32 = 10.5;
 /// Tool line in a thread (Geist Mono): canvas-1 "src/settings.rs" is 83.5 px wide.
 pub const TYPE_TOOL_LINE: f32 = 9.4;
 
-/// Tool line in a main-thread window (Geist Mono; owner's preview: 13 px beside
-/// 15 px prose). Small windows use TYPE_TOOL_LINE.
-pub const TYPE_TOOL_ROW: f32 = 12.0;
+/// Tool line in a main-thread window (Geist Mono; UX page `.tgroup, .tcmd { font: 13px }`).
+/// Small windows use TYPE_TOOL_LINE.
+pub const TYPE_TOOL_ROW: f32 = 13.0;
+/// The size the tool row's page metrics are given at (`tool_row` scales them by its size).
+pub const TOOL_ROW_TYPE: f32 = 13.0;
+/// A running tool's ring (UX page `.tspin`): 9 px, its track warmed `#4A4744`.
+pub const TOOL_SPIN: f32 = 9.0;
+pub const TOOL_SPIN_TRACK: u32 = 0x4C4643;
+/// A failed tool: the cross (`.tst.bad`) and its verb and target (`.tcmd.failed .tk, .ta`).
+pub const TOOL_BAD: u32 = 0xE07A5F;
+pub const TOOL_FAILED_TEXT: u32 = 0xE9B4A4;
+/// What you said with a denial, under its tool line (`.tperm-said`, warmed `#C9BBB5`).
+pub const TOOL_SAID: u32 = 0xC4BDB5;
+/// The fold dash's hover fill (`.tfold:hover`, warmed `#3A3836`).
+pub const TOOL_FOLD_HOVER: u32 = 0x3C3735;
+/// A failed turn's line (UX page `.terr`): the alert, the word, Retry's outline and hover fill
+/// (warmed `#3A3735`, `#2B2A29`).
+pub const FAILED_ICON: u32 = 0xD9736A;
+pub const FAILED_WORD: u32 = 0xE08A7E;
+pub const FAILED_RETRY_LINE: u32 = 0x3B3634;
+pub const FAILED_RETRY_HOVER: u32 = 0x2E2927;
+/// "stopped · 12s" (UX page `.tdur.stopped`, warmed `#B8ABA5`).
+pub const STOPPED_TEXT: u32 = 0xB3ADA5;
+/// "Progress" on a plan's note in the chat (UX page `.tplan .tk`, warmed `#C9C7C2`).
+pub const PLAN_NOTE_LEAD: u32 = 0xCCC6BE;
+/// The permission card (UX page `.tperm`, warmed): its warm dark red fill and outline, its text,
+/// the command chip's fill (`rgba(0,0,0,.25)`, cream text), the muted labels and countdown
+/// (`#B8ABA5`), and the hover fill of its buttons. Set 19 px in, under the tool line it stops.
+pub const PERM_CARD_BG: u32 = 0x272221;
+pub const PERM_CARD_LINE: u32 = 0x5A3A32;
+pub const PERM_CARD_TEXT: u32 = 0xE5DFD6;
+pub const PERM_CODE_BG: u32 = 0x00000040;
+pub const PERM_MUTED: u32 = 0xB3ADA5;
+pub const PERM_HOVER: u32 = 0x00000040;
+pub const PERM_INDENT: f32 = 19.;
+/// The card's text (13.5 px), its command chip (12.5 px mono) and its key buttons (12.5 px).
+pub const TYPE_PERM: f32 = 13.5;
+/// A card's line height (UX page `.tperm { font: 13.5px/1.45 }`).
+pub const PERM_LINE: f32 = 1.45;
+/// The countdown's drop to sit on the title's baseline (UX page `.tperm-q { align-items: baseline }`).
+pub const PERM_TIME_DROP: f32 = 3.;
+pub const TYPE_PERM_CODE: f32 = 12.5;
+pub const TYPE_PERM_KEY: f32 = 12.5;
+/// A question card's answers (UX page `.tq .tq-opts button`, warmed `#D9CCC6`).
+pub const QUESTION_OPTION: u32 = 0xD4CEC5;
+/// A permission card's diff (UX page `.tperm-diff`, warmed): its fill, the `+` and `−` signs,
+/// and the "… N more lines" note.
+pub const PERM_DIFF_BG: u32 = 0x1C1817;
+pub const PERM_DIFF_ADD: u32 = 0x8FBF7F;
+pub const PERM_DIFF_DEL: u32 = 0xE07F72;
+pub const PERM_DIFF_MORE: u32 = 0x706A66;
+pub const PERM_DIFF_ADD_BG: u32 = 0x8FBF7F17;
+pub const PERM_DIFF_DEL_BG: u32 = 0xE07F7217;
+/// Its lines (12 px mono, 1.55) and the "… N more lines" note (11.5 px).
+pub const TYPE_PERM_DIFF: f32 = 12.;
+pub const TYPE_PERM_MORE: f32 = 11.5;
+/// The floating plan card (UX page `.cprog`, warmed): 300 px at most, a 94 % fill, its outline
+/// and shadow; the ring's track and the green of done; muted text (done steps, the chevron,
+/// Dismiss); the Pin button's fill and hover. Its head is 12.5 px, its steps 13.
+pub const PLAN_FLOAT_W: f32 = 300.;
+pub const PLAN_FLOAT_BG: u32 = 0x292423F0;
+pub const PLAN_FLOAT_LINE: u32 = 0x3A3533;
+pub const PLAN_FLOAT_SHADOW: u32 = 0x00000059;
+pub const PLAN_RING_TRACK: u32 = 0x403A38;
+pub const PLAN_DONE: u32 = 0x8FBF7F;
+pub const PLAN_MUTED: u32 = 0x908983;
+pub const PLAN_BUTTON: u32 = 0x312C2A;
+pub const PLAN_BUTTON_HOVER: u32 = 0x3C3735;
+pub const TYPE_PLAN_HEAD: f32 = 12.5;
+pub const TYPE_PLAN_STEP: f32 = 13.;
+/// Room the floating plan card keeps above the first message (`.cwin-msgs { padding-top: 46px }`).
+pub const PLAN_FLOAT_ROOM: f32 = 46.;
 
 /// How long a turn took, under its reply (Geist Mono; owner's preview `.tdur`). Small windows
 /// use TYPE_TOOL_LINE.

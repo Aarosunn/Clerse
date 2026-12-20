@@ -140,7 +140,7 @@ pub(super) fn card(
                 )
             })
             .collect();
-        options.push(opt("n", "Decline", false));
+        options.push(opt("n", "decline", false));
         return PermissionCard {
             title: q.question.clone(),
             command: q.header.clone(),
@@ -173,21 +173,28 @@ pub(super) fn card(
     };
     let preview_more = preview.len().saturating_sub(PREVIEW_ROWS);
     preview.truncate(PREVIEW_ROWS);
-    let options = if req.tool_name == "Bash" {
-        vec![
-            opt("y", "Allow once", true),
-            opt("a", &format!("Always allow {}", req.tool_name), false),
-            opt("n", "Deny", false),
-            opt("d", "Defer", false),
-            opt("r", "Deny and tell Claude why", false),
-        ]
-    } else {
-        vec![
-            opt("y", "Allow once", true),
-            opt("a", &format!("Always allow {}", req.tool_name), false),
-            opt("n", "Deny", false),
-            opt("d", "Defer", false),
-        ]
+    // The page's lower-case wording (UX page `.tperm-keys`): an edit is "always allow edits"
+    // and "reject", a command "always allow Bash", "deny" and "deny and tell Claude why".
+    let options = match req.tool_name.as_str() {
+        "Bash" => vec![
+            opt("y", "allow once", true),
+            opt("a", "always allow Bash", false),
+            opt("n", "deny", false),
+            opt("d", "defer", false),
+            opt("r", "deny and tell Claude why", false),
+        ],
+        "Edit" | "Write" | "MultiEdit" => vec![
+            opt("y", "allow once", true),
+            opt("a", "always allow edits", false),
+            opt("n", "reject", false),
+            opt("d", "defer", false),
+        ],
+        t => vec![
+            opt("y", "allow once", true),
+            opt("a", &format!("always allow {t}"), false),
+            opt("n", "deny", false),
+            opt("d", "defer", false),
+        ],
     };
     PermissionCard {
         title,

@@ -7,7 +7,8 @@ use super::*;
 use crate::chat::note_editor::{Enter, Field, NoteEditor};
 use clerse_theme::components::{
     Attempts, AttemptsHit, BRANCH_PLACEHOLDER, EditEnd, EditMode, MsgAction, ReplyAction,
-    attempts_pill, message_actions, message_edit_form_mode, pending_attempts_pill, reply_actions,
+    attempts_pill, message_actions_of, message_edit_form_mode, pending_attempts_pill,
+    reply_actions,
 };
 use std::time::Duration;
 
@@ -215,9 +216,16 @@ impl ThreadWindow {
         if self.row_visible(i) && !editing {
             let on = self.on_event.clone();
             let me = self.me.clone();
-            let row = message_actions(
+            // A branch's message of yours: copy and branch only (UX page `showRa` for `.bb`).
+            let actions: &[MsgAction] = if self.win.chat {
+                &MsgAction::ALL
+            } else {
+                &[MsgAction::Copy, MsgAction::Branch]
+            };
+            let row = message_actions_of(
                 format!("{id}-{i}"),
                 self.copied == Some(i),
+                actions,
                 Rc::new(move |a: MsgAction, w, cx| {
                     let ev = match a {
                         MsgAction::Retry => WinEvent::Retry(id, i),
@@ -242,7 +250,9 @@ impl ThreadWindow {
 
     /// What hangs under assistant reply `i` while hovered: copy, hide, edit (no branch button).
     pub(super) fn under_reply(&self, i: usize) -> Vec<AnyElement> {
-        if !self.row_visible(i) {
+        // A reply being edited shows no buttons (UX page: `.rediting` hides `.ract`).
+        let editing = self.msg_edit.as_ref().is_some_and(|(at, _, _)| *at == i);
+        if !self.row_visible(i) || editing {
             return vec![];
         }
         let id = self.win.id;

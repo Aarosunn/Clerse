@@ -46,46 +46,39 @@ pub enum Anchor {
 /// Screen-space bounds of every probe painted this frame. Cleared by the workbench each render.
 pub type Anchors = Rc<RefCell<HashMap<Anchor, Bounds<Pixels>>>>;
 
-/// The selected window's message column is its width minus this: 20 px left padding plus the
-/// margin-icon gutter (11 gap + 26 icon + ~22 to the edge). canvas-1 511 → 432, canvas-4 599 → 520.
-const GUTTER: f32 = 79.;
-
-/// In full screen the text column widens to at most this, centred, with margins of at least
-/// `EXPANDED_PAD` (artifact `.cwin.maxed .cwin-msgs`, index.html 419) ...
+/// Messages keep a reading column, as Claude does full screen (UX page `.cwin:not(.empty)
+/// .cwin-msgs`): at most `READ_MAX` px wide (`EXPANDED_TEXT_MAX` in full screen, `.cwin.maxed`),
+/// centred, with margins of at least `READ_PAD`; the margins grow instead.
+const READ_MAX: f32 = 680.;
+const READ_PAD: f32 = 30.;
 const EXPANDED_TEXT_MAX: f32 = 1000.;
-const EXPANDED_PAD: f32 = 30.;
+/// The right margin never gets narrower than the margin icons need (11 px gap, the 26 px icon
+/// and room to the edge), so a narrow window keeps them inside its body.
+const ICON_LANE: f32 = 59.;
 /// ... and the composer to at most this (artifact `.cwin.maxed .ccomposer`, index.html 420).
 const EXPANDED_COMPOSER_MAX: f32 = 1032.;
 
-/// The selected window's message list pads 20 px on the left and 18 on the right; the margin
-/// icons' lane (`GUTTER` less those) lies between the text column and the right padding, and a
-/// request card spans both.
-const LIST_LEFT: f32 = 20.;
 /// The mark at the thread's end (ux.html `dBox`: 30 px, 26 px above the list's bottom padding).
 const TAIL_MARK: f32 = 30.;
 const TAIL_MARK_BELOW: f32 = 26.;
-const LIST_RIGHT: f32 = 18.;
 
-/// How a window in full screen lays out its messages: the list's left and right padding and the
-/// text column between them.
+/// How a window lays out its messages: the list's left and right padding and the text column
+/// between them.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct ExpandedColumn {
+struct ReadingColumn {
     left: f32,
     column: f32,
     right: f32,
 }
 
-/// A window in full screen, `w` px wide: the text column centred and at most 1000 px, margins of
-/// at least 30 px, with the margin icons' lane kept after it as in any selected window, so a
-/// request card (column plus lane) stays inside the same reading width.
-fn expanded_column(w: f32) -> ExpandedColumn {
-    let lane = GUTTER - LIST_LEFT - LIST_RIGHT;
-    let left = ((w - EXPANDED_TEXT_MAX) / 2.).max(EXPANDED_PAD);
-    let column = (w - left - lane - LIST_RIGHT).clamp(40., EXPANDED_TEXT_MAX);
-    ExpandedColumn {
+/// The reading column of a body `w` px wide inside its border, at most `max` wide.
+fn reading_column(w: f32, max: f32) -> ReadingColumn {
+    let left = ((w - max) / 2.).max(READ_PAD);
+    let column = (w - left - left.max(ICON_LANE)).clamp(40., max);
+    ReadingColumn {
         left,
         column,
-        right: (w - left - column - lane).max(LIST_RIGHT),
+        right: (w - left - column).max(READ_PAD),
     }
 }
 
@@ -351,6 +344,9 @@ pub struct ThreadWindow {
     pub(super) send_recoil: u64,
     /// A change the page plays out before showing it (`hold`), and how many there were.
     hold: Option<hold::Hold>,
+    /// Set while `hold` is on: the window's own clicks that name an item index are dropped then
+    /// (`hold::gate`), since the workbench already resolves them against the new thread.
+    held: Rc<Cell<bool>>,
     hold_serial: u64,
     /// The tool lines last came back from their chip (serial, when): they grow in.
     unfolded: Option<(u64, std::time::Instant)>,
@@ -404,6 +400,33 @@ fn item_keys(items: &[Item], nodes: &[Option<clerse_protocol::NodeId>]) -> Vec<I
             (node, tag, *n - 1)
         })
         .collect()
+}
+
+impl WinEvent {
+    /// The thread item this event names by its index, if any: such an index means the thread
+    /// as drawn, so it is wrong while a held change still draws the old one (`hold`).
+    pub fn item(&self) -> Option<usize> {
+        use WinEvent as E;
+        match self {
+            E::Message(_, i)
+            | E::Attachment(_, i, _)
+            | E::Decide(_, i, _)
+            | E::Copy(_, i)
+            | E::Edit(_, i)
+            | E::Retry(_, i)
+            | E::Branch(_, i)
+            | E::ReplyCopy(_, i)
+            | E::ReplyHide(_, i)
+            | E::ReplyUnhide(_, i)
+            | E::ReplyEdit(_, i)
+            | E::ReplyToggleOriginal(_, i)
+            | E::Attempt(_, i, _)
+            | E::VersionGrab(_, i, _)
+            | E::MessageGrab(_, i, _)
+            | E::Tool(_, i, _) => Some(*i),
+            _ => None,
+        }
+    }
 }
 
 /// Where a window's clicks go (the workbench), with the window for focus changes.
@@ -521,6 +544,8 @@ impl ThreadWindow {
 impl ThreadWindow {
     pub fn new(win: Win, anchors: Anchors, on_event: EventHandler) -> Self {
         let follow_tail = streaming(&win.body) || win.scroll_end;
+        let held = Rc::new(Cell::new(false));
+        let on_event = hold::gate(on_event, held.clone());
         ThreadWindow {
             nodes: vec![],
             keys: vec![],
@@ -572,6 +597,7 @@ impl ThreadWindow {
             composer_drawn: None,
             queue_slide: 0,
             hold: None,
+            held,
             hold_serial: 0,
             unfolded: None,
             perm_reply: None,
@@ -873,7 +899,8 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
 
 /// Space between two thread items (`big`: main-thread type).
 fn item_gap(big: bool) -> f32 {
-    if big { 17. } else { 12. }
+    // UX page `.cwin-msgs { gap: 20px }`.
+    if big { 20. } else { 12. }
 }
 
 mod about;

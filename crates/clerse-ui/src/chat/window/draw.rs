@@ -127,8 +127,8 @@ impl ThreadWindow {
         if self.step_reveals() {
             window.request_animation_frame();
         }
-        // A change played out before it shows (`hold`): draw every frame, and end it on time.
-        self.arm_hold(cx);
+        // A change played out before it shows (`hold`): draw every frame. Its end is timed from
+        // when it started (`arm_hold`, called by the workbench), not from here.
         if self.holding() {
             window.request_animation_frame();
         }
@@ -269,7 +269,16 @@ impl ThreadWindow {
         } else {
             WinEvent::Focus(id)
         };
-        let mut frame = ui::window_frame(self.selected, w.title.clone())
+        // A chat or branch tiled in its section shows a fixed word on its low tab, and no age,
+        // status or time: the section's tab names the chat (UX page `#win.insec .ctab::after`,
+        // `.bwin.insec .ctab::after`).
+        let tile_thread = self.tile && w.kind == WinKind::Thread;
+        let title: SharedString = match (tile_thread, w.chat) {
+            (true, true) => "Chat".into(),
+            (true, false) => "Branch".into(),
+            _ => w.title.clone().into(),
+        };
+        let mut frame = ui::window_frame(self.selected, title)
             .lit(self.lit_strength(clerse_theme::components::now_ms()))
             .id(("frame", id as usize))
             .expanded(self.expanded.is_some())
@@ -355,14 +364,20 @@ impl ThreadWindow {
         if let Some(tip) = &self.branch_from {
             frame = frame.branch_point(tip.clone(), self.emit_click(WinEvent::BranchPoint(id)));
         }
-        if let Some(m) = tab_meta(w) {
+        if let Some(m) = tab_meta(w).filter(|_| !tile_thread) {
             frame = frame.meta(m);
         }
-        if let Some(p) = pill(&w.status) {
-            frame = frame.pill(p);
+        match pill(&w.status) {
+            Some(Pill::Waiting) if tile_thread => frame = frame.waiting(true),
+            Some(p) if !tile_thread => frame = frame.pill(p),
+            _ => {}
         }
-        if let Some(t) = &w.turn_time {
+        if let Some(t) = w.turn_time.as_ref().filter(|_| !tile_thread) {
             frame = frame.time(t.clone());
+        }
+        // A branch's body is a touch browner than its chat's (UX page: inline `#221D1C`).
+        if w.kind == WinKind::Thread {
+            frame = frame.fill(self.fill());
         }
         let body = if w.kind == WinKind::Thread {
             body

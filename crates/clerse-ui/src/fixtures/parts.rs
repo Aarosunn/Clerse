@@ -183,10 +183,10 @@ pub(crate) fn perm_card() -> Item {
         seconds_left: 41,
         // The mockups show keys 1/2/3; the product keys are y / a / n (spec wins).
         options: vec![
-            opt("y", "Allow once", true),
-            opt("a", "Always allow clippy", false),
-            opt("n", "Deny", false),
-            opt("d", "Defer", false),
+            opt("y", "allow once", true),
+            opt("a", "always allow Bash", false),
+            opt("n", "deny", false),
+            opt("d", "defer", false),
         ],
         preview: vec![],
         preview_more: 0,
