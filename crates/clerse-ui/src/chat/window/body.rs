@@ -3,6 +3,9 @@
 use super::*;
 use std::sync::Arc;
 
+/// How far below its place a queued message starts its slide to the thread (design px).
+const QUEUE_SLIDE_FROM: f32 = 44.;
+
 /// Size of the first-prompt question (artifact `.chello`: 27 px regular).
 const FIRST_PROMPT_TYPE: f32 = 27.;
 /// Space from the mark to the question, and from the question to the composer card
@@ -95,9 +98,11 @@ fn shift_wheel_sideways(scroll: ScrollHandle) -> impl IntoElement {
 }
 
 impl ThreadWindow {
-    /// An item that arrived while the window was open bumps in once (keyed by index, so a
-    /// re-render never restarts it): a message you sent rises into place, a reply fades in.
-    pub(super) fn arriving(&self, i: usize, it: &Item, el: AnyElement) -> AnyElement {
+    /// An item that arrived while the window was open bumps in once (keyed by item, so a
+    /// re-render never restarts it). A message you sent rises 12 px into place and fades in
+    /// (page `bump`, 600 ms); a reply glides up from .4 em (the page's `wordup` of its first
+    /// words; the words fade in by themselves, `chat::reveal`).
+    pub(super) fn arriving(&self, i: usize, it: &Item, big: bool, el: AnyElement) -> AnyElement {
         use clerse_theme::motion;
         let Some(k) = self.keys.get(i) else { return el };
         if self.settled.as_ref().is_none_or(|s| s.contains(k)) {
@@ -108,29 +113,34 @@ impl ThreadWindow {
         let rises = matches!(it, Item::User { .. });
         let handoff = rises && self.queue_slide > 0 && i + 1 >= self.keys.len().saturating_sub(1);
         if handoff {
-            return motion::animate(
+            return motion::animate_eased(
                 div().relative().child(el),
                 gpui::ElementId::Name(
                     format!("qslide-{}-{}-{}", self.win.id, self.queue_slide, k.0).into(),
                 ),
                 motion::dur(motion::QUEUE_SLIDE_MS),
-                move |d, t| {
-                    let ease = 1. - (1. - t).powi(3);
-                    d.top(u(44. * (1. - ease))).opacity(t.clamp(0., 1.))
-                },
+                motion::ease_lift,
+                move |d, e| d.top(u(QUEUE_SLIDE_FROM * (1. - e))),
             );
         }
-        motion::animate(
+        if !rises {
+            let em = if big { TYPE_BODY } else { TYPE_SMALL_WINDOW };
+            return motion::animate_eased(
+                div().relative().child(el),
+                key,
+                motion::dur(motion::WORD_UP_MS),
+                motion::ease_bump,
+                move |d, e| d.top(u(motion::WORD_UP_EM * em * (1. - e))),
+            );
+        }
+        motion::animate_eased(
             div().relative().child(el),
             key,
             motion::dur(motion::BUMP_MS),
-            move |d, t| {
-                let (y, o) = motion::bump(t);
-                if rises {
-                    d.top(u(y)).opacity(o)
-                } else {
-                    d.opacity(o)
-                }
+            motion::ease_bump,
+            move |d, e| {
+                let (y, o) = motion::bump(e);
+                d.top(u(y)).opacity(o)
             },
         )
     }
@@ -334,7 +344,12 @@ impl ThreadWindow {
             );
         }
         if let Some(t) = self.turn_times.iter().find(|t| t.item == i) {
-            main = main.child(turn_time(t, big));
+            let hover = match self.keys.get(i).copied() {
+                Some(k) if self.hover.shown() == Some(k) => TurnHover::On,
+                Some(k) if self.hover.leaving() == Some(k) => TurnHover::Leaving,
+                _ => TurnHover::Off,
+            };
+            main = main.child(turn_time(t, big, hover));
         }
         if let Item::User { attempts, .. } = it {
             main = main.children(self.under_message(i, *attempts));
@@ -376,7 +391,6 @@ impl ThreadWindow {
         });
         let mut row = div()
             .id(("msg", i))
-            .group(TURN_GROUP)
             .relative()
             .w_full()
             .flex_none()
@@ -535,28 +549,24 @@ impl ThreadWindow {
                         .child(div().w(u(composer_w)).child(composer)),
                 };
                 let composer_el = if self.clear_glide > 0 && items.is_empty() {
-                    clerse_theme::motion::animate(
+                    clerse_theme::motion::animate_eased(
                         composer_el.relative(),
                         gpui::ElementId::Name(
                             format!("clear-glide-{}-{}", self.win.id, self.clear_glide).into(),
                         ),
                         clerse_theme::motion::dur(clerse_theme::motion::CLEAR_COMPOSER_MS),
-                        |d, t| {
-                            let ease = clerse_theme::motion::ease_in_out(t);
-                            d.top(u(60. * (1. - ease))).opacity(0.6 + 0.4 * ease)
-                        },
+                        clerse_theme::motion::ease_in_out,
+                        |d, e| d.top(u(60. * (1. - e))).opacity(0.6 + 0.4 * e),
                     )
                 } else if self.first_send_glide > 0 {
-                    clerse_theme::motion::animate(
+                    clerse_theme::motion::animate_eased(
                         composer_el.relative(),
                         gpui::ElementId::Name(
                             format!("cglide-{}-{}", self.win.id, self.first_send_glide).into(),
                         ),
                         clerse_theme::motion::dur(clerse_theme::motion::COMPOSER_GLIDE_MS),
-                        |d, t| {
-                            let ease = 1. - (1. - t).powi(3);
-                            d.top(u(-120. * (1. - ease)))
-                        },
+                        clerse_theme::motion::ease_lift,
+                        |d, e| d.top(u(-120. * (1. - e))),
                     )
                 } else if self.send_recoil > 0 {
                     clerse_theme::motion::animate_eased(

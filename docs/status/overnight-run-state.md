@@ -177,3 +177,7 @@ lanes free (delete target-port-run/target-N only when lane N is merged and idle;
   View, splash text until the project list is in). LOOK-P started (session Sonnet, wt-4). Disk: stale
   target-N/debug/incremental dirs are 11-17 GB each; delete a lane's when that lane is idle (done for lane 4).
   Running: MOTION-B (c2, wt-1), LOOK-V (c2, wt-2), MOTION-C (session Sonnet, wt-3), LOOK-P (session Sonnet, wt-4).
+- 03:52 MERGED MOTION-C caa9d3f (chat column motion). MOTION-B (Hub motion, wt-1) done but its merge of main conflicts in
+  crates/clerse-theme/src/motion.rs (two Tween structs): a session Sonnet agent is resolving in wt-1; then `gate 1`, then
+  start LOOK-H there (claude2 Sonnet, briefs/LOOK-H.md). Running: LOOK-V (c2, wt-2), LOOK-C (session Opus, wt-3), LOOK-P
+  (session Sonnet, wt-4), COSTCHECK (Neon, wt-5 run3-5b, briefs/COSTCHECK.md; real Haiku on claude2, <= 6 processes).

@@ -351,6 +351,11 @@ pub struct ThreadWindow {
     pub ring_at: Option<f64>,
     /// Incremented when a message is sent: the composer settles from 3 px low (UX `sent`).
     pub(super) send_recoil: u64,
+    /// A change the page plays out before showing it (`hold`), and how many there were.
+    hold: Option<hold::Hold>,
+    hold_serial: u64,
+    /// The tool lines last came back from their chip (serial, when): they grow in.
+    unfolded: Option<(u64, std::time::Instant)>,
     /// Incremented when a queued message hands off at turn end (M70: 380 ms slide).
     pub queue_slide: u64,
     /// Inline deny-reason input open inside a Bash permission card (M36).
@@ -405,27 +410,7 @@ impl ThreadWindow {
     /// notifies only then). Clones the window only when it differs from the current one.
     pub fn apply(&mut self, v: WinView, selected: bool, cursor: Option<usize>) -> bool {
         let mut changed = false;
-        if *self.win != *v.win {
-            // A turn that starts in an existing window follows its tail like a new one.
-            // Sending re-follows too: a new user message at the end, even before the reply starts.
-            // So does a new permission card, so its Allow / Deny are not left under the composer.
-            if (streaming(&v.win.body) && !streaming(&self.win.body))
-                || sent(&self.win.body, &v.win.body)
-                || cards(&v.win.body) > cards(&self.win.body)
-            {
-                self.follow_tail = true;
-            }
-            if sent(&self.win.body, &v.win.body) {
-                self.send_recoil += 1;
-            }
-            if is_empty_thread(&self.win.body) && !is_empty_thread(&v.win.body) {
-                self.first_send_glide += 1;
-            } else if !is_empty_thread(&self.win.body) && is_empty_thread(&v.win.body) {
-                self.clear_glide += 1;
-            }
-            self.win = Rc::new(v.win.clone());
-            changed = true;
-        }
+        changed |= self.show_win(v.win);
         let same_stack = self.stack_back.len() == v.stack_back.len()
             && self
                 .stack_back
@@ -583,6 +568,9 @@ impl ThreadWindow {
             ring_at: None,
             composer_drawn: None,
             queue_slide: 0,
+            hold: None,
+            hold_serial: 0,
+            unfolded: None,
             perm_reply: None,
             reply_meta: vec![],
             can_close_chat: false,
@@ -881,6 +869,7 @@ mod blocks;
 mod body;
 mod draw;
 mod heights;
+mod hold;
 mod list;
 mod note;
 mod strip;
