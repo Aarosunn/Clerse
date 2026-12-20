@@ -140,11 +140,14 @@ gesture_until() {
   return 1
 }
 # opens_and_closes <what-it-does...>: run it, the screen must change by more than $OC_MIN px (300); then
-# $OC_CLOSE (Esc) must bring the screen back to within 300 px of how it was.
+# $OC_CLOSE (Esc) must bring the screen back to within 300 px of how it was. Both ends of that comparison are
+# taken settled (c_settle: the pointer parked on bare ground, two captures alike): the app draws only on input,
+# so a single capture can be a frame behind, and a pointer left on a button draws its hover.
 OC_MIN=300
 OC_CLOSE="keys -k Escape -s 300"
 opens_and_closes() {
   local before after back
+  c_settle
   before=$(snap oc-before)
   local tries
   for tries in 1 2 3; do
@@ -157,6 +160,7 @@ opens_and_closes() {
   for tries in 1 2 3; do
     $OC_CLOSE
     sleep 0.8
+    c_settle
     back=$(snap oc-back)
     [ "$(ae "$before" "$back")" -le 300 ] && break
   done
@@ -631,6 +635,7 @@ row M50 s_M50
 unreliable C21 s_C21 "the gutter drag saved no section in the proof runs"
 unreliable C27 s_C27 "depends on C21"
 unreliable C32 s_C32 "the section fold press was lost in the proof runs"
+reset_view # `o` acts on the message cursor, which earlier rows leave anywhere; a relaunch puts it on the last reply
 row V13 s_V13
 row V7 s_V7
 row C33 s_C33
