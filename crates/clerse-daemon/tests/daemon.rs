@@ -3827,6 +3827,53 @@ async fn a_new_branch_from_the_btw_after_the_first_was_deleted_owes_the_deny_not
     );
 }
 
+/// ADR 0021 (review 7): a btw's streamed text and tool calls are in its row at block end and on
+/// a clean shutdown, as a chat reply's are; the restart then marks it ended, text kept.
+#[tokio::test]
+async fn a_daemon_shutdown_mid_btw_keeps_its_streamed_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let aside = dir.path().join("aside.ndjson");
+    let lines = [
+        init_line(),
+        text_start_line(),
+        delta_line("Let me look."),
+        assistant_text_line("Let me look."),
+        tool_use_line("t1"),
+        text_start_line(),
+        delta_line("Hel"),
+        delta_line("lo"),
+    ];
+    std::fs::write(&aside, lines.join("\n")).unwrap();
+    let main = format!(
+        "{}/../../fixtures/claude/allow.ndjson",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let extra = format!(
+        "FAKE_CLAUDE_ASIDE_FIXTURE='{}' FAKE_CLAUDE_HOLD=1",
+        aside.display()
+    );
+    let mut env = Env::build(dir, &main, &extra).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a = c
+        .call("aside.ask", json!({"node_id": root, "prompt": "what?"}))
+        .await;
+    c.wait_event(|e| matches!(e, Event::AsideDelta { text, .. } if text == "lo"))
+        .await;
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    let list = c.call("aside.list", json!({"project_id": pid})).await;
+    let got = &list.as_array().unwrap()[0];
+    assert_eq!(got["id"], a["id"]);
+    assert_eq!(got["content"]["text"], "Let me look.\n\nHello", "{got}");
+    assert_eq!(got["content"]["tools"][0]["id"], "t1", "{got}");
+    assert_eq!(
+        (got["status"].as_str(), got["content"]["end"].as_str()),
+        (Some("error"), Some("daemon_restarted"))
+    );
+}
+
 #[tokio::test]
 async fn aside_cancel_restart_and_the_running_limit() {
     let mut env = Env::with_aside("allow", "aside_A", "FAKE_CLAUDE_DELAY_MS='2000'").await;
