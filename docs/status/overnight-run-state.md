@@ -168,3 +168,8 @@ lanes free (delete target-port-run/target-N only when lane N is merged and idle;
   the look audit (include: every label / hint the app shows that the page does not = owner's "stray messages"); COSTCHECK
   (Cost and Usage page figures vs CLI numbers on real Haiku); then fullsuite, rows, perf on final main; update report and
   PROGRESS.md; owner decisions pending: Hub size at scale 1.5, mark colour, vendored gpui, bare-canvas scroll pans.
+- 03:25 MERGED MOTION-A eedf70f (canvas-side motion; left open: popup close animations, View tab swap, ring flash, View ping),
+  OBSERVE 8fe9e82 (scripts/observe.sh). Look audit: run3/owner/look-audit.md (75 rows, line numbers = row ids; line 92 =
+  app-only extras = owner's "stray messages" list to show the owner). Look fix briefs by area: LOOK-V (wt-2, Views / tools /
+  btw; RUNNING on claude2 Sonnet), LOOK-H (wt-1, Hub: start when MOTION-B ends), LOOK-C (wt-3, chat: start when MOTION-C
+  ends; big, use Opus), LOOK-P (wt-4, composer + chrome: start when OWN-COMP ends). Then COSTCHECK, suite, rows, perf.
