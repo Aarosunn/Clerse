@@ -230,21 +230,34 @@ a_boot_tools() {
   sleep 3
 }
 views_json() { q view.list '{"project_id":1}' | jq -c '[.[] | {id, kind: .item.kind, title: .item.title, state}]'; }
+# The block of the reply that holds its four tool rows (between "Checking the project." and "All done.").
+TOOL_ROWS=680x150+210+282
+# rows_in_order <regex>...: the lines of OCR_TEXT match them top to bottom.
+rows_in_order() {
+  local at=0 n re
+  for re in "$@"; do
+    n=$(grep -niE "$re" <<<"$OCR_TEXT" | awk -F: -v at="$at" '$1 > at { print $1; exit }')
+    [ -n "$n" ] || return 1
+    at=$n
+  done
+}
 a_M29() { # reads and searches fold to "Read N files · M search"; edits to "Edited N files +a -d", one entry per file
-  a_ocr_want 10 520x30+210+311 'Read 2 files' || return 1
-  a_ocr_want 6 600x30+210+343 'Edited 3 files' || return 1
+  a_ocr_want 10 "$TOOL_ROWS" 'Read 2 files' || return 1
+  a_ocr_has "$TOOL_ROWS" 'Edited 3 files' || { fail "no Edited 3 files row: $OCR_TEXT"; return 1; }
+  rows_in_order 'Read 2 files' 'Edited 3 files' || { fail "the rows are not in the order the tools ran: $OCR_TEXT"; return 1; }
   row_msg="Read 2 files · 1 search; Edited 3 files (four edits, hello.txt twice)"
 }
 a_M30() { # a command has its own $ row; a failed one opens its output by itself
-  a_ocr_want 6 400x30+210+376 'cat hello' || return 1
-  a_ocr_want 6 400x30+210+408 'false' || return 1
+  a_ocr_want 6 "$TOOL_ROWS" 'cat hello' || return 1
+  a_ocr_has "$TOOL_ROWS" '[$§] *false' || { fail "no \$ false row: $OCR_TEXT"; return 1; }
+  rows_in_order 'Edited 3 files' 'cat hello' 'false' || { fail "the rows are not in the order the tools ran: $OCR_TEXT"; return 1; }
   has_view output:false || { fail "the failed command has no View: $(view_kinds)"; return 1; }
   a_ocr_want 15 800x700+800+100 'boom' || return 1
   row_msg="\$ rows for both commands; the failed one's output is an open View showing its text"
 }
 text_gone() { ! a_ocr_has "$1" "$2"; }
 a_M31() { # the dash of a finished tool line minimises every tool to one chip; the chip brings them back
-  a_pcs 846 358 1.5
+  a_pcs 846 332 1.5
   until_ok 20 text_gone 700x200+210+300 'Edited 3 files|cat hello' || { fail "the tool rows were still listed after the dash"; return 1; }
   a_settle 20
   live_shot rows/M31-min.png
@@ -257,7 +270,7 @@ a_M32() { # a group of several items opens a panel on the chat's left edge; Esc 
   local before after back sh0 sh1 i
   a_wake; before=$(snap m32-before); sh0=$(a_shift "$before")
   for i in 1 2 3; do
-    a_pcs 303 326 1.5
+    a_pcs 303 300 1.5
     a_wake; after=$(snap m32-after)
     [ "$(crop_ae "$before" "$after" "700x400+$((200 + sh0))+280")" -gt 250 ] && break
   done
@@ -284,7 +297,7 @@ click_until() { # click_until <check...> -- <x> <y> [settle]: a click on a spot 
 a_open_output() { # a click on a tool row opens its View (V13: the page row is also driven by the main pass with `o`); nothing opens by itself
   # The failed command's output View exists from the start (M30); nothing else is open before a click.
   [ "$(view_kinds)" = '["output:false"]' ] || { fail "Views before any click: $(view_kinds)"; return 1; }
-  gesture_until views_are '["output:cat hello.txt","output:false"]' -- a_pcs 303 391 1.5 || { fail "the click on \$ cat hello.txt made: $(view_kinds)"; return 1; }
+  gesture_until views_are '["output:cat hello.txt","output:false"]' -- a_pcs 303 365 1.5 || { fail "the click on \$ cat hello.txt made: $(view_kinds)"; return 1; }
   row_msg="only the failed command's View before the click; the click on the command row opened its output card"
 }
 a_V23() { # the command row opens its output card: the $ command line and the output
@@ -293,7 +306,7 @@ a_V23() { # the command row opens its output card: the $ command line and the ou
   a_ocr_has 560x700+929+100 'cat hello' || { fail "the card does not show its command line: $OCR_TEXT"; return 1; }
 }
 a_V21() { # the Edited row opens the diffs: path header, hunk count, new-file badge
-  gesture_until views_are '["diff:README.md","diff:hello.txt","diff:notes.md","output:cat hello.txt","output:false"]' -- a_pcs 303 358 1.5 ||
+  gesture_until views_are '["diff:README.md","diff:hello.txt","diff:notes.md","output:cat hello.txt","output:false"]' -- a_pcs 303 332 1.5 ||
     { fail "the Edited row made: $(view_kinds)"; return 1; }
   a_ocr_want 15 560x700+929+100 'hunk 1 of 1' || return 1
   a_ocr_has 560x700+929+100 'new file' || { fail "no new-file badge on notes.md's diff: $OCR_TEXT"; return 1; }
@@ -341,10 +354,13 @@ a_M41() { # the progress chip opens the card: title, "All done", the steps with 
   row_msg="chip opened the card: All done, three steps, as plan.get holds them"
 }
 a_M42() { # Dismiss closes the card and leaves a "Progress · 3/3" line; the line brings it back
-  gesture_until a_text_gone 460x260+950+180 'Dismiss' -- pc 1150 311 1.5 || { fail "Dismiss did not close the card"; return 1; }
-  a_ocr_want 12 300x30+440+597 'Progress' || return 1
   local i
-  for i in 1 2 3; do pc $((470 + i * 20)) 611 1.5; a_ocr_has 460x260+950+180 'Dismiss' && break; done
+  for i in 1 2 3; do a_ocr_has 460x260+950+180 'Dismiss' && break; pc 1157 190 1.5; done # the chip opens the card
+  a_ocr_want 6 460x260+950+180 'Dismiss' || return 1
+  gesture_until a_text_gone 460x260+950+180 'Dismiss' -- pc 1150 311 1.5 || { fail "Dismiss did not close the card"; return 1; }
+  a_text_gone 200x34+1056+173 '3/3' || { fail "the progress chip is still there after Dismiss: $OCR_TEXT"; return 1; }
+  a_ocr_want 12 300x30+456+277 'Progress' || return 1 # the line stands where the plan was made, above the reply's text
+  for i in 1 2 3; do pc $((470 + i * 20)) 291 1.5; a_ocr_has 460x260+950+180 'Dismiss' && break; done
   live_shot rows/M42-line.png
   a_ocr_want 12 460x260+950+180 'Dismiss' || return 1
   row_msg="Dismiss closed the card, the Progress line opened it again"
@@ -470,8 +486,10 @@ a_M35() { # the card shows the first 9 lines of the diff, then "... N more lines
   prompt hello || return 1
   until_ok 15 pending_is 1 || { fail "no card"; return 1; }
   a_wake; live_shot rows/M35-card.png
-  OCR_LEVEL=0%,60% a_ocr_want 15 300x30+480+510 '11 more line' || return 1
-  a_ocr_has 300x30+480+510 'line 10 of' && { fail "the card shows a tenth line: $OCR_TEXT"; return 1; }
+  local card=300x40+480+482 # the card's ninth line and the footer under it
+  OCR_LEVEL=0%,60% a_ocr_want 15 "$card" '11 more line' || return 1
+  OCR_LEVEL=0%,60% a_ocr_has "$card" 'line 9 of' || { fail "the card does not show its ninth line: $OCR_TEXT"; return 1; }
+  grep -qi 'line 10 of' <<<"$OCR_TEXT" && { fail "the card shows a tenth line: $OCR_TEXT"; return 1; }
   row_msg="20-line Write: the card ends in \"... more lines\" and holds no tenth line"
 }
 
@@ -510,8 +528,8 @@ a_na M25 "depends on M24's hover row: the hide button press did not land in 3 of
 a_define views2 "V17 V6 V27 V28 V4 V24" "FAKE_CLAUDE_FIXTURE=@fx/tools.ndjson"
 a_boot_views2() {
   a_boot_tools || return 1
-  gesture_until views_are '["output:cat hello.txt","output:false"]' -- a_pcs 303 391 1.5 || return 1
-  gesture_until views_are '["diff:README.md","diff:hello.txt","diff:notes.md","output:cat hello.txt","output:false"]' -- a_pcs 303 358 1.5 || return 1
+  gesture_until views_are '["output:cat hello.txt","output:false"]' -- a_pcs 303 365 1.5 || return 1
+  gesture_until views_are '["diff:README.md","diff:hello.txt","diff:notes.md","output:cat hello.txt","output:false"]' -- a_pcs 303 332 1.5 || return 1
   a_settle 20
 }
 views_have() { q view.list '{"project_id":1}' | jq -e --arg t "$1" 'any(.[]; tostring | contains($t))' >/dev/null; }
