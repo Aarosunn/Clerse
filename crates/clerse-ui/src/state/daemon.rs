@@ -204,6 +204,7 @@ impl Model {
             self.daemon_windows.clear();
             self.commands.clear();
             self.commands_asked.clear();
+            self.commands_rev = self.commands_rev.wrapping_add(1);
             self.permission_reasons.clear();
             self.question_answers.clear();
             self.layout = None;

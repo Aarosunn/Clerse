@@ -122,7 +122,7 @@ impl Workbench {
         let Some(h) = super::items::hit(h) else {
             // The send button is Enter: a typed `/command` (or the lit `/` row) runs here too.
             let text = self.input.read(cx).text().to_string();
-            let rows = self.slash_rows();
+            let (_, rows) = self.ensure_slash_rows();
             match self.slash.key("enter", &text, &rows) {
                 Some(o) => self.slash_outcome(o, window, cx),
                 None => self.input.update(cx, |i, cx| i.submit_now(cx)),
@@ -172,28 +172,57 @@ impl Workbench {
         self.sync(cx);
     }
 
-    /// The `/` list's rows for the chat whose composer is showing (its CLI's commands, once the
-    /// daemon told them).
-    fn slash_rows(&self) -> Vec<slash::Row> {
+    /// Cache key for the current composer's `/` rows: `(composer_win, commands_rev)`.
+    fn slash_rows_key(&self) -> (Option<u64>, u64) {
+        let rev = self.live_ref().map_or(0, |l| l.model.commands_rev());
+        (self.composer_win, rev)
+    }
+
+    /// The `/` list's rows for the chat whose composer is showing (cached per
+    /// `(composer_win, commands_rev)` so keystrokes and frames don't rebuild all rows).
+    fn ensure_slash_rows(&mut self) -> (u64, std::sync::Arc<[slash::Row]>) {
+        let key = self.slash_rows_key();
+        if let Some(cached) = &self.slash_rows_cache
+            && cached.key == key
+        {
+            return (cached.rev, cached.rows.clone());
+        }
         let commands = match (self.composer_win, self.live_ref()) {
             (Some(win), Some(l)) => l.model.slash_commands(win as NodeId),
             _ => &[],
         };
-        slash::slash_rows(commands)
+        let rows: std::sync::Arc<[slash::Row]> = slash::slash_rows(commands).into();
+        let rev = self
+            .slash_rows_cache
+            .as_ref()
+            .map_or(1, |c| c.rev.wrapping_add(1));
+        self.slash_rows_cache = Some(crate::app::workbench::SlashRowsCache {
+            key,
+            rev,
+            rows: rows.clone(),
+        });
+        (rev, rows)
     }
 
     /// The composer's input changed (text, caret) or gained or lost the keys: re-filter the `/`
     /// list, or close it when the input has no keys. The first time it opens on a chat, that
     /// chat's commands are asked for.
     pub(crate) fn slash_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let input = self.input.read(cx);
-        let was = self.slash.clone();
-        if !input.focus.is_focused(window) || self.composer_now().is_none() {
+        let before = self.slash.version();
+        let (focused, text, caret) = {
+            let input = self.input.read(cx);
+            let focused = input.focus.is_focused(window);
+            if !focused || self.composer_now().is_none() {
+                (false, String::new(), 0)
+            } else {
+                (true, input.text().to_string(), input.caret())
+            }
+        };
+        if !focused {
             self.slash.blur();
         } else {
-            let (text, caret) = (input.text().to_string(), input.caret());
-            let rows = self.slash_rows();
-            self.slash.update(&text, caret, &rows);
+            let (rev, rows) = self.ensure_slash_rows();
+            self.slash.update_cached(&text, caret, &rows, rev);
         }
         self.ask_files_soon(cx);
         if self.slash.kind() == Some(slash::Kind::Slash)
@@ -202,7 +231,7 @@ impl Workbench {
         {
             l.send_all(vec![ask]);
         }
-        if self.slash != was {
+        if self.slash.version() != before {
             self.sync(cx);
         }
     }
@@ -257,9 +286,13 @@ impl Workbench {
     /// The chat's commands may have changed: an open `/` list re-filters with them. The daemon's
     /// files for an `@word` may have come: the list takes them if they are still for what is typed.
     pub(crate) fn slash_refresh(&mut self) {
-        if self.slash.is_open() {
-            let rows = self.slash_rows();
-            self.slash.refresh(&rows);
+        if self.slash.kind() == Some(slash::Kind::Slash) {
+            let key = self.slash_rows_key();
+            let stale = self.slash_rows_cache.as_ref().is_none_or(|c| c.key != key);
+            if stale {
+                let (rev, rows) = self.ensure_slash_rows();
+                self.slash.refresh_cached(&rows, rev);
+            }
         }
         if let Some((q, files)) = self.live_mut().and_then(|l| l.model.take_files_answer()) {
             self.slash.offer_files(&q, files);
@@ -292,12 +325,14 @@ impl Workbench {
 
     /// A key the `/` list may own (`SlashMenu::key`): taken, it goes no further.
     pub(crate) fn slash_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let input = self.input.read(cx);
-        if !input.focus.is_focused(window) || self.composer_now().is_none() {
-            return;
-        }
-        let text = input.text().to_string();
-        let rows = self.slash_rows();
+        let text = {
+            let input = self.input.read(cx);
+            if !input.focus.is_focused(window) || self.composer_now().is_none() {
+                return;
+            }
+            input.text().to_string()
+        };
+        let (_, rows) = self.ensure_slash_rows();
         if let Some(o) = self.slash.key(key, &text, &rows) {
             cx.stop_propagation();
             self.slash_outcome(o, window, cx);
@@ -307,7 +342,7 @@ impl Workbench {
     /// A click on row `i` of the `/` list.
     fn slash_pick(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).text().to_string();
-        let rows = self.slash_rows();
+        let (_, rows) = self.ensure_slash_rows();
         let o = self.slash.pick(i, &text, &rows);
         self.slash_outcome(o, window, cx);
     }

@@ -287,6 +287,9 @@ pub struct Model {
     commands: HashMap<NodeId, Vec<clerse_protocol::SlashCommand>>,
     /// Chat roots whose commands this connection has asked for (once; forgotten on a lost socket).
     commands_asked: BTreeSet<NodeId>,
+    /// Bumped whenever `commands` changes (answer, event, or project switch), so the composer's
+    /// `/` list only rebuilds and re-filters when the commands actually changed.
+    commands_rev: u64,
     /// Each chat's subagents (`subagent.list`, then `subagent_updated`) and its strip's state.
     agents: crate::chat::agents::Book,
     /// Side questions of the open project, newest first (`aside.list`, then events). The daemon
@@ -447,6 +450,7 @@ impl Model {
             daemon_windows: HashMap::new(),
             commands: HashMap::new(),
             commands_asked: BTreeSet::new(),
+            commands_rev: 0,
             agents: Default::default(),
             asides: vec![],
             views: vec![],
@@ -654,10 +658,19 @@ impl Model {
         Some(Call::ChatCommands { node_id: root })
     }
 
+    /// Revision of `commands`: unchanged while no chat's command list changed.
+    pub fn commands_rev(&self) -> u64 {
+        self.commands_rev
+    }
+
     /// Chat `root`'s commands, as the daemon answered or announced them.
     fn remember_commands(&mut self, root: NodeId, commands: Vec<clerse_protocol::SlashCommand>) {
-        self.commands.insert(root, commands);
         self.commands_asked.insert(root);
+        if self.commands.get(&root).map(Vec::as_slice) == Some(commands.as_slice()) {
+            return;
+        }
+        self.commands.insert(root, commands);
+        self.commands_rev = self.commands_rev.wrapping_add(1);
     }
 
     /// Request id of the permission on screen: the oldest one whose card is drawn, i.e. in the
