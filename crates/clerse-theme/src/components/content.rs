@@ -24,6 +24,7 @@ pub struct Prose {
     pad_right: bool,
     truncate: bool,
     parts: Vec<Part>,
+    trail: Option<Trail>,
 }
 
 /// One styled run of a [`Prose`].
@@ -61,6 +62,7 @@ pub fn prose(size: f32) -> Prose {
         pad_right: true,
         truncate: false,
         parts: vec![],
+        trail: None,
     }
 }
 
@@ -129,10 +131,16 @@ impl Prose {
         self.truncate = true;
         self
     }
+    /// An element after the last word (see [`Trail`]): on the last line when it fits there,
+    /// else at the start of a line of its own.
+    pub fn trail(mut self, t: Option<Trail>) -> Self {
+        self.trail = t;
+        self
+    }
 }
 
 impl RenderOnce for Prose {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let mut whole = String::new();
         let mut runs = vec![];
         for part in &self.parts {
@@ -175,14 +183,39 @@ impl RenderOnce for Prose {
                 }),
             });
         }
-        let runs = match self.fade {
+        let mut runs = match self.fade {
             Some(f) => fade_runs(&whole, runs, f),
             None => runs,
         };
         let end = whole.len();
+        // A trail's room: invisible mono characters after the text (see `trail::placeholder`).
+        let trail = self.trail.filter(|_| !self.truncate).map(|t| {
+            let keep = placeholder(t.w, self.size);
+            runs.push(TextRun {
+                len: keep.len(),
+                font: gpui::font(mono_font()),
+                color: gpui::transparent_black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            });
+            whole.push_str(&keep);
+            t.el
+        });
         let styled = StyledText::new(whole).with_runs(runs);
         let layout = styled.layout().clone();
         let size = self.size;
+        let trail = trail.map(|el| TrailAt {
+            layout: layout.clone(),
+            at: end,
+            first: gpui::px(size * MONO_ADVANCE * f32::from(window.rem_size()) / 16.),
+            child: div()
+                .h(u(size * self.line))
+                .flex()
+                .items_center()
+                .child(el)
+                .into_any_element(),
+        });
         // The caret is painted after the text has been laid out, at the end of its last line.
         let caret = self.caret.then(|| {
             gpui::canvas(
@@ -217,7 +250,7 @@ impl RenderOnce for Prose {
         } else {
             d
         };
-        d.child(styled).children(caret)
+        d.child(styled).children(caret).children(trail)
     }
 }
 
@@ -483,6 +516,26 @@ pub enum ToolMark {
     Waiting,
 }
 
+/// A tool's mark as the UX page writes it (`.tst`, text in the line's mono): `✓` green when done,
+/// `✗` red when it failed, `■` grey when it never finished, `…` grey while it waits for you; a
+/// 14 px wide box at type scale `k`, the glyph centred. A running tool has its ring instead
+/// ([`tool_row`]). Geist Mono has none of these glyphs: like the page, the text falls back to
+/// the system's monospace face.
+pub fn status_glyph(size: f32, k: f32, mark: ToolMark) -> Div {
+    let (glyph, c) = match mark {
+        ToolMark::Done => ("\u{2713}", TOOL_OK),
+        ToolMark::Failed => ("\u{2717}", TOOL_BAD),
+        ToolMark::Stopped => ("\u{25a0}", TEXT_HINT),
+        ToolMark::Waiting | ToolMark::Running => ("\u{2026}", TEXT_HINT),
+    };
+    mono(size, c)
+        .flex_none()
+        .w(u(TOOL_TAIL_MARK_W * k))
+        .flex()
+        .justify_center()
+        .child(glyph)
+}
+
 /// The ring of a running tool (UX page `.tspin`): a 9 px circle, its 1.5 px track in
 /// `TOOL_SPIN_TRACK` with a quarter in `ACCENT_TEXT` that turns. `k` scales it with the row.
 fn tool_spinner(k: f32, key: usize) -> AnyElement {
@@ -572,20 +625,12 @@ pub fn tool_row_warned(
     };
     // UX page `.trow` at 13 px: padded 5 / 8, 9 px gaps, 12 px times; other sizes scale it.
     let k = size / TOOL_ROW_TYPE;
-    let glyph = size * 0.95;
     let failed = mark == ToolMark::Failed;
     let mark: AnyElement = match mark {
         // The only moving part, and as small as it can be: while it shows, the window repaints
         // every frame (`motion::pulse`).
         ToolMark::Running => tool_spinner(k, key),
-        ToolMark::Done => icon(Icon::Check, u(glyph), color(TOOL_OK)).into_any_element(),
-        ToolMark::Failed => icon(Icon::X, u(glyph), color(TOOL_BAD)).into_any_element(),
-        ToolMark::Waiting => mono(size, TEXT_HINT).child("\u{2026}").into_any_element(),
-        ToolMark::Stopped => div()
-            .size(u(size * 0.5))
-            .rounded(u(1.))
-            .bg(color(TEXT_HINT))
-            .into_any_element(),
+        m => status_glyph(size, k, m).into_any_element(),
     };
     // A failed command's verb and target turn pink (UX page `.tcmd.failed .tk, .ta`).
     let (lead_c, rest_c) = if failed {
@@ -772,22 +817,6 @@ pub fn tool_dash(size: f32) -> Div {
             icon(Icon::Minus, u(size), color(TEXT_PLACEHOLDER))
                 .group_hover("tool-dash", |s| s.text_color(color(TEXT))),
         )
-}
-
-/// All the finished tool lines of a reply, folded: one small wrench chip and a "+" that brings
-/// them back (`count` lines hidden).
-pub fn tool_folded(size: f32, count: usize) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(u(size * 0.4))
-        .px(u(size * 0.6))
-        .py(u(size * 0.3))
-        .rounded(u(6.))
-        .bg(color(WINDOW_RAISED))
-        .child(icon(Icon::Wrench, u(size), color(TEXT_HINT)))
-        .child(mono(size * 0.92, TEXT_HINT).child(SharedString::from(count.to_string())))
-        .child(icon(Icon::Plus, u(size), color(TEXT_HINT)))
 }
 
 /// What an attachment button stands for.
