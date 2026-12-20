@@ -148,6 +148,12 @@ impl Heights {
         self.drawn.clear();
     }
 
+    /// How tall message `key` is, in px, as last laid out or guessed.
+    pub fn px_of(&self, key: ItemKey) -> Option<f32> {
+        let i = self.keys.iter().position(|k| *k == key)?;
+        Some(self.rows[i].px())
+    }
+
     /// Message `key` was laid out `h` px tall by `basis`.
     pub fn laid(&mut self, basis: Basis, key: ItemKey, h: f32, in_list: bool) {
         if self.basis != Some(basis) {

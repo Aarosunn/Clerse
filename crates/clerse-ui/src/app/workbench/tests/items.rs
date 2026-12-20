@@ -292,6 +292,20 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
     wb.read_with(cx, |t, _| assert!(t.live_ref().unwrap().ui.tools_min));
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
+    // The lines fold shut over 220 ms (page `setMin`) before the chip stands in for them.
+    if !clerse_theme::motion::disabled() {
+        assert!(
+            cx.debug_bounds(chip).is_none(),
+            "the lines are still folding"
+        );
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(
+                clerse_theme::motion::FOLD_MS + 20,
+            ));
+        cx.run_until_parked();
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+    }
     // (debug bounds of lines that left are not cleared: the chip being drawn is the proof.)
     assert!(cx.debug_bounds(chip).is_some());
     // The dash stopped at mouse down: the line's own click (open its View) did not also

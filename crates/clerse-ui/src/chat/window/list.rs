@@ -38,7 +38,7 @@ pub(super) enum Row {
 /// What a thread's list keeps between frames.
 #[derive(Default)]
 pub(super) struct ThreadList {
-    heights: Heights,
+    pub(super) heights: Heights,
     /// The window and reply states the heights are of, with their keys.
     of: Option<(Rc<Win>, Vec<ItemKey>, Vec<ReplyMeta>)>,
     /// The last frame's built messages: child index in the scroll list, key.
@@ -336,7 +336,12 @@ impl ThreadWindow {
                     if show == Some(i) {
                         self.scroll.scroll_to_item(child);
                     }
-                    self.arriving(i, &items[i], draw(i, md))
+                    self.held_row(
+                        i,
+                        &items[i],
+                        big,
+                        self.arriving(i, &items[i], big, draw(i, md)),
+                    )
                 }
                 Row::Blank(h) => div().flex_none().h(px(h)).into_any_element(),
             })

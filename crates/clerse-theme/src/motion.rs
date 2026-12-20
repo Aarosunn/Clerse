@@ -21,17 +21,28 @@ pub const SLOW_MS: u64 = 260;
 /// How far a popover rises while it fades in (design px).
 pub const RISE: f32 = 4.;
 
-/// A message arriving in an open window (owner's preview, after Claude's web app).
-pub const BUMP_MS: u64 = 340;
-/// How far (design px) a sent message rises into place.
-pub const BUMP_RISE: f32 = 14.;
+/// A message arriving in an open window (UX page `bump`: `.6s cubic-bezier(.22, .7, .3, 1)`).
+pub const BUMP_MS: u64 = 600;
+/// How far (design px) a sent message rises into place (`translateY(12px)`).
+pub const BUMP_RISE: f32 = 12.;
 
-/// A sent message at eased progress `t`: (offset down in design px, opacity). It rises from
-/// BUMP_RISE, just overshoots (about 1 px up) and lands; it is opaque by 60%.
-pub fn bump(t: f32) -> (f32, f32) {
-    let t = t.clamp(0., 1.);
-    ((1. - t) * (BUMP_RISE - 24. * t), (t / 0.6).min(1.))
+/// CSS `cubic-bezier(.22, .7, .3, 1)`: the sent message's rise and the first words of a reply.
+pub fn ease_bump(t: f32) -> f32 {
+    cubic_bezier((0.22, 0.7, 0.3, 1.), t)
 }
+
+/// A sent message at eased progress `e` (see [`ease_bump`]): (offset down in design px,
+/// opacity). Offset and opacity share the one curve, as the page's keyframes do.
+pub fn bump(e: f32) -> (f32, f32) {
+    let e = e.clamp(0., 1.);
+    ((1. - e) * BUMP_RISE, e)
+}
+
+/// The first words of a reply glide up as they land (UX page `wordup`: `top: .4em` to 0 over
+/// `.6s cubic-bezier(.22, .7, .3, 1)`).
+pub const WORD_UP_MS: u64 = 600;
+/// How far, in ems.
+pub const WORD_UP_EM: f32 = 0.4;
 
 /// One breath of a live status pill's dot (owner's preview `pillBreath`).
 pub const BREATH_MS: u64 = 1400;
@@ -115,10 +126,11 @@ pub const STREAM_LIFE_MS: u64 = 700;
 /// Floating pill scrollbar hold before fading out (C38, `artifact/ux.html` `floatBar`: 1100 ms).
 pub const SCROLL_FADE_MS: u64 = 1100;
 
-/// First send glides the composer from centre to bottom (M9, artifact `420 ms`).
+/// First send glides the composer from centre to bottom (UX page `send`: `420 ms`,
+/// `cubic-bezier(.2, .8, .3, 1)` = [`ease_lift`]).
 pub const COMPOSER_GLIDE_MS: u64 = 420;
 
-/// A queued message sliding out when the turn ends (M70, artifact `380 ms`).
+/// A queued message sliding out when the turn ends (UX page `380 ms`, [`ease_lift`]).
 pub const QUEUE_SLIDE_MS: u64 = 380;
 
 /// `/clear` motion tokens (M72, artifact `clearSoft`):
@@ -129,6 +141,11 @@ pub const CLEAR_STAGGER_MS: u64 = 18;
 pub const CLEAR_STAGGER_MAX: usize = 8;
 pub const CLEAR_LINES_MS: u64 = 700;
 pub const CLEAR_COMPOSER_MS: u64 = 600;
+
+/// A tool line folding shut into its chip (UX page `setMin`: height and opacity over 220 ms on
+/// `cubic-bezier(.4, 0, .2, 1)`) and growing back out of it (240 ms on `cubic-bezier(.2, .8, .3, 1)`).
+pub const FOLD_MS: u64 = 220;
+pub const UNFOLD_MS: u64 = 240;
 
 /// Pure `/clear` animation schedule (M72): item stagger delays, line retract, composer glide.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -518,6 +535,37 @@ pub fn animate_eased<E: IntoElement + 'static>(
         .into_any_element()
 }
 
+/// Progress 0..1 of a part that starts `delay_ms` into a run of `delay_ms + ms`, at linear time
+/// `t` of the whole run: 0 until the delay is over, then straight to 1 over `ms`.
+pub fn after_delay(t: f32, delay_ms: u64, ms: u64) -> f32 {
+    if ms == 0 {
+        return 1.;
+    }
+    let total = (delay_ms + ms) as f32;
+    ((t.clamp(0., 1.) * total - delay_ms as f32) / ms as f32).clamp(0., 1.)
+}
+
+/// [`animate_eased`] for a part that waits `delay_ms` first (a stagger): `f` gets 0 through the
+/// delay, then the eased progress over `ms`. Keyed by `id`.
+pub fn animate_delayed<E: IntoElement + 'static>(
+    el: E,
+    id: impl Into<ElementId>,
+    delay_ms: u64,
+    ms: u64,
+    easing: fn(f32) -> f32,
+    f: impl Fn(E, f32) -> E + 'static,
+) -> AnyElement {
+    if disabled() || ms == 0 {
+        return f(el, 1.).into_any_element();
+    }
+    el.with_animation(
+        id,
+        Animation::new(Duration::from_millis(delay_ms + ms)),
+        move |el, t| f(el, easing(after_delay(t, delay_ms, ms))),
+    )
+    .into_any_element()
+}
+
 /// Repeat `f(element, phase)` for as long as the element is drawn: the phase runs 0..1 every
 /// `period_ms`, linearly (shape it in `f`, e.g. with [`breath`]). Keyed by `id`. With motion
 /// off nothing animates: the element is drawn at phase 0, which must be its rest state.
@@ -659,13 +707,26 @@ mod tests {
     }
 
     #[test]
-    fn a_bump_rises_overshoots_a_little_and_lands() {
-        assert_eq!(bump(0.), (BUMP_RISE, 0.));
+    fn a_bump_rises_twelve_px_and_fades_in_on_one_curve() {
+        assert_eq!(bump(0.), (12., 0.));
         assert_eq!(bump(1.), (0., 1.));
-        let lowest = (0..=100)
-            .map(|i| bump(i as f32 / 100.).0)
-            .fold(f32::MAX, f32::min);
-        assert!((-1.5..-0.5).contains(&lowest), "{lowest}");
+        assert_eq!(bump(0.5), (6., 0.5));
+        assert_eq!(BUMP_MS, 600);
+    }
+
+    /// `cubic-bezier(.22, .7, .3, 1)`: front-loaded, lands without overshoot.
+    #[test]
+    fn the_bump_curve_is_the_pages_and_never_overshoots() {
+        assert!(ease_bump(0.).abs() < 1e-3 && (ease_bump(1.) - 1.).abs() < 1e-3);
+        // Reference values of the CSS curve: about .57 at 20% and .90 at 50%.
+        assert!((ease_bump(0.2) - 0.57).abs() < 0.04, "{}", ease_bump(0.2));
+        assert!((ease_bump(0.5) - 0.9).abs() < 0.04, "{}", ease_bump(0.5));
+        let mut last = 0.;
+        for i in 0..=50 {
+            let y = ease_bump(i as f32 / 50.);
+            assert!(y >= last - 1e-4 && y <= 1. + 1e-4);
+            last = y;
+        }
     }
 
     #[test]
@@ -685,6 +746,16 @@ mod tests {
         let (o, h) = rule_out(0.5);
         assert!(o == 0. && h > 0. && h < 1., "{o} {h}");
         assert_eq!(rule_out(1.), (0., 0.));
+    }
+
+    #[test]
+    fn a_staggered_part_waits_its_delay_then_runs_its_own_length() {
+        // 18 ms of delay then 260 ms: 278 ms in all.
+        assert_eq!(after_delay(0., 18, 260), 0.);
+        assert_eq!(after_delay(18. / 278., 18, 260), 0.);
+        assert!((after_delay((18. + 130.) / 278., 18, 260) - 0.5).abs() < 1e-5);
+        assert_eq!(after_delay(1., 18, 260), 1.);
+        assert_eq!(after_delay(0.3, 0, 0), 1.);
     }
 
     #[test]
