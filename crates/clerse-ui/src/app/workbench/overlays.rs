@@ -197,7 +197,6 @@ impl Workbench {
                 (self.switcher_handler(cx), self.switcher.is_some()),
             ))
             .overlay(self.switcher_overlay(c, cx))
-            .overlay(self.collection_overlay(cx))
             .overlay(chrome::bottom_bar(
                 chrome::zoom_label(&self.scene, self.camera),
                 focus,

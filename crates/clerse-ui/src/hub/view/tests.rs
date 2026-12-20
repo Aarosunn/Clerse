@@ -550,6 +550,7 @@ fn hovering_a_collapsed_row_opens_its_bulge_and_leaving_closes_it(cx: &mut TestA
     assert!(cx.debug_bounds("menu-bulge").is_none());
     let row = cx.debug_bounds("menu-icon-nav-1").expect("row").center();
     cx.simulate_mouse_move(row, None, Modifiers::default());
+    bulge_out(cx);
     let b = cx.debug_bounds("menu-bulge").expect("bulge open");
     // Its body starts at the sidebar's right edge (after the 12 px lead) and is 52 px tall
     // plus the two fillets.
@@ -657,6 +658,7 @@ fn a_click_on_the_bulge_does_not_also_click_the_table_row_under_it(cx: &mut Test
             .center();
         cx.simulate_mouse_move(at, None, Modifiers::default());
         cx.run_until_parked();
+        bulge_out(cx);
         let b = cx.debug_bounds("menu-bulge").expect("bulge open");
         // Over the bulge's body, to the right of the label's start: inside the main card,
         // where the workspace table's rows are.
@@ -673,6 +675,21 @@ fn a_click_on_the_bulge_does_not_also_click_the_table_row_under_it(cx: &mut Test
             "row {row} shows its collection"
         );
     }
+}
+
+/// Let a motion of `ms` finish (motion runs on the wall clock) and draw its end.
+fn settle(cx: &mut gpui::VisualTestContext, ms: u64) {
+    // A frame first: a transition starts when its new state is first drawn.
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    std::thread::sleep(std::time::Duration::from_millis(ms + 40));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+}
+
+/// Let the bulge finish sliding out.
+fn bulge_out(cx: &mut gpui::VisualTestContext) {
+    settle(cx, clerse_theme::motion::BULGE_OPEN_MS);
 }
 
 /// `names` as the daemon's collection list (the Inbox first).
@@ -1086,7 +1103,8 @@ fn the_cost_page_measures_pills_and_hover_tooltip_match_the_spec(cx: &mut TestAp
 
     cx.simulate_mouse_move(gpui::point(px(10.), px(10.)), None, Modifiers::default());
     cx.run_until_parked();
-    assert!(cx.debug_bounds("settings-cost-tip").is_none());
+    // It fades out over its last day, so ask the view: `debug_bounds` keeps the last drawn box.
+    assert_eq!(view.read_with(cx, |v, _| v.local.cost_hover), None);
 
     // Clicking the Section and Model pills emits Click::CostBy.
     let got = clicks_of(&view, cx);
@@ -1165,6 +1183,8 @@ fn open_row(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext) -> (WaitOp
 #[gpui::test]
 fn the_bar_is_drawn_its_share_of_the_sheet_wide(cx: &mut TestAppContext) {
     let (_, cx) = open_waiting(cx);
+    // The sheet grows to its width as it pops in.
+    settle(cx, clerse_theme::motion::WAIT_POP_MS);
     let sheet = cx.debug_bounds("wait-sheet").expect("sheet drawn");
     let win = cx.update(|w, _| w.viewport_size());
     assert_eq!(sheet.size.width, px(waiting::width(f32::from(win.width))));

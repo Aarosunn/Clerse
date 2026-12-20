@@ -72,6 +72,21 @@ fn click(cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.run_until_parked();
 }
 
+/// Let `secs` of chat time pass: every chat window's clock (the paced reveal of a streamed reply,
+/// the mark) moves on by 0.1 s a frame, each followed by a draw. Not wall time, so a slow or fast
+/// run reads the same.
+fn advance_chats(wb: &Entity<Workbench>, cx: &mut VisualTestContext, secs: f64) {
+    for _ in 0..(secs * 10.).ceil() as usize {
+        wb.update(cx, |t, cx| {
+            for w in t.windows.values() {
+                w.update(cx, |w, _| w.clock_skew += 0.1);
+            }
+        });
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+    }
+}
+
 /// Click the centre of the element with debug selector `sel`.
 fn click_on(cx: &mut VisualTestContext, sel: &'static str) {
     cx.update(|w, _| w.refresh());

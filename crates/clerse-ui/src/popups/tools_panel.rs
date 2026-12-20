@@ -10,7 +10,7 @@
 
 use std::rc::Rc;
 
-use clerse_protocol::NodeId;
+use clerse_protocol::{NodeId, ViewState};
 use clerse_theme::components as ui;
 use clerse_theme::tokens::*;
 use gpui::{
@@ -225,8 +225,16 @@ impl Workbench {
         };
         let chat = gpui::Bounds::new(gpui::point(r.x, r.y), gpui::size(r.w, r.h));
         let (top, max_h) = ui::left_popup_place(chat);
+        let open = |index: usize| {
+            self.live_ref().is_some_and(|l| {
+                crate::viewer::find_tool(&l.model, p.node, index).is_some_and(|id| {
+                    (l.model.views.iter()).any(|v| v.id == id && v.state == ViewState::Open)
+                })
+            })
+        };
         let rows = (p.rows.iter())
             .map(|r| ui::ToolsRow {
+                open: open(r.index),
                 kind: r.kind.clone().into(),
                 target: r.target.clone().into(),
                 time: r.time.clone().map(Into::into),
@@ -251,14 +259,27 @@ impl Workbench {
                 .absolute()
                 .left(u(x))
                 .top(u(top))
-                .child(ui::left_popup_inside(reveal, true, Some(max_h), body))
+                .child(ui::left_popup_inside(
+                    reveal,
+                    true,
+                    Some(max_h),
+                    LEFT_POPUP_BARE,
+                    body,
+                ))
         } else {
             let o = ui::left_popup_origin(ui::left_popup_rect(chat, top, 0.));
             div()
                 .absolute()
                 .left(u(o.x))
                 .top(u(o.y))
-                .child(ui::left_popup(reveal, false, true, Some(max_h), body))
+                .child(ui::left_popup(
+                    reveal,
+                    false,
+                    true,
+                    Some(max_h),
+                    LEFT_POPUP_BARE,
+                    body,
+                ))
         };
         vec![
             shell

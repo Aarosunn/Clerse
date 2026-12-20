@@ -77,6 +77,7 @@ fn left_popup_demo(chat: R) -> Div {
             false,
             false,
             Some(max_h),
+            LEFT_POPUP_PAD,
             body,
         )),
     )
@@ -131,6 +132,7 @@ fn btw_list_demo(chat: R) -> Div {
             false,
             true,
             Some(max_h),
+            LEFT_POPUP_PAD,
             body,
         )),
     )
@@ -146,6 +148,7 @@ fn tools_panel_demo(chat: R) -> Div {
         kind: s(kind),
         target: s(target),
         time: Some(s(time)),
+        open: kind == "Search",
     };
     let rows = || {
         vec![
@@ -170,6 +173,7 @@ fn tools_panel_demo(chat: R) -> Div {
             false,
             true,
             Some(max_h),
+            LEFT_POPUP_BARE,
             body,
         )),
     )
@@ -184,6 +188,7 @@ fn tools_panel_inside_demo(chat: R) -> Div {
             kind: s("Read"),
             target: s("src/settings.rs"),
             time: Some(s("0.3s")),
+            open: false,
         }],
         None,
         std::rc::Rc::new(|_, _, _| {}),
@@ -198,6 +203,7 @@ fn tools_panel_inside_demo(chat: R) -> Div {
                 "gallery-tools-inside",
                 true,
                 Some(max_h),
+                LEFT_POPUP_BARE,
                 body,
             )),
     )
@@ -599,17 +605,17 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((1100., 520., 270., 16.)).child(caption("diff head, file row; empty card right")))
         .child(
             at((1100., 540., 270., 40.))
-                .child(diff_head("crates/clerse-daemon/src/settings.rs", true, 5, 3, 2)),
+                .child(diff_head("crates/clerse-daemon/src/settings.rs", 560., true, 5, 3, 2)),
         )
         .child(
             at((1100., 584., 270., 40.))
                 .child(code_row(
                     12,
-                    vec![
-                        (s("pub"), SYN_KEYWORD),
-                        (s(" struct "), CODE_TEXT),
-                        (s("Settings"), SYN_TYPE),
-                        (s(" { // 4"), SYN_COMMENT),
+                    &[
+                        CodeRun::new("pub", SYN_KEYWORD),
+                        CodeRun::new(" struct ", CODE_TEXT),
+                        CodeRun::new("Settings", SYN_TYPE),
+                        CodeRun::new(" { // 4", SYN_COMMENT),
                     ],
                 )),
         )

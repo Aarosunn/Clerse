@@ -24,6 +24,8 @@ pub(super) struct HeadLook {
     keep: f32,
     /// The controls' colour.
     ink: u32,
+    /// Each control sits in a hover box of this size (a View card's buttons).
+    hit: Option<f32>,
 }
 
 impl HeadLook {
@@ -39,6 +41,7 @@ impl HeadLook {
                 right: 8.,
                 keep: 44.,
                 ink: TEXT_HINT,
+                hit: None,
             },
             (_, true) => HeadLook {
                 tab: TAB_SELECTED,
@@ -48,6 +51,7 @@ impl HeadLook {
                 right: 2.,
                 keep: 58.,
                 ink: TEXT_HINT,
+                hit: None,
             },
             _ => HeadLook {
                 tab: TAB_WINDOW,
@@ -57,7 +61,22 @@ impl HeadLook {
                 right: 2.,
                 keep: 44.,
                 ink: TEXT_HINT,
+                hit: None,
             },
+        }
+    }
+
+    /// A View card's head (UX `.tview .vhead`): 26 px buttons, 2 px apart, 8 px from the edge.
+    fn card() -> Self {
+        HeadLook {
+            tab: VIEW_CARD_TAB_H,
+            pad_left: 9.,
+            glyph: 14.,
+            gap: 2.,
+            right: 8.,
+            keep: VIEW_CARD_KEEP,
+            ink: TEXT_HINT,
+            hit: Some(VIEW_CARD_BTN),
         }
     }
 
@@ -87,11 +106,18 @@ pub(super) fn controls(
         gap,
         right,
         ink,
+        hit,
         ..
     } = look;
     let btn = |i: Icon, name: &'static str, h: &Option<ClickHandler>| -> AnyElement {
-        let b = div()
-            .child(icon(i, u(isz), color(ink)).group_hover(name, |s| s.text_color(color(TEXT))));
+        // A card's dash is a pixel smaller than its other glyphs (`.tv-min svg`).
+        let size = if hit.is_some() && i == Icon::Minus {
+            isz - 1.
+        } else {
+            isz
+        };
+        let b = control_box(hit)
+            .child(icon(i, u(size), color(ink)).group_hover(name, |s| s.text_color(color(TEXT))));
         match (id, h) {
             (Some(win), Some(h)) => {
                 let h = h.clone();
@@ -118,6 +144,20 @@ pub(super) fn controls(
         .children(lead)
         .children(fold.then(|| btn(Icon::Minus, "win-min", min)))
         .children(arrows.then(|| btn(Icon::Maximize2, "win-max", max)))
+}
+
+/// What holds a control's glyph: nothing, or a card button's rounded hover box.
+fn control_box(hit: Option<f32>) -> Div {
+    match hit {
+        Some(size) => div()
+            .size(u(size))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(u(7.))
+            .hover(|s| s.bg(color(VIEWS_WIN_BTN_HOVER_BG))),
+        None => div(),
+    }
 }
 
 /// A tab control keeps its press: the window under it would select on it, and a selected tab
@@ -444,12 +484,6 @@ pub fn expanded_shadow() -> Vec<gpui::BoxShadow> {
     }]
 }
 
-/// What the body's scroll fades blend into: a Viewer's content sits on `VIEWER_SURFACE`
-/// (the window's own fill, `VIEWER_BODY`, is only the margin around it).
-fn scroll_fade_base(viewer: bool, fill: u32) -> u32 {
-    if viewer { VIEWER_SURFACE } else { fill }
-}
-
 /// A window body at canvas zoom `k` (design px per px, the rem size / 16). Its 2 px border is in
 /// design px, so it thins with the zoom like the artifact's (`.cwin-body { border: 2px }` inside
 /// the zoomed world): at 60% it is 1.2 px, not a fixed 2 px.
@@ -480,7 +514,12 @@ impl RenderOnce for WindowFrame {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let k = f32::from(window.rem_size()) / 16.;
         let full_tab = self.tile || self.expanded;
-        let look = HeadLook::of(self.selected, full_tab).clay(self.clay);
+        let card = self.viewer;
+        let look = if card {
+            HeadLook::card()
+        } else {
+            HeadLook::of(self.selected, full_tab).clay(self.clay)
+        };
         let th = look.tab;
         // A tile's (or expanded chat's) label is the same size selected or not.
         let big = self.selected && !full_tab;
@@ -492,11 +531,23 @@ impl RenderOnce for WindowFrame {
             .picked(self.picked)
             .tile(full_tab)
             .clay(self.clay)
+            .card(card)
             .pad_left(look.pad_left)
             .gap(if big { 9. } else { 7. });
         let tsize = if big { TYPE_WINDOW_TITLE } else { TYPE_LABEL };
-        let mut label = title_text(tsize, &self.title);
-        if full_tab {
+        let mut label = if card {
+            // A card's head is its file name alone, quiet mono.
+            mono(TYPE_MONO_SMALL, VIEW_CARD_TAB_TEXT)
+                .font_weight(WEIGHT_MEDIUM)
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(self.title.clone())
+        } else {
+            title_text(tsize, &self.title)
+        };
+        if full_tab && !card {
             label = label.font_weight(WEIGHT_BOLD);
         }
         if self.clay {
@@ -522,8 +573,11 @@ impl RenderOnce for WindowFrame {
                 label.debug_selector(move || sel.clone()).into_any_element()
             }
         };
-        let tab = tab
-            .children(tab_label_with(
+        let tab = if card {
+            // The curve takes the right end of the tab: the name stops before it.
+            tab.pad_right(30.).child(title)
+        } else {
+            tab.children(tab_label_with(
                 big,
                 self.lead,
                 (self.title.as_ref(), title),
@@ -563,19 +617,29 @@ impl RenderOnce for WindowFrame {
                             .on_click(move |e, w, cx| h(e, w, cx))
                             .child(icon(Icon::ArrowUpLeft, u(12.), color(BRANCH_CHIP_ICON)))
                     }),
-            );
-        let fill = (self.fill).unwrap_or(if self.viewer { VIEWER_BODY } else { WINDOW });
-        let fade = color(scroll_fade_base(self.viewer, fill));
+            )
+        };
+        let fill = (self.fill).unwrap_or(if card { VIEWER_SURFACE } else { WINDOW });
         let body = window_body(self.selected, fill, k)
-            .when(self.clay, |d| d.border_color(color(CLAY_HAIRLINE)))
+            // Cards share one border colour, selected or not.
+            .when(card, |d| d.border_color(color(WINDOW_HAIRLINE)))
+            .when(self.clay && !card, |d| d.border_color(color(CLAY_HAIRLINE)))
             .mt(u(th))
-            .child(div().size_full().children(self.children))
-            .child(shapes::scroll_fade(FadeEdge::Top, u(14.), fade).rounded_tr(u(WINDOW_RADIUS)))
+            .child(div().size_full().children(self.children));
+        // Message lists fade out at both ends; a card's content runs to its frame.
+        let body = if card {
+            body
+        } else {
+            let fade = color(fill);
+            body.child(
+                shapes::scroll_fade(FadeEdge::Top, u(14.), fade).rounded_tr(u(WINDOW_RADIUS)),
+            )
             .child(
                 shapes::scroll_fade(FadeEdge::Bottom, u(14.), fade)
                     .rounded_bl(u(WINDOW_RADIUS))
                     .rounded_br(u(WINDOW_RADIUS)),
-            );
+            )
+        };
         let body = if waiting {
             waiting_frame(body, "wait-body")
         } else {
@@ -600,15 +664,27 @@ impl RenderOnce for WindowFrame {
         });
         let ink = look.ink;
         let isz = look.glyph;
+        let hit = look.hit;
+        let (chain_on, chain_off) = if card {
+            (VIEW_CHAIN_ON, VIEW_CHAIN_OFF)
+        } else {
+            (TEXT, ink)
+        };
         let mut link_el = self.chain.filter(|_| self.id.is_some()).map(|on| {
-            div()
+            control_box(hit)
                 .id("win-link")
                 .debug_selector(|| "win-link".to_string())
                 .group("win-link")
                 .on_mouse_down(gpui::MouseButton::Left, keep_press)
                 .child(
-                    icon(Icon::Link, u(isz), color(if on { TEXT } else { ink }))
-                        .group_hover("win-link", |s| s.text_color(color(TEXT))),
+                    icon(
+                        Icon::Link,
+                        u(isz),
+                        color(if on { chain_on } else { chain_off }),
+                    )
+                    .when(!on, |i| {
+                        i.group_hover("win-link", |s| s.text_color(color(TEXT)))
+                    }),
                 )
                 .into_any_element()
         });
@@ -649,7 +725,7 @@ impl RenderOnce for WindowFrame {
                 let sel = format!("win-close-{}", self.id.clone().unwrap_or("frame".into()));
                 Some(
                     c.child(
-                        div()
+                        control_box(hit)
                             .id("win-close")
                             .debug_selector(move || sel.clone())
                             .group("win-close")
@@ -680,12 +756,8 @@ impl RenderOnce for WindowFrame {
         let has_link = self.chain.is_some() && self.id.is_some();
         let controls_keep = if !self.show_controls {
             0.
-        } else if self.tiled_view {
-            // Tiled (chain + `-`) cards have 2 icons, matching `look.keep`.
+        } else if card {
             look.keep
-        } else if self.loose {
-            // Loose (chain + `x`) cards keep a small extra buffer so the head drag zone stays clear of the chain.
-            look.keep + 8.
         } else {
             look.keep
                 + pill_w
@@ -695,7 +767,7 @@ impl RenderOnce for WindowFrame {
         let head = tab_slot(
             clickable_tab(tab, &self.id, &self.on_tab, drags),
             controls_keep,
-            full_tab,
+            full_tab || card,
         );
         // The slot spans from the left edge to the controls: the whole free head is the drag zone.
         let head = match self.on_head_down.clone().filter(|_| drags) {
@@ -745,12 +817,6 @@ impl RenderOnce for WindowFrame {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_viewers_scroll_fades_blend_into_its_content_surface() {
-        assert_eq!(scroll_fade_base(true, VIEWER_BODY), VIEWER_SURFACE);
-        assert_eq!(scroll_fade_base(false, BRANCH_WINDOW), BRANCH_WINDOW);
-    }
 
     /// Artifact `.cwin-body` (index.html 368, measured in Chromium 2026-12-11): border 2 px,
     /// radius 0 12 12 12 and shadow 0 10 28 rgba(0,0,0,.45), all in world px, so they zoom with

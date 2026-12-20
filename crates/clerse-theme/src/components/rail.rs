@@ -340,34 +340,24 @@ fn glyph(i: Icon, c: u32) -> Svg {
 }
 
 /// The mark on top: no fill, grey, brighter under the pointer and smaller while pressed
-/// (index.html `.rl-logo`). One layer per look: the mark paints its own colour.
+/// (index.html `.rl-logo`). One layer per colour: the mark paints its own.
 fn logo(turn: u64, on: &Option<RailHandler>) -> AnyElement {
     const GROUP: &str = "rail-logo";
-    // An id per layer: gpui styles on a group's press only stateful elements.
-    let layer = |id: &'static str, size: f32, c: u32| {
+    let layer = |id: &'static str, c: u32| {
         div()
             .id(id)
             .absolute()
             .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(turned_mark(turn, size, c))
+            .child(RailMark { turn, color: c })
     };
     let b = rail_cell(RailAction::Home)
         .relative()
         .group(GROUP)
-        .child(layer("logo-rest", LOGO_SIZE, TEXT_SECONDARY).group_hover(GROUP, |s| s.invisible()))
+        .child(layer("logo-rest", TEXT_SECONDARY).group_hover(GROUP, |s| s.invisible()))
         .child(
-            layer("logo-hover", LOGO_SIZE, TEXT_PROSE)
+            layer("logo-hover", TEXT_PROSE)
                 .invisible()
-                .group_hover(GROUP, |s| s.visible())
-                .group_active(GROUP, |s| s.invisible()),
-        )
-        .child(
-            layer("logo-press", LOGO_SIZE * LOGO_PRESSED, TEXT_PROSE)
-                .invisible()
-                .group_active(GROUP, |s| s.visible()),
+                .group_hover(GROUP, |s| s.visible()),
         );
     clickable(b, RailAction::Home, on)
 }
@@ -402,6 +392,87 @@ fn rail_group(buttons: Vec<AnyElement>) -> Div {
         .rounded(u(14.))
         .bg(color(RAIL_GROUP))
         .children(buttons)
+}
+
+/// The mark under a press: how small it gets, and how long it takes (`.cm-brand:active`).
+const PRESS_MS: u64 = 120;
+
+/// The Hub's brand mark (`.cm-brand .mk`): `turn` (linear 0..1) into the Hub it turns into
+/// place from a quarter round and smaller (`cmTurn`), and a press shrinks it.
+#[derive(IntoElement)]
+pub struct BrandMark {
+    size: f32,
+    color: u32,
+    turn: f32,
+}
+
+pub fn brand_mark(size: f32, color: u32, turn: f32) -> BrandMark {
+    BrandMark { size, color, turn }
+}
+
+impl RenderOnce for BrandMark {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = motion::ease_overshoot(self.turn);
+        let (deg, from) = (-LOGO_TURN_FROM.0, LOGO_TURN_FROM.1);
+        let pose =
+            (self.turn < 1.).then(|| MarkPose::turned(deg * (1. - t), from + (1. - from) * t));
+        let (k, button) = press_scale(window, cx);
+        button
+            .size(u(self.size))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(mark(u(self.size * k)).mono(color(self.color)).pose(pose))
+    }
+}
+
+/// The scale of a logo under a press (`transform: scale(.84)` over 120 ms `ease-out`), and the
+/// element that hears the press.
+fn press_scale(window: &mut Window, cx: &mut App) -> (f32, Stateful<Div>) {
+    let pressed = window.use_keyed_state("logo-pressed", cx, |_, _| false);
+    let k = motion::tween(
+        "logo-press",
+        if *pressed.read(cx) { LOGO_PRESSED } else { 1. },
+        PRESS_MS,
+        motion::ease_hub_out,
+        window,
+        cx,
+    );
+    let set = |v: bool| {
+        let pressed = pressed.clone();
+        move |cx: &mut App| {
+            pressed.update(cx, |p, cx| {
+                *p = v;
+                cx.notify();
+            })
+        }
+    };
+    let (on, off, out) = (set(true), set(false), set(false));
+    let button = div()
+        .id("logo-face")
+        .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| on(cx))
+        .on_mouse_up(gpui::MouseButton::Left, move |_, _, cx| off(cx))
+        .on_mouse_up_out(gpui::MouseButton::Left, move |_, _, cx| out(cx));
+    (k, button)
+}
+
+/// One colour of the rail's mark, shrinking under a press.
+#[derive(IntoElement)]
+struct RailMark {
+    turn: u64,
+    color: u32,
+}
+
+impl RenderOnce for RailMark {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (k, button) = press_scale(window, cx);
+        button
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(turned_mark(self.turn, LOGO_SIZE * k, self.color))
+    }
 }
 
 /// Badge count shown on the Waiting button: 0 hides the badge (`ux.html` `.rl-badge[data-n="0"]`).

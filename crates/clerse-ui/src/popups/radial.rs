@@ -496,6 +496,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut items = self.radial_items(cx);
+        items.extend(self.collection_items(rects, cx));
         items.extend(self.btw_items(rects, window, cx));
         items.extend(self.tools_items(rects, cx));
         if items.is_empty() {
@@ -668,6 +669,15 @@ mod tests {
     fn redraw(cx: &mut VisualTestContext) {
         cx.update(|w, _| w.refresh());
         cx.run_until_parked();
+    }
+
+    /// Draw once a left popup has opened: it wipes in over real time (gpui animations read the
+    /// wall clock), and until then its rows are partly clipped, so a click on one can miss.
+    fn settle_popup(cx: &mut VisualTestContext) {
+        std::thread::sleep(std::time::Duration::from_millis(
+            clerse_theme::tokens::LEFT_POPUP_OPEN_MS + 30,
+        ));
+        redraw(cx);
     }
 
     fn aside(id: i64) -> Aside {
@@ -1367,10 +1377,10 @@ mod tests {
         let (wb, cx) = open(cx);
         wb.update(cx, |t, _| t.live_mut().unwrap().model.asides.push(aside(7)));
         cx.simulate_keystrokes("ctrl-b");
-        redraw(cx);
+        settle_popup(cx);
         let row = cx.debug_bounds("btw-row-7").expect("row drawn").center();
         cx.simulate_click(row, Modifiers::none());
-        redraw(cx);
+        settle_popup(cx);
         let del = cx.debug_bounds("btw-delete").expect("detail open").center();
         cx.simulate_click(del, Modifiers::none());
         assert_eq!(
@@ -1391,10 +1401,10 @@ mod tests {
             t.camera.pan.x += 400.; // room for the history left of the chat
         });
         cx.simulate_keystrokes("ctrl-b");
-        redraw(cx);
+        settle_popup(cx);
         let row = cx.debug_bounds("btw-row-7").expect("row drawn").center();
         cx.simulate_click(row, Modifiers::none());
-        redraw(cx);
+        settle_popup(cx);
         let b = (cx.debug_bounds("btw-turn-branch"))
             .expect("detail open")
             .center();

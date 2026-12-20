@@ -589,12 +589,18 @@ pub(crate) fn attachment_window(id: WinId, t: &ToolCall, rect: Rect) -> Win {
                 _ => 1,
             };
             let banner = if rejected(t) {
-                Some("You rejected this edit. Nothing changed.".to_string())
+                Some(DiffBanner {
+                    text: "You rejected this edit. Nothing changed.".to_string(),
+                    failed: false,
+                })
             } else if failed_edit(t) {
-                Some(format!(
-                    "Edit did not apply: {}. Nothing changed.",
-                    reason(t).trim_end_matches('.')
-                ))
+                Some(DiffBanner {
+                    text: format!(
+                        "Edit did not apply: {}. Nothing changed.",
+                        reason(t).trim_end_matches('.')
+                    ),
+                    failed: true,
+                })
             } else {
                 None
             };
