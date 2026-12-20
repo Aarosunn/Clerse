@@ -487,12 +487,25 @@ section_0=$(section_now)
 # 60 px right widens "second", 60 px back narrows it by the same share, 60 px right again is the first
 # share again; `u` takes the drags back one by one, exactly.
 share_is() { jq -en --argjson s "$(inner_share)" "$1" >/dev/null; }
+# Grabbed at y 330, above the floating scrollbar pill of "second" (C38): the pill sits in the middle of the
+# gutter, beside the lower half of the tile (thumb at y 365-690), and takes a press there.
+# The gutter follows the pointer one drawn frame at a time and headless frames are slow: a glide that outruns
+# it leaves the pointer over the tile left of the gutter, which then gets the moves, and the drag stops short
+# (-60 px came out as -20). So the pointer is stepped 10 px at a time with a pause for a frame after each.
+paced_to() { # paced_to X Y: from the pointer's place to X Y in 10 px steps, like drag_to (the grab's offset applies)
+  local tx=$(($1 + grab_dx)) ty=$(($2 + grab_dy)) x
+  x=$pointer_x
+  while [ "$x" != "$tx" ]; do
+    if [ "$x" -lt "$tx" ]; then x=$((x + 10 > tx ? tx : x + 10)); else x=$((x - 10 < tx ? tx : x - 10)); fi
+    pointer_move "$x" "$ty"; sleep 0.4
+  done
+}
 gutter_right() { # the gutter between "second" and "why", +60 px
-  grab 906 500; drag_to 936 500; drag_to 966 500
+  grab 906 330; paced_to 966 330
   sleep 0.5; [ "$1" = 1 ] && shot gutter-held
   pointer_up; settle
 }
-gutter_left() { grab 906 500 60; drag_to 936 500; drag_to 906 500; pointer_up; settle; }   # -60 px
+gutter_left() { grab 906 330 60; paced_to 906 330; pointer_up; settle; }   # -60 px
 leaves_are_row() { [ "$(leaves)" = "$tile_row" ]; }
 gesture_until leaves_are_row gutter_right ||
   fail "gutter: dragging right did not save the four tiles in a row; layout: $(section_now)"
@@ -579,8 +592,8 @@ shot section-unfolded                             # the four tiles again
 docked_is() { q node.list '{"project_id":1}' | jq -e --argjson b "$branch0" ".[] | select(.id == \$b) | (.content.docked // false) == $1" >/dev/null; }
 is_docked() { docked_is true; }
 is_undocked() { docked_is false; }
-dock_click() { click_spot 934 297; settle; }   # the head's `-`, left of its arrows
-gesture_until is_docked dock_click || fail "dock: the branch's - did not dock it onto its message (button no longer at 934,297?); node: $(q node.list '{"project_id":1}' | jq -c --argjson b "$branch0" '.[] | select(.id == $b) | .content')"
+dock_click() { click_spot 924 295; settle; }   # the head's `-`, left of its arrows
+gesture_until is_docked dock_click || fail "dock: the branch's - did not dock it onto its message (button no longer at 924,295?); node: $(q node.list '{"project_id":1}' | jq -c --argjson b "$branch0" '.[] | select(.id == $b) | .content')"
 sleep 1; settle
 shot docked                                       # the branch is not a tile any more; its message carries the switcher
 undo_until is_undocked || fail "dock undo: u did not open the docked branch as a tile again"
