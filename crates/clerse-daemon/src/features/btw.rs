@@ -507,6 +507,8 @@ trait AsideSink: Send {
     fn on_init(&mut self, session_id: &str, model: Option<String>, tools: &[String]);
     fn on_model(&mut self, model: String);
     fn on_delta(&mut self, text: String);
+    /// A text block ended (the CLI's `assistant` line for it).
+    fn on_block_end(&mut self);
     fn on_tool_use(&mut self, id: String, name: String, input: serde_json::Value);
     fn on_tool_result(&mut self, tool_use_id: &str, content: String, is_error: bool);
     fn has_tools(&self) -> bool;
@@ -527,6 +529,7 @@ impl AsideSink for OneShotSink {
         self.model = Some(model);
     }
     fn on_delta(&mut self, _text: String) {}
+    fn on_block_end(&mut self) {}
     fn on_tool_use(&mut self, _id: String, _name: String, _input: serde_json::Value) {}
     fn on_tool_result(&mut self, _tool_use_id: &str, _content: String, _is_error: bool) {}
     fn has_tools(&self) -> bool {
@@ -697,8 +700,8 @@ async fn run_aside_attempt(
                             reply_model_seen = true;
                             sink.on_model(m);
                         }
-                        CliEvent::AssistantText(_)
-                        | CliEvent::MessageUuid(_)
+                        CliEvent::AssistantText(_) => sink.on_block_end(),
+                        CliEvent::MessageUuid(_)
                         | CliEvent::CommandsChanged(_)
                         | CliEvent::SubagentToolUse(_)
                         | CliEvent::SubagentToolResult(_)
@@ -821,9 +824,33 @@ struct Run {
     retry: Option<(tokio::process::Command, String)>,
 }
 
+/// A run stopped before `finish` (the daemon shut down and aborted its task): keep what its
+/// clients were shown. The row stays `streaming`; startup recovery marks it ended.
+impl Drop for Run {
+    fn drop(&mut self) {
+        if self.aside.status == NodeStatus::Streaming {
+            save_running(&self.app, &self.aside);
+        }
+    }
+}
+
 struct BtwSink<'a> {
     app: &'a Arc<App>,
     aside: &'a mut Aside,
+}
+
+impl BtwSink<'_> {
+    /// Write the running aside's row as it stands.
+    fn save(&self) {
+        save_running(self.app, self.aside);
+    }
+}
+
+/// Write the row of `a`, still running, as it stands (its streamed text and tool calls).
+fn save_running(app: &App, a: &Aside) {
+    if let Err(e) = app.store.save_aside(a) {
+        eprintln!("clerse-daemon: could not save aside {}: {e}", a.id);
+    }
 }
 
 impl AsideSink for BtwSink<'_> {
@@ -853,7 +880,10 @@ impl AsideSink for BtwSink<'_> {
         }
     }
 
+    /// The text so far goes into the aside (saved at block end, on tool calls and on a clean
+    /// shutdown, ADR 0021); the CLI's final answer replaces it when the run ends.
     fn on_delta(&mut self, text: String) {
+        self.aside.content.text.push_str(&text);
         self.app.emit(
             self.aside.project_id,
             Event::AsideDelta {
@@ -861,6 +891,10 @@ impl AsideSink for BtwSink<'_> {
                 text,
             },
         );
+    }
+
+    fn on_block_end(&mut self) {
+        self.save();
     }
 
     fn on_tool_use(&mut self, id: String, name: String, input: serde_json::Value) {
@@ -873,6 +907,7 @@ impl AsideSink for BtwSink<'_> {
             text_offset: Some(0),
             ..Default::default()
         });
+        self.save();
     }
 
     fn on_tool_result(&mut self, tool_use_id: &str, content: String, is_error: bool) {
@@ -960,9 +995,7 @@ impl Run {
         if a.status == NodeStatus::Error {
             a.content.error = Some(error.unwrap_or_else(|| "side question failed".into()));
         }
-        if let Err(e) = self.app.store.save_aside(a) {
-            eprintln!("clerse-daemon: could not save aside {}: {e}", a.id);
-        }
+        save_running(&self.app, a);
         self.app
             .emit(a.project_id, Event::AsideUpdated { aside: a.clone() });
     }
