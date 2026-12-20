@@ -130,7 +130,7 @@ pub type BlockSeen = Rc<dyn Fn(usize, Pixels)>;
 /// those built (a long reply in a scroll list).
 #[derive(IntoElement)]
 pub struct Markdown {
-    blocks: Vec<Block>,
+    blocks: std::sync::Arc<[Block]>,
     cx: Ctx,
     caret: bool,
     id: ElementId,
@@ -139,8 +139,13 @@ pub struct Markdown {
 }
 
 pub fn markdown(blocks: &[Block], size: f32) -> Markdown {
+    markdown_arc(std::sync::Arc::from(blocks), size)
+}
+
+/// Like [`markdown`], taking shared blocks without cloning them on every frame.
+pub fn markdown_arc(blocks: std::sync::Arc<[Block]>, size: f32) -> Markdown {
     Markdown {
-        blocks: blocks.to_vec(),
+        blocks,
         cx: Ctx {
             size,
             color: TEXT_PROSE,

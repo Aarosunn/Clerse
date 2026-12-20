@@ -259,21 +259,23 @@ pub(super) fn thread_win(
         match n.role {
             Role::User => {
                 if !n.content.text.is_empty() {
-                    let mut blocks = vec![];
                     // M27: attached files are listed above your bubble text (refs from the daemon).
-                    if !n.content.attachments.is_empty() {
+                    let body = parsed(n.id, 0, &n.content.text, false);
+                    let blocks = if n.content.attachments.is_empty() {
+                        body
+                    } else {
                         let names: Vec<_> = n
                             .content
                             .attachments
                             .iter()
                             .map(|a| a.name.as_str())
                             .collect();
-                        blocks.extend(markdown::paragraph(vec![markdown::Inline::plain(format!(
-                            "Attached: {}",
-                            names.join(", ")
-                        ))]));
-                    }
-                    blocks.extend(parsed(n.id, 0, &n.content.text, false));
+                        let mut combined = markdown::paragraph(vec![markdown::Inline::plain(
+                            format!("Attached: {}", names.join(", ")),
+                        )]);
+                        combined.extend(body.iter().cloned());
+                        Blocks::from(combined)
+                    };
                     // The shown version of a message with several carries its `‹ n/N ›` pill;
                     // "ran tools" when the reply under it (next in the chain) used a tool.
                     let ran_tools = shown_nodes.get(i + 1).is_some_and(|r| {

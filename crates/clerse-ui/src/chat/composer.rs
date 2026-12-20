@@ -15,6 +15,9 @@ use crate::state::{Mode, View};
 /// Shown in the composer after a model change until the next send (M63, artifact `#demo-cue`).
 pub const CACHE_RESET_CUE: &str = "Next message re-reads the chat (cache reset)";
 
+/// Maximum prompts kept in a chat's Up/Down [`SentHistory`] (matches `NoteBuffer::HISTORY`).
+pub const MAX_SENT_HISTORY: usize = 200;
+
 /// Per-chat sent message history walked with Up / Down (M68). Pure: restores the unsent draft
 /// when walking back down past the newest sent message.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -48,6 +51,10 @@ impl SentHistory {
         }
         if self.sent.last().map(String::as_str) != Some(trimmed) {
             self.sent.push(trimmed.to_string());
+            if self.sent.len() > MAX_SENT_HISTORY {
+                let drop = self.sent.len() - MAX_SENT_HISTORY;
+                self.sent.drain(..drop);
+            }
         }
         self.cursor = None;
         self.draft.clear();
@@ -632,6 +639,20 @@ mod history_tests {
         assert_eq!(
             CACHE_RESET_CUE,
             "Next message re-reads the chat (cache reset)"
+        );
+    }
+
+    #[test]
+    fn sent_history_drops_oldest_entries_past_cap() {
+        let mut h = SentHistory::default();
+        for i in 0..(MAX_SENT_HISTORY + 50) {
+            h.push(format!("msg-{i}"));
+        }
+        assert_eq!(h.sent.len(), MAX_SENT_HISTORY);
+        assert_eq!(h.sent.first().map(String::as_str), Some("msg-50"));
+        assert_eq!(
+            h.sent.last().map(String::as_str),
+            Some(format!("msg-{}", MAX_SENT_HISTORY + 49).as_str())
         );
     }
 }

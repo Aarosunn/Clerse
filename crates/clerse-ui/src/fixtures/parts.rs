@@ -88,7 +88,7 @@ pub(crate) fn user(t: &str) -> Item {
 
 pub(crate) fn asst(spans: Vec<Span>, attachments: Vec<Attachment>) -> Item {
     Item::Assistant {
-        blocks: paragraph(spans),
+        blocks: paragraph(spans).into(),
         attachments,
         streaming: false,
     }
@@ -338,7 +338,7 @@ pub(crate) fn tool_group() -> Item {
 
 pub(crate) fn streaming(spans: Vec<Span>) -> Item {
     Item::Assistant {
-        blocks: paragraph(spans),
+        blocks: paragraph(spans).into(),
         attachments: vec![],
         streaming: true,
     }

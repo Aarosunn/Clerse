@@ -317,7 +317,10 @@ impl ThreadWindow {
                 None => Goal::Stay(from.y.into()),
             },
         );
-        let plan = list.heights.plan(frame, at, show);
+        let plan = list.heights.plan(frame, at, show, |i| match &items[i] {
+            Item::User { blocks, .. } | Item::Assistant { blocks, .. } => blocks.len().max(1),
+            _ => 1,
+        });
         let tops = list.heights.tops(frame, at);
         let margin = frame.view * OVERDRAW;
         let block_gap = size * MD_BLOCK_GAP * k;
@@ -384,11 +387,11 @@ mod tests {
             list.blocks.laid(BASIS, key, i, block_hash(b), 40.);
         }
         let items = [Item::Assistant {
-            blocks,
+            blocks: blocks.into(),
             attachments: vec![],
             streaming: false,
         }];
-        let plan = list.heights.plan(FRAME, 0., None);
+        let plan = list.heights.plan(FRAME, 0., None, |_| 1);
         assert_eq!(plan.parts, vec![Part::Item(0)], "one message, built");
         let tops = list.heights.tops(FRAME, 0.);
         let (rows, blanks) = list.rows((BASIS, FRAME), &plan, &tops, &items, &[key], 10.);

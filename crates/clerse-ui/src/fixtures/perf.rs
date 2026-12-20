@@ -62,7 +62,7 @@ fn perf_long_chat() -> Scene {
             )
         };
         items.push(Item::Assistant {
-            blocks: markdown::parse(&body, false),
+            blocks: markdown::parse(&body, false).into(),
             attachments: if i % 4 == 0 {
                 vec![
                     att(WinKind::File, None, false),
@@ -161,7 +161,8 @@ fn perf_tiles_20() -> Scene {
                         idx + 1
                     ),
                     false,
-                ),
+                )
+                .into(),
                 attachments: if has_view {
                     vec![att(view_kind(idx), Some(view_id), true)]
                 } else {

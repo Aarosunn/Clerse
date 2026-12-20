@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn item_keys_survive_folding_tool_lines() {
     let reply = || Item::Assistant {
-        blocks: vec![],
+        blocks: Default::default(),
         attachments: vec![],
         streaming: false,
     };
@@ -182,7 +182,7 @@ fn text_after_a_tool_does_not_refollow() {
         },
     };
     let said = || Item::Assistant {
-        blocks: vec![],
+        blocks: Default::default(),
         attachments: vec![],
         streaming: true,
     };
