@@ -192,6 +192,7 @@ impl Workbench {
         };
         self.input.update(cx, |i, cx| {
             i.fill(text);
+            i.mark_recalled();
             cx.notify();
         });
     }

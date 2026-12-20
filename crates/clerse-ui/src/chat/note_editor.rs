@@ -154,6 +154,9 @@ pub struct NoteEditor {
     field: Option<Field>,
     /// Shown while the text is empty.
     pub placeholder: SharedString,
+    /// How many times the text was swapped for a recalled prompt: each plays the page's
+    /// `recall` fade ([`RECALL_MS`]).
+    recalls: u64,
     _focus_watch: [Subscription; 2],
 }
 
@@ -257,6 +260,7 @@ impl NoteEditor {
             layout: None,
             field: None,
             placeholder: "Write a note".into(),
+            recalls: 0,
             _focus_watch,
         }
     }
@@ -296,6 +300,11 @@ impl NoteEditor {
         self.wanted_x = None;
         self.scroll_to_caret = true;
     }
+    /// The text just put in is a recalled prompt: it fades and rises in (page `.cinput.recall`).
+    pub fn mark_recalled(&mut self) {
+        self.recalls += 1;
+    }
+
     /// The caret's byte offset in the text.
     pub fn caret(&self) -> usize {
         self.buf.cursor()
@@ -899,10 +908,26 @@ impl Render for NoteEditor {
                 .track_scroll(scroll)
                 .child(editor)
                 .into_any_element(),
+            _ if self.recalls > 0 => clerse_theme::motion::animate_eased(
+                gpui::div().relative().w_full().child(editor),
+                gpui::ElementId::NamedInteger("recall".into(), self.recalls),
+                clerse_theme::motion::dur(RECALL_MS),
+                clerse_theme::motion::ease_hub_out,
+                |d, e| {
+                    d.top(u(RECALL_RISE * (1. - e)))
+                        .opacity(RECALL_FROM + (1. - RECALL_FROM) * e)
+                },
+            ),
             _ => editor.into_any_element(),
         }
     }
 }
+
+/// A recalled prompt fades in over this long, rising [`RECALL_RISE`] design px from
+/// [`RECALL_FROM`] opacity (`recall .22s ease-out`: `opacity .3`, `translateY(4px)` to rest).
+pub const RECALL_MS: u64 = 220;
+const RECALL_RISE: f32 = 4.;
+const RECALL_FROM: f32 = 0.3;
 
 impl Focusable for NoteEditor {
     fn focus_handle(&self, _: &App) -> FocusHandle {
