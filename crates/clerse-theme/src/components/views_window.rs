@@ -42,6 +42,7 @@ pub fn views_window(
 ) -> Div {
     let (drop, flash, accent) = look;
     let (w, h) = size;
+    let menu_open = menu.is_some();
     let tab_w = (w - VIEWS_WIN_TAB_KEEP).max(0.);
     let label = text_w(TYPE_VIEWS_WIN_LABEL, VIEWS_WIN_LABEL, WEIGHT_BOLD)
         .debug_selector(|| "views-win-label".to_string())
@@ -65,6 +66,7 @@ pub fn views_window(
                     .viewer(!accent)
                     .tile(true)
                     .pad_left(12.)
+                    .pad_right(VIEWS_WIN_TAB_PAD_R)
                     .child(match field {
                         Some(f) => f,
                         None => label.into_any_element(),
@@ -84,7 +86,8 @@ pub fn views_window(
                 );
             })
     };
-    let button = |name: &'static str, hit: ViewsWinHit, x: f32, glyph: gpui::AnyElement| {
+    // A button brightens with its hover box, and stays lit while its menu is open.
+    let button = |name: &'static str, hit: ViewsWinHit, x: f32, glyph: Icon, size: f32, lit| {
         let on = on.clone();
         div()
             .id(name)
@@ -98,13 +101,20 @@ pub fn views_window(
             .justify_center()
             .rounded(u(6.))
             .cursor_pointer()
+            .group(name)
             .hover(|s| s.bg(color(VIEWS_WIN_BTN_HOVER_BG)))
-            .child(glyph)
+            .when(lit, |d| d.bg(color(VIEWS_WIN_BTN_HOVER_BG)))
+            .child(
+                icon(
+                    glyph,
+                    u(size),
+                    color(if lit { TEXT } else { VIEWS_WIN_BTN_FG }),
+                )
+                .group_hover(name, |s| s.text_color(color(TEXT))),
+            )
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(move |_, w, cx| on(hit, w, cx))
     };
-    let plus = icon(Icon::Plus, u(14.), color(VIEWS_WIN_BTN_FG)).into_any_element();
-    let dash = icon(Icon::Minus, u(12.), color(VIEWS_WIN_BTN_FG)).into_any_element();
     let fold_tip = if folded {
         "Unfold the Views window"
     } else {
@@ -126,7 +136,14 @@ pub fn views_window(
         .rounded_tr(u(VIEWS_WIN_RADIUS))
         .rounded_br(u(VIEWS_WIN_RADIUS))
         .rounded_bl(u(VIEWS_WIN_RADIUS))
-        .when(flash, |d| d.bg(color(VIEWS_WIN_FLASH_FILL)));
+        .when(flash, |d| {
+            d.child(
+                div()
+                    .size_full()
+                    .rounded(u(VIEWS_WIN_RADIUS))
+                    .bg(color_a(VIEWS_WIN_FLASH_FILL)),
+            )
+        });
     div()
         .debug_selector(|| "views-win".to_string())
         .relative()
@@ -140,21 +157,58 @@ pub fn views_window(
                     .w(u(w + 12.))
                     .h(u(h - TILE_TAB + 12.))
                     .rounded(u(VIEWS_WIN_RADIUS + 6.))
-                    .bg(color(VIEWS_WIN_FLASH_RING)),
+                    .bg(color_a(VIEWS_WIN_FLASH_RING)),
             )
         })
         .child(frame)
         .child(tab)
         .when(!folded, |d| {
             d.child(
-                button("views-win-add", ViewsWinHit::Add, tab_w + 6., plus)
-                    .tooltip(text_tip("Add a View")),
+                button(
+                    "views-win-add",
+                    ViewsWinHit::Add,
+                    tab_w + 6.,
+                    Icon::Plus,
+                    14.,
+                    menu_open,
+                )
+                .tooltip(text_tip("Add a View")),
             )
         })
         .child(
-            button("views-win-fold", ViewsWinHit::Fold, tab_w + 32., dash)
-                .when(folded, |d| d.bg(color(WINDOW_RAISED)))
-                .tooltip(text_tip(fold_tip)),
+            button(
+                "views-win-fold",
+                ViewsWinHit::Fold,
+                tab_w + 32.,
+                Icon::Minus,
+                12.,
+                false,
+            )
+            .tooltip(text_tip(fold_tip)),
         )
-        .children(menu.map(|m| div().absolute().left(u(tab_w + 6.)).top(u(2.)).child(m)))
+        .children(menu.map(|m| {
+            // Its right edge under the +'s.
+            let x = tab_w + 6. + VIEWS_WIN_BTN - VIEWS_WIN_MENU_W;
+            div().absolute().left(u(x)).top(u(2.)).child(m)
+        }))
+}
+
+/// The rename field of a Views window's tab (UX `.sx-in`): a dark pill with a light ring, over
+/// where the name was. `field` is the text input.
+pub fn rename_pill(width: f32, field: impl IntoElement) -> Div {
+    div()
+        .w(u(width))
+        .h(u(20.))
+        .ml(u(-4.))
+        .px(u(6.))
+        .flex()
+        .items_center()
+        .rounded(u(5.))
+        .bg(color(RENAME_FILL))
+        .border(u(1.5))
+        .border_color(color(VIEWS_WIN_BTN_FG))
+        .text_size(u(12.5))
+        .text_color(color(TEXT))
+        .font_weight(WEIGHT_MEDIUM)
+        .child(field)
 }

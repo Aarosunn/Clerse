@@ -4,6 +4,7 @@ use clerse_protocol::{
     Call, Event, Node, NodeContent, NodeId, NodeStatus, PermissionOutcome, PermissionRequest,
     Project, Role, ToolCall, ToolPermission,
 };
+use clerse_ui::canvas::scene::DiffBanner;
 use clerse_ui::canvas::scene::*;
 use clerse_ui::canvas::section;
 use clerse_ui::derive::{
@@ -1568,8 +1569,12 @@ fn a_failed_edit_says_so_on_its_row_and_in_its_window_and_nothing_opens_by_itsel
         panic!()
     };
     assert_eq!(
-        banner.as_deref(),
-        Some("Edit did not apply: String to replace not found in file. Nothing changed.")
+        banner.clone(),
+        Some(DiffBanner {
+            text: "Edit did not apply: String to replace not found in file. Nothing changed."
+                .into(),
+            failed: true,
+        })
     );
 }
 
@@ -2269,7 +2274,10 @@ fn a_diff_card_carries_its_new_file_flag_hunk_count_and_banner() {
         (
             false,
             1,
-            Some("You rejected this edit. Nothing changed.".to_string())
+            Some(DiffBanner {
+                text: "You rejected this edit. Nothing changed.".into(),
+                failed: false,
+            })
         )
     );
 }

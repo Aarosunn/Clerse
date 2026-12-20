@@ -48,15 +48,15 @@ impl ThreadWindow {
     /// Bring `keys` up to the window and node ids now shown.
     fn refresh_keys(&mut self) {
         let same = (self.keys_of.as_ref())
-            .is_some_and(|(w, nodes)| Rc::ptr_eq(w, &self.win) && *nodes == self.nodes);
+            .is_some_and(|(w, nodes)| Rc::ptr_eq(w, &self.win) && *nodes == self.key_nodes());
         if same {
             return;
         }
         self.keys = match &self.win.body {
-            Body::Thread { items, .. } => item_keys(items, &self.nodes),
+            Body::Thread { items, .. } => item_keys(items, self.key_nodes()),
             _ => vec![],
         };
-        self.keys_of = Some((self.win.clone(), self.nodes.clone()));
+        self.keys_of = Some((self.win.clone(), self.key_nodes().to_vec()));
         self.hover.retain(&self.keys);
         if self.keys.is_empty()
             && let Some(s) = &mut self.settled
@@ -99,6 +99,11 @@ impl ThreadWindow {
         // A streamed reply shows at a steady pace, so the window draws every frame until it has
         // caught up and faded in (the deltas themselves come in lumps).
         if self.step_reveals() {
+            window.request_animation_frame();
+        }
+        // A change played out before it shows (`hold`): draw every frame, and end it on time.
+        self.arm_hold(cx);
+        if self.holding() {
             window.request_animation_frame();
         }
         // The mark at the thread's end works for as long as the turn runs.
@@ -273,9 +278,6 @@ impl ThreadWindow {
                 .debug_selector(move || format!("rename-{id}"))
                 .child(input.clone());
             frame = frame.title_field(field, crate::app::rename::field_width(&w.title));
-        }
-        if let Some(i) = kind_icon(w.kind) {
-            frame = frame.icon(i);
         }
         if w.kind != WinKind::Thread {
             let on = self.on_event.clone();

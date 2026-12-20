@@ -3,6 +3,9 @@
 use super::*;
 use std::sync::Arc;
 
+/// How far below its place a queued message starts its slide to the thread (design px).
+const QUEUE_SLIDE_FROM: f32 = 44.;
+
 /// Size of the first-prompt question.
 const FIRST_PROMPT_TYPE: f32 = 24.;
 
@@ -90,9 +93,11 @@ fn shift_wheel_sideways(scroll: ScrollHandle) -> impl IntoElement {
 }
 
 impl ThreadWindow {
-    /// An item that arrived while the window was open bumps in once (keyed by index, so a
-    /// re-render never restarts it): a message you sent rises into place, a reply fades in.
-    pub(super) fn arriving(&self, i: usize, it: &Item, el: AnyElement) -> AnyElement {
+    /// An item that arrived while the window was open bumps in once (keyed by item, so a
+    /// re-render never restarts it). A message you sent rises 12 px into place and fades in
+    /// (page `bump`, 600 ms); a reply glides up from .4 em (the page's `wordup` of its first
+    /// words; the words fade in by themselves, `chat::reveal`).
+    pub(super) fn arriving(&self, i: usize, it: &Item, big: bool, el: AnyElement) -> AnyElement {
         use clerse_theme::motion;
         let Some(k) = self.keys.get(i) else { return el };
         if self.settled.as_ref().is_none_or(|s| s.contains(k)) {
@@ -103,29 +108,34 @@ impl ThreadWindow {
         let rises = matches!(it, Item::User { .. });
         let handoff = rises && self.queue_slide > 0 && i + 1 >= self.keys.len().saturating_sub(1);
         if handoff {
-            return motion::animate(
+            return motion::animate_eased(
                 div().relative().child(el),
                 gpui::ElementId::Name(
                     format!("qslide-{}-{}-{}", self.win.id, self.queue_slide, k.0).into(),
                 ),
                 motion::dur(motion::QUEUE_SLIDE_MS),
-                move |d, t| {
-                    let ease = 1. - (1. - t).powi(3);
-                    d.top(u(44. * (1. - ease))).opacity(t.clamp(0., 1.))
-                },
+                motion::ease_lift,
+                move |d, e| d.top(u(QUEUE_SLIDE_FROM * (1. - e))),
             );
         }
-        motion::animate(
+        if !rises {
+            let em = if big { TYPE_BODY } else { TYPE_SMALL_WINDOW };
+            return motion::animate_eased(
+                div().relative().child(el),
+                key,
+                motion::dur(motion::WORD_UP_MS),
+                motion::ease_bump,
+                move |d, e| d.top(u(motion::WORD_UP_EM * em * (1. - e))),
+            );
+        }
+        motion::animate_eased(
             div().relative().child(el),
             key,
             motion::dur(motion::BUMP_MS),
-            move |d, t| {
-                let (y, o) = motion::bump(t);
-                if rises {
-                    d.top(u(y)).opacity(o)
-                } else {
-                    d.opacity(o)
-                }
+            motion::ease_bump,
+            move |d, e| {
+                let (y, o) = motion::bump(e);
+                d.top(u(y)).opacity(o)
             },
         )
     }
@@ -329,7 +339,12 @@ impl ThreadWindow {
             );
         }
         if let Some(t) = self.turn_times.iter().find(|t| t.item == i) {
-            main = main.child(turn_time(t, big));
+            let hover = match self.keys.get(i).copied() {
+                Some(k) if self.hover.shown() == Some(k) => TurnHover::On,
+                Some(k) if self.hover.leaving() == Some(k) => TurnHover::Leaving,
+                _ => TurnHover::Off,
+            };
+            main = main.child(turn_time(t, big, hover));
         }
         if let Item::User { attempts, .. } = it {
             main = main.children(self.under_message(i, *attempts));
@@ -371,7 +386,6 @@ impl ThreadWindow {
         });
         let mut row = div()
             .id(("msg", i))
-            .group(TURN_GROUP)
             .relative()
             .w_full()
             .flex_none()
@@ -524,28 +538,24 @@ impl ThreadWindow {
                     None => div().px(u(15.)).child(composer),
                 };
                 let composer_el = if self.clear_glide > 0 && items.is_empty() {
-                    clerse_theme::motion::animate(
+                    clerse_theme::motion::animate_eased(
                         composer_el.relative(),
                         gpui::ElementId::Name(
                             format!("clear-glide-{}-{}", self.win.id, self.clear_glide).into(),
                         ),
                         clerse_theme::motion::dur(clerse_theme::motion::CLEAR_COMPOSER_MS),
-                        |d, t| {
-                            let ease = clerse_theme::motion::ease_in_out(t);
-                            d.top(u(60. * (1. - ease))).opacity(0.6 + 0.4 * ease)
-                        },
+                        clerse_theme::motion::ease_in_out,
+                        |d, e| d.top(u(60. * (1. - e))).opacity(0.6 + 0.4 * e),
                     )
                 } else if self.first_send_glide > 0 {
-                    clerse_theme::motion::animate(
+                    clerse_theme::motion::animate_eased(
                         composer_el.relative(),
                         gpui::ElementId::Name(
                             format!("cglide-{}-{}", self.win.id, self.first_send_glide).into(),
                         ),
                         clerse_theme::motion::dur(clerse_theme::motion::COMPOSER_GLIDE_MS),
-                        |d, t| {
-                            let ease = 1. - (1. - t).powi(3);
-                            d.top(u(-120. * (1. - ease)))
-                        },
+                        clerse_theme::motion::ease_lift,
+                        |d, e| d.top(u(-120. * (1. - e))),
                     )
                 } else {
                     composer_el.into_any_element()
@@ -720,30 +730,54 @@ impl ThreadWindow {
                 let count = |k| rows.iter().filter(|r| r.kind == k).count();
                 let head = ui::diff_head(
                     path,
+                    self.win.rect.w,
                     *new_file,
                     count(DiffKind::Added),
                     count(DiffKind::Removed),
                     *hunks,
                 );
-                let mut v = vec![head.into_any_element()];
-                v.extend(banner.iter().map(|b| ui::diff_banner(b).into_any_element()));
+                let mut v: Vec<AnyElement> = banner
+                    .iter()
+                    .map(|b| ui::diff_banner(&b.text, b.failed).into_any_element())
+                    .collect();
                 // Side by side from 480 px wide, stacked below that (V010 §4).
-                let rows = diff_lines(rows);
+                let lang = crate::canvas::scene::CodeLang::of_path(path);
+                let mut rows = diff_lines(rows);
+                for l in rows.iter_mut().filter(|l| l.kind != ui::DiffKind::Gap) {
+                    let runs = crate::viewer::highlight::highlight(&l.text, lang);
+                    l.runs = syntax_runs(runs);
+                }
                 let rows = if diff_stacked(self.win.rect.w) {
                     ui::diff_stacked(rows)
                 } else {
                     ui::diff_split(rows)
                 };
-                v.extend(rows.into_iter().map(IntoElement::into_any_element));
+                v.push(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .pt(u(6.))
+                        .children(rows)
+                        .into_any_element(),
+                );
+                // The head stays put; the rows scroll under it.
                 div()
-                    .id(("scroll", self.win.id as usize))
                     .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
                     .flex()
                     .flex_col()
-                    .pb(u(8.))
-                    .children(v)
+                    .child(head)
+                    .child(
+                        div()
+                            .id(("scroll", self.win.id as usize))
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .flex()
+                            .flex_col()
+                            .pb(u(12.))
+                            .children(v),
+                    )
                     .into_any_element()
             }
             Body::Code {
@@ -754,7 +788,7 @@ impl ThreadWindow {
             } => {
                 let rows = lines.iter().enumerate().map(|(i, l)| {
                     let runs = crate::viewer::highlight::highlight(l, *lang);
-                    ui::code_row(first + i as u32, syntax_runs(runs)).into_any_element()
+                    ui::code_row(first + i as u32, &syntax_runs(runs)).into_any_element()
                 });
                 let mut v: Vec<AnyElement> = rows.collect();
                 v.extend(footer.iter().map(|f| {
@@ -786,8 +820,7 @@ impl ThreadWindow {
                                     .flex_col()
                                     .flex_none()
                                     .min_w_full()
-                                    .pt(u(6.))
-                                    .pb(u(12.))
+                                    .py(u(CODE_PAD_Y))
                                     .children(v),
                             ),
                     )
@@ -810,13 +843,7 @@ impl ThreadWindow {
             Body::Terminal { lines, footer } => {
                 let rows = lines.iter().map(|l| {
                     let runs = crate::viewer::highlight::output(l);
-                    let mut row = ui::mono(TYPE_MONO_DIFF, TEXT_SECONDARY);
-                    row = row.flex();
-                    row.children(syntax_runs(runs).into_iter().map(|(t, c)| {
-                        ui::mono(TYPE_MONO_DIFF, c)
-                            .child(SharedString::from(t.replace(' ', "\u{a0}")))
-                    }))
-                    .into_any_element()
+                    ui::output_row(&syntax_runs(runs)).into_any_element()
                 });
                 let mut v: Vec<AnyElement> = rows.collect();
                 if let Some(f) = footer {
@@ -827,7 +854,17 @@ impl ThreadWindow {
                             .into_any_element(),
                     );
                 }
-                self.scroll_area(v, false).size_full().into_any_element()
+                div()
+                    .id(("scroll", self.win.id as usize))
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .flex()
+                    .flex_col()
+                    .px(u(OUTPUT_PAD_X))
+                    .py(u(OUTPUT_PAD_Y))
+                    .children(v)
+                    .into_any_element()
             }
             Body::Summary {
                 spans,
@@ -873,7 +910,7 @@ impl ThreadWindow {
                     .into_any_element()
             }
             Body::Progress { plan, mine } => {
-                let size = TYPE_BODY;
+                let size = TYPE_LABEL;
                 let id = self.win.id;
                 let plan_rows = plan
                     .iter()
@@ -926,10 +963,13 @@ impl ThreadWindow {
                 let win = self.win.id;
                 let on = self.on_event.clone();
                 let label = crate::viewer::image_bar_label(name, &bytes.0);
+                let natural = crate::viewer::image_dimensions(&bytes.0);
                 let content = match self.picture(media_type, &bytes.0) {
                     // Contain (gpui's default): the whole picture, aspect kept, inside the tab.
+                    // A small picture stays its own size.
                     Some(p) => gpui::img(p)
                         .size_full()
+                        .when_some(natural, |i, (w, h)| i.max_w(u(w as f32)).max_h(u(h as f32)))
                         .rounded(u(4.))
                         .overflow_hidden()
                         .into_any_element(),
@@ -941,7 +981,7 @@ impl ThreadWindow {
                 ui::image_view(
                     win as usize,
                     content,
-                    crate::viewer::image_dimensions(&bytes.0),
+                    natural,
                     label.into(),
                     Rc::new(move |w, cx| on(WinEvent::ReplaceImage(win), w, cx)),
                 )
@@ -960,7 +1000,7 @@ fn diff_stacked(width: f32) -> bool {
 }
 
 /// A line's runs with their colours: the theme's syntax colour for each kind.
-fn syntax_runs(runs: crate::viewer::highlight::Runs<'_>) -> Vec<(SharedString, u32)> {
+fn syntax_runs(runs: crate::viewer::highlight::Runs<'_>) -> Vec<ui::CodeRun> {
     use crate::viewer::highlight::Tok;
     runs.into_iter()
         .map(|(tok, text)| {
@@ -977,7 +1017,11 @@ fn syntax_runs(runs: crate::viewer::highlight::Runs<'_>) -> Vec<(SharedString, u
                 Tok::Prompt => SYN_PROMPT,
                 Tok::Ok => SYN_OK,
             };
-            (SharedString::from(text.to_string()), c)
+            ui::CodeRun {
+                italic: tok == Tok::Comment,
+                bold: tok == Tok::Heading,
+                ..ui::CodeRun::new(text.to_string(), c)
+            }
         })
         .collect()
 }

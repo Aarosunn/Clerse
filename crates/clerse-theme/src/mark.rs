@@ -26,6 +26,8 @@ pub struct MarkPose {
     pub pane: Vec<Pt>,
     pub body_alpha: f32,
     pub panes: Vec<Vec<Pt>>,
+    /// How strongly the eye glows (0..1): the working eye's faint halo (page `GLOW`).
+    pub glow: f32,
 }
 
 impl MarkPose {
@@ -36,6 +38,7 @@ impl MarkPose {
             pane: PANE.to_vec(),
             body_alpha: 1.,
             panes: Vec::new(),
+            glow: 0.,
         }
     }
 
@@ -53,6 +56,7 @@ impl MarkPose {
             pane: at(&PANE),
             body_alpha: 1.,
             panes: Vec::new(),
+            glow: 0.,
         }
     }
 }
@@ -357,6 +361,7 @@ fn launch_frame(seconds: f32, hover: bool) -> MarkPose {
         pane,
         body_alpha: k.alpha,
         panes: Vec::new(),
+        glow: 0.,
     }
 }
 
@@ -407,6 +412,13 @@ const SPLIT_SWELL: f32 = 8.;
 /// The way back: the eye settles, the body starts after, and how long it takes to grow back.
 const EYE_HOME: f32 = 0.5;
 const BODY_AFTER: f32 = 0.3;
+/// The eye's glow on the way back: held this long after the body starts, then fading over the next.
+const GLOW_HOLD: f32 = 1.2;
+const GLOW_FADE: f32 = 0.5;
+/// How far the glow reaches: the page's `drop-shadow` blur is this share of the mark's size.
+const GLOW_BLUR: f32 = 0.03;
+/// The glow's strongest alpha (`0.4 * amount`).
+const GLOW_ALPHA: f32 = 0.4;
 const BODY_GROW: f32 = 1.6;
 /// Seconds from a turn's end until the mark is at rest again (the page's `back` phase).
 pub const BACK_SECS: f32 = BODY_AFTER + BODY_GROW + 0.6;
@@ -593,7 +605,14 @@ fn about_eye(outline: Vec<Pt>, deg: f32, k: f32) -> Vec<Pt> {
 }
 
 /// The eye as panes: the first is `pane`, the rest `panes`.
-fn eye_pose(body: Vec<Pt>, body_alpha: f32, panes: Vec<Vec<Pt>>, deg: f32, k: f32) -> MarkPose {
+fn eye_pose(
+    body: Vec<Pt>,
+    body_alpha: f32,
+    panes: Vec<Vec<Pt>>,
+    deg: f32,
+    k: f32,
+    glow: f32,
+) -> MarkPose {
     let mut panes = panes.into_iter().map(|p| about_eye(p, deg, k));
     let pane = panes.next().unwrap_or_default();
     MarkPose {
@@ -601,13 +620,14 @@ fn eye_pose(body: Vec<Pt>, body_alpha: f32, panes: Vec<Vec<Pt>>, deg: f32, k: f3
         pane,
         body_alpha,
         panes: panes.collect(),
+        glow,
     }
 }
 
 /// The working mark `t` seconds into a turn. It loops for as long as the turn runs.
 pub fn work_pose(t: f32) -> MarkPose {
     let t = t.max(0.);
-    let (w, size, _) = work_eye(t);
+    let (w, size, grown) = work_eye(t);
     let turning = 1. + 0.10 * swell(w.step);
     let bulge = SPLIT_SWELL * swell(w.step);
     // With four panes up (turns 5 and 6), each small pane also turns about its own centre.
@@ -624,7 +644,7 @@ pub fn work_pose(t: f32) -> MarkPose {
             .iter()
             .map(|&p| place(p, RING, BACK_TURN * e, 1., [0., BACK_DIP * e / SVG]))
             .collect();
-        return eye_pose(body, 1., panes, w.deg, size * turning);
+        return eye_pose(body, 1., panes, w.deg, size * turning, grown);
     }
     // The body spins out of view while it rises back from the dip.
     let c = clamp01((t - W_STILL - W_BACK) / W_OUT);
@@ -640,7 +660,7 @@ pub fn work_pose(t: f32) -> MarkPose {
     };
     let dy = BACK_DIP * (1. - smooth(clamp01(c / 0.35))) / SVG;
     let body = body_points(&k, &k.grow, |p| [p[0], p[1] + dy]);
-    eye_pose(body, k.alpha, panes, w.deg, size * turning)
+    eye_pose(body, k.alpha, panes, w.deg, size * turning, grown)
 }
 
 /// The mark coming back `tb` seconds after a turn ended at `end`: the eye settles to its own
@@ -651,12 +671,15 @@ pub fn back_pose(tb: f32, end: &WorkEnd) -> MarkPose {
     let k = appear((tb - BODY_AFTER).max(0.), -180., 0., 0.6);
     let body = body_points(&k, &k.grow, |p| p);
     let alpha = if tb < BODY_AFTER { 0. } else { k.alpha };
+    // The glow stays on while the body grows back, and fades once it has.
+    let glow = 1. - glide((tb - BODY_AFTER - GLOW_HOLD) / GLOW_FADE);
     if e >= 1. {
         return MarkPose {
             body,
             pane: PANE.to_vec(),
             body_alpha: alpha,
             panes: Vec::new(),
+            glow,
         };
     }
     let home = (end.deg / 90.).round() * 90.;
@@ -667,6 +690,7 @@ pub fn back_pose(tb: f32, end: &WorkEnd) -> MarkPose {
         panes,
         end.deg + (home - end.deg) * e,
         end.size + (1. - end.size) * e,
+        glow,
     )
 }
 
@@ -732,11 +756,35 @@ impl RenderOnce for Mark {
                         window.paint_path(path, col);
                     }
                 };
+                // The eye's halo: its outline stroked wide and faint, then narrower (a blur of
+                // `GLOW_BLUR` of the mark's size, in two soft steps), under the eye itself.
+                let halo = |outline: &[Pt], glow: f32, window: &mut Window| {
+                    let (Some(first), true) = (outline.first(), glow > 0.01) else {
+                        return;
+                    };
+                    let blur = k * 2. * GLOW_BLUR;
+                    for reach in [2.4, 1.2] {
+                        let mut b = PathBuilder::stroke(px(blur * reach));
+                        b.move_to(at(first));
+                        for p in &outline[1..] {
+                            b.line_to(at(p));
+                        }
+                        b.close();
+                        if let Ok(path) = b.build() {
+                            let mut c = self.pane;
+                            c.a *= GLOW_ALPHA * glow / 2.;
+                            window.paint_path(path, c);
+                        }
+                    }
+                };
                 match &self.pose {
                     Some(p) => {
                         let mut body = self.body;
                         body.a *= p.body_alpha;
                         fill(&p.body, body, window);
+                        for pane in std::iter::once(&p.pane).chain(&p.panes) {
+                            halo(pane, p.glow, window);
+                        }
                         fill(&p.pane, self.pane, window);
                         for pane in &p.panes {
                             fill(pane, self.pane, window);
@@ -898,6 +946,23 @@ mod tests {
         assert!(done.panes.is_empty());
         assert_eq!(done.body_alpha, 1.);
         assert!(farthest(&done.body, &BODY) < 0.02);
+    }
+
+    /// Page `GLOW`: the working eye's halo comes up as the eye grows (once the body is gone),
+    /// stays through the turn and on the way back, and fades out 1.2 s after the body starts to
+    /// grow back.
+    #[test]
+    fn the_eye_glows_while_it_works_and_fades_on_the_way_back() {
+        assert_eq!(work_pose(0.).glow, 0.);
+        assert_eq!(MarkPose::rest().glow, 0.);
+        let intro = W_STILL + W_BACK + W_OUT + W_WAIT + W_GROW;
+        assert!(work_pose(intro - W_GROW / 2.).glow > 0.4);
+        assert!((work_pose(intro + 1.).glow - 1.).abs() < 1e-5);
+        let end = work_end(9.);
+        assert_eq!(back_pose(0.1, &end).glow, 1.);
+        assert_eq!(back_pose(BODY_AFTER + GLOW_HOLD, &end).glow, 1.);
+        assert_eq!(back_pose(BODY_AFTER + GLOW_HOLD + GLOW_FADE, &end).glow, 0.);
+        assert_eq!(back_pose(BACK_SECS, &end).glow, 0.);
     }
 
     #[test]

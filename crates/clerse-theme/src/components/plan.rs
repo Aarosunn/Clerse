@@ -78,7 +78,7 @@ pub fn plan_card_with(
         let c = match m {
             PlanMark::Done => TEXT_HINT,
             PlanMark::Doing => TEXT,
-            PlanMark::Todo => TEXT_PROSE,
+            PlanMark::Todo => PLAN_TODO_TEXT,
         };
         let body = text(size, c)
             .flex_1()
@@ -244,7 +244,7 @@ pub fn progress_list(
     });
     let content: AnyElement = if empty {
         div()
-            .mx(u(10.))
+            .mx(u(16.))
             .my(u(8.))
             .font_family(ui_font())
             .text_size(u(size))
@@ -258,13 +258,14 @@ pub fn progress_list(
             .w_full()
             .flex()
             .flex_col()
-            .py(u(2.))
+            .px(u(10.))
+            .py(u(4.))
             .children(plan_rows)
             .children(own_rows)
             .into_any_element()
     };
     let input_box = div()
-        .mx(u(10.))
+        .mx(u(16.))
         .mt(u(4.))
         .mb(u(12.))
         .px(u(10.))

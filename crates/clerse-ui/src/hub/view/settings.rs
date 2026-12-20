@@ -611,7 +611,7 @@ impl RenderOnce for UsageFold {
         let height = motion::tween(
             "settings-usage-fold",
             open,
-            motion::FOLD_MS,
+            motion::USAGE_FOLD_MS,
             motion::ease_slide,
             window,
             cx,

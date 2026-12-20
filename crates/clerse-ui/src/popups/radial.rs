@@ -493,6 +493,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut items = self.radial_items(cx);
+        items.extend(self.collection_items(rects, cx));
         items.extend(self.btw_items(rects, window, cx));
         items.extend(self.tools_items(rects, cx));
         if items.is_empty() {
