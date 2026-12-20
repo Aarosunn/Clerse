@@ -14,9 +14,15 @@ use super::ItemKey;
 /// that a wheel step lands on built messages, little enough that most of a frame is what shows.
 pub(super) const OVERDRAW: f32 = 0.25;
 
-/// Messages measured ahead per frame. A thread with no more than this left to measure builds
-/// them in place at once.
+/// Messages measured ahead per frame. A thread with no more than this left to measure (and
+/// within [`MEASURE_BUDGET`] blocks) builds them in place at once.
 pub(super) const MEASURE_BATCH: usize = 16;
+
+/// Maximum block/element weight measured in one frame (gpui retains the element arena, taffy
+/// tree, and line-layout capacity of its largest single frame). At least one message is always
+/// measured when any wait, so a single long reply still makes progress without piling 16 long
+/// replies into one frame.
+pub(super) const MEASURE_BUDGET: usize = 64;
 
 /// What every height depends on besides the message itself.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -213,13 +219,25 @@ impl Heights {
     }
 
     /// What to build for a view `offset` down the list. `keep`: a message built wherever it is
-    /// (a scroll lands on it and goes by its height).
-    pub fn plan(&mut self, f: Frame, offset: f32, keep: Option<usize>) -> Plan {
+    /// (a scroll lands on it and goes by its height). `weight(i)`: layout cost of message `i`
+    /// (block count for prose messages, 1 for rows) so long replies are measured one per frame
+    /// instead of piling 16 full replies into a single gpui arena peak.
+    pub fn plan(
+        &mut self,
+        f: Frame,
+        offset: f32,
+        keep: Option<usize>,
+        weight: impl Fn(usize) -> usize,
+    ) -> Plan {
         let margin = f.view * OVERDRAW;
-        let to_measure = (self.rows.iter())
-            .filter(|r| matches!(r, Height::Guess(_)))
-            .count();
-        let at_once = to_measure <= MEASURE_BATCH;
+        let (mut to_measure, mut guess_weight) = (0usize, 0usize);
+        for (i, r) in self.rows.iter().enumerate() {
+            if matches!(r, Height::Guess(_)) {
+                to_measure += 1;
+                guess_weight = guess_weight.saturating_add(weight(i).max(1));
+            }
+        }
+        let at_once = to_measure <= MEASURE_BATCH && guess_weight <= MEASURE_BUDGET;
         let mut plan = Plan::default();
         // Unmeasured messages left out, with how far from the view they are.
         let mut waiting: Vec<(f32, usize)> = vec![];
@@ -245,7 +263,18 @@ impl Heights {
             top = bottom + f.gap;
         }
         waiting.sort_by(|a, b| a.0.total_cmp(&b.0));
-        plan.measure = waiting.iter().take(MEASURE_BATCH).map(|w| w.1).collect();
+        let mut budget = 0usize;
+        for (_, i) in waiting {
+            if plan.measure.len() >= MEASURE_BATCH {
+                break;
+            }
+            let w = weight(i).max(1);
+            if !plan.measure.is_empty() && budget + w > MEASURE_BUDGET {
+                break;
+            }
+            budget += w;
+            plan.measure.push(i);
+        }
         self.drawn = self.rows.iter().map(|r| r.px()).collect();
         plan
     }
@@ -295,7 +324,7 @@ mod tests {
     fn a_measured_thread_builds_what_is_near_the_view_and_blanks_the_rest() {
         let mut h = measured(100);
         // The view shows 2010..2410 and builds 100 px more each way; message n is at 10 + 100 n.
-        let p = h.plan(FRAME, -2010., None);
+        let p = h.plan(FRAME, -2010., None, |_| 1);
         assert_eq!(built(&p), (19..=25).collect::<Vec<_>>());
         assert!(p.measure.is_empty());
         // The blanks stand for their messages and the gaps between them.
@@ -303,7 +332,7 @@ mod tests {
         let below = Part::Blank(26..100, 74. * 95. + 73. * 5.);
         assert_eq!(p.parts.last(), Some(&below));
         // A scroll target far off is built too.
-        assert!(built(&h.plan(FRAME, -2010., Some(90))).contains(&90));
+        assert!(built(&h.plan(FRAME, -2010., Some(90), |_| 1)).contains(&90));
     }
 
     #[test]
@@ -313,7 +342,7 @@ mod tests {
         let mut frames = 0;
         loop {
             let at = h.offset(FRAME, Goal::Tail);
-            let p = h.plan(FRAME, at, None);
+            let p = h.plan(FRAME, at, None, |_| 1);
             let b = built(&p);
             assert!(b.len() + p.measure.len() <= 2 * MEASURE_BATCH, "{b:?}");
             assert!(b.contains(&199), "the tail shows from the first frame");
@@ -334,20 +363,40 @@ mod tests {
         // A short one is built at once, as it always was.
         let mut short = Heights::default();
         short.update(BASIS, &keys(16), |_| false, |_| 95.);
-        assert_eq!(built(&short.plan(FRAME, 0., None)).len(), 16);
+        assert_eq!(built(&short.plan(FRAME, 0., None, |_| 1)).len(), 16);
+    }
+
+    #[test]
+    fn heavy_replies_are_measured_within_the_per_frame_block_budget() {
+        // 12 long replies (200 blocks each, tall enough that only one fits in view): even though
+        // count <= MEASURE_BATCH, total weight >> MEASURE_BUDGET, so only the tail is built in the
+        // list and measure_beside takes at most one heavy reply per frame.
+        let mut h = Heights::default();
+        h.update(BASIS, &keys(12), |_| false, |_| 2000.);
+        let at = h.offset(FRAME, Goal::Tail);
+        let p = h.plan(FRAME, at, None, |_| 200);
+        assert_eq!(built(&p), vec![11], "only the visible reply is in the list");
+        assert_eq!(p.measure, vec![10], "at most one heavy reply beside per frame");
+
+        // Medium replies (20 blocks each): up to 3 (60 <= 64) fit in one measure batch.
+        let mut mid = Heights::default();
+        mid.update(BASIS, &keys(10), |_| false, |_| 2000.);
+        let at = mid.offset(FRAME, Goal::Tail);
+        let p = mid.plan(FRAME, at, None, |_| 20);
+        assert_eq!(p.measure, vec![8, 7, 6]);
     }
 
     #[test]
     fn corrected_heights_above_the_view_do_not_move_what_shows() {
         let mut h = measured(100);
-        h.plan(FRAME, -2010., None);
+        h.plan(FRAME, -2010., None, |_| 1);
         assert_eq!(h.shift(FRAME, -2010.), 0.);
         // Measured again beside the list: 3 is above the view, 60 below it.
         h.laid(BASIS, (3, 0, 0), 125., false);
         h.laid(BASIS, (60, 0, 0), 195., false);
         assert_eq!(h.shift(FRAME, -2010.), 30.);
         // Laid out taller in the list itself: the frame on screen already has it.
-        h.plan(FRAME, -2040., None);
+        h.plan(FRAME, -2040., None, |_| 1);
         h.laid(BASIS, (4, 0, 0), 145., true);
         assert_eq!(h.shift(FRAME, -2040.), 0.);
     }
@@ -381,9 +430,9 @@ mod tests {
         let mut h = measured(100);
         h.update(BASIS, &keys(100), |i| i == 2, |_| 50.);
         assert_eq!(h.rows[2], Height::Stale(95.));
-        let p = h.plan(FRAME, -2010., None);
+        let p = h.plan(FRAME, -2010., None, |_| 1);
         assert!(p.measure.is_empty() && !built(&p).contains(&2));
-        assert!(built(&h.plan(FRAME, 0., None)).contains(&2));
+        assert!(built(&h.plan(FRAME, 0., None, |_| 1)).contains(&2));
         // The thread changed around it: it is measured with the rest.
         h.update(BASIS, &keys(101), |_| false, |_| 50.);
         assert_eq!(h.rows[2], Height::Guess(95.));
