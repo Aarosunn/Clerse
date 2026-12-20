@@ -140,7 +140,7 @@ pub(super) fn card(
                 )
             })
             .collect();
-        options.push(opt("n", "Decline", false));
+        options.push(opt("n", "decline", false));
         return PermissionCard {
             title: q.question.clone(),
             command: q.header.clone(),
@@ -173,21 +173,28 @@ pub(super) fn card(
     };
     let preview_more = preview.len().saturating_sub(PREVIEW_ROWS);
     preview.truncate(PREVIEW_ROWS);
-    let options = if req.tool_name == "Bash" {
-        vec![
-            opt("y", "Allow once", true),
-            opt("a", &format!("Always allow {}", req.tool_name), false),
-            opt("n", "Deny", false),
-            opt("d", "Defer", false),
-            opt("r", "Deny and tell Claude why", false),
-        ]
-    } else {
-        vec![
-            opt("y", "Allow once", true),
-            opt("a", &format!("Always allow {}", req.tool_name), false),
-            opt("n", "Deny", false),
-            opt("d", "Defer", false),
-        ]
+    // The page's lower-case wording (UX page `.tperm-keys`): an edit is "always allow edits"
+    // and "reject", a command "always allow Bash", "deny" and "deny and tell Claude why".
+    let options = match req.tool_name.as_str() {
+        "Bash" => vec![
+            opt("y", "allow once", true),
+            opt("a", "always allow Bash", false),
+            opt("n", "deny", false),
+            opt("d", "defer", false),
+            opt("r", "deny and tell Claude why", false),
+        ],
+        "Edit" | "Write" | "MultiEdit" => vec![
+            opt("y", "allow once", true),
+            opt("a", "always allow edits", false),
+            opt("n", "reject", false),
+            opt("d", "defer", false),
+        ],
+        t => vec![
+            opt("y", "allow once", true),
+            opt("a", &format!("always allow {t}"), false),
+            opt("n", "deny", false),
+            opt("d", "defer", false),
+        ],
     };
     PermissionCard {
         title,
@@ -284,15 +291,12 @@ pub(super) fn reply_items(
                 && Some(i) == last_task
             {
                 flush(&mut run, &mut items);
-                items.push(if plan_pinned || ui.plan_hidden.contains(&n.id) {
+                if plan_pinned || ui.plan_hidden.contains(&n.id) {
                     let done = steps.iter().filter(|s| s.state == PlanState::Done).count();
-                    Item::PlanNote {
-                        done,
-                        total: steps.len(),
-                    }
+                    plan_note(&mut items, (done, steps.len()));
                 } else {
-                    Item::Plan(steps.to_vec())
-                });
+                    items.push(Item::Plan(steps.to_vec()));
+                }
             }
             continue;
         }
@@ -343,27 +347,46 @@ pub(super) fn reply_items(
     }
     flush(&mut run, &mut items);
     items.extend(said.map(|(_, it)| it));
-    if !ui.tools_min {
-        return items;
+    if ui.tools_min { minimise(items) } else { items }
+}
+
+/// The quiet Progress note (`done`, `total`) at the end of `items`: after the sentence before it
+/// when there is one (UX page `planNote`: `.tplan-in`), else a line of its own.
+fn plan_note(items: &mut Vec<Item>, (done, total): (usize, usize)) {
+    match items.last_mut() {
+        Some(Item::Assistant { blocks, after, .. }) if !blocks.is_empty() => {
+            after.plan = Some((done, total))
+        }
+        _ => items.push(Item::PlanNote { done, total }),
     }
-    // Folded: only what still runs stays; the rest is one chip at the end of the reply.
+}
+
+/// A reply's items with its finished tool lines minimised (UX page `setMin`): each becomes a
+/// wrench after the sentence before it, or, with no sentence there (a tool line still running,
+/// a card, the reply's start, a reply with no words), on a line of wrenches of its own that the
+/// next ones join. What
+/// still runs stays a line.
+pub(crate) fn minimise(items: Vec<Item>) -> Vec<Item> {
     let finished = |it: &Item| match it {
-        Item::Tool(r) => !r.state.busy(),
+        Item::Tool(r) => !r.state.busy() && r.verb != "You chose:",
         Item::ToolGroup(g) => !g.state.busy(),
         _ => false,
     };
-    let count = items
-        .iter()
-        .map(|it| match it {
-            Item::ToolGroup(g) if finished(it) => g.rows.len(),
-            _ => finished(it) as usize,
-        })
-        .sum();
-    items.retain(|it| !finished(it));
-    if count > 0 {
-        items.push(Item::ToolsFolded(count));
+    let mut out: Vec<Item> = Vec::with_capacity(items.len());
+    for it in items {
+        if !finished(&it) {
+            out.push(it);
+            continue;
+        }
+        match out.last_mut() {
+            Some(Item::Assistant { blocks, after, .. }) if !blocks.is_empty() => {
+                after.tools.push(it)
+            }
+            Some(Item::ToolsFolded(v)) => v.push(it),
+            _ => out.push(Item::ToolsFolded(vec![it])),
+        }
     }
-    items
+    out
 }
 
 pub(super) fn tool_row(
@@ -932,27 +955,20 @@ fn also_edited_by(
     })
 }
 
+/// The chip's tooltip on a branch window's tab (UX `.bw-turn` title).
+pub const BRANCH_POINT_TIP: &str = "Show the message this branch forks";
+
 /// The message a branch window forks, by the branch line drawn to it: (window, item) and the
-/// chip's tooltip ("from turn 3 in main"). `None` for a window nothing branches from.
+/// chip's tooltip. `None` for a window nothing branches from.
 pub fn branch_point(windows: &[Win], links: &[Link], win: WinId) -> Option<(WinId, usize, String)> {
     let link = links
         .iter()
         .find(|l| l.kind == LinkKind::Branch && l.to_win == win)?;
     let from = windows.iter().find(|w| w.id == link.from_win)?;
-    let Body::Thread { items, .. } = &from.body else {
+    let Body::Thread { .. } = &from.body else {
         return None;
     };
-    let turn = items
-        .iter()
-        .take(link.from_item + 1)
-        .filter(|i| matches!(i, Item::User { .. }))
-        .count()
-        .max(1);
-    Some((
-        link.from_win,
-        link.from_item,
-        format!("from turn {turn} in {}", from.title),
-    ))
+    Some((link.from_win, link.from_item, BRANCH_POINT_TIP.to_string()))
 }
 
 /// A row that edits the file it names.
@@ -1044,6 +1060,71 @@ pub(super) const SLUG_MAX: usize = 24;
 mod group2_tests {
     use super::*;
     use clerse_protocol::ToolPermission;
+
+    #[test]
+    fn minimised_lines_join_the_sentence_before_them_or_a_line_of_their_own() {
+        let read = |state| {
+            Item::Tool(ToolRow {
+                verb: "Read".into(),
+                target: "a.rs".into(),
+                stat: None,
+                time: None,
+                state,
+                index: 0,
+                opens: true,
+                also: None,
+            })
+        };
+        let words = || {
+            Item::reply(
+                vec![crate::canvas::scene::Block::Paragraph(vec![])],
+                vec![],
+                false,
+            )
+        };
+        let silent = || Item::reply(Vec::<crate::canvas::scene::Block>::new(), vec![], false);
+        let done = read(ToolState::Done);
+        let running = read(ToolState::Running);
+        let after = |tools: Vec<Item>| {
+            let Item::Assistant { blocks, .. } = words() else {
+                unreachable!()
+            };
+            Item::Assistant {
+                blocks,
+                attachments: vec![],
+                streaming: false,
+                after: crate::canvas::scene::After { plan: None, tools },
+            }
+        };
+        // After a sentence: its wrench; a running line stays, and the next finished one after
+        // it starts a line of wrenches the one after joins.
+        assert_eq!(
+            minimise(vec![
+                words(),
+                done.clone(),
+                running.clone(),
+                done.clone(),
+                done.clone()
+            ]),
+            vec![
+                after(vec![done.clone()]),
+                running,
+                Item::ToolsFolded(vec![done.clone(), done.clone()])
+            ]
+        );
+        // A reply with no words hosts nothing: its wrench goes on a line of its own.
+        assert_eq!(
+            minimise(vec![silent(), done.clone()]),
+            vec![silent(), Item::ToolsFolded(vec![done])]
+        );
+        // The Progress note follows the sentence the same way.
+        let mut items = vec![words()];
+        plan_note(&mut items, (1, 3));
+        assert_eq!(items[0].plan_note(), Some((1, 3)));
+        let mut items = vec![silent()];
+        plan_note(&mut items, (1, 3));
+        assert_eq!(items[1], Item::PlanNote { done: 1, total: 3 });
+    }
 
     #[test]
     fn preview_is_capped_at_nine_lines() {
@@ -1152,7 +1233,7 @@ mod group2_tests {
             attempts: None,
         };
         let windows = vec![
-            bare_thread(1, "main", vec![user(), Item::ToolsFolded(1), user()]),
+            bare_thread(1, "main", vec![user(), Item::ToolsFolded(vec![]), user()]),
             bare_thread(5, "Per-tool timeouts", vec![]),
         ];
         let links = vec![Link {
@@ -1164,7 +1245,7 @@ mod group2_tests {
         }];
         assert_eq!(
             branch_point(&windows, &links, 5),
-            Some((1, 2, "from turn 2 in main".to_string()))
+            Some((1, 2, "Show the message this branch forks".to_string()))
         );
         assert_eq!(
             branch_point(&windows, &links, 1),

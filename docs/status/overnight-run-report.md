@@ -22,6 +22,72 @@ Still `part` (5) or `differs` (2):
 - `P16` (differs): app cycles Ask / Auto / Plan / Bypass; page cycles Auto / Plan / Bypass (kept by decision).
 - `M50` (differs): branch tiles keep the close-branch button with undo; page hides it (kept by decision).
 
+## Owner fix round (2026-12-20, 01:50 to @END@): read this first
+
+Your first ten minutes with the app on a real display found what a night of headless tests had not: the look and motion
+were not the page's. Rule for this round: `artifact/ux.html` is the reference; no new features. @LANES@ lanes merged; final
+`main` @HEAD2@.
+
+**What you reported, and what happened**
+
+| You said | Result |
+|---|---|
+| Pinch zoom does nothing | Fixed. gpui 0.2.2 has no touchpad gestures on Wayland, so it is copied to `vendor/gpui` with pinch added. Ctrl + scroll zooms too, also over windows. **A real pinch could not be tested headless: please try it** |
+| Small window: content far too big | Fixed: a chat's section fits the window on open and on resize (down to 40%) |
+| Hub "way too zoomed in" | **Not changed:** at your display scale (1.5) the app matches the page within a few px. Smaller needs a UI scale setting: your call |
+| Animations not smooth | The 5% zoom steps (added by run 3 to stop a leak) are gone: zoom moves every frame at the page's timings. An audit listed 46 motion differences; about 40 are ported (message entry, `/clear` fade, tool fold, hover bars, popups open and close, Hub sidebar, sheets, press states, jump flashes). Left: scale in entry animations (gpui cannot transform), per-word glide of a reply's first words |
+| Grey bars instead of text ("never agreed") | Removed for good (ADR 0022). Text is always real text |
+| Cannot scroll right in a file View | Fixed (two-finger and Shift + wheel) |
+| Lines left of "Checking…" | It was the keyboard message cursor, wrongly switched on by clicks. Now only `j` / `k` show it |
+| "Add a description" | Removed when there is none (as the page) |
+| Context and model popups look different | Both ported from the page; the model button shows the model's name and effort, never a raw id or "default" |
+| Streaming text janky | Text is revealed at an even pace (about 110 characters a second, catching up within 0.4 s) with the page's fade |
+| Loading animation missing / spins once | The page's working mark is ported and runs for the whole turn; the empty chat's mark idles. The only thing that turns once is the rail logo when the menu closes, as on the page |
+| No "connecting to daemon" | Shown until the first project list arrives |
+| Stray messages | Not removed: listed for you in `docs/status/app-only-text.md`. Main finding: the page has **no status line** at the top right of the composer; the app's ("turn done · $…", "streaming…", "tool panel: click a file…", about 60 texts) is all extra |
+| Are Usage and Cost numbers right? | Yes, now proven: `scripts/real-cost.py` ran 5 real turns and every figure matches the CLI to the cent and the token, from CLI to database to screen. It found one bug: Settings pages (and the Hub list) could not scroll, cutting off rows of "Where it went". Fixed |
+
+**Also done**
+- Look audit, 75 differences from the page: fixed by screen (Hub and Settings, Views and its cards, tools panel, side chat,
+  composer, empty chat, canvas chrome, chat and branch windows: tabs, reading column, message bubble, plan card, permission
+  and question cards, tool rows, collapsed tools as the page's inline wrenches). Close-up pairs, app beside page:
+  `target-port-run/run3/shots/{look-c,look-c2,verify1}/`.
+- About 30 tooltips the page has and the app lacked.
+- Bugs found on the way and fixed: colours with transparency read as solid (navy boxes in permission cards, opaque flash);
+  an endless redraw; input landing on the wrong thread during the `/clear` fade; the canvas title bar overlapping its text
+  (broken by this round, caught by the regression pass); two tests that depended on wall-clock time.
+- `scripts/observe.sh`: run it while you use the app; it records frame times, memory and screenshots you mark, so "janky"
+  becomes a number. Checklist for your next pass: `docs/status/hand-test.md`.
+
+**Checks on the final `main`**
+- @SUITE2@
+- Memory and start-up after the round (true release): UI 45 to 61 MB (before the round 43 to 60), start-up 141 to 216 ms.
+  Removing the bars and the zoom steps cost about 2 MB.
+- Regression pass (end-to-end script + 204 rows): @REGR@
+
+**Decisions waiting for you**
+
+| # | Question | Now |
+|---|---|---|
+| 1 | Reply text font: the page uses a serif at 16.5 px | App keeps Geist 14 (earlier call) |
+| 2 | Icon column beside replies (the page has none) | Kept; costs a 59 px lane in narrow windows |
+| 3 | Composer status line and the other app-only texts | All kept; list in `docs/status/app-only-text.md` |
+| 4 | Hub size at display scale 1.5 | Matches the page; smaller = a UI scale setting |
+| 5 | Copied GUI library (`vendor/gpui`, 3 MB) for pinch | Kept |
+| 6 | Working mark colour: brick and cream as the page | Changed from grey |
+| 7 | Question card: countdown and a "decline" answer (the page has neither) | Kept: requests really time out |
+| 8 | Edit permission card shows the full path (page: file name) | Kept |
+| 9 | Two-finger scroll on bare canvas pans (page: nothing) | Kept |
+| 10 | Full composer in unselected windows (page) vs one live input (ADR 0004) | Kept ADR 0004 |
+| 11 | Branch windows keep a delete button (page has none) | Kept |
+| 12 | Italic for code comments (needs an italic mono font bundled) | Not bundled |
+
+**Not done:** attachment chips with file icons and image thumbnails (needs attachments carried on the message);
+scale in entry animations; anything on a real display (every picture here is from a headless session).
+
+**Usage:** Gemini's weekly limit is used up (0% until Dec 26). claude2 hit its 5-hour limit twice. Real Claude spend this
+round: $0.13 real (ledger rows $0.63, claude2).
+
 ## Numbers (`scripts/perf.sh`, true release build, median of 3)
 
 Final = `bf31456` (`target-port-run/run3/perf/final.txt`; two builder lanes were running, so timings are a little noisy).

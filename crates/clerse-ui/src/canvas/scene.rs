@@ -261,6 +261,8 @@ pub enum TabStatus {
     Thinking,
     /// Live: a Read / Grep / Glob is out.
     Reading,
+    /// Live: an Edit / Write is out.
+    Editing,
     /// Live: a Bash (or any other tool) is out.
     Running,
     /// Live: text is streaming.
@@ -280,7 +282,11 @@ impl TabStatus {
     pub fn live(&self) -> bool {
         matches!(
             self,
-            TabStatus::Thinking | TabStatus::Reading | TabStatus::Running | TabStatus::Writing
+            TabStatus::Thinking
+                | TabStatus::Reading
+                | TabStatus::Editing
+                | TabStatus::Running
+                | TabStatus::Writing
         )
     }
 
@@ -290,6 +296,7 @@ impl TabStatus {
             TabStatus::None => "",
             TabStatus::Thinking => "thinking",
             TabStatus::Reading => "reading",
+            TabStatus::Editing => "editing",
             TabStatus::Running => "running",
             TabStatus::Writing => "writing",
             TabStatus::Waiting => "waiting for you",
@@ -544,13 +551,17 @@ pub enum Item {
         attachments: Vec<Attachment>,
         /// Text cursor shown at the end (still writing).
         streaming: bool,
+        /// What follows its last word on its line.
+        after: After,
     },
     /// One tool use on its own line: `$ cargo test`, `Edit src/settings.rs +22 −4`.
     Tool(ToolRow),
     /// The reads and searches of a reply that follow each other, as one summary line.
     ToolGroup(ToolGroup),
-    /// The finished tool lines of a reply, folded (`UiState::tools_min`): how many are hidden.
-    ToolsFolded(usize),
+    /// Finished tool lines minimised (`UiState::tools_min`) with no sentence before them to
+    /// carry their wrenches (UX page `.tmin-bare`): a line of their own, each an `Item::Tool` or
+    /// `Item::ToolGroup`.
+    ToolsFolded(Vec<Item>),
     /// The thread's plan (the daemon's, from Claude's Task tools; `derive::plan_steps`), drawn as a
     /// card in place of the thread's last Task tool line.
     Plan(Vec<PlanStep>),
@@ -564,7 +575,47 @@ pub enum Item {
     Permission(PermissionCard),
 }
 
+/// What a reply's text carries after its last word (UX page: inline after a `.prose`'s words):
+/// the quiet Progress note (`.tplan-in`) and its minimised tool lines as wrenches (`.twrs`), whose
+/// time and mark sit at the text's right end (`.ptail`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct After {
+    /// The Progress note that stands for a dismissed plan card: done of total.
+    pub plan: Option<(usize, usize)>,
+    /// Minimised finished tool lines, in order: each an `Item::Tool` or `Item::ToolGroup`.
+    pub tools: Vec<Item>,
+}
+
 impl Item {
+    /// A reply with nothing after its last word.
+    pub fn reply(blocks: impl Into<Blocks>, attachments: Vec<Attachment>, streaming: bool) -> Item {
+        Item::Assistant {
+            blocks: blocks.into(),
+            attachments,
+            streaming,
+            after: After::default(),
+        }
+    }
+
+    /// The Progress note this item shows (`done`, `total`): its own line, or after a reply's
+    /// last words.
+    pub fn plan_note(&self) -> Option<(usize, usize)> {
+        match self {
+            Item::PlanNote { done, total } => Some((*done, *total)),
+            Item::Assistant { after, .. } => after.plan,
+            _ => None,
+        }
+    }
+
+    /// Minimised tool lines it shows as wrenches (after a reply's text, or on a line of their own).
+    pub fn minimised(&self) -> &[Item] {
+        match self {
+            Item::Assistant { after, .. } => &after.tools,
+            Item::ToolsFolded(v) => v,
+            _ => &[],
+        }
+    }
+
     /// A message of the user's with one attempt (no pill).
     pub fn user(blocks: impl Into<Blocks>) -> Item {
         Item::User {
@@ -686,6 +737,13 @@ pub struct PermissionCard {
     pub preview: Vec<DiffLine>,
     /// Rows left out of `preview`.
     pub preview_more: usize,
+}
+
+impl PermissionCard {
+    /// Claude asks a question (its answers are keyed 1, 2, ...), not for a tool's permission.
+    pub fn is_question(&self) -> bool {
+        self.options.first().is_some_and(|o| o.key == "1")
+    }
 }
 
 /// One choice on a permission card.

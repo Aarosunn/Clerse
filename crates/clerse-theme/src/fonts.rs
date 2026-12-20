@@ -8,10 +8,11 @@ pub const UI_FAMILY: &str = "Geist";
 /// Family name for paths, times, commands and code.
 pub const MONO_FAMILY: &str = "Geist Mono";
 
-pub(crate) const FONT_FILES: [&[u8]; 5] = [
+pub(crate) const FONT_FILES: [&[u8]; 6] = [
     include_bytes!("../assets/fonts/Geist-Regular.ttf"),
     include_bytes!("../assets/fonts/Geist-Medium.ttf"),
     include_bytes!("../assets/fonts/Geist-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/Geist-Bold.ttf"),
     include_bytes!("../assets/fonts/GeistMono-Regular.ttf"),
     include_bytes!("../assets/fonts/GeistMono-Medium.ttf"),
 ];

@@ -19,8 +19,16 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 40] = [
+pub const DEV: [&str; 42] = [
     "canvas-md",
+    // The look of a chat beside the UX page: your bubble, a reply, tool lines running / done /
+    // failed, stopped and failed turns, a question card.
+    "canvas-look",
+    // The same chat in full screen as the UX page's sample conversation (`--fixture
+    // canvas-look-full`; main.rs expands it and sets its turn times and edited reply): minimised
+    // tools as wrenches after a sentence and on a line of their own, the Progress note after a
+    // sentence, an edited reply's toggle, finished turns' times, an edit's permission card.
+    "canvas-look-full",
     "splash",
     "canvas-turns",
     "canvas-plan",
@@ -239,6 +247,8 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-5" => canvas_5(),
         "canvas-md" => canvas_md(),
         "canvas-turns" => canvas_turns(),
+        "canvas-look" => canvas_look(),
+        "canvas-look-full" => canvas_look_full(),
         "canvas-cleared" => canvas_cleared(),
         "canvas-plan" => canvas_plan(),
         "canvas-progress" => canvas_progress(),
@@ -453,6 +463,7 @@ fn canvas_md() -> Scene {
                     blocks: markdown::parse(MD_REPLY, false).into(),
                     attachments: vec![],
                     streaming: false,
+                    after: Default::default(),
                 },
             ];
         }
@@ -622,6 +633,7 @@ fn canvas_l3b() -> Scene {
                     .into(),
                 attachments: vec![],
                 streaming: false,
+                after: Default::default(),
             },
             Item::User {
                 blocks: crate::markdown::parse("Summarize the fix in one sentence.", false).into(),
@@ -635,6 +647,7 @@ fn canvas_l3b() -> Scene {
                 .into(),
                 attachments: vec![],
                 streaming: false,
+                after: Default::default(),
             },
             Item::Tool(ToolRow {
                 verb: "$".into(),
@@ -665,12 +678,12 @@ fn canvas_l3b() -> Scene {
                 options: vec![
                     PermOption {
                         key: "y".into(),
-                        label: "Allow once".into(),
+                        label: "allow once".into(),
                         primary: true,
                     },
                     PermOption {
                         key: "r".into(),
-                        label: "Deny and tell Claude why".into(),
+                        label: "deny and tell Claude why".into(),
                         primary: false,
                     },
                 ],
@@ -717,6 +730,228 @@ fn canvas_attempts(docked: bool) -> Scene {
                     )],
                     vec![],
                 ),
+            ];
+        }
+    }
+    scene
+}
+
+/// Dev fixture: the main chat of canvas-1 as the UX page's chat looks in its demos: your
+/// message, a reply, tool lines (done, running, failed), a stopped and a failed turn, and Claude
+/// asking a question.
+fn canvas_look() -> Scene {
+    let mut scene = canvas_1();
+    scene.links.clear();
+    let main = scene.selected;
+    let tool = |verb: &str, target: &str, stat: Option<&str>, index, state| {
+        Item::Tool(crate::canvas::scene::ToolRow {
+            verb: verb.into(),
+            target: target.into(),
+            stat: stat.map(Into::into),
+            time: None,
+            state,
+            index,
+            opens: false,
+            also: None,
+        })
+    };
+    use crate::canvas::scene::ToolState as T;
+    let opt = |key: &str, label: &str, primary| PermOption {
+        key: key.into(),
+        label: label.into(),
+        primary,
+    };
+    for w in scene.windows.iter_mut().filter(|w| Some(w.id) == main) {
+        w.scroll_end = true;
+        if let Body::Thread { items, .. } = &mut w.body {
+            *items = vec![
+                user("Where does the store keep a message's parent?"),
+                asst(
+                    vec![s(
+                        "Each message row has a parent_id; a branch is a second child of the same reply.",
+                    )],
+                    vec![],
+                ),
+                tool(
+                    "Read",
+                    "crates/clerse-daemon/src/store.rs",
+                    Some("14 lines"),
+                    0,
+                    T::Done,
+                ),
+                tool("$", "cargo test -p clerse-daemon", None, 1, T::Running),
+                tool("$", "cargo clippy", Some("exit 101"), 2, T::Failed),
+                Item::Stopped(Some("1s".into())),
+                Item::Failed("API overloaded (529)".into()),
+                Item::Permission(PermissionCard {
+                    title: "Which store should the branch test use?".into(),
+                    command: String::new(),
+                    seconds_left: 41,
+                    options: vec![
+                        opt("1", "The in-memory store", true),
+                        opt("2", "A temp file", false),
+                        opt("n", "decline", false),
+                    ],
+                    preview: vec![],
+                    preview_more: 0,
+                }),
+            ];
+        }
+    }
+    scene
+}
+
+/// Dev fixture: the UX page's sample conversation in its playground chat, as it shows with the
+/// tool lines minimised, plus a line of wrenches of its own and an edit's
+/// permission card, and one finished line left full for its mark. Item 2 ends turn 1 (18s),
+/// item 5 turn 2 (41s, edited by you).
+fn canvas_look_full() -> Scene {
+    use crate::canvas::scene::{After, ToolGroup, ToolRow, ToolState as T};
+    let row = |verb: &str, target: &str, time: &str, index, state| ToolRow {
+        verb: verb.into(),
+        target: target.into(),
+        stat: None,
+        time: Some(time.into()),
+        state,
+        index,
+        opens: true,
+        also: None,
+    };
+    let reads = Item::ToolGroup(ToolGroup {
+        lead: "Read 3 files".into(),
+        rest: "\u{b7} 1 search".into(),
+        stat: None,
+        state: T::Done,
+        rows: vec![
+            row(
+                "Read",
+                "crates/clerse-daemon/src/permissions.rs",
+                "0.9s",
+                0,
+                T::Done,
+            ),
+            row(
+                "Read",
+                "crates/clerse-daemon/src/settings.rs",
+                "0.6s",
+                1,
+                T::Done,
+            ),
+            row("Search", "pending", "1.0s", 2, T::Done),
+            row(
+                "Read",
+                "crates/clerse-daemon/src/turn.rs",
+                "0.6s",
+                3,
+                T::Done,
+            ),
+        ],
+        open: false,
+        warn: None,
+    });
+    let edits = Item::ToolGroup(ToolGroup {
+        lead: "Edited 3 files".into(),
+        rest: String::new(),
+        stat: Some("+21 \u{2212}8".into()),
+        state: T::Done,
+        rows: vec![
+            row(
+                "Edit",
+                "crates/clerse-daemon/src/settings.rs",
+                "2.1s",
+                0,
+                T::Done,
+            ),
+            row(
+                "Edit",
+                "crates/clerse-daemon/src/permissions.rs",
+                "2.2s",
+                1,
+                T::Done,
+            ),
+            row(
+                "Edit",
+                "crates/clerse-daemon/tests/permissions.rs",
+                "1.1s",
+                2,
+                T::Done,
+            ),
+        ],
+        open: false,
+        warn: None,
+    });
+    let with = |it: Item, after: After| match it {
+        Item::Assistant {
+            blocks,
+            attachments,
+            streaming,
+            ..
+        } => Item::Assistant {
+            blocks,
+            attachments,
+            streaming,
+            after,
+        },
+        it => it,
+    };
+    let say = |t: &str| asst(vec![s(t)], vec![]);
+    let mut scene = Scene {
+        zoom_percent: 100,
+        ..canvas_1()
+    };
+    scene.links.clear();
+    let main = scene.selected;
+    for w in scene.windows.iter_mut().filter(|w| Some(w.id) == main) {
+        w.scroll_end = false;
+        w.mode = Some(clerse_protocol::PermissionMode::Auto);
+        w.status = TabStatus::Idle(String::new());
+        if let Body::Thread { items, .. } = &mut w.body {
+            *items = vec![
+                user(
+                    "Permission requests hang forever if I walk away. Can we make them time out and deny after a while?",
+                ),
+                with(
+                    say("Yes. I'll look at how the daemon holds a pending request first."),
+                    After {
+                        plan: None,
+                        tools: vec![reads.clone()],
+                    },
+                ),
+                say(
+                    "A pending request is just a oneshot channel in a map keyed by request id. Nothing removes it until you answer, so a timer around the wait can deny it and clean up the entry.",
+                ),
+                user(
+                    "Good. Make the timeout a setting, and clamp bad values instead of rejecting them.",
+                ),
+                with(
+                    say(
+                        "Two changes: a timeout field in PermissionSettings, clamped to a sane range, and the daemon denies the request when the timer fires.",
+                    ),
+                    After {
+                        plan: Some((1, 3)),
+                        tools: vec![edits.clone()],
+                    },
+                ),
+                say(
+                    "Done. A typo in settings now clamps instead of stopping the daemon, and an expired request is denied and logged. The permission tests are next.",
+                ),
+                user("Should Bash get a different timeout from Edit?"),
+                // A full line beside the minimised ones, for its mark (a picture, not a state the
+                // app reaches: minimising takes every finished line).
+                reads.clone(),
+                Item::Tool(ToolRow {
+                    stat: None,
+                    time: None,
+                    ..row("$", "cargo test -p clerse-daemon", "", 4, T::Running)
+                }),
+                Item::ToolsFolded(vec![Item::Tool(row(
+                    "Read",
+                    "crates/clerse-daemon/src/turn.rs",
+                    "0.4s",
+                    5,
+                    T::Done,
+                ))]),
+                edit_card(),
             ];
         }
     }
@@ -931,7 +1166,7 @@ fn canvas_plan() -> Scene {
                     }
                     it => it,
                 },
-                Item::ToolsFolded(3),
+                Item::ToolsFolded(vec![edit_group(false, false)]),
                 Item::Plan(vec![
                     step("Read the permission settings", P::Done),
                     step("Add a per_tool map to PermissionSettings", P::Done),

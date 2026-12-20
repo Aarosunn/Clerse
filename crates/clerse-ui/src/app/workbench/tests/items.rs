@@ -43,6 +43,11 @@ fn a_failed_reply_has_a_retry_button_that_resends_its_prompt(cx: &mut TestAppCon
         },
     );
     sent(&wb, cx);
+    assert!(super::tips::hover_shows(
+        cx,
+        "retry",
+        "text-tip: Ask the same message again"
+    ));
     click_on(cx, "retry");
     assert_eq!(
         sent(&wb, cx),
@@ -282,17 +287,22 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
         "{calls:?}"
     );
 
-    // The dash on a finished line folds every finished tool line of every chat into one
-    // chip after the reply; the chip's click brings them all back.
+    // The dash on a finished line minimises every finished tool line of every chat to a wrench
+    // after the sentence before it; this reply has no words, so they share a line of their own,
+    // their time and mark at its right; the `+` there brings them all back (UX page `setMin`).
     let min: &'static str = Box::leak(format!("tool-min-{win}-{}-2", reply + 2).into_boxed_str());
-    let chip: &'static str =
-        Box::leak(format!("tools-folded-{win}-{}", reply + 1).into_boxed_str());
+    let chip: &'static str = Box::leak(format!("wrench-{win}-{}-0", reply + 1).into_boxed_str());
     assert!(cx.debug_bounds(chip).is_none());
+    assert!(super::tips::hover_shows(
+        cx,
+        min,
+        "text-tip: Minimise to a wrench"
+    ));
     click_on(cx, min);
     wb.read_with(cx, |t, _| assert!(t.live_ref().unwrap().ui.tools_min));
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    // The lines fold shut over 220 ms (page `setMin`) before the chip stands in for them.
+    // The lines fold shut over 220 ms (page `setMin`) before the wrenches stand in for them.
     if !clerse_theme::motion::disabled() {
         assert!(
             cx.debug_bounds(chip).is_none(),
@@ -306,7 +316,7 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
         cx.update(|w, _| w.refresh());
         cx.run_until_parked();
     }
-    // (debug bounds of lines that left are not cleared: the chip being drawn is the proof.)
+    // (debug bounds of lines that left are not cleared: the wrench being drawn is the proof.)
     assert!(cx.debug_bounds(chip).is_some());
     // The dash stopped at mouse down: the line's own click (open its View) did not also
     // fire, and no tool line is left in the scene.
@@ -322,10 +332,18 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
                 .any(|i| matches!(i, Item::Tool(_) | Item::ToolGroup(_))),
             "{items:?}"
         );
-        assert!(items.iter().any(|i| matches!(i, Item::ToolsFolded(_))));
+        assert!(
+            matches!(&items[reply + 1], Item::ToolsFolded(v) if v.len() == 2),
+            "{items:?}"
+        );
     });
     let chip: &'static str =
-        Box::leak(format!("tools-folded-{win}-{}", reply + 1).into_boxed_str());
+        Box::leak(format!("tools-unfold-{win}-{}", reply + 1).into_boxed_str());
+    assert!(super::tips::hover_shows(
+        cx,
+        chip,
+        "text-tip: Show the full line"
+    ));
     click_on(cx, chip);
     wb.read_with(cx, |t, _| assert!(!t.live_ref().unwrap().ui.tools_min));
     cx.update(|w, _| w.refresh());
@@ -450,8 +468,9 @@ fn scrolling_to_an_item_that_grew_while_culled_shows_all_of_it(cx: &mut TestAppC
     click_on(cx, "plan-dismiss");
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    let note = item_of(&wb, cx, |i| matches!(i, Item::PlanNote { .. })).expect("the note");
     long_reply_read_from_top(&wb, cx);
+    // (Looked up after the reply has words: the note now follows them.)
+    let note = item_of(&wb, cx, |i| i.plan_note().is_some()).expect("the note");
     wb.update(cx, |t, cx| {
         t.tool_click(1, note, crate::chat::items::ToolClick::Plan, cx)
     });
@@ -474,8 +493,8 @@ fn the_plan_card_dismisses_to_a_note_and_the_note_reopens_it(cx: &mut TestAppCon
             t.scene.windows.iter().any(|w| match &w.body {
                 Body::Thread { items, .. } => items.iter().any(|i| match i {
                     Item::Plan(_) => plan,
-                    Item::PlanNote { done: 1, total: 2 } => !plan,
-                    _ => false,
+                    // The note follows the reply's last words.
+                    i => !plan && i.plan_note() == Some((1, 2)),
                 }),
                 _ => false,
             })
@@ -492,7 +511,7 @@ fn the_plan_card_dismisses_to_a_note_and_the_note_reopens_it(cx: &mut TestAppCon
     // A long reply above, read from the top: the card would come back below the fold.
     long_reply_read_from_top(&wb, cx);
     // The note's own click (it is below the fold here, so not through the pointer).
-    let note = item_of(&wb, cx, |i| matches!(i, Item::PlanNote { .. })).unwrap();
+    let note = item_of(&wb, cx, |i| i.plan_note().is_some()).unwrap();
     wb.update(cx, |t, cx| {
         t.tool_click(1, note, crate::chat::items::ToolClick::Plan, cx)
     });
@@ -556,11 +575,7 @@ fn the_plan_card_pins_to_a_progress_view_and_its_note_shows_it(cx: &mut TestAppC
         "plan card hidden while pinned"
     );
     assert!(
-        item_of(&wb, cx, |i| matches!(
-            i,
-            Item::PlanNote { done: 1, total: 2 }
-        ))
-        .is_some(),
+        item_of(&wb, cx, |i| i.plan_note() == Some((1, 2))).is_some(),
         "quiet Progress note stands in"
     );
     // Minimise the Progress View, then click the quiet note: it reopens the pinned View.

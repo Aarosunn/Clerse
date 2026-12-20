@@ -24,6 +24,7 @@ pub struct Prose {
     pad_right: bool,
     truncate: bool,
     parts: Vec<Part>,
+    trail: Option<Trail>,
 }
 
 /// One styled run of a [`Prose`].
@@ -61,6 +62,7 @@ pub fn prose(size: f32) -> Prose {
         pad_right: true,
         truncate: false,
         parts: vec![],
+        trail: None,
     }
 }
 
@@ -129,10 +131,16 @@ impl Prose {
         self.truncate = true;
         self
     }
+    /// An element after the last word (see [`Trail`]): on the last line when it fits there,
+    /// else at the start of a line of its own.
+    pub fn trail(mut self, t: Option<Trail>) -> Self {
+        self.trail = t;
+        self
+    }
 }
 
 impl RenderOnce for Prose {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let mut whole = String::new();
         let mut runs = vec![];
         for part in &self.parts {
@@ -175,14 +183,39 @@ impl RenderOnce for Prose {
                 }),
             });
         }
-        let runs = match self.fade {
+        let mut runs = match self.fade {
             Some(f) => fade_runs(&whole, runs, f),
             None => runs,
         };
         let end = whole.len();
+        // A trail's room: invisible mono characters after the text (see `trail::placeholder`).
+        let trail = self.trail.filter(|_| !self.truncate).map(|t| {
+            let keep = placeholder(t.w, self.size);
+            runs.push(TextRun {
+                len: keep.len(),
+                font: gpui::font(mono_font()),
+                color: gpui::transparent_black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            });
+            whole.push_str(&keep);
+            t.el
+        });
         let styled = StyledText::new(whole).with_runs(runs);
         let layout = styled.layout().clone();
         let size = self.size;
+        let trail = trail.map(|el| TrailAt {
+            layout: layout.clone(),
+            at: end,
+            first: gpui::px(size * MONO_ADVANCE * f32::from(window.rem_size()) / 16.),
+            child: div()
+                .h(u(size * self.line))
+                .flex()
+                .items_center()
+                .child(el)
+                .into_any_element(),
+        });
         // The caret is painted after the text has been laid out, at the end of its last line.
         let caret = self.caret.then(|| {
             gpui::canvas(
@@ -217,7 +250,7 @@ impl RenderOnce for Prose {
         } else {
             d
         };
-        d.child(styled).children(caret)
+        d.child(styled).children(caret).children(trail)
     }
 }
 
@@ -297,22 +330,36 @@ pub fn fade_runs(whole: &str, runs: Vec<TextRun>, f: Fade) -> Vec<TextRun> {
     out
 }
 
+/// A hidden reply's top and bottom margins (UX page `.cwin-msgs > .rfold { margin: -21px 0
+/// -8px }`, `-33px` on top after a message of yours, which keeps 12 px of its own under it):
+/// the line sits ~6 px under the message above and hidden lines stack 7 px apart.
+pub fn hidden_reply_margins(after_bubble: bool) -> [f32; 2] {
+    [if after_bubble { -33. } else { -21. }, -8.]
+}
+
+/// The hidden reply line's tooltip (UX `.rfold`).
+pub const HIDDEN_REPLY_TIP: &str = "Hidden reply: click to open";
+
 /// A hidden assistant reply collapsed to a 2 px hairline inside a 16 px click target (M25,
-/// artifact `.play .rfold`). Consecutive hidden lines stack ~7 px apart. Click opens it.
+/// artifact `.play .rfold`). Click opens it. `after_bubble`: it follows a message of yours.
 pub fn hidden_reply_line(
     id: usize,
+    after_bubble: bool,
     on_open: impl Fn(&mut Window, &mut App) + 'static,
 ) -> gpui::Stateful<Div> {
+    let [top, bottom] = hidden_reply_margins(after_bubble);
     div()
         .id(("hidden-reply", id))
         .debug_selector(move || format!("hidden-reply-{id}"))
         .w_full()
         .h(u(16.))
-        .my(u(-4.5))
+        .mt(u(top))
+        .mb(u(bottom))
         .flex()
         .items_center()
         .cursor_pointer()
         .group("rfold")
+        .tooltip(text_tip(HIDDEN_REPLY_TIP))
         .on_click(move |_, w, cx| on_open(w, cx))
         .child(
             div()
@@ -332,30 +379,39 @@ pub fn reply_edit_mark(
     showing_edit: bool,
     on_toggle: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    // UX page `drawEdited`: the toggle's title.
     let label = if showing_edit {
-        "Edited \u{b7} Claude still has the original"
+        "Edited for display (Claude still has the original). Click: show the original"
     } else {
-        "Original reply \u{b7} click to show your edit"
+        "Original reply. Click: show your edit"
     };
     div()
         .id(("reply-edit-mark", id))
         .debug_selector(move || format!("reply-edit-mark-{id}"))
         .flex_none()
+        .group("rmark")
         .size(u(20.))
-        .rounded(u(5.))
+        .rounded(u(6.))
         .flex()
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .when(showing_edit, |d| d.bg(color(RAISED_CARD)))
-        .hover(|s| s.bg(color(WINDOW_RAISED)))
+        .when(showing_edit, |d| d.bg(color(RMARK_ON_FILL)))
+        .hover(|s| s.bg(color(RMARK_HOVER)))
         .tooltip(text_tip(label))
         .on_click(move |_, w, cx| on_toggle(w, cx))
-        .child(icon(
-            Icon::MsgEdit,
-            u(12.),
-            color(if showing_edit { ACCENT_TEXT } else { TEXT_HINT }),
-        ))
+        .child(
+            icon(
+                Icon::MsgEdit,
+                u(12.),
+                color(if showing_edit {
+                    RMARK_ON
+                } else {
+                    TEXT_PLACEHOLDER
+                }),
+            )
+            .group_hover("rmark", |s| s.text_color(color(TEXT))),
+        )
 }
 
 /// User message: a raised rounded box. `size` is the text size.
@@ -408,23 +464,43 @@ pub fn bubble_with(content: impl IntoElement, size: f32) -> Div {
     bubble_marked(content, size, None)
 }
 
+/// A bubble beside its attempts switcher: as wide as its text up to `max_w` design px, with
+/// no full-width row of its own (the switcher's row places it).
+pub fn bubble_capped(
+    content: impl IntoElement,
+    size: f32,
+    mark: Option<MessageMark>,
+    max_w: f32,
+) -> Div {
+    bubble_box(content, size, mark).max_w(u(max_w))
+}
+
 /// [`bubble_with`], marked as the message j / k picked.
+/// `size` is the text size: [`TYPE_BUBBLE`] gives the page's bubble, smaller sizes scale it.
 pub fn bubble_marked(content: impl IntoElement, size: f32, mark: Option<MessageMark>) -> Div {
-    div().w_full().flex().justify_end().child(
-        div()
-            .relative()
-            .max_w(gpui::relative(BUBBLE_MAX))
-            .px(u(size))
-            .py(u(size * 0.6))
-            .rounded(u(size * 1.2))
-            .bg(color(WINDOW_RAISED))
-            .font_family(ui_font())
-            .text_size(u(size))
-            .line_height(gpui::relative(1.6))
-            .text_color(color(TEXT))
-            .child(content)
-            .children(mark.map(message_mark)),
-    )
+    div()
+        .w_full()
+        .flex()
+        .justify_end()
+        .child(bubble_box(content, size, mark).max_w(gpui::relative(BUBBLE_MAX)))
+}
+
+/// The bubble itself, with no width cap.
+fn bubble_box(content: impl IntoElement, size: f32, mark: Option<MessageMark>) -> Div {
+    let k = size / TYPE_BUBBLE;
+    div()
+        .relative()
+        .min_w_0()
+        .px(u(BUBBLE_PAD_X * k))
+        .py(u(BUBBLE_PAD_Y * k))
+        .rounded(u(BUBBLE_RADIUS * k))
+        .bg(color(BUBBLE_FILL))
+        .font_family(ui_font())
+        .text_size(u(size))
+        .line_height(gpui::relative(BUBBLE_LINE))
+        .text_color(color(TEXT))
+        .child(content)
+        .children(mark.map(message_mark))
 }
 
 /// How a tool use stands: the mark at the right end of its line.
@@ -436,6 +512,52 @@ pub enum ToolMark {
     Failed,
     /// Never finished: its turn was stopped.
     Stopped,
+    /// Waits for your answer to its permission request: an ellipsis (UX page `.tst` "…").
+    Waiting,
+}
+
+/// A tool's mark as the UX page writes it (`.tst`, text in the line's mono): `✓` green when done,
+/// `✗` red when it failed, `■` grey when it never finished, `…` grey while it waits for you; a
+/// 14 px wide box at type scale `k`, the glyph centred. A running tool has its ring instead
+/// ([`tool_row`]). Geist Mono has none of these glyphs: like the page, the text falls back to
+/// the system's monospace face.
+pub fn status_glyph(size: f32, k: f32, mark: ToolMark) -> Div {
+    let (glyph, c) = match mark {
+        ToolMark::Done => ("\u{2713}", TOOL_OK),
+        ToolMark::Failed => ("\u{2717}", TOOL_BAD),
+        ToolMark::Stopped => ("\u{25a0}", TEXT_HINT),
+        ToolMark::Waiting | ToolMark::Running => ("\u{2026}", TEXT_HINT),
+    };
+    mono(size, c)
+        .flex_none()
+        .w(u(TOOL_TAIL_MARK_W * k))
+        .flex()
+        .justify_center()
+        .child(glyph)
+}
+
+/// The ring of a running tool (UX page `.tspin`): a 9 px circle, its 1.5 px track in
+/// `TOOL_SPIN_TRACK` with a quarter in `ACCENT_TEXT` that turns. `k` scales it with the row.
+fn tool_spinner(k: f32, key: usize) -> AnyElement {
+    let d = TOOL_SPIN * k;
+    div()
+        .relative()
+        .size(u(d))
+        .child(
+            div()
+                .absolute()
+                .size_full()
+                .rounded_full()
+                .border(u(1.5 * k))
+                .border_color(color(TOOL_SPIN_TRACK)),
+        )
+        .child(div().absolute().size_full().child(crate::motion::pulse(
+            icon(Icon::SpinArc, u(d), color(ACCENT_TEXT)),
+            ("tool-spin", key),
+            750,
+            |i, t| i.with_transformation(gpui::Transformation::rotate(gpui::percentage(t))),
+        )))
+        .into_any_element()
 }
 
 /// One tool line of a thread (owner's preview): wrench, a bright `text[0]` ("Read 3 files", "$",
@@ -501,38 +623,35 @@ pub fn tool_row_warned(
         Some((a, b)) => (a, Some(b)),
         None => (note_full, None),
     };
-    let glyph = size * 0.95;
+    // UX page `.trow` at 13 px: padded 5 / 8, 9 px gaps, 12 px times; other sizes scale it.
+    let k = size / TOOL_ROW_TYPE;
+    let failed = mark == ToolMark::Failed;
     let mark: AnyElement = match mark {
         // The only moving part, and as small as it can be: while it shows, the window repaints
         // every frame (`motion::pulse`).
-        ToolMark::Running => crate::motion::pulse(
-            icon(Icon::LoaderCircle, u(glyph), color(ACCENT_TEXT)),
-            ("tool-spin", key),
-            750,
-            |i, t| i.with_transformation(gpui::Transformation::rotate(gpui::percentage(t))),
-        ),
-        ToolMark::Done => icon(Icon::Check, u(glyph), color(TOOL_OK)).into_any_element(),
-        ToolMark::Failed => icon(Icon::X, u(glyph), color(DANGER)).into_any_element(),
-        ToolMark::Stopped => div()
-            .size(u(size * 0.5))
-            .rounded(u(1.))
-            .bg(color(TEXT_HINT))
-            .into_any_element(),
+        ToolMark::Running => tool_spinner(k, key),
+        m => status_glyph(size, k, m).into_any_element(),
+    };
+    // A failed command's verb and target turn pink (UX page `.tcmd.failed .tk, .ta`).
+    let (lead_c, rest_c) = if failed {
+        (TOOL_FAILED_TEXT, TOOL_FAILED_TEXT)
+    } else {
+        (TEXT_PROSE, TEXT_SECONDARY)
     };
     // No width of its own: the negative margin widens it past the column, the fill (and the
     // mark) then sit level with the text on both sides.
     let row = div()
         .group("tool-line")
-        .px(u(size * 0.6))
-        .mx(u(-size * 0.6))
-        .py(u(size * 0.3))
+        .px(u(8. * k))
+        .mx(u(-8. * k))
+        .py(u(5. * k))
         .rounded(u(6.))
         .flex()
         .items_center()
-        .gap(u(size * 0.7))
+        .gap(u(9. * k))
         .children(wrench.then(|| icon(Icon::Wrench, u(size), color(TEXT_HINT))))
         .child(
-            mono(size, TEXT_PROSE)
+            mono(size, lead_c)
                 .font_weight(WEIGHT_SEMIBOLD)
                 .flex_none()
                 .child(s(lead)),
@@ -552,7 +671,7 @@ pub fn tool_row_warned(
                     .flex()
                     .justify_end()
                     .child(
-                        mono(size, TEXT_SECONDARY)
+                        mono(size, rest_c)
                             .debug_selector(|| "tool-target".to_string())
                             .flex_none()
                             .whitespace_nowrap()
@@ -561,6 +680,8 @@ pub fn tool_row_warned(
             ),
         )
         .children(warn)
+        // The fold dash sits before the time (UX page `.tfold + .tm`).
+        .children(dash)
         .child(
             // "+22 \u{2212}4" counts are green and red; a time stays hint grey. A long status
             // ("did not apply · User denied in Clerse") shrinks, clipped, before the path does.
@@ -579,65 +700,95 @@ pub fn tool_row_warned(
                         Some('\u{2212}') => DANGER,
                         _ => TEXT_HINT,
                     };
-                    mono(size * 0.92, c).child(s(w))
+                    mono(12. * k, c).child(s(w))
                 })),
         )
-        .children(dash)
         .child(
             div()
-                .w(u(size * 1.1))
+                .w(u(14. * k))
                 .flex_none()
                 .flex()
                 .items_center()
                 .justify_center()
                 .child(mark),
         );
+    // What you said with a denial (UX page `.tperm-said`: 13 px, `margin: 2px 0 4px 19px`).
     match subline {
         Some(said) => div().flex().flex_col().child(row).child(
             div()
                 .pl(u(19.))
                 .pt(u(2.))
                 .pb(u(4.))
-                .child(super::text(size * 0.95, TEXT_SECONDARY).child(s(said))),
+                .child(super::text(size, TOOL_SAID).child(s(said))),
         ),
         None => row,
     }
 }
 
-/// A quiet line that is not a tool: "stopped · 12s" under a cut-off reply (no icon, all hint
-/// grey), or an icon in DANGER with "Failed" and the reason.
-pub fn quiet_row(size: f32, mark: Option<Icon>, lead: &str, rest: &str) -> Div {
-    let s = |x: &str| SharedString::from(x.to_string());
-    let failed = mark.is_some();
-    let lead_text = if rest.is_empty() || failed {
-        s(lead)
-    } else {
-        s(&format!("{lead} \u{b7} {rest}"))
-    };
+/// A failed turn's line (UX page `.terr`): read like a tool row, a 15 px alert, "Failed" in
+/// semibold pink, the reason cut with an ellipsis; the caller adds [`failed_retry`] after it.
+pub fn failed_row(size: f32, why: &str) -> Div {
+    let k = size / TOOL_ROW_TYPE;
     div()
         .w_full()
-        .py(u(size * 0.3))
+        .mt(u(2. * k))
+        .mb(u(4. * k))
+        .px(u(8. * k))
+        .py(u(5. * k))
         .flex()
         .items_center()
-        .gap(u(size * 0.7))
-        .children(mark.map(|m| icon(m, u(size), color(DANGER))))
+        .gap(u(9. * k))
+        .child(icon(Icon::CircleAlert, u(15. * k), color(FAILED_ICON)))
         .child(
-            mono(size, if failed { TEXT_PROSE } else { TEXT_HINT })
-                .font_weight(if failed {
-                    WEIGHT_MEDIUM
-                } else {
-                    WEIGHT_REGULAR
-                })
+            mono(size, FAILED_WORD)
+                .font_weight(WEIGHT_SEMIBOLD)
                 .flex_none()
-                .child(lead_text),
+                .child("Failed"),
         )
-        .children((failed && !rest.is_empty()).then(|| {
+        .child(
             mono(size, TEXT_SECONDARY)
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .child(s(rest))
-        }))
+                .child(SharedString::from(why.to_string())),
+        )
+}
+
+/// The Retry button at the end of a [`failed_row`] (UX page `.terr button`).
+pub fn failed_retry(size: f32) -> Div {
+    let k = size / TOOL_ROW_TYPE;
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .px(u(9. * k))
+        .py(u(2. * k))
+        .rounded(u(6.))
+        .border_1()
+        .border_color(color(FAILED_RETRY_LINE))
+        .cursor_pointer()
+        .hover(|s| s.bg(color(FAILED_RETRY_HOVER)))
+        .child(mono(12. * k, TEXT_PROSE).child("Retry"))
+}
+
+/// "stopped · 12s" under a reply cut off by Stop: small, right-aligned, like the turn's time
+/// (UX page `.tdur.stopped`: 11.5 px mono, warmed `#B8ABA5`). It tucks up under the reply
+/// (`.tdur { margin: -18px 0 -8px; padding: 8px 0 }`): the margins sit inside the item's row,
+/// so the row's measured height already has them.
+pub fn stopped_row(size: f32, time: Option<&str>) -> Div {
+    let k = size / TOOL_ROW_TYPE;
+    let word = match time {
+        Some(t) if !t.is_empty() => format!("stopped \u{b7} {t}"),
+        _ => "stopped".to_string(),
+    };
+    div()
+        .w_full()
+        .mt(u(-18. * k))
+        .mb(u(-8. * k))
+        .py(u(8. * k))
+        .flex()
+        .justify_end()
+        .child(mono(TYPE_TURN_TIME * k, STOPPED_TEXT).child(SharedString::from(word)))
 }
 
 /// Click handler of the plan card's x.
@@ -647,31 +798,25 @@ pub type PlanDismiss = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 pub type ItemHandler = std::rc::Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
 /// The small minimise dash at the right of a finished tool line.
+/// UX page `.tfold`: an 18 px box, radius 4, faint until the pointer is over its line; it fills
+/// and brightens under the pointer.
 pub fn tool_dash(size: f32) -> Div {
-    // Faint until the pointer is over its line.
+    let k = size / TOOL_ROW_TYPE;
     div()
         .flex_none()
-        .opacity(0.35)
-        .group_hover("tool-line", |s| s.opacity(1.))
-        .px(u(size * 0.3))
-        .rounded(u(4.))
-        .child(icon(Icon::Minus, u(size), color(TEXT_HINT)))
-}
-
-/// All the finished tool lines of a reply, folded: one small wrench chip and a "+" that brings
-/// them back (`count` lines hidden).
-pub fn tool_folded(size: f32, count: usize) -> Div {
-    div()
+        .size(u(18. * k))
         .flex()
         .items_center()
-        .gap(u(size * 0.4))
-        .px(u(size * 0.6))
-        .py(u(size * 0.3))
-        .rounded(u(6.))
-        .bg(color(WINDOW_RAISED))
-        .child(icon(Icon::Wrench, u(size), color(TEXT_HINT)))
-        .child(mono(size * 0.92, TEXT_HINT).child(SharedString::from(count.to_string())))
-        .child(icon(Icon::Plus, u(size), color(TEXT_HINT)))
+        .justify_center()
+        .opacity(0.35)
+        .group_hover("tool-line", |s| s.opacity(1.))
+        .rounded(u(4.))
+        .group("tool-dash")
+        .hover(|s| s.bg(color(TOOL_FOLD_HOVER)))
+        .child(
+            icon(Icon::Minus, u(size), color(TEXT_PLACEHOLDER))
+                .group_hover("tool-dash", |s| s.text_color(color(TEXT))),
+        )
 }
 
 /// What an attachment button stands for.

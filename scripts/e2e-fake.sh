@@ -86,9 +86,9 @@ q() {
     socat -t2 - "UNIX-CONNECT:$CLERSE_SOCKET" | jq -c 'select(.id == 1) | .result' | head -1
 }
 # The saved zoom is the exact one; the canvas is drawn, and the pointer's moves are taken, at the nearest
-# 5 % step up to 100 % and 10 % step above (`quantize_zoom` in crates/clerse-ui/src/canvas/paint.rs).
+# 1 % step (`quantize_zoom` in crates/clerse-ui/src/canvas/paint.rs).
 # `.camera.zoom | drawn` in a jq program that starts with $jq_drawn is the zoom a move in px is divided by.
-jq_drawn='def drawn: (if . <= 1 then 20 else 10 end) as $n | (. * $n | round) / $n;'
+jq_drawn='def drawn: (. * 100 | round) / 100;'
 daemon_pid=
 start_daemon() {
   "$bin_dir/clerse-daemon" >>"$work/daemon.log" 2>&1 &
@@ -171,11 +171,13 @@ until_ok() {
 
 park() { pointer_move 4 500; }                    # the page margin left of the rail: nothing hovers there
 # A camera glide lands late and unevenly under headless sway (a fixed sleep was not always enough, so the
-# next click hit where things were still moving): wait until two captures 0.4 s apart are the same, i.e.
-# the camera has landed, before using what it moved to.
+# next click hit where things were still moving): wait until two captures 0.4 s apart differ by under 200 px
+# (ignoring the pulsing eye-glow on an empty chat, ~50 px, while still catching any camera glide).
 canvas_still() {
   capture "$work/exp-a.png"; sleep 0.4; capture "$work/exp-b.png"
-  [ "$(sha256sum <"$work/exp-a.png")" = "$(sha256sum <"$work/exp-b.png")" ]
+  local d
+  d=$(magick compare -metric AE -fuzz 6% "$work/exp-a.png" "$work/exp-b.png" null: 2>&1 || true)
+  [ "${d%%[^0-9]*}" -lt 200 ]
 }
 # canvas_differs <png>: the screen is not the capture in <png> any more (something drew or moved).
 canvas_differs() {
@@ -214,14 +216,14 @@ mode_is() { [ "$(mode_of "$1")" = "$2" ]; }
 [ "$(mode_of "$chat0")" = ask ] || fail "mode pill: a new chat did not start in ask: $(mode_of "$chat0")"
 pointer_start
 for m in auto plan bypass; do
-  pointer_click 1150 133                          # the pill, left of the head's controls (the right end of the pill, which grows to the left)
-  until_ok 5 mode_is "$chat0" "$m" || fail "mode pill: the click did not store $m (pill at 1150,133?): $(mode_of "$chat0")"
+  pointer_click 1111 141                          # the pill, left of the head's controls (the right end of the pill, which grows to the left)
+  until_ok 5 mode_is "$chat0" "$m" || fail "mode pill: the click did not store $m (pill at 1111,141?): $(mode_of "$chat0")"
   sleep 0.6                                       # the pill cycles from the mode the UI holds: let the answer/event reach it
 done
 pointer_hover 4 500
 sleep 1
 shot mode-bypass                                  # the brick pill: approvals off
-pointer_click 1150 133                            # bypass -> ask: the later steps run in ask again
+pointer_click 1111 141                            # bypass -> ask: the later steps run in ask again
 until_ok 5 mode_is "$chat0" ask || fail "mode pill: a fourth click did not come back to ask: $(mode_of "$chat0")"
 pointer_hover 4 500
 # The composer's `/` list (C20b): `/` opens it over the chat's composer; `/pl` + Enter runs the
@@ -404,7 +406,7 @@ until_ok 5 zoom_is '$z >= 0.7' || fail "close: the New chat window was not fitte
 for _ in 1 2 3 4 5; do
   zoom_is '$z < 0.65' && break
   was_zoom=$(zoom_saved)
-  pointer_click 848 960; park
+  pointer_click 841 966; park
   until_ok 5 zoom_is "\$z < $was_zoom - 0.01" || true   # a lost click is clicked again
 done
 zoom_is '$z < 0.65' || fail "close: the bar's - did not take the camera under 70 %; camera: $(q canvas.get '{"project_id":1}' | jq -c .camera)"
@@ -485,12 +487,25 @@ section_0=$(section_now)
 # 60 px right widens "second", 60 px back narrows it by the same share, 60 px right again is the first
 # share again; `u` takes the drags back one by one, exactly.
 share_is() { jq -en --argjson s "$(inner_share)" "$1" >/dev/null; }
+# Grabbed at y 330, above the floating scrollbar pill of "second" (C38): the pill sits in the middle of the
+# gutter, beside the lower half of the tile (thumb at y 365-690), and takes a press there.
+# The gutter follows the pointer one drawn frame at a time and headless frames are slow: a glide that outruns
+# it leaves the pointer over the tile left of the gutter, which then gets the moves, and the drag stops short
+# (-60 px came out as -20). So the pointer is stepped 10 px at a time with a pause for a frame after each.
+paced_to() { # paced_to X Y: from the pointer's place to X Y in 10 px steps, like drag_to (the grab's offset applies)
+  local tx=$(($1 + grab_dx)) ty=$(($2 + grab_dy)) x
+  x=$pointer_x
+  while [ "$x" != "$tx" ]; do
+    if [ "$x" -lt "$tx" ]; then x=$((x + 10 > tx ? tx : x + 10)); else x=$((x - 10 < tx ? tx : x - 10)); fi
+    pointer_move "$x" "$ty"; sleep 0.4
+  done
+}
 gutter_right() { # the gutter between "second" and "why", +60 px
-  grab 906 500; drag_to 936 500; drag_to 966 500
+  grab 906 330; paced_to 966 330
   sleep 0.5; [ "$1" = 1 ] && shot gutter-held
   pointer_up; settle
 }
-gutter_left() { grab 906 500 60; drag_to 936 500; drag_to 906 500; pointer_up; settle; }   # -60 px
+gutter_left() { grab 906 330 60; paced_to 906 330; pointer_up; settle; }   # -60 px
 leaves_are_row() { [ "$(leaves)" = "$tile_row" ]; }
 gesture_until leaves_are_row gutter_right ||
   fail "gutter: dragging right did not save the four tiles in a row; layout: $(section_now)"
@@ -577,8 +592,8 @@ shot section-unfolded                             # the four tiles again
 docked_is() { q node.list '{"project_id":1}' | jq -e --argjson b "$branch0" ".[] | select(.id == \$b) | (.content.docked // false) == $1" >/dev/null; }
 is_docked() { docked_is true; }
 is_undocked() { docked_is false; }
-dock_click() { click_spot 934 297; settle; }   # the head's `-`, left of its arrows
-gesture_until is_docked dock_click || fail "dock: the branch's - did not dock it onto its message (button no longer at 934,297?); node: $(q node.list '{"project_id":1}' | jq -c --argjson b "$branch0" '.[] | select(.id == $b) | .content')"
+dock_click() { click_spot 924 295; settle; }   # the head's `-`, left of its arrows
+gesture_until is_docked dock_click || fail "dock: the branch's - did not dock it onto its message (button no longer at 924,295?); node: $(q node.list '{"project_id":1}' | jq -c --argjson b "$branch0" '.[] | select(.id == $b) | .content')"
 sleep 1; settle
 shot docked                                       # the branch is not a tile any more; its message carries the switcher
 undo_until is_undocked || fail "dock undo: u did not open the docked branch as a tile again"
@@ -601,10 +616,41 @@ chat2_id=$(q branch.create '{"project_id":1}' | jq '.id')
 until_ok 5 root_count_is 2 ||
   fail "push: branch.create did not create a second root chat; nodes: $(nodes)"
 sleep 1
+# word_spot <WxH+X+Y> <word>: sets spot_x / spot_y to the centre of the first occurrence of <word> inside that
+# crop of the screen now (tesseract reads the crop negated and enlarged: UI text is light on dark). The crumb and
+# its chat switcher are laid out from the chat's own title, so their words are found, not fixed.
+word_spot() {
+  capture "$work/word.png" || return 1
+  local xy=${1#*+} x0 y0
+  x0=${xy%%+*} y0=${xy#*+}
+  magick "$work/word.png" -crop "${1}" +repage -resize 300% -colorspace Gray -level 20%,80% -negate "$work/word-c.png" || return 1
+  read -r spot_x spot_y < <(tesseract "$work/word-c.png" - --psm 6 tsv 2>/dev/null |
+    awk -F'\t' -v w="$2" -v x0="$x0" -v y0="$y0" 'NR > 1 && tolower($12) ~ tolower(w) {
+      printf "%d %d\n", x0 + ($7 + $9 / 2) / 3, y0 + ($8 + $10 / 2) / 3; exit }')
+  [ -n "${spot_x:-}" ]
+}
+# light_spot <WxH+X+Y>: sets spot_x / spot_y to the middle of the pixels in that crop that are lighter than the
+# dark ground (text too faint for tesseract).
+light_spot() {
+  capture "$work/light.png" || return 1
+  read -r spot_x spot_y < <(python3 -I - "$work/light.png" "$1" <<'PY'
+import re, sys
+from PIL import Image
+w, h, x, y = map(int, re.match(r"(\d+)x(\d+)\+(\d+)\+(\d+)", sys.argv[2]).groups())
+im = Image.open(sys.argv[1]).convert("RGB").crop((x, y, x + w, y + h))
+pts = [(i % w, i // w) for i, p in enumerate(im.getdata()) if p[0] > 70]
+if pts:
+    print(x + (min(p[0] for p in pts) + max(p[0] for p in pts)) // 2, y + (min(p[1] for p in pts) + max(p[1] for p in pts)) // 2)
+PY
+  )
+  [ -n "${spot_x:-}" ]
+}
 switch_to_chat2() {
-  pointer_click 820 42                            # the crumb's chat title opens the chat switcher
+  local title
+  title=$(q node.list '{"project_id":1}' | jq -r --argjson c "$chat0" '.[] | select(.id == $c) | .content.title // ""')
+  word_spot 600x50+500+10 "${title%% *}" && pointer_click "$spot_x" "$spot_y"   # the crumb's chat title opens the chat switcher
   settle
-  pointer_click 680 114                           # its second row: New chat, chat 2
+  word_spot 500x150+700+55 "New" && pointer_click "$spot_x" "$spot_y"            # its row for chat 2 (a New chat)
   settle
 }
 # The selected window's head is brick red: chat 2's, at 300,573, once the camera has followed to it.
@@ -666,20 +712,38 @@ capture "$work/exp-on.png"
   fail "expand: the click on chat 2's arrows did not change the canvas (arrows not at 485,574?)"
 # The expanded window's arrows, at its head's right end: full screen shows only the mode pill and the arrows
 # (no - or x), so 1543 is the pill's right end, whose click cycles the mode.
-pointer_click 1563 80                             # the expanded window's arrows
+# The expanded window fills the canvas: its brick head starts at the canvas's top and the frame's right border
+# marks the end of its head, whose arrows sit 15 px inside that border, 9 px below the head's top.
+expanded_arrows() {
+  capture "$work/arrows.png" || return 1
+  read -r spot_x spot_y < <(python3 -I - "$work/arrows.png" <<'PY'
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGB")
+top = next((y for y in range(40, 200) if (lambda p: p[0] > 150 and p[1] < 90)(im.getpixel((300, y)))), None)
+edge = next((x for x in range(1599, 1000, -1) if im.getpixel((x, 500))[0] > 60), None)
+if top is not None and edge is not None:
+    print(edge - 15, top + 9)
+PY
+  )
+  [ -n "${spot_x:-}" ]
+}
+expanded_arrows || fail "expand: the expanded window's head and frame were not found on the screen"
+pointer_click "$spot_x" "$spot_y"                 # the expanded window's arrows
 settle
 hover_spot 485 574
 # Chat 2's box only (the other sections carry "n min ago" labels that tick over during the run), with the
 # composer's status line (it names the last action) and the head's buttons (the arrows' hover look is
-# drawn only once a frame follows the pointer) painted over.
-masked_sum() { magick "$1" -crop 420x440+95+545 +repage -fill black -draw "rectangle 200,358 410,378" -draw "rectangle 340,15 420,40" -format '%#' info:; }
+# drawn only once a frame follows the pointer, and the "Expand" tooltip that appears under the resting pointer)
+# painted over, and the empty chat's mark (its eye looks around by itself).
+masked_sum() { magick "$1" -crop 420x440+95+545 +repage -fill black -draw "rectangle 200,358 410,378" -draw "rectangle 340,15 420,60" -draw "rectangle 190,140 240,190" -format '%#' info:; }
 back_as_before() {
   capture "$work/exp-back.png"
   [ "$(masked_sum "$work/exp-back.png")" = "$(masked_sum "$work/exp-before.png")" ]
 }
 until_ok 10 back_as_before || {
   cp "$work/exp-before.png" "$work/exp-back.png" "$out/"
-  fail "expand: the second click (1563,80) did not put chat 2 and the camera back exactly (captures kept in $out)"
+  fail "expand: the second click on the expanded window's arrows did not put chat 2 and the camera back exactly (captures kept in $out)"
 }
 until_ok 5 sections_are "$push_done" ||
   fail "expand: the layout changed (a click sent canvas.set?); was $push_done, now $(sections_now)"
@@ -778,19 +842,28 @@ shot plus-note                                    # the new note View beside cha
 desc_of() { q node.list '{"project_id":1}' | jq -r --argjson c "$chat2_id" '[.[] | select(.id == $c)][0].content | "\(.description // "")|\(.described_by // "")"'; }
 desc_is() { [ "$(desc_of)" = "$1" ]; }
 described_by_claude() { case "$(desc_of)" in *"|agent") return 0 ;; *) return 1 ;; esac; }
-pointer_click 130 106                             # the row: "Add a description" (chat 2 is full screen)
+# The page draws the row only once the chat has a description (owner 2026-12-20: no "Add a description"
+# line), so Claude's first one comes over the socket (what a chat message that asks for it makes); the
+# click, the typing and the owner's text are the UI's.
+q chat.update "{\"node_id\":$chat2_id,\"description\":\"Seeded note\",\"by\":\"agent\"}" >/dev/null || fail "description: chat.update could not seed Claude's description"
+sleep 1
+word_spot 900x80+70+80 "Seeded" || fail "description: the row with Claude's text is not under chat 2's head"
+pointer_click "$spot_x" "$spot_y"                 # the row (chat 2 is full screen)
 sleep 0.8
 shot description-field                            # the field with its bar, "Let Claude write it" at the right
-keys Timeouts -k Return
+keys -M ctrl a -m ctrl -s 200 Timeouts -k Return   # the field opens holding Claude's text: select it, type over it
 until_ok 5 desc_is "Timeouts|owner" || fail "description: typing + Enter did not store the owner's text; chat 2 reads $(desc_of)"
 sleep 0.8
 shot description                                  # the row now reads "Timeouts"
-pointer_click 130 106
+word_spot 900x80+70+80 "Timeouts" || fail "description: the row does not read the owner's text"
+pointer_click "$spot_x" "$spot_y"
 sleep 0.8
 shot description-field2                           # the field again, its bar with "Let Claude write it"
-# Chat 2 is full screen here: the button is at the right end of the field's bar (1510,152).
-pointer_click 1510 152                            # "Let Claude write it", right end of the field's bar
-until_ok 20 described_by_claude || fail "description: Let Claude write it did not store Claude's text (button at 1510,152?); chat 2 reads $(desc_of)"
+# Chat 2 is full screen here: the button is at the right end of the field's bar.
+# (its grey 10 px text is too faint for tesseract: the bar's right end is scanned for the lit pixels of the words)
+light_spot 280x18+1300+134 || fail "description: no \"Let Claude write it\" button at the right end of the field's bar"
+pointer_click "$spot_x" "$spot_y"                 # "Let Claude write it"
+until_ok 20 described_by_claude || fail "description: Let Claude write it did not store Claude's text; chat 2 reads $(desc_of)"
 [ "$(desc_of)" != "Timeouts|agent" ] || fail "description: Claude's text is the owner's old one"
 sleep 0.8
 shot description-claude                           # the row reads Claude's sentence, "by Claude" after it
@@ -825,16 +898,22 @@ shot agents                                       # chat 2 with its subagent str
 # came after the reply text.)
 agents_id=$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "user" and .content.text == "agents")][0].id')
 resent_once() { q node.list '{"project_id":1}' | jq -e --argjson a "$agents_id" '[.[] | select(.content.resend_of == $a)] | length == 1' >/dev/null; }
-pointer_move 1193 719                             # the "agents" message (chat 2 full screen)
+# The message and the buttons under it are found on the screen: the thread is bottom-anchored, so where the
+# message sits depends on everything above it. The buttons are right-aligned under the bubble, the retry one
+# 45 px left of the bubble's middle and 28 px below it.
+word_spot 400x700+900+150 "agents" || fail "attempts: the \"agents\" message is not on the screen"
+agents_x=$spot_x agents_y=$spot_y
+pointer_move "$agents_x" "$agents_y"              # the "agents" message (chat 2 full screen)
 sleep 0.8
 shot retry-hover                                  # retry / edit / copy under the message
-pointer_click 1148 747                            # retry, the first of the four
-until_ok 15 resent_once || fail "attempts: retry did not resend \"agents\" (retry at 1148,747?); nodes: $(nodes)"
+pointer_click $((agents_x - 45)) $((agents_y + 28))   # retry, the first of the four
+until_ok 15 resent_once || fail "attempts: retry did not resend \"agents\" (the buttons under the message at $agents_x,$agents_y); nodes: $(nodes)"
 until_ok 30 last_reply_done || fail "attempts: the new attempt's answer did not finish; nodes: $(nodes)"
 sleep 2
 shot retried                                      # the same window, the pill "2/2" under "agents", no new window
 count=$(q node.list '{"project_id":1}' | jq length)
-pointer_click 454 720                             # the pill's ‹, left of the "agents" bubble (M18)
+word_spot 400x700+900+150 "agents" || fail "attempts: the retried \"agents\" message is not on the screen"
+pointer_click $((spot_x - 87)) "$spot_y"          # the pill's ‹ ("‹ 2/2 ›" stands left of the bubble, on its row; M18)
 sleep 1
 park
 sleep 0.5
@@ -845,12 +924,16 @@ shot first-attempt                                # "1/2": the first attempt's a
 # text is kept (the window collapses it to a line; the shot shows that).
 hidden_replies() { q node.list '{"project_id":1}' | jq -c '[.[] | select(.role == "assistant" and .content.hidden == true) | .content.text[0:11]]'; }
 hide_click() {
-  pointer_move 700 450; sleep 0.8; pointer_glide 500 660; pointer_glide 454 701; sleep 0.5
+  # The last line of a reply ("Or skip chmod ...") starts with "Or" at the reply column's left edge; the reply's
+  # copy / hide / edit buttons show under it on hover, the hide one (the middle) 24 px right of the "Or" and 22 px below.
+  word_spot 400x500+400+160 '^Or$' || return 1
+  local hx=$((spot_x + 24)) hy=$((spot_y + 22))
+  pointer_move 700 450; sleep 0.8; pointer_glide "$spot_x" "$spot_y"; sleep 0.5; pointer_glide "$hx" "$hy"; sleep 0.5
   [ "$1" = 1 ] && shot reply-hover               # copy / hide / edit under the reply's text
-  pointer_click 454 701; settle
+  pointer_click "$hx" "$hy"; settle
 }
 reply_hidden() { [ "$(hidden_replies)" = '["All 3 tasks"]' ]; }
-gesture_until reply_hidden hide_click || fail "hide: the reply's hide button did not mark it hidden (buttons not at 454,701?); hidden: $(hidden_replies)"
+gesture_until reply_hidden hide_click || fail "hide: the reply's hide button did not mark it hidden (the buttons under a reply's last line not found?); hidden: $(hidden_replies)"
 sleep 1; settle
 shot reply-hidden                                 # the reply is one line now
 no_hidden() { [ "$(hidden_replies)" = '[]' ]; }

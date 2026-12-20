@@ -571,7 +571,9 @@ fn reads_in_a_row_fold_into_one_line_and_keep_item_indices_right() {
 }
 
 #[test]
-fn minimised_tools_leave_one_chip_per_reply_and_keep_running_ones() {
+fn minimised_tools_become_wrenches_after_their_sentence_and_running_ones_stay() {
+    // UX page `setMin`: a finished tool line folds into a wrench after the sentence before it;
+    // a run of reads is one line, so one wrench.
     let mut nodes = chain();
     nodes[3].content.tools = vec![
         tool("Read", json!({"file_path": "a.rs"}), Some("x"), false),
@@ -585,25 +587,35 @@ fn minimised_tools_leave_one_chip_per_reply_and_keep_running_ones() {
     };
     let d = run(&m, &ui);
     let it = items(&d, 1);
-    assert_eq!(it.len(), 4 + 1, "reply, then one chip");
+    assert_eq!(it.len(), 4, "no line of their own: the reply carries them");
+    let wrenches: Vec<String> = it[3].minimised().iter().map(said).collect();
     assert_eq!(
-        it[4],
-        Item::ToolsFolded(3),
+        wrenches,
+        ["[Read 2 files]", "[$]"],
         "two reads and a failed command"
     );
-    assert_eq!(d.node_of_item[&(1, 4)], 4);
+    assert_eq!(d.node_of_item[&(1, 3)], 4);
 
-    // A tool still running stays; a streaming reply's folded count excludes it.
+    // A tool still running stays a line; a finished one after it has no sentence before it,
+    // so it starts a line of wrenches of its own (`.tmin-bare`).
     let mut nodes = chain();
     nodes[3].status = NodeStatus::Streaming;
     nodes[3].content.tools = vec![
         tool("Bash", json!({"command": "ls"}), Some("z"), false),
         tool("Bash", json!({"command": "sleep 9"}), None, false),
     ];
+    let d = run(&model(nodes.clone()), &ui);
+    let it = items(&d, 1);
+    assert_eq!(it[3].minimised().len(), 1, "ls: after the reply's words");
+    assert!(matches!(&it[4], Item::Tool(r) if r.state == ToolState::Running));
+    assert_eq!(it.len(), 5);
+    nodes[3].content.tools.swap(0, 1);
     let d = run(&model(nodes), &ui);
     let it = items(&d, 1);
+    assert!(it[3].minimised().is_empty());
     assert!(matches!(&it[4], Item::Tool(r) if r.state == ToolState::Running));
-    assert_eq!(it[5], Item::ToolsFolded(1));
+    assert!(matches!(&it[5], Item::ToolsFolded(v) if v.len() == 1));
+    assert_eq!(d.node_of_item[&(1, 5)], 4);
 }
 
 #[test]
@@ -666,11 +678,11 @@ fn pending_request_is_a_card_in_its_thread() {
     assert_eq!(
         opts,
         [
-            ("y", "Allow once"),
-            ("a", "Always allow Bash"),
-            ("n", "Deny"),
-            ("d", "Defer"),
-            ("r", "Deny and tell Claude why"),
+            ("y", "allow once"),
+            ("a", "always allow Bash"),
+            ("n", "deny"),
+            ("d", "defer"),
+            ("r", "deny and tell Claude why"),
         ]
     );
     assert_eq!(d.request_of_item[&(5, it.len() - 1)], "r1");
@@ -724,7 +736,7 @@ fn ask_user_question_lists_its_options_with_the_cursor() {
         .collect();
     assert_eq!(
         opts,
-        [("1", "A", false), ("2", "B", true), ("n", "Decline", false)]
+        [("1", "A", false), ("2", "B", true), ("n", "decline", false)]
     );
 }
 
@@ -772,6 +784,10 @@ fn a_live_tab_says_what_the_turn_is_doing() {
     assert_eq!(live_status("Let me look.", vec![]), TabStatus::Writing);
     for name in ["Read", "Grep", "Glob"] {
         assert_eq!(live_status("", vec![out(name)]), TabStatus::Reading);
+    }
+    for name in ["Edit", "Write", "MultiEdit", "NotebookEdit"] {
+        assert_eq!(live_status("", vec![out(name)]), TabStatus::Editing);
+        assert_eq!(TabStatus::Editing.word(), "editing");
     }
     assert_eq!(live_status("", vec![out("Bash")]), TabStatus::Running);
     assert_eq!(live_status("", vec![out("WebFetch")]), TabStatus::Running);
@@ -865,6 +881,42 @@ fn a_pending_request_outranks_a_live_turn_and_only_chats_have_a_status() {
     assert_eq!(win(&run(&m, &ui), 1).status, TabStatus::Running);
 }
 
+/// The model button names the model in use as the page does, never "default": the setting, else the
+/// thread's newest reply, else the newest reply anywhere; "Model" while none is known.
+#[test]
+fn the_model_button_names_the_model_in_use() {
+    let label = |m: &Model| {
+        let d = run(m, &UiState::default());
+        let Body::Thread {
+            composer: Composer::Full { model, .. },
+            ..
+        } = &win(&d, 5).body
+        else {
+            panic!("window 5 has the full composer")
+        };
+        model.clone()
+    };
+    let mut nodes = chain();
+    nodes.extend([u(5, Some(2)), a(6, 5)]);
+    let mut m = model(nodes.clone());
+    m.selected = Some(5);
+    assert_eq!(label(&m), "Model", "nothing says which model runs yet");
+    // This thread's newest reply names it (ids and dates are shown the page's way).
+    nodes[1].content.model = Some("claude-opus-4-1-20250805".into());
+    nodes[5].content.model = Some("claude-sonnet-5-5".into());
+    let mut m = model(nodes.clone());
+    m.selected = Some(5);
+    assert_eq!(label(&m), "Sonnet 5.5");
+    // A reply of another thread names it while this one has none.
+    nodes[5].content.model = None;
+    let mut m = model(nodes);
+    m.selected = Some(5);
+    assert_eq!(label(&m), "Opus 4.1");
+    // What the next turn is sent with beats any reply.
+    m.model_name = Some("haiku".into());
+    assert_eq!(label(&m), "Haiku 5.5");
+}
+
 #[test]
 fn selection_gives_exactly_one_full_composer_and_the_cursor() {
     let mut nodes = chain();
@@ -899,7 +951,7 @@ fn selection_gives_exactly_one_full_composer_and_the_cursor() {
             context_tokens.as_str(),
             model.as_str()
         ),
-        ("prompt-5", "normal", "11.8k", "default")
+        ("prompt-5", "normal", "11.8k", "Model")
     );
     assert!((context_fill - 0.059).abs() < 1e-3);
     let Body::Thread { composer, .. } = &win(&d, 1).body else {
@@ -2315,14 +2367,23 @@ fn a_read_card_is_its_files_lines_from_the_first_number() {
 /// What `it` is, for order checks: a reply's words, or a tool line's verb.
 fn said(it: &Item) -> String {
     match it {
-        Item::Assistant { blocks, .. } => format!("{blocks:?}")
-            .split('"')
-            .nth(1)
-            .unwrap_or("")
-            .to_string(),
+        Item::Assistant { blocks, after, .. } => {
+            let words = format!("{blocks:?}");
+            let words = words.split('"').nth(1).unwrap_or("");
+            // Its minimised tools: a wrench each after its last word.
+            let wrenches: String = after
+                .tools
+                .iter()
+                .map(|t| format!(" +{}", said(t)))
+                .collect();
+            format!("{words}{wrenches}")
+        }
         Item::Tool(r) => format!("[{}]", r.verb),
         Item::ToolGroup(g) => format!("[{}]", g.lead),
-        Item::ToolsFolded(n) => format!("[{n} folded]"),
+        Item::ToolsFolded(v) => {
+            let wrenches: Vec<String> = v.iter().map(said).collect();
+            format!("[wrenches {}]", wrenches.join(" "))
+        }
         other => panic!("{other:?}"),
     }
 }
@@ -2384,7 +2445,7 @@ fn a_reply_reads_in_the_order_it_happened() {
     };
     assert_eq!(
         order(nodes.clone(), &min),
-        ["First.", "Then.", "Done.", "[4 folded]"]
+        ["First. +[Read 2 files]", "Then. +[Read] +[Write]", "Done."]
     );
     // Hidden, edited, or under its editor, the reply is one piece, where its last words are.
     // Nothing stands between the reads then, so they fold into one line.

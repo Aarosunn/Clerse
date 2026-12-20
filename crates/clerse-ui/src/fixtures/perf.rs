@@ -72,6 +72,7 @@ fn perf_long_chat() -> Scene {
                 vec![]
             },
             streaming: false,
+            after: Default::default(),
         });
     }
 
@@ -169,6 +170,7 @@ fn perf_tiles_20() -> Scene {
                     vec![]
                 },
                 streaming: false,
+                after: Default::default(),
             },
             user("Looks good, run the targeted test."),
             tool(

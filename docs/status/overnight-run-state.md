@@ -195,3 +195,43 @@ lanes free (delete target-port-run/target-N only when lane N is merged and idle;
   (wt-4: done, resolving a conflict in overlays.rs, then gate 4).
 - 05:06 MERGED LOOK-P 291beac. REGR started (Neon medium, wt-4, briefs/REGR.md): e2e-fake + full fake row pass on the new
   main, fixes stale steps, lists real regressions. Running also: LOOK-H (c2, wt-1), MOTION-D (c2, wt-2), LOOK-C (Opus, wt-3).
+- 05:31 MERGED MOTION-D ad0307f (popups wipe shut, jump flash = WindowFrame::lit, popup shadows zoom), LOOK-H 068903f (Hub +
+  Settings look; Hub list and Settings pages scroll = the Cost clipping bug). VERIFY1 started (c2 Sonnet, wt-1,
+  briefs/VERIFY1.md): picture + measurement check of every non-chat screen at the owner's three window sizes, fixes, and
+  run3/owner/app-only-text.md (list of app-only labels for the owner). Running: LOOK-C (Opus, wt-3), REGR (Neon, wt-4).
+  After LOOK-C: VERIFY2 for the chat window; then fullsuite + perfrun (true release) on final main; report.
+- 05:42 LOOK-C (Opus, wt-3) done: 2 commits; merge of main conflicts (plan.rs, window.rs, chat/window/draw.rs): its agent is
+  resolving, then taking software-Vulkan close-ups beside the page and fixing differences; then `gate 3`. Left undone by it:
+  row 30 (collapsed tools as inline wrench), 37 (attachment chips / thumbnails need structured attachments), 66 (syntax
+  highlight in permission diff), 81 / 69 (inline progress note, inline edit mark).
+- OWNER DECISIONS collected this round (for the report): reply font Geist 14 vs page Source Serif 16.5 (parity open call 6);
+  margin icon column (kept; page has none, costs a 59 px lane); branch trash button (kept, parity call 4); edit permission
+  card shows full path (page: file name); question card keeps countdown + decline (page has neither); Hub size at display
+  scale 1.5 (matches page; smaller = UI scale setting); working mark brick / cream vs grey; vendored gpui for pinch
+  (vendor/gpui); two-finger scroll on bare canvas pans (page: nothing); composer in unselected windows (page: full composer,
+  ADR 0004: one live input); italic mono font for comments (not bundled); Views greys unwarmed as the page renders them;
+  search box clears collapsed chevron (app 42 px vs page); collapsed tools chip "N +" vs page's inline wrench.
+- 06:40 MERGED LOOK-C 04e3e36 (chat / branch window look; alpha colours read as solid RGB fixed; /clear hold input safe;
+  shots run3/shots/look-c/). ALL fix lanes of the round are merged. agy Gemini WEEK IS AT 0% (until 2026-12-26): no more
+  Gemini lanes. REGR moved to a session Sonnet agent (wt-4; Gemini's step fixes kept as a wip commit).
+  Running: VERIFY1 (c2, wt-1), REGR (session Sonnet, wt-4), fullsuite p13 (LANE=2; e2e may fail on stale steps until REGR
+  lands), perfrun owner1 (LANE=3, true release; result run3/perf/owner1.{json,txt}; compare with perf/final.txt).
+  Then: gate 1, gate 4, fullsuite again, update report + PROGRESS.md, clear target-port-run/target-* not in use.
+- 07:00 fullsuite p13 on 04e3e36: fmt, clippy, nextest 1739 passed / 13 skipped, doc OK; e2e FAIL at a stale step (mode pill
+  click position) -> REGR fixes steps. perfrun owner1 (04e3e36, true release, median of 3): UI RSS 46.7 / 50.7 / 61.3 / 50.0
+  / 45.3 MB (idle / long-chat / tiles-20 / stream / drag; before the owner round 44.8 / 49.3 / 59.7 / 48.5 / 43.3); start-up
+  216 / 152 / 141 / 143 / 156 ms; daemon 7.5 / 8.7 MB; frame p50 0.14 / 0.10 / 0.27 / 0.12 / 0.13 ms. So removing the
+  placeholder bars and the zoom steps cost about 2 MB.
+- claude2 hit its 5-hour limit 06:58: VERIFY1 (wt-1) resumes by itself at 08:42 (run-retry). REGR (session Sonnet, wt-4)
+  running. Deleted target-port-run/target-2 and target-3 (lanes idle; recreate on demand).
+- 07:40 MERGED TIPS 813f207 (page tooltips, model button + effort, "editing" status, branch texts). App-only text list for
+  the owner: docs/status/app-only-text.md (composer status line = app-only; nothing removed; owner strikes).
+  LOOK-C2 started (session Opus, wt-2): look rows left by LOOK-C: 30 (collapsed tools as inline wrench), 66 (diff syntax
+  highlight in permission card), 69 / 81 (inline edit mark, inline progress note), turn-time line spacing, tool row marks.
+  Running: REGR (session Sonnet, wt-4). VERIFY1 (c2, wt-1) resumes 08:42.
+- 08:24 MERGED REGR ece0be3: e2e + row steps updated (e2e passes to "push"; rows 147-148 PASS / 15-16 FAIL / 41 NA), and
+  the crumb fix cherry-picked from VERIFY1's lane (acc125f: title + caret overlap, switcher did not open = regression from
+  LOOK-P). REGR2 started (session Sonnet, wt-4): rest of e2e, 16 failing rows, settle M1/M3 (waiting / stopped text gone
+  from the head?) and C7 (dot trail short) against the page, fix the app where it regressed.
+  Running: LOOK-C2 (session Opus, wt-2), REGR2 (session Sonnet, wt-4). VERIFY1 (c2, wt-1) resumes 08:42.
+  When all three land: fullsuite (must be all green incl. e2e) on final main, update report + PROGRESS.md, hand-test.md.

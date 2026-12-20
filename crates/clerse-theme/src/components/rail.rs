@@ -28,6 +28,20 @@ pub enum RailAction {
     Settings,
 }
 
+impl RailAction {
+    /// The button's tooltip, the page's `title` (`.rl-logo`, `#rl-new`, `#rl-keys`, `#rl-inbox`,
+    /// `#rl-home`, `#rl-set`).
+    pub const fn tip(self) -> &'static str {
+        match self {
+            RailAction::Home | RailAction::Clerse => "Clerse",
+            RailAction::New => "Add",
+            RailAction::Keys => "Keys (?)",
+            RailAction::Inbox => "Waiting on you",
+            RailAction::Settings => "Settings",
+        }
+    }
+}
+
 /// The logo's mark, and what is left of it while pressed.
 const LOGO_SIZE: f32 = 24.;
 const LOGO_PRESSED: f32 = 0.84;
@@ -315,6 +329,7 @@ fn rail_cell(a: RailAction) -> Stateful<Div> {
     div()
         .id(gpui::ElementId::Name(format!("rail-{a:?}").into()))
         .debug_selector(move || format!("rail-{a:?}"))
+        .tooltip(text_tip(a.tip()))
         .size(u(40.))
         .flex()
         .items_center()
@@ -588,6 +603,31 @@ impl RenderOnce for Rail {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rail_buttons_carry_the_pages_titles() {
+        let tips: Vec<_> = [
+            RailAction::Home,
+            RailAction::New,
+            RailAction::Keys,
+            RailAction::Inbox,
+            RailAction::Clerse,
+            RailAction::Settings,
+        ]
+        .map(RailAction::tip)
+        .to_vec();
+        assert_eq!(
+            tips,
+            [
+                "Clerse",
+                "Add",
+                "Keys (?)",
+                "Waiting on you",
+                "Clerse",
+                "Settings"
+            ]
+        );
+    }
 
     #[test]
     fn waiting_badge_hides_at_zero_and_none() {

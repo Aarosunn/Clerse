@@ -36,6 +36,7 @@ impl ThreadWindow {
                     label: label.into(),
                     dot: dot(t.state),
                     count: t.count.clone().into(),
+                    tip: t.tip.clone().into(),
                 })
                 .collect();
             let d = &p.detail;

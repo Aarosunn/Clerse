@@ -184,6 +184,9 @@ impl RenderOnce for FolderTab {
                         return;
                     }
                     shapes::paint_tab(window, bounds, &g, &style);
+                    if !plain {
+                        shapes::paint_tab_shade(window, bounds, &g, k);
+                    }
                 },
             )
         };
@@ -293,7 +296,8 @@ pub(super) fn status_pill(pill: Pill, word: &str, size: PillSize) -> Div {
             (color(PILL_ROW_WAITING_CURSOR), CREAM, CREAM)
         }
         Pill::Waiting if size == PillSize::Row => (color(BRICK), CREAM, CREAM),
-        Pill::Waiting => (color(WAITING), PILL_WAITING_TEXT, PILL_WAITING_TEXT),
+        // A window's tab: brick with cream (UX page `.bw-meta[data-s="ask"]`).
+        Pill::Waiting => (color(BRICK), CREAM, CREAM),
         Pill::Failed => (color_a(PILL_FAILED_A), PILL_FAILED_TEXT, PILL_FAILED_DOT),
         Pill::Stopped => (color_a(PILL_DARK_A), PILL_STOPPED_TEXT, PILL_STOPPED_TEXT),
     };
@@ -502,7 +506,7 @@ pub(super) fn tab_label_with(
 }
 
 /// How much faster a tab's plain meta shrinks than its title (flex-shrink weight).
-const META_SHRINK: f32 = 1000.;
+pub(super) const META_SHRINK: f32 = 1000.;
 
 /// Where a tab sits on a window's top edge: from the left, hugging its label, but never
 /// reaching into the last `keep` px (the window controls). `tab` is the tab's own box (it may

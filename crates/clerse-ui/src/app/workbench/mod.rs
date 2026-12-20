@@ -63,8 +63,12 @@ pub(crate) fn stream_on() -> bool {
 /// Where the scene comes from.
 pub enum Source {
     /// Mockup data. `saved` keeps each window's full-composer values while another window has
-    /// the composer, so selection never moves one thread's mode or model to another.
-    Fixture { saved: HashMap<WinId, Composer> },
+    /// the composer, so selection never moves one thread's mode or model to another;
+    /// `turn_times` are the finished turns' times a fixture shows (none unless it sets them).
+    Fixture {
+        saved: HashMap<WinId, Composer>,
+        turn_times: HashMap<WinId, Vec<crate::chat::live::TurnTime>>,
+    },
     /// The daemon, through the model.
     Live(Box<Live>),
 }
@@ -132,6 +136,8 @@ pub struct Workbench {
     pub(crate) perm_reply: Option<PermReply>,
     /// The add-project field (ctrl-n).
     pub path_input: Entity<TextInput>,
+    /// The window whose full composer holds `input` (the last sync's), if any.
+    pub(crate) input_win: Option<WinId>,
     pub(crate) anchors: Anchors,
     pub(crate) last: LastOffsets,
     pub(crate) routes: RouteCache,
@@ -269,6 +275,7 @@ impl Workbench {
             scene,
             Source::Fixture {
                 saved: HashMap::new(),
+                turn_times: HashMap::new(),
             },
             window,
             cx,
@@ -448,6 +455,7 @@ impl Workbench {
             },
             windows: HashMap::new(),
             input,
+            input_win: None,
             renaming: None,
             about_edit: None,
             msg_edit: None,
@@ -603,9 +611,13 @@ impl Render for Workbench {
         self.sync_window_flash(cx);
         self.sync_radial(cx);
         // Painted fields rewrite their bounds below; one not drawn this frame keeps no dead
-        // rectangle for the shift-pan test.
-        self.input
-            .update(cx, |i, _| i.bounds = gpui::Bounds::default());
+        // rectangle for the shift-pan test. The composer field is drawn by its window, which
+        // gpui may replay from its cache without painting the field again: its bounds stay
+        // while a window on the canvas still holds it.
+        if self.input_win.is_none() || !self.on_canvas() {
+            self.input
+                .update(cx, |i, _| i.bounds = gpui::Bounds::default());
+        }
         self.path_input
             .update(cx, |i, _| i.bounds = gpui::Bounds::default());
         let (adding, help) = match self.live_ref() {

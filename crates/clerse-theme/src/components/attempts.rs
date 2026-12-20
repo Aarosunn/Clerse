@@ -184,15 +184,23 @@ pub fn attempts_pill(
     });
     let count_id = format!("{id}-count");
     let count_sel = count_id.clone();
+    // UX page `.batt .ba-n`: padded 3 px, its title says what the version is and that it drags.
+    let count_tip = if a.branch {
+        "A folded branch. Drag this out to open the version as its own chat tile"
+    } else {
+        "An attempt (retry or edit). Drag this out to open the version as its own chat tile"
+    };
     let count = mono(11.5, ATTEMPTS_TEXT)
         .id(ElementId::Name(count_id.into()))
         .debug_selector(move || count_sel.clone())
         .min_w(u(a.count_w()))
+        .py(u(3.))
         .flex()
         .justify_center()
         .child(a.label())
         .when_some(on_grab, |d, grab| {
             d.cursor_grab()
+                .tooltip(text_tip(count_tip))
                 .rounded(u(6.))
                 .hover(|st| st.bg(color(ATTEMPTS_HOVER)).text_color(color(TEXT)))
                 .on_mouse_down(gpui::MouseButton::Left, move |e, w, cx| {

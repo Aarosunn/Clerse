@@ -127,28 +127,31 @@ pub struct TabStyle {
 }
 
 impl TabStyle {
-    /// Selected window: solid accent with the strong outline. `zoom` scales the 1 px outline.
+    /// Selected window: solid brick, no outline (UX page `.bwin.sel .ctab-bg path { fill:
+    /// var(--brick) }`). `zoom` scales the 1 px outline a caller adds (a waiting window's).
     pub fn selected(zoom: f32) -> Self {
         use crate::tokens::*;
         TabStyle {
-            fill: color(ACCENT),
-            outline: Some(color(ACCENT_OUTLINE)),
+            fill: color(TAB_SELECTED_FILL),
+            outline: None,
             outline_width: hairline(px(zoom)),
         }
     }
-    /// Every other window: raised grey with the faint accent outline.
+    /// Every other window: the grey tab, no outline (UX page `.bwin .ctab-bg path { fill:
+    /// #3A3533 }`).
     pub fn unselected(zoom: f32) -> Self {
         use crate::tokens::*;
         TabStyle {
-            fill: color(WINDOW_RAISED),
-            outline: Some(color_a(ACCENT_OUTLINE_FAINT_A)),
+            fill: color(TAB_UNSELECTED_FILL),
+            outline: None,
             outline_width: hairline(px(zoom)),
         }
     }
 }
 
-/// Paint a folder tab in `bounds` (tab top to body top). Paint it after the body so its fill
-/// covers the body's top border under the tab.
+/// Paint a folder tab in `bounds` (tab top to body top). The folded shapes below paint it after
+/// their body strip, so its fill covers the strip's top border; an open window's frame paints
+/// its tab before the body instead (UX page order: the body's shadow falls over the tab's foot).
 pub fn paint_tab(window: &mut Window, bounds: Bounds<Pixels>, g: &TabGeom, s: &TabStyle) {
     paint_outline(window, tab_fill(bounds, g), None, s.fill);
     if let Some(c) = s.outline {
@@ -158,6 +161,57 @@ pub fn paint_tab(window: &mut Window, bounds: Bounds<Pixels>, g: &TabGeom, s: &T
             Some(s.outline_width),
             c,
         );
+    }
+}
+
+/// How dark the window body's shadow makes a point `e` px above the body's top edge, at zoom `k`
+/// (design px per px): the shadow's alpha times the share of its Gaussian blur that reaches
+/// there (CSS: sigma = blur / 2; the shadow's box starts [`BODY_SHADOW_Y`] below the edge).
+pub fn body_shade(e: f32, k: f32) -> f32 {
+    use crate::tokens::*;
+    let sigma = BODY_SHADOW_BLUR * k / 2.;
+    let x = (BODY_SHADOW_Y * k + e) / sigma;
+    color_a(WINDOW_SHADOW_A).a * 0.5 * erfc(x / std::f32::consts::SQRT_2)
+}
+
+/// The complementary error function (Abramowitz and Stegun 7.1.26, error under 1.5e-7), x >= 0.
+fn erfc(x: f32) -> f32 {
+    let t = 1. / (1. + 0.327_591_1 * x);
+    let p = t
+        * (0.254_829_6
+            + t * (-0.284_496_74 + t * (1.421_413_7 + t * (-1.453_152_1 + t * 1.061_405_4))));
+    p * (-x * x).exp()
+}
+
+/// The open window body's shadow where it falls over the tab's foot (UX page: `.cwin-head` paints
+/// before `.cwin-body`, whose `0 10px 28px` shadow darkens the tab towards the body by up to
+/// ~10%). gpui orders a shadow by its box, not its blur, so the body's own shadow paints under
+/// the tab; this paints its part over the tab instead: the tab's fill again in bands up from its
+/// foot, each a gradient between [`body_shade`] at its ends. `k`: the canvas zoom.
+pub fn paint_tab_shade(window: &mut Window, bounds: Bounds<Pixels>, g: &TabGeom, k: f32) {
+    use crate::tokens::*;
+    let foot = f(bounds.origin.y + bounds.size.height);
+    let edges = [0., 5., 11., 19., 30.].map(|e: f32| e * k);
+    for w in edges.windows(2) {
+        let (low, high) = (w[0], w[1]);
+        let band = Bounds::new(
+            point(bounds.origin.x, px(foot - high)),
+            size(bounds.size.width, px(high - low)),
+        );
+        let shade = |e: f32| Hsla {
+            a: body_shade(e, k),
+            ..color_a(WINDOW_SHADOW_A)
+        };
+        let fill = gpui::linear_gradient(
+            180.,
+            gpui::linear_color_stop(shade(high), 0.),
+            gpui::linear_color_stop(shade(low), 1.),
+        );
+        window.with_content_mask(Some(gpui::ContentMask { bounds: band }), |window| {
+            if let Some(path) = tab_fill(bounds, g).and_then(|o| o.to_path(None)) {
+                window.paint_path(path, fill);
+            }
+        });
     }
 }
 

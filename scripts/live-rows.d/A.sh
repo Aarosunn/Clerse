@@ -140,25 +140,42 @@ a_ocr_want() {
 }
 
 # ---------------------------------------------------------------- group cards: the deny replay (a Write card, then "denied")
-a_define cards "M8 M4 M5 M6 M1 M40 M3 M63 M57" ""
-a_boot_cards() { first_chat; pointer_start; }
+a_define cards "M8 M4 M5 M1 M6 M40 M3 M63 M57" ""
+a_boot_cards() { A_TRACK=1; first_chat; pointer_start; }
 chat_title() { q node.list '{"project_id":1}' | jq -r --argjson c "$(chat)" '.[] | select(.id == $c) | .content.title // ""'; }
 chat_field() { q node.list '{"project_id":1}' | jq -r --argjson c "$(chat)" ".[] | select(.id == \$c) | .content.$1 // \"\""; }
 
 a_M8() { # an empty chat: the mark, "What are we working on?", the composer's placeholder
+  local A_TRACK= # the empty chat stands alone, centred: its crops are absolute, not moved with a Views column
   a_ocr_want 6 700x200+470+380 'working on' || return 1
-  a_ocr_want 4 600x40+450+540 'help you today' || return 1
+  a_ocr_want 10 600x40+450+470 'help you today' || return 1
   row_msg="empty chat reads \"What are we working on?\" and the placeholder"
 }
+# a_word_xy <WxH+X+Y> <word>: sets A_XY to the middle of the first line word of that crop that reads <word> (tesseract,
+# light text on dark). The crumb is centred, so where its words sit depends on the chat's own title.
+a_word_xy() {
+  local png=$live_work/wx.png xy=${1#*+} x0 y0
+  x0=${xy%%+*} y0=${xy#*+}
+  a_wake
+  capture "$png" || return 1
+  magick "$png" -crop "$1" +repage -resize 300% -colorspace Gray -level 20%,80% -negate "$live_work/wx-c.png" || return 1
+  A_XY=$(tesseract "$live_work/wx-c.png" - --psm 6 tsv 2>/dev/null |
+    awk -F'\t' -v w="$2" -v x0="$x0" -v y0="$y0" 'NR > 1 && tolower($12) ~ tolower(w) { printf "%d %d\n", x0 + ($7 + $9 / 2) / 3, y0 + ($8 + $10 / 2) / 3; exit }')
+  [ -n "$A_XY" ]
+}
+a_click_crumb() { a_word_xy 700x50+450+10 "$1" || { fail "the crumb shows no \"$1\""; return 1; }; pc ${A_XY% *} ${A_XY#* } 1; }
 a_M4() { # the crumb's title opens the chat switcher, Esc closes it; the workspace opens the Hub
   OC_MIN=150
-  opens_and_closes pc 819 37
+  local word
+  word=$(chat_title); word=${word%% *}
+  opens_and_closes a_click_crumb "${word:-New}"
   local rc=$?
   OC_MIN=300
   [ $rc = 0 ] || return 1
   local a b
   a=$(snap crumb-a)
-  pc 747 37 1.5
+  a_click_crumb project || return 1
+  sleep 1.5
   b=$(snap crumb-b)
   [ "$(ae "$a" "$b")" -gt 800 ] || { fail "the workspace crumb did not open another screen ($(ae "$a" "$b") px)"; return 1; }
   local i
@@ -184,18 +201,41 @@ a_hello() {
   until_ok 15 pending_is 1 || { fail "no card after hello"; return 1; }
   sleep 1
 }
-a_M6() { # the description row: click, type, Enter; stored as the owner's
+a_M6() { # the description row: click, type, Enter; stored as the owner's. The page draws the row only once the chat has a
+  # description (owner 2026-12-20), so Claude's first one comes over the socket; the click and the typing are the window's.
   a_hello || return 1
-  pcw 500 163 0.8
-  keys "'my notes'" -k Return
+  q chat.update "{\"node_id\":$(chat),\"description\":\"Seeded note\",\"by\":\"agent\"}" >/dev/null || { fail "chat.update could not seed a description"; return 1; }
+  until_ok 8 a_word_xy 1000x120+200+120 Seeded || { fail "the description row does not show Claude's text under the head"; return 1; }
+  pc ${A_XY% *} ${A_XY#* } 0.8
+  keys -M ctrl a -m ctrl -s 200 "'my notes'" -k Return
   until_ok 6 a_desc_is "my notes|owner" || { fail "description reads \"$(chat_field description)|$(chat_field described_by)\""; return 1; }
-  row_msg="description row written by the owner"
+  row_msg="description row written by the owner (over Claude's seeded text)"
 }
 a_desc_is() { [ "$(chat_field description)|$(chat_field described_by)" = "$1" ]; }
-a_M1() { # a card waits: the tab says "waiting for you"
+# a_colour_count <WxH+X+Y> <rrggbb> [tolerance]: sets A_COUNT to the pixels of that crop of a fresh capture within the
+# tolerance (per channel) of the colour.
+a_colour_count() {
+  local png=$live_work/cc.png
+  a_wake
+  capture "$png" || return 1
+  A_COUNT=$(python3 -I - "$png" "$1" "$2" "${3:-10}" <<'PY'
+import re, sys
+from PIL import Image
+w, h, x, y = map(int, re.match(r"(\d+)x(\d+)\+(\d+)\+(\d+)", sys.argv[2]).groups())
+want = [int(sys.argv[3][i:i + 2], 16) for i in (0, 2, 4)]
+tol = int(sys.argv[4])
+im = Image.open(sys.argv[1]).convert("RGB").crop((x, y, x + w, y + h))
+print(sum(all(abs(a - b) <= tol for a, b in zip(p, want)) for p in im.getdata()))
+PY
+  )
+}
+a_colour_has() { a_colour_count "$1" "$2" "${4:-10}" && [ "${A_COUNT:-0}" -ge "$3" ]; }
+a_M1() { # a card waits: a tiled chat shows it as the section tab's orange dot and the window's frame (the page hides the
+  # pill words of a chat inside a section: `.insec .ctab > span { display: none }`)
   a_hello || return 1
-  a_ocr_want 10 700x30+436+118 'ting for|waiting' || return 1
-  row_msg="head strip reads waiting for you while the card is pending"
+  until_ok 10 a_colour_has 1500x60+70+80 d8a657 6 || { fail "the section tab has no waiting dot (d8a657 pixels: ${A_COUNT:-0})"; return 1; }
+  a_colour_has 1500x900+70+90 c27a4e 250 6 || { fail "the waiting chat's frame is not drawn in the waiting colour (c27a4e pixels: ${A_COUNT:-0})"; return 1; }
+  row_msg="while the card is pending the section tab shows the waiting dot and the chat's frame the waiting outline"
 }
 crop_ae() { # crop_ae <a.png> <b.png> <WxH+X+Y>: pixels that differ inside the crop
   magick "$1" -crop "$3" +repage "$live_work/ca.png"
@@ -261,13 +301,20 @@ a_M30() { # a command has its own $ row; a failed one opens its output by itself
 }
 text_gone() { ! a_ocr_has "$1" "$2"; }
 a_M31() { # the dash of a finished tool line minimises every tool to one chip; the chip brings them back
-  a_pcs 846 332 1.5
+  a_pcs 808 296 1.5 # the dash of the first tool line ("Read 2 files"), left of its mark
   until_ok 20 text_gone 700x200+210+300 'Edited 3 files|cat hello' || { fail "the tool rows were still listed after the dash"; return 1; }
   a_settle 20
   live_shot rows/M31-min.png
-  for y in 312 322 332; do a_ocr_has 700x200+210+300 'Edited 3 files' && break; a_pcs 257 $y 1.5; done
+  # The folded tools are wrenches after the last word of the sentence before them, with their time, mark and a "+" at
+  # that sentence's right end: the "+" lists every line again.
+  local x
+  # (the tail "[+] 0.0s mark" ends at x 842; its + is the 18 px square left of the time, clear until the tail is hovered)
+  for x in 785 779 791; do
+    a_ocr_has 700x200+210+300 'Edited 3 files' && break
+    a_pcs $x 247 1.5
+  done
   a_ocr_want 20 700x200+210+300 'Edited 3 files' || return 1
-  row_msg="the dash folded the tools to a chip (the rows left the list); the chip listed them again"
+  row_msg="the dash folded the tools to wrenches (the rows left the list); the sentence's + listed them again"
 }
 a_M32() { # a group of several items opens a panel on the chat's left edge; Esc closes. The camera moves the window
   # while the panel is open and does not come back, so the before/after compare is of the chat's own region, found again.
@@ -350,48 +397,53 @@ a_boot_plan() {
   a_settle 40
 }
 a_M41() { # the progress chip opens the card: title, "All done", the steps with their marks
-  pc 1157 190 1.5
-  a_ocr_want 15 460x260+950+180 'All done' || return 1
-  a_ocr_has 460x260+950+180 'ose file name' || { fail "the card lists no step: $OCR_TEXT"; return 1; }
+  pc 1153 175 1.5
+  a_ocr_want 15 400x300+800+170 'All ?done' || return 1
+  # the finished steps are struck through, which garbles their OCR: a word of two steps stands for them
+  a_ocr_has 400x300+800+170 'hoose|xplain' || { fail "the card lists no step: $OCR_TEXT"; return 1; }
   q plan.get "{\"node_id\":$(q node.list '{"project_id":1}' | jq '[.[]|select(.role=="assistant")]|last|.id')}" | jq -e 'length == 3 and all(.[]; .status == "completed")' >/dev/null ||
     { fail "plan.get does not hold three completed steps"; return 1; }
   row_msg="chip opened the card: All done, three steps, as plan.get holds them"
 }
 a_M42() { # Dismiss closes the card and leaves a "Progress · 3/3" line; the line brings it back
   local i
-  for i in 1 2 3; do a_ocr_has 460x260+950+180 'Dismiss' && break; pc 1157 190 1.5; done # the chip opens the card
-  a_ocr_want 6 460x260+950+180 'Dismiss' || return 1
-  gesture_until a_text_gone 460x260+950+180 'Dismiss' -- pc 1150 311 1.5 || { fail "Dismiss did not close the card"; return 1; }
-  a_text_gone 200x34+1056+173 '3/3' || { fail "the progress chip is still there after Dismiss: $OCR_TEXT"; return 1; }
-  a_ocr_want 12 300x30+456+277 'Progress' || return 1 # the line stands where the plan was made, above the reply's text
-  for i in 1 2 3; do pc $((470 + i * 20)) 291 1.5; a_ocr_has 460x260+950+180 'Dismiss' && break; done
+  for i in 1 2 3; do a_ocr_has 400x300+800+170 'Dismiss' && break; pc 1153 175 1.5; done # the chip opens the card
+  a_ocr_want 6 400x300+800+170 'Dismiss' || return 1
+  gesture_until a_text_gone 400x300+800+170 'Dismiss' -- pc 1125 269 1.5 || { fail "Dismiss did not close the card"; return 1; }
+  a_text_gone 250x40+900+160 '3/3' || { fail "the progress chip is still there after Dismiss: $OCR_TEXT"; return 1; }
+  a_ocr_want 12 300x30+530+274 'Progress' || return 1 # the line stands where the plan was made, above the reply's text
+  for i in 1 2 3; do pc $((560 + i * 15)) 289 1.5; a_ocr_has 400x300+800+170 'Dismiss' && break; done
   live_shot rows/M42-line.png
-  a_ocr_want 12 460x260+950+180 'Dismiss' || return 1
+  a_ocr_want 12 400x300+800+170 'Dismiss' || return 1
   row_msg="Dismiss closed the card, the Progress line opened it again"
 }
 a_text_gone() { ! a_ocr_has "$1" "$2"; }
-fan_hover() { pointer_hover 425 520; sleep 1.3; }
+# The chat window's left edge is at x 466 here (it was 440 when these spots were measured): FAN_DX moves the spots.
+FAN_DX=26
+fan_hover() { pointer_hover $((425 + FAN_DX)) 520; sleep 1.3; }
 a_M45() { # the left edge radial: two round buttons appear on rest; none on the right
   pointer_move 300 800; sleep 1
   local a b
   a=$(snap rad-a)
   fan_hover
   b=$(snap rad-b)
+  mkdir -p "$live_out/rows"; cp "$b" "$live_out/rows/M45-fan.png"
   local top bottom
-  top=$(crop_ae "$a" "$b" 100x200+340+440)
+  top=$(crop_ae "$a" "$b" 100x200+$((340 + FAN_DX))+440)
   [ "$top" -gt 12 ] || { fail "no buttons drew at the left edge of the chat ($top px)"; return 1; }
-  pointer_hover 1232 520; sleep 1.2
-  [ "$(crop_ae "$a" "$(snap rad-c)" 120x240+1230+420)" -lt 25 ] || { fail "something drew right of the chat"; return 1; }
+  pointer_hover $((1232 - FAN_DX)) 520; sleep 1.2
+  [ "$(crop_ae "$a" "$(snap rad-c)" 120x240+$((1230 - FAN_DX))+420)" -lt 25 ] || { fail "something drew right of the chat"; return 1; }
   row_msg="the buttons drew $top px at the left edge on rest (M49 and V32 click both); nothing on the right"
 }
 a_M49() { # btw history empty text
-  fan_hover; pointer_move 395 540; sleep 0.3; pc 382 563 1.5
-  OCR_LEVEL=0%,60% a_ocr_want 12 460x500+140+330 'No btw|side' || return 1
+  # the fan's two buttons: Views list above (419,456), btw history under it (419,538)
+  fan_hover; pointer_move 419 540; sleep 0.3; pc 419 538 1.5
+  OCR_LEVEL=0%,60% a_ocr_want 12 700x500+150+300 'No btw|side' || return 1
 }
 a_V32() { # Views list empty text
   keys -k Escape -s 500
-  fan_hover; pointer_move 395 500; sleep 0.3; pc 382 475 1.5
-  OCR_LEVEL=0%,60% a_ocr_want 12 360x160+130+190 'No Views|this chat' || return 1
+  fan_hover; pointer_move 419 458; sleep 0.3; pc 419 456 1.5
+  OCR_LEVEL=0%,60% a_ocr_want 12 700x400+150+200 'No Views|this chat' || return 1
 }
 asides_n() { [ "$(q aside.list '{"project_id":1}' | jq length)" = "$1" ]; }
 a_M47() { # B opens the btw panel; Enter asks; the answer streams and the chat gets no node
@@ -408,22 +460,30 @@ aside_done() { [ "$(q aside.list '{"project_id":1}' | jq -r '.[0].status')" = do
 a_V25() { # Pin to View makes the progress View; the Views window shows the live plan
   keys -k Escape -s 500
   local i
-  for i in 1 2 3; do a_ocr_has 460x260+950+180 'Dismiss' && break; pc 1157 190 1.2; done
-  gesture_until views_are '["progress:progress"]' -- pc 956 311 1.5 || { fail "Pin to View made: $(view_kinds)"; return 1; }
+  for i in 1 2 3; do a_ocr_has 400x300+800+170 'Dismiss' && break; pc 1153 175 1.2; done
+  gesture_until views_are '["progress:progress"]' -- pc 960 269 1.5 || { fail "Pin to View made: $(view_kinds)"; return 1; }
   OCR_LEVEL=0%,70% a_ocr_want 15 800x700+800+100 'file.name' || return 1
 }
 
-a_M40() { # Stop marks the tool it cut short "not run" (the turn waits on its card; the daemon cancels it)
+# a_card: a Write card is pending (a new prompt makes one when an earlier card timed out or was answered).
+a_card() {
   a_hello || return 1
+  [ "$(q events.subscribe '{"project_id":1}' | jq length)" = 1 ] && return 0
+  prompt hello || return 1
+  until_ok 15 pending_is 1 || { fail "no card after a new prompt"; return 1; }
+}
+a_M40() { # Stop marks the tool it cut short "not run" (the turn waits on its card; the daemon cancels it)
+  local A_TRACK= # no Views column opens for a cancelled card: the chat stays centred, crops are absolute
+  a_card || return 1
   q turn.cancel "{\"node_id\":$(chat)}" >/dev/null
   until_ok 8 streaming_is0 || { fail "the turn did not stop"; return 1; }
   q node.list '{"project_id":1}' | jq -e '[.[] | select(.role=="assistant")][0].content.tools[0].permission.outcome == "cancelled"' >/dev/null || { fail "the tool is not marked cancelled in the daemon"; return 1; }
-  a_ocr_want 20 760x120+440+230 'not run' || return 1
+  a_ocr_want 20 760x120+440+230 'not ?[IlrTt1]un' || return 1
   row_msg="after turn.cancel the unfinished Write row reads not run (the window's own stop gesture is the known M69 finding)"
 }
 a_M63() { # a model change says the next message re-reads the chat
-  keys -M ctrl m -m ctrl -s 800 j -s 300 -k Return
-  OCR_LEVEL=0%,60% a_ocr_want 15 780x30+440+783 'cache|re-read' || return 1
+  keys -M ctrl m -m ctrl -s 800 k -s 300 -k Return # the picker opens on the chat's model (Haiku, last in the list): k is the one above
+  OCR_LEVEL=0%,60% a_ocr_want 15 1000x160+200+690 'cache|re-read' || return 1
 }
 
 # ---------------------------------------------------------------- group slow: one command that runs for 5 s
@@ -490,7 +550,7 @@ a_M35() { # the card shows the first 9 lines of the diff, then "... N more lines
   prompt hello || return 1
   until_ok 15 pending_is 1 || { fail "no card"; return 1; }
   a_wake; live_shot rows/M35-card.png
-  local card=300x40+480+482 # the card's ninth line and the footer under it
+  local card=560x40+560+463 # the card's ninth line and the footer under it
   OCR_LEVEL=0%,60% a_ocr_want 15 "$card" '11 more line' || return 1
   OCR_LEVEL=0%,60% a_ocr_has "$card" 'line 9 of' || { fail "the card does not show its ninth line: $OCR_TEXT"; return 1; }
   grep -qi 'line 10 of' <<<"$OCR_TEXT" && { fail "the card shows a tenth line: $OCR_TEXT"; return 1; }
@@ -580,18 +640,21 @@ a_V24() { # the note takes typing; stored with the View
   row_msg="typed text is stored in the note View"
 }
 
-a_M3() { # a stopped turn leaves "stopped" in the tab
-  OCR_LEVEL=45%,100% a_ocr_want 15 700x30+436+118 'pped' || return 1
+a_M3() { # a stopped turn leaves its own "stopped" row with the turn's time in the thread
+  local A_TRACK=
+  a_ocr_want 15 500x60+700+265 'stopped' || return 1
+  row_msg="the thread shows the stopped turn's own row (\"stopped\" with its time)"
 }
 # a_tag_fill: the fill colour of the composer's mode tag square (N / I / R), read from a fresh capture.
 a_tag_fill() {
   a_wake
   capture "$live_work/tag.png" || return 1
-  python3 -I - "$live_work/tag.png" <<'PY'
+  # the tag's square sits at x 281-297, y 815-831 with the chat's left edge at x 203 (a corner of it, off the letter)
+  python3 -I - "$live_work/tag.png" "$(a_shift "$live_work/tag.png")" <<'PY'
 import sys
 from PIL import Image
 im = Image.open(sys.argv[1]).convert("RGB")
-print("%02x%02x%02x" % im.getpixel((469, 861)))
+print("%02x%02x%02x" % im.getpixel((283 + int(sys.argv[2]), 821)))
 PY
 }
 a_M57() { # the composer's tag is N in the normal mode, I after i (typing), R while a request waits for an answer
@@ -639,7 +702,7 @@ from PIL import Image
 im = Image.open(sys.argv[1]).convert("RGB")
 for x in range(1600):
     r, g, b = im.getpixel((x, 139))
-    if abs(r - 138) < 14 and abs(g - 74) < 14 and abs(b - 59) < 14:
+    if abs(r - 180) < 14 and abs(g - 71) < 14 and abs(b - 58) < 14:
         print(x - 203); break
 else:
     print(0)

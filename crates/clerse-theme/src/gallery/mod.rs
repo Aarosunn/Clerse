@@ -93,7 +93,26 @@ fn selected_body() -> Div {
             "Requests from Claude should time out after 60 seconds and be denied automatically.",
             TYPE_BODY,
         ))
-        .child(prose(TYPE_BODY).text("Each pending request now gets a deadline. If you haven't answered when it passes, the daemon writes a deny back to Claude and the turn carries on."))
+        // A minimised tool line: its wrench after the last word, its time and mark at the right.
+        .child(
+            div()
+                .relative()
+                .pr(u(tool_tail_w("3.1s", 1.) + TOOL_TAIL_ROOM))
+                .child(
+                    prose(TYPE_BODY)
+                        .text("Each pending request now gets a deadline. If you haven't answered when it passes, the daemon writes a deny back to Claude and the turn carries on.")
+                        .trail(Some(Trail::new(
+                            div().flex().child(tool_wrench(1., false)),
+                            tool_wrenches_w(1, 1.),
+                        ))),
+                )
+                .child(div().absolute().right_0().bottom_0().child(tool_tail(
+                    1.,
+                    "3.1s",
+                    ToolMark::Done,
+                    tool_unfold(1.).into_any_element(),
+                ))),
+        )
         // The message j / k picked in a chat: the bar left of its bubble.
         .child(bubble_marked(
             "Make the timeout configurable, up to 120 seconds.",
@@ -152,6 +171,7 @@ fn selected_body() -> Div {
                 context_filled: 1,
                 context_label: "11.8k".into(),
                 model: "Opus 5.5".into(),
+                effort: "High".into(),
             },
         )))
 }
@@ -297,7 +317,7 @@ fn canvas_page() -> impl IntoElement {
         ));
     let w2 = window_frame(false, "Per-tool timeouts")
         .id("win-pertool")
-        .branch_point("from turn 3 in main", |_, _, _| {})
+        .branch_point("Show the message this branch forks", |_, _, _| {})
         .meta("writing")
         .pill(Pill::Live)
         .scrolled(0.12, 0.5)

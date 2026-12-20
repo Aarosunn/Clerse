@@ -177,6 +177,22 @@ pub(crate) fn thread_map(
     }
 }
 
+/// The name the composer's model button shows when the user has not picked a model, as the page
+/// spells it ("Opus 5.5"): the model setting (what the next turn is sent with), else the model of
+/// the newest reply on this thread, else the newest reply anywhere. With none of them the model is
+/// not known yet, so the button says only "Model".
+pub(super) fn thread_model_label(
+    visible: &[&Node],
+    setting: Option<&str>,
+    anywhere: Option<String>,
+) -> String {
+    setting
+        .map(str::to_string)
+        .or_else(|| visible.iter().rev().find_map(|n| n.content.model.clone()))
+        .or(anywhere)
+        .map_or_else(|| "Model".into(), |m| model_display(&m))
+}
+
 /// A thread window (or the empty project's "New chat" when `head` is None). Fills the item maps.
 pub(super) fn thread_win(
     ctx: &Ctx,
@@ -330,6 +346,7 @@ pub(super) fn thread_win(
                             blocks: parsed(n.id, k, text, streaming && k == last),
                             attachments: std::mem::take(&mut attachments),
                             streaming,
+                            after: Default::default(),
                         };
                         (at, it)
                     })
@@ -449,9 +466,11 @@ pub(super) fn thread_win(
                 .sum()
         });
         let selected = ctx.selected_win == Some(id);
-        let label = model
-            .model_label()
-            .map_or_else(|| "default".into(), |m| model_display(&m));
+        let label = thread_model_label(
+            &visible_nodes,
+            model.model_name.as_deref(),
+            model.model_label(),
+        );
         Composer::Full {
             branch: branch.clone(),
             placeholder: if items.is_empty() {
@@ -517,8 +536,12 @@ pub(super) fn thread_win(
                 rewriting: model.rewriting(root.id),
             })
         } else if is_branch {
-            first_msg.map(|msg| About {
-                text: format!("Working on: {msg}"),
+            let said: Vec<&str> = (visible_nodes.iter())
+                .filter(|n| n.role == Role::User)
+                .map(|n| n.content.text.as_str())
+                .collect();
+            working_on(&said).map(|text| About {
+                text,
                 by_agent: false,
                 rewriting: false,
             })
@@ -561,6 +584,7 @@ pub(super) fn tab_status(nodes: &[&Node], waiting: bool, now_ms: i64) -> TabStat
             None if n.content.text.is_empty() => TabStatus::Thinking,
             Some(t) if t.result.is_none() => match t.name.as_str() {
                 "Read" | "Grep" | "Glob" => TabStatus::Reading,
+                "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => TabStatus::Editing,
                 _ => TabStatus::Running,
             },
             _ => TabStatus::Writing,

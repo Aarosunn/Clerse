@@ -57,7 +57,7 @@ pub fn tools_list(
                     icon(Icon::X, u(14.), color(TEXT_PLACEHOLDER))
                         .group_hover("tools-close", |s| s.text_color(color(TEXT))),
                 )
-                .tooltip(text_tip("Close the tool panel"))
+                .tooltip(text_tip("Close all (Esc)"))
                 .on_click(move |_, w, cx| on_close(w, cx)),
         );
     let list = rows.into_iter().enumerate().map(|(i, r)| {

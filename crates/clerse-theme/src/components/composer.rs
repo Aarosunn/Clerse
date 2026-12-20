@@ -101,6 +101,8 @@ pub struct FullComposer {
     pub context_label: SharedString,
     /// Model picker label.
     pub model: SharedString,
+    /// The effort level shown dim beside the model name ("High", UX `.ceff`); empty: none.
+    pub effort: SharedString,
     /// A turn of this chat is running: the send button is a stop square.
     pub busy: bool,
     /// Status line on the mode-tag row (live data: "streaming…", errors). `true` = error.
@@ -218,6 +220,18 @@ fn clickable(
     on: &Option<HitHandler>,
     hover: impl FnOnce(gpui::StyleRefinement) -> gpui::StyleRefinement,
 ) -> AnyElement {
+    clickable_tip(d, id, hit, on, hover, None)
+}
+
+/// [`clickable`] with a hover tooltip (the page's `title`).
+fn clickable_tip(
+    d: Div,
+    id: &'static str,
+    hit: ComposerHit,
+    on: &Option<HitHandler>,
+    hover: impl FnOnce(gpui::StyleRefinement) -> gpui::StyleRefinement,
+    tip: Option<&'static str>,
+) -> AnyElement {
     match on {
         Some(h) => {
             let h = h.clone();
@@ -225,6 +239,7 @@ fn clickable(
                 .debug_selector(move || id.to_string())
                 .cursor_pointer()
                 .hover(hover)
+                .when_some(tip, |d, t| d.tooltip(text_tip(t)))
                 .on_click(move |_, w, cx| h(hit, w, cx))
                 .into_any_element()
         }
@@ -358,6 +373,10 @@ fn chip_row(names: Vec<SharedString>, on: &Option<HitHandler>) -> Div {
         }))
 }
 
+/// The queue tray's buttons' tooltips (UX `.cq-edit`, `.cq-x`).
+pub const QUEUE_EDIT_TIP: &str = "Edit (\u{2191} in an empty box)";
+pub const QUEUE_REMOVE_TIP: &str = "Remove";
+
 /// The queue tray: "Queue", the held paragraphs (ellipsis, 3 lines then "+N more"), edit, x.
 fn queue_tray(lines: Vec<SharedString>, on: &Option<HitHandler>) -> AnyElement {
     let more = lines.len().saturating_sub(QUEUE_LINES);
@@ -387,7 +406,7 @@ fn queue_tray(lines: Vec<SharedString>, on: &Option<HitHandler>) -> AnyElement {
                 },
             )
         }));
-    let edit = clickable(
+    let edit = clickable_tip(
         text(TYPE_META, TEXT_SECONDARY)
             .flex_none()
             .px(u(7.))
@@ -398,8 +417,9 @@ fn queue_tray(lines: Vec<SharedString>, on: &Option<HitHandler>) -> AnyElement {
         ComposerHit::QueueEdit,
         on,
         |s| s.bg(color(RAISED_BUTTON_FILL)).text_color(color(TEXT)),
+        Some(QUEUE_EDIT_TIP),
     );
-    let clear = clickable(
+    let clear = clickable_tip(
         div()
             .group("queue-clear")
             .flex_none()
@@ -416,6 +436,7 @@ fn queue_tray(lines: Vec<SharedString>, on: &Option<HitHandler>) -> AnyElement {
         ComposerHit::QueueClear,
         on,
         |s| s.bg(color(RAISED_BUTTON_FILL)),
+        Some(QUEUE_REMOVE_TIP),
     );
     // Cancels the box's padding: the tray spans the top edge, a hairline under it
     // (`.cqueued { margin: -17px -18px -3px }`).
@@ -581,7 +602,18 @@ impl RenderOnce for Composer {
                 .py(u(3.))
                 .my(u(-3.))
                 .rounded(u(6.))
-                .child(text(TYPE_LABEL, TEXT).child(st.model))
+                .child(text(TYPE_LABEL, TEXT).flex().child(st.model).when(
+                    !st.effort.is_empty(),
+                    |d| {
+                        d.child(
+                            div()
+                                .debug_selector(|| "composer-effort".to_string())
+                                .ml(u(3.))
+                                .text_color(color(TEXT_PLACEHOLDER))
+                                .child(st.effort.clone()),
+                        )
+                    },
+                ))
                 .child(icon(Icon::ChevronDown, u(12.), color(TEXT))),
             "composer-model",
             ComposerHit::Model,
@@ -592,7 +624,7 @@ impl RenderOnce for Composer {
             "Context: how much of the model's window this chat has used".to_string()
         } else {
             format!(
-                "Context: how much of the model's window this chat has used ({})",
+                "Context: how much of the model's window this chat has used ({} tokens)",
                 st.context_label
             )
         };

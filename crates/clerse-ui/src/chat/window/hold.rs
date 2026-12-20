@@ -1,6 +1,6 @@
 //! Thread changes the page plays out before it shows them: `/clear` (the messages fade and lift
 //! away one after another, then the empty chat takes their place) and the tool lines folding
-//! (each collapses and fades before the chip stands in for them). The window keeps drawing the
+//! (each collapses and fades before its wrench stands in for it). The window keeps drawing the
 //! old thread while that plays, then swaps in the newest one it was handed. Unfolding needs no
 //! hold: the lines are already there, and grow in as they appear.
 
@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 pub(super) enum Change {
     /// Every message went (`/clear`).
     Clear,
-    /// The finished tool lines folded into one chip.
+    /// The finished tool lines minimised to wrenches.
     Fold,
 }
 
@@ -33,10 +33,14 @@ fn items_of(b: &Body) -> &[Item] {
     }
 }
 
+/// Some tool lines are minimised to wrenches (after a reply's words or on a line of their own).
+fn folded(v: &[Item]) -> bool {
+    v.iter().any(|i| !i.minimised().is_empty())
+}
+
 /// How the thread `old` became `new`, when the page animates it.
 pub(super) fn change(old: &Body, new: &Body) -> Option<Change> {
     let (old, new) = (items_of(old), items_of(new));
-    let folded = |v: &[Item]| v.iter().any(|i| matches!(i, Item::ToolsFolded(_)));
     if !old.is_empty() && new.is_empty() {
         Some(Change::Clear)
     } else if !folded(old) && folded(new) && old.iter().any(finished_tool) {
@@ -46,9 +50,8 @@ pub(super) fn change(old: &Body, new: &Body) -> Option<Change> {
     }
 }
 
-/// The chip came apart again: the tool lines are back.
+/// The wrenches came apart again: the tool lines are back.
 pub(super) fn unfolds(old: &Body, new: &Body) -> bool {
-    let folded = |v: &[Item]| v.iter().any(|i| matches!(i, Item::ToolsFolded(_)));
     let (old, new) = (items_of(old), items_of(new));
     folded(old) && !folded(new) && new.iter().any(finished_tool)
 }
@@ -63,6 +66,18 @@ pub(super) fn length(change: Change, n: usize) -> Duration {
         }
         Change::Fold => motion::dur(motion::FOLD_MS),
     }
+}
+
+/// The window's click handler, gated: while `held` is set (a change plays out and the old
+/// thread is still drawn) an event naming an item index is dropped, because the workbench
+/// would resolve that index against the new thread. Everything else goes through.
+pub(super) fn gate(on: EventHandler, held: Rc<std::cell::Cell<bool>>) -> EventHandler {
+    Rc::new(move |e, w, cx| {
+        if held.get() && e.item().is_some() {
+            return;
+        }
+        on(e, w, cx)
+    })
 }
 
 /// A change being played out.
@@ -111,6 +126,7 @@ impl ThreadWindow {
                 heights,
                 armed: false,
             });
+            self.held.set(true);
             return true;
         }
         if !motion::disabled() && unfolds(&self.win.body, &new.body) {
@@ -149,13 +165,20 @@ impl ThreadWindow {
 
     /// The held change has played: show the thread that was waiting.
     pub(super) fn end_hold(&mut self) {
+        self.held.set(false);
         if let Some(h) = self.hold.take() {
             self.swap_win(&h.pending);
         }
     }
 
-    /// Start the timer that ends the hold, once, from a draw.
-    pub(super) fn arm_hold(&mut self, cx: &mut Context<Self>) {
+    /// A change is being played out: the thread drawn is not the one the workbench has.
+    pub fn in_hold(&self) -> bool {
+        self.hold.is_some()
+    }
+
+    /// Start the timer that ends the hold, once. The workbench calls it right after it hands the
+    /// window its thread (`apply`), so the hold ends on time whether or not the window draws.
+    pub fn arm_hold(&mut self, cx: &mut Context<Self>) {
         let Some(h) = &mut self.hold else { return };
         if h.armed {
             return;
@@ -288,25 +311,42 @@ mod tests {
     #[test]
     fn clearing_a_thread_and_folding_its_tools_are_held_but_nothing_else() {
         let done = tool(ToolState::Done);
-        let chip = Item::ToolsFolded(1);
+        let bare = Item::ToolsFolded(vec![done.clone()]);
         assert_eq!(
             change(&thread(vec![done.clone()]), &thread(vec![])),
             Some(Change::Clear)
         );
         assert_eq!(change(&thread(vec![]), &thread(vec![])), None);
         assert_eq!(
-            change(&thread(vec![done.clone()]), &thread(vec![chip.clone()])),
+            change(&thread(vec![done.clone()]), &thread(vec![bare.clone()])),
             Some(Change::Fold)
         );
         // A running tool is not folded: nothing to play.
         assert_eq!(
             change(
                 &thread(vec![tool(ToolState::Running)]),
-                &thread(vec![chip.clone()])
+                &thread(vec![bare.clone()])
             ),
             None
         );
-        assert!(unfolds(&thread(vec![chip]), &thread(vec![done])));
+        assert!(unfolds(&thread(vec![bare]), &thread(vec![done.clone()])));
+        // A wrench after a reply's words is a fold too.
+        let reply = || Item::reply(Vec::<crate::canvas::scene::Block>::new(), vec![], false);
+        let mut carried = reply();
+        if let Item::Assistant { after, .. } = &mut carried {
+            after.tools.push(done.clone());
+        }
+        assert_eq!(
+            change(
+                &thread(vec![reply(), done.clone()]),
+                &thread(vec![carried.clone()])
+            ),
+            Some(Change::Fold)
+        );
+        assert!(unfolds(
+            &thread(vec![carried]),
+            &thread(vec![reply(), done])
+        ));
     }
 
     #[test]
