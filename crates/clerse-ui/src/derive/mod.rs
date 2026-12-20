@@ -109,6 +109,19 @@ impl UiState {
             self.homes.entry(s.layout.root).or_insert(s.home);
         }
     }
+
+    /// Drop per-node UI state for nodes that are no longer in the open project (deleted branches,
+    /// switched workspaces).
+    pub fn retain_nodes(&mut self, nodes: &[Node]) {
+        let live: std::collections::HashSet<NodeId> = nodes.iter().map(|n| n.id).collect();
+        self.homes.retain(|id, _| live.contains(id));
+        self.context_tokens.retain(|id, _| live.contains(id));
+        self.parked.retain(|id| live.contains(id));
+        self.plan_hidden.retain(|id| live.contains(id));
+        self.attempt_pick.retain(|id, _| live.contains(id));
+        self.dock_pick.retain(|id, _| live.contains(id));
+        self.reply_show_orig.retain(|id| live.contains(id));
+    }
 }
 
 /// What a renamed title belongs to: a branch (its head's window id) or a pinned file (its path).

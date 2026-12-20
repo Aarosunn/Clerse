@@ -108,6 +108,9 @@ impl Workbench {
             .map(|e| e.node());
         let d = derive(&l.model, &l.ui, unix_ms());
         l.ui.keep_homes(&d);
+        if l.model.layout.is_some() || !l.model.nodes.is_empty() {
+            l.ui.retain_nodes(&l.model.nodes);
+        }
         // A tile came or went in the selected chat's section since the last derive (not the
         // saved canvas arriving): the camera fits the section on the next frame.
         let selected = (d.scene.windows.iter())
@@ -335,6 +338,16 @@ impl Workbench {
         }
         self.windows.retain(|id, _| ids.contains(id));
         self.hidden.retain(|id| ids.contains(id));
+        self.queue_slide.retain(|id, _| ids.contains(id));
+        if let Source::Live(l) = &self.source
+            && (l.model.layout.is_some() || !l.model.nodes.is_empty())
+        {
+            let live_nodes: HashSet<WinId> = l.model.nodes.iter().map(|n| n.id as WinId).collect();
+            let keep = |id: WinId| ids.contains(&id) || live_nodes.contains(&id);
+            self.drafts.retain(|&id, _| keep(id));
+            self.history.retain(|&id, _| keep(id));
+            self.controls.retain(keep);
+        }
         self.last.borrow_mut().retain(|a, _| match a {
             Anchor::Msg(w, _) | Anchor::Icon(w, _, _) | Anchor::Body(w) => ids.contains(w),
         });

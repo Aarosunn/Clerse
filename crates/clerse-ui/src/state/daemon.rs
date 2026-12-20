@@ -199,6 +199,13 @@ impl Model {
             self.asides.clear();
             self.views.clear();
             self.plans.clear();
+            self.context.clear();
+            self.modes.clear();
+            self.daemon_windows.clear();
+            self.commands.clear();
+            self.commands_asked.clear();
+            self.permission_reasons.clear();
+            self.question_answers.clear();
             self.layout = None;
             self.left_popup = None;
             self.depth.clear();

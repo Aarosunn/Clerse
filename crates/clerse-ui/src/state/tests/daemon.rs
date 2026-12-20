@@ -774,3 +774,55 @@ fn a_clear_moves_the_window_epoch_once_and_a_busy_refusal_changes_nothing() {
     assert!(!m.take_clear_busy(), "told once");
     assert_eq!((epoch(&m), m.status.as_str()), (Some(1), ""));
 }
+
+#[test]
+fn switching_projects_clears_per_project_node_maps() {
+    let mut m = Model::new("/tmp/p1");
+    let p1 = Project {
+        id: 1,
+        name: "p1".into(),
+        path: "/tmp/p1".into(),
+        ..Default::default()
+    };
+    let p2 = Project {
+        id: 2,
+        name: "p2".into(),
+        path: "/tmp/p2".into(),
+        ..Default::default()
+    };
+    m.on_response(&Call::ProjectList {}, Ok(json!([p1, p2])));
+    assert_eq!(m.project, Some(1));
+    m.context.insert(
+        10,
+        clerse_protocol::ContextUsage {
+            node_id: 10,
+            captured_at: 0,
+            model: "sonnet".into(),
+            total_tokens: 100,
+            max_tokens: 200_000,
+            auto_compact_threshold: None,
+            categories: vec![],
+        },
+    );
+    m.permission_reasons.insert("t1".into(), "no".into());
+    m.question_answers.insert("q1".into(), "yes".into());
+    m.apply(Event::ChatModeUpdated {
+        node_id: 10,
+        mode: clerse_protocol::PermissionMode::Plan,
+    });
+    assert_eq!(
+        m.permission_mode(10),
+        clerse_protocol::PermissionMode::Plan
+    );
+
+    // Switch to project 2 via the Hub.
+    m.open_project(2);
+    assert_eq!(m.project, Some(2));
+    assert!(m.context.is_empty());
+    assert!(m.permission_reasons.is_empty());
+    assert!(m.question_answers.is_empty());
+    assert_eq!(
+        m.permission_mode(10),
+        clerse_protocol::PermissionMode::default()
+    );
+}
