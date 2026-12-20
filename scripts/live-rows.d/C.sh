@@ -623,6 +623,14 @@ c_world_two() {
   fi
 }
 
+# c_select_chat_one: opening the canvas frames the newest chat (Chat two); a press in Chat one's empty body
+# (world 400,500, under its tool row) selects it, so that the camera follows Chat one.
+c_select_chat_one() {
+  local x y
+  read -r x y < <(c_w2s 400 500)
+  pc "$x" "$y" 0.8; c_settle
+}
+
 c_two_reset() {
   c_world_two || return 1
   # Place chat 1 at (100, 100) 860x600 and chat 2 below it at (100, 820) 860x600 (gap 120), zoom 0.55 so both are visible
@@ -635,6 +643,7 @@ EOF
   live_stop_ui; live_launch_ui || return 1; sleep 1
   c_open_canvas || return 1
   sleep 1.2; c_settle
+  c_select_chat_one
 }
 
 row_C9() { # Focus button dims all other windows
@@ -666,6 +675,7 @@ row_C15() { # A new chat is placed 120 below the previous chat's whole tree
   live_stop_ui; live_launch_ui || return 1; sleep 1
   c_open_canvas || return 1
   sleep 1.2; c_settle
+  c_select_chat_one
   # Chat 2 is drawn below chat 1; locate its title tab from the screenshot (below chat 1's bottom)
   capture "$live_work/c15-find.png"
   local tx ty
