@@ -533,7 +533,7 @@ reset_view() {
   live_stop_ui
   live_launch_ui || return 1
   sleep 1
-  pointer_click 340 260; sleep 1.2; pointer_click 340 260 # the app starts on the Hub: select the canvas row, open it
+  b_click_hub_row; b_click_hub_row # the app starts on the Hub: select the canvas row, open it
   until_ok 10 live_canvas_ready || echo "live-rows: the canvas did not come back after reset_view" >&2
   sleep 1
 }

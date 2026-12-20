@@ -160,7 +160,7 @@ a_M4() { # the crumb's title opens the chat switcher, Esc closes it; the workspa
   local i
   for i in 1 2 3; do # back to the canvas: a click selects the Hub's chat row, the second opens it
     live_canvas_ready && break
-    pc 340 260 1.2; pc 340 260 1.5
+    b_click_hub_row; b_click_hub_row
   done
   row_msg="title opens the switcher (Esc closes), the workspace crumb opens the Hub"
 }

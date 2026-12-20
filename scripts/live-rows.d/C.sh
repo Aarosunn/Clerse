@@ -68,7 +68,7 @@ c_open_canvas() {
   pointer_start >/dev/null 2>&1 || true
   local try
   for try in 1 2; do
-    pointer_click 340 262; sleep 1.0; pointer_click 340 262
+    b_click_hub_row; b_click_hub_row
     c_canvas_settled && return 0
   done
   return 1
@@ -1336,7 +1336,7 @@ row_V31() { # Views list (a): left of chat, lists open/closed Views, Esc closes
   keys -k Escape -s 200 a; sleep 0.8; c_settle
   local txt
   txt=$(screen_text "450x500+65+80")
-  grep -qi "OpenItem" <<<"$txt" && grep -qi "ClosedItem" <<<"$txt" || { keys -k Escape -s 200; fail "Views list missing OpenItem/ClosedItem: $txt"; return 1; }
+  grep -qiE "[O0]penItem" <<<"$txt" && grep -qi "ClosedItem" <<<"$txt" || { keys -k Escape -s 200; fail "Views list missing OpenItem/ClosedItem: $txt"; return 1; }
   keys -k Escape -s 300; sleep 0.6; c_settle
   local after_txt
   after_txt=$(screen_text "450x500+65+80")
