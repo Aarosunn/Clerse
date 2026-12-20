@@ -200,3 +200,14 @@ lanes free (delete target-port-run/target-N only when lane N is merged and idle;
   briefs/VERIFY1.md): picture + measurement check of every non-chat screen at the owner's three window sizes, fixes, and
   run3/owner/app-only-text.md (list of app-only labels for the owner). Running: LOOK-C (Opus, wt-3), REGR (Neon, wt-4).
   After LOOK-C: VERIFY2 for the chat window; then fullsuite + perfrun (true release) on final main; report.
+- 05:42 LOOK-C (Opus, wt-3) done: 2 commits; merge of main conflicts (plan.rs, window.rs, chat/window/draw.rs): its agent is
+  resolving, then taking software-Vulkan close-ups beside the page and fixing differences; then `gate 3`. Left undone by it:
+  row 30 (collapsed tools as inline wrench), 37 (attachment chips / thumbnails need structured attachments), 66 (syntax
+  highlight in permission diff), 81 / 69 (inline progress note, inline edit mark).
+- OWNER DECISIONS collected this round (for the report): reply font Geist 14 vs page Source Serif 16.5 (parity open call 6);
+  margin icon column (kept; page has none, costs a 59 px lane); branch trash button (kept, parity call 4); edit permission
+  card shows full path (page: file name); question card keeps countdown + decline (page has neither); Hub size at display
+  scale 1.5 (matches page; smaller = UI scale setting); working mark brick / cream vs grey; vendored gpui for pinch
+  (vendor/gpui); two-finger scroll on bare canvas pans (page: nothing); composer in unselected windows (page: full composer,
+  ADR 0004: one live input); italic mono font for comments (not bundled); Views greys unwarmed as the page renders them;
+  search box clears collapsed chevron (app 42 px vs page); collapsed tools chip "N +" vs page's inline wrench.
