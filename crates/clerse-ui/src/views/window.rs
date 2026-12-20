@@ -152,10 +152,8 @@ impl Workbench {
         let field = self.renaming.as_ref().and_then(|f| match f.key {
             TitleKey::ViewsWindow(chat) => Some((
                 chat,
-                div()
-                    .w(u(crate::app::rename::field_width("Views")))
+                ui::rename_pill(crate::app::rename::field_width("Views"), f.input.clone())
                     .debug_selector(|| "views-win-rename".to_string())
-                    .child(f.input.clone())
                     .into_any_element(),
             )),
             _ => None,
@@ -168,7 +166,7 @@ impl Workbench {
             let anchor = div().size(u(clerse_theme::tokens::VIEWS_WIN_BTN));
             let pop = ui::popover("views-win-menu", anchor, rows, 0)
                 .below()
-                .width(230.)
+                .width(clerse_theme::tokens::VIEWS_WIN_MENU_W)
                 .on_pick(move |i, w, cx| {
                     pick.update(cx, |t, cx| t.views_menu_pick(chat, i, w, cx))
                         .ok();

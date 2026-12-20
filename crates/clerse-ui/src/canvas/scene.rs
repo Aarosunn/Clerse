@@ -310,6 +310,14 @@ pub enum Dot {
     Done,
 }
 
+/// The note over an edit that changed nothing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DiffBanner {
+    pub text: String,
+    /// The edit failed (drawn red); not set when the user rejected it.
+    pub failed: bool,
+}
+
 /// Window contents.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Body {
@@ -329,7 +337,7 @@ pub enum Body {
     Unified {
         path: String,
         rows: Vec<DiffLine>,
-        banner: Option<String>,
+        banner: Option<DiffBanner>,
         /// The edit writes a whole new file (a Write): its head says so.
         new_file: bool,
         /// How many separate changes the edit holds (a MultiEdit has several): "hunk 1 of n".
