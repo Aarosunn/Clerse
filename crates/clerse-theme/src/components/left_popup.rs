@@ -99,11 +99,16 @@ pub fn left_popup_seam(popup: Bounds<f32>, k: f32) -> Bounds<f32> {
 /// at most `max_h` design px tall. `lit` = the lighter hairline (btw, tool panel). `reveal`
 /// keys the open (or, with `closing`, the close) animation; a closing popup stays drawn until
 /// the caller drops it after `LEFT_POPUP_CLOSE_MS`. Place it at [`left_popup_origin`].
+/// A popup's padding: top, right, bottom, left (design px). `.vlib`'s is [`LEFT_POPUP_PAD`]; a
+/// panel that pads its own parts passes [`LEFT_POPUP_BARE`].
+pub type Pad = (f32, f32, f32, f32);
+
 pub fn left_popup(
     reveal: impl Into<ElementId>,
     closing: bool,
     lit: bool,
     max_h: Option<f32>,
+    pad: Pad,
     body: impl IntoElement,
 ) -> AnyElement {
     let (room_l, room_t, room_b) = LEFT_POPUP_ROOM;
@@ -141,7 +146,7 @@ pub fn left_popup(
     .right_0()
     .top(u(-LEFT_POPUP_JOIN))
     .bottom(u(-LEFT_POPUP_JOIN));
-    let (pt, pr, pb, pl) = LEFT_POPUP_PAD;
+    let (pt, pr, pb, pl) = pad;
     // Shrinks to the panel's max height and clips what is past it, so a long list never runs
     // over the bottom hairline and join (the panel itself stays unclipped: the shape's joins
     // reach 20 px above and below it).
@@ -233,9 +238,10 @@ pub fn left_popup_inside(
     reveal: impl Into<ElementId>,
     lit: bool,
     max_h: Option<f32>,
+    pad: Pad,
     body: impl IntoElement,
 ) -> AnyElement {
-    let (pt, pr, pb, pl) = LEFT_POPUP_PAD;
+    let (pt, pr, pb, pl) = pad;
     let mut panel = div()
         .relative()
         .flex_none()

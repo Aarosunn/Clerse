@@ -589,15 +589,18 @@ impl Workbench {
                             .flex_1()
                             .child(if history { "btw history" } else { "btw" }),
                     )
-                    .child(ui::popout_glyph(
+                    // `.cside-hb`: 6 px from the x.
+                    .child(div().mr(u(-4.)).child(ui::popout_glyph(
                         "btw-history",
                         clerse_theme::Icon::History,
+                        "btw history: past side questions of this chat",
                         history,
                         go(|t, w, cx| t.toggle_btw_mode(w, cx)),
-                    ))
+                    )))
                     .child(ui::popout_glyph(
                         "btw-close",
                         clerse_theme::Icon::X,
+                        "Close btw",
                         false,
                         go(|t, w, cx| t.close_btw(w, cx)),
                     )),
@@ -631,17 +634,17 @@ impl Workbench {
             }
             (Some((_, q)), a) => {
                 let answer = match a {
-                    None => ui::text(14., BTW_NOTE).child("asking…"),
+                    None => ui::btw_loader().into_any_element(),
                     Some(a) if a.status == NodeStatus::Error => ui::text(14., DANGER)
                         .whitespace_normal()
-                        .child(a.content.error.clone().unwrap_or("failed".into())),
-                    Some(a) if a.content.text.is_empty() => {
-                        ui::text(14., BTW_NOTE).child("answering…")
-                    }
+                        .child(a.content.error.clone().unwrap_or("failed".into()))
+                        .into_any_element(),
+                    Some(a) if a.content.text.is_empty() => ui::btw_loader().into_any_element(),
                     Some(a) => ui::text(14., BTW_ANSWER)
                         .whitespace_normal()
                         .line_height(gpui::relative(1.6))
-                        .child(a.content.text.clone()),
+                        .child(a.content.text.clone())
+                        .into_any_element(),
                 };
                 body = body.child(ui::scroll_list(
                     "btw-body-thumb",
@@ -717,26 +720,23 @@ fn place(
     let (top, bottom, max_h) = ui::left_popup_bottom_place(chat, BTW_LIFT);
     let x = ui::left_popup_origin(ui::left_popup_rect(chat, top, 0.)).x;
     let (room_t, room_b) = (ui::LEFT_POPUP_ROOM.1, ui::LEFT_POPUP_ROOM.2);
-    // `.cside` pads 14 / 16 and spaces its parts 10 apart; the shell pads 12 / 14.
-    let (pt, pr, pb, pl) = LEFT_POPUP_PAD;
+    // `.cside` pads 14 / 16 and spaces its parts 10 apart. The column takes the popup's width,
+    // which is definite, so the list's one-liners cut with an ellipsis instead of widening it.
     let body = div()
         .flex()
         .flex_col()
         .min_h_0()
-        // A definite width, so the list's one-liners cut with an ellipsis instead of widening it.
-        .w(u(LEFT_POPUP_W - pl - pr))
+        .w_full()
         .gap(u(10.))
-        .pt(u(14. - pt))
-        .pb(u(14. - pb))
-        .pl(u(16. - pl))
-        .pr(u(16. - pr))
+        .py(u(14.))
+        .px(u(16.))
         .children(parts);
     let shell = div()
         .debug_selector(|| "btw-panel".into())
         .child(if inside {
-            ui::left_popup_inside(reveal, lit, Some(max_h), body)
+            ui::left_popup_inside(reveal, lit, Some(max_h), LEFT_POPUP_BARE, body)
         } else {
-            ui::left_popup(reveal, false, lit, Some(max_h), body)
+            ui::left_popup(reveal, false, lit, Some(max_h), LEFT_POPUP_BARE, body)
         });
     if inside {
         // No room for joins and shadow to keep: the box rises from the lifted bottom.

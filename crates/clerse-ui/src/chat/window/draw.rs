@@ -279,9 +279,6 @@ impl ThreadWindow {
                 .child(input.clone());
             frame = frame.title_field(field, crate::app::rename::field_width(&w.title));
         }
-        if let Some(i) = kind_icon(w.kind) {
-            frame = frame.icon(i);
-        }
         if w.kind != WinKind::Thread {
             let on = self.on_event.clone();
             let tiled = w.section.is_some();

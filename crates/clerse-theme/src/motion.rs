@@ -343,6 +343,11 @@ pub fn ease_drawer_out(t: f32) -> f32 {
     cubic_bezier((0.42, 0., 1., 1.), t)
 }
 
+/// The btw loader's quarter-easing turn (UX `eyeSpin`).
+pub fn ease_eye(t: f32) -> f32 {
+    cubic_bezier((0.5, 0.1, 0.5, 0.9), t)
+}
+
 /// CSS `ease` = `cubic-bezier(.25, .1, .25, 1)` (a `transition` that names no curve).
 pub fn ease_css(t: f32) -> f32 {
     cubic_bezier((0.25, 0.1, 0.25, 1.), t)

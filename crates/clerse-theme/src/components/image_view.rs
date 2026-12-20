@@ -22,10 +22,23 @@ fn checker_is_a(row: usize, col: usize) -> bool {
     (row + col) % 2 == 1
 }
 
-/// Where the picture of `natural` size (`W`, `H`) lands in `area`: aspect kept, whole picture.
-fn picture_bounds(area: Bounds<Pixels>, natural: (u32, u32)) -> Bounds<Pixels> {
+/// Where the picture of `natural` size (`W`, `H`, design px at `k` px each) lands in `area`:
+/// aspect kept, whole picture, centred, and never larger than it is (CSS `max-width: 100%`).
+fn picture_bounds(area: Bounds<Pixels>, natural: (u32, u32), k: f32) -> Bounds<Pixels> {
     let dim = |n: u32| DevicePixels(i32::try_from(n).unwrap_or(i32::MAX));
-    ObjectFit::Contain.get_bounds(area, size(dim(natural.0), dim(natural.1)))
+    let cap = size(px(natural.0 as f32 * k), px(natural.1 as f32 * k));
+    let within = size(
+        area.size.width.min(cap.width),
+        area.size.height.min(cap.height),
+    );
+    let room = Bounds::new(
+        point(
+            area.origin.x + (area.size.width - within.width) / 2.,
+            area.origin.y + (area.size.height - within.height) / 2.,
+        ),
+        within,
+    );
+    ObjectFit::Contain.get_bounds(room, size(dim(natural.0), dim(natural.1)))
 }
 
 /// Image View body: `.tv-img` checkerboard backdrop around `content` (with 14 px padding) and
@@ -80,7 +93,7 @@ pub fn image_view(
             let Some(natural) = natural else { return };
             let rem = window.rem_size();
             window.paint_shadows(
-                picture_bounds(area, natural),
+                picture_bounds(area, natural, f32::from(rem) / 16.),
                 Corners::all(u(4.).to_pixels(rem)),
                 &[picture_shadow(rem)],
             );
@@ -180,8 +193,16 @@ mod tests {
     #[test]
     fn the_shadow_follows_the_fitted_picture_not_the_area() {
         let area = Bounds::new(point(px(0.), px(0.)), size(px(200.), px(100.)));
-        let fitted = picture_bounds(area, (50, 100));
+        let fitted = picture_bounds(area, (50, 100), 1.);
         assert_eq!(fitted.size, size(px(50.), px(100.)));
         assert_eq!(fitted.origin, point(px(75.), px(0.)));
+    }
+
+    #[test]
+    fn a_small_picture_keeps_its_size() {
+        let area = Bounds::new(point(px(0.), px(0.)), size(px(200.), px(100.)));
+        let fitted = picture_bounds(area, (20, 10), 2.);
+        assert_eq!(fitted.size, size(px(40.), px(20.)));
+        assert_eq!(fitted.origin, point(px(80.), px(40.)));
     }
 }
