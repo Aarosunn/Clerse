@@ -459,6 +459,10 @@ impl ThreadWindow {
                     ),
                 |d| d.pt(u(TOOL_AFTER_REPLY_ROOM)),
             )
+            // A finished turn's time keeps its room under the reply.
+            .when(self.turn_times.iter().any(|t| t.item == i), |d| {
+                d.pb(u(turn_time_room(big).0))
+            })
             .when(self.flash == Some(i), |d| {
                 d.bg(color(MESSAGE_FLASH)).rounded(u(8.))
             })

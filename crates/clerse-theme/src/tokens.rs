@@ -560,6 +560,13 @@ pub const PLAN_FLOAT_ROOM: f32 = 46.;
 /// How long a turn took, under its reply (Geist Mono; owner's preview `.tdur`). Small windows
 /// use TYPE_TOOL_LINE.
 pub const TYPE_TURN_TIME: f32 = 11.5;
+/// The room a finished turn's time takes under its reply (UX page `.tdur`: its 31 px box less its
+/// -18 / -8 px margins, plus the 20 px column gap it adds): finished turns stand 25 px further
+/// apart than other messages.
+pub const TURN_TIME_ROOM: f32 = 25.;
+/// How far under its reply a finished turn's time starts (`.tdur`: -18 px margin, 8 px padding
+/// after the 20 px gap).
+pub const TURN_TIME_DROP: f32 = 10.;
 
 /// Diff code and gutter (Geist Mono): 6.5 px per character in canvas-1 / canvas-4.
 pub const TYPE_MONO_DIFF: f32 = 11.0;

@@ -472,24 +472,36 @@ pub fn turn_time_opacity(hover: TurnHover, e: f32) -> f32 {
     }
 }
 
-/// How long a finished turn took, right-aligned in the gap under its reply. It hangs below the
-/// row (no layout height: nothing moves when it appears). It shows for a few seconds after the
-/// turn ends, then only while the pointer is over the reply, fading in and out; with motion off
-/// it is always shown.
+/// The room a finished turn's time takes under its reply (UX page `.tdur`: `margin: -18px 0
+/// -8px; padding: 8px 0` around an 11.5 px line in a column with 20 px gaps, so finished turns
+/// stand 25 px further apart), and how far below the reply its text starts (10 px), in a big
+/// window; a small one scales both with its type.
+pub fn turn_time_room(big: bool) -> (f32, f32) {
+    let k = if big {
+        1.
+    } else {
+        TYPE_TOOL_LINE / TYPE_TURN_TIME
+    };
+    (TURN_TIME_ROOM * k, TURN_TIME_DROP * k)
+}
+
+/// How long a finished turn took, right-aligned in the room under its reply
+/// ([`turn_time_room`], which the row keeps whether the time shows or not: nothing moves when it
+/// appears). It shows for a few seconds after the turn ends, then only while the pointer is over
+/// the reply, fading in and out; with motion off it is always shown.
 pub fn turn_time(t: &TurnTime, big: bool, hover: TurnHover) -> AnyElement {
     use clerse_theme::motion;
-    let (size, drop) = if big {
-        (TYPE_TURN_TIME, 16.)
-    } else {
-        (TYPE_TOOL_LINE, 12.)
-    };
-    let label = ui::mono(size, TEXT_HINT)
+    let size = if big { TYPE_TURN_TIME } else { TYPE_TOOL_LINE };
+    let (room, drop) = turn_time_room(big);
+    let label = div()
         .absolute()
         .right_0()
-        .bottom(u(-drop))
+        .bottom(u(-room))
+        .h(u(room))
+        .pt(u(drop))
         .id(("turn-time", t.node as usize))
         .tooltip(ui::text_tip(TURN_TIME_TIP))
-        .child(SharedString::from(t.text.clone()));
+        .child(ui::mono(size, TEXT_HINT).child(SharedString::from(t.text.clone())));
     if motion::disabled() {
         return label.into_any_element();
     }
