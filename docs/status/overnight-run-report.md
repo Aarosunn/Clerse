@@ -1,6 +1,6 @@
 # Overnight run 3: report (2026-12-19, finished late evening)
 
-Base tag: `pre-overnight-run` (`05d3e59`). Final HEAD: `@HEAD@`. Contact sheet: `target-port-run/run3/sheet/index.html` (39 paired states: 39 matches, 0 mismatches after Batch FIX; 18 single-sided).
+Base tag: `pre-overnight-run` (`05d3e59`). Final HEAD: `code ed0d1f6 (docs after it)`. Contact sheet: `target-port-run/run3/sheet/index.html` (39 paired states: 39 matches, 0 mismatches after Batch FIX; 18 single-sided).
 
 ## Ported (`docs/plans/parity.md`)
 
