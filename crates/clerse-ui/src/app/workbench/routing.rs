@@ -342,6 +342,11 @@ impl Workbench {
         let Some(key) = live::key_name(&e.keystroke) else {
             return;
         };
+        // While the selected window plays a /clear or a fold it still draws the old thread, but
+        // the keys would act on the new one: they are dropped for that moment (at most ~0.4 s).
+        if self.selected_in_hold(cx) {
+            return cx.stop_propagation();
+        }
         // M36: `r` on a front Bash permission card opens the inline deny-reason textarea.
         if key == "r"
             && self.on_canvas()
@@ -378,6 +383,14 @@ impl Workbench {
             return cx.stop_propagation();
         }
         self.model_key(&key, e.is_held, window, cx);
+    }
+
+    /// The selected window is playing out a held change (`ThreadWindow::in_hold`).
+    fn selected_in_hold(&self, cx: &App) -> bool {
+        self.scene
+            .selected
+            .and_then(|id| self.windows.get(&id))
+            .is_some_and(|t| t.read(cx).in_hold())
     }
 
     /// yazi in `$TERMINAL` first; when that cannot run, the system folder dialog (desktop portal);

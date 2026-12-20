@@ -191,10 +191,6 @@ pub const PILL: u32 = 0x2D2826;
 /// (owner's preview).
 pub const PILL_FOCUS: u32 = 0x302B29;
 /// The shadow under a new chat's composer card (`0 8px 26px rgba(0, 0, 0, .35)`).
-/// The ring round a window just jumped to (`bFlashW`: rgba(180,71,58,.5), 5 px).
-pub const WINDOW_RING_FLASH: u32 = 0xB4473A;
-pub const WINDOW_RING_FLASH_SPREAD: f32 = 5.;
-
 pub const COMPOSER_EMPTY_SHADOW_A: u32 = 0x00000059;
 /// Drop overlay over a chat window while dragging files over it (artifact `.play .cdrop`).
 pub const DROP_OVERLAY_BG_A: u32 = 0x201F1EDB;
@@ -336,7 +332,9 @@ pub const FOCUS_PILL_HOVER: u32 = 0x4F413B;
 /// Scrim over the canvas behind a modal field or sheet (misc-5: canvas #1A1817 dims to #0F0E0D).
 pub const SCRIM_A: u32 = 0x00000070;
 /// Dim over the menu behind the settings sheet (misc-7: #131211 lands on #0D0C0B).
-pub const SCRIM_MENU_A: u32 = 0x0C0C_0BAD;
+pub const SCRIM_MENU_A: u32 = 0x0F0B_0AAD;
+/// The dim of a sheet alone over the canvas (`.cm-root.cm-only`), a shade lighter.
+pub const SCRIM_ONLY_A: u32 = 0x0F0B_0AA3;
 /// A swatch's name over its colour in the type specimen example (white at 75%).
 pub const SWATCH_LABEL_A: u32 = 0xFFFFFFC0;
 /// Opacity of windows that recede in the focus stage: lands the mockup's titles on #8A8885.
@@ -376,6 +374,23 @@ pub const LINE_BRANCH_WIDTH: f32 = 2.;
 /// other windows keep canvas-1's smaller tab, so the selected one stands out.
 pub const TAB_SELECTED: f32 = 50.0;
 pub const TAB_WINDOW: f32 = 31.0;
+/// A window tab's fill: the selected window's brick, every other one's grey (UX page
+/// `.ctab-bg path`; no outline on either).
+pub const TAB_SELECTED_FILL: u32 = BRICK;
+pub const TAB_UNSELECTED_FILL: u32 = 0x3A3533;
+/// A chat's or branch's age on its tab (UX page `.bw-meta[data-s="idle"]`: `#E3C9C1` at .8).
+pub const TAB_AGE: u32 = 0xE3C9C1;
+pub const TAB_AGE_OPACITY: f32 = 0.8;
+/// A window control (`-`, the arrows, x): 13 px glyph in a 4 px padded box, radius 5, that
+/// fills on hover (UX page `.cwin-ctl button`, hover `#2A2928` warmed).
+pub const WIN_CTL_GLYPH: f32 = 13.0;
+pub const WIN_CTL_PAD: f32 = 4.0;
+pub const WIN_CTL_RADIUS: f32 = 5.0;
+pub const WIN_CTL_HOVER: u32 = 0x2D2826;
+/// The top of a chat's message list: a band that never scrolls, then the fade the messages
+/// scroll under (UX page `.cwin-bar { height: 14px }`, `.cwin-msgs` mask to 28 px).
+pub const LIST_BAND: f32 = 14.0;
+pub const LIST_FADE: f32 = 28.0;
 /// The tab of a window tiled in a section (`.insec .ctab`).
 pub const TILE_TAB: f32 = 26.0;
 /// A section: its folder tab's height, its corner radius, its line and its title.
@@ -385,8 +400,26 @@ pub const SECTION_LINE_WIDTH: f32 = 1.5;
 pub const TYPE_SECTION: f32 = 13.5;
 pub const TAB_STACK: f32 = 34.0;
 pub const STACK_STEP: f32 = 38.0;
-/// Prose line height, relative to the text size.
-pub const PROSE_LINE: f32 = 1.62;
+/// Prose line height, relative to the text size (UX page `.cwin .prose { line-height: 1.58 }`).
+pub const PROSE_LINE: f32 = 1.58;
+/// A message of yours (UX page `.cwin .bubble`): 15 px text at 1.45, padded 10 / 16, radius 18,
+/// on the warmed `#2B2A29`. Small windows scale it down with their type.
+pub const TYPE_BUBBLE: f32 = 15.0;
+pub const BUBBLE_LINE: f32 = 1.45;
+pub const BUBBLE_PAD_X: f32 = 16.0;
+pub const BUBBLE_PAD_Y: f32 = 10.0;
+pub const BUBBLE_RADIUS: f32 = 18.0;
+pub const BUBBLE_FILL: u32 = 0x2E2927;
+/// A message's attempts switcher (UX page `.batt`, `attPos`): 6 px left of the bubble, centred
+/// on the bubble's first 44 px; the bubble beside it keeps 118 px of the column clear.
+pub const ATTEMPTS_BESIDE_GAP: f32 = 6.0;
+pub const ATTEMPTS_ALIGN_H: f32 = 44.0;
+pub const ATTEMPTS_ROOM: f32 = 118.0;
+/// An edited reply's toggle (UX page `.rmark`): lit `#C9A27E` on `#2A2625` while the edit
+/// shows, `#34302E` under the pointer (warmed).
+pub const RMARK_ON: u32 = 0xC9A27E;
+pub const RMARK_ON_FILL: u32 = 0x2A2624;
+pub const RMARK_HOVER: u32 = 0x35302E;
 /// Margin attachment chip (canvas-1: 26 px, 4 px apart).
 pub const ATTACH_SIZE: f32 = 26.0;
 pub const ATTACH_GAP: f32 = 4.0;
@@ -394,9 +427,9 @@ pub const ATTACH_GAP: f32 = 4.0;
 // ---- Type scale (CSS px at 1x), measured from the 2x mockups: cap height / 0.71 (Geist) ----
 /// Top crumb "Permission timeouts" in canvas-1-workbench.png: text width 144 px at 1x (re-measured; the cap-height estimate gave 16). Regular for the path, medium for the current part.
 pub const TYPE_CRUMB: f32 = 15.0;
-/// Selected window's tab title. Semibold, the heaviest bundled face (the owner's preview
-/// draws it larger and at 800; the mockups had 15).
-pub const TYPE_WINDOW_TITLE: f32 = 17.0;
+/// A chat's or branch's tab title (UX page `.play .ctab`: 18.5 px at 800; drawn in Geist
+/// Bold, the heaviest bundled face).
+pub const TYPE_WINDOW_TITLE: f32 = 18.5;
 /// Tab status pill on the selected tab: height, corner radius, text (Geist Mono medium) and
 /// the dot before it. Other tabs are lower, so theirs is the `_SMALL` set.
 pub const TAB_PILL: f32 = 23.0;
@@ -445,9 +478,78 @@ pub const TYPE_MONO_TINY: f32 = 10.5;
 /// Tool line in a thread (Geist Mono): canvas-1 "src/settings.rs" is 83.5 px wide.
 pub const TYPE_TOOL_LINE: f32 = 9.4;
 
-/// Tool line in a main-thread window (Geist Mono; owner's preview: 13 px beside
-/// 15 px prose). Small windows use TYPE_TOOL_LINE.
-pub const TYPE_TOOL_ROW: f32 = 12.0;
+/// Tool line in a main-thread window (Geist Mono; UX page `.tgroup, .tcmd { font: 13px }`).
+/// Small windows use TYPE_TOOL_LINE.
+pub const TYPE_TOOL_ROW: f32 = 13.0;
+/// The size the tool row's page metrics are given at (`tool_row` scales them by its size).
+pub const TOOL_ROW_TYPE: f32 = 13.0;
+/// A running tool's ring (UX page `.tspin`): 9 px, its track warmed `#4A4744`.
+pub const TOOL_SPIN: f32 = 9.0;
+pub const TOOL_SPIN_TRACK: u32 = 0x4C4643;
+/// A failed tool: the cross (`.tst.bad`) and its verb and target (`.tcmd.failed .tk, .ta`).
+pub const TOOL_BAD: u32 = 0xE07A5F;
+pub const TOOL_FAILED_TEXT: u32 = 0xE9B4A4;
+/// What you said with a denial, under its tool line (`.tperm-said`, warmed `#C9BBB5`).
+pub const TOOL_SAID: u32 = 0xC4BDB5;
+/// The fold dash's hover fill (`.tfold:hover`, warmed `#3A3836`).
+pub const TOOL_FOLD_HOVER: u32 = 0x3C3735;
+/// A failed turn's line (UX page `.terr`): the alert, the word, Retry's outline and hover fill
+/// (warmed `#3A3735`, `#2B2A29`).
+pub const FAILED_ICON: u32 = 0xD9736A;
+pub const FAILED_WORD: u32 = 0xE08A7E;
+pub const FAILED_RETRY_LINE: u32 = 0x3B3634;
+pub const FAILED_RETRY_HOVER: u32 = 0x2E2927;
+/// "stopped · 12s" (UX page `.tdur.stopped`, warmed `#B8ABA5`).
+pub const STOPPED_TEXT: u32 = 0xB3ADA5;
+/// "Progress" on a plan's note in the chat (UX page `.tplan .tk`, warmed `#C9C7C2`).
+pub const PLAN_NOTE_LEAD: u32 = 0xCCC6BE;
+/// The permission card (UX page `.tperm`, warmed): its warm dark red fill and outline, its text,
+/// the command chip's fill (`rgba(0,0,0,.25)`, cream text), the muted labels and countdown
+/// (`#B8ABA5`), and the hover fill of its buttons. Set 19 px in, under the tool line it stops.
+pub const PERM_CARD_BG: u32 = 0x272221;
+pub const PERM_CARD_LINE: u32 = 0x5A3A32;
+pub const PERM_CARD_TEXT: u32 = 0xE5DFD6;
+pub const PERM_CODE_BG: u32 = 0x00000040;
+pub const PERM_MUTED: u32 = 0xB3ADA5;
+pub const PERM_HOVER: u32 = 0x00000040;
+pub const PERM_INDENT: f32 = 19.;
+/// The card's text (13.5 px), its command chip (12.5 px mono) and its key buttons (12.5 px).
+pub const TYPE_PERM: f32 = 13.5;
+/// A card's line height (UX page `.tperm { font: 13.5px/1.45 }`).
+pub const PERM_LINE: f32 = 1.45;
+/// The countdown's drop to sit on the title's baseline (UX page `.tperm-q { align-items: baseline }`).
+pub const PERM_TIME_DROP: f32 = 3.;
+pub const TYPE_PERM_CODE: f32 = 12.5;
+pub const TYPE_PERM_KEY: f32 = 12.5;
+/// A question card's answers (UX page `.tq .tq-opts button`, warmed `#D9CCC6`).
+pub const QUESTION_OPTION: u32 = 0xD4CEC5;
+/// A permission card's diff (UX page `.tperm-diff`, warmed): its fill, the `+` and `−` signs,
+/// and the "… N more lines" note.
+pub const PERM_DIFF_BG: u32 = 0x1C1817;
+pub const PERM_DIFF_ADD: u32 = 0x8FBF7F;
+pub const PERM_DIFF_DEL: u32 = 0xE07F72;
+pub const PERM_DIFF_MORE: u32 = 0x706A66;
+pub const PERM_DIFF_ADD_BG: u32 = 0x8FBF7F17;
+pub const PERM_DIFF_DEL_BG: u32 = 0xE07F7217;
+/// Its lines (12 px mono, 1.55) and the "… N more lines" note (11.5 px).
+pub const TYPE_PERM_DIFF: f32 = 12.;
+pub const TYPE_PERM_MORE: f32 = 11.5;
+/// The floating plan card (UX page `.cprog`, warmed): 300 px at most, a 94 % fill, its outline
+/// and shadow; the ring's track and the green of done; muted text (done steps, the chevron,
+/// Dismiss); the Pin button's fill and hover. Its head is 12.5 px, its steps 13.
+pub const PLAN_FLOAT_W: f32 = 300.;
+pub const PLAN_FLOAT_BG: u32 = 0x292423F0;
+pub const PLAN_FLOAT_LINE: u32 = 0x3A3533;
+pub const PLAN_FLOAT_SHADOW: u32 = 0x00000059;
+pub const PLAN_RING_TRACK: u32 = 0x403A38;
+pub const PLAN_DONE: u32 = 0x8FBF7F;
+pub const PLAN_MUTED: u32 = 0x908983;
+pub const PLAN_BUTTON: u32 = 0x312C2A;
+pub const PLAN_BUTTON_HOVER: u32 = 0x3C3735;
+pub const TYPE_PLAN_HEAD: f32 = 12.5;
+pub const TYPE_PLAN_STEP: f32 = 13.;
+/// Room the floating plan card keeps above the first message (`.cwin-msgs { padding-top: 46px }`).
+pub const PLAN_FLOAT_ROOM: f32 = 46.;
 
 /// How long a turn took, under its reply (Geist Mono; owner's preview `.tdur`). Small windows
 /// use TYPE_TOOL_LINE.
@@ -648,8 +750,6 @@ pub const USAGE_BAR_RADIUS: f32 = 3.;
 pub const USAGE_PCT_W: f32 = 36.;
 
 // H7d: Settings > Cost (artifact/menu.js 562-648, artifact/menu.css 438-501; Claude only)
-/// Claude's daily chart block colour (menu.js `CPROV[0].blk`).
-pub const COST_CLAUDE_BLOCK: u32 = 0xB9826D;
 /// Faint horizontal gridlines at quarters behind the daily columns
 /// (`.cs-cols`: `rgba(255,255,255,.05)`; .05 * 255 = 12.75 -> 0x0D).
 pub const COST_GRIDLINE_A: u32 = 0xFFFFFF0D;
@@ -677,7 +777,6 @@ pub const COST_PLOT_H: f32 = 236.;
 pub const COST_COLS_H: f32 = 210.;
 pub const COST_COL_GAP: f32 = 4.;
 pub const COST_BLOCK_MIN_H: f32 = 4.;
-pub const COST_BLOCK_RADIUS: f32 = 1.5;
 pub const COST_HALO_PAD: f32 = 3.;
 pub const COST_HALO_RADIUS: f32 = 6.;
 pub const COST_TIP_W: f32 = 256.;
@@ -715,6 +814,8 @@ pub const WAIT_KBD: u32 = 0x45403D;
 pub const WAIT_CODE: u32 = 0x191514;
 /// The code box's Copy button (`.full .cp`).
 pub const WAIT_COPY: u32 = 0x25201F;
+/// The Copy button under the pointer (`.wtsheet .full .cp:hover`).
+pub const WAIT_COPY_HOVER: u32 = 0x2C2726;
 /// Shell colours in the code box (`.s-fl`, `.s-st`, `.s-va`, `.s-cm`); a command word is
 /// [`CREAM`], a keyword [`ACCENT_TEXT`].
 pub const WAIT_FLAG: u32 = 0xA9BA9B;
@@ -1021,6 +1122,12 @@ pub const VIEWS_WIN_LABEL: u32 = 0xF1E3C8;
 pub const TYPE_VIEWS_WIN_LABEL: f32 = 13.;
 /// The tab leaves this much room on its right for the two buttons.
 pub const VIEWS_WIN_TAB_KEEP: f32 = 66.;
+/// A window lit after a jump to it (ux.html `.bflash`): a branch's fill, ring and body ring
+/// (brick 16 %, 30 %, 50 %), a View card's one patch (12 %).
+pub const FLASH_FILL: u32 = 0xB4473A29;
+pub const FLASH_RING: u32 = 0xB4473A4D;
+pub const FLASH_BODY_RING: u32 = 0xB4473A80;
+pub const FLASH_CARD: u32 = 0xB4473A1F;
 /// The flash when Add > View finds the window there (`bFlash`: brick 16% fill, 30% ring).
 pub const VIEWS_WIN_FLASH_FILL: u32 = 0xB4473A29;
 pub const VIEWS_WIN_FLASH_RING: u32 = 0xB4473A4D;

@@ -19,8 +19,11 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 40] = [
+pub const DEV: [&str; 41] = [
     "canvas-md",
+    // The look of a chat beside the UX page: your bubble, a reply, tool lines running / done /
+    // failed, stopped and failed turns, a question card.
+    "canvas-look",
     "splash",
     "canvas-turns",
     "canvas-plan",
@@ -237,6 +240,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-5" => canvas_5(),
         "canvas-md" => canvas_md(),
         "canvas-turns" => canvas_turns(),
+        "canvas-look" => canvas_look(),
         "canvas-cleared" => canvas_cleared(),
         "canvas-plan" => canvas_plan(),
         "canvas-progress" => canvas_progress(),
@@ -663,12 +667,12 @@ fn canvas_l3b() -> Scene {
                 options: vec![
                     PermOption {
                         key: "y".into(),
-                        label: "Allow once".into(),
+                        label: "allow once".into(),
                         primary: true,
                     },
                     PermOption {
                         key: "r".into(),
-                        label: "Deny and tell Claude why".into(),
+                        label: "deny and tell Claude why".into(),
                         primary: false,
                     },
                 ],
@@ -715,6 +719,71 @@ fn canvas_attempts(docked: bool) -> Scene {
                     )],
                     vec![],
                 ),
+            ];
+        }
+    }
+    scene
+}
+
+/// Dev fixture: the main chat of canvas-1 as the UX page's chat looks in its demos: your
+/// message, a reply, tool lines (done, running, failed), a stopped and a failed turn, and Claude
+/// asking a question.
+fn canvas_look() -> Scene {
+    let mut scene = canvas_1();
+    scene.links.clear();
+    let main = scene.selected;
+    let tool = |verb: &str, target: &str, stat: Option<&str>, index, state| {
+        Item::Tool(crate::canvas::scene::ToolRow {
+            verb: verb.into(),
+            target: target.into(),
+            stat: stat.map(Into::into),
+            time: None,
+            state,
+            index,
+            opens: false,
+            also: None,
+        })
+    };
+    use crate::canvas::scene::ToolState as T;
+    let opt = |key: &str, label: &str, primary| PermOption {
+        key: key.into(),
+        label: label.into(),
+        primary,
+    };
+    for w in scene.windows.iter_mut().filter(|w| Some(w.id) == main) {
+        w.scroll_end = true;
+        if let Body::Thread { items, .. } = &mut w.body {
+            *items = vec![
+                user("Where does the store keep a message's parent?"),
+                asst(
+                    vec![s(
+                        "Each message row has a parent_id; a branch is a second child of the same reply.",
+                    )],
+                    vec![],
+                ),
+                tool(
+                    "Read",
+                    "crates/clerse-daemon/src/store.rs",
+                    Some("14 lines"),
+                    0,
+                    T::Done,
+                ),
+                tool("$", "cargo test -p clerse-daemon", None, 1, T::Running),
+                tool("$", "cargo clippy", Some("exit 101"), 2, T::Failed),
+                Item::Stopped(Some("1s".into())),
+                Item::Failed("API overloaded (529)".into()),
+                Item::Permission(PermissionCard {
+                    title: "Which store should the branch test use?".into(),
+                    command: String::new(),
+                    seconds_left: 41,
+                    options: vec![
+                        opt("1", "The in-memory store", true),
+                        opt("2", "A temp file", false),
+                        opt("n", "decline", false),
+                    ],
+                    preview: vec![],
+                    preview_more: 0,
+                }),
             ];
         }
     }

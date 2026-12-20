@@ -8,9 +8,60 @@ use crate::hub::model::{Cell, Empty, WsRow, WsTable};
 use clerse_theme::Icon;
 use clerse_theme::components::{self as ui, ButtonKind, RowLook};
 use gpui::{
-    AnyElement, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    div,
+    AnyElement, Bounds, InteractiveElement, IntoElement, ParentElement, Pixels, ScrollHandle,
+    StatefulInteractiveElement, Styled, canvas, div, point, px,
 };
+use std::{cell::RefCell, rc::Rc};
+
+/// The room left beyond the cursor row when the list scrolls to it (menu.js `render`).
+const REVEAL_MARGIN: f32 = 12.;
+
+/// The canvas list's scroll, and the cursor row (its place and name) it last brought into view:
+/// the list moves when the cursor does, and otherwise stays where the wheel left it.
+#[derive(Clone, Default)]
+pub struct Follow {
+    pub scroll: ScrollHandle,
+    seen: Rc<RefCell<Option<(usize, String)>>>,
+}
+
+/// How far to move the list's offset (negative: further down) so a row spanning `row` sits inside
+/// `view`, with [`REVEAL_MARGIN`] to spare; 0 when it already does. Both are (top, bottom).
+fn reveal(row: (f32, f32), view: (f32, f32)) -> f32 {
+    if row.1 > view.1 {
+        view.1 - row.1 - REVEAL_MARGIN
+    } else if row.0 < view.0 {
+        view.0 - row.0 + REVEAL_MARGIN
+    } else {
+        0.
+    }
+}
+
+impl Follow {
+    /// Laid over the cursor row `(index, name)`: once it is where the list cannot show it, the
+    /// list scrolls there.
+    fn mark(&self, index: usize, name: &str) -> impl IntoElement {
+        let (me, key) = (self.clone(), (index, name.to_string()));
+        canvas(
+            move |row: Bounds<Pixels>, window, _| {
+                if me.seen.borrow().as_ref() == Some(&key) {
+                    return;
+                }
+                *me.seen.borrow_mut() = Some(key);
+                let view = me.scroll.bounds();
+                let edges = |b: Bounds<Pixels>| (f32::from(b.top()), f32::from(b.bottom()));
+                let by = reveal(edges(row), edges(view));
+                if by != 0. {
+                    let at = me.scroll.offset();
+                    me.scroll.set_offset(point(at.x, at.y + px(by)));
+                    window.on_next_frame(|window, _| window.refresh());
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full()
+    }
+}
 
 /// The row's look: the cursor (quiet while the sidebar has the keys), marked, cut.
 fn look(r: &WsRow, quiet: bool) -> RowLook {
@@ -120,7 +171,9 @@ pub fn ws_table(t: &WsTable, empty: Option<&Empty>, w: f32, tx: Option<&Tx>) -> 
                         div()
                             .w_full()
                             .flex_none()
+                            .relative()
                             .debug_selector(move || format!("ws-row-{index}"))
+                            .children(r.cursor.then(|| tx.follow.mark(index, &r.name)))
                             .child(hit.child(row)),
                     )
                 }
@@ -147,6 +200,13 @@ mod tests {
             cut: false,
             cursor,
         }
+    }
+
+    #[test]
+    fn a_row_past_either_edge_is_brought_in_with_room_to_spare() {
+        assert_eq!(reveal((100., 140.), (90., 600.)), 0.);
+        assert_eq!(reveal((590., 630.), (90., 600.)), -42.);
+        assert_eq!(reveal((50., 90.), (90., 600.)), 52.);
     }
 
     #[test]

@@ -227,7 +227,7 @@ pub fn fan_button_live(p: f32, closing: bool) -> Option<bool> {
 
 /// A round fan button, `scale` of its full size (the fly-out starts at .3), centred in a box of
 /// its full size. `live`: it takes clicks (a closing fan's buttons don't).
-pub fn round_button(b: RoundButton, scale: f32, live: bool) -> gpui::Stateful<Div> {
+pub fn round_button(b: RoundButton, scale: f32, live: bool, k: f32) -> gpui::Stateful<Div> {
     let s = FAN_BUTTON * scale;
     let badge = b.badge.map(|(count, hot)| {
         mono(9.5, if hot { CREAM } else { RADIAL_BADGE_TEXT })
@@ -264,8 +264,8 @@ pub fn round_button(b: RoundButton, scale: f32, live: bool) -> gpui::Stateful<Di
         .bg(color(fill))
         .shadow(vec![gpui::BoxShadow {
             color: color_a(FAN_BUTTON_SHADOW_A),
-            offset: point(px(0.), px(8.)),
-            blur_radius: px(16.),
+            offset: point(px(0.), px(8. * k)),
+            blur_radius: px(16. * k),
             spread_radius: px(0.),
         }])
         .flex()
@@ -297,6 +297,7 @@ pub fn arc_fan(
     edge_line: u32,
     closing: bool,
     key: impl Into<ElementId>,
+    k: f32,
 ) -> AnyElement {
     let n = buttons.len();
     let total = fan_duration_ms(n, closing);
@@ -320,7 +321,7 @@ pub fn arc_fan(
                         let scale = 0.3 + 0.7 * p;
                         let half = FAN_BUTTON * scale / 2.;
                         Some(
-                            round_button(b.clone(), scale, live)
+                            round_button(b.clone(), scale, live, k)
                                 .absolute()
                                 .left(u(c.x * p - half))
                                 .top(u(c.y * p - half))

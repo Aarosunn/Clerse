@@ -122,6 +122,17 @@ pub fn reply_actions_w() -> f32 {
 /// Retry, edit, copy. `id` makes the buttons' ids and selectors unique (one row per message);
 /// `copied`: the copy button shows the tick (the artifact's 1.2 s `done`).
 pub fn message_actions(id: impl Into<SharedString>, copied: bool, on: MsgActionHandler) -> Div {
+    message_actions_of(id, copied, &MsgAction::ALL, on)
+}
+
+/// [`message_actions`] with only `actions` (a branch's message of yours: copy and branch, UX
+/// page `showRa` for `.bb`).
+pub fn message_actions_of(
+    id: impl Into<SharedString>,
+    copied: bool,
+    actions: &[MsgAction],
+    on: MsgActionHandler,
+) -> Div {
     let id: SharedString = id.into();
     let button = |a: MsgAction| {
         let on = on.clone();
@@ -154,7 +165,7 @@ pub fn message_actions(id: impl Into<SharedString>, copied: bool, on: MsgActionH
     div()
         .flex()
         .gap(u(MSG_ACTION_GAP))
-        .children(MsgAction::ALL.map(button))
+        .children(actions.iter().map(|&a| button(a)))
 }
 
 /// Copy, hide, edit under an assistant reply (no branch button).
@@ -294,18 +305,31 @@ pub fn message_edit_form_mode(
                 on_end(end, w, cx)
             })
     };
+    let reply = mode == EditMode::ReplyEdit;
     let acts = div()
         .flex()
         .items_center()
+        .justify_end()
         .gap(u(8.))
         .mt(u(8.))
-        .child(
-            text(MSG_EDIT_NOTE_SIZE, MSG_ACTION_TEXT)
-                .flex_1()
-                .child(note),
-        )
+        .when(!reply, |d| {
+            d.child(
+                text(MSG_EDIT_NOTE_SIZE, MSG_ACTION_TEXT)
+                    .flex_1()
+                    .child(note),
+            )
+        })
         .child(button(EditEnd::Cancel))
         .child(button(EditEnd::Save));
+    // A reply is edited in place: the full message width, no box, no note (UX page
+    // `.cwin .rediting`, `editReply`).
+    if reply {
+        return div()
+            .debug_selector(|| "edit-form".to_string())
+            .w_full()
+            .child(editor)
+            .child(acts);
+    }
     div().w_full().flex().justify_end().child(
         div()
             .debug_selector(|| "edit-form".to_string())

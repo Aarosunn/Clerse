@@ -130,20 +130,6 @@ pub const SCROLL_FADE_MS: u64 = 1100;
 /// `cubic-bezier(.2, .8, .3, 1)` = [`ease_lift`]).
 pub const COMPOSER_GLIDE_MS: u64 = 420;
 
-/// A window lit after a jump to it (UX `bFlash`/`bFlashW`: a brick ring held to 35% of 1.3 s,
-/// then ease-out to nothing).
-pub const RING_FLASH_MS: u64 = 1300;
-pub const RING_FLASH_HOLD: f32 = 0.35;
-
-/// How strong the ring is `t` (0..1) into [`RING_FLASH_MS`].
-pub fn ring_flash(t: f32) -> f32 {
-    if t <= RING_FLASH_HOLD {
-        1.
-    } else {
-        1. - ease_css(((t - RING_FLASH_HOLD) / (1. - RING_FLASH_HOLD)).clamp(0., 1.))
-    }
-}
-
 /// The composer settling after a send (UX `sent`: 280 ms on `cubic-bezier(.2,.8,.3,1)` from 3 px
 /// low). The page also scales it to .994; a box this size shows no difference.
 pub const SEND_RECOIL_MS: u64 = 280;
@@ -721,19 +707,31 @@ pub fn drain<E: IntoElement + 'static>(
         .into_any_element()
 }
 
+/// How long a window stays lit after a jump to it (UX page `flashEl`: the class goes after
+/// 1400 ms; 900 ms for a View opened from a tool row).
+pub const FLASH_MS: u64 = 1400;
+pub const FLASH_TOOL_MS: u64 = 900;
+/// A branch window's flash (UX page `bFlash` / `bFlashW`): 1.3 s, held for the first 35 %,
+/// then gone on `ease-out`.
+pub const BRANCH_FLASH_MS: u64 = 1300;
+pub const BRANCH_FLASH_HOLD: f32 = 0.35;
+
+/// How strong a branch window's flash is `ms` after the jump.
+pub fn branch_flash(ms: f64) -> f32 {
+    let t = (ms / BRANCH_FLASH_MS as f64) as f32;
+    let fade = (t - BRANCH_FLASH_HOLD) / (1. - BRANCH_FLASH_HOLD);
+    1. - ease_hub_out(fade.clamp(0., 1.))
+}
+
+/// How strong a View card's flash is `ms` after the jump, with its class on for `hold_ms`: the
+/// page's `bFlashM` holds past that, so the card is lit and then goes out at once.
+pub fn card_flash(ms: f64, hold_ms: u64) -> f32 {
+    if ms < hold_ms as f64 { 1. } else { 0. }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// UX `bFlashW`: the ring holds to 35% of its time, then fades to nothing.
-    #[test]
-    fn the_jump_ring_holds_then_fades_out() {
-        assert_eq!(ring_flash(0.), 1.);
-        assert_eq!(ring_flash(RING_FLASH_HOLD), 1.);
-        let mid = ring_flash(0.6);
-        assert!(mid > 0. && mid < 1., "{mid}");
-        assert!(ring_flash(1.) < 0.001);
-    }
 
     /// C28 (artifact `wsplash`): the leaving splash stays opaque 120 ms, then fades over 350 ms
     /// with CSS `ease` (fast early: past halfway at a third of the fade).
@@ -961,5 +959,14 @@ mod tests {
         let (o, h) = wait_leave(200. / WAIT_LEAVE_MS as f32);
         assert!(o.abs() < 1e-5 && h > 0. && h < 1., "{o} {h}");
         assert_eq!(wait_leave(1.), (0., 0.));
+    }
+
+    #[test]
+    fn a_branch_flash_holds_a_third_then_eases_out_and_a_card_goes_out_at_once() {
+        assert_eq!((branch_flash(0.), branch_flash(455.)), (1., 1.));
+        let (a, b) = (branch_flash(700.), branch_flash(1000.));
+        assert!(a > b && b > 0. && a < 1., "{a} {b}");
+        assert_eq!(branch_flash(1300.), 0.);
+        assert_eq!((card_flash(899., 900), card_flash(900., 900)), (1., 0.));
     }
 }

@@ -143,6 +143,7 @@ impl RenderOnce for Choice {
                         text(TYPE_META, TEXT_HINT)
                             .mt(u(3.))
                             .line_height(gpui::relative(1.4))
+                            .whitespace_normal()
                             .child(what),
                     )
             });

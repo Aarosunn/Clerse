@@ -103,6 +103,9 @@ icons! {
     // Tool lines of a thread (owner's preview): the wrench before each, the ring that turns while one runs.
     Wrench => "wrench",
     LoaderCircle => "loader-circle",
+    // The turning quarter of a running tool's ring (UX page `.tspin`: the top border of a 9 px
+    // circle); its track is drawn under it.
+    SpinArc => "spin-arc",
     // Agent marks: filled, not stroked (licences in assets/icons/LICENSE). Tint with the text colour.
     AgentClaude => "agent-claude",
     AgentCodex => "agent-codex",

@@ -16,8 +16,8 @@ use clerse_theme::motion;
 use clerse_theme::tokens::*;
 use gpui::{
     AnyElement, App, AppContext, ClickEvent, Context, Entity, InteractiveElement, IntoElement,
-    MouseButton, MouseMoveEvent, ParentElement, Pixels, Point, Render, SharedString, Styled,
-    WeakEntity, Window, div,
+    MouseButton, MouseMoveEvent, ParentElement, Pixels, Point, Render, SharedString,
+    StatefulInteractiveElement, Styled, WeakEntity, Window, div,
 };
 use std::time::{Duration, Instant};
 
@@ -39,6 +39,8 @@ pub struct MenuView {
     side_on: (Option<SideItem>, Option<SideItem>),
     side_scroll: gpui::ScrollHandle,
     wait_scroll: gpui::ScrollHandle,
+    /// The canvas list's scroll and the cursor row it last brought into view.
+    follow: table::Follow,
     /// Counts collapse/expand toggles; `None` until the first, so a fresh menu does not animate.
     side_slide: Option<(u64, Instant)>,
     /// The sidebar the running slide started from: (collapsed, wide_anyway).
@@ -124,6 +126,8 @@ pub struct Tx {
     pub scroll: gpui::ScrollHandle,
     /// The Waiting list's scroll, for its thumb.
     pub wait_scroll: gpui::ScrollHandle,
+    /// The canvas list's scroll, which follows the cursor row.
+    pub follow: table::Follow,
     /// The sidebar was just collapsed or expanded: animate its width (the serial restarts it).
     pub slide: Option<u64>,
     /// The sidebar state the slide starts from: (collapsed, wide_anyway).
@@ -289,6 +293,7 @@ impl MenuView {
             side_on: (None, None),
             side_scroll: Default::default(),
             wait_scroll: Default::default(),
+            follow: Default::default(),
             side_slide: None,
             entered: None,
             bumped: Vec::new(),
@@ -702,10 +707,19 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
                         .min_w_0()
                         .child({
                             let pad = div().flex_1().min_h_0().px(u(28.)).pt(u(22.)).pb(u(21.));
-                            // Padding does not clip: the inner box ends where rows must cut.
-                            pad.child(div().size_full().overflow_hidden().child(main))
+                            // Padding does not clip: the inner box ends where rows must cut, and
+                            // scrolls when the list is taller (`.cm-inner`).
+                            pad.child(
+                                div()
+                                    .id("menu-main-scroll")
+                                    .debug_selector(|| "menu-main-scroll".into())
+                                    .track_scroll(&tx.follow.scroll)
+                                    .size_full()
+                                    .overflow_y_scroll()
+                                    .child(main),
+                            )
                         })
-                        .child(shell::status(&s.shell.status, m.main_w)),
+                        .child(shell::status(&s.shell.status, tx)),
                 )
                 .pr(u(16.)),
         )
@@ -799,6 +813,7 @@ impl Render for MenuView {
             hot: self.side_hot(),
             scroll: self.side_scroll.clone(),
             wait_scroll: self.wait_scroll.clone(),
+            follow: self.follow.clone(),
             slide: playing(self.side_slide),
             slide_from: self.slide_from,
             ink,
@@ -834,12 +849,14 @@ impl Render for MenuView {
             _ => None,
         };
         let overlay = self.scene.overlay.as_ref();
+        // A sheet alone over the canvas (no list behind it) leaves the canvas showing.
+        let bare = self.scene.screen.is_none() && self.scene.backdrop == Backdrop::Live;
         // Over a live screen the scrim takes the clicks aimed at the screen behind it; a click on
         // it closes the sheet.
         let scrim = overlay.map(|_| {
             if self.scene.backdrop == Backdrop::Live {
                 let dismiss = tx.clone();
-                let scrim = menu_scrim()
+                let scrim = menu_scrim(bare)
                     .occlude()
                     .on_mouse_down(MouseButton::Left, move |_, w, cx| {
                         dismiss.send(Click::Dismiss, w, cx)
@@ -852,11 +869,9 @@ impl Render for MenuView {
                     |s, t| s.opacity(t),
                 )
             } else {
-                menu_scrim().into_any_element()
+                menu_scrim(bare).into_any_element()
             }
         });
-        // A sheet alone over the canvas (no list behind it) leaves the canvas showing.
-        let bare = self.scene.screen.is_none() && self.scene.backdrop == Backdrop::Live;
         let root = div().size_full().relative();
         let root = if bare { root } else { root.bg(color(MENU_APP)) };
         root.on_mouse_move(

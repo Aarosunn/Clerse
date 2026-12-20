@@ -192,6 +192,10 @@ fn redraw(window: &Window, cx: &mut App) {
     cx.defer(move |cx| cx.notify(view));
 }
 
+/// Room above a row measured beside the list, more than any row's negative top margin (px at
+/// 1x).
+const MEASURE_ROOM: f32 = 100.;
+
 /// Lays `batch` out in a column as wide as the list's less `pad_x`, without drawing it, and puts
 /// the heights in `found`; then the window draws again to use them.
 fn measure_beside(
@@ -207,9 +211,12 @@ fn measure_beside(
                 gpui::AvailableSpace::Definite(w),
                 gpui::AvailableSpace::MinContent,
             );
+            // A row's margins count in its height; a padding above it takes up the negative
+            // ones (a hidden reply's line is pulled up into the gap above it).
+            let room = px(MEASURE_ROOM * basis.scale);
             for (key, el) in batch {
-                let mut row = div().w(w).flex().flex_col().child(el).into_any_element();
-                let h = row.layout_as_root(space, window, cx).height;
+                let mut row = (div().w(w).pt(room).flex().flex_col().child(el)).into_any_element();
+                let h = row.layout_as_root(space, window, cx).height - room;
                 found.borrow_mut().push((basis, key, h.into()));
             }
             redraw(window, cx);
@@ -230,24 +237,32 @@ impl ThreadWindow {
             return Pads {
                 left: 15.,
                 right: 44.,
-                top: 12.,
+                // Clear of the list's top band and fade (`ui::list_fade`).
+                top: LIST_BAND + 14.,
                 bottom: 12.,
             };
         }
-        // Full screen centres the text column (`expanded_column`).
-        let (left, right) = match self.expanded {
-            Some(r) => {
-                let e = expanded_column(r.w / self.win.scale);
-                (e.left, e.right)
-            }
-            None => (LIST_LEFT, LIST_RIGHT),
-        };
+        let c = self.reading(self.expanded.map(|r| r.w));
+        // UX page `.cwin-msgs`: 14 px under the 14 px band at the body's top (46 px while the
+        // floating plan card shows, so it never covers the first message), 30 px at the end.
+        let plan = matches!(&self.win.body, Body::Thread { items, .. }
+            if items.iter().any(|i| matches!(i, Item::Plan(_))));
         Pads {
-            left,
-            right,
-            top: 17.,
-            bottom: 4.,
+            left: c.left,
+            right: c.right,
+            top: LIST_BAND + if plan { PLAN_FLOAT_ROOM } else { 14. },
+            bottom: 30.,
         }
+    }
+
+    /// The selected window's reading column: its body's inner width (the window's, or full
+    /// screen's `expanded` one), at most 680 px (1000 in full screen).
+    pub(super) fn reading(&self, expanded: Option<f32>) -> ReadingColumn {
+        let (w, max) = match expanded {
+            Some(w) => (w, EXPANDED_TEXT_MAX),
+            None => (self.rect().w, READ_MAX),
+        };
+        reading_column(w / self.win.scale - 2. * WINDOW_BORDER, max)
     }
 
     /// The scroll container holding `children`, with the Body clamp probe outside it.
@@ -264,8 +279,8 @@ impl ThreadWindow {
             .gap(u(item_gap(big)))
             .pl(u(pads.left))
             .pr(u(pads.right))
-            .pt(u(pads.top))
-            .pb(u(pads.bottom));
+            // No bottom padding: the end mark's row holds the room under the last message.
+            .pt(u(pads.top));
         div()
             .relative()
             .child(probe(&self.anchors, Anchor::Body(id)))
@@ -350,9 +365,11 @@ impl ThreadWindow {
         rows.push(
             div()
                 .flex_none()
-                .size(u(TAIL_MARK))
-                .mb(u(TAIL_MARK_BELOW))
-                .child(self.tail_mark())
+                .w(u(TAIL_MARK))
+                // Its own height holds the room under it: a scroll container leaves its bottom
+                // padding and its last child's bottom margin out of what it scrolls.
+                .h(u(TAIL_MARK + TAIL_MARK_BELOW + pads.bottom))
+                .child(div().size(u(TAIL_MARK)).child(self.tail_mark()))
                 .into_any_element(),
         );
         list.basis = Some(basis);

@@ -33,7 +33,11 @@ impl Render for ThreadWindow {
         let fade = motion::dur(if staged { motion::STAGE_FADE_MS } else { 0 });
         let rest = self.rest_opacity();
         self.stage.head_for(rest, now, fade, motion::ease_css);
-        if t < 1. || self.stage.running(now) {
+        // A card's flash runs for as long as its class would; a branch's until it has faded.
+        if self.lit.is_some_and(|_| self.lit_strength(now) <= 0.) {
+            self.lit = None;
+        }
+        if t < 1. || self.stage.running(now) || self.lit.is_some() {
             window.request_animation_frame();
         }
         let (opacity, x, y) = entry.at(t);
@@ -75,23 +79,24 @@ impl ThreadWindow {
         }
     }
 
-    /// The jump ring's strength now (0: none), asking for frames while it fades.
-    fn ring_strength(&mut self, window: &mut Window) -> f32 {
-        let Some(at) = self.ring_at else {
-            return 0.;
-        };
-        let ms = motion::dur(motion::RING_FLASH_MS).as_secs_f64() * 1000.;
-        let t = if ms > 0. {
-            ((clerse_theme::components::now_ms() - at) / ms) as f32
-        } else {
-            1.
-        };
-        if t >= 1. {
-            self.ring_at = None;
-            return 0.;
+    /// Light the window after a jump to it; a jump while it is lit starts over.
+    pub(crate) fn light(&mut self, hold_ms: u64) {
+        self.lit = Some((clerse_theme::components::now_ms(), hold_ms));
+    }
+
+    /// How strongly the window is lit at `now`.
+    pub(crate) fn lit_strength(&self, now: f64) -> f32 {
+        match self.lit {
+            None => 0.,
+            Some((since, hold)) if self.win.kind == WinKind::Thread => {
+                if now - since < hold as f64 {
+                    motion::branch_flash(now - since)
+                } else {
+                    0.
+                }
+            }
+            Some((since, hold)) => motion::card_flash(now - since, hold),
         }
-        window.request_animation_frame();
-        motion::ring_flash(t)
     }
 
     pub(super) fn draw(
@@ -122,8 +127,8 @@ impl ThreadWindow {
         if self.step_reveals() {
             window.request_animation_frame();
         }
-        // A change played out before it shows (`hold`): draw every frame, and end it on time.
-        self.arm_hold(cx);
+        // A change played out before it shows (`hold`): draw every frame. Its end is timed from
+        // when it started (`arm_hold`, called by the workbench), not from here.
         if self.holding() {
             window.request_animation_frame();
         }
@@ -140,22 +145,12 @@ impl ThreadWindow {
             self.dropping = false;
         }
         let is_thread = self.win.kind == WinKind::Thread && !self.win.folded;
-        let ring = self.ring_strength(window);
         let outer = div()
             .id(("win", id as usize))
             .debug_selector(move || format!("win-{id}"))
             .size_full()
             .relative()
             .opacity(self.rest_opacity())
-            .when(ring > 0., |d| {
-                let a = (ring * 128.) as u32;
-                d.shadow(vec![gpui::BoxShadow {
-                    color: color_a((WINDOW_RING_FLASH << 8) | a),
-                    offset: gpui::point(gpui::px(0.), gpui::px(0.)),
-                    blur_radius: gpui::px(0.),
-                    spread_radius: u(WINDOW_RING_FLASH_SPREAD).to_pixels(window.rem_size()),
-                }])
-            })
             .when(is_thread, |d| {
                 d.on_drag_move::<gpui::ExternalPaths>(cx.listener(
                     |t, e: &gpui::DragMoveEvent<gpui::ExternalPaths>, _, cx| {
@@ -274,7 +269,17 @@ impl ThreadWindow {
         } else {
             WinEvent::Focus(id)
         };
-        let mut frame = ui::window_frame(self.selected, w.title.clone())
+        // A chat or branch tiled in its section shows a fixed word on its low tab, and no age,
+        // status or time: the section's tab names the chat (UX page `#win.insec .ctab::after`,
+        // `.bwin.insec .ctab::after`).
+        let tile_thread = self.tile && w.kind == WinKind::Thread;
+        let title: SharedString = match (tile_thread, w.chat) {
+            (true, true) => "Chat".into(),
+            (true, false) => "Branch".into(),
+            _ => w.title.clone().into(),
+        };
+        let mut frame = ui::window_frame(self.selected, title)
+            .lit(self.lit_strength(clerse_theme::components::now_ms()))
             .id(("frame", id as usize))
             .expanded(self.expanded.is_some())
             .tile(self.tile)
@@ -359,14 +364,20 @@ impl ThreadWindow {
         if let Some(tip) = &self.branch_from {
             frame = frame.branch_point(tip.clone(), self.emit_click(WinEvent::BranchPoint(id)));
         }
-        if let Some(m) = tab_meta(w) {
+        if let Some(m) = tab_meta(w).filter(|_| !tile_thread) {
             frame = frame.meta(m);
         }
-        if let Some(p) = pill(&w.status) {
-            frame = frame.pill(p);
+        match pill(&w.status) {
+            Some(Pill::Waiting) if tile_thread => frame = frame.waiting(true),
+            Some(p) if !tile_thread => frame = frame.pill(p),
+            _ => {}
         }
-        if let Some(t) = &w.turn_time {
+        if let Some(t) = w.turn_time.as_ref().filter(|_| !tile_thread) {
             frame = frame.time(t.clone());
+        }
+        // A branch's body is a touch browner than its chat's (UX page: inline `#221D1C`).
+        if w.kind == WinKind::Thread {
+            frame = frame.fill(self.fill());
         }
         let body = if w.kind == WinKind::Thread {
             body
