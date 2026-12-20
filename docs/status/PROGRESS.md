@@ -393,3 +393,35 @@ Plan `docs/plans/overnight-run.md`; state log `docs/status/overnight-run-state.m
   edge; integrated-GPU default unverified on a real display; frame-time target missed. Not checked: a real display, a
   human session, sessions longer than an hour, 41 rows that cannot be driven headless; the contact sheet was not
   regenerated after the afternoon's fixes; the last fake row pass has 7 failing rows (S4, S31, V7: Esc does not restore a Hub / Settings / Views screen, app or step not settled; C15, C16, C37, S2, S24: step or session-order issues), 156 pass.
+
+## Owner fix round after the first hand test (2026-12-20)
+The owner ran the release app on a real display for ten minutes and found the look and motion were not the UX page's
+(no pinch zoom, content too large in a small window, stepped zoom, grey placeholder bars, janky streaming, missing
+working animation, different context and model popups, no sideways scroll in a View, stray texts). Headless tests had
+not seen any of it. Rule for the round: `artifact/ux.html` is the reference; no new features. Details and the table
+"what you reported / what happened": `docs/status/overnight-run-report.md` (top section); log:
+`docs/status/overnight-run-state.md`.
+- **What changed:** pinch and ctrl + wheel zoom (gpui 0.2.2 copied to `vendor/gpui` with pinch gestures added; list of
+  changes in `vendor/gpui/CLERSE.md`); a chat's section fits the window on open and resize; continuous zoom at the page's
+  timings; placeholder bodies removed (ADR 0022); paced streaming reveal with fade; the page's working mark; message cursor
+  bar only on `j` / `k`; context panel and model picker ported; model display names + effort; sideways scroll in a file
+  View; splash until the first project list; about 40 of 46 audited motion differences; 75 audited look differences by
+  screen (Hub, Settings, Views, tools panel, side chat, composer, canvas chrome, chat and branch windows, collapsed tools as
+  inline wrenches); about 30 page tooltips; Hub list and Settings pages scroll.
+- **How verified:** each lane: fmt, clippy, nextest before merge; close-up pairs of the app beside the page with measured
+  boxes (`target-port-run/run3/shots/{look-c,look-c2,verify1}/`); final `main`: full workspace suite all green (1757
+  tests, doc tests, `scripts/e2e-fake.sh` every stage); row pass 161 PASS / 2 FAIL / 41 not automatable; perf on a true
+  release build: UI 45-61 MB, start-up 141-216 ms (the round cost about 2 MB). Cost and Usage numbers proven exact from the
+  CLI to the screen by `scripts/real-cost.py` (5 real turns, $0.13).
+- **New tooling:** `scripts/observe.sh` (owner-run recorder of frame times, memory and marked shots on the real display),
+  `scripts/real-cost.py`, fixtures `canvas-look`, `canvas-look-full`, `hub-list-keys`; `docs/status/hand-test.md`;
+  `docs/status/app-only-text.md` (+ `-hub.md`): every text the app shows that the page does not, for the owner to strike.
+- **Lessons:** headless pictures hid real-display problems, and "matches the page" claims from code reading were wrong:
+  look work needs measured side-by-side pictures. Parallel look lanes collide in shared files (theme `motion.rs`,
+  `chat/window/*`): split by crate area, at most two wide, or expect a merge round per lane. Tests that assert right
+  after an animation need a test clock, not sleeps.
+- **Open (owner):** the 12 decisions in the report (reply font, icon column, status line and other app-only texts, Hub
+  size at scale 1.5, vendored gpui, mark colour, question card extras, full path on the edit card, bare-canvas scroll,
+  composer in unselected windows, branch delete button, italic mono). A lone new chat is drawn as a tile where the page
+  draws a free window. Not done: attachment chips with thumbnails; scale in entry animations. Nothing was checked on a
+  real display: the hand-test list is the next step.
