@@ -76,6 +76,42 @@ impl Workbench {
             },
             cam,
         );
+        // Ctrl + wheel and a touchpad pinch zoom anywhere on the canvas, windows included: caught
+        // in the capture phase, before a window body scrolls or stops the event.
+        let zoom_capture = {
+            let this = cx.entity().downgrade();
+            gpui::canvas(
+                |_, _, _| {},
+                move |_, _, window, _| {
+                    let inside = move |p: Point<Pixels>| {
+                        let (x, y) = (f32::from(p.x), f32::from(p.y));
+                        c.x <= x && x < c.x + c.w && c.y <= y && y < c.y + c.h
+                    };
+                    let wheel = this.clone();
+                    window.on_mouse_event(move |e: &ScrollWheelEvent, phase, _, cx| {
+                        if phase != gpui::DispatchPhase::Capture || !inside(e.position) {
+                            return;
+                        }
+                        let zoomed = wheel.update(cx, |t, cx| t.wheel_zoom(e, cx));
+                        if zoomed.unwrap_or(false) {
+                            cx.stop_propagation();
+                        }
+                    });
+                    let pinch = this.clone();
+                    window.on_mouse_event(move |e: &gpui::PinchEvent, phase, _, cx| {
+                        if phase != gpui::DispatchPhase::Capture || !inside(e.position) {
+                            return;
+                        }
+                        let zoomed = pinch.update(cx, |t, cx| t.pinch_zoom(e, cx));
+                        if zoomed.unwrap_or(false) {
+                            cx.stop_propagation();
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .size_0()
+        };
         let this = cx.entity().downgrade();
         let on_bar = move |a: BarAction, window: &mut Window, cx: &mut App| {
             this.update(cx, |t, cx| match a {
@@ -98,6 +134,7 @@ impl Workbench {
                 cam.zoom,
             )
             .on_canvas(world)
+            .on_canvas(zoom_capture)
             .on_canvas(self.side_layer(c, &rects, window, cx))
             .overlay({
                 let rail = ui::rail((self.scene.inbox > 0).then_some(self.scene.inbox))
