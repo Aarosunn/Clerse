@@ -552,7 +552,7 @@ fn a_view_drags_from_the_free_end_of_its_head(cx: &mut TestAppContext) {
     let id = crate::viewer::view_win(1);
     stand_free(&wb, cx, id, 1100., 124.);
     let before = rect_of(&wb, cx, id);
-    let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+    let zoom = wb.read_with(cx, |t, _| t.drawn_camera().zoom);
     let head = head_of(cx, id);
     let win = cx
         .debug_bounds(Box::leak(format!("win-{id}").into_boxed_str()))

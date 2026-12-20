@@ -582,17 +582,20 @@ fn cards(b: &Body) -> usize {
     }
 }
 
-/// The last item is still being written (the mockup's Per-tool window starts mid-scroll because
-/// of this: the view follows the tail like a terminal).
+/// A reply in the thread is still being written (the mockup's Per-tool window starts mid-scroll
+/// because of this: the view follows the tail like a terminal). Any piece of it, not only the
+/// last item: while a tool runs after its first words, the tool row is last.
 fn streaming(b: &Body) -> bool {
     match b {
-        Body::Thread { items, .. } => matches!(
-            items.last(),
-            Some(Item::Assistant {
-                streaming: true,
-                ..
-            })
-        ),
+        Body::Thread { items, .. } => items.iter().rev().any(|it| {
+            matches!(
+                it,
+                Item::Assistant {
+                    streaming: true,
+                    ..
+                }
+            )
+        }),
         Body::Summary { streaming, .. } => *streaming,
         _ => false,
     }

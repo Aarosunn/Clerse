@@ -87,7 +87,7 @@ impl Workbench {
         at: Point<Pixels>,
         cx: &App,
     ) -> bool {
-        let pad = px(8. * self.camera.zoom);
+        let pad = px(8. * self.drawn_camera().zoom);
         input.read(cx).bounds.dilate(pad).contains(&at)
     }
 

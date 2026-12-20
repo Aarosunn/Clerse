@@ -9,6 +9,8 @@
 //! `FAKE_CLAUDE_ASIDE_FIXTURE` (ndjson used instead when argv has `--permission-prompts`: a btw).
 //! `FAKE_CLAUDE_ASIDE_RESUMED_FIXTURE` (a btw's fixture when argv also has `--resume`: a resume miss).
 //! `FAKE_CLAUDE_NO_READ` (set: never read stdin, just sleep: a process that stalls its writer).
+//! `FAKE_CLAUDE_HOLD` (set: a fixture that ends without `result` keeps the process up until stdin
+//! closes, as a CLI still thinking; unset, it exits 2 like a crashed one).
 //! `FAKE_CLAUDE_IDLE_FIXTURE` (ndjson written once, 400 ms after the first context answer, with no
 //! user message pending: output of an idle process, e.g. `bg_idle.ndjson`).
 //! Protocol: read the prompt line, replay the fixture; after each `control_request` block until
@@ -162,6 +164,9 @@ fn main() {
                 }
                 _ => {}
             }
+        }
+        if std::env::var_os("FAKE_CLAUDE_HOLD").is_some() {
+            while next_stdin().is_some() {}
         }
         // Fixture without a result line: exit like a crashed CLI would.
         eprintln!("fake-claude: fixture ended without a result");

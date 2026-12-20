@@ -38,7 +38,7 @@ impl Workbench {
             return;
         };
         self.win_drag = Some((id, to));
-        let d = (to - from) / self.camera.zoom;
+        let d = (to - from) / self.drawn_camera().zoom;
         let Some(r) = self
             .scene
             .windows

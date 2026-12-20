@@ -85,6 +85,10 @@ q() {
   printf '{"id":1,"method":"%s","params":%s}\n' "$1" "$2" |
     socat -t2 - "UNIX-CONNECT:$CLERSE_SOCKET" | jq -c 'select(.id == 1) | .result' | head -1
 }
+# The saved zoom is the exact one; the canvas is drawn, and the pointer's moves are taken, at the nearest
+# 5 % step up to 100 % and 10 % step above (`quantize_zoom` in crates/clerse-ui/src/canvas/paint.rs).
+# `.camera.zoom | drawn` in a jq program that starts with $jq_drawn is the zoom a move in px is divided by.
+jq_drawn='def drawn: (if . <= 1 then 20 else 10 end) as $n | (. * $n | round) / $n;'
 daemon_pid=
 start_daemon() {
   "$bin_dir/clerse-daemon" >>"$work/daemon.log" 2>&1 &
@@ -287,9 +291,9 @@ shot forked                                       # the chat and its branch: two
 # chat is 860 canvas px wide on this output.
 section_now() { q canvas.get '{"project_id":1}' | jq -c --argjson r "$chat0" '[.sections[]? | select(.root == $r)][0]'; }
 section_is_saved() { [ "$(section_now)" = "$section_saved" ]; }
-chat_w_is() { # chat_w_is WIDTH_AT_ZOOM_1 PX_MOVED: the chat's column is WIDTH less PX over the zoom
+chat_w_is() { # chat_w_is WIDTH_AT_ZOOM_1 PX_MOVED: the chat's column is WIDTH less PX over the drawn zoom
   q canvas.get '{"project_id":1}' | jq -e --argjson r "$chat0" --argjson b "$branch0" --argjson w "$1" --argjson dx "$2" \
-    '.camera.zoom as $z | [.sections[]? | select(.root == $r)][0]
+    "$jq_drawn"'(.camera.zoom | drawn) as $z | [.sections[]? | select(.root == $r)][0]
       | . != null and .tree == {"leaf": {"branch": $b}} and (.chat_w - ($w - $dx / $z) | fabs) <= 1' >/dev/null
 }
 pointer_hover 823 500
@@ -438,7 +442,25 @@ undo_until() {
   done
   return 1
 }
-grab() { pointer_hover "$1" "$2"; sleep 0.3; pointer_down; }
+# spot X Y: sets spot_x / spot_y to where X Y is on the screen now. The spots of the section steps below were
+# measured with the canvas at the exact zoom the camera fits (46 %); it is drawn at the nearest zoom step (45 %)
+# about the canvas's centre, 823,500 in this output, so each spot lies that much nearer the centre.
+spot() {
+  read -r spot_x spot_y < <(q canvas.get '{"project_id":1}' | jq -r --argjson x "$1" --argjson y "$2" \
+    "$jq_drawn"'((.camera.zoom | drawn) / .camera.zoom) as $k
+      | "\(823 + ($x - 823) * $k | round) \(500 + ($y - 500) * $k | round)"')
+}
+click_spot() { spot "$1" "$2" && pointer_click "$spot_x" "$spot_y"; }
+hover_spot() { spot "$1" "$2" && pointer_hover "$spot_x" "$spot_y"; }
+# grab X Y [MOVED]: press at the spot X Y (MOVED px right of it: where an earlier drag let go of it).
+# drag_to X Y then glides there by exactly the px between the two, whatever the spot came to.
+grab() {
+  spot "$1" "$2" || return
+  local moved=${3:-0}
+  grab_dx=$((spot_x - $1)) grab_dy=$((spot_y - $2))
+  pointer_hover $((spot_x + moved)) "$spot_y"; sleep 0.3; pointer_down
+}
+drag_to() { pointer_glide $(($1 + grab_dx)) $(($2 + grab_dy)); }
 # gesture_until CHECK GESTURE: run GESTURE (a function taking the attempt number) until CHECK holds on the
 # saved state. A press is sometimes not delivered to the client at all (seen after a `keys` run; the UI shows
 # no sign of it, not even the select), which leaves the state as it was, so the gesture is run again, up to
@@ -464,11 +486,11 @@ section_0=$(section_now)
 # share again; `u` takes the drags back one by one, exactly.
 share_is() { jq -en --argjson s "$(inner_share)" "$1" >/dev/null; }
 gutter_right() { # the gutter between "second" and "why", +60 px
-  grab 906 500; pointer_glide 936 500; pointer_glide 966 500
+  grab 906 500; drag_to 936 500; drag_to 966 500
   sleep 0.5; [ "$1" = 1 ] && shot gutter-held
   pointer_up; settle
 }
-gutter_left() { grab 966 500; pointer_glide 936 500; pointer_glide 906 500; pointer_up; settle; }   # -60 px
+gutter_left() { grab 906 500 60; drag_to 936 500; drag_to 906 500; pointer_up; settle; }   # -60 px
 leaves_are_row() { [ "$(leaves)" = "$tile_row" ]; }
 gesture_until leaves_are_row gutter_right ||
   fail "gutter: dragging right did not save the four tiles in a row; layout: $(section_now)"
@@ -489,7 +511,7 @@ settle
 # A branch tile by its head to another side of a tile (C34, `tMove`): "why" dropped on the left edge of
 # "second" takes the place left of it; one canvas.set, one undo step.
 tile_drag() { # "why"'s free head to the left edge of "second"
-  grab 1100 296; pointer_glide 800 400; pointer_glide 470 450
+  grab 1100 296; drag_to 800 400; drag_to 470 450
   sleep 0.8; [ "$1" = 1 ] && shot tile-held     # "why" dims in place, a see-through box where it would land
   pointer_up; settle
 }
@@ -502,7 +524,7 @@ settle
 
 # The main chat by its tab to the other end of the row (C35): dropped past the section's middle it flips.
 chat_drag() { # the chat's tab (its name, not the free head), past the section's middle
-  grab 130 296; pointer_glide 600 400; pointer_glide 1100 450
+  grab 130 296; drag_to 600 400; drag_to 1100 450
   sleep 0.8; [ "$1" = 1 ] && shot chat-held     # the chat dims in place, the box at the right end
   pointer_up; settle
 }
@@ -515,14 +537,14 @@ undo_until section_is "$section_1" || fail "chat drag undo: u did not put the ch
 settle
 
 # The whole section by its title (C21): the saved x / y move by the pointer's move over the zoom, one undo step.
-section_moved_by() { # section_moved_by DX DY: from $section_1, by screen px at the camera's zoom
+section_moved_by() { # section_moved_by DX DY: from $section_1, by screen px at the drawn zoom
   q canvas.get '{"project_id":1}' | jq -e --argjson from "$section_1" --argjson dx "$1" --argjson dy "$2" \
-    --argjson r "$chat0" '.camera.zoom as $z | [.sections[] | select(.root == $r)][0]
+    --argjson r "$chat0" "$jq_drawn"'(.camera.zoom | drawn) as $z | [.sections[] | select(.root == $r)][0]
       | ((.x - $from.x) * $z - $dx | fabs) <= 1 and ((.y - $from.y) * $z - $dy | fabs) <= 1
         and .w == $from.w and .h == $from.h and .tree == $from.tree' >/dev/null
 }
 section_drag() { # the section's title tab, +100, +100 px
-  grab 125 277; pointer_glide 175 327; pointer_glide 225 377
+  grab 125 277; drag_to 175 327; drag_to 225 377
   sleep 0.8; [ "$1" = 1 ] && shot section-held  # the whole section follows the held title
   pointer_up; settle
 }
@@ -536,7 +558,7 @@ settle
 # Fold (C23 `foldSect`): the section's `-` folds the box to its tab, saved (`folded`); the tab's `+` opens it
 # again; neither sends anything but one canvas.set each, and the layout is otherwise untouched.
 folded_is() { [ "$(section_now | jq .folded)" = "$1" ]; }
-fold_click() { pointer_click 1529 277; settle; }  # the section's `-`, right end of its tab row; the same spot opens it
+fold_click() { click_spot 1529 277; settle; }  # the section's `-`, right end of its tab row; the same spot opens it
 is_folded() { folded_is true; }
 is_open() { folded_is false; }
 gesture_until is_folded fold_click || fail "fold: the section's - did not fold it (button no longer at 1529,277?); layout: $(section_now)"
@@ -555,7 +577,7 @@ shot section-unfolded                             # the four tiles again
 docked_is() { q node.list '{"project_id":1}' | jq -e --argjson b "$branch0" ".[] | select(.id == \$b) | (.content.docked // false) == $1" >/dev/null; }
 is_docked() { docked_is true; }
 is_undocked() { docked_is false; }
-dock_click() { pointer_click 934 297; settle; }   # the head's `-`, left of its arrows
+dock_click() { click_spot 934 297; settle; }   # the head's `-`, left of its arrows
 gesture_until is_docked dock_click || fail "dock: the branch's - did not dock it onto its message (button no longer at 934,297?); node: $(q node.list '{"project_id":1}' | jq -c --argjson b "$branch0" '.[] | select(.id == $b) | .content')"
 sleep 1; settle
 shot docked                                       # the branch is not a tile any more; its message carries the switcher
@@ -587,8 +609,8 @@ switch_to_chat2() {
 }
 # The selected window's head is brick red: chat 2's, at 300,573, once the camera has followed to it.
 chat2_selected() {
-  capture "$work/sel.png" &&
-    [ "$(magick "$work/sel.png" -format '%[fx:p{300,573}.r > 0.4 ? 1 : 0]' info:)" = 1 ]
+  spot 300 573 && capture "$work/sel.png" &&
+    [ "$(magick "$work/sel.png" -format "%[fx:p{$spot_x,$spot_y}.r > 0.4 ? 1 : 0]" info:)" = 1 ]
 }
 gesture_until chat2_selected switch_to_chat2 || fail "push: the chat switcher did not select chat 2 (title at 820,42, its row at 680,114?)"
 until_ok 10 canvas_still || fail "push: the camera never settled on chat 2"
@@ -596,7 +618,7 @@ shot push-before                                  # chat 2's section below chat 
 push_from=$(sections_now)
 [ "$(jq length <<<"$push_from")" = 1 ] || fail "push: only chat 1's section should be saved before the drop; got $push_from"
 push_drag() { # chat 2's section title, +700, -220 px, onto chat 1's section
-  grab 128 553; pointer_glide 400 440; pointer_glide 828 333
+  grab 128 553; drag_to 400 440; drag_to 828 333
   sleep 0.8; [ "$1" = 1 ] && shot push-held     # chat 2 follows the held title over chat 1's section
   pointer_up; settle
 }
@@ -609,7 +631,7 @@ disjoint_after_push() {
 }
 gesture_until disjoint_after_push push_drag ||
   fail "push: dropping chat 2 onto chat 1 did not save chat 2 and push chat 1 clear; was $push_from, now $(sections_now)"
-chat2_x_is() { q canvas.get '{"project_id":1}' | jq -e --argjson c "$chat2_id" --argjson x "$1" '.camera.zoom as $z
+chat2_x_is() { q canvas.get '{"project_id":1}' | jq -e --argjson c "$chat2_id" --argjson x "$1" "$jq_drawn"'(.camera.zoom | drawn) as $z
   | [.sections[] | select(.root == $c)][0].x | (. - ($x + 700 / $z) | fabs) <= 1' >/dev/null; }
 chat1_x=$(jq '.[0].x' <<<"$push_from")
 chat2_x_is "$chat1_x" || fail "push: chat 2 is not 700 px right of its row start where it was dropped; now $(sections_now)"
@@ -631,11 +653,11 @@ settle
 # them, and once the camera's glide back has landed the canvas equals the capture before the first click
 # (the pointer rests on chat 2's arrows for both captures).
 push_done=$(sections_now)
-pointer_hover 485 574                             # chat 2's arrows (head right, after the mode pill)
+hover_spot 485 574                             # chat 2's arrows (head right, after the mode pill)
 until_ok 10 chat2_selected || fail "expand: chat 2 is not on screen with its head selected before the click"
 sleep 0.5
 capture "$work/exp-before.png"
-pointer_click 485 574
+click_spot 485 574
 settle
 until_ok 10 canvas_still || fail "expand: the canvas never settled after the click on chat 2's arrows"
 shot expanded                                     # chat 2 full screen; nothing else
@@ -646,7 +668,7 @@ capture "$work/exp-on.png"
 # (no - or x), so 1543 is the pill's right end, whose click cycles the mode.
 pointer_click 1563 80                             # the expanded window's arrows
 settle
-pointer_hover 485 574
+hover_spot 485 574
 # Chat 2's box only (the other sections carry "n min ago" labels that tick over during the run), with the
 # composer's status line (it names the last action) and the head's buttons (the arrows' hover look is
 # drawn only once a frame follows the pointer) painted over.
@@ -663,7 +685,7 @@ until_ok 5 sections_are "$push_done" ||
   fail "expand: the layout changed (a click sent canvas.set?); was $push_done, now $(sections_now)"
 # The steps below work in chat 2 at the size of a full screen (80 %: text and buttons are drawn at their
 # real size, where the 46 % overview of the sections draws chats as outlines).
-pointer_click 485 574
+click_spot 485 574
 settle
 until_ok 10 canvas_still || fail "expand: the canvas never settled after the second click on chat 2's arrows"
 # `/clear` (C21u, ADR 0015): in chat 2 (selected, back from full screen) a message, then `/clear` +

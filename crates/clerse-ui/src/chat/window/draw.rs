@@ -33,6 +33,11 @@ impl ThreadWindow {
         };
         self.keys_of = Some((self.win.clone(), self.nodes.clone()));
         self.hover.retain(&self.keys);
+        if self.keys.is_empty()
+            && let Some(s) = &mut self.settled
+        {
+            s.clear();
+        }
     }
 
     /// How strongly the window is drawn: faint outside the focus stage's window, half while its

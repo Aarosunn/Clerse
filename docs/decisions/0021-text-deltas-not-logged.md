@@ -11,3 +11,5 @@ What a replay loses: nothing durable. The whole text is in the node (or aside) r
 end of each text block, on tool calls, when the turn ends and on a clean shutdown; the
 `node_updated` event logs it too. A daemon crash mid-block loses that block's text from the row,
 as it did before for every read of the node (`Store::append_live_text`).
+A running aside has no in-memory overlay: `aside.get` / `aside.list` show its text as of the
+last save (block end or tool call); its deltas carry the rest.

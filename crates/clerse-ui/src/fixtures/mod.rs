@@ -448,7 +448,7 @@ fn canvas_md() -> Scene {
             *items = vec![
                 Item::user(markdown::parse(MD_ASK, false)),
                 Item::Assistant {
-                    blocks: markdown::parse(MD_REPLY, false),
+                    blocks: markdown::parse(MD_REPLY, false).into(),
                     attachments: vec![],
                     streaming: false,
                 },
@@ -611,23 +611,26 @@ fn canvas_l3b() -> Scene {
                 blocks: crate::markdown::parse(
                     "Check why the permission timeout test flaked.",
                     false,
-                ),
+                )
+                .into(),
                 attempts: None,
             },
             Item::Assistant {
-                blocks: crate::markdown::parse("This reply is collapsed to a 2 px line.", false),
+                blocks: crate::markdown::parse("This reply is collapsed to a 2 px line.", false)
+                    .into(),
                 attachments: vec![],
                 streaming: false,
             },
             Item::User {
-                blocks: crate::markdown::parse("Summarize the fix in one sentence.", false),
+                blocks: crate::markdown::parse("Summarize the fix in one sentence.", false).into(),
                 attempts: None,
             },
             Item::Assistant {
                 blocks: crate::markdown::parse(
                     "Pin the fake clock before spawning the timeout task so the 10 s countdown is deterministic.",
                     false,
-                ),
+                )
+                .into(),
                 attachments: vec![],
                 streaming: false,
             },
@@ -692,7 +695,8 @@ fn canvas_attempts(docked: bool) -> Scene {
                     vec![],
                 ),
                 Item::User {
-                    blocks: paragraph(vec![s("Should Bash get a different timeout from Edit?")]),
+                    blocks: paragraph(vec![s("Should Bash get a different timeout from Edit?")])
+                        .into(),
                     attempts: Some(clerse_theme::components::Attempts {
                         index: 1,
                         count: 3,

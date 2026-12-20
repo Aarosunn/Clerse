@@ -472,18 +472,80 @@ pub enum DiffKind {
     Gap,
 }
 
+/// Shared parsed Markdown blocks: O(1) clone across `PARSED` -> `Scene` -> `ThreadWindow` ->
+/// `ui::markdown_arc`, and O(1) equality short-circuit when two frames share the same parse.
+#[derive(Debug, Clone)]
+pub struct Blocks(pub std::sync::Arc<[Block]>);
+
+impl Default for Blocks {
+    fn default() -> Self {
+        Self(std::sync::Arc::from([]))
+    }
+}
+
+impl Blocks {
+    pub fn as_arc(&self) -> std::sync::Arc<[Block]> {
+        std::sync::Arc::clone(&self.0)
+    }
+}
+
+impl std::ops::Deref for Blocks {
+    type Target = [Block];
+    fn deref(&self) -> &[Block] {
+        &self.0
+    }
+}
+
+impl PartialEq for Blocks {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0) || *self.0 == *other.0
+    }
+}
+
+impl Eq for Blocks {}
+
+impl PartialEq<[Block]> for Blocks {
+    fn eq(&self, other: &[Block]) -> bool {
+        &*self.0 == other
+    }
+}
+
+impl<const N: usize> PartialEq<[Block; N]> for Blocks {
+    fn eq(&self, other: &[Block; N]) -> bool {
+        &*self.0 == other.as_slice()
+    }
+}
+
+impl PartialEq<Vec<Block>> for Blocks {
+    fn eq(&self, other: &Vec<Block>) -> bool {
+        &*self.0 == other.as_slice()
+    }
+}
+
+impl From<Vec<Block>> for Blocks {
+    fn from(v: Vec<Block>) -> Self {
+        Self(std::sync::Arc::from(v))
+    }
+}
+
+impl From<std::sync::Arc<[Block]>> for Blocks {
+    fn from(a: std::sync::Arc<[Block]>) -> Self {
+        Self(a)
+    }
+}
+
 /// One entry in a thread.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Item {
     /// A message from the user. `attempts`: the `‹ n/N ›` pill under it when the message was
     /// retried or edited (ADR 0016; this is the shown attempt), `None` for a single attempt.
     User {
-        blocks: Vec<Block>,
+        blocks: Blocks,
         attempts: Option<clerse_theme::components::Attempts>,
     },
     /// A reply from Claude, with margin icons for its attachments.
     Assistant {
-        blocks: Vec<Block>,
+        blocks: Blocks,
         attachments: Vec<Attachment>,
         /// Text cursor shown at the end (still writing).
         streaming: bool,
@@ -509,9 +571,9 @@ pub enum Item {
 
 impl Item {
     /// A message of the user's with one attempt (no pill).
-    pub fn user(blocks: Vec<Block>) -> Item {
+    pub fn user(blocks: impl Into<Blocks>) -> Item {
         Item::User {
-            blocks,
+            blocks: blocks.into(),
             attempts: None,
         }
     }

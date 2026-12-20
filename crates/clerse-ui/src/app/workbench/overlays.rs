@@ -58,6 +58,7 @@ impl Workbench {
             })
         };
         let views = self.views_parts(cx);
+        let cam = self.drawn_camera();
         let world = canvas(
             World {
                 scene: &self.scene,
@@ -73,7 +74,7 @@ impl Workbench {
                 on_section,
                 views,
             },
-            self.camera,
+            cam,
         );
         let this = cx.entity().downgrade();
         let on_bar = move |a: BarAction, window: &mut Window, cx: &mut App| {
@@ -91,10 +92,10 @@ impl Workbench {
         let mut frame = ui::frame((c.x, c.y, c.w, c.h), chrome::notches(c, pop))
             .frame_grid(
                 (
-                    self.camera.pan.x + crate::canvas::paint::GRID_PHASE.0 * self.camera.zoom,
-                    self.camera.pan.y + crate::canvas::paint::GRID_PHASE.1 * self.camera.zoom,
+                    cam.pan.x + crate::canvas::paint::GRID_PHASE.0 * cam.zoom,
+                    cam.pan.y + crate::canvas::paint::GRID_PHASE.1 * cam.zoom,
                 ),
-                self.camera.zoom,
+                cam.zoom,
             )
             .on_canvas(world)
             .on_canvas(self.side_layer(c, &rects, window, cx))
@@ -172,7 +173,7 @@ impl Workbench {
                 }),
                 frozen: self.map_drag,
             };
-            for e in chrome::minimap(&self.scene, &rects, self.camera, c, pop, Some(on)) {
+            for e in chrome::minimap(&self.scene, &rects, cam, c, pop, Some(on)) {
                 frame = frame.overlay(e);
             }
         }

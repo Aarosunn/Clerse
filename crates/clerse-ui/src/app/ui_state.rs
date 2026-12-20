@@ -212,6 +212,13 @@ impl Controls {
         ATTACH_ROWS.get(i).copied()
     }
 
+    /// Drop per-window choices for windows that no longer exist.
+    pub fn retain(&mut self, mut keep: impl FnMut(WinId) -> bool) {
+        self.model.retain(|&w, _| keep(w));
+        self.effort.retain(|&w, _| keep(w));
+        self.cache_reset.retain(|&w| keep(w));
+    }
+
     /// Mark or clear the cache-reset cue for `win` (M63).
     pub fn set_cache_reset(&mut self, win: WinId, on: bool) {
         if on {
@@ -586,5 +593,21 @@ mod tests {
         assert_eq!(c.composer(5, "x").menu, None);
         c.apply(c.hit(Hit::Dismiss, 4, ""));
         assert_eq!(c.open, None);
+    }
+
+    #[test]
+    fn retain_drops_closed_or_deleted_windows() {
+        let mut c = Controls::default();
+        c.apply(UiAction::Toggle(Menu::Model, 1, 0));
+        c.apply(UiAction::Pick(0));
+        c.apply(UiAction::Toggle(Menu::Model, 2, 0));
+        c.apply(UiAction::Pick(1));
+        c.set_cache_reset(1, true);
+        c.set_cache_reset(2, true);
+        c.retain(|w| w == 2);
+        assert_eq!(c.options(1).model, None);
+        assert_eq!(c.options(2).model.as_deref(), Some(MODEL_ALIASES[1]));
+        assert_eq!(c.composer(1, "default").cue, None);
+        assert!(c.composer(2, "default").cue.is_some());
     }
 }

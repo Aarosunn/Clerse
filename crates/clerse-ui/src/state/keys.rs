@@ -422,6 +422,17 @@ impl Model {
             self.show_front();
             return vec![];
         }
+        // Esc from the composer (over a card, `prev_mode` Insert says the text box has the keys:
+        // `keys_moved`) only leaves it: the card takes the keys back, unanswered. A permission
+        // card has no Esc of its own, so there it always does this; a question card's Esc on the
+        // canvas declines it. Once the card is answered, stay on the canvas. An armed edit
+        // (description, resend) is cancelled, as Esc does in the composer.
+        if key == "escape" && (self.prev_mode == Mode::Insert || !is_question(&req)) {
+            self.prev_mode = Mode::Normal;
+            self.disarm();
+            self.show_front();
+            return vec![];
+        }
         if is_question(&req) {
             return self.key_question(&req, key);
         }
@@ -429,15 +440,6 @@ impl Model {
             // Enter is the composer's key here too: what follows is text for the queue, never
             // the card's y / a / n / d.
             self.focus_composer_over_card();
-            return vec![];
-        }
-        if key == "escape" {
-            // Esc leaves the composer: once the card is answered, stay on the canvas. The card
-            // may belong to another thread than the one typed in: bring it on screen. An armed
-            // edit (description, resend) is cancelled, as Esc does in the composer.
-            self.prev_mode = Mode::Normal;
-            self.disarm();
-            self.show_front();
             return vec![];
         }
         let decision = match key {

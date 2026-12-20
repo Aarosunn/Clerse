@@ -204,14 +204,6 @@ impl Workbench {
         out
     }
 
-    fn world_point(&self, p: Point<Pixels>) -> (f32, f32) {
-        let z = self.camera.zoom;
-        (
-            (f32::from(p.x) - self.camera.pan.x) / z,
-            (f32::from(p.y) - self.camera.pan.y) / z,
-        )
-    }
-
     /// The pointer moved (`pressed` = a button is held: no fan opens then). Fed by the canvas
     /// and, while a fan is open, by every move in the window (occluding chrome hides canvas
     /// moves from the canvas).
@@ -220,7 +212,7 @@ impl Workbench {
         // or fan can lie there): a pointer on the rail is over no zone and no fan.
         let on_rail = f32::from(at.x) < crate::canvas::fit::canvas_rect(0., 0.).x;
         let fans = if on_rail { vec![] } else { self.allowed_fans() };
-        let p = self.world_point(at);
+        let p = self.drawn_camera().world(at);
         let zone = if pressed {
             None
         } else {
@@ -506,10 +498,11 @@ impl Workbench {
         if items.is_empty() {
             return gpui::div().into_any_element();
         }
+        let cam = self.drawn_camera();
         let world = gpui::div()
             .absolute()
-            .left(gpui::px(self.camera.pan.x))
-            .top(gpui::px(self.camera.pan.y))
+            .left(gpui::px(cam.pan.x))
+            .top(gpui::px(cam.pan.y))
             .size_full()
             .children(items);
         gpui::div()
@@ -527,7 +520,7 @@ impl Workbench {
                     .w(gpui::px(c.x + c.w))
                     .h(gpui::px(c.y + c.h))
                     .child(crate::canvas::paint::ZoomScope {
-                        scale: self.camera.zoom,
+                        scale: cam.zoom,
                         child: Some(world.into_any_element()),
                     }),
             )
