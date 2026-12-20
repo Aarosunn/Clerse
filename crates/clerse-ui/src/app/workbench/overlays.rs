@@ -88,13 +88,14 @@ impl Workbench {
         let focus = self.scene.focus;
         let pop = fit::popouts(c, self.scene.map_ask());
         let offline = self.live_ref().is_some_and(|l| !l.model.connected);
+        let cam = self.camera.snapped(c);
         let mut frame = ui::frame((c.x, c.y, c.w, c.h), chrome::notches(c, pop))
             .frame_grid(
                 (
-                    self.camera.pan.x + crate::canvas::paint::GRID_PHASE.0 * self.camera.zoom,
-                    self.camera.pan.y + crate::canvas::paint::GRID_PHASE.1 * self.camera.zoom,
+                    cam.pan.x + crate::canvas::paint::GRID_PHASE.0 * cam.zoom,
+                    cam.pan.y + crate::canvas::paint::GRID_PHASE.1 * cam.zoom,
                 ),
-                self.camera.zoom,
+                cam.zoom,
             )
             .on_canvas(world)
             .on_canvas(self.side_layer(c, &rects, window, cx))

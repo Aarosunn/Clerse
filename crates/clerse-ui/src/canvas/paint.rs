@@ -27,6 +27,25 @@ pub struct Camera {
     pub zoom: f32,
 }
 
+/// Snap a rem size (px, default 16 px at 100% zoom) to a finite grid so GPUI's unbounded glyph
+/// caches (`SwashCache`, `TextSystem::raster_bounds`, `wrapper_pool`, `BladeAtlas`) cannot grow
+/// without bound across continuous zoom glides or wheel steps.
+///
+/// Steps: 0.8 px (5% zoom) up to 16 px (100%), and 1.6 px (10% zoom) above 16 px (where glyph
+/// bitmaps are 2–4x larger). Every `zoom_snap` stop (20%, 30%, ..., 200%) is exact.
+pub fn quantize_rem(rem_px: f32) -> f32 {
+    let min = ZOOM_MIN * 16.0;
+    let max = ZOOM_MAX * 16.0;
+    let clamped = rem_px.clamp(min, max);
+    let step = if clamped <= 16.0 { 0.8 } else { 1.6 };
+    ((clamped / step).round() * step).clamp(min, max)
+}
+
+/// Finite zoom level matching [`quantize_rem`] (`rem_px / 16`).
+pub fn quantize_zoom(zoom: f32) -> f32 {
+    quantize_rem(zoom * 16.0) / 16.0
+}
+
 impl Camera {
     /// Zoom to `zoom` (clamped to [`ZOOM_MIN`]..=[`ZOOM_MAX`]) keeping the screen point `at` fixed. Returns the scale ratio,
     /// which px-valued state (scroll offsets) must be multiplied by.
@@ -37,6 +56,25 @@ impl Camera {
         self.pan = point(at.x - (at.x - pan.x) * ratio, at.y - (at.y - pan.y) * ratio);
         self.zoom = zoom;
         ratio
+    }
+    /// Camera snapped to the nearest [`quantize_zoom`] level, keeping the centre of `screen`
+    /// fixed so grid, lines, sections, windows and radials stay aligned while text renders at a
+    /// bounded set of font sizes.
+    pub fn snapped(self, screen: Rect) -> Camera {
+        let zoom = quantize_zoom(self.zoom);
+        if (zoom - self.zoom).abs() < 1e-6 {
+            return self;
+        }
+        let cx = screen.x + screen.w / 2.;
+        let cy = screen.y + screen.h / 2.;
+        let ratio = zoom / self.zoom;
+        Camera {
+            pan: point(
+                cx - (cx - self.pan.x) * ratio,
+                cy - (cy - self.pan.y) * ratio,
+            ),
+            zoom,
+        }
     }
     /// The world rect visible in `screen` (window px).
     pub fn visible(&self, screen: Rect) -> Rect {
@@ -108,7 +146,7 @@ pub struct ZoomScope {
 
 impl ZoomScope {
     fn rem(&self, window: &Window) -> Pixels {
-        window.rem_size() * self.scale
+        px(quantize_rem(f32::from(window.rem_size()) * self.scale))
     }
 }
 
@@ -386,18 +424,11 @@ fn at(r: Rect) -> gpui::Div {
         .h(u(r.h))
 }
 
-/// A window's view at `r` (world px) drawn as `look` has it: faded, its content scaled, and cut
-/// off below `look.clip` (its tab above it and its shadow at the sides still show).
+/// A window's view at `r` (world px) drawn as `look` has it: faded, and cut off below `look.clip`
+/// (its tab above it and its shadow at the sides still show). A lifted chat scales its outer box
+/// `r` (`Motion::show`) without overriding `rem_size`, so lifting never invalidates `ThreadWindow`
+/// caches or rasterizes intermediate font sizes into GPUI's unbounded glyph caches.
 fn drawn_window(r: Rect, look: crate::canvas::motion::Look, view: AnyElement) -> gpui::Div {
-    let view = if look.scale == 1. {
-        view
-    } else {
-        ZoomScope {
-            scale: look.scale,
-            child: Some(view),
-        }
-        .into_any_element()
-    };
     let win = at(r).when(look.opacity < 1., |d| d.opacity(look.opacity));
     let Some(bottom) = look.clip else {
         return win.child(view);
@@ -431,6 +462,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         on_section,
         mut views,
     } = world;
+    let camera = camera.snapped(screen);
     let visible = camera.visible(screen);
 
     // The focus stage fades every section box with its Views window (UX `.focus-stage .psection`).
@@ -740,5 +772,40 @@ mod tests {
             section_reach(&s, rect(100., 1000., 400., 300.)),
             rect(0., 1000., 900., 300.)
         ));
+    }
+
+    #[test]
+    fn quantized_rem_and_zoom_are_strictly_bounded_and_exact_on_snap_stops() {
+        let mut distinct = std::collections::HashSet::new();
+        for i in 0..=2000 {
+            let z = 0.1 + (i as f32) * 0.0015;
+            let r = quantize_rem(z * 16.0);
+            distinct.insert(r.to_bits());
+            assert!((ZOOM_MIN * 16.0..=ZOOM_MAX * 16.0).contains(&r));
+        }
+        // 0.20..=1.00 by 0.05 (17 levels) + 1.10..=2.00 by 0.10 (10 levels) = 27 levels max.
+        assert_eq!(distinct.len(), 27, "finite glyph-cache zoom buckets");
+        // Every 10% zoom_snap stop (20%..200%) is exact.
+        for pct in (20..=200).step_by(10) {
+            let z = pct as f32 / 100.0;
+            assert!(
+                (quantize_zoom(z) - z).abs() < 1e-6,
+                "stop {pct}% must be exact: got {}",
+                quantize_zoom(z)
+            );
+        }
+        // Snapped camera keeps the screen centre fixed on intermediate glide zooms.
+        let screen = rect(64., 50., 1536., 950.);
+        let cam = Camera {
+            pan: point(120., -40.),
+            zoom: 0.8731,
+        };
+        let snapped = cam.snapped(screen);
+        let cx = screen.x + screen.w / 2.;
+        let cy = screen.y + screen.h / 2.;
+        assert!(
+            ((cx - cam.pan.x) / cam.zoom - (cx - snapped.pan.x) / snapped.zoom).abs() < 1e-3
+                && ((cy - cam.pan.y) / cam.zoom - (cy - snapped.pan.y) / snapped.zoom).abs() < 1e-3
+        );
     }
 }

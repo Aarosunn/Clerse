@@ -205,10 +205,12 @@ impl Workbench {
     }
 
     fn world_point(&self, p: Point<Pixels>) -> (f32, f32) {
-        let z = self.camera.zoom;
+        let cam = self
+            .last_canvas
+            .map_or(self.camera, |c| self.camera.snapped(c));
         (
-            (f32::from(p.x) - self.camera.pan.x) / z,
-            (f32::from(p.y) - self.camera.pan.y) / z,
+            (f32::from(p.x) - cam.pan.x) / cam.zoom,
+            (f32::from(p.y) - cam.pan.y) / cam.zoom,
         )
     }
 
@@ -506,10 +508,11 @@ impl Workbench {
         if items.is_empty() {
             return gpui::div().into_any_element();
         }
+        let cam = self.camera.snapped(c);
         let world = gpui::div()
             .absolute()
-            .left(gpui::px(self.camera.pan.x))
-            .top(gpui::px(self.camera.pan.y))
+            .left(gpui::px(cam.pan.x))
+            .top(gpui::px(cam.pan.y))
             .size_full()
             .children(items);
         gpui::div()
@@ -527,7 +530,7 @@ impl Workbench {
                     .w(gpui::px(c.x + c.w))
                     .h(gpui::px(c.y + c.h))
                     .child(crate::canvas::paint::ZoomScope {
-                        scale: self.camera.zoom,
+                        scale: cam.zoom,
                         child: Some(world.into_any_element()),
                     }),
             )
