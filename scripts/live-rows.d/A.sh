@@ -342,8 +342,10 @@ a_M41() { # the progress chip opens the card: title, "All done", the steps with 
 }
 a_M42() { # Dismiss closes the card and leaves a "Progress · 3/3" line; the line brings it back
   gesture_until a_text_gone 460x260+950+180 'Dismiss' -- pc 1150 311 1.5 || { fail "Dismiss did not close the card"; return 1; }
-  a_ocr_want 12 300x30+440+583 'Progress' || return 1
-  pc 500 598 1.5
+  a_ocr_want 12 300x30+440+597 'Progress' || return 1
+  local i
+  for i in 1 2 3; do pc $((470 + i * 20)) 611 1.5; a_ocr_has 460x260+950+180 'Dismiss' && break; done
+  live_shot rows/M42-line.png
   a_ocr_want 12 460x260+950+180 'Dismiss' || return 1
   row_msg="Dismiss closed the card, the Progress line opened it again"
 }
@@ -467,8 +469,9 @@ a_boot_bigdiff() { first_chat; pointer_start; }
 a_M35() { # the card shows the first 9 lines of the diff, then "... N more lines"
   prompt hello || return 1
   until_ok 15 pending_is 1 || { fail "no card"; return 1; }
-  OCR_LEVEL=0%,60% a_ocr_want 15 760x300+440+330 '11 more line' || return 1
-  a_ocr_has 760x300+440+330 'line 10 of' && { fail "the card shows a tenth line: $OCR_TEXT"; return 1; }
+  a_wake; live_shot rows/M35-card.png
+  OCR_LEVEL=0%,60% a_ocr_want 15 300x30+480+510 '11 more line' || return 1
+  a_ocr_has 300x30+480+510 'line 10 of' && { fail "the card shows a tenth line: $OCR_TEXT"; return 1; }
   row_msg="20-line Write: the card ends in \"... more lines\" and holds no tenth line"
 }
 
@@ -558,20 +561,33 @@ a_V24() { # the note takes typing; stored with the View
 a_M3() { # a stopped turn leaves "stopped" in the tab
   OCR_LEVEL=45%,100% a_ocr_want 15 700x30+436+118 'pped' || return 1
 }
-a_M57() { # the composer's mode letter follows the chat's mode
+# a_tag_fill: the fill colour of the composer's mode tag square (N / I / R), read from a fresh capture.
+a_tag_fill() {
+  a_wake
+  capture "$live_work/tag.png" || return 1
+  python3 -I - "$live_work/tag.png" <<'PY'
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGB")
+print("%02x%02x%02x" % im.getpixel((469, 861)))
+PY
+}
+a_M57() { # the composer's tag is N in the normal mode, I after i (typing), R while a request waits for an answer
   a_hello || return 1
-  q events.subscribe '{"project_id":1}' | jq -e 'length > 0' >/dev/null && { keys y; until_ok 10 pending_is 0; turn_done || return 1; }
-  local c=$(chat) a b d1
-  a_wake; a=$(snap ml-a)
-  local m
-  for m in auto plan; do gesture_until mode_is "$c" "$m" -- pcw 1150 133 0.8 || { fail "the pill did not store $m"; return 1; }; sleep 0.5; done
-  sleep 1; a_wake
-  pointer_hover 480 872; sleep 0.8; pointer_hover 300 800; sleep 0.6 # a hover over the badge makes the window draw it again
-  b=$(snap ml-b)
-  d1=$(crop_ae "$a" "$b" 40x40+455+845)
-  q chat.set_mode "{\"node_id\":$c,\"mode\":\"ask\"}" >/dev/null
-  [ "$d1" -gt 15 ] || { fail "the letter badge did not change for plan ($d1 px)"; return 1; }
-  row_msg="plan changed the letter badge by $d1 px"
+  keys y; until_ok 10 pending_is 0; turn_done || return 1
+  local n i r n2
+  n=$(a_tag_fill)
+  keys i -s 600; i=$(a_tag_fill)
+  keys -k Escape -s 600; n2=$(a_tag_fill)
+  prompt hello || return 1
+  until_ok 15 pending_is 1 || { fail "no card for the request state"; return 1; }
+  sleep 1; r=$(a_tag_fill) || r=$(a_tag_fill)
+  keys y; until_ok 10 pending_is 0
+  [ -n "$n$i$r$n2" ] && [ -n "$n" ] && [ -n "$i" ] && [ -n "$r" ] || { fail "a tag colour could not be read (n=$n i=$i r=$r)"; return 1; }
+  [ "$n" != "$i" ] || { fail "the tag fill is $n in both normal and insert mode"; return 1; }
+  [ "$n" = "$n2" ] || { fail "the tag did not go back to its normal fill after Esc ($n then $n2)"; return 1; }
+  [ "$r" != "$n" ] && [ "$r" != "$i" ] || { fail "the request state fill $r is the same as normal $n or insert $i"; return 1; }
+  row_msg="tag fill: normal $n, insert (after i) $i, request (card waiting) $r; Esc back to $n2"
 }
 a_M46() { # no radial on the right of the chat
   local a b
