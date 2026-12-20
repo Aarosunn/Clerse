@@ -13,7 +13,9 @@
 # --real: CLERSE_CLAUDE_BIN is <out>/real-claude, a copy of target-port-run/bin/real-claude (same
 # claude-capped.sh, same second account, same $0.50 per-process cap) whose run dir is <out>/claude, so this
 # session's spend is exactly the sum of <out>/claude/claude-*.ndjson; the default model is haiku.
-# Binaries: ${CARGO_TARGET_DIR:-<repo>/target}/debug (build first; this never builds).
+# Binaries: ${CARGO_TARGET_DIR:-<repo>/target}/${LIVE_PROFILE:-debug} (build first; this never builds). LIVE_PROFILE=release
+# runs an optimised build (cargo build --release -p clerse-ui -p clerse-daemon), to tell debug-build cost from product cost.
+# Under cap-run (which passes only CARGO_*/CLERSE_*/... through) set it after `env`: cap-run <n> <s> env LIVE_PROFILE=release ...
 #
 # The sampler (scripts/lib/live-sampler.py) appends <out>/samples.csv every 10 s: time, UI RSS, daemon RSS,
 # UI CPU %, live claude processes, state; it captures the screen each time and, when the UI or the daemon
@@ -30,10 +32,10 @@ live_init() {
   live_out=$(realpath -m "${1:?live_init <out-dir> [--real]}")
   live_real=
   [ "${2:-}" = --real ] && live_real=1
-  live_bin=${CARGO_TARGET_DIR:-$live_root/target}/debug
+  live_bin=${CARGO_TARGET_DIR:-$live_root/target}/${LIVE_PROFILE:-debug}
   local b
   for b in clerse clerse-daemon clerse-fake-claude; do
-    [ -x "$live_bin/$b" ] || { echo "live: $live_bin/$b not built (cargo build -p clerse-ui -p clerse-daemon)" >&2; return 1; }
+    [ -x "$live_bin/$b" ] || { echo "live: $live_bin/$b not built (cargo build${LIVE_PROFILE:+ --profile $LIVE_PROFILE} -p clerse-ui -p clerse-daemon)" >&2; return 1; }
   done
   mkdir -p "$live_out" || return
   live_work=$(mktemp -d /tmp/live.XXXXXX) || return
