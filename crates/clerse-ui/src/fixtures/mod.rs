@@ -95,7 +95,7 @@ pub const DEV: [&str; 40] = [
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
-pub const MENU: [&str; 39] = [
+pub const MENU: [&str; 40] = [
     "menu-1",
     "misc-7",
     // The live Hub's sidebar (H2b): `menu::hub`.
@@ -114,6 +114,8 @@ pub const MENU: [&str; 39] = [
     "hub-list-filter-open",
     "hub-list-narrow",
     "hub-list-marks",
+    // The list's `?` keys sheet.
+    "hub-list-keys",
     // Its marking keys (H4a): `menu::hub`.
     "hub-list-range",
     "hub-list-cut",

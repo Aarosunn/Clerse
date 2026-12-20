@@ -168,6 +168,9 @@ fn list(name: &str) -> Option<MenuScene> {
             live::click(&mut st, &l, Click::Nav(1));
             live::click(&mut st, &l, Click::List);
         }
+        "hub-list-keys" => {
+            keys(&mut st, &l, &["?"]);
+        }
         "hub-list-filter" => {
             keys(&mut st, &l, &["/", "e", "e"]);
         }
