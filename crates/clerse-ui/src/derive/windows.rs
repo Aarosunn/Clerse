@@ -346,6 +346,7 @@ pub(super) fn thread_win(
                             blocks: parsed(n.id, k, text, streaming && k == last),
                             attachments: std::mem::take(&mut attachments),
                             streaming,
+                            after: Default::default(),
                         };
                         (at, it)
                     })

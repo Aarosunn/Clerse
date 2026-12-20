@@ -162,6 +162,73 @@ impl ThreadWindow {
         }
     }
 
+    /// A reply's text with what follows its last word (UX page: inline after a `.prose`'s words):
+    /// the Progress note (`.tplan-in`), the edit toggle (`.rmark`) and the wrenches of its
+    /// minimised tool lines (`.twrs`), in that order; the wrenches' time and mark sit at the
+    /// text's right end, which keeps clear of them (`.ptail`, `paddingRight`).
+    fn reply_after(
+        &self,
+        md: ui::Markdown,
+        after: &crate::canvas::scene::After,
+        meta: ReplyMeta,
+        i: usize,
+        big: bool,
+    ) -> AnyElement {
+        let id = self.win.id;
+        let size = if big { TYPE_TOOL_ROW } else { TYPE_TOOL_LINE };
+        let k = size / TOOL_ROW_TYPE;
+        let key = format!("{id}-{i}");
+        let on = self.on_event.clone();
+        let handler: ToolHandler = Rc::new(move |c, w, cx| on(WinEvent::Tool(id, i, c), w, cx));
+        let mut parts: Vec<AnyElement> = vec![];
+        let mut w = 0.;
+        if let Some((done, total)) = after.plan {
+            let on = handler.clone();
+            parts.push(
+                ui::plan_note_inline(size, done, total)
+                    .id(SharedString::from(format!("plan-note-{key}")))
+                    .debug_selector(|| "plan-note".to_string())
+                    .cursor_pointer()
+                    .hover(|s| s.bg(color(TOOL_WRENCH_HOVER)))
+                    .on_click(move |_, w, cx| on(ToolClick::Plan, w, cx))
+                    .into_any_element(),
+            );
+            w += ui::plan_note_inline_w(size, done, total);
+        }
+        if meta.edited {
+            let on = self.on_event.clone();
+            parts.push(
+                div()
+                    .ml(u(RMARK_GAP))
+                    .child(ui::reply_edit_mark(
+                        i,
+                        !meta.showing_original,
+                        move |w, cx| on(WinEvent::ReplyToggleOriginal(id, i), w, cx),
+                    ))
+                    .into_any_element(),
+            );
+            w += RMARK_GAP + 20.;
+        }
+        if !after.tools.is_empty() {
+            let (wrenches, ww) = wrenches(&after.tools, size, &key, Some(handler.clone()), true);
+            parts.push(wrenches);
+            w += ww;
+        }
+        let trail = (!parts.is_empty())
+            .then(|| ui::Trail::new(div().flex().items_center().children(parts), w));
+        let md = md.trail(trail);
+        if after.tools.is_empty() {
+            return md.into_any_element();
+        }
+        let (tail, tw) = tools_tail(&after.tools, size, &key, Some(handler));
+        div()
+            .relative()
+            .pr(u(tw + TOOL_TAIL_ROOM * k))
+            .child(md)
+            .child(div().absolute().right_0().bottom_0().child(tail))
+            .into_any_element()
+    }
+
     /// One thread item, with its probe, cursor marker and margin buttons. `big`: main-thread
     /// type; `column`: the message column width when attachments hang in a margin beside it.
     pub(super) fn item(
@@ -223,6 +290,7 @@ impl ThreadWindow {
             Item::Assistant {
                 blocks,
                 attachments: a,
+                after,
                 ..
             } => {
                 let meta = self.reply_meta.get(i).copied().unwrap_or_default();
@@ -245,17 +313,7 @@ impl ThreadWindow {
                     if let Some(m) = md {
                         md_el = md_el.span(m.span).on_block_height(m.seen);
                     }
-                    // An edited reply's toggle follows its last word (UX page `.rmark`).
-                    if meta.edited {
-                        let on = self.on_event.clone();
-                        let mark = div().ml(u(RMARK_GAP)).child(ui::reply_edit_mark(
-                            i,
-                            !meta.showing_original,
-                            move |w, cx| on(WinEvent::ReplyToggleOriginal(id, i), w, cx),
-                        ));
-                        md_el = md_el.trail(Some(ui::Trail::new(mark, RMARK_GAP + 20.)));
-                    }
-                    md_el.into_any_element()
+                    self.reply_after(md_el, after, meta, i, big)
                 }
             }
             Item::Tool(_)

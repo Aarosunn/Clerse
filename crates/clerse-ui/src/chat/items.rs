@@ -23,7 +23,7 @@ pub enum ToolClick {
     Open(usize),
     /// The dash on a finished line: fold every finished tool line of every chat (D5).
     Minimise,
-    /// The chip that stands for a reply's folded lines: bring them all back.
+    /// The `+` beside minimised lines' time: bring them all back.
     Restore,
     /// The plan card's Dismiss, or the quiet Progress note that stands for it.
     Plan,
@@ -35,8 +35,8 @@ pub enum ToolClick {
     Retry,
 }
 
-/// The tooltips the UX page puts on a tool line's dash (`.tfold`), the chip a folded line leaves
-/// (`.tunfold`) and a failed reply's Retry button.
+/// The tooltips the UX page puts on a tool line's dash (`.tfold`), the `+` beside minimised
+/// lines' time (`.tunfold`) and a failed reply's Retry button.
 pub const MINIMISE_TIP: &str = "Minimise to a wrench";
 pub const UNFOLD_TIP: &str = "Show the full line";
 pub const RETRY_TIP: &str = "Ask the same message again";
@@ -226,26 +226,155 @@ pub fn tool_view(
             });
             ui::failed_row(size, why).children(retry).into_any_element()
         }
-        Item::ToolsFolded(n) => {
-            let chip = ui::tool_folded(size, *n);
-            // The chip alone takes the click (and the hover), not the whole row.
-            let Some(on) = on else {
-                return div().flex().child(chip).into_any_element();
-            };
-            let chip = chip
-                .id(SharedString::from(format!("tools-folded-{key}")))
-                .debug_selector({
-                    let sel = format!("tools-folded-{key}");
-                    move || sel.clone()
-                })
-                .cursor_pointer()
-                .hover(|s| s.bg(color(ATTACH_OPEN)))
-                .tooltip(ui::text_tip(UNFOLD_TIP))
-                .on_click(move |_, w, cx| on(ToolClick::Restore, w, cx));
-            div().flex().child(chip).into_any_element()
+        Item::ToolsFolded(tools) => {
+            // UX page `.tmin-bare`: a 24 px line, its wrenches at the start, their time and mark
+            // 2 px off its foot at the right.
+            let k = size / TOOL_ROW_TYPE;
+            let (wrenches, _) = wrenches(tools, size, key, on.clone(), can_open);
+            let (tail, _) = tools_tail(tools, size, key, on);
+            div()
+                .relative()
+                .w_full()
+                .h(u(24. * k))
+                .flex()
+                .items_center()
+                .child(wrenches)
+                .child(div().absolute().right_0().bottom(u(2. * k)).child(tail))
+                .into_any_element()
         }
         _ => div().into_any_element(),
     }
+}
+
+/// What a minimised tool line was (its wrench's tip): "Read 3 files", "$ cargo test".
+fn tool_label(it: &Item) -> String {
+    let join = |a: &str, b: &str| {
+        if b.is_empty() {
+            a.to_string()
+        } else {
+            format!("{a} {b}")
+        }
+    };
+    match it {
+        Item::Tool(r) => join(&r.verb, &r.target),
+        Item::ToolGroup(g) => join(&g.lead, &g.rest),
+        _ => String::new(),
+    }
+}
+
+/// The seconds a tool line's time says ("1.2s"; none for "running 3s", "not run").
+fn seconds(time: Option<&str>) -> Option<f32> {
+    time?.strip_suffix('s')?.parse().ok()
+}
+
+/// How long a minimised tool line ran: its own time, or its rows' together (a summary line).
+fn line_seconds(it: &Item) -> Option<f32> {
+    match it {
+        Item::Tool(r) => seconds(r.time.as_deref()),
+        Item::ToolGroup(g) => {
+            let s: Vec<f32> = g
+                .rows
+                .iter()
+                .filter_map(|r| seconds(r.time.as_deref()))
+                .collect();
+            (!s.is_empty()).then(|| s.iter().sum())
+        }
+        _ => None,
+    }
+}
+
+/// What the time and mark at the end of minimised tool lines say (UX page `ptSum`): one line's
+/// own time ("3.1s"), several lines' total; the last one's mark, a cross if any of them failed.
+pub fn tail_of(tools: &[Item]) -> (String, ui::ToolMark) {
+    let state = |it: &Item| match it {
+        Item::Tool(r) => r.state,
+        Item::ToolGroup(g) => g.state,
+        _ => crate::canvas::scene::ToolState::Done,
+    };
+    let times: Vec<f32> = tools.iter().filter_map(line_seconds).collect();
+    let time = if times.is_empty() {
+        String::new()
+    } else {
+        format!("{:.1}s", times.iter().sum::<f32>())
+    };
+    let failed = tools
+        .iter()
+        .any(|t| state(t) == crate::canvas::scene::ToolState::Failed);
+    let mark = match tools.last() {
+        _ if failed => ui::ToolMark::Failed,
+        Some(t) => tool_mark(state(t)),
+        None => ui::ToolMark::Done,
+    };
+    (time, mark)
+}
+
+/// The wrenches of minimised tool lines (UX page `.twrs`): one per line, in one row that wraps
+/// as a whole; and the line width they take. A click on one does what a click on its line did:
+/// a summary line opens its panel or diffs, a single line its View.
+pub fn wrenches(
+    tools: &[Item],
+    size: f32,
+    key: &str,
+    on: Option<ToolHandler>,
+    can_open: bool,
+) -> (AnyElement, f32) {
+    let k = size / TOOL_ROW_TYPE;
+    let row = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .children(tools.iter().map(|t| {
+            let click = match t {
+                Item::Tool(r) => (r.opens && can_open).then_some(ToolClick::Open(r.index)),
+                Item::ToolGroup(g) => Some(ToolClick::Group(g.rows[0].index)),
+                _ => None,
+            };
+            let n = match t {
+                Item::Tool(r) => r.index,
+                Item::ToolGroup(g) => g.rows[0].index,
+                _ => 0,
+            };
+            let sel = format!("wrench-{key}-{n}");
+            let label = tool_label(t);
+            let w = ui::tool_wrench(k, false)
+                .id(SharedString::from(sel.clone()))
+                .debug_selector(move || sel.clone());
+            match (on.clone(), click) {
+                (Some(on), Some(click)) => w
+                    .cursor_pointer()
+                    .tooltip(ui::text_tip(format!("{label} \u{b7} click to open")))
+                    .on_click(move |_, w, cx| on(click, w, cx))
+                    .into_any_element(),
+                _ => w.tooltip(ui::text_tip(label)).into_any_element(),
+            }
+        }));
+    (row.into_any_element(), ui::tool_wrenches_w(tools.len(), k))
+}
+
+/// The total time and mark of minimised tool lines with the `+` that brings every line back
+/// (UX page `.ptail`), and its width.
+pub fn tools_tail(
+    tools: &[Item],
+    size: f32,
+    key: &str,
+    on: Option<ToolHandler>,
+) -> (AnyElement, f32) {
+    let k = size / TOOL_ROW_TYPE;
+    let (time, mark) = tail_of(tools);
+    let sel = format!("tools-unfold-{key}");
+    let unfold = ui::tool_unfold(k)
+        .id(SharedString::from(sel.clone()))
+        .debug_selector(move || sel.clone())
+        .tooltip(ui::text_tip(UNFOLD_TIP));
+    let unfold = match on {
+        Some(on) => unfold
+            .cursor_pointer()
+            .on_click(move |_, w, cx| on(ToolClick::Restore, w, cx))
+            .into_any_element(),
+        None => unfold.into_any_element(),
+    };
+    let w = ui::tool_tail_w(&time, k);
+    (ui::tool_tail(k, &time, mark, unfold).into_any_element(), w)
 }
 
 /// A line's runs with their colours: the theme's syntax colour for each kind, `plain` for text
@@ -542,5 +671,49 @@ mod turn_time_tests {
         assert_eq!(turn_time_opacity(TurnHover::Leaving, 0.25), 0.75);
         assert_eq!(turn_time_opacity(TurnHover::Off, 0.5), 0.);
         assert_eq!(TURN_FADE_MS, 300);
+    }
+
+    #[test]
+    fn minimised_lines_show_their_total_time_and_the_last_mark_or_a_cross() {
+        use crate::canvas::scene::{ToolGroup, ToolRow, ToolState as T};
+        let row = |time: Option<&str>, state, index| ToolRow {
+            verb: "Read".into(),
+            target: "a.rs".into(),
+            stat: None,
+            time: time.map(Into::into),
+            state,
+            index,
+            opens: true,
+            also: None,
+        };
+        let one = |time, state| Item::Tool(row(time, state, 0));
+        // One line: its own time and mark.
+        assert_eq!(
+            tail_of(&[one(Some("1.2s"), T::Done)]),
+            ("1.2s".into(), ui::ToolMark::Done)
+        );
+        // A summary line counts its rows; a time that is not seconds ("not run") counts nothing.
+        let group = Item::ToolGroup(ToolGroup {
+            lead: "Read 2 files".into(),
+            rest: String::new(),
+            stat: None,
+            state: T::Done,
+            rows: vec![row(Some("0.9s"), T::Done, 0), row(Some("2.2s"), T::Done, 1)],
+            open: false,
+            warn: None,
+        });
+        assert_eq!(
+            tail_of(&[group.clone(), one(Some("not run"), T::Done)]),
+            ("3.1s".into(), ui::ToolMark::Done)
+        );
+        // Any failure shows the cross, wherever it is; no times, no time.
+        assert_eq!(
+            tail_of(&[one(None, T::Failed), group]),
+            ("3.1s".into(), ui::ToolMark::Failed)
+        );
+        assert_eq!(
+            tail_of(&[one(None, T::Done)]),
+            (String::new(), ui::ToolMark::Done)
+        );
     }
 }

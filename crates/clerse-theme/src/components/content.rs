@@ -819,22 +819,6 @@ pub fn tool_dash(size: f32) -> Div {
         )
 }
 
-/// All the finished tool lines of a reply, folded: one small wrench chip and a "+" that brings
-/// them back (`count` lines hidden).
-pub fn tool_folded(size: f32, count: usize) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(u(size * 0.4))
-        .px(u(size * 0.6))
-        .py(u(size * 0.3))
-        .rounded(u(6.))
-        .bg(color(WINDOW_RAISED))
-        .child(icon(Icon::Wrench, u(size), color(TEXT_HINT)))
-        .child(mono(size * 0.92, TEXT_HINT).child(SharedString::from(count.to_string())))
-        .child(icon(Icon::Plus, u(size), color(TEXT_HINT)))
-}
-
 /// What an attachment button stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AttachKind {

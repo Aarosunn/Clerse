@@ -2,12 +2,8 @@ use super::*;
 
 #[test]
 fn item_keys_survive_folding_tool_lines() {
-    let reply = || Item::Assistant {
-        blocks: Default::default(),
-        attachments: vec![],
-        streaming: false,
-    };
-    let tool = || Item::ToolsFolded(2);
+    let reply = || Item::reply(Vec::<crate::canvas::scene::Block>::new(), vec![], false);
+    let tool = || Item::ToolsFolded(vec![]);
     let open = vec![Item::user(vec![]), tool(), reply(), tool()];
     let folded = vec![Item::user(vec![]), reply(), tool()];
     let a = item_keys(&open, &[Some(1), Some(1), Some(1), Some(1)]);
@@ -182,11 +178,7 @@ fn text_after_a_tool_does_not_refollow() {
             placeholder: String::new(),
         },
     };
-    let said = || Item::Assistant {
-        blocks: Default::default(),
-        attachments: vec![],
-        streaming: true,
-    };
+    let said = || Item::reply(Vec::<crate::canvas::scene::Block>::new(), vec![], true);
     let base = crate::fixtures::load("canvas-1").unwrap().windows[0].clone();
     let win = |items| Win {
         body: thread(items),
@@ -211,8 +203,8 @@ fn text_after_a_tool_does_not_refollow() {
     assert!(t.follow_tail, "the turn started");
     t.follow_tail = false;
     // A tool runs after the first words, then more words come.
-    apply(&mut t, vec![you.clone(), said(), Item::ToolsFolded(1)]);
-    apply(&mut t, vec![you, said(), Item::ToolsFolded(1), said()]);
+    apply(&mut t, vec![you.clone(), said(), Item::ToolsFolded(vec![])]);
+    apply(&mut t, vec![you, said(), Item::ToolsFolded(vec![]), said()]);
     assert!(!t.follow_tail, "the user scrolled up mid-turn: stay there");
 }
 
