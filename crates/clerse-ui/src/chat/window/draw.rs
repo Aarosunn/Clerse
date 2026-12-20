@@ -63,7 +63,6 @@ impl ThreadWindow {
         }
         self.ensure_step_input(window, cx);
         let zoom = scale_of(window);
-        let lod = self.lod(zoom);
         let id = self.win.id;
         let k = zoom * self.win.scale;
         self.laid_out_zoom = k;
@@ -71,6 +70,15 @@ impl ThreadWindow {
         self.refresh_keys();
         if self.settled.is_none() {
             self.settled = Some(self.keys.iter().copied().collect());
+        }
+        // A streamed reply shows at a steady pace, so the window draws every frame until it has
+        // caught up and faded in (the deltas themselves come in lumps).
+        if self.step_reveals() {
+            window.request_animation_frame();
+        }
+        // The mark at the thread's end works for as long as the turn runs.
+        if self.step_mark() {
+            window.request_animation_frame();
         }
 
         // Follow the tail: applied during this frame's layout, so no frame lags behind.
@@ -159,11 +167,11 @@ impl ThreadWindow {
             div()
                 .size_full()
                 .relative()
-                .child(self.body(lod))
+                .child(self.body())
                 .child(ui::drop_overlay())
                 .into_any_element()
         } else {
-            self.body(lod)
+            self.body()
         };
 
         if !self.stack_back.is_empty() {
