@@ -41,15 +41,16 @@ All through the real window, headless, each session with a 10 s memory / crash s
 
 | Pass | Result |
 |---|---|
-| Unit and integration suite, final `main` | @SUITE@ |
-| End-to-end script, fake Claude (`scripts/e2e-fake.sh`, 97 checks) | @E2E@ |
+| Unit and integration suite, final `main` | fmt, clippy `-D warnings`, 1678 tests passed (13 real-tier tests skipped by design), doc tests: all green on `ca731ae` |
+| End-to-end script, fake Claude (`scripts/e2e-fake.sh`, 97 checks) | green on `ca731ae` (56 shots) |
 | End-to-end script, real Claude (`scripts/live-e2e-real.sh`) | green twice (`run3/func/e2e-real-2`, `-3`) |
 | 26 daemon scenarios, real Claude (`scripts/real-run3.py`) | 26 / 26 PASS on the final build (`run3/real/results-final.md`, `s26.log`) |
 | Row-by-row, fake Claude (`scripts/live-rows.sh`, 204 parity rows) | @ROWSFAKE@ |
-| Row-by-row, real Claude | @ROWSREAL@ |
+| Row-by-row, real Claude | 121 PASS, 2 FAIL (S4, S31: a Hub / Settings screen not restored by Esc; same on fake), 81 not automatable on real (about 40 need canned replies) (`run3/func/rows-real-final2`, `rows-real-19`) |
 | Break-it, real Claude, release build (`scripts/live-break.sh`, 18 cases, 4 sessions x 27 min) | 16 cases PASS every round; 0 crashes, 0 hung turns, 0 lost messages, 0 leftover `claude` processes. `stop_midstream` and `fold_streaming` failed for harness reasons (session process cap used up; fake and real sessions mixed in one chat) and pass on fake Claude |
 | Heavy content on release (400-turn thread, zoom / resize / fold while streaming) | a frame within 1.1 s of input in 12 of 12 runs (debug builds lag badly: 16-48 s) |
 | Final code review (Gemini Neon, read-only) | 7 findings, all fixed (`018cc27`) |
+| Memory over a session (sampler) | leaks found and fixed (`bf31456`); a 57-minute fake session before the fix of those paths stayed at 44 -> 48 MB; no real-Claude soak was repeated after the fixes |
 
 Bugs this found that the 1,600 unit tests had not (all fixed, each with a test):
 - Stop / ctrl+c did nothing while a permission card waited. Typing over a waiting card answered it instead of queuing; a queued message could be lost.
@@ -59,6 +60,7 @@ Bugs this found that the 1,600 unit tests had not (all fixed, each with a test):
 - A reply's hover buttons vanished when the pointer moved onto them, and appeared on the wrong reply after a retry.
 - A failed command did not open its output; one margin icon opened every View of the reply; fan order.
 - A resumed turn showed a cost of $0.0000 (real Claude only). The Hub did not show a canvas added elsewhere.
+- The `/` list took 259 ms to open with the real CLI's 125+ commands (7.7 s on a debug build); now 77 ms.
 - Memory leaks: +22 MB per 100 drags, +16 MB per 100 zoom steps, +251 MB per 100 long replies (now 0, 0, +106 = the live thread). Caches bounded.
 - From the review: Esc in the text box declined a waiting question; a long reply could stay blank after a scroll jump; text after a tool pulled a scrolled-up reader back down; side-chat text was lost on daemon shutdown.
 
@@ -96,7 +98,7 @@ Reverted: the page-trim thread (OPT-A's memory change), removed after the review
 
 ## Spend and account usage
 
-- Real Claude spend, run 3 (conservative ledger: a killed process counts its full $0.50 cap): second account about @C2@ of its $80 cap; main account about @MAIN@ of its $50 cap. Ledger: `docs/status/cost-ledger.csv`.
+- Real Claude spend, run 3 (conservative ledger: a killed process counts its full $0.50 cap): second account about $9.50 of its $80 cap; main account about $12.90 of its $50 cap. Ledger: `docs/status/cost-ledger.csv`.
 - Builder accounts: the second account hit its 5-hour limit at least twice (03:10, 19:26); agy Gemini's 5-hour window was drained twice by `high`-effort lanes and its week is at about 21%; agy's Claude pool lost half its week to one 50-minute Sonnet lane and was not used again.
 
 ## Guided checklist (owner judgement)
