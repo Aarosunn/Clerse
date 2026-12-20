@@ -6243,8 +6243,9 @@ async fn subagent_fixture_emits_updates_lists_agent_and_isolates_subagent_tools(
 
 #[tokio::test]
 async fn chat_describe_runs_no_tools_aside_stores_agent_description_and_records_cost() {
-    // Replays recorded `model_haiku` (cost 0) for the turn and recorded `aside_A` (cost 0.0031064)
-    // for the one-shot describe aside turn.
+    // Replays recorded `model_haiku` (cost 0) for the turn and recorded `aside_A` for the one-shot
+    // describe aside turn: its own cost is 0.00034604 (its total, 0.0031064, includes the source
+    // session's).
     let env = Env::with_aside("model_haiku", "aside_A", "").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
@@ -6349,10 +6350,10 @@ for adding a README, then mark step 1 done and update the list. Do not run anyth
             .await,
     )
     .unwrap();
-    assert!((cost.total_usd - 0.0031064).abs() < 1e-9, "{cost:?}");
+    assert!((cost.total_usd - 0.000_346_04).abs() < 1e-9, "{cost:?}");
     assert_eq!(cost.by_chat.len(), 1);
     assert_eq!(cost.by_chat[0].root_node, root);
-    assert!((cost.by_chat[0].usd - 0.0031064).abs() < 1e-9);
+    assert!((cost.by_chat[0].usd - 0.000_346_04).abs() < 1e-9);
 
     // Explicit `chat.describe` ("Let Claude write it") replaces a prior owner description.
     c.call(

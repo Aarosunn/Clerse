@@ -90,6 +90,9 @@ pub enum CliEvent {
         usage: Value,
         /// The CLI's `api_error_status` when it is a number (recorded: `api_error.ndjson`, 404).
         api_status: Option<u16>,
+        /// This turn's cost alone: the `costUSD` of `result.model_usage_since_last_result`, which
+        /// unlike `total_cost_usd` never includes what the session had spent before.
+        turn_cost_usd: Option<f64>,
         /// Model reported in `result.model_usage_since_last_result` / `result.modelUsage`, if any.
         model: Option<String>,
         /// How many tool calls the CLI itself denied (`permission_denials`; recorded:
@@ -470,6 +473,7 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
             is_error: v["is_error"].as_bool().unwrap_or(false),
             session_id: s(&v["session_id"]),
             cost_usd: v["total_cost_usd"].as_f64(),
+            turn_cost_usd: turn_cost(&v),
             usage: v["usage"].clone(),
             api_status: v["api_error_status"]
                 .as_u64()
@@ -489,6 +493,13 @@ fn real_model(v: &Value) -> Option<String> {
         .map(str::trim)
         .filter(|m| !m.is_empty() && *m != "<synthetic>")
         .map(str::to_owned)
+}
+
+/// The sum of `model_usage_since_last_result`'s `costUSD` over its models (subagents' included);
+/// `None` when the line lacks the map or an entry lacks the number.
+fn turn_cost(v: &Value) -> Option<f64> {
+    let map = v["model_usage_since_last_result"].as_object()?;
+    map.values().map(|entry| entry["costUSD"].as_f64()).sum()
 }
 
 /// Extract the answering model from a `result` line's `model_usage_since_last_result` (preferred

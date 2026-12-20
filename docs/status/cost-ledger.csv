@@ -27,3 +27,9 @@ date,test,model,total_cost_usd
 2026-12-19T09:57:49,run3 real (claude2): persistence (19 21: resume after daemon restart + canvas layout roundtrip),haiku,0.003442
 2026-12-19T09:57:49,run3 real (claude2): errors (20: turn.cancel + moved folder + attachment limit; 1 cancelled process cap charged),haiku,0.500000
 2026-12-19T09:57:49,run3 real (claude2): telemetry + attachments (22 24: context.usage + usage.cost + text and PNG attachments),haiku,0.004237
+2026-12-19T18:17:08,live-e2e-real (e2e-fake.sh flow, exit 127) (claude2, run dir e2e-real),haiku,0.000000
+2026-12-19T18:17:25,live-e2e-real (e2e-fake.sh flow, exit 127) (claude2, run dir e2e-real),haiku,0.000000
+2026-12-19T18:19:16,live-e2e-real (e2e-fake.sh flow, exit 1) (claude2, run dir e2e-real),haiku,0.000000
+2026-12-19T18:23:47,live-e2e-real (e2e-fake.sh flow, exit 1) (claude2, run dir e2e-real),haiku,0.004951
+2026-12-19T18:33:34,live-e2e-real (e2e-fake.sh flow, exit 0) (claude2, run dir e2e-real-2),haiku,0.014980
+2026-12-19T18:47:36,live-e2e-real (e2e-fake.sh flow, exit 0) (claude2, run dir e2e-real-3),haiku,0.014784
