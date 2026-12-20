@@ -195,3 +195,8 @@ lanes free (delete target-port-run/target-N only when lane N is merged and idle;
   (wt-4: done, resolving a conflict in overlays.rs, then gate 4).
 - 05:06 MERGED LOOK-P 291beac. REGR started (Neon medium, wt-4, briefs/REGR.md): e2e-fake + full fake row pass on the new
   main, fixes stale steps, lists real regressions. Running also: LOOK-H (c2, wt-1), MOTION-D (c2, wt-2), LOOK-C (Opus, wt-3).
+- 05:31 MERGED MOTION-D ad0307f (popups wipe shut, jump flash = WindowFrame::lit, popup shadows zoom), LOOK-H 068903f (Hub +
+  Settings look; Hub list and Settings pages scroll = the Cost clipping bug). VERIFY1 started (c2 Sonnet, wt-1,
+  briefs/VERIFY1.md): picture + measurement check of every non-chat screen at the owner's three window sizes, fixes, and
+  run3/owner/app-only-text.md (list of app-only labels for the owner). Running: LOOK-C (Opus, wt-3), REGR (Neon, wt-4).
+  After LOOK-C: VERIFY2 for the chat window; then fullsuite + perfrun (true release) on final main; report.
