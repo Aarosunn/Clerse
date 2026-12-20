@@ -304,7 +304,11 @@ fn the_views_list_slides_a_cut_off_canvas_into_view(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("a");
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    let (pan, zoom) = wb.read_with(cx, |t, _| (t.target_camera().pan.x, t.target_camera().zoom));
+    // Where the glide ends, as drawn (the popup is placed on the drawn canvas).
+    let (pan, zoom) = wb.read_with(cx, |t, _| {
+        let to = t.target_camera().snapped(t.last_canvas.unwrap());
+        (to.pan.x, to.zoom)
+    });
     let popup_left = pan + r.x * zoom - 300. + 4.;
     assert!(popup_left >= rail + 24. - 0.01, "{popup_left}");
 }
