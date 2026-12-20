@@ -86,9 +86,9 @@ q() {
     socat -t2 - "UNIX-CONNECT:$CLERSE_SOCKET" | jq -c 'select(.id == 1) | .result' | head -1
 }
 # The saved zoom is the exact one; the canvas is drawn, and the pointer's moves are taken, at the nearest
-# 5 % step up to 100 % and 10 % step above (`quantize_zoom` in crates/clerse-ui/src/canvas/paint.rs).
+# 1 % step (`quantize_zoom` in crates/clerse-ui/src/canvas/paint.rs).
 # `.camera.zoom | drawn` in a jq program that starts with $jq_drawn is the zoom a move in px is divided by.
-jq_drawn='def drawn: (if . <= 1 then 20 else 10 end) as $n | (. * $n | round) / $n;'
+jq_drawn='def drawn: (. * 100 | round) / 100;'
 daemon_pid=
 start_daemon() {
   "$bin_dir/clerse-daemon" >>"$work/daemon.log" 2>&1 &
@@ -171,11 +171,13 @@ until_ok() {
 
 park() { pointer_move 4 500; }                    # the page margin left of the rail: nothing hovers there
 # A camera glide lands late and unevenly under headless sway (a fixed sleep was not always enough, so the
-# next click hit where things were still moving): wait until two captures 0.4 s apart are the same, i.e.
-# the camera has landed, before using what it moved to.
+# next click hit where things were still moving): wait until two captures 0.4 s apart differ by under 200 px
+# (ignoring the pulsing eye-glow on an empty chat, ~50 px, while still catching any camera glide).
 canvas_still() {
   capture "$work/exp-a.png"; sleep 0.4; capture "$work/exp-b.png"
-  [ "$(sha256sum <"$work/exp-a.png")" = "$(sha256sum <"$work/exp-b.png")" ]
+  local d
+  d=$(magick compare -metric AE -fuzz 6% "$work/exp-a.png" "$work/exp-b.png" null: 2>&1 || true)
+  [ "${d%%[^0-9]*}" -lt 200 ]
 }
 # canvas_differs <png>: the screen is not the capture in <png> any more (something drew or moved).
 canvas_differs() {
@@ -214,14 +216,14 @@ mode_is() { [ "$(mode_of "$1")" = "$2" ]; }
 [ "$(mode_of "$chat0")" = ask ] || fail "mode pill: a new chat did not start in ask: $(mode_of "$chat0")"
 pointer_start
 for m in auto plan bypass; do
-  pointer_click 1150 133                          # the pill, left of the head's controls (the right end of the pill, which grows to the left)
-  until_ok 5 mode_is "$chat0" "$m" || fail "mode pill: the click did not store $m (pill at 1150,133?): $(mode_of "$chat0")"
+  pointer_click 1111 141                          # the pill, left of the head's controls (the right end of the pill, which grows to the left)
+  until_ok 5 mode_is "$chat0" "$m" || fail "mode pill: the click did not store $m (pill at 1111,141?): $(mode_of "$chat0")"
   sleep 0.6                                       # the pill cycles from the mode the UI holds: let the answer/event reach it
 done
 pointer_hover 4 500
 sleep 1
 shot mode-bypass                                  # the brick pill: approvals off
-pointer_click 1150 133                            # bypass -> ask: the later steps run in ask again
+pointer_click 1111 141                            # bypass -> ask: the later steps run in ask again
 until_ok 5 mode_is "$chat0" ask || fail "mode pill: a fourth click did not come back to ask: $(mode_of "$chat0")"
 pointer_hover 4 500
 # The composer's `/` list (C20b): `/` opens it over the chat's composer; `/pl` + Enter runs the
@@ -404,7 +406,7 @@ until_ok 5 zoom_is '$z >= 0.7' || fail "close: the New chat window was not fitte
 for _ in 1 2 3 4 5; do
   zoom_is '$z < 0.65' && break
   was_zoom=$(zoom_saved)
-  pointer_click 848 960; park
+  pointer_click 841 966; park
   until_ok 5 zoom_is "\$z < $was_zoom - 0.01" || true   # a lost click is clicked again
 done
 zoom_is '$z < 0.65' || fail "close: the bar's - did not take the camera under 70 %; camera: $(q canvas.get '{"project_id":1}' | jq -c .camera)"
@@ -602,7 +604,7 @@ until_ok 5 root_count_is 2 ||
   fail "push: branch.create did not create a second root chat; nodes: $(nodes)"
 sleep 1
 switch_to_chat2() {
-  pointer_click 820 42                            # the crumb's chat title opens the chat switcher
+  pointer_click 864 31                            # the crumb's chat title opens the chat switcher
   settle
   pointer_click 680 114                           # its second row: New chat, chat 2
   settle
