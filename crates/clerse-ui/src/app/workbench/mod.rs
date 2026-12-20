@@ -17,8 +17,8 @@ use clerse_theme::{
     tokens::{CANVAS, TEXT_HINT, TYPE_LABEL, color, u},
 };
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
+    AnyElement, App, Context, CursorStyle, Entity, FocusHandle, Focusable, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
     ScrollWheelEvent, Task, Window, div, point, prelude::*, px,
 };
 
@@ -178,6 +178,10 @@ pub struct Workbench {
     pub(crate) mid_drag: Option<Point<Pixels>>,
     /// Space is held on the canvas: left-drag pans from anywhere, also over windows (C4).
     pub(crate) space_held: bool,
+    /// The left drag is a pan by hand (begun with Space or Shift, or it has moved).
+    pub(crate) grabbed: bool,
+    /// The focus stage's fade of what is not a window.
+    pub(crate) stage_fade: clerse_theme::motion::Tween,
     /// Eased keyboard pan (`Shift+H/J/K/L`, C5).
     pub(crate) key_pan: crate::canvas::camera::KeyPan,
     /// The canvas rect of the last frame: a resize keeps the world point at its centre.
@@ -468,6 +472,8 @@ impl Workbench {
             new_view_at: Default::default(),
             mid_drag: None,
             space_held: false,
+            grabbed: false,
+            stage_fade: clerse_theme::motion::Tween::at_rest(1.),
             key_pan: Default::default(),
             last_canvas: None,
             camera_auto: false,
@@ -654,11 +660,16 @@ impl Render for Workbench {
         let win_h = size_f(window.viewport_size()).1;
         let splash = self.splash_overlay(window, cx);
         // A held head or handle keeps its cursor wherever the pointer goes, on the canvas only.
-        let hold_cursor = self
-            .win_hold
-            .as_ref()
+        // A pan (Space or Shift drag, middle drag) grabs; Space held alone offers to.
+        let pan = if self.mid_drag.is_some() || (self.drag.is_some() && self.grabbed) {
+            Some(CursorStyle::ClosedHand)
+        } else {
+            self.space_held.then_some(CursorStyle::OpenHand)
+        };
+        let hold_cursor = (self.win_hold.as_ref().map(|h| h.cursor()))
+            .or(pan)
             .filter(|_| self.on_canvas())
-            .map(|h| crate::canvas::drag::hold_cursor(h.cursor()));
+            .map(crate::canvas::drag::hold_cursor);
 
         // A short fade-in from the canvas colour when the view changes (Canvas, Menu).
         // An overlay, not the content's opacity: cached window views would keep a faded paint.
@@ -718,11 +729,13 @@ impl Render for Workbench {
                 {
                     t.space_held = true;
                     cx.stop_propagation();
+                    cx.notify();
                 }
             }))
-            .capture_key_up(cx.listener(|t, e: &gpui::KeyUpEvent, _, _| {
+            .capture_key_up(cx.listener(|t, e: &gpui::KeyUpEvent, _, cx| {
                 if e.keystroke.key == "space" {
                     t.space_held = false;
+                    cx.notify();
                 }
             }))
             .on_action(cx.listener(|t, _: &SelectNext, w, cx| t.move_cursor(1, w, cx)))
@@ -738,10 +751,10 @@ impl Render for Workbench {
                 }
                 t.focus_canvas(w, cx);
             }))
-            .on_action(cx.listener(|t, _: &PanLeft, _, cx| t.pan_by(80., 0., cx)))
-            .on_action(cx.listener(|t, _: &PanRight, _, cx| t.pan_by(-80., 0., cx)))
-            .on_action(cx.listener(|t, _: &PanUp, _, cx| t.pan_by(0., 80., cx)))
-            .on_action(cx.listener(|t, _: &PanDown, _, cx| t.pan_by(0., -80., cx)))
+            .on_action(cx.listener(|t, _: &PanLeft, _, cx| t.pan_key(80., 0., cx)))
+            .on_action(cx.listener(|t, _: &PanRight, _, cx| t.pan_key(-80., 0., cx)))
+            .on_action(cx.listener(|t, _: &PanUp, _, cx| t.pan_key(0., 80., cx)))
+            .on_action(cx.listener(|t, _: &PanDown, _, cx| t.pan_key(0., -80., cx)))
             .on_action(cx.listener(|t, _: &ZoomIn, w, cx| t.zoom_step(1., w, cx)))
             .on_action(cx.listener(|t, _: &ZoomOut, w, cx| t.zoom_step(-1., w, cx)))
             .on_action(cx.listener(|t, _: &ZoomReset, w, cx| t.zoom_step(0., w, cx)))
@@ -767,6 +780,7 @@ impl Render for Workbench {
                 cx.listener(|t, e: &MouseDownEvent, w, cx| {
                     t.key_pan.cancel();
                     t.drag = Some(e.position);
+                    t.grabbed = false;
                     w.focus(&t.focus);
                     // Windows stop this event, so here the click is on bare canvas: a splash.
                     if let Some(p) = t.stream_point(e.position, w) {
@@ -832,7 +846,9 @@ impl Render for Workbench {
                 {
                     t.key_pan.cancel();
                     t.drag = Some(e.position);
+                    t.grabbed = true;
                     cx.stop_propagation();
+                    cx.notify();
                 }
             }))
             // Windows stop the bubbling release, so a shift-drag over one would leave `drag` set.
@@ -844,14 +860,18 @@ impl Render for Workbench {
             // Middle-drag pans from anywhere, windows included: they stop only the left button.
             .on_mouse_down(
                 MouseButton::Middle,
-                cx.listener(|t, e: &MouseDownEvent, _, _| {
+                cx.listener(|t, e: &MouseDownEvent, _, cx| {
                     t.key_pan.cancel();
                     t.mid_drag = Some(e.position);
+                    cx.notify();
                 }),
             )
             .on_mouse_up(
                 MouseButton::Middle,
-                cx.listener(|t, _, _, _| t.mid_drag = None),
+                cx.listener(|t, _, _, cx| {
+                    t.mid_drag = None;
+                    cx.notify();
+                }),
             )
             .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, w, cx| {
                 t.stream_move(e.position, w, cx);
@@ -887,6 +907,7 @@ impl Render for Workbench {
                 if let Some(from) = *last {
                     *last = Some(e.position);
                     let d = e.position - from;
+                    t.grabbed = true;
                     t.pan_by(d.x.into(), d.y.into(), cx);
                 }
             }))
