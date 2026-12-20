@@ -392,7 +392,7 @@ PY
   local i br1_last
   for i in $(q allow_rule.list '{}' | jq '.[].id'); do q allow_rule.delete "{\"rule_id\":$i}" >/dev/null; done
   br1_last=$(b_reply_of "$C_BR1")
-  q turn.send "{\"node_id\":$br1_last,\"prompt\":\"wait outline\"}" >/dev/null
+  q turn.send "{\"node_id\":$br1_last,\"prompt\":\"$(b_cardp wait_outline)\"}" >/dev/null
   until_ok 15 pending_is 1 || { fail "no pending card for C22"; return 1; }
   local rid
   rid=$(q events.subscribe '{"project_id":1}' | jq -r '.[0].request_id')
@@ -844,7 +844,7 @@ c_world_views() {
     live_add_project || return 1
     CV_CHAT=$(q branch.create '{"project_id":1}' | jq .id)
     local u
-    u=$(b_turn "$CV_CHAT" "views hello") || { fail "cviews: first turn did not settle"; return 1; }
+    u=$(b_turn "$CV_CHAT" "$(b_cardp views_hello)") || { fail "cviews: first turn did not settle"; return 1; }
     CV_REPLY=$(b_reply_of "$u")
     live_stop_ui; live_launch_ui || return 1; sleep 1
     c_open_canvas || return 1

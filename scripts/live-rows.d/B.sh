@@ -53,8 +53,9 @@ b_canvas_settled() { until_ok 8 live_canvas_ready && live_still; }
 
 # b_answer_cards: allow every pending permission card over the socket; true once no turn streams.
 b_settle_turns() {
-  local i rid
-  for i in $(seq "${1:-40}"); do
+  local i rid n=${1:-40}
+  [ -z "$real" ] || [ -n "${1:-}" ] || n=160 # a real model answers in seconds
+  for i in $(seq "$n"); do
     [ "$(streaming_count)" = 0 ] && return 0
     for rid in $(q events.subscribe '{"project_id":1}' | jq -r '.[].request_id'); do
       q permission.respond "{\"request_id\":\"$rid\",\"decision\":\"allow\"}" >/dev/null
@@ -62,6 +63,16 @@ b_settle_turns() {
     sleep 0.5
   done
   return 1
+}
+# b_claude_saw <text>: the fake claude's stdin log holds the text; with --real the text is in what the real claude printed
+# (its tool_result echoes the denial message), which the capped wrapper keeps in <out>/claude/claude-N.ndjson.
+b_claude_saw() {
+  if [ -n "$real" ]; then grep -qs -- "$1" "$live_out"/claude/claude-*.ndjson; else grep -q -- "$1" "$FAKE_CLAUDE_LOG" 2>/dev/null; fi
+}
+# b_cardp <word>: the prompt of a turn the row needs a permission card from. The fake replays one Write card for any text;
+# with --real the prompt has to name the tool. Words use _ for spaces (no quotes inside the JSON).
+b_cardp() {
+  if [ -n "$real" ]; then echo "Use the Write tool to create card-$RANDOM.txt containing the word ${1//_/ }, then say done."; else echo "${1//_/ }"; fi
 }
 # b_turn <node_id> <prompt>: turn.send over the socket and settle it; prints the user node id.
 b_turn() {
@@ -308,12 +319,12 @@ row_P18() { # deny with a written reason reaches claude as the tool's denial mes
   b_pw || return 1
   local rid d i
   d=$(q branch.create "{\"project_id\":1,\"parent_id\":$B_REPLY}" | jq .id)
-  q turn.send "{\"node_id\":$d,\"prompt\":\"deny me\"}" >/dev/null
+  q turn.send "{\"node_id\":$d,\"prompt\":\"$(b_cardp deny_me)\"}" >/dev/null
   until_ok 15 pending_is 1 || { fail "no card"; return 1; }
   rid=$(q events.subscribe '{"project_id":1}' | jq -r '.[0].request_id')
   q permission.respond "{\"request_id\":\"$rid\",\"decision\":\"deny\",\"message\":\"too risky today\"}" >/dev/null
-  for i in $(seq 20); do grep -q 'too risky today' "$FAKE_CLAUDE_LOG" 2>/dev/null && break; sleep 0.5; done
-  grep -q 'too risky today' "$FAKE_CLAUDE_LOG" || { fail "the reason is not in what claude received"; return 1; }
+  for i in $(seq 20); do b_claude_saw 'too risky today' && break; sleep 0.5; done
+  b_claude_saw 'too risky today' || { fail "the reason is not in what claude received"; return 1; }
   b_settle_turns >/dev/null
   row_msg="deny with message: the fake CLI's stdin holds the reason; socket contract"
 }
@@ -345,7 +356,7 @@ row_P21() { # always-allow rules: listed, removed, restored
   b_pw || return 1
   local d rid id
   d=$(q branch.create "{\"project_id\":1,\"parent_id\":$B_REPLY}" | jq .id)
-  q turn.send "{\"node_id\":$d,\"prompt\":\"always\"}" >/dev/null
+  q turn.send "{\"node_id\":$d,\"prompt\":\"$(b_cardp always)\"}" >/dev/null
   until_ok 15 pending_is 1 || { fail "no card"; return 1; }
   rid=$(q events.subscribe '{"project_id":1}' | jq -r '.[0].request_id')
   q permission.respond "{\"request_id\":\"$rid\",\"decision\":\"allow_always\"}" >/dev/null
@@ -376,7 +387,7 @@ row_P24() { # approval timeout and the on-timeout action
   local d i left
   for i in $(q allow_rule.list '{}' | jq '.[].id'); do q allow_rule.delete "{\"rule_id\":$i}" >/dev/null; done
   d=$(q branch.create "{\"project_id\":1,\"parent_id\":$B_REPLY}" | jq .id)
-  q turn.send "{\"node_id\":$d,\"prompt\":\"window\"}" >/dev/null
+  q turn.send "{\"node_id\":$d,\"prompt\":\"$(b_cardp window)\"}" >/dev/null
   until_ok 15 pending_is 1 || { fail "no card"; return 1; }
   left=$(q events.subscribe '{"project_id":1}' | jq '(.[0].deadline_ms - .[0].requested_at) / 1000')
   b_settle_turns >/dev/null
@@ -847,7 +858,7 @@ b_card() {
   for i in $(q allow_rule.list '{}' | jq '.[].id'); do q allow_rule.delete "{\"rule_id\":$i}" >/dev/null; done
   rr=$(nj '[.[] | select(.role == "assistant")][0].id')
   d=$(q branch.create "{\"project_id\":1,\"parent_id\":$rr}" | jq .id)
-  q turn.send "{\"node_id\":$d,\"prompt\":\"card $RANDOM\"}" >/dev/null
+  q turn.send "{\"node_id\":$d,\"prompt\":\"$(b_cardp card_$RANDOM)\"}" >/dev/null
   until_ok 15 pending_is 1 || return 1
   B_RID=$(q events.subscribe '{"project_id":1}' | jq -r '.[0].request_id')
 }
@@ -961,6 +972,11 @@ row_S35() { # Usage page: with no plan report the empty text shows
   b_hw || return 1
   b_open_settings || return 1
   settings_to 2
+  if [ -n "$real" ]; then # the real CLI has reported its plan limits by now: the page shows that report, not the empty text
+    wait_text 4 "reports them" "$SET_PAGE" || { fail "Usage page: $(screen_text "$SET_PAGE")"; return 1; }
+    row_msg="Usage page shows the real CLI's rate-limit report (OCR); bars and fold not driven"
+    return 0
+  fi
   wait_text 4 "No report yet" "$SET_PAGE" || { fail "Usage page: $(screen_text "$SET_PAGE")"; return 1; }
   row_msg="Usage page says \"No report yet\" with no rate-limit report from the fake (OCR); bars and fold not driven"
 }

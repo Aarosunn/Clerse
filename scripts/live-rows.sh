@@ -161,7 +161,12 @@ opens_and_closes() {
   [ "$(ae "$before" "$back")" -le 300 ] || { fail "Esc did not bring the screen back ($(ae "$before" "$back") px differ)"; return 1; }
 }
 mode_is() { [ "$(q chat.get_mode "{\"node_id\":$1}" | jq -r .mode)" = "$2" ]; }
-allows() { grep -c '"behavior":"allow"' "$FAKE_CLAUDE_LOG" 2>/dev/null || true; }
+# allows: how many tool calls claude was allowed to run. Fake: the allow answers in its stdin log. Real: the tool
+# results the real claude printed that are not errors (a denied call comes back as an error result).
+allows() {
+  if [ -n "$real" ]; then cat "$live_out"/claude/claude-*.ndjson 2>/dev/null | grep '"type":"tool_result"' | grep -vc '"is_error":true' || true
+  else grep -c '"behavior":"allow"' "$FAKE_CLAUDE_LOG" 2>/dev/null || true; fi
+}
 users() { q node.list '{"project_id":1}' | jq -c '[.[] | select(.role == "user" and .status != "draft") | .content.text]'; }
 user_is() { q node.list '{"project_id":1}' | jq -e --arg t "$1" 'any(.[]; .role == "user" and .content.text == $t)' >/dev/null; }
 user_has() { q node.list '{"project_id":1}' | jq -e --arg t "$1" 'any(.[]; .role == "user" and (.content.text | contains($t)))' >/dev/null; }
@@ -514,6 +519,12 @@ s_C32() { # the section's `-` folds it to a bar (persisted); again opens
 # ---- Views
 s_V13() { # o on the cursor's reply opens its tool row as a View
   local n
+  # the cursor is on the last reply; the fake's replies all carry a Write row, a real reply only when asked for one
+  if [ -n "$real" ]; then
+    prompt "Use the Write tool to create v13.txt containing the word view, then say done." || return 1
+    until_ok 20 pending_is 1 || { fail "no card for the turn that makes the tool row"; return 1; }
+    turn_done || return 1
+  fi
   n=$(q view.list '{"project_id":1}' | jq length)
   keys -k Escape -s 300 o; sleep 1.5
   until_ok 6 views_n_gt "$n" ||
