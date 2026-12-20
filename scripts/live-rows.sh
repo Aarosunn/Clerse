@@ -39,6 +39,7 @@ trap 'live_stop' EXIT
 live_start || exit 1
 
 row_msg=
+row_id=
 crashed=
 # ---------------------------------------------------------------- recording
 want() { [ ${#ids[@]} -eq 0 ] && return 0; local i; for i in "${ids[@]}"; do [ "$i" = "$1" ] && return 0; done; return 1; }
@@ -75,6 +76,7 @@ row() {
     return 0
   fi
   row_msg=
+  row_id=$id
   if "$fn"; then
     sleep 0.3
     row_take_shot "$shot"
@@ -138,7 +140,10 @@ opens_and_closes() {
     back=$(snap oc-back)
     [ "$(ae "$before" "$back")" -le 300 ] && break
   done
-  [ "$(ae "$before" "$back")" -le 300 ] || { fail "Esc did not bring the screen back ($(ae "$before" "$back") px differ)"; return 1; }
+  [ "$(ae "$before" "$back")" -le 300 ] || {
+    cp "$before" "$live_out/rows/$row_id-before.png"; cp "$back" "$live_out/rows/$row_id-after-esc.png"
+    fail "Esc did not bring the screen back ($(ae "$before" "$back") px differ)"; return 1
+  }
 }
 mode_is() { [ "$(q chat.get_mode "{\"node_id\":$1}" | jq -r .mode)" = "$2" ]; }
 allows() { grep -c '"behavior":"allow"' "$FAKE_CLAUDE_LOG" 2>/dev/null || true; }
