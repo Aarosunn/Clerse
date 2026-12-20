@@ -130,6 +130,32 @@ pub const SCROLL_FADE_MS: u64 = 1100;
 /// `cubic-bezier(.2, .8, .3, 1)` = [`ease_lift`]).
 pub const COMPOSER_GLIDE_MS: u64 = 420;
 
+/// A window lit after a jump to it (UX `bFlash`/`bFlashW`: a brick ring held to 35% of 1.3 s,
+/// then ease-out to nothing).
+pub const RING_FLASH_MS: u64 = 1300;
+pub const RING_FLASH_HOLD: f32 = 0.35;
+
+/// How strong the ring is `t` (0..1) into [`RING_FLASH_MS`].
+pub fn ring_flash(t: f32) -> f32 {
+    if t <= RING_FLASH_HOLD {
+        1.
+    } else {
+        1. - ease_css(((t - RING_FLASH_HOLD) / (1. - RING_FLASH_HOLD)).clamp(0., 1.))
+    }
+}
+
+/// The composer settling after a send (UX `sent`: 280 ms on `cubic-bezier(.2,.8,.3,1)` from 3 px
+/// low). The page also scales it to .994; a box this size shows no difference.
+pub const SEND_RECOIL_MS: u64 = 280;
+pub const SEND_RECOIL_DROP: f32 = 3.;
+
+/// The queue tray rising in (UX `cqIn`: 220 ms ease-out, 4 px) and its "+N more" line (`cqMore`:
+/// 300 ms, 3 px).
+pub const QUEUE_IN_MS: u64 = 220;
+pub const QUEUE_IN_RISE: f32 = 4.;
+pub const QUEUE_MORE_MS: u64 = 300;
+pub const QUEUE_MORE_RISE: f32 = 3.;
+
 /// A queued message sliding out when the turn ends (UX page `380 ms`, [`ease_lift`]).
 pub const QUEUE_SLIDE_MS: u64 = 380;
 
@@ -698,6 +724,16 @@ pub fn drain<E: IntoElement + 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// UX `bFlashW`: the ring holds to 35% of its time, then fades to nothing.
+    #[test]
+    fn the_jump_ring_holds_then_fades_out() {
+        assert_eq!(ring_flash(0.), 1.);
+        assert_eq!(ring_flash(RING_FLASH_HOLD), 1.);
+        let mid = ring_flash(0.6);
+        assert!(mid > 0. && mid < 1., "{mid}");
+        assert!(ring_flash(1.) < 0.001);
+    }
 
     /// C28 (artifact `wsplash`): the leaving splash stays opaque 120 ms, then fades over 350 ms
     /// with CSS `ease` (fast early: past halfway at a third of the fade).

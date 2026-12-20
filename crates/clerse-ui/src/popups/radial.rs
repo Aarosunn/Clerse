@@ -183,10 +183,13 @@ impl Workbench {
             .collect()
     }
 
-    /// The window the open left popup (btw panel or Views list) hangs from.
+    /// The window the open left popup (btw panel, tool panel or Views list) hangs from.
     fn left_popup_owner(&self) -> Option<WinId> {
         if self.btw_mode().is_some() {
             return self.btw.panel.as_ref().map(|p| p.win);
+        }
+        if let Some(p) = &self.tools.panel {
+            return Some(p.win);
         }
         self.views_owner()
     }

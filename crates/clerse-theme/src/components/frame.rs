@@ -340,10 +340,11 @@ impl RenderOnce for Crumb {
                 font(mono_font(), gpui::FontWeight::NORMAL),
                 CRUMB_MONO,
             )
+            .min(CRUMB_BRANCH_MAX_W)
             + 4. * CRUMB_GAP
             + 2. * CRUMB_PAD;
         let caret = if self.on_thread.is_some() {
-            CRUMB_CARET + CRUMB_GAP
+            CRUMB_CARET_BOX + CRUMB_GAP - CRUMB_CARET_PULL
         } else {
             0.
         };
@@ -410,8 +411,18 @@ impl RenderOnce for Crumb {
                 })
             })
             .when(has_branch, |el| {
-                el.child(sep())
-                    .child(mono(CRUMB_MONO, TEXT_SECONDARY).child(self.branch))
+                // A branch other than main reads in soft sage; a long name ends in "…".
+                let tone = if self.branch.as_ref() == "main" {
+                    TEXT_SECONDARY
+                } else {
+                    CRUMB_BRANCH
+                };
+                el.child(sep()).child(
+                    mono(CRUMB_MONO, tone)
+                        .max_w(u(CRUMB_BRANCH_MAX_W))
+                        .truncate()
+                        .child(self.branch),
+                )
             })
     }
 }
@@ -427,8 +438,9 @@ fn caret_button(turn: f32, open: bool) -> Div {
     .group_hover("crumb-thread", |s| s.text_color(color(CRUMB_CARET_LIT)));
     div()
         .size(u(CRUMB_CARET_BOX))
-        // The box is wider than the glyph the row was spaced for.
-        .mx(u((CRUMB_CARET - CRUMB_CARET_BOX) / 2.))
+        .flex_none()
+        // Pulled toward the title (`.pcrumb .car { margin-left: -6px }`).
+        .ml(u(-CRUMB_CARET_PULL))
         .flex()
         .items_center()
         .justify_center()
@@ -519,6 +531,11 @@ impl RenderOnce for BottomBar {
                 BarAction::ZoomReset,
                 &on,
                 mono(TYPE_LABEL, TEXT)
+                    // `button.pct { min-width: 38px; justify-content: center }`: the minus and
+                    // plus stay put when the number gains or loses a digit.
+                    .min_w(u(38.))
+                    .flex()
+                    .justify_center()
                     .group_hover(BAR_GROUP, |s| s.text_color(color(TEXT_SECONDARY)))
                     .child(gpui::SharedString::from(format!("{}%", self.zoom_percent))),
             ))
@@ -538,7 +555,7 @@ impl RenderOnce for BottomBar {
         let focus = if self.focus {
             focus
                 .bg(color(FOCUS_PILL))
-                .hover(|s| s.bg(color(hover_fill(FOCUS_PILL))))
+                .hover(|s| s.bg(color(FOCUS_PILL_HOVER)))
                 .child(icon(Icon::Focus, u(14.), color(TEXT)))
                 .child(text(TYPE_BODY, TEXT).child("Focus"))
         } else {
@@ -589,11 +606,11 @@ pub fn connector(points: &[(f32, f32)], kind: LineKind) -> impl IntoElement {
                 .iter()
                 .map(|&(x, y)| bounds.origin + point(px(x * k), px(y * k)))
                 .collect();
-            let (w, c) = match kind {
-                LineKind::Attachment => (LINE_ATTACHMENT_WIDTH, LINE_ATTACHMENT),
-                LineKind::Branch => (LINE_BRANCH_WIDTH, LINE_BRANCH),
+            let (w, c, radius) = match kind {
+                LineKind::Attachment => (LINE_ATTACHMENT_WIDTH, LINE_ATTACHMENT, 10.),
+                LineKind::Branch => (LINE_BRANCH_WIDTH, LINE_BRANCH, LINE_BRANCH_RADIUS),
             };
-            shapes::paint_boxy_line(window, &v, px(10. * k), px(w * k), color(c));
+            shapes::paint_boxy_line(window, &v, px(radius * k), px(w * k), color(c));
         },
     )
     .absolute()

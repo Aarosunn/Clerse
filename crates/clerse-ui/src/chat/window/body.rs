@@ -6,8 +6,12 @@ use std::sync::Arc;
 /// How far below its place a queued message starts its slide to the thread (design px).
 const QUEUE_SLIDE_FROM: f32 = 44.;
 
-/// Size of the first-prompt question.
-const FIRST_PROMPT_TYPE: f32 = 24.;
+/// Size of the first-prompt question (artifact `.chello`: 27 px regular).
+const FIRST_PROMPT_TYPE: f32 = 27.;
+/// Space from the mark to the question, and from the question to the composer card
+/// (`.cwin.empty .cwin-msgs`: `gap: 16px`, `padding-bottom: 26px`).
+const FIRST_PROMPT_GAP: f32 = 16.;
+const FIRST_PROMPT_BELOW: f32 = 26.;
 
 /// An empty thread's middle: the idling mark (the page's brick and cream) and the question,
 /// centred in the space the messages will fill.
@@ -18,11 +22,12 @@ fn first_prompt(mark: clerse_theme::mark::Mark) -> gpui::Div {
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(u(16.))
+        .gap(u(FIRST_PROMPT_GAP))
+        .pb(u(FIRST_PROMPT_BELOW))
         .child(mark)
         .child(
             ui::text(FIRST_PROMPT_TYPE, TEXT)
-                .font_weight(gpui::FontWeight::MEDIUM)
+                .line_height(gpui::relative(1.25))
                 .child("What are we working on?"),
         )
 }
@@ -510,20 +515,23 @@ impl ThreadWindow {
                     status: self.status.clone().map(|(s, e)| (s.into(), e)),
                 };
                 let on = self.on_event.clone();
-                // The box's width: the window less its 15 px sides, or full screen's column.
+                // The box's width: 16 px in from the sides and at most 712 px (a new chat's card:
+                // 540), or full screen's column.
+                let new_chat = items.is_empty();
                 let composer_w = match self.expanded {
                     Some(_) => expanded_composer(w),
-                    None => w - 30.,
+                    None if new_chat => empty_composer_width(w),
+                    None => composer_width(w),
                 };
                 let composer = full_composer(
                     slot,
                     state,
-                    self.composer_ui.as_ref(),
+                    self.composer_drawn.as_ref(),
                     context,
                     composer_w,
                     move |h, w, cx| on(WinEvent::Composer(h), w, cx),
-                )
-                .queue(
+                );
+                let composer = if new_chat { composer.empty() } else { composer }.queue(
                     self.queue
                         .iter()
                         .map(|l| SharedString::from(l.clone()))
@@ -535,7 +543,10 @@ impl ThreadWindow {
                         .flex()
                         .justify_center()
                         .child(div().w(u(expanded_composer(w))).child(composer)),
-                    None => div().px(u(15.)).child(composer),
+                    None => div()
+                        .flex()
+                        .justify_center()
+                        .child(div().w(u(composer_w)).child(composer)),
                 };
                 let composer_el = if self.clear_glide > 0 && items.is_empty() {
                     clerse_theme::motion::animate_eased(
@@ -557,6 +568,16 @@ impl ThreadWindow {
                         clerse_theme::motion::ease_lift,
                         |d, e| d.top(u(-120. * (1. - e))),
                     )
+                } else if self.send_recoil > 0 {
+                    clerse_theme::motion::animate_eased(
+                        composer_el.relative(),
+                        gpui::ElementId::Name(
+                            format!("csent-{}-{}", self.win.id, self.send_recoil).into(),
+                        ),
+                        clerse_theme::motion::dur(clerse_theme::motion::SEND_RECOIL_MS),
+                        clerse_theme::motion::ease_lift,
+                        |d, t| d.top(u(clerse_theme::motion::SEND_RECOIL_DROP * (1. - t))),
+                    )
                 } else {
                     composer_el.into_any_element()
                 };
@@ -568,8 +589,8 @@ impl ThreadWindow {
                         .flex()
                         .flex_col()
                         .justify_center()
-                        .gap(u(20.))
-                        .pb(u(24.))
+                        // `.cwin.empty .cwin-body { padding-bottom: 5% }`
+                        .pb(u(self.rect().h / self.win.scale * 0.05))
                         .child(first_prompt(self.idle_mark()).flex_none())
                         .child(composer_el)
                         .into_any_element();
@@ -647,7 +668,7 @@ impl ThreadWindow {
                     .size_full()
                     .flex()
                     .flex_col()
-                    .pb(u(15.))
+                    .pb(u(16.))
                     .children(about)
                     .child(
                         div()
