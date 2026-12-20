@@ -449,6 +449,9 @@ pub(super) fn thread_win(
                 .sum()
         });
         let selected = ctx.selected_win == Some(id);
+        let label = model
+            .model_label()
+            .map_or_else(|| "default".into(), |m| model_display(&m));
         Composer::Full {
             branch: branch.clone(),
             placeholder: if items.is_empty() {
@@ -469,10 +472,14 @@ pub(super) fn thread_win(
             .into(),
             context_tokens: tokens.map(format_tokens).unwrap_or_default(),
             context_fill: tokens.map_or(0., |t| (t as f64 / window).min(1.) as f32),
-            context_rows: context_rows(snapshot, tokens, linked),
-            model: model
-                .model_label()
-                .map_or_else(|| "default".into(), |m| model_display(&m)),
+            context: Box::new(context_data(
+                snapshot,
+                tokens,
+                linked,
+                window as u64,
+                &label,
+            )),
+            model: label,
         }
     };
     Win {

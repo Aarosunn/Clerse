@@ -84,6 +84,38 @@ fn the_model_picker_opens_by_click_and_key_and_owns_the_keys(cx: &mut TestAppCon
     );
 }
 
+/// The context meter opens the page's panel above the composer box, its right edge 40 px past the
+/// meter's; the close button, and a press anywhere outside, shut it.
+#[gpui::test]
+fn the_context_meter_opens_the_panel_above_the_box_and_a_press_outside_closes_it(
+    cx: &mut TestAppContext,
+) {
+    let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+    click_on(cx, "composer-context");
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.controls.open),
+        Some((Menu::Context, 1))
+    );
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let meter = cx.debug_bounds("composer-context").unwrap();
+    let close = cx.debug_bounds("ctx-close").expect("the panel is drawn");
+    assert!(
+        close.bottom() < meter.top(),
+        "above the composer: {close:?}"
+    );
+    assert!(
+        close.right() <= meter.right() + px(40.),
+        "its right edge sits 40 px past the meter's"
+    );
+    assert!(cx.debug_bounds("ctx-row-0").is_some(), "category rows");
+    click_on(cx, "ctx-close");
+    assert_eq!(wb.read_with(cx, |t, _| t.controls.open), None);
+    click_on(cx, "composer-context");
+    click(cx, point(px(355.), px(700.)));
+    assert_eq!(wb.read_with(cx, |t, _| t.controls.open), None);
+}
+
 #[gpui::test]
 fn composer_clicks_send_like_enter_and_ui_only_ones_send_nothing(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);

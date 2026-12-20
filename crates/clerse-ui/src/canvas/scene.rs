@@ -713,9 +713,9 @@ pub enum Composer {
         context_tokens: String,
         /// 0.0..=1.0
         context_fill: f32,
-        /// The context panel: (label, value) rows. First row is the header (used / window); then
-        /// the CLI's categories, biggest first. Header only when the daemon has no breakdown.
-        context_rows: Vec<(String, String)>,
+        /// The context panel's numbers: the total, the bar and a row per category (biggest first);
+        /// totals only when the daemon has no breakdown.
+        context: Box<clerse_theme::components::ContextData>,
         model: String,
     },
     /// Every other window: just a reply box.

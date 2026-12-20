@@ -1,127 +1,6 @@
-//! Text formatting: context rows, token counts, durations, relative times, crumbs.
+//! Text formatting: token counts, durations, relative times, crumbs, model names.
 
 use super::*;
-
-/// "11.8k" for 11 800 tokens.
-/// The context panel's rows. With a snapshot: a header ("42.3k of 1M · 4%"), then its categories,
-/// used ones biggest first, then deferred, the auto-compact buffer and free space last. Without: the header-only
-/// view (whatever the last `result` gave) and a line saying the breakdown is missing.
-pub fn context_rows(
-    snapshot: Option<&clerse_protocol::ContextUsage>,
-    tokens: Option<u64>,
-    linked: u64,
-) -> Vec<(String, String)> {
-    use clerse_protocol::ContextKind;
-    // The Views linked to the chat ride its next turn (UX "View (linked)").
-    let linked_row = (linked > 0).then(|| (LINKED_ROW.to_string(), format_tokens(linked)));
-    let Some(u) = snapshot else {
-        let mut rows = match tokens {
-            Some(t) => vec![
-                ("Context".into(), format_tokens(t)),
-                ("Breakdown".into(), "not available".into()),
-            ],
-            None => vec![("Context".into(), "no turn yet".into())],
-        };
-        rows.extend(linked_row);
-        return rows;
-    };
-    let pct = (u.total_tokens as f64 * 100. / u.max_tokens.max(1) as f64).round();
-    let warn = pct >= 75.;
-    let mut rows = vec![
-        (
-            "Context".to_string(),
-            format!(
-                "{} of {} · {pct}%",
-                format_tokens(u.total_tokens),
-                format_window(u.max_tokens)
-            ),
-        ),
-        (
-            if warn {
-                "auto-compact soon · as of the last finished turn"
-            } else {
-                "As of the last finished turn"
-            }
-            .into(),
-            String::new(),
-        ),
-    ];
-    let rank = |k: ContextKind| match k {
-        ContextKind::Deferred => 1, // listed, but not part of the total
-        ContextKind::Buffer => 2,
-        ContextKind::Free => 3,
-        _ => 0,
-    };
-    let mut cats: Vec<(u8, u64, String)> = (u.categories.iter())
-        .map(|c| (rank(c.kind), c.tokens, c.name.clone()))
-        .collect();
-    if linked > 0 {
-        cats.push((0, linked, LINKED_ROW.into()));
-    }
-    cats.sort_by_key(|c| (c.0, std::cmp::Reverse(c.1)));
-    rows.extend(
-        cats.into_iter()
-            .map(|(_, t, name)| (name, format_tokens(t))),
-    );
-    rows
-}
-
-/// The context popup's row for the Views linked to the chat.
-pub const LINKED_ROW: &str = "View (linked)";
-
-/// Build proportional bar segments for the context popover from `context_rows` (M61).
-/// Rows 0 and 1 are header/subtitle; rows 2.. are category entries with token counts.
-pub fn context_segments(
-    rows: &[(String, String)],
-) -> Vec<clerse_theme::components::PopoverSegment> {
-    use clerse_theme::tokens::{CTX_FREE, CTX_PALETTE, CTX_RESERVE};
-    if rows.len() <= 2 {
-        return vec![];
-    }
-    let parsed: Vec<(usize, &str, f32)> = rows
-        .iter()
-        .enumerate()
-        .skip(2)
-        .filter_map(|(i, (name, val))| parse_tokens(val).map(|n| (i, name.as_str(), n)))
-        .filter(|(_, _, n)| *n > 0.)
-        .collect();
-    let total: f32 = parsed.iter().map(|(_, _, n)| *n).sum();
-    if total <= 0. {
-        return vec![];
-    }
-    let mut cat_idx = 0usize;
-    parsed
-        .into_iter()
-        .map(|(row, name, n)| {
-            let lower = name.to_ascii_lowercase();
-            let color = if lower.contains("free") {
-                CTX_FREE
-            } else if lower.contains("buffer") || lower.contains("reserved") {
-                CTX_RESERVE
-            } else {
-                let c = CTX_PALETTE[cat_idx % CTX_PALETTE.len()];
-                cat_idx += 1;
-                c
-            };
-            clerse_theme::components::PopoverSegment {
-                row,
-                fraction: (n / total).clamp(0.01, 1.0),
-                color,
-            }
-        })
-        .collect()
-}
-
-fn parse_tokens(s: &str) -> Option<f32> {
-    let s = s.trim();
-    if let Some(n) = s.strip_suffix('M') {
-        n.parse::<f32>().ok().map(|v| v * 1_000_000.)
-    } else if let Some(n) = s.strip_suffix('k') {
-        n.parse::<f32>().ok().map(|v| v * 1_000.)
-    } else {
-        s.parse::<f32>().ok()
-    }
-}
 
 /// The name the composer shows for a model, as the page spells it ("Sonnet 5.5"), from whatever the
 /// daemon or the settings hold: a picker alias ("sonnet"), or a claude id ("claude-sonnet-5-5",
@@ -163,12 +42,19 @@ pub(super) fn format_window(t: u64) -> String {
     }
 }
 
+/// A token count as the page writes it (`fmtT`): "512", "11.8k", "109k" (no decimal from 100k),
+/// "1.2M".
 pub fn format_tokens(t: u64) -> String {
-    if t < 1000 {
-        return t.to_string();
+    let trim = |x: String| x.strip_suffix(".0").map_or(x.clone(), str::to_string);
+    if t >= 1_000_000 {
+        format!("{}M", trim(format!("{:.1}", t as f64 / 1e6)))
+    } else if t >= 100_000 {
+        format!("{}k", (t as f64 / 1e3).round())
+    } else if t >= 1000 {
+        format!("{}k", trim(format!("{:.1}", t as f64 / 1e3)))
+    } else {
+        t.to_string()
     }
-    let k = format!("{:.1}", t as f64 / 1000.);
-    format!("{}k", k.strip_suffix(".0").unwrap_or(&k))
 }
 
 /// How long a turn took or has taken: "4s", "1m 12s" (whole seconds, like a shell prompt timer).
@@ -247,86 +133,5 @@ mod tests {
         );
         assert_eq!(model_display("claude-3-5-haiku-20241022"), "Haiku 3.5");
         assert_eq!(model_display("default"), "default", "unknown words stay");
-    }
-
-    #[test]
-    fn context_rows_warns_at_75_percent() {
-        let snap = clerse_protocol::ContextUsage {
-            node_id: 1,
-            captured_at: 0,
-            model: "claude-sonnet-4-6".into(),
-            total_tokens: 75_000,
-            max_tokens: 100_000,
-            auto_compact_threshold: None,
-            categories: vec![],
-        };
-        let rows = context_rows(Some(&snap), None, 0);
-        assert!(rows[1].0.contains("auto-compact soon"), "{rows:?}");
-        let low = clerse_protocol::ContextUsage {
-            node_id: 1,
-            captured_at: 0,
-            model: "claude-sonnet-4-6".into(),
-            total_tokens: 74_000,
-            max_tokens: 100_000,
-            auto_compact_threshold: None,
-            categories: vec![],
-        };
-        let rows_low = context_rows(Some(&low), None, 0);
-        assert!(!rows_low[1].0.contains("auto-compact soon"), "{rows_low:?}");
-    }
-
-    /// V30: Views linked to the chat show as a "View (linked)" row among the categories, by size.
-    #[test]
-    fn linked_views_are_a_row_of_the_context_popup() {
-        let cat = |name: &str, tokens| clerse_protocol::ContextCategory {
-            id: None,
-            name: name.into(),
-            kind: clerse_protocol::ContextKind::Used,
-            tokens,
-            items: vec![],
-        };
-        let snap = clerse_protocol::ContextUsage {
-            node_id: 1,
-            captured_at: 0,
-            model: "claude-sonnet-4-6".into(),
-            total_tokens: 20_000,
-            max_tokens: 100_000,
-            auto_compact_threshold: None,
-            categories: vec![cat("Messages", 9_000), cat("Skills", 1_000)],
-        };
-        let names = |rows: Vec<(String, String)>| -> Vec<String> {
-            rows.into_iter().skip(2).map(|r| r.0).collect()
-        };
-        assert_eq!(
-            names(context_rows(Some(&snap), None, 2_500)),
-            ["Messages", LINKED_ROW, "Skills"]
-        );
-        assert_eq!(
-            names(context_rows(Some(&snap), None, 0)),
-            ["Messages", "Skills"]
-        );
-        let rows = context_rows(None, Some(3_000), 300);
-        assert_eq!(
-            rows.last().unwrap(),
-            &(LINKED_ROW.to_string(), format_tokens(300))
-        );
-    }
-
-    #[test]
-    fn context_segments_maps_category_rows_proportionally() {
-        let rows = vec![
-            ("Context".into(), "100k of 1M · 10%".into()),
-            ("As of the last finished turn".into(), String::new()),
-            ("Messages".into(), "75k".into()),
-            ("System tools".into(), "25k".into()),
-            ("Free".into(), "900k".into()),
-        ];
-        let segs = context_segments(&rows);
-        assert_eq!(segs.len(), 3);
-        assert_eq!(segs[0].row, 2);
-        assert!((segs[0].fraction - 0.075).abs() < 0.001);
-        assert_eq!(segs[1].row, 3);
-        assert_eq!(segs[2].row, 4);
-        assert_eq!(segs[2].color, clerse_theme::tokens::CTX_FREE);
     }
 }

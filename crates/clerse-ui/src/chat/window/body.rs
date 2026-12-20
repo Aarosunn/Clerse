@@ -483,7 +483,7 @@ impl ThreadWindow {
                 mode,
                 context_tokens,
                 context_fill,
-                context_rows,
+                context,
                 model,
             } => {
                 let slot: AnyElement = match &self.input {
@@ -511,7 +511,7 @@ impl ThreadWindow {
                     slot,
                     state,
                     self.composer_ui.as_ref(),
-                    context_rows,
+                    context,
                     composer_w,
                     move |h, w, cx| on(WinEvent::Composer(h), w, cx),
                 )

@@ -200,6 +200,19 @@ pub const CTX_RESERVE: u32 = 0x5A5450;
 pub const CTX_PALETTE: [u32; 7] = [
     CTX_MSG, CTX_TOOLS, CTX_SKILLS, CTX_PROMPT, CTX_MEMORY, CTX_MCP, CTX_AGENTS,
 ];
+/// The context panel (UX page `.ctxpop`): a 340 px card, radius 16, padding 14 / 14 / 10 / 14;
+/// its bar 10 px high; its rows (icon, name, tokens, share bar, chevron) 5 px / 6 px padded.
+pub const CTX_PANEL_W: f32 = 340.;
+pub const CTX_PANEL_BG: u32 = CHOICE_MENU;
+/// `0 18px 40px rgba(0, 0, 0, .5)` under the card.
+pub const CTX_PANEL_SHADOW_A: u32 = 0x00000080;
+pub const CTX_PANEL_BORDER: u32 = CONTROL_BORDER;
+/// The bar's and the share bars' empty track (page `#1D1C1B`).
+pub const CTX_TRACK: u32 = WINDOW;
+/// The hatch of the auto-compact reserve, on the bar and in its legend (page `#4A4542` stripes).
+pub const CTX_HATCH: u32 = 0x4A4542;
+/// A legend swatch's outline for free space and the reserve.
+pub const CTX_SWATCH_BORDER: u32 = 0x45423F;
 /// The full composer's send button on hover (its rest fill is BRICK; owner's preview).
 pub const SEND_HOVER: u32 = 0xC6523F;
 /// Secondary button, "Open" button, selected view switch. Sampled from design/menu/menu-1-home.png at (2500+150,1850+60); not in the handoff table.

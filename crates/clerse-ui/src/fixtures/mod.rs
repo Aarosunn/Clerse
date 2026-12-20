@@ -564,7 +564,7 @@ fn canvas_cleared() -> Scene {
                 mode: "normal".into(),
                 context_tokens: String::new(),
                 context_fill: 0.,
-                context_rows: vec![],
+                context: Default::default(),
                 model: "Opus 5.5".into(),
             },
         },
