@@ -173,3 +173,7 @@ lanes free (delete target-port-run/target-N only when lane N is merged and idle;
   app-only extras = owner's "stray messages" list to show the owner). Look fix briefs by area: LOOK-V (wt-2, Views / tools /
   btw; RUNNING on claude2 Sonnet), LOOK-H (wt-1, Hub: start when MOTION-B ends), LOOK-C (wt-3, chat: start when MOTION-C
   ends; big, use Opus), LOOK-P (wt-4, composer + chrome: start when OWN-COMP ends). Then COSTCHECK, suite, rows, perf.
+- 03:35 MERGED OWN-COMP b688eee (context panel + model picker from the page, model display name, sideways scroll in a file
+  View, splash text until the project list is in). LOOK-P started (session Sonnet, wt-4). Disk: stale
+  target-N/debug/incremental dirs are 11-17 GB each; delete a lane's when that lane is idle (done for lane 4).
+  Running: MOTION-B (c2, wt-1), LOOK-V (c2, wt-2), MOTION-C (session Sonnet, wt-3), LOOK-P (session Sonnet, wt-4).
