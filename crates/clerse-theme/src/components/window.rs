@@ -573,8 +573,8 @@ pub fn window_shadow() -> Vec<gpui::BoxShadow> {
 pub fn body_shadow(k: f32) -> Vec<gpui::BoxShadow> {
     vec![gpui::BoxShadow {
         color: color_a(WINDOW_SHADOW_A),
-        offset: gpui::point(px(0.), px(10. * k)),
-        blur_radius: px(28. * k),
+        offset: gpui::point(px(0.), px(BODY_SHADOW_Y * k)),
+        blur_radius: px(BODY_SHADOW_BLUR * k),
         spread_radius: px(0.),
     }]
 }
@@ -955,9 +955,12 @@ impl RenderOnce for WindowFrame {
             .flex()
             .flex_col()
             .children(flash_layers(self.lit, card))
-            .child(body)
-            // Tab last: its fill covers the body's top border under it.
+            // The tab before the body, as on the UX page (`.cwin-head` comes before `.cwin-body`):
+            // the body's top border runs along the tab's foot, and its shadow darkens the tab's
+            // lower part (painted by the tab itself, `shapes::paint_tab_shade`: gpui orders a
+            // shadow by its box, so the body's own would stay under the tab).
             .child(head)
+            .child(body)
             .children(ctl)
             .children(scroll_v)
             .children(self.floating_scroll_h);

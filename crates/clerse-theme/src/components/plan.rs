@@ -325,24 +325,23 @@ pub fn plan_float(id: impl Into<ElementId>, p: PlanFloat) -> AnyElement {
         })
 }
 
-/// The quiet Progress line a plan change leaves in the chat (UX page `.tplan`, `planNote`):
-/// a list mark, "Progress" in semibold and what changed, 12.5 px mono at 13 px `size`.
-pub fn plan_note(size: f32, done: usize, total: usize) -> Div {
-    let k = size / TOOL_ROW_TYPE;
-    let what = if done == 0 {
+/// What a Progress note says: how far the plan is.
+fn plan_note_words(done: usize, total: usize) -> String {
+    if done == 0 {
         format!("\u{b7} {total} steps")
     } else if done == total {
         format!("\u{b7} finished, {done}/{total}")
     } else {
         format!("\u{b7} picked up at {done}/{total}")
-    };
+    }
+}
+
+/// The note's list mark, "Progress" and its words, 12.5 px mono, at type scale `k`.
+fn plan_note_row(k: f32, done: usize, total: usize) -> Div {
     div()
         .flex()
         .items_center()
         .gap(u(7. * k))
-        .mt(u(2. * k))
-        .mb(u(6. * k))
-        .py(u(3. * k))
         .rounded(u(5.))
         .child(icon(Icon::List, u(12. * k), color(TEXT_PLACEHOLDER)))
         .child(
@@ -350,5 +349,37 @@ pub fn plan_note(size: f32, done: usize, total: usize) -> Div {
                 .font_weight(WEIGHT_SEMIBOLD)
                 .child("Progress"),
         )
-        .child(mono(12.5 * k, TEXT_PLACEHOLDER).child(SharedString::from(what)))
+        .child(
+            mono(12.5 * k, TEXT_PLACEHOLDER)
+                .child(SharedString::from(plan_note_words(done, total))),
+        )
+}
+
+/// The quiet Progress line a plan change leaves in the chat (UX page `.tplan`, `planNote`):
+/// a list mark, "Progress" in semibold and what changed, 12.5 px mono at 13 px `size`.
+pub fn plan_note(size: f32, done: usize, total: usize) -> Div {
+    let k = size / TOOL_ROW_TYPE;
+    plan_note_row(k, done, total)
+        .mt(u(2. * k))
+        .mb(u(6. * k))
+        .py(u(3. * k))
+}
+
+/// The same note after the sentence before it (UX page `.tplan-in`): no margins of its own but
+/// 8 px on the left, padded 0 4; [`plan_note_inline_w`] is the room it takes on the line.
+pub fn plan_note_inline(size: f32, done: usize, total: usize) -> Div {
+    let k = size / TOOL_ROW_TYPE;
+    plan_note_row(k, done, total)
+        .flex_none()
+        .ml(u(PLAN_NOTE_INLINE_GAP * k))
+        .px(u(PLAN_NOTE_INLINE_PAD * k))
+}
+
+/// The line width of [`plan_note_inline`] (design px): its margin, padding, mark, gaps and words
+/// ("Progress" in the semibold mono, as wide as the regular one).
+pub fn plan_note_inline_w(size: f32, done: usize, total: usize) -> f32 {
+    let k = size / TOOL_ROW_TYPE;
+    let chars = "Progress".len() + plan_note_words(done, total).chars().count();
+    (PLAN_NOTE_INLINE_GAP + 2. * PLAN_NOTE_INLINE_PAD + 12. + 2. * 7.) * k
+        + chars as f32 * 12.5 * k * MONO_ADVANCE
 }

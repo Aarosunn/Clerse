@@ -422,6 +422,7 @@ mod tests {
             blocks: blocks.into(),
             attachments: vec![],
             streaming: false,
+            after: Default::default(),
         }];
         let plan = list.heights.plan(FRAME, 0., None, |_| 1);
         assert_eq!(plan.parts, vec![Part::Item(0)], "one message, built");

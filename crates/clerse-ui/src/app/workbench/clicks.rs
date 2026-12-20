@@ -261,7 +261,7 @@ impl Workbench {
             self.cursor_shown = false;
         }
         match &mut self.source {
-            Source::Fixture { saved } => {
+            Source::Fixture { saved, .. } => {
                 if let Some(c) = last {
                     self.cursor = Some(c);
                 }
@@ -312,7 +312,7 @@ impl Workbench {
         };
         let (w, i) = order[next];
         self.cursor = Some((w, i));
-        if let Source::Fixture { saved } = &mut self.source {
+        if let Source::Fixture { saved, .. } = &mut self.source {
             select_window(&mut self.scene, w, saved);
         }
         self.sync(cx);
@@ -613,9 +613,15 @@ impl Workbench {
             }
             l.dirty = true;
             // The card is much taller than its note: bring it into view (F verify4 05: it sat
-            // half under the composer). Same item index; the scroll applies at the next layout.
+            // half under the composer). It takes a note line's item index, or comes right after
+            // the reply whose words the note followed; the scroll applies at the next layout.
             if restored {
-                self.scroll_to(win, item, cx);
+                let inline = self.scene.windows.iter().any(|w| {
+                    w.id == win
+                        && matches!(&w.body, Body::Thread { items, .. }
+                            if matches!(items.get(item), Some(Item::Assistant { .. })))
+                });
+                self.scroll_to(win, item + usize::from(inline), cx);
             }
             return cx.notify();
         }
@@ -639,10 +645,10 @@ impl Workbench {
         }
         // A finished group opens its panel (reads, searches) or its diffs (edits), M32; a group
         // still running shows its rows in place and has nothing to open.
-        if let ToolClick::Group(_) = c
+        if let ToolClick::Group(first) = c
             && canvas
         {
-            self.click_group(win, item, node, cx);
+            self.click_group(win, item, first, node, cx);
         }
     }
 
@@ -751,6 +757,29 @@ impl Workbench {
             input,
             _sub,
         });
+        self.sync(cx);
+    }
+
+    /// Fixture helper (`--fixture canvas-look-full`): the selected chat's two finished turns
+    /// show their times (items 2 and 5), and item 5 is a reply you edited.
+    pub fn show_look_states(&mut self, cx: &mut Context<Self>) {
+        let id = self.scene.selected.unwrap_or(1);
+        if let Source::Fixture { turn_times, .. } = &mut self.source {
+            let time = |item: usize, text: &str| crate::chat::live::TurnTime {
+                item,
+                node: item as clerse_protocol::NodeId,
+                text: text.into(),
+                ended_ms: 0,
+            };
+            turn_times.insert(id, vec![time(2, "18s"), time(5, "41s")]);
+        }
+        if let Some(win) = self.windows.get(&id) {
+            win.update(cx, |t, cx| {
+                t.reply_meta = vec![Default::default(); 6];
+                t.reply_meta[5].edited = true;
+                cx.notify();
+            });
+        }
         self.sync(cx);
     }
 

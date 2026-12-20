@@ -94,16 +94,23 @@ pub(crate) fn group_open(g: &ToolGroup) -> Option<GroupOpen> {
 }
 
 impl Workbench {
-    /// The group at item `item` of thread window `win`, as drawn.
-    fn group_at(&self, win: WinId, item: usize) -> Option<ToolGroup> {
+    /// The group whose first tool use is `first` at item `item` of thread window `win`, as
+    /// drawn: the item's own line, or one of its wrenches (minimised lines after a reply's words
+    /// or on a line of their own).
+    fn group_at(&self, win: WinId, item: usize, first: usize) -> Option<ToolGroup> {
         let w = self.scene.windows.iter().find(|w| w.id == win)?;
         let Body::Thread { items, .. } = &w.body else {
             return None;
         };
-        match items.get(item)? {
-            Item::ToolGroup(g) => Some(g.clone()),
-            _ => None,
-        }
+        let it = items.get(item)?;
+        std::iter::once(it)
+            .chain(it.minimised())
+            .find_map(|it| match it {
+                Item::ToolGroup(g) if g.rows.first().is_some_and(|r| r.index == first) => {
+                    Some(g.clone())
+                }
+                _ => None,
+            })
     }
 
     /// A click on the line of the group at (`win`, `item`), a reply's tools of `node`. False when
@@ -112,10 +119,15 @@ impl Workbench {
         &mut self,
         win: WinId,
         item: usize,
+        first: usize,
         node: NodeId,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(open) = self.group_at(win, item).as_ref().and_then(group_open) else {
+        let Some(open) = self
+            .group_at(win, item, first)
+            .as_ref()
+            .and_then(group_open)
+        else {
             return false;
         };
         match open {

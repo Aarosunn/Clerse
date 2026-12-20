@@ -323,6 +323,10 @@ pub const RAISED_BUTTON_BORDER: u32 = 0x544E4B;
 pub const ATTACH_OPEN: u32 = 0x403B39;
 /// Soft drop shadow under open windows (darkens the canvas to ~#0F0D0D). Sampled from design/canvas/canvas-2-folder-canvas.png below the main window; not in the handoff table.
 pub const WINDOW_SHADOW_A: u32 = 0x00000073;
+/// How far a window body's shadow drops (artifact `.cwin-body`: `0 10px 28px`), design px.
+pub const BODY_SHADOW_Y: f32 = 10.;
+/// The blur of a window body's shadow (CSS blur radius: twice the Gaussian's sigma), design px.
+pub const BODY_SHADOW_BLUR: f32 = 28.;
 /// Deep shadow of a chat window in full screen (artifact `.cwin.maxed`: `rgba(0, 0, 0, .55)`).
 pub const EXPANDED_SHADOW_A: u32 = 0x0000008C;
 /// Focus control pill in the bottom bar (focus stage). Sampled from design/canvas/canvas-5-focus-stage.png at (1490,1910); not in the handoff table.
@@ -493,6 +497,23 @@ pub const TOOL_FAILED_TEXT: u32 = 0xE9B4A4;
 pub const TOOL_SAID: u32 = 0xC4BDB5;
 /// The fold dash's hover fill (`.tfold:hover`, warmed `#3A3836`).
 pub const TOOL_FOLD_HOVER: u32 = 0x3C3735;
+/// A minimised tool line's wrench after its sentence (UX page `.twr`): 22 x 20, 2 px left
+/// margin, lit (and under the pointer) on the warmed `#2B2A29` with its icon in [`ACCENT_TEXT`].
+pub const TOOL_WRENCH_W: f32 = 22.0;
+pub const TOOL_WRENCH_H: f32 = 20.0;
+pub const TOOL_WRENCH_GAP: f32 = 2.0;
+pub const TOOL_WRENCH_HOVER: u32 = 0x2E2927;
+/// Their time and mark at the sentence's right end (`.ptail`, `.ttail`): 12 px mono, 9 px
+/// apart, the mark 14 px wide; the sentence keeps the tail's width and 14 px more clear.
+pub const TOOL_TAIL_TYPE: f32 = 12.0;
+pub const TOOL_TAIL_GAP: f32 = 9.0;
+pub const TOOL_TAIL_MARK_W: f32 = 14.0;
+pub const TOOL_TAIL_ROOM: f32 = 14.0;
+/// What else sits after a reply's last word: the Progress note (`.tplan-in { margin-left:
+/// 8px }`, its button padded 0 4) and an edited reply's toggle (`.rmark { margin-left: 6px }`).
+pub const PLAN_NOTE_INLINE_GAP: f32 = 8.0;
+pub const PLAN_NOTE_INLINE_PAD: f32 = 4.0;
+pub const RMARK_GAP: f32 = 6.0;
 /// A failed turn's line (UX page `.terr`): the alert, the word, Retry's outline and hover fill
 /// (warmed `#3A3735`, `#2B2A29`).
 pub const FAILED_ICON: u32 = 0xD9736A;
@@ -554,6 +575,13 @@ pub const PLAN_FLOAT_ROOM: f32 = 46.;
 /// How long a turn took, under its reply (Geist Mono; owner's preview `.tdur`). Small windows
 /// use TYPE_TOOL_LINE.
 pub const TYPE_TURN_TIME: f32 = 11.5;
+/// The room a finished turn's time takes under its reply (UX page `.tdur`: its 31 px box less its
+/// -18 / -8 px margins, plus the 20 px column gap it adds): finished turns stand 25 px further
+/// apart than other messages.
+pub const TURN_TIME_ROOM: f32 = 25.;
+/// How far under its reply a finished turn's time starts (`.tdur`: -18 px margin, 8 px padding
+/// after the 20 px gap).
+pub const TURN_TIME_DROP: f32 = 10.;
 
 /// Diff code and gutter (Geist Mono): 6.5 px per character in canvas-1 / canvas-4.
 pub const TYPE_MONO_DIFF: f32 = 11.0;

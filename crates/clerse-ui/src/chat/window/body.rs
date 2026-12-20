@@ -162,6 +162,73 @@ impl ThreadWindow {
         }
     }
 
+    /// A reply's text with what follows its last word (UX page: inline after a `.prose`'s words):
+    /// the Progress note (`.tplan-in`), the edit toggle (`.rmark`) and the wrenches of its
+    /// minimised tool lines (`.twrs`), in that order; the wrenches' time and mark sit at the
+    /// text's right end, which keeps clear of them (`.ptail`, `paddingRight`).
+    fn reply_after(
+        &self,
+        md: ui::Markdown,
+        after: &crate::canvas::scene::After,
+        meta: ReplyMeta,
+        i: usize,
+        big: bool,
+    ) -> AnyElement {
+        let id = self.win.id;
+        let size = if big { TYPE_TOOL_ROW } else { TYPE_TOOL_LINE };
+        let k = size / TOOL_ROW_TYPE;
+        let key = format!("{id}-{i}");
+        let on = self.on_event.clone();
+        let handler: ToolHandler = Rc::new(move |c, w, cx| on(WinEvent::Tool(id, i, c), w, cx));
+        let mut parts: Vec<AnyElement> = vec![];
+        let mut w = 0.;
+        if let Some((done, total)) = after.plan {
+            let on = handler.clone();
+            parts.push(
+                ui::plan_note_inline(size, done, total)
+                    .id(SharedString::from(format!("plan-note-{key}")))
+                    .debug_selector(|| "plan-note".to_string())
+                    .cursor_pointer()
+                    .hover(|s| s.bg(color(TOOL_WRENCH_HOVER)))
+                    .on_click(move |_, w, cx| on(ToolClick::Plan, w, cx))
+                    .into_any_element(),
+            );
+            w += ui::plan_note_inline_w(size, done, total);
+        }
+        if meta.edited {
+            let on = self.on_event.clone();
+            parts.push(
+                div()
+                    .ml(u(RMARK_GAP))
+                    .child(ui::reply_edit_mark(
+                        i,
+                        !meta.showing_original,
+                        move |w, cx| on(WinEvent::ReplyToggleOriginal(id, i), w, cx),
+                    ))
+                    .into_any_element(),
+            );
+            w += RMARK_GAP + 20.;
+        }
+        if !after.tools.is_empty() {
+            let (wrenches, ww) = wrenches(&after.tools, size, &key, Some(handler.clone()), true);
+            parts.push(wrenches);
+            w += ww;
+        }
+        let trail = (!parts.is_empty())
+            .then(|| ui::Trail::new(div().flex().items_center().children(parts), w));
+        let md = md.trail(trail);
+        if after.tools.is_empty() {
+            return md.into_any_element();
+        }
+        let (tail, tw) = tools_tail(&after.tools, size, &key, Some(handler));
+        div()
+            .relative()
+            .pr(u(tw + TOOL_TAIL_ROOM * k))
+            .child(md)
+            .child(div().absolute().right_0().bottom_0().child(tail))
+            .into_any_element()
+    }
+
     /// One thread item, with its probe, cursor marker and margin buttons. `big`: main-thread
     /// type; `column`: the message column width when attachments hang in a margin beside it.
     pub(super) fn item(
@@ -223,6 +290,7 @@ impl ThreadWindow {
             Item::Assistant {
                 blocks,
                 attachments: a,
+                after,
                 ..
             } => {
                 let meta = self.reply_meta.get(i).copied().unwrap_or_default();
@@ -245,23 +313,7 @@ impl ThreadWindow {
                     if let Some(m) = md {
                         md_el = md_el.span(m.span).on_block_height(m.seen);
                     }
-                    let md = md_el.into_any_element();
-                    if meta.edited {
-                        let on = self.on_event.clone();
-                        div()
-                            .flex()
-                            .items_end()
-                            .gap(u(6.))
-                            .child(div().min_w_0().child(md))
-                            .child(ui::reply_edit_mark(
-                                i,
-                                !meta.showing_original,
-                                move |w, cx| on(WinEvent::ReplyToggleOriginal(id, i), w, cx),
-                            ))
-                            .into_any_element()
-                    } else {
-                        md
-                    }
+                    self.reply_after(md_el, after, meta, i, big)
                 }
             }
             Item::Tool(_)
@@ -459,6 +511,10 @@ impl ThreadWindow {
                     ),
                 |d| d.pt(u(TOOL_AFTER_REPLY_ROOM)),
             )
+            // A finished turn's time keeps its room under the reply.
+            .when(self.turn_times.iter().any(|t| t.item == i), |d| {
+                d.pb(u(turn_time_room(big).0))
+            })
             .when(self.flash == Some(i), |d| {
                 d.bg(color(MESSAGE_FLASH)).rounded(u(8.))
             })
@@ -805,7 +861,7 @@ impl ThreadWindow {
                 let mut rows = diff_lines(rows);
                 for l in rows.iter_mut().filter(|l| l.kind != ui::DiffKind::Gap) {
                     let runs = crate::viewer::highlight::highlight(&l.text, lang);
-                    l.runs = syntax_runs(runs);
+                    l.runs = syntax_runs(runs, CODE_TEXT);
                 }
                 let rows = if diff_stacked(self.win.rect.w) {
                     ui::diff_stacked(rows)
@@ -848,7 +904,7 @@ impl ThreadWindow {
             } => {
                 let rows = lines.iter().enumerate().map(|(i, l)| {
                     let runs = crate::viewer::highlight::highlight(l, *lang);
-                    ui::code_row(first + i as u32, &syntax_runs(runs)).into_any_element()
+                    ui::code_row(first + i as u32, &syntax_runs(runs, CODE_TEXT)).into_any_element()
                 });
                 let mut v: Vec<AnyElement> = rows.collect();
                 v.extend(footer.iter().map(|f| {
@@ -903,7 +959,7 @@ impl ThreadWindow {
             Body::Terminal { lines, footer } => {
                 let rows = lines.iter().map(|l| {
                     let runs = crate::viewer::highlight::output(l);
-                    ui::output_row(&syntax_runs(runs)).into_any_element()
+                    ui::output_row(&syntax_runs(runs, CODE_TEXT)).into_any_element()
                 });
                 let mut v: Vec<AnyElement> = rows.collect();
                 if let Some(f) = footer {
@@ -1057,33 +1113,6 @@ impl ThreadWindow {
 /// shows old and new side by side (V22).
 fn diff_stacked(width: f32) -> bool {
     width < VIEW_DIFF_STACK_W
-}
-
-/// A line's runs with their colours: the theme's syntax colour for each kind.
-fn syntax_runs(runs: crate::viewer::highlight::Runs<'_>) -> Vec<ui::CodeRun> {
-    use crate::viewer::highlight::Tok;
-    runs.into_iter()
-        .map(|(tok, text)| {
-            let c = match tok {
-                Tok::Plain => CODE_TEXT,
-                Tok::Comment => SYN_COMMENT,
-                Tok::Str => SYN_STRING,
-                Tok::Attr => SYN_ATTR,
-                Tok::Keyword => SYN_KEYWORD,
-                Tok::Macro => SYN_MACRO,
-                Tok::Type => SYN_TYPE,
-                Tok::Number => SYN_NUMBER,
-                Tok::Heading => SYN_HEADING,
-                Tok::Prompt => SYN_PROMPT,
-                Tok::Ok => SYN_OK,
-            };
-            ui::CodeRun {
-                italic: tok == Tok::Comment,
-                bold: tok == Tok::Heading,
-                ..ui::CodeRun::new(text.to_string(), c)
-            }
-        })
-        .collect()
 }
 
 #[cfg(test)]

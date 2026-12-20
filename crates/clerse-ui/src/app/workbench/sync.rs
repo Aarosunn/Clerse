@@ -410,7 +410,7 @@ impl Workbench {
                     .map(|(i, n)| (n.id, i))
                     .collect::<HashMap<_, _>>(),
             ),
-            Source::Fixture { .. } => Default::default(),
+            Source::Fixture { turn_times, .. } => (turn_times.clone(), Default::default()),
         };
         for v in window_views(&self.scene, &self.hidden) {
             let id = v.win.id;

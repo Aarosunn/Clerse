@@ -164,6 +164,7 @@ pub(super) fn canvas_1() -> Scene {
                     .into(),
                     attachments: vec![],
                     streaming: true,
+                    after: Default::default(),
                 },
             ],
             composer: compact("Reply on per-tool"),

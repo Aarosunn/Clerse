@@ -571,7 +571,9 @@ fn reads_in_a_row_fold_into_one_line_and_keep_item_indices_right() {
 }
 
 #[test]
-fn minimised_tools_leave_one_chip_per_reply_and_keep_running_ones() {
+fn minimised_tools_become_wrenches_after_their_sentence_and_running_ones_stay() {
+    // UX page `setMin`: a finished tool line folds into a wrench after the sentence before it;
+    // a run of reads is one line, so one wrench.
     let mut nodes = chain();
     nodes[3].content.tools = vec![
         tool("Read", json!({"file_path": "a.rs"}), Some("x"), false),
@@ -585,25 +587,35 @@ fn minimised_tools_leave_one_chip_per_reply_and_keep_running_ones() {
     };
     let d = run(&m, &ui);
     let it = items(&d, 1);
-    assert_eq!(it.len(), 4 + 1, "reply, then one chip");
+    assert_eq!(it.len(), 4, "no line of their own: the reply carries them");
+    let wrenches: Vec<String> = it[3].minimised().iter().map(said).collect();
     assert_eq!(
-        it[4],
-        Item::ToolsFolded(3),
+        wrenches,
+        ["[Read 2 files]", "[$]"],
         "two reads and a failed command"
     );
-    assert_eq!(d.node_of_item[&(1, 4)], 4);
+    assert_eq!(d.node_of_item[&(1, 3)], 4);
 
-    // A tool still running stays; a streaming reply's folded count excludes it.
+    // A tool still running stays a line; a finished one after it has no sentence before it,
+    // so it starts a line of wrenches of its own (`.tmin-bare`).
     let mut nodes = chain();
     nodes[3].status = NodeStatus::Streaming;
     nodes[3].content.tools = vec![
         tool("Bash", json!({"command": "ls"}), Some("z"), false),
         tool("Bash", json!({"command": "sleep 9"}), None, false),
     ];
+    let d = run(&model(nodes.clone()), &ui);
+    let it = items(&d, 1);
+    assert_eq!(it[3].minimised().len(), 1, "ls: after the reply's words");
+    assert!(matches!(&it[4], Item::Tool(r) if r.state == ToolState::Running));
+    assert_eq!(it.len(), 5);
+    nodes[3].content.tools.swap(0, 1);
     let d = run(&model(nodes), &ui);
     let it = items(&d, 1);
+    assert!(it[3].minimised().is_empty());
     assert!(matches!(&it[4], Item::Tool(r) if r.state == ToolState::Running));
-    assert_eq!(it[5], Item::ToolsFolded(1));
+    assert!(matches!(&it[5], Item::ToolsFolded(v) if v.len() == 1));
+    assert_eq!(d.node_of_item[&(1, 5)], 4);
 }
 
 #[test]
@@ -2355,14 +2367,23 @@ fn a_read_card_is_its_files_lines_from_the_first_number() {
 /// What `it` is, for order checks: a reply's words, or a tool line's verb.
 fn said(it: &Item) -> String {
     match it {
-        Item::Assistant { blocks, .. } => format!("{blocks:?}")
-            .split('"')
-            .nth(1)
-            .unwrap_or("")
-            .to_string(),
+        Item::Assistant { blocks, after, .. } => {
+            let words = format!("{blocks:?}");
+            let words = words.split('"').nth(1).unwrap_or("");
+            // Its minimised tools: a wrench each after its last word.
+            let wrenches: String = after
+                .tools
+                .iter()
+                .map(|t| format!(" +{}", said(t)))
+                .collect();
+            format!("{words}{wrenches}")
+        }
         Item::Tool(r) => format!("[{}]", r.verb),
         Item::ToolGroup(g) => format!("[{}]", g.lead),
-        Item::ToolsFolded(n) => format!("[{n} folded]"),
+        Item::ToolsFolded(v) => {
+            let wrenches: Vec<String> = v.iter().map(said).collect();
+            format!("[wrenches {}]", wrenches.join(" "))
+        }
         other => panic!("{other:?}"),
     }
 }
@@ -2424,7 +2445,7 @@ fn a_reply_reads_in_the_order_it_happened() {
     };
     assert_eq!(
         order(nodes.clone(), &min),
-        ["First.", "Then.", "Done.", "[4 folded]"]
+        ["First. +[Read 2 files]", "Then. +[Read] +[Write]", "Done."]
     );
     // Hidden, edited, or under its editor, the reply is one piece, where its last words are.
     // Nothing stands between the reads then, so they fold into one line.

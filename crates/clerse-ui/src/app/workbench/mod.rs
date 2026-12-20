@@ -63,8 +63,12 @@ pub(crate) fn stream_on() -> bool {
 /// Where the scene comes from.
 pub enum Source {
     /// Mockup data. `saved` keeps each window's full-composer values while another window has
-    /// the composer, so selection never moves one thread's mode or model to another.
-    Fixture { saved: HashMap<WinId, Composer> },
+    /// the composer, so selection never moves one thread's mode or model to another;
+    /// `turn_times` are the finished turns' times a fixture shows (none unless it sets them).
+    Fixture {
+        saved: HashMap<WinId, Composer>,
+        turn_times: HashMap<WinId, Vec<crate::chat::live::TurnTime>>,
+    },
     /// The daemon, through the model.
     Live(Box<Live>),
 }
@@ -271,6 +275,7 @@ impl Workbench {
             scene,
             Source::Fixture {
                 saved: HashMap::new(),
+                turn_times: HashMap::new(),
             },
             window,
             cx,

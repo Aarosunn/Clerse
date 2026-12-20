@@ -136,6 +136,7 @@ pub struct Markdown {
     id: ElementId,
     span: Option<BlockSpan>,
     seen: Option<BlockSeen>,
+    trail: Option<Trail>,
 }
 
 pub fn markdown(blocks: &[Block], size: f32) -> Markdown {
@@ -155,6 +156,7 @@ pub fn markdown_arc(blocks: std::sync::Arc<[Block]>, size: f32) -> Markdown {
         id: "md".into(),
         span: None,
         seen: None,
+        trail: None,
     }
 }
 
@@ -186,13 +188,27 @@ impl Markdown {
         self.seen = Some(f);
         self
     }
+    /// An element after the last word (see [`Trail`]): at the end of the last block when that is
+    /// a paragraph, else on a line of its own under it. Not drawn while the last block is not
+    /// built (`.span()`).
+    pub fn trail(mut self, t: Option<Trail>) -> Self {
+        self.trail = t;
+        self
+    }
 }
 
 impl RenderOnce for Markdown {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let path = self.id.to_string();
         let column = if self.span.is_none() && self.seen.is_none() {
-            blocks(&self.blocks, self.cx, self.fade, &path)
+            blocks_gap(
+                &self.blocks,
+                self.cx,
+                self.fade,
+                &path,
+                MD_BLOCK_GAP,
+                self.trail,
+            )
         } else {
             spanned(
                 &self.blocks,
@@ -201,6 +217,7 @@ impl RenderOnce for Markdown {
                 &path,
                 self.span,
                 self.seen,
+                self.trail,
             )
         };
         // Like `Prose`, the text stops short of the column's right edge.
@@ -217,6 +234,7 @@ fn spanned(
     path: &str,
     span: Option<BlockSpan>,
     seen: Option<BlockSeen>,
+    mut trail: Option<Trail>,
 ) -> Div {
     let span = span.unwrap_or(BlockSpan {
         shown: 0..bs.len(),
@@ -233,6 +251,7 @@ fn spanned(
             fade.filter(|_| i == last),
             i == 0,
             &format!("{path}.{i}"),
+            if i == last { trail.take() } else { None },
         );
         let probe = seen.clone().map(|f| {
             canvas(move |b, _, _| f(i, b.size.height), |_, _, _, _| {})
@@ -262,10 +281,18 @@ fn spanned(
 
 /// A column of blocks. `fade` goes to the last block.
 fn blocks(bs: &[Block], cx: Ctx, fade: Option<Fade>, path: &str) -> Div {
-    blocks_gap(bs, cx, fade, path, MD_BLOCK_GAP)
+    blocks_gap(bs, cx, fade, path, MD_BLOCK_GAP, None)
 }
 
-fn blocks_gap(bs: &[Block], cx: Ctx, fade: Option<Fade>, path: &str, gap: f32) -> Div {
+/// [`blocks`] with `gap` between them; `trail` goes after the last one.
+fn blocks_gap(
+    bs: &[Block],
+    cx: Ctx,
+    fade: Option<Fade>,
+    path: &str,
+    gap: f32,
+    mut trail: Option<Trail>,
+) -> Div {
     let last = bs.len().saturating_sub(1);
     div()
         .w_full()
@@ -281,6 +308,7 @@ fn blocks_gap(bs: &[Block], cx: Ctx, fade: Option<Fade>, path: &str, gap: f32) -
                 fade.filter(|_| i == last),
                 first,
                 &format!("{path}.{i}"),
+                if i == last { trail.take() } else { None },
             )
         }))
 }
@@ -293,7 +321,41 @@ fn prose_of(inlines: &[Inline], cx: Ctx, size: f32) -> Prose {
         .inlines(inlines)
 }
 
-fn block(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> AnyElement {
+/// Block `b`, with `trail` after its last word (a paragraph) or on a line under it (any other).
+fn block(
+    b: &Block,
+    cx: Ctx,
+    fade: Option<Fade>,
+    first: bool,
+    path: &str,
+    trail: Option<Trail>,
+) -> AnyElement {
+    if let Block::Paragraph(inl) = b {
+        return prose_of(inl, cx, cx.size)
+            .fade(fade)
+            .trail(trail)
+            .into_any_element();
+    }
+    let el = block_of(b, cx, fade, first, path);
+    match trail {
+        None => el,
+        Some(t) => div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(el)
+            .child(
+                div()
+                    .h(u(cx.size * cx.line))
+                    .flex()
+                    .items_center()
+                    .child(t.el),
+            )
+            .into_any_element(),
+    }
+}
+
+fn block_of(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> AnyElement {
     match b {
         Block::Paragraph(inl) => prose_of(inl, cx, cx.size).fade(fade).into_any_element(),
         Block::Heading { level, inlines } => {
