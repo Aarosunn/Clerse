@@ -941,7 +941,9 @@ pub const SUGGEST_KEEP_LEFT: f32 = 110.;
 pub const SUGGEST_RADIUS: f32 = 12.;
 pub const SUGGEST_JOIN: f32 = 14.;
 pub const SUGGEST_PAD: (f32, f32, f32, f32) = (6., 6., 4., 6.);
-pub const SUGGEST_ROW_H: f32 = 27.;
+pub const SUGGEST_ROW_H: f32 = 29.;
+/// The rows' viewport at its tallest (page `.csug-list` max-height): the sixth row is cut.
+pub const SUGGEST_LIST_MAX_H: f32 = 168.;
 pub const SUGGEST_ROW_GAP: f32 = 1.;
 pub const SUGGEST_MAX_ROWS: usize = 6;
 pub const SUGGEST_ROW_RADIUS: f32 = 6.;
