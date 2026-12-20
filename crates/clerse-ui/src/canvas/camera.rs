@@ -167,6 +167,12 @@ pub const WHEEL_ZOOM_SENS: f32 = 0.003;
 pub fn wheel_zoom(zoom: f32, dy: f32) -> f32 {
     (zoom * (dy * WHEEL_ZOOM_SENS).exp()).clamp(ZOOM_MIN, ZOOM_MAX)
 }
+/// Target zoom after one step of a touchpad pinch that scaled the fingers' spread by
+/// `1 + delta` (`gpui::PinchEvent`): the canvas follows the fingers, clamped to
+/// [`ZOOM_MIN`]..=[`ZOOM_MAX`].
+pub fn pinch_zoom(zoom: f32, delta: f32) -> f32 {
+    (zoom * (1. + delta).max(0.01)).clamp(ZOOM_MIN, ZOOM_MAX)
+}
 /// Home chat top: world px below the canvas top (its bottom then ends 78 above the canvas
 /// bottom: the bar plus a gap).
 const HOME_TOP: f32 = 122.;

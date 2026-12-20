@@ -449,7 +449,7 @@ impl Workbench {
         self.pan_by(d.x.into(), d.y.into(), cx);
     }
 
-    /// Ctrl or meta + wheel, and a touchpad pinch (which reaches gpui as one): zoom about the
+    /// Ctrl or meta + wheel (a touchpad pinch has its own event, [`Self::pinch_zoom`]): zoom about the
     /// pointer (`artifact/ux.html`: the playground's wheel listener, `zoom * exp(-deltaY * 0.003)`).
     /// Runs in the capture phase from the canvas layer, so it zooms over a chat or a View as
     /// over bare canvas, and their bodies do not scroll. False when it did nothing (not on the
@@ -462,6 +462,23 @@ impl Workbench {
         let d = e.delta.pixel_delta(px(20.));
         let at = point(f32::from(e.position.x), f32::from(e.position.y));
         let next = crate::canvas::camera::wheel_zoom(self.camera.zoom, f32::from(d.y));
+        self.set_zoom(next, at, cx);
+        true
+    }
+
+    /// A touchpad pinch (`gpui::PinchEvent`, vendored gpui): the canvas scales with the fingers,
+    /// about the pointer, as the page zooms on a pinch. Over windows too (capture phase, as
+    /// [`Self::wheel_zoom`]). False when not on the canvas.
+    pub(crate) fn pinch_zoom(&mut self, e: &gpui::PinchEvent, cx: &mut Context<Self>) -> bool {
+        if !self.on_canvas() {
+            return false;
+        }
+        if e.delta == 0. {
+            return true;
+        }
+        self.key_pan.cancel();
+        let at = point(f32::from(e.position.x), f32::from(e.position.y));
+        let next = crate::canvas::camera::pinch_zoom(self.camera.zoom, e.delta);
         self.set_zoom(next, at, cx);
         true
     }

@@ -76,21 +76,33 @@ impl Workbench {
             },
             cam,
         );
-        // Ctrl + wheel and pinch zoom anywhere on the canvas, windows included: caught in the
-        // capture phase, before a window body scrolls or stops the event.
+        // Ctrl + wheel and a touchpad pinch zoom anywhere on the canvas, windows included: caught
+        // in the capture phase, before a window body scrolls or stops the event.
         let zoom_capture = {
             let this = cx.entity().downgrade();
             gpui::canvas(
                 |_, _, _| {},
                 move |_, _, window, _| {
-                    let this = this.clone();
+                    let inside = move |p: Point<Pixels>| {
+                        let (x, y) = (f32::from(p.x), f32::from(p.y));
+                        c.x <= x && x < c.x + c.w && c.y <= y && y < c.y + c.h
+                    };
+                    let wheel = this.clone();
                     window.on_mouse_event(move |e: &ScrollWheelEvent, phase, _, cx| {
-                        let (x, y) = (f32::from(e.position.x), f32::from(e.position.y));
-                        let inside = c.x <= x && x < c.x + c.w && c.y <= y && y < c.y + c.h;
-                        if phase != gpui::DispatchPhase::Capture || !inside {
+                        if phase != gpui::DispatchPhase::Capture || !inside(e.position) {
                             return;
                         }
-                        let zoomed = this.update(cx, |t, cx| t.wheel_zoom(e, cx));
+                        let zoomed = wheel.update(cx, |t, cx| t.wheel_zoom(e, cx));
+                        if zoomed.unwrap_or(false) {
+                            cx.stop_propagation();
+                        }
+                    });
+                    let pinch = this.clone();
+                    window.on_mouse_event(move |e: &gpui::PinchEvent, phase, _, cx| {
+                        if phase != gpui::DispatchPhase::Capture || !inside(e.position) {
+                            return;
+                        }
+                        let zoomed = pinch.update(cx, |t, cx| t.pinch_zoom(e, cx));
                         if zoomed.unwrap_or(false) {
                             cx.stop_propagation();
                         }

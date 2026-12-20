@@ -666,6 +666,53 @@ fn ctrl_and_meta_wheel_zoom_about_pointer(cx: &mut TestAppContext) {
     }
 }
 
+/// Owner 2026-12-20: a two-finger touchpad pinch zooms with the fingers about the pointer, over a
+/// chat window as over bare canvas (vendored gpui's `PinchEvent`).
+#[gpui::test]
+fn a_touchpad_pinch_zooms_about_the_pointer(cx: &mut TestAppContext) {
+    let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    for at in [point(px(355.), px(700.)), point(px(640.), px(500.))] {
+        let seen = |cx: &mut VisualTestContext| {
+            wb.read_with(cx, |t, _| (t.drawn_camera().world(at), t.camera.zoom))
+        };
+        let (world_before, z0) = seen(cx);
+        for (delta, phase) in [
+            (0., gpui::TouchPhase::Started),
+            (0.1, gpui::TouchPhase::Moved),
+            (0.1, gpui::TouchPhase::Moved),
+            (0., gpui::TouchPhase::Ended),
+        ] {
+            cx.simulate_event(gpui::PinchEvent {
+                position: at,
+                delta,
+                modifiers: Modifiers::none(),
+                phase,
+            });
+        }
+        let (world_after, z1) = seen(cx);
+        assert!(
+            (z1 - z0 * 1.21).abs() < 1e-4,
+            "pinch out 1.1 x 1.1: {z0} -> {z1}"
+        );
+        assert!(
+            (world_after.0 - world_before.0).abs() < 0.5
+                && (world_after.1 - world_before.1).abs() < 0.5,
+            "the point under the fingers stays: {world_before:?} vs {world_after:?}"
+        );
+        // And back in again.
+        cx.simulate_event(gpui::PinchEvent {
+            position: at,
+            delta: 1. / 1.21 - 1.,
+            modifiers: Modifiers::none(),
+            phase: gpui::TouchPhase::Moved,
+        });
+        let z2 = wb.read_with(cx, |t, _| t.camera.zoom);
+        assert!((z2 - z0).abs() < 1e-4, "{z0} -> {z2}");
+    }
+}
+
 /// A window's scroll offset is px of what is drawn: it follows the drawn zoom (87 %, then 90 %),
 /// not the exact one, so the text at the window's top stays there.
 #[gpui::test]
