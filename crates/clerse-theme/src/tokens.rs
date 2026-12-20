@@ -986,6 +986,9 @@ pub const SCROLL_THUMB_HOVER_W: f32 = 5.;
 pub const SCROLL_GAP: f32 = 2.;
 pub const SCROLL_INSET: f32 = 8.;
 pub const SCROLL_THUMB_MIN: f32 = 24.;
+/// A Hub list's thin scrollbar (`#float-sb` `scrollbar-color`).
+pub const THIN_THUMB_W: f32 = 6.;
+pub const THIN_THUMB_A: u32 = 0xECEBE74D;
 pub const SCROLL_TRACK_MIN: f32 = 20.;
 pub const SCROLL_PAGE_FRAC: f32 = 0.9;
 

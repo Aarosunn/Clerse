@@ -38,6 +38,7 @@ pub struct MenuView {
     /// Icon sidebar: the row under the pointer (on its icon, on its bulge), and its list's scroll.
     side_on: (Option<SideItem>, Option<SideItem>),
     side_scroll: gpui::ScrollHandle,
+    wait_scroll: gpui::ScrollHandle,
     /// Counts collapse/expand toggles; `None` until the first, so a fresh menu does not animate.
     side_slide: Option<(u64, Instant)>,
     /// The sidebar the running slide started from: (collapsed, wide_anyway).
@@ -121,6 +122,8 @@ pub struct Tx {
     pub hot: Option<SideItem>,
     /// The collapsed sidebar list's scroll, so the bulge follows its row.
     pub scroll: gpui::ScrollHandle,
+    /// The Waiting list's scroll, for its thumb.
+    pub wait_scroll: gpui::ScrollHandle,
     /// The sidebar was just collapsed or expanded: animate its width (the serial restarts it).
     pub slide: Option<u64>,
     /// The sidebar state the slide starts from: (collapsed, wide_anyway).
@@ -285,6 +288,7 @@ impl MenuView {
             local: SheetUi::default(),
             side_on: (None, None),
             side_scroll: Default::default(),
+            wait_scroll: Default::default(),
             side_slide: None,
             entered: None,
             bumped: Vec::new(),
@@ -794,6 +798,7 @@ impl Render for MenuView {
             me: cx.entity().downgrade(),
             hot: self.side_hot(),
             scroll: self.side_scroll.clone(),
+            wait_scroll: self.wait_scroll.clone(),
             slide: playing(self.side_slide),
             slide_from: self.slide_from,
             ink,

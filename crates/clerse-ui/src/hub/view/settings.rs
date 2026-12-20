@@ -341,26 +341,28 @@ impl RenderOnce for RulesCard {
             .overflow_y_scroll();
         if self.rows.is_empty() {
             // `.empty`: "Nothing yet. [a] in Waiting adds one."
-            return card.child(
-                div()
-                    .px(u(18.))
-                    .py(u(20.))
-                    .flex()
-                    .items_center()
-                    .gap(u(5.))
-                    .debug_selector(|| "settings-rules-empty".into())
-                    .child(
-                        text(TYPE_LABEL, TEXT_HINT)
-                            .line_height(relative(1.5))
-                            .child("Nothing yet."),
-                    )
-                    .child(kbd("a"))
-                    .child(
-                        text(TYPE_LABEL, TEXT_HINT)
-                            .line_height(relative(1.5))
-                            .child("in Waiting adds one."),
-                    ),
-            );
+            return card
+                .child(
+                    div()
+                        .px(u(18.))
+                        .py(u(20.))
+                        .flex()
+                        .items_center()
+                        .gap(u(5.))
+                        .debug_selector(|| "settings-rules-empty".into())
+                        .child(
+                            text(TYPE_LABEL, TEXT_HINT)
+                                .line_height(relative(1.5))
+                                .child("Nothing yet."),
+                        )
+                        .child(kbd("a"))
+                        .child(
+                            text(TYPE_LABEL, TEXT_HINT)
+                                .line_height(relative(1.5))
+                                .child("in Waiting adds one."),
+                        ),
+                )
+                .into_any_element();
         }
         let n = self.rows.len();
         let mut live = 0;
@@ -376,7 +378,13 @@ impl RenderOnce for RulesCard {
                 rule_row(r, row, i + 1 == n, &self.tx)
             })
             .collect();
-        card.children(rows)
+        thin_scroll(
+            "settings-rules-thumb",
+            handle,
+            div().flex().flex_col(),
+            card.children(rows),
+        )
+        .into_any_element()
     }
 }
 

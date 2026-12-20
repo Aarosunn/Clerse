@@ -25,6 +25,8 @@ const ROW_H: f32 = 38.;
 const WAITING_GAP: f32 = 6.;
 const WAITING_GAP_ICONS: f32 = 18.;
 const DIVIDER_H: f32 = 25.;
+/// "New" under a press.
+const NEW_PRESSED: f32 = 0.97;
 /// The name field's placeholder.
 const FIELD_HINT: &str = "Collection name";
 
@@ -160,7 +162,17 @@ fn new_button(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
         .cursor_pointer()
         .text_color(color(CURSOR_TEXT))
         .hover(|st| st.bg(color(NEW_HOVER)).border_color(color(NEW_HOVER)))
-        .active(|st| st.bg(color(NEW_PRESS)).border_color(color(NEW_PRESS)))
+        // `.cm-new:active`: the darker fill, at 97% of its size about its middle.
+        .active(move |st| {
+            let (w, h) = (if icons { 44. } else { 118. }, 44.);
+            let k = NEW_PRESSED;
+            st.bg(color(NEW_PRESS))
+                .border_color(color(NEW_PRESS))
+                .w(u(w * k))
+                .h(u(h * k))
+                .mx(u(w * (1. - k) / 2.))
+                .my(u(h * (1. - k) / 2.))
+        })
         .on_click(tx.on(Click::New))
         .h(u(44.))
         .flex()

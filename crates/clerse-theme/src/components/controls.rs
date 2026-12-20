@@ -51,6 +51,9 @@ impl RenderOnce for TurningIcon {
     }
 }
 
+/// How much of a pressed button shows (`brightness(.88)` on the dark surface).
+const PRESSED_OPACITY: f32 = 0.88;
+
 /// Look of a [`Button`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonKind {
@@ -232,6 +235,9 @@ impl RenderOnce for Button {
                 .id(id)
                 .cursor_pointer()
                 .hover(|s| s.bg(color(hover_fill)))
+                // `.cm-btn:active`: dimmer (the dark behind shows through) and half a px down.
+                .active(|s| s.opacity(PRESSED_OPACITY).top(u(0.5)))
+                .relative()
                 .on_click(move |e, w, cx| h(e, w, cx))
                 .into_any_element(),
             _ if hoverable => b
