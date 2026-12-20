@@ -589,20 +589,22 @@ fn ctrl_and_meta_wheel_zoom_about_pointer(cx: &mut TestAppContext) {
     cx.run_until_parked();
     // Bare canvas (left of the main window).
     let at = point(px(355.), px(700.));
-    let (pan0, z0) = wb.read_with(cx, |t, _| (t.camera.pan, t.camera.zoom));
-    let world_before = ((355. - pan0.x) / z0, (700. - pan0.y) / z0);
+    // The canvas point drawn under the pointer, and the exact zoom.
+    let seen = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| (t.drawn_camera().world(at), t.camera.zoom))
+    };
+    let (world_before, z0) = seen(cx);
     cx.simulate_event(gpui::ScrollWheelEvent {
         position: at,
         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(100.))),
         modifiers: Modifiers::control(),
         touch_phase: gpui::TouchPhase::Moved,
     });
-    let (pan1, z1) = wb.read_with(cx, |t, _| (t.camera.pan, t.camera.zoom));
+    let (world_after, z1) = seen(cx);
     assert!(
         (z1 - z0 * (100.0_f32 * 0.003).exp()).abs() < 1e-4,
         "ctrl+wheel: {z0} -> {z1}"
     );
-    let world_after = ((355. - pan1.x) / z1, (700. - pan1.y) / z1);
     assert!(
         (world_after.0 - world_before.0).abs() < 1e-2
             && (world_after.1 - world_before.1).abs() < 1e-2,
@@ -616,6 +618,28 @@ fn ctrl_and_meta_wheel_zoom_about_pointer(cx: &mut TestAppContext) {
     });
     let z2 = wb.read_with(cx, |t, _| t.camera.zoom);
     assert!((z2 - z0).abs() < 1e-4, "meta+wheel back: {z1} -> {z2}");
+}
+
+/// A window's scroll offset is px of what is drawn: it follows the drawn zoom (85 %, then 90 %),
+/// not the exact one, so the text at the window's top stays there.
+#[gpui::test]
+fn scroll_offsets_follow_the_drawn_zoom(cx: &mut TestAppContext) {
+    let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+    let at = point(400., 300.);
+    let zoomed = |zoom: f32, cx: &mut VisualTestContext| {
+        wb.update(cx, |t, cx| {
+            t.set_zoom(zoom, at, cx);
+            t.windows[&1].read(cx).scroll.offset().y
+        })
+    };
+    zoomed(0.87, cx);
+    wb.update(cx, |t, cx| {
+        let s = &t.windows[&1].read(cx).scroll;
+        s.set_offset(point(px(0.), px(-850.)));
+    });
+    assert_eq!(zoomed(0.86, cx), px(-850.), "drawn at 85 % as before");
+    let y = f32::from(zoomed(0.9, cx));
+    assert!((y + 900.).abs() < 0.01, "85 % to 90 %: {y}");
 }
 
 /// C12: a fresh live workbench starts with the minimap folded to its 76x44 "Map" tab.

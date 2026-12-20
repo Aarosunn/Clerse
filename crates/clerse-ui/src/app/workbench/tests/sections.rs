@@ -205,6 +205,44 @@ fn a_gutter_drag_shares_the_room_and_a_double_click_resets(cx: &mut TestAppConte
     assert_eq!((rect_of(&wb, cx, 1), rect_of(&wb, cx, 3)), (chat, branch));
 }
 
+/// A fit lands on any zoom (47 %) and the canvas is drawn at the nearest step (45 %): a held
+/// gutter still moves exactly as far as the pointer, so the next press where it was let go grabs it.
+#[gpui::test]
+fn a_dragged_gutter_stays_under_the_pointer_between_zoom_steps(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.apply(Event::NodeCreated {
+            node: node(3, Some(1), Role::User),
+        });
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera.zoom = 0.47;
+        t.camera.pan = point(0., 0.);
+    });
+    let from = bounds(cx, "gutter-0").center();
+    let width = rect_of(&wb, cx, 1).w;
+    let by = point(px(-27.), px(0.));
+    drag(cx, from, by);
+    let to = bounds(cx, "gutter-0").center();
+    assert!(
+        f32::from(to.x - (from.x + by.x)).abs() < 0.1,
+        "pressed at {from:?}, let go at {:?}, drawn at {to:?}",
+        from + by
+    );
+    // 27 px at the drawn 45 %: 60 canvas px.
+    assert!((rect_of(&wb, cx, 1).w - (width - 60.)).abs() < 0.1);
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.camera.zoom),
+        0.47,
+        "the exact zoom is kept"
+    );
+}
+
 /// M5: a double click on the section's tab renames the chat (one shared name), and the field
 /// sends it as the chat's title.
 #[gpui::test]

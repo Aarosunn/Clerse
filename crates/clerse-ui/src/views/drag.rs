@@ -23,7 +23,7 @@ impl Workbench {
     /// pressed, so derive can show where it would land.
     pub(crate) fn grab_card(&mut self, id: WinId, at: Point<Pixels>, clicks: usize) {
         self.win_drag = Some((id, at));
-        let cam = self.camera;
+        let p = self.drawn_camera().world(at);
         let rect = self
             .scene
             .windows
@@ -34,10 +34,6 @@ impl Workbench {
         else {
             return;
         };
-        let p = (
-            (f32::from(at.x) - cam.pan.x) / cam.zoom,
-            (f32::from(at.y) - cam.pan.y) / cam.zoom,
-        );
         l.ui.card_grab = Some(CardGrab {
             view,
             off: (p.0 - r.x, p.1 - r.y),
@@ -48,7 +44,7 @@ impl Workbench {
 
     /// The held card `id` came down where it is drawn now.
     pub(crate) fn drop_card(&mut self, id: WinId) {
-        let zoom = self.camera.zoom;
+        let zoom = self.drawn_camera().zoom;
         let tiled = (self.scene.windows.iter()).any(|w| w.id == id && w.section.is_some());
         let Source::Live(l) = &mut self.source else {
             return;

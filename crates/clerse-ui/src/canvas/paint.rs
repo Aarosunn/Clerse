@@ -57,24 +57,40 @@ impl Camera {
         self.zoom = zoom;
         ratio
     }
+    /// [`Self::zoom_about`] for a point of the canvas as drawn: what [`Self::snapped`] shows
+    /// under `at` stays under it, and the camera keeps the exact `zoom`.
+    pub fn zoom_drawn_about(&mut self, zoom: f32, at: Point<f32>, screen: Rect) {
+        let mut cam = self.snapped(screen);
+        cam.zoom_about(quantize_zoom(zoom), at);
+        // Undo the snap, which is a zoom about the screen's centre.
+        cam.zoom_about(zoom, centre(screen));
+        *self = cam;
+    }
+    /// Pan so that the canvas as drawn ([`Self::snapped`]) moves by (`dx`, `dy`) screen px.
+    pub fn pan_drawn(&mut self, dx: f32, dy: f32) {
+        let ratio = self.zoom / quantize_zoom(self.zoom);
+        self.pan.x += dx * ratio;
+        self.pan.y += dy * ratio;
+    }
     /// Camera snapped to the nearest [`quantize_zoom`] level, keeping the centre of `screen`
     /// fixed so grid, lines, sections, windows and radials stay aligned while text renders at a
-    /// bounded set of font sizes.
+    /// bounded set of font sizes. Everything drawn, and everything that turns a pointer position
+    /// into canvas px, goes through it (`Workbench::drawn_camera`); the exact camera is what is
+    /// fitted, glided and saved.
     pub fn snapped(self, screen: Rect) -> Camera {
         let zoom = quantize_zoom(self.zoom);
-        if (zoom - self.zoom).abs() < 1e-6 {
-            return self;
+        let mut cam = self;
+        if (zoom - self.zoom).abs() >= 1e-6 {
+            cam.zoom_about(zoom, centre(screen));
         }
-        let cx = screen.x + screen.w / 2.;
-        let cy = screen.y + screen.h / 2.;
-        let ratio = zoom / self.zoom;
-        Camera {
-            pan: point(
-                cx - (cx - self.pan.x) * ratio,
-                cy - (cy - self.pan.y) * ratio,
-            ),
-            zoom,
-        }
+        cam
+    }
+    /// The canvas point drawn at window px `p`.
+    pub fn world(&self, p: Point<Pixels>) -> (f32, f32) {
+        (
+            (f32::from(p.x) - self.pan.x) / self.zoom,
+            (f32::from(p.y) - self.pan.y) / self.zoom,
+        )
     }
     /// The world rect visible in `screen` (window px).
     pub fn visible(&self, screen: Rect) -> Rect {
@@ -85,6 +101,10 @@ impl Camera {
             h: screen.h / self.zoom,
         }
     }
+}
+
+fn centre(r: Rect) -> Point<f32> {
+    point(r.x + r.w / 2., r.y + r.h / 2.)
 }
 
 pub fn intersects(a: Rect, b: Rect) -> bool {
@@ -446,7 +466,8 @@ fn drawn_window(r: Rect, look: crate::canvas::motion::Look, view: AnyElement) ->
         .child(win.left(u(side)).top(u(above)).child(view))
 }
 
-/// The zoomed, panned world: sections, windows (culled), lines.
+/// The zoomed, panned world: sections, windows (culled), lines. `camera` is the drawn one
+/// ([`Camera::snapped`]).
 pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
     let World {
         scene,
@@ -462,7 +483,6 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         on_section,
         mut views,
     } = world;
-    let camera = camera.snapped(screen);
     let visible = camera.visible(screen);
 
     // The focus stage fades every section box with its Views window (UX `.focus-stage .psection`).
@@ -748,6 +768,38 @@ mod tests {
         assert_eq!(cam.pan, point(-100., -100.));
         cam.zoom_about(0.1, at);
         assert_eq!(cam.zoom, 0.2);
+    }
+
+    /// Between two zoom steps the canvas is drawn at the nearest one: panning and zooming hold the
+    /// drawn canvas under the pointer, and the camera itself keeps the exact zoom asked for.
+    #[test]
+    fn pan_and_zoom_hold_what_is_drawn_under_the_pointer() {
+        let screen = rect(64., 50., 1536., 950.);
+        let start = Camera {
+            pan: point(120., -40.),
+            zoom: 0.4644,
+        };
+        let near = |a: (f32, f32), b: (f32, f32)| {
+            assert!((a.0 - b.0).hypot(a.1 - b.1) < 0.02, "{a:?} {b:?}");
+        };
+        let (from, to) = (point(px(300.), px(200.)), point(px(700.), px(150.)));
+        let mut cam = start;
+        cam.pan_drawn(400., -50.);
+        near(
+            cam.snapped(screen).world(to),
+            start.snapped(screen).world(from),
+        );
+        assert_eq!(cam.zoom, start.zoom);
+        let mut cam = start;
+        // Within one step, then across steps to a zoom between two others.
+        for zoom in [0.47, 0.5321, 0.8731, 1.234] {
+            cam.zoom_drawn_about(zoom, point(300., 200.), screen);
+            assert!((cam.zoom - zoom).abs() < 1e-6);
+            near(
+                cam.snapped(screen).world(from),
+                start.snapped(screen).world(from),
+            );
+        }
     }
 
     #[test]

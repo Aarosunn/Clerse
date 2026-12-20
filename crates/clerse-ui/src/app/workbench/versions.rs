@@ -263,11 +263,7 @@ impl Workbench {
 
     /// `at` is over window `win` (its canvas rect under the camera).
     fn over_window(&self, win: Option<WinId>, at: Point<Pixels>) -> bool {
-        let cam = self.camera;
-        let (x, y) = (
-            (f32::from(at.x) - cam.pan.x) / cam.zoom,
-            (f32::from(at.y) - cam.pan.y) / cam.zoom,
-        );
+        let (x, y) = self.drawn_camera().world(at);
         (self.scene.windows.iter())
             .find(|w| Some(w.id) == win)
             .is_some_and(|w| {

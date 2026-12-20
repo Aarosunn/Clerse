@@ -199,10 +199,10 @@ impl Workbench {
     /// at once when the glide landed at once (motion off).
     fn glide_camera(&mut self, pan: (f32, f32), zoom: f32, cx: &mut Context<Self>) {
         self.camera_auto = false;
-        let ratio = zoom / self.camera.zoom;
+        let from = self.camera.zoom;
         self.glide_eased(pan, zoom, GLIDE_MS, Ease::Cubic);
         if self.glide.is_none() {
-            self.rescale_scrolls(ratio, cx);
+            self.rescale_scrolls(from, zoom, cx);
         }
         cx.notify();
     }

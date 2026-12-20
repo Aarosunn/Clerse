@@ -155,7 +155,8 @@ impl Workbench {
     /// The window's rect on screen (world rect under the camera).
     fn screen_rect(&self, win: WinId) -> Option<gpui::Bounds<f32>> {
         let r = self.scene.windows.iter().find(|w| w.id == win)?.rect;
-        let (c, z) = (self.camera, self.camera.zoom);
+        let c = self.drawn_camera();
+        let z = c.zoom;
         Some(gpui::Bounds::new(
             gpui::point(c.pan.x + r.x * z, c.pan.y + r.y * z),
             gpui::size(r.w * z, r.h * z),
@@ -174,8 +175,9 @@ impl Workbench {
         let left = chat.origin.x - LEFT_POPUP_W + LEFT_POPUP_OVERLAP;
         let under = crate::canvas::fit::canvas_rect(0., 0.).x + PAN_SLACK - left;
         if under > 0. {
-            let to = self.target_camera();
-            self.glide_to((to.pan.x + under, to.pan.y), to.zoom, PAN_MS);
+            let mut to = self.target_camera();
+            to.pan_drawn(under, 0.);
+            self.glide_to((to.pan.x, to.pan.y), to.zoom, PAN_MS);
         }
     }
 

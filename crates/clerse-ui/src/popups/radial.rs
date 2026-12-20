@@ -204,16 +204,6 @@ impl Workbench {
         out
     }
 
-    fn world_point(&self, p: Point<Pixels>) -> (f32, f32) {
-        let cam = self
-            .last_canvas
-            .map_or(self.camera, |c| self.camera.snapped(c));
-        (
-            (f32::from(p.x) - cam.pan.x) / cam.zoom,
-            (f32::from(p.y) - cam.pan.y) / cam.zoom,
-        )
-    }
-
     /// The pointer moved (`pressed` = a button is held: no fan opens then). Fed by the canvas
     /// and, while a fan is open, by every move in the window (occluding chrome hides canvas
     /// moves from the canvas).
@@ -222,7 +212,7 @@ impl Workbench {
         // or fan can lie there): a pointer on the rail is over no zone and no fan.
         let on_rail = f32::from(at.x) < crate::canvas::fit::canvas_rect(0., 0.).x;
         let fans = if on_rail { vec![] } else { self.allowed_fans() };
-        let p = self.world_point(at);
+        let p = self.drawn_camera().world(at);
         let zone = if pressed {
             None
         } else {
@@ -508,7 +498,7 @@ impl Workbench {
         if items.is_empty() {
             return gpui::div().into_any_element();
         }
-        let cam = self.camera.snapped(c);
+        let cam = self.drawn_camera();
         let world = gpui::div()
             .absolute()
             .left(gpui::px(cam.pan.x))
