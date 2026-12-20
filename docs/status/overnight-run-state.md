@@ -41,7 +41,8 @@ OWNER AWAKE AND STEERING since 11:46 (rebooted; no watchdog: this interactive se
 - p7 suite on c0853ba: fmt, clippy, nextest 1666, doc OK; e2e FAIL at the retry press (positions moved by the reply-order fix) -> E2EFIX.
 - e81929b: real passes can run on another account: LIVE_REAL_CLAUDE=target-port-run/bin/main-claude LIVE_REAL_ACCOUNT=main (NOT used: owner has not answered whether real tests may use the main account; default stays claude2).
 - MERGED 21:31: LAG e5fa15c (session Opus: on a release build all heavy-content cases pass, frames within 1.1 s of input; the debug lag is a debug-build cost; LIVE_PROFILE=release switch), E2EFIX b286fc6 (Neon: e2e green twice).
-- IN FLIGHT 21:33: all-rows pass fake (unit run3-rowsfake-*, run3/func/rows-fake), fullsuite p8 (LANE=4, b286fc6), REVIEW (Neon high, read-only, briefs/REVIEW.md -> logs/REVIEW.agy.json).
+- p8 suite on b286fc6: ALL GREEN (fmt, clippy, nextest 1666 passed / 13 skipped, doc, E2E_OK). This is the final-main suite unless product code changes again.
+- IN FLIGHT 21:37: all-rows pass fake (run3/func/rows-fake; S4 and S31 failed in-pass, recheck alone), REVIEW (Neon high, read-only -> logs/REVIEW.agy.json).
 - BLOCKED on real claude (claude2 back 22:42, or owner OK for main account): ROWSREAL (briefs/ROWSREAL.md, wt-2), break pass --real, real-run3.py 26.
 - STILL OWED after these: gate 1 (ROWS-A) and 5 (BREAK1); break pass on real (`live-break.sh <out> --real 30 --jobs=N`); copy ledger rows from lane worktrees into main (gate merges do it when committed there; rows-real writes to wt-2's file uncommitted: commit in wt-2 then gate 2); final review; report; PROGRESS.md; DONE.
 - Real passes are started with `run3/funcrun <lane> <name> <timeout> <script> [args]` (out run3/func/<name>, log ends FUNC_END <status>).
