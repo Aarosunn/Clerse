@@ -684,6 +684,7 @@ pub fn failed_row(size: f32, why: &str) -> Div {
         .w_full()
         .mt(u(2. * k))
         .mb(u(4. * k))
+        .px(u(8. * k))
         .py(u(5. * k))
         .flex()
         .items_center()
@@ -722,7 +723,9 @@ pub fn failed_retry(size: f32) -> Div {
 }
 
 /// "stopped · 12s" under a reply cut off by Stop: small, right-aligned, like the turn's time
-/// (UX page `.tdur.stopped`: 11.5 px mono, warmed `#B8ABA5`).
+/// (UX page `.tdur.stopped`: 11.5 px mono, warmed `#B8ABA5`). It tucks up under the reply
+/// (`.tdur { margin: -18px 0 -8px; padding: 8px 0 }`): the margins sit inside the item's row,
+/// so the row's measured height already has them.
 pub fn stopped_row(size: f32, time: Option<&str>) -> Div {
     let k = size / TOOL_ROW_TYPE;
     let word = match time {
@@ -731,6 +734,9 @@ pub fn stopped_row(size: f32, time: Option<&str>) -> Div {
     };
     div()
         .w_full()
+        .mt(u(-18. * k))
+        .mb(u(-8. * k))
+        .py(u(8. * k))
         .flex()
         .justify_end()
         .child(mono(TYPE_TURN_TIME * k, STOPPED_TEXT).child(SharedString::from(word)))

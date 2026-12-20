@@ -95,7 +95,7 @@ pub fn perm_key_button(
         .py(u(3.))
         .rounded(u(7.))
         .cursor_pointer()
-        .hover(|s| s.bg(color(PERM_HOVER)))
+        .hover(|s| s.bg(color_a(PERM_HOVER)))
         .on_click(on_click)
         .child(perm_kbd(key.into(), primary))
         .child(
@@ -127,7 +127,7 @@ pub fn question_option(
         .py(u(5.))
         .rounded(u(7.))
         .cursor_pointer()
-        .hover(|s| s.bg(color(PERM_HOVER)))
+        .hover(|s| s.bg(color_a(PERM_HOVER)))
         .on_click(on_click)
         .child(perm_kbd(key.into(), primary))
         .child(
@@ -149,9 +149,11 @@ fn perm_time(time_left: &str, soon: bool) -> Div {
 /// Inline header row of a permission card (UX page `.tperm-q`): "Claude wants to run <cmd>" and
 /// the countdown.
 fn perm_header(title: &str, command: &str, time_left: &str, soon: bool) -> Div {
+    // Top-aligned: when the command wraps under the title, the countdown stays level with the
+    // title's first line, as the page's baseline row does.
     div()
         .flex()
-        .items_center()
+        .items_start()
         .justify_between()
         .gap(u(10.))
         .child(
@@ -165,6 +167,7 @@ fn perm_header(title: &str, command: &str, time_left: &str, soon: bool) -> Div {
                 .gap_y(u(3.))
                 .child(
                     text(TYPE_PERM, PERM_CARD_TEXT)
+                        .line_height(relative(PERM_LINE))
                         .whitespace_nowrap()
                         .child(SharedString::from(title.to_string())),
                 )
@@ -174,7 +177,7 @@ fn perm_header(title: &str, command: &str, time_left: &str, soon: bool) -> Div {
                             .px(u(6.))
                             .py(u(2.))
                             .rounded(u(4.))
-                            .bg(color(PERM_CODE_BG))
+                            .bg(color_a(PERM_CODE_BG))
                             .min_w_0()
                             .overflow_hidden()
                             .text_ellipsis()
@@ -183,7 +186,7 @@ fn perm_header(title: &str, command: &str, time_left: &str, soon: bool) -> Div {
                 }),
         )
         .when(!time_left.is_empty(), |d| {
-            d.child(perm_time(time_left, soon))
+            d.child(perm_time(time_left, soon).pt(u(PERM_TIME_DROP)))
         })
 }
 
@@ -272,7 +275,7 @@ pub fn permission_card_reply(
                 .px(u(10.))
                 .py(u(8.))
                 .rounded(u(7.))
-                .bg(color(WAIT_REPLY_A))
+                .bg(color_a(WAIT_REPLY_A))
                 .font_family(ui_font())
                 .text_size(u(TYPE_PERM))
                 .text_color(color(TEXT))
@@ -323,7 +326,7 @@ fn perm_reply_button(label: &'static str, go: bool) -> Div {
             .child(text_w(TYPE_PERM_KEY, MODE_REQUEST_TEXT, WEIGHT_MEDIUM).child(label))
     } else {
         b.group("perm-back")
-            .hover(|s| s.bg(color(PERM_HOVER)))
+            .hover(|s| s.bg(color_a(PERM_HOVER)))
             .child(
                 text(TYPE_PERM_KEY, PERM_MUTED)
                     .group_hover("perm-back", |s| s.text_color(color(CREAM)))

@@ -98,10 +98,10 @@ pub fn diff_block(before: Vec<DiffLine>, after: Vec<DiffLine>) -> Div {
 pub fn diff_preview(rows: Vec<DiffLine>, more: usize) -> Div {
     let row = |l: DiffLine| {
         let (sign, ink, bg) = match l.kind {
-            DiffKind::Added => ("+", PERM_DIFF_ADD, Some(PERM_DIFF_ADD_BG)),
-            DiffKind::Removed => ("\u{2212}", PERM_DIFF_DEL, Some(PERM_DIFF_DEL_BG)),
+            DiffKind::Added => ("+", PERM_DIFF_ADD, Some(color_a(PERM_DIFF_ADD_BG))),
+            DiffKind::Removed => ("\u{2212}", PERM_DIFF_DEL, Some(color_a(PERM_DIFF_DEL_BG))),
             DiffKind::Context => ("", TEXT_FAINT, None),
-            DiffKind::Gap => ("", DIFF_GAP_INK, Some(DIFF_GAP_BG)),
+            DiffKind::Gap => ("", DIFF_GAP_INK, Some(color(DIFF_GAP_BG))),
         };
         let r = div()
             .w_full()
@@ -122,7 +122,7 @@ pub fn diff_preview(rows: Vec<DiffLine>, more: usize) -> Div {
                     .child(SharedString::from(l.text.replace(' ', "\u{a0}"))),
             );
         match bg {
-            Some(b) => r.bg(color(b)),
+            Some(b) => r.bg(b),
             None => r,
         }
     };

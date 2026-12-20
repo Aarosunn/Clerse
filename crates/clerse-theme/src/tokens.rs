@@ -515,6 +515,10 @@ pub const PERM_HOVER: u32 = 0x00000040;
 pub const PERM_INDENT: f32 = 19.;
 /// The card's text (13.5 px), its command chip (12.5 px mono) and its key buttons (12.5 px).
 pub const TYPE_PERM: f32 = 13.5;
+/// A card's line height (UX page `.tperm { font: 13.5px/1.45 }`).
+pub const PERM_LINE: f32 = 1.45;
+/// The countdown's drop to sit on the title's baseline (UX page `.tperm-q { align-items: baseline }`).
+pub const PERM_TIME_DROP: f32 = 3.;
 pub const TYPE_PERM_CODE: f32 = 12.5;
 pub const TYPE_PERM_KEY: f32 = 12.5;
 /// A question card's answers (UX page `.tq .tq-opts button`, warmed `#D9CCC6`).
