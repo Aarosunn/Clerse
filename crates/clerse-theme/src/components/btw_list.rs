@@ -97,7 +97,7 @@ fn row(i: usize, r: BtwRow, on: &BtwHandler) -> AnyElement {
             .rounded(u(5.))
             .bg(color(HISTORY_TAG))
             .cursor_pointer()
-            .hover(|s| s.opacity(0.9))
+            .hover(|s| s.bg(color(HISTORY_TAG_HOVER)))
             .tooltip(text_tip("Go to the branch made from this btw"))
             .on_click(send(BtwAction::GoToBranch))
             .child("→ branch")

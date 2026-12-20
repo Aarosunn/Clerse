@@ -1250,3 +1250,17 @@ pub const CODE_PAD_Y: f32 = 12.;
 /// A step not yet started (`.cp-list li`), and an empty card with a file held over it.
 pub const PLAN_TODO_TEXT: u32 = 0xCCC6BE;
 pub const BLANK_DROP_BG: u32 = 0x25211F;
+/// The padding of a left popup whose parts pad themselves (`.tpanel`, the btw column).
+pub const LEFT_POPUP_BARE: (f32, f32, f32, f32) = (0., 0., 0., 0.);
+/// The tool panel's rows (UX `.tp-item`): hover and selected fills.
+pub const TOOLS_ROW_HOVER: u32 = 0x292423;
+pub const TOOLS_ROW_PICKED: u32 = 0x2E2927;
+/// The grey text button of a popout under the pointer, and the `→ branch` tag under it.
+pub const BTW_BUTTON_HOVER: u32 = 0x47423F;
+pub const HISTORY_TAG_HOVER: u32 = 0x8C9D7D;
+/// The btw loader (`.cside-eye`): a cream square turning once every `BTW_EYE_MS`.
+pub const BTW_EYE: f32 = 9.;
+pub const BTW_EYE_RADIUS: f32 = 2.5;
+pub const BTW_EYE_MS: u64 = 1100;
+/// A tool row's target (`.tp-item .ta`).
+pub const TYPE_TOOL_PANEL_TARGET: f32 = 12.;
