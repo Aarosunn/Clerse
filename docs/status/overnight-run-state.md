@@ -190,3 +190,6 @@ lanes free (delete target-port-run/target-N only when lane N is merged and idle;
   a_history_row_opens...). Gate order when ready: 1, 2, 4. Then LOOK-H on wt-1. LOOK-C (session Opus, wt-3) running.
 - Headless shots: hardware Vulkan gives noise since about 04:00; use tmp/own-comp/lvp/clerse wrapper (software Vulkan).
 - Lesson: parallel look lanes collide in shared files; after this round run fix lanes at most 2 wide, split by crate area.
+- 04:56 MERGED LOOK-V 9da8b92, MOTION-B c1305e4 (one Tween; reveal test clock; popup settle helper). Running: LOOK-H (c2,
+  wt-1), MOTION-D (c2, wt-2: popup close animations, View tab swap, ring flash, ping), LOOK-C (session Opus, wt-3), LOOK-P
+  (wt-4: done, resolving a conflict in overlays.rs, then gate 4).
