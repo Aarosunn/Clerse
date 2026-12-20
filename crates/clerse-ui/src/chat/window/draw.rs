@@ -76,6 +76,10 @@ impl ThreadWindow {
         if self.step_reveals() {
             window.request_animation_frame();
         }
+        // The mark at the thread's end works for as long as the turn runs.
+        if self.step_mark() {
+            window.request_animation_frame();
+        }
 
         // Follow the tail: applied during this frame's layout, so no frame lags behind.
         if self.follow_tail {

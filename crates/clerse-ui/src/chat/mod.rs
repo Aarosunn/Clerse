@@ -15,6 +15,7 @@ pub mod slash;
 pub mod stream;
 mod text_pos;
 pub mod window;
+pub mod work;
 
 mod composer;
 pub use composer::{CACHE_RESET_CUE, SentHistory};

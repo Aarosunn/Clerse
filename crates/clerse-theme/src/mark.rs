@@ -1,8 +1,10 @@
-//! The Clerse mark: one painter for every place it appears (rail, menu top bar, splash), and the
-//! hook its launch animation drives.
+//! The Clerse mark: one painter for every place it appears (rail, menu top bar, splash, the
+//! chat's thread), and the poses its animations drive: the launch, the empty chat's idle, and
+//! the working mark at the end of a thread.
 //!
 //! Outlines come from [`crate::mark_data`] (generated from the owner's SVG): a square box of
-//! [-1, 1] about (0, 0), y down. Board rules: grey in the app, brick only on the splash.
+//! [-1, 1] about (0, 0), y down. Board rules: grey on the rail and in the menu; brick and cream on
+//! the splash and in the chat (ux.html `dBox`).
 
 use gpui::{
     App, Hsla, IntoElement, PathBuilder, Rems, RenderOnce, Styled, Window, canvas, point, px,
@@ -16,13 +18,14 @@ use crate::tokens::{BRICK, CREAM, color};
 
 pub type Pt = [f32; 2];
 
-/// One frame of the mark: outlines that replace BODY and PANE (same units), and the body's
-/// opacity (0..1).
+/// One frame of the mark: outlines that replace BODY and PANE (same units), the body's
+/// opacity (0..1), and more eye panes when the working eye has split (painted like `pane`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct MarkPose {
     pub body: Vec<Pt>,
     pub pane: Vec<Pt>,
     pub body_alpha: f32,
+    pub panes: Vec<Vec<Pt>>,
 }
 
 impl MarkPose {
@@ -32,6 +35,7 @@ impl MarkPose {
             body: BODY.to_vec(),
             pane: PANE.to_vec(),
             body_alpha: 1.,
+            panes: Vec::new(),
         }
     }
 
@@ -48,6 +52,7 @@ impl MarkPose {
             body: at(&BODY),
             pane: at(&PANE),
             body_alpha: 1.,
+            panes: Vec::new(),
         }
     }
 }
@@ -290,25 +295,9 @@ fn place(p: Pt, c: Pt, deg: f32, k: f32, d: Pt) -> Pt {
     [c[0] + x * co - y * s + d[0], c[1] + x * s + y * co + d[1]]
 }
 
-/// The body and eye `seconds` into the launch, without the hover when `hover` is false.
-fn launch_frame(seconds: f32, hover: bool) -> MarkPose {
-    let g = geometry();
-    let t = seconds.max(0.);
-    let k = frame(t.min(LAUNCH_SECS));
-    let e = lively(t);
-    let boost = 1. + BUD_BOOST * e;
-    let grow: [f32; 5] = std::array::from_fn(|b| {
-        let v = k.grow[b];
-        let phase = 2. * PI * (t / WAVE.1 - b as f32 * WAVE.2);
-        v * (1. + WAVE.0 * boost * phase.sin() * v.min(1.).powi(2))
-    });
-    // The hover's one cosine: at t = 0 the mark is up and turned left, the eye down and right.
-    let c = if hover {
-        (PI * t / HOVER_HALF).cos()
-    } else {
-        0.
-    };
-    let body = g
+/// The body's outline in frame `k` with each bud grown `grow`, every point moved by `then`.
+fn body_points(k: &Frame, grow: &[f32; 5], then: impl Fn(Pt) -> Pt) -> Vec<Pt> {
+    geometry()
         .polar
         .iter()
         .map(|pt| {
@@ -325,15 +314,36 @@ fn launch_frame(seconds: f32, hover: bool) -> MarkPose {
                 r = RM + (r - RM) * round_tip(ahead) * round_tip(behind);
             }
             let a = (A0 + u + k.rot).to_radians();
-            let p = [
+            then([
                 RING[0] + r * k.scale * a.cos(),
                 RING[1] + r * k.scale * a.sin(),
-            ];
-            // The lively pause's turn and dip, then the hover's tilt and bob.
-            let p = place(p, RING, TURN * e, 1., [0., DIP * e]);
-            place(p, RING, -TILT * c, 1., [0., -BOB * c])
+            ])
         })
-        .collect();
+        .collect()
+}
+
+/// The body and eye `seconds` into the launch, without the hover when `hover` is false.
+fn launch_frame(seconds: f32, hover: bool) -> MarkPose {
+    let t = seconds.max(0.);
+    let k = frame(t.min(LAUNCH_SECS));
+    let e = lively(t);
+    let boost = 1. + BUD_BOOST * e;
+    let grow: [f32; 5] = std::array::from_fn(|b| {
+        let v = k.grow[b];
+        let phase = 2. * PI * (t / WAVE.1 - b as f32 * WAVE.2);
+        v * (1. + WAVE.0 * boost * phase.sin() * v.min(1.).powi(2))
+    });
+    // The hover's one cosine: at t = 0 the mark is up and turned left, the eye down and right.
+    let c = if hover {
+        (PI * t / HOVER_HALF).cos()
+    } else {
+        0.
+    };
+    // The lively pause's turn and dip, then the hover's tilt and bob.
+    let body = body_points(&k, &grow, |p| {
+        let p = place(p, RING, TURN * e, 1., [0., DIP * e]);
+        place(p, RING, -TILT * c, 1., [0., -BOB * c])
+    });
     let (deg, size) = eye_spin(t - SETTLED);
     let pane = PANE
         .iter()
@@ -346,6 +356,7 @@ fn launch_frame(seconds: f32, hover: bool) -> MarkPose {
         body,
         pane,
         body_alpha: k.alpha,
+        panes: Vec::new(),
     }
 }
 
@@ -353,6 +364,309 @@ fn launch_frame(seconds: f32, hover: bool) -> MarkPose {
 /// eye keeps turning (the splash while the daemon is not up yet).
 pub fn launch_pose(seconds: f32) -> MarkPose {
     launch_frame(seconds, true)
+}
+
+/// The empty chat's mark `seconds` after it showed: the launch's after-life (ux.html
+/// `.cwin.empty .markbox`): it hovers and tilts, the eye drifts the other way and turns a
+/// quarter every 1.5 s. It starts at a rest.
+pub fn idle_pose(seconds: f32) -> MarkPose {
+    launch_frame(SETTLED + 2. * EYE_PER + seconds.max(0.), true)
+}
+
+// ---- the working mark (ux.html `workPose`, `paintWork`, `paintBack`, eye style "split") ----
+// While a turn runs, the mark at the end of the thread holds still, leans back, its body spins
+// out of view and the eye grows and turns in quarter steps, splitting into panes and closing
+// again like a tiling window manager, round after round. When the turn ends the eye settles
+// home and the body grows back the way it does in the launch. Lengths in SVG units here are
+// divided by SVG on the way out.
+
+/// Seconds: still, the lean back, the spin away, a beat, the eye's growth.
+const W_STILL: f32 = 0.6;
+const W_BACK: f32 = 0.7;
+const W_OUT: f32 = 0.36;
+const W_WAIT: f32 = 0.25;
+const W_GROW: f32 = 0.9;
+/// The lean back: SVG units down, degrees against the spin; the grown eye's size.
+const BACK_DIP: f32 = 14.;
+const BACK_TURN: f32 = -10.;
+const EYE_BIG: f32 = 1.8;
+/// One round of nine quarter turns in six groups; the share of each turn spent moving.
+const TURN_SECS: [f32; 9] = [1.5, 1.5, 1., 2., 1.5, 1.5, 1., 2., 2.];
+const TURN_MOVE: f32 = 0.74;
+/// After which turn of the round each split opens and closes: side by side; the right pane
+/// top and bottom; the left pane top and bottom.
+const SPLIT_PLAN: [(usize, usize); 3] = [(1, 8), (2, 6), (3, 5)];
+/// The eye's square (x, y, side, SVG units), a pane's corner radius, the gap between panes, and
+/// how much two panes plus a gap overfill the square.
+const EYE_BOX: [f32; 3] = [283.6, 214.7, 73.];
+const PANE_R: f32 = 15.;
+const SPLIT_GAP: f32 = 15.;
+const PANE_FIT: f32 = 8.;
+/// How far the first pane's left side moves out as the eye turns (SVG units).
+const SPLIT_SWELL: f32 = 8.;
+/// The way back: the eye settles, the body starts after, and how long it takes to grow back.
+const EYE_HOME: f32 = 0.5;
+const BODY_AFTER: f32 = 0.3;
+const BODY_GROW: f32 = 1.6;
+/// Seconds from a turn's end until the mark is at rest again (the page's `back` phase).
+pub const BACK_SECS: f32 = BODY_AFTER + BODY_GROW + 0.6;
+
+/// Fast out, long soft finish.
+fn quint(p: f32) -> f32 {
+    1. - (1. - clamp01(p)).powi(5)
+}
+
+/// One side of the eye swells through a turn and eases back as it lands; x 0..1 through it.
+fn swell(x: f32) -> f32 {
+    if !(x < 1.) || x < 0.12 {
+        0.
+    } else {
+        (PI * (x - 0.12) / 0.88).sin().powf(1.6)
+    }
+}
+
+/// Where the grown eye is, `u` seconds after it started turning.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Turn {
+    deg: f32,
+    size: f32,
+    /// How far through the current turn's move (1 while it rests).
+    step: f32,
+    /// Which turn of the round.
+    turn: usize,
+    /// 0 through most of the turn, then 0 -> 1 as it lands and rests (a split or a combine).
+    change: f32,
+    /// This turn's own degrees so far.
+    moved: f32,
+}
+
+fn work_turn(u: f32) -> Turn {
+    if u <= 0. {
+        return Turn {
+            deg: 0.,
+            size: 1.,
+            step: 1.,
+            turn: 0,
+            change: 0.,
+            moved: 0.,
+        };
+    }
+    let round: f32 = TURN_SECS.iter().sum();
+    let rounds = (u / round).floor();
+    let mut into = u - rounds * round;
+    let mut turn = 0;
+    while turn < TURN_SECS.len() - 1 && into >= TURN_SECS[turn] {
+        into -= TURN_SECS[turn];
+        turn += 1;
+    }
+    let secs = TURN_SECS[turn];
+    let step = (into / (secs * TURN_MOVE)).min(1.);
+    let (moved, size) = quarter(step);
+    Turn {
+        deg: (rounds * TURN_SECS.len() as f32 + turn as f32) * 90. + moved,
+        size,
+        step,
+        turn,
+        change: quint((into - secs * 0.66) / (secs * 0.32)),
+        moved,
+    }
+}
+
+/// How far each of the three splits is open (0..1).
+fn split_steps(w: &Turn) -> [f32; 3] {
+    SPLIT_PLAN.map(|(opens, closes)| {
+        if w.turn < opens || w.turn > closes {
+            0.
+        } else if w.turn == opens {
+            w.change
+        } else if w.turn == closes {
+            1. - w.change
+        } else {
+            1.
+        }
+    })
+}
+
+/// One rounded pane (SVG units), turned `turn` degrees about its own centre, in mark units.
+fn pane_outline(x: f32, y: f32, w: f32, h: f32, turn: f32) -> Vec<Pt> {
+    const ARC: usize = 6;
+    let r = PANE_R.min(0.28 * w.min(h));
+    let c = [x + w / 2., y + h / 2.];
+    // Corner centres, clockwise from the top right, and the angle each arc starts at.
+    let corners = [
+        ([x + w - r, y + r], -90.),
+        ([x + w - r, y + h - r], 0.),
+        ([x + r, y + h - r], 90.),
+        ([x + r, y + r], 180.),
+    ];
+    let mut out = Vec::with_capacity(4 * (ARC + 1));
+    for (o, from) in corners {
+        for i in 0..=ARC {
+            let a = (from + 90. * i as f32 / ARC as f32).to_radians();
+            let p = place(
+                [o[0] + r * a.cos(), o[1] + r * a.sin()],
+                c,
+                turn,
+                1.,
+                [0., 0.],
+            );
+            out.push([(p[0] - 256.) / SVG, (p[1] - 256.) / SVG]);
+        }
+    }
+    out
+}
+
+/// The eye's panes with the three splits `first`, `second`, `third` open that far (ux.html
+/// `splitPath`): side by side first, then the right column top and bottom, then the left one.
+fn split_panes(splits: [f32; 3], bulge: f32, turn: f32) -> Vec<Vec<Pt>> {
+    let [first, second, third] = splits;
+    let [x0, y0, side] = EYE_BOX;
+    let half = (side - PANE_FIT) / 2.;
+    let w_a = side - first * (side - half);
+    let w_b = first * half;
+    let x_a = x0 - first * (SPLIT_GAP - PANE_FIT) / 2.;
+    let x_b = x_a + w_a + first * SPLIT_GAP;
+    let column = |x: f32, w: f32, open: f32, grow: f32, out: &mut Vec<Vec<Pt>>| {
+        let top = side - open * (side - half);
+        let bottom = open * half;
+        let y = y0 - open * (SPLIT_GAP - PANE_FIT) / 2.;
+        out.push(pane_outline(x - grow, y, w + grow, top, turn));
+        if bottom > 0.5 {
+            out.push(pane_outline(x, y + top + open * SPLIT_GAP, w, bottom, turn));
+        }
+    };
+    let mut out = Vec::new();
+    column(x_a, w_a, third, bulge, &mut out);
+    if w_b > 0.5 {
+        column(x_b, w_b, second, 0., &mut out);
+    }
+    out
+}
+
+/// Where the eye was when the turn ended: the way back starts from it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WorkEnd {
+    deg: f32,
+    size: f32,
+    splits: [f32; 3],
+}
+
+impl WorkEnd {
+    /// The end of a turn that never started working (the mark at rest).
+    pub fn rest() -> Self {
+        WorkEnd {
+            deg: 0.,
+            size: 1.,
+            splits: [0.; 3],
+        }
+    }
+}
+
+/// The eye's turn and size `t` seconds into a turn, and how far it has grown (0..1).
+fn work_eye(t: f32) -> (Turn, f32, f32) {
+    let tt = t - W_STILL - W_BACK;
+    if tt < 0. {
+        return (work_turn(0.), 1., 0.);
+    }
+    let grown = glide((tt - W_OUT - W_WAIT) / W_GROW);
+    let w = work_turn(tt - W_OUT - W_WAIT);
+    (w, w.size * (1. + (EYE_BIG - 1.) * grown), grown)
+}
+
+/// Where the eye is `t` seconds into a turn, for the way back when the turn ends there.
+pub fn work_end(t: f32) -> WorkEnd {
+    let (w, size, _) = work_eye(t.max(0.));
+    WorkEnd {
+        deg: w.deg,
+        size,
+        splits: split_steps(&w),
+    }
+}
+
+/// `outline` (mark units) turned `deg` and scaled `k` about the eye's centre.
+fn about_eye(outline: Vec<Pt>, deg: f32, k: f32) -> Vec<Pt> {
+    outline
+        .into_iter()
+        .map(|p| place(p, EYE_C, deg, k, [0., 0.]))
+        .collect()
+}
+
+/// The eye as panes: the first is `pane`, the rest `panes`.
+fn eye_pose(body: Vec<Pt>, body_alpha: f32, panes: Vec<Vec<Pt>>, deg: f32, k: f32) -> MarkPose {
+    let mut panes = panes.into_iter().map(|p| about_eye(p, deg, k));
+    let pane = panes.next().unwrap_or_default();
+    MarkPose {
+        body,
+        pane,
+        body_alpha,
+        panes: panes.collect(),
+    }
+}
+
+/// The working mark `t` seconds into a turn. It loops for as long as the turn runs.
+pub fn work_pose(t: f32) -> MarkPose {
+    let t = t.max(0.);
+    let (w, size, _) = work_eye(t);
+    let turning = 1. + 0.10 * swell(w.step);
+    let bulge = SPLIT_SWELL * swell(w.step);
+    // With four panes up (turns 5 and 6), each small pane also turns about its own centre.
+    let pane_turn = if (w.turn == 4 || w.turn == 5) && w.step < 1. {
+        w.moved
+    } else {
+        0.
+    };
+    let panes = split_panes(split_steps(&w), bulge, pane_turn);
+    if t < W_STILL + W_BACK {
+        // Still, then the lean back: the resting body dips and turns against the spin.
+        let e = glide((t - W_STILL) / W_BACK);
+        let body = BODY
+            .iter()
+            .map(|&p| place(p, RING, BACK_TURN * e, 1., [0., BACK_DIP * e / SVG]))
+            .collect();
+        return eye_pose(body, 1., panes, w.deg, size * turning);
+    }
+    // The body spins out of view while it rises back from the dip.
+    let c = clamp01((t - W_STILL - W_BACK) / W_OUT);
+    let e = c * c;
+    let tail = TAIL.0 + (TAIL.1 - TAIL.0) * e;
+    let k = Frame {
+        head: 1000.,
+        tail,
+        rot: BACK_TURN + (170. - BACK_TURN) * e,
+        scale: 1. - 0.15 * e,
+        grow: BUDS.map(|u| 1. - smooth(clamp01((tail - (u - 46.)) / 24.))),
+        alpha: 1. - smooth(clamp01((e - 0.8) / 0.2)),
+    };
+    let dy = BACK_DIP * (1. - smooth(clamp01(c / 0.35))) / SVG;
+    let body = body_points(&k, &k.grow, |p| [p[0], p[1] + dy]);
+    eye_pose(body, k.alpha, panes, w.deg, size * turning)
+}
+
+/// The mark coming back `tb` seconds after a turn ended at `end`: the eye settles to its own
+/// size and shape (panes combine, the turn finishes), then the body grows back as in the launch.
+pub fn back_pose(tb: f32, end: &WorkEnd) -> MarkPose {
+    let tb = tb.max(0.);
+    let e = glide(tb / EYE_HOME);
+    let k = appear((tb - BODY_AFTER).max(0.), -180., 0., 0.6);
+    let body = body_points(&k, &k.grow, |p| p);
+    let alpha = if tb < BODY_AFTER { 0. } else { k.alpha };
+    if e >= 1. {
+        return MarkPose {
+            body,
+            pane: PANE.to_vec(),
+            body_alpha: alpha,
+            panes: Vec::new(),
+        };
+    }
+    let home = (end.deg / 90.).round() * 90.;
+    let panes = split_panes(end.splits.map(|v| v * (1. - e)), 0., 0.);
+    eye_pose(
+        body,
+        alpha,
+        panes,
+        end.deg + (home - end.deg) * e,
+        end.size + (1. - end.size) * e,
+    )
 }
 
 /// The mark, `size` square. Defaults: brick body, cream pane, at rest.
@@ -423,6 +737,9 @@ impl RenderOnce for Mark {
                         body.a *= p.body_alpha;
                         fill(&p.body, body, window);
                         fill(&p.pane, self.pane, window);
+                        for pane in &p.panes {
+                            fill(pane, self.pane, window);
+                        }
                     }
                     None => {
                         fill(&BODY, self.body, window);
@@ -507,5 +824,85 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Largest distance from a point of `a` to the nearest point of `b` (shapes, not orders).
+    fn off(a: &[Pt], b: &[Pt]) -> f32 {
+        a.iter()
+            .map(|p| {
+                b.iter()
+                    .map(|q| (p[0] - q[0]).hypot(p[1] - q[1]))
+                    .fold(f32::MAX, f32::min)
+            })
+            .fold(0., f32::max)
+    }
+
+    #[test]
+    fn the_working_mark_starts_at_rest_and_its_one_pane_is_the_eye() {
+        let p = work_pose(0.);
+        assert!(farthest(&p.body, &BODY) < 1e-5);
+        assert_eq!(p.body_alpha, 1.);
+        assert!(p.panes.is_empty());
+        assert!(off(&p.pane, &PANE) < 0.03, "{}", off(&p.pane, &PANE));
+    }
+
+    #[test]
+    fn the_working_mark_loops_for_as_long_as_the_turn_runs() {
+        let intro = W_STILL + W_BACK + W_OUT + W_WAIT;
+        let round: f32 = TURN_SECS.iter().sum();
+        // The body is gone and the eye keeps turning: a round later it is a full round on.
+        for t in [3., 7.3, 11.9] {
+            let (a, b) = (work_end(intro + t), work_end(intro + t + round));
+            assert_eq!(a.splits, b.splits);
+            assert!((b.deg - a.deg - 9. * 90.).abs() < 1e-2, "{a:?} {b:?}");
+            assert_eq!(work_pose(intro + t + round).body_alpha, 0.);
+        }
+        // It never rests for long: within any second the eye moves.
+        for i in 0..120 {
+            let t = intro + W_GROW + i as f32 * 0.5;
+            assert_ne!(work_end(t).deg, work_end(t + 1.).deg, "{t}");
+        }
+        // Everything stays finite and near the box (the grown eye stays inside it).
+        for i in 0..400 {
+            let p = work_pose(i as f32 * 0.1);
+            for q in p.body.iter().chain(&p.pane).chain(p.panes.iter().flatten()) {
+                assert!(
+                    q[0].is_finite() && q[0].abs() < 1.5 && q[1].abs() < 1.5,
+                    "{i} {q:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_eye_splits_into_four_panes_mid_round_and_closes_to_one() {
+        let intro = W_STILL + W_BACK + W_OUT + W_WAIT;
+        // Turn 4 of the round (0-based) rests with all three splits open.
+        let at: f32 = TURN_SECS[..4].iter().sum::<f32>() + 0.5;
+        let p = work_pose(intro + at);
+        assert_eq!(1 + p.panes.len(), 4);
+        assert_eq!(work_end(intro + at).splits, [1.; 3]);
+        // The round's first turn has one pane.
+        assert!(work_pose(intro + 0.3).panes.is_empty());
+    }
+
+    #[test]
+    fn the_way_back_ends_on_the_resting_mark() {
+        let end = work_end(9.);
+        assert_ne!(end, WorkEnd::rest());
+        let mid = back_pose(0.2, &end);
+        assert_eq!(mid.body_alpha, 0., "the body waits for the eye");
+        let done = back_pose(BACK_SECS, &end);
+        assert_eq!(done.pane, PANE.to_vec());
+        assert!(done.panes.is_empty());
+        assert_eq!(done.body_alpha, 1.);
+        assert!(farthest(&done.body, &BODY) < 0.02);
+    }
+
+    #[test]
+    fn the_idle_mark_keeps_moving_and_starts_at_a_rest() {
+        assert!(off(&idle_pose(0.).pane, &PANE) < 0.03);
+        assert_ne!(idle_pose(0.), idle_pose(0.75));
+        assert_ne!(idle_pose(100.), idle_pose(100.75));
     }
 }

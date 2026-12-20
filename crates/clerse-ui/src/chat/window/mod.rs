@@ -61,6 +61,9 @@ const EXPANDED_COMPOSER_MAX: f32 = 1032.;
 /// icons' lane (`GUTTER` less those) lies between the text column and the right padding, and a
 /// request card spans both.
 const LIST_LEFT: f32 = 20.;
+/// The mark at the thread's end (ux.html `dBox`: 30 px, 26 px above the list's bottom padding).
+const TAIL_MARK: f32 = 30.;
+const TAIL_MARK_BELOW: f32 = 26.;
 const LIST_RIGHT: f32 = 18.;
 
 /// How a window in full screen lays out its messages: the list's left and right padding and the
@@ -336,8 +339,11 @@ pub struct ThreadWindow {
     /// frame.
     reveals: crate::chat::reveal::Reveals<ItemKey>,
     revealed: HashMap<ItemKey, crate::chat::reveal::Shown>,
-    /// The reveal's clock.
+    /// The reveal's and the mark's clock.
     born: std::time::Instant,
+    /// The mark at the thread's end (`chat::work`), and the clock's reading this frame.
+    work: crate::chat::work::Work,
+    now: f64,
 }
 
 /// (node id, or `-(index + 1)` without one; kind tag; nth item of that kind in the node).
@@ -548,6 +554,8 @@ impl ThreadWindow {
             reveals: Default::default(),
             revealed: HashMap::new(),
             born: std::time::Instant::now(),
+            work: crate::chat::work::Work::Still,
+            now: 0.,
         }
     }
 
@@ -573,6 +581,37 @@ impl ThreadWindow {
         let now = self.born.elapsed().as_secs_f64();
         self.revealed = self.reveals.step(&replies, now);
         !self.revealed.is_empty()
+    }
+
+    /// Step the thread's mark to now: it works while this window's turn runs (or waits on the
+    /// user) and comes back after. True while it moves, or while an empty thread's mark idles:
+    /// the window then wants the next frame. With motion off it stays still.
+    pub(super) fn step_mark(&mut self) -> bool {
+        use crate::chat::work::Work;
+        self.now = self.born.elapsed().as_secs_f64();
+        let Body::Thread { items, .. } = &self.win.body else {
+            self.work = Work::Still;
+            return false;
+        };
+        if clerse_theme::motion::disabled() {
+            self.work = Work::Still;
+            return false;
+        }
+        let busy = self.win.status.live() || matches!(self.win.status, TabStatus::Waiting);
+        self.work = self.work.step(busy, self.now);
+        self.work.moving() || items.is_empty()
+    }
+
+    /// The mark at the thread's end, as this frame draws it (page: 30 px, brick and cream).
+    pub(super) fn tail_mark(&self) -> clerse_theme::mark::Mark {
+        clerse_theme::mark::mark(u(TAIL_MARK)).pose(self.work.pose(self.now))
+    }
+
+    /// The empty thread's mark, idling (page: 46 px, `.cwin.empty .markbox`).
+    pub(super) fn idle_mark(&self) -> clerse_theme::mark::Mark {
+        let pose = (!clerse_theme::motion::disabled())
+            .then(|| clerse_theme::mark::idle_pose(self.now as f32));
+        clerse_theme::mark::mark(u(46.)).pose(pose)
     }
 
     /// `items` as this frame shows them: a reply being revealed holds only its text so far.

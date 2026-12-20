@@ -6,9 +6,9 @@ use std::sync::Arc;
 /// Size of the first-prompt question.
 const FIRST_PROMPT_TYPE: f32 = 24.;
 
-/// An empty thread's middle: the grey mark (board rule: brick only on the splash) and the
-/// question, centred in the space the messages will fill.
-fn first_prompt() -> gpui::Div {
+/// An empty thread's middle: the idling mark (the page's brick and cream) and the question,
+/// centred in the space the messages will fill.
+fn first_prompt(mark: clerse_theme::mark::Mark) -> gpui::Div {
     div()
         .flex_1()
         .flex()
@@ -16,7 +16,7 @@ fn first_prompt() -> gpui::Div {
         .items_center()
         .justify_center()
         .gap(u(16.))
-        .child(clerse_theme::mark::mark(u(46.)).mono(color(TEXT_HINT)))
+        .child(mark)
         .child(
             ui::text(FIRST_PROMPT_TYPE, TEXT)
                 .font_weight(gpui::FontWeight::MEDIUM)
@@ -507,7 +507,7 @@ impl ThreadWindow {
                         .justify_center()
                         .gap(u(20.))
                         .pb(u(24.))
-                        .child(first_prompt().flex_none())
+                        .child(first_prompt(self.idle_mark()).flex_none())
                         .child(composer_el)
                         .into_any_element();
                 }
