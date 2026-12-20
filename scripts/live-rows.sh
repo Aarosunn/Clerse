@@ -50,6 +50,13 @@ record() { # id status detail shot
 }
 done_rows=" "
 fail() { row_msg=$*; return 1; }
+# row_take_shot <file>: the shot of a row. A step that ran in a session of its own (live-rows.d/A.sh) leaves the shot
+# it took in row_shot; any other step is shot here, now.
+row_shot=
+row_take_shot() {
+  if [ -n "$row_shot" ] && [ -r "$row_shot" ]; then cp "$row_shot" "$live_out/$1"; else live_shot "$1" 2>/dev/null; fi
+  row_shot=
+}
 # row <id> <step-function>: run the step, shoot, record.
 row() {
   local id=$1 fn=$2 shot="rows/$1.png" h
@@ -70,11 +77,11 @@ row() {
   row_msg=
   if "$fn"; then
     sleep 0.3
-    live_shot "$shot" 2>/dev/null
+    row_take_shot "$shot"
     record "$id" PASS "${row_msg:-ok}" "$shot"
   else
     sleep 0.3
-    live_shot "$shot" 2>/dev/null
+    row_take_shot "$shot"
     record "$id" FAIL "${row_msg:-check failed}" "$shot"
   fi
   keys -k Escape -s 200 2>/dev/null # leave any popup the step left open
