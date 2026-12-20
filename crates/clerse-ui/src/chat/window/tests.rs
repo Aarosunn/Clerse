@@ -273,3 +273,56 @@ fn a_dimmed_window_all_but_vanishes_only_in_the_focus_stage() {
     Rc::make_mut(&mut t.win).dimmed = false;
     assert_eq!(t.rest_opacity(), 1., "the focused window");
 }
+
+/// `/clear` fades the messages out before the empty chat shows (page `clearSoft`): the window
+/// keeps drawing them while that plays and then takes the newest thread it was handed. With
+/// motion off it shows the empty chat at once.
+#[test]
+fn a_clear_holds_the_old_thread_until_its_fade_has_played() {
+    let thread = |items| Body::Thread {
+        items,
+        composer: Composer::Compact {
+            placeholder: String::new(),
+        },
+    };
+    let base = crate::fixtures::load("canvas-1").unwrap().windows[0].clone();
+    let win = |items| Win {
+        body: thread(items),
+        ..base.clone()
+    };
+    let mut t = ThreadWindow::new(
+        win(vec![Item::user(vec![]), Item::user(vec![])]),
+        Default::default(),
+        Rc::new(|_, _, _| {}),
+    );
+    let apply = |t: &mut ThreadWindow, items| {
+        let w = win(items);
+        let v = WinView {
+            win: &w,
+            anchored: vec![],
+            stack_back: vec![],
+            closed: vec![],
+            expanded: None,
+            tile: false,
+            staged: false,
+        };
+        t.apply(v, false, None)
+    };
+    assert!(apply(&mut t, vec![]), "the change is drawn");
+    let shown = |t: &ThreadWindow| match &t.win.body {
+        Body::Thread { items, .. } => items.len(),
+        _ => 0,
+    };
+    if clerse_theme::motion::disabled() {
+        assert_eq!((shown(&t), t.clear_glide), (0, 1));
+        return;
+    }
+    assert_eq!(shown(&t), 2, "the messages stay while they fade");
+    assert_eq!(t.clear_glide, 0, "the composer waits for them");
+    // A newer thread arriving meanwhile is what shows after.
+    apply(&mut t, vec![Item::user(vec![])]);
+    assert_eq!(shown(&t), 2);
+    t.end_hold();
+    assert_eq!(shown(&t), 1);
+    assert!(t.hold.is_none());
+}

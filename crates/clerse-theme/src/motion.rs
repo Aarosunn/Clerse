@@ -142,6 +142,11 @@ pub const CLEAR_STAGGER_MAX: usize = 8;
 pub const CLEAR_LINES_MS: u64 = 700;
 pub const CLEAR_COMPOSER_MS: u64 = 600;
 
+/// A tool line folding shut into its chip (UX page `setMin`: height and opacity over 220 ms on
+/// `cubic-bezier(.4, 0, .2, 1)`) and growing back out of it (240 ms on `cubic-bezier(.2, .8, .3, 1)`).
+pub const FOLD_MS: u64 = 220;
+pub const UNFOLD_MS: u64 = 240;
+
 /// Pure `/clear` animation schedule (M72): item stagger delays, line retract, composer glide.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClearSchedule {
@@ -394,6 +399,37 @@ pub fn animate_eased<E: IntoElement + 'static>(
         .into_any_element()
 }
 
+/// Progress 0..1 of a part that starts `delay_ms` into a run of `delay_ms + ms`, at linear time
+/// `t` of the whole run: 0 until the delay is over, then straight to 1 over `ms`.
+pub fn after_delay(t: f32, delay_ms: u64, ms: u64) -> f32 {
+    if ms == 0 {
+        return 1.;
+    }
+    let total = (delay_ms + ms) as f32;
+    ((t.clamp(0., 1.) * total - delay_ms as f32) / ms as f32).clamp(0., 1.)
+}
+
+/// [`animate_eased`] for a part that waits `delay_ms` first (a stagger): `f` gets 0 through the
+/// delay, then the eased progress over `ms`. Keyed by `id`.
+pub fn animate_delayed<E: IntoElement + 'static>(
+    el: E,
+    id: impl Into<ElementId>,
+    delay_ms: u64,
+    ms: u64,
+    easing: fn(f32) -> f32,
+    f: impl Fn(E, f32) -> E + 'static,
+) -> AnyElement {
+    if disabled() || ms == 0 {
+        return f(el, 1.).into_any_element();
+    }
+    el.with_animation(
+        id,
+        Animation::new(Duration::from_millis(delay_ms + ms)),
+        move |el, t| f(el, easing(after_delay(t, delay_ms, ms))),
+    )
+    .into_any_element()
+}
+
 /// Repeat `f(element, phase)` for as long as the element is drawn: the phase runs 0..1 every
 /// `period_ms`, linearly (shape it in `f`, e.g. with [`breath`]). Keyed by `id`. With motion
 /// off nothing animates: the element is drawn at phase 0, which must be its rest state.
@@ -533,6 +569,16 @@ mod tests {
         let (o, h) = rule_out(0.5);
         assert!(o == 0. && h > 0. && h < 1., "{o} {h}");
         assert_eq!(rule_out(1.), (0., 0.));
+    }
+
+    #[test]
+    fn a_staggered_part_waits_its_delay_then_runs_its_own_length() {
+        // 18 ms of delay then 260 ms: 278 ms in all.
+        assert_eq!(after_delay(0., 18, 260), 0.);
+        assert_eq!(after_delay(18. / 278., 18, 260), 0.);
+        assert!((after_delay((18. + 130.) / 278., 18, 260) - 0.5).abs() < 1e-5);
+        assert_eq!(after_delay(1., 18, 260), 1.);
+        assert_eq!(after_delay(0.3, 0, 0), 1.);
     }
 
     #[test]
