@@ -131,6 +131,34 @@ impl HeadLook {
     }
 }
 
+/// The tooltips of a window head's fold and expand buttons: a chat or branch folds ("Fold",
+/// `#win-min`, `.bw-fold`) and a View card minimises to its tab (`.tv-min`).
+pub(super) const fn fold_expand_tips(view: bool) -> (&'static str, &'static str) {
+    if view {
+        ("Minimise to its tab", "Expand")
+    } else {
+        ("Fold", "Expand")
+    }
+}
+
+/// The close control's tooltip, by its glyph: x closes a chat (`.ccls`) or a View (`.tv-x`), the
+/// bin deletes a branch (`.bw-del`).
+pub(super) const fn close_tip(glyph: Icon, view: bool) -> &'static str {
+    match (glyph, view) {
+        (Icon::Trash2, _) => "Delete this branch (u undoes)",
+        (_, true) => "Close this View (u undoes)",
+        _ => "Close this chat (u undoes)",
+    }
+}
+
+/// Which of a head's two buttons are drawn and what each says on hover.
+#[derive(Clone, Copy)]
+pub(super) struct HeadButtons {
+    pub fold: bool,
+    pub arrows: bool,
+    pub tips: (&'static str, &'static str),
+}
+
 /// Window controls (`-` and the maximise glyph) on the right of the tab row, after `lead` (a
 /// chat's mode pill, artifact `.cwin-ctl`). `shown`: the `-` and the arrows; an expanded window
 /// does not fold (artifact `.cwin.maxed #win-min`), a loose View card has neither (UX `.vcard`).
@@ -141,8 +169,13 @@ pub(super) fn controls(
     id: &Option<ElementId>,
     min: &Option<ClickHandler>,
     max: &Option<ClickHandler>,
-    (fold, arrows): (bool, bool),
+    shown: HeadButtons,
 ) -> Div {
+    let HeadButtons {
+        fold,
+        arrows,
+        tips: (min_tip, max_tip),
+    } = shown;
     let HeadLook {
         glyph: isz,
         gap,
@@ -152,30 +185,33 @@ pub(super) fn controls(
         hit,
         ..
     } = look;
-    let btn = |i: Icon, name: &'static str, h: &Option<ClickHandler>| -> AnyElement {
-        // A card's dash is a pixel smaller than its other glyphs (`.tv-min svg`).
-        let size = if hit.is_some() && i == Icon::Minus {
-            isz - 1.
-        } else {
-            isz
-        };
-        let b = ctl_box(look)
-            .child(icon(i, u(size), color(ink)).group_hover(name, |s| s.text_color(color(TEXT))));
-        match (id, h) {
-            (Some(win), Some(h)) => {
-                let h = h.clone();
-                let sel = format!("{name}-{win}");
-                b.id(name)
-                    .debug_selector(move || sel.clone())
-                    .group(name)
-                    .cursor_pointer()
-                    .on_mouse_down(gpui::MouseButton::Left, keep_press)
-                    .on_click(move |e, w, cx| h(e, w, cx))
-                    .into_any_element()
+    let btn =
+        |i: Icon, name: &'static str, tip: &'static str, h: &Option<ClickHandler>| -> AnyElement {
+            // A card's dash is a pixel smaller than its other glyphs (`.tv-min svg`).
+            let size = if hit.is_some() && i == Icon::Minus {
+                isz - 1.
+            } else {
+                isz
+            };
+            let b = ctl_box(look).child(
+                icon(i, u(size), color(ink)).group_hover(name, |s| s.text_color(color(TEXT))),
+            );
+            match (id, h) {
+                (Some(win), Some(h)) => {
+                    let h = h.clone();
+                    let sel = format!("{name}-{win}");
+                    b.id(name)
+                        .debug_selector(move || sel.clone())
+                        .group(name)
+                        .cursor_pointer()
+                        .tooltip(text_tip(tip))
+                        .on_mouse_down(gpui::MouseButton::Left, keep_press)
+                        .on_click(move |e, w, cx| h(e, w, cx))
+                        .into_any_element()
+                }
+                _ => b.into_any_element(),
             }
-            _ => b.into_any_element(),
-        }
-    };
+        };
     div()
         .absolute()
         .top_0()
@@ -186,8 +222,8 @@ pub(super) fn controls(
         .when(bottom == 0., |d| d.items_center())
         .gap(u(gap))
         .children(lead)
-        .children(fold.then(|| btn(Icon::Minus, "win-min", min)))
-        .children(arrows.then(|| btn(Icon::Maximize2, "win-max", max)))
+        .children(fold.then(|| btn(Icon::Minus, "win-min", min_tip, min)))
+        .children(arrows.then(|| btn(Icon::Maximize2, "win-max", max_tip, max)))
 }
 
 /// One control's box: a View card button's rounded hover box (`hit`), a chat's padded rounded
@@ -436,7 +472,7 @@ impl WindowFrame {
         self
     }
     /// The branch point chip after the tab's label: an arrow up and left; a click goes to the
-    /// message this branch forks. `tip` is its tooltip ("from turn 3 in main"). Needs `id`.
+    /// message this branch forks. `tip` is its tooltip ("Show the message this branch forks"). Needs `id`.
     pub fn branch_point(
         mut self,
         tip: impl Into<SharedString>,
@@ -821,10 +857,11 @@ impl RenderOnce for WindowFrame {
                 &self.id,
                 &self.on_min,
                 &self.on_max,
-                (
-                    !self.expanded && !self.loose,
-                    !self.loose && !self.tiled_view,
-                ),
+                HeadButtons {
+                    fold: !self.expanded && !self.loose,
+                    arrows: !self.loose && !self.tiled_view,
+                    tips: fold_expand_tips(self.loose || self.tiled_view),
+                },
             )
         });
         let close = self
@@ -850,6 +887,7 @@ impl RenderOnce for WindowFrame {
                             .debug_selector(move || sel.clone())
                             .group("win-close")
                             .cursor_pointer()
+                            .tooltip(text_tip(close_tip(*i, self.loose || self.tiled_view)))
                             .on_mouse_down(gpui::MouseButton::Left, keep_press)
                             .on_click(move |e, w, cx| h(e, w, cx))
                             .child(
@@ -974,6 +1012,18 @@ fn flash_layers(strength: f32, card: bool) -> Vec<Div> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn head_buttons_carry_the_pages_titles() {
+        assert_eq!(fold_expand_tips(false), ("Fold", "Expand"));
+        assert_eq!(fold_expand_tips(true).0, "Minimise to its tab");
+        assert_eq!(close_tip(Icon::X, false), "Close this chat (u undoes)");
+        assert_eq!(close_tip(Icon::X, true), "Close this View (u undoes)");
+        assert_eq!(
+            close_tip(Icon::Trash2, false),
+            "Delete this branch (u undoes)"
+        );
+    }
 
     /// Artifact `.cwin-body` (index.html 368, measured in Chromium 2026-12-11): border 2 px,
     /// radius 0 12 12 12 and shadow 0 10 28 rgba(0,0,0,.45), all in world px, so they zoom with

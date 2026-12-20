@@ -568,6 +568,7 @@ impl ThreadWindow {
                     context_filled: (context_fill.clamp(0., 1.) * 10.).round() as usize,
                     context_label: context_tokens.clone().into(),
                     model: model.clone().into(),
+                    effort: "".into(),
                     status: self.status.clone().map(|(s, e)| (s.into(), e)),
                 };
                 let on = self.on_event.clone();

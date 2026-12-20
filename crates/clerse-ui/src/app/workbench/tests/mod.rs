@@ -30,6 +30,7 @@ mod rename;
 mod requests;
 mod sections;
 mod stream;
+mod tips;
 mod versions;
 mod views;
 mod windows;

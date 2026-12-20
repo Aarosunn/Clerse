@@ -14,7 +14,7 @@ const KEYS: &str = "Enter saves, Shift+Enter newline, Esc cancels";
 pub fn about_field() -> Field {
     Field {
         max_chars: DESCRIPTION_MAX,
-        hint: "What is this chat about?",
+        hint: "What is this about?",
         size: ABOUT_SIZE,
         line: ABOUT_LINE,
         min_h: ui::about_field_min_h(),

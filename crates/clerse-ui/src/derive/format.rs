@@ -32,6 +32,61 @@ pub fn model_display(raw: &str) -> String {
     format!("{name} {}", digits.join("."))
 }
 
+/// `s` on one line, cut to `n` characters at a word end and ended with "…" (UX page `short`).
+fn short(s: &str, n: usize) -> String {
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if s.chars().count() <= n {
+        return s;
+    }
+    let cut: Vec<char> = s.chars().take(n - 1).collect();
+    let at = cut.iter().rposition(|c| *c == ' ');
+    let keep = match at {
+        Some(i) if i as f32 > n as f32 * 0.6 => &cut[..i],
+        _ => &cut[..],
+    };
+    let kept: String = keep.iter().collect();
+    format!(
+        "{}…",
+        kept.trim_end_matches([',', ';', ':', '.', ' ', '\t', '\n'])
+    )
+}
+
+/// Whether a message asks for the description to be written (UX `ASK`): a "write", "update",
+/// "set", "change", "add", "rewrite" or "fill in" with the word "description" after it.
+fn asks_for_description(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .collect();
+    let verb = |i: usize| {
+        matches!(
+            words[i],
+            "write" | "update" | "set" | "change" | "add" | "rewrite"
+        ) || (words[i] == "fill" && words.get(i + 1) == Some(&"in"))
+    };
+    (0..words.len())
+        .find(|&i| verb(i))
+        .is_some_and(|i| words[i + 1..].contains(&"description"))
+}
+
+/// A branch's description before anyone writes one (UX `C.describe`): "Working on: " and its first
+/// message, then with more messages " · 3 turns, latest: " and the last. `messages` are the
+/// thread's messages of yours; the ones that ask for a description do not count. `None`: none left.
+pub fn working_on(messages: &[&str]) -> Option<String> {
+    let said: Vec<&str> = messages
+        .iter()
+        .copied()
+        .filter(|m| !m.trim().is_empty() && !asks_for_description(m))
+        .collect();
+    let first = said.first()?;
+    let mut out = format!("Working on: {}", short(first, 95));
+    if said.len() > 1 {
+        let last = said[said.len() - 1];
+        out += &format!(" \u{b7} {} turns, latest: {}", said.len(), short(last, 60));
+    }
+    Some(out.chars().take(200).collect())
+}
+
 /// A context window: "1M", "200k".
 pub(super) fn format_window(t: u64) -> String {
     if t >= 1_000_000 {
@@ -133,5 +188,39 @@ mod tests {
         );
         assert_eq!(model_display("claude-3-5-haiku-20241022"), "Haiku 3.5");
         assert_eq!(model_display("default"), "default", "unknown words stay");
+    }
+
+    #[test]
+    fn a_branch_description_names_its_first_message_and_with_more_its_turns_and_latest() {
+        assert_eq!(
+            working_on(&["Fix the retry loop"]).as_deref(),
+            Some("Working on: Fix the retry loop")
+        );
+        assert_eq!(
+            working_on(&["Fix the retry loop", "and the\n\nbackoff", "Now add tests"]).as_deref(),
+            Some("Working on: Fix the retry loop \u{b7} 3 turns, latest: Now add tests")
+        );
+        assert_eq!(working_on(&[]), None);
+        assert_eq!(working_on(&["  "]), None);
+    }
+
+    #[test]
+    fn a_message_that_asks_for_the_description_is_not_what_the_branch_works_on() {
+        assert!(asks_for_description("please update the description"));
+        assert!(asks_for_description("Fill in a description for this"));
+        assert!(!asks_for_description("the description was updated"));
+        assert!(!asks_for_description("rewrite the parser"));
+        assert_eq!(
+            working_on(&["Write the description", "Fix the loop"]).as_deref(),
+            Some("Working on: Fix the loop")
+        );
+    }
+
+    #[test]
+    fn long_messages_are_cut_at_a_word_with_an_ellipsis() {
+        let long = "word ".repeat(40);
+        let said = working_on(&[&long]).unwrap();
+        assert!(said.ends_with("word…"), "{said}");
+        assert!(said.chars().count() <= "Working on: ".len() + 95);
     }
 }

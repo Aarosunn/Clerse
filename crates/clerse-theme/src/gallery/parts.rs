@@ -430,6 +430,7 @@ fn agents_demo() -> impl IntoElement {
         label: s(label),
         dot,
         count: s(count),
+        tip: s(label),
     };
     let panel = agent_panel(
         0,

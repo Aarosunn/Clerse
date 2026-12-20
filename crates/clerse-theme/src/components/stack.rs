@@ -275,7 +275,11 @@ impl RenderOnce for TabStack {
                 &id,
                 &self.on_min,
                 &self.on_max,
-                (true, true),
+                HeadButtons {
+                    fold: true,
+                    arrows: true,
+                    tips: fold_expand_tips(false),
+                },
             )
             .top(u(step * front as f32)),
         )
