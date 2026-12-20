@@ -200,6 +200,19 @@ pub const CTX_RESERVE: u32 = 0x5A5450;
 pub const CTX_PALETTE: [u32; 7] = [
     CTX_MSG, CTX_TOOLS, CTX_SKILLS, CTX_PROMPT, CTX_MEMORY, CTX_MCP, CTX_AGENTS,
 ];
+/// The context panel (UX page `.ctxpop`): a 340 px card, radius 16, padding 14 / 14 / 10 / 14;
+/// its bar 10 px high; its rows (icon, name, tokens, share bar, chevron) 5 px / 6 px padded.
+pub const CTX_PANEL_W: f32 = 340.;
+pub const CTX_PANEL_BG: u32 = CHOICE_MENU;
+/// `0 18px 40px rgba(0, 0, 0, .5)` under the card.
+pub const CTX_PANEL_SHADOW_A: u32 = 0x00000080;
+pub const CTX_PANEL_BORDER: u32 = CONTROL_BORDER;
+/// The bar's and the share bars' empty track (page `#1D1C1B`).
+pub const CTX_TRACK: u32 = WINDOW;
+/// The hatch of the auto-compact reserve, on the bar and in its legend (page `#4A4542` stripes).
+pub const CTX_HATCH: u32 = 0x4A4542;
+/// A legend swatch's outline for free space and the reserve.
+pub const CTX_SWATCH_BORDER: u32 = 0x45423F;
 /// The full composer's send button on hover (its rest fill is BRICK; owner's preview).
 pub const SEND_HOVER: u32 = 0xC6523F;
 /// Secondary button, "Open" button, selected view switch. Sampled from design/menu/menu-1-home.png at (2500+150,1850+60); not in the handoff table.
@@ -453,6 +466,13 @@ pub fn mono_font() -> gpui::SharedString {
 pub const WIN_CLOSE_SLOT: f32 = 26.;
 /// The crumb's chat-switcher caret (design px).
 pub const CRUMB_CARET: f32 = 12.;
+/// The caret's button, and its ground under the pointer or while the chat list is open
+/// (`.pcrumb .car`); the title under the pointer (`.pcrumb .tt:hover`).
+pub const CRUMB_CARET_BOX: f32 = 18.;
+pub const CRUMB_CARET_RADIUS: f32 = 6.;
+pub const CRUMB_CARET_BG: u32 = 0x3D302B;
+pub const CRUMB_CARET_LIT: u32 = 0xECEBE7;
+pub const CRUMB_TITLE_HOVER: u32 = 0xFFFFFF;
 /// Width of the crumb's chat switcher list.
 pub const SWITCHER_W: f32 = 340.;
 
@@ -809,6 +829,8 @@ pub const BRANCH_CHIP_HOVER_A: u32 = 0x00000061;
 pub const BRANCH_CHIP_ICON: u32 = 0xEFE3D7;
 /// The message a branch point jumped to, lit for a moment (ux.html .bflash).
 pub const MESSAGE_FLASH: u32 = 0x403B39;
+/// The message j / k picked (ux.html `.msel`, #77736E there): the app's hint grey.
+pub const MESSAGE_MARK: u32 = TEXT_HINT;
 /// Geometry (design px): row height, arrow button, count width, gap from the message's right
 /// edge (where retry / edit / copy show on hover), and a disabled arrow's opacity.
 pub const ATTEMPTS_H: f32 = 26.;
@@ -991,6 +1013,11 @@ pub const THIN_THUMB_W: f32 = 6.;
 pub const THIN_THUMB_A: u32 = 0xECEBE74D;
 pub const SCROLL_TRACK_MIN: f32 = 20.;
 pub const SCROLL_PAGE_FRAC: f32 = 0.9;
+/// The thumb inside a popup's or panel's list while it scrolls (`.play ::-webkit-scrollbar`):
+/// 5 px of a 9 px bar, 2 px in.
+pub const LIST_THUMB_W: f32 = 5.;
+pub const LIST_THUMB_INSET: f32 = 2.;
+pub const LIST_THUMB_A: u32 = 0xECEBE742;
 
 #[cfg(test)]
 mod tests {

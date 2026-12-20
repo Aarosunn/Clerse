@@ -454,6 +454,12 @@ impl KeyPan {
         self.goal = Some((gx + dir.0 * view.0 * f, gy + dir.1 * view.1 * f));
     }
 
+    /// Move the goal by `(dx, dy)` px from where it is going (or from `pan` at rest).
+    pub fn shift(&mut self, pan: (f32, f32), (dx, dy): (f32, f32)) {
+        let (gx, gy) = self.goal.unwrap_or(pan);
+        self.goal = Some((gx + dx, gy + dy));
+    }
+
     /// Advance one frame from `pan`. Returns `Some((next_pan, still_running))` while active.
     pub fn step(&mut self, pan: (f32, f32), reduced_motion: bool) -> Option<((f32, f32), bool)> {
         let (gx, gy) = self.goal?;
@@ -471,6 +477,16 @@ impl KeyPan {
 mod tests {
     use super::*;
     use crate::canvas::fit::{MAP_H, MAP_TAB_H};
+
+    #[test]
+    fn a_key_pan_step_eases_toward_the_goal_and_piles_up() {
+        let mut k = KeyPan::default();
+        k.shift((0., 0.), (80., 0.));
+        k.shift((10., 0.), (80., 0.));
+        assert_eq!(k.goal(), Some((160., 0.)));
+        let ((x, _), running) = k.step((0., 0.), false).unwrap();
+        assert!(running && (x - 160. * KeyPan::EASE).abs() < 1e-3);
+    }
 
     /// C14: Tidy's camera (artifact `camFit`): a section that fits shows at 100 %, centred
     /// between the crumb and the bar; a big one zooms out to fit, down to 40 % at most.

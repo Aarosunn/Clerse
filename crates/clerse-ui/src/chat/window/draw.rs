@@ -1,21 +1,46 @@
 //! Drawing a window: the frame, its tab strip, and the Render impl.
 
 use super::*;
+use clerse_theme::motion::{self, Entry};
 
 impl Render for ThreadWindow {
-    /// A window fades in when it appears (a new branch, an attachment opened with `o`) and when a
-    /// parked tab unfolds (the key includes `folded`, so the flip restarts it). Closing is
-    /// instant. Opacity only: a rise would move the line anchors under the lines.
+    /// A window comes in once, the way its kind does ([`motion::Entry`]); folding or unfolding
+    /// fades it in again. Closing is instant. Going into or out of the focus stage fades the
+    /// windows outside it.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let key = format!("appear-{}-{}", self.win.id, self.win.folded);
+        let now = clerse_theme::components::now_ms();
+        let folded = self.win.folded;
+        let entry = match (self.win.kind, self.win.chat) {
+            (WinKind::Thread, true) => Entry::Fade,
+            (WinKind::Thread, false) => Entry::Branch,
+            _ => Entry::Card,
+        };
+        match self.entered {
+            None => self.entered = Some((folded, entry, now)),
+            Some((was, ..)) if was != folded => {
+                self.entered = Some((folded, Entry::Fade, now));
+            }
+            _ => {}
+        }
+        let (_, entry, since) = self.entered.unwrap_or((folded, entry, now));
+        let ms = motion::dur(entry.ms()).as_secs_f64() * 1000.;
+        let t = if ms > 0. {
+            ((now - since) / ms).min(1.) as f32
+        } else {
+            1.
+        };
+        let staged = self.staged || self.stage.target() == STAGE_OPACITY;
+        let fade = motion::dur(if staged { motion::STAGE_FADE_MS } else { 0 });
         let rest = self.rest_opacity();
-        let el = self.draw(window, cx);
-        clerse_theme::motion::animate(
-            el,
-            gpui::ElementId::Name(key.into()),
-            clerse_theme::motion::base(),
-            move |d, t| d.opacity(rest * t),
-        )
+        self.stage.head_for(rest, now, fade, motion::ease_css);
+        if t < 1. || self.stage.running(now) {
+            window.request_animation_frame();
+        }
+        let (opacity, x, y) = entry.at(t);
+        let shown = self.stage.value(now) * opacity;
+        self.draw(window, cx)
+            .opacity(shown)
+            .when(t < 1., |d| d.left(u(x)).top(u(y)))
     }
 }
 
@@ -63,7 +88,6 @@ impl ThreadWindow {
         }
         self.ensure_step_input(window, cx);
         let zoom = scale_of(window);
-        let lod = self.lod(zoom);
         let id = self.win.id;
         let k = zoom * self.win.scale;
         self.laid_out_zoom = k;
@@ -71,6 +95,15 @@ impl ThreadWindow {
         self.refresh_keys();
         if self.settled.is_none() {
             self.settled = Some(self.keys.iter().copied().collect());
+        }
+        // A streamed reply shows at a steady pace, so the window draws every frame until it has
+        // caught up and faded in (the deltas themselves come in lumps).
+        if self.step_reveals() {
+            window.request_animation_frame();
+        }
+        // The mark at the thread's end works for as long as the turn runs.
+        if self.step_mark() {
+            window.request_animation_frame();
         }
 
         // Follow the tail: applied during this frame's layout, so no frame lags behind.
@@ -159,11 +192,11 @@ impl ThreadWindow {
             div()
                 .size_full()
                 .relative()
-                .child(self.body(lod))
+                .child(self.body())
                 .child(ui::drop_overlay())
                 .into_any_element()
         } else {
-            self.body(lod)
+            self.body()
         };
 
         if !self.stack_back.is_empty() {

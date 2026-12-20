@@ -651,3 +651,81 @@ fn a_long_status_ends_in_an_ellipsis(cx: &mut TestAppContext) {
         assert_eq!(got.starts_with("error"), error);
     }
 }
+
+/// Owner 2026-12-20 (5.png): a click on a message left a bar beside it, which the page never
+/// draws. Only j / k mark the message they pick (ux.html `.msel`): in a chat, a 3 px bar 11 px
+/// left of a bubble of yours, and nothing on a reply. (gpui keeps a selector's last bounds once
+/// drawn, so the mark's absence is read from the window, its presence from the frame.)
+#[gpui::test]
+fn only_j_and_k_mark_a_message_and_a_chats_reply_has_no_mark(cx: &mut TestAppContext) {
+    cx.update(crate::app::bind_keys);
+    let mut m = live_model();
+    m.nodes[0].content.text = "Make the timeout configurable.".into();
+    m.nodes[1].content.text = "Done: it reads the setting now.".into();
+    let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+    cx.run_until_parked();
+    let at = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, node| {
+        wb.read_with(cx, |t, _| {
+            let l = t.live_ref().unwrap();
+            *l.node_of_item.iter().find(|(_, n)| **n == node).unwrap().0
+        })
+    };
+    let (win, mine) = at(&wb, cx, 1);
+    let (_, reply) = at(&wb, cx, 2);
+    let marked = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        wb.read_with(cx, |t, cx| {
+            let w = t.windows[&win].read(cx);
+            [mine, reply].map(|i| w.mark(i))
+        })
+    };
+    assert_eq!(marked(&wb, cx), [None, None], "nothing is marked at rest");
+    assert!(cx.debug_bounds("message-mark").is_none());
+    let sel = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+    for item in [mine, reply] {
+        let target = cx
+            .debug_bounds(sel(if item == mine {
+                format!("msg-{win}-{mine}")
+            } else {
+                format!("reply-{win}-{reply}")
+            }))
+            .expect("the message is drawn")
+            .center();
+        click(cx, target);
+        assert_eq!(
+            wb.read_with(cx, |t, _| t.cursor),
+            Some((win, item)),
+            "the click moved the cursor"
+        );
+        assert_eq!(marked(&wb, cx), [None, None], "a click marks nothing");
+    }
+    assert!(cx.debug_bounds("message-mark").is_none());
+    // k from the reply picks your message: the bar stands beside its bubble (right-aligned),
+    // not at the column's left edge.
+    cx.simulate_keystrokes("k");
+    assert_eq!(wb.read_with(cx, |t, _| t.cursor), Some((win, mine)));
+    assert_eq!(
+        marked(&wb, cx),
+        [Some(clerse_theme::components::MessageMark::Bar), None]
+    );
+    let bar = cx.debug_bounds("message-mark").expect("drawn");
+    let row = cx
+        .debug_bounds(sel(format!("msg-{win}-{mine}")))
+        .expect("the message is drawn");
+    // The page's 3 px bar, at the scale the window is drawn at (fit on open may zoom it); its
+    // edges snap to device pixels (half px in tests).
+    let k = wb.read_with(cx, |t, cx| t.windows[&win].read(cx).drawn_scale());
+    assert!(
+        (f32::from(bar.size.width) - 3. * k).abs() <= 0.5,
+        "{bar:?} at scale {k}"
+    );
+    assert!(
+        bar.left() > row.left() + px(40.),
+        "beside the bubble: {bar:?} in {row:?}"
+    );
+    // j onto the reply: a chat's reply carries no mark.
+    cx.simulate_keystrokes("j");
+    assert_eq!(wb.read_with(cx, |t, _| t.cursor), Some((win, reply)));
+    assert_eq!(marked(&wb, cx), [None, None]);
+}

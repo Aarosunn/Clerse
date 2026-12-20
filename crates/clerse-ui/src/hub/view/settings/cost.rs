@@ -417,7 +417,7 @@ impl RenderOnce for CostPlot {
         let now = motion::now_ms();
         let hovered = self.hovered;
         let (dims, shown, running) = motion_state.update(cx, |(cols, last), _| {
-            cols.resize(n, Tween::new(0.));
+            cols.resize(n, Tween::at_rest(0.));
             let dims: Vec<f32> = cols
                 .iter_mut()
                 .enumerate()
@@ -426,13 +426,13 @@ impl RenderOnce for CostPlot {
                     if motion::disabled() {
                         return to;
                     }
-                    t.retarget(to, now, motion::COST_TIP_MS, motion::ease_css);
-                    t.value(now, motion::COST_TIP_MS, motion::ease_css)
+                    t.head_for(to, now, motion::dur(motion::COST_TIP_MS), motion::ease_css);
+                    t.value(now)
                 })
                 .collect();
             // The summary stays on its day while it fades out.
             *last = hovered.or(*last);
-            let running = cols.iter().any(|t| t.running(now, motion::COST_TIP_MS));
+            let running = cols.iter().any(|t| t.running(now));
             (dims, *last, running)
         });
         if running {

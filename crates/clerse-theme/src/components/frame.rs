@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::icons::{Icon, icon};
+use crate::motion;
 use crate::shapes::{self, Corner, Edge, Notch, Outline};
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -253,8 +254,12 @@ pub fn crumb(workspace: &str, thread: &str, branch: &str) -> Crumb {
         max_w: CRUMB_MAX_W,
         on_workspace: None,
         on_thread: None,
+        open: false,
     }
 }
+
+/// The caret's half turn as the chat list opens (`.pcrumb .car svg` `transition: .15s`).
+const CARET_TURN_MS: u64 = 150;
 
 /// A chrome click handler.
 pub type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -273,6 +278,7 @@ pub struct Crumb {
     max_w: f32,
     on_workspace: Option<Handler>,
     on_thread: Option<ThreadHandler>,
+    open: bool,
 }
 
 /// A click on the crumb's chat title or its caret, with its click count (2 = double click).
@@ -287,6 +293,11 @@ impl Crumb {
     /// A click on the workspace name (the thread and branch parts are not clickable).
     pub fn on_workspace(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_workspace = Some(Rc::new(f));
+        self
+    }
+    /// The chat switcher is open: the caret stands lit and turned over.
+    pub fn switcher_open(mut self, on: bool) -> Self {
+        self.open = on;
         self
     }
     /// The chat title becomes a button with a caret (the chat switcher, V010-SPEC 2).
@@ -345,6 +356,15 @@ impl RenderOnce for Crumb {
         } else {
             self.thread
         };
+        let turn = motion::transition(
+            "crumb-caret-turn",
+            if self.open { 0.5 } else { 0. },
+            motion::dur(CARET_TURN_MS),
+            motion::ease_css,
+            window,
+            cx,
+        );
+        let open = self.open;
         let sep = || text(TYPE_CRUMB, TEXT_FAINT).child("/");
         let ws = text(TYPE_CRUMB, TEXT_HINT).child(self.workspace);
         let ws = match self.on_workspace {
@@ -373,8 +393,15 @@ impl RenderOnce for Crumb {
                         .items_center()
                         .gap(u(CRUMB_GAP))
                         .cursor_pointer()
-                        .child(text_w(TYPE_CRUMB, TEXT, WEIGHT_MEDIUM).child(thread))
-                        .child(icon(Icon::ChevronDown, u(CRUMB_CARET), color(TEXT_HINT)))
+                        .group("crumb-thread")
+                        .child(
+                            text_w(TYPE_CRUMB, TEXT, WEIGHT_MEDIUM)
+                                .group_hover("crumb-thread", |s| {
+                                    s.text_color(color(CRUMB_TITLE_HOVER))
+                                })
+                                .child(thread),
+                        )
+                        .child(caret_button(turn, open))
                         .on_click(move |e, w, cx| f(e.click_count(), w, cx))
                         .into_any_element(),
                     None => text_w(TYPE_CRUMB, TEXT, WEIGHT_MEDIUM)
@@ -387,6 +414,28 @@ impl RenderOnce for Crumb {
                     .child(mono(CRUMB_MONO, TEXT_SECONDARY).child(self.branch))
             })
     }
+}
+
+/// The caret beside the chat title: `turn` of a full turn, lit while the list is open.
+fn caret_button(turn: f32, open: bool) -> Div {
+    let glyph = icon(
+        Icon::ChevronDown,
+        u(CRUMB_CARET),
+        color(if open { CRUMB_CARET_LIT } else { TEXT_HINT }),
+    )
+    .with_transformation(gpui::Transformation::rotate(gpui::percentage(turn)))
+    .group_hover("crumb-thread", |s| s.text_color(color(CRUMB_CARET_LIT)));
+    div()
+        .size(u(CRUMB_CARET_BOX))
+        // The box is wider than the glyph the row was spaced for.
+        .mx(u((CRUMB_CARET - CRUMB_CARET_BOX) / 2.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(u(CRUMB_CARET_RADIUS))
+        .when(open, |d| d.bg(color(CRUMB_CARET_BG)))
+        .group_hover("crumb-thread", |s| s.bg(color(CRUMB_CARET_BG)))
+        .child(glyph)
 }
 
 /// What a bottom-bar control does.

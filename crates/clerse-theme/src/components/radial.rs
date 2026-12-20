@@ -152,7 +152,7 @@ pub fn fan_duration_ms(n: usize, closing: bool) -> u64 {
 pub fn fan_progress(ms: f32, n: usize, closing: bool) -> (f32, Vec<f32>) {
     let part = |delay: f32, dur: f32| ((ms - delay) / dur).clamp(0., 1.);
     if closing {
-        let ease_in = |t: f32| t * t * t;
+        let ease_in = motion::ease_drawer_out;
         let hub = 1. - ease_in(part(FAN_HUB_CLOSE_DELAY_MS as f32, FAN_CLOSE_MS as f32));
         let items = (0..n)
             .map(|i| {
@@ -162,11 +162,11 @@ pub fn fan_progress(ms: f32, n: usize, closing: bool) -> (f32, Vec<f32>) {
             .collect();
         (hub, items)
     } else {
-        let hub = motion::ease(part(0., FAN_HUB_MS as f32));
+        let hub = motion::ease_lift(part(0., FAN_HUB_MS as f32));
         let items = (0..n)
             .map(|i| {
                 let delay = (FAN_ITEM_DELAY_MS + i as u64 * FAN_ITEM_STAGGER_MS) as f32;
-                motion::ease(part(delay, FAN_ITEM_MS as f32))
+                motion::ease_spring(part(delay, FAN_ITEM_MS as f32))
             })
             .collect();
         (hub, items)
@@ -279,7 +279,7 @@ pub fn arc_fan(
                                 .absolute()
                                 .left(u(c.x * p - half))
                                 .top(u(c.y * p - half))
-                                .opacity(p),
+                                .opacity(p.min(1.)),
                         )
                     }),
             )

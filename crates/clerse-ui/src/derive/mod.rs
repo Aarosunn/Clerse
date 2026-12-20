@@ -975,12 +975,14 @@ pub(crate) fn any_under(nodes: &[Node], tops: &[NodeId], hit: impl Fn(&Node) -> 
 }
 
 mod attempts;
+mod context;
 mod docked;
 mod format;
 mod items;
 mod windows;
 use attempts::AttemptGroups;
 pub use attempts::{AttemptPick, FLIP_REFUSED};
+pub use context::{LINKED_ROW, context_data};
 pub(crate) use docked::Swap;
 pub use docked::{Dock, DockPick, Pull, pull_out};
 pub use format::*;

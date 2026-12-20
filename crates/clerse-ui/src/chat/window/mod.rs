@@ -46,9 +46,6 @@ pub enum Anchor {
 /// Screen-space bounds of every probe painted this frame. Cleared by the workbench each render.
 pub type Anchors = Rc<RefCell<HashMap<Anchor, Bounds<Pixels>>>>;
 
-/// Below this zoom a window body is one painted element of grey bars (ADR 0002 perf).
-pub const LOD_ZOOM: f32 = 0.6;
-
 /// The selected window's message column is its width minus this: 20 px left padding plus the
 /// margin-icon gutter (11 gap + 26 icon + ~22 to the edge). canvas-1 511 → 432, canvas-4 599 → 520.
 const GUTTER: f32 = 79.;
@@ -64,6 +61,9 @@ const EXPANDED_COMPOSER_MAX: f32 = 1032.;
 /// icons' lane (`GUTTER` less those) lies between the text column and the right padding, and a
 /// request card spans both.
 const LIST_LEFT: f32 = 20.;
+/// The mark at the thread's end (ux.html `dBox`: 30 px, 26 px above the list's bottom padding).
+const TAIL_MARK: f32 = 30.;
+const TAIL_MARK_BELOW: f32 = 26.;
 const LIST_RIGHT: f32 = 18.;
 
 /// How a window in full screen lays out its messages: the list's left and right padding and the
@@ -274,6 +274,10 @@ pub struct ThreadWindow {
     pub tile: bool,
     /// The canvas is in the focus stage (`WinView::staged`).
     pub staged: bool,
+    /// Its opacity on the way into or out of the focus stage (`draw`).
+    stage: clerse_theme::motion::Tween,
+    /// How it last came onto the canvas or unfolded: (folded, entry, when).
+    entered: Option<(bool, clerse_theme::motion::Entry, f64)>,
     /// Status line on the full composer's mode row (live mode): text, is-error.
     pub status: Option<(String, bool)>,
     /// UI-only composer state (model label, open popover); full composer only.
@@ -335,6 +339,15 @@ pub struct ThreadWindow {
     pub branch_from: Option<String>,
     /// The message lit for a moment after a branch point jumped to it.
     pub flash: Option<usize>,
+    /// Streamed replies shown at the page's pace (`chat::reveal`), and what of each shows this
+    /// frame.
+    reveals: crate::chat::reveal::Reveals<ItemKey>,
+    revealed: HashMap<ItemKey, crate::chat::reveal::Shown>,
+    /// The reveal's and the mark's clock.
+    born: std::time::Instant,
+    /// The mark at the thread's end (`chat::work`), and the clock's reading this frame.
+    work: crate::chat::work::Work,
+    now: f64,
 }
 
 /// (node id, or `-(index + 1)` without one; kind tag; nth item of that kind in the node).
@@ -452,10 +465,6 @@ impl ThreadWindow {
             on(ev.clone(), w, cx)
         }
     }
-    /// Drawn below the LOD threshold (one painted element instead of items).
-    pub fn lod(&self, canvas_zoom: f32) -> bool {
-        canvas_zoom * self.win.scale < LOD_ZOOM
-    }
     /// Scroll item `i` into view; the window stops following its tail.
     pub fn scroll_to_item(&mut self, i: usize) {
         self.follow_tail = false;
@@ -519,6 +528,8 @@ impl ThreadWindow {
             expanded: None,
             tile: false,
             staged: false,
+            stage: clerse_theme::motion::Tween::at_rest(1.),
+            entered: None,
             status: None,
             composer_ui: None,
             turn_times: vec![],
@@ -546,7 +557,98 @@ impl ThreadWindow {
             can_close_chat: false,
             branch_from: None,
             flash: None,
+            reveals: Default::default(),
+            revealed: HashMap::new(),
+            born: std::time::Instant::now(),
+            work: crate::chat::work::Work::Still,
+            now: 0.,
         }
+    }
+
+    /// Step the reveal of this window's streamed replies to now; true while one is still coming
+    /// in or fading (the window then wants the next frame). With motion off nothing is paced.
+    pub(super) fn step_reveals(&mut self) -> bool {
+        let Body::Thread { items, .. } = &self.win.body else {
+            self.revealed.clear();
+            return false;
+        };
+        if clerse_theme::motion::disabled() {
+            self.revealed.clear();
+            return false;
+        }
+        let replies: Vec<_> = (items.iter().zip(&self.keys))
+            .filter_map(|(it, k)| match it {
+                Item::Assistant {
+                    blocks, streaming, ..
+                } => Some((*k, crate::chat::reveal::text_bytes(blocks), *streaming)),
+                _ => None,
+            })
+            .collect();
+        let now = self.born.elapsed().as_secs_f64();
+        self.revealed = self.reveals.step(&replies, now);
+        !self.revealed.is_empty()
+    }
+
+    /// Screen px per design px inside this window at its last draw (canvas zoom times the
+    /// window's own scale, each rem quantised as drawn).
+    #[cfg(test)]
+    pub(crate) fn drawn_scale(&self) -> f32 {
+        crate::canvas::paint::quantize_rem(16. * self.laid_out_zoom) / 16.
+    }
+
+    /// Step the thread's mark to now: it works while this window's turn runs (or waits on the
+    /// user) and comes back after. True while it moves, or while an empty thread's mark idles:
+    /// the window then wants the next frame. With motion off it stays still.
+    pub(super) fn step_mark(&mut self) -> bool {
+        use crate::chat::work::Work;
+        self.now = self.born.elapsed().as_secs_f64();
+        let Body::Thread { items, .. } = &self.win.body else {
+            self.work = Work::Still;
+            return false;
+        };
+        if clerse_theme::motion::disabled() {
+            self.work = Work::Still;
+            return false;
+        }
+        let busy = self.win.status.live() || matches!(self.win.status, TabStatus::Waiting);
+        self.work = self.work.step(busy, self.now);
+        self.work.moving() || items.is_empty()
+    }
+
+    /// The mark at the thread's end, as this frame draws it (page: 30 px, brick and cream).
+    pub(super) fn tail_mark(&self) -> clerse_theme::mark::Mark {
+        clerse_theme::mark::mark(u(TAIL_MARK)).pose(self.work.pose(self.now))
+    }
+
+    /// The empty thread's mark, idling (page: 46 px, `.cwin.empty .markbox`).
+    pub(super) fn idle_mark(&self) -> clerse_theme::mark::Mark {
+        let pose = (!clerse_theme::motion::disabled())
+            .then(|| clerse_theme::mark::idle_pose(self.now as f32));
+        clerse_theme::mark::mark(u(46.)).pose(pose)
+    }
+
+    /// `items` as this frame shows them: a reply being revealed holds only its text so far.
+    pub(super) fn revealed_items<'a>(&self, items: &'a [Item]) -> std::borrow::Cow<'a, [Item]> {
+        if self.revealed.is_empty() {
+            return std::borrow::Cow::Borrowed(items);
+        }
+        let mut out = items.to_vec();
+        for (it, k) in out.iter_mut().zip(&self.keys) {
+            if let (Item::Assistant { blocks, .. }, Some(s)) = (it, self.revealed.get(k)) {
+                let taken = crate::chat::reveal::take_text(blocks, s.shown);
+                *blocks = crate::canvas::scene::Blocks(std::sync::Arc::from(taken));
+            }
+        }
+        std::borrow::Cow::Owned(out)
+    }
+
+    /// How reply `i`'s newest text fades in this frame, if it is being revealed.
+    pub(super) fn fade_of(&self, i: usize) -> Option<ui::Fade> {
+        let s = self.revealed.get(self.keys.get(i)?)?;
+        Some(ui::Fade {
+            len: s.shown - s.fade_from,
+            newest: s.newest,
+        })
     }
 }
 
@@ -678,53 +780,21 @@ fn diff_lines(v: &[crate::canvas::scene::DiffLine]) -> Vec<ui::DiffLine> {
         .collect()
 }
 
-/// Rough text lines of an item, and whether it stands out as yours or a request.
-fn text_rows(it: &Item, chars_per_line: usize) -> (usize, bool) {
+/// Rough text lines of an item: the height guess of a message not laid out yet.
+fn text_rows(it: &Item, chars_per_line: usize) -> usize {
     match it {
-        Item::User { blocks, .. } => (text_len(blocks) / chars_per_line + 1, true),
-        Item::Assistant { blocks, .. } => (text_len(blocks) / chars_per_line + 1, false),
+        Item::User { blocks, .. } | Item::Assistant { blocks, .. } => {
+            text_len(blocks) / chars_per_line + 1
+        }
         Item::Tool(_)
         | Item::ToolGroup(_)
         | Item::ToolsFolded(_)
         | Item::PlanNote { .. }
         | Item::Stopped(_)
-        | Item::Failed(_) => (1, false),
-        Item::Plan(p) => (p.len() + 2, false),
-        Item::Permission(_) => (4, true),
+        | Item::Failed(_) => 1,
+        Item::Plan(p) => p.len() + 2,
+        Item::Permission(_) => 4,
     }
-}
-
-/// Rough text lines per item, for the LOD bars.
-fn bar_rows(items: &[Item], chars_per_line: usize) -> Vec<(usize, bool)> {
-    (items.iter())
-        .map(|it| text_rows(it, chars_per_line))
-        .collect()
-}
-
-/// Low-zoom body: ONE element painting grey bars as quads instead of laying out text.
-fn lod_body(rows: Vec<(usize, bool)>) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |b, _, w, _| {
-            let z = scale_of(w);
-            let (x, mut y) = (b.left() + px(18. * z), b.top() + px(16. * z));
-            let full = b.size.width - px(40. * z);
-            for (lines, user) in &rows {
-                for l in 0..*lines {
-                    if y > b.bottom() - px(12. * z) {
-                        return;
-                    }
-                    let wdt = if l + 1 == *lines { full * 0.55 } else { full };
-                    let bar = Bounds::new(point(x, y), gpui::size(wdt, px(10. * z)));
-                    let c = if *user { TAG_FILL } else { WINDOW_RAISED };
-                    w.paint_quad(gpui::fill(bar, color(c)).corner_radii(px(4. * z)));
-                    y += px(21. * z);
-                }
-                y += px(14. * z);
-            }
-        },
-    )
-    .size_full()
 }
 
 /// Space between two thread items (`big`: main-thread type).

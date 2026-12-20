@@ -6,9 +6,9 @@ use std::sync::Arc;
 /// Size of the first-prompt question.
 const FIRST_PROMPT_TYPE: f32 = 24.;
 
-/// An empty thread's middle: the grey mark (board rule: brick only on the splash) and the
-/// question, centred in the space the messages will fill.
-fn first_prompt() -> gpui::Div {
+/// An empty thread's middle: the idling mark (the page's brick and cream) and the question,
+/// centred in the space the messages will fill.
+fn first_prompt(mark: clerse_theme::mark::Mark) -> gpui::Div {
     div()
         .flex_1()
         .flex()
@@ -16,7 +16,7 @@ fn first_prompt() -> gpui::Div {
         .items_center()
         .justify_center()
         .gap(u(16.))
-        .child(clerse_theme::mark::mark(u(46.)).mono(color(TEXT_HINT)))
+        .child(mark)
         .child(
             ui::text(FIRST_PROMPT_TYPE, TEXT)
                 .font_weight(gpui::FontWeight::MEDIUM)
@@ -34,6 +34,59 @@ fn image_format(media_type: &str) -> Option<gpui::ImageFormat> {
         "image/webp" => Some(F::Webp),
         _ => None,
     }
+}
+
+/// Where Shift + wheel takes a body scrolled to `offset` (0 at the origin, negative once scrolled):
+/// the wheel's vertical travel moves it sideways, within `max` (the furthest it can scroll).
+/// `None` when the wheel is not a plain vertical one (a sideways delta, or no Shift): the body's
+/// own scrolling handles those.
+fn shift_wheel_offset(
+    offset: gpui::Point<Pixels>,
+    delta: gpui::Point<Pixels>,
+    shift: bool,
+    max: gpui::Size<Pixels>,
+) -> Option<gpui::Point<Pixels>> {
+    if !shift || delta.y == Pixels::ZERO || delta.x != Pixels::ZERO {
+        return None;
+    }
+    let x = (offset.x + delta.y).clamp(-max.width, Pixels::ZERO);
+    Some(point(x, offset.y))
+}
+
+/// An invisible element filling its parent that makes Shift + wheel scroll `scroll` sideways, as a
+/// browser does for the page's `overflow: auto` Views (gpui turns a vertical wheel into a
+/// horizontal one only for a body that cannot scroll vertically). Runs in the capture phase and
+/// takes the event, so the body does not also scroll down.
+fn shift_wheel_sideways(scroll: ScrollHandle) -> impl IntoElement {
+    let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
+    let seen = bounds.clone();
+    canvas(
+        move |b, _, _| seen.set(b),
+        move |_, _, window, _| {
+            let area = bounds.get();
+            let scroll = scroll.clone();
+            window.on_mouse_event(move |e: &gpui::ScrollWheelEvent, phase, window, cx| {
+                if phase != gpui::DispatchPhase::Capture || !area.contains(&e.position) {
+                    return;
+                }
+                let delta = e.delta.pixel_delta(window.line_height());
+                if let Some(to) = shift_wheel_offset(
+                    scroll.offset(),
+                    delta,
+                    e.modifiers.shift,
+                    scroll.max_offset(),
+                ) {
+                    scroll.set_offset(to);
+                    window.refresh();
+                    cx.stop_propagation();
+                }
+            });
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 impl ThreadWindow {
@@ -77,6 +130,23 @@ impl ThreadWindow {
         )
     }
 
+    /// How message `i` is marked as the one j / k picked, if it is (the workbench passes the
+    /// cursor only after a j / k): a bar beside a chat's bubble of yours, an outline round a
+    /// branch's message or reply; a chat's reply, a tool line or a card has no mark.
+    pub(crate) fn mark(&self, i: usize) -> Option<ui::MessageMark> {
+        if self.cursor != Some(i) || self.msg_edit.as_ref().is_some_and(|(at, _, _)| *at == i) {
+            return None;
+        }
+        let Body::Thread { items, .. } = &self.win.body else {
+            return None;
+        };
+        match (items.get(i)?, self.win.chat) {
+            (Item::User { .. }, true) => Some(ui::MessageMark::Bar),
+            (Item::User { .. } | Item::Assistant { .. }, false) => Some(ui::MessageMark::Outline),
+            _ => None,
+        }
+    }
+
     /// One thread item, with its probe, cursor marker and margin buttons. `big`: main-thread
     /// type; `column`: the message column width when attachments hang in a margin beside it.
     pub(super) fn item(
@@ -96,11 +166,12 @@ impl ThreadWindow {
         let content: AnyElement = match it {
             Item::User { blocks, attempts } => {
                 let bubble = self.msg_editor(i, size).unwrap_or_else(|| {
-                    ui::bubble_with(
+                    ui::bubble_marked(
                         ui::markdown_arc(blocks.as_arc(), size)
                             .color(TEXT)
                             .id(("md", i)),
                         size,
+                        self.mark(i),
                     )
                     .into_any_element()
                 });
@@ -121,7 +192,7 @@ impl ThreadWindow {
             Item::Assistant {
                 blocks,
                 attachments: a,
-                streaming,
+                ..
             } => {
                 let meta = self.reply_meta.get(i).copied().unwrap_or_default();
                 if meta.hidden {
@@ -135,20 +206,9 @@ impl ThreadWindow {
                     ed
                 } else {
                     attachments = a;
-                    // Only where the words are coming in, not on a piece a tool call ended.
-                    let writing = *streaming
-                        && !matches!(
-                            items.get(i + 1),
-                            Some(
-                                Item::Tool(_)
-                                    | Item::ToolGroup(_)
-                                    | Item::Plan(_)
-                                    | Item::PlanNote { .. }
-                                    | Item::Assistant { .. }
-                            )
-                        );
+                    // The newest words fade in as they land (no caret: the page has none).
                     let mut md_el = ui::markdown_arc(blocks.as_arc(), size)
-                        .caret(writing)
+                        .fade(self.fade_of(i))
                         .id(("md", i));
                     if let Some(m) = md {
                         md_el = md_el.span(m.span).on_block_height(m.seen);
@@ -283,19 +343,10 @@ impl ThreadWindow {
         ) {
             main = main.children(self.under_reply(i));
         }
-        if self.cursor == Some(i) {
-            main = main.child(
-                div()
-                    .absolute()
-                    // Clear of the scrollbar thumb, which runs at 2..6 px from the body's edge
-                    // (the list pads 20 / 15 px): 9..11 px in a big window, 8..10 in a small one.
-                    .left(u(if big { -11. } else { -7. }))
-                    .top(u(3.))
-                    .bottom(u(3.))
-                    .w(u(2.))
-                    .rounded_full()
-                    .bg(color(TEXT_HINT)),
-            );
+        // A branch's reply j / k picked is outlined (a chat's reply has no mark; a message of
+        // yours carries its mark on the bubble).
+        if let (Item::Assistant { .. }, Some(m)) = (it, self.mark(i)) {
+            main = main.child(ui::message_mark(m));
         }
         // Mouse down on a message puts the cursor there (it selects the window too). The press is
         // the text column's, not the row's: the row runs under the margin icons of the messages
@@ -406,7 +457,8 @@ impl ThreadWindow {
         row.child(icons.children(buttons)).into_any_element()
     }
 
-    pub(super) fn thread_body(&self, items: &[Item], composer: &Composer, lod: bool) -> AnyElement {
+    pub(super) fn thread_body(&self, items: &[Item], composer: &Composer) -> AnyElement {
+        let items = &*self.revealed_items(items);
         let full = matches!(composer, Composer::Full { .. });
         // The front window of a stack reads at main-thread size too (canvas-2).
         let big = full || !self.stack_back.is_empty();
@@ -415,14 +467,9 @@ impl ThreadWindow {
             Some(_) => expanded_column(w).column,
             None => (w - GUTTER).max(40.),
         });
-        let list = if lod {
-            let bars = lod_body(bar_rows(items, if big { 60 } else { 90 }));
-            self.scroll_area(vec![bars.into_any_element()], big)
-        } else {
-            self.thread_list(items, big, column)
-        };
-        // The description row stands above the messages (not at low zoom, where the body is bars).
-        let about = if lod { None } else { self.about() };
+        let list = self.thread_list(items, big, column);
+        // The description row stands above the messages.
+        let about = self.about();
         match composer {
             Composer::Full {
                 branch,
@@ -430,7 +477,7 @@ impl ThreadWindow {
                 mode,
                 context_tokens,
                 context_fill,
-                context_rows,
+                context,
                 model,
             } => {
                 let slot: AnyElement = match &self.input {
@@ -458,7 +505,7 @@ impl ThreadWindow {
                     slot,
                     state,
                     self.composer_ui.as_ref(),
-                    context_rows,
+                    context,
                     composer_w,
                     move |h, w, cx| on(WinEvent::Composer(h), w, cx),
                 )
@@ -505,7 +552,7 @@ impl ThreadWindow {
                 };
                 // A thread with nothing in it yet asks what we are working on (owner's preview,
                 // after Claude's first-prompt screen); the prompt and composer sit centred together.
-                if items.is_empty() && !lod {
+                if items.is_empty() {
                     return div()
                         .size_full()
                         .flex()
@@ -513,83 +560,79 @@ impl ThreadWindow {
                         .justify_center()
                         .gap(u(20.))
                         .pb(u(24.))
-                        .child(first_prompt().flex_none())
+                        .child(first_prompt(self.idle_mark()).flex_none())
                         .child(composer_el)
                         .into_any_element();
                 }
                 // Floating top-right progress pill when the thread has an active plan (M41/M42).
-                let plan_overlay = (!lod)
-                    .then(|| {
-                        items.iter().enumerate().rev().find_map(|(i, it)| {
-                            let Item::Plan(steps) = it else {
-                                return None;
-                            };
-                            let total = steps.len();
-                            let done = steps
+                let plan_overlay = items.iter().enumerate().rev().find_map(|(i, it)| {
+                    let Item::Plan(steps) = it else {
+                        return None;
+                    };
+                    let total = steps.len();
+                    let done = steps
+                        .iter()
+                        .filter(|s| s.state == crate::canvas::scene::PlanState::Done)
+                        .count();
+                    let current = steps
+                        .iter()
+                        .find(|s| s.state == crate::canvas::scene::PlanState::Doing)
+                        .or_else(|| {
+                            steps
                                 .iter()
-                                .filter(|s| s.state == crate::canvas::scene::PlanState::Done)
-                                .count();
-                            let current = steps
-                                .iter()
-                                .find(|s| s.state == crate::canvas::scene::PlanState::Doing)
-                                .or_else(|| {
-                                    steps
-                                        .iter()
-                                        .find(|s| s.state == crate::canvas::scene::PlanState::Todo)
-                                })
-                                .map_or("", |s| s.text.as_str());
-                            let me = self.me.clone();
-                            let pill = ui::plan_pill(
-                                ("plan-pill", self.win.id as usize),
-                                done,
-                                total,
-                                current,
-                                self.plan_open,
-                                move |_, cx| {
-                                    if let Some(m) = me.as_ref().and_then(|m| m.upgrade()) {
-                                        m.update(cx, |t, cx| {
-                                            t.plan_open = !t.plan_open;
-                                            cx.notify();
-                                        });
-                                    }
-                                },
-                            );
-                            let card = self.plan_open.then(|| {
-                                let rows = steps
-                                    .iter()
-                                    .map(|s| (s.text.clone(), s.state.into()))
-                                    .collect();
-                                let id = self.win.id;
-                                let on_pin = self.on_event.clone();
-                                let on_x = self.on_event.clone();
-                                div().w(u(320.)).child(ui::plan_card_with(
-                                    if big { TYPE_TOOL_ROW } else { TYPE_TOOL_LINE },
-                                    rows,
-                                    i,
-                                    Some(Rc::new(move |w, cx| {
-                                        on_pin(WinEvent::Tool(id, i, ToolClick::PinPlan), w, cx)
-                                    })),
-                                    Some(Rc::new(move |w, cx| {
-                                        on_x(WinEvent::Tool(id, i, ToolClick::Plan), w, cx)
-                                    })),
-                                ))
-                            });
-                            Some(
-                                div()
-                                    .absolute()
-                                    .top(u(8.))
-                                    .right(u(14.))
-                                    .flex()
-                                    .flex_col()
-                                    .items_end()
-                                    .gap(u(6.))
-                                    .occlude()
-                                    .child(pill)
-                                    .children(card),
-                            )
+                                .find(|s| s.state == crate::canvas::scene::PlanState::Todo)
                         })
-                    })
-                    .flatten();
+                        .map_or("", |s| s.text.as_str());
+                    let me = self.me.clone();
+                    let pill = ui::plan_pill(
+                        ("plan-pill", self.win.id as usize),
+                        done,
+                        total,
+                        current,
+                        self.plan_open,
+                        move |_, cx| {
+                            if let Some(m) = me.as_ref().and_then(|m| m.upgrade()) {
+                                m.update(cx, |t, cx| {
+                                    t.plan_open = !t.plan_open;
+                                    cx.notify();
+                                });
+                            }
+                        },
+                    );
+                    let card = self.plan_open.then(|| {
+                        let rows = steps
+                            .iter()
+                            .map(|s| (s.text.clone(), s.state.into()))
+                            .collect();
+                        let id = self.win.id;
+                        let on_pin = self.on_event.clone();
+                        let on_x = self.on_event.clone();
+                        div().w(u(320.)).child(ui::plan_card_with(
+                            if big { TYPE_TOOL_ROW } else { TYPE_TOOL_LINE },
+                            rows,
+                            i,
+                            Some(Rc::new(move |w, cx| {
+                                on_pin(WinEvent::Tool(id, i, ToolClick::PinPlan), w, cx)
+                            })),
+                            Some(Rc::new(move |w, cx| {
+                                on_x(WinEvent::Tool(id, i, ToolClick::Plan), w, cx)
+                            })),
+                        ))
+                    });
+                    Some(
+                        div()
+                            .absolute()
+                            .top(u(8.))
+                            .right(u(14.))
+                            .flex()
+                            .flex_col()
+                            .items_end()
+                            .gap(u(6.))
+                            .occlude()
+                            .child(pill)
+                            .children(card),
+                    )
+                });
                 div()
                     .size_full()
                     .flex()
@@ -661,9 +704,9 @@ impl ThreadWindow {
         Some(img)
     }
 
-    pub(super) fn body(&self, lod: bool) -> AnyElement {
+    pub(super) fn body(&self) -> AnyElement {
         match &self.win.body {
-            Body::Thread { items, composer } => self.thread_body(items, composer, lod),
+            Body::Thread { items, composer } => self.thread_body(items, composer),
             Body::Diff { before, after } => {
                 ui::diff_block(diff_lines(before), diff_lines(after)).into_any_element()
             }
@@ -721,16 +764,34 @@ impl ThreadWindow {
                         .child(SharedString::from(f.clone()))
                         .into_any_element()
                 }));
+                // Long lines are not wrapped (the page's `white-space: pre`): the card scrolls
+                // sideways, by two-finger swipe or Shift + wheel.
                 div()
-                    .id(("scroll", self.win.id as usize))
                     .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .flex()
-                    .flex_col()
-                    .pt(u(6.))
-                    .pb(u(12.))
-                    .children(v)
+                    .relative()
+                    .child(
+                        div()
+                            .id(("scroll", self.win.id as usize))
+                            .size_full()
+                            .overflow_scroll()
+                            .track_scroll(&self.scroll)
+                            // A row, so the column inside takes its own width (a block parent
+                            // would stretch it to the card's).
+                            .flex()
+                            .child(
+                                // As wide as its longest line, at least as wide as the card
+                                // (rows stretch to this, so the scroll range is the line's).
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_none()
+                                    .min_w_full()
+                                    .pt(u(6.))
+                                    .pb(u(12.))
+                                    .children(v),
+                            ),
+                    )
+                    .child(shift_wheel_sideways(self.scroll.clone()))
                     .into_any_element()
             }
             Body::Blank { want } => {
@@ -938,5 +999,52 @@ mod tests {
             assert!(image_format(t).is_some(), "{t}");
         }
         assert!(image_format("image/tiff").is_none());
+    }
+
+    fn at(x: f32, y: f32) -> gpui::Point<Pixels> {
+        point(px(x), px(y))
+    }
+
+    #[test]
+    fn shift_and_a_vertical_wheel_scroll_a_body_sideways_within_its_range() {
+        let max = gpui::size(px(300.), px(900.));
+        // Wheel down (negative y) scrolls right: the offset goes more negative.
+        assert_eq!(
+            shift_wheel_offset(at(0., -40.), at(0., -50.), true, max),
+            Some(at(-50., -40.)),
+            "the vertical offset stays"
+        );
+        assert_eq!(
+            shift_wheel_offset(at(-280., 0.), at(0., -50.), true, max),
+            Some(at(-300., 0.)),
+            "stops at the far edge"
+        );
+        assert_eq!(
+            shift_wheel_offset(at(-20., 0.), at(0., 50.), true, max),
+            Some(at(0., 0.)),
+            "and at the start"
+        );
+        assert_eq!(
+            shift_wheel_offset(at(0., 0.), at(0., -50.), true, gpui::size(px(0.), px(900.))),
+            Some(at(0., 0.)),
+            "nothing to scroll sideways: taken, goes nowhere"
+        );
+    }
+
+    #[test]
+    fn a_wheel_without_shift_or_with_its_own_sideways_travel_is_left_alone() {
+        let max = gpui::size(px(300.), px(900.));
+        assert_eq!(
+            shift_wheel_offset(at(0., 0.), at(0., -50.), false, max),
+            None
+        );
+        assert_eq!(
+            shift_wheel_offset(at(0., 0.), at(-30., 0.), true, max),
+            None
+        );
+        assert_eq!(
+            shift_wheel_offset(at(0., 0.), at(-30., -50.), true, max),
+            None
+        );
     }
 }

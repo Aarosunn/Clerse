@@ -223,7 +223,7 @@ impl Win {
 /// writes it, unless the owner asks Claude to).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct About {
-    /// The stored description; empty: "Add a description".
+    /// The stored description; empty: no row.
     pub text: String,
     /// Claude wrote it (the owner pressed "Let Claude write it").
     pub by_agent: bool,
@@ -232,24 +232,11 @@ pub struct About {
 }
 
 impl About {
-    /// The row's text: the description, or the invitation to write one.
-    pub fn label(&self) -> &str {
-        if self.text.is_empty() {
-            "Add a description"
-        } else {
-            &self.text
-        }
-    }
-
-    /// The small note after the text.
-    pub fn note(&self) -> Option<&'static str> {
-        if self.rewriting {
-            Some("Claude will rewrite")
-        } else if self.by_agent && !self.text.is_empty() {
-            Some("by Claude")
-        } else {
-            None
-        }
+    /// The row's text, `None` while there is no description: the page draws no row then (no
+    /// "Add a description" invitation, `.cdesc[data-empty]` is hidden) and never a "by Claude"
+    /// or "Claude will rewrite" note (`.cdesc .cby { display: none !important }`).
+    pub fn shown(&self) -> Option<&str> {
+        (!self.text.is_empty()).then_some(self.text.as_str())
     }
 }
 
@@ -713,9 +700,9 @@ pub enum Composer {
         context_tokens: String,
         /// 0.0..=1.0
         context_fill: f32,
-        /// The context panel: (label, value) rows. First row is the header (used / window); then
-        /// the CLI's categories, biggest first. Header only when the daemon has no breakdown.
-        context_rows: Vec<(String, String)>,
+        /// The context panel's numbers: the total, the bar and a row per category (biggest first);
+        /// totals only when the daemon has no breakdown.
+        context: Box<clerse_theme::components::ContextData>,
         model: String,
     },
     /// Every other window: just a reply box.
@@ -830,30 +817,21 @@ mod tests {
     use super::About;
     use crate::fixtures;
 
+    /// Owner 2026-12-20 (5.png): the page has no "Add a description" line and no note; the row
+    /// is the description alone, whoever wrote it and whether Claude is rewriting it.
     #[test]
-    fn the_description_row_says_what_it_holds_and_who_wrote_it() {
+    fn the_description_row_is_the_description_alone_and_absent_without_one() {
         let about = |text: &str, by_agent, rewriting| About {
             text: text.into(),
             by_agent,
             rewriting,
         };
-        // Nothing written: the invitation, no note.
-        let empty = about("", false, false);
-        assert_eq!((empty.label(), empty.note()), ("Add a description", None));
-        // The owner's own text has no note; Claude's says so.
-        let mine = about("Why the replay drops lines", false, false);
-        assert_eq!(
-            (mine.label(), mine.note()),
-            ("Why the replay drops lines", None)
-        );
-        assert_eq!(about("x", true, false).note(), Some("by Claude"));
-        // Asked and not answered: the old text stays, the note says what is coming.
-        let asked = about("x", true, true);
-        assert_eq!(
-            (asked.label(), asked.note()),
-            ("x", Some("Claude will rewrite"))
-        );
-        assert_eq!(about("", false, true).note(), Some("Claude will rewrite"));
+        assert_eq!(about("", false, false).shown(), None);
+        assert_eq!(about("", false, true).shown(), None);
+        let text = "Why the replay drops lines";
+        for (by_agent, rewriting) in [(false, false), (true, false), (true, true)] {
+            assert_eq!(about(text, by_agent, rewriting).shown(), Some(text));
+        }
     }
 
     #[test]

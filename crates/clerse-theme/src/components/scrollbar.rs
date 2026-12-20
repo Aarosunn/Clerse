@@ -6,17 +6,19 @@
 //! layer.
 
 use super::*;
-use crate::motion::SCROLL_FADE_MS;
+use crate::motion::{self, SCROLL_FADE_MS};
 use gpui::{
-    App, ElementId, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement,
-    RenderOnce, StatefulInteractiveElement, Styled, Window, div,
+    App, Bounds, CursorStyle, Div, ElementId, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement, RenderOnce, ScrollHandle, Stateful, StatefulInteractiveElement,
+    Styled, Window, canvas, div, fill, point, px, size,
 };
 use std::rc::Rc;
-use std::sync::OnceLock;
-use std::time::Instant;
 
 /// Fade-out duration once the 1.1 s hold expires (`.cwsb i { transition: opacity .35s }`).
 pub const SCROLL_FADE_OUT_MS: f64 = 350.;
+
+/// A window pill widening under the pointer or while dragged.
+const PILL_WIDEN_MS: u64 = 150;
 
 /// Axis of a floating scrollbar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,11 +157,8 @@ impl ScrollbarState {
     }
 }
 
-/// Milliseconds on a clock that only moves forward, for [`ScrollbarState`] timestamps.
-pub fn now_ms() -> f64 {
-    static START: OnceLock<Instant> = OnceLock::new();
-    START.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.
-}
+/// Milliseconds on a clock that only moves forward (one clock for scrollbars and motion).
+pub use crate::motion::now_ms;
 
 /// What a caller that only knows the thumb's `(top, height)` each frame keeps per window.
 #[derive(Default)]
@@ -203,6 +202,117 @@ pub fn scroll_pill_opacity(
     opacity
 }
 
+/// How long a list's thumb stays after the last scroll (UX page `data-sc`).
+const LIST_HOLD_MS: f64 = 900.;
+
+/// A popup's or panel's scrolling list (UX page `overflow-y: auto` under the chat canvas): a thin
+/// thumb shows while it scrolls, and a wheel over a list that overflows goes no further
+/// (`overscroll-behavior: contain`), so it never pans the canvas behind.
+#[derive(IntoElement)]
+pub struct ScrollList {
+    key: ElementId,
+    frame: Div,
+    list: Stateful<Div>,
+}
+
+/// `frame` holds the list in its place (give it the list's flex sizing); `list` is the div with
+/// `overflow_y_scroll`.
+pub fn scroll_list(key: impl Into<ElementId>, frame: Div, list: Stateful<Div>) -> ScrollList {
+    ScrollList {
+        key: key.into(),
+        frame,
+        list,
+    }
+}
+
+#[derive(Default)]
+struct ListState {
+    scroll: ScrollHandle,
+    offset: f32,
+    scrolled_at: Option<f64>,
+}
+
+impl ListState {
+    /// Note where the list stands; true while its thumb shows.
+    fn observe(&mut self, offset: f32, now_ms: f64) -> bool {
+        if (offset - self.offset).abs() > 0.5 {
+            self.offset = offset;
+            self.scrolled_at = Some(now_ms);
+        }
+        self.scrolled_at.is_some_and(|t| now_ms - t < LIST_HOLD_MS)
+    }
+}
+
+/// The thumb inside a list `visible` tall showing `over` more, scrolled by `offset`:
+/// (top, height), or `None` when it all fits.
+fn list_thumb(visible: f32, over: f32, offset: f32) -> Option<(f32, f32)> {
+    if over < 1. || visible <= 0. {
+        return None;
+    }
+    let track = visible - 2. * LIST_THUMB_INSET;
+    let len = (track * visible / (visible + over)).clamp(SCROLL_THUMB_MIN.min(track), track);
+    let at = (offset / over).clamp(0., 1.);
+    Some((LIST_THUMB_INSET + (track - len) * at, len))
+}
+
+impl RenderOnce for ScrollList {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = window.use_keyed_state(self.key, cx, |_, _| ListState::default());
+        let scroll = state.read(cx).scroll.clone();
+        let (seen, handle) = (state.clone(), scroll.clone());
+        // Painted after the list, so it reads this frame's offset.
+        let thumb = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, cx| {
+                let offset = -f32::from(handle.offset().y);
+                let over = f32::from(handle.max_offset().height);
+                let now = now_ms();
+                if !seen.update(cx, |s, _| s.observe(offset, now)) {
+                    return;
+                }
+                // Frames until the hold runs out, so the thumb leaves on time.
+                window.request_animation_frame();
+                let k = f32::from(window.rem_size()) / 16.;
+                let visible = f32::from(bounds.size.height) / k;
+                let Some((top, len)) = list_thumb(visible, over / k, offset / k) else {
+                    return;
+                };
+                let w = LIST_THUMB_W * k;
+                let at = point(
+                    bounds.right() - px((LIST_THUMB_W + LIST_THUMB_INSET) * k),
+                    bounds.top() + px(top * k),
+                );
+                window.paint_quad(
+                    fill(
+                        Bounds::new(at, size(px(w), px(len * k))),
+                        color_a(LIST_THUMB_A),
+                    )
+                    .corner_radii(px(w / 2.)),
+                );
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+        let contain = scroll.clone();
+        self.frame
+            .relative()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .on_scroll_wheel(move |_, window, cx| {
+                // The list has its new offset already (bubble phase): draw the thumb.
+                window.refresh();
+                if contain.max_offset().height > px(0.) {
+                    cx.stop_propagation();
+                }
+            })
+            .child(self.list.track_scroll(&scroll))
+            .child(thumb)
+    }
+}
+
 /// Callback invoked when the user presses the scrollbar thumb or track.
 pub type ScrollDownHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 /// Callback invoked when hover enters or leaves the scrollbar thumb.
@@ -224,6 +334,7 @@ pub struct FloatingScrollbar {
     thumb: ThumbPos,
     opacity: f32,
     active: bool,
+    dragging: bool,
     on_thumb_down: Option<ScrollDownHandler>,
     on_track_down: Option<ScrollDownHandler>,
     on_hover: Option<ScrollHoverHandler>,
@@ -244,6 +355,7 @@ pub fn floating_scrollbar(
         },
         opacity: 1.,
         active: false,
+        dragging: false,
         on_thumb_down: None,
         on_track_down: None,
         on_hover: None,
@@ -263,6 +375,7 @@ pub fn floating_scrollbar_frac(
         thumb: ThumbPos::Frac { pos, len },
         opacity: 1.,
         active: false,
+        dragging: false,
         on_thumb_down: None,
         on_track_down: None,
         on_hover: None,
@@ -278,6 +391,12 @@ impl FloatingScrollbar {
     /// True while dragging or hovered: widens the pill from 3 px to 5 px and brightens it.
     pub fn active(mut self, active: bool) -> Self {
         self.active = active;
+        self
+    }
+
+    /// The thumb is held: the closed hand.
+    pub fn dragging(mut self, on: bool) -> Self {
+        self.dragging = on;
         self
     }
 
@@ -304,18 +423,24 @@ impl FloatingScrollbar {
 }
 
 impl RenderOnce for FloatingScrollbar {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let thickness = if self.active {
-            SCROLL_THUMB_HOVER_W
-        } else {
-            SCROLL_THUMB_W
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // `.cwsb i` `transition: background .15s, left .15s, width .15s`.
+        let lit = motion::transition(
+            (self.id.clone(), "lit"),
+            if self.active { 1. } else { 0. },
+            motion::dur(PILL_WIDEN_MS),
+            motion::ease_css,
+            window,
+            cx,
+        );
+        let mix = |a: f32, b: f32| a + (b - a) * lit;
+        let thickness = mix(SCROLL_THUMB_W, SCROLL_THUMB_HOVER_W);
+        let cross_off = mix(2., 1.);
+        let (rest, over) = (color_a(SCROLL_THUMB_A), color_a(SCROLL_THUMB_HOVER_A));
+        let fill = gpui::Hsla {
+            a: mix(rest.a, over.a),
+            ..rest
         };
-        let cross_off = if self.active { 1. } else { 2. };
-        let fill = color_a(if self.active {
-            SCROLL_THUMB_HOVER_A
-        } else {
-            SCROLL_THUMB_A
-        });
         let thumb_id = ElementId::Name(format!("{}-thumb", self.id).into());
         let sel_track = format!("{}", self.id);
         let sel_thumb = format!("{}-thumb", self.id);
@@ -327,7 +452,11 @@ impl RenderOnce for FloatingScrollbar {
             .rounded(u(2.))
             .bg(fill)
             .opacity(self.opacity)
-            .cursor_grab();
+            .cursor(if self.dragging {
+                CursorStyle::ClosedHand
+            } else {
+                CursorStyle::OpenHand
+            });
         thumb = match (self.axis, self.thumb) {
             (ScrollAxis::Vertical, ThumbPos::Px { pos, len }) => thumb
                 .left(u(cross_off))
@@ -389,6 +518,17 @@ impl RenderOnce for FloatingScrollbar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_list_thumb_shows_while_scrolling_and_sits_by_the_offset() {
+        assert_eq!(list_thumb(200., 0., 0.), None);
+        let (top, len) = list_thumb(200., 200., 200.).unwrap();
+        assert!((len - 98.).abs() < 1e-3 && (top + len - 198.).abs() < 1e-3);
+        let mut s = ListState::default();
+        assert!(!s.observe(0., 0.), "merely drawn");
+        assert!(s.observe(10., 100.) && s.observe(10., 999.));
+        assert!(!s.observe(10., 1001.));
+    }
 
     #[test]
     fn scrollbar_geom_computes_track_thumb_drag_and_page() {
