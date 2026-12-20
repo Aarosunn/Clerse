@@ -14,7 +14,7 @@
 #   a_na <id> <reason>                           a row that stays NOT-AUTOMATED, with its own reason
 # A group's steps are the functions a_<ID> (like s_<ID> of live-rows.sh) and the optional a_boot_<group>.
 
-declare -gA A_IDS=() A_ENV=() A_RAN=() A_NA_REASON=()
+declare -gA A_IDS=() A_ENV=() A_RAN=() A_NA_REASON=() A_GROUP_OF=()
 
 # row_<ID> is the step convention of live-rows.sh (return 0 / 1, row() records and shoots). A group's row_<ID> runs
 # the group's session once, then hands back the result its session stored for that row: the message in row_msg, the
@@ -23,14 +23,18 @@ a_define() {
   local g=$1 id
   A_IDS[$g]=$2
   A_ENV[$g]=$3
-  for id in $2; do eval "row_$id() { a_row $g $id; }"; done
+  for id in $2; do A_GROUP_OF[$id]=$g; eval "row_$id() { a_row $g $id; }"; done
 }
 # a_na <id> <reason>: a row that stays NOT-AUTOMATED (rowgate_a hands the reason to row(); the step is never run)
 a_na() {
   A_NA_REASON[$1]=$2
   eval "row_$1() { return 1; }"
 }
-rowgate_a() { [ -n "${A_NA_REASON[$1]:-}" ] && echo "${A_NA_REASON[$1]}"; }
+rowgate_a() {
+  if [ -n "${A_NA_REASON[$1]:-}" ]; then echo "${A_NA_REASON[$1]}"; return 0; fi
+  # --real: a group's rows replay a captured fixture through the fake claude, which the real one cannot be made to repeat
+  [ -n "$real" ] && [ -n "${A_GROUP_OF[$1]:-}" ] && echo "needs the replay of fixture group ${A_GROUP_OF[$1]} (a card for a command, a plan, a subagent, tool rows, an API error) through the fake claude; the real claude cannot be made to repeat it"
+}
 
 a_results() { echo "$live_out/a-results"; }
 

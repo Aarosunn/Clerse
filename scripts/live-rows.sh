@@ -96,7 +96,27 @@ unreliable() {
 # na <id> <reason>
 na() { want "$1" || return 0; done_rows+="$1 "; record "$1" NOT-AUTOMATED "$2" ""; }
 
+# ---------------------------------------------------------------- prompts
+# The fake replays one fixed reply (a Write card, then "denied"), so any text makes a card. The real claude answers
+# what it is asked: with --real the prompts that need a card name the tool, the others ask for one word and no tool,
+# and /plan is typed whole (the real CLI lists skills such as /plugin-authoring above /plan, so "/pl" lights one).
+p_hello=hello p_second=second p_third=third p_stop="stop by square" p_model="model check" slash_plan=pl pick_model=j
+if [ -n "$real" ]; then
+  p_hello="Use the Write tool to create note.txt containing the word hello, then say done."
+  p_second="Use the Write tool to create second.txt containing the word two, then say done."
+  p_third="Use the Write tool to create third.txt containing the word three, then say done."
+  p_stop="Use the Write tool to create stop.txt containing the word stop, then say done."
+  p_model="Reply with the single word ok and use no tools."
+  pick_model="jjj" # the list opens on its first row (Fable); j twice more is Haiku: j alone is Opus, a turn that costs 40 times more
+  slash_plan=plan
+fi
+
 # ---------------------------------------------------------------- helpers
+# ui_wait: seconds a check on the app's reaction may take. With --real the `/` list holds the CLI's 125 commands and the
+# debug build needs about 15 s to draw it (a release build, LIVE_PROFILE=release, about 1 s). Keys typed meanwhile queue
+# and run in order, so only the checks after them wait longer.
+ui_wait=5
+[ -z "$real" ] || ui_wait=45
 # pc X Y [settle]: hover, a pause (a press straight after a `keys` run is lost), press, release, settle.
 pc() { pointer_hover "$1" "$2"; sleep 0.5; pointer_down; sleep 0.08; pointer_up; sleep "${3:-0.7}"; }
 chat() { root_id "${1:-1}"; }
@@ -141,7 +161,12 @@ opens_and_closes() {
   [ "$(ae "$before" "$back")" -le 300 ] || { fail "Esc did not bring the screen back ($(ae "$before" "$back") px differ)"; return 1; }
 }
 mode_is() { [ "$(q chat.get_mode "{\"node_id\":$1}" | jq -r .mode)" = "$2" ]; }
-allows() { grep -c '"behavior":"allow"' "$FAKE_CLAUDE_LOG" 2>/dev/null || true; }
+# allows: how many tool calls claude was allowed to run. Fake: the allow answers in its stdin log. Real: the tool
+# results the real claude printed that are not errors (a denied call comes back as an error result).
+allows() {
+  if [ -n "$real" ]; then cat "$live_out"/claude/claude-*.ndjson 2>/dev/null | grep '"type":"tool_result"' | grep -vc '"is_error":true' || true
+  else grep -c '"behavior":"allow"' "$FAKE_CLAUDE_LOG" 2>/dev/null || true; fi
+}
 users() { q node.list '{"project_id":1}' | jq -c '[.[] | select(.role == "user" and .status != "draft") | .content.text]'; }
 user_is() { q node.list '{"project_id":1}' | jq -e --arg t "$1" 'any(.[]; .role == "user" and .content.text == $t)' >/dev/null; }
 user_has() { q node.list '{"project_id":1}' | jq -e --arg t "$1" 'any(.[]; .role == "user" and (.content.text | contains($t)))' >/dev/null; }
@@ -149,12 +174,13 @@ user_has() { q node.list '{"project_id":1}' | jq -e --arg t "$1" 'any(.[]; .role
 answer() { keys "$1"; until_ok 10 pending_is 0 || { fail "the card was still pending after $1"; return 1; }; }
 # turn_done: no turn is streaming and no card waits. In fake mode a turn waits on its card: y answers it.
 turn_done() {
-  local i
-  for i in $(seq 40); do
+  local i n=40
+  [ -z "$real" ] || n=160 # a real model answers in seconds, not milliseconds
+  for i in $(seq "$n"); do
     if [ "$(streaming_count)" = 0 ]; then return 0; fi
     if [ "$(q events.subscribe '{"project_id":1}' | jq length)" != 0 ]; then keys y; sleep 1; else sleep 0.5; fi
   done
-  fail "a turn did not finish in 20 s"; return 1
+  fail "a turn did not finish in $((n / 2)) s"; return 1
 }
 # prompt <text>: the focused composer sends it; waits for the user node and (fake) its card; leaves the card.
 prompt() {
@@ -165,6 +191,12 @@ prompt() {
 first_chat() { # a chat with one finished turn
   [ -n "$(chat)" ] && return 0
   live_add_project || return 1
+}
+# retitle_first: with --real the first prompt is a sentence and the title derived from it would widen the head
+# strip the pointer spots are written for; the owner's title is the one the fake run derives.
+retitle_first() {
+  [ -n "$real" ] || return 0
+  q chat.update "{\"node_id\":$(chat),\"title\":\"hello\",\"by\":\"owner\"}" >/dev/null
 }
 
 # locate: the chat window's offset from where a fresh chat stands at 90 % on 1600x1000 (head strip at
@@ -197,7 +229,8 @@ hoverw() { locate; pointer_hover $(($1 + OX)) $(($2 + OY)); }
 # ---- session start: add project, first prompt, permission card (M33-M35, P18 path)
 s_M33() { # the card for a Write, y allows once
   first_chat || return 1
-  prompt hello || return 1
+  prompt "$p_hello" || return 1
+  retitle_first
   until_ok 15 pending_is 1 || { fail "no permission card after the first prompt"; return 1; }
   q events.subscribe '{"project_id":1}' | jq -e '.[0].tool_name == "Write"' >/dev/null || { fail "the card is not for Write"; return 1; }
   sleep 1
@@ -207,7 +240,7 @@ s_M33() { # the card for a Write, y allows once
   row_msg="card answered by y; claude got the allow"
 }
 s_M34() { # the card carries its deadline (60 s default) that the countdown counts down to
-  prompt "second" || return 1
+  prompt "$p_second" || return 1
   until_ok 15 pending_is 1 || { fail "no card"; return 1; }
   local left
   left=$(q events.subscribe '{"project_id":1}' | jq '(.[0].deadline_ms - .[0].requested_at) / 1000')
@@ -221,7 +254,7 @@ s_M69() { # Esc never stops; ctrl+c stops a turn that waits on a card, and so do
   pcw 700 833 0.5
   keys -M ctrl c -m ctrl
   stopped "ctrl+c" || return 1
-  prompt "stop by square" || return 1
+  prompt "$p_stop" || return 1
   until_ok 15 pending_is 1 || { fail "no card for the second turn"; return 1; }
   pcw 1168 869 0.5 # the stop square
   stopped "the stop square" || return 1
@@ -234,7 +267,7 @@ stopped() { # <what was used>: no turn streams; else cancel it so the next rows 
   return 1
 }
 s_M70() { # Enter while busy queues; the queued text goes out when the turn ends
-  prompt "third" || return 1
+  prompt "$p_third" || return 1
   until_ok 15 pending_is 1 || { fail "no card"; return 1; }
   keys -k Return -s 300 queued-one -k Return
   sleep 1
@@ -242,7 +275,7 @@ s_M70() { # Enter while busy queues; the queued text goes out when the turn ends
   pending_is 1 || { fail "typing the queued text answered the card"; return 1; }
   keys -k Escape -s 300 # out of the text box: the card has the keys again
   answer y || return 1
-  until_ok 20 user_is queued-one || { fail "the queued text was not sent after the turn ended; users: $(users)"; return 1; }
+  until_ok $([ -n "$real" ] && echo 60 || echo 20) user_is queued-one || { fail "the queued text was not sent after the turn ended; users: $(users)"; return 1; }
   until_ok 15 pending_is 1 || true
   turn_done || return 1
   row_msg="queued while busy, sent at turn end"
@@ -274,16 +307,20 @@ s_M66() { # @ lists project files; Enter picks, the message holds the path
 }
 s_M64() { # / + pl + Enter runs /plan: the mode is stored, nothing goes out as a turn
   local n=$(user_count) c=$(chat)
-  keys -k Return -s 300 / -s 800 pl -s 400 -k Return
-  until_ok 5 mode_is "$c" plan || { fail "/pl Enter did not store plan"; return 1; }
-  keys / -s 300 plan -s 300 -k Return
-  until_ok 5 mode_is "$c" ask || { fail "/plan again did not return to ask"; return 1; }
+  keys -k Return -s 300 / -s 800 "$slash_plan" -s 400
+  keys -k Return
+  until_ok "$ui_wait" mode_is "$c" plan || { fail "/$slash_plan Enter did not store plan"; return 1; }
+  keys / -s 300 plan -s 300
+  keys -k Return
+  until_ok "$ui_wait" mode_is "$c" ask || { fail "/plan again did not return to ask"; return 1; }
   [ "$(user_count)" = "$n" ] || { fail "a / command went out as a turn"; return 1; }
 }
 s_M65() { # terminal-only command: said not supported, never sent
   local n=$(user_count)
-  keys -k Return -s 300 /vim -s 500 -k Return
+  keys -k Return -s 300 /vim -s 500
+  keys -k Return
   sleep 1
+  [ -z "$real" ] || wait_text "$ui_wait" "supported in" 460x50+720+765 || { fail "no \"not supported\" note after /vim on screen"; return 1; }
   [ "$(user_count)" = "$n" ] || { fail "/vim was sent as a turn"; return 1; }
   live_shot rows/M65-note.png
   keys -k Escape -s 200 -M ctrl a -m ctrl -k BackSpace -s 200 # leave the composer empty
@@ -301,11 +338,12 @@ s_P16() { s_M56; }
 s_M62() { # ctrl+m opens the model picker; j and Enter pick; the next turn uses it
   keys -k Return -s 300; sleep 0.3
   opens_and_closes keys -M ctrl m -m ctrl || return 1
-  keys -M ctrl m -m ctrl -s 800 j -s 300 -k Return
+  keys -M ctrl m -m ctrl -s 800 "$pick_model" -s 300 -k Return
   sleep 0.8
-  prompt "model check" || return 1
+  prompt "$p_model" || return 1
   [ -n "$real" ] || { sleep 1; grep -q -- '--model' "$FAKE_CLAUDE_LOG" || { fail "no --model in claude's argv"; return 1; }; }
   turn_done || return 1
+  [ -z "$real" ] || q settings.set '{"scope":"global","key":"model","value":"haiku"}' >/dev/null # the picker may have moved off haiku
 }
 s_M61() { OC_MIN=150; opens_and_closes pcw 1000 873; local rc=$?; OC_MIN=300; return $rc; }
 s_M58() { # + menu: New note makes a note View
@@ -481,6 +519,13 @@ s_C32() { # the section's `-` folds it to a bar (persisted); again opens
 # ---- Views
 s_V13() { # o on the cursor's reply opens its tool row as a View
   local n
+  # the cursor is on the last reply; the fake's replies all carry a Write row, a real reply only when asked for one
+  if [ -n "$real" ]; then
+    pc 370 705 0.6 # the chat's composer in the layout the branch rows leave (Return alone opened the title editor)
+    prompt "Use the Write tool to create v13.txt containing the word view, then say done." || return 1
+    until_ok 20 pending_is 1 || { fail "no card for the turn that makes the tool row"; return 1; }
+    turn_done || return 1
+  fi
   n=$(q view.list '{"project_id":1}' | jq length)
   keys -k Escape -s 300 o; sleep 1.5
   until_ok 6 views_n_gt "$n" ||
@@ -544,7 +589,7 @@ only_b=1
 for a in "${ids[@]}"; do case "${B_IDS:- }" in *" $a "*) ;; *) only_b= ;; esac; done
 [ ${#ids[@]} -gt 0 ] || only_b=
 if ! want M33 && [ -z "$only_b" ]; then
-  first_chat && prompt hello && until_ok 15 pending_is 1 && keys y && turn_done
+  first_chat && prompt "$p_hello" && retitle_first && until_ok 15 pending_is 1 && keys y && turn_done
 fi
 row M33 s_M33
 row M34 s_M34
