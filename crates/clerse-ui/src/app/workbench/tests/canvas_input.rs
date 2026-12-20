@@ -301,6 +301,8 @@ fn shift_left_drag_pans_from_anywhere_but_a_text_field(cx: &mut TestAppContext) 
     drag(cx, body, none);
     assert_eq!(pan(cx), pan0 + point(40., -25.));
     // A press in the composer is a text press, not a pan.
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
     let field = wb.read_with(cx, |t, cx| t.input.read(cx).bounds);
     assert!(field.size.width > px(0.), "composer was painted");
     drag(cx, field.center(), shift);

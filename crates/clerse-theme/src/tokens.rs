@@ -60,8 +60,10 @@ pub const SECTION_FILL_A: u32 = 0xA880740B;
 /// done: [`HISTORY_TAG`]), and the bar a hovered gutter shows.
 pub const SECTION_BOX_A: u32 = 0x2F221E38;
 pub const SECTION_LINE: u32 = 0x6B554C;
-pub const SECTION_TITLE: u32 = 0xECEBE7;
-pub const SECTION_DOT_IDLE: u32 = 0x57554F;
+pub const SECTION_TITLE: u32 = 0xD9C2B4;
+/// A section of an unselected chat: the page lays `rgba(47,34,30,.12)` over the box's `.22`.
+pub const SECTION_BOX_DIM_A: u32 = 0x2F221E50;
+pub const SECTION_DOT_IDLE: u32 = 0x5A5450;
 pub const SECTION_DOT_WAITING: u32 = 0xD8A657;
 pub const GUTTER_BAR: u32 = 0x7A655B;
 /// The section's fold button (UX page `.smin`): its dash, and its fill and dash on hover.
@@ -139,7 +141,11 @@ pub const VIEWER_LINK_DOT: f32 = 7.0;
 /// Corner radius of the viewer link's bends: big enough that the line reads as one curve.
 pub const VIEWER_LINK_RADIUS: f32 = 80.0;
 /// Thin muted orange connection (branch).
-pub const LINE_BRANCH: u32 = 0x86503F;
+pub const LINE_BRANCH: u32 = 0x8C4A3E;
+/// The line into the selected branch window (`.blk.on`).
+pub const LINE_BRANCH_SELECTED: u32 = 0xB4473A;
+/// Elbow radius of a branch line (`elbow()`: corner radius 14).
+pub const LINE_BRANCH_RADIUS: f32 = 14.;
 
 // ---- Sampled from mockups; not in the handoff table ----
 /// Window outline. Sampled from design/canvas/canvas-1-workbench.png at (1921,1400); not in the handoff table.
@@ -184,6 +190,8 @@ pub const PILL: u32 = 0x2D2826;
 /// The full composer while you type in it: a step lighter than PILL instead of a focus border
 /// (owner's preview).
 pub const PILL_FOCUS: u32 = 0x302B29;
+/// The shadow under a new chat's composer card (`0 8px 26px rgba(0, 0, 0, .35)`).
+pub const COMPOSER_EMPTY_SHADOW_A: u32 = 0x00000059;
 /// Drop overlay over a chat window while dragging files over it (artifact `.play .cdrop`).
 pub const DROP_OVERLAY_BG_A: u32 = 0x201F1EDB;
 pub const DROP_OVERLAY_TEXT: u32 = 0xE9C9BC;
@@ -228,7 +236,7 @@ pub const SEGMENT_SELECTED: u32 = 0x393532;
 /// Mode tag "normal" and context meter empty bars. Sampled from design/canvas/canvas-1-workbench.png at (826,1700); not in the handoff table.
 pub const TAG_FILL: u32 = 0x3B3634;
 /// Mode tag "I" letter on ACCENT (owner's preview `.cmode[data-mode="insert"]`).
-pub const MODE_INSERT_TEXT: u32 = 0xF5EFE6;
+pub const MODE_INSERT_TEXT: u32 = 0xF7EEEA;
 /// Mode tag "R" fill: a request waits (owner's preview `.cmode[data-mode="request"]`).
 pub const MODE_REQUEST: u32 = 0xD7754F;
 /// Mode tag "R" letter, dark on the orange.
@@ -319,6 +327,8 @@ pub const WINDOW_SHADOW_A: u32 = 0x00000073;
 pub const EXPANDED_SHADOW_A: u32 = 0x0000008C;
 /// Focus control pill in the bottom bar (focus stage). Sampled from design/canvas/canvas-5-focus-stage.png at (1490,1910); not in the handoff table.
 pub const FOCUS_PILL: u32 = 0x453833;
+/// The lit Focus control under the pointer (`.pb-focus:hover`).
+pub const FOCUS_PILL_HOVER: u32 = 0x4F413B;
 /// Scrim over the canvas behind a modal field or sheet (misc-5: canvas #1A1817 dims to #0F0E0D).
 pub const SCRIM_A: u32 = 0x00000070;
 /// Dim over the menu behind the settings sheet (misc-7: #131211 lands on #0D0C0B).
@@ -355,7 +365,7 @@ pub const WINDOW_RADIUS: f32 = 12.0;
 pub const WINDOW_BORDER: f32 = 2.0;
 pub const DOT_GRID: f32 = 24.0;
 pub const LINE_ATTACHMENT_WIDTH: f32 = 2.5;
-pub const LINE_BRANCH_WIDTH: f32 = 1.75;
+pub const LINE_BRANCH_WIDTH: f32 = 2.;
 /// Tab heights: selected window, other windows, stacked folders (their step is `STACK_STEP`).
 /// The selected tab is the artifact's `.play .ctab { height: 50px }` (measured 50 world px in
 /// Chromium, 2026-12-11; canvas-1 had 46). The artifact draws every window's tab at 50; here the
@@ -465,7 +475,12 @@ pub fn mono_font() -> gpui::SharedString {
 /// Tab-row room the close / delete control of a chat or branch window takes (glyph + gap).
 pub const WIN_CLOSE_SLOT: f32 = 26.;
 /// The crumb's chat-switcher caret (design px).
-pub const CRUMB_CARET: f32 = 12.;
+pub const CRUMB_CARET: f32 = 10.;
+/// How far the caret's box reaches back over the gap to the title.
+pub const CRUMB_CARET_PULL: f32 = 6.;
+/// A branch other than main in the crumb (`--sage-soft`), and its widest (`.pcrumb .br`).
+pub const CRUMB_BRANCH: u32 = 0xA9BA9B;
+pub const CRUMB_BRANCH_MAX_W: f32 = 170.;
 /// The caret's button, and its ground under the pointer or while the chat list is open
 /// (`.pcrumb .car`); the title under the pointer (`.pcrumb .tt:hover`).
 pub const CRUMB_CARET_BOX: f32 = 18.;
@@ -473,8 +488,16 @@ pub const CRUMB_CARET_RADIUS: f32 = 6.;
 pub const CRUMB_CARET_BG: u32 = 0x3D302B;
 pub const CRUMB_CARET_LIT: u32 = 0xECEBE7;
 pub const CRUMB_TITLE_HOVER: u32 = 0xFFFFFF;
-/// Width of the crumb's chat switcher list.
-pub const SWITCHER_W: f32 = 340.;
+/// The crumb's chat switcher (`.chsw`): narrowest it goes, a row's dot, the room its state word
+/// keeps at the right, its resting and cursor-row ink and fill, and the shadow under it.
+pub const SWITCHER_MIN_W: f32 = 300.;
+pub const SWITCHER_DOT: f32 = 8.;
+pub const SWITCHER_STATUS_W: f32 = 74.;
+pub const SWITCHER_INK: u32 = 0xBBB4AD;
+pub const SWITCHER_ROW_ON: u32 = 0x3D302B;
+pub const SWITCHER_SHADOW_A: u32 = 0x00000059;
+/// Where the list hangs: its top is this far below the canvas top (`.chsw { top: 46px }`).
+pub const SWITCHER_TOP: f32 = 46.;
 
 // run7 G3
 /// Side popouts (btw panel, btw history, hover radials; V010-SPEC 5, 7): background (the
@@ -761,10 +784,11 @@ pub const FAN_HUB_CLOSE_DELAY_MS: u64 = 70;
 /// close animation itself ends at 210).
 pub const FAN_REMOVE_MS: u64 = 230;
 
-/// Suggestion list bulging out of the composer (`.cpop.csug`): fill (`--raised`), a row under
+/// Suggestion list bulging out of the composer (`.cpop.csug`): fill (the box's, which is focused
+/// while the list is open, so no seam shows), a row under
 /// the pointer or the cursor (`#3A3836`), a row's text (`#C9C7C2`; the typed match is
 /// [`ACCENT_TEXT`], the right-hand note [`TEXT_HINT`]).
-pub const SUGGEST_BG: u32 = 0x2C2725;
+pub const SUGGEST_BG: u32 = PILL_FOCUS;
 pub const SUGGEST_ROW_ON: u32 = 0x3C3735;
 pub const SUGGEST_TEXT: u32 = 0xCCC6BE;
 /// Geometry (design px): inset from the composer's right edge, min width, room kept free on
@@ -787,7 +811,7 @@ pub const SUGGEST_ROW_PAD: (f32, f32) = (5., 9.);
 /// [`TEXT_SECONDARY`]): padding (vertical, horizontal), text size, line height.
 pub const SUGGEST_MSG_PAD: (f32, f32) = (7., 10.);
 pub const SUGGEST_MSG_SIZE: f32 = 13.;
-pub const SUGGEST_MSG_LINE: f32 = 17.;
+pub const SUGGEST_MSG_LINE: f32 = 19.5;
 /// Opens in .26 s (`sugUp`), closes in .16 s (`sugDown`).
 pub const SUGGEST_OPEN_MS: u64 = 260;
 pub const SUGGEST_CLOSE_MS: u64 = 160;
@@ -947,7 +971,7 @@ pub const AGENT_BAR_H: f32 = 26.;
 pub const AGENT_PANEL_MAX_H: f32 = 280.;
 pub const AGENT_TAB_MAX_W: f32 = 190.;
 pub const AGENT_BG: u32 = 0x262220;
-pub const AGENT_LINE: u32 = 0x36322F;
+pub const AGENT_LINE: u32 = 0x3B302B;
 pub const AGENT_HOVER: u32 = 0x2C2826;
 pub const AGENT_INK: u32 = 0xCCC6BE;
 pub const AGENT_MUTE_INK: u32 = 0x8F8076;
@@ -1015,6 +1039,9 @@ pub const SCROLL_THUMB_HOVER_W: f32 = 5.;
 pub const SCROLL_GAP: f32 = 2.;
 pub const SCROLL_INSET: f32 = 8.;
 pub const SCROLL_THUMB_MIN: f32 = 24.;
+/// A Hub list's thin scrollbar (`#float-sb` `scrollbar-color`).
+pub const THIN_THUMB_W: f32 = 6.;
+pub const THIN_THUMB_A: u32 = 0xECEBE74D;
 pub const SCROLL_TRACK_MIN: f32 = 20.;
 pub const SCROLL_PAGE_FRAC: f32 = 0.9;
 /// The thumb inside a popup's or panel's list while it scrolls (`.play ::-webkit-scrollbar`):
@@ -1105,7 +1132,7 @@ mod tests {
             ("SUCCESS", SUCCESS, 0x8DB592),
             ("DANGER", DANGER, 0xDA8A7E),
             ("LINE_ATTACHMENT", LINE_ATTACHMENT, 0x8F8883),
-            ("LINE_BRANCH", LINE_BRANCH, 0x86503F),
+            ("LINE_BRANCH", LINE_BRANCH, 0x8C4A3E),
             ("WINDOW_HAIRLINE", WINDOW_HAIRLINE, 0x3B3634),
         ];
         for (name, got, want) in table {

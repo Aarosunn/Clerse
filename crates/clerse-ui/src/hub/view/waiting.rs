@@ -9,7 +9,7 @@ use super::Tx;
 use super::shell::icon_of;
 use crate::hub::live::{Click, KeyBtn};
 use crate::hub::model::*;
-use clerse_theme::components::{kbd, mono, text, text_w};
+use clerse_theme::components::{kbd, mono, text, text_w, thin_scroll};
 use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon, motion};
 use gpui::{
@@ -638,6 +638,7 @@ pub fn sheet(s: &Waiting, (w, h): (f32, f32), tx: &Tx, ui_: &WaitUi) -> AnyEleme
     }
     let body = div()
         .id("wait-list")
+        .track_scroll(&tx.wait_scroll)
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
@@ -681,19 +682,33 @@ pub fn sheet(s: &Waiting, (w, h): (f32, f32), tx: &Tx, ui_: &WaitUi) -> AnyEleme
         .overflow_hidden()
         .occlude()
         .child(header)
-        .child(body)
+        .child(thin_scroll(
+            "wait-list-thumb",
+            tx.wait_scroll.clone(),
+            div().flex_1().min_h_0().flex().flex_col(),
+            body,
+        ))
         .children(say);
+    // `wtPop`: it rises and grows to its place while it fades in.
+    let card = motion::animate_eased(
+        card,
+        "wait-sheet",
+        motion::dur(motion::WAIT_POP_MS),
+        motion::ease_slide,
+        move |c, t| {
+            let k = motion::WAIT_POP_SCALE + (1. - motion::WAIT_POP_SCALE) * t;
+            c.relative()
+                .top(u((1. - t) * motion::WAIT_POP_RISE))
+                .left(u(sheet_w * (1. - k) / 2.))
+                .w(u(sheet_w * k))
+                .opacity(t)
+        },
+    );
     let placed = div()
         .absolute()
+        .top(u(WAIT_TOP))
         .left(u(((w - sheet_w) / 2.).max(0.)))
         .child(card);
-    let placed = motion::animate_eased(
-        placed,
-        "wait-sheet",
-        motion::hub_fade_in(),
-        motion::ease_hub_in,
-        |p, t| p.top(u(WAIT_TOP + (1. - t) * motion::RISE)).opacity(t),
-    );
     div()
         .absolute()
         .top_0()

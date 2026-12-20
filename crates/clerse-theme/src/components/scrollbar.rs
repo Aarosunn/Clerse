@@ -13,8 +13,6 @@ use gpui::{
     Styled, Window, canvas, div, fill, point, px, size,
 };
 use std::rc::Rc;
-use std::sync::OnceLock;
-use std::time::Instant;
 
 /// Fade-out duration once the 1.1 s hold expires (`.cwsb i { transition: opacity .35s }`).
 pub const SCROLL_FADE_OUT_MS: f64 = 350.;
@@ -159,11 +157,8 @@ impl ScrollbarState {
     }
 }
 
-/// Milliseconds on a clock that only moves forward, for [`ScrollbarState`] timestamps.
-pub fn now_ms() -> f64 {
-    static START: OnceLock<Instant> = OnceLock::new();
-    START.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.
-}
+/// Milliseconds on a clock that only moves forward (one clock for scrollbars and motion).
+pub use crate::motion::now_ms;
 
 /// What a caller that only knows the thumb's `(top, height)` each frame keeps per window.
 #[derive(Default)]

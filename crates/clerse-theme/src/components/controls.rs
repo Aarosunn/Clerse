@@ -5,9 +5,54 @@ use crate::icons::{Icon, icon};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Transformation, Window, div,
+    radians,
 };
 use std::rc::Rc;
+
+/// An icon that turns to `angle` radians when that changes (a CSS `transition: transform`);
+/// first drawn, it is just there.
+#[derive(IntoElement)]
+pub struct TurningIcon {
+    id: ElementId,
+    icon: Icon,
+    size: f32,
+    color: u32,
+    angle: f32,
+    ms: u64,
+    ease: fn(f32) -> f32,
+}
+
+pub fn turning_icon(
+    id: impl Into<ElementId>,
+    icon: Icon,
+    size: f32,
+    color: u32,
+    angle: f32,
+    ms: u64,
+    ease: fn(f32) -> f32,
+) -> TurningIcon {
+    TurningIcon {
+        id: id.into(),
+        icon,
+        size,
+        color,
+        angle,
+        ms,
+        ease,
+    }
+}
+
+impl RenderOnce for TurningIcon {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let angle = crate::motion::tween(self.id, self.angle, self.ms, self.ease, window, cx);
+        icon(self.icon, u(self.size), color(self.color))
+            .with_transformation(Transformation::rotate(radians(angle)))
+    }
+}
+
+/// How much of a pressed button shows (`brightness(.88)` on the dark surface).
+const PRESSED_OPACITY: f32 = 0.88;
 
 /// Look of a [`Button`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,6 +235,9 @@ impl RenderOnce for Button {
                 .id(id)
                 .cursor_pointer()
                 .hover(|s| s.bg(color(hover_fill)))
+                // `.cm-btn:active`: dimmer (the dark behind shows through) and half a px down.
+                .active(|s| s.opacity(PRESSED_OPACITY).top(u(0.5)))
+                .relative()
                 .on_click(move |e, w, cx| h(e, w, cx))
                 .into_any_element(),
             _ if hoverable => b

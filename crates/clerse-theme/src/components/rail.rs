@@ -158,40 +158,46 @@ fn drawer_element(d: AddDrawer, window: &Window) -> AnyElement {
         .with_priority(1)
     });
     let rows = d.rows.into_iter().enumerate().map(|(i, r)| {
+        let group = gpui::SharedString::from(format!("add-row-group-{i}"));
+        let live = !r.disabled;
         let row = div()
             .id(gpui::ElementId::Name(format!("add-row-{i}").into()))
             .debug_selector(move || format!("add-row-{i}"))
+            .group(group.clone())
             .flex()
             .items_center()
             .gap(u(11.))
             .px(u(12.))
             .py(u(8.))
             .rounded(u(9.))
-            .child(icon(
-                r.icon,
-                u(16.),
-                color(if r.disabled {
-                    TEXT_FAINT
+            .child({
+                // Resting icon `#8E8A84`; both it and the label turn to the text colour when the
+                // row is under the pointer (`.rl-drawer button:hover`).
+                let glyph = icon(
+                    r.icon,
+                    u(16.),
+                    color(if live { TEXT_PLACEHOLDER } else { TEXT_FAINT }),
+                );
+                if live {
+                    glyph.group_hover(group.clone(), |s| s.text_color(color(TEXT)))
                 } else {
-                    TEXT_SECONDARY
-                }),
-            ))
-            .child(
-                text(
-                    TYPE_BODY,
-                    if r.disabled {
-                        TEXT_FAINT
-                    } else {
-                        TEXT_SECONDARY
-                    },
-                )
-                .child(gpui::SharedString::from(r.label)),
-            );
-        let Some(pick) = pick.clone().filter(|_| !r.disabled) else {
+                    glyph
+                }
+            })
+            .child({
+                let label = text(TYPE_BODY, if live { TEXT_SECONDARY } else { TEXT_FAINT })
+                    .child(gpui::SharedString::from(r.label));
+                if live {
+                    label.group_hover(group, |s| s.text_color(color(TEXT)))
+                } else {
+                    label
+                }
+            });
+        let Some(pick) = pick.clone().filter(|_| live) else {
             return row.into_any_element();
         };
         row.cursor_pointer()
-            .hover(|s| s.bg(color(RAIL_SELECTED)))
+            .hover(|s| s.bg(color(RAIL_BUTTON)))
             .on_click(move |_: &ClickEvent, w, cx| pick(i, w, cx))
             .into_any_element()
     });
@@ -229,7 +235,7 @@ fn drawer_element(d: AddDrawer, window: &Window) -> AnyElement {
                         bounds.origin + point(px(0.), fl),
                         size(bounds.size.width, bounds.size.height - fl * 2.),
                     );
-                    shapes::paint_rail_drawer(window, panel, r, fl, color(FRAME));
+                    shapes::paint_rail_drawer(window, panel, r, fl, color_a(FRAME_A));
                 },
             )
             .absolute()
@@ -297,7 +303,7 @@ fn rail_button(
 ) -> AnyElement {
     let b = rail_cell(a).flex_none().child(face);
     let b = if open {
-        b.bg(color(RAIL_SELECTED))
+        b.bg(color(RAIL_BUTTON))
     } else {
         b.hover(|s| s.bg(color(hover_fill(RAIL_GROUP))))
     };
@@ -334,34 +340,24 @@ fn glyph(i: Icon, c: u32) -> Svg {
 }
 
 /// The mark on top: no fill, grey, brighter under the pointer and smaller while pressed
-/// (index.html `.rl-logo`). One layer per look: the mark paints its own colour.
+/// (index.html `.rl-logo`). One layer per colour: the mark paints its own.
 fn logo(turn: u64, on: &Option<RailHandler>) -> AnyElement {
     const GROUP: &str = "rail-logo";
-    // An id per layer: gpui styles on a group's press only stateful elements.
-    let layer = |id: &'static str, size: f32, c: u32| {
+    let layer = |id: &'static str, c: u32| {
         div()
             .id(id)
             .absolute()
             .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(turned_mark(turn, size, c))
+            .child(RailMark { turn, color: c })
     };
     let b = rail_cell(RailAction::Home)
         .relative()
         .group(GROUP)
-        .child(layer("logo-rest", LOGO_SIZE, TEXT_SECONDARY).group_hover(GROUP, |s| s.invisible()))
+        .child(layer("logo-rest", TEXT_SECONDARY).group_hover(GROUP, |s| s.invisible()))
         .child(
-            layer("logo-hover", LOGO_SIZE, TEXT_PROSE)
+            layer("logo-hover", TEXT_PROSE)
                 .invisible()
-                .group_hover(GROUP, |s| s.visible())
-                .group_active(GROUP, |s| s.invisible()),
-        )
-        .child(
-            layer("logo-press", LOGO_SIZE * LOGO_PRESSED, TEXT_PROSE)
-                .invisible()
-                .group_active(GROUP, |s| s.visible()),
+                .group_hover(GROUP, |s| s.visible()),
         );
     clickable(b, RailAction::Home, on)
 }
@@ -396,6 +392,87 @@ fn rail_group(buttons: Vec<AnyElement>) -> Div {
         .rounded(u(14.))
         .bg(color(RAIL_GROUP))
         .children(buttons)
+}
+
+/// The mark under a press: how small it gets, and how long it takes (`.cm-brand:active`).
+const PRESS_MS: u64 = 120;
+
+/// The Hub's brand mark (`.cm-brand .mk`): `turn` (linear 0..1) into the Hub it turns into
+/// place from a quarter round and smaller (`cmTurn`), and a press shrinks it.
+#[derive(IntoElement)]
+pub struct BrandMark {
+    size: f32,
+    color: u32,
+    turn: f32,
+}
+
+pub fn brand_mark(size: f32, color: u32, turn: f32) -> BrandMark {
+    BrandMark { size, color, turn }
+}
+
+impl RenderOnce for BrandMark {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = motion::ease_overshoot(self.turn);
+        let (deg, from) = (-LOGO_TURN_FROM.0, LOGO_TURN_FROM.1);
+        let pose =
+            (self.turn < 1.).then(|| MarkPose::turned(deg * (1. - t), from + (1. - from) * t));
+        let (k, button) = press_scale(window, cx);
+        button
+            .size(u(self.size))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(mark(u(self.size * k)).mono(color(self.color)).pose(pose))
+    }
+}
+
+/// The scale of a logo under a press (`transform: scale(.84)` over 120 ms `ease-out`), and the
+/// element that hears the press.
+fn press_scale(window: &mut Window, cx: &mut App) -> (f32, Stateful<Div>) {
+    let pressed = window.use_keyed_state("logo-pressed", cx, |_, _| false);
+    let k = motion::tween(
+        "logo-press",
+        if *pressed.read(cx) { LOGO_PRESSED } else { 1. },
+        PRESS_MS,
+        motion::ease_hub_out,
+        window,
+        cx,
+    );
+    let set = |v: bool| {
+        let pressed = pressed.clone();
+        move |cx: &mut App| {
+            pressed.update(cx, |p, cx| {
+                *p = v;
+                cx.notify();
+            })
+        }
+    };
+    let (on, off, out) = (set(true), set(false), set(false));
+    let button = div()
+        .id("logo-face")
+        .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| on(cx))
+        .on_mouse_up(gpui::MouseButton::Left, move |_, _, cx| off(cx))
+        .on_mouse_up_out(gpui::MouseButton::Left, move |_, _, cx| out(cx));
+    (k, button)
+}
+
+/// One colour of the rail's mark, shrinking under a press.
+#[derive(IntoElement)]
+struct RailMark {
+    turn: u64,
+    color: u32,
+}
+
+impl RenderOnce for RailMark {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (k, button) = press_scale(window, cx);
+        button
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(turned_mark(self.turn, LOGO_SIZE * k, self.color))
+    }
 }
 
 /// Badge count shown on the Waiting button: 0 hides the badge (`ux.html` `.rl-badge[data-n="0"]`).
@@ -445,17 +522,19 @@ impl RenderOnce for Rail {
             .flex()
             .flex_col()
             .items_center()
-            .pt(u(20.))
-            .pb(u(18.))
+            // Page `.rail` pads 12 / 8 and its mark is 24 px tall with no cell: the 40 px cell
+            // centres on the mark, so it starts 8 px above the padding.
+            .pt(u(4.))
+            .pb(u(8.))
             .child(logo(self.logo_turn, &on))
             .child(
                 div()
-                    .mt(u(18.))
+                    .mt(u(16.5))
                     .child(clickable(word, RailAction::Home, &on)),
             )
             .child(
                 div()
-                    .mt(u(16.))
+                    .mt(u(22.))
                     .child(rail_group(vec![new.into_any_element()])),
             )
             .child(div().flex_1())

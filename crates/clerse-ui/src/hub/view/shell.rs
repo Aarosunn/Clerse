@@ -73,7 +73,7 @@ pub fn top_bar(t: &TopBar, m: &fit::MenuFit, brand_from: Option<f32>, tx: &Tx) -
                             .flex_none()
                             .flex()
                             .justify_center()
-                            .child(clerse_theme::mark::mark(u(24.)).mono(color(TEXT_SECONDARY))),
+                            .child(brand_mark(24., TEXT_SECONDARY, tx.turn)),
                     )
                     .children((!icons).then(|| {
                         text_w(TYPE_BRAND, TEXT_SECONDARY, WEIGHT_SEMIBOLD).child("clerse")

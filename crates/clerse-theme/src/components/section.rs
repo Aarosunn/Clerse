@@ -28,7 +28,7 @@ pub enum SectionState {
 }
 
 impl SectionState {
-    fn dot(self) -> u32 {
+    pub(super) fn dot(self) -> u32 {
         match self {
             SectionState::Idle => SECTION_DOT_IDLE,
             SectionState::Working => AGENT_DOT_LIVE,
@@ -64,6 +64,7 @@ pub struct SectionFrame {
     size: (f32, f32),
     gutters: Vec<GutterSpec>,
     folded: bool,
+    dim: bool,
     on_down: Option<SectionHandler>,
     field: Option<(gpui::AnyElement, f32)>,
 }
@@ -79,6 +80,7 @@ pub fn section_frame(
         size,
         gutters: vec![],
         folded: false,
+        dim: false,
         on_down: None,
         field: None,
     }
@@ -94,6 +96,13 @@ impl SectionFrame {
     /// says it unfolds.
     pub fn folded(mut self, on: bool) -> Self {
         self.folded = on;
+        self
+    }
+
+    /// Another chat is the selected one (UX page `.psection.dim`): the title recedes to the
+    /// clay's ink at medium weight and the box takes a little more fill.
+    pub fn dim(mut self, on: bool) -> Self {
+        self.dim = on;
         self
     }
 
@@ -123,10 +132,16 @@ const DOT_GAP: f32 = 7.;
 const TAIL: f32 = 56.;
 
 /// `title` as it fits a section `w` wide, and its width (design px).
-fn fit_title(title: &SharedString, w: f32, window: &Window, cx: &App) -> (SharedString, f32) {
+fn fit_title(
+    title: &SharedString,
+    w: f32,
+    dim: bool,
+    window: &Window,
+    cx: &App,
+) -> (SharedString, f32) {
     let k = f32::from(window.rem_size()) / 16.;
     let font = gpui::Font {
-        weight: WEIGHT_SEMIBOLD,
+        weight: if dim { WEIGHT_MEDIUM } else { WEIGHT_SEMIBOLD },
         ..gpui::font(ui_font())
     };
     let run = |s: &SharedString| gpui::TextRun {
@@ -224,7 +239,7 @@ fn gutter(i: usize, (r, beside): GutterSpec, on: &SectionHandler) -> impl IntoEl
 impl RenderOnce for SectionFrame {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (w, h) = self.size;
-        let (title, title_w) = fit_title(&self.title, w, window, cx);
+        let (title, title_w) = fit_title(&self.title, w, self.dim, window, cx);
         let (title, title_w) = match self.field {
             Some((field, width)) => (
                 div()
@@ -248,13 +263,18 @@ impl RenderOnce for SectionFrame {
         } else {
             SECTION_LINE
         };
+        let fill = if self.dim {
+            SECTION_BOX_DIM_A
+        } else {
+            SECTION_BOX_A
+        };
         let shape = canvas(
             |_, _, _| {},
             move |b, _, window, _| {
                 let k = f32::from(window.rem_size()) / 16.;
                 let o = shapes::section_outline(w, h, tab_w.round());
                 let line = (SECTION_LINE_WIDTH, color(line));
-                shapes::paint_curves(window, b, &o, k, color_a(SECTION_BOX_A), Some(line));
+                shapes::paint_curves(window, b, &o, k, color_a(fill), Some(line));
             },
         )
         .absolute()
@@ -271,17 +291,21 @@ impl RenderOnce for SectionFrame {
         } else {
             dot.into_any_element()
         };
-        let mut head = text_w(TYPE_SECTION, SECTION_TITLE, WEIGHT_SEMIBOLD)
-            .absolute()
-            .left(u(TITLE_X))
-            .top(u(-SECTION_TAB))
-            .h(u(SECTION_TAB))
-            .flex()
-            .items_center()
-            .gap(u(DOT_GAP))
-            .debug_selector(|| "section-title".into())
-            .child(dot)
-            .child(title);
+        let mut head = if self.dim {
+            text_w(TYPE_SECTION, CLAY_INK, WEIGHT_MEDIUM)
+        } else {
+            text_w(TYPE_SECTION, SECTION_TITLE, WEIGHT_SEMIBOLD)
+        }
+        .absolute()
+        .left(u(TITLE_X))
+        .top(u(-SECTION_TAB))
+        .h(u(SECTION_TAB))
+        .flex()
+        .items_center()
+        .gap(u(DOT_GAP))
+        .debug_selector(|| "section-title".into())
+        .child(dot)
+        .child(title);
         let mut out = div().relative().size_full().child(shape);
         if let Some(on) = self.on_down {
             let press = on.clone();

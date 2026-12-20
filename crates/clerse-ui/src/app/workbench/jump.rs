@@ -87,11 +87,7 @@ impl Workbench {
             l.model.select(Some(win as clerse_protocol::NodeId));
             l.dirty = true;
         }
-        let branch = (self.scene.windows.iter())
-            .any(|w| w.id == win && w.kind == crate::canvas::scene::WinKind::Thread && !w.chat);
-        if branch {
-            self.flash_window(FlashAt::Window(win), WINDOW_FLASH_MS, cx);
-        }
+        self.flash_window(FlashAt::Window(win), WINDOW_FLASH_MS, cx);
         cx.notify();
     }
 

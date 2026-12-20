@@ -11,7 +11,7 @@ pub const DESIGN_H: f32 = 1000.;
 /// Smallest window every screen stays usable at: the menu with an icon sidebar and no side card,
 /// the canvas with every popout (`main.rs` window_min_size).
 pub const MIN_W: f32 = 760.;
-pub const MIN_H: f32 = 520.;
+pub const MIN_H: f32 = 552.;
 
 // ---------------------------------------------------------------- canvas
 
@@ -57,8 +57,10 @@ pub fn recentre(pan: (f32, f32), old: Rect, new: Rect) -> (f32, f32) {
 pub const POPOUT_LEN: f32 = 500.;
 /// The bottom bar (Focus, zoom; UX page `.pzoom { width: 300px }`), lit Focus or not.
 pub const BAR_LEN: f32 = 300.;
-pub const CRUMB_DEPTH: f32 = 50.;
-pub const BAR_DEPTH: f32 = 54.;
+/// How far the crumb and the bottom bar notch reach into the canvas (UX page `drawClay`: the
+/// notch points sit at 40 from the top, `H - 44` from the bottom).
+pub const CRUMB_DEPTH: f32 = 40.;
+pub const BAR_DEPTH: f32 = 44.;
 /// The minimap at its widest, and its height (artifact `.pmap`, `geom().mw`).
 pub const MAP_W: f32 = 250.;
 pub const MAP_H: f32 = 148.;

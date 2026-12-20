@@ -248,7 +248,7 @@ pub fn minimap(
     let body = match press {
         Some(press) => body
             .id("minimap")
-            .cursor_pointer()
+            .cursor(gpui::CursorStyle::Crosshair)
             .on_mouse_down(MouseButton::Left, move |e, w, cx| {
                 cx.stop_propagation();
                 press(e.position, proj, w, cx)

@@ -9,6 +9,7 @@ use super::shell::icon_of;
 use crate::hub::live::{Click, SheetAction, SheetUi, UiAction, slider_value, track_fraction};
 use crate::hub::model::*;
 use clerse_theme::components::*;
+use clerse_theme::motion;
 use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon};
 use gpui::{
@@ -149,7 +150,13 @@ fn slider_control(t: &SliderSetting, dragging: bool, tx: &Tx) -> AnyElement {
                 .h(u(40.))
                 .flex()
                 .items_center()
-                .cursor_pointer()
+                .map(|d| {
+                    if dragging {
+                        d.cursor(gpui::CursorStyle::ClosedHand)
+                    } else {
+                        d.cursor(gpui::CursorStyle::OpenHand)
+                    }
+                })
                 .on_mouse_down(MouseButton::Left, down)
                 .child(slider(t.fraction(), TRACK_W))
                 .child(follow),
@@ -334,26 +341,28 @@ impl RenderOnce for RulesCard {
             .overflow_y_scroll();
         if self.rows.is_empty() {
             // `.empty`: "Nothing yet. [a] in Waiting adds one."
-            return card.child(
-                div()
-                    .px(u(18.))
-                    .py(u(20.))
-                    .flex()
-                    .items_center()
-                    .gap(u(5.))
-                    .debug_selector(|| "settings-rules-empty".into())
-                    .child(
-                        text(TYPE_LABEL, TEXT_HINT)
-                            .line_height(relative(1.5))
-                            .child("Nothing yet."),
-                    )
-                    .child(kbd("a"))
-                    .child(
-                        text(TYPE_LABEL, TEXT_HINT)
-                            .line_height(relative(1.5))
-                            .child("in Waiting adds one."),
-                    ),
-            );
+            return card
+                .child(
+                    div()
+                        .px(u(18.))
+                        .py(u(20.))
+                        .flex()
+                        .items_center()
+                        .gap(u(5.))
+                        .debug_selector(|| "settings-rules-empty".into())
+                        .child(
+                            text(TYPE_LABEL, TEXT_HINT)
+                                .line_height(relative(1.5))
+                                .child("Nothing yet."),
+                        )
+                        .child(kbd("a"))
+                        .child(
+                            text(TYPE_LABEL, TEXT_HINT)
+                                .line_height(relative(1.5))
+                                .child("in Waiting adds one."),
+                        ),
+                )
+                .into_any_element();
         }
         let n = self.rows.len();
         let mut live = 0;
@@ -369,7 +378,13 @@ impl RenderOnce for RulesCard {
                 rule_row(r, row, i + 1 == n, &self.tx)
             })
             .collect();
-        card.children(rows)
+        thin_scroll(
+            "settings-rules-thumb",
+            handle,
+            div().flex().flex_col(),
+            card.children(rows),
+        )
+        .into_any_element()
     }
 }
 
@@ -517,11 +532,19 @@ fn daemon(rows: &[(String, String)]) -> Div {
 /// The Usage page (menu.js 739-746, menu.css 416-437; Claude only): one foldable provider header
 /// and its card of limit bars (or the empty notice).
 fn usage(page: &Usage, tx: &Tx) -> Div {
-    let chevron = icon(Icon::ChevronDown, u(13.), color(TEXT_HINT)).when(page.shut, |s| {
-        s.with_transformation(gpui::Transformation::rotate(gpui::radians(
-            -std::f32::consts::FRAC_PI_2,
-        )))
-    });
+    let chevron = turning_icon(
+        "settings-usage-chevron",
+        Icon::ChevronDown,
+        13.,
+        TEXT_HINT,
+        if page.shut {
+            -std::f32::consts::FRAC_PI_2
+        } else {
+            0.
+        },
+        motion::CHEVRON_MS,
+        motion::ease_hub_in,
+    );
     let header = div()
         .id("settings-usage-header")
         .debug_selector(|| "settings-usage-header".into())
@@ -575,8 +598,7 @@ fn usage(page: &Usage, tx: &Tx) -> Div {
 }
 
 /// The provider's card, folding smoothly between open and shut (`.cm-ufold`, menu.css 432-434:
-/// 260 ms height, 200 ms opacity). Opens without animating on first draw; animates only when
-/// `shut` flips interactively.
+/// 260 ms height, 200 ms opacity). First drawn it is just open or shut.
 #[derive(IntoElement)]
 struct UsageFold {
     shut: bool,
@@ -585,45 +607,41 @@ struct UsageFold {
 
 impl RenderOnce for UsageFold {
     fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
-        let state = window.use_keyed_state("settings-usage-fold", cx, |_, _| {
-            (self.shut, 0_u64, None::<std::time::Instant>)
-        });
-        let dur = clerse_theme::motion::slow();
-        let playing = state.update(cx, |(last, serial, since), _| {
-            if *last != self.shut {
-                *last = self.shut;
-                *serial += 1;
-                *since = (!dur.is_zero()).then(std::time::Instant::now);
-            }
-            let active =
-                since.is_some_and(|at| at.elapsed() < dur + std::time::Duration::from_millis(50));
-            if !active {
-                *since = None;
-            }
-            active.then_some(*serial)
-        });
-        if self.shut && playing.is_none() {
+        let open = if self.shut { 0. } else { 1. };
+        let height = motion::tween(
+            "settings-usage-fold",
+            open,
+            motion::USAGE_FOLD_MS,
+            motion::ease_slide,
+            window,
+            cx,
+        );
+        let fade = motion::tween(
+            "settings-usage-fade",
+            open,
+            motion::FOLD_FADE_MS,
+            motion::ease_css,
+            window,
+            cx,
+        );
+        if height == 0. && fade == 0. {
             return div().into_any_element();
+        }
+        let card = usage_card(&self.rows);
+        if height == 1. && fade == 1. {
+            return card.into_any_element();
         }
         let full_h = if self.rows.is_empty() {
             54.
         } else {
             self.rows.len() as f32 * USAGE_ROW_H + 2.
         };
-        let card = usage_card(&self.rows);
-        let Some(serial) = playing else {
-            return card.into_any_element();
-        };
-        let closing = self.shut;
-        clerse_theme::motion::animate(
-            div().overflow_hidden().child(card),
-            ("settings-usage-fold", serial as usize),
-            dur,
-            move |d, t| {
-                let k = if closing { 1. - t } else { t };
-                d.max_h(u(full_h * k)).opacity(k)
-            },
-        )
+        div()
+            .overflow_hidden()
+            .max_h(u(full_h * height))
+            .opacity(fade)
+            .child(card)
+            .into_any_element()
     }
 }
 

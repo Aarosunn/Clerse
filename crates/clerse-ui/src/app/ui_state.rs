@@ -110,6 +110,8 @@ pub struct ComposerView {
     pub cue: Option<String>,
     /// The `/` list over it (the workbench's `SlashMenu`), if open or showing a message.
     pub suggest: Option<crate::chat::slash::SuggestView>,
+    /// `suggest` is the list that just closed, kept drawn while it folds away.
+    pub suggest_closing: bool,
 }
 
 /// One popover row, as the view draws it.
@@ -305,6 +307,7 @@ impl Controls {
                 .contains(&win)
                 .then(|| crate::chat::CACHE_RESET_CUE.to_string()),
             suggest: None,
+            suggest_closing: false,
         }
     }
 
