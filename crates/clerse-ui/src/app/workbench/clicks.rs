@@ -254,8 +254,9 @@ impl Workbench {
             )),
             _ => None,
         };
-        if item.is_some() && last.is_some() {
-            self.cursor_shown = true;
+        // A click moves the cursor without a mark: the page marks only what j / k picked.
+        if last.is_some() {
+            self.cursor_shown = false;
         }
         match &mut self.source {
             Source::Fixture { saved } => {
@@ -294,6 +295,7 @@ impl Workbench {
 
     /// j / k: next / previous message across windows; its window becomes the selected one.
     pub fn move_cursor(&mut self, delta: i32, window: &mut Window, cx: &mut Context<Self>) {
+        self.cursor_shown = true;
         if self.live_ref().is_some() {
             self.model_key(if delta > 0 { "j" } else { "k" }, false, window, cx);
             return;
@@ -308,7 +310,6 @@ impl Workbench {
         };
         let (w, i) = order[next];
         self.cursor = Some((w, i));
-        self.cursor_shown = true;
         if let Source::Fixture { saved } = &mut self.source {
             select_window(&mut self.scene, w, saved);
         }

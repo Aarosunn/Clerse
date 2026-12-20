@@ -279,11 +279,53 @@ pub fn bubble(text_: &str, size: f32) -> Div {
 /// Widest a user bubble gets, of the message column (owner's preview, after Claude's).
 pub const BUBBLE_MAX: f32 = 0.82;
 
+/// How the message j / k picked is marked (ux.html `.msel`; a click or a followed turn marks
+/// nothing). A chat's reply has no mark of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MessageMark {
+    /// A chat's message of yours: a 3 px bar 11 px left of the bubble, 3 px short of its top
+    /// and bottom (`.cwin .bubble.msel::after`).
+    Bar,
+    /// A branch's message or reply: a 1.5 px outline 4 px outside it, rounded 4 px
+    /// (`.bwin .msel`; the outline's curve follows the radius plus the offset).
+    Outline,
+}
+
+/// The mark of [`MessageMark`] `m`, to lay over (absolute) the message it marks.
+pub fn message_mark(m: MessageMark) -> Div {
+    let d = div()
+        .absolute()
+        .debug_selector(|| "message-mark".to_string());
+    match m {
+        MessageMark::Bar => d
+            .left(u(-11.))
+            .top(u(3.))
+            .bottom(u(3.))
+            .w(u(3.))
+            .rounded(u(2.))
+            .bg(color(MESSAGE_MARK)),
+        MessageMark::Outline => d
+            .top(u(-5.5))
+            .bottom(u(-5.5))
+            .left(u(-5.5))
+            .right(u(-5.5))
+            .border(u(1.5))
+            .border_color(color(MESSAGE_MARK))
+            .rounded(u(9.5)),
+    }
+}
+
 /// A user bubble around any content (a [`Prose`] in TEXT keeps inline code spans): on the
 /// right of the column, as wide as its text up to [`BUBBLE_MAX`], well rounded.
 pub fn bubble_with(content: impl IntoElement, size: f32) -> Div {
+    bubble_marked(content, size, None)
+}
+
+/// [`bubble_with`], marked as the message j / k picked.
+pub fn bubble_marked(content: impl IntoElement, size: f32, mark: Option<MessageMark>) -> Div {
     div().w_full().flex().justify_end().child(
         div()
+            .relative()
             .max_w(gpui::relative(BUBBLE_MAX))
             .px(u(size))
             .py(u(size * 0.6))
@@ -293,7 +335,8 @@ pub fn bubble_with(content: impl IntoElement, size: f32) -> Div {
             .text_size(u(size))
             .line_height(gpui::relative(1.6))
             .text_color(color(TEXT))
-            .child(content),
+            .child(content)
+            .children(mark.map(message_mark)),
     )
 }
 

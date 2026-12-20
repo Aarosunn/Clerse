@@ -151,7 +151,8 @@ pub struct Workbench {
     pub hidden: HashSet<WinId>,
     /// Message cursor (window, item).
     pub cursor: Option<(WinId, usize)>,
-    /// The marker shows after the first j/k, so a resting fixture matches its mockup.
+    /// The cursor's mark shows while the last move was j / k (ux.html `.msel`): a click on a
+    /// message or a turn the selection followed moves the cursor without one.
     pub(crate) cursor_shown: bool,
     pub(crate) drag: Option<Point<Pixels>>,
     /// A Viewer grabbed by its tab: its id and the last pointer position.

@@ -210,7 +210,10 @@ impl Workbench {
             l.model.followed = None;
         }
         self.cursor = d.cursor;
-        self.cursor_shown = true;
+        // The selection following a turn onto its reply marks nothing (only j / k does).
+        if followed {
+            self.cursor_shown = false;
+        }
         // A window shown for the first time (opened, reopened, a workspace loaded) starts at its
         // tail (`Win::scroll_end`), wherever the selection sits in it: a cursor arriving with it
         // is not a move to scroll to.

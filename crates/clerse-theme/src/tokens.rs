@@ -809,6 +809,8 @@ pub const BRANCH_CHIP_HOVER_A: u32 = 0x00000061;
 pub const BRANCH_CHIP_ICON: u32 = 0xEFE3D7;
 /// The message a branch point jumped to, lit for a moment (ux.html .bflash).
 pub const MESSAGE_FLASH: u32 = 0x403B39;
+/// The message j / k picked (ux.html `.msel`, #77736E there): the app's hint grey.
+pub const MESSAGE_MARK: u32 = TEXT_HINT;
 /// Geometry (design px): row height, arrow button, count width, gap from the message's right
 /// edge (where retry / edit / copy show on hover), and a disabled arrow's opacity.
 pub const ATTEMPTS_H: f32 = 26.;

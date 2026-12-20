@@ -77,6 +77,23 @@ impl ThreadWindow {
         )
     }
 
+    /// How message `i` is marked as the one j / k picked, if it is (the workbench passes the
+    /// cursor only after a j / k): a bar beside a chat's bubble of yours, an outline round a
+    /// branch's message or reply; a chat's reply, a tool line or a card has no mark.
+    pub(crate) fn mark(&self, i: usize) -> Option<ui::MessageMark> {
+        if self.cursor != Some(i) || self.msg_edit.as_ref().is_some_and(|(at, _, _)| *at == i) {
+            return None;
+        }
+        let Body::Thread { items, .. } = &self.win.body else {
+            return None;
+        };
+        match (items.get(i)?, self.win.chat) {
+            (Item::User { .. }, true) => Some(ui::MessageMark::Bar),
+            (Item::User { .. } | Item::Assistant { .. }, false) => Some(ui::MessageMark::Outline),
+            _ => None,
+        }
+    }
+
     /// One thread item, with its probe, cursor marker and margin buttons. `big`: main-thread
     /// type; `column`: the message column width when attachments hang in a margin beside it.
     pub(super) fn item(
@@ -96,11 +113,12 @@ impl ThreadWindow {
         let content: AnyElement = match it {
             Item::User { blocks, attempts } => {
                 let bubble = self.msg_editor(i, size).unwrap_or_else(|| {
-                    ui::bubble_with(
+                    ui::bubble_marked(
                         ui::markdown_arc(blocks.as_arc(), size)
                             .color(TEXT)
                             .id(("md", i)),
                         size,
+                        self.mark(i),
                     )
                     .into_any_element()
                 });
@@ -283,19 +301,10 @@ impl ThreadWindow {
         ) {
             main = main.children(self.under_reply(i));
         }
-        if self.cursor == Some(i) {
-            main = main.child(
-                div()
-                    .absolute()
-                    // Clear of the scrollbar thumb, which runs at 2..6 px from the body's edge
-                    // (the list pads 20 / 15 px): 9..11 px in a big window, 8..10 in a small one.
-                    .left(u(if big { -11. } else { -7. }))
-                    .top(u(3.))
-                    .bottom(u(3.))
-                    .w(u(2.))
-                    .rounded_full()
-                    .bg(color(TEXT_HINT)),
-            );
+        // A branch's reply j / k picked is outlined (a chat's reply has no mark; a message of
+        // yours carries its mark on the bubble).
+        if let (Item::Assistant { .. }, Some(m)) = (it, self.mark(i)) {
+            main = main.child(ui::message_mark(m));
         }
         // Mouse down on a message puts the cursor there (it selects the window too). The press is
         // the text column's, not the row's: the row runs under the margin icons of the messages
