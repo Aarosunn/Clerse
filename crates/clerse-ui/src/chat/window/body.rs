@@ -245,23 +245,17 @@ impl ThreadWindow {
                     if let Some(m) = md {
                         md_el = md_el.span(m.span).on_block_height(m.seen);
                     }
-                    let md = md_el.into_any_element();
+                    // An edited reply's toggle follows its last word (UX page `.rmark`).
                     if meta.edited {
                         let on = self.on_event.clone();
-                        div()
-                            .flex()
-                            .items_end()
-                            .gap(u(6.))
-                            .child(div().min_w_0().child(md))
-                            .child(ui::reply_edit_mark(
-                                i,
-                                !meta.showing_original,
-                                move |w, cx| on(WinEvent::ReplyToggleOriginal(id, i), w, cx),
-                            ))
-                            .into_any_element()
-                    } else {
-                        md
+                        let mark = div().ml(u(RMARK_GAP)).child(ui::reply_edit_mark(
+                            i,
+                            !meta.showing_original,
+                            move |w, cx| on(WinEvent::ReplyToggleOriginal(id, i), w, cx),
+                        ));
+                        md_el = md_el.trail(Some(ui::Trail::new(mark, RMARK_GAP + 20.)));
                     }
+                    md_el.into_any_element()
                 }
             }
             Item::Tool(_)
