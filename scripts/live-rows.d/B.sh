@@ -670,15 +670,17 @@ b_clicks() { # b_clicks <x> <y> <n>: n quick clicks at one spot
 }
 row_C1() { # zoom stays within 0.2 - 2.0
   b_cw fresh || return 1
-  b_eq "home zoom of a fresh canvas" "$(zoom_now | awk '{printf "%.1f", $1}')" 0.9 || return 1
-  b_clicks 935 961 26; sleep 2
+  local hz
+  hz=$(zoom_now)
+  zoom_within 0.78 0.92 || { fail "home zoom of a fresh canvas: got $hz, want ~0.83 (fit on open)"; return 1; }
+  b_clicks 942 966 26; sleep 2
   local top bottom
   top=$(zoom_now)
-  b_clicks 848 961 36; sleep 2
+  b_clicks 841 966 36; sleep 2
   bottom=$(zoom_now)
   zoom_within 0.2 0.2001 || { fail "the + button stopped at zoom $top (row: 2.0) and - at $bottom (row: 0.2); camera.rs ZOOM_MAX/MIN say 2.0/0.2 but Camera::zoom_about in canvas/paint.rs clamps to 0.25..3.0"; return 1; }
   [ "$top" = 2 ] || [ "$top" = 2.0 ] || { fail "+ stopped at $top, not 2.0"; return 1; }
-  row_msg="+ stopped at 2.0 and - at 0.2 (bottom-bar clicks, saved zoom from canvas.get); ctrl+wheel not driven"
+  row_msg="home zoom $hz; + stopped at 2.0 and - at 0.2 (bottom-bar clicks, saved zoom from canvas.get); ctrl+wheel not driven"
 }
 row_C3() { # the bottom bar holds Focus and the zoom only
   b_cw fresh || return 1
@@ -711,8 +713,11 @@ print(lag, round(spread, 2))
 PY
   )
   read -r lag spread <<<"$r"
-  [ "$lag" -ge 21 ] && [ "$lag" -le 22 ] && awk -v s="$spread" 'BEGIN { exit !(s > 0.3) }' || { fail "the dot grid repeats every $lag px (spread $spread); 24 x 0.9 = 21.6 expected"; return 1; }
-  row_msg="dot columns repeat every $lag px (24 x 0.9 = 21.6), contrast $spread levels (autocorrelation of the bare canvas strip)"
+  local z exp
+  z=$(zoom_now)
+  exp=$(awk -v z="$z" 'BEGIN { printf "%.1f", 24 * z }')
+  awk -v l="$lag" -v z="$z" -v s="$spread" 'BEGIN { d = l - 24 * z; if (d < 0) d = -d; exit !(d <= 1.5 && s > 0.3) }' || { fail "the dot grid repeats every $lag px (spread $spread); 24 x $z = $exp expected"; return 1; }
+  row_msg="dot columns repeat every $lag px (24 x $z = $exp), contrast $spread levels (autocorrelation of the bare canvas strip)"
 }
 row_C7() { # the pointer leaves a dot stream that fades in about 0.7 s
   b_cw || return 1
@@ -774,11 +779,13 @@ row_C13() { # a press on the map pans the canvas
   [ "$c0" != "$c1" ] || { fail "a press on the open map left the camera at $c0"; return 1; }
   row_msg="camera $c0 -> $c1 after a press on the map"
 }
-row_C14() { # a new chat is 860 x ... canvas px at home zoom: the section outline is (860 + 2 x 14) x 0.9 wide
+row_C14() { # a new chat is 860 x ... canvas px at home zoom: the section outline is (860 + 2 x 14) x zoom wide
   b_cw fresh || return 1
   sleep 1
   capture "$live_work/c14.png"
-  local w
+  local w z exp
+  z=$(zoom_now)
+  exp=$(awk -v z="$z" 'BEGIN { printf "%.0f", (860 + 28) * z }')
   w=$(python3 -I - "$live_work/c14.png" <<'PY'
 import sys
 from PIL import Image
@@ -789,8 +796,8 @@ xs = [x for x in range(380, 1300) if sum(abs(a - b) for a, b in zip(im.getpixel(
 print(xs[-1] - xs[0] + 1 if xs else 0)
 PY
   )
-  [ "$w" -ge 795 ] && [ "$w" -le 804 ] || { fail "the chat's section is $w px wide on a 1600x1000 output; (860 + 28) x 0.9 = 799 expected"; return 1; }
-  row_msg="section outline $w px wide ((860 + 28) x 0.9 = 799); height not measured"
+  awk -v w="$w" -v e="$exp" 'BEGIN { d = w - e; if (d < 0) d = -d; exit !(d <= 8) }' || { fail "the chat's section is $w px wide on a 1600x1000 output; (860 + 28) x $z = $exp expected"; return 1; }
+  row_msg="section outline $w px wide ((860 + 28) x $z = $exp); height not measured"
 }
 # b_sw: a canvas holding one real chat (a finished turn) at the fresh layout, for the rows that arrange a section.
 # Not world cw: the New chat window of an empty project has no node, so the app stores no section for it
@@ -845,19 +852,19 @@ row_C20() { # expand fills the screen; the same button restores
   b_sw || return 1
   local a b c i
   a=$(snap c20-a)
-  for i in 1 2 3; do pc 1197 133 1.5; live_still; b=$(snap c20-b); [ "$(ae "$a" "$b")" -gt 3000 ] && break; done
+  for i in 1 2 3; do pc 1168 140 1.5; live_still; b=$(snap c20-b); [ "$(ae "$a" "$b")" -gt 3000 ] && break; done
   [ "$(ae "$a" "$b")" -gt 3000 ] || { fail "three presses on the expand arrows changed $(ae "$a" "$b") px"; return 1; }
-  for i in 1 2 3; do pc 1563 81 1.5; live_still; c=$(snap c20-c); [ "$(ae "$a" "$c")" -lt 3000 ] && break; done
+  for i in 1 2 3; do pc 1558 69 1.5; live_still; c=$(snap c20-c); [ "$(ae "$a" "$c")" -lt 3000 ] && break; done
   [ "$(ae "$a" "$c")" -lt 3000 ] || { fail "the arrows did not restore the canvas ($(ae "$a" "$c") px differ)"; return 1; }
   row_msg="expand changed $(ae "$a" "$b" || true) px, the same button put it back ($(ae "$a" "$c" || true) px apart)"
 }
 row_C32() { # the section's - folds it to its tab (saved); again opens it
   b_sw || return 1
   local i
-  for i in 1 2 3; do pc 1198 97 1.2; [ "$(cvs | jq '[.sections[]?][0].folded')" = true ] && break; done
+  for i in 1 2 3; do pc 1167 106 1.2; [ "$(cvs | jq '[.sections[]?][0].folded')" = true ] && break; done
   [ "$(cvs | jq '[.sections[]?][0].folded')" = true ] || { fail "the section was not stored folded: $(cvs | jq -c '.sections')"; return 1; }
-  pc 1198 97 1.2
-  [ "$(cvs | jq '[.sections[]?][0].folded')" != true ] || { pc 1198 97 1.2; }
+  pc 1167 106 1.2
+  [ "$(cvs | jq '[.sections[]?][0].folded')" != true ] || { pc 1167 106 1.2; }
   [ "$(cvs | jq '[.sections[]?][0].folded')" != true ] || { fail "the section stayed folded"; return 1; }
   row_msg="- stored the section folded, a second press opened it"
 }

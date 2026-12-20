@@ -102,7 +102,7 @@ na() { want "$1" || return 0; done_rows+="$1 "; record "$1" NOT-AUTOMATED "$2" "
 # The fake replays one fixed reply (a Write card, then "denied"), so any text makes a card. The real claude answers
 # what it is asked: with --real the prompts that need a card name the tool, the others ask for one word and no tool,
 # and /plan is typed whole (the real CLI lists skills such as /plugin-authoring above /plan, so "/pl" lights one).
-p_hello=hello p_second=second p_third=third p_stop="stop by square" p_model="model check" slash_plan=pl pick_model=j
+p_hello=hello p_second=second p_third=third p_stop="stop by square" p_model="model check" slash_plan=pl pick_model=k
 if [ -n "$real" ]; then
   p_hello="Use the Write tool to create note.txt containing the word hello, then say done."
   p_second="Use the Write tool to create second.txt containing the word two, then say done."
@@ -208,8 +208,8 @@ retitle_first() {
   q chat.update "{\"node_id\":$(chat),\"title\":\"hello\",\"by\":\"owner\"}" >/dev/null
 }
 
-# locate: the chat window's offset from where a fresh chat stands at 90 % on 1600x1000 (head strip at
-# 436,133). Typed letters that miss the composer pan the canvas (h j k l), so fixed coordinates drift; the
+# locate: the chat window's offset from where a fresh chat stands at 83 % on 1600x1000 (head strip at
+# 466,130). Typed letters that miss the composer pan the canvas (h j k l), so fixed coordinates drift; the
 # head strip's brick colour (exact token value) says where the window is now. OX/OY = 0 when not found.
 OX=0 OY=0
 locate() {
@@ -219,12 +219,12 @@ import sys
 from PIL import Image
 im = Image.open(sys.argv[1]).convert("RGB")
 brick = (138, 74, 59)
-x0 = next((x for x in range(1600) if im.getpixel((x, 133)) == brick), None)
+x0 = next((x for x in range(1600) if im.getpixel((x, 140)) == brick), None)
 if x0 is None:
     print(0, 0)
 else:
-    y0 = next((y for y in range(60, 260) if im.getpixel((min(x0 + 200, 1599), y)) == brick), 123)
-    print(x0 - 436, y0 - 123)
+    y0 = next((y for y in range(60, 260) if im.getpixel((min(x0 + 200, 1599), y)) == brick), 130)
+    print(x0 - 466, y0 - 130)
 PY
   )
 }
@@ -257,15 +257,15 @@ s_M34() { # the card carries its deadline (60 s default) that the countdown coun
   row_msg="deadline window $left s"
 }
 s_M69() { # Esc never stops; ctrl+c stops a turn that waits on a card, and so does the stop square
-  pcw 700 833 0.5 # focus the composer: ctrl+c and Esc are keys of the text box
+  pcw 700 785 0.5 # focus the composer: ctrl+c and Esc are keys of the text box
   keys -k Escape -s 400
   [ "$(streaming_count)" -ge 1 ] || { fail "Esc stopped the turn"; return 1; }
-  pcw 700 833 0.5
+  pcw 700 785 0.5
   keys -M ctrl c -m ctrl
   stopped "ctrl+c" || return 1
   prompt "$p_stop" || return 1
   until_ok 15 pending_is 1 || { fail "no card for the second turn"; return 1; }
-  pcw 1168 869 0.5 # the stop square
+  pcw 1090 823 0.5 # the stop square
   stopped "the stop square" || return 1
   row_msg="Esc left the waiting turn running; ctrl+c stopped it, the stop square stopped the next one"
 }
@@ -310,7 +310,7 @@ s_M68() { # Up walks the sent messages; Enter sends the recalled one again
   row_msg="Up Up Enter sent an earlier message again: $last"
 }
 s_M66() { # @ lists project files; Enter picks, the message holds the path
-  keys -k Return -s 300 "@hel" -s 800 -k Return -s 300 " look" -k Return
+  keys -k Return -s 300 "@hel" -s 1500 -k Return -s 300 " look" -k Return
   until_ok 10 user_has "@hello.txt" || { fail "no stored message with @hello.txt: $(users)"; return 1; }
   turn_done || return 1
 }
@@ -338,7 +338,7 @@ s_M56() { # the mode pill cycles ask, auto, plan, bypass; the daemon stores each
   local c=$(chat) m
   pointer_start
   for m in auto plan bypass ask; do
-    gesture_until mode_is "$c" "$m" -- pcw 1150 133 0.8 || { fail "pill click did not store $m"; return 1; }
+    gesture_until mode_is "$c" "$m" -- pcw 1111 141 0.8 || { fail "pill click did not store $m"; return 1; }
     sleep 0.5
   done
   row_msg="ask -> auto -> plan -> bypass -> ask stored by the daemon"
@@ -354,12 +354,12 @@ s_M62() { # ctrl+m opens the model picker; j and Enter pick; the next turn uses 
   turn_done || return 1
   [ -z "$real" ] || q settings.set '{"scope":"global","key":"model","value":"haiku"}' >/dev/null # the picker may have moved off haiku
 }
-s_M61() { OC_MIN=150; opens_and_closes pcw 1000 873; local rc=$?; OC_MIN=300; return $rc; }
+s_M61() { OC_MIN=150; opens_and_closes pcw 950 822; local rc=$?; OC_MIN=300; return $rc; }
 s_M58() { # + menu: New note makes a note View
   local n
   n=$(q view.list '{"project_id":1}' | jq length)
-  pcw 502 869 0.8
-  pcw 560 814 1
+  pcw 578 823 0.8
+  keys -k j -k j -k Return
   until_ok 8 views_n_gt "$n" ||
     { fail "New note made no View"; return 1; }
   row_msg="New note: $(q view.list '{"project_id":1}' | jq -c '[.[] | {kind: .item.kind, state}]')"

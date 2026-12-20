@@ -50,6 +50,10 @@ fn the_crumb_title_opens_the_chat_switcher(cx: &mut TestAppContext) {
         l.model.select(Some(2));
         l.dirty = true;
     });
+    cx.run_until_parked();
+    // The title and its caret take their own width: the branch stands after them.
+    let group = cx.debug_bounds("crumb-thread").unwrap().size.width;
+    assert!(group > px(40.), "the chat title is laid out {group:?} wide");
     click_on(cx, "crumb-thread");
     assert_eq!(
         wb.read_with(cx, |t, _| t.switcher),
