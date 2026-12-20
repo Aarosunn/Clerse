@@ -224,3 +224,8 @@ lanes free (delete target-port-run/target-N only when lane N is merged and idle;
   placeholder bars and the zoom steps cost about 2 MB.
 - claude2 hit its 5-hour limit 06:58: VERIFY1 (wt-1) resumes by itself at 08:42 (run-retry). REGR (session Sonnet, wt-4)
   running. Deleted target-port-run/target-2 and target-3 (lanes idle; recreate on demand).
+- 07:40 MERGED TIPS 813f207 (page tooltips, model button + effort, "editing" status, branch texts). App-only text list for
+  the owner: docs/status/app-only-text.md (composer status line = app-only; nothing removed; owner strikes).
+  LOOK-C2 started (session Opus, wt-2): look rows left by LOOK-C: 30 (collapsed tools as inline wrench), 66 (diff syntax
+  highlight in permission card), 69 / 81 (inline edit mark, inline progress note), turn-time line spacing, tool row marks.
+  Running: REGR (session Sonnet, wt-4). VERIFY1 (c2, wt-1) resumes 08:42.
