@@ -158,40 +158,46 @@ fn drawer_element(d: AddDrawer, window: &Window) -> AnyElement {
         .with_priority(1)
     });
     let rows = d.rows.into_iter().enumerate().map(|(i, r)| {
+        let group = gpui::SharedString::from(format!("add-row-group-{i}"));
+        let live = !r.disabled;
         let row = div()
             .id(gpui::ElementId::Name(format!("add-row-{i}").into()))
             .debug_selector(move || format!("add-row-{i}"))
+            .group(group.clone())
             .flex()
             .items_center()
             .gap(u(11.))
             .px(u(12.))
             .py(u(8.))
             .rounded(u(9.))
-            .child(icon(
-                r.icon,
-                u(16.),
-                color(if r.disabled {
-                    TEXT_FAINT
+            .child({
+                // Resting icon `#8E8A84`; both it and the label turn to the text colour when the
+                // row is under the pointer (`.rl-drawer button:hover`).
+                let glyph = icon(
+                    r.icon,
+                    u(16.),
+                    color(if live { TEXT_PLACEHOLDER } else { TEXT_FAINT }),
+                );
+                if live {
+                    glyph.group_hover(group.clone(), |s| s.text_color(color(TEXT)))
                 } else {
-                    TEXT_SECONDARY
-                }),
-            ))
-            .child(
-                text(
-                    TYPE_BODY,
-                    if r.disabled {
-                        TEXT_FAINT
-                    } else {
-                        TEXT_SECONDARY
-                    },
-                )
-                .child(gpui::SharedString::from(r.label)),
-            );
-        let Some(pick) = pick.clone().filter(|_| !r.disabled) else {
+                    glyph
+                }
+            })
+            .child({
+                let label = text(TYPE_BODY, if live { TEXT_SECONDARY } else { TEXT_FAINT })
+                    .child(gpui::SharedString::from(r.label));
+                if live {
+                    label.group_hover(group, |s| s.text_color(color(TEXT)))
+                } else {
+                    label
+                }
+            });
+        let Some(pick) = pick.clone().filter(|_| live) else {
             return row.into_any_element();
         };
         row.cursor_pointer()
-            .hover(|s| s.bg(color(RAIL_SELECTED)))
+            .hover(|s| s.bg(color(RAIL_BUTTON)))
             .on_click(move |_: &ClickEvent, w, cx| pick(i, w, cx))
             .into_any_element()
     });
@@ -229,7 +235,7 @@ fn drawer_element(d: AddDrawer, window: &Window) -> AnyElement {
                         bounds.origin + point(px(0.), fl),
                         size(bounds.size.width, bounds.size.height - fl * 2.),
                     );
-                    shapes::paint_rail_drawer(window, panel, r, fl, color(FRAME));
+                    shapes::paint_rail_drawer(window, panel, r, fl, color_a(FRAME_A));
                 },
             )
             .absolute()
@@ -297,7 +303,7 @@ fn rail_button(
 ) -> AnyElement {
     let b = rail_cell(a).flex_none().child(face);
     let b = if open {
-        b.bg(color(RAIL_SELECTED))
+        b.bg(color(RAIL_BUTTON))
     } else {
         b.hover(|s| s.bg(color(hover_fill(RAIL_GROUP))))
     };
@@ -544,17 +550,19 @@ impl RenderOnce for Rail {
             .flex()
             .flex_col()
             .items_center()
-            .pt(u(20.))
-            .pb(u(18.))
+            // Page `.rail` pads 12 / 8 and its mark is 24 px tall with no cell: the 40 px cell
+            // centres on the mark, so it starts 8 px above the padding.
+            .pt(u(4.))
+            .pb(u(8.))
             .child(logo(self.logo_turn, &on))
             .child(
                 div()
-                    .mt(u(18.))
+                    .mt(u(16.5))
                     .child(clickable(word, RailAction::Home, &on)),
             )
             .child(
                 div()
-                    .mt(u(16.))
+                    .mt(u(22.))
                     .child(rail_group(vec![new.into_any_element()])),
             )
             .child(div().flex_1())

@@ -246,17 +246,17 @@ mod tests {
         let (rect, pan) = full_screen(own, c);
         assert_eq!(
             (rect.w, rect.h),
-            ((c.w - 16.) / 0.8, (c.h - 58. - 62.) / 0.8)
+            ((c.w - 16.) / 0.8, (c.h - 48. - 52.) / 0.8)
         );
         // Centre kept.
         assert!((rect.x + rect.w / 2. - 400.).abs() < 1e-3);
         assert!((rect.y + rect.h / 2. - 400.).abs() < 1e-3);
-        // On screen at zoom 0.8: 8 px from the canvas sides, 58 below its top, 62 above its bottom.
+        // On screen at zoom 0.8: 8 px from the canvas sides, 48 below its top, 52 above its bottom (crumb 40 and zoom bar 44, 8 clear).
         let screen = |x: f32, y: f32| (pan.0 + x * ZOOM, pan.1 + y * ZOOM);
         let (l, t) = screen(rect.x, rect.y);
         let (rr, b) = screen(rect.x + rect.w, rect.y + rect.h);
         assert!((l - (c.x + 8.)).abs() < 1e-3 && (rr - (c.x + c.w - 8.)).abs() < 1e-3);
-        assert!((t - (c.y + 58.)).abs() < 1e-3 && (b - (c.y + c.h - 62.)).abs() < 1e-3);
+        assert!((t - (c.y + 48.)).abs() < 1e-3 && (b - (c.y + c.h - 52.)).abs() < 1e-3);
     }
 
     /// canvas-push (chats 1 and 3) with chat 1 in full screen.

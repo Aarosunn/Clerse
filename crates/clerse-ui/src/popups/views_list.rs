@@ -12,13 +12,13 @@ use std::rc::Rc;
 
 use clerse_protocol::{ViewId, ViewState};
 use clerse_theme::components as ui;
-use clerse_theme::tokens::{
-    LEFT_POPUP_CLOSE_MS, LEFT_POPUP_OVERLAP, LEFT_POPUP_PAD, LEFT_POPUP_W, u,
-};
+use clerse_theme::motion::FLASH_MS;
+use clerse_theme::tokens::{LEFT_POPUP_OVERLAP, LEFT_POPUP_PAD, LEFT_POPUP_W, u};
 use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div};
 
-use crate::app::workbench::Workbench;
+use crate::app::workbench::{FlashAt, Workbench};
 use crate::canvas::scene::{Rect, WinId, WinKind};
+use crate::popups::after_close;
 use crate::viewer::{self, CollectionRow};
 
 /// The Views list as drawn: from which window, and whether it is on its way out.
@@ -127,21 +127,14 @@ impl Workbench {
             }
             (None, Some(s)) if !s.closing => {
                 self.views.shown = Some(Shown { closing: true, ..s });
-                let wait = clerse_theme::motion::dur(LEFT_POPUP_CLOSE_MS);
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(wait).await;
-                    this.update(cx, |t, cx| {
-                        if t.views
-                            .shown
-                            .is_some_and(|n| n.serial == s.serial && n.closing)
-                        {
-                            t.views.shown = None;
-                            cx.notify();
-                        }
-                    })
-                    .ok();
-                })
-                .detach();
+                after_close(cx, move |t| {
+                    if t.views
+                        .shown
+                        .is_some_and(|n| n.serial == s.serial && n.closing)
+                    {
+                        t.views.shown = None;
+                    }
+                });
             }
             _ => {}
         }
@@ -244,6 +237,7 @@ impl Workbench {
                 .top(u(top))
                 .child(ui::left_popup_inside(
                     reveal,
+                    s.closing,
                     false,
                     Some(max_h),
                     LEFT_POPUP_PAD,
@@ -291,7 +285,7 @@ impl Workbench {
         l.send_all(calls);
         l.ui.view_sel = Some(v);
         l.dirty = true;
-        cx.notify();
+        self.flash_window(FlashAt::Window(viewer::view_win(v)), FLASH_MS, cx);
     }
 }
 

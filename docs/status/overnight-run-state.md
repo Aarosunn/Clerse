@@ -193,3 +193,5 @@ lanes free (delete target-port-run/target-N only when lane N is merged and idle;
 - 04:56 MERGED LOOK-V 9da8b92, MOTION-B c1305e4 (one Tween; reveal test clock; popup settle helper). Running: LOOK-H (c2,
   wt-1), MOTION-D (c2, wt-2: popup close animations, View tab swap, ring flash, ping), LOOK-C (session Opus, wt-3), LOOK-P
   (wt-4: done, resolving a conflict in overlays.rs, then gate 4).
+- 05:06 MERGED LOOK-P 291beac. REGR started (Neon medium, wt-4, briefs/REGR.md): e2e-fake + full fake row pass on the new
+  main, fixes stale steps, lists real regressions. Running also: LOOK-H (c2, wt-1), MOTION-D (c2, wt-2), LOOK-C (Opus, wt-3).

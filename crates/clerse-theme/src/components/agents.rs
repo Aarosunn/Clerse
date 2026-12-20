@@ -184,10 +184,8 @@ pub fn agent_panel(
         div()
             .id(("agent-tab", key * 64 + i))
             .debug_selector(move || format!("agent-tab-{key}-{i}"))
-            // The artifact's tabs scroll sideways when they do not fit (`overflow-x: auto`); here
-            // they shrink instead, the label first, so a tab's count is never cut off the row.
-            .flex_shrink()
-            .min_w_0()
+            // The tabs keep their width and the row scrolls sideways (`.ag-tab { flex: none }`).
+            .flex_none()
             .max_w(u(AGENT_TAB_MAX_W))
             .flex()
             .items_center()
@@ -261,10 +259,11 @@ pub fn agent_panel(
                 .border_color(color(AGENT_LINE))
                 .child(
                     div()
+                        .id(("agent-tabs", key))
                         .flex_1()
                         .min_w_0()
                         .flex()
-                        .overflow_hidden()
+                        .overflow_x_scroll()
                         .children(tabs),
                 )
                 .children(clear),
@@ -378,6 +377,7 @@ pub fn agent_detail(
         )
         .children(rows.into_iter().map(|r| {
             mono(12., TEXT_SECONDARY)
+                .line_height(gpui::relative(1.4))
                 .py(u(2.))
                 .overflow_hidden()
                 .text_ellipsis()

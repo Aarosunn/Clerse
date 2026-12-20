@@ -201,6 +201,7 @@ fn tools_panel_inside_demo(chat: R) -> Div {
             .top(u(top))
             .child(left_popup_inside(
                 "gallery-tools-inside",
+                false,
                 true,
                 Some(max_h),
                 LEFT_POPUP_BARE,
@@ -228,6 +229,7 @@ fn fan_demo(chat: R) -> Div {
             WINDOW_HAIRLINE,
             false,
             key,
+            1.,
         ))
     };
     div()
@@ -541,6 +543,23 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((1100., 670., 440., 30.)).child(mode_pills_demo()))
         .child(at((356., 640., 280., 16.)).child(caption("subagent strip, open (read only)")))
         .child(at((356., 660., 272., 260.)).child(agents_demo()))
+        .child(at((650., 640., 300., 16.)).child(caption("chat switcher (Ctrl+Tab), cursor on row 2")))
+        .child(at((650., 660., 330., 190.)).child(chat_switcher(
+            [
+                ("Permission timeouts", "2 branches", "waiting on you", SectionState::Waiting, true),
+                ("Survive a daemon restart", "1 branch", "working", SectionState::Working, false),
+                ("Tidy tree", "no branches", "idle", SectionState::Idle, false),
+            ]
+            .map(|(t, b, st, state, current)| SwitcherRow {
+                title: t.into(),
+                branches: b.into(),
+                status: st.into(),
+                state,
+                current,
+            })
+            .to_vec(),
+            1,
+        )))
         .child(at((40., 640., 300., 16.)).child(caption("section: tab, tile, handles")))
         .child(section_demo((40., 704., 300., 170.)))
         .child(at((1430., 730., 160., 16.)).child(caption("Views window, folded")))
