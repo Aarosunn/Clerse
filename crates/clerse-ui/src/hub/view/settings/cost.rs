@@ -11,8 +11,9 @@ use clerse_theme::shapes::{CostBarGeom, cost_tip_position, cost_tip_shadow, pain
 use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon};
 use gpui::{
-    Bounds, Div, InteractiveElement, IntoElement, MouseMoveEvent, ParentElement, Pixels,
-    RenderOnce, StatefulInteractiveElement, Styled, canvas, div, prelude::FluentBuilder, relative,
+    Bounds, Div, HighlightStyle, InteractiveElement, IntoElement, MouseMoveEvent, ParentElement,
+    Pixels, RenderOnce, StatefulInteractiveElement, Styled, StyledText, canvas, div,
+    prelude::FluentBuilder, relative,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -201,7 +202,9 @@ pub(super) fn cost(c: &Cost, tx: &Tx, local: &SheetUi) -> Div {
         .debug_selector(|| "settings-cost-seg".into())
         .children(CostBy::ALL.iter().enumerate().map(|(i, &by)| {
             let on = by == c.by;
-            div()
+            // The label's colour is the segment's own, so hovering brightens it.
+            text(TYPE_META, if on { TEXT } else { TEXT_SECONDARY })
+                .line_height(relative(HUB_LINE_HEIGHT))
                 .id(("settings-cost-by", i))
                 .debug_selector(move || format!("settings-cost-by-{i}"))
                 .h(u(COST_SEG_H))
@@ -213,11 +216,7 @@ pub(super) fn cost(c: &Cost, tx: &Tx, local: &SheetUi) -> Div {
                 .when(on, |d| d.bg(color_a(PAGE_ROW_FOCUS_A)))
                 .hover(|s| s.text_color(color(TEXT)))
                 .on_click(tx.on(Click::CostBy(by)))
-                .child(
-                    text(TYPE_META, if on { TEXT } else { TEXT_SECONDARY })
-                        .line_height(relative(HUB_LINE_HEIGHT))
-                        .child(by.label()),
-                )
+                .child(by.label())
         }));
 
     let table_head = div()
@@ -369,8 +368,7 @@ pub(super) fn cost(c: &Cost, tx: &Tx, local: &SheetUi) -> Div {
         .child(div().h(u(28.)).flex_none())
 }
 
-/// Estimated rendered height of the 1-provider `.cs-tip` card (padding 23 + header 22 + mb 8 +
-/// row 24 + footer mt 8 + pt 9 + border 1 + line 15 = 110 design px), used to clamp tooltip y.
+/// The `.cs-tip` card's height (design px) until it has been drawn once: one footer line.
 const COST_TIP_H: f32 = 110.;
 
 /// How far column `i` should dim with the pointer on day `hovered`: every other day does.
@@ -401,6 +399,13 @@ impl RenderOnce for CostPlot {
             Rc::new(Cell::new(Bounds::<Pixels>::default()))
         });
         let cols_bounds = bounds_state.read(cx).clone();
+        // The summary's height as last drawn (menu.js places it by its `offsetHeight`).
+        let tip_h = window
+            .use_keyed_state("settings-cost-tip-height", cx, |_, _| {
+                Rc::new(Cell::new(COST_TIP_H))
+            })
+            .read(cx)
+            .clone();
         let usd: Vec<f64> = self.days.iter().map(|d| d.usd).collect();
         let scale = (f32::from(window.rem_size()) / 16.0).max(0.1);
         let cur_bounds = cols_bounds.get();
@@ -505,7 +510,7 @@ impl RenderOnce for CostPlot {
                 plot_w_design,
                 COST_PLOT_H,
                 COST_TIP_W,
-                COST_TIP_H,
+                tip_h.get(),
             );
             let mut glide = |id: &'static str, to: f32, ease: fn(f32) -> f32| {
                 motion::tween(id, to, motion::COST_TIP_MS, ease, window, cx)
@@ -517,8 +522,22 @@ impl RenderOnce for CostPlot {
                 if hovered.is_some() { 1. } else { 0. },
                 motion::ease_css,
             );
+            let tip_h = tip_h.clone();
+            let measure = canvas(
+                move |b: Bounds<Pixels>, window, _| {
+                    let h = f32::from(b.size.height) / scale;
+                    if (h - tip_h.replace(h)).abs() > 0.5 {
+                        window.on_next_frame(|window, _| window.refresh());
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full();
             (opacity > 0.).then(|| {
-                cost_tooltip(day, self.days.len(), &self.avg_cents, left, top).opacity(opacity)
+                cost_tooltip(day, self.days.len(), &self.avg_cents, left, top)
+                    .child(measure)
+                    .opacity(opacity)
             })
         });
 
@@ -546,33 +565,30 @@ impl RenderOnce for CostPlot {
 /// Day hover summary popup (`.cs-tip`, menu.js 639-646, menu.css 473-485).
 fn cost_tooltip(day: &CostDayBar, n_days: usize, avg_cents: &str, left: f32, top: f32) -> Div {
     let pct = if day.usd > 0.0 { "100%" } else { "0%" };
-    let avg_tail = format!(" your {n_days}-day average \u{00b7} {avg_cents}");
-    let footer = if day.vs_avg_pct == 0 {
-        div().flex().flex_wrap().child(
-            text(TYPE_COST_SMALL, TEXT_FAINT)
-                .line_height(relative(HUB_LINE_HEIGHT))
-                .child(sh(&format!("Right on{avg_tail}"))),
-        )
+    let tail = format!(" your {n_days}-day average \u{00b7} {avg_cents}");
+    // One run of text, so it wraps inside the card; the difference stands out of it.
+    let (line, delta) = if day.vs_avg_pct == 0 {
+        (format!("Right on{tail}"), None)
     } else {
-        let (delta_col, word) = if day.vs_avg_pct > 0 {
+        let (colour, word) = if day.vs_avg_pct > 0 {
             (COST_ABOVE, "above")
         } else {
             (COST_BELOW, "below")
         };
-        div()
-            .flex()
-            .flex_wrap()
-            .child(
-                text_w(TYPE_COST_SMALL, delta_col, WEIGHT_MEDIUM)
-                    .line_height(relative(HUB_LINE_HEIGHT))
-                    .child(sh(&format!("{}% {word}", day.vs_avg_pct.abs()))),
-            )
-            .child(
-                text(TYPE_COST_SMALL, TEXT_FAINT)
-                    .line_height(relative(HUB_LINE_HEIGHT))
-                    .child(sh(&avg_tail)),
-            )
+        let lead = format!("{}% {word}", day.vs_avg_pct.abs());
+        let style = HighlightStyle {
+            color: Some(color(colour)),
+            font_weight: Some(WEIGHT_MEDIUM),
+            ..Default::default()
+        };
+        let delta = (0..lead.len(), style);
+        (lead + &tail, Some(delta))
     };
+    let footer = text(TYPE_COST_SMALL, TEXT_FAINT)
+        .line_height(relative(HUB_LINE_HEIGHT))
+        .whitespace_normal()
+        .debug_selector(|| "settings-cost-tip-footer".into())
+        .child(StyledText::new(line).with_highlights(delta));
 
     div()
         .debug_selector(|| "settings-cost-tip".into())
