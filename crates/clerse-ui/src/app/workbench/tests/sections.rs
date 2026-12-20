@@ -150,6 +150,47 @@ fn a_title_drag_moves_the_section_in_one_save_and_undo_step(cx: &mut TestAppCont
     assert_eq!(frame(&wb, cx), before);
 }
 
+/// C15, C30: a second chat nobody has arranged yet (derived: no stored section) is dragged by its
+/// own title tab, which stands below the first chat's section; the release stores that chat's
+/// section, moved by the drag, and leaves the first chat's alone.
+#[gpui::test]
+fn a_derived_chats_title_drags_its_section_and_saves_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        for n in [node(3, None, Role::User), node(4, Some(3), Role::Assistant)] {
+            l.model.apply(Event::NodeCreated { node: n });
+        }
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    sent(&wb, cx);
+    let (first, second) = wb.read_with(cx, |t, _| {
+        let of = |chat| {
+            (t.scene.sections.iter())
+                .find(|s| s.tiled.as_ref().is_some_and(|d| d.chat == chat))
+                .map(|s| s.rect)
+                .expect("a chat section")
+        };
+        (of(1), of(3))
+    });
+    assert!(second.y > first.y + first.h, "chat 2 stands below chat 1");
+    // The tab's text: 30 canvas px in from the section's corner, half a tab above it.
+    let grab = screen(&wb, cx, (second.x + 30., second.y - 16.));
+    drag(cx, grab, point(px(40.), px(30.)));
+    let saved = stored(&sent(&wb, cx));
+    assert_eq!(saved.len(), 1, "one save");
+    let moved = (saved[0].iter())
+        .find(|s| s.root == 3)
+        .expect("chat 2 saved");
+    assert_eq!(
+        (moved.x, moved.y),
+        (f64::from(second.x) + 100., f64::from(second.y) + 75.),
+        "40 x 30 screen px at 40%"
+    );
+}
+
 /// C28: the right edge widens the section and keeps its height; the chat keeps its share.
 #[gpui::test]
 fn the_right_edge_widens_the_section(cx: &mut TestAppContext) {

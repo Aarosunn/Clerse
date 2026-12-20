@@ -84,7 +84,7 @@ pub fn suggest_geom(
     let list_h = if visible == 0 {
         0.
     } else {
-        visible as f32 * row_h + (visible - 1) as f32 * SUGGEST_ROW_GAP
+        (visible as f32 * row_h + (visible - 1) as f32 * SUGGEST_ROW_GAP).min(SUGGEST_LIST_MAX_H)
     };
     let (pt, _, pb, _) = SUGGEST_PAD;
     let h = pt + list_h + pb;

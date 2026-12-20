@@ -688,13 +688,14 @@ im = Image.open(sys.argv[1]).convert("RGB")
 # Scan below chat 1 for the top border of chat 2's folder tab
 bg = im.getpixel((150, 520))
 lit = lambda x, y: sum(abs(a - b) for a, b in zip(im.getpixel((x, y)), bg)) > 35
-# the tab's top border is the first row below chat 1 with a run of 30 lit pixels in a row
+# the tab's top border is the first row below chat 1 with a run of 30 lit pixels in a row: the run starts at
+# the tab's left edge, and the title (dot and name) is drawn from 11 px in, so grab 30 px in from the edge
 for y in range(420, 700):
     run = 0
     for x in range(300, 1300):
         run = run + 1 if lit(x, y) else 0
         if run >= 30:
-            print(x - 20, y + 10)
+            print(x + 1, y + 10)
             sys.exit(0)
 print(660, 515)
 PY

@@ -911,8 +911,8 @@ mod tests {
         for _ in 0..6 {
             m.key("down", "/", &rows);
         }
-        // Row 6 of rows 27 px tall with 1 px gaps: one row's pitch down.
-        assert_eq!(m.scroll, 28.);
+        // Row 6 of rows 29 px tall with 1 px gaps in a 168 px viewport: its foot, 209, less 168.
+        assert_eq!(m.scroll, 41.);
         let Some(SuggestView {
             body:
                 SuggestBody::Rows {
@@ -925,14 +925,14 @@ mod tests {
         else {
             panic!("{:?}", m.view())
         };
-        assert_eq!((cursor, scroll, drawn.len()), (6, 28., rows.len()));
+        assert_eq!((cursor, scroll, drawn.len()), (6, 41., rows.len()));
         assert_eq!(drawn[0].label.as_ref(), "/clear");
         assert!(drawn.last().unwrap().dimmed && !drawn[0].dimmed);
         m.key("down", "/", &rows);
         m.key("up", "/", &rows);
         m.key("up", "/", &rows);
         assert_eq!(
-            m.scroll, 56.,
+            m.scroll, 71.,
             "row 7 pulled it down; moving up inside the view keeps it"
         );
         m.update("/v", 2, &rows);

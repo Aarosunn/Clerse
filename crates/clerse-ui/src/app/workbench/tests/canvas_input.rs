@@ -414,6 +414,37 @@ fn the_pointer_lights_grid_dots_on_bare_canvas_only(cx: &mut TestAppContext) {
     assert!((before.0 - after.0).abs() < 0.01 && (before.1 - after.1).abs() < 0.01);
 }
 
+/// The same through a live workbench (a chat the daemon serves, its section drawn): a stroke on
+/// the bare canvas beside the section lights dots.
+#[gpui::test]
+fn the_pointer_lights_grid_dots_in_a_live_canvas(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let none = Modifiers::default();
+    wb.update(cx, |t, _| t.frozen_ms = Some(0.));
+    let a = point(px(100.), px(800.));
+    let seen = cx.update(|w, cx| wb.read(cx).stream_point(a, w));
+    assert!(seen.is_some(), "bare canvas at {a:?} lets the stream play");
+    cx.simulate_mouse_move(a, None, none);
+    cx.simulate_mouse_move(a + point(px(60.), px(-200.)), None, none);
+    wb.update(cx, |t, _| {
+        t.frozen_ms = Some(Duration::from_millis(30).as_secs_f64() * 1e3)
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let lit = wb.read_with(cx, |t, _| t.stream.lit(t.now_ms() / 1e3).len());
+    assert!(lit > 0, "dots are lit");
+    // ...and the frame hands them to the painter: its layer stands in the tree. (A clock in the
+    // wrong unit once made every dot older than its life there, and nothing was ever drawn.)
+    assert!(
+        cx.debug_bounds("dot-stream").is_some(),
+        "the lit dots are drawn"
+    );
+}
+
 #[gpui::test]
 fn bottom_bar_and_minimap_clicks(cx: &mut TestAppContext) {
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
