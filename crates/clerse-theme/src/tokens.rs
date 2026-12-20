@@ -739,6 +739,8 @@ pub const MARK_DOT_LEFT: f32 = 4.;
 /// (`.cm-sl .sn.cur`: `color-mix(in srgb, accent 22%, transparent)`; .22 * 255 = 56 -> 0x38).
 pub const SHEET_NAV_CURRENT_A: u32 = 0x8A4A3B38;
 /// The dim under a keys sheet (`.cm-keys-wrap`: rgba(12,12,11,.35); .35 * 255 = 89 -> 0x59).
+/// How far the canvas's keys sheet host stands off the window's bottom edge.
+pub const KEYS_CANVAS_BOTTOM: f32 = 34.;
 pub const KEYS_SCRIM_A: u32 = 0x0F0B0A59;
 /// The keys sheet's drop shadow (`0 16px 40px -8px rgba(0,0,0,.55)`; .55 * 255 = 140 -> 0x8C).
 pub const KEYS_SHADOW_A: u32 = 0x0000008C;
@@ -930,6 +932,10 @@ pub const SUGGEST_TEXT: u32 = 0xCCC6BE;
 /// fill the list's `max-height: 168px`), the gap between rows, how many rows show before it
 /// scrolls, a row's corner radius and padding (`.cpop button`: 6 px, `5px 9px` in the list).
 pub const SUGGEST_RIGHT: f32 = 34.;
+/// The composer's `+` menu (page `#pop-plus`): its width, and how far it stands left of and
+/// above the `+` button's corner.
+pub const ATTACH_MENU_W: f32 = 213.;
+pub const ATTACH_MENU_NUDGE: (f32, f32) = (-10., 6.);
 pub const SUGGEST_MIN_W: f32 = 300.;
 pub const SUGGEST_KEEP_LEFT: f32 = 110.;
 pub const SUGGEST_RADIUS: f32 = 12.;

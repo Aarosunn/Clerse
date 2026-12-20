@@ -1,12 +1,12 @@
 use crate::{
-    ActiveTooltip, AnyView, App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId,
+    ActiveTooltip, AnyView, App, Bounds, DispatchPhase, Element, ElementId, Font, GlobalElementId,
     HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Size, TextOverflow,
     TextRun, TextStyle, TooltipId, WhiteSpace, Window, WrappedLine, WrappedLineLayout,
-    register_tooltip_mouse_handlers, set_tooltip_on_window,
+    px, register_tooltip_mouse_handlers, set_tooltip_on_window,
 };
 use anyhow::Context as _;
-use smallvec::SmallVec;
+use smallvec::{SmallVec, smallvec};
 use std::{
     cell::{Cell, RefCell},
     mem,
@@ -46,10 +46,10 @@ impl Element for &'static str {
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         text_layout: &mut Self::RequestLayoutState,
-        _window: &mut Window,
-        _cx: &mut App,
+        window: &mut Window,
+        cx: &mut App,
     ) {
-        text_layout.prepaint(bounds, self)
+        text_layout.prepaint(bounds, self, window, cx)
     }
 
     fn paint(
@@ -112,10 +112,10 @@ impl Element for SharedString {
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         text_layout: &mut Self::RequestLayoutState,
-        _window: &mut Window,
-        _cx: &mut App,
+        window: &mut Window,
+        cx: &mut App,
     ) {
-        text_layout.prepaint(bounds, self.as_ref())
+        text_layout.prepaint(bounds, self.as_ref(), window, cx)
     }
 
     fn paint(
@@ -279,10 +279,10 @@ impl Element for StyledText {
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         _: &mut Self::RequestLayoutState,
-        _window: &mut Window,
-        _cx: &mut App,
+        window: &mut Window,
+        cx: &mut App,
     ) {
-        self.layout.prepaint(bounds, &self.text)
+        self.layout.prepaint(bounds, &self.text, window, cx)
     }
 
     fn paint(
@@ -318,6 +318,40 @@ struct TextLayoutInner {
     wrap_width: Option<Pixels>,
     size: Option<Size<Pixels>>,
     bounds: Option<Bounds<Pixels>>,
+    cut: Option<Cut>,
+}
+
+/// What a `text_ellipsis` text that does not wrap needs to be cut again once its box is known.
+struct Cut {
+    text: SharedString,
+    runs: Vec<TextRun>,
+    suffix: SharedString,
+    font: Font,
+    font_size: Pixels,
+}
+
+impl Cut {
+    /// The line as it fits `width`: whole, or cut and ended by the suffix.
+    fn fit(&self, width: Pixels, window: &mut Window, cx: &App) -> Option<WrappedLine> {
+        let shape = |text, runs: &[TextRun], window: &mut Window| {
+            window
+                .text_system()
+                .shape_text(text, self.font_size, runs, None, None)
+                .log_err()
+                .and_then(|lines| lines.into_iter().next())
+        };
+        let whole = shape(self.text.clone(), &self.runs, window)?;
+        // Half a pixel of slack: the box is the shaped width rounded to device pixels.
+        if whole.size(px(0.)).width <= width + px(0.5) {
+            return Some(whole);
+        }
+        let mut runs = self.runs.clone();
+        let text = cx
+            .text_system()
+            .line_wrapper(self.font.clone(), self.font_size)
+            .truncate_line(self.text.clone(), width, &self.suffix, &mut runs);
+        shape(text, &runs, window)
+    }
 }
 
 impl TextLayout {
@@ -377,6 +411,19 @@ impl TextLayout {
                     return text_layout.size.unwrap();
                 }
 
+                let cut = text_style
+                    .text_overflow
+                    .as_ref()
+                    .filter(|_| text_style.white_space == WhiteSpace::Nowrap)
+                    .map(|TextOverflow::Truncate(suffix)| Cut {
+                        text: text.clone(),
+                        runs: runs.clone(),
+                        suffix: suffix.clone(),
+                        font: text_style.font(),
+                        font_size,
+                    });
+                // `truncate_line` cuts the runs to the text it returns.
+                let mut runs = runs.clone();
                 let mut line_wrapper = cx.text_system().line_wrapper(text_style.font(), font_size);
                 let text = if let Some(truncate_width) = truncate_width {
                     line_wrapper.truncate_line(
@@ -408,6 +455,7 @@ impl TextLayout {
                         wrap_width,
                         size: Some(Size::default()),
                         bounds: None,
+                        cut: None,
                     });
                     return Size::default();
                 };
@@ -426,6 +474,7 @@ impl TextLayout {
                     wrap_width,
                     size: Some(size),
                     bounds: None,
+                    cut,
                 });
 
                 size
@@ -433,13 +482,19 @@ impl TextLayout {
         })
     }
 
-    fn prepaint(&self, bounds: Bounds<Pixels>, text: &str) {
+    fn prepaint(&self, bounds: Bounds<Pixels>, text: &str, window: &mut Window, cx: &App) {
         let mut element_state = self.0.borrow_mut();
         let element_state = element_state
             .as_mut()
             .with_context(|| format!("measurement has not been performed on {text}"))
             .unwrap();
         element_state.bounds = Some(bounds);
+        if let Some(cut) = &element_state.cut
+            && let Some(line) = cut.fit(bounds.size.width, window, cx)
+        {
+            element_state.len = line.len();
+            element_state.lines = smallvec![line];
+        }
     }
 
     fn paint(&self, text: &str, window: &mut Window, cx: &mut App) {

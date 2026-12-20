@@ -6,7 +6,7 @@ use crate::motion;
 use gpui::{
     AnyElement, App, Bounds, Div, HighlightStyle, InteractiveElement, IntoElement, ParentElement,
     Pixels, Point, RenderOnce, SharedString, StatefulInteractiveElement, Styled, StyledText,
-    Window, div, prelude::FluentBuilder,
+    Window, anchored, deferred, div, prelude::FluentBuilder,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -677,12 +677,15 @@ impl RenderOnce for Composer {
         let (plus, meter, model) = match self.menu {
             Some((at, rows, cursor)) => {
                 let pop = |anchor: AnyElement, id: &'static str| {
-                    // The attach rows carry a "not available yet" hint: wider.
+                    // The attach rows carry a hint on the right: a little wider.
                     let w = match at {
-                        ComposerMenu::Attach => 230.,
+                        ComposerMenu::Attach => ATTACH_MENU_W,
                         ComposerMenu::Context | ComposerMenu::Model => 200.,
                     };
                     let mut p = popover(id, anchor, rows.clone(), cursor).width(w);
+                    if at == ComposerMenu::Attach {
+                        p = p.nudge(ATTACH_MENU_NUDGE.0, ATTACH_MENU_NUDGE.1);
+                    }
                     if at == ComposerMenu::Model {
                         // Models and Effort, then the levels beside them.
                         p = p.columns(rows.len() - 5).width(186.);
@@ -810,11 +813,15 @@ impl RenderOnce for Composer {
                         popup
                     }))
                     // Last, so it draws over what is under the box's top edge.
-                    .children(
-                        self.suggest.map(|(list, at)| {
-                            div().absolute().left(u(at.x)).top(u(at.y)).child(list)
-                        }),
-                    ),
+                    .children(self.suggest.map(|(list, at)| {
+                        // Deferred: the window body clips its content, and the list stands
+                        // taller than the empty chat's box leaves room for.
+                        div()
+                            .absolute()
+                            .left(u(at.x))
+                            .top(u(at.y))
+                            .child(deferred(anchored().snap_to_window().child(list)))
+                    })),
             )
             .into_any_element()
     }

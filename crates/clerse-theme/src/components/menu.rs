@@ -400,6 +400,7 @@ pub fn keys_sheet(panel: impl IntoElement) -> Div {
         .flex()
         .items_end()
         .justify_center()
+        .px(u(24.))
         .pb(u(20.))
         .bg(color_a(KEYS_SCRIM_A))
         .child(panel)
@@ -471,10 +472,12 @@ pub fn keys_panel_in(
                     .children(rows.chunks(grid.rows).map(col)),
             )
     };
+    // As wide as its host less the host's side padding (`width: min(700px, 100% - 48px)`):
+    // margins beside a full width would push it out of a narrow window.
     div()
         .w_full()
         .max_w(u(700.))
-        .mx(u(24.))
+        .min_w_0()
         .p(u(24.))
         .flex()
         .flex_col()

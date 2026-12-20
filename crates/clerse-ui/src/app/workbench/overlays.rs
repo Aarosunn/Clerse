@@ -291,9 +291,23 @@ impl Workbench {
     /// closes it, as `?` and Esc do.
     pub(crate) fn help_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
         let me = cx.entity().downgrade();
-        crate::hub::view::keys_sheet_element(&canvas_keys(), ui::KeysGrid::CANVAS, move |_, cx| {
-            me.update(cx, |t, cx| t.close_help(cx)).ok();
-        })
+        let sheet = crate::hub::view::keys_sheet_element(
+            &canvas_keys(),
+            ui::KeysGrid::CANVAS,
+            move |_, cx| {
+                me.update(cx, |t, cx| t.close_help(cx)).ok();
+            },
+        );
+        // Its host ends over the bottom bar (`.cm-keyshost{bottom:34px}`): the sheet and its
+        // dim stand on that line.
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .bottom(u(KEYS_CANVAS_BOTTOM))
+            .child(sheet)
+            .into_any_element()
     }
 
     /// Hide the keys sheet.

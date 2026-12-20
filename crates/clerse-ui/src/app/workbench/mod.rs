@@ -14,7 +14,7 @@ use clerse_theme::{
     components::{self as ui, BarAction},
     mark::{self, mark},
     motion,
-    tokens::{CANVAS, TEXT_HINT, TYPE_LABEL, color, u},
+    tokens::{CANVAS, KEYS_CANVAS_BOTTOM, TEXT_HINT, TYPE_LABEL, color, u},
 };
 use gpui::{
     AnyElement, App, Context, CursorStyle, Entity, FocusHandle, Focusable, IntoElement,

@@ -36,13 +36,14 @@ use gpui::{
 };
 use std::{rc::Rc, time::Instant};
 
-/// A row's height (design px); the panel's height follows from it.
-const ROW_H: f32 = 30.;
+/// A row's height (design px); the panel's height follows from it. Page `.cpop button`: 13 px
+/// text with 7 px above and below, rows touching.
+const ROW_H: f32 = 33.7;
 
-/// The full height of a panel with `n` rows: rows, 1 px gaps, 5 px padding and 1 px border
-/// either side.
+/// The full height of a panel with `n` rows: rows, then 5 px padding and 1 px border either
+/// side.
 fn panel_h(n: usize) -> f32 {
-    n as f32 * ROW_H + n.saturating_sub(1) as f32 + 12.
+    n as f32 * ROW_H + 12.
 }
 
 /// The width of the right column of a two-column popover (design px).
@@ -147,6 +148,7 @@ pub struct Popover {
     open: bool,
     below: bool,
     width: f32,
+    nudge: (f32, f32),
     columns: Option<usize>,
     on_pick: Option<PickFn>,
     on_dismiss: Option<DismissFn>,
@@ -166,6 +168,7 @@ pub fn popover(
         open: true,
         below: false,
         width: 200.,
+        nudge: (0., 0.),
         columns: None,
         on_pick: None,
         on_dismiss: None,
@@ -183,6 +186,12 @@ impl Popover {
     }
     pub fn width(mut self, design_px: f32) -> Self {
         self.width = design_px;
+        self
+    }
+    /// Moves a panel that opens upward off its anchor's top-left corner: `dx` to the right,
+    /// `dy` up (design px).
+    pub fn nudge(mut self, dx: f32, dy: f32) -> Self {
+        self.nudge = (dx, dy);
         self
     }
     pub fn columns(mut self, left: usize) -> Self {
@@ -345,7 +354,7 @@ impl RenderOnce for Popover {
             None => {
                 let n = rows.len();
                 (
-                    panel.child(column(self.width, 5., 1.).children(rows)),
+                    panel.child(column(self.width, 5., 0.).children(rows)),
                     panel_h(n),
                 )
             }
@@ -423,10 +432,13 @@ impl RenderOnce for Popover {
         } else {
             0.
         };
-        let marker = div()
-            .absolute()
-            .left_0()
-            .map(|d| if below { d.top_full() } else { d.top(u(-gap)) });
+        let marker = div().absolute().left_0().map(|d| {
+            if below {
+                d.top_full()
+            } else {
+                d.left(u(self.nudge.0)).top(u(-gap - self.nudge.1))
+            }
+        });
         wrap.children(backdrop).child(marker.child(
             deferred(anchored().anchor(corner).snap_to_window().child(panel)).with_priority(2),
         ))
@@ -447,9 +459,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_panel_is_as_tall_as_its_rows_gaps_padding_and_border() {
-        assert_eq!(panel_h(1), 42.);
-        assert_eq!(panel_h(3), 3. * 30. + 2. + 12.);
+    fn a_panel_is_as_tall_as_its_rows_padding_and_border() {
+        assert_eq!(panel_h(1), ROW_H + 12.);
+        assert_eq!(panel_h(3), 3. * ROW_H + 12.);
         assert_eq!(panel_h(0), 12.);
     }
 }

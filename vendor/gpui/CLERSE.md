@@ -12,7 +12,11 @@ Copy of the crates.io release `gpui 0.2.2` (Apache-2.0, see LICENSE-APACHE) used
   `PinchEvent`s for the window under the pointer.
 - `src/taffy.rs`: two float literals typed `f32` (rustc's `float_literal_f32_fallback` warning, which
   a path dependency no longer has capped).
+- `src/elements/text.rs`: no-wrap `text_ellipsis` text is cut at prepaint, against its box's final
+  width. In 0.2.2 it kept the layout of the first, unconstrained measure, so in a flex row it was
+  clipped without the "…" (cutting inside the measure instead leaves whatever the last sizing probe
+  asked for). Drop with a release that ellipsizes in flex rows.
 
-Why: gpui 0.2.2 ignores Wayland pointer gestures, so a two-finger touchpad pinch reached the
+Why (pinch): gpui 0.2.2 ignores Wayland pointer gestures, so a two-finger touchpad pinch reached the
 app as nothing (Hyprland does not turn pinches into ctrl + wheel). Drop the patch once a gpui
 release delivers pinch on Wayland.

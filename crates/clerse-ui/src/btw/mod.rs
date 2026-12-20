@@ -666,7 +666,8 @@ impl Workbench {
             (None, _) => {
                 body = body.child(
                     div()
-                        .min_h(u(3. * 21. + 16.))
+                        // Page `.cside-in`: three 21 px lines in 11 px of padding.
+                        .min_h(u(3. * 21. + 22.))
                         .max_h(u(180.))
                         .px(u(13.))
                         .py(u(11.))
@@ -775,8 +776,11 @@ fn place(
         .min_h_0()
         .w_full()
         .gap(u(10.))
-        .py(u(14.))
-        .px(u(16.))
+        // Page `.cside`: 14 px and 16 px of padding inside a 2 px hairline (none on the right,
+        // where it meets the chat).
+        .py(u(16.))
+        .pl(u(18.))
+        .pr(u(16.))
         .children(parts);
     let shell = div()
         .debug_selector(|| "btw-panel".into())
