@@ -663,12 +663,12 @@ fn canvas_l3b() -> Scene {
                 options: vec![
                     PermOption {
                         key: "y".into(),
-                        label: "Allow once".into(),
+                        label: "allow once".into(),
                         primary: true,
                     },
                     PermOption {
                         key: "r".into(),
-                        label: "Deny and tell Claude why".into(),
+                        label: "deny and tell Claude why".into(),
                         primary: false,
                     },
                 ],

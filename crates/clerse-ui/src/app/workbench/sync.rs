@@ -576,6 +576,7 @@ impl Workbench {
             });
         }
         self.move_draft(composer_win, cx);
+        self.input_win = composer_win;
         cx.notify();
     }
 }

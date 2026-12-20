@@ -680,6 +680,13 @@ pub struct PermissionCard {
     pub preview_more: usize,
 }
 
+impl PermissionCard {
+    /// Claude asks a question (its answers are keyed 1, 2, ...), not for a tool's permission.
+    pub fn is_question(&self) -> bool {
+        self.options.first().is_some_and(|o| o.key == "1")
+    }
+}
+
 /// One choice on a permission card.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PermOption {

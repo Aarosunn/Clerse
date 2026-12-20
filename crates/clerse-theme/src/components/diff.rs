@@ -89,26 +89,55 @@ pub fn diff_block(before: Vec<DiffLine>, after: Vec<DiffLine>) -> Div {
         .child(diff_column("after", after))
 }
 
-/// A few diff lines inside a permission card (what the edit would change); `more` lines were
-/// left out.
+/// A few diff lines inside a permission card (UX page `.tperm-diff`): a dark well, no outline,
+/// each line a 22 px sign column (`+` green, `−` red, tinted rows) and its text in 12 px mono;
+/// `more` lines were left out ("… N more lines").
 pub fn diff_preview(rows: Vec<DiffLine>, more: usize) -> Div {
+    let row = |l: DiffLine| {
+        let (sign, ink, bg) = match l.kind {
+            DiffKind::Added => ("+", PERM_DIFF_ADD, Some(PERM_DIFF_ADD_BG)),
+            DiffKind::Removed => ("\u{2212}", PERM_DIFF_DEL, Some(PERM_DIFF_DEL_BG)),
+            DiffKind::Context => ("", TEXT_FAINT, None),
+            DiffKind::Gap => ("", DIFF_GAP_INK, Some(DIFF_GAP_BG)),
+        };
+        let r = div()
+            .w_full()
+            .flex()
+            .line_height(gpui::relative(1.55))
+            .child(
+                mono(TYPE_PERM_DIFF, ink)
+                    .flex_none()
+                    .w(u(22.))
+                    .flex()
+                    .justify_center()
+                    .child(sign),
+            )
+            .child(
+                mono(TYPE_PERM_DIFF, PERM_CARD_TEXT)
+                    .flex_1()
+                    .min_w_0()
+                    .child(SharedString::from(l.text.replace(' ', "\u{a0}"))),
+            );
+        match bg {
+            Some(b) => r.bg(color(b)),
+            None => r,
+        }
+    };
     div()
         .w_full()
         .flex()
         .flex_col()
-        .py(u(4.))
+        .mt(u(2.))
+        .mb(u(8.))
+        .py(u(6.))
         .rounded(u(8.))
-        .bg(color(WINDOW))
-        .border_1()
-        .border_color(color(KEYCAP_BORDER))
+        .bg(color(PERM_DIFF_BG))
         .overflow_hidden()
-        .children(rows.into_iter().map(|l| diff_line_row(l, 8., 18., 10.)))
+        .children(rows.into_iter().map(row))
         .children((more > 0).then(|| {
-            mono(TYPE_MONO_DIFF, TEXT_FAINT)
-                .h(u(20.))
-                .pl(u(8. + 18. + 10.))
-                .flex()
-                .items_center()
+            mono(TYPE_PERM_MORE, PERM_DIFF_MORE)
+                .pt(u(3.))
+                .px(u(22.))
                 .child(SharedString::from(format!("\u{2026} {more} more lines")))
         }))
 }

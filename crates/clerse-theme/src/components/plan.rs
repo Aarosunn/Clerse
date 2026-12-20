@@ -3,8 +3,8 @@
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
-    AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
+    AnyElement, Div, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder,
 };
 
 /// How a step of Claude's task list stands.
@@ -13,143 +13,6 @@ pub enum PlanMark {
     Todo,
     Doing,
     Done,
-}
-
-/// Like [`plan_card`], with optional "Pin to View" and "Dismiss" footer actions (artifact `.cp-foot`).
-pub fn plan_card_with(
-    size: f32,
-    steps: Vec<(String, PlanMark)>,
-    key: usize,
-    pin: Option<PlanDismiss>,
-    dismiss: Option<PlanDismiss>,
-) -> Div {
-    let done = steps.iter().filter(|s| s.1 == PlanMark::Done).count();
-    let doing = steps.iter().any(|s| s.1 == PlanMark::Doing);
-    let total = steps.len();
-    let status_note = if total > 0 && done == total {
-        Some("All done")
-    } else if total > 0 && !doing {
-        Some("Paused \u{b7} picks up next turn")
-    } else {
-        None
-    };
-    let glyph = size * 0.95;
-    let head =
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(u(8.))
-                    .child(text_w(size, TEXT_PROSE, WEIGHT_MEDIUM).child("Plan"))
-                    .children(status_note.map(|s| text(size * 0.88, TEXT_HINT).child(s))),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(u(size * 0.4))
-                    .child(div().flex_none().size(u(size * 0.95)).child(
-                        crate::shapes::progress_ring(
-                            done as f32 / total.max(1) as f32,
-                            color(KEYCAP_BORDER),
-                            color(TOOL_OK),
-                        ),
-                    ))
-                    .child(
-                        mono(size * 0.92, TEXT_HINT)
-                            .child(SharedString::from(format!("{done}/{total}"))),
-                    ),
-            );
-    let rows = steps.into_iter().enumerate().map(|(i, (t, m))| {
-        let mark: AnyElement = match m {
-            PlanMark::Done => icon(Icon::Check, u(glyph), color(TOOL_OK)).into_any_element(),
-            PlanMark::Doing => crate::motion::pulse(
-                icon(Icon::LoaderCircle, u(glyph), color(ACCENT_TEXT)),
-                ("plan-spin", key.wrapping_add(i)),
-                750,
-                |i, t| i.with_transformation(gpui::Transformation::rotate(gpui::percentage(t))),
-            ),
-            PlanMark::Todo => div().size(u(glyph)).into_any_element(),
-        };
-        let c = match m {
-            PlanMark::Done => TEXT_HINT,
-            PlanMark::Doing => TEXT,
-            PlanMark::Todo => TEXT_PROSE,
-        };
-        let body = text(size, c)
-            .flex_1()
-            .min_w_0()
-            .child(SharedString::from(t));
-        let body = if m == PlanMark::Done {
-            body.line_through()
-        } else {
-            body
-        };
-        div()
-            .flex()
-            .items_start()
-            .gap(u(size * 0.7))
-            .py(u(size * 0.15))
-            .child(
-                mono(size * 0.92, TEXT_HINT)
-                    .flex_none()
-                    .w(u(size * 1.4))
-                    .child(SharedString::from(format!("{}", i + 1))),
-            )
-            .child(body)
-            .child(div().flex_none().w(u(size * 1.1)).child(mark))
-    });
-    let foot = (pin.is_some() || dismiss.is_some()).then(|| {
-        div()
-            .flex()
-            .items_center()
-            .gap(u(6.))
-            .pt(u(4.))
-            .children(pin.map(|f| {
-                div()
-                    .id(("plan-pin", key))
-                    .debug_selector(|| "plan-pin".to_string())
-                    .cursor_pointer()
-                    .px(u(9.))
-                    .py(u(4.))
-                    .rounded(u(7.))
-                    .bg(color(PILL))
-                    .hover(|s| s.bg(color(ATTACH_OPEN)))
-                    .child(text_w(TYPE_META, TEXT_PROSE, WEIGHT_MEDIUM).child("Pin to View"))
-                    .on_click(move |_, w, cx| f(w, cx))
-            }))
-            .children(dismiss.map(|f| {
-                div()
-                    .id(("plan-dismiss", key))
-                    .debug_selector(|| "plan-dismiss".to_string())
-                    .ml_auto()
-                    .cursor_pointer()
-                    .px(u(9.))
-                    .py(u(4.))
-                    .rounded(u(7.))
-                    .hover(|s| s.bg(color(ATTACH_OPEN)))
-                    .child(text_w(TYPE_META, TEXT_PLACEHOLDER, WEIGHT_MEDIUM).child("Dismiss"))
-                    .on_click(move |_, w, cx| f(w, cx))
-            }))
-    });
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(u(size * 0.4))
-        .px(u(size))
-        .py(u(size * 0.7))
-        .rounded(u(10.))
-        .bg(color(RAISED_CARD))
-        .border_1()
-        .border_color(color(KEYCAP_BORDER))
-        .child(head)
-        .children(rows)
-        .children(foot)
 }
 
 /// The status mark at the left of a progress list row (artifact `.cp-st`): a 9 px circle for
@@ -282,77 +145,174 @@ pub fn progress_list(
         .child(input_box)
 }
 
-/// The quiet "Progress · 2/5" line that stands for a dismissed or pinned plan card. It is the
-/// whole click target (artifact `.tplan`).
-/// The plan pill dropping in (UX page `cpIn`).
+/// The plan card dropping in (UX page `cpIn`).
 const PLAN_PILL_IN_MS: u64 = 300;
 const PLAN_PILL_DROP: f32 = 6.;
 
-/// Floating top-right expandable progress pill inside a chat body (UX `.plan-pill`, M41/M42).
-pub fn plan_pill(
-    id: impl Into<ElementId>,
-    done: usize,
-    total: usize,
-    current: &str,
-    open: bool,
-    on_toggle: impl Fn(&mut Window, &mut App) + 'static,
-) -> gpui::AnyElement {
+/// What the floating plan card shows and does (UX page `.cprog`).
+pub struct PlanFloat {
+    pub steps: Vec<(String, PlanMark)>,
+    pub open: bool,
+    /// Its head: fold or unfold the list.
+    pub on_toggle: PlanDismiss,
+    pub on_pin: PlanDismiss,
+    pub on_dismiss: PlanDismiss,
+}
+
+/// Claude's task list floating at the top right of a chat (UX page `.cprog`): one card, at most
+/// 300 px wide, radius 12, shadowed. Its head is a 14 px ring, "2/5" and the step at work (or
+/// "All done" in green, or "Paused · picks up next turn"), and a chevron; a click unfolds the
+/// steps (mark on the left, 13 px text) and the Pin to View / Dismiss row under them.
+pub fn plan_float(id: impl Into<ElementId>, p: PlanFloat) -> AnyElement {
     let id: ElementId = id.into();
     let entry = (id.clone(), "in");
-    let frac = if total > 0 {
-        done as f32 / total as f32
-    } else {
-        0.
+    let total = p.steps.len();
+    let done = p.steps.iter().filter(|s| s.1 == PlanMark::Done).count();
+    let all = total > 0 && done == total;
+    let current = match p.steps.iter().find(|s| s.1 == PlanMark::Doing) {
+        Some(s) => s.0.clone(),
+        None if all => "All done".into(),
+        None => "Paused \u{b7} picks up next turn".into(),
     };
-    div()
-        .id(id)
+    let frac = done as f32 / total.max(1) as f32;
+    let toggle = p.on_toggle.clone();
+    let head = div()
+        .id((id.clone(), "head"))
         .debug_selector(|| "plan-pill".to_string())
+        .w_full()
         .flex()
         .items_center()
         .gap(u(8.))
         .px(u(10.))
-        .py(u(5.))
-        .rounded(u(8.))
-        .bg(color(RAISED_CARD))
-        .border_1()
-        .border_color(color(WINDOW_HAIRLINE))
+        .py(u(7.))
         .cursor_pointer()
-        .hover(|s| s.bg(color(WINDOW_RAISED)))
-        .on_click(move |_, w, cx| on_toggle(w, cx))
+        .on_click(move |_, w, cx| toggle(w, cx))
         .child(
             div()
                 .flex_none()
-                .size(u(12.))
+                .size(u(14.))
                 .child(crate::shapes::progress_ring(
                     frac,
-                    color(KEYCAP_BORDER),
-                    color(TOOL_OK),
+                    color(PLAN_RING_TRACK),
+                    color(PLAN_DONE),
                 )),
         )
         .child(
-            mono(TYPE_META, TEXT)
+            mono(12., TEXT)
+                .flex_none()
                 .font_weight(WEIGHT_MEDIUM)
-                .whitespace_nowrap()
                 .child(SharedString::from(format!("{done}/{total}"))),
         )
-        .when(!current.is_empty(), |d| {
-            d.child(
-                text(TYPE_META, TEXT_SECONDARY)
-                    .max_w(u(190.))
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .child(SharedString::from(current.to_string())),
+        .child(
+            text(TYPE_PLAN_HEAD, if all { PLAN_DONE } else { PLAN_NOTE_LEAD })
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(SharedString::from(current)),
+        )
+        .child({
+            let chev = icon(Icon::ChevronDown, u(11.), color(PLAN_MUTED));
+            if p.open {
+                chev.with_transformation(gpui::Transformation::rotate(gpui::percentage(0.5)))
+            } else {
+                chev
+            }
+        });
+    let body = p.open.then(|| {
+        let rows = p.steps.into_iter().enumerate().map(|(i, (t, m))| {
+            let c = match m {
+                PlanMark::Done => PLAN_MUTED,
+                PlanMark::Doing => TEXT,
+                PlanMark::Todo => PLAN_NOTE_LEAD,
+            };
+            let t = text(TYPE_PLAN_STEP, c)
+                .flex_1()
+                .min_w_0()
+                .line_height(gpui::relative(1.4))
+                .whitespace_normal()
+                .child(SharedString::from(t));
+            div()
+                .flex()
+                .items_start()
+                .gap(u(9.))
+                .py(u(4.))
+                .child(progress_mark(m, i))
+                .child(if m == PlanMark::Done {
+                    t.line_through()
+                } else {
+                    t
+                })
+        });
+        let (pin, x) = (p.on_pin.clone(), p.on_dismiss.clone());
+        div()
+            .child(div().pt(u(2.)).pb(u(4.)).px(u(12.)).children(rows))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(u(6.))
+                    .pt(u(4.))
+                    .px(u(10.))
+                    .pb(u(10.))
+                    .child(
+                        div()
+                            .id(("plan-pin", 0usize))
+                            .debug_selector(|| "plan-pin".to_string())
+                            .group("plan-pin")
+                            .cursor_pointer()
+                            .px(u(9.))
+                            .py(u(4.))
+                            .rounded(u(7.))
+                            .bg(color(PLAN_BUTTON))
+                            .hover(|s| s.bg(color(PLAN_BUTTON_HOVER)))
+                            .child(
+                                text_w(12., PLAN_NOTE_LEAD, WEIGHT_MEDIUM)
+                                    .group_hover("plan-pin", |s| s.text_color(color(TEXT)))
+                                    .child("Pin to View"),
+                            )
+                            .on_click(move |_, w, cx| pin(w, cx)),
+                    )
+                    .child(
+                        div()
+                            .id(("plan-dismiss", 0usize))
+                            .debug_selector(|| "plan-dismiss".to_string())
+                            .group("plan-dismiss")
+                            .ml_auto()
+                            .cursor_pointer()
+                            .px(u(9.))
+                            .py(u(4.))
+                            .rounded(u(7.))
+                            .hover(|s| s.bg(color(PLAN_BUTTON_HOVER)))
+                            .child(
+                                text_w(12., PLAN_MUTED, WEIGHT_MEDIUM)
+                                    .group_hover("plan-dismiss", |s| s.text_color(color(TEXT)))
+                                    .child("Dismiss"),
+                            )
+                            .on_click(move |_, w, cx| x(w, cx)),
+                    ),
             )
-        })
-        .child(if open {
-            icon(Icon::ChevronDown, u(12.), color(TEXT_HINT))
-                .with_transformation(gpui::Transformation::rotate(gpui::percentage(0.5)))
-        } else {
-            icon(Icon::ChevronDown, u(12.), color(TEXT_HINT))
-        })
+    });
+    div()
+        .id(id)
         .relative()
-        // It drops in when the plan's line first stands (UX `cpIn`).
+        .w_full()
+        .max_w(u(PLAN_FLOAT_W))
+        .flex()
+        .flex_col()
+        .rounded(u(12.))
+        .bg(color_a(PLAN_FLOAT_BG))
+        .border_1()
+        .border_color(color(PLAN_FLOAT_LINE))
+        .shadow(vec![gpui::BoxShadow {
+            color: color_a(PLAN_FLOAT_SHADOW),
+            offset: gpui::point(gpui::px(0.), gpui::px(8.)),
+            blur_radius: gpui::px(22.),
+            spread_radius: gpui::px(0.),
+        }])
+        .occlude()
+        .child(head)
+        .children(body)
+        // It drops in when the plan first stands (UX page `cpIn`).
         .map(|d| {
             crate::motion::animate_eased(
                 d,
@@ -364,21 +324,30 @@ pub fn plan_pill(
         })
 }
 
+/// The quiet Progress line a plan change leaves in the chat (UX page `.tplan`, `planNote`):
+/// a list mark, "Progress" in semibold and what changed, 12.5 px mono at 13 px `size`.
 pub fn plan_note(size: f32, done: usize, total: usize) -> Div {
+    let k = size / TOOL_ROW_TYPE;
+    let what = if done == 0 {
+        format!("\u{b7} {total} steps")
+    } else if done == total {
+        format!("\u{b7} finished, {done}/{total}")
+    } else {
+        format!("\u{b7} picked up at {done}/{total}")
+    };
     div()
         .flex()
         .items_center()
-        .gap(u(7.))
-        .px(u(size * 0.5))
-        .py(u(3.))
+        .gap(u(7. * k))
+        .mt(u(2. * k))
+        .mb(u(6. * k))
+        .py(u(3. * k))
         .rounded(u(5.))
+        .child(icon(Icon::List, u(12. * k), color(TEXT_PLACEHOLDER)))
         .child(
-            mono(size * 0.92, TEXT_PROSE)
-                .font_weight(WEIGHT_MEDIUM)
+            mono(12.5 * k, PLAN_NOTE_LEAD)
+                .font_weight(WEIGHT_SEMIBOLD)
                 .child("Progress"),
         )
-        .child(
-            mono(size * 0.92, TEXT_PLACEHOLDER)
-                .child(SharedString::from(format!("· {done}/{total}"))),
-        )
+        .child(mono(12.5 * k, TEXT_PLACEHOLDER).child(SharedString::from(what)))
 }

@@ -53,7 +53,29 @@ pub fn permission_card_with(
     permission_card_with_soon(title, command, time_left, false, buttons, preview)
 }
 
-/// Compact inline keycap + label button for a permission card (UX `.tperm-keys button`).
+/// A permission card's keycap (UX page `.tperm-keys kbd`, `.tq kbd`): 20 px, the primary
+/// option's orange, the others dark.
+fn perm_kbd(key: SharedString, primary: bool) -> Div {
+    let (bg, fg) = if primary {
+        (MODE_REQUEST, MODE_REQUEST_TEXT)
+    } else {
+        (WAIT_KBD, PERM_CARD_TEXT)
+    };
+    div()
+        .flex_none()
+        .min_w(u(20.))
+        .h(u(20.))
+        .px(u(4.))
+        .rounded(u(5.))
+        .bg(color(bg))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(mono(12., fg).font_weight(WEIGHT_SEMIBOLD).child(key))
+}
+
+/// Compact inline keycap + label button for a permission card (UX page `.tperm-keys button`):
+/// padded 3 8 3 3, the label 12.5 px; under the pointer a dark fill and cream text.
 pub fn perm_key_button(
     id: impl Into<ElementId>,
     key: impl Into<SharedString>,
@@ -61,54 +83,77 @@ pub fn perm_key_button(
     primary: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let (kbg, kfg) = if primary {
-        (ACCENT, WINDOW)
-    } else {
-        (PILL, TEXT)
-    };
     div()
         .id(id)
+        .group("perm-key")
         .flex_none()
         .flex()
         .items_center()
-        .gap(u(5.))
+        .gap(u(6.))
         .pl(u(3.))
-        .pr(u(7.))
+        .pr(u(8.))
         .py(u(3.))
         .rounded(u(7.))
         .cursor_pointer()
-        .hover(|s| s.bg(color(WINDOW)))
+        .hover(|s| s.bg(color(PERM_HOVER)))
         .on_click(on_click)
+        .child(perm_kbd(key.into(), primary))
         .child(
-            div()
-                .min_w(u(19.))
-                .h(u(19.))
-                .px(u(4.))
-                .rounded(u(5.))
-                .bg(color(kbg))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    mono(TYPE_META, kfg)
-                        .font_weight(WEIGHT_SEMIBOLD)
-                        .child(key.into()),
-                ),
-        )
-        .child(
-            text(TYPE_META, TEXT_SECONDARY)
+            text(TYPE_PERM_KEY, PERM_MUTED)
                 .whitespace_nowrap()
+                .group_hover("perm-key", |s| s.text_color(color(CREAM)))
                 .child(label.into()),
         )
 }
 
-/// Inline header row of a permission card (UX `.tperm-q`): `"Claude wants to run <cmd>"` + countdown.
+/// One answer of a question card (UX page `.tq .tq-opts button`): a row with its number key,
+/// padded 5 9 5 5, 13.5 px; under the pointer a dark fill and cream text.
+pub fn question_option(
+    id: impl Into<ElementId>,
+    key: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    primary: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .group("question-option")
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(u(9.))
+        .pl(u(5.))
+        .pr(u(9.))
+        .py(u(5.))
+        .rounded(u(7.))
+        .cursor_pointer()
+        .hover(|s| s.bg(color(PERM_HOVER)))
+        .on_click(on_click)
+        .child(perm_kbd(key.into(), primary))
+        .child(
+            text(TYPE_PERM, QUESTION_OPTION)
+                .min_w_0()
+                .group_hover("question-option", |s| s.text_color(color(CREAM)))
+                .child(label.into()),
+        )
+}
+
+/// The countdown at a card's head (UX page `.tperm-t`): red from 10 s on.
+fn perm_time(time_left: &str, soon: bool) -> Div {
+    mono(TYPE_META, if soon { WAIT_COUNTDOWN } else { PERM_MUTED })
+        .flex_none()
+        .whitespace_nowrap()
+        .child(SharedString::from(time_left.to_string()))
+}
+
+/// Inline header row of a permission card (UX page `.tperm-q`): "Claude wants to run <cmd>" and
+/// the countdown.
 fn perm_header(title: &str, command: &str, time_left: &str, soon: bool) -> Div {
     div()
         .flex()
         .items_center()
         .justify_between()
-        .gap(u(8.))
+        .gap(u(10.))
         .child(
             div()
                 .flex_1()
@@ -119,17 +164,17 @@ fn perm_header(title: &str, command: &str, time_left: &str, soon: bool) -> Div {
                 .gap_x(u(6.))
                 .gap_y(u(3.))
                 .child(
-                    text_w(TYPE_LABEL, TEXT, WEIGHT_MEDIUM)
+                    text(TYPE_PERM, PERM_CARD_TEXT)
                         .whitespace_nowrap()
                         .child(SharedString::from(title.to_string())),
                 )
                 .when(!command.is_empty(), |d| {
                     d.child(
-                        mono(TYPE_META, TEXT)
+                        mono(TYPE_PERM_CODE, CREAM)
                             .px(u(6.))
                             .py(u(2.))
                             .rounded(u(4.))
-                            .bg(color(WINDOW))
+                            .bg(color(PERM_CODE_BG))
                             .min_w_0()
                             .overflow_hidden()
                             .text_ellipsis()
@@ -138,13 +183,34 @@ fn perm_header(title: &str, command: &str, time_left: &str, soon: bool) -> Div {
                 }),
         )
         .when(!time_left.is_empty(), |d| {
-            d.child(
-                mono(TYPE_META, if soon { DANGER } else { TEXT_HINT })
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .child(SharedString::from(time_left.to_string())),
-            )
+            d.child(perm_time(time_left, soon))
         })
+}
+
+/// The card itself (UX page `.tperm`): warm dark red, set 19 px in under the tool line it
+/// stops, padded 11 13 with 9 px between its parts.
+fn perm_box() -> Div {
+    div()
+        .w_full()
+        .px(u(13.))
+        .py(u(11.))
+        .flex()
+        .flex_col()
+        .gap(u(9.))
+        .rounded(u(9.))
+        .bg(color(PERM_CARD_BG))
+        .border_1()
+        .border_color(color(PERM_CARD_LINE))
+}
+
+/// The room around a card: 6 px above, 4 below, 19 px in.
+fn perm_place(card: Div) -> Div {
+    div()
+        .w_full()
+        .mt(u(6.))
+        .mb(u(4.))
+        .pl(u(PERM_INDENT))
+        .child(card)
 }
 
 /// [`permission_card_with`] with an urgent flag that colours the countdown red (M34).
@@ -156,31 +222,34 @@ pub fn permission_card_with_soon(
     buttons: Vec<AnyElement>,
     preview: Option<AnyElement>,
 ) -> Div {
-    div()
-        .w_full()
-        .px(u(13.))
-        .py(u(11.))
-        .flex()
-        .flex_col()
-        .gap(u(9.))
-        .rounded(u(9.))
-        .bg(color(RAISED_CARD))
-        .border_1()
-        .border_color(color(KEYCAP_BORDER))
-        .child(perm_header(title, command, time_left, soon))
-        .children(preview)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .flex_wrap()
-                .gap_x(u(6.))
-                .gap_y(u(4.))
-                .children(buttons),
-        )
+    perm_place(
+        perm_box()
+            .child(perm_header(title, command, time_left, soon))
+            .children(preview)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_wrap()
+                    .gap_x(u(6.))
+                    .gap_y(u(4.))
+                    .children(buttons),
+            ),
+    )
 }
 
-/// [`permission_card_with_soon`] with the inline deny-reason box open instead of the option buttons (M36).
+/// Claude asks a question (UX page `.tperm.tq`): the question, then its answers stacked, each
+/// a [`question_option`] row 3 px apart. The app's requests time out, so the countdown stays.
+pub fn question_card(question: &str, time_left: &str, soon: bool, rows: Vec<AnyElement>) -> Div {
+    perm_place(
+        perm_box()
+            .child(perm_header(question, "", time_left, soon))
+            .child(div().flex().flex_col().gap(u(3.)).children(rows)),
+    )
+}
+
+/// [`permission_card_with_soon`] with the inline deny-reason box open instead of the option
+/// buttons (M36; UX page `.tperm-reply`).
 #[allow(clippy::too_many_arguments)]
 pub fn permission_card_reply(
     title: &str,
@@ -196,17 +265,16 @@ pub fn permission_card_reply(
         .debug_selector(|| "perm-reply-box".into())
         .flex()
         .flex_col()
-        .gap(u(8.))
+        .gap(u(6.))
         .child(
             div()
-                .px(u(11.))
+                .min_h(u(38.))
+                .px(u(10.))
                 .py(u(8.))
-                .rounded(u(8.))
-                .bg(color(WINDOW))
-                .border_1()
-                .border_color(color(ACCENT_OUTLINE))
+                .rounded(u(7.))
+                .bg(color(WAIT_REPLY_A))
                 .font_family(ui_font())
-                .text_size(u(TYPE_BODY))
+                .text_size(u(TYPE_PERM))
                 .text_color(color(TEXT))
                 .child(input),
         )
@@ -216,7 +284,7 @@ pub fn permission_card_reply(
                 .items_center()
                 .gap(u(8.))
                 .child(
-                    text(TYPE_KEYCAP, TEXT_HINT)
+                    mono(11., WAIT_CAPTION)
                         .flex_1()
                         .min_w_0()
                         .overflow_hidden()
@@ -224,26 +292,42 @@ pub fn permission_card_reply(
                         .child("Enter sends the reply and denies \u{b7} Esc backs out"),
                 )
                 .child(
-                    button("Back", ButtonKind::Secondary)
-                        .on_click("perm-reply-back", move |_, w, cx| on_back(w, cx)),
+                    perm_reply_button("Back", false)
+                        .id("perm-reply-back")
+                        .on_click(move |_, w, cx| on_back(w, cx)),
                 )
                 .child(
-                    button("Send and deny", ButtonKind::Warm)
-                        .on_click("perm-reply-send", move |_, w, cx| on_send(w, cx)),
+                    perm_reply_button("Send and deny", true)
+                        .id("perm-reply-send")
+                        .on_click(move |_, w, cx| on_send(w, cx)),
                 ),
         );
-    div()
-        .w_full()
-        .px(u(13.))
-        .py(u(11.))
-        .flex()
-        .flex_col()
-        .gap(u(9.))
-        .rounded(u(9.))
-        .bg(color(RAISED_CARD))
-        .border_1()
-        .border_color(color(KEYCAP_BORDER))
-        .child(perm_header(title, command, time_left, soon))
-        .children(preview)
-        .child(reply_box)
+    perm_place(
+        perm_box()
+            .child(perm_header(title, command, time_left, soon))
+            .children(preview)
+            .child(reply_box),
+    )
+}
+
+/// Back and Send of the deny-reason box (UX page `.tperm-ra button`, `.go`).
+fn perm_reply_button(label: &'static str, go: bool) -> Div {
+    let b = div()
+        .flex_none()
+        .px(u(10.))
+        .py(u(4.))
+        .rounded(u(6.))
+        .cursor_pointer();
+    if go {
+        b.bg(color(MODE_REQUEST))
+            .child(text_w(TYPE_PERM_KEY, MODE_REQUEST_TEXT, WEIGHT_MEDIUM).child(label))
+    } else {
+        b.group("perm-back")
+            .hover(|s| s.bg(color(PERM_HOVER)))
+            .child(
+                text(TYPE_PERM_KEY, PERM_MUTED)
+                    .group_hover("perm-back", |s| s.text_color(color(CREAM)))
+                    .child(label),
+            )
+    }
 }

@@ -4,7 +4,6 @@
 use std::rc::Rc;
 
 use clerse_theme::{
-    Icon,
     components::{self as ui, ComposerHit, DotState, FullComposer},
     tokens::*,
 };
@@ -42,7 +41,7 @@ fn tool_mark(s: crate::canvas::scene::ToolState) -> ui::ToolMark {
     use crate::canvas::scene::ToolState as S;
     match s {
         S::Running => ui::ToolMark::Running,
-        S::Waiting => ui::ToolMark::Stopped,
+        S::Waiting => ui::ToolMark::Waiting,
         S::Done => ui::ToolMark::Done,
         S::Failed => ui::ToolMark::Failed,
         S::Stopped => ui::ToolMark::Stopped,
@@ -78,7 +77,6 @@ pub fn tool_view(
                 })
                 .id(SharedString::from(id))
                 .cursor_pointer()
-                .hover(|s| s.bg(color(WINDOW_RAISED)))
                 .on_mouse_down(MouseButton::Left, move |_, w, cx| {
                     cx.stop_propagation();
                     on(ToolClick::Minimise, w, cx)
@@ -173,12 +171,14 @@ pub fn tool_view(
                 format!("tools-{key}"),
                 Some(ToolClick::Group(g.rows[0].index)),
             );
+            // UX page `.trows { gap: 1px; padding-left: 23px }` at 13 px.
             let rows = g.open.then(|| {
                 div()
                     .w_full()
-                    .pl(u(size * 1.7))
+                    .pl(u(23. * size / TOOL_ROW_TYPE))
                     .flex()
                     .flex_col()
+                    .gap(u(1.))
                     .children(g.rows.iter().map(|r| one(r, false, spin(r.index))))
             });
             div().w_full().child(head).children(rows).into_any_element()
@@ -204,37 +204,17 @@ pub fn tool_view(
                 .on_click(move |_, w, cx| on(ToolClick::Plan, w, cx));
             div().flex().child(note).into_any_element()
         }
-        Item::Stopped(t) => {
-            ui::quiet_row(size, None, "stopped", t.as_deref().unwrap_or("")).into_any_element()
-        }
+        // "stopped · 12s", small and right-aligned like a turn's time (UX page `.tdur.stopped`).
+        Item::Stopped(t) => ui::stopped_row(size, t.as_deref()).into_any_element(),
         Item::Failed(why) => {
-            let row = ui::quiet_row(size, Some(Icon::CircleAlert), "Failed", why);
-            let Some(on) = on else {
-                return row.into_any_element();
-            };
-            let retry = div()
-                .id(SharedString::from(format!("retry-{key}")))
-                .debug_selector(|| "retry".to_string())
-                .flex_none()
-                .flex()
-                .items_center()
-                .px(u(size * 0.7))
-                .py(u(size * 0.25))
-                .rounded(u(5.))
-                .border_1()
-                .border_color(color(WINDOW_HAIRLINE))
-                .cursor_pointer()
-                .hover(|s| s.bg(color(WINDOW_RAISED)))
-                .child(ui::mono(size, TEXT_SECONDARY).child("Retry"))
-                .on_click(move |_, w, cx| on(ToolClick::Retry, w, cx));
-            div()
-                .w_full()
-                .flex()
-                .items_center()
-                .gap(u(size))
-                .child(row.min_w_0())
-                .child(retry)
-                .into_any_element()
+            let retry = on.map(|on| {
+                ui::failed_retry(size)
+                    .id(SharedString::from(format!("retry-{key}")))
+                    .debug_selector(|| "retry".to_string())
+                    .on_click(move |_, w, cx| on(ToolClick::Retry, w, cx))
+                    .into_any_element()
+            });
+            ui::failed_row(size, why).children(retry).into_any_element()
         }
         Item::ToolsFolded(n) => {
             let chip = ui::tool_folded(size, *n);
