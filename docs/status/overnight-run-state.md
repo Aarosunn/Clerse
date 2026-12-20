@@ -211,3 +211,9 @@ lanes free (delete target-port-run/target-N only when lane N is merged and idle;
   (vendor/gpui); two-finger scroll on bare canvas pans (page: nothing); composer in unselected windows (page: full composer,
   ADR 0004: one live input); italic mono font for comments (not bundled); Views greys unwarmed as the page renders them;
   search box clears collapsed chevron (app 42 px vs page); collapsed tools chip "N +" vs page's inline wrench.
+- 06:40 MERGED LOOK-C 04e3e36 (chat / branch window look; alpha colours read as solid RGB fixed; /clear hold input safe;
+  shots run3/shots/look-c/). ALL fix lanes of the round are merged. agy Gemini WEEK IS AT 0% (until 2026-12-26): no more
+  Gemini lanes. REGR moved to a session Sonnet agent (wt-4; Gemini's step fixes kept as a wip commit).
+  Running: VERIFY1 (c2, wt-1), REGR (session Sonnet, wt-4), fullsuite p13 (LANE=2; e2e may fail on stale steps until REGR
+  lands), perfrun owner1 (LANE=3, true release; result run3/perf/owner1.{json,txt}; compare with perf/final.txt).
+  Then: gate 1, gate 4, fullsuite again, update report + PROGRESS.md, clear target-port-run/target-* not in use.
