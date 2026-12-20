@@ -1004,6 +1004,58 @@ pub const LIST_THUMB_W: f32 = 5.;
 pub const LIST_THUMB_INSET: f32 = 2.;
 pub const LIST_THUMB_A: u32 = 0xECEBE742;
 
+/// A View card's header tab (UX `.tview .tf-t.on`): a short grey tab with the file name in mono.
+pub const VIEW_CARD_TAB: u32 = 0x262422;
+pub const VIEW_CARD_TAB_TEXT: u32 = 0x8D8A85;
+pub const VIEW_CARD_TAB_H: f32 = 28.;
+/// The room the tab leaves at the right for the card's buttons (`calc(100% - 80px)`).
+pub const VIEW_CARD_KEEP: f32 = 80.;
+/// A card button's hover box (`.vctl button`), and the chain's two colours.
+pub const VIEW_CARD_BTN: f32 = 26.;
+pub const VIEW_CHAIN_ON: u32 = 0xD9A592;
+pub const VIEW_CHAIN_OFF: u32 = 0x706A66;
+/// The Views window tab's room right of its label (`.vptab` padding), the width of its + menu
+/// and the fill of its rename field.
+pub const VIEWS_WIN_TAB_PAD_R: f32 = 44.;
+pub const VIEWS_WIN_MENU_W: f32 = 230.;
+pub const RENAME_FILL: u32 = 0x171514;
+/// A diff card's rows (UX `.dv-rows`): the line tints, the removed text's fade and the room
+/// right of the code; its head's gap and the separator's type.
+pub const DIFF_CARD_ADD_A: u32 = 0x62966829;
+pub const DIFF_CARD_DEL_A: u32 = 0xBE544229;
+pub const DIFF_DEL_FADE: f32 = 0.2;
+pub const DIFF_CODE_PAD_R: f32 = 12.;
+pub const DIFF_HEAD_GAP: f32 = 10.;
+pub const TYPE_DIFF_GAP: f32 = 11.5;
+/// The note over a diff's rows (`.dv-ban`, `.dv-ban.bad`).
+pub const DIFF_BANNER_BG: u32 = 0x282322;
+pub const DIFF_BANNER_BAD_A: u32 = 0xE07F721A;
+pub const DIFF_BANNER_BAD_INK: u32 = 0xE9B1A8;
+/// A mono glyph's advance, in ems.
+pub const MONO_ADVANCE: f32 = 0.6;
+/// An output card's padding (`.tp-body` + `.sp-pre`).
+pub const OUTPUT_PAD_X: f32 = 14.;
+pub const OUTPUT_PAD_Y: f32 = 16.;
+/// A file card's padding above and below its lines.
+pub const CODE_PAD_Y: f32 = 12.;
+/// A step not yet started (`.cp-list li`), and an empty card with a file held over it.
+pub const PLAN_TODO_TEXT: u32 = 0xCCC6BE;
+pub const BLANK_DROP_BG: u32 = 0x25211F;
+/// The padding of a left popup whose parts pad themselves (`.tpanel`, the btw column).
+pub const LEFT_POPUP_BARE: (f32, f32, f32, f32) = (0., 0., 0., 0.);
+/// The tool panel's rows (UX `.tp-item`): hover and selected fills.
+pub const TOOLS_ROW_HOVER: u32 = 0x292423;
+pub const TOOLS_ROW_PICKED: u32 = 0x2E2927;
+/// The grey text button of a popout under the pointer, and the `→ branch` tag under it.
+pub const BTW_BUTTON_HOVER: u32 = 0x47423F;
+pub const HISTORY_TAG_HOVER: u32 = 0x8C9D7D;
+/// The btw loader (`.cside-eye`): a cream square turning once every `BTW_EYE_MS`.
+pub const BTW_EYE: f32 = 9.;
+pub const BTW_EYE_RADIUS: f32 = 2.5;
+pub const BTW_EYE_MS: u64 = 1100;
+/// A tool row's target (`.tp-item .ta`).
+pub const TYPE_TOOL_PANEL_TARGET: f32 = 12.;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1212,55 +1264,3 @@ mod tests {
         assert_eq!(u(8.0), rems(0.5));
     }
 }
-
-/// A View card's header tab (UX `.tview .tf-t.on`): a short grey tab with the file name in mono.
-pub const VIEW_CARD_TAB: u32 = 0x262422;
-pub const VIEW_CARD_TAB_TEXT: u32 = 0x8D8A85;
-pub const VIEW_CARD_TAB_H: f32 = 28.;
-/// The room the tab leaves at the right for the card's buttons (`calc(100% - 80px)`).
-pub const VIEW_CARD_KEEP: f32 = 80.;
-/// A card button's hover box (`.vctl button`), and the chain's two colours.
-pub const VIEW_CARD_BTN: f32 = 26.;
-pub const VIEW_CHAIN_ON: u32 = 0xD9A592;
-pub const VIEW_CHAIN_OFF: u32 = 0x706A66;
-/// The Views window tab's room right of its label (`.vptab` padding), the width of its + menu
-/// and the fill of its rename field.
-pub const VIEWS_WIN_TAB_PAD_R: f32 = 44.;
-pub const VIEWS_WIN_MENU_W: f32 = 230.;
-pub const RENAME_FILL: u32 = 0x171514;
-/// A diff card's rows (UX `.dv-rows`): the line tints, the removed text's fade and the room
-/// right of the code; its head's gap and the separator's type.
-pub const DIFF_CARD_ADD_A: u32 = 0x62966829;
-pub const DIFF_CARD_DEL_A: u32 = 0xBE544229;
-pub const DIFF_DEL_FADE: f32 = 0.2;
-pub const DIFF_CODE_PAD_R: f32 = 12.;
-pub const DIFF_HEAD_GAP: f32 = 10.;
-pub const TYPE_DIFF_GAP: f32 = 11.5;
-/// The note over a diff's rows (`.dv-ban`, `.dv-ban.bad`).
-pub const DIFF_BANNER_BG: u32 = 0x282322;
-pub const DIFF_BANNER_BAD_A: u32 = 0xE07F721A;
-pub const DIFF_BANNER_BAD_INK: u32 = 0xE9B1A8;
-/// A mono glyph's advance, in ems.
-pub const MONO_ADVANCE: f32 = 0.6;
-/// An output card's padding (`.tp-body` + `.sp-pre`).
-pub const OUTPUT_PAD_X: f32 = 14.;
-pub const OUTPUT_PAD_Y: f32 = 16.;
-/// A file card's padding above and below its lines.
-pub const CODE_PAD_Y: f32 = 12.;
-/// A step not yet started (`.cp-list li`), and an empty card with a file held over it.
-pub const PLAN_TODO_TEXT: u32 = 0xCCC6BE;
-pub const BLANK_DROP_BG: u32 = 0x25211F;
-/// The padding of a left popup whose parts pad themselves (`.tpanel`, the btw column).
-pub const LEFT_POPUP_BARE: (f32, f32, f32, f32) = (0., 0., 0., 0.);
-/// The tool panel's rows (UX `.tp-item`): hover and selected fills.
-pub const TOOLS_ROW_HOVER: u32 = 0x292423;
-pub const TOOLS_ROW_PICKED: u32 = 0x2E2927;
-/// The grey text button of a popout under the pointer, and the `→ branch` tag under it.
-pub const BTW_BUTTON_HOVER: u32 = 0x47423F;
-pub const HISTORY_TAG_HOVER: u32 = 0x8C9D7D;
-/// The btw loader (`.cside-eye`): a cream square turning once every `BTW_EYE_MS`.
-pub const BTW_EYE: f32 = 9.;
-pub const BTW_EYE_RADIUS: f32 = 2.5;
-pub const BTW_EYE_MS: u64 = 1100;
-/// A tool row's target (`.tp-item .ta`).
-pub const TYPE_TOOL_PANEL_TARGET: f32 = 12.;

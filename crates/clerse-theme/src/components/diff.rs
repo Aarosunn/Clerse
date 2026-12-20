@@ -219,6 +219,7 @@ pub fn diff_banner(text: &str, bad: bool) -> Div {
         .text_size(u(12.5))
         .line_height(gpui::relative(1.45))
         .text_color(color(ink))
+        .whitespace_normal()
         .child(SharedString::from(text.to_string()))
 }
 
@@ -319,6 +320,7 @@ fn diff_half(l: Option<DiffLine>) -> Div {
                 .min_w_0()
                 .pl(u(DIFF_CODE_PAD))
                 .pr(u(DIFF_CODE_PAD_R))
+                .whitespace_normal()
                 .child(code_text(&runs, fade)),
         );
     match bg {

@@ -82,6 +82,7 @@ pub fn output_row(runs: &[CodeRun]) -> Div {
         .w_full()
         .min_h(u(CODE_SIZE * CODE_LINE))
         .flex_none()
+        .whitespace_normal()
         .child(code_text(runs, 0.))
 }
 
