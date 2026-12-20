@@ -241,6 +241,26 @@ struct LineJob {
     to_rect: Rect,
     /// Touches a window that recedes in the focus stage.
     dim: bool,
+    /// A branch line's colour (UX page `.blk`, `.blk.on`, `.blk.dim`).
+    tone: BranchTone,
+}
+
+/// How a branch line reads: at rest, into the selected branch, or in an unselected chat.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum BranchTone {
+    Rest,
+    Selected,
+    Clay,
+}
+
+impl BranchTone {
+    fn colour(self) -> u32 {
+        match self {
+            BranchTone::Rest => LINE_BRANCH,
+            BranchTone::Selected => LINE_BRANCH_SELECTED,
+            BranchTone::Clay => FRAME,
+        }
+    }
 }
 
 /// Last measured anchor offset from its window's top (world units), for the culled-window fallback.
@@ -342,7 +362,7 @@ fn paint_lines(
         let (w, c) = match j.kind {
             LinkKind::Attachment => (VIEWER_LINK_WIDTH, VIEW_LINK_OFF),
             LinkKind::ViewLinked => (VIEWER_LINK_WIDTH, VIEW_LINK_ON),
-            LinkKind::Branch => (LINE_BRANCH_WIDTH, LINE_BRANCH),
+            LinkKind::Branch => (LINE_BRANCH_WIDTH, j.tone.colour()),
         };
         // In the focus stage the whole line layer recedes (UX `.focus-stage .blinks`).
         let c = if stage < 1. {
@@ -361,7 +381,12 @@ fn paint_lines(
                 shapes::paint_dot(window, *end, px((VIEWER_LINK_DOT * z).max(2.)), c);
             }
         } else {
-            shapes::paint_boxy_line(window, &screen, px(10. * z), px(w * z), c);
+            let radius = if j.kind == LinkKind::Branch {
+                LINE_BRANCH_RADIUS
+            } else {
+                10.
+            };
+            shapes::paint_boxy_line(window, &screen, px(radius * z), px(w * z), c);
         }
     }
 }
@@ -402,8 +427,12 @@ pub type SectionPress =
 const SECTION_HEAD: f32 = 26.;
 /// Height above a window body that may hold its tab (the selected tab is the tallest).
 const TAB_BAND: f32 = clerse_theme::tokens::TAB_SELECTED + 2.;
-/// Dot grid phase: canvas-1 dots sit at world (71.75 + 24n, 17.75 + 24n).
-pub const GRID_PHASE: (f32, f32) = (71.75, 17.75);
+/// Dot grid phase: the page's dots sit 12 px in from the canvas corner (`applyCam`:
+/// `12 * zoom + pan`), and the canvas corner is at world (`RAIL_WIDTH`, `FRAME_TOP`).
+pub const GRID_PHASE: (f32, f32) = (
+    clerse_theme::tokens::RAIL_WIDTH + 12.,
+    clerse_theme::tokens::FRAME_TOP + 12.,
+);
 
 /// Paint the dot stream's lit dots on top of their grid dots. `origin` is where grid cell (0, 0)
 /// is on screen. Only these few quads: the grid itself is not touched.
@@ -514,11 +543,17 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                     })
                     .collect();
                 let (id, on) = (s.id, on_section.clone());
+                // The section holds the selected chat when one of its windows is not clay.
+                let accent = scene
+                    .windows
+                    .iter()
+                    .any(|w| w.section == Some(s.id) && !w.clay);
                 at(rect)
                     .opacity(stage)
                     .child(
                         ui::section_frame(s.label.clone(), t.state, (rect.w, rect.h))
                             .gutters(gutters)
+                            .dim(!accent)
                             .map(|f| {
                                 let renamed =
                                     (views.section_field).take_if(|(chat, ..)| *chat == t.chat);
@@ -530,13 +565,10 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                             .folded(t.folded)
                             .on_down(move |hit, e, w, cx| on(id, hit, e, w, cx)),
                     )
-                    .children((t.views.as_ref()).map(|v| {
-                        let accent = scene
-                            .windows
-                            .iter()
-                            .any(|w| w.section == Some(s.id) && !w.clay);
-                        crate::views::window::element(v, s.rect, accent, &mut views)
-                    }))
+                    .children(
+                        (t.views.as_ref())
+                            .map(|v| crate::views::window::element(v, s.rect, accent, &mut views)),
+                    )
                     .into_any_element()
             }
             None => {
@@ -613,6 +645,13 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                 from_rect: routed(l.from_win)?,
                 to_rect: routed(l.to_win)?,
                 dim: dimmed(l.from_win) || dimmed(l.to_win),
+                tone: if scene.windows.iter().any(|w| w.id == l.to_win && w.clay) {
+                    BranchTone::Clay
+                } else if scene.selected == Some(l.to_win) {
+                    BranchTone::Selected
+                } else {
+                    BranchTone::Rest
+                },
             })
         })
         .collect();

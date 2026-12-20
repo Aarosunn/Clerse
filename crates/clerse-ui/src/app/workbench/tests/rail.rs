@@ -10,17 +10,18 @@ fn open_rail(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestCont
 
 /// The artifact's rail (index.html `.rail`) at 1600x1000: 40 px buttons centred in the 64 px
 /// column (UX page `.rail { width: 64px }`),
-/// logo and Add at the top; `?`, Waiting, Clerse, Settings stacked up from the bottom.
+/// logo and Add at the top; `?`, Waiting, Clerse, Settings stacked up from the bottom. Offsets
+/// are the page's (measured in a browser: mark top 12, Add button 128.8, bottom group 902-992).
 #[gpui::test]
 fn the_rail_holds_the_artifacts_buttons_in_its_places(cx: &mut TestAppContext) {
     let (_, cx) = open_rail(cx);
     for (sel, top) in [
-        ("rail-Home", 20.),
-        ("rail-New", 140.3),
-        ("rail-Keys", 775.),
-        ("rail-Inbox", 841.),
-        ("rail-Clerse", 896.),
-        ("rail-Settings", 938.),
+        ("rail-Home", 4.),
+        ("rail-New", 128.8),
+        ("rail-Keys", 785.),
+        ("rail-Inbox", 851.),
+        ("rail-Clerse", 906.),
+        ("rail-Settings", 948.),
     ] {
         let b = cx.debug_bounds(sel).expect(sel);
         assert_eq!(

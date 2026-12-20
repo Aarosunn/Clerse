@@ -119,6 +119,7 @@ pub fn views_list(
                 .when(none, |d| {
                     d.child(
                         text(TYPE_LABEL, TEXT_PLACEHOLDER)
+                            .whitespace_normal()
                             .px(u(8.))
                             .py(u(10.))
                             .child(empty),
