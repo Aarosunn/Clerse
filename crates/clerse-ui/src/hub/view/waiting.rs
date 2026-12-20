@@ -40,10 +40,12 @@ pub struct WaitUi {
     pub leaving: Option<WaitLeaving>,
 }
 
-/// A code character's advance (Geist Mono at 12.5 px is 0.6 em wide): wraps are counted with it.
-// ponytail: an estimate, not the laid-out text; a line of wide glyphs (CJK) wraps sooner than
-// counted. Upgrade: measure with `window.text_system().shape_text` at the box's width.
+/// A code character's advance (Geist Mono at 12.5 px is 0.6 em wide): lines are broken by it.
+// ponytail: an estimate, not the laid-out text; a line of wide glyphs (CJK) is clipped at the
+// box's edge. Upgrade: measure with `window.text_system().shape_text` at the box's width.
 const CODE_CHAR_W: f32 = 7.5;
+/// A numbered line's column: the number's 26 px and its 12 px gap.
+const CODE_NUMBER_W: f32 = 38.;
 /// Rows the capped code box shows (menu.css `.full pre` max-height 160 with 10 px padding).
 const CAP_ROWS: usize = 7;
 
@@ -58,22 +60,41 @@ pub fn code_w(sheet_w: f32) -> f32 {
     sheet_w - 2. - 40. - 2. - 14. - 84.
 }
 
-/// Rows the code takes laid out `w` wide (pre-wrap, break-all: a line wraps where it fills).
+/// A line as the box draws it at `per` characters a row (menu.css `.full pre`: pre-wrap,
+/// `break-all`, so a row is broken where it fills, inside a word too). An empty line is one row.
+pub fn break_line(line: &[Tok], per: usize) -> Vec<Vec<Tok>> {
+    let mut rows = vec![vec![]];
+    let mut room = per.max(1);
+    for t in line {
+        let mut rest = t.text.as_str();
+        while !rest.is_empty() {
+            if room == 0 {
+                rows.push(vec![]);
+                room = per.max(1);
+            }
+            let end = rest.char_indices().nth(room).map_or(rest.len(), |(i, _)| i);
+            let (head, tail) = rest.split_at(end);
+            room -= head.chars().count();
+            rows.last_mut().expect("one row at least").push(Tok {
+                text: head.into(),
+                tone: t.tone,
+            });
+            rest = tail;
+        }
+    }
+    rows
+}
+
+/// Characters a row of `c` holds in a box whose text is `w` wide.
+fn per_row(c: &Code, w: f32) -> usize {
+    let number = if c.numbered { CODE_NUMBER_W } else { 0. };
+    ((w - number) / CODE_CHAR_W).floor().max(1.) as usize
+}
+
+/// Rows the code takes laid out `w` wide.
 pub fn code_rows(c: &Code, w: f32) -> usize {
-    let per = ((w / CODE_CHAR_W).floor() as usize).max(1);
-    // A number takes its 26 px column and 12 px gap.
-    let lead = if c.numbered {
-        (38. / CODE_CHAR_W).ceil() as usize
-    } else {
-        0
-    };
-    c.lines
-        .iter()
-        .map(|l| {
-            let n: usize = l.iter().map(|t| t.text.chars().count()).sum();
-            (n + lead).div_ceil(per).max(1)
-        })
-        .sum()
+    let per = per_row(c, w);
+    c.lines.iter().map(|l| break_line(l, per).len()).sum()
 }
 
 /// Taller than the cap (menu.js `capAll`: scrollHeight over 162).
@@ -123,7 +144,7 @@ fn tone(t: Tone) -> (u32, FontWeight) {
     }
 }
 
-/// One code line as coloured runs that wrap.
+/// One row of a code line as coloured runs.
 fn code_line(toks: &[Tok]) -> StyledText {
     let mut whole = String::new();
     let mut runs = vec![];
@@ -162,6 +183,7 @@ fn code_line(toks: &[Tok]) -> StyledText {
 fn code_box(c: &Code, sheet_w: f32, copied: bool, tx: &Tx) -> Div {
     let long = long(c, code_w(sheet_w));
     let capped = long && !c.expanded;
+    let per = per_row(c, code_w(sheet_w));
     let lines = c.lines.iter().enumerate().map(|(i, l)| {
         let row = div().flex().items_start();
         let row = if c.numbered {
@@ -177,7 +199,12 @@ fn code_box(c: &Code, sheet_w: f32, copied: bool, tx: &Tx) -> Div {
         } else {
             row
         };
-        row.child(div().flex_1().min_w_0().child(code_line(l)))
+        row.child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .children(break_line(l, per).iter().map(|r| code_line(r))),
+        )
     });
     let pre = mono(TYPE_MONO_CODE, TEXT)
         .line_height(u(WAIT_CODE_LINE))
@@ -738,4 +765,27 @@ pub fn sheet(s: &Waiting, (w, h): (f32, f32), tx: &Tx, ui_: &WaitUi) -> AnyEleme
         .size_full()
         .child(placed)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_code_line_breaks_where_it_fills_inside_words_too() {
+        let tok = |text: &str, tone| Tok {
+            text: text.into(),
+            tone,
+        };
+        let line = [tok("cargo", Tone::Command), tok(" clippy", Tone::Plain)];
+        assert_eq!(
+            break_line(&line, 8),
+            vec![
+                vec![tok("cargo", Tone::Command), tok(" cl", Tone::Plain)],
+                vec![tok("ippy", Tone::Plain)],
+            ]
+        );
+        assert_eq!(break_line(&line, 12).len(), 1);
+        assert_eq!(break_line(&[], 8), vec![Vec::<Tok>::new()]);
+    }
 }

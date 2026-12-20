@@ -766,6 +766,7 @@ fn right(s: &Settings, tx: &Tx, local: &SheetUi) -> Div {
                         )
                         .children((!s.subtitle.is_empty()).then(|| {
                             text(13.2, TEXT_HINT)
+                                .whitespace_normal()
                                 .line_height(relative(HUB_LINE_HEIGHT))
                                 .mt(u(4.5))
                                 .child(sh(&s.subtitle))
