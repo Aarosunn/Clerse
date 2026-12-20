@@ -2,10 +2,11 @@
 
 use super::*;
 use crate::icons::{Icon, icon};
+use crate::motion;
 use gpui::{
     AnyElement, App, Bounds, Div, HighlightStyle, InteractiveElement, IntoElement, ParentElement,
     Pixels, Point, RenderOnce, SharedString, StatefulInteractiveElement, Styled, StyledText,
-    Window, div,
+    Window, div, prelude::FluentBuilder,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -120,6 +121,7 @@ pub struct Composer {
     chips: Vec<SharedString>,
     cue: Option<SharedString>,
     suggest: Option<(AnyElement, Point<f32>)>,
+    empty: bool,
 }
 
 impl Composer {
@@ -136,7 +138,14 @@ impl Composer {
             chips: vec![],
             cue: None,
             suggest: None,
+            empty: false,
         }
+    }
+    /// The box of a chat with nothing in it yet (UX page `.cwin.empty .ccomposer`): a card with
+    /// all four corners round, more padding and a shadow, and no branch tab (full only).
+    pub fn empty(mut self) -> Self {
+        self.empty = true;
+        self
     }
     /// One reply box with a send button.
     pub fn compact(text_area: impl IntoElement) -> Self {
@@ -151,6 +160,7 @@ impl Composer {
             chips: vec![],
             cue: None,
             suggest: None,
+            empty: false,
         }
     }
     /// Compact reply box at main-thread size: 50 px tall, body type, 32 px send (front window of
@@ -222,13 +232,48 @@ fn clickable(
     }
 }
 
+/// [`clickable`] that shrinks to .9 while the button is held (UX `.csend:active`): the box keeps
+/// its 34 px footprint and the face shrinks inside it.
+fn pressable(
+    d: Div,
+    id: &'static str,
+    hit: ComposerHit,
+    on: &Option<HitHandler>,
+    hover: impl FnOnce(gpui::StyleRefinement) -> gpui::StyleRefinement,
+) -> AnyElement {
+    match on {
+        Some(h) => {
+            let h = h.clone();
+            div()
+                .flex_none()
+                .size(u(34.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    d.id(id)
+                        .debug_selector(move || id.to_string())
+                        .cursor_pointer()
+                        .hover(hover)
+                        .active(|s| s.size(u(34. * SEND_PRESS_SCALE)))
+                        .on_click(move |_, w, cx| h(hit, w, cx)),
+                )
+                .into_any_element()
+        }
+        None => d.into_any_element(),
+    }
+}
+
+/// How far the send button shrinks while pressed.
+const SEND_PRESS_SCALE: f32 = 0.9;
+
 /// The full composer's send: brick, with a chunky cream arrow (owner's preview). The compact
 /// ones in unselected windows stay grey so only the window you are in has a coloured button.
 fn send_button_full(busy: bool) -> Div {
     let mark = if busy {
         // The stop square: the same brick button, a filled cream square for the arrow.
         div()
-            .size(u(12.))
+            .size(u(11.))
             .rounded(u(2.5))
             .bg(color(CREAM))
             .into_any_element()
@@ -246,21 +291,33 @@ fn send_button_full(busy: bool) -> Div {
         .child(mark)
 }
 
-/// The attachment chips: a name and an x each, wrapping.
+/// Whether a chip's name is an image (its icon differs).
+fn is_image_name(name: &str) -> bool {
+    let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
+    ["png", "jpg", "jpeg", "gif", "webp"]
+        .iter()
+        .any(|i| ext.eq_ignore_ascii_case(i))
+}
+
+/// The attachment chips (UX page `.cchip`): a file or image icon, the name in mono, an x; wrapping.
 fn chip_row(names: Vec<SharedString>, on: &Option<HitHandler>) -> Div {
     div()
         .flex()
         .flex_wrap()
         .gap(u(6.))
         .children(names.into_iter().enumerate().map(|(i, name)| {
+            let group = SharedString::from(format!("composer-chip-{i}"));
             let x = div()
                 .flex_none()
-                .size(u(16.))
+                .size(u(18.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(u(5.))
-                .child(icon(Icon::X, u(11.), color(TEXT_PLACEHOLDER)));
+                .rounded(u(4.))
+                .child(
+                    icon(Icon::X, u(11.), color(TEXT_PLACEHOLDER))
+                        .group_hover(group.clone(), |s| s.text_color(color(TEXT))),
+                );
             let x = match on {
                 Some(h) => {
                     let h = h.clone();
@@ -273,18 +330,26 @@ fn chip_row(names: Vec<SharedString>, on: &Option<HitHandler>) -> Div {
                 }
                 None => x.into_any_element(),
             };
+            let kind = if is_image_name(&name) {
+                Icon::Image
+            } else {
+                Icon::File
+            };
             div()
+                .id(("composer-chip", i))
+                .group(group)
+                .h(u(24.))
                 .flex()
                 .items_center()
-                .gap(u(4.))
+                .gap(u(6.))
                 .pl(u(8.))
-                .pr(u(3.))
-                .py(u(2.))
-                .rounded(u(8.))
-                .bg(color(RAISED_BUTTON_FILL))
+                .pr(u(4.))
+                .rounded(u(6.))
+                .bg(color(CONTROL_FILL))
+                .child(icon(kind, u(11.), color(TEXT_PLACEHOLDER)))
                 .child(
-                    text(TYPE_META, TEXT_SECONDARY)
-                        .max_w(u(220.))
+                    mono(TYPE_META, TEXT)
+                        .max_w(u(180.))
                         .overflow_hidden()
                         .text_ellipsis()
                         .child(name),
@@ -294,7 +359,7 @@ fn chip_row(names: Vec<SharedString>, on: &Option<HitHandler>) -> Div {
 }
 
 /// The queue tray: "Queue", the held paragraphs (ellipsis, 3 lines then "+N more"), edit, x.
-fn queue_tray(lines: Vec<SharedString>, on: &Option<HitHandler>) -> Div {
+fn queue_tray(lines: Vec<SharedString>, on: &Option<HitHandler>) -> AnyElement {
     let more = lines.len().saturating_sub(QUEUE_LINES);
     let rows = div()
         .flex_1()
@@ -304,13 +369,24 @@ fn queue_tray(lines: Vec<SharedString>, on: &Option<HitHandler>) -> Div {
         .gap(u(2.))
         .children(lines.into_iter().take(QUEUE_LINES).map(|l| {
             text(TYPE_BODY, TEXT_PROSE)
+                .line_height(gpui::relative(1.45))
                 .overflow_hidden()
                 .text_ellipsis()
                 .child(l)
         }))
-        .children(
-            (more > 0).then(|| mono(TYPE_META, TEXT_PLACEHOLDER).child(format!("+{more} more"))),
-        );
+        .children((more > 0).then(|| {
+            motion::animate(
+                mono(TYPE_META, TEXT_PLACEHOLDER)
+                    .relative()
+                    .child(format!("+{more} more")),
+                ("queue-more", more),
+                motion::dur(motion::QUEUE_MORE_MS),
+                |d, t| {
+                    d.top(u(motion::QUEUE_MORE_RISE * (1. - t)))
+                        .opacity(t.clamp(0., 1.))
+                },
+            )
+        }));
     let edit = clickable(
         text(TYPE_META, TEXT_SECONDARY)
             .flex_none()
@@ -321,29 +397,35 @@ fn queue_tray(lines: Vec<SharedString>, on: &Option<HitHandler>) -> Div {
         "queue-edit",
         ComposerHit::QueueEdit,
         on,
-        |s| s.bg(color(RAISED_BUTTON_FILL)),
+        |s| s.bg(color(RAISED_BUTTON_FILL)).text_color(color(TEXT)),
     );
     let clear = clickable(
         div()
+            .group("queue-clear")
             .flex_none()
             .size(u(20.))
             .flex()
             .items_center()
             .justify_center()
             .rounded(u(6.))
-            .child(icon(Icon::X, u(13.), color(TEXT_PLACEHOLDER))),
+            .child(
+                icon(Icon::X, u(13.), color(TEXT_PLACEHOLDER))
+                    .group_hover("queue-clear", |s| s.text_color(color(TEXT))),
+            ),
         "queue-clear",
         ComposerHit::QueueClear,
         on,
         |s| s.bg(color(RAISED_BUTTON_FILL)),
     );
-    // Cancels the pill's padding: the tray spans the top edge, a hairline under it.
-    div()
+    // Cancels the box's padding: the tray spans the top edge, a hairline under it
+    // (`.cqueued { margin: -17px -18px -3px }`).
+    let tray = div()
         .flex()
-        .items_start()
+        .items_baseline()
         .gap(u(10.))
-        .mx(u(-16.))
-        .mt(u(-16.))
+        .mx(u(-COMPOSER_PAD_X))
+        .mt(u(-COMPOSER_PAD_TOP))
+        .mb(u(-3.))
         .pl(u(18.))
         .pr(u(12.))
         .py(u(11.))
@@ -352,13 +434,30 @@ fn queue_tray(lines: Vec<SharedString>, on: &Option<HitHandler>) -> Div {
         .rounded_tr(u(14.))
         .child(
             mono(TYPE_SMALL_WINDOW, TEXT_PLACEHOLDER)
+                .font_weight(WEIGHT_MEDIUM)
                 .flex_none()
                 .child("Queue"),
         )
         .child(rows)
         .child(edit)
-        .child(clear)
+        .child(clear);
+    motion::animate(
+        tray.relative(),
+        "queue-tray-in",
+        motion::dur(motion::QUEUE_IN_MS),
+        |d, t| {
+            let e = motion::ease_out_cubic(t);
+            d.top(u(motion::QUEUE_IN_RISE * (1. - e))).opacity(e)
+        },
+    )
 }
+
+/// The full box's padding (UX page `.play .ccomposer { padding: 17px 18px 14px }`) and the gap
+/// between its rows.
+const COMPOSER_PAD_X: f32 = 18.;
+const COMPOSER_PAD_TOP: f32 = 17.;
+const COMPOSER_PAD_BOTTOM: f32 = 14.;
+const COMPOSER_GAP: f32 = 15.;
 
 /// Tray lines shown before "+N more".
 const QUEUE_LINES: usize = 3;
@@ -382,7 +481,7 @@ fn mode_tag(mode: &str) -> Div {
     let (letter, fill, fg) = match mode {
         "insert" | "add-project" => ("I", ACCENT, MODE_INSERT_TEXT),
         "request" => ("R", MODE_REQUEST, MODE_REQUEST_TEXT),
-        _ => ("N", TAG_FILL, TEXT_SECONDARY),
+        _ => ("N", CONTROL_FILL, TEXT_SECONDARY),
     };
     // Geist Mono is bundled up to Medium: semibold resolves to the nearest face.
     mono(TYPE_MODE_TAG, fg)
@@ -444,11 +543,11 @@ impl RenderOnce for Composer {
                 .child(send_button(send.0, send.1, send.2))
                 .into_any_element();
         };
-        let tab = folder_tab(26., false)
+        let tab = folder_tab(24., false)
             .plain()
-            .pad_left(14.)
-            .pad_right(22.)
-            .child(mono(TYPE_KEYCAP, TEXT).child(st.branch));
+            .pad_left(10.)
+            .pad_right(28.)
+            .child(mono(TYPE_META, TEXT).child(st.branch));
         // One flat row: the gaps are shrinkable spacers, so a narrow window (canvas-3) tightens
         // them instead of pushing the send button out of the composer.
         let gap = |w: f32| div().flex_basis(u(w)).flex_shrink().min_w_0();
@@ -457,11 +556,15 @@ impl RenderOnce for Composer {
         // resting pixels) stay as they were.
         let plus = clickable(
             div()
+                .group("composer-attach")
                 .flex_none()
                 .p(u(3.))
                 .m(u(-3.))
                 .rounded(u(5.))
-                .child(icon(Icon::Plus, u(16.), color(TEXT_SECONDARY))),
+                .child(
+                    icon(Icon::Plus, u(18.), color(TEXT_SECONDARY))
+                        .group_hover("composer-attach", |s| s.text_color(color(TEXT))),
+                ),
             "composer-attach",
             ComposerHit::Attach,
             &on,
@@ -510,7 +613,7 @@ impl RenderOnce for Composer {
             .tooltip(text_tip(ctx_tip))
             .child(meter)
             .into_any_element();
-        let send = clickable(
+        let send = pressable(
             send_button_full(st.busy),
             if st.busy {
                 "composer-stop"
@@ -544,7 +647,7 @@ impl RenderOnce for Composer {
                 let pop = |anchor: AnyElement, id: &'static str| {
                     // The attach rows carry a "not available yet" hint: wider.
                     let w = match at {
-                        ComposerMenu::Attach => 290.,
+                        ComposerMenu::Attach => 230.,
                         ComposerMenu::Context | ComposerMenu::Model => 200.,
                     };
                     let mut p = popover(id, anchor, rows.clone(), cursor).width(w);
@@ -569,13 +672,23 @@ impl RenderOnce for Composer {
             }
             None => (plus, meter, model),
         };
+        let mode = st.mode.clone();
+        let mode_tip = match mode.as_ref() {
+            "insert" | "add-project" => "insert",
+            "request" => "request",
+            _ => "normal",
+        };
+        let mode = div()
+            .id("composer-mode")
+            .tooltip(text_tip(mode_tip))
+            .child(mode_tag(&mode));
+        // `.play .crow { gap: 12px }`; the model label and the send button sit 4 and 6 px further.
         let controls = div()
             .flex()
             .items_center()
-            .mr(u(-4.5))
             .min_w_0()
-            .child(mode_tag(&st.mode))
-            .child(gap(10.))
+            .child(mode)
+            .child(gap(12.))
             .child(plus)
             .child(div().flex_1().min_w_0())
             .child(
@@ -585,44 +698,64 @@ impl RenderOnce for Composer {
                     .child(meter)
                     .child(probe(geo.meter.clone())),
             )
-            .child(gap(12.))
+            .child(gap(16.))
             .child(model)
-            .child(gap(12.))
+            .child(gap(18.))
             .child(send);
+        let empty = self.empty;
+        let (pad_x, pad_top, pad_bottom) = if empty {
+            (20., 18., 15.)
+        } else {
+            (COMPOSER_PAD_X, COMPOSER_PAD_TOP, COMPOSER_PAD_BOTTOM)
+        };
+        let status = st.status.filter(|_| !suggesting && !empty);
         div()
             .w_full()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .child(tab)
-                    // The open suggestion list bulges over this edge: its status would poke out
-                    // past the bulge's right join, so it hides until the list shuts.
-                    .children(st.status.filter(|_| !suggesting).map(|(s, err)| {
-                        // Right of the branch tab: the controls row has no room in a 510 px window.
-                        composer_status(status_words(&s, err))
-                    })),
-            )
+            .when(!empty, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .child(tab)
+                        // The open suggestion list bulges over this edge: its status would poke
+                        // out past the bulge's right join, so it hides until the list shuts.
+                        .children(status.map(|(s, err)| {
+                            // Right of the branch tab: the controls row has no room in a 510 px
+                            // window.
+                            composer_status(status_words(&s, err))
+                        })),
+                )
+            })
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(u(12.))
-                    .px(u(16.))
-                    .pt(u(16.))
-                    .pb(u(12.))
-                    .rounded_tr(u(14.))
-                    .rounded_br(u(14.))
-                    .rounded_bl(u(14.))
+                    .gap(u(COMPOSER_GAP))
+                    .px(u(pad_x))
+                    .pt(u(pad_top))
+                    .pb(u(pad_bottom))
+                    .map(|d| {
+                        if empty {
+                            d.rounded(u(18.)).shadow(vec![gpui::BoxShadow {
+                                color: color_a(COMPOSER_EMPTY_SHADOW_A),
+                                offset: gpui::point(gpui::px(0.), gpui::px(8.)),
+                                blur_radius: gpui::px(26.),
+                                spread_radius: gpui::px(0.),
+                            }])
+                        } else {
+                            d.rounded_tr(u(14.)).rounded_br(u(14.)).rounded_bl(u(14.))
+                        }
+                    })
                     .bg(color(if typing { PILL_FOCUS } else { PILL }))
                     .relative()
                     .child(probe(geo.boxed.clone()))
                     .children((!self.queue.is_empty()).then(|| queue_tray(self.queue, &on)))
                     .children((!self.chips.is_empty()).then(|| chip_row(self.chips, &on)))
                     .children(self.cue.map(|cue| {
-                        text(TYPE_META, ACCENT_TEXT)
+                        text(TYPE_META, TEXT_SECONDARY)
+                            .line_height(gpui::relative(1.4))
                             .debug_selector(|| "composer-cache-cue".into())
                             .child(cue)
                     }))

@@ -269,3 +269,13 @@ fn a_dimmed_window_all_but_vanishes_only_in_the_focus_stage() {
     Rc::make_mut(&mut t.win).dimmed = false;
     assert_eq!(t.rest_opacity(), 1., "the focused window");
 }
+
+/// UX page: a started chat's composer is 16 px in from each side and at most 712 px; a new
+/// chat's card at most 540 px, 28 px in from each side.
+#[test]
+fn the_composer_is_712_wide_at_most_and_a_new_chats_card_540() {
+    assert_eq!(composer_width(777.), 712.);
+    assert_eq!(composer_width(500.), 468.);
+    assert_eq!(empty_composer_width(777.), 540.);
+    assert_eq!(empty_composer_width(400.), 344.);
+}

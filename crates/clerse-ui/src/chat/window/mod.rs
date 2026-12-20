@@ -95,6 +95,21 @@ fn expanded_composer(w: f32) -> f32 {
     (w - 32.).min(EXPANDED_COMPOSER_MAX)
 }
 
+/// A window `w` px wide: its composer's width, 16 px in from each side and at most 712 px, centred
+/// (artifact `.cwin:not(.empty) .ccomposer`).
+fn composer_width(w: f32) -> f32 {
+    (w - 32.).min(COMPOSER_MAX)
+}
+
+/// The composer card of a chat with nothing in it, `w` px wide: at most 540 px, 28 px in from
+/// each side (artifact `.cwin.empty .ccomposer`).
+fn empty_composer_width(w: f32) -> f32 {
+    (w - 56.).min(EMPTY_COMPOSER_MAX)
+}
+
+const COMPOSER_MAX: f32 = 712.;
+const EMPTY_COMPOSER_MAX: f32 = 540.;
+
 /// An invisible element filling its parent that records the parent's screen bounds in prepaint.
 fn probe(anchors: &Anchors, key: Anchor) -> impl IntoElement {
     let anchors = anchors.clone();
@@ -327,6 +342,15 @@ pub struct ThreadWindow {
     pub(super) first_send_glide: u64,
     /// Incremented when this chat transitions from non-empty to empty via `/clear` (M72: 600 ms composer glide).
     pub(super) clear_glide: u64,
+    /// The `/` list as last drawn and when it stopped being wanted: it stays drawn while it
+    /// folds away ([`SUGGEST_CLOSE_MS`](clerse_theme::tokens::SUGGEST_CLOSE_MS)).
+    pub(super) suggest_ghost: Option<(crate::chat::slash::SuggestView, Option<std::time::Instant>)>,
+    /// `composer_ui` as drawn this frame (with a closing `/` list kept in).
+    pub(super) composer_drawn: Option<ComposerView>,
+    /// When this window was last jumped to (ms): a brick ring fades round it.
+    pub ring_at: Option<f64>,
+    /// Incremented when a message is sent: the composer settles from 3 px low (UX `sent`).
+    pub(super) send_recoil: u64,
     /// Incremented when a queued message hands off at turn end (M70: 380 ms slide).
     pub queue_slide: u64,
     /// Inline deny-reason input open inside a Bash permission card (M36).
@@ -390,6 +414,9 @@ impl ThreadWindow {
                 || cards(&v.win.body) > cards(&self.win.body)
             {
                 self.follow_tail = true;
+            }
+            if sent(&self.win.body, &v.win.body) {
+                self.send_recoil += 1;
             }
             if is_empty_thread(&self.win.body) && !is_empty_thread(&v.win.body) {
                 self.first_send_glide += 1;
@@ -551,6 +578,10 @@ impl ThreadWindow {
             dropping: false,
             first_send_glide: 0,
             clear_glide: 0,
+            send_recoil: 0,
+            suggest_ghost: None,
+            ring_at: None,
+            composer_drawn: None,
             queue_slide: 0,
             perm_reply: None,
             reply_meta: vec![],
@@ -621,6 +652,47 @@ impl ThreadWindow {
     }
 
     /// The empty thread's mark, idling (page: 46 px, `.cwin.empty .markbox`).
+    /// The message box is the roomy one while the chat has nothing in it (the new-chat card).
+    pub(super) fn sync_new_chat_box(&self, cx: &mut Context<Self>) {
+        let Some(input) = &self.input else {
+            return;
+        };
+        let new_chat = matches!(
+            &self.win.body,
+            Body::Thread { items, composer: Composer::Full { .. } } if items.is_empty()
+        );
+        input.update(cx, |e, cx| e.set_roomy(new_chat, cx));
+    }
+
+    /// Keep the `/` list drawn for its closing fold: remember it while open, start the close
+    /// clock when it goes, and let it go when the clock runs out. Returns the composer view to
+    /// draw (the list marked closing while it folds away).
+    pub(super) fn composer_view_drawn(&mut self, cx: &mut Context<Self>) -> Option<ComposerView> {
+        let mut view = self.composer_ui.clone()?;
+        let wait = std::time::Duration::from_millis(clerse_theme::tokens::SUGGEST_CLOSE_MS);
+        if let Some(s) = view.suggest.clone() {
+            self.suggest_ghost = Some((s, None));
+        } else if clerse_theme::motion::disabled() {
+            self.suggest_ghost = None;
+        } else if let Some((s, since)) = self.suggest_ghost.as_mut() {
+            let at = *since.get_or_insert_with(|| {
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(wait).await;
+                    this.update(cx, |_, cx| cx.notify()).ok();
+                })
+                .detach();
+                std::time::Instant::now()
+            });
+            if at.elapsed() >= wait {
+                self.suggest_ghost = None;
+            } else {
+                view.suggest = Some(s.clone());
+                view.suggest_closing = true;
+            }
+        }
+        Some(view)
+    }
+
     pub(super) fn idle_mark(&self) -> clerse_theme::mark::Mark {
         let pose = (!clerse_theme::motion::disabled())
             .then(|| clerse_theme::mark::idle_pose(self.now as f32));

@@ -191,6 +191,10 @@ pub const PILL: u32 = 0x2D2826;
 /// (owner's preview).
 pub const PILL_FOCUS: u32 = 0x302B29;
 /// The shadow under a new chat's composer card (`0 8px 26px rgba(0, 0, 0, .35)`).
+/// The ring round a window just jumped to (`bFlashW`: rgba(180,71,58,.5), 5 px).
+pub const WINDOW_RING_FLASH: u32 = 0xB4473A;
+pub const WINDOW_RING_FLASH_SPREAD: f32 = 5.;
+
 pub const COMPOSER_EMPTY_SHADOW_A: u32 = 0x00000059;
 /// Drop overlay over a chat window while dragging files over it (artifact `.play .cdrop`).
 pub const DROP_OVERLAY_BG_A: u32 = 0x201F1EDB;
