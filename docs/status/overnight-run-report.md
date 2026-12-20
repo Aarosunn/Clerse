@@ -60,10 +60,10 @@ were not the page's. Rule for this round: `artifact/ux.html` is the reference; n
   becomes a number. Checklist for your next pass: `docs/status/hand-test.md`.
 
 **Checks on the final `main`**
-- @SUITE2@
+- Full workspace suite on `e39e4b1`: fmt, clippy `-D warnings`, 1757 tests passed (13 real-tier skipped by design), doc tests, and the end-to-end script (every stage): all green.
 - Memory and start-up after the round (true release): UI 45 to 61 MB (before the round 43 to 60), start-up 141 to 216 ms.
   Removing the bars and the zoom steps cost about 2 MB.
-- Regression pass (end-to-end script + 204 rows): @REGR@
+- Regression pass (end-to-end script + 204 rows): end-to-end green; rows 161 PASS, 2 FAIL, 41 not automatable headless (before the round 156 / 7 / 41). The two: C7 (streaming dot trail on the link line) and C15 (dragging a derived chat's tab): @LAST@. Test steps were moved to the new layout; no assertion was dropped. Outputs: `target-port-run/run3/func/rows-owner-{cp,m,vs}`.
 
 **Decisions waiting for you**
 
