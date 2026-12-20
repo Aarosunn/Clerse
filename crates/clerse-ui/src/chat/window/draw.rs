@@ -33,7 +33,11 @@ impl Render for ThreadWindow {
         let fade = motion::dur(if staged { motion::STAGE_FADE_MS } else { 0 });
         let rest = self.rest_opacity();
         self.stage.head_for(rest, now, fade, motion::ease_css);
-        if t < 1. || self.stage.running(now) {
+        // A card's flash runs for as long as its class would; a branch's until it has faded.
+        if self.lit.is_some_and(|_| self.lit_strength(now) <= 0.) {
+            self.lit = None;
+        }
+        if t < 1. || self.stage.running(now) || self.lit.is_some() {
             window.request_animation_frame();
         }
         let (opacity, x, y) = entry.at(t);
@@ -72,6 +76,26 @@ impl ThreadWindow {
             (false, _) => 1.,
             (true, true) => STAGE_OPACITY,
             (true, false) => DIM_OPACITY,
+        }
+    }
+
+    /// Light the window after a jump to it; a jump while it is lit starts over.
+    pub(crate) fn light(&mut self, hold_ms: u64) {
+        self.lit = Some((clerse_theme::components::now_ms(), hold_ms));
+    }
+
+    /// How strongly the window is lit at `now`.
+    pub(crate) fn lit_strength(&self, now: f64) -> f32 {
+        match self.lit {
+            None => 0.,
+            Some((since, hold)) if self.win.kind == WinKind::Thread => {
+                if now - since < hold as f64 {
+                    motion::branch_flash(now - since)
+                } else {
+                    0.
+                }
+            }
+            Some((since, hold)) => motion::card_flash(now - since, hold),
         }
     }
 
@@ -244,6 +268,7 @@ impl ThreadWindow {
             WinEvent::Focus(id)
         };
         let mut frame = ui::window_frame(self.selected, w.title.clone())
+            .lit(self.lit_strength(clerse_theme::components::now_ms()))
             .id(("frame", id as usize))
             .expanded(self.expanded.is_some())
             .tile(self.tile)

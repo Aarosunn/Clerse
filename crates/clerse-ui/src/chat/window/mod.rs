@@ -344,6 +344,8 @@ pub struct ThreadWindow {
     pub branch_from: Option<String>,
     /// The message lit for a moment after a branch point jumped to it.
     pub flash: Option<usize>,
+    /// Lit as a whole after a jump to it: (when, how long the page keeps its class).
+    lit: Option<(f64, u64)>,
     /// Streamed replies shown at the page's pace (`chat::reveal`), and what of each shows this
     /// frame.
     reveals: crate::chat::reveal::Reveals<ItemKey>,
@@ -548,6 +550,7 @@ impl ThreadWindow {
             can_close_chat: false,
             branch_from: None,
             flash: None,
+            lit: None,
             reveals: Default::default(),
             revealed: HashMap::new(),
             born: std::time::Instant::now(),

@@ -201,6 +201,7 @@ fn tools_panel_inside_demo(chat: R) -> Div {
             .top(u(top))
             .child(left_popup_inside(
                 "gallery-tools-inside",
+                false,
                 true,
                 Some(max_h),
                 LEFT_POPUP_BARE,
@@ -228,6 +229,7 @@ fn fan_demo(chat: R) -> Div {
             WINDOW_HAIRLINE,
             false,
             key,
+            1.,
         ))
     };
     div()

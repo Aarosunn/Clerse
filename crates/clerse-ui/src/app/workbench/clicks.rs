@@ -1,5 +1,7 @@
 //! Clicks: rail, drawer, crumb, windows, attachments and the buttons under items.
 
+use clerse_theme::motion::FLASH_TOOL_MS;
+
 use super::*;
 
 impl Workbench {
@@ -620,7 +622,8 @@ impl Workbench {
         if let ToolClick::Open(t) = c
             && canvas
         {
-            return self.open_tool(node, t, cx);
+            self.open_tool(node, t, cx);
+            return self.flash_window(FlashAt::Tool(node, t), FLASH_TOOL_MS, cx);
         }
         if c == ToolClick::Retry {
             // The failed reply's prompt, asked again as a new sibling turn.
