@@ -46,9 +46,6 @@ pub enum Anchor {
 /// Screen-space bounds of every probe painted this frame. Cleared by the workbench each render.
 pub type Anchors = Rc<RefCell<HashMap<Anchor, Bounds<Pixels>>>>;
 
-/// Below this zoom a window body is one painted element of grey bars (ADR 0002 perf).
-pub const LOD_ZOOM: f32 = 0.6;
-
 /// The selected window's message column is its width minus this: 20 px left padding plus the
 /// margin-icon gutter (11 gap + 26 icon + ~22 to the edge). canvas-1 511 → 432, canvas-4 599 → 520.
 const GUTTER: f32 = 79.;
@@ -452,10 +449,6 @@ impl ThreadWindow {
             on(ev.clone(), w, cx)
         }
     }
-    /// Drawn below the LOD threshold (one painted element instead of items).
-    pub fn lod(&self, canvas_zoom: f32) -> bool {
-        canvas_zoom * self.win.scale < LOD_ZOOM
-    }
     /// Scroll item `i` into view; the window stops following its tail.
     pub fn scroll_to_item(&mut self, i: usize) {
         self.follow_tail = false;
@@ -678,53 +671,21 @@ fn diff_lines(v: &[crate::canvas::scene::DiffLine]) -> Vec<ui::DiffLine> {
         .collect()
 }
 
-/// Rough text lines of an item, and whether it stands out as yours or a request.
-fn text_rows(it: &Item, chars_per_line: usize) -> (usize, bool) {
+/// Rough text lines of an item: the height guess of a message not laid out yet.
+fn text_rows(it: &Item, chars_per_line: usize) -> usize {
     match it {
-        Item::User { blocks, .. } => (text_len(blocks) / chars_per_line + 1, true),
-        Item::Assistant { blocks, .. } => (text_len(blocks) / chars_per_line + 1, false),
+        Item::User { blocks, .. } | Item::Assistant { blocks, .. } => {
+            text_len(blocks) / chars_per_line + 1
+        }
         Item::Tool(_)
         | Item::ToolGroup(_)
         | Item::ToolsFolded(_)
         | Item::PlanNote { .. }
         | Item::Stopped(_)
-        | Item::Failed(_) => (1, false),
-        Item::Plan(p) => (p.len() + 2, false),
-        Item::Permission(_) => (4, true),
+        | Item::Failed(_) => 1,
+        Item::Plan(p) => p.len() + 2,
+        Item::Permission(_) => 4,
     }
-}
-
-/// Rough text lines per item, for the LOD bars.
-fn bar_rows(items: &[Item], chars_per_line: usize) -> Vec<(usize, bool)> {
-    (items.iter())
-        .map(|it| text_rows(it, chars_per_line))
-        .collect()
-}
-
-/// Low-zoom body: ONE element painting grey bars as quads instead of laying out text.
-fn lod_body(rows: Vec<(usize, bool)>) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |b, _, w, _| {
-            let z = scale_of(w);
-            let (x, mut y) = (b.left() + px(18. * z), b.top() + px(16. * z));
-            let full = b.size.width - px(40. * z);
-            for (lines, user) in &rows {
-                for l in 0..*lines {
-                    if y > b.bottom() - px(12. * z) {
-                        return;
-                    }
-                    let wdt = if l + 1 == *lines { full * 0.55 } else { full };
-                    let bar = Bounds::new(point(x, y), gpui::size(wdt, px(10. * z)));
-                    let c = if *user { TAG_FILL } else { WINDOW_RAISED };
-                    w.paint_quad(gpui::fill(bar, color(c)).corner_radii(px(4. * z)));
-                    y += px(21. * z);
-                }
-                y += px(14. * z);
-            }
-        },
-    )
-    .size_full()
 }
 
 /// Space between two thread items (`big`: main-thread type).

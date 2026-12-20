@@ -241,7 +241,7 @@ struct LineJob {
     dim: bool,
 }
 
-/// Last measured anchor offset from its window's top (world units), for the culled/LOD fallback.
+/// Last measured anchor offset from its window's top (world units), for the culled-window fallback.
 pub type LastOffsets = Rc<RefCell<HashMap<Anchor, f32>>>;
 
 /// Last routing input and result: `route` only re-runs when an anchor or rect moved.
@@ -293,7 +293,7 @@ fn paint_lines(
                     last.insert(key, y - j.from_rect.y);
                     y
                 }
-                // Anchor fallback (ADR 0002): culled or LOD window has no probes.
+                // Anchor fallback (ADR 0002): a culled window has no probes.
                 None => match last.get(&key) {
                     Some(d) => j.from_rect.y + d,
                     None => j.from_rect.y + j.from_rect.h / 2.,

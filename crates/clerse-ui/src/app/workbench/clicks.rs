@@ -276,15 +276,10 @@ impl Workbench {
         }
     }
 
-    /// Scroll window `w` so item `i` is visible (not in LOD, where items are one element).
+    /// Scroll window `w` so item `i` is visible.
     pub(crate) fn scroll_to(&mut self, w: WinId, i: usize, cx: &mut Context<Self>) {
-        let zoom = self.drawn_camera().zoom;
         if let Some(e) = self.windows.get(&w) {
-            e.update(cx, |t, _| {
-                if !t.lod(zoom) {
-                    t.scroll_to_item(i);
-                }
-            });
+            e.update(cx, |t, _| t.scroll_to_item(i));
         }
     }
 

@@ -49,8 +49,8 @@ Findings worth keeping:
 - **Keys** = app bindings in key context `"Canvas && !TextInput"`, so letters go to a focused input.
 - **Anchors** = tiny `canvas()` probes that record their bounds in prepaint; the line layer is the world's last child, so it reads them in the same frame. The clamp probe sits outside the scroll container.
 - **Lines** = `PathBuilder::stroke` with `line_to` + `arc_to`; tab and popout shapes = `PathBuilder::fill` (4x MSAA).
-- **Perf** = below ~60% zoom a window body is one painted element (bars, not text); cull off-screen windows.
-- **Anchor fallback** = a culled or LOD window has no probes. Its links then use the layout rect: the source point is the window edge at the message's last measured offset, else the edge's vertical middle; the target is always the window's layout rect. No link disappears because an end is off screen.
+- **Perf** = cull off-screen windows; a thread builds only the messages near its view (`chat/window/heights.rs`), the rest stand as blanks of their measured height outside the view; the rem is quantised so zoom steps reuse gpui's line and glyph caches. Amended 2026-12-20 (owner): the low-zoom body of grey bars is gone; text is real text at every zoom.
+- **Anchor fallback** = a culled window has no probes. Its links then use the layout rect: the source point is the window edge at the message's last measured offset, else the edge's vertical middle; the target is always the window's layout rect. No link disappears because an end is off screen.
 - **Lines never cross windows.** `route` runs lines in the gutters between window columns; the test checks every segment against every window rect except the two it joins.
 - **Custom maths is confined to** `layout.rs` and `route.rs` (pure, tested) and the zoom element. Swapping the canvas layer later means replacing `views/canvas.rs` only.
 

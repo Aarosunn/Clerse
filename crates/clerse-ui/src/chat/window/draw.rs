@@ -63,7 +63,6 @@ impl ThreadWindow {
         }
         self.ensure_step_input(window, cx);
         let zoom = scale_of(window);
-        let lod = self.lod(zoom);
         let id = self.win.id;
         let k = zoom * self.win.scale;
         self.laid_out_zoom = k;
@@ -159,11 +158,11 @@ impl ThreadWindow {
             div()
                 .size_full()
                 .relative()
-                .child(self.body(lod))
+                .child(self.body())
                 .child(ui::drop_overlay())
                 .into_any_element()
         } else {
-            self.body(lod)
+            self.body()
         };
 
         if !self.stack_back.is_empty() {

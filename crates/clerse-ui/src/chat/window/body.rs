@@ -406,7 +406,7 @@ impl ThreadWindow {
         row.child(icons.children(buttons)).into_any_element()
     }
 
-    pub(super) fn thread_body(&self, items: &[Item], composer: &Composer, lod: bool) -> AnyElement {
+    pub(super) fn thread_body(&self, items: &[Item], composer: &Composer) -> AnyElement {
         let full = matches!(composer, Composer::Full { .. });
         // The front window of a stack reads at main-thread size too (canvas-2).
         let big = full || !self.stack_back.is_empty();
@@ -415,14 +415,9 @@ impl ThreadWindow {
             Some(_) => expanded_column(w).column,
             None => (w - GUTTER).max(40.),
         });
-        let list = if lod {
-            let bars = lod_body(bar_rows(items, if big { 60 } else { 90 }));
-            self.scroll_area(vec![bars.into_any_element()], big)
-        } else {
-            self.thread_list(items, big, column)
-        };
-        // The description row stands above the messages (not at low zoom, where the body is bars).
-        let about = if lod { None } else { self.about() };
+        let list = self.thread_list(items, big, column);
+        // The description row stands above the messages.
+        let about = self.about();
         match composer {
             Composer::Full {
                 branch,
@@ -505,7 +500,7 @@ impl ThreadWindow {
                 };
                 // A thread with nothing in it yet asks what we are working on (owner's preview,
                 // after Claude's first-prompt screen); the prompt and composer sit centred together.
-                if items.is_empty() && !lod {
+                if items.is_empty() {
                     return div()
                         .size_full()
                         .flex()
@@ -518,78 +513,74 @@ impl ThreadWindow {
                         .into_any_element();
                 }
                 // Floating top-right progress pill when the thread has an active plan (M41/M42).
-                let plan_overlay = (!lod)
-                    .then(|| {
-                        items.iter().enumerate().rev().find_map(|(i, it)| {
-                            let Item::Plan(steps) = it else {
-                                return None;
-                            };
-                            let total = steps.len();
-                            let done = steps
+                let plan_overlay = items.iter().enumerate().rev().find_map(|(i, it)| {
+                    let Item::Plan(steps) = it else {
+                        return None;
+                    };
+                    let total = steps.len();
+                    let done = steps
+                        .iter()
+                        .filter(|s| s.state == crate::canvas::scene::PlanState::Done)
+                        .count();
+                    let current = steps
+                        .iter()
+                        .find(|s| s.state == crate::canvas::scene::PlanState::Doing)
+                        .or_else(|| {
+                            steps
                                 .iter()
-                                .filter(|s| s.state == crate::canvas::scene::PlanState::Done)
-                                .count();
-                            let current = steps
-                                .iter()
-                                .find(|s| s.state == crate::canvas::scene::PlanState::Doing)
-                                .or_else(|| {
-                                    steps
-                                        .iter()
-                                        .find(|s| s.state == crate::canvas::scene::PlanState::Todo)
-                                })
-                                .map_or("", |s| s.text.as_str());
-                            let me = self.me.clone();
-                            let pill = ui::plan_pill(
-                                ("plan-pill", self.win.id as usize),
-                                done,
-                                total,
-                                current,
-                                self.plan_open,
-                                move |_, cx| {
-                                    if let Some(m) = me.as_ref().and_then(|m| m.upgrade()) {
-                                        m.update(cx, |t, cx| {
-                                            t.plan_open = !t.plan_open;
-                                            cx.notify();
-                                        });
-                                    }
-                                },
-                            );
-                            let card = self.plan_open.then(|| {
-                                let rows = steps
-                                    .iter()
-                                    .map(|s| (s.text.clone(), s.state.into()))
-                                    .collect();
-                                let id = self.win.id;
-                                let on_pin = self.on_event.clone();
-                                let on_x = self.on_event.clone();
-                                div().w(u(320.)).child(ui::plan_card_with(
-                                    if big { TYPE_TOOL_ROW } else { TYPE_TOOL_LINE },
-                                    rows,
-                                    i,
-                                    Some(Rc::new(move |w, cx| {
-                                        on_pin(WinEvent::Tool(id, i, ToolClick::PinPlan), w, cx)
-                                    })),
-                                    Some(Rc::new(move |w, cx| {
-                                        on_x(WinEvent::Tool(id, i, ToolClick::Plan), w, cx)
-                                    })),
-                                ))
-                            });
-                            Some(
-                                div()
-                                    .absolute()
-                                    .top(u(8.))
-                                    .right(u(14.))
-                                    .flex()
-                                    .flex_col()
-                                    .items_end()
-                                    .gap(u(6.))
-                                    .occlude()
-                                    .child(pill)
-                                    .children(card),
-                            )
+                                .find(|s| s.state == crate::canvas::scene::PlanState::Todo)
                         })
-                    })
-                    .flatten();
+                        .map_or("", |s| s.text.as_str());
+                    let me = self.me.clone();
+                    let pill = ui::plan_pill(
+                        ("plan-pill", self.win.id as usize),
+                        done,
+                        total,
+                        current,
+                        self.plan_open,
+                        move |_, cx| {
+                            if let Some(m) = me.as_ref().and_then(|m| m.upgrade()) {
+                                m.update(cx, |t, cx| {
+                                    t.plan_open = !t.plan_open;
+                                    cx.notify();
+                                });
+                            }
+                        },
+                    );
+                    let card = self.plan_open.then(|| {
+                        let rows = steps
+                            .iter()
+                            .map(|s| (s.text.clone(), s.state.into()))
+                            .collect();
+                        let id = self.win.id;
+                        let on_pin = self.on_event.clone();
+                        let on_x = self.on_event.clone();
+                        div().w(u(320.)).child(ui::plan_card_with(
+                            if big { TYPE_TOOL_ROW } else { TYPE_TOOL_LINE },
+                            rows,
+                            i,
+                            Some(Rc::new(move |w, cx| {
+                                on_pin(WinEvent::Tool(id, i, ToolClick::PinPlan), w, cx)
+                            })),
+                            Some(Rc::new(move |w, cx| {
+                                on_x(WinEvent::Tool(id, i, ToolClick::Plan), w, cx)
+                            })),
+                        ))
+                    });
+                    Some(
+                        div()
+                            .absolute()
+                            .top(u(8.))
+                            .right(u(14.))
+                            .flex()
+                            .flex_col()
+                            .items_end()
+                            .gap(u(6.))
+                            .occlude()
+                            .child(pill)
+                            .children(card),
+                    )
+                });
                 div()
                     .size_full()
                     .flex()
@@ -661,9 +652,9 @@ impl ThreadWindow {
         Some(img)
     }
 
-    pub(super) fn body(&self, lod: bool) -> AnyElement {
+    pub(super) fn body(&self) -> AnyElement {
         match &self.win.body {
-            Body::Thread { items, composer } => self.thread_body(items, composer, lod),
+            Body::Thread { items, composer } => self.thread_body(items, composer),
             Body::Diff { before, after } => {
                 ui::diff_block(diff_lines(before), diff_lines(after)).into_any_element()
             }

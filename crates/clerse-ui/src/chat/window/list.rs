@@ -287,7 +287,7 @@ impl ThreadWindow {
         // Half the type size is about a character's width.
         let chars = ((basis.width / (size * 0.5)) as usize).max(1);
         list.update(basis, &self.win, items, &self.keys, &self.reply_meta, |i| {
-            text_rows(&items[i], chars).0 as f32 * size * PROSE_LINE * k
+            text_rows(&items[i], chars) as f32 * size * PROSE_LINE * k
         });
 
         let pads = self.list_pads(big);
