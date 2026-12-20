@@ -3,7 +3,7 @@
 //! beside the list, a few per frame.
 
 use super::blocks::{BlockHeights, MIN_BLOCKS, block_hash};
-use super::heights::{Basis, Frame, Goal, Heights, OVERDRAW, Part};
+use super::heights::{Basis, Frame, Goal, Heights, OVERDRAW, Part, Plan};
 use super::*;
 use clerse_theme::components::{BlockSeen, BlockSpan, MD_BLOCK_GAP};
 
@@ -26,6 +26,13 @@ type BlocksFound = Rc<RefCell<Vec<(Basis, ItemKey, usize, u64, f32)>>>;
 pub(super) struct MdSpan {
     pub span: Option<BlockSpan>,
     pub seen: BlockSeen,
+}
+
+/// One child of a frame's scroll list: message `i` (with the blocks of it to build, if it is a
+/// long reply), or a blank this tall standing for messages out of view.
+pub(super) enum Row {
+    Item(usize, Option<MdSpan>),
+    Blank(f32),
 }
 
 /// What a thread's list keeps between frames.
@@ -89,6 +96,40 @@ impl ThreadList {
                     .push((basis, key, i, hashes[i], h.into()));
             }),
         })
+    }
+
+    /// This frame's children of the scroll list as `plan` lays them out from `tops` (each
+    /// message's top below the view's), with the blocks to build of each long reply in or within
+    /// the overdraw margin of `frame`'s view (blocks `block_gap` apart). Also whether any of it
+    /// is blank: runs of messages or blocks of a long reply that the list leaves out, one of
+    /// which may be what shows if gpui lands the list far from the planned offset.
+    fn rows(
+        &self,
+        (basis, frame): (Basis, Frame),
+        plan: &Plan,
+        tops: &[f32],
+        items: &[Item],
+        keys: &[ItemKey],
+        block_gap: f32,
+    ) -> (Vec<Row>, bool) {
+        let (view, margin) = (frame.view, frame.view * OVERDRAW);
+        let mut blanks = false;
+        let rows = (plan.parts.iter())
+            .map(|part| match part {
+                Part::Item(i) => {
+                    let top = tops.get(*i).copied().unwrap_or(0.);
+                    let (lo, hi) = (-margin - top, view + margin - top);
+                    let md = self.md_span(basis, keys[*i], &items[*i], block_gap, lo, hi);
+                    blanks |= md.as_ref().is_some_and(|m| m.span.is_some());
+                    Row::Item(*i, md)
+                }
+                Part::Blank(_, h) => {
+                    blanks = true;
+                    Row::Blank(*h)
+                }
+            })
+            .collect();
+        (rows, blanks)
     }
 
     /// Bring the heights to this frame's thread.
@@ -282,20 +323,18 @@ impl ThreadWindow {
         let block_gap = size * MD_BLOCK_GAP * k;
 
         let draw = |i: usize, md: Option<MdSpan>| self.item(items, i, big, column, md);
-        let blanks = (plan.parts.iter()).any(|p| matches!(p, Part::Blank(..)));
-        let rows: Vec<AnyElement> = (plan.parts.iter().enumerate())
-            .map(|(child, part)| match part {
-                Part::Item(i) => {
-                    list.built.push((child, self.keys[*i]));
-                    if show == Some(*i) {
+        let (planned, blanks) =
+            list.rows((basis, frame), &plan, &tops, items, &self.keys, block_gap);
+        let rows: Vec<AnyElement> = (planned.into_iter().enumerate())
+            .map(|(child, row)| match row {
+                Row::Item(i, md) => {
+                    list.built.push((child, self.keys[i]));
+                    if show == Some(i) {
                         self.scroll.scroll_to_item(child);
                     }
-                    let top = tops.get(*i).copied().unwrap_or(0.);
-                    let (lo, hi) = (-margin - top, frame.view + margin - top);
-                    let md = list.md_span(basis, self.keys[*i], &items[*i], block_gap, lo, hi);
-                    self.arriving(*i, &items[*i], draw(*i, md))
+                    self.arriving(i, &items[i], draw(i, md))
                 }
-                Part::Blank(_, h) => div().flex_none().h(px(*h)).into_any_element(),
+                Row::Blank(h) => div().flex_none().h(px(h)).into_any_element(),
             })
             .collect();
         list.basis = Some(basis);
@@ -306,10 +345,57 @@ impl ThreadWindow {
             let pad_x = px((pads.left + pads.right) * k);
             measure_beside(batch, basis, pad_x, list.found.clone())
         });
-        let recheck = blanks
-            .then(|| redraw_after_jump(self.scroll.clone(), px(at), px(frame.view * OVERDRAW)));
+        let recheck = blanks.then(|| redraw_after_jump(self.scroll.clone(), px(at), px(margin)));
         self.scroll_area(rows, big)
             .children(beside)
             .children(recheck)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clerse_theme::components::Block;
+
+    const BASIS: Basis = Basis {
+        scale: 1.,
+        width: 500.,
+        big: true,
+        column: true,
+    };
+    const FRAME: Frame = Frame {
+        pad_top: 10.,
+        pad_bottom: 10.,
+        gap: 5.,
+        view: 400.,
+    };
+
+    /// Review 3: a chat of one long reply has no blank message, but its blocks out of view are
+    /// blanks; a jump that lands far from the plan must still draw again, or the view stays on
+    /// a block blank.
+    #[test]
+    fn the_blocks_left_out_of_a_long_reply_count_as_blanks() {
+        let key: ItemKey = (1, 0, 0);
+        let blocks = vec![Block::Paragraph(vec![]); 100];
+        let mut list = ThreadList::default();
+        list.heights.update(BASIS, &[key], |_| false, |_| 50.);
+        list.heights.laid(BASIS, key, 100. * 40. + 99. * 10., false);
+        for (i, b) in blocks.iter().enumerate() {
+            list.blocks.laid(BASIS, key, i, block_hash(b), 40.);
+        }
+        let items = [Item::Assistant {
+            blocks,
+            attachments: vec![],
+            streaming: false,
+        }];
+        let plan = list.heights.plan(FRAME, 0., None);
+        assert_eq!(plan.parts, vec![Part::Item(0)], "one message, built");
+        let tops = list.heights.tops(FRAME, 0.);
+        let (rows, blanks) = list.rows((BASIS, FRAME), &plan, &tops, &items, &[key], 10.);
+        let Row::Item(0, Some(md)) = &rows[0] else {
+            panic!("the reply is built by blocks");
+        };
+        assert!(md.span.is_some(), "only the blocks near the top are built");
+        assert!(blanks, "its other blocks are blanks a jump can land on");
     }
 }

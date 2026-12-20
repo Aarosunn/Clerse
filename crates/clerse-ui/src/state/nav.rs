@@ -131,7 +131,9 @@ impl Model {
         match (self.mode, typing) {
             (Mode::Normal, true) => self.mode = Mode::Insert,
             (Mode::Insert, false) if !armed => self.set_mode(Mode::Normal),
-            // Over a waiting card: where the keys go once it is answered.
+            // Over a waiting card: where the keys go once it is answered. The card stays in
+            // request mode (its buttons still answer a click); Esc then only leaves the text box
+            // (`key_modal`).
             (Mode::Modal, true) => self.prev_mode = Mode::Insert,
             (Mode::Modal, false) if !armed && self.prev_mode == Mode::Insert => {
                 self.prev_mode = Mode::Normal;

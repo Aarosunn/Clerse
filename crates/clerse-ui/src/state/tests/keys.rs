@@ -354,6 +354,52 @@ fn ask_user_question_answers_with_the_picked_label() {
     );
 }
 
+/// Review 4: Esc in the composer over a waiting card leaves the text box and gives the card
+/// the keys back; it never answers the card. Only Esc on the canvas declines a question.
+#[test]
+fn esc_from_the_composer_returns_to_a_waiting_card_unanswered() {
+    let question = json!({"questions": [{
+        "question": "Red or blue?", "header": "Color", "multiSelect": false,
+        "options": [{"label": "Red", "description": "r"}, {"label": "Blue", "description": "b"}]
+    }]});
+    for (tool, input) in [
+        ("AskUserQuestion", question),
+        ("Write", json!({"file_path": "x"})),
+    ] {
+        // The card arrived on the canvas, then a click put the keys in the composer.
+        let mut m = model();
+        m.apply(Event::ControlRequest(permission("r1", tool, input.clone())));
+        m.keys_moved(true);
+        assert!(m.key("escape").is_empty(), "{tool}: Esc left the composer");
+        assert_eq!(m.mode, Mode::Modal, "{tool}: the card has the keys");
+        assert_eq!(m.permissions.len(), 1, "{tool}: still waiting");
+        m.keys_moved(false);
+        // The card arrived while typing: the same.
+        let mut m = model();
+        press(&mut m, &["enter"]);
+        m.apply(Event::ControlRequest(permission("r1", tool, input)));
+        assert!(m.key("escape").is_empty(), "{tool}: typing, Esc only left");
+        assert_eq!(m.mode, Mode::Modal);
+        m.keys_moved(false);
+        // Now on the canvas: a question's Esc declines it, a permission card has none.
+        let calls = m.key("escape");
+        if tool == "AskUserQuestion" {
+            assert!(
+                matches!(
+                    &calls[..],
+                    [Call::PermissionRespond {
+                        decision: Decision::Deny,
+                        ..
+                    }]
+                ),
+                "{calls:?}"
+            );
+        } else {
+            assert!(calls.is_empty());
+        }
+    }
+}
+
 #[test]
 fn assistant_delta_appends_to_its_node_only() {
     let mut m = model();
