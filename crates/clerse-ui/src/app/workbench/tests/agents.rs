@@ -302,6 +302,10 @@ fn in_full_screen_the_directory_drops_over_the_chat_and_nothing_moves(cx: &mut T
     click(cx, point(bar.right() - px(14.), bar.center().y));
     assert!(open_directory(&wb, cx));
     assert_eq!(camera(&wb, cx), full, "the camera stays");
+    // The panel slides out of the bar for 200 ms (UX `agDown`): measure it at rest.
+    std::thread::sleep(std::time::Duration::from_millis(220));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
     let (panel, frame, bar) = (
         cx.debug_bounds("agents-panel-1").expect("the panel"),
         cx.debug_bounds("win-1").expect("the window"),

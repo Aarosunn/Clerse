@@ -204,6 +204,18 @@ impl Workbench {
         cx.notify();
     }
 
+    /// A pan key: the canvas eases (`KeyPan`) toward `(dx, dy)` px further on.
+    pub(crate) fn pan_key(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
+        if !self.on_canvas() {
+            return;
+        }
+        self.camera_auto = false;
+        self.glide = None;
+        self.key_pan
+            .shift((self.camera.pan.x, self.camera.pan.y), (dx, dy));
+        cx.notify();
+    }
+
     /// The pointer at `at` (window px) as the dot stream sees it, in grid space: None when the
     /// effect is off, another view is shown, or the pointer is not on bare canvas (outside the
     /// canvas, on a popout, or over a window: the stream never plays there).

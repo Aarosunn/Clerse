@@ -52,14 +52,15 @@ pub fn crumb(
     c: Rect,
     len: f32,
     on_workspace: Option<Handler>,
-    on_thread: Option<ui::ThreadHandler>,
+    (on_thread, switcher_open): (Option<ui::ThreadHandler>, bool),
 ) -> AnyElement {
     let mut crumb = ui::crumb(
         &crumb_text(scene, 0),
         &crumb_text(scene, 1),
         &crumb_text(scene, 2),
     )
-    .max_w(len);
+    .max_w(len)
+    .switcher_open(switcher_open);
     if let Some(f) = on_workspace {
         crumb = crumb.on_workspace(move |w, cx| f(w, cx));
     }

@@ -258,6 +258,7 @@ fn paint_lines(
     anchors: &Anchors,
     last: &LastOffsets,
     cache: &RouteCache,
+    stage: f32,
 ) {
     let z = scale_of(window);
     let (ox, oy) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
@@ -343,7 +344,10 @@ fn paint_lines(
             LinkKind::ViewLinked => (VIEWER_LINK_WIDTH, VIEW_LINK_ON),
             LinkKind::Branch => (LINE_BRANCH_WIDTH, LINE_BRANCH),
         };
-        let c = if j.dim {
+        // In the focus stage the whole line layer recedes (UX `.focus-stage .blinks`).
+        let c = if stage < 1. {
+            color(c).opacity(stage)
+        } else if j.dim {
             color(c).opacity(STAGE_OPACITY)
         } else {
             color(c)
@@ -379,6 +383,9 @@ pub struct World<'a> {
     pub frames: &'a HashMap<SectionId, Rect>,
     /// The canvas area on screen (window px), for culling.
     pub screen: Rect,
+    /// Opacity of what is not a window on its way into or out of the focus stage: sections,
+    /// their Views windows and the lines (the windows fade themselves).
+    pub stage: f32,
     /// The dot stream's lit dots this frame (empty at rest).
     pub stream: Vec<Lit>,
     /// A left press on a chat section's title, edge or gutter.
@@ -482,13 +489,12 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         frames,
         screen,
         stream,
+        stage,
         on_section,
         mut views,
     } = world;
     let visible = camera.visible(screen);
 
-    // The focus stage fades every section box with its Views window (UX `.focus-stage .psection`).
-    let stage = if scene.focus { STAGE_OPACITY } else { 1. };
     let sections = (scene.sections.iter())
         .filter(|s| {
             let rect = frames.get(&s.id).copied().unwrap_or(s.rect);
@@ -622,7 +628,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         let cache: RouteCache = Rc::default();
         paint_canvas(
             |_, _, _| {},
-            move |b, _, w, _| paint_lines(b, w, &under, &[], &anchors, &last, &cache),
+            move |b, _, w, _| paint_lines(b, w, &under, &[], &anchors, &last, &cache, stage),
         )
         .absolute()
         .top_0()
@@ -632,7 +638,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
     let (anchors, last, routes) = (anchors.clone(), last.clone(), routes.clone());
     let lines = paint_canvas(
         |_, _, _| {},
-        move |b, _, w, _| paint_lines(b, w, &jobs, &obstacles, &anchors, &last, &routes),
+        move |b, _, w, _| paint_lines(b, w, &jobs, &obstacles, &anchors, &last, &routes, stage),
     )
     .absolute()
     .top_0()

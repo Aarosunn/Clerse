@@ -391,7 +391,7 @@ pub(super) fn tab_label_at(
     pill: Option<Pill>,
 ) -> Vec<AnyElement> {
     let t = title_text(tsize, title).into_any_element();
-    tab_label_with(selected, lead, t, meta, pill, false)
+    tab_label_with(selected, lead, (title, t), meta, pill, false)
 }
 
 /// The tab's title text; it gives way when the tab runs out of room (see `tab_slot`).
@@ -403,11 +403,12 @@ pub(super) fn title_text(tsize: f32, title: &str) -> Div {
         .child(SharedString::from(title.to_string()))
 }
 
-/// [`tab_label_at`] with the title element given (an inline rename field replaces the text).
+/// [`tab_label_at`] with the title element given (an inline rename field replaces the text),
+/// beside the title's own text, which names the tab's pill between frames.
 pub(super) fn tab_label_with(
     selected: bool,
     lead: TabLead,
-    title: AnyElement,
+    (key, title): (&str, AnyElement),
     meta: Option<&str>,
     pill: Option<Pill>,
     clay: bool,
@@ -441,15 +442,17 @@ pub(super) fn tab_label_with(
     }
     v.push(title);
     if let (Some(p), Some(m)) = (pill, meta) {
+        let size = if selected {
+            PillSize::Tab
+        } else {
+            PillSize::TabSmall
+        };
         v.push(
-            status_pill(
-                p,
-                m,
-                if selected {
-                    PillSize::Tab
-                } else {
-                    PillSize::TabSmall
-                },
+            swap(
+                ElementId::Name(format!("pill-swap-{key}").into()),
+                format!("{p:?} {m}"),
+                motion::TAB_SWAP_MS,
+                status_pill(p, m, size),
             )
             .into_any_element(),
         );

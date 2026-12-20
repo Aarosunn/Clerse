@@ -274,6 +274,10 @@ pub struct ThreadWindow {
     pub tile: bool,
     /// The canvas is in the focus stage (`WinView::staged`).
     pub staged: bool,
+    /// Its opacity on the way into or out of the focus stage (`draw`).
+    stage: clerse_theme::motion::Tween,
+    /// How it last came onto the canvas or unfolded: (folded, entry, when).
+    entered: Option<(bool, clerse_theme::motion::Entry, f64)>,
     /// Status line on the full composer's mode row (live mode): text, is-error.
     pub status: Option<(String, bool)>,
     /// UI-only composer state (model label, open popover); full composer only.
@@ -524,6 +528,8 @@ impl ThreadWindow {
             expanded: None,
             tile: false,
             staged: false,
+            stage: clerse_theme::motion::Tween::at_rest(1.),
+            entered: None,
             status: None,
             composer_ui: None,
             turn_times: vec![],
