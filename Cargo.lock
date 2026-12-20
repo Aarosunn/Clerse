@@ -918,7 +918,6 @@ dependencies = [
  "futures",
  "gpui",
  "jiff",
- "libc",
  "pulldown-cmark",
  "serde",
  "serde_json",
