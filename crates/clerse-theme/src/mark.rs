@@ -416,9 +416,10 @@ fn quint(p: f32) -> f32 {
     1. - (1. - clamp01(p)).powi(5)
 }
 
-/// One side of the eye swells through a turn and eases back as it lands; x 0..1 through it.
+/// One side of the eye swells through a turn and eases back as it lands; x 0..1 through it
+/// (1, or anything that is not a number, is at rest).
 fn swell(x: f32) -> f32 {
-    if !(x < 1.) || x < 0.12 {
+    if x.is_nan() || x >= 1. || x < 0.12 {
         0.
     } else {
         (PI * (x - 0.12) / 0.88).sin().powf(1.6)

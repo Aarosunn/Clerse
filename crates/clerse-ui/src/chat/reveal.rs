@@ -355,7 +355,7 @@ mod tests {
                 },
             ],
         };
-        let Block::List { items, .. } = &take_text(&[list.clone()], 4)[0] else {
+        let Block::List { items, .. } = &take_text(std::slice::from_ref(&list), 4)[0] else {
             panic!("a list")
         };
         assert_eq!(items.len(), 2);
