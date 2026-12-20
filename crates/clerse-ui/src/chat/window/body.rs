@@ -139,7 +139,7 @@ impl ThreadWindow {
             Item::Assistant {
                 blocks,
                 attachments: a,
-                streaming,
+                ..
             } => {
                 let meta = self.reply_meta.get(i).copied().unwrap_or_default();
                 if meta.hidden {
@@ -153,20 +153,9 @@ impl ThreadWindow {
                     ed
                 } else {
                     attachments = a;
-                    // Only where the words are coming in, not on a piece a tool call ended.
-                    let writing = *streaming
-                        && !matches!(
-                            items.get(i + 1),
-                            Some(
-                                Item::Tool(_)
-                                    | Item::ToolGroup(_)
-                                    | Item::Plan(_)
-                                    | Item::PlanNote { .. }
-                                    | Item::Assistant { .. }
-                            )
-                        );
+                    // The newest words fade in as they land (no caret: the page has none).
                     let mut md_el = ui::markdown_arc(blocks.as_arc(), size)
-                        .caret(writing)
+                        .fade(self.fade_of(i))
                         .id(("md", i));
                     if let Some(m) = md {
                         md_el = md_el.span(m.span).on_block_height(m.seen);
@@ -416,6 +405,7 @@ impl ThreadWindow {
     }
 
     pub(super) fn thread_body(&self, items: &[Item], composer: &Composer) -> AnyElement {
+        let items = &*self.revealed_items(items);
         let full = matches!(composer, Composer::Full { .. });
         // The front window of a stack reads at main-thread size too (canvas-2).
         let big = full || !self.stack_back.is_empty();

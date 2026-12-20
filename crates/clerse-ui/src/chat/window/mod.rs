@@ -332,6 +332,12 @@ pub struct ThreadWindow {
     pub branch_from: Option<String>,
     /// The message lit for a moment after a branch point jumped to it.
     pub flash: Option<usize>,
+    /// Streamed replies shown at the page's pace (`chat::reveal`), and what of each shows this
+    /// frame.
+    reveals: crate::chat::reveal::Reveals<ItemKey>,
+    revealed: HashMap<ItemKey, crate::chat::reveal::Shown>,
+    /// The reveal's clock.
+    born: std::time::Instant,
 }
 
 /// (node id, or `-(index + 1)` without one; kind tag; nth item of that kind in the node).
@@ -539,7 +545,58 @@ impl ThreadWindow {
             can_close_chat: false,
             branch_from: None,
             flash: None,
+            reveals: Default::default(),
+            revealed: HashMap::new(),
+            born: std::time::Instant::now(),
         }
+    }
+
+    /// Step the reveal of this window's streamed replies to now; true while one is still coming
+    /// in or fading (the window then wants the next frame). With motion off nothing is paced.
+    pub(super) fn step_reveals(&mut self) -> bool {
+        let Body::Thread { items, .. } = &self.win.body else {
+            self.revealed.clear();
+            return false;
+        };
+        if clerse_theme::motion::disabled() {
+            self.revealed.clear();
+            return false;
+        }
+        let replies: Vec<_> = (items.iter().zip(&self.keys))
+            .filter_map(|(it, k)| match it {
+                Item::Assistant {
+                    blocks, streaming, ..
+                } => Some((*k, crate::chat::reveal::text_bytes(blocks), *streaming)),
+                _ => None,
+            })
+            .collect();
+        let now = self.born.elapsed().as_secs_f64();
+        self.revealed = self.reveals.step(&replies, now);
+        !self.revealed.is_empty()
+    }
+
+    /// `items` as this frame shows them: a reply being revealed holds only its text so far.
+    pub(super) fn revealed_items<'a>(&self, items: &'a [Item]) -> std::borrow::Cow<'a, [Item]> {
+        if self.revealed.is_empty() {
+            return std::borrow::Cow::Borrowed(items);
+        }
+        let mut out = items.to_vec();
+        for (it, k) in out.iter_mut().zip(&self.keys) {
+            if let (Item::Assistant { blocks, .. }, Some(s)) = (it, self.revealed.get(k)) {
+                let taken = crate::chat::reveal::take_text(blocks, s.shown);
+                *blocks = crate::canvas::scene::Blocks(std::sync::Arc::from(taken));
+            }
+        }
+        std::borrow::Cow::Owned(out)
+    }
+
+    /// How reply `i`'s newest text fades in this frame, if it is being revealed.
+    pub(super) fn fade_of(&self, i: usize) -> Option<ui::Fade> {
+        let s = self.revealed.get(self.keys.get(i)?)?;
+        Some(ui::Fade {
+            len: s.shown - s.fade_from,
+            newest: s.newest,
+        })
     }
 }
 

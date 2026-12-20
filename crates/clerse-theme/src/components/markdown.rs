@@ -123,8 +123,8 @@ pub struct BlockSpan {
 /// Told the height (screen px) of top-level block `i` each time it is laid out.
 pub type BlockSeen = Rc<dyn Fn(usize, Pixels)>;
 
-/// Markdown blocks at a base text size. `.color()` / `.line()` as on [`Prose`]; `.caret(true)`
-/// puts the writing caret after the last text (the reply is still streaming); `.id()` must differ
+/// Markdown blocks at a base text size. `.color()` / `.line()` as on [`Prose`]; `.fade()` fades
+/// in the newest text of a reply still being revealed (its last block); `.id()` must differ
 /// between two messages that are siblings (code blocks keep their scroll position under it).
 /// `.span()` / `.on_block_height()`: build only some top-level blocks, and learn the heights of
 /// those built (a long reply in a scroll list).
@@ -132,7 +132,7 @@ pub type BlockSeen = Rc<dyn Fn(usize, Pixels)>;
 pub struct Markdown {
     blocks: std::sync::Arc<[Block]>,
     cx: Ctx,
-    caret: bool,
+    fade: Option<Fade>,
     id: ElementId,
     span: Option<BlockSpan>,
     seen: Option<BlockSeen>,
@@ -151,7 +151,7 @@ pub fn markdown_arc(blocks: std::sync::Arc<[Block]>, size: f32) -> Markdown {
             color: TEXT_PROSE,
             line: PROSE_LINE,
         },
-        caret: false,
+        fade: None,
         id: "md".into(),
         span: None,
         seen: None,
@@ -167,8 +167,9 @@ impl Markdown {
         self.cx.line = l;
         self
     }
-    pub fn caret(mut self, on: bool) -> Self {
-        self.caret = on;
+    /// Fade in the newest text (see [`Fade`]); `None`: all of it at full opacity.
+    pub fn fade(mut self, f: Option<Fade>) -> Self {
+        self.fade = f;
         self
     }
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
@@ -191,12 +192,12 @@ impl RenderOnce for Markdown {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let path = self.id.to_string();
         let column = if self.span.is_none() && self.seen.is_none() {
-            blocks(&self.blocks, self.cx, self.caret, &path)
+            blocks(&self.blocks, self.cx, self.fade, &path)
         } else {
             spanned(
                 &self.blocks,
                 self.cx,
-                self.caret,
+                self.fade,
                 &path,
                 self.span,
                 self.seen,
@@ -212,7 +213,7 @@ impl RenderOnce for Markdown {
 fn spanned(
     bs: &[Block],
     cx: Ctx,
-    caret: bool,
+    fade: Option<Fade>,
     path: &str,
     span: Option<BlockSpan>,
     seen: Option<BlockSeen>,
@@ -226,7 +227,13 @@ fn spanned(
     let shown = span.shown.start.min(bs.len())..span.shown.end.min(bs.len());
     let blank = |h: f32| div().flex_none().h(gpui::px(h)).into_any_element();
     let built = bs[shown.clone()].iter().zip(shown.clone()).map(|(b, i)| {
-        let el = block(b, cx, caret && i == last, i == 0, &format!("{path}.{i}"));
+        let el = block(
+            b,
+            cx,
+            fade.filter(|_| i == last),
+            i == 0,
+            &format!("{path}.{i}"),
+        );
         let probe = seen.clone().map(|f| {
             canvas(move |b, _, _| f(i, b.size.height), |_, _, _, _| {})
                 .absolute()
@@ -253,12 +260,12 @@ fn spanned(
         .children((shown.end < bs.len()).then(|| blank(span.below)))
 }
 
-/// A column of blocks. `caret` goes to the last block.
-fn blocks(bs: &[Block], cx: Ctx, caret: bool, path: &str) -> Div {
-    blocks_gap(bs, cx, caret, path, MD_BLOCK_GAP)
+/// A column of blocks. `fade` goes to the last block.
+fn blocks(bs: &[Block], cx: Ctx, fade: Option<Fade>, path: &str) -> Div {
+    blocks_gap(bs, cx, fade, path, MD_BLOCK_GAP)
 }
 
-fn blocks_gap(bs: &[Block], cx: Ctx, caret: bool, path: &str, gap: f32) -> Div {
+fn blocks_gap(bs: &[Block], cx: Ctx, fade: Option<Fade>, path: &str, gap: f32) -> Div {
     let last = bs.len().saturating_sub(1);
     div()
         .w_full()
@@ -268,7 +275,13 @@ fn blocks_gap(bs: &[Block], cx: Ctx, caret: bool, path: &str, gap: f32) -> Div {
         .gap(u(cx.size * gap))
         .children(bs.iter().enumerate().map(|(i, b)| {
             let first = i == 0;
-            block(b, cx, caret && i == last, first, &format!("{path}.{i}"))
+            block(
+                b,
+                cx,
+                fade.filter(|_| i == last),
+                first,
+                &format!("{path}.{i}"),
+            )
         }))
 }
 
@@ -280,9 +293,9 @@ fn prose_of(inlines: &[Inline], cx: Ctx, size: f32) -> Prose {
         .inlines(inlines)
 }
 
-fn block(b: &Block, cx: Ctx, caret: bool, first: bool, path: &str) -> AnyElement {
+fn block(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> AnyElement {
     match b {
-        Block::Paragraph(inl) => prose_of(inl, cx, cx.size).caret(caret).into_any_element(),
+        Block::Paragraph(inl) => prose_of(inl, cx, cx.size).fade(fade).into_any_element(),
         Block::Heading { level, inlines } => {
             let k = match level {
                 1 => MD_H1,
@@ -296,7 +309,7 @@ fn block(b: &Block, cx: Ctx, caret: bool, first: bool, path: &str) -> AnyElement
                 .child(
                     prose_of(inlines, Ctx { color: TEXT, ..cx }, cx.size * k)
                         .weight(WEIGHT_SEMIBOLD)
-                        .caret(caret),
+                        .fade(fade),
                 )
                 .into_any_element()
         }
@@ -304,7 +317,7 @@ fn block(b: &Block, cx: Ctx, caret: bool, first: bool, path: &str) -> AnyElement
             ordered,
             start,
             items,
-        } => list(*ordered, *start, items, cx, caret, path).into_any_element(),
+        } => list(*ordered, *start, items, cx, fade, path).into_any_element(),
         Block::CodeBlock { lang, text } => code_block(lang.as_deref(), text, cx, path),
         Block::Quote(inner) => div()
             .pl(u(cx.size * 0.9))
@@ -316,7 +329,7 @@ fn block(b: &Block, cx: Ctx, caret: bool, first: bool, path: &str) -> AnyElement
                     color: TEXT_SECONDARY,
                     ..cx
                 },
-                caret,
+                fade,
                 path,
             ))
             .into_any_element(),
@@ -330,7 +343,14 @@ fn block(b: &Block, cx: Ctx, caret: bool, first: bool, path: &str) -> AnyElement
     }
 }
 
-fn list(ordered: bool, start: u64, items: &[ListItem], cx: Ctx, caret: bool, path: &str) -> Div {
+fn list(
+    ordered: bool,
+    start: u64,
+    items: &[ListItem],
+    cx: Ctx,
+    fade: Option<Fade>,
+    path: &str,
+) -> Div {
     let lh = cx.size * cx.line;
     let last = items.len().saturating_sub(1);
     let end = start.saturating_add(items.len() as u64);
@@ -378,7 +398,7 @@ fn list(ordered: bool, start: u64, items: &[ListItem], cx: Ctx, caret: bool, pat
                 .child(div().flex_1().min_w_0().child(blocks(
                     &it.blocks,
                     cx,
-                    caret && i == last,
+                    fade.filter(|_| i == last),
                     &format!("{path}.{i}"),
                 )))
         }))

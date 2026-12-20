@@ -71,6 +71,11 @@ impl ThreadWindow {
         if self.settled.is_none() {
             self.settled = Some(self.keys.iter().copied().collect());
         }
+        // A streamed reply shows at a steady pace, so the window draws every frame until it has
+        // caught up and faded in (the deltas themselves come in lumps).
+        if self.step_reveals() {
+            window.request_animation_frame();
+        }
 
         // Follow the tail: applied during this frame's layout, so no frame lags behind.
         if self.follow_tail {
