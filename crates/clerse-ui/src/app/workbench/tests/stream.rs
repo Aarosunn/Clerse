@@ -32,7 +32,8 @@ fn start_turn(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// Reply 4 streams 80 more lines, and the window draws them.
+/// Reply 4 streams 80 more lines, and the window draws them (the paced reveal has caught up: it
+/// runs on the chat clock, which the test moves).
 fn stream_lines(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     let delta = Event::AssistantDelta {
         node_id: 4,
@@ -41,6 +42,7 @@ fn stream_lines(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     incoming(wb, cx, Incoming::msg(ServerMsg::event(delta)));
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
+    advance_chats(wb, cx, 3.);
 }
 
 /// Window 1: following its tail, scroll offset, largest offset.

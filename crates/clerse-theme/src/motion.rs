@@ -8,7 +8,7 @@
 //! views, never in the model (an animation must not force a re-derive per frame).
 
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{Animation, AnimationExt, AnyElement, App, ElementId, IntoElement, Window};
 
@@ -348,9 +348,15 @@ pub fn ease_eye(t: f32) -> f32 {
     cubic_bezier((0.5, 0.1, 0.5, 0.9), t)
 }
 
-/// CSS `ease` = `cubic-bezier(.25, .1, .25, 1)` (a `transition` that names no curve).
+/// CSS `ease` = `cubic-bezier(.25, .1, .25, 1)` (a chevron turning, a backdrop dimming, a
+/// `transition` that names no curve).
 pub fn ease_css(t: f32) -> f32 {
     cubic_bezier((0.25, 0.1, 0.25, 1.), t)
+}
+
+/// No easing (CSS `linear`).
+pub fn linear(t: f32) -> f32 {
+    t.clamp(0., 1.)
 }
 
 /// CSS `cubic-bezier(.2, .9, .3, 1.2)`: a popout's round buttons spring out (UX page `radFan`).
@@ -478,7 +484,7 @@ pub fn transition(
     cx: &mut App,
 ) -> f32 {
     let state = window.use_keyed_state(key.into(), cx, |_, _| Tween::at_rest(target));
-    let now = crate::components::now_ms();
+    let now = now_ms();
     let tween = state.update(cx, |t, _| {
         t.head_for(target, now, d, easing);
         *t
@@ -488,6 +494,84 @@ pub fn transition(
     }
     tween.value(now)
 }
+
+/// The value of a CSS-like `transition` of `target` over `ms` (see [`transition`]). With motion
+/// off it is `target`. Call while rendering.
+pub fn tween(
+    id: impl Into<ElementId>,
+    target: f32,
+    ms: u64,
+    ease: fn(f32) -> f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    if disabled() {
+        return target;
+    }
+    transition(id, target, Duration::from_millis(ms), ease, window, cx)
+}
+
+/// Milliseconds on a clock that only moves forward, for [`Tween`], scrollbar and other
+/// timestamps.
+pub fn now_ms() -> f64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.
+}
+
+/// The `?` keys sheet (`ux-menu.css` `cmKeysFade` / `cmKeysUp`): the dim fades in on CSS `ease`
+/// while the panel rises [`KEYS_RISE`] on [`ease_slide`] and fades in.
+pub const KEYS_DIM_MS: u64 = 200;
+pub const KEYS_PANEL_MS: u64 = 320;
+pub const KEYS_RISE: f32 = 16.;
+
+/// The Waiting sheet popping in (`wtPop`, on [`ease_slide`]): up [`WAIT_POP_RISE`] from
+/// [`WAIT_POP_SCALE`], fading in.
+pub const WAIT_POP_MS: u64 = 260;
+pub const WAIT_POP_RISE: f32 = 8.;
+pub const WAIT_POP_SCALE: f32 = 0.985;
+
+/// The Hub logo turning into place on entering (`cmTurn`, on [`ease_overshoot`]).
+pub const HUB_TURN_MS: u64 = 420;
+
+/// The icon sidebar's bulge (`.cm-ext`): out on [`ease_drawer_in`], back on [`ease_drawer_out`],
+/// gliding to another row on [`ease_drawer_in`] while its label cross-fades; the row's icon
+/// grows with it.
+pub const BULGE_OPEN_MS: u64 = 240;
+pub const BULGE_CLOSE_MS: u64 = 180;
+pub const BULGE_GLIDE_MS: u64 = 220;
+pub const BULGE_LABEL_MS: u64 = 160;
+pub const BULGE_ICON_MS: u64 = 220;
+
+/// The expanding sidebar's labels (`lblIn`): hidden for the first 130 ms, then in over 130.
+pub const LABEL_IN_DELAY_MS: u64 = 130;
+pub const LABEL_IN_MS: u64 = 130;
+
+/// The labels' opacity `ms` after an expand started.
+pub fn label_in(ms: f32) -> f32 {
+    ((ms - LABEL_IN_DELAY_MS as f32) / LABEL_IN_MS as f32).clamp(0., 1.)
+}
+
+/// A collection's count that just grew (`cmBump`): swells and tints by 40%, then back.
+pub const COUNT_BUMP_MS: u64 = 500;
+pub const COUNT_BUMP_SCALE: f32 = 1.5;
+
+/// How far (0..1) into its swell a bumped count is at linear time `t`: CSS applies the curve to
+/// each keyframe segment.
+pub fn count_bump(t: f32) -> f32 {
+    if t < 0.4 {
+        ease_slide(t / 0.4)
+    } else {
+        1. - ease_slide((t - 0.4) / 0.6)
+    }
+}
+
+/// Settings > Usage fold (`.cm-ufold`): height and chevron, and the faster fade.
+pub const USAGE_FOLD_MS: u64 = 260;
+pub const FOLD_FADE_MS: u64 = 200;
+pub const CHEVRON_MS: u64 = 200;
+
+/// The cost chart's tooltip glide and bar dimming (`.cs-tip`, `.cs-col`).
+pub const COST_TIP_MS: u64 = 120;
 
 /// The CSS `cubic-bezier(x1, y1, x2, y2)` curve at time `t` (0..1).
 fn cubic_bezier((x1, y1, x2, y2): (f32, f32, f32, f32), t: f32) -> f32 {
@@ -709,6 +793,45 @@ mod tests {
         assert!((breath(0.5) - 1.).abs() < 1e-6);
         assert!(breath(1.).abs() < 1e-6);
         assert!(breath(0.25) > 0.4 && breath(0.25) < 0.6);
+    }
+
+    #[test]
+    fn a_tween_rests_until_retargeted_and_turns_from_where_it_is() {
+        let ms = |n| Duration::from_millis(n);
+        let mut t = Tween::at_rest(2.);
+        assert_eq!(t.value(0.), 2.);
+        assert!(!t.running(0.));
+        t.head_for(4., 1000., ms(100), linear);
+        assert_eq!(t.value(1050.), 3.);
+        assert!(t.running(1050.));
+        // A change of mind starts from here, and the same target does not restart it.
+        t.head_for(0., 1050., ms(100), linear);
+        t.head_for(0., 1090., ms(100), linear);
+        assert_eq!(t.value(1100.), 1.5);
+        assert_eq!(t.value(1150.), 0.);
+        assert!(!t.running(1150.));
+    }
+
+    #[test]
+    fn css_ease_and_linear_run_zero_to_one() {
+        assert!(ease_css(0.) == 0. && ease_css(1.) == 1.);
+        assert!((ease_css(0.5) - 0.8).abs() < 0.03, "{}", ease_css(0.5));
+        assert_eq!((linear(0.25), linear(2.)), (0.25, 1.));
+    }
+
+    #[test]
+    fn an_expanding_label_waits_130_ms_then_fades_in() {
+        assert_eq!((label_in(0.), label_in(130.)), (0., 0.));
+        assert_eq!(label_in(195.), 0.5);
+        assert_eq!(label_in(260.), 1.);
+    }
+
+    #[test]
+    fn a_count_bump_peaks_at_40_percent_and_rests_at_both_ends() {
+        assert_eq!(count_bump(0.), 0.);
+        assert!((count_bump(0.4) - 1.).abs() < 1e-3);
+        assert!(count_bump(1.).abs() < 1e-3);
+        assert!(count_bump(0.2) > 0.5 && count_bump(0.7) < 0.5);
     }
 
     #[test]

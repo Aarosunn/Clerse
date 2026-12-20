@@ -117,6 +117,7 @@ pub fn paint_cost_chart(
     usd: &[f64],
     max_usd: f64,
     hovered: Option<usize>,
+    dims: &[f32],
     window: &mut Window,
 ) {
     let scale = f32::from(window.rem_size()) / 16.0;
@@ -170,21 +171,18 @@ pub fn paint_cost_chart(
         window.paint_quad(halo);
     }
 
-    // Daily blocks in Claude's warm terracotta block colour; non-hovered dim to 0.55 on hover.
+    // Daily blocks in Claude's warm terracotta block colour; non-hovered dim to 0.55 on hover
+    // (`dims`: how far each column is into that).
     let base_col = color(COST_CLAUDE_BLOCK);
-    let mut dim_col = base_col;
-    dim_col.a *= COST_DIM_OPACITY;
     let radius = px(COST_BLOCK_RADIUS * scale);
 
     for (i, &(left, block_h)) in geom.cols.iter().enumerate() {
         if block_h <= 0.0 {
             continue;
         }
-        let col = if hovered.is_some() && hovered != Some(i) {
-            dim_col
-        } else {
-            base_col
-        };
+        let dim = dims.get(i).copied().unwrap_or(0.);
+        let mut col = base_col;
+        col.a *= 1. - (1. - COST_DIM_OPACITY) * dim;
         let mut q = fill(
             bounds(
                 point(px(ox + left), px(oy + h - block_h)),

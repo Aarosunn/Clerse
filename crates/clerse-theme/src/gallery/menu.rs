@@ -78,6 +78,25 @@ fn context_sample() -> ContextData {
 }
 
 pub(super) fn menu_page() -> impl IntoElement {
+    let moving = spaced("moving: brand mark, turning chevron, list thumb", 420., 8.).child(
+        row()
+            .child(brand_mark(24., TEXT_SECONDARY, 1.))
+            .child(turning_icon(
+                "gallery-chevron",
+                Icon::ChevronDown,
+                13.,
+                TEXT_HINT,
+                0.,
+                crate::motion::CHEVRON_MS,
+                crate::motion::ease_css,
+            ))
+            .child(thin_scroll(
+                "gallery-thumb",
+                gpui::ScrollHandle::new(),
+                div().w(u(120.)).h(u(40.)),
+                div(),
+            )),
+    );
     let buttons = spaced(
         "buttons: primary, warm, secondary, ghost, danger; focus and disabled",
         420.,
@@ -376,7 +395,7 @@ pub(super) fn menu_page() -> impl IntoElement {
                     .gap(u(36.))
                     .child(left)
                     .child(mid)
-                    .child(right),
+                    .child(right.child(moving)),
             )
             .child(status_line(
                 "Waiting on you",

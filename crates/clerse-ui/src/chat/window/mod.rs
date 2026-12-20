@@ -350,6 +350,10 @@ pub struct ThreadWindow {
     revealed: HashMap<ItemKey, crate::chat::reveal::Shown>,
     /// The reveal's and the mark's clock.
     born: std::time::Instant,
+    /// Tests move this window's clock on by hand (seconds), so a reveal does not depend on how
+    /// fast the run is.
+    #[cfg(test)]
+    pub(crate) clock_skew: f64,
     /// The mark at the thread's end (`chat::work`), and the clock's reading this frame.
     work: crate::chat::work::Work,
     now: f64,
@@ -551,9 +555,19 @@ impl ThreadWindow {
             reveals: Default::default(),
             revealed: HashMap::new(),
             born: std::time::Instant::now(),
+            #[cfg(test)]
+            clock_skew: 0.,
             work: crate::chat::work::Work::Still,
             now: 0.,
         }
+    }
+
+    /// Seconds on this window's clock (the reveal's and the mark's).
+    fn clock(&self) -> f64 {
+        let secs = self.born.elapsed().as_secs_f64();
+        #[cfg(test)]
+        let secs = secs + self.clock_skew;
+        secs
     }
 
     /// Step the reveal of this window's streamed replies to now; true while one is still coming
@@ -575,7 +589,7 @@ impl ThreadWindow {
                 _ => None,
             })
             .collect();
-        let now = self.born.elapsed().as_secs_f64();
+        let now = self.clock();
         self.revealed = self.reveals.step(&replies, now);
         !self.revealed.is_empty()
     }
@@ -592,7 +606,7 @@ impl ThreadWindow {
     /// the window then wants the next frame. With motion off it stays still.
     pub(super) fn step_mark(&mut self) -> bool {
         use crate::chat::work::Work;
-        self.now = self.born.elapsed().as_secs_f64();
+        self.now = self.clock();
         let Body::Thread { items, .. } = &self.win.body else {
             self.work = Work::Still;
             return false;
