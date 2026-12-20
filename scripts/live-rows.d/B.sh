@@ -854,7 +854,7 @@ row_C20() { # expand fills the screen; the same button restores
   a=$(snap c20-a)
   for i in 1 2 3; do pc 1168 140 1.5; live_still; b=$(snap c20-b); [ "$(ae "$a" "$b")" -gt 3000 ] && break; done
   [ "$(ae "$a" "$b")" -gt 3000 ] || { fail "three presses on the expand arrows changed $(ae "$a" "$b") px"; return 1; }
-  for i in 1 2 3; do pc 1563 81 1.5; live_still; c=$(snap c20-c); [ "$(ae "$a" "$c")" -lt 3000 ] && break; done
+  for i in 1 2 3; do pc 1558 69 1.5; live_still; c=$(snap c20-c); [ "$(ae "$a" "$c")" -lt 3000 ] && break; done
   [ "$(ae "$a" "$c")" -lt 3000 ] || { fail "the arrows did not restore the canvas ($(ae "$a" "$c") px differ)"; return 1; }
   row_msg="expand changed $(ae "$a" "$b" || true) px, the same button put it back ($(ae "$a" "$c" || true) px apart)"
 }
