@@ -6,15 +6,17 @@ use crate::hub::model::*;
 use clerse_theme::components::*;
 use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon};
-use gpui::{AnyElement, Div, InteractiveElement, IntoElement, ParentElement, Styled, div};
+use gpui::{
+    AnyElement, Div, InteractiveElement, IntoElement, ParentElement, Styled, div, relative,
+};
 
 /// Section label with its faint count: "All canvases 13".
 pub fn head(h: &Head) -> Div {
-    let mut d = div()
-        .flex()
-        .items_baseline()
-        .gap(u(8.))
-        .child(text(TYPE_LIST_HEAD, TEXT_HINT).child(sh(&h.label)));
+    let mut d = div().flex().items_baseline().gap(u(8.)).child(
+        text(TYPE_LIST_HEAD, TEXT_HINT)
+            .line_height(relative(HUB_LINE_HEIGHT))
+            .child(sh(&h.label)),
+    );
     if let Some(n) = h.count {
         d = d.child(mono(TYPE_MONO_SMALL, TEXT_FAINT).child(sh(&n.to_string())));
     }

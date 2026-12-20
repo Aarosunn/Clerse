@@ -66,16 +66,8 @@ fn footer(tx: &Tx) -> Div {
                 .id("settings-keys")
                 .debug_selector(|| "settings-keys".into())
                 .cursor_pointer()
-                .flex()
-                .items_center()
-                .gap(u(7.))
                 .on_click(tx.on(Click::SheetKeys))
-                .child(kbd("?").soft())
-                .child(
-                    text(TYPE_META, TEXT_HINT)
-                        .line_height(relative(HUB_LINE_HEIGHT))
-                        .child("keys"),
-                ),
+                .child(menu_key_hint("?", "keys")),
         )
 }
 
@@ -402,12 +394,15 @@ fn rule_row(r: AllowedRow, row: usize, last: bool, tx: &Tx) -> AnyElement {
             .p(u(4.))
             .rounded(u(6.))
             .cursor_pointer()
-            .text_color(color(TEXT_HINT))
+            .group("settings-rule-x")
             .when(!r.focused, |d| d.opacity(0.))
             .group_hover(group.clone(), |s| s.opacity(1.))
-            .hover(|s| s.bg(color_a(CHOICE_HOVER_A)).text_color(color(TEXT)))
+            .hover(|s| s.bg(color_a(CHOICE_HOVER_A)))
             .on_click(move |_, w, cx| tx.send(Click::RemoveRule(id), w, cx))
-            .child(icon(Icon::X, u(12.), color(TEXT_HINT)))
+            .child(
+                icon(Icon::X, u(12.), color(TEXT_HINT))
+                    .group_hover("settings-rule-x", |s| s.text_color(color(TEXT))),
+            )
     };
     let id = r.id;
     let el = div()
@@ -573,7 +568,7 @@ fn usage(page: &Usage, tx: &Tx) -> Div {
                         .child(sh(&page.provider)),
                 )
                 .children((!page.summary.is_empty()).then(|| {
-                    mono(TYPE_META, TEXT_HINT)
+                    text_w(TYPE_META, TEXT_HINT, WEIGHT_MEDIUM)
                         .line_height(relative(HUB_LINE_HEIGHT))
                         .ml(u(4.))
                         .debug_selector(|| "settings-usage-summary".into())
@@ -685,7 +680,7 @@ fn usage_card(rows: &[UsageRow]) -> Div {
                             .child(sh(&r.label)),
                     )
                     .child(
-                        text(TYPE_SETTING_DESC, TEXT_HINT)
+                        text_w(TYPE_SETTING_DESC, TEXT_HINT, WEIGHT_MEDIUM)
                             .line_height(relative(HUB_LINE_HEIGHT))
                             .child(sh(&r.resets)),
                     ),
@@ -728,6 +723,11 @@ fn usage_card(rows: &[UsageRow]) -> Div {
     }))
 }
 
+/// A column as tall as its content.
+fn column() -> Div {
+    div().flex().flex_col().flex_none()
+}
+
 /// The page: title, subtitle, the section's body; then the footer, which stays when a short sheet
 /// scrolls its body.
 fn right(s: &Settings, tx: &Tx, local: &SheetUi) -> Div {
@@ -755,20 +755,23 @@ fn right(s: &Settings, tx: &Tx, local: &SheetUi) -> Div {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .flex()
-                .flex_col()
+                // The page keeps its natural height, so a tall one overflows and scrolls (as a
+                // flex child of the scroller it would shrink and be clipped instead).
                 .child(
-                    text_w(22., TEXT, WEIGHT_SEMIBOLD)
-                        .line_height(relative(HUB_LINE_HEIGHT))
-                        .child(sh(&s.title)),
-                )
-                .children((!s.subtitle.is_empty()).then(|| {
-                    text(13.2, TEXT_HINT)
-                        .line_height(relative(HUB_LINE_HEIGHT))
-                        .mt(u(4.5))
-                        .child(sh(&s.subtitle))
-                }))
-                .child(body),
+                    column()
+                        .child(
+                            text_w(22., TEXT, WEIGHT_SEMIBOLD)
+                                .line_height(relative(HUB_LINE_HEIGHT))
+                                .child(sh(&s.title)),
+                        )
+                        .children((!s.subtitle.is_empty()).then(|| {
+                            text(13.2, TEXT_HINT)
+                                .line_height(relative(HUB_LINE_HEIGHT))
+                                .mt(u(4.5))
+                                .child(sh(&s.subtitle))
+                        }))
+                        .child(body),
+                ),
         )
         .child(footer(tx))
 }

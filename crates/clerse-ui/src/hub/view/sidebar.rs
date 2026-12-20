@@ -1,6 +1,6 @@
 //! The Hub sidebar (hub-spec 2, menu.js `sidebarRaw`): New, Recent and Archive, the collections
 //! with the name field and "New collection", the pinned Waiting and Canvas rows, the daemon card.
-//! Two layouts: labels (240 px) and icons (68 px), where the row under the pointer, or the one
+//! Two layouts: labels (240 px) and icons (64 px), where the row under the pointer, or the one
 //! the keyboard is on, opens its bulge (the label pill).
 //!
 //! Every row is a [`SideItem`]: its click, its debug selector and its bulge come from that.
@@ -15,7 +15,7 @@ use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon, motion};
 use gpui::{
     AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
+    Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, relative,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -24,6 +24,11 @@ use std::{cell::Cell, rc::Rc};
 const ROW_H: f32 = 38.;
 const WAITING_GAP: f32 = 6.;
 const WAITING_GAP_ICONS: f32 = 18.;
+/// The icon layout stands where the canvas rail's buttons do (menu.css `.ic`): "New" 48 x 48 and
+/// this far down, the rows and the daemon card drawn lower than they are laid out.
+const NEW_TOP_ICONS: f32 = 58.;
+const ICONS_DROP: f32 = 9.;
+const DAEMON_DROP: f32 = 8.5;
 const DIVIDER_H: f32 = 25.;
 /// "New" under a press.
 const NEW_PRESSED: f32 = 0.97;
@@ -112,7 +117,7 @@ fn hot(s: &Sidebar, tx: &Tx) -> Option<SideItem> {
     s.focus.or(tx.hot).filter(|i| bulge_of(s, *i).is_some())
 }
 
-/// `icons`: the 68 px layout (collapsed, or a narrow window). The rows scroll when the window is
+/// `icons`: the 64 px layout (collapsed, or a narrow window). The rows scroll when the window is
 /// shorter than the list; New, the pinned rows and the daemon card stay.
 pub fn sidebar(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
     let w = if icons {
@@ -127,6 +132,15 @@ pub fn sidebar(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
         .flex()
         .flex_col()
         .pt(u(5.))
+        .relative()
+        // The canvas rail's vertical "clerse" (menu.css `.cm-sidebar.ic::before`).
+        .children(icons.then(|| {
+            menu_side_wordmark()
+                .debug_selector(|| "menu-side-wordmark".into())
+                .absolute()
+                .left(u(24.))
+                .top(u(-3.))
+        }))
         .child(
             div()
                 .flex_1()
@@ -154,7 +168,7 @@ trait WhenIcons: Sized {
 }
 impl WhenIcons for Div {}
 
-/// "New" (118 x 44; icons: 44 x 44), the accent button. The keyboard's focus draws the ring.
+/// "New" (118 x 44; icons: 48 x 48), the accent button. The keyboard's focus draws the ring.
 fn new_button(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
     let b = text_w(TYPE_CONTROL_LARGE, TEXT, WEIGHT_MEDIUM)
         .id("menu-new")
@@ -164,7 +178,7 @@ fn new_button(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
         .hover(|st| st.bg(color(NEW_HOVER)).border_color(color(NEW_HOVER)))
         // `.cm-new:active`: the darker fill, at 97% of its size about its middle.
         .active(move |st| {
-            let (w, h) = (if icons { 44. } else { 118. }, 44.);
+            let (w, h) = if icons { (48., 48.) } else { (118., 44.) };
             let k = NEW_PRESSED;
             st.bg(color(NEW_PRESS))
                 .border_color(color(NEW_PRESS))
@@ -174,7 +188,7 @@ fn new_button(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
                 .my(u(h * (1. - k) / 2.))
         })
         .on_click(tx.on(Click::New))
-        .h(u(44.))
+        .h(u(if icons { 48. } else { 44. }))
         .flex()
         .items_center()
         .rounded(u(10.))
@@ -183,7 +197,7 @@ fn new_button(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
         .border_color(color(ACCENT))
         .child(icon(Icon::Plus, u(16.), color(CURSOR_TEXT)));
     let b = if icons {
-        b.w(u(44.)).justify_center()
+        b.w(u(48.)).justify_center()
     } else {
         b.w(u(118.))
             .pl(u(15.5))
@@ -195,10 +209,10 @@ fn new_button(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
     } else {
         b
     };
-    // menu.css: margin 0 0 14 4; the icon layout's wrapper sits 4 px left.
+    // menu.css: margin 0 0 14 4; icons: centred, under the wordmark.
     let wrap = div().flex_none().pb(u(14.));
     if icons {
-        wrap.ml(u(-4.)).child(b)
+        wrap.mt(u(NEW_TOP_ICONS)).child(b)
     } else {
         wrap.pl(u(4.)).child(b)
     }
@@ -365,7 +379,7 @@ fn bulge_row(s: &Sidebar, item: SideItem, tx: &Tx) -> Option<BulgeRow> {
         let at = at + scrolled;
         // Hover only updates when the pointer moves, so a wheel scroll can carry the row out
         // of the list: it is not clipped there and would float over New or the pinned rows.
-        (list_h <= 0. || (at >= 0. && at + ROW_H <= list_h)).then_some(at)
+        (list_h <= 0. || (at >= 0. && at + ICONS_DROP + ROW_H <= list_h)).then_some(at)
     };
     let top = match item {
         SideItem::Nav(i) => in_list(i as f32 * ROW_H)?,
@@ -380,7 +394,7 @@ fn bulge_row(s: &Sidebar, item: SideItem, tx: &Tx) -> Option<BulgeRow> {
         label: label.to_string(),
         count,
         alert,
-        top,
+        top: top + ICONS_DROP,
     })
 }
 
@@ -413,6 +427,7 @@ fn icon_rows(s: &Sidebar, tx: &Tx) -> Div {
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()
+                .pt(u(ICONS_DROP))
                 .children(
                     s.nav
                         .iter()
@@ -420,7 +435,10 @@ fn icon_rows(s: &Sidebar, tx: &Tx) -> Div {
                         .map(|(i, r)| icon_el(SideItem::Nav(i), icon_of(r.glyph), Some(r))),
                 )
                 .child(
+                    // Only the rows are drawn lower (`.cm-sh` keeps its place).
                     div()
+                        .relative()
+                        .top(u(-ICONS_DROP))
                         .my(u(12.))
                         .mx(u(8.))
                         .h(gpui::px(1.))
@@ -557,11 +575,13 @@ fn pinned(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
     };
     // menu.css `.off`: no canvas yet; the click says so.
     let canvas = if s.canvas_off {
-        canvas.opacity(0.4)
+        canvas.opacity(0.4).cursor_default()
     } else {
         canvas
     };
     div()
+        .relative()
+        .top(u(if icons { ICONS_DROP } else { 0. }))
         .w_full()
         .flex_none()
         .child(waiting.mb(u(gap)))
@@ -598,6 +618,8 @@ fn daemon(s: &Sidebar, icons: bool, tx: &Tx) -> Stateful<Div> {
             .mx(u(12.))
             .py(u(14.))
             .mb(u(20.))
+            .relative()
+            .top(u(DAEMON_DROP))
             .flex()
             .justify_center()
             .child(server);
@@ -613,9 +635,14 @@ fn daemon(s: &Sidebar, icons: bool, tx: &Tx) -> Stateful<Div> {
                 .flex()
                 .flex_col()
                 .opacity(tx.ink)
-                .child(text(TYPE_META, TEXT_HINT).child(s.daemon.clone()))
+                .child(
+                    text(TYPE_META, TEXT_HINT)
+                        .line_height(relative(HUB_LINE_HEIGHT))
+                        .child(s.daemon.clone()),
+                )
                 .child(
                     text(TYPE_META, TEXT_FAINT)
+                        .line_height(relative(HUB_LINE_HEIGHT))
                         .mt(u(6.))
                         .child(s.daemon_detail.clone()),
                 ),
