@@ -27,18 +27,20 @@ pub struct Camera {
     pub zoom: f32,
 }
 
-/// Snap a rem size (px, default 16 px at 100% zoom) to a finite grid so GPUI's unbounded glyph
-/// caches (`SwashCache`, `TextSystem::raster_bounds`, `wrapper_pool`, `BladeAtlas`) cannot grow
-/// without bound across continuous zoom glides or wheel steps.
+/// Snap a rem size (px, default 16 px at 100% zoom) to the whole zoom percent, so GPUI's glyph
+/// caches (`SwashCache`, `TextSystem::raster_bounds`, `wrapper_pool`, `BladeAtlas`), which keep
+/// every font size they ever rasterized, hold at most 181 sizes (20% to 200%) however long the
+/// camera glides, wheels or pinches.
 ///
-/// Steps: 0.8 px (5% zoom) up to 16 px (100%), and 1.6 px (10% zoom) above 16 px (where glyph
-/// bitmaps are 2–4x larger). Every `zoom_snap` stop (20%, 30%, ..., 200%) is exact.
+/// One percent is fine enough that a glide or a pinch moves the drawn canvas every frame (a
+/// 220 ms zoom from 90% to 100% passes 11 levels in 13 frames); the coarse 5% / 10% grid this
+/// replaced made glides visibly step. Every percent the bottom bar can show is exact.
 pub fn quantize_rem(rem_px: f32) -> f32 {
-    let min = ZOOM_MIN * 16.0;
-    let max = ZOOM_MAX * 16.0;
-    let clamped = rem_px.clamp(min, max);
-    let step = if clamped <= 16.0 { 0.8 } else { 1.6 };
-    ((clamped / step).round() * step).clamp(min, max)
+    const PCT_PX: f32 = 16. / 100.;
+    let pct = (rem_px / PCT_PX)
+        .round()
+        .clamp(ZOOM_MIN * 100., ZOOM_MAX * 100.);
+    pct * PCT_PX
 }
 
 /// Finite zoom level matching [`quantize_rem`] (`rem_px / 16`).
@@ -829,16 +831,19 @@ mod tests {
     #[test]
     fn quantized_rem_and_zoom_are_strictly_bounded_and_exact_on_snap_stops() {
         let mut distinct = std::collections::HashSet::new();
-        for i in 0..=2000 {
-            let z = 0.1 + (i as f32) * 0.0015;
+        for i in 0..=20000 {
+            let z = 0.1 + (i as f32) * 0.00015;
             let r = quantize_rem(z * 16.0);
             distinct.insert(r.to_bits());
-            assert!((ZOOM_MIN * 16.0..=ZOOM_MAX * 16.0).contains(&r));
+            assert!((ZOOM_MIN * 16.0 - 1e-4..=ZOOM_MAX * 16.0 + 1e-4).contains(&r));
         }
-        // 0.20..=1.00 by 0.05 (17 levels) + 1.10..=2.00 by 0.10 (10 levels) = 27 levels max.
-        assert_eq!(distinct.len(), 27, "finite glyph-cache zoom buckets");
-        // Every 10% zoom_snap stop (20%..200%) is exact.
-        for pct in (20..=200).step_by(10) {
+        // 20%..=200% by whole percents: 181 font-size levels at most, so a glide or a pinch
+        // moves the drawn canvas by 1% at a time (owner 2026-12-20: 5% steps visibly jumped).
+        assert_eq!(distinct.len(), 181, "finite glyph-cache zoom buckets");
+        let step = quantize_zoom(0.876) - quantize_zoom(0.866);
+        assert!((step - 0.01).abs() < 1e-5, "one percent apart: {step}");
+        // Every percent the bottom bar shows is exact.
+        for pct in 20..=200 {
             let z = pct as f32 / 100.0;
             assert!(
                 (quantize_zoom(z) - z).abs() < 1e-6,

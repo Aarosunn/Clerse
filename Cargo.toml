@@ -1,6 +1,8 @@
 [workspace]
 members = ["crates/clerse-protocol", "crates/clerse-daemon", "crates/clerse-ui", "crates/clerse-tape", "crates/clerse-theme"]
 resolver = "3"
+# Vendored dependency, not a member (its own lints and tests stay out of the workspace checks).
+exclude = ["vendor/gpui"]
 
 [workspace.package]
 version = "0.1.0"
@@ -38,3 +40,9 @@ clerse-daemon.opt-level = "s"
 libsqlite3-sys.opt-level = "s"
 rusqlite.opt-level = "s"
 ignore.opt-level = "s"
+
+# gpui 0.2.2 with one addition: Wayland touchpad pinch (`zwp_pointer_gestures_v1`) reaches the app
+# as `gpui::PinchEvent` (upstream gpui's name and shape); 0.2.2 drops it. vendor/gpui/CLERSE.md
+# says what changed; drop this patch once a released gpui delivers pinch on Wayland.
+[patch.crates-io]
+gpui = { path = "vendor/gpui" }

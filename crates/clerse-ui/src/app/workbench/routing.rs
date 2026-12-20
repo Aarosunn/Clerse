@@ -444,13 +444,42 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         self.key_pan.cancel();
+        // Ctrl / pinch zoom is taken before any window sees the event (`wheel_zoom`).
         let d = e.delta.pixel_delta(px(20.));
-        if e.modifiers.control || e.modifiers.platform {
-            let at = point(f32::from(e.position.x), f32::from(e.position.y));
-            let next = crate::canvas::camera::wheel_zoom(self.camera.zoom, f32::from(d.y));
-            self.set_zoom(next, at, cx);
-        } else {
-            self.pan_by(d.x.into(), d.y.into(), cx);
+        self.pan_by(d.x.into(), d.y.into(), cx);
+    }
+
+    /// Ctrl or meta + wheel (a touchpad pinch has its own event, [`Self::pinch_zoom`]): zoom about the
+    /// pointer (`artifact/ux.html`: the playground's wheel listener, `zoom * exp(-deltaY * 0.003)`).
+    /// Runs in the capture phase from the canvas layer, so it zooms over a chat or a View as
+    /// over bare canvas, and their bodies do not scroll. False when it did nothing (not on the
+    /// canvas, no modifier), so the event goes on.
+    pub(crate) fn wheel_zoom(&mut self, e: &ScrollWheelEvent, cx: &mut Context<Self>) -> bool {
+        if !(e.modifiers.control || e.modifiers.platform) || !self.on_canvas() {
+            return false;
         }
+        self.key_pan.cancel();
+        let d = e.delta.pixel_delta(px(20.));
+        let at = point(f32::from(e.position.x), f32::from(e.position.y));
+        let next = crate::canvas::camera::wheel_zoom(self.camera.zoom, f32::from(d.y));
+        self.set_zoom(next, at, cx);
+        true
+    }
+
+    /// A touchpad pinch (`gpui::PinchEvent`, vendored gpui): the canvas scales with the fingers,
+    /// about the pointer, as the page zooms on a pinch. Over windows too (capture phase, as
+    /// [`Self::wheel_zoom`]). False when not on the canvas.
+    pub(crate) fn pinch_zoom(&mut self, e: &gpui::PinchEvent, cx: &mut Context<Self>) -> bool {
+        if !self.on_canvas() {
+            return false;
+        }
+        if e.delta == 0. {
+            return true;
+        }
+        self.key_pan.cancel();
+        let at = point(f32::from(e.position.x), f32::from(e.position.y));
+        let next = crate::canvas::camera::pinch_zoom(self.camera.zoom, e.delta);
+        self.set_zoom(next, at, cx);
+        true
     }
 }
