@@ -44,7 +44,16 @@ b_register() { B_IDS+="$* "; }
 
 # b_click_hub_row: the Hub's first canvas row (a click selects it, the next opens it). Pressed only while the Hub
 # is on screen: on the canvas the same spot lies inside a chat, where a press can open a tool row's View.
-b_click_hub_row() { if hub_up; then pointer_click 340 262; sleep 1.2; fi; }
+# It waits for one of the two screens to be drawn (a loaded machine needs seconds after a launch).
+b_click_hub_row() {
+  local i
+  for i in $(seq 20); do
+    b_wiggle; sleep 0.2
+    if hub_up; then pointer_click 340 262; sleep 1.2; return 0; fi
+    if c_canvas_up; then return 0; fi
+    sleep 0.3
+  done
+}
 # b_open_hub_canvas: the app just started on the Hub; select the first canvas row and open it.
 b_open_canvas() {
   pointer_start >/dev/null 2>&1 || true
