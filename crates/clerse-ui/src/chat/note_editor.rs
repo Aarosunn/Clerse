@@ -23,6 +23,7 @@ use super::input::{Backspace, Down, End, HistoryStep, Home, Left, Right, Submit,
 use super::note_buffer::NoteBuffer;
 use super::text_pos::{range8, utf16_at};
 use clerse_theme::components as ui;
+use clerse_theme::motion;
 use clerse_theme::tokens::{
     NOTE_PLACEHOLDER, TEXT, TITLE_SELECTION_A, TYPE_BODY, color, color_a, u,
 };
@@ -85,6 +86,10 @@ pub struct PasteImage;
 const MIN_H: f32 = 120.;
 
 /// What Enter does in a [`Field`].
+/// Text brought back from history rising in (UX page `recall .22s ease-out`).
+const RECALL_MS: u64 = 220;
+const RECALL_RISE: f32 = 4.;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Enter {
     /// Ends the edit (`NoteEvent::Submitted`); Esc cancels it.
@@ -149,6 +154,8 @@ pub struct NoteEditor {
     wanted_x: Option<Pixels>,
     scroll: Option<gpui::ScrollHandle>,
     scroll_to_caret: bool,
+    /// How many times history has been brought back into it: each one plays `recall`.
+    recalls: usize,
     layout: Option<Layout>,
     /// A short field rather than a page ([`NoteEditor::field`]).
     field: Option<Field>,
@@ -256,6 +263,7 @@ impl NoteEditor {
             scroll_to_caret: false,
             layout: None,
             field: None,
+            recalls: 0,
             placeholder: "Write a note".into(),
             _focus_watch,
         }
@@ -281,6 +289,12 @@ impl NoteEditor {
         let mut e = Self::field("", field, window, cx);
         e.placeholder = placeholder.to_string().into();
         e
+    }
+
+    /// [`Self::fill`] with text from the prompt history: it rises in (UX page `recall`).
+    pub fn recall(&mut self, text: String) {
+        self.fill(text);
+        self.recalls += 1;
     }
 
     /// Replace the whole text (a per-chat draft, a recalled message), caret at the end. The
@@ -888,6 +902,16 @@ impl Render for NoteEditor {
             .whitespace_normal()
             .cursor_text()
             .child(NoteText(cx.entity()));
+        let editor = match self.recalls {
+            0 => editor.into_any_element(),
+            n => motion::animate_eased(
+                editor.relative(),
+                ("recall", n),
+                motion::dur(RECALL_MS),
+                motion::ease_hub_out,
+                |d, t| d.top(u(RECALL_RISE * (1. - t))).opacity(0.3 + 0.7 * t),
+            ),
+        };
         // A field with a most height scrolls itself; a page scrolls in its window's body.
         match (self.field.and_then(|f| f.max_h), &self.scroll) {
             (Some(max_h), Some(scroll)) => gpui::div()
@@ -899,7 +923,7 @@ impl Render for NoteEditor {
                 .track_scroll(scroll)
                 .child(editor)
                 .into_any_element(),
-            _ => editor.into_any_element(),
+            _ => editor,
         }
     }
 }
@@ -943,6 +967,16 @@ mod tests {
             assert_eq!(e.buf.cursor(), 3);
             e.up(&Up, w, cx);
             assert_eq!(e.buf.cursor(), 0, "past the first row: the start");
+        });
+    }
+
+    #[gpui::test]
+    fn each_history_recall_replays_the_rise(cx: &mut TestAppContext) {
+        let (e, cx) = drawn("", cx);
+        e.update(cx, |e, _| {
+            e.recall("one".into());
+            e.recall("two".into());
+            assert_eq!((e.text(), e.recalls), ("two", 2));
         });
     }
 
