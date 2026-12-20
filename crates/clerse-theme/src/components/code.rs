@@ -12,6 +12,8 @@ use std::rc::Rc;
 pub fn code_row(n: u32, runs: Vec<(SharedString, u32)>) -> Div {
     mono(CODE_SIZE, CODE_TEXT)
         .line_height(gpui::relative(CODE_LINE))
+        // A line never wraps (the page's `white-space: pre`): a long one runs on past the card.
+        .whitespace_nowrap()
         .flex_none()
         .px(u(CODE_PAD_X))
         .flex()

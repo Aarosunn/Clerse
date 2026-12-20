@@ -36,6 +36,59 @@ fn image_format(media_type: &str) -> Option<gpui::ImageFormat> {
     }
 }
 
+/// Where Shift + wheel takes a body scrolled to `offset` (0 at the origin, negative once scrolled):
+/// the wheel's vertical travel moves it sideways, within `max` (the furthest it can scroll).
+/// `None` when the wheel is not a plain vertical one (a sideways delta, or no Shift): the body's
+/// own scrolling handles those.
+fn shift_wheel_offset(
+    offset: gpui::Point<Pixels>,
+    delta: gpui::Point<Pixels>,
+    shift: bool,
+    max: gpui::Size<Pixels>,
+) -> Option<gpui::Point<Pixels>> {
+    if !shift || delta.y == Pixels::ZERO || delta.x != Pixels::ZERO {
+        return None;
+    }
+    let x = (offset.x + delta.y).clamp(-max.width, Pixels::ZERO);
+    Some(point(x, offset.y))
+}
+
+/// An invisible element filling its parent that makes Shift + wheel scroll `scroll` sideways, as a
+/// browser does for the page's `overflow: auto` Views (gpui turns a vertical wheel into a
+/// horizontal one only for a body that cannot scroll vertically). Runs in the capture phase and
+/// takes the event, so the body does not also scroll down.
+fn shift_wheel_sideways(scroll: ScrollHandle) -> impl IntoElement {
+    let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
+    let seen = bounds.clone();
+    canvas(
+        move |b, _, _| seen.set(b),
+        move |_, _, window, _| {
+            let area = bounds.get();
+            let scroll = scroll.clone();
+            window.on_mouse_event(move |e: &gpui::ScrollWheelEvent, phase, window, cx| {
+                if phase != gpui::DispatchPhase::Capture || !area.contains(&e.position) {
+                    return;
+                }
+                let delta = e.delta.pixel_delta(window.line_height());
+                if let Some(to) = shift_wheel_offset(
+                    scroll.offset(),
+                    delta,
+                    e.modifiers.shift,
+                    scroll.max_offset(),
+                ) {
+                    scroll.set_offset(to);
+                    window.refresh();
+                    cx.stop_propagation();
+                }
+            });
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
 impl ThreadWindow {
     /// An item that arrived while the window was open bumps in once (keyed by index, so a
     /// re-render never restarts it): a message you sent rises into place, a reply fades in.
@@ -721,16 +774,34 @@ impl ThreadWindow {
                         .child(SharedString::from(f.clone()))
                         .into_any_element()
                 }));
+                // Long lines are not wrapped (the page's `white-space: pre`): the card scrolls
+                // sideways, by two-finger swipe or Shift + wheel.
                 div()
-                    .id(("scroll", self.win.id as usize))
                     .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .flex()
-                    .flex_col()
-                    .pt(u(6.))
-                    .pb(u(12.))
-                    .children(v)
+                    .relative()
+                    .child(
+                        div()
+                            .id(("scroll", self.win.id as usize))
+                            .size_full()
+                            .overflow_scroll()
+                            .track_scroll(&self.scroll)
+                            // A row, so the column inside takes its own width (a block parent
+                            // would stretch it to the card's).
+                            .flex()
+                            .child(
+                                // As wide as its longest line, at least as wide as the card
+                                // (rows stretch to this, so the scroll range is the line's).
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_none()
+                                    .min_w_full()
+                                    .pt(u(6.))
+                                    .pb(u(12.))
+                                    .children(v),
+                            ),
+                    )
+                    .child(shift_wheel_sideways(self.scroll.clone()))
                     .into_any_element()
             }
             Body::Blank { want } => {
@@ -938,5 +1009,52 @@ mod tests {
             assert!(image_format(t).is_some(), "{t}");
         }
         assert!(image_format("image/tiff").is_none());
+    }
+
+    fn at(x: f32, y: f32) -> gpui::Point<Pixels> {
+        point(px(x), px(y))
+    }
+
+    #[test]
+    fn shift_and_a_vertical_wheel_scroll_a_body_sideways_within_its_range() {
+        let max = gpui::size(px(300.), px(900.));
+        // Wheel down (negative y) scrolls right: the offset goes more negative.
+        assert_eq!(
+            shift_wheel_offset(at(0., -40.), at(0., -50.), true, max),
+            Some(at(-50., -40.)),
+            "the vertical offset stays"
+        );
+        assert_eq!(
+            shift_wheel_offset(at(-280., 0.), at(0., -50.), true, max),
+            Some(at(-300., 0.)),
+            "stops at the far edge"
+        );
+        assert_eq!(
+            shift_wheel_offset(at(-20., 0.), at(0., 50.), true, max),
+            Some(at(0., 0.)),
+            "and at the start"
+        );
+        assert_eq!(
+            shift_wheel_offset(at(0., 0.), at(0., -50.), true, gpui::size(px(0.), px(900.))),
+            Some(at(0., 0.)),
+            "nothing to scroll sideways: taken, goes nowhere"
+        );
+    }
+
+    #[test]
+    fn a_wheel_without_shift_or_with_its_own_sideways_travel_is_left_alone() {
+        let max = gpui::size(px(300.), px(900.));
+        assert_eq!(
+            shift_wheel_offset(at(0., 0.), at(0., -50.), false, max),
+            None
+        );
+        assert_eq!(
+            shift_wheel_offset(at(0., 0.), at(-30., 0.), true, max),
+            None
+        );
+        assert_eq!(
+            shift_wheel_offset(at(0., 0.), at(-30., -50.), true, max),
+            None
+        );
     }
 }

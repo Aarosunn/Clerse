@@ -136,6 +136,57 @@ fn wheel_over_a_window_scrolls_it_not_the_canvas(cx: &mut TestAppContext) {
     assert_eq!(wb.read_with(cx, |t, _| t.camera.pan.y), pan0.y - 50.);
 }
 
+/// A file View whose lines are wider than its card scrolls sideways (the page's `white-space: pre`
+/// in an `overflow: auto` body): by a sideways swipe, and by Shift + wheel; a plain wheel still
+/// scrolls it down and leaves it where it is sideways.
+#[gpui::test]
+fn a_file_view_wider_than_its_card_scrolls_sideways(cx: &mut TestAppContext) {
+    let mut scene = fixtures::load("canvas-cards").unwrap();
+    let file = scene
+        .windows
+        .iter_mut()
+        .find(|w| matches!(w.body, Body::Code { .. }))
+        .unwrap();
+    let id = file.id;
+    if let Body::Code { lines, .. } = &mut file.body {
+        lines.push(format!("// {}", "a very long line of prose ".repeat(30)));
+        lines.extend((0..60).map(|i| format!("// filler {i}")));
+    }
+    let (wb, cx) = open(scene, cx);
+    let at = wb.read_with(cx, |t, cx| t.windows[&id].read(cx).scroll.bounds().center());
+    let offset = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, cx| t.windows[&id].read(cx).scroll.offset())
+    };
+    let max_w = wb.read_with(cx, |t, cx| {
+        t.windows[&id].read(cx).scroll.max_offset().width
+    });
+    assert!(
+        max_w > px(200.),
+        "the long line makes it scrollable: {max_w:?}"
+    );
+    let wheel = |dx: f32, dy: f32, shift: bool| gpui::ScrollWheelEvent {
+        position: at,
+        delta: ScrollDelta::Pixels(point(px(dx), px(dy))),
+        modifiers: Modifiers {
+            shift,
+            ..Default::default()
+        },
+        touch_phase: TouchPhase::Moved,
+    };
+    cx.simulate_event(wheel(-80., 0., false));
+    assert_eq!(offset(cx).x, px(-80.), "a sideways swipe");
+    cx.simulate_event(wheel(0., -40., true));
+    assert_eq!(offset(cx).x, px(-120.), "shift + wheel down goes right");
+    assert_eq!(offset(cx).y, px(0.), "and not down");
+    cx.simulate_event(wheel(0., -30., false));
+    assert_eq!(
+        offset(cx).x,
+        px(-120.),
+        "a plain wheel leaves the sideways place"
+    );
+    assert!(offset(cx).y < px(0.), "it scrolls down");
+}
+
 #[gpui::test]
 fn zoom_keys(cx: &mut TestAppContext) {
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
