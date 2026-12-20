@@ -1,6 +1,5 @@
 //! Camera: glide, zoom, pan, fit and the minimap jump.
 
-use clerse_theme::motion;
 use gpui::{Context, Pixels, Point, Window, point};
 
 use crate::app::chrome;
@@ -24,6 +23,25 @@ impl Workbench {
     /// position or a pointer's move into canvas px with, and a canvas rect into window px.
     pub(crate) fn drawn_camera(&self) -> Camera {
         (self.last_canvas).map_or(self.camera, |c| self.camera.snapped(c))
+    }
+
+    /// The section the selected window is in (world px, its Views window included): what the
+    /// camera fits on opening and keeps fitted across a resize (`camera::opened_camera`,
+    /// `camera::resized`). None for a window standing free.
+    pub(crate) fn selected_section(&self) -> Option<Rect> {
+        let sel = self.scene.selected?;
+        let id = (self.scene.windows.iter()).find(|w| w.id == sel)?.section?;
+        let s = (self.scene.sections.iter()).find(|s| s.id == id)?;
+        let views = (s.tiled.as_ref()).and_then(|t| t.views.as_ref());
+        Some(views.map_or(s.rect, |v| {
+            let (x, y) = (s.rect.x.min(v.frame.x), s.rect.y.min(v.frame.y));
+            Rect {
+                x,
+                y,
+                w: (s.rect.x + s.rect.w).max(v.frame.x + v.frame.w) - x,
+                h: (s.rect.y + s.rect.h).max(v.frame.y + v.frame.h) - y,
+            }
+        }))
     }
 
     /// Where the camera is going (a running glide's end), else where it is.
@@ -75,7 +93,7 @@ impl Workbench {
             camera::cam_fit(around, c)
         };
         let from = self.camera.zoom;
-        self.glide_to(pan, zoom, camera::CAM_FIT_MS);
+        self.glide_eased(pan, zoom, camera::CAM_FIT_MS, Ease::Glide);
         if self.glide.is_none() {
             self.rescale_scrolls(from, zoom, cx);
         }
@@ -145,7 +163,12 @@ impl Workbench {
         t.zoom_about(zoom, point(c.x + c.w / 2., c.y + c.h / 2.));
         self.camera_auto = false;
         let from = self.camera.zoom;
-        self.glide_to((t.pan.x, t.pan.y), t.zoom, motion::BASE_MS);
+        self.glide_eased(
+            (t.pan.x, t.pan.y),
+            t.zoom,
+            camera::ZOOM_GLIDE_MS,
+            Ease::Glide,
+        );
         if self.glide.is_none() {
             // Landed at once (motion off): scroll offsets follow the zoom now.
             self.rescale_scrolls(from, t.zoom, cx);
@@ -178,6 +201,18 @@ impl Workbench {
         self.camera_auto = false;
         self.glide = None;
         self.camera.pan_drawn(dx, dy);
+        cx.notify();
+    }
+
+    /// A pan key: the canvas eases (`KeyPan`) toward `(dx, dy)` px further on.
+    pub(crate) fn pan_key(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
+        if !self.on_canvas() {
+            return;
+        }
+        self.camera_auto = false;
+        self.glide = None;
+        self.key_pan
+            .shift((self.camera.pan.x, self.camera.pan.y), (dx, dy));
         cx.notify();
     }
 
@@ -229,30 +264,41 @@ impl Workbench {
         }
     }
 
-    /// A fixture's first frame, or a resize while nobody has moved the camera since it was fitted
-    /// (a fixture, or a project `Follow` just opened): fit the composition to the canvas. Any other
-    /// resize keeps the world point at the canvas centre. Never zooms once the user has.
+    /// A fixture's first frame, or a resize while nobody has moved a fixture's camera: fit the
+    /// composition to the canvas. Any other resize goes by `camera::resized`: a camera fitted to
+    /// the selected chat's section fits it again (a smaller window zooms out), any other keeps
+    /// the world point at the canvas centre. A running glide lands first, at its end.
     pub(crate) fn fit_camera(&mut self, c: Rect, cx: &mut Context<Self>) {
-        if self.last_canvas.is_none() && self.live_ref().is_none() {
+        let fixture = self.live_ref().is_none();
+        if self.last_canvas.is_none() && fixture {
             self.camera_auto = true;
         }
-        match self.last_canvas {
-            Some(old) if old == c => {}
-            _ if self.camera_auto => {
-                self.glide = None;
-                let (pan, zoom) = fit::initial_camera(c);
-                self.rescale_scrolls(self.camera.zoom, zoom, cx);
-                self.camera = Camera {
-                    pan: point(pan.0, pan.1),
-                    zoom,
-                };
+        let (pan, zoom) = match self.last_canvas {
+            Some(old) if old == c => {
+                self.last_canvas = Some(c);
+                return;
             }
+            _ if self.camera_auto && fixture => fit::initial_camera(c),
             Some(old) => {
-                let pan = fit::recentre((self.camera.pan.x, self.camera.pan.y), old, c);
-                self.camera.pan = point(pan.0, pan.1);
+                let t = self.target_camera();
+                camera::resized(
+                    ((t.pan.x, t.pan.y), t.zoom),
+                    self.selected_section(),
+                    old,
+                    c,
+                )
             }
-            None => {}
-        }
+            None => {
+                self.last_canvas = Some(c);
+                return;
+            }
+        };
+        self.glide = None;
+        self.rescale_scrolls(self.camera.zoom, zoom, cx);
+        self.camera = Camera {
+            pan: point(pan.0, pan.1),
+            zoom,
+        };
         self.last_canvas = Some(c);
     }
 

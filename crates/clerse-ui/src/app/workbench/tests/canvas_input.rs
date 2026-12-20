@@ -36,23 +36,29 @@ fn the_fixture_fits_the_window_until_the_user_moves_the_camera(cx: &mut TestAppC
         },
         "design: the mockup"
     );
-    // The user pans: from now on a resize keeps the centre point and never zooms.
-    cx.simulate_keystrokes("h");
+    // The user zooms in past the fit (the section no longer shows whole): from now on a resize
+    // keeps the centre point and never zooms. (A camera still showing the selected chat's section
+    // whole refits it instead: `camera::resized`, owner 2026-12-20.)
+    let c = chrome::canvas_rect(1600., 1000.);
+    wb.update(cx, |t, cx| {
+        t.set_zoom(1.6, point(c.x + c.w / 2., c.y + c.h / 2.), cx)
+    });
     let before = cam(cx);
     resize(cx, 1000., 640.);
     let after = cam(cx);
     assert_eq!(after.zoom, before.zoom);
-    let (a, b) = (
-        chrome::canvas_rect(1600., 1000.),
-        chrome::canvas_rect(1000., 640.),
-    );
+    let (a, b) = (c, chrome::canvas_rect(1000., 640.));
     let centre = |c: Rect, cam: Camera| {
         (
             (c.x + c.w / 2. - cam.pan.x) / cam.zoom,
             (c.y + c.h / 2. - cam.pan.y) / cam.zoom,
         )
     };
-    assert_eq!(centre(a, before), centre(b, after));
+    let (p, q) = (centre(a, before), centre(b, after));
+    assert!(
+        (p.0 - q.0).abs() < 1e-3 && (p.1 - q.1).abs() < 1e-3,
+        "{p:?} {q:?}"
+    );
 }
 
 #[gpui::test]
@@ -669,9 +675,96 @@ fn ctrl_and_meta_wheel_zoom_about_pointer(cx: &mut TestAppContext) {
     });
     let z2 = wb.read_with(cx, |t, _| t.camera.zoom);
     assert!((z2 - z0).abs() < 1e-4, "meta+wheel back: {z1} -> {z2}");
+    // Over a chat window too (a touchpad pinch lands there most of the time): the canvas
+    // zooms and the window's body does not scroll (UX page: the playground's wheel listener).
+    let over = point(px(640.), px(500.));
+    let hit = wb.read_with(cx, |t, _| {
+        let (x, y) = t.drawn_camera().world(over);
+        (t.scene.windows.iter()).any(|w| {
+            let r = w.rect;
+            r.x <= x && x < r.x + r.w && r.y <= y && y < r.y + r.h
+        })
+    });
+    assert!(hit, "the pointer is over a window");
+    let scrolled = |cx: &mut VisualTestContext| {
+        wb.update(cx, |t, cx| {
+            (t.windows.values())
+                .map(|e| e.read(cx).scroll.offset())
+                .collect::<Vec<_>>()
+        })
+    };
+    let offsets = scrolled(cx);
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: over,
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-60.))),
+        modifiers: Modifiers::control(),
+        touch_phase: gpui::TouchPhase::Moved,
+    });
+    let z3 = wb.read_with(cx, |t, _| t.camera.zoom);
+    assert!(
+        (z3 - z2 * (-60.0_f32 * 0.003).exp()).abs() < 1e-4,
+        "ctrl+wheel over a window zooms: {z2} -> {z3}"
+    );
+    // Zoomed out, offsets follow the drawn zoom (a window pinned to its end re-pins, a few px
+    // off the plain ratio); none scrolled by the wheel's 60 px.
+    let q = crate::canvas::paint::quantize_zoom;
+    let ratio = q(z3) / q(z2);
+    for (a, b) in offsets.iter().zip(scrolled(cx)) {
+        assert!(
+            (f32::from(a.y) * ratio - f32::from(b.y)).abs() < 20.,
+            "{a:?} -> {b:?}"
+        );
+    }
 }
 
-/// A window's scroll offset is px of what is drawn: it follows the drawn zoom (85 %, then 90 %),
+/// Owner 2026-12-20: a two-finger touchpad pinch zooms with the fingers about the pointer, over a
+/// chat window as over bare canvas (vendored gpui's `PinchEvent`).
+#[gpui::test]
+fn a_touchpad_pinch_zooms_about_the_pointer(cx: &mut TestAppContext) {
+    let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    for at in [point(px(355.), px(700.)), point(px(640.), px(500.))] {
+        let seen = |cx: &mut VisualTestContext| {
+            wb.read_with(cx, |t, _| (t.drawn_camera().world(at), t.camera.zoom))
+        };
+        let (world_before, z0) = seen(cx);
+        for (delta, phase) in [
+            (0., gpui::TouchPhase::Started),
+            (0.1, gpui::TouchPhase::Moved),
+            (0.1, gpui::TouchPhase::Moved),
+            (0., gpui::TouchPhase::Ended),
+        ] {
+            cx.simulate_event(gpui::PinchEvent {
+                position: at,
+                delta,
+                modifiers: Modifiers::none(),
+                phase,
+            });
+        }
+        let (world_after, z1) = seen(cx);
+        assert!(
+            (z1 - z0 * 1.21).abs() < 1e-4,
+            "pinch out 1.1 x 1.1: {z0} -> {z1}"
+        );
+        assert!(
+            (world_after.0 - world_before.0).abs() < 0.5
+                && (world_after.1 - world_before.1).abs() < 0.5,
+            "the point under the fingers stays: {world_before:?} vs {world_after:?}"
+        );
+        // And back in again.
+        cx.simulate_event(gpui::PinchEvent {
+            position: at,
+            delta: 1. / 1.21 - 1.,
+            modifiers: Modifiers::none(),
+            phase: gpui::TouchPhase::Moved,
+        });
+        let z2 = wb.read_with(cx, |t, _| t.camera.zoom);
+        assert!((z2 - z0).abs() < 1e-4, "{z0} -> {z2}");
+    }
+}
+
+/// A window's scroll offset is px of what is drawn: it follows the drawn zoom (87 %, then 90 %),
 /// not the exact one, so the text at the window's top stays there.
 #[gpui::test]
 fn scroll_offsets_follow_the_drawn_zoom(cx: &mut TestAppContext) {
@@ -686,11 +779,11 @@ fn scroll_offsets_follow_the_drawn_zoom(cx: &mut TestAppContext) {
     zoomed(0.87, cx);
     wb.update(cx, |t, cx| {
         let s = &t.windows[&1].read(cx).scroll;
-        s.set_offset(point(px(0.), px(-850.)));
+        s.set_offset(point(px(0.), px(-870.)));
     });
-    assert_eq!(zoomed(0.86, cx), px(-850.), "drawn at 85 % as before");
+    assert_eq!(zoomed(0.872, cx), px(-870.), "drawn at 87 % as before");
     let y = f32::from(zoomed(0.9, cx));
-    assert!((y + 900.).abs() < 0.01, "85 % to 90 %: {y}");
+    assert!((y + 900.).abs() < 0.01, "87 % to 90 %: {y}");
 }
 
 /// C12: a fresh live workbench starts with the minimap folded to its 76x44 "Map" tab.

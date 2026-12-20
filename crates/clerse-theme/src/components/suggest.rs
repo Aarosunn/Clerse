@@ -288,13 +288,17 @@ fn bulge(
             clip,
             key,
             motion::dur(SUGGEST_CLOSE_MS),
-            |t| t * t * t,
+            motion::ease_drawer_out,
             move |d, t| d.h(u(h * (1. - t))),
         )
     } else {
-        motion::animate(clip, key, motion::dur(SUGGEST_OPEN_MS), move |d, t| {
-            d.h(u(h * t))
-        })
+        motion::animate_eased(
+            clip,
+            key,
+            motion::dur(SUGGEST_OPEN_MS),
+            motion::ease_lift,
+            move |d, t| d.h(u(h * t)),
+        )
     };
     div()
         .relative()

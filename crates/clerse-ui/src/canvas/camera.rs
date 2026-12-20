@@ -62,8 +62,10 @@ pub fn chat_fit_box(section: Rect) -> Rect {
     }
 }
 
-/// How long the camera glides to a [`cam_fit`] (artifact `camFit`: 320 ms).
+/// How long the camera glides to a [`cam_fit`] (artifact `camFit`: 320 ms, [`Ease::Glide`]).
 pub const CAM_FIT_MS: u64 = 320;
+/// How long a zoom button or key glides (artifact `zoomTo`: 220 ms, [`Ease::Glide`]).
+pub const ZOOM_GLIDE_MS: u64 = 220;
 /// Lowest zoom at which [`cam_fit_keep`] keeps the user's current zoom instead of refitting
 /// (`artifact/ux.html` `camFit`: `keepZoom && zoom >= 0.7`).
 pub const CAM_FIT_KEEP_MIN: f32 = 0.7;
@@ -102,6 +104,56 @@ fn cam_fit_with(r: Rect, c: Rect, keep_zoom: Option<f32>) -> ((f32, f32), f32) {
     (pan, zoom)
 }
 
+/// The camera a workspace opens with once its layout has loaded (canvas `c`): the saved one
+/// (`saved`), unless the selected chat's section (`section`, its frame) would not fit the window
+/// at the saved zoom; then, and when nothing was saved, the section fitted as the page opens a
+/// workspace (`camFit` of the section: never above 100%, so a small window zooms out). `None`:
+/// nothing to move to.
+pub fn opened_camera(
+    saved: Option<((f32, f32), f32)>,
+    section: Option<Rect>,
+    c: Rect,
+) -> Option<((f32, f32), f32)> {
+    let fit = section.map(|s| cam_fit(chat_fit_box(s), c));
+    match (saved, fit) {
+        (Some(s), Some(f)) if s.1 > f.1 + 1e-4 => Some(f),
+        (Some(s), _) => Some(s),
+        (None, f) => f,
+    }
+}
+
+/// The camera after the canvas went from `old` to `new` (a window resize), at `cam`, with the
+/// selected chat's section frame `section`. A camera fitted to the section (by opening, a fit, or
+/// a resize before) fits it again, so a smaller window zooms out and a larger one back in up to
+/// 100%; so does one that showed the section whole and would cut it now. Any other camera keeps
+/// the world point at the canvas centre (`fit::recentre`).
+pub fn resized(
+    cam: ((f32, f32), f32),
+    section: Option<Rect>,
+    old: Rect,
+    new: Rect,
+) -> ((f32, f32), f32) {
+    let kept = (super::fit::recentre(cam.0, old, new), cam.1);
+    let Some(s) = section else {
+        return kept;
+    };
+    let b = chat_fit_box(s);
+    let was = cam_fit(b, old);
+    let fitted = (cam.0.0 - was.0.0).abs() < 1.
+        && (cam.0.1 - was.0.1).abs() < 1.
+        && (cam.1 - was.1).abs() < 1e-3;
+    let whole = |(pan, zoom): ((f32, f32), f32), c: Rect| {
+        let (x0, y0) = (pan.0 + b.x * zoom, pan.1 + b.y * zoom);
+        let (x1, y1) = (x0 + b.w * zoom, y0 + b.h * zoom);
+        x0 >= c.x - 0.5 && y0 >= c.y - 0.5 && x1 <= c.x + c.w + 0.5 && y1 <= c.y + c.h + 0.5
+    };
+    if fitted || (whole(cam, old) && !whole(kept, new)) {
+        cam_fit(b, new)
+    } else {
+        kept
+    }
+}
+
 /// The standard view: a little zoomed out, so some canvas shows round the home chat (preview v22).
 pub const ZOOM_HOME: f32 = 0.9;
 /// User zoom range (`artifact/ux.html` `ZOOM_MIN = 0.2, ZOOM_MAX = 2`).
@@ -114,6 +166,12 @@ pub const WHEEL_ZOOM_SENS: f32 = 0.003;
 /// clamped to [`ZOOM_MIN`]..=[`ZOOM_MAX`].
 pub fn wheel_zoom(zoom: f32, dy: f32) -> f32 {
     (zoom * (dy * WHEEL_ZOOM_SENS).exp()).clamp(ZOOM_MIN, ZOOM_MAX)
+}
+/// Target zoom after one step of a touchpad pinch that scaled the fingers' spread by
+/// `1 + delta` (`gpui::PinchEvent`): the canvas follows the fingers, clamped to
+/// [`ZOOM_MIN`]..=[`ZOOM_MAX`].
+pub fn pinch_zoom(zoom: f32, delta: f32) -> f32 {
+    (zoom * (1. + delta).max(0.01)).clamp(ZOOM_MIN, ZOOM_MAX)
 }
 /// Home chat top: world px below the canvas top (its bottom then ends 78 above the canvas
 /// bottom: the bar plus a gap).
@@ -145,6 +203,9 @@ pub struct Target {
     pub fresh: bool,
     pub rect: Rect,
     pub requests: usize,
+    /// The frame of the section the window is in (None: a window standing free): what opening a
+    /// project fits ([`cam_fit`] of [`chat_fit_box`]).
+    pub section: Option<Rect>,
 }
 
 /// What the camera last followed.
@@ -170,7 +231,8 @@ impl Follow {
     }
 
     /// The camera (pan, zoom) for this frame, or None to leave it alone.
-    /// - A project just opened: the composition fitted to the canvas (`fit::initial_camera`).
+    /// - A project just opened: its selected chat's section fitted to the canvas as the page
+    ///   opens a workspace (`camFit` of the section), else the composition (`fit::initial_camera`).
     /// - A fresh project: zoom `ZOOM_HOME`, its "New chat" window placed by `home_pan` (once).
     /// - The selection or the pending requests changed: pan just enough to show the window.
     /// - Only the window's rect changed (it grew, or one above it did): keep showing it, but
@@ -190,7 +252,10 @@ impl Follow {
         if self.fitted {
             self.opened = Some(t.project);
             self.restored = false;
-            (pan, zoom) = initial_camera(c);
+            (pan, zoom) = match t.section {
+                Some(s) => cam_fit(chat_fit_box(s), c),
+                None => initial_camera(c),
+            };
             moved = (pan, zoom) != (start, start_zoom);
         }
         if t.fresh && self.centred != t.project {
@@ -242,11 +307,12 @@ impl Follow {
 
     /// The workspace's saved camera (V010-SPEC 1), once per opening of a project, as soon as its
     /// layout has loaded (`saved`: `None` while `canvas.get` has not answered, `Some(None)` when
-    /// nothing was saved). Call after `step`, so it wins over the fit on opening.
+    /// nothing was saved): `Some(saved)` that once, else `None`. Call after `step`, so it wins
+    /// over the fit on opening ([`opened_camera`] decides what is shown).
     pub fn restore(
         &mut self,
         saved: Option<Option<((f32, f32), f32)>>,
-    ) -> Option<((f32, f32), f32)> {
+    ) -> Option<Option<((f32, f32), f32)>> {
         let s = saved?;
         if self.restored || self.opened.is_none() {
             return None;
@@ -255,7 +321,7 @@ impl Follow {
         if s.is_some() {
             self.fitted = false;
         }
-        s
+        Some(s)
     }
 }
 
@@ -294,6 +360,9 @@ pub enum Ease {
     Standard,
     /// Ease-out cubic, `1 - (1 - t)³`: full screen's camera (artifact `camGo`, index.html 2313).
     Cubic,
+    /// Slow start, slow stop, `0.5 - 0.5 cos(π t)`: the page's camera glides (`artifact/ux.html`
+    /// `glide`, used by `zoomTo` and `camFit`).
+    Glide,
 }
 
 impl Ease {
@@ -302,6 +371,7 @@ impl Ease {
         match self {
             Ease::Standard => clerse_theme::motion::ease(t),
             Ease::Cubic => 1. - (1. - t.clamp(0., 1.)).powi(3),
+            Ease::Glide => 0.5 - 0.5 * (std::f32::consts::PI * t.clamp(0., 1.)).cos(),
         }
     }
 }
@@ -384,6 +454,12 @@ impl KeyPan {
         self.goal = Some((gx + dir.0 * view.0 * f, gy + dir.1 * view.1 * f));
     }
 
+    /// Move the goal by `(dx, dy)` px from where it is going (or from `pan` at rest).
+    pub fn shift(&mut self, pan: (f32, f32), (dx, dy): (f32, f32)) {
+        let (gx, gy) = self.goal.unwrap_or(pan);
+        self.goal = Some((gx + dx, gy + dy));
+    }
+
     /// Advance one frame from `pan`. Returns `Some((next_pan, still_running))` while active.
     pub fn step(&mut self, pan: (f32, f32), reduced_motion: bool) -> Option<((f32, f32), bool)> {
         let (gx, gy) = self.goal?;
@@ -401,6 +477,16 @@ impl KeyPan {
 mod tests {
     use super::*;
     use crate::canvas::fit::{MAP_H, MAP_TAB_H};
+
+    #[test]
+    fn a_key_pan_step_eases_toward_the_goal_and_piles_up() {
+        let mut k = KeyPan::default();
+        k.shift((0., 0.), (80., 0.));
+        k.shift((10., 0.), (80., 0.));
+        assert_eq!(k.goal(), Some((160., 0.)));
+        let ((x, _), running) = k.step((0., 0.), false).unwrap();
+        assert!(running && (x - 160. * KeyPan::EASE).abs() < 1e-3);
+    }
 
     /// C14: Tidy's camera (artifact `camFit`): a section that fits shows at 100 %, centred
     /// between the crumb and the bar; a big one zooms out to fit, down to 40 % at most.
@@ -531,16 +617,16 @@ mod tests {
         let saved = Some(((10., 20.), 0.5));
         f.step(target(1, MAIN), (0., 0.), 1., c, false);
         assert_eq!(f.restore(None), None, "not loaded yet");
-        assert_eq!(f.restore(Some(saved)), saved);
+        assert_eq!(f.restore(Some(saved)), Some(saved));
         assert!(!f.fitted);
         assert_eq!(f.restore(Some(saved)), None, "once");
         // Another project, then this one again: it comes back again.
         let mut t = target(1, MAIN);
         t.project = Some(2);
         f.step(t, (0., 0.), 1., c, false);
-        assert_eq!(f.restore(Some(None)), None, "nothing saved: the fit stays");
+        assert_eq!(f.restore(Some(None)), Some(None), "nothing saved: once too");
         f.step(target(1, MAIN), (0., 0.), 1., c, false);
-        assert_eq!(f.restore(Some(saved)), saved);
+        assert_eq!(f.restore(Some(saved)), Some(saved));
     }
 
     #[test]
@@ -654,6 +740,7 @@ mod tests {
             fresh: false,
             rect,
             requests: 0,
+            section: None,
         }
     }
 
@@ -790,5 +877,112 @@ mod tests {
             }
             assert!(reveal(g, pan, z, C, true).1.abs() < 0.5, "step {i}");
         }
+    }
+
+    /// A section 1660 x 1040 world px (a chat beside its Views, owner's 1.png).
+    const SECTION: Rect = Rect {
+        x: 40.,
+        y: 60.,
+        w: 1660.,
+        h: 1040.,
+    };
+
+    /// The canvas of a window `w` x `h` (`fit::canvas_rect`).
+    fn canvas_of(w: f32, h: f32) -> Rect {
+        crate::canvas::fit::canvas_rect(w, h)
+    }
+
+    /// The section's fit box drawn at `cam` lies inside `c`.
+    fn shows_whole(cam: ((f32, f32), f32), c: Rect) -> bool {
+        let b = chat_fit_box(SECTION);
+        let ((px, py), z) = cam;
+        px + b.x * z >= c.x - 0.5
+            && py + b.y * z >= c.y - 0.5
+            && px + (b.x + b.w) * z <= c.x + c.w + 0.5
+            && py + (b.y + b.h) * z <= c.y + c.h + 0.5
+    }
+
+    /// Owner 2026-12-20 (1.png): a workspace opened in a small window shows its chat's section
+    /// whole, zoomed out as the page's `camFit` does; a saved camera that would cut it gives way.
+    #[test]
+    fn opening_in_a_small_window_fits_the_section() {
+        let small = canvas_of(900., 620.);
+        // Nothing saved: the section fitted, zoomed out.
+        let cam = opened_camera(None, Some(SECTION), small).unwrap();
+        assert!(cam.1 < 0.6, "zoomed out: {}", cam.1);
+        assert!(shows_whole(cam, small));
+        // A camera saved in a big window at 100%: too big here, so the fit wins.
+        let big_saved = ((-20., -30.), 1.);
+        assert_eq!(
+            opened_camera(Some(big_saved), Some(SECTION), small),
+            Some(cam)
+        );
+        // Saved further out than the fit: the user's view stays.
+        let far = ((10., 10.), 0.3);
+        assert_eq!(opened_camera(Some(far), Some(SECTION), small), Some(far));
+        // No section (only free windows): the saved camera, or nothing.
+        assert_eq!(opened_camera(Some(big_saved), None, small), Some(big_saved));
+        assert_eq!(opened_camera(None, None, small), None);
+        // Follow's own fit on opening is the same section fit.
+        let mut f = Follow::default();
+        let t = Target {
+            section: Some(SECTION),
+            ..target(5, MAIN)
+        };
+        assert_eq!(f.step(t, (0., 0.), 1., small, false), Some(cam));
+    }
+
+    /// A fitted camera keeps fitting as the window shrinks and grows (never past 100%); one the
+    /// user moved only recentres, unless the section it showed whole would now be cut.
+    #[test]
+    fn a_resize_refits_a_fitted_section() {
+        let (big, small) = (canvas_of(1900., 1150.), canvas_of(900., 620.));
+        let at_big = cam_fit(chat_fit_box(SECTION), big);
+        let at_small = resized(at_big, Some(SECTION), big, small);
+        assert_eq!(at_small, cam_fit(chat_fit_box(SECTION), small));
+        assert!(at_small.1 < at_big.1);
+        assert_eq!(resized(at_small, Some(SECTION), small, big), at_big);
+        // Panned by hand, still whole in the big window: shrinking would cut it, so it fits.
+        let moved = ((at_big.0.0 + 5., at_big.0.1), at_big.1);
+        assert!(shows_whole(moved, big));
+        assert_eq!(resized(moved, Some(SECTION), big, small), at_small);
+        // Zoomed in by hand (the section is cut already): only recentred.
+        let close = ((-400., -300.), 1.5);
+        let kept = resized(close, Some(SECTION), big, small);
+        assert_eq!(
+            kept,
+            (crate::canvas::fit::recentre(close.0, big, small), 1.5)
+        );
+        // No section: recentred.
+        assert_eq!(resized(at_big, None, big, small).1, at_big.1);
+    }
+
+    /// Owner 2026-12-20 ("the animations aren't smooth"): a zoom key's glide (UX page `zoomTo`:
+    /// 220 ms, slow start and stop) moves the canvas as drawn (`paint::quantize_zoom`) on almost
+    /// every 60 Hz frame, never by more than 2%. The 5% grid it replaced drew 90% to 100% in two
+    /// jumps.
+    #[test]
+    fn a_zoom_glide_moves_the_drawn_canvas_on_almost_every_frame() {
+        use crate::canvas::paint::quantize_zoom;
+        let g = Glide {
+            from: ((0., 0.), 0.9),
+            to: ((0., 0.), 1.),
+            start_ms: 0.,
+            dur_ms: ZOOM_GLIDE_MS as f64,
+            ease: Ease::Glide,
+        };
+        let frames: Vec<f32> = (0..=14)
+            .map(|i| quantize_zoom(g.at(i as f64 * 1000. / 60.).1))
+            .collect();
+        let steps: Vec<f32> = frames.windows(2).map(|w| w[1] - w[0]).collect();
+        let moved = steps.iter().filter(|d| **d > 1e-4).count();
+        assert!(
+            moved >= 9,
+            "drawn zoom moved on {moved} of 14 frames: {frames:?}"
+        );
+        assert!(steps.iter().all(|d| *d <= 0.02 + 1e-4), "{frames:?}");
+        assert!((frames[14] - 1.).abs() < 1e-5);
+        // The page's curve: halfway in time is halfway in zoom.
+        assert!((Ease::Glide.at(0.5) - 0.5).abs() < 1e-6);
     }
 }

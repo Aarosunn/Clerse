@@ -205,8 +205,9 @@ fn a_gutter_drag_shares_the_room_and_a_double_click_resets(cx: &mut TestAppConte
     assert_eq!((rect_of(&wb, cx, 1), rect_of(&wb, cx, 3)), (chat, branch));
 }
 
-/// A fit lands on any zoom (47 %) and the canvas is drawn at the nearest step (45 %): a held
-/// gutter still moves exactly as far as the pointer, so the next press where it was let go grabs it.
+/// A fit lands on any zoom (45.2 %) and the canvas is drawn at the nearest whole percent (45 %): a
+/// held gutter still moves exactly as far as the pointer, so the next press where it was let go
+/// grabs it.
 #[gpui::test]
 fn a_dragged_gutter_stays_under_the_pointer_between_zoom_steps(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
@@ -221,7 +222,7 @@ fn a_dragged_gutter_stays_under_the_pointer_between_zoom_steps(cx: &mut TestAppC
     cx.run_until_parked();
     wb.update(cx, |t, _| {
         t.glide = None;
-        t.camera.zoom = 0.47;
+        t.camera.zoom = 0.452;
         t.camera.pan = point(0., 0.);
     });
     let from = bounds(cx, "gutter-0").center();
@@ -238,7 +239,7 @@ fn a_dragged_gutter_stays_under_the_pointer_between_zoom_steps(cx: &mut TestAppC
     assert!((rect_of(&wb, cx, 1).w - (width - 60.)).abs() < 0.1);
     assert_eq!(
         wb.read_with(cx, |t, _| t.camera.zoom),
-        0.47,
+        0.452,
         "the exact zoom is kept"
     );
 }

@@ -191,7 +191,7 @@ impl Workbench {
             return;
         };
         self.input.update(cx, |i, cx| {
-            i.fill(text);
+            i.recall(text);
             cx.notify();
         });
     }

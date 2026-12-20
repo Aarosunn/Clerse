@@ -5,7 +5,8 @@ fn dragging_a_pinned_file_moves_it_and_the_zoom_reset_puts_it_back(cx: &mut Test
     let (wb, cx) = open_with_viewer(cx);
     let id = crate::derive::pinned_win(0);
     let before = rect_of(&wb, cx, id);
-    let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+    // The pointer moves things by its px over the zoom the canvas is drawn at (whole percents).
+    let zoom = wb.read_with(cx, |t, _| t.drawn_camera().zoom);
     let grab = cx
         .debug_bounds(Box::leak(format!("win-{id}").into_boxed_str()))
         .unwrap()
@@ -588,7 +589,8 @@ fn a_head_drag_moves_the_chats_section_and_saves_once(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     let id: WinId = 1;
     let before = rect_of(&wb, cx, id);
-    let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+    // The pointer moves things by its px over the zoom the canvas is drawn at (whole percents).
+    let zoom = wb.read_with(cx, |t, _| t.drawn_camera().zoom);
     sent(&wb, cx);
     let grab = head_of(cx, id).center();
     let m = Modifiers::default();

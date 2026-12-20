@@ -1,5 +1,6 @@
-//! A chat's description row above its messages (artifact `.cdesc`): one line with the text and
-//! who wrote it; a click (or Enter on it) turns it into a field with "Let Claude write it". The
+//! A chat's description row above its messages (artifact `.cdesc`): one line with the text, drawn
+//! only once there is one; a click (or Enter on it) turns it into a field with "Let Claude write
+//! it". The
 //! field is an editor the workbench owns (`app::workbench::about`), as the rename field is.
 
 use super::*;
@@ -24,7 +25,7 @@ pub fn about_field() -> Field {
 
 impl ThreadWindow {
     /// The description row (or its field while it is written), above the messages; `None` for a
-    /// window with no such row. One line high, so what stacks above it later has a fixed place.
+    /// window with no such row or no description yet. One line high, so what stacks above it later has a fixed place.
     pub(super) fn about(&self) -> Option<AnyElement> {
         let about = self.win.about.as_ref()?;
         let id = self.win.id;
@@ -39,13 +40,9 @@ impl ThreadWindow {
                 .into_any_element(),
             );
         }
-        let row = ui::about_row(
-            about.label().to_owned(),
-            about.text.is_empty(),
-            about.note(),
-        )
-        .id(("about", id as usize))
-        .on_click(self.emit_click(WinEvent::AboutEdit(id)));
+        let row = ui::about_row(about.shown()?.to_owned())
+            .id(("about", id as usize))
+            .on_click(self.emit_click(WinEvent::AboutEdit(id)));
         // Enter on the focused row edits it (a key the canvas would take for the composer).
         let row = match &self.about_focus {
             Some(focus) => {

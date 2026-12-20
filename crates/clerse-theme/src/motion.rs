@@ -10,7 +10,7 @@
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use gpui::{Animation, AnimationExt, AnyElement, ElementId, IntoElement};
+use gpui::{Animation, AnimationExt, AnyElement, App, ElementId, IntoElement, Window};
 
 /// Small things appearing: popovers, hover-level swaps, cross-fades.
 pub const FAST_MS: u64 = 120;
@@ -326,6 +326,147 @@ pub fn ease_drawer_out(t: f32) -> f32 {
     cubic_bezier((0.42, 0., 1., 1.), t)
 }
 
+/// CSS `ease` = `cubic-bezier(.25, .1, .25, 1)` (a `transition` that names no curve).
+pub fn ease_css(t: f32) -> f32 {
+    cubic_bezier((0.25, 0.1, 0.25, 1.), t)
+}
+
+/// CSS `cubic-bezier(.2, .9, .3, 1.2)`: a popout's round buttons spring out (UX page `radFan`).
+pub fn ease_spring(t: f32) -> f32 {
+    cubic_bezier((0.2, 0.9, 0.3, 1.2), t)
+}
+
+/// CSS `cubic-bezier(.5, .1, .5, .9)`: each quarter turn of the subagent eye (UX page `agLook`).
+pub fn ease_look(t: f32) -> f32 {
+    cubic_bezier((0.5, 0.1, 0.5, 0.9), t)
+}
+
+/// The focus stage fading what is outside it (UX page `transition: filter .25s`).
+pub const STAGE_FADE_MS: u64 = 250;
+/// A branch window sliding in from the left (UX page `bwIn`, [`ease_lift`]).
+pub const BRANCH_IN_MS: u64 = 320;
+pub const BRANCH_IN_SLIDE: f32 = 26.;
+/// A View card rising in (UX page `tfIn`, [`ease_lift`]).
+pub const CARD_IN_MS: u64 = 240;
+pub const CARD_IN_RISE: f32 = 8.;
+/// A status or mode pill swapping to another word (UX page `pillSwap`, [`ease_lift`]).
+pub const TAB_SWAP_MS: u64 = 260;
+pub const MODE_SWAP_MS: u64 = 220;
+pub const SWAP_RISE: f32 = 4.;
+
+/// How a window comes onto the canvas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Entry {
+    /// A chat, or one unfolding: a short fade.
+    Fade,
+    /// A branch window: in from the left (UX page `bwIn`).
+    Branch,
+    /// A View card: up into place (UX page `tfIn`).
+    Card,
+}
+
+impl Entry {
+    pub fn ms(self) -> u64 {
+        match self {
+            Entry::Fade => BASE_MS,
+            Entry::Branch => BRANCH_IN_MS,
+            Entry::Card => CARD_IN_MS,
+        }
+    }
+
+    /// At linear time `t`: (opacity, offset right, offset down), offsets in design px.
+    pub fn at(self, t: f32) -> (f32, f32, f32) {
+        match self {
+            Entry::Fade => (ease(t), 0., 0.),
+            Entry::Branch => {
+                let e = ease_lift(t);
+                (e, -BRANCH_IN_SLIDE * (1. - e), 0.)
+            }
+            Entry::Card => {
+                let e = ease_lift(t);
+                (e, 0., CARD_IN_RISE * (1. - e))
+            }
+        }
+    }
+}
+
+/// A value on its way somewhere: a CSS `transition`, for state that outlives its element. Time
+/// comes from the caller, so it is pure. The owner asks for frames while [`Tween::running`].
+#[derive(Clone, Copy, Debug)]
+pub struct Tween {
+    from: f32,
+    to: f32,
+    start_ms: f64,
+    ms: f64,
+    easing: fn(f32) -> f32,
+}
+
+impl Tween {
+    /// At rest at `value`.
+    pub fn at_rest(value: f32) -> Self {
+        Tween {
+            from: value,
+            to: value,
+            start_ms: 0.,
+            ms: 0.,
+            easing: ease_css,
+        }
+    }
+
+    /// Head for `to` over `d`, from wherever it is at `now_ms`. The same target again changes
+    /// nothing, so it can be called every frame.
+    pub fn head_for(&mut self, to: f32, now_ms: f64, d: Duration, easing: fn(f32) -> f32) {
+        if to == self.to {
+            return;
+        }
+        *self = Tween {
+            from: self.value(now_ms),
+            to,
+            start_ms: now_ms,
+            ms: d.as_secs_f64() * 1000.,
+            easing,
+        };
+    }
+
+    pub fn target(&self) -> f32 {
+        self.to
+    }
+
+    pub fn value(&self, now_ms: f64) -> f32 {
+        if !self.running(now_ms) {
+            return self.to;
+        }
+        let t = ((now_ms - self.start_ms) / self.ms) as f32;
+        self.from + (self.to - self.from) * (self.easing)(t)
+    }
+
+    pub fn running(&self, now_ms: f64) -> bool {
+        self.ms > 0. && now_ms < self.start_ms + self.ms
+    }
+}
+
+/// A CSS `transition` for an element that is rebuilt every frame: the value on its way to
+/// `target` over `d`, remembered under `key`. The first draw is at rest on the target.
+pub fn transition(
+    key: impl Into<ElementId>,
+    target: f32,
+    d: Duration,
+    easing: fn(f32) -> f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    let state = window.use_keyed_state(key.into(), cx, |_, _| Tween::at_rest(target));
+    let now = crate::components::now_ms();
+    let tween = state.update(cx, |t, _| {
+        t.head_for(target, now, d, easing);
+        *t
+    });
+    if tween.running(now) {
+        window.request_animation_frame();
+    }
+    tween.value(now)
+}
+
 /// The CSS `cubic-bezier(x1, y1, x2, y2)` curve at time `t` (0..1).
 fn cubic_bezier((x1, y1, x2, y2): (f32, f32, f32, f32), t: f32) -> f32 {
     if t <= 0. {
@@ -456,6 +597,47 @@ mod tests {
             .map(|i| ease_overshoot(i as f32 / 100.))
             .fold(0., f32::max);
         assert!(top > 1.05, "{top}");
+    }
+
+    #[test]
+    fn the_popout_curves_match_their_css() {
+        for f in [ease_css, ease_spring, ease_look] {
+            assert!(f(0.).abs() < 1e-3 && (f(1.) - 1.).abs() < 1e-3);
+        }
+        assert!((ease_css(0.5) - 0.802).abs() < 0.01, "{}", ease_css(0.5));
+        let top = (0..=100)
+            .map(|i| ease_spring(i as f32 / 100.))
+            .fold(0., f32::max);
+        assert!(top > 1.02, "the spring runs past: {top}");
+        assert!((ease_look(0.5) - 0.5).abs() < 1e-2);
+    }
+
+    #[test]
+    fn a_tween_runs_to_its_target_and_turns_back_from_where_it_is() {
+        let mut t = Tween::at_rest(1.);
+        assert!(!t.running(0.));
+        t.head_for(0., 100., Duration::from_millis(100), |x| x);
+        assert!(t.running(150.) && (t.value(150.) - 0.5).abs() < 1e-6);
+        t.head_for(0., 150., Duration::from_millis(100), |x| x);
+        assert!(
+            (t.value(175.) - 0.25).abs() < 1e-6,
+            "same target: no restart"
+        );
+        t.head_for(1., 150., Duration::from_millis(100), |x| x);
+        assert!((t.value(150.) - 0.5).abs() < 1e-6);
+        assert_eq!((t.value(250.), t.running(250.)), (1., false));
+        t.head_for(0., 300., Duration::ZERO, |x| x);
+        assert_eq!(t.value(300.), 0.);
+    }
+
+    #[test]
+    fn a_branch_slides_in_from_the_left_and_a_card_rises() {
+        assert_eq!((Entry::Branch.ms(), Entry::Card.ms()), (320, 240));
+        assert_eq!(Entry::Branch.at(0.), (0., -26., 0.));
+        assert_eq!(Entry::Card.at(0.), (0., 0., 8.));
+        for e in [Entry::Fade, Entry::Branch, Entry::Card] {
+            assert_eq!(e.at(1.), (1., 0., 0.));
+        }
     }
 
     #[test]

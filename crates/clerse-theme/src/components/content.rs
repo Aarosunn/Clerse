@@ -18,6 +18,7 @@ pub struct Prose {
     color: u32,
     chip: bool,
     caret: bool,
+    fade: Option<Fade>,
     line: f32,
     weight: FontWeight,
     pad_right: bool,
@@ -54,6 +55,7 @@ pub fn prose(size: f32) -> Prose {
         color: TEXT_PROSE,
         chip: true,
         caret: false,
+        fade: None,
         line: PROSE_LINE,
         weight: WEIGHT_REGULAR,
         pad_right: true,
@@ -81,6 +83,11 @@ impl Prose {
     /// Writing caret after the last character: a 2 px ACCENT_TEXT bar (still streaming).
     pub fn caret(mut self, on: bool) -> Self {
         self.caret = on;
+        self
+    }
+    /// Fade in the newest text (a streamed reply being revealed, see [`Fade`]).
+    pub fn fade(mut self, f: Option<Fade>) -> Self {
+        self.fade = f;
         self
     }
     /// Plain text (include your own spaces).
@@ -168,6 +175,10 @@ impl RenderOnce for Prose {
                 }),
             });
         }
+        let runs = match self.fade {
+            Some(f) => fade_runs(&whole, runs, f),
+            None => runs,
+        };
         let end = whole.len();
         let styled = StyledText::new(whole).with_runs(runs);
         let layout = styled.layout().clone();
@@ -208,6 +219,82 @@ impl RenderOnce for Prose {
         };
         d.child(styled).children(caret)
     }
+}
+
+/// The newest text of a reply being revealed, fading in (ux.html `.cwin .prose .w`: each word
+/// fades in over 0.34 s as it lands): its last `len` bytes ramp from full opacity down to
+/// `newest` (0..1) at the very last one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fade {
+    pub len: usize,
+    pub newest: f32,
+}
+
+/// Steps of the fade ramp: enough that it reads smooth, few enough that a paragraph stays a
+/// handful of runs.
+const FADE_STEPS: usize = 12;
+
+/// `runs` over `whole` with the last `f.len` bytes split into up to [`FADE_STEPS`] pieces, each
+/// drawn at the ramp's opacity at its middle (text and its chip background alike).
+pub fn fade_runs(whole: &str, runs: Vec<TextRun>, f: Fade) -> Vec<TextRun> {
+    let end = whole.len();
+    let len = f.len.min(end);
+    if len == 0 || f.newest >= 1. {
+        return runs;
+    }
+    let mut start = end - len;
+    while !whole.is_char_boundary(start) {
+        start += 1;
+    }
+    // Cut points of the ramp's pieces, on char boundaries; piece k runs cuts[k]..cuts[k + 1].
+    let mut cuts: Vec<usize> = (0..=FADE_STEPS)
+        .map(|k| {
+            let mut c = start + (end - start) * k / FADE_STEPS;
+            while !whole.is_char_boundary(c) {
+                c += 1;
+            }
+            c
+        })
+        .collect();
+    cuts.dedup();
+    let pieces = cuts.len().saturating_sub(1);
+    // Opacity at distance d from the end: newest at the end, full at `len` back.
+    let alpha_at = |mid: f32| f.newest + (1. - f.newest) * ((end as f32 - mid) / len as f32);
+    let mut out = Vec::with_capacity(runs.len() + pieces);
+    let mut pos = 0;
+    for run in runs {
+        let (lo, hi) = (pos, pos + run.len);
+        pos = hi;
+        if hi <= start {
+            out.push(run);
+            continue;
+        }
+        let mut at = lo;
+        if at < start {
+            out.push(TextRun {
+                len: start - at,
+                ..run.clone()
+            });
+            at = start;
+        }
+        for k in 0..pieces {
+            let (a, b) = (cuts[k].max(at), cuts[k + 1].min(hi));
+            if a >= b {
+                continue;
+            }
+            let alpha = alpha_at((cuts[k] + cuts[k + 1]) as f32 / 2.).clamp(0., 1.);
+            let mut piece = TextRun {
+                len: b - a,
+                ..run.clone()
+            };
+            piece.color.a *= alpha;
+            if let Some(bg) = piece.background_color.as_mut() {
+                bg.a *= alpha;
+            }
+            out.push(piece);
+        }
+    }
+    out
 }
 
 /// A hidden assistant reply collapsed to a 2 px hairline inside a 16 px click target (M25,
@@ -279,11 +366,53 @@ pub fn bubble(text_: &str, size: f32) -> Div {
 /// Widest a user bubble gets, of the message column (owner's preview, after Claude's).
 pub const BUBBLE_MAX: f32 = 0.82;
 
+/// How the message j / k picked is marked (ux.html `.msel`; a click or a followed turn marks
+/// nothing). A chat's reply has no mark of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MessageMark {
+    /// A chat's message of yours: a 3 px bar 11 px left of the bubble, 3 px short of its top
+    /// and bottom (`.cwin .bubble.msel::after`).
+    Bar,
+    /// A branch's message or reply: a 1.5 px outline 4 px outside it, rounded 4 px
+    /// (`.bwin .msel`; the outline's curve follows the radius plus the offset).
+    Outline,
+}
+
+/// The mark of [`MessageMark`] `m`, to lay over (absolute) the message it marks.
+pub fn message_mark(m: MessageMark) -> Div {
+    let d = div()
+        .absolute()
+        .debug_selector(|| "message-mark".to_string());
+    match m {
+        MessageMark::Bar => d
+            .left(u(-11.))
+            .top(u(3.))
+            .bottom(u(3.))
+            .w(u(3.))
+            .rounded(u(2.))
+            .bg(color(MESSAGE_MARK)),
+        MessageMark::Outline => d
+            .top(u(-5.5))
+            .bottom(u(-5.5))
+            .left(u(-5.5))
+            .right(u(-5.5))
+            .border(u(1.5))
+            .border_color(color(MESSAGE_MARK))
+            .rounded(u(9.5)),
+    }
+}
+
 /// A user bubble around any content (a [`Prose`] in TEXT keeps inline code spans): on the
 /// right of the column, as wide as its text up to [`BUBBLE_MAX`], well rounded.
 pub fn bubble_with(content: impl IntoElement, size: f32) -> Div {
+    bubble_marked(content, size, None)
+}
+
+/// [`bubble_with`], marked as the message j / k picked.
+pub fn bubble_marked(content: impl IntoElement, size: f32, mark: Option<MessageMark>) -> Div {
     div().w_full().flex().justify_end().child(
         div()
+            .relative()
             .max_w(gpui::relative(BUBBLE_MAX))
             .px(u(size))
             .py(u(size * 0.6))
@@ -293,7 +422,8 @@ pub fn bubble_with(content: impl IntoElement, size: f32) -> Div {
             .text_size(u(size))
             .line_height(gpui::relative(1.6))
             .text_color(color(TEXT))
-            .child(content),
+            .child(content)
+            .children(mark.map(message_mark)),
     )
 }
 
@@ -589,4 +719,76 @@ pub fn countdown_bar(fraction: f32) -> Div {
                 .rounded_full()
                 .bg(color(COUNTDOWN_FILL)),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(len: usize) -> TextRun {
+        TextRun {
+            len,
+            font: gpui::font("Geist"),
+            color: color(TEXT),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        }
+    }
+
+    /// The newest text fades: its runs keep their lengths in sum, the text before the ramp is
+    /// untouched, and opacity falls towards the end down to about `newest`.
+    #[test]
+    fn the_fade_ramps_the_last_bytes_down_to_the_newest_opacity() {
+        let whole = "Done. I made a text file and opened it.";
+        let runs = vec![run(6), run(whole.len() - 6)];
+        let f = Fade {
+            len: 24,
+            newest: 0.,
+        };
+        let out = fade_runs(whole, runs, f);
+        assert_eq!(out.iter().map(|r| r.len).sum::<usize>(), whole.len());
+        assert_eq!(out[0].len, 6);
+        assert_eq!(out[0].color.a, 1., "before the ramp: full");
+        let alphas: Vec<f32> = out.iter().map(|r| r.color.a).collect();
+        for w in alphas.windows(2) {
+            assert!(w[1] <= w[0] + 1e-6, "falls towards the end: {alphas:?}");
+        }
+        let last = *alphas.last().unwrap();
+        assert!(
+            last < 0.1,
+            "the newest bytes are nearly transparent: {last}"
+        );
+        // Settled (newest at 1) or nothing to fade: the runs come back as they were.
+        let same = fade_runs(
+            whole,
+            vec![run(whole.len())],
+            Fade {
+                len: 24,
+                newest: 1.,
+            },
+        );
+        assert_eq!(same.len(), 1);
+        let same = fade_runs(whole, vec![run(whole.len())], Fade { len: 0, newest: 0. });
+        assert_eq!(same.len(), 1);
+    }
+
+    #[test]
+    fn the_fade_cuts_only_on_char_boundaries() {
+        let whole = "ééééééééééé";
+        let out = fade_runs(
+            whole,
+            vec![run(whole.len())],
+            Fade {
+                len: 7,
+                newest: 0.5,
+            },
+        );
+        let mut at = 0;
+        for r in &out {
+            at += r.len;
+            assert!(whole.is_char_boundary(at), "{at}");
+        }
+        assert_eq!(at, whole.len());
+    }
 }
