@@ -29,6 +29,8 @@ pub(super) struct HeadLook {
     btn_pad: f32,
     btn_radius: f32,
     bottom: f32,
+    /// Each control sits in a hover box of this size (a View card's buttons).
+    hit: Option<f32>,
 }
 
 impl HeadLook {
@@ -47,6 +49,7 @@ impl HeadLook {
                 btn_pad: 0.,
                 btn_radius: 0.,
                 bottom: 0.,
+                hit: None,
             },
             (_, true) => HeadLook {
                 tab: TAB_SELECTED,
@@ -59,6 +62,7 @@ impl HeadLook {
                 btn_pad: 0.,
                 btn_radius: 0.,
                 bottom: 0.,
+                hit: None,
             },
             _ => HeadLook {
                 tab: TAB_WINDOW,
@@ -71,6 +75,7 @@ impl HeadLook {
                 btn_pad: 0.,
                 btn_radius: 0.,
                 bottom: 0.,
+                hit: None,
             },
         }
     }
@@ -96,6 +101,24 @@ impl HeadLook {
             btn_pad: WIN_CTL_PAD,
             btn_radius: WIN_CTL_RADIUS,
             bottom,
+            hit: None,
+        }
+    }
+
+    /// A View card's head (UX `.tview .vhead`): 26 px buttons, 2 px apart, 8 px from the edge.
+    fn card() -> Self {
+        HeadLook {
+            tab: VIEW_CARD_TAB_H,
+            pad_left: 9.,
+            glyph: 14.,
+            gap: 2.,
+            right: 8.,
+            keep: VIEW_CARD_KEEP,
+            ink: TEXT_HINT,
+            btn_pad: 0.,
+            btn_radius: 0.,
+            bottom: 0.,
+            hit: Some(VIEW_CARD_BTN),
         }
     }
 
@@ -126,11 +149,18 @@ pub(super) fn controls(
         right,
         ink,
         bottom,
+        hit,
         ..
     } = look;
     let btn = |i: Icon, name: &'static str, h: &Option<ClickHandler>| -> AnyElement {
+        // A card's dash is a pixel smaller than its other glyphs (`.tv-min svg`).
+        let size = if hit.is_some() && i == Icon::Minus {
+            isz - 1.
+        } else {
+            isz
+        };
         let b = ctl_box(look)
-            .child(icon(i, u(isz), color(ink)).group_hover(name, |s| s.text_color(color(TEXT))));
+            .child(icon(i, u(size), color(ink)).group_hover(name, |s| s.text_color(color(TEXT))));
         match (id, h) {
             (Some(win), Some(h)) => {
                 let h = h.clone();
@@ -160,9 +190,19 @@ pub(super) fn controls(
         .children(arrows.then(|| btn(Icon::Maximize2, "win-max", max)))
 }
 
-/// One control's box: with `look.btn_pad`, a rounded box that fills on hover (UX page
-/// `.cwin-ctl button { padding: 4px; border-radius: 5px }`, hover `#2A2928`).
+/// One control's box: a View card button's rounded hover box (`hit`), a chat's padded rounded
+/// box that fills on hover (UX page `.cwin-ctl button { padding: 4px; border-radius: 5px }`,
+/// `look.btn_pad`), or the bare glyph.
 fn ctl_box(look: HeadLook) -> Div {
+    if let Some(size) = look.hit {
+        return div()
+            .size(u(size))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(u(7.))
+            .hover(|s| s.bg(color(VIEWS_WIN_BTN_HOVER_BG)));
+    }
     let b = div().flex_none();
     if look.btn_pad == 0. {
         return b;
@@ -224,6 +264,8 @@ pub struct WindowFrame {
     clay: bool,
     /// Waits for the user without a pill on its tab (a tile's): the frame still lights.
     waiting: bool,
+    /// How strongly it is lit after a jump to it (0: not).
+    lit: f32,
     children: Vec<AnyElement>,
 }
 
@@ -260,6 +302,7 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         tiled_view: false,
         clay: false,
         waiting: false,
+        lit: 0.,
         children: vec![],
     }
 }
@@ -458,6 +501,13 @@ impl WindowFrame {
         self.floating_scroll_v = Some(bar);
         self
     }
+    /// Light the window at `strength` (0..1) after a jump to it: a View card's soft patch with
+    /// its ring (UX `bFlashM`), else a branch window's brick ring (`bFlash` / `bFlashW`).
+    pub fn lit(mut self, strength: f32) -> Self {
+        self.lit = strength;
+        self
+    }
+
     /// Attach an interactive horizontal floating pill scrollbar outside the window's bottom edge (C38).
     pub fn floating_scroll_h(mut self, bar: FloatingScrollbar) -> Self {
         self.floating_scroll_h = Some(bar);
@@ -557,12 +607,12 @@ impl RenderOnce for WindowFrame {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let k = f32::from(window.rem_size()) / 16.;
         let full_tab = self.tile || self.expanded;
-        let look = if self.viewer {
-            HeadLook::of(self.selected, full_tab)
+        let card = self.viewer;
+        let look = if card {
+            HeadLook::card()
         } else {
-            HeadLook::thread(full_tab)
-        }
-        .clay(self.clay);
+            HeadLook::thread(full_tab).clay(self.clay)
+        };
         let th = look.tab;
         // A tile's (or expanded chat's) label is the same size selected or not; a chat's or
         // branch's full tab is the big one selected or not (UX page `.play .ctab`).
@@ -575,6 +625,7 @@ impl RenderOnce for WindowFrame {
             .picked(self.picked)
             .tile(full_tab)
             .clay(self.clay)
+            .card(card)
             .pad_left(look.pad_left)
             .gap(match (self.viewer, big) {
                 (false, true) => 11.,
@@ -582,8 +633,19 @@ impl RenderOnce for WindowFrame {
                 _ => 7.,
             });
         let tsize = if big { TYPE_WINDOW_TITLE } else { TYPE_LABEL };
-        let mut label = title_text(tsize, &self.title);
-        if full_tab || !self.viewer {
+        let mut label = if card {
+            // A card's head is its file name alone, quiet mono.
+            mono(TYPE_MONO_SMALL, VIEW_CARD_TAB_TEXT)
+                .font_weight(WEIGHT_MEDIUM)
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(self.title.clone())
+        } else {
+            title_text(tsize, &self.title)
+        };
+        if !card {
             label = label.font_weight(WEIGHT_BOLD);
         }
         if self.clay {
@@ -621,8 +683,11 @@ impl RenderOnce for WindowFrame {
         } else {
             self.meta.as_ref()
         };
-        let tab = tab
-            .children(tab_label_with(
+        let tab = if card {
+            // The curve takes the right end of the tab: the name stops before it.
+            tab.pad_right(30.).child(title)
+        } else {
+            tab.children(tab_label_with(
                 big,
                 self.lead,
                 (self.title.as_ref(), title),
@@ -675,13 +740,26 @@ impl RenderOnce for WindowFrame {
                             .on_click(move |e, w, cx| h(e, w, cx))
                             .child(icon(Icon::ArrowUpLeft, u(12.), color(BRANCH_CHIP_ICON)))
                     }),
-            );
-        let fill = (self.fill).unwrap_or(if self.viewer { VIEWER_BODY } else { WINDOW });
+            )
+        };
         // No fades over the whole body: a chat's message list fades under its own top band
         // ([`list_fade`]), and View cards have none (UX page `.cwin-msgs` mask only).
+        let fill = (self.fill).unwrap_or(if card { VIEWER_SURFACE } else { WINDOW });
         let body = window_body(self.selected, fill, k)
-            .when(self.clay, |d| d.border_color(color(CLAY_HAIRLINE)))
+            // Cards share one border colour, selected or not.
+            .when(card, |d| d.border_color(color(WINDOW_HAIRLINE)))
+            .when(self.clay && !card, |d| d.border_color(color(CLAY_HAIRLINE)))
             .mt(u(th))
+            .when(self.lit > 0. && !card, |d| {
+                let mut shadows = vec![gpui::BoxShadow {
+                    color: color_a(FLASH_BODY_RING).opacity(self.lit),
+                    offset: gpui::point(px(0.), px(0.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(5. * k),
+                }];
+                shadows.extend(body_shadow(k));
+                d.shadow(shadows)
+            })
             .child(div().size_full().children(self.children));
         let body = if waiting {
             waiting_frame(body, "wait-body")
@@ -707,6 +785,11 @@ impl RenderOnce for WindowFrame {
         });
         let ink = look.ink;
         let isz = look.glyph;
+        let (chain_on, chain_off) = if card {
+            (VIEW_CHAIN_ON, VIEW_CHAIN_OFF)
+        } else {
+            (TEXT, ink)
+        };
         let mut link_el = self.chain.filter(|_| self.id.is_some()).map(|on| {
             ctl_box(look)
                 .id("win-link")
@@ -714,8 +797,14 @@ impl RenderOnce for WindowFrame {
                 .group("win-link")
                 .on_mouse_down(gpui::MouseButton::Left, keep_press)
                 .child(
-                    icon(Icon::Link, u(isz), color(if on { TEXT } else { ink }))
-                        .group_hover("win-link", |s| s.text_color(color(TEXT))),
+                    icon(
+                        Icon::Link,
+                        u(isz),
+                        color(if on { chain_on } else { chain_off }),
+                    )
+                    .when(!on, |i| {
+                        i.group_hover("win-link", |s| s.text_color(color(TEXT)))
+                    }),
                 )
                 .into_any_element()
         });
@@ -787,12 +876,8 @@ impl RenderOnce for WindowFrame {
         let has_link = self.chain.is_some() && self.id.is_some();
         let controls_keep = if !self.show_controls {
             0.
-        } else if self.tiled_view {
-            // Tiled (chain + `-`) cards have 2 icons, matching `look.keep`.
+        } else if card {
             look.keep
-        } else if self.loose {
-            // Loose (chain + `x`) cards keep a small extra buffer so the head drag zone stays clear of the chain.
-            look.keep + 8.
         } else {
             look.keep
                 + pill_w
@@ -802,7 +887,7 @@ impl RenderOnce for WindowFrame {
         let head = tab_slot(
             clickable_tab(tab, &self.id, &self.on_tab, drags),
             controls_keep,
-            full_tab,
+            full_tab || card,
         );
         // The slot spans from the left edge to the controls: the whole free head is the drag zone.
         let head = match self.on_head_down.clone().filter(|_| drags) {
@@ -831,6 +916,7 @@ impl RenderOnce for WindowFrame {
             .size_full()
             .flex()
             .flex_col()
+            .children(flash_layers(self.lit, card))
             .child(body)
             // Tab last: its fill covers the body's top border under it.
             .child(head)
@@ -847,6 +933,42 @@ impl RenderOnce for WindowFrame {
             None => content.into_any_element(),
         }
     }
+}
+
+/// What lies behind a lit window, at `strength`: a card's patch padded 9 px all round (the fill
+/// and its ring are one colour); a branch's fill over its box and a 6 px ring outside it.
+fn flash_layers(strength: f32, card: bool) -> Vec<Div> {
+    if strength <= 0. {
+        return vec![];
+    }
+    let around = |by: f32| {
+        div()
+            .absolute()
+            .top(u(-by))
+            .bottom(u(-by))
+            .left(u(-by))
+            .right(u(-by))
+    };
+    if card {
+        return vec![
+            around(9.)
+                .rounded(u(7. + 9.))
+                .bg(color_a(FLASH_CARD).opacity(strength)),
+        ];
+    }
+    let mut ring = around(6.).rounded(u(6. + 6.));
+    ring.style().border_widths = gpui::EdgesRefinement {
+        top: Some(u(6.).into()),
+        right: Some(u(6.).into()),
+        bottom: Some(u(6.).into()),
+        left: Some(u(6.).into()),
+    };
+    vec![
+        ring.border_color(color_a(FLASH_RING).opacity(strength)),
+        around(0.)
+            .rounded(u(6.))
+            .bg(color_a(FLASH_FILL).opacity(strength)),
+    ]
 }
 
 #[cfg(test)]

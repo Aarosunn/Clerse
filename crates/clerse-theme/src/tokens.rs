@@ -60,8 +60,10 @@ pub const SECTION_FILL_A: u32 = 0xA880740B;
 /// done: [`HISTORY_TAG`]), and the bar a hovered gutter shows.
 pub const SECTION_BOX_A: u32 = 0x2F221E38;
 pub const SECTION_LINE: u32 = 0x6B554C;
-pub const SECTION_TITLE: u32 = 0xECEBE7;
-pub const SECTION_DOT_IDLE: u32 = 0x57554F;
+pub const SECTION_TITLE: u32 = 0xD9C2B4;
+/// A section of an unselected chat: the page lays `rgba(47,34,30,.12)` over the box's `.22`.
+pub const SECTION_BOX_DIM_A: u32 = 0x2F221E50;
+pub const SECTION_DOT_IDLE: u32 = 0x5A5450;
 pub const SECTION_DOT_WAITING: u32 = 0xD8A657;
 pub const GUTTER_BAR: u32 = 0x7A655B;
 /// The section's fold button (UX page `.smin`): its dash, and its fill and dash on hover.
@@ -139,7 +141,11 @@ pub const VIEWER_LINK_DOT: f32 = 7.0;
 /// Corner radius of the viewer link's bends: big enough that the line reads as one curve.
 pub const VIEWER_LINK_RADIUS: f32 = 80.0;
 /// Thin muted orange connection (branch).
-pub const LINE_BRANCH: u32 = 0x86503F;
+pub const LINE_BRANCH: u32 = 0x8C4A3E;
+/// The line into the selected branch window (`.blk.on`).
+pub const LINE_BRANCH_SELECTED: u32 = 0xB4473A;
+/// Elbow radius of a branch line (`elbow()`: corner radius 14).
+pub const LINE_BRANCH_RADIUS: f32 = 14.;
 
 // ---- Sampled from mockups; not in the handoff table ----
 /// Window outline. Sampled from design/canvas/canvas-1-workbench.png at (1921,1400); not in the handoff table.
@@ -184,6 +190,8 @@ pub const PILL: u32 = 0x2D2826;
 /// The full composer while you type in it: a step lighter than PILL instead of a focus border
 /// (owner's preview).
 pub const PILL_FOCUS: u32 = 0x302B29;
+/// The shadow under a new chat's composer card (`0 8px 26px rgba(0, 0, 0, .35)`).
+pub const COMPOSER_EMPTY_SHADOW_A: u32 = 0x00000059;
 /// Drop overlay over a chat window while dragging files over it (artifact `.play .cdrop`).
 pub const DROP_OVERLAY_BG_A: u32 = 0x201F1EDB;
 pub const DROP_OVERLAY_TEXT: u32 = 0xE9C9BC;
@@ -228,7 +236,7 @@ pub const SEGMENT_SELECTED: u32 = 0x393532;
 /// Mode tag "normal" and context meter empty bars. Sampled from design/canvas/canvas-1-workbench.png at (826,1700); not in the handoff table.
 pub const TAG_FILL: u32 = 0x3B3634;
 /// Mode tag "I" letter on ACCENT (owner's preview `.cmode[data-mode="insert"]`).
-pub const MODE_INSERT_TEXT: u32 = 0xF5EFE6;
+pub const MODE_INSERT_TEXT: u32 = 0xF7EEEA;
 /// Mode tag "R" fill: a request waits (owner's preview `.cmode[data-mode="request"]`).
 pub const MODE_REQUEST: u32 = 0xD7754F;
 /// Mode tag "R" letter, dark on the orange.
@@ -319,10 +327,14 @@ pub const WINDOW_SHADOW_A: u32 = 0x00000073;
 pub const EXPANDED_SHADOW_A: u32 = 0x0000008C;
 /// Focus control pill in the bottom bar (focus stage). Sampled from design/canvas/canvas-5-focus-stage.png at (1490,1910); not in the handoff table.
 pub const FOCUS_PILL: u32 = 0x453833;
+/// The lit Focus control under the pointer (`.pb-focus:hover`).
+pub const FOCUS_PILL_HOVER: u32 = 0x4F413B;
 /// Scrim over the canvas behind a modal field or sheet (misc-5: canvas #1A1817 dims to #0F0E0D).
 pub const SCRIM_A: u32 = 0x00000070;
 /// Dim over the menu behind the settings sheet (misc-7: #131211 lands on #0D0C0B).
-pub const SCRIM_MENU_A: u32 = 0x0C0C_0BAD;
+pub const SCRIM_MENU_A: u32 = 0x0F0B_0AAD;
+/// The dim of a sheet alone over the canvas (`.cm-root.cm-only`), a shade lighter.
+pub const SCRIM_ONLY_A: u32 = 0x0F0B_0AA3;
 /// A swatch's name over its colour in the type specimen example (white at 75%).
 pub const SWATCH_LABEL_A: u32 = 0xFFFFFFC0;
 /// Opacity of windows that recede in the focus stage: lands the mockup's titles on #8A8885.
@@ -331,8 +343,8 @@ pub const DIM_OPACITY: f32 = 0.55;
 /// fill is `FRAME` (`--mute`), its words `CLAY_INK` (`--mute-ink`), its body border
 /// `CLAY_HAIRLINE` and its controls `CLAY_CONTROL`.
 /// A diff's "n unchanged lines" row (UX page `.dv-sep`).
-pub const DIFF_GAP_INK: u32 = 0x6E6B67;
-pub const DIFF_GAP_BG: u32 = 0x1E1D1C;
+pub const DIFF_GAP_INK: u32 = 0x706A66;
+pub const DIFF_GAP_BG: u32 = 0x201C1B;
 pub const CLAY_INK: u32 = 0x8F8076;
 pub const CLAY_HAIRLINE: u32 = 0x2F2824;
 pub const CLAY_CONTROL: u32 = 0x57524E;
@@ -355,7 +367,7 @@ pub const WINDOW_RADIUS: f32 = 12.0;
 pub const WINDOW_BORDER: f32 = 2.0;
 pub const DOT_GRID: f32 = 24.0;
 pub const LINE_ATTACHMENT_WIDTH: f32 = 2.5;
-pub const LINE_BRANCH_WIDTH: f32 = 1.75;
+pub const LINE_BRANCH_WIDTH: f32 = 2.;
 /// Tab heights: selected window, other windows, stacked folders (their step is `STACK_STEP`).
 /// The selected tab is the artifact's `.play .ctab { height: 50px }` (measured 50 world px in
 /// Chromium, 2026-12-11; canvas-1 had 46). The artifact draws every window's tab at 50; here the
@@ -565,7 +577,12 @@ pub fn mono_font() -> gpui::SharedString {
 /// Tab-row room the close / delete control of a chat or branch window takes (glyph + gap).
 pub const WIN_CLOSE_SLOT: f32 = 26.;
 /// The crumb's chat-switcher caret (design px).
-pub const CRUMB_CARET: f32 = 12.;
+pub const CRUMB_CARET: f32 = 10.;
+/// How far the caret's box reaches back over the gap to the title.
+pub const CRUMB_CARET_PULL: f32 = 6.;
+/// A branch other than main in the crumb (`--sage-soft`), and its widest (`.pcrumb .br`).
+pub const CRUMB_BRANCH: u32 = 0xA9BA9B;
+pub const CRUMB_BRANCH_MAX_W: f32 = 170.;
 /// The caret's button, and its ground under the pointer or while the chat list is open
 /// (`.pcrumb .car`); the title under the pointer (`.pcrumb .tt:hover`).
 pub const CRUMB_CARET_BOX: f32 = 18.;
@@ -573,8 +590,16 @@ pub const CRUMB_CARET_RADIUS: f32 = 6.;
 pub const CRUMB_CARET_BG: u32 = 0x3D302B;
 pub const CRUMB_CARET_LIT: u32 = 0xECEBE7;
 pub const CRUMB_TITLE_HOVER: u32 = 0xFFFFFF;
-/// Width of the crumb's chat switcher list.
-pub const SWITCHER_W: f32 = 340.;
+/// The crumb's chat switcher (`.chsw`): narrowest it goes, a row's dot, the room its state word
+/// keeps at the right, its resting and cursor-row ink and fill, and the shadow under it.
+pub const SWITCHER_MIN_W: f32 = 300.;
+pub const SWITCHER_DOT: f32 = 8.;
+pub const SWITCHER_STATUS_W: f32 = 74.;
+pub const SWITCHER_INK: u32 = 0xBBB4AD;
+pub const SWITCHER_ROW_ON: u32 = 0x3D302B;
+pub const SWITCHER_SHADOW_A: u32 = 0x00000059;
+/// Where the list hangs: its top is this far below the canvas top (`.chsw { top: 46px }`).
+pub const SWITCHER_TOP: f32 = 46.;
 
 // run7 G3
 /// Side popouts (btw panel, btw history, hover radials; V010-SPEC 5, 7): background (the
@@ -620,7 +645,7 @@ pub const VIEW_TAB: u32 = 0x3A3533;
 pub const VIEW_TAB_PICKED: u32 = 0x4A4542;
 /// A View's tab strip (the frame's fill) and its code body (and the shown tab's chip).
 pub const VIEW_STRIP: u32 = 0x2E2927;
-pub const VIEW_CODE: u32 = 0x181413;
+pub const VIEW_CODE: u32 = 0x1F1D1C;
 /// View link lines: linked (solid), unlinked (dotted), and the chain's hover preview (dashed).
 pub const VIEW_LINK_ON: u32 = 0x8D8781;
 pub const VIEW_LINK_OFF: u32 = 0x4A4542;
@@ -721,8 +746,6 @@ pub const USAGE_BAR_RADIUS: f32 = 3.;
 pub const USAGE_PCT_W: f32 = 36.;
 
 // H7d: Settings > Cost (artifact/menu.js 562-648, artifact/menu.css 438-501; Claude only)
-/// Claude's daily chart block colour (menu.js `CPROV[0].blk`).
-pub const COST_CLAUDE_BLOCK: u32 = 0xB9826D;
 /// Faint horizontal gridlines at quarters behind the daily columns
 /// (`.cs-cols`: `rgba(255,255,255,.05)`; .05 * 255 = 12.75 -> 0x0D).
 pub const COST_GRIDLINE_A: u32 = 0xFFFFFF0D;
@@ -750,7 +773,6 @@ pub const COST_PLOT_H: f32 = 236.;
 pub const COST_COLS_H: f32 = 210.;
 pub const COST_COL_GAP: f32 = 4.;
 pub const COST_BLOCK_MIN_H: f32 = 4.;
-pub const COST_BLOCK_RADIUS: f32 = 1.5;
 pub const COST_HALO_PAD: f32 = 3.;
 pub const COST_HALO_RADIUS: f32 = 6.;
 pub const COST_TIP_W: f32 = 256.;
@@ -788,6 +810,8 @@ pub const WAIT_KBD: u32 = 0x45403D;
 pub const WAIT_CODE: u32 = 0x191514;
 /// The code box's Copy button (`.full .cp`).
 pub const WAIT_COPY: u32 = 0x25201F;
+/// The Copy button under the pointer (`.wtsheet .full .cp:hover`).
+pub const WAIT_COPY_HOVER: u32 = 0x2C2726;
 /// Shell colours in the code box (`.s-fl`, `.s-st`, `.s-va`, `.s-cm`); a command word is
 /// [`CREAM`], a keyword [`ACCENT_TEXT`].
 pub const WAIT_FLAG: u32 = 0xA9BA9B;
@@ -861,10 +885,11 @@ pub const FAN_HUB_CLOSE_DELAY_MS: u64 = 70;
 /// close animation itself ends at 210).
 pub const FAN_REMOVE_MS: u64 = 230;
 
-/// Suggestion list bulging out of the composer (`.cpop.csug`): fill (`--raised`), a row under
+/// Suggestion list bulging out of the composer (`.cpop.csug`): fill (the box's, which is focused
+/// while the list is open, so no seam shows), a row under
 /// the pointer or the cursor (`#3A3836`), a row's text (`#C9C7C2`; the typed match is
 /// [`ACCENT_TEXT`], the right-hand note [`TEXT_HINT`]).
-pub const SUGGEST_BG: u32 = 0x2C2725;
+pub const SUGGEST_BG: u32 = PILL_FOCUS;
 pub const SUGGEST_ROW_ON: u32 = 0x3C3735;
 pub const SUGGEST_TEXT: u32 = 0xCCC6BE;
 /// Geometry (design px): inset from the composer's right edge, min width, room kept free on
@@ -887,7 +912,7 @@ pub const SUGGEST_ROW_PAD: (f32, f32) = (5., 9.);
 /// [`TEXT_SECONDARY`]): padding (vertical, horizontal), text size, line height.
 pub const SUGGEST_MSG_PAD: (f32, f32) = (7., 10.);
 pub const SUGGEST_MSG_SIZE: f32 = 13.;
-pub const SUGGEST_MSG_LINE: f32 = 17.;
+pub const SUGGEST_MSG_LINE: f32 = 19.5;
 /// Opens in .26 s (`sugUp`), closes in .16 s (`sugDown`).
 pub const SUGGEST_OPEN_MS: u64 = 260;
 pub const SUGGEST_CLOSE_MS: u64 = 160;
@@ -994,11 +1019,11 @@ pub const IMAGE_CHECK_CELL: f32 = 8.;
 pub const IMAGE_SHADOW_A: u32 = 0x00000066;
 pub const IMAGE_BAR_TEXT: u32 = 0x908983;
 pub const IMAGE_BAR_BTN: u32 = 0x2E2927;
-pub const IMAGE_BAR_BTN_HOVER: u32 = 0x383331;
+pub const IMAGE_BAR_BTN_HOVER: u32 = 0x3C3735;
 
 /// A file card's syntax colours (`.sx-*`, `artifact/ux.html` 925-935): comment, string,
 /// keyword, type, macro, number, attribute, heading, the `$` prompt line, a passing test.
-pub const SYN_COMMENT: u32 = 0x6E6B67;
+pub const SYN_COMMENT: u32 = 0x706A66;
 pub const SYN_STRING: u32 = 0xB5C98E;
 pub const SYN_KEYWORD: u32 = 0xE0A08C;
 pub const SYN_TYPE: u32 = 0xE3C27D;
@@ -1015,12 +1040,13 @@ pub const CODE_LINE: f32 = 1.6;
 pub const CODE_PAD_X: f32 = 16.;
 pub const CODE_NUM_W: f32 = 26.;
 pub const CODE_GAP: f32 = 14.;
-pub const CODE_TEXT: u32 = 0xC9C7C2;
+pub const CODE_TEXT: u32 = 0xCCC6BE;
+/// The line numbers of a file card.
+pub const CODE_NUM: u32 = 0x5C5653;
 /// A diff card's head (`.dv-head`): its fill, and the "new file" badge's fill (green at 14 %).
-pub const DIFF_HEAD_BG: u32 = 0x1A1918;
 pub const DIFF_BADGE_BG: u32 = 0x8FBF7F24;
 /// An empty image or file card (`.tv-blank`): the 200 px panel's fill and its words.
-pub const BLANK_BG: u32 = 0x1A1918;
+pub const BLANK_BG: u32 = 0x1C1817;
 pub const BLANK_MIN_H: f32 = 200.;
 
 /// A chat's description row (`.cdesc`, `artifact/index.html:5156-5168`): 12.5 px type on a 1.45
@@ -1046,7 +1072,7 @@ pub const AGENT_BAR_H: f32 = 26.;
 pub const AGENT_PANEL_MAX_H: f32 = 280.;
 pub const AGENT_TAB_MAX_W: f32 = 190.;
 pub const AGENT_BG: u32 = 0x262220;
-pub const AGENT_LINE: u32 = 0x36322F;
+pub const AGENT_LINE: u32 = 0x3B302B;
 pub const AGENT_HOVER: u32 = 0x2C2826;
 pub const AGENT_INK: u32 = 0xCCC6BE;
 pub const AGENT_MUTE_INK: u32 = 0x8F8076;
@@ -1078,7 +1104,7 @@ pub const SHEET_CARD_BORDER: u32 = 0x2F2A28;
 /// The Views window's frame: 2 px outline, its fill under the cards.
 pub const VIEWS_WIN_BORDER: u32 = 0x3B3634;
 pub const VIEWS_WIN_BORDER_W: f32 = 2.;
-pub const VIEWS_WIN_BG: u32 = 0x221E1D;
+pub const VIEWS_WIN_BG: u32 = 0x131110;
 /// Its corners: square top-left (where the tab stands), 12 elsewhere.
 pub const VIEWS_WIN_RADIUS: f32 = 12.;
 /// The frame's outline while a card is held over it (`.vpanel.vdrop`).
@@ -1092,6 +1118,12 @@ pub const VIEWS_WIN_LABEL: u32 = 0xF1E3C8;
 pub const TYPE_VIEWS_WIN_LABEL: f32 = 13.;
 /// The tab leaves this much room on its right for the two buttons.
 pub const VIEWS_WIN_TAB_KEEP: f32 = 66.;
+/// A window lit after a jump to it (ux.html `.bflash`): a branch's fill, ring and body ring
+/// (brick 16 %, 30 %, 50 %), a View card's one patch (12 %).
+pub const FLASH_FILL: u32 = 0xB4473A29;
+pub const FLASH_RING: u32 = 0xB4473A4D;
+pub const FLASH_BODY_RING: u32 = 0xB4473A80;
+pub const FLASH_CARD: u32 = 0xB4473A1F;
 /// The flash when Add > View finds the window there (`bFlash`: brick 16% fill, 30% ring).
 pub const VIEWS_WIN_FLASH_FILL: u32 = 0xB4473A29;
 pub const VIEWS_WIN_FLASH_RING: u32 = 0xB4473A4D;
@@ -1108,6 +1140,9 @@ pub const SCROLL_THUMB_HOVER_W: f32 = 5.;
 pub const SCROLL_GAP: f32 = 2.;
 pub const SCROLL_INSET: f32 = 8.;
 pub const SCROLL_THUMB_MIN: f32 = 24.;
+/// A Hub list's thin scrollbar (`#float-sb` `scrollbar-color`).
+pub const THIN_THUMB_W: f32 = 6.;
+pub const THIN_THUMB_A: u32 = 0xECEBE74D;
 pub const SCROLL_TRACK_MIN: f32 = 20.;
 pub const SCROLL_PAGE_FRAC: f32 = 0.9;
 /// The thumb inside a popup's or panel's list while it scrolls (`.play ::-webkit-scrollbar`):
@@ -1115,6 +1150,58 @@ pub const SCROLL_PAGE_FRAC: f32 = 0.9;
 pub const LIST_THUMB_W: f32 = 5.;
 pub const LIST_THUMB_INSET: f32 = 2.;
 pub const LIST_THUMB_A: u32 = 0xECEBE742;
+
+/// A View card's header tab (UX `.tview .tf-t.on`): a short grey tab with the file name in mono.
+pub const VIEW_CARD_TAB: u32 = 0x262422;
+pub const VIEW_CARD_TAB_TEXT: u32 = 0x8D8A85;
+pub const VIEW_CARD_TAB_H: f32 = 28.;
+/// The room the tab leaves at the right for the card's buttons (`calc(100% - 80px)`).
+pub const VIEW_CARD_KEEP: f32 = 80.;
+/// A card button's hover box (`.vctl button`), and the chain's two colours.
+pub const VIEW_CARD_BTN: f32 = 26.;
+pub const VIEW_CHAIN_ON: u32 = 0xD9A592;
+pub const VIEW_CHAIN_OFF: u32 = 0x706A66;
+/// The Views window tab's room right of its label (`.vptab` padding), the width of its + menu
+/// and the fill of its rename field.
+pub const VIEWS_WIN_TAB_PAD_R: f32 = 44.;
+pub const VIEWS_WIN_MENU_W: f32 = 230.;
+pub const RENAME_FILL: u32 = 0x171514;
+/// A diff card's rows (UX `.dv-rows`): the line tints, the removed text's fade and the room
+/// right of the code; its head's gap and the separator's type.
+pub const DIFF_CARD_ADD_A: u32 = 0x62966829;
+pub const DIFF_CARD_DEL_A: u32 = 0xBE544229;
+pub const DIFF_DEL_FADE: f32 = 0.2;
+pub const DIFF_CODE_PAD_R: f32 = 12.;
+pub const DIFF_HEAD_GAP: f32 = 10.;
+pub const TYPE_DIFF_GAP: f32 = 11.5;
+/// The note over a diff's rows (`.dv-ban`, `.dv-ban.bad`).
+pub const DIFF_BANNER_BG: u32 = 0x282322;
+pub const DIFF_BANNER_BAD_A: u32 = 0xE07F721A;
+pub const DIFF_BANNER_BAD_INK: u32 = 0xE9B1A8;
+/// A mono glyph's advance, in ems.
+pub const MONO_ADVANCE: f32 = 0.6;
+/// An output card's padding (`.tp-body` + `.sp-pre`).
+pub const OUTPUT_PAD_X: f32 = 14.;
+pub const OUTPUT_PAD_Y: f32 = 16.;
+/// A file card's padding above and below its lines.
+pub const CODE_PAD_Y: f32 = 12.;
+/// A step not yet started (`.cp-list li`), and an empty card with a file held over it.
+pub const PLAN_TODO_TEXT: u32 = 0xCCC6BE;
+pub const BLANK_DROP_BG: u32 = 0x25211F;
+/// The padding of a left popup whose parts pad themselves (`.tpanel`, the btw column).
+pub const LEFT_POPUP_BARE: (f32, f32, f32, f32) = (0., 0., 0., 0.);
+/// The tool panel's rows (UX `.tp-item`): hover and selected fills.
+pub const TOOLS_ROW_HOVER: u32 = 0x292423;
+pub const TOOLS_ROW_PICKED: u32 = 0x2E2927;
+/// The grey text button of a popout under the pointer, and the `→ branch` tag under it.
+pub const BTW_BUTTON_HOVER: u32 = 0x47423F;
+pub const HISTORY_TAG_HOVER: u32 = 0x8C9D7D;
+/// The btw loader (`.cside-eye`): a cream square turning once every `BTW_EYE_MS`.
+pub const BTW_EYE: f32 = 9.;
+pub const BTW_EYE_RADIUS: f32 = 2.5;
+pub const BTW_EYE_MS: u64 = 1100;
+/// A tool row's target (`.tp-item .ta`).
+pub const TYPE_TOOL_PANEL_TARGET: f32 = 12.;
 
 #[cfg(test)]
 mod tests {
@@ -1146,7 +1233,7 @@ mod tests {
             ("SUCCESS", SUCCESS, 0x8DB592),
             ("DANGER", DANGER, 0xDA8A7E),
             ("LINE_ATTACHMENT", LINE_ATTACHMENT, 0x8F8883),
-            ("LINE_BRANCH", LINE_BRANCH, 0x86503F),
+            ("LINE_BRANCH", LINE_BRANCH, 0x8C4A3E),
             ("WINDOW_HAIRLINE", WINDOW_HAIRLINE, 0x3B3634),
         ];
         for (name, got, want) in table {

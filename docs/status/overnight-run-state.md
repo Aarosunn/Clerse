@@ -177,3 +177,26 @@ lanes free (delete target-port-run/target-N only when lane N is merged and idle;
   View, splash text until the project list is in). LOOK-P started (session Sonnet, wt-4). Disk: stale
   target-N/debug/incremental dirs are 11-17 GB each; delete a lane's when that lane is idle (done for lane 4).
   Running: MOTION-B (c2, wt-1), LOOK-V (c2, wt-2), MOTION-C (session Sonnet, wt-3), LOOK-P (session Sonnet, wt-4).
+- 03:52 MERGED MOTION-C caa9d3f (chat column motion). MOTION-B (Hub motion, wt-1) done but its merge of main conflicts in
+  crates/clerse-theme/src/motion.rs (two Tween structs): a session Sonnet agent is resolving in wt-1; then `gate 1`, then
+  start LOOK-H there (claude2 Sonnet, briefs/LOOK-H.md). Running: LOOK-V (c2, wt-2), LOOK-C (session Opus, wt-3), LOOK-P
+  (session Sonnet, wt-4), COSTCHECK (Neon, wt-5 run3-5b, briefs/COSTCHECK.md; real Haiku on claude2, <= 6 processes).
+- 04:40 MERGED COSTCHECK 05b9f7a: scripts/real-cost.py; every Cost / Context / Usage number exact CLI -> SQLite -> protocol
+  -> screen (5 real turns, $0.13 real, ledger cap rows $0.63, claude2). BUG found: Settings body does not scroll, rows 2+ of
+  "Where it went" clipped -> added to LOOK-H brief. A stopped turn shows no cost (CLI gave no result message).
+- Lanes done but merge conflicts with main (lanes overlapped in chat/window/body.rs and theme motion.rs): LOOK-V (wt-2,
+  resumed on claude2 as LOOKVM to resolve), LOOK-P (wt-4, session agent resolving + taking software-Vulkan shots), MOTION-B
+  (wt-1, merged main; session agent making two wall-clock tests deterministic: a_sent_turn_keeps_following..., 
+  a_history_row_opens...). Gate order when ready: 1, 2, 4. Then LOOK-H on wt-1. LOOK-C (session Opus, wt-3) running.
+- Headless shots: hardware Vulkan gives noise since about 04:00; use tmp/own-comp/lvp/clerse wrapper (software Vulkan).
+- Lesson: parallel look lanes collide in shared files; after this round run fix lanes at most 2 wide, split by crate area.
+- 04:56 MERGED LOOK-V 9da8b92, MOTION-B c1305e4 (one Tween; reveal test clock; popup settle helper). Running: LOOK-H (c2,
+  wt-1), MOTION-D (c2, wt-2: popup close animations, View tab swap, ring flash, ping), LOOK-C (session Opus, wt-3), LOOK-P
+  (wt-4: done, resolving a conflict in overlays.rs, then gate 4).
+- 05:06 MERGED LOOK-P 291beac. REGR started (Neon medium, wt-4, briefs/REGR.md): e2e-fake + full fake row pass on the new
+  main, fixes stale steps, lists real regressions. Running also: LOOK-H (c2, wt-1), MOTION-D (c2, wt-2), LOOK-C (Opus, wt-3).
+- 05:31 MERGED MOTION-D ad0307f (popups wipe shut, jump flash = WindowFrame::lit, popup shadows zoom), LOOK-H 068903f (Hub +
+  Settings look; Hub list and Settings pages scroll = the Cost clipping bug). VERIFY1 started (c2 Sonnet, wt-1,
+  briefs/VERIFY1.md): picture + measurement check of every non-chat screen at the owner's three window sizes, fixes, and
+  run3/owner/app-only-text.md (list of app-only labels for the owner). Running: LOOK-C (Opus, wt-3), REGR (Neon, wt-4).
+  After LOOK-C: VERIFY2 for the chat window; then fullsuite + perfrun (true release) on final main; report.

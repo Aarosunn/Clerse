@@ -20,6 +20,8 @@ pub struct DiffLine {
     pub new_n: Option<u32>,
     pub text: SharedString,
     pub kind: DiffKind,
+    /// The text cut into coloured runs; empty draws it plain.
+    pub runs: Vec<CodeRun>,
 }
 
 pub fn diff_line(n: u32, text: impl Into<SharedString>, kind: DiffKind) -> DiffLine {
@@ -28,6 +30,7 @@ pub fn diff_line(n: u32, text: impl Into<SharedString>, kind: DiffKind) -> DiffL
         new_n: None,
         text: text.into(),
         kind,
+        runs: Vec::new(),
     }
 }
 
@@ -142,35 +145,64 @@ pub fn diff_preview(rows: Vec<DiffLine>, more: usize) -> Div {
         }))
 }
 
+/// `path` cut from its start to at most `max` characters (the page truncates a path from the
+/// left, so the file name stays).
+pub fn path_tail(path: &str, max: usize) -> String {
+    let n = path.chars().count();
+    if n <= max {
+        return path.to_string();
+    }
+    let keep = max.saturating_sub(1);
+    let tail: String = path.chars().skip(n - keep).collect();
+    format!("\u{2026}{tail}")
+}
+
 /// A unified diff's head (`.dv-head`): the file path, a "new file" badge for a whole new file,
-/// the `+added −removed` counts and "hunk 1 of n" at the right.
-pub fn diff_head(path: &str, new_file: bool, added: usize, removed: usize, hunks: usize) -> Div {
+/// the `+added −removed` counts and "hunk 1 of n" at the right. `width` is the card's, which
+/// says how much of the path fits.
+pub fn diff_head(
+    path: &str,
+    width: f32,
+    new_file: bool,
+    added: usize,
+    removed: usize,
+    hunks: usize,
+) -> Div {
     let count = |c: u32, t: String| {
-        mono(TYPE_MONO_TINY, c)
+        mono(TYPE_MONO_SMALL, c)
             .flex_none()
             .child(SharedString::from(t))
     };
-    mono(TYPE_MONO_TINY, TEXT_SECONDARY)
+    let added = format!("+{added}");
+    let removed = format!("\u{2212}{removed}");
+    let nav = format!("hunk 1 of {}", hunks.max(1));
+    // Everything after the path, in mono characters, and the gaps and padding between.
+    let taken = [&added, &removed, &nav]
+        .map(|t| t.chars().count())
+        .iter()
+        .sum::<usize>()
+        + 1
+        + if new_file { "new file".len() + 2 } else { 0 };
+    let gaps = if new_file { 3. } else { 2. } * DIFF_HEAD_GAP + 14. + 10.;
+    let room = (width - gaps) / (TYPE_MONO_SMALL * MONO_ADVANCE) - taken as f32;
+    mono(TYPE_MONO_SMALL, CODE_TEXT)
         .flex_none()
+        .w_full()
         .pl(u(14.))
         .pr(u(10.))
         .py(u(9.))
-        .gap(u(10.))
+        .gap(u(DIFF_HEAD_GAP))
         .flex()
         .items_center()
-        .bg(color(DIFF_HEAD_BG))
         .border_b_1()
         .border_color(color(WINDOW_HAIRLINE))
         .child(
-            mono(TYPE_MONO_TINY, TEXT_SECONDARY)
-                .min_w_0()
-                .flex_1()
-                .overflow_hidden()
-                .text_ellipsis()
-                .child(SharedString::from(path.to_string())),
+            mono(TYPE_MONO_SMALL, CODE_TEXT)
+                .flex_none()
+                .child(SharedString::from(path_tail(path, room.max(8.) as usize))),
         )
         .children(new_file.then(|| {
-            mono(TYPE_MONO_TINY, SUCCESS)
+            mono(TYPE_MONO_SMALL, SUCCESS)
                 .flex_none()
                 .px(u(7.))
                 .py(u(1.))
@@ -178,25 +210,45 @@ pub fn diff_head(path: &str, new_file: bool, added: usize, removed: usize, hunks
                 .bg(color_a(DIFF_BADGE_BG))
                 .child("new file")
         }))
-        .child(count(SUCCESS, format!("+{added}")))
-        .child(count(DANGER, format!("\u{2212}{removed}")))
+        // One group, a space apart (`.dv-c`).
         .child(
-            mono(TYPE_MONO_TINY, TEXT_HINT)
+            div()
+                .flex_none()
+                .flex()
+                .gap(u(TYPE_MONO_SMALL * MONO_ADVANCE))
+                .child(count(SUCCESS, added))
+                .child(count(DANGER, removed)),
+        )
+        .child(
+            mono(TYPE_MONO_SMALL, TEXT_HINT)
                 .flex_none()
                 .ml_auto()
-                .child(SharedString::from(format!("hunk 1 of {}", hunks.max(1)))),
+                .child(SharedString::from(nav)),
         )
 }
 
-/// A banner over a diff ("Edit did not apply · Nothing changed"): danger text on the removed tint.
-pub fn diff_banner(text: &str) -> Div {
-    mono(TYPE_MONO_TINY, DANGER)
-        .h(u(28.))
+/// A note over a diff's rows (`.dv-ban`): an inset card, red when the edit failed (`bad`),
+/// neutral when the user rejected it.
+pub fn diff_banner(text: &str, bad: bool) -> Div {
+    let (bg, ink) = if bad {
+        (color_a(DIFF_BANNER_BAD_A), DIFF_BANNER_BAD_INK)
+    } else {
+        (color(DIFF_BANNER_BG), CODE_TEXT)
+    };
+    div()
         .flex_none()
-        .px(u(10.))
-        .flex()
-        .items_center()
-        .bg(color(DIFF_REMOVED_BG))
+        .mx(u(12.))
+        .mt(u(10.))
+        .mb(u(2.))
+        .px(u(11.))
+        .py(u(8.))
+        .rounded(u(8.))
+        .bg(bg)
+        .font_family(ui_font())
+        .text_size(u(12.5))
+        .line_height(gpui::relative(1.45))
+        .text_color(color(ink))
+        .whitespace_normal()
         .child(SharedString::from(text.to_string()))
 }
 
@@ -247,7 +299,7 @@ pub fn pair_rows(rows: Vec<DiffLine>) -> Vec<Pair> {
 
 /// The separator row between two hunks.
 fn diff_gap(text: SharedString) -> Div {
-    mono(TYPE_MONO_DIFF, DIFF_GAP_INK)
+    mono(TYPE_DIFF_GAP, DIFF_GAP_INK)
         .w_full()
         .flex_none()
         .my(u(6.))
@@ -257,28 +309,33 @@ fn diff_gap(text: SharedString) -> Div {
         .child(text)
 }
 
-/// One half of a split row: number column (right-aligned, fills its 40 px), then the code; a
-/// hatched blank where this side has no line.
+/// One half of a split row: number column (right-aligned, fills its 40 px), then the code,
+/// which wraps; a hatched blank where this side has no line.
 fn diff_half(l: Option<DiffLine>) -> Div {
-    let half = div()
-        .flex_1()
-        .min_w_0()
-        .h_full()
-        .overflow_hidden()
-        .flex()
-        .items_center();
+    let half = div().flex_1().min_w_0().flex().items_start();
     let Some(l) = l else {
         return half.bg(gpui::pattern_slash(color_a(DIFF_NIL_STRIPE), 1., 6.));
     };
-    let (bg, c) = match l.kind {
-        DiffKind::Context => (None, TEXT_SECONDARY),
-        DiffKind::Gap => (Some(DIFF_GAP_BG), DIFF_GAP_INK),
-        DiffKind::Added => (Some(DIFF_ADDED_BG), SUCCESS),
-        DiffKind::Removed => (Some(DIFF_REMOVED_BG), DANGER),
+    let bg = match l.kind {
+        DiffKind::Context => None,
+        DiffKind::Gap => Some(color(DIFF_GAP_BG)),
+        DiffKind::Added => Some(color_a(DIFF_CARD_ADD_A)),
+        DiffKind::Removed => Some(color_a(DIFF_CARD_DEL_A)),
     };
+    let runs = if l.runs.is_empty() {
+        vec![CodeRun::new(l.text.clone(), CODE_TEXT)]
+    } else {
+        l.runs
+    };
+    let fade = if l.kind == DiffKind::Removed {
+        DIFF_DEL_FADE
+    } else {
+        0.
+    };
+    let cell = |c: u32| mono(CODE_SIZE, c).line_height(gpui::relative(CODE_LINE));
     let half = half
         .child(
-            mono(TYPE_MONO_DIFF, TEXT_FAINT)
+            cell(TEXT_FAINT)
                 .w(u(DIFF_NUM_W))
                 .flex_none()
                 .pr(u(DIFF_CODE_PAD))
@@ -287,12 +344,16 @@ fn diff_half(l: Option<DiffLine>) -> Div {
                 .child(SharedString::from(l.n.to_string())),
         )
         .child(
-            mono(TYPE_MONO_DIFF, c)
+            cell(CODE_TEXT)
+                .flex_1()
+                .min_w_0()
                 .pl(u(DIFF_CODE_PAD))
-                .child(SharedString::from(l.text.replace(' ', "\u{a0}"))),
+                .pr(u(DIFF_CODE_PAD_R))
+                .whitespace_normal()
+                .child(code_text(&runs, fade)),
         );
     match bg {
-        Some(b) => half.bg(color(b)),
+        Some(b) => half.bg(b),
         None => half,
     }
 }
@@ -307,7 +368,6 @@ pub fn diff_split(rows: Vec<DiffLine>) -> Vec<Div> {
             }
             div()
                 .w_full()
-                .h(u(20.))
                 .flex_none()
                 .flex()
                 .child(diff_half(l))
@@ -323,12 +383,7 @@ pub fn diff_stacked(rows: Vec<DiffLine>) -> Vec<Div> {
             if l.kind == DiffKind::Gap {
                 return diff_gap(l.text);
             }
-            div()
-                .w_full()
-                .h(u(20.))
-                .flex_none()
-                .flex()
-                .child(diff_half(Some(l)))
+            div().w_full().flex_none().flex().child(diff_half(Some(l)))
         })
         .collect()
 }
@@ -339,6 +394,12 @@ mod split_tests {
 
     fn l(n: u32, k: DiffKind) -> DiffLine {
         diff_line(n, "x", k)
+    }
+
+    #[test]
+    fn a_long_path_keeps_its_end() {
+        assert_eq!(path_tail("src/views/input.rs", 40), "src/views/input.rs");
+        assert_eq!(path_tail("src/views/input.rs", 9), "\u{2026}input.rs");
     }
 
     #[test]

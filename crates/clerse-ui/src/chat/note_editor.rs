@@ -25,7 +25,7 @@ use super::text_pos::{range8, utf16_at};
 use clerse_theme::components as ui;
 use clerse_theme::motion;
 use clerse_theme::tokens::{
-    NOTE_PLACEHOLDER, TEXT, TITLE_SELECTION_A, TYPE_BODY, color, color_a, u,
+    NOTE_PLACEHOLDER, TEXT, TEXT_PLACEHOLDER, TITLE_SELECTION_A, TYPE_BODY, color, color_a, u,
 };
 
 actions!(
@@ -130,6 +130,10 @@ impl Field {
     }
 }
 
+/// A new chat's box: type size and height (design px).
+const ROOMY_SIZE: f32 = 15.5;
+const ROOMY_MIN_H: f32 = 110.;
+
 /// Line height of a composer box, a multiple of its type size.
 pub const COMPOSER_LINE: f32 = 1.5;
 
@@ -157,6 +161,9 @@ pub struct NoteEditor {
     /// How many times history has been brought back into it: each one plays `recall`.
     recalls: usize,
     layout: Option<Layout>,
+    /// The box of a chat with nothing in it yet: bigger type and a taller box
+    /// ([`NoteEditor::set_roomy`]).
+    roomy: bool,
     /// A short field rather than a page ([`NoteEditor::field`]).
     field: Option<Field>,
     /// Shown while the text is empty.
@@ -263,6 +270,7 @@ impl NoteEditor {
             scroll_to_caret: false,
             layout: None,
             field: None,
+            roomy: false,
             recalls: 0,
             placeholder: "Write a note".into(),
             _focus_watch,
@@ -289,6 +297,15 @@ impl NoteEditor {
         let mut e = Self::field("", field, window, cx);
         e.placeholder = placeholder.to_string().into();
         e
+    }
+
+    /// A chat with nothing in it yet shows its message box roomier (UX page
+    /// `.cwin.empty textarea.cinput`: 15.5 px type, 110 px tall). Only a message box changes.
+    pub fn set_roomy(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.roomy != on && self.field.is_some_and(|f| f.enter == Enter::Send) {
+            self.roomy = on;
+            cx.notify();
+        }
     }
 
     /// [`Self::fill`] with text from the prompt history: it rises in (UX page `recall`).
@@ -710,7 +727,17 @@ impl Element for NoteText {
         cx: &mut App,
     ) -> Layout {
         let (text, placeholder) = shown(self.0.read(cx));
-        let c = color(if placeholder { NOTE_PLACEHOLDER } else { TEXT });
+        let hint = if self
+            .0
+            .read(cx)
+            .field
+            .is_some_and(|f| f.enter == Enter::Send)
+        {
+            TEXT_PLACEHOLDER
+        } else {
+            NOTE_PLACEHOLDER
+        };
+        let c = color(if placeholder { hint } else { TEXT });
         let shaped = shape(&text, sh, c, Some(bounds.size.width), window);
         let mut start = 0;
         let lines = shaped
@@ -862,6 +889,11 @@ impl Render for NoteEditor {
         let (size, line, min_h) = self
             .field
             .map_or((TYPE_BODY, 1.6, MIN_H), |f| (f.size, f.line, f.min_h));
+        let (size, min_h) = if self.roomy {
+            (ROOMY_SIZE, ROOMY_MIN_H)
+        } else {
+            (size, min_h)
+        };
         let context = match self.field.map(|f| f.enter) {
             Some(Enter::Save) => "TextInput NoteEditor NoteField",
             _ => "TextInput NoteEditor",

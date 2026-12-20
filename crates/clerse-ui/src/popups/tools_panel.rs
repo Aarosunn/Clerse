@@ -10,15 +10,17 @@
 
 use std::rc::Rc;
 
-use clerse_protocol::NodeId;
+use clerse_protocol::{NodeId, ViewState};
 use clerse_theme::components as ui;
+use clerse_theme::motion::FLASH_TOOL_MS;
 use clerse_theme::tokens::*;
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
 };
 
-use crate::app::workbench::Workbench;
+use crate::app::workbench::{FlashAt, Workbench};
 use crate::canvas::scene::{Body, Item, Rect, ToolGroup, WinId};
+use crate::popups::after_close;
 
 /// A group's rows are tool uses of one reply: `index` names each in its `NodeContent::tools`.
 #[derive(Debug, Clone, PartialEq)]
@@ -47,6 +49,8 @@ pub(crate) struct ToolsPanel {
 #[derive(Default)]
 pub(crate) struct ToolsPopup {
     pub panel: Option<ToolsPanel>,
+    /// The panel just closed, drawn until the shell's wipe is over.
+    leaving: Option<ToolsPanel>,
     serial: usize,
 }
 
@@ -146,6 +150,7 @@ impl Workbench {
     ) {
         let first = rows[0].index;
         self.tools.serial += 1;
+        self.tools.leaving = None;
         self.tools.panel = Some(ToolsPanel {
             win,
             node,
@@ -166,7 +171,15 @@ impl Workbench {
 
     /// Esc, the x, or the same line again.
     pub(crate) fn close_tools_panel(&mut self, cx: &mut Context<Self>) {
-        self.tools.panel = None;
+        if let Some(p) = self.tools.panel.take() {
+            let serial = p.serial;
+            self.tools.leaving = Some(p);
+            after_close(cx, move |t| {
+                if t.tools.leaving.as_ref().is_some_and(|p| p.serial == serial) {
+                    t.tools.leaving = None;
+                }
+            });
+        }
         if let Some(l) = self.live_mut()
             && l.model.tools_open()
         {
@@ -188,6 +201,7 @@ impl Workbench {
         p.sel = Some(i);
         if opens {
             self.open_tool(node, index, cx);
+            self.flash_window(FlashAt::Tool(node, index), FLASH_TOOL_MS, cx);
         }
         cx.notify();
     }
@@ -217,16 +231,26 @@ impl Workbench {
         rects: &[(WinId, Rect)],
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let Some(p) = &self.tools.panel else {
-            return vec![];
+        let (p, closing) = match (&self.tools.panel, &self.tools.leaving) {
+            (Some(p), _) => (p, false),
+            (None, Some(p)) => (p, true),
+            (None, None) => return vec![],
         };
         let Some((_, r)) = rects.iter().find(|(w, _)| *w == p.win) else {
             return vec![];
         };
         let chat = gpui::Bounds::new(gpui::point(r.x, r.y), gpui::size(r.w, r.h));
         let (top, max_h) = ui::left_popup_place(chat);
+        let open = |index: usize| {
+            self.live_ref().is_some_and(|l| {
+                crate::viewer::find_tool(&l.model, p.node, index).is_some_and(|id| {
+                    (l.model.views.iter()).any(|v| v.id == id && v.state == ViewState::Open)
+                })
+            })
+        };
         let rows = (p.rows.iter())
             .map(|r| ui::ToolsRow {
+                open: open(r.index),
                 kind: r.kind.clone().into(),
                 target: r.target.clone().into(),
                 time: r.time.clone().map(Into::into),
@@ -251,14 +275,28 @@ impl Workbench {
                 .absolute()
                 .left(u(x))
                 .top(u(top))
-                .child(ui::left_popup_inside(reveal, true, Some(max_h), body))
+                .child(ui::left_popup_inside(
+                    reveal,
+                    closing,
+                    true,
+                    Some(max_h),
+                    LEFT_POPUP_BARE,
+                    body,
+                ))
         } else {
             let o = ui::left_popup_origin(ui::left_popup_rect(chat, top, 0.));
             div()
                 .absolute()
                 .left(u(o.x))
                 .top(u(o.y))
-                .child(ui::left_popup(reveal, false, true, Some(max_h), body))
+                .child(ui::left_popup(
+                    reveal,
+                    closing,
+                    true,
+                    Some(max_h),
+                    LEFT_POPUP_BARE,
+                    body,
+                ))
         };
         vec![
             shell

@@ -145,6 +145,9 @@ impl ThreadWindow {
         {
             self.follow_tail = true;
         }
+        if sent(&self.win.body, &new.body) {
+            self.send_recoil += 1;
+        }
         if is_empty_thread(&self.win.body) && !is_empty_thread(&new.body) {
             self.first_send_glide += 1;
         } else if !is_empty_thread(&self.win.body) && is_empty_thread(&new.body) {

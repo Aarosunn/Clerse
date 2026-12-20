@@ -117,6 +117,7 @@ pub fn paint_cost_chart(
     usd: &[f64],
     max_usd: f64,
     hovered: Option<usize>,
+    dims: &[f32],
     window: &mut Window,
 ) {
     let scale = f32::from(window.rem_size()) / 16.0;
@@ -153,16 +154,12 @@ pub fn paint_cost_chart(
         && let Some(&(left, block_h)) = geom.cols.get(hi)
     {
         let pad = COST_HALO_PAD * scale;
-        let band_h = if block_h > 0.0 {
-            block_h
-        } else {
-            COST_BLOCK_MIN_H * scale
-        };
-        let top = oy + h - band_h;
+        // A day with no cost has no block: its band is the halo alone.
+        let top = oy + h - block_h;
         let mut halo = fill(
             bounds(
                 point(px(ox + left - pad), px(top - pad)),
-                size(px(geom.col_w + pad * 2.0), px(band_h + pad * 2.0)),
+                size(px(geom.col_w + pad * 2.0), px(block_h + pad * 2.0)),
             ),
             color_a(PAGE_ROW_FOCUS_A),
         );
@@ -170,21 +167,17 @@ pub fn paint_cost_chart(
         window.paint_quad(halo);
     }
 
-    // Daily blocks in Claude's warm terracotta block colour; non-hovered dim to 0.55 on hover.
-    let base_col = color(COST_CLAUDE_BLOCK);
-    let mut dim_col = base_col;
-    dim_col.a *= COST_DIM_OPACITY;
-    let radius = px(COST_BLOCK_RADIUS * scale);
+    // Daily blocks in Claude's accent; non-hovered dim to 0.55 on hover
+    // (`dims`: how far each column is into that).
+    let base_col = color(ACCENT_OUTLINE);
 
     for (i, &(left, block_h)) in geom.cols.iter().enumerate() {
         if block_h <= 0.0 {
             continue;
         }
-        let col = if hovered.is_some() && hovered != Some(i) {
-            dim_col
-        } else {
-            base_col
-        };
+        let dim = dims.get(i).copied().unwrap_or(0.);
+        let mut col = base_col;
+        col.a *= 1. - (1. - COST_DIM_OPACITY) * dim;
         let mut q = fill(
             bounds(
                 point(px(ox + left), px(oy + h - block_h)),
@@ -192,7 +185,8 @@ pub fn paint_cost_chart(
             ),
             col,
         );
-        q.corner_radii = Corners::all(radius);
+        // Each block is a pill (`border-radius: 999px`, clamped to half its shorter side).
+        q.corner_radii = Corners::all(px(geom.col_w.min(block_h) / 2.));
         window.paint_quad(q);
     }
 }

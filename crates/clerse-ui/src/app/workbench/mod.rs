@@ -238,6 +238,8 @@ pub struct Workbench {
     pub(crate) views: crate::popups::ViewsPopup,
     /// The tool panel's drawing state (its model flag is `Model::left_popup`).
     pub(crate) tools: crate::popups::ToolsPopup,
+    /// A jump's flash waiting for its window (`jump`).
+    pub(crate) pending_flash: Option<PendingFlash>,
     pub(crate) radial: crate::popups::radial::Radial,
     /// The folder picker `pick_project` runs off the UI thread (yazi in `$TERMINAL`); tests put
     /// a stub here so no terminal or portal opens.
@@ -512,6 +514,7 @@ impl Workbench {
             btw: Default::default(),
             views: Default::default(),
             tools: Default::default(),
+            pending_flash: None,
             radial: Default::default(),
             folder_picker: crate::hub::picker::pick_with_yazi,
             expanded: None,
@@ -576,6 +579,7 @@ mod attempts;
 mod clicks;
 mod held;
 mod jump;
+pub(crate) use jump::{FlashAt, PendingFlash};
 mod overlays;
 mod release;
 mod rename;
@@ -597,8 +601,9 @@ impl Render for Workbench {
         self.measure_new_chat(window);
         self.refresh(cx);
         self.sync_views_popup(cx);
-        self.sync_btw_panel();
+        self.sync_btw_panel(cx);
         self.sync_tools_panel();
+        self.sync_window_flash(cx);
         self.sync_radial(cx);
         // Painted fields rewrite their bounds below; one not drawn this frame keeps no dead
         // rectangle for the shift-pan test. The composer field is drawn by its window, which

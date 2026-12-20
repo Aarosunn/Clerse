@@ -183,10 +183,13 @@ impl Workbench {
             .collect()
     }
 
-    /// The window the open left popup (btw panel or Views list) hangs from.
+    /// The window the open left popup (btw panel, tool panel or Views list) hangs from.
     fn left_popup_owner(&self) -> Option<WinId> {
         if self.btw_mode().is_some() {
             return self.btw.panel.as_ref().map(|p| p.win);
+        }
+        if let Some(p) = &self.tools.panel {
+            return Some(p.win);
         }
         self.views_owner()
     }
@@ -393,6 +396,7 @@ impl Workbench {
                         edge,
                         closing,
                         ("radial", key as usize),
+                        self.drawn_camera().zoom,
                     ))
                     .into_any_element(),
             );
@@ -493,6 +497,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut items = self.radial_items(cx);
+        items.extend(self.collection_items(rects, cx));
         items.extend(self.btw_items(rects, window, cx));
         items.extend(self.tools_items(rects, cx));
         if items.is_empty() {
@@ -665,6 +670,15 @@ mod tests {
     fn redraw(cx: &mut VisualTestContext) {
         cx.update(|w, _| w.refresh());
         cx.run_until_parked();
+    }
+
+    /// Draw once a left popup has opened: it wipes in over real time (gpui animations read the
+    /// wall clock), and until then its rows are partly clipped, so a click on one can miss.
+    fn settle_popup(cx: &mut VisualTestContext) {
+        std::thread::sleep(std::time::Duration::from_millis(
+            clerse_theme::tokens::LEFT_POPUP_OPEN_MS + 30,
+        ));
+        redraw(cx);
     }
 
     fn aside(id: i64) -> Aside {
@@ -1199,6 +1213,49 @@ mod tests {
         );
     }
 
+    /// UX `spClose` / `libOut`: a closed left popup stays drawn for its 190 ms wipe.
+    #[gpui::test]
+    fn a_closed_left_popup_is_drawn_until_its_wipe_is_over(cx: &mut TestAppContext) {
+        if clerse_theme::motion::disabled() {
+            return;
+        }
+        let (wb, cx) = open(cx);
+        let wipe = std::time::Duration::from_millis(clerse_theme::tokens::LEFT_POPUP_CLOSE_MS);
+        type Drawn = fn(&Workbench) -> bool;
+        let popups: [(&str, Drawn); 2] =
+            [("B", |t| t.btw.is_drawn()), ("a", |t| t.views.is_drawn())];
+        for (key, drawn) in popups {
+            cx.simulate_keystrokes(key);
+            redraw(cx);
+            assert!(wb.read_with(cx, |t, _| drawn(t)), "{key} opens");
+            cx.simulate_keystrokes("escape");
+            redraw(cx);
+            assert!(wb.read_with(cx, |t, _| drawn(t)), "{key}: still closing");
+            cx.executor().advance_clock(wipe);
+            redraw(cx);
+            assert!(!wb.read_with(cx, |t, _| drawn(t)), "{key}: gone");
+        }
+    }
+
+    /// UX `vwReveal`: a row of the Views list lights that View's card.
+    #[gpui::test]
+    fn a_views_list_row_flashes_its_card(cx: &mut TestAppContext) {
+        let (wb, cx) = open(cx);
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            l.model.views = vec![a_view(5, 2)];
+            l.dirty = true;
+        });
+        redraw(cx);
+        wb.update(cx, |t, cx| t.open_view(5, cx));
+        redraw(cx);
+        let lit = wb.read_with(cx, |t, cx| {
+            let e = &t.windows[&crate::viewer::view_win(5)];
+            e.read(cx).lit_strength(clerse_theme::components::now_ms())
+        });
+        assert_eq!(lit, 1.);
+    }
+
     #[gpui::test]
     fn b_opens_the_btw_panel_whose_box_asks_and_esc_hides_it(cx: &mut TestAppContext) {
         let (wb, cx) = open(cx);
@@ -1364,10 +1421,10 @@ mod tests {
         let (wb, cx) = open(cx);
         wb.update(cx, |t, _| t.live_mut().unwrap().model.asides.push(aside(7)));
         cx.simulate_keystrokes("ctrl-b");
-        redraw(cx);
+        settle_popup(cx);
         let row = cx.debug_bounds("btw-row-7").expect("row drawn").center();
         cx.simulate_click(row, Modifiers::none());
-        redraw(cx);
+        settle_popup(cx);
         let del = cx.debug_bounds("btw-delete").expect("detail open").center();
         cx.simulate_click(del, Modifiers::none());
         assert_eq!(
@@ -1388,10 +1445,10 @@ mod tests {
             t.camera.pan.x += 400.; // room for the history left of the chat
         });
         cx.simulate_keystrokes("ctrl-b");
-        redraw(cx);
+        settle_popup(cx);
         let row = cx.debug_bounds("btw-row-7").expect("row drawn").center();
         cx.simulate_click(row, Modifiers::none());
-        redraw(cx);
+        settle_popup(cx);
         let b = (cx.debug_bounds("btw-turn-branch"))
             .expect("detail open")
             .center();

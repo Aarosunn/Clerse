@@ -213,8 +213,10 @@ pub fn hover_fill(base: u32) -> u32 {
 }
 
 impl Popover {
-    /// One row of a plain list: a check slot, the label, the right-hand text.
-    fn list_row(i: usize, r: PopoverRow) -> gpui::Stateful<gpui::Div> {
+    /// One row of a plain list (page `.cpop button`: 7 / 10 px padding, radius 6): the check slot
+    /// when `gutter` (some row of the list can be the chosen one), the label, the right-hand text
+    /// in mono.
+    fn list_row(i: usize, r: PopoverRow, gutter: bool) -> gpui::Stateful<gpui::Div> {
         let (fg, right_fg) = if r.disabled {
             (TEXT_FAINT, TEXT_FAINT)
         } else {
@@ -228,15 +230,15 @@ impl Popover {
             .px(u(10.))
             .flex()
             .items_center()
-            .gap(u(8.))
-            .rounded(u(7.))
-            .child(
+            .gap(u(if gutter { 8. } else { 18. }))
+            .rounded(u(6.))
+            .children(gutter.then(|| {
                 div().w(u(12.)).flex_none().children(
                     r.selected.then(|| {
                         icon(Icon::Check, u(12.), color(TEXT_SECONDARY)).into_any_element()
                     }),
-                ),
-            )
+                )
+            }))
             .children(r.dot.map(dot))
             .child(
                 text(TYPE_LABEL, fg)
@@ -248,7 +250,7 @@ impl Popover {
             )
             .children(
                 r.right
-                    .map(|s| text(TYPE_META, right_fg).flex_none().child(s)),
+                    .map(|s| mono(TYPE_SMALL_WINDOW, right_fg).flex_none().child(s)),
             )
     }
 
@@ -292,6 +294,7 @@ impl RenderOnce for Popover {
         }
         let cursor = self.cursor;
         let cols = self.columns;
+        let gutter = self.rows.iter().any(|r| r.selected);
         // The last left row leads into the right column: lit while the cursor is in there.
         let leads = |i: usize| cols == Some(i + 1);
         let rows: Vec<_> = self
@@ -305,7 +308,7 @@ impl RenderOnce for Popover {
                 let mut row = if cols.is_some() {
                     Self::picker_row(i, r, leads(i))
                 } else {
-                    Self::list_row(i, r)
+                    Self::list_row(i, r, gutter)
                 };
                 // The cursor row is a grey step, not the accent: the selected window's tab already
                 // holds the screen's one solid orange. The row that leads into the levels keeps a

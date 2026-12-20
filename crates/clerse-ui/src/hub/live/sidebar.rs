@@ -353,14 +353,16 @@ pub(super) fn sidebar(cx: &Ctx) -> Sidebar {
             ),
         ],
         collections_header: s("Collections"),
-        // Each counts its workspaces that are not archived; 0 shows too.
+        // Each counts its workspaces that are not archived; 0 shows too, except on the Inbox
+        // (menu.js `sidebarRaw`).
         collections: live
             .collections
             .iter()
             .map(|c| {
                 let v = HomeView::Collection(c.id);
                 let n = live.projects.iter().filter(|p| v.passes(p)).count();
-                row(Glyph::Folder, &c.name, Some(n as u32), here(v))
+                let count = (n > 0 || c.id != INBOX).then_some(n as u32);
+                row(Glyph::Folder, &c.name, count, here(v))
             })
             .collect(),
         add_collection: s("New collection"),

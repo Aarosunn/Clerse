@@ -13,20 +13,26 @@
 //! ```
 
 use super::*;
-use crate::icons::{Icon, icon};
+use crate::icons::Icon;
 use gpui::{
     AnyElement, App, Corner, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Transformation, Window, anchored, deferred,
-    div, prelude::FluentBuilder, radians,
+    SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div,
+    prelude::FluentBuilder,
 };
 use std::rc::Rc;
 
 /// The button (`.pm .ddb`): 34 high, a hairline outline, the option's name and a chevron that
 /// turns over while the menu is open.
 pub fn choice_button(label: impl Into<SharedString>, open: bool) -> Div {
-    let chevron = icon(Icon::ChevronDown, u(12.), color(TEXT_HINT)).when(open, |s| {
-        s.with_transformation(Transformation::rotate(radians(std::f32::consts::PI)))
-    });
+    let chevron = turning_icon(
+        "choice-chevron",
+        Icon::ChevronDown,
+        12.,
+        TEXT_HINT,
+        if open { std::f32::consts::PI } else { 0. },
+        crate::motion::CHEVRON_MS,
+        crate::motion::ease_css,
+    );
     div()
         .h(u(34.))
         .px(u(12.))
@@ -137,6 +143,7 @@ impl RenderOnce for Choice {
                         text(TYPE_META, TEXT_HINT)
                             .mt(u(3.))
                             .line_height(gpui::relative(1.4))
+                            .whitespace_normal()
                             .child(what),
                     )
             });
@@ -154,10 +161,11 @@ impl RenderOnce for Choice {
             .shadow(choice_shadow())
             .children(options);
         // menu.css `pmPop`: it drops in from 4 px above while it fades in.
-        let menu = crate::motion::animate(
+        let menu = crate::motion::animate_eased(
             menu,
             "choice-in",
             crate::motion::dur(crate::motion::CHOICE_MS),
+            crate::motion::ease_hub_in,
             |d, t| d.opacity(t).mt(u(-crate::motion::RISE * (1. - t))),
         );
         // A press outside lands on a transparent backdrop under the menu: it closes the menu and

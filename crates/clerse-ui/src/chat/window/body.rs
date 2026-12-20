@@ -6,8 +6,12 @@ use std::sync::Arc;
 /// How far below its place a queued message starts its slide to the thread (design px).
 const QUEUE_SLIDE_FROM: f32 = 44.;
 
-/// Size of the first-prompt question.
-const FIRST_PROMPT_TYPE: f32 = 24.;
+/// Size of the first-prompt question (artifact `.chello`: 27 px regular).
+const FIRST_PROMPT_TYPE: f32 = 27.;
+/// Space from the mark to the question, and from the question to the composer card
+/// (`.cwin.empty .cwin-msgs`: `gap: 16px`, `padding-bottom: 26px`).
+const FIRST_PROMPT_GAP: f32 = 16.;
+const FIRST_PROMPT_BELOW: f32 = 26.;
 
 /// An empty thread's middle: the idling mark (the page's brick and cream) and the question,
 /// centred in the space the messages will fill.
@@ -18,11 +22,12 @@ fn first_prompt(mark: clerse_theme::mark::Mark) -> gpui::Div {
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(u(16.))
+        .gap(u(FIRST_PROMPT_GAP))
+        .pb(u(FIRST_PROMPT_BELOW))
         .child(mark)
         .child(
             ui::text(FIRST_PROMPT_TYPE, TEXT)
-                .font_weight(gpui::FontWeight::MEDIUM)
+                .line_height(gpui::relative(1.25))
                 .child("What are we working on?"),
         )
 }
@@ -566,20 +571,23 @@ impl ThreadWindow {
                     status: self.status.clone().map(|(s, e)| (s.into(), e)),
                 };
                 let on = self.on_event.clone();
-                // The box's width: the window less its 15 px sides, or full screen's column.
+                // The box's width: 16 px in from the sides and at most 712 px (a new chat's card:
+                // 540), or full screen's column.
+                let new_chat = items.is_empty();
                 let composer_w = match self.expanded {
                     Some(_) => expanded_composer(w),
-                    None => w - 30.,
+                    None if new_chat => empty_composer_width(w),
+                    None => composer_width(w),
                 };
                 let composer = full_composer(
                     slot,
                     state,
-                    self.composer_ui.as_ref(),
+                    self.composer_drawn.as_ref(),
                     context,
                     composer_w,
                     move |h, w, cx| on(WinEvent::Composer(h), w, cx),
-                )
-                .queue(
+                );
+                let composer = if new_chat { composer.empty() } else { composer }.queue(
                     self.queue
                         .iter()
                         .map(|l| SharedString::from(l.clone()))
@@ -591,7 +599,10 @@ impl ThreadWindow {
                         .flex()
                         .justify_center()
                         .child(div().w(u(expanded_composer(w))).child(composer)),
-                    None => div().px(u(15.)).child(composer),
+                    None => div()
+                        .flex()
+                        .justify_center()
+                        .child(div().w(u(composer_w)).child(composer)),
                 };
                 let composer_el = if self.clear_glide > 0 && items.is_empty() {
                     clerse_theme::motion::animate_eased(
@@ -613,6 +624,16 @@ impl ThreadWindow {
                         clerse_theme::motion::ease_lift,
                         |d, e| d.top(u(-120. * (1. - e))),
                     )
+                } else if self.send_recoil > 0 {
+                    clerse_theme::motion::animate_eased(
+                        composer_el.relative(),
+                        gpui::ElementId::Name(
+                            format!("csent-{}-{}", self.win.id, self.send_recoil).into(),
+                        ),
+                        clerse_theme::motion::dur(clerse_theme::motion::SEND_RECOIL_MS),
+                        clerse_theme::motion::ease_lift,
+                        |d, t| d.top(u(clerse_theme::motion::SEND_RECOIL_DROP * (1. - t))),
+                    )
                 } else {
                     composer_el.into_any_element()
                 };
@@ -624,8 +645,8 @@ impl ThreadWindow {
                         .flex()
                         .flex_col()
                         .justify_center()
-                        .gap(u(20.))
-                        .pb(u(24.))
+                        // `.cwin.empty .cwin-body { padding-bottom: 5% }`
+                        .pb(u(self.rect().h / self.win.scale * 0.05))
                         .child(first_prompt(self.idle_mark()).flex_none())
                         .child(composer_el)
                         .into_any_element();
@@ -677,7 +698,7 @@ impl ThreadWindow {
                     .size_full()
                     .flex()
                     .flex_col()
-                    .pb(u(15.))
+                    .pb(u(16.))
                     .children(about)
                     .child(
                         div()
@@ -768,30 +789,54 @@ impl ThreadWindow {
                 let count = |k| rows.iter().filter(|r| r.kind == k).count();
                 let head = ui::diff_head(
                     path,
+                    self.win.rect.w,
                     *new_file,
                     count(DiffKind::Added),
                     count(DiffKind::Removed),
                     *hunks,
                 );
-                let mut v = vec![head.into_any_element()];
-                v.extend(banner.iter().map(|b| ui::diff_banner(b).into_any_element()));
+                let mut v: Vec<AnyElement> = banner
+                    .iter()
+                    .map(|b| ui::diff_banner(&b.text, b.failed).into_any_element())
+                    .collect();
                 // Side by side from 480 px wide, stacked below that (V010 §4).
-                let rows = diff_lines(rows);
+                let lang = crate::canvas::scene::CodeLang::of_path(path);
+                let mut rows = diff_lines(rows);
+                for l in rows.iter_mut().filter(|l| l.kind != ui::DiffKind::Gap) {
+                    let runs = crate::viewer::highlight::highlight(&l.text, lang);
+                    l.runs = syntax_runs(runs);
+                }
                 let rows = if diff_stacked(self.win.rect.w) {
                     ui::diff_stacked(rows)
                 } else {
                     ui::diff_split(rows)
                 };
-                v.extend(rows.into_iter().map(IntoElement::into_any_element));
+                v.push(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .pt(u(6.))
+                        .children(rows)
+                        .into_any_element(),
+                );
+                // The head stays put; the rows scroll under it.
                 div()
-                    .id(("scroll", self.win.id as usize))
                     .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
                     .flex()
                     .flex_col()
-                    .pb(u(8.))
-                    .children(v)
+                    .child(head)
+                    .child(
+                        div()
+                            .id(("scroll", self.win.id as usize))
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .flex()
+                            .flex_col()
+                            .pb(u(12.))
+                            .children(v),
+                    )
                     .into_any_element()
             }
             Body::Code {
@@ -802,7 +847,7 @@ impl ThreadWindow {
             } => {
                 let rows = lines.iter().enumerate().map(|(i, l)| {
                     let runs = crate::viewer::highlight::highlight(l, *lang);
-                    ui::code_row(first + i as u32, syntax_runs(runs)).into_any_element()
+                    ui::code_row(first + i as u32, &syntax_runs(runs)).into_any_element()
                 });
                 let mut v: Vec<AnyElement> = rows.collect();
                 v.extend(footer.iter().map(|f| {
@@ -834,8 +879,7 @@ impl ThreadWindow {
                                     .flex_col()
                                     .flex_none()
                                     .min_w_full()
-                                    .pt(u(6.))
-                                    .pb(u(12.))
+                                    .py(u(CODE_PAD_Y))
                                     .children(v),
                             ),
                     )
@@ -858,13 +902,7 @@ impl ThreadWindow {
             Body::Terminal { lines, footer } => {
                 let rows = lines.iter().map(|l| {
                     let runs = crate::viewer::highlight::output(l);
-                    let mut row = ui::mono(TYPE_MONO_DIFF, TEXT_SECONDARY);
-                    row = row.flex();
-                    row.children(syntax_runs(runs).into_iter().map(|(t, c)| {
-                        ui::mono(TYPE_MONO_DIFF, c)
-                            .child(SharedString::from(t.replace(' ', "\u{a0}")))
-                    }))
-                    .into_any_element()
+                    ui::output_row(&syntax_runs(runs)).into_any_element()
                 });
                 let mut v: Vec<AnyElement> = rows.collect();
                 if let Some(f) = footer {
@@ -875,7 +913,17 @@ impl ThreadWindow {
                             .into_any_element(),
                     );
                 }
-                self.scroll_area(v, false).size_full().into_any_element()
+                div()
+                    .id(("scroll", self.win.id as usize))
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .flex()
+                    .flex_col()
+                    .px(u(OUTPUT_PAD_X))
+                    .py(u(OUTPUT_PAD_Y))
+                    .children(v)
+                    .into_any_element()
             }
             Body::Summary {
                 spans,
@@ -921,7 +969,7 @@ impl ThreadWindow {
                     .into_any_element()
             }
             Body::Progress { plan, mine } => {
-                let size = TYPE_BODY;
+                let size = TYPE_LABEL;
                 let id = self.win.id;
                 let plan_rows = plan
                     .iter()
@@ -974,10 +1022,13 @@ impl ThreadWindow {
                 let win = self.win.id;
                 let on = self.on_event.clone();
                 let label = crate::viewer::image_bar_label(name, &bytes.0);
+                let natural = crate::viewer::image_dimensions(&bytes.0);
                 let content = match self.picture(media_type, &bytes.0) {
                     // Contain (gpui's default): the whole picture, aspect kept, inside the tab.
+                    // A small picture stays its own size.
                     Some(p) => gpui::img(p)
                         .size_full()
+                        .when_some(natural, |i, (w, h)| i.max_w(u(w as f32)).max_h(u(h as f32)))
                         .rounded(u(4.))
                         .overflow_hidden()
                         .into_any_element(),
@@ -989,7 +1040,7 @@ impl ThreadWindow {
                 ui::image_view(
                     win as usize,
                     content,
-                    crate::viewer::image_dimensions(&bytes.0),
+                    natural,
                     label.into(),
                     Rc::new(move |w, cx| on(WinEvent::ReplaceImage(win), w, cx)),
                 )
@@ -1008,7 +1059,7 @@ fn diff_stacked(width: f32) -> bool {
 }
 
 /// A line's runs with their colours: the theme's syntax colour for each kind.
-fn syntax_runs(runs: crate::viewer::highlight::Runs<'_>) -> Vec<(SharedString, u32)> {
+fn syntax_runs(runs: crate::viewer::highlight::Runs<'_>) -> Vec<ui::CodeRun> {
     use crate::viewer::highlight::Tok;
     runs.into_iter()
         .map(|(tok, text)| {
@@ -1025,7 +1076,11 @@ fn syntax_runs(runs: crate::viewer::highlight::Runs<'_>) -> Vec<(SharedString, u
                 Tok::Prompt => SYN_PROMPT,
                 Tok::Ok => SYN_OK,
             };
-            (SharedString::from(text.to_string()), c)
+            ui::CodeRun {
+                italic: tok == Tok::Comment,
+                bold: tok == Tok::Heading,
+                ..ui::CodeRun::new(text.to_string(), c)
+            }
         })
         .collect()
 }

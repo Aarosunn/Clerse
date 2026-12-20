@@ -9,12 +9,12 @@ use super::Tx;
 use super::shell::icon_of;
 use crate::hub::live::{Click, KeyBtn};
 use crate::hub::model::*;
-use clerse_theme::components::{kbd, mono, text, text_w};
+use clerse_theme::components::{kbd, mono, text, text_w, thin_scroll};
 use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon, motion};
 use gpui::{
     AnyElement, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, StyledText, TextRun, div,
+    StatefulInteractiveElement, Styled, StyledText, TextRun, div, prelude::FluentBuilder,
 };
 
 fn sh(s: &str) -> SharedString {
@@ -101,6 +101,11 @@ pub fn open_h(o: &WaitOpen, sheet_w: f32, first: bool) -> f32 {
     let reply = o.reply.as_ref().map_or(0., |_| 16. + 38. + 8. + 14.);
     divider + WAIT_ROW_H + bar + 16. + reason + code + 16. + 28. + reply + 20.
 }
+
+/// Hover groups of the open row: the code box, its Copy button, its "Show all" line.
+const CODE: &str = "wait-code";
+const COPY: &str = "wait-copy";
+const MORE: &str = "wait-more";
 
 fn tone(t: Tone) -> (u32, FontWeight) {
     match t {
@@ -228,13 +233,25 @@ fn code_box(c: &Code, sheet_w: f32, copied: bool, tx: &Tx) -> Div {
         .border_1()
         .border_color(color(STATUS_RULE))
         .opacity(if copied { 1. } else { 0.75 })
+        // Full over the code box; lit under the pointer (`.full:hover .cp`, `.cp:hover`).
+        .group(COPY)
+        .group_hover(CODE, |d| d.opacity(1.))
         .cursor_pointer()
-        .hover(|d| d.opacity(1.))
+        .hover(|d| d.bg(color(WAIT_COPY_HOVER)))
         .on_click(tx.on(Click::Key(KeyBtn::Copy)))
-        .child(icon(Icon::Copy, u(13.), color(copy_c)))
-        .child(text(11.5, copy_c).child(copy_label));
+        .child(icon(Icon::Copy, u(13.), color(copy_c)).when(!copied, |i| {
+            i.group_hover(COPY, |s| s.text_color(color(TEXT)))
+        }))
+        .child(
+            text(11.5, copy_c)
+                .when(!copied, |t| {
+                    t.group_hover(COPY, |s| s.text_color(color(TEXT)))
+                })
+                .child(copy_label),
+        );
     let mut b = div()
         .relative()
+        .group(CODE)
         .rounded(u(8.))
         .bg(color(WAIT_CODE))
         .border_1()
@@ -252,6 +269,7 @@ fn code_box(c: &Code, sheet_w: f32, copied: bool, tx: &Tx) -> Div {
         b = b.child(
             div()
                 .id("wait-more")
+                .group(MORE)
                 .debug_selector(|| "wait-more".into())
                 .h(u(32.))
                 .px(u(14.))
@@ -273,7 +291,11 @@ fn code_box(c: &Code, sheet_w: f32, copied: bool, tx: &Tx) -> Div {
                         .bg(color(WAIT_KBD))
                         .child("e"),
                 )
-                .child(text(TYPE_META, TEXT_HINT).child(label)),
+                .child(
+                    text(TYPE_META, TEXT_HINT)
+                        .group_hover(MORE, |s| s.text_color(color(TEXT_SECONDARY)))
+                        .child(label),
+                ),
         );
     }
     b
@@ -383,7 +405,7 @@ fn open_body(o: &WaitOpen, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> Div {
         .map(|r| text(13.5, WAIT_REASON).line_height(u(20.)).child(sh(r)));
     let reply = o.reply.as_ref().map(|t| {
         let shown = if t.is_empty() {
-            text(TYPE_LABEL, TEXT_FAINT).child("Tell Claude why")
+            text(TYPE_LABEL, TEXT_HINT).child("Tell Claude why")
         } else {
             text(TYPE_LABEL, TEXT).child(sh(t))
         };
@@ -638,6 +660,7 @@ pub fn sheet(s: &Waiting, (w, h): (f32, f32), tx: &Tx, ui_: &WaitUi) -> AnyEleme
     }
     let body = div()
         .id("wait-list")
+        .track_scroll(&tx.wait_scroll)
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
@@ -681,19 +704,33 @@ pub fn sheet(s: &Waiting, (w, h): (f32, f32), tx: &Tx, ui_: &WaitUi) -> AnyEleme
         .overflow_hidden()
         .occlude()
         .child(header)
-        .child(body)
+        .child(thin_scroll(
+            "wait-list-thumb",
+            tx.wait_scroll.clone(),
+            div().flex_1().min_h_0().flex().flex_col(),
+            body,
+        ))
         .children(say);
+    // `wtPop`: it rises and grows to its place while it fades in.
+    let card = motion::animate_eased(
+        card,
+        "wait-sheet",
+        motion::dur(motion::WAIT_POP_MS),
+        motion::ease_slide,
+        move |c, t| {
+            let k = motion::WAIT_POP_SCALE + (1. - motion::WAIT_POP_SCALE) * t;
+            c.relative()
+                .top(u((1. - t) * motion::WAIT_POP_RISE))
+                .left(u(sheet_w * (1. - k) / 2.))
+                .w(u(sheet_w * k))
+                .opacity(t)
+        },
+    );
     let placed = div()
         .absolute()
+        .top(u(WAIT_TOP))
         .left(u(((w - sheet_w) / 2.).max(0.)))
         .child(card);
-    let placed = motion::animate_eased(
-        placed,
-        "wait-sheet",
-        motion::hub_fade_in(),
-        motion::ease_hub_in,
-        |p, t| p.top(u(WAIT_TOP + (1. - t) * motion::RISE)).opacity(t),
-    );
     div()
         .absolute()
         .top_0()

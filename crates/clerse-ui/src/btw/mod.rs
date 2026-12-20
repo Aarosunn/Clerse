@@ -24,17 +24,19 @@ use clerse_protocol::{
     Aside, AsideId, Call, Node, NodeId, NodeStatus, Role, ViewItem, ViewKind, ViewState,
 };
 use clerse_theme::components::{self as ui, BtwAction, RingHandler};
+use clerse_theme::motion::FLASH_MS;
 use clerse_theme::tokens::*;
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Subscription, Window, div,
 };
 
-use crate::app::workbench::Workbench;
+use crate::app::workbench::{FlashAt, Workbench};
 use crate::canvas::scene::{Rect, WinId, WinKind};
 use crate::chat::input::Submitted;
 use crate::chat::live::unix_ms;
 use crate::chat::note_editor::{NoteEditor, btw_box};
+use crate::popups::after_close;
 use crate::state::{BtwMode, Mode};
 
 /// The open btw panel.
@@ -47,6 +49,8 @@ pub(crate) struct Panel {
     pub asked: Option<(NodeId, String)>,
     /// Keys the shell's open animation: a new opening restarts it.
     serial: usize,
+    /// The mode it showed last: what it goes on showing while it closes.
+    mode: BtwMode,
     _sub: Subscription,
 }
 
@@ -71,8 +75,18 @@ struct Fixture {
 #[derive(Default)]
 pub(crate) struct Btw {
     pub panel: Option<Panel>,
+    /// The panel just closed, drawn until the shell's wipe is over. It takes no keys.
+    leaving: Option<Panel>,
     serial: usize,
     fixture: Option<Fixture>,
+}
+
+impl Btw {
+    /// Whether a panel is drawn at all (open or still closing).
+    #[cfg(test)]
+    pub(crate) fn is_drawn(&self) -> bool {
+        self.panel.is_some() || self.leaving.is_some()
+    }
 }
 
 // ---------------------------------------------------------------- pure
@@ -289,11 +303,13 @@ impl Workbench {
             t.ask_btw(e.0.clone(), w, cx)
         });
         self.btw.serial += 1;
+        self.btw.leaving = None;
         self.btw.panel = Some(Panel {
             win,
             input,
             asked: None,
             serial: self.btw.serial,
+            mode,
             _sub: sub,
         });
         self.focus_btw_mode(mode, window, cx);
@@ -329,10 +345,12 @@ impl Workbench {
     /// Keep the panel and the model's left popup in step, every frame: the panel goes when
     /// another popup took the spot, the project changed, or its window left the canvas (a closed
     /// chat, a deleted branch).
-    pub(crate) fn sync_btw_panel(&mut self) {
-        let Some(p) = &self.btw.panel else {
+    pub(crate) fn sync_btw_panel(&mut self, cx: &mut Context<Self>) {
+        let mode = self.btw_mode();
+        let Some(p) = &mut self.btw.panel else {
             return;
         };
+        p.mode = mode.unwrap_or(p.mode);
         let gone = !self.scene.windows.iter().any(|w| w.id == p.win);
         if gone
             && self.btw_mode().is_some()
@@ -341,8 +359,22 @@ impl Workbench {
             l.model.close_left_popup();
         }
         if gone || self.btw_mode().is_none() {
-            self.btw.panel = None;
+            self.drop_btw_panel(cx);
         }
+    }
+
+    /// The panel is shut: it stays drawn while its wipe closes, then goes.
+    fn drop_btw_panel(&mut self, cx: &mut Context<Self>) {
+        let Some(p) = self.btw.panel.take() else {
+            return;
+        };
+        let serial = p.serial;
+        self.btw.leaving = Some(p);
+        after_close(cx, move |t| {
+            if t.btw.leaving.as_ref().is_some_and(|p| p.serial == serial) {
+                t.btw.leaving = None;
+            }
+        });
     }
 
     /// A refused btw (`busy` at three running, model check): back into the panel's box when the
@@ -371,7 +403,7 @@ impl Workbench {
             l.model.close_left_popup();
             l.dirty = true;
         }
-        self.btw.panel = None;
+        self.drop_btw_panel(cx);
         self.btw.fixture = None;
         window.focus(&self.focus);
         cx.notify();
@@ -457,6 +489,7 @@ impl Workbench {
             // verify4 14).
             BtwAction::Branch | BtwAction::GoToBranch => {
                 self.close_btw(window, cx);
+                self.flash_window(FlashAt::Aside(id), FLASH_MS, cx);
                 self.with_live(window, cx, |l| {
                     let calls = l.model.aside_branch(id);
                     l.send_all(calls);
@@ -499,11 +532,15 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let rect = |id: WinId| rects.iter().find(|(w, _)| *w == id).map(|(_, r)| *r);
-        if let Some(p) = &self.btw.panel
-            && let Some(mode) = self.btw_mode()
+        // The open panel, or the one on its way out.
+        let shown = match (&self.btw.panel, self.btw_mode()) {
+            (Some(p), Some(mode)) => Some((p, mode, false)),
+            _ => self.btw.leaving.as_ref().map(|p| (p, p.mode, true)),
+        };
+        if let Some((p, mode, closing)) = shown
             && let Some(r) = rect(p.win)
         {
-            return vec![self.panel_el(p, mode, r, window, cx)];
+            return vec![self.panel_el(p, mode, r, closing, window, cx)];
         }
         if let Some(f) = &self.btw.fixture
             && let Some(r) = self.scene.selected.and_then(rect)
@@ -528,6 +565,7 @@ impl Workbench {
         p: &Panel,
         mode: BtwMode,
         r: Rect,
+        closing: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -550,7 +588,14 @@ impl Workbench {
             }
         };
         let inside = self.scene.expanded.is_some_and(|e| e.win == p.win);
-        place(r, ("btw-panel", p.serial), focused, inside, [head, body])
+        place(
+            r,
+            ("btw-panel", p.serial),
+            closing,
+            focused,
+            inside,
+            [head, body],
+        )
     }
 
     /// The history over the `canvas-btw` fixture's rows: clicks do nothing.
@@ -561,6 +606,7 @@ impl Workbench {
         place(
             r,
             ("btw-panel", 0),
+            false,
             false,
             false,
             [self.head_el(true, Some(&this)), body],
@@ -589,15 +635,18 @@ impl Workbench {
                             .flex_1()
                             .child(if history { "btw history" } else { "btw" }),
                     )
-                    .child(ui::popout_glyph(
+                    // `.cside-hb`: 6 px from the x.
+                    .child(div().mr(u(-4.)).child(ui::popout_glyph(
                         "btw-history",
                         clerse_theme::Icon::History,
+                        "btw history: past side questions of this chat",
                         history,
                         go(|t, w, cx| t.toggle_btw_mode(w, cx)),
-                    ))
+                    )))
                     .child(ui::popout_glyph(
                         "btw-close",
                         clerse_theme::Icon::X,
+                        "Close btw",
                         false,
                         go(|t, w, cx| t.close_btw(w, cx)),
                     )),
@@ -631,17 +680,17 @@ impl Workbench {
             }
             (Some((_, q)), a) => {
                 let answer = match a {
-                    None => ui::text(14., BTW_NOTE).child("asking…"),
+                    None => ui::btw_loader().into_any_element(),
                     Some(a) if a.status == NodeStatus::Error => ui::text(14., DANGER)
                         .whitespace_normal()
-                        .child(a.content.error.clone().unwrap_or("failed".into())),
-                    Some(a) if a.content.text.is_empty() => {
-                        ui::text(14., BTW_NOTE).child("answering…")
-                    }
+                        .child(a.content.error.clone().unwrap_or("failed".into()))
+                        .into_any_element(),
+                    Some(a) if a.content.text.is_empty() => ui::btw_loader().into_any_element(),
                     Some(a) => ui::text(14., BTW_ANSWER)
                         .whitespace_normal()
                         .line_height(gpui::relative(1.6))
-                        .child(a.content.text.clone()),
+                        .child(a.content.text.clone())
+                        .into_any_element(),
                 };
                 body = body.child(ui::scroll_list(
                     "btw-body-thumb",
@@ -709,6 +758,7 @@ fn history_el(
 fn place(
     r: Rect,
     reveal: (&'static str, usize),
+    closing: bool,
     lit: bool,
     inside: bool,
     parts: impl IntoIterator<Item = AnyElement>,
@@ -717,26 +767,23 @@ fn place(
     let (top, bottom, max_h) = ui::left_popup_bottom_place(chat, BTW_LIFT);
     let x = ui::left_popup_origin(ui::left_popup_rect(chat, top, 0.)).x;
     let (room_t, room_b) = (ui::LEFT_POPUP_ROOM.1, ui::LEFT_POPUP_ROOM.2);
-    // `.cside` pads 14 / 16 and spaces its parts 10 apart; the shell pads 12 / 14.
-    let (pt, pr, pb, pl) = LEFT_POPUP_PAD;
+    // `.cside` pads 14 / 16 and spaces its parts 10 apart. The column takes the popup's width,
+    // which is definite, so the list's one-liners cut with an ellipsis instead of widening it.
     let body = div()
         .flex()
         .flex_col()
         .min_h_0()
-        // A definite width, so the list's one-liners cut with an ellipsis instead of widening it.
-        .w(u(LEFT_POPUP_W - pl - pr))
+        .w_full()
         .gap(u(10.))
-        .pt(u(14. - pt))
-        .pb(u(14. - pb))
-        .pl(u(16. - pl))
-        .pr(u(16. - pr))
+        .py(u(14.))
+        .px(u(16.))
         .children(parts);
     let shell = div()
         .debug_selector(|| "btw-panel".into())
         .child(if inside {
-            ui::left_popup_inside(reveal, lit, Some(max_h), body)
+            ui::left_popup_inside(reveal, closing, lit, Some(max_h), LEFT_POPUP_BARE, body)
         } else {
-            ui::left_popup(reveal, false, lit, Some(max_h), body)
+            ui::left_popup(reveal, closing, lit, Some(max_h), LEFT_POPUP_BARE, body)
         });
     if inside {
         // No room for joins and shadow to keep: the box rises from the lifted bottom.

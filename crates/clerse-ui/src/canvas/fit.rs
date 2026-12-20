@@ -11,7 +11,7 @@ pub const DESIGN_H: f32 = 1000.;
 /// Smallest window every screen stays usable at: the menu with an icon sidebar and no side card,
 /// the canvas with every popout (`main.rs` window_min_size).
 pub const MIN_W: f32 = 760.;
-pub const MIN_H: f32 = 520.;
+pub const MIN_H: f32 = 552.;
 
 // ---------------------------------------------------------------- canvas
 
@@ -57,8 +57,10 @@ pub fn recentre(pan: (f32, f32), old: Rect, new: Rect) -> (f32, f32) {
 pub const POPOUT_LEN: f32 = 500.;
 /// The bottom bar (Focus, zoom; UX page `.pzoom { width: 300px }`), lit Focus or not.
 pub const BAR_LEN: f32 = 300.;
-pub const CRUMB_DEPTH: f32 = 50.;
-pub const BAR_DEPTH: f32 = 54.;
+/// How far the crumb and the bottom bar notch reach into the canvas (UX page `drawClay`: the
+/// notch points sit at 40 from the top, `H - 44` from the bottom).
+pub const CRUMB_DEPTH: f32 = 40.;
+pub const BAR_DEPTH: f32 = 44.;
 /// The minimap at its widest, and its height (artifact `.pmap`, `geom().mw`).
 pub const MAP_W: f32 = 250.;
 pub const MAP_H: f32 = 148.;
@@ -161,7 +163,7 @@ pub fn on_popout(c: Rect, p: Popouts, x: f32, y: f32) -> bool {
 
 /// Sidebar width with labels, and as icons.
 pub const SIDEBAR_W: f32 = 240.;
-pub const SIDEBAR_ICONS_W: f32 = 68.;
+pub const SIDEBAR_ICONS_W: f32 = 64.;
 /// Window width under which the sidebar shows icons only.
 pub const SIDEBAR_BREAK: f32 = 960.;
 /// The main card's right margin.
@@ -199,34 +201,6 @@ pub fn menu_with(w: f32, collapsed: bool, wide_anyway: bool) -> MenuFit {
         forced,
         main_w: w - sidebar_w - RIGHT_MARGIN,
     }
-}
-
-/// Rough width of `s` in a UI font of `size` px: Geist averages ~0.475 em on the menus' labels
-/// (misc-6's "Waiting on you  1 of 4  Sorted by time left" is 259 px); 0.5 errs wide.
-pub fn est_text(s: &str, size: f32) -> f32 {
-    s.chars().count() as f32 * size * 0.5
-}
-
-/// Keycap width (`kbd`): 18 px at least, 4 px padding around mono glyphs (~6.4 px each).
-pub fn est_kbd(s: &str) -> f32 {
-    (8. + s.chars().count() as f32 * 6.4).max(18.)
-}
-
-/// How many of the status line's hints fit (they drop from the right): `w` is the line's width,
-/// `left` the width of its left text, `hints` each hint's width. Gaps as in `menu_status_line`.
-pub fn hints_that_fit(w: f32, left: f32, hints: &[f32]) -> usize {
-    const PAD: f32 = 40.;
-    const GAP: f32 = 22.;
-    let mut used = PAD + left;
-    let mut n = 0;
-    for h in hints {
-        used += GAP + h;
-        if used > w {
-            break;
-        }
-        n += 1;
-    }
-    n
 }
 
 /// A table column's share of the row.
@@ -505,15 +479,6 @@ mod tests {
         let n = menu(MIN_W);
         assert!(n.icons);
         assert_eq!(n.main_w, MIN_W - SIDEBAR_ICONS_W - 16.);
-    }
-
-    #[test]
-    fn hints_drop_from_the_right() {
-        let hints = [80., 60., 70.];
-        assert_eq!(hints_that_fit(1000., 300., &hints), 3);
-        // 40 + 300 + (22 + 80) + (22 + 60) = 524: two fit in 530, not three.
-        assert_eq!(hints_that_fit(530., 300., &hints), 2);
-        assert_eq!(hints_that_fit(300., 300., &hints), 0);
     }
 
     #[test]

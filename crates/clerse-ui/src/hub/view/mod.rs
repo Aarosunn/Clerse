@@ -16,11 +16,12 @@ use clerse_theme::motion;
 use clerse_theme::tokens::*;
 use gpui::{
     AnyElement, App, AppContext, ClickEvent, Context, Entity, InteractiveElement, IntoElement,
-    MouseButton, MouseMoveEvent, ParentElement, Pixels, Point, Render, SharedString, Styled,
-    WeakEntity, Window, div,
+    MouseButton, MouseMoveEvent, ParentElement, Pixels, Point, Render, SharedString,
+    StatefulInteractiveElement, Styled, WeakEntity, Window, div,
 };
 use std::time::{Duration, Instant};
 
+mod bulge;
 pub mod home;
 pub mod settings;
 pub mod shell;
@@ -37,10 +38,17 @@ pub struct MenuView {
     /// Icon sidebar: the row under the pointer (on its icon, on its bulge), and its list's scroll.
     side_on: (Option<SideItem>, Option<SideItem>),
     side_scroll: gpui::ScrollHandle,
+    wait_scroll: gpui::ScrollHandle,
+    /// The canvas list's scroll and the cursor row it last brought into view.
+    follow: table::Follow,
     /// Counts collapse/expand toggles; `None` until the first, so a fresh menu does not animate.
     side_slide: Option<(u64, Instant)>,
     /// The sidebar the running slide started from: (collapsed, wide_anyway).
     slide_from: (bool, bool),
+    /// When the Hub was last entered: its logo turns into place from then.
+    entered: Option<Instant>,
+    /// Collection rows whose count just grew, and when.
+    bumped: Vec<(SideItem, Instant)>,
     /// The toast on screen: its serial and when it was first drawn (it shows for `TOAST_MS`).
     toast_at: Option<(u64, Instant)>,
     /// Waiting's say line and "Copied" on screen: like `toast_at`.
@@ -80,6 +88,27 @@ fn side_state(s: &MenuScene) -> Option<(bool, bool)> {
     Some((sb.collapsed, sb.wide_anyway))
 }
 
+/// The collections whose count is higher in `new` than in `old` (canvases were moved in).
+fn grown(old: &MenuScene, new: &MenuScene) -> Vec<SideItem> {
+    let rows = |s: &MenuScene| {
+        s.screen
+            .as_ref()
+            .map(|s| s.shell.sidebar.collections.clone())
+            .unwrap_or_default()
+    };
+    let before = rows(old);
+    rows(new)
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| {
+            before
+                .iter()
+                .any(|b| b.label == r.label && b.count.unwrap_or(0) < r.count.unwrap_or(0))
+        })
+        .map(|(i, _)| SideItem::Collection(i))
+        .collect()
+}
+
 /// `&str` to `SharedString`, for the screens.
 fn sh(s: &str) -> SharedString {
     SharedString::from(s.to_string())
@@ -95,10 +124,21 @@ pub struct Tx {
     pub hot: Option<SideItem>,
     /// The collapsed sidebar list's scroll, so the bulge follows its row.
     pub scroll: gpui::ScrollHandle,
+    /// The Waiting list's scroll, for its thumb.
+    pub wait_scroll: gpui::ScrollHandle,
+    /// The canvas list's scroll, which follows the cursor row.
+    pub follow: table::Follow,
     /// The sidebar was just collapsed or expanded: animate its width (the serial restarts it).
     pub slide: Option<u64>,
     /// The sidebar state the slide starts from: (collapsed, wide_anyway).
     pub slide_from: (bool, bool),
+    /// The labelled sidebar's text opacity: below 1 while an expanding sidebar's labels wait and
+    /// fade in.
+    pub ink: f32,
+    /// Collection counts that just grew, and how far into their swell each is.
+    pub bumps: Vec<(SideItem, f32)>,
+    /// How far (linear 0..1) the logo's turn into place is.
+    pub turn: f32,
     /// The name field that just closed, sliding back up: what was typed and its serial.
     pub closing: Option<(String, u64)>,
     /// The collection row a dragged canvas is over: drawn in the accent, the drop's target.
@@ -148,6 +188,15 @@ impl Tx {
     /// Send `c` to the model (emitted; delivered after the event being handled finishes).
     pub fn send(&self, c: Click, _: &mut Window, cx: &mut App) {
         self.me.update(cx, |_, cx| cx.emit(c)).ok();
+    }
+
+    /// What motion does to row `item` of the labelled sidebar now.
+    pub fn row_fx(&self, item: SideItem) -> RowFx {
+        let bump = self.bumps.iter().find(|(i, _)| *i == item);
+        RowFx {
+            ink: self.ink,
+            bump: bump.map_or(0., |(_, t)| motion::count_bump(*t)),
+        }
     }
 
     /// A click handler that sends `c`.
@@ -243,7 +292,11 @@ impl MenuView {
             local: SheetUi::default(),
             side_on: (None, None),
             side_scroll: Default::default(),
+            wait_scroll: Default::default(),
+            follow: Default::default(),
             side_slide: None,
+            entered: None,
+            bumped: Vec::new(),
             toast_at: None,
             say_at: None,
             copied_at: None,
@@ -321,6 +374,43 @@ impl MenuView {
         }
     }
 
+    /// How far the logo's turn is since the Hub was entered; asks for frames while it turns.
+    fn logo_turn(&mut self, window: &mut Window) -> f32 {
+        let at = *self.entered.get_or_insert_with(Instant::now);
+        let dur = motion::dur(motion::HUB_TURN_MS);
+        if at.elapsed() >= dur {
+            return 1.;
+        }
+        window.request_animation_frame();
+        at.elapsed().as_secs_f32() / dur.as_secs_f32()
+    }
+
+    /// The labelled sidebar's text opacity and count swells in a window `w` px wide; asks for
+    /// frames while either moves.
+    fn sidebar_motion(&mut self, w: f32, window: &mut Window) -> (f32, Vec<(SideItem, f32)>) {
+        let dur = Duration::from_millis(motion::COUNT_BUMP_MS);
+        self.bumped.retain(|(_, at)| at.elapsed() < dur);
+        let bumps: Vec<(SideItem, f32)> = self
+            .bumped
+            .iter()
+            .map(|(i, at)| (*i, at.elapsed().as_secs_f32() / dur.as_secs_f32()))
+            .collect();
+        let expanding = |s: &Screen| {
+            let (collapsed, wide) = self.slide_from;
+            fit::menu_with(w, collapsed, wide).icons && !fit_of(s, w).icons
+        };
+        let ink = match (self.side_slide, &self.scene.screen) {
+            (Some((_, at)), Some(s)) if !motion::disabled() && expanding(s) => {
+                motion::label_in(at.elapsed().as_secs_f32() * 1000.)
+            }
+            _ => 1.,
+        };
+        if ink < 1. || !bumps.is_empty() {
+            window.request_animation_frame();
+        }
+        (ink, bumps)
+    }
+
     /// The sidebar row whose bulge shows for the pointer.
     pub(crate) fn side_hot(&self) -> Option<SideItem> {
         self.side_on.0.or(self.side_on.1)
@@ -389,6 +479,8 @@ impl MenuView {
     /// the hovered row would still be open when the menu comes back.
     pub fn leave(&mut self) {
         self.side_on = (None, None);
+        // The logo turns again on the way back in.
+        self.entered = None;
         // Nor should a field that closed as the Hub went slide on its return.
         self.field_closing = None;
         self.wait_opening = None;
@@ -436,6 +528,13 @@ impl MenuView {
                 Self::redraw_after_slide(cx);
                 // The row under the pointer is not the one it was.
                 self.side_on = (None, None);
+            }
+            if !motion::disabled() {
+                let now = Instant::now();
+                for item in grown(&self.scene, &scene) {
+                    self.bumped.retain(|(i, _)| *i != item);
+                    self.bumped.push((item, now));
+                }
             }
             // The name field closed (Enter, Esc, a press elsewhere): it slides back up.
             if let (Some(typed), None) = (name_field(&self.scene), name_field(&scene)) {
@@ -608,10 +707,19 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
                         .min_w_0()
                         .child({
                             let pad = div().flex_1().min_h_0().px(u(28.)).pt(u(22.)).pb(u(21.));
-                            // Padding does not clip: the inner box ends where rows must cut.
-                            pad.child(div().size_full().overflow_hidden().child(main))
+                            // Padding does not clip: the inner box ends where rows must cut, and
+                            // scrolls when the list is taller (`.cm-inner`).
+                            pad.child(
+                                div()
+                                    .id("menu-main-scroll")
+                                    .debug_selector(|| "menu-main-scroll".into())
+                                    .track_scroll(&tx.follow.scroll)
+                                    .size_full()
+                                    .overflow_y_scroll()
+                                    .child(main),
+                            )
                         })
-                        .child(shell::status(&s.shell.status, m.main_w)),
+                        .child(shell::status(&s.shell.status, tx)),
                 )
                 .pr(u(16.)),
         )
@@ -669,19 +777,33 @@ pub(crate) fn keys_sheet_element(
     let panel = keys_panel_in(grid, &k.title, "? or esc closes", &groups)
         .occlude()
         .debug_selector(|| "keys-panel".into());
+    // The panel rises while the dim fades in behind it (`cmKeysUp`, `cmKeysFade`).
+    let panel = motion::animate_eased(
+        panel,
+        "keys-panel-up",
+        motion::dur(motion::KEYS_PANEL_MS),
+        motion::ease_slide,
+        |p, t| p.relative().top(u(motion::KEYS_RISE * (1. - t))).opacity(t),
+    );
     let wrap = keys_sheet(panel)
         .id("keys-sheet")
         .debug_selector(|| "keys-sheet".into())
         .occlude()
         .on_mouse_down(MouseButton::Left, move |_, w, cx| on_close(w, cx));
-    motion::animate(wrap, "keys-sheet", motion::base(), |w, t| {
-        w.pb(u(20. - 16. * (1. - t))).opacity(t)
-    })
+    motion::animate_eased(
+        wrap,
+        "keys-sheet",
+        motion::dur(motion::KEYS_DIM_MS),
+        motion::ease_css,
+        |w, t| w.bg(color_a(KEYS_SCRIM_A).opacity(t)),
+    )
 }
 
 impl Render for MenuView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let size = size_f(window.viewport_size());
+        let (ink, bumps) = self.sidebar_motion(size.0, window);
+        let turn = self.logo_turn(window);
         // The drag ended, dropped or released anywhere: nothing is over a target any more.
         if !cx.has_active_drag() {
             self.drop_over = (None, None);
@@ -690,8 +812,13 @@ impl Render for MenuView {
             me: cx.entity().downgrade(),
             hot: self.side_hot(),
             scroll: self.side_scroll.clone(),
+            wait_scroll: self.wait_scroll.clone(),
+            follow: self.follow.clone(),
             slide: playing(self.side_slide),
             slide_from: self.slide_from,
+            ink,
+            bumps,
+            turn,
             closing: self.closing(),
             drop: self.dropping(),
             covered: self.scene.overlay.is_some() || self.scene.keys.is_some(),
@@ -722,12 +849,14 @@ impl Render for MenuView {
             _ => None,
         };
         let overlay = self.scene.overlay.as_ref();
+        // A sheet alone over the canvas (no list behind it) leaves the canvas showing.
+        let bare = self.scene.screen.is_none() && self.scene.backdrop == Backdrop::Live;
         // Over a live screen the scrim takes the clicks aimed at the screen behind it; a click on
         // it closes the sheet.
         let scrim = overlay.map(|_| {
             if self.scene.backdrop == Backdrop::Live {
                 let dismiss = tx.clone();
-                let scrim = menu_scrim()
+                let scrim = menu_scrim(bare)
                     .occlude()
                     .on_mouse_down(MouseButton::Left, move |_, w, cx| {
                         dismiss.send(Click::Dismiss, w, cx)
@@ -740,11 +869,9 @@ impl Render for MenuView {
                     |s, t| s.opacity(t),
                 )
             } else {
-                menu_scrim().into_any_element()
+                menu_scrim(bare).into_any_element()
             }
         });
-        // A sheet alone over the canvas (no list behind it) leaves the canvas showing.
-        let bare = self.scene.screen.is_none() && self.scene.backdrop == Backdrop::Live;
         let root = div().size_full().relative();
         let root = if bare { root } else { root.bg(color(MENU_APP)) };
         root.on_mouse_move(

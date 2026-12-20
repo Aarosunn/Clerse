@@ -391,7 +391,7 @@ pub fn sheet_nav_row(i: Icon, label: &str, current: bool, narrow: bool) -> Div {
 
 /// The dim and the bottom-centre placement of a keys sheet (`.cm-keys-wrap`, menu.css 248-258),
 /// around the [`keys_panel`]. The caller adds the click that closes it.
-pub fn keys_sheet(panel: Div) -> Div {
+pub fn keys_sheet(panel: impl IntoElement) -> Div {
     div()
         .absolute()
         .top_0()

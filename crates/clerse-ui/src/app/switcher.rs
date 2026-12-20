@@ -6,8 +6,7 @@
 use std::rc::Rc;
 
 use clerse_theme::components as ui;
-use clerse_theme::tokens::SWITCHER_W;
-use gpui::{AnyElement, App, IntoElement, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, IntoElement, ParentElement, Styled, Window};
 
 use crate::canvas::layout::MAIN;
 use crate::canvas::scene::{Dot, Scene, TabStatus, WinId, WinKind};
@@ -23,6 +22,8 @@ pub struct Row {
     pub title: String,
     pub branches: usize,
     pub dot: Dot,
+    /// What the chat's section shows by its dot (the section's state, so "done" reads as done).
+    pub state: ui::SectionState,
     pub word: String,
     /// The selection is in this chat (its window or a branch of it).
     pub current: bool,
@@ -45,12 +46,19 @@ pub fn rows(scene: &Scene) -> Vec<Row> {
                 s if s.live() => Dot::Running,
                 _ => Dot::Idle,
             };
+            let state = scene
+                .sections
+                .iter()
+                .find(|s| Some(s.id) == w.section)
+                .and_then(|s| s.tiled.as_ref())
+                .map_or(ui::SectionState::Idle, |t| t.state);
             let row = Row {
                 win: w.id,
                 title: w.title.clone(),
                 branches: mates().count().saturating_sub(1),
                 dot,
-                word: w.status.word().to_string(),
+                state,
+                word: state_word(state).to_string(),
                 current: mates().any(|o| Some(o.id) == scene.selected),
             };
             (w.section, row)
@@ -77,40 +85,47 @@ fn branches(n: usize) -> String {
     }
 }
 
-/// The open list, under the crumb's title at screen point (x, y).
+/// A chat's state in words, as the list shows it at the right of the row (UX page `STL`).
+fn state_word(state: ui::SectionState) -> &'static str {
+    match state {
+        ui::SectionState::Working => "working",
+        ui::SectionState::Waiting => "waiting on you",
+        ui::SectionState::Done => "done",
+        ui::SectionState::Idle => "idle",
+    }
+}
+
+/// The open list: a clay panel hanging at `y` from the canvas's top edge, centred on the
+/// canvas (`x`, `w`: its left edge and width).
 pub fn list(
     rows: &[Row],
     cursor: usize,
-    (x, y): (f32, f32),
+    (x, y, w): (f32, f32, f32),
     on_pick: OnPick,
     on_dismiss: OnDismiss,
 ) -> AnyElement {
-    let items: Vec<ui::PopoverRow> = rows
+    let items = rows
         .iter()
-        .map(|r| {
-            let right = if r.word.is_empty() {
-                branches(r.branches)
-            } else {
-                format!("{} · {}", branches(r.branches), r.word)
-            };
-            ui::popover_row(r.title.clone())
-                .right(right)
-                .selected(r.current)
-                .dot(crate::chat::items::dot_state(r.dot))
+        .map(|r| ui::SwitcherRow {
+            title: r.title.clone().into(),
+            branches: branches(r.branches).into(),
+            status: r.word.clone().into(),
+            state: r.state,
+            current: r.current,
         })
         .collect();
-    let anchor = div().w(px(1.)).h(px(1.));
-    div()
+    let panel = ui::chat_switcher(items, cursor)
+        .on_pick(move |i, w, cx| on_pick(i, w, cx))
+        .on_dismiss(move |w, cx| on_dismiss(w, cx));
+    // Centred on the canvas: a box as wide as it, the panel in the middle of it.
+    gpui::div()
         .absolute()
-        .left(px(x))
-        .top(px(y))
-        .child(
-            ui::popover("chat-switcher", anchor, items, cursor)
-                .below()
-                .width(SWITCHER_W)
-                .on_pick(move |i, w, cx| on_pick(i, w, cx))
-                .on_dismiss(move |w, cx| on_dismiss(w, cx)),
-        )
+        .left(gpui::px(x))
+        .top(gpui::px(y))
+        .w(gpui::px(w))
+        .flex()
+        .justify_center()
+        .child(panel)
         .into_any_element()
 }
 

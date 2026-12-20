@@ -766,7 +766,10 @@ fn canvas_diff(banner: Option<&str>) -> Scene {
                 "pub struct PermissionSettings {\n    pub enabled: bool,\n}",
                 "pub struct PermissionSettings {\n    pub enabled: bool,\n    /// Seconds before denying.\n    pub timeout: u64,\n}",
             ),
-            banner: banner.map(Into::into),
+            banner: banner.map(|text| DiffBanner {
+                text: text.into(),
+                failed: true,
+            }),
             new_file: false,
             hunks: 1,
         };

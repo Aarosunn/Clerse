@@ -39,6 +39,7 @@ pub struct FolderTab {
     picked: bool,
     tile: bool,
     clay: bool,
+    card: bool,
     pad_left: f32,
     pad_right: Option<f32>,
     gap: f32,
@@ -56,6 +57,7 @@ pub fn folder_tab(height: f32, selected: bool) -> FolderTab {
         picked: false,
         tile: false,
         clay: false,
+        card: false,
         pad_left: 12.,
         pad_right: None,
         gap: 7.,
@@ -99,6 +101,11 @@ impl FolderTab {
         self.clay = on;
         self
     }
+    /// A View card's tab: grey, full width, over the card's top line.
+    pub fn card(mut self, on: bool) -> Self {
+        self.card = on;
+        self
+    }
     pub fn pad_left(mut self, p: f32) -> Self {
         self.pad_left = p;
         self
@@ -122,7 +129,8 @@ impl ParentElement for FolderTab {
 
 impl RenderOnce for FolderTab {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let (picked, tile, clay) = (self.picked, self.tile, self.clay);
+        let (picked, clay, card) = (self.picked, self.clay, self.card);
+        let tile = self.tile || card;
         let (selected, plain, two_sided, waiting, viewer, h) = (
             self.selected,
             self.plain,
@@ -144,6 +152,13 @@ impl RenderOnce for FolderTab {
                             outline: None,
                             outline_width: px(1.),
                         };
+                    }
+                    if card {
+                        let (w, h) = (bounds.size.width / px(k), bounds.size.height / px(k));
+                        let o = shapes::card_tab_outline(w, h);
+                        let fill = color(VIEW_CARD_TAB);
+                        shapes::paint_curves(window, bounds, &o, k, fill, None);
+                        return;
                     }
                     let mut g = TabGeom::for_height(bounds.size.height);
                     // Cover the body's border under the tab: it zooms (WINDOW_BORDER design px);

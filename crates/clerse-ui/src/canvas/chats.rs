@@ -66,14 +66,11 @@ use std::rc::Rc;
 use gpui::{AnyElement, IntoElement, div};
 
 use crate::app::switcher;
-use crate::canvas::fit::popout_start;
 use crate::canvas::scene::Rect;
+use clerse_theme::tokens::SWITCHER_TOP;
 
 /// A dismiss this soon after opening was the second click of a double click on the title.
 const DOUBLE_CLICK_MS: f64 = 400.;
-
-/// The list's left edge from the crumb popout's (the crumb's own padding, frame.rs `CRUMB_PAD`).
-const SWITCHER_INSET: f32 = 28.;
 
 impl Workbench {
     /// Live canvas only: a click on the crumb's chat title toggles the list; a double click
@@ -118,7 +115,7 @@ impl Workbench {
     }
 
     /// The open list under the crumb (an empty element while it is closed).
-    pub(crate) fn switcher_overlay(&self, c: Rect, len: f32, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn switcher_overlay(&self, c: Rect, cx: &mut Context<Self>) -> AnyElement {
         let Some(cursor) = self.switcher.filter(|_| self.on_canvas()) else {
             return div().into_any_element();
         };
@@ -127,10 +124,7 @@ impl Workbench {
         switcher::list(
             &rows,
             cursor.min(rows.len().saturating_sub(1)),
-            (
-                c.x + popout_start(c, len) + SWITCHER_INSET,
-                c.y + crate::canvas::fit::CRUMB_DEPTH,
-            ),
+            (c.x, c.y + SWITCHER_TOP, c.w),
             Rc::new(move |i, w, cx| {
                 a.update(cx, |t, cx| t.switcher_pick(i, w, cx)).ok();
             }),

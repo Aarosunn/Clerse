@@ -295,6 +295,35 @@ fn paint_outline(window: &mut Window, o: Option<Outline>, stroke: Option<Pixels>
     }
 }
 
+/// A filled square of side `size` with corners of `radius`, centred on `at` and turned by
+/// `turn` of a full circle (a div cannot turn).
+pub fn paint_square(
+    window: &mut Window,
+    at: Point<Pixels>,
+    size: f32,
+    radius: f32,
+    turn: f32,
+    fill: Hsla,
+) {
+    let (sin, cos) = (turn * std::f32::consts::TAU).sin_cos();
+    let to = |x: f32, y: f32| at + point(px(x * cos - y * sin), px(x * sin + y * cos));
+    let (h, i) = (size / 2., size / 2. - radius);
+    let mut b = PathBuilder::fill();
+    b.move_to(to(-i, -h));
+    b.line_to(to(i, -h));
+    b.curve_to(to(h, -i), to(h, -h));
+    b.line_to(to(h, i));
+    b.curve_to(to(i, h), to(h, h));
+    b.line_to(to(-i, h));
+    b.curve_to(to(-h, i), to(-h, h));
+    b.line_to(to(-h, -i));
+    b.curve_to(to(-i, -h), to(-h, -h));
+    b.close();
+    if let Ok(p) = b.build() {
+        window.paint_path(p, fill);
+    }
+}
+
 mod bumps;
 mod cost;
 mod frame;

@@ -20,6 +20,7 @@ pub type RingHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 pub fn popout_glyph(
     id: impl Into<SharedString>,
     i: Icon,
+    tip: &'static str,
     lit: bool,
     on_click: RingHandler,
 ) -> impl IntoElement {
@@ -41,7 +42,16 @@ pub fn popout_glyph(
             cx.stop_propagation();
             on_click(w, cx)
         })
-        .child(icon(i, u(14.), color(if lit { TEXT } else { BTW_NOTE })))
+        .group("popout-glyph")
+        .tooltip(text_tip(tip))
+        .child(
+            icon(
+                i,
+                u(if i == Icon::History { 15. } else { 14. }),
+                color(if lit { TEXT } else { BTW_NOTE }),
+            )
+            .group_hover("popout-glyph", |s| s.text_color(color(TEXT))),
+        )
 }
 
 /// A text button in a popout: `primary` = brick ("Pin to View"), else the plain grey one;
@@ -60,21 +70,56 @@ pub fn popout_button(
         (false, true) => (BTW_BUTTON, HISTORY_DELETE),
         _ => (BTW_BUTTON, TEXT),
     };
-    text(12.5, fg)
+    let over = match primary {
+        true => SEND_HOVER,
+        false => BTW_BUTTON_HOVER,
+    };
+    text(TYPE_LABEL, fg)
         .id(ElementId::Name(id))
         .debug_selector(move || sel.to_string())
-        .font_weight(WEIGHT_SEMIBOLD)
-        .px(u(10.))
-        .py(u(4.))
-        .rounded(u(7.))
+        .px(u(11.))
+        .py(u(5.))
+        .rounded(u(6.))
         .bg(color(bg))
         .cursor_pointer()
-        .hover(|st| st.opacity(0.9))
+        .hover(move |st| st.bg(color(over)))
         .on_click(move |_: &ClickEvent, w, cx| {
             cx.stop_propagation();
             on_click(w, cx)
         })
         .child(label.into())
+}
+
+/// The btw answer's loader (`.cside-eye`): the mark's eye alone, a cream square turning.
+pub fn btw_loader() -> Div {
+    let turning = |t: f32| {
+        canvas(
+            |_, _, _| (),
+            move |b: Bounds<gpui::Pixels>, (), window: &mut Window, _| {
+                let k = f32::from(window.rem_size()) / 16.;
+                shapes::paint_square(
+                    window,
+                    b.center(),
+                    BTW_EYE * k,
+                    BTW_EYE_RADIUS * k,
+                    t,
+                    color(CREAM),
+                );
+            },
+        )
+        .size_full()
+    };
+    div()
+        .mt(u(6.))
+        .mb(u(4.))
+        .size(u(BTW_EYE))
+        .flex_none()
+        .child(motion::pulse(
+            div().size_full(),
+            "btw-eye",
+            BTW_EYE_MS,
+            move |slot, t| slot.child(turning(motion::ease_eye(t))),
+        ))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -182,7 +227,7 @@ pub fn fan_button_live(p: f32, closing: bool) -> Option<bool> {
 
 /// A round fan button, `scale` of its full size (the fly-out starts at .3), centred in a box of
 /// its full size. `live`: it takes clicks (a closing fan's buttons don't).
-pub fn round_button(b: RoundButton, scale: f32, live: bool) -> gpui::Stateful<Div> {
+pub fn round_button(b: RoundButton, scale: f32, live: bool, k: f32) -> gpui::Stateful<Div> {
     let s = FAN_BUTTON * scale;
     let badge = b.badge.map(|(count, hot)| {
         mono(9.5, if hot { CREAM } else { RADIAL_BADGE_TEXT })
@@ -219,8 +264,8 @@ pub fn round_button(b: RoundButton, scale: f32, live: bool) -> gpui::Stateful<Di
         .bg(color(fill))
         .shadow(vec![gpui::BoxShadow {
             color: color_a(FAN_BUTTON_SHADOW_A),
-            offset: point(px(0.), px(8.)),
-            blur_radius: px(16.),
+            offset: point(px(0.), px(8. * k)),
+            blur_radius: px(16. * k),
             spread_radius: px(0.),
         }])
         .flex()
@@ -252,6 +297,7 @@ pub fn arc_fan(
     edge_line: u32,
     closing: bool,
     key: impl Into<ElementId>,
+    k: f32,
 ) -> AnyElement {
     let n = buttons.len();
     let total = fan_duration_ms(n, closing);
@@ -275,7 +321,7 @@ pub fn arc_fan(
                         let scale = 0.3 + 0.7 * p;
                         let half = FAN_BUTTON * scale / 2.;
                         Some(
-                            round_button(b.clone(), scale, live)
+                            round_button(b.clone(), scale, live, k)
                                 .absolute()
                                 .left(u(c.x * p - half))
                                 .top(u(c.y * p - half))

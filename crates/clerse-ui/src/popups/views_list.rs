@@ -12,11 +12,13 @@ use std::rc::Rc;
 
 use clerse_protocol::{ViewId, ViewState};
 use clerse_theme::components as ui;
-use clerse_theme::tokens::{LEFT_POPUP_CLOSE_MS, LEFT_POPUP_OVERLAP, LEFT_POPUP_W};
-use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div, px};
+use clerse_theme::motion::FLASH_MS;
+use clerse_theme::tokens::{LEFT_POPUP_OVERLAP, LEFT_POPUP_PAD, LEFT_POPUP_W, u};
+use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div};
 
-use crate::app::workbench::Workbench;
-use crate::canvas::scene::{WinId, WinKind};
+use crate::app::workbench::{FlashAt, Workbench};
+use crate::canvas::scene::{Rect, WinId, WinKind};
+use crate::popups::after_close;
 use crate::viewer::{self, CollectionRow};
 
 /// The Views list as drawn: from which window, and whether it is on its way out.
@@ -125,21 +127,14 @@ impl Workbench {
             }
             (None, Some(s)) if !s.closing => {
                 self.views.shown = Some(Shown { closing: true, ..s });
-                let wait = clerse_theme::motion::dur(LEFT_POPUP_CLOSE_MS);
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(wait).await;
-                    this.update(cx, |t, cx| {
-                        if t.views
-                            .shown
-                            .is_some_and(|n| n.serial == s.serial && n.closing)
-                        {
-                            t.views.shown = None;
-                            cx.notify();
-                        }
-                    })
-                    .ok();
-                })
-                .detach();
+                after_close(cx, move |t| {
+                    if t.views
+                        .shown
+                        .is_some_and(|n| n.serial == s.serial && n.closing)
+                    {
+                        t.views.shown = None;
+                    }
+                });
             }
             _ => {}
         }
@@ -195,14 +190,20 @@ impl Workbench {
         }
     }
 
-    /// The popup beside the chat it hangs from, drawn while open and while closing.
-    pub(crate) fn collection_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// The popup beside the chat it hangs from (inside it in full screen), drawn while open and
+    /// while closing, in world units (the caller zooms and pans it).
+    pub(crate) fn collection_items(
+        &self,
+        rects: &[(WinId, Rect)],
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let Some(s) = self.views.shown else {
-            return div().into_any_element();
+            return vec![];
         };
-        let Some(chat) = self.screen_rect(s.win) else {
-            return div().into_any_element();
+        let Some((_, r)) = rects.iter().find(|(w, _)| *w == s.win) else {
+            return vec![];
         };
+        let chat = gpui::Bounds::new(gpui::point(r.x, r.y), gpui::size(r.w, r.h));
         let (rows, branch) = self.views_rows(s.win);
         let ids: Vec<ViewId> = rows.iter().map(|r| r.view).collect();
         let rows = rows
@@ -228,20 +229,40 @@ impl Workbench {
             }),
         );
         let (top, max_h) = ui::left_popup_place(chat);
-        let o = ui::left_popup_origin(ui::left_popup_rect(chat, top, 0.));
-        div()
-            .debug_selector(|| "views-panel".into())
-            .absolute()
-            .left(px(o.x))
-            .top(px(o.y))
-            .child(ui::left_popup(
-                ("views-list", s.serial),
-                s.closing,
-                false,
-                Some(max_h),
-                body,
-            ))
-            .into_any_element()
+        let reveal = ("views-list", s.serial);
+        let shell = if self.scene.expanded.is_some_and(|e| e.win == s.win) {
+            div()
+                .absolute()
+                .left(u(r.x + ui::LEFT_POPUP_INSIDE_INSET))
+                .top(u(top))
+                .child(ui::left_popup_inside(
+                    reveal,
+                    s.closing,
+                    false,
+                    Some(max_h),
+                    LEFT_POPUP_PAD,
+                    body,
+                ))
+        } else {
+            let o = ui::left_popup_origin(ui::left_popup_rect(chat, top, 0.));
+            div()
+                .absolute()
+                .left(u(o.x))
+                .top(u(o.y))
+                .child(ui::left_popup(
+                    reveal,
+                    s.closing,
+                    false,
+                    Some(max_h),
+                    LEFT_POPUP_PAD,
+                    body,
+                ))
+        };
+        vec![
+            shell
+                .debug_selector(|| "views-panel".into())
+                .into_any_element(),
+        ]
     }
 
     /// The list's x: close whichever left popup is open.
@@ -264,7 +285,7 @@ impl Workbench {
         l.send_all(calls);
         l.ui.view_sel = Some(v);
         l.dirty = true;
-        cx.notify();
+        self.flash_window(FlashAt::Window(viewer::view_win(v)), FLASH_MS, cx);
     }
 }
 

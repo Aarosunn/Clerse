@@ -308,7 +308,7 @@ pub fn full_composer(
         .cue(v.cue.as_ref().map(|s| SharedString::from(s.clone())))
         .on_hit(move |h, w, cx| hit(h, w, cx));
     if let Some(s) = &v.suggest {
-        let (list, at) = suggest_list(s, composer_w, on_hit);
+        let (list, at) = suggest_list(s, v.suggest_closing, composer_w, on_hit);
         c = c.suggest(list, at);
     }
     // The panel names the model the box shows (a pick changes it before the next turn).
@@ -339,11 +339,20 @@ pub fn full_composer(
 /// left; a picked row reports `ComposerHit::Suggest`.
 fn suggest_list(
     s: &SuggestView,
+    closing: bool,
     composer_w: f32,
     on_hit: ui::HitHandler,
 ) -> (AnyElement, gpui::Point<f32>) {
     let at_zero = gpui::Bounds::new(gpui::point(0., 0.), gpui::size(composer_w, 0.));
-    let key = gpui::ElementId::NamedInteger("composer-suggest".into(), s.opened);
+    let key = gpui::ElementId::NamedInteger(
+        if closing {
+            "composer-suggest-out"
+        } else {
+            "composer-suggest"
+        }
+        .into(),
+        s.opened,
+    );
     match &s.body {
         SuggestBody::Rows {
             rows,
@@ -360,12 +369,15 @@ fn suggest_list(
             );
             let pick: ui::PickHandler =
                 Rc::new(move |i, w, cx| on_hit(ComposerHit::Suggest(i), w, cx));
-            let list = ui::suggest_list(g, rows, *cursor, *scroll, false, key, pick);
+            let list = ui::suggest_list(g, rows, *cursor, *scroll, closing, key, pick);
             (list, g.origin())
         }
         SuggestBody::Message(text) => {
             let g = ui::suggest_message_geom(at_zero, text);
-            (ui::suggest_message(g, text.clone(), false, key), g.origin())
+            (
+                ui::suggest_message(g, text.clone(), closing, key),
+                g.origin(),
+            )
         }
     }
 }
