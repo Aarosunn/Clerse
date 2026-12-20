@@ -60,6 +60,16 @@ fn the_crumb_title_opens_the_chat_switcher(cx: &mut TestAppContext) {
         Some(0),
         "on the current chat"
     );
+    // The list hangs centred over the canvas.
+    let list = cx.debug_bounds("chat-switcher").unwrap();
+    let view = cx.update(|w, _| w.viewport_size());
+    let c = crate::canvas::fit::canvas_rect(view.width.into(), view.height.into());
+    let mid = px(c.x + c.w / 2.);
+    assert!(
+        (list.center().x - mid).abs() < px(2.),
+        "the list is centred on {:?}, the canvas on {mid:?}",
+        list.center().x
+    );
     let rows = wb.read_with(cx, |t, _| crate::app::switcher::rows(&t.scene));
     assert_eq!(rows.len(), 2, "{rows:?}");
     cx.simulate_keystrokes("down");

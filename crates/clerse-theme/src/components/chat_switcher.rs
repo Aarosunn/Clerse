@@ -105,6 +105,7 @@ impl RenderOnce for ChatSwitcher {
         });
         let panel = div()
             .id("chat-switcher")
+            .debug_selector(|| "chat-switcher".to_string())
             .occlude()
             .min_w(u(SWITCHER_MIN_W))
             .p(u(6.))
@@ -148,8 +149,9 @@ impl RenderOnce for ChatSwitcher {
             .with_priority(1)
             .into_any_element()
         });
-        div()
-            .children(backdrop)
-            .child(deferred(anchored().child(panel)).with_priority(2))
+        div().children(backdrop).child(
+            // In the flow, not `anchored`: the caller centres it by its own width.
+            deferred(panel).with_priority(2),
+        )
     }
 }
