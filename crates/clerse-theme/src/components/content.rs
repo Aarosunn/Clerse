@@ -24,6 +24,7 @@ pub struct Prose {
     pad_right: bool,
     truncate: bool,
     parts: Vec<Part>,
+    trail: Option<Trail>,
 }
 
 /// One styled run of a [`Prose`].
@@ -61,6 +62,7 @@ pub fn prose(size: f32) -> Prose {
         pad_right: true,
         truncate: false,
         parts: vec![],
+        trail: None,
     }
 }
 
@@ -129,10 +131,16 @@ impl Prose {
         self.truncate = true;
         self
     }
+    /// An element after the last word (see [`Trail`]): on the last line when it fits there,
+    /// else at the start of a line of its own.
+    pub fn trail(mut self, t: Option<Trail>) -> Self {
+        self.trail = t;
+        self
+    }
 }
 
 impl RenderOnce for Prose {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let mut whole = String::new();
         let mut runs = vec![];
         for part in &self.parts {
@@ -175,14 +183,39 @@ impl RenderOnce for Prose {
                 }),
             });
         }
-        let runs = match self.fade {
+        let mut runs = match self.fade {
             Some(f) => fade_runs(&whole, runs, f),
             None => runs,
         };
         let end = whole.len();
+        // A trail's room: invisible mono characters after the text (see `trail::placeholder`).
+        let trail = self.trail.filter(|_| !self.truncate).map(|t| {
+            let keep = placeholder(t.w, self.size);
+            runs.push(TextRun {
+                len: keep.len(),
+                font: gpui::font(mono_font()),
+                color: gpui::transparent_black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            });
+            whole.push_str(&keep);
+            t.el
+        });
         let styled = StyledText::new(whole).with_runs(runs);
         let layout = styled.layout().clone();
         let size = self.size;
+        let trail = trail.map(|el| TrailAt {
+            layout: layout.clone(),
+            at: end,
+            first: gpui::px(size * MONO_ADVANCE * f32::from(window.rem_size()) / 16.),
+            child: div()
+                .h(u(size * self.line))
+                .flex()
+                .items_center()
+                .child(el)
+                .into_any_element(),
+        });
         // The caret is painted after the text has been laid out, at the end of its last line.
         let caret = self.caret.then(|| {
             gpui::canvas(
@@ -217,7 +250,7 @@ impl RenderOnce for Prose {
         } else {
             d
         };
-        d.child(styled).children(caret)
+        d.child(styled).children(caret).children(trail)
     }
 }
 
