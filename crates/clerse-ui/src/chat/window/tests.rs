@@ -171,6 +171,50 @@ fn a_new_permission_card_refollows() {
     assert!(!t.follow_tail, "no new card");
 }
 
+/// Review 5: a reply that runs a tool between two pieces of text is one turn streaming
+/// throughout; the text after the tool does not re-follow a user who scrolled up.
+#[test]
+fn text_after_a_tool_does_not_refollow() {
+    let thread = |items| Body::Thread {
+        items,
+        composer: Composer::Compact {
+            placeholder: String::new(),
+        },
+    };
+    let said = || Item::Assistant {
+        blocks: vec![],
+        attachments: vec![],
+        streaming: true,
+    };
+    let base = crate::fixtures::load("canvas-1").unwrap().windows[0].clone();
+    let win = |items| Win {
+        body: thread(items),
+        ..base.clone()
+    };
+    let mut t = ThreadWindow::new(win(vec![]), Default::default(), Rc::new(|_, _, _| {}));
+    let apply = |t: &mut ThreadWindow, items| {
+        let w = win(items);
+        let v = WinView {
+            win: &w,
+            anchored: vec![],
+            stack_back: vec![],
+            closed: vec![],
+            expanded: None,
+            tile: false,
+            staged: false,
+        };
+        t.apply(v, false, None);
+    };
+    let you = Item::user(vec![]);
+    apply(&mut t, vec![you.clone(), said()]);
+    assert!(t.follow_tail, "the turn started");
+    t.follow_tail = false;
+    // A tool runs after the first words, then more words come.
+    apply(&mut t, vec![you.clone(), said(), Item::ToolsFolded(1)]);
+    apply(&mut t, vec![you, said(), Item::ToolsFolded(1), said()]);
+    assert!(!t.follow_tail, "the user scrolled up mid-turn: stay there");
+}
+
 #[test]
 fn the_message_buttons_outlast_the_pointer_until_their_timer_runs_out() {
     let mut h = HoverHold::default();
