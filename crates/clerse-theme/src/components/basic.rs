@@ -2,9 +2,10 @@
 
 use super::*;
 use crate::icons::{Icon, icon};
+use crate::motion;
 use gpui::{
-    AnyElement, App, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
-    Styled, Window, div, relative,
+    AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    SharedString, Styled, Window, div, relative,
 };
 
 /// A keycap: 18 x 18 minimum, hairline outline, Geist Mono. `on_warm` is for keys inside the
@@ -297,4 +298,81 @@ pub fn drop_overlay() -> Div {
 /// Anything that can sit in a row: lets callers pass `AnyElement`s without ceremony.
 pub fn any(e: impl IntoElement) -> AnyElement {
     e.into_any_element()
+}
+
+/// A pill whose word changes slides the new one up into place (UX page `pillSwap`). The first
+/// draw is still: only a change plays, every time.
+#[derive(IntoElement)]
+pub struct Swap {
+    key: ElementId,
+    value: SharedString,
+    child: Div,
+    ms: u64,
+}
+
+pub fn swap(
+    key: impl Into<ElementId>,
+    value: impl Into<SharedString>,
+    ms: u64,
+    child: Div,
+) -> Swap {
+    Swap {
+        key: key.into(),
+        value: value.into(),
+        child,
+        ms,
+    }
+}
+
+/// The value last drawn and how many times it has changed.
+#[derive(Default)]
+struct Swaps {
+    value: SharedString,
+    count: usize,
+}
+
+impl Swaps {
+    /// Draw `value`; the number of the swap to play (0: none yet).
+    fn see(&mut self, value: &SharedString) -> usize {
+        if self.value != *value {
+            self.value = value.clone();
+            self.count += 1;
+        }
+        self.count
+    }
+}
+
+impl RenderOnce for Swap {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let value = self.value.clone();
+        let state = window.use_keyed_state(self.key.clone(), cx, |_, _| Swaps { value, count: 0 });
+        let count = state.update(cx, |s, _| s.see(&self.value));
+        if count == 0 {
+            return self.child.into_any_element();
+        }
+        motion::animate_eased(
+            self.child.relative(),
+            (self.key, count.to_string()),
+            motion::dur(self.ms),
+            motion::ease_lift,
+            |d, t| d.top(u(motion::SWAP_RISE * (1. - t))).opacity(t),
+        )
+    }
+}
+
+#[cfg(test)]
+mod swap_tests {
+    use super::*;
+
+    #[test]
+    fn a_swap_plays_on_each_change_and_not_on_the_first_draw() {
+        let mut s = Swaps {
+            value: "ask".into(),
+            count: 0,
+        };
+        assert_eq!(s.see(&"ask".into()), 0);
+        assert_eq!(s.see(&"plan".into()), 1);
+        assert_eq!(s.see(&"plan".into()), 1);
+        assert_eq!(s.see(&"ask".into()), 2);
+    }
 }

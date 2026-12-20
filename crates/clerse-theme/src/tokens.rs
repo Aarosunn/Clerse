@@ -453,6 +453,13 @@ pub fn mono_font() -> gpui::SharedString {
 pub const WIN_CLOSE_SLOT: f32 = 26.;
 /// The crumb's chat-switcher caret (design px).
 pub const CRUMB_CARET: f32 = 12.;
+/// The caret's button, and its ground under the pointer or while the chat list is open
+/// (`.pcrumb .car`); the title under the pointer (`.pcrumb .tt:hover`).
+pub const CRUMB_CARET_BOX: f32 = 18.;
+pub const CRUMB_CARET_RADIUS: f32 = 6.;
+pub const CRUMB_CARET_BG: u32 = 0x3D302B;
+pub const CRUMB_CARET_LIT: u32 = 0xECEBE7;
+pub const CRUMB_TITLE_HOVER: u32 = 0xFFFFFF;
 /// Width of the crumb's chat switcher list.
 pub const SWITCHER_W: f32 = 340.;
 
@@ -990,6 +997,11 @@ pub const SCROLL_INSET: f32 = 8.;
 pub const SCROLL_THUMB_MIN: f32 = 24.;
 pub const SCROLL_TRACK_MIN: f32 = 20.;
 pub const SCROLL_PAGE_FRAC: f32 = 0.9;
+/// The thumb inside a popup's or panel's list while it scrolls (`.play ::-webkit-scrollbar`):
+/// 5 px of a 9 px bar, 2 px in.
+pub const LIST_THUMB_W: f32 = 5.;
+pub const LIST_THUMB_INSET: f32 = 2.;
+pub const LIST_THUMB_A: u32 = 0xECEBE742;
 
 #[cfg(test)]
 mod tests {

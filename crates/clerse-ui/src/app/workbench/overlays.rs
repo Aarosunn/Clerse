@@ -50,6 +50,20 @@ impl Workbench {
             window.request_animation_frame();
         }
         let rects = shown.rects;
+        // Sections, Views windows and lines fade into and out of the focus stage.
+        let (now, stage) = (
+            self.now_ms(),
+            if self.scene.focus {
+                clerse_theme::tokens::STAGE_OPACITY
+            } else {
+                1.
+            },
+        );
+        let fade = motion::dur(motion::STAGE_FADE_MS);
+        self.stage_fade.head_for(stage, now, fade, motion::ease_css);
+        if self.stage_fade.running(now) {
+            window.request_animation_frame();
+        }
         let on_section: crate::canvas::paint::SectionPress = {
             let this = cx.entity().downgrade();
             Rc::new(move |id, hit, e, w, cx| {
@@ -71,6 +85,7 @@ impl Workbench {
                 frames: &shown.frames,
                 screen: c,
                 stream: self.stream.lit(now),
+                stage: self.stage_fade.value(self.now_ms()),
                 on_section,
                 views,
             },
@@ -179,7 +194,7 @@ impl Workbench {
                         f
                     })
                 },
-                self.switcher_handler(cx),
+                (self.switcher_handler(cx), self.switcher.is_some()),
             ))
             .overlay(self.switcher_overlay(c, pop.crumb_len, cx))
             .overlay(self.collection_overlay(cx))

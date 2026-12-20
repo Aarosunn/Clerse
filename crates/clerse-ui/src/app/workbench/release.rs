@@ -10,7 +10,9 @@ use super::*;
 impl Workbench {
     /// Capture phase (windows stop the bubbling release): pans, version drags and holds end.
     pub(super) fn left_released(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        self.drag = None;
+        if self.drag.take().is_some() && self.grabbed {
+            cx.notify();
+        }
         self.version_released(at, cx);
         // A hold the canvas left (the Hub opened mid-drag) ends unsaved.
         if !self.on_canvas() {
@@ -50,7 +52,10 @@ pub(super) fn outside(cx: &mut Context<Workbench>) -> impl IntoElement + use<> {
                         t.left_dropped();
                         cx.notify();
                     }
-                    MouseButton::Middle => t.mid_drag = None,
+                    MouseButton::Middle => {
+                        t.mid_drag = None;
+                        cx.notify();
+                    }
                     _ => {}
                 })
                 .ok();
