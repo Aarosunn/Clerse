@@ -736,20 +736,28 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
     // ponytail: lit dots under a window are painted and then covered; reuse `holes` if a profile
     // ever shows them.
     let stream = (!stream.is_empty()).then(|| {
-        paint_canvas(
-            |_, _, _| {},
-            move |b, _, w, _| {
-                let origin = point(
-                    px(pan.x + GRID_PHASE.0 * zoom),
-                    px(pan.y + GRID_PHASE.1 * zoom),
-                );
-                paint_stream(w, b.origin + origin, zoom, &stream);
-            },
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .debug_selector(|| "dot-stream".into())
+            .child(
+                paint_canvas(
+                    |_, _, _| {},
+                    move |b, _, w, _| {
+                        let origin = point(
+                            px(pan.x + GRID_PHASE.0 * zoom),
+                            px(pan.y + GRID_PHASE.1 * zoom),
+                        );
+                        paint_stream(w, b.origin + origin, zoom, &stream);
+                    },
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
     });
     let world = div()
         .absolute()

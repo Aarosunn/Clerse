@@ -181,7 +181,9 @@ fn a_derived_chats_title_drags_its_section_and_saves_it(cx: &mut TestAppContext)
     drag(cx, grab, point(px(40.), px(30.)));
     let saved = stored(&sent(&wb, cx));
     assert_eq!(saved.len(), 1, "one save");
-    let moved = (saved[0].iter()).find(|s| s.root == 3).expect("chat 2 saved");
+    let moved = (saved[0].iter())
+        .find(|s| s.root == 3)
+        .expect("chat 2 saved");
     assert_eq!(
         (moved.x, moved.y),
         (f64::from(second.x) + 100., f64::from(second.y) + 75.),

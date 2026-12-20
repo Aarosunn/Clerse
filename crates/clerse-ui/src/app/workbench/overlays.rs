@@ -35,10 +35,11 @@ impl Workbench {
         self.save_camera_later(cx);
         // The dot stream advances once per frame and asks for the next frame only while a dot is
         // lit or its nozzle is still catching up: at rest it costs nothing.
-        let now = self.now_ms() / 1e3;
-        if self.stream.step(now) {
+        let seconds = self.now_ms() / 1e3;
+        if self.stream.step(seconds) {
             window.request_animation_frame();
         }
+        let lit = self.stream.lit(seconds);
         // Sections whose tiles move by themselves are drawn where their glide is now.
         let shown = self.motion.show(
             &self.scene,
@@ -84,7 +85,7 @@ impl Workbench {
                 look: &shown.look,
                 frames: &shown.frames,
                 screen: c,
-                stream: self.stream.lit(now),
+                stream: lit,
                 stage: self.stage_fade.value(self.now_ms()),
                 on_section,
                 views,
