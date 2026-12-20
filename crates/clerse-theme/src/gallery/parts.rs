@@ -388,7 +388,7 @@ fn mode_pills_demo() -> Div {
         .child(pill("bypass", PillTone::ApprovalsOff))
 }
 
-/// The description row in its states, and the field with its bar (a stand-in for the editor).
+/// The description row, and the field with its bar (a stand-in for the editor).
 fn about_demo() -> impl IntoElement {
     let field = div()
         .h(u(about_field_min_h()))
@@ -398,17 +398,8 @@ fn about_demo() -> impl IntoElement {
     div()
         .flex()
         .flex_col()
-        .child(about_row("Add a description", true, None))
-        .child(about_row(
-            "Why the tape replay drops lines",
-            false,
-            Some("by Claude"),
-        ))
-        .child(about_row(
-            "Make the timeout configurable",
-            false,
-            Some("Claude will rewrite"),
-        ))
+        .child(about_row("Why the tape replay drops lines"))
+        .child(about_row("Make the timeout configurable"))
         .child(about_form(
             field.into_any_element(),
             "Enter saves, Shift+Enter newline, Esc cancels",

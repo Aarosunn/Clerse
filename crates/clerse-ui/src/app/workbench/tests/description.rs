@@ -1,4 +1,5 @@
-//! A chat's description row: click it, write, and what reaches the daemon.
+//! A chat's description row: click it, write, and what reaches the daemon. The row shows only once
+//! the chat has a description (the page draws no "Add a description" line, owner 2026-12-20).
 
 use super::*;
 use clerse_protocol::{Author, ChatDescribed, ErrorCode, RpcError};
@@ -22,6 +23,12 @@ fn described(text: &str, by: Author) -> Event {
     Event::NodeUpdated { node: n }
 }
 
+/// The chat's description is now `text`, the owner's: the row shows it.
+fn describe(wb: &Entity<Workbench>, cx: &mut VisualTestContext, text: &str) {
+    turn_ends(wb, cx, described(text, Author::Owner));
+    sent(wb, cx);
+}
+
 /// A live canvas in an active window (the field's blur only runs in one).
 fn open_about(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_live(cx);
@@ -33,16 +40,16 @@ fn editing(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
     wb.read_with(cx, |t, _| t.about_edit.is_some())
 }
 
-/// The shown row: its text and its note (None: not drawn).
-fn row(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (String, Option<&'static str>) {
+/// The shown row's text (None: no row).
+fn row(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<String> {
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     wb.read_with(cx, |t, _| {
         let a = t.scene.windows[0]
             .about
             .clone()
-            .expect("a chat with messages has the row");
-        (a.label().to_owned(), a.note())
+            .expect("a chat with messages has a description");
+        a.shown().map(str::to_owned)
     })
 }
 
@@ -64,19 +71,22 @@ fn answered(
 fn the_row_opens_a_field_that_enter_saves_and_esc_cancels(cx: &mut TestAppContext) {
     let (wb, cx) = open_about(cx);
     sent(&wb, cx);
-    assert_eq!(row(&wb, cx), ("Add a description".into(), None));
+    assert_eq!(row(&wb, cx), None, "no description: no row");
+    assert!(cx.debug_bounds("about-text").is_none());
+    describe(&wb, cx, "Daemon");
+    assert_eq!(row(&wb, cx), Some("Daemon".into()));
     click_on(cx, "about-text");
     assert!(editing(&wb, cx), "a click opens the field");
     assert!(cx.debug_bounds("about-form").is_some());
     // Esc cancels; what was typed is dropped.
     // Letters the canvas binds (i, e) are text here.
-    cx.simulate_input("Not this");
+    cx.simulate_input(" not this");
     cx.simulate_keystrokes("escape");
     assert!(!editing(&wb, cx));
     assert!(sent(&wb, cx).is_empty());
     // Enter saves the owner's text, trimmed.
     click_on(cx, "about-text");
-    cx.simulate_input(" Daemon notes ");
+    cx.simulate_input(" notes ");
     cx.simulate_keystrokes("enter");
     assert!(!editing(&wb, cx));
     assert_eq!(sent(&wb, cx), vec![update("Daemon notes")]);
@@ -85,9 +95,8 @@ fn the_row_opens_a_field_that_enter_saves_and_esc_cancels(cx: &mut TestAppContex
 #[gpui::test]
 fn shift_enter_is_a_newline_and_leaving_the_field_saves(cx: &mut TestAppContext) {
     let (wb, cx) = open_about(cx);
-    sent(&wb, cx);
+    describe(&wb, cx, "one");
     click_on(cx, "about-text");
-    cx.simulate_input("one");
     cx.simulate_keystrokes("shift-enter");
     cx.simulate_input("two");
     assert!(editing(&wb, cx), "Shift+Enter does not save");
@@ -102,7 +111,7 @@ fn shift_enter_is_a_newline_and_leaving_the_field_saves(cx: &mut TestAppContext)
 #[gpui::test]
 fn the_field_holds_200_characters_and_unchanged_text_sends_nothing(cx: &mut TestAppContext) {
     let (wb, cx) = open_about(cx);
-    sent(&wb, cx);
+    describe(&wb, cx, "a");
     click_on(cx, "about-text");
     cx.simulate_input(&"a".repeat(230));
     cx.simulate_keystrokes("enter");
@@ -117,6 +126,7 @@ fn the_field_holds_200_characters_and_unchanged_text_sends_nothing(cx: &mut Test
 #[gpui::test]
 fn enter_on_the_focused_row_opens_the_field(cx: &mut TestAppContext) {
     let (wb, cx) = open_about(cx);
+    describe(&wb, cx, "Daemon notes");
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     let focus = wb.read_with(cx, |t, cx| {
@@ -130,9 +140,9 @@ fn enter_on_the_focused_row_opens_the_field(cx: &mut TestAppContext) {
 #[gpui::test]
 fn let_claude_write_it_asks_and_waits_for_the_answer(cx: &mut TestAppContext) {
     let (wb, cx) = open_about(cx);
-    sent(&wb, cx);
+    describe(&wb, cx, "Old");
     click_on(cx, "about-text");
-    cx.simulate_input("typed, then handed over");
+    cx.simulate_input(", typed, then handed over");
     click_on(cx, "about-hand");
     assert!(!editing(&wb, cx));
     assert_eq!(
@@ -140,11 +150,8 @@ fn let_claude_write_it_asks_and_waits_for_the_answer(cx: &mut TestAppContext) {
         vec![Call::ChatDescribe { node_id: 1 }],
         "the typed text is not saved: Claude is asked"
     );
-    assert_eq!(
-        row(&wb, cx),
-        ("Add a description".into(), Some("Claude will rewrite"))
-    );
-    assert!(cx.debug_bounds("about-note").is_some());
+    // The old text stays while Claude writes, with no note (the page shows none).
+    assert_eq!(row(&wb, cx), Some("Old".into()));
     // Nothing is optimistic: the answer ends the wait, the node event brings the text.
     turn_ends(
         &wb,
@@ -158,10 +165,7 @@ fn let_claude_write_it_asks_and_waits_for_the_answer(cx: &mut TestAppContext) {
             description: "Why the replay drops lines".into()
         })),
     );
-    assert_eq!(
-        row(&wb, cx),
-        ("Why the replay drops lines".into(), Some("by Claude"))
-    );
+    assert_eq!(row(&wb, cx), Some("Why the replay drops lines".into()));
 }
 
 #[gpui::test]
@@ -176,7 +180,7 @@ fn a_busy_answer_keeps_the_owners_text(cx: &mut TestAppContext) {
         cx,
         Err(RpcError::new(ErrorCode::Busy, "edited meanwhile")),
     );
-    assert_eq!(row(&wb, cx), ("mine".into(), None));
+    assert_eq!(row(&wb, cx), Some("mine".into()));
     let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
     assert!(status.contains("kept"), "{status}");
 }
@@ -184,28 +188,29 @@ fn a_busy_answer_keeps_the_owners_text(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_daemon_event_in_insert_mode_leaves_the_field_open_and_focused(cx: &mut TestAppContext) {
     let (wb, cx) = open_about(cx);
+    describe(&wb, cx, "it is");
     // Enter: the composer has the keys (insert mode), then the row is clicked.
     cx.simulate_keystrokes("enter");
     sent(&wb, cx);
     click_on(cx, "about-text");
-    cx.simulate_input("half");
+    cx.simulate_input(" half");
     // Any event re-runs the model's focus rule; the open field keeps the keys.
-    turn_ends(&wb, cx, described("", Author::Owner));
+    turn_ends(&wb, cx, described("it is", Author::Owner));
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     assert!(editing(&wb, cx), "the field stays open");
     assert!(sent(&wb, cx).is_empty(), "nothing is saved half-typed");
     cx.simulate_input(" typed");
     cx.simulate_keystrokes("enter");
-    assert_eq!(sent(&wb, cx), vec![update("half typed")]);
+    assert_eq!(sent(&wb, cx), vec![update("it is half typed")]);
 }
 
 #[gpui::test]
 fn a_press_inside_a_window_but_outside_the_field_saves_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_about(cx);
-    sent(&wb, cx);
+    describe(&wb, cx, "it is");
     click_on(cx, "about-text");
-    cx.simulate_input("mine");
+    cx.simulate_input(" mine");
     // The chat's messages: the window takes the press, the field still loses it.
     let field = wb.read_with(cx, |t, cx| {
         t.about_edit.as_ref().unwrap().editor.read(cx).bounds
@@ -219,14 +224,15 @@ fn a_press_inside_a_window_but_outside_the_field_saves_it(cx: &mut TestAppContex
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     assert!(!editing(&wb, cx));
-    assert_eq!(sent(&wb, cx), vec![update("mine")]);
+    assert_eq!(sent(&wb, cx), vec![update("it is mine")]);
 }
 
 #[gpui::test]
 fn shift_press_in_the_field_selects_and_does_not_pan(cx: &mut TestAppContext) {
     let (wb, cx) = open_about(cx);
+    describe(&wb, cx, "some");
     click_on(cx, "about-text");
-    cx.simulate_input("some words");
+    cx.simulate_input(" words");
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     let field = wb.read_with(cx, |t, cx| {
@@ -252,15 +258,21 @@ fn a_description_with_newlines_shows_on_one_line(cx: &mut TestAppContext) {
         cx.run_until_parked();
         cx.debug_bounds("about-text").expect("the row").size.height
     };
-    let empty = one_line(cx);
+    describe(&wb, cx, "one");
+    let single = one_line(cx);
     turn_ends(&wb, cx, described("one\ntwo\nthree", Author::Owner));
-    assert_eq!(row(&wb, cx).0, "one\ntwo\nthree", "the stored text is kept");
-    assert_eq!(one_line(cx), empty, "drawn on one line");
+    assert_eq!(
+        row(&wb, cx).as_deref(),
+        Some("one\ntwo\nthree"),
+        "the stored text is kept"
+    );
+    assert_eq!(one_line(cx), single, "drawn on one line");
 }
 
 #[gpui::test]
 fn a_tall_field_stops_growing_and_scrolls(cx: &mut TestAppContext) {
     let (wb, cx) = open_about(cx);
+    describe(&wb, cx, "first");
     click_on(cx, "about-text");
     let lines = |cx: &mut VisualTestContext, n: usize| {
         for _ in 0..n {
