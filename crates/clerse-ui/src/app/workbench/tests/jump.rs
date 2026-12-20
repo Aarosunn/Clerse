@@ -82,10 +82,7 @@ fn the_branch_point_chip_selects_and_flashes_the_message_the_branch_forks(cx: &m
         "a chat forks nothing"
     );
     let tip = wb.read_with(cx, |t, cx| t.windows[&5].read(cx).branch_from.clone());
-    assert_eq!(
-        tip.as_deref(),
-        Some("from turn 1 in Make the timeout configurable")
-    );
+    assert_eq!(tip.as_deref(), Some("Show the message this branch forks"));
     click_on(cx, "win-from-frame-5");
     let (selected, item) = wb.read_with(cx, |t, _| {
         let l = t.live_ref().unwrap();

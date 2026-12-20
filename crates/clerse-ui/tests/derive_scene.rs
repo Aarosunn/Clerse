@@ -773,6 +773,10 @@ fn a_live_tab_says_what_the_turn_is_doing() {
     for name in ["Read", "Grep", "Glob"] {
         assert_eq!(live_status("", vec![out(name)]), TabStatus::Reading);
     }
+    for name in ["Edit", "Write", "MultiEdit", "NotebookEdit"] {
+        assert_eq!(live_status("", vec![out(name)]), TabStatus::Editing);
+        assert_eq!(TabStatus::Editing.word(), "editing");
+    }
     assert_eq!(live_status("", vec![out("Bash")]), TabStatus::Running);
     assert_eq!(live_status("", vec![out("WebFetch")]), TabStatus::Running);
     // Only the last tool counts, and only while its result is out.
@@ -865,6 +869,42 @@ fn a_pending_request_outranks_a_live_turn_and_only_chats_have_a_status() {
     assert_eq!(win(&run(&m, &ui), 1).status, TabStatus::Running);
 }
 
+/// The model button names the model in use as the page does, never "default": the setting, else the
+/// thread's newest reply, else the newest reply anywhere; "Model" while none is known.
+#[test]
+fn the_model_button_names_the_model_in_use() {
+    let label = |m: &Model| {
+        let d = run(m, &UiState::default());
+        let Body::Thread {
+            composer: Composer::Full { model, .. },
+            ..
+        } = &win(&d, 5).body
+        else {
+            panic!("window 5 has the full composer")
+        };
+        model.clone()
+    };
+    let mut nodes = chain();
+    nodes.extend([u(5, Some(2)), a(6, 5)]);
+    let mut m = model(nodes.clone());
+    m.selected = Some(5);
+    assert_eq!(label(&m), "Model", "nothing says which model runs yet");
+    // This thread's newest reply names it (ids and dates are shown the page's way).
+    nodes[1].content.model = Some("claude-opus-4-1-20250805".into());
+    nodes[5].content.model = Some("claude-sonnet-5-5".into());
+    let mut m = model(nodes.clone());
+    m.selected = Some(5);
+    assert_eq!(label(&m), "Sonnet 5.5");
+    // A reply of another thread names it while this one has none.
+    nodes[5].content.model = None;
+    let mut m = model(nodes);
+    m.selected = Some(5);
+    assert_eq!(label(&m), "Opus 4.1");
+    // What the next turn is sent with beats any reply.
+    m.model_name = Some("haiku".into());
+    assert_eq!(label(&m), "Haiku 5.5");
+}
+
 #[test]
 fn selection_gives_exactly_one_full_composer_and_the_cursor() {
     let mut nodes = chain();
@@ -899,7 +939,7 @@ fn selection_gives_exactly_one_full_composer_and_the_cursor() {
             context_tokens.as_str(),
             model.as_str()
         ),
-        ("prompt-5", "normal", "11.8k", "default")
+        ("prompt-5", "normal", "11.8k", "Model")
     );
     assert!((context_fill - 0.059).abs() < 1e-3);
     let Body::Thread { composer, .. } = &win(&d, 1).body else {

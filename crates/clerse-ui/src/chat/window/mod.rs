@@ -358,7 +358,7 @@ pub struct ThreadWindow {
     pub reply_meta: Vec<ReplyMeta>,
     /// Whether this root chat can show its close button (M7: only when 2+ root chats are open).
     pub can_close_chat: bool,
-    /// A branch's chip tooltip ("from turn 3 in main"): the chip shows when it is set (M51).
+    /// A branch's chip tooltip ("Show the message this branch forks"): the chip shows when it is set (M51).
     pub branch_from: Option<String>,
     /// The message lit for a moment after a branch point jumped to it.
     pub flash: Option<usize>,
@@ -845,9 +845,11 @@ fn pill(s: &TabStatus) -> Option<Pill> {
         TabStatus::Waiting => Some(Pill::Waiting),
         TabStatus::Failed => Some(Pill::Failed),
         TabStatus::Stopped => Some(Pill::Stopped),
-        TabStatus::Thinking | TabStatus::Reading | TabStatus::Running | TabStatus::Writing => {
-            Some(Pill::Live)
-        }
+        TabStatus::Thinking
+        | TabStatus::Reading
+        | TabStatus::Editing
+        | TabStatus::Running
+        | TabStatus::Writing => Some(Pill::Live),
     }
 }
 

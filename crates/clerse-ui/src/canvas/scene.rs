@@ -261,6 +261,8 @@ pub enum TabStatus {
     Thinking,
     /// Live: a Read / Grep / Glob is out.
     Reading,
+    /// Live: an Edit / Write is out.
+    Editing,
     /// Live: a Bash (or any other tool) is out.
     Running,
     /// Live: text is streaming.
@@ -280,7 +282,11 @@ impl TabStatus {
     pub fn live(&self) -> bool {
         matches!(
             self,
-            TabStatus::Thinking | TabStatus::Reading | TabStatus::Running | TabStatus::Writing
+            TabStatus::Thinking
+                | TabStatus::Reading
+                | TabStatus::Editing
+                | TabStatus::Running
+                | TabStatus::Writing
         )
     }
 
@@ -290,6 +296,7 @@ impl TabStatus {
             TabStatus::None => "",
             TabStatus::Thinking => "thinking",
             TabStatus::Reading => "reading",
+            TabStatus::Editing => "editing",
             TabStatus::Running => "running",
             TabStatus::Writing => "writing",
             TabStatus::Waiting => "waiting for you",

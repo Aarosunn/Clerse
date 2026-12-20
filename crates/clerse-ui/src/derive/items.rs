@@ -939,27 +939,20 @@ fn also_edited_by(
     })
 }
 
+/// The chip's tooltip on a branch window's tab (UX `.bw-turn` title).
+pub const BRANCH_POINT_TIP: &str = "Show the message this branch forks";
+
 /// The message a branch window forks, by the branch line drawn to it: (window, item) and the
-/// chip's tooltip ("from turn 3 in main"). `None` for a window nothing branches from.
+/// chip's tooltip. `None` for a window nothing branches from.
 pub fn branch_point(windows: &[Win], links: &[Link], win: WinId) -> Option<(WinId, usize, String)> {
     let link = links
         .iter()
         .find(|l| l.kind == LinkKind::Branch && l.to_win == win)?;
     let from = windows.iter().find(|w| w.id == link.from_win)?;
-    let Body::Thread { items, .. } = &from.body else {
+    let Body::Thread { .. } = &from.body else {
         return None;
     };
-    let turn = items
-        .iter()
-        .take(link.from_item + 1)
-        .filter(|i| matches!(i, Item::User { .. }))
-        .count()
-        .max(1);
-    Some((
-        link.from_win,
-        link.from_item,
-        format!("from turn {turn} in {}", from.title),
-    ))
+    Some((link.from_win, link.from_item, BRANCH_POINT_TIP.to_string()))
 }
 
 /// A row that edits the file it names.
@@ -1171,7 +1164,7 @@ mod group2_tests {
         }];
         assert_eq!(
             branch_point(&windows, &links, 5),
-            Some((1, 2, "from turn 2 in main".to_string()))
+            Some((1, 2, "Show the message this branch forks".to_string()))
         );
         assert_eq!(
             branch_point(&windows, &links, 1),
