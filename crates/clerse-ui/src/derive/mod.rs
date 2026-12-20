@@ -212,11 +212,12 @@ pub const NO_CHAT: NodeId = 0;
 /// Context meter scale.
 const CONTEXT_MAX: f64 = 200_000.;
 
-/// The scene and lookups for `model`. Image bytes of Views no longer shown are dropped from the
-/// image cache afterwards.
+/// The scene and lookups for `model`. Image bytes and parsed Markdown of items no longer shown
+/// are dropped from their caches afterwards.
 pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     let d = derive_scene(model, ui, now_ms);
     ui.image_cache.sweep();
+    sweep_parsed();
     d
 }
 

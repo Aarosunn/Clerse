@@ -96,8 +96,13 @@ impl ThreadWindow {
         let content: AnyElement = match it {
             Item::User { blocks, attempts } => {
                 let bubble = self.msg_editor(i, size).unwrap_or_else(|| {
-                    ui::bubble_with(ui::markdown(blocks, size).color(TEXT).id(("md", i)), size)
-                        .into_any_element()
+                    ui::bubble_with(
+                        ui::markdown_arc(blocks.as_arc(), size)
+                            .color(TEXT)
+                            .id(("md", i)),
+                        size,
+                    )
+                    .into_any_element()
                 });
                 if let Some(pill) = self.attempts_beside(i, *attempts) {
                     div()
@@ -142,7 +147,9 @@ impl ThreadWindow {
                                     | Item::Assistant { .. }
                             )
                         );
-                    let mut md_el = ui::markdown(blocks, size).caret(writing).id(("md", i));
+                    let mut md_el = ui::markdown_arc(blocks.as_arc(), size)
+                        .caret(writing)
+                        .id(("md", i));
                     if let Some(m) = md {
                         md_el = md_el.span(m.span).on_block_height(m.seen);
                     }

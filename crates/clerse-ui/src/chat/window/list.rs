@@ -384,7 +384,7 @@ mod tests {
             list.blocks.laid(BASIS, key, i, block_hash(b), 40.);
         }
         let items = [Item::Assistant {
-            blocks,
+            blocks: blocks.into(),
             attachments: vec![],
             streaming: false,
         }];

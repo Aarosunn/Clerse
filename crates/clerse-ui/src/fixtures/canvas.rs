@@ -160,7 +160,8 @@ pub(super) fn canvas_1() -> Scene {
                         s(
                             " map to PermissionSettings. A tool that isn't listed falls back to the default",
                         ),
-                    ]),
+                    ])
+                    .into(),
                     attachments: vec![],
                     streaming: true,
                 },
