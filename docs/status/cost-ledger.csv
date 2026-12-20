@@ -33,3 +33,4 @@ date,test,model,total_cost_usd
 2026-12-19T18:23:47,live-e2e-real (e2e-fake.sh flow, exit 1) (claude2, run dir e2e-real),haiku,0.004951
 2026-12-19T18:33:34,live-e2e-real (e2e-fake.sh flow, exit 0) (claude2, run dir e2e-real-2),haiku,0.014980
 2026-12-19T18:47:36,live-e2e-real (e2e-fake.sh flow, exit 0) (claude2, run dir e2e-real-3),haiku,0.014784
+2026-12-19T19:20:17,live-rows (claude2, run dir rows-real),haiku,0.500000
