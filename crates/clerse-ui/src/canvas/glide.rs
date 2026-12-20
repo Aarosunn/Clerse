@@ -1,6 +1,5 @@
 //! Camera: glide, zoom, pan, fit and the minimap jump.
 
-use clerse_theme::motion;
 use gpui::{Context, Pixels, Point, Window, point};
 
 use crate::app::chrome;
@@ -75,7 +74,7 @@ impl Workbench {
             camera::cam_fit(around, c)
         };
         let from = self.camera.zoom;
-        self.glide_to(pan, zoom, camera::CAM_FIT_MS);
+        self.glide_eased(pan, zoom, camera::CAM_FIT_MS, Ease::Glide);
         if self.glide.is_none() {
             self.rescale_scrolls(from, zoom, cx);
         }
@@ -145,7 +144,12 @@ impl Workbench {
         t.zoom_about(zoom, point(c.x + c.w / 2., c.y + c.h / 2.));
         self.camera_auto = false;
         let from = self.camera.zoom;
-        self.glide_to((t.pan.x, t.pan.y), t.zoom, motion::BASE_MS);
+        self.glide_eased(
+            (t.pan.x, t.pan.y),
+            t.zoom,
+            camera::ZOOM_GLIDE_MS,
+            Ease::Glide,
+        );
         if self.glide.is_none() {
             // Landed at once (motion off): scroll offsets follow the zoom now.
             self.rescale_scrolls(from, t.zoom, cx);

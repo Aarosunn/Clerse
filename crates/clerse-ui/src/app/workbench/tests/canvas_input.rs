@@ -635,11 +635,11 @@ fn scroll_offsets_follow_the_drawn_zoom(cx: &mut TestAppContext) {
     zoomed(0.87, cx);
     wb.update(cx, |t, cx| {
         let s = &t.windows[&1].read(cx).scroll;
-        s.set_offset(point(px(0.), px(-850.)));
+        s.set_offset(point(px(0.), px(-870.)));
     });
-    assert_eq!(zoomed(0.86, cx), px(-850.), "drawn at 85 % as before");
+    assert_eq!(zoomed(0.872, cx), px(-870.), "drawn at 87 % as before");
     let y = f32::from(zoomed(0.9, cx));
-    assert!((y + 900.).abs() < 0.01, "85 % to 90 %: {y}");
+    assert!((y + 900.).abs() < 0.01, "87 % to 90 %: {y}");
 }
 
 /// C12: a fresh live workbench starts with the minimap folded to its 76x44 "Map" tab.

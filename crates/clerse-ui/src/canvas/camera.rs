@@ -62,8 +62,10 @@ pub fn chat_fit_box(section: Rect) -> Rect {
     }
 }
 
-/// How long the camera glides to a [`cam_fit`] (artifact `camFit`: 320 ms).
+/// How long the camera glides to a [`cam_fit`] (artifact `camFit`: 320 ms, [`Ease::Glide`]).
 pub const CAM_FIT_MS: u64 = 320;
+/// How long a zoom button or key glides (artifact `zoomTo`: 220 ms, [`Ease::Glide`]).
+pub const ZOOM_GLIDE_MS: u64 = 220;
 /// Lowest zoom at which [`cam_fit_keep`] keeps the user's current zoom instead of refitting
 /// (`artifact/ux.html` `camFit`: `keepZoom && zoom >= 0.7`).
 pub const CAM_FIT_KEEP_MIN: f32 = 0.7;
@@ -294,6 +296,9 @@ pub enum Ease {
     Standard,
     /// Ease-out cubic, `1 - (1 - t)³`: full screen's camera (artifact `camGo`, index.html 2313).
     Cubic,
+    /// Slow start, slow stop, `0.5 - 0.5 cos(π t)`: the page's camera glides (`artifact/ux.html`
+    /// `glide`, used by `zoomTo` and `camFit`).
+    Glide,
 }
 
 impl Ease {
@@ -302,6 +307,7 @@ impl Ease {
         match self {
             Ease::Standard => clerse_theme::motion::ease(t),
             Ease::Cubic => 1. - (1. - t.clamp(0., 1.)).powi(3),
+            Ease::Glide => 0.5 - 0.5 * (std::f32::consts::PI * t.clamp(0., 1.)).cos(),
         }
     }
 }
@@ -790,5 +796,31 @@ mod tests {
             }
             assert!(reveal(g, pan, z, C, true).1.abs() < 0.5, "step {i}");
         }
+    }
+
+    /// Owner 2026-12-20 ("the animations aren't smooth"): a zoom key's glide (UX page `zoomTo`:
+    /// 220 ms, slow start and stop) moves the canvas as drawn (`paint::quantize_zoom`) on almost
+    /// every 60 Hz frame, never by more than 2%. The 5% grid it replaced drew 90% to 100% in two
+    /// jumps.
+    #[test]
+    fn a_zoom_glide_moves_the_drawn_canvas_on_almost_every_frame() {
+        use crate::canvas::paint::quantize_zoom;
+        let g = Glide {
+            from: ((0., 0.), 0.9),
+            to: ((0., 0.), 1.),
+            start_ms: 0.,
+            dur_ms: ZOOM_GLIDE_MS as f64,
+            ease: Ease::Glide,
+        };
+        let frames: Vec<f32> = (0..=14)
+            .map(|i| quantize_zoom(g.at(i as f64 * 1000. / 60.).1))
+            .collect();
+        let steps: Vec<f32> = frames.windows(2).map(|w| w[1] - w[0]).collect();
+        let moved = steps.iter().filter(|d| **d > 1e-4).count();
+        assert!(moved >= 9, "drawn zoom moved on {moved} of 14 frames: {frames:?}");
+        assert!(steps.iter().all(|d| *d <= 0.02 + 1e-4), "{frames:?}");
+        assert!((frames[14] - 1.).abs() < 1e-5);
+        // The page's curve: halfway in time is halfway in zoom.
+        assert!((Ease::Glide.at(0.5) - 0.5).abs() < 1e-6);
     }
 }
