@@ -10,7 +10,7 @@
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use gpui::{Animation, AnimationExt, AnyElement, ElementId, IntoElement};
+use gpui::{Animation, AnimationExt, AnyElement, App, ElementId, IntoElement, Window};
 
 /// Small things appearing: popovers, hover-level swaps, cross-fades.
 pub const FAST_MS: u64 = 120;
@@ -443,6 +443,28 @@ impl Tween {
     pub fn running(&self, now_ms: f64) -> bool {
         self.ms > 0. && now_ms < self.start_ms + self.ms
     }
+}
+
+/// A CSS `transition` for an element that is rebuilt every frame: the value on its way to
+/// `target` over `d`, remembered under `key`. The first draw is at rest on the target.
+pub fn transition(
+    key: impl Into<ElementId>,
+    target: f32,
+    d: Duration,
+    easing: fn(f32) -> f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    let state = window.use_keyed_state(key.into(), cx, |_, _| Tween::at_rest(target));
+    let now = crate::components::now_ms();
+    let tween = state.update(cx, |t, _| {
+        t.head_for(target, now, d, easing);
+        *t
+    });
+    if tween.running(now) {
+        window.request_animation_frame();
+    }
+    tween.value(now)
 }
 
 /// The CSS `cubic-bezier(x1, y1, x2, y2)` curve at time `t` (0..1).
