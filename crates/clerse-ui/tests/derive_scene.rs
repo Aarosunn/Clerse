@@ -2048,21 +2048,18 @@ fn the_context_meter_and_panel_follow_the_daemons_snapshot() {
         context_tokens: [(5, 11_800)].into(),
         ..Default::default()
     };
-    let rows = |d: &clerse_ui::derive::Derived| match &win(d, 5).body {
+    let ctx = |d: &clerse_ui::derive::Derived| match &win(d, 5).body {
         Body::Thread {
-            composer: Composer::Full { context_rows, .. },
+            composer: Composer::Full { context, .. },
             ..
-        } => context_rows.clone(),
+        } => context.clone(),
         other => panic!("{other:?}"),
     };
     let d = run(&m, &ui);
-    assert_eq!(
-        rows(&d),
-        [
-            ("Context".to_string(), "11.8k".to_string()),
-            ("Breakdown".into(), "not available".into())
-        ]
-    );
+    let c = ctx(&d);
+    assert_eq!(c.used, "11.8k");
+    assert!(c.rows.is_empty());
+    assert_eq!(c.note.as_deref(), Some("The breakdown is not available."));
     // With the daemon's snapshot of reply 6: exact total over the model's own window.
     m.context.insert(
         6,
@@ -2096,19 +2093,13 @@ fn the_context_meter_and_panel_follow_the_daemons_snapshot() {
     };
     assert_eq!(context_tokens, "42.3k");
     assert!((context_fill - 0.042).abs() < 1e-3, "{context_fill}");
-    let names: Vec<_> = rows(&d).into_iter().map(|r| r.0).collect();
-    assert_eq!(
-        names,
-        [
-            "Context",
-            "As of the last finished turn",
-            "Messages",
-            "Skills",
-            "Reserved",
-            "Free space"
-        ]
-    );
-    assert_eq!(rows(&d)[0].1, "42.3k of 1M · 4%");
+    let c = ctx(&d);
+    let names: Vec<_> = c.rows.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, ["Messages", "Skills"]);
+    let dim: Vec<_> = c.dim.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(dim, ["Free", "Reserved for auto-compact"]);
+    assert_eq!((c.used.as_str(), c.window.as_str()), ("42.3k", "1M"));
+    assert_eq!(c.verdict, "4% used");
 }
 
 /// `chain()` with the second turn (nodes 3 and 4) created in epoch `e`.

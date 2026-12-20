@@ -137,6 +137,17 @@ icons! {
     MsgEdit => "msg-edit",
     MsgCopy => "msg-copy",
 
+    // The context panel's category icons (UX page `CI`: line icons, 1.9 wide), one per kind of
+    // thing that fills the window; `CtxView` is the linked Views' chain.
+    CtxMessages => "ctx-messages",
+    CtxTools => "ctx-tools",
+    CtxSkills => "ctx-skills",
+    CtxPrompt => "ctx-prompt",
+    CtxMemory => "ctx-memory",
+    CtxMcp => "ctx-mcp",
+    CtxAgents => "ctx-agents",
+    CtxView => "ctx-view",
+
     // Add > View on the rail (UX page `data-k="view"`: a window with a header and a split).
     ViewWindow => "view-window",
 }

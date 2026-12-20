@@ -3,6 +3,9 @@
 use super::*;
 use std::sync::Arc;
 
+/// How far below its place a queued message starts its slide to the thread (design px).
+const QUEUE_SLIDE_FROM: f32 = 44.;
+
 /// Size of the first-prompt question.
 const FIRST_PROMPT_TYPE: f32 = 24.;
 
@@ -36,10 +39,65 @@ fn image_format(media_type: &str) -> Option<gpui::ImageFormat> {
     }
 }
 
+/// Where Shift + wheel takes a body scrolled to `offset` (0 at the origin, negative once scrolled):
+/// the wheel's vertical travel moves it sideways, within `max` (the furthest it can scroll).
+/// `None` when the wheel is not a plain vertical one (a sideways delta, or no Shift): the body's
+/// own scrolling handles those.
+fn shift_wheel_offset(
+    offset: gpui::Point<Pixels>,
+    delta: gpui::Point<Pixels>,
+    shift: bool,
+    max: gpui::Size<Pixels>,
+) -> Option<gpui::Point<Pixels>> {
+    if !shift || delta.y == Pixels::ZERO || delta.x != Pixels::ZERO {
+        return None;
+    }
+    let x = (offset.x + delta.y).clamp(-max.width, Pixels::ZERO);
+    Some(point(x, offset.y))
+}
+
+/// An invisible element filling its parent that makes Shift + wheel scroll `scroll` sideways, as a
+/// browser does for the page's `overflow: auto` Views (gpui turns a vertical wheel into a
+/// horizontal one only for a body that cannot scroll vertically). Runs in the capture phase and
+/// takes the event, so the body does not also scroll down.
+fn shift_wheel_sideways(scroll: ScrollHandle) -> impl IntoElement {
+    let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
+    let seen = bounds.clone();
+    canvas(
+        move |b, _, _| seen.set(b),
+        move |_, _, window, _| {
+            let area = bounds.get();
+            let scroll = scroll.clone();
+            window.on_mouse_event(move |e: &gpui::ScrollWheelEvent, phase, window, cx| {
+                if phase != gpui::DispatchPhase::Capture || !area.contains(&e.position) {
+                    return;
+                }
+                let delta = e.delta.pixel_delta(window.line_height());
+                if let Some(to) = shift_wheel_offset(
+                    scroll.offset(),
+                    delta,
+                    e.modifiers.shift,
+                    scroll.max_offset(),
+                ) {
+                    scroll.set_offset(to);
+                    window.refresh();
+                    cx.stop_propagation();
+                }
+            });
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
 impl ThreadWindow {
-    /// An item that arrived while the window was open bumps in once (keyed by index, so a
-    /// re-render never restarts it): a message you sent rises into place, a reply fades in.
-    pub(super) fn arriving(&self, i: usize, it: &Item, el: AnyElement) -> AnyElement {
+    /// An item that arrived while the window was open bumps in once (keyed by item, so a
+    /// re-render never restarts it). A message you sent rises 12 px into place and fades in
+    /// (page `bump`, 600 ms); a reply glides up from .4 em (the page's `wordup` of its first
+    /// words; the words fade in by themselves, `chat::reveal`).
+    pub(super) fn arriving(&self, i: usize, it: &Item, big: bool, el: AnyElement) -> AnyElement {
         use clerse_theme::motion;
         let Some(k) = self.keys.get(i) else { return el };
         if self.settled.as_ref().is_none_or(|s| s.contains(k)) {
@@ -50,29 +108,34 @@ impl ThreadWindow {
         let rises = matches!(it, Item::User { .. });
         let handoff = rises && self.queue_slide > 0 && i + 1 >= self.keys.len().saturating_sub(1);
         if handoff {
-            return motion::animate(
+            return motion::animate_eased(
                 div().relative().child(el),
                 gpui::ElementId::Name(
                     format!("qslide-{}-{}-{}", self.win.id, self.queue_slide, k.0).into(),
                 ),
                 motion::dur(motion::QUEUE_SLIDE_MS),
-                move |d, t| {
-                    let ease = 1. - (1. - t).powi(3);
-                    d.top(u(44. * (1. - ease))).opacity(t.clamp(0., 1.))
-                },
+                motion::ease_lift,
+                move |d, e| d.top(u(QUEUE_SLIDE_FROM * (1. - e))),
             );
         }
-        motion::animate(
+        if !rises {
+            let em = if big { TYPE_BODY } else { TYPE_SMALL_WINDOW };
+            return motion::animate_eased(
+                div().relative().child(el),
+                key,
+                motion::dur(motion::WORD_UP_MS),
+                motion::ease_bump,
+                move |d, e| d.top(u(motion::WORD_UP_EM * em * (1. - e))),
+            );
+        }
+        motion::animate_eased(
             div().relative().child(el),
             key,
             motion::dur(motion::BUMP_MS),
-            move |d, t| {
-                let (y, o) = motion::bump(t);
-                if rises {
-                    d.top(u(y)).opacity(o)
-                } else {
-                    d.opacity(o)
-                }
+            motion::ease_bump,
+            move |d, e| {
+                let (y, o) = motion::bump(e);
+                d.top(u(y)).opacity(o)
             },
         )
     }
@@ -276,7 +339,12 @@ impl ThreadWindow {
             );
         }
         if let Some(t) = self.turn_times.iter().find(|t| t.item == i) {
-            main = main.child(turn_time(t, big));
+            let hover = match self.keys.get(i).copied() {
+                Some(k) if self.hover.shown() == Some(k) => TurnHover::On,
+                Some(k) if self.hover.leaving() == Some(k) => TurnHover::Leaving,
+                _ => TurnHover::Off,
+            };
+            main = main.child(turn_time(t, big, hover));
         }
         if let Item::User { attempts, .. } = it {
             main = main.children(self.under_message(i, *attempts));
@@ -318,7 +386,6 @@ impl ThreadWindow {
         });
         let mut row = div()
             .id(("msg", i))
-            .group(TURN_GROUP)
             .relative()
             .w_full()
             .flex_none()
@@ -424,7 +491,7 @@ impl ThreadWindow {
                 mode,
                 context_tokens,
                 context_fill,
-                context_rows,
+                context,
                 model,
             } => {
                 let slot: AnyElement = match &self.input {
@@ -452,7 +519,7 @@ impl ThreadWindow {
                     slot,
                     state,
                     self.composer_ui.as_ref(),
-                    context_rows,
+                    context,
                     composer_w,
                     move |h, w, cx| on(WinEvent::Composer(h), w, cx),
                 )
@@ -471,28 +538,24 @@ impl ThreadWindow {
                     None => div().px(u(15.)).child(composer),
                 };
                 let composer_el = if self.clear_glide > 0 && items.is_empty() {
-                    clerse_theme::motion::animate(
+                    clerse_theme::motion::animate_eased(
                         composer_el.relative(),
                         gpui::ElementId::Name(
                             format!("clear-glide-{}-{}", self.win.id, self.clear_glide).into(),
                         ),
                         clerse_theme::motion::dur(clerse_theme::motion::CLEAR_COMPOSER_MS),
-                        |d, t| {
-                            let ease = clerse_theme::motion::ease_in_out(t);
-                            d.top(u(60. * (1. - ease))).opacity(0.6 + 0.4 * ease)
-                        },
+                        clerse_theme::motion::ease_in_out,
+                        |d, e| d.top(u(60. * (1. - e))).opacity(0.6 + 0.4 * e),
                     )
                 } else if self.first_send_glide > 0 {
-                    clerse_theme::motion::animate(
+                    clerse_theme::motion::animate_eased(
                         composer_el.relative(),
                         gpui::ElementId::Name(
                             format!("cglide-{}-{}", self.win.id, self.first_send_glide).into(),
                         ),
                         clerse_theme::motion::dur(clerse_theme::motion::COMPOSER_GLIDE_MS),
-                        |d, t| {
-                            let ease = 1. - (1. - t).powi(3);
-                            d.top(u(-120. * (1. - ease)))
-                        },
+                        clerse_theme::motion::ease_lift,
+                        |d, e| d.top(u(-120. * (1. - e))),
                     )
                 } else {
                     composer_el.into_any_element()
@@ -735,15 +798,33 @@ impl ThreadWindow {
                         .child(SharedString::from(f.clone()))
                         .into_any_element()
                 }));
+                // Long lines are not wrapped (the page's `white-space: pre`): the card scrolls
+                // sideways, by two-finger swipe or Shift + wheel.
                 div()
-                    .id(("scroll", self.win.id as usize))
                     .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .flex()
-                    .flex_col()
-                    .py(u(CODE_PAD_Y))
-                    .children(v)
+                    .relative()
+                    .child(
+                        div()
+                            .id(("scroll", self.win.id as usize))
+                            .size_full()
+                            .overflow_scroll()
+                            .track_scroll(&self.scroll)
+                            // A row, so the column inside takes its own width (a block parent
+                            // would stretch it to the card's).
+                            .flex()
+                            .child(
+                                // As wide as its longest line, at least as wide as the card
+                                // (rows stretch to this, so the scroll range is the line's).
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_none()
+                                    .min_w_full()
+                                    .py(u(CODE_PAD_Y))
+                                    .children(v),
+                            ),
+                    )
+                    .child(shift_wheel_sideways(self.scroll.clone()))
                     .into_any_element()
             }
             Body::Blank { want } => {
@@ -962,5 +1043,52 @@ mod tests {
             assert!(image_format(t).is_some(), "{t}");
         }
         assert!(image_format("image/tiff").is_none());
+    }
+
+    fn at(x: f32, y: f32) -> gpui::Point<Pixels> {
+        point(px(x), px(y))
+    }
+
+    #[test]
+    fn shift_and_a_vertical_wheel_scroll_a_body_sideways_within_its_range() {
+        let max = gpui::size(px(300.), px(900.));
+        // Wheel down (negative y) scrolls right: the offset goes more negative.
+        assert_eq!(
+            shift_wheel_offset(at(0., -40.), at(0., -50.), true, max),
+            Some(at(-50., -40.)),
+            "the vertical offset stays"
+        );
+        assert_eq!(
+            shift_wheel_offset(at(-280., 0.), at(0., -50.), true, max),
+            Some(at(-300., 0.)),
+            "stops at the far edge"
+        );
+        assert_eq!(
+            shift_wheel_offset(at(-20., 0.), at(0., 50.), true, max),
+            Some(at(0., 0.)),
+            "and at the start"
+        );
+        assert_eq!(
+            shift_wheel_offset(at(0., 0.), at(0., -50.), true, gpui::size(px(0.), px(900.))),
+            Some(at(0., 0.)),
+            "nothing to scroll sideways: taken, goes nowhere"
+        );
+    }
+
+    #[test]
+    fn a_wheel_without_shift_or_with_its_own_sideways_travel_is_left_alone() {
+        let max = gpui::size(px(300.), px(900.));
+        assert_eq!(
+            shift_wheel_offset(at(0., 0.), at(0., -50.), false, max),
+            None
+        );
+        assert_eq!(
+            shift_wheel_offset(at(0., 0.), at(-30., 0.), true, max),
+            None
+        );
+        assert_eq!(
+            shift_wheel_offset(at(0., 0.), at(-30., -50.), true, max),
+            None
+        );
     }
 }

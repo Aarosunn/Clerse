@@ -306,16 +306,17 @@ impl Workbench {
     }
 
     /// The launch screen: the brick mark centred on the canvas colour over the whole window,
-    /// "Connecting to the daemon" under it until the first connection. It fades out onto Home.
+    /// "Connecting to the daemon" under it for as long as it shows (the page's `.splash` text is
+    /// static). It leaves, onto Home, once the launch has played and the first project list is in.
     /// While it shows, clicks stop on it; a press (or a key) skips it.
     pub(crate) fn splash_overlay(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let connected = self.live_ref().is_some_and(|l| l.model.connected);
+        let loaded = self.live_ref().is_some_and(|l| l.model.loaded);
         let now = cx.background_executor().now();
-        let phase = self.splash.as_mut()?.phase(now, connected);
+        let phase = self.splash.as_mut()?.phase(now, loaded);
         if phase == SplashPhase::Gone {
             self.splash = None;
             self.splash_keys = None;
@@ -334,34 +335,32 @@ impl Workbench {
         });
         // Artifact `.wsplash .splash`: the 190 px mark, its line 10 below.
         let m = mark(u(190.)).pose(pose);
-        let el =
-            div()
-                .id("splash")
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .bg(color(CANVAS))
-                .occlude()
-                // A press skips it (a key too: `Workbench::show_splash`).
-                .on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(|t, _, _, cx| {
-                        t.skip_splash(cx);
-                    }),
-                )
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(u(10.))
-                .child(m)
-                // The line keeps its height when it empties, so the mark never jumps.
-                .child(
-                    div().h(u(18.)).children((!connected).then(|| {
-                        ui::text(TYPE_LABEL, TEXT_HINT).child("Connecting to the daemon")
-                    })),
-                );
+        let el = div()
+            .id("splash")
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .bg(color(CANVAS))
+            .occlude()
+            // A press skips it (a key too: `Workbench::show_splash`).
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|t, _, _, cx| {
+                    t.skip_splash(cx);
+                }),
+            )
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(u(10.))
+            .child(m)
+            .child(
+                div()
+                    .h(u(18.))
+                    .child(ui::text(TYPE_LABEL, TEXT_HINT).child("Connecting to the daemon")),
+            );
         Some(match phase {
             SplashPhase::Leaving => motion::animate_eased(
                 el,

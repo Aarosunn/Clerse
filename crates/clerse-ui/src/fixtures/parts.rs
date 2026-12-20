@@ -193,6 +193,75 @@ pub(crate) fn perm_card() -> Item {
     })
 }
 
+/// The daemon's breakdown for the sample chat: the UX page's own numbers (`ctxRows`).
+pub(crate) fn sample_context() -> clerse_theme::components::ContextData {
+    use clerse_protocol::{ContextCategory, ContextItem, ContextKind, ContextUsage};
+    let cat = |id: &str, name: &str, tokens: u64, items: &[(&str, u64)]| ContextCategory {
+        id: Some(id.into()),
+        name: name.into(),
+        tokens,
+        kind: ContextKind::Used,
+        items: items
+            .iter()
+            .map(|(n, t)| ContextItem {
+                name: (*n).into(),
+                tokens: *t,
+            })
+            .collect(),
+    };
+    let usage = ContextUsage {
+        node_id: 0,
+        captured_at: 0,
+        model: "claude-opus-5-5".into(),
+        total_tokens: 108_274,
+        max_tokens: 1_000_000,
+        auto_compact_threshold: None,
+        categories: vec![
+            cat("messages", "Messages", 73_500, &[]),
+            cat("system_tools", "System tools", 17_100, &[]),
+            cat(
+                "skills",
+                "Skills",
+                10_000,
+                &[
+                    ("superpowers:brainstorming", 2_100),
+                    ("artifact-design", 3_400),
+                    ("caveman", 1_800),
+                    ("ponytail", 1_600),
+                    ("14 more", 1_100),
+                ],
+            ),
+            cat("system_prompt", "System prompt", 3_000, &[]),
+            cat(
+                "memory_files",
+                "Memory files",
+                2_700,
+                &[
+                    ("CLAUDE.md (project)", 1_400),
+                    ("~/.claude/CLAUDE.md", 100),
+                    ("RTK.md", 500),
+                    ("memory/MEMORY.md", 700),
+                ],
+            ),
+            cat("mcp_tools", "MCP instructions", 1_600, &[]),
+            cat(
+                "agents",
+                "Agents",
+                374,
+                &[("Explore", 120), ("Plan", 98), ("general-purpose", 156)],
+            ),
+            ContextCategory {
+                id: Some("autocompact_buffer".into()),
+                name: "Autocompact buffer".into(),
+                tokens: 33_000,
+                kind: ContextKind::Buffer,
+                items: vec![],
+            },
+        ],
+    };
+    crate::derive::context_data(Some(&usage), Some(108_274), 0, 1_000_000, "Opus 5.5")
+}
+
 pub(crate) fn main_composer() -> Composer {
     Composer::Full {
         branch: "main".into(),
@@ -200,7 +269,7 @@ pub(crate) fn main_composer() -> Composer {
         mode: "normal".into(),
         context_tokens: "11.8k".into(),
         context_fill: 0.1,
-        context_rows: vec![("Context".into(), "11.8k".into())],
+        context: Box::new(sample_context()),
         model: "Opus 5.5".into(),
     }
 }

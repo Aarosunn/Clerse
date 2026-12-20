@@ -338,6 +338,8 @@ pub struct Model {
     queued_attachments: Vec<AttachmentInput>,
     pub help: bool,
     pub connected: bool,
+    /// The daemon has answered the first `project.list` of this run (the launch splash waits for it).
+    pub loaded: bool,
     /// First `g` of `g g` seen.
     pending_g: bool,
     /// Prompt typed in an empty project: sent once `branch.create` answers.
@@ -473,6 +475,7 @@ impl Model {
             turn_options: Default::default(),
             help: false,
             connected: false,
+            loaded: false,
             pending_g: false,
             queued_prompt: None,
             resend: None,

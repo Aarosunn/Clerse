@@ -168,3 +168,16 @@ lanes free (delete target-port-run/target-N only when lane N is merged and idle;
   the look audit (include: every label / hint the app shows that the page does not = owner's "stray messages"); COSTCHECK
   (Cost and Usage page figures vs CLI numbers on real Haiku); then fullsuite, rows, perf on final main; update report and
   PROGRESS.md; owner decisions pending: Hub size at scale 1.5, mark colour, vendored gpui, bare-canvas scroll pans.
+- 03:25 MERGED MOTION-A eedf70f (canvas-side motion; left open: popup close animations, View tab swap, ring flash, View ping),
+  OBSERVE 8fe9e82 (scripts/observe.sh). Look audit: run3/owner/look-audit.md (75 rows, line numbers = row ids; line 92 =
+  app-only extras = owner's "stray messages" list to show the owner). Look fix briefs by area: LOOK-V (wt-2, Views / tools /
+  btw; RUNNING on claude2 Sonnet), LOOK-H (wt-1, Hub: start when MOTION-B ends), LOOK-C (wt-3, chat: start when MOTION-C
+  ends; big, use Opus), LOOK-P (wt-4, composer + chrome: start when OWN-COMP ends). Then COSTCHECK, suite, rows, perf.
+- 03:35 MERGED OWN-COMP b688eee (context panel + model picker from the page, model display name, sideways scroll in a file
+  View, splash text until the project list is in). LOOK-P started (session Sonnet, wt-4). Disk: stale
+  target-N/debug/incremental dirs are 11-17 GB each; delete a lane's when that lane is idle (done for lane 4).
+  Running: MOTION-B (c2, wt-1), LOOK-V (c2, wt-2), MOTION-C (session Sonnet, wt-3), LOOK-P (session Sonnet, wt-4).
+- 03:52 MERGED MOTION-C caa9d3f (chat column motion). MOTION-B (Hub motion, wt-1) done but its merge of main conflicts in
+  crates/clerse-theme/src/motion.rs (two Tween structs): a session Sonnet agent is resolving in wt-1; then `gate 1`, then
+  start LOOK-H there (claude2 Sonnet, briefs/LOOK-H.md). Running: LOOK-V (c2, wt-2), LOOK-C (session Opus, wt-3), LOOK-P
+  (session Sonnet, wt-4), COSTCHECK (Neon, wt-5 run3-5b, briefs/COSTCHECK.md; real Haiku on claude2, <= 6 processes).

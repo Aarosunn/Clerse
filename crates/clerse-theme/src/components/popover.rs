@@ -47,13 +47,23 @@ fn panel_h(n: usize) -> f32 {
 
 /// The width of the right column of a two-column popover (design px).
 const RIGHT_W: f32 = 150.;
-/// A divider row of the left column: 1 px line, 4 px air above and below, in design px.
-const DIVIDER_H: f32 = 9.;
+/// A divider row of the left column: 1 px line, 5 px air above and below, in design px (page `.mpick hr`).
+const DIVIDER_H: f32 = 11.;
+/// A row of the two-column model picker (page `.mpick .mrow`: 14 px text on a 1.5 line, 8 px above
+/// and below), in design px.
+const PICKER_ROW_H: f32 = 37.;
+/// The gap between the model picker and the control it opens from (page: 4 px above the label).
+const PICKER_GAP: f32 = 4.;
 
 /// How far into its fade-out a just-closed popover is (0..1), or `None` when it is open, was
 /// never open, or has finished fading (or motion is off). Remembers the close time per `id`;
 /// asks for a frame while it runs, since nothing else would redraw a fade.
-fn close_fade(id: &ElementId, open: bool, window: &mut Window, cx: &mut App) -> Option<f32> {
+pub(super) fn close_fade(
+    id: &ElementId,
+    open: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<f32> {
     if crate::motion::disabled() {
         return None;
     }
@@ -127,14 +137,6 @@ impl PopoverRow {
 type PickFn = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 type DismissFn = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// One proportional bar segment in a context popover, linked to row `row` on hover (M61).
-#[derive(Clone, Debug, PartialEq)]
-pub struct PopoverSegment {
-    pub row: usize,
-    pub fraction: f32,
-    pub color: u32,
-}
-
 /// An anchor element with a row list attached to it. See the module doc for the API.
 #[derive(IntoElement)]
 pub struct Popover {
@@ -146,7 +148,6 @@ pub struct Popover {
     below: bool,
     width: f32,
     columns: Option<usize>,
-    segments: Vec<PopoverSegment>,
     on_pick: Option<PickFn>,
     on_dismiss: Option<DismissFn>,
 }
@@ -166,7 +167,6 @@ pub fn popover(
         below: false,
         width: 200.,
         columns: None,
-        segments: vec![],
         on_pick: None,
         on_dismiss: None,
     }
@@ -187,11 +187,6 @@ impl Popover {
     }
     pub fn columns(mut self, left: usize) -> Self {
         self.columns = Some(left);
-        self
-    }
-    /// Proportional bar segments shown above the rows; hovering a segment lights its row and vice versa.
-    pub fn segments(mut self, segments: Vec<PopoverSegment>) -> Self {
-        self.segments = segments;
         self
     }
     pub fn on_pick(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
@@ -217,6 +212,76 @@ pub fn hover_fill(base: u32) -> u32 {
     }
 }
 
+impl Popover {
+    /// One row of a plain list: a check slot, the label, the right-hand text.
+    fn list_row(i: usize, r: PopoverRow) -> gpui::Stateful<gpui::Div> {
+        let (fg, right_fg) = if r.disabled {
+            (TEXT_FAINT, TEXT_FAINT)
+        } else {
+            (TEXT, TEXT_HINT)
+        };
+        div()
+            .id(i)
+            .debug_selector(move || format!("popover-row-{i}"))
+            .h(u(ROW_H))
+            .flex_none()
+            .px(u(10.))
+            .flex()
+            .items_center()
+            .gap(u(8.))
+            .rounded(u(7.))
+            .child(
+                div().w(u(12.)).flex_none().children(
+                    r.selected.then(|| {
+                        icon(Icon::Check, u(12.), color(TEXT_SECONDARY)).into_any_element()
+                    }),
+                ),
+            )
+            .children(r.dot.map(dot))
+            .child(
+                text(TYPE_LABEL, fg)
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .child(r.label),
+            )
+            .children(
+                r.right
+                    .map(|s| text(TYPE_META, right_fg).flex_none().child(s)),
+            )
+    }
+
+    /// One row of the two-column model picker (page `.mrow`): the label, then at the right the
+    /// row's value and a chevron (the row that leads into the levels), or a check.
+    fn picker_row(i: usize, r: PopoverRow, leads: bool) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(i)
+            .debug_selector(move || format!("popover-row-{i}"))
+            .h(u(PICKER_ROW_H))
+            .flex_none()
+            .px(u(11.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(u(22.))
+            .rounded(u(7.))
+            .child(text(TYPE_BODY, TEXT).child(r.label))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(u(4.))
+                    .children(r.right.map(|s| text(TYPE_BODY, TEXT_HINT).child(s)))
+                    .children(leads.then(|| icon(Icon::ChevronRight, u(15.), color(TEXT_HINT))))
+                    .children(
+                        r.selected
+                            .then(|| icon(Icon::Check, u(15.), color(ACCENT_TEXT))),
+                    ),
+            )
+    }
+}
+
 impl RenderOnce for Popover {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let wrap = div().relative().flex_none().child(self.anchor);
@@ -225,144 +290,42 @@ impl RenderOnce for Popover {
         if !self.open && fade.is_none() {
             return wrap;
         }
-        let rows_n = self.columns.unwrap_or(self.rows.len());
         let cursor = self.cursor;
         let cols = self.columns;
-        let has_segments = !self.segments.is_empty();
-        let hovered_row = has_segments.then(|| {
-            window.use_keyed_state(
-                ElementId::from((self.id.clone(), "ctx-hover")),
-                cx,
-                |_, _| Option::<usize>::None,
-            )
-        });
-        let active_seg: Option<usize> = hovered_row.as_ref().and_then(|s| *s.read(cx));
         // The last left row leads into the right column: lit while the cursor is in there.
-        let leads = |i: usize| cols == Some(i + 1) && cursor > i;
-        let seg_bar = has_segments.then(|| {
-            div()
-                .h(u(8.))
-                .mx(u(6.))
-                .my(u(4.))
-                .rounded(u(4.))
-                .overflow_hidden()
-                .flex()
-                .gap(gpui::px(1.))
-                .bg(color(WINDOW))
-                .children(self.segments.iter().enumerate().map(|(si, seg)| {
-                    let row_idx = seg.row;
-                    let lit = active_seg == Some(row_idx);
-                    let dim = active_seg.is_some() && !lit;
-                    let state = hovered_row.clone();
-                    div()
-                        .id(("ctx-seg", si))
-                        .debug_selector(move || format!("ctx-seg-{row_idx}"))
-                        .h_full()
-                        .flex_basis(relative(seg.fraction.max(0.01)))
-                        .bg(color(seg.color))
-                        .when(dim, |d| d.opacity(0.35))
-                        .when(lit, |d| d.border_b_2().border_color(color(TEXT)))
-                        .on_hover(move |&on, _, cx| {
-                            if let Some(st) = &state {
-                                st.update(cx, |h, cx| {
-                                    if on {
-                                        *h = Some(row_idx);
-                                    } else if *h == Some(row_idx) {
-                                        *h = None;
-                                    }
-                                    cx.notify();
-                                });
-                            }
-                        })
-                }))
-        });
-        let seg_for_row = |i: usize| self.segments.iter().find(|s| s.row == i).map(|s| s.color);
-        let rows = self.rows.into_iter().enumerate().map(|(i, r)| {
-            let on_pick = self.on_pick.clone().filter(|_| self.open);
-            let seg_color = seg_for_row(i);
-            let lit = seg_color.is_some() && active_seg == Some(i);
-            let (fg, right_fg) = if lit {
-                (TEXT, TEXT)
-            } else if r.disabled {
-                (TEXT_FAINT, TEXT_FAINT)
-            } else {
-                (TEXT, TEXT_HINT)
-            };
-            let mut row = div()
-                .id(i)
-                .debug_selector(move || format!("popover-row-{i}"))
-                .h(u(ROW_H))
-                .flex_none()
-                .px(u(10.))
-                .flex()
-                .items_center()
-                .gap(u(8.))
-                .rounded(u(7.))
-                .child(
-                    div().w(u(12.)).flex_none().children(
-                        seg_color
-                            .map(|c| {
-                                div()
-                                    .size(u(8.))
-                                    .rounded(u(2.))
-                                    .bg(color(c))
-                                    .into_any_element()
-                            })
-                            .or_else(|| {
-                                r.selected.then(|| {
-                                    icon(Icon::Check, u(12.), color(TEXT_SECONDARY))
-                                        .into_any_element()
-                                })
-                            }),
-                    ),
-                )
-                .children(r.dot.map(dot))
-                .child(
-                    text(TYPE_LABEL, fg)
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .child(r.label),
-                )
-                .children(
-                    r.right
-                        .map(|s| text(TYPE_META, right_fg).flex_none().child(s)),
-                );
-            // The cursor row is a grey step, not the accent: the selected window's tab already
-            // holds the screen's one solid orange.
-            if lit {
-                row = row.bg(color(hover_fill(RAISED_CARD)));
-            } else if i == cursor {
-                row = row.bg(color(CONTROL_FILL));
-            } else if leads(i) {
-                row = row.bg(color(hover_fill(RAISED_CARD)));
-            }
-            if seg_color.is_some() {
-                let state = hovered_row.clone();
-                row = row.on_hover(move |&on, _, cx| {
-                    if let Some(st) = &state {
-                        st.update(cx, |h, cx| {
-                            if on {
-                                *h = Some(i);
-                            } else if *h == Some(i) {
-                                *h = None;
-                            }
-                            cx.notify();
-                        });
-                    }
-                });
-            }
-            if !r.disabled {
-                row = row
-                    .cursor_pointer()
-                    .hover(|s| s.bg(color(hover_fill(RAISED_CARD))));
-                if let Some(f) = on_pick {
-                    row = row.on_click(move |_, w, cx| f(i, w, cx));
+        let leads = |i: usize| cols == Some(i + 1);
+        let rows: Vec<_> = self
+            .rows
+            .clone()
+            .into_iter()
+            .enumerate()
+            .map(|(i, r)| {
+                let disabled = r.disabled;
+                let on_pick = self.on_pick.clone().filter(|_| self.open);
+                let mut row = if cols.is_some() {
+                    Self::picker_row(i, r, leads(i))
+                } else {
+                    Self::list_row(i, r)
+                };
+                // The cursor row is a grey step, not the accent: the selected window's tab already
+                // holds the screen's one solid orange. The row that leads into the levels keeps a
+                // fainter step while the cursor is in them (page `.mrow.open`).
+                if i == cursor {
+                    row = row.bg(color(CONTROL_FILL));
+                } else if leads(i) && cursor > i {
+                    row = row.bg(color(WINDOW_RAISED));
                 }
-            }
-            row
-        });
+                if !disabled {
+                    row = row
+                        .cursor_pointer()
+                        .hover(|s| s.bg(color(hover_fill(RAISED_CARD))));
+                    if let Some(f) = on_pick {
+                        row = row.on_click(move |_, w, cx| f(i, w, cx));
+                    }
+                }
+                row
+            })
+            .collect();
         let on_dismiss = self.on_dismiss.clone().filter(|_| self.open);
         let panel = div()
             .id(self.id)
@@ -373,34 +336,42 @@ impl RenderOnce for Popover {
             .border_1()
             .border_color(color(CONTROL_BORDER))
             .shadow(window_shadow());
-        let column = |w: f32| div().w(u(w)).p(u(5.)).flex().flex_col().gap(u(1.));
-        let panel = match cols {
-            None => panel.child(column(self.width).children(seg_bar).children(rows)),
+        let column =
+            |w: f32, pad: f32, gap: f32| div().w(u(w)).p(u(pad)).flex().flex_col().gap(u(gap));
+        let (panel, full) = match cols {
+            None => {
+                let n = rows.len();
+                (
+                    panel.child(column(self.width, 5., 1.).children(rows)),
+                    panel_h(n),
+                )
+            }
             Some(n) => {
-                let mut rows: Vec<_> = rows.collect();
+                let mut rows = rows;
                 let right = rows.split_off(n);
                 let last = rows.pop();
-                panel
+                let panel = panel
                     .child(
-                        column(self.width)
+                        column(self.width, 6., 0.)
                             .children(rows)
                             .child(divider())
                             .children(last),
                     )
                     .child(
-                        column(RIGHT_W)
+                        column(RIGHT_W, 6., 0.)
                             .border_l_1()
                             .border_color(color(CONTROL_BORDER))
                             // Dim until the cursor is on Effort or in the levels.
                             .when(cursor + 1 < n, |d| d.opacity(0.4))
                             .children(right),
-                    )
+                    );
+                // Rows, the divider, 6 px padding either side and the 1 px border.
+                (panel, n as f32 * PICKER_ROW_H + DIVIDER_H + 14.)
             }
         };
         // Opening: the panel unrolls from its top edge (clip height from 0) while fading in.
         // Closing: it fades out where it is. The rows are a fixed height, so the full height is
         // known without measuring.
-        let full = panel_h(rows_n) + if cols.is_some() { DIVIDER_H + 1. } else { 0. };
         let panel = match fade {
             Some(t) => panel.opacity(1. - t).into_any_element(),
             None => {
@@ -443,10 +414,16 @@ impl RenderOnce for Popover {
         };
         // A zero-size marker at the anchor's top-left (or bottom-left) edge: `anchored` places
         // the panel from its own laid-out origin, and `deferred` paints it above everything.
+        // The model picker floats a few px clear of its control.
+        let gap = if cols.is_some() && !below {
+            PICKER_GAP
+        } else {
+            0.
+        };
         let marker = div()
             .absolute()
             .left_0()
-            .map(|d| if below { d.top_full() } else { d.top_0() });
+            .map(|d| if below { d.top_full() } else { d.top(u(-gap)) });
         wrap.children(backdrop).child(marker.child(
             deferred(anchored().anchor(corner).snap_to_window().child(panel)).with_priority(2),
         ))
@@ -457,7 +434,8 @@ fn divider() -> gpui::Div {
     div()
         .h(u(DIVIDER_H))
         .flex_none()
-        .py(u(4.))
+        .py(u(5.))
+        .px(u(4.))
         .child(div().h(gpui::px(1.)).w_full().bg(color(CONTROL_BORDER)))
 }
 

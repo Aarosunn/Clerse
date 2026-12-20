@@ -313,7 +313,7 @@ pub fn full_composer(
     slot: AnyElement,
     mut state: FullComposer,
     view: Option<&ComposerView>,
-    context_rows: &[(String, String)],
+    context: &clerse_theme::components::ContextData,
     composer_w: f32,
     on_hit: impl Fn(ComposerHit, &mut Window, &mut App) + 'static,
 ) -> ui::Composer {
@@ -331,11 +331,12 @@ pub fn full_composer(
         let (list, at) = suggest_list(s, composer_w, on_hit);
         c = c.suggest(list, at);
     }
+    // The panel names the model the box shows (a pick changes it before the next turn).
+    let mut context = context.clone();
+    context.model = v.model.clone();
+    c = c.context(context);
     match &v.menu {
         Some((m, rows, cursor)) => {
-            if *m == Menu::Context {
-                c = c.context_segments(crate::derive::context_segments(context_rows));
-            }
             c.menu(
                 match m {
                     Menu::Model => ui::ComposerMenu::Model,
@@ -343,11 +344,8 @@ pub fn full_composer(
                     Menu::Context => ui::ComposerMenu::Context,
                 },
                 match m {
-                    // Display-only rows from the scene: the header, then the categories.
-                    Menu::Context => context_rows
-                        .iter()
-                        .map(|(k, v)| ui::popover_row(k.clone()).right(v.clone()).disabled(true))
-                        .collect(),
+                    // The panel draws itself from the scene's numbers.
+                    Menu::Context => vec![],
                     _ => rows.iter().map(popover_row).collect(),
                 },
                 *cursor,
@@ -412,15 +410,34 @@ pub fn dot_state(d: Dot) -> DotState {
     }
 }
 
-/// Hover group of a message row: a finished turn's time shows again while the pointer is over
-/// its reply. (gpui resolves a group name to the nearest enclosing row, so one name serves all.)
-pub const TURN_GROUP: &str = "clerse-turn";
+/// Whether the pointer is on a finished turn's reply, as its time sees it: on it, just off it
+/// (still fading out), or not for a while.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnHover {
+    On,
+    Leaving,
+    Off,
+}
+
+/// A finished turn's time fading in as the pointer comes to its reply and out as it leaves
+/// (page `.tdur { transition: opacity .3s }`).
+pub const TURN_FADE_MS: u64 = 300;
+
+/// The time's opacity at eased progress `e` of a fade: in when the pointer is on the reply, out
+/// when it just left, never there at rest.
+pub fn turn_time_opacity(hover: TurnHover, e: f32) -> f32 {
+    match hover {
+        TurnHover::On => e,
+        TurnHover::Leaving => 1. - e,
+        TurnHover::Off => 0.,
+    }
+}
 
 /// How long a finished turn took, right-aligned in the gap under its reply. It hangs below the
 /// row (no layout height: nothing moves when it appears). It shows for a few seconds after the
-/// turn ends, then only while the pointer is over the row (`TURN_GROUP`); with motion off it
-/// is always shown.
-pub fn turn_time(t: &TurnTime, big: bool) -> AnyElement {
+/// turn ends, then only while the pointer is over the reply, fading in and out; with motion off
+/// it is always shown.
+pub fn turn_time(t: &TurnTime, big: bool, hover: TurnHover) -> AnyElement {
     use clerse_theme::motion;
     let (size, drop) = if big {
         (TYPE_TURN_TIME, 16.)
@@ -435,12 +452,42 @@ pub fn turn_time(t: &TurnTime, big: bool) -> AnyElement {
     if motion::disabled() {
         return label.into_any_element();
     }
-    let label = label.opacity(0.).group_hover(TURN_GROUP, |s| s.opacity(1.));
+    if hover != TurnHover::Off {
+        let id = gpui::ElementId::Name(
+            format!(
+                "turn-fade-{}-{}",
+                t.node,
+                if hover == TurnHover::On { "in" } else { "out" }
+            )
+            .into(),
+        );
+        return motion::animate_eased(
+            label,
+            id,
+            motion::dur(TURN_FADE_MS),
+            motion::ease_css,
+            move |l, e| l.opacity(turn_time_opacity(hover, e)),
+        );
+    }
+    let label = label.opacity(0.);
     // Only a turn that has just ended plays the linger; an older one (a window opened later, a
     // re-render) stays hidden until hovered.
     if crate::chat::live::unix_ms() - t.ended_ms < motion::LINGER_MS as i64 {
         motion::linger(label, ("turn-time", t.node as usize), |l, o| l.opacity(o))
     } else {
         label.into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod turn_time_tests {
+    use super::*;
+
+    #[test]
+    fn the_time_fades_in_on_hover_and_out_after_it_and_is_gone_at_rest() {
+        assert_eq!(turn_time_opacity(TurnHover::On, 0.25), 0.25);
+        assert_eq!(turn_time_opacity(TurnHover::Leaving, 0.25), 0.75);
+        assert_eq!(turn_time_opacity(TurnHover::Off, 0.5), 0.);
+        assert_eq!(TURN_FADE_MS, 300);
     }
 }
