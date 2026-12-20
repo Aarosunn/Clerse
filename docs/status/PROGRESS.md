@@ -360,3 +360,36 @@ commits around them); preview live version `1797442466-192b` and the one after i
   be stacked or moved; the left ring and the keyboard can still branch from a reply into a window; hidden replies,
   reply edits and folded branches are still not saved across reload; the "Clerse UX updates" review page predates
   these changes.
+
+## Overnight run 3: the app becomes the UX page, then proven through the window (2026-12-19)
+Plan `docs/plans/overnight-run.md`; state log `docs/status/overnight-run-state.md`; owner's report
+`docs/status/overnight-run-report.md`. Base tag `pre-overnight-run` (05d3e59); about 330 local commits, nothing pushed.
+- **What changed:** the Rust app was ported to the UX page row by row (`docs/plans/parity.md`, 204 rows: 197 done, 5 part,
+  2 differ by decision): tiled sections, section fold / drags / motion, one-item View cards and the Views window, loose
+  cards, reply hide and display edit, docked branches and promote, multi-line composer, tool panel, camera rows, Hub and
+  Settings rows. Then cleanup, an optimise phase, and (owner's addition during the run) functional acceptance through the
+  real window.
+- **Protocol / decisions:** `View.place` (migration 28), `reply.update`, `branch.dock`, `branch.promote`; text deltas are
+  no longer logged as event rows (ADR 0021); tool calls carry an optional `text_offset` so a reply is drawn in the order
+  it happened; `project.add` announces a new project to every connection; a resumed turn's cost is the CLI's own figure
+  (ADR 0009 amended). All in `docs/spec/PROTOCOL.md`.
+- **Numbers (true release, median of 3):** UI memory 285-336 MB -> 43-60 MB (target one fifth: met, the 20-tile case
+  just); start-up 650-740 ms -> 190-215 ms (target 2.5x: met); daemon 11.5-13.2 -> 8.2-9.0 MB; render time per frame
+  unchanged at 0.12-0.32 ms (target 2.5x: not met).
+- **How verified:** final `main` ca731ae: fmt, clippy, 1678 tests, doc tests, `scripts/e2e-fake.sh` all green. Real
+  Claude (haiku): `scripts/real-run3.py` 26 of 26 daemon scenarios; `scripts/live-e2e-real.sh` green twice; row-by-row
+  through the window (`scripts/live-rows.sh --real`) 121 of 123 drivable rows; break-it pass
+  (`scripts/live-break.sh --real`, release build, 4 sessions of 27 min) 16 of 18 cases every round with no crash, hung
+  turn, lost message or leftover `claude` process (the other two failed for harness reasons). A read-only review by Gemini
+  Neon found 7 problems; all fixed. The window-level passes found about 25 bugs the unit suite had not (stop on a waiting
+  card, lost queued message, reply order, hover buttons, memory leaks per drag / zoom / long reply, slow `/` list with the
+  real CLI's command count, and more): each fixed with a test.
+- **New test tooling:** `scripts/lib/live.sh` (private headless session + 10 s memory / crash sampler),
+  `scripts/live-rows.sh` + `scripts/live-rows.d/{A,B,C}.sh` (parity rows through the real window), `scripts/live-break.sh`
+  (rough handling, `--jobs=N`), `scripts/live-e2e-real.sh`, `scripts/perf.sh`, `scripts/real-run3.py`.
+- **Spend (conservative ledger):** second account about $9.50 of $80; main account about $12.90 of $50.
+- **Open questions (for the owner, details in the report):** stepped canvas zoom (5% / 10%) added to bound text caches;
+  icon column beside a reply (not on the page); `/pl` + Enter prefers a skill over `/plan`; section stops at the window
+  edge; integrated-GPU default unverified on a real display; frame-time target missed. Not checked: a real display, a
+  human session, sessions longer than an hour, 41 rows that cannot be driven headless; the contact sheet was not
+  regenerated after the afternoon's fixes; two rows (S4, S31: Esc does not restore a Hub / Settings screen) still fail.
