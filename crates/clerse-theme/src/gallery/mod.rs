@@ -152,6 +152,7 @@ fn selected_body() -> Div {
                 context_filled: 1,
                 context_label: "11.8k".into(),
                 model: "Opus 5.5".into(),
+                effort: "High".into(),
             },
         )))
 }
@@ -297,7 +298,7 @@ fn canvas_page() -> impl IntoElement {
         ));
     let w2 = window_frame(false, "Per-tool timeouts")
         .id("win-pertool")
-        .branch_point("from turn 3 in main", |_, _, _| {})
+        .branch_point("Show the message this branch forks", |_, _, _| {})
         .meta("writing")
         .pill(Pill::Live)
         .scrolled(0.12, 0.5)

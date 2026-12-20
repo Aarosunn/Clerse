@@ -403,6 +403,9 @@ impl RenderOnce for Crumb {
                                 .group_hover("crumb-thread", |s| {
                                     s.text_color(color(CRUMB_TITLE_HOVER))
                                 })
+                                .id("crumb-title")
+                                .debug_selector(|| "crumb-title".into())
+                                .tooltip(text_tip(CRUMB_TITLE_TIP))
                                 .child(thread),
                         )
                         .child(caret_button(turn, open))
@@ -451,6 +454,9 @@ fn caret_button(turn: f32, open: bool) -> Div {
         .child(glyph)
 }
 
+/// The crumb's chat title tooltip (UX `.crumb .tt`).
+pub const CRUMB_TITLE_TIP: &str = "Click to switch chat, double-click to rename";
+
 /// What a bottom-bar control does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BarAction {
@@ -462,6 +468,20 @@ pub enum BarAction {
     Focus,
 }
 
+impl BarAction {
+    /// The control's tooltip, the page's `title` (`.pb-fbtn`, `.pb-focus` when the focus stage is
+    /// on, the zoom buttons).
+    pub const fn tip(self, focus_stage: bool) -> &'static str {
+        match self {
+            BarAction::ZoomOut => "Zoom out",
+            BarAction::ZoomIn => "Zoom in",
+            BarAction::ZoomReset => "Back to 100%",
+            BarAction::Focus if focus_stage => "Leave the focus stage",
+            BarAction::Focus => "Focus: only this chat",
+        }
+    }
+}
+
 /// Group of one bottom-bar control: its icon and label brighten on hover.
 const BAR_GROUP: &str = "clerse-bar";
 
@@ -471,7 +491,7 @@ fn bar_icon(i: Icon, size: f32, c: u32) -> gpui::Svg {
 
 type BarHandler = Rc<dyn Fn(BarAction, &mut Window, &mut App)>;
 
-fn bar_button(a: BarAction, on: &Option<BarHandler>, body: Div) -> AnyElement {
+fn bar_button(a: BarAction, focus_stage: bool, on: &Option<BarHandler>, body: Div) -> AnyElement {
     match on {
         Some(h) => {
             let h = h.clone();
@@ -479,6 +499,7 @@ fn bar_button(a: BarAction, on: &Option<BarHandler>, body: Div) -> AnyElement {
                 .debug_selector(move || format!("bar-{a:?}"))
                 .group(BAR_GROUP)
                 .cursor_pointer()
+                .tooltip(text_tip(a.tip(focus_stage)))
                 .on_click(move |_: &ClickEvent, w, cx| h(a, w, cx))
                 .into_any_element()
         }
@@ -525,11 +546,13 @@ impl RenderOnce for BottomBar {
             .gap(u(24.))
             .child(bar_button(
                 BarAction::ZoomOut,
+                self.focus,
                 &on,
                 div().child(bar_icon(Icon::Minus, 15., TEXT_SECONDARY)),
             ))
             .child(bar_button(
                 BarAction::ZoomReset,
+                self.focus,
                 &on,
                 mono(TYPE_LABEL, TEXT)
                     // `button.pct { min-width: 38px; justify-content: center }`: the minus and
@@ -542,6 +565,7 @@ impl RenderOnce for BottomBar {
             ))
             .child(bar_button(
                 BarAction::ZoomIn,
+                self.focus,
                 &on,
                 div().child(bar_icon(Icon::Plus, 15., TEXT_SECONDARY)),
             ));
@@ -572,7 +596,7 @@ impl RenderOnce for BottomBar {
         div()
             .flex()
             .items_center()
-            .child(bar_button(BarAction::Focus, &on, focus))
+            .child(bar_button(BarAction::Focus, self.focus, &on, focus))
             .child(
                 div()
                     .ml(u(25.))
@@ -665,6 +689,7 @@ pub fn minimap_header_on(folded: bool, on_toggle: Option<Handler>) -> Stateful<D
             .debug_selector(|| "minimap-hide".into())
             .group(BAR_GROUP)
             .cursor_pointer()
+            .tooltip(text_tip("Hide the map"))
             .on_click(move |_, w, cx| f(w, cx)),
     )
 }
@@ -720,4 +745,18 @@ pub fn minimap_viewport(rect: (f32, f32, f32, f32)) -> Div {
         .rounded(u(4.))
         .border_1()
         .border_color(color(MINIMAP_VIEWPORT))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bottom_bar_controls_carry_the_pages_titles() {
+        assert_eq!(BarAction::ZoomOut.tip(false), "Zoom out");
+        assert_eq!(BarAction::ZoomReset.tip(false), "Back to 100%");
+        assert_eq!(BarAction::ZoomIn.tip(false), "Zoom in");
+        assert_eq!(BarAction::Focus.tip(false), "Focus: only this chat");
+        assert_eq!(BarAction::Focus.tip(true), "Leave the focus stage");
+    }
 }

@@ -35,6 +35,14 @@ pub enum ToolClick {
     Retry,
 }
 
+/// The tooltips the UX page puts on a tool line's dash (`.tfold`), the chip a folded line leaves
+/// (`.tunfold`) and a failed reply's Retry button.
+pub const MINIMISE_TIP: &str = "Minimise to a wrench";
+pub const UNFOLD_TIP: &str = "Show the full line";
+pub const RETRY_TIP: &str = "Ask the same message again";
+/// A finished turn's time (`.tdur`).
+pub const TURN_TIME_TIP: &str = "How long this turn took";
+
 pub type ToolHandler = Rc<dyn Fn(ToolClick, &mut Window, &mut App)>;
 
 fn tool_mark(s: crate::canvas::scene::ToolState) -> ui::ToolMark {
@@ -77,6 +85,7 @@ pub fn tool_view(
                 })
                 .id(SharedString::from(id))
                 .cursor_pointer()
+                .tooltip(ui::text_tip(MINIMISE_TIP))
                 .on_mouse_down(MouseButton::Left, move |_, w, cx| {
                     cx.stop_propagation();
                     on(ToolClick::Minimise, w, cx)
@@ -211,6 +220,7 @@ pub fn tool_view(
                 ui::failed_retry(size)
                     .id(SharedString::from(format!("retry-{key}")))
                     .debug_selector(|| "retry".to_string())
+                    .tooltip(ui::text_tip(RETRY_TIP))
                     .on_click(move |_, w, cx| on(ToolClick::Retry, w, cx))
                     .into_any_element()
             });
@@ -230,6 +240,7 @@ pub fn tool_view(
                 })
                 .cursor_pointer()
                 .hover(|s| s.bg(color(ATTACH_OPEN)))
+                .tooltip(ui::text_tip(UNFOLD_TIP))
                 .on_click(move |_, w, cx| on(ToolClick::Restore, w, cx));
             div().flex().child(chip).into_any_element()
         }
@@ -303,6 +314,7 @@ pub fn full_composer(
         return ui::Composer::full(slot, state).on_hit(move |h, w, cx| hit(h, w, cx));
     };
     state.model = v.model.clone().into();
+    state.effort = v.effort.clone().unwrap_or_default().into();
     let mut c = ui::Composer::full(slot, state)
         .chips(v.chips.iter().map(|c| c.clone().into()).collect())
         .cue(v.cue.as_ref().map(|s| SharedString::from(s.clone())))
@@ -440,6 +452,8 @@ pub fn turn_time(t: &TurnTime, big: bool, hover: TurnHover) -> AnyElement {
         .absolute()
         .right_0()
         .bottom(u(-drop))
+        .id(("turn-time", t.node as usize))
+        .tooltip(ui::text_tip(TURN_TIME_TIP))
         .child(SharedString::from(t.text.clone()));
     if motion::disabled() {
         return label.into_any_element();

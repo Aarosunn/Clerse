@@ -211,3 +211,21 @@ lanes free (delete target-port-run/target-N only when lane N is merged and idle;
   (vendor/gpui); two-finger scroll on bare canvas pans (page: nothing); composer in unselected windows (page: full composer,
   ADR 0004: one live input); italic mono font for comments (not bundled); Views greys unwarmed as the page renders them;
   search box clears collapsed chevron (app 42 px vs page); collapsed tools chip "N +" vs page's inline wrench.
+- 06:40 MERGED LOOK-C 04e3e36 (chat / branch window look; alpha colours read as solid RGB fixed; /clear hold input safe;
+  shots run3/shots/look-c/). ALL fix lanes of the round are merged. agy Gemini WEEK IS AT 0% (until 2026-12-26): no more
+  Gemini lanes. REGR moved to a session Sonnet agent (wt-4; Gemini's step fixes kept as a wip commit).
+  Running: VERIFY1 (c2, wt-1), REGR (session Sonnet, wt-4), fullsuite p13 (LANE=2; e2e may fail on stale steps until REGR
+  lands), perfrun owner1 (LANE=3, true release; result run3/perf/owner1.{json,txt}; compare with perf/final.txt).
+  Then: gate 1, gate 4, fullsuite again, update report + PROGRESS.md, clear target-port-run/target-* not in use.
+- 07:00 fullsuite p13 on 04e3e36: fmt, clippy, nextest 1739 passed / 13 skipped, doc OK; e2e FAIL at a stale step (mode pill
+  click position) -> REGR fixes steps. perfrun owner1 (04e3e36, true release, median of 3): UI RSS 46.7 / 50.7 / 61.3 / 50.0
+  / 45.3 MB (idle / long-chat / tiles-20 / stream / drag; before the owner round 44.8 / 49.3 / 59.7 / 48.5 / 43.3); start-up
+  216 / 152 / 141 / 143 / 156 ms; daemon 7.5 / 8.7 MB; frame p50 0.14 / 0.10 / 0.27 / 0.12 / 0.13 ms. So removing the
+  placeholder bars and the zoom steps cost about 2 MB.
+- claude2 hit its 5-hour limit 06:58: VERIFY1 (wt-1) resumes by itself at 08:42 (run-retry). REGR (session Sonnet, wt-4)
+  running. Deleted target-port-run/target-2 and target-3 (lanes idle; recreate on demand).
+- 07:40 MERGED TIPS 813f207 (page tooltips, model button + effort, "editing" status, branch texts). App-only text list for
+  the owner: docs/status/app-only-text.md (composer status line = app-only; nothing removed; owner strikes).
+  LOOK-C2 started (session Opus, wt-2): look rows left by LOOK-C: 30 (collapsed tools as inline wrench), 66 (diff syntax
+  highlight in permission card), 69 / 81 (inline edit mark, inline progress note), turn-time line spacing, tool row marks.
+  Running: REGR (session Sonnet, wt-4). VERIFY1 (c2, wt-1) resumes 08:42.

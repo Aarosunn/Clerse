@@ -102,6 +102,8 @@ pub struct AgentTab {
     pub state: AgentState,
     /// Beside the label: the tool-call count, after "done" / "failed" once it is over.
     pub count: String,
+    /// The tab's tooltip: the whole line, "task · Haiku 5.5 · running · 3 tool calls".
+    pub tip: String,
 }
 
 /// What `agDraw` writes under the tabs.
@@ -371,7 +373,25 @@ fn tab(a: &Subagent) -> AgentTab {
             AgentState::Running => a.tool_call_count.to_string(),
             _ => format!("{} · {}", state.word(), a.tool_call_count),
         },
+        tip: tab_tip(a, state),
     }
+}
+
+/// A tab's tooltip (UX `.ag-tab` title): its task, its model (the effort is never reported), how
+/// it stands and its tool calls.
+fn tab_tip(a: &Subagent, state: AgentState) -> String {
+    let model = a.model.as_deref().map(crate::derive::model_display);
+    let parts = [
+        Some(a.description.clone()),
+        model,
+        Some(state.word().to_string()),
+        Some(tool_calls(a.tool_call_count)),
+    ];
+    parts
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" \u{b7} ")
 }
 
 fn detail(a: &Subagent, now_ms: i64) -> AgentDetail {

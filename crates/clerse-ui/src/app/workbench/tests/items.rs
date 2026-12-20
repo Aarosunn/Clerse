@@ -43,6 +43,11 @@ fn a_failed_reply_has_a_retry_button_that_resends_its_prompt(cx: &mut TestAppCon
         },
     );
     sent(&wb, cx);
+    assert!(super::tips::hover_shows(
+        cx,
+        "retry",
+        "text-tip: Ask the same message again"
+    ));
     click_on(cx, "retry");
     assert_eq!(
         sent(&wb, cx),
@@ -288,6 +293,11 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
     let chip: &'static str =
         Box::leak(format!("tools-folded-{win}-{}", reply + 1).into_boxed_str());
     assert!(cx.debug_bounds(chip).is_none());
+    assert!(super::tips::hover_shows(
+        cx,
+        min,
+        "text-tip: Minimise to a wrench"
+    ));
     click_on(cx, min);
     wb.read_with(cx, |t, _| assert!(t.live_ref().unwrap().ui.tools_min));
     cx.update(|w, _| w.refresh());
@@ -326,6 +336,11 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
     });
     let chip: &'static str =
         Box::leak(format!("tools-folded-{win}-{}", reply + 1).into_boxed_str());
+    assert!(super::tips::hover_shows(
+        cx,
+        chip,
+        "text-tip: Show the full line"
+    ));
     click_on(cx, chip);
     wb.read_with(cx, |t, _| assert!(!t.live_ref().unwrap().ui.tools_min));
     cx.update(|w, _| w.refresh());
