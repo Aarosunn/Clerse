@@ -33,6 +33,9 @@ pub enum Event {
         input: Value,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         started_at: Option<i64>,
+        /// The call's [`ToolCall::text_offset`](crate::ToolCall).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text_offset: Option<u32>,
     },
     ToolResult {
         node_id: NodeId,

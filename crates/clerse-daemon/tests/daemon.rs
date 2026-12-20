@@ -1239,9 +1239,12 @@ async fn text_tool_text_is_joined_with_a_blank_line() {
     let aid = c.turn(root, "go").await;
     // `turn` discarded the events; replay from the stored node instead, and compare to the
     // delta stream of a second turn.
-    let stored = c.nodes(pid).await.pop().unwrap().content.text;
-    assert_eq!(stored, "Hello\n\nWorld");
+    let stored = c.nodes(pid).await.pop().unwrap().content;
+    assert_eq!(stored.text, "Hello\n\nWorld");
+    // The call is stored and sent with its place: after "Hello", before the rest.
+    assert_eq!(stored.tools[0].text_offset, Some(5));
 
+    let placed = std::cell::Cell::new(None);
     let deltas = std::cell::RefCell::new(String::new());
     let started = c
         .call("turn.send", json!({"node_id": aid, "prompt": "again"}))
@@ -1251,10 +1254,14 @@ async fn text_tool_text_is_joined_with_a_blank_line() {
         if let Event::AssistantDelta { text, .. } = e {
             deltas.borrow_mut().push_str(text);
         }
+        if let Event::ToolUse { text_offset, .. } = e {
+            placed.set(*text_offset);
+        }
         matches!(e, Event::Result { node_id, .. } if *node_id == a2)
     })
     .await;
     assert_eq!(deltas.into_inner(), "Hello\n\nWorld");
+    assert_eq!(placed.get(), Some(5));
 }
 
 #[tokio::test]

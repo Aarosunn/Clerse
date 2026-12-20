@@ -3,10 +3,51 @@
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
-    AnyElement, App, InteractiveElement, IntoElement, ParentElement, Point, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Window, div,
+    AnyElement, App, Div, HighlightStyle, InteractiveElement, IntoElement, ParentElement, Point,
+    RenderOnce, SharedString, StatefulInteractiveElement, Styled, StyledText, Window, div,
 };
 use std::rc::Rc;
+
+/// The status line's text: what happened, after a red "error" when it is one.
+pub fn status_words(status: &str, error: bool) -> StyledText {
+    let lead = if error { "error  " } else { "" };
+    StyledText::new(format!("{lead}{status}")).with_highlights([(
+        0..lead.len(),
+        HighlightStyle {
+            color: Some(color(DANGER)),
+            ..Default::default()
+        },
+    )])
+}
+
+/// The room right of the branch tab with `words` at its right edge, on one line that ends in "…"
+/// when it does not fit (UX page `#demo-status`).
+///
+/// The text is out of flow, so it is first measured at the room's final width: gpui keeps the
+/// first measurement of a nowrap text, and in flow that one comes before the row is shared out
+/// (no limit, or the whole row), which clips the text instead of ending it in "…".
+pub fn composer_status(words: StyledText) -> Div {
+    div()
+        .debug_selector(|| "composer-status".into())
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .h(u(TYPE_META * STATUS_LINE))
+        .child(
+            text(TYPE_META, TEXT_HINT)
+                .absolute()
+                .top_0()
+                .left(u(12.))
+                .right(u(4.))
+                .line_height(gpui::relative(STATUS_LINE))
+                .truncate()
+                .text_right()
+                .child(words),
+        )
+}
+
+/// Line height of the status line, in text sizes.
+const STATUS_LINE: f32 = 1.25;
 
 /// What a click on the full composer asks for. Only drawn controls report; the caller decides.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -521,26 +562,7 @@ impl RenderOnce for Composer {
                     // past the bulge's right join, so it hides until the list shuts.
                     .children(st.status.filter(|_| !suggesting).map(|(s, err)| {
                         // Right of the branch tab: the controls row has no room in a 510 px window.
-                        div()
-                            .debug_selector(|| "composer-status".into())
-                            .flex_1()
-                            .min_w_0()
-                            .pl(u(12.))
-                            .pr(u(4.))
-                            .flex()
-                            .justify_end()
-                            .items_center()
-                            .gap(u(6.))
-                            .children(
-                                err.then(|| text(TYPE_META, DANGER).flex_none().child("error")),
-                            )
-                            .child(
-                                text(TYPE_META, TEXT_HINT)
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .text_ellipsis()
-                                    .child(s),
-                            )
+                        composer_status(status_words(&s, err))
                     })),
             )
             .child(

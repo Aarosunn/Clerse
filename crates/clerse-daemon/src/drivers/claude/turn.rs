@@ -1191,12 +1191,14 @@ impl Turn {
                             resolved_at: answer.map(|u| u.resolved_at.max(requested_at)),
                         });
                 let is_spawn = matches!(name.as_str(), "Agent" | "Task");
+                let text_offset = u32::try_from(self.node.content.text.len()).ok();
                 self.node.content.tools.push(ToolCall {
                     id: tid.clone(),
                     name: name.clone(),
                     input: input.clone(),
                     started_at,
                     permission,
+                    text_offset,
                     ..Default::default()
                 });
                 self.save();
@@ -1206,6 +1208,7 @@ impl Turn {
                     name,
                     input: input.clone(),
                     started_at,
+                    text_offset,
                 });
                 if is_spawn {
                     crate::features::subagents::on_spawn(

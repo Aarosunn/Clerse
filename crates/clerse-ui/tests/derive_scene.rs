@@ -2312,3 +2312,128 @@ fn a_read_card_is_its_files_lines_from_the_first_number() {
         )
     );
 }
+
+/// What `it` is, for order checks: a reply's words, or a tool line's verb.
+fn said(it: &Item) -> String {
+    match it {
+        Item::Assistant { blocks, .. } => format!("{blocks:?}")
+            .split('"')
+            .nth(1)
+            .unwrap_or("")
+            .to_string(),
+        Item::Tool(r) => format!("[{}]", r.verb),
+        Item::ToolGroup(g) => format!("[{}]", g.lead),
+        Item::ToolsFolded(n) => format!("[{n} folded]"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_reply_reads_in_the_order_it_happened() {
+    let at = |mut t: ToolCall, offset: usize| {
+        t.text_offset = Some(offset as u32);
+        t
+    };
+    let read = |p: &str| tool("Read", json!({"file_path": p}), Some("x"), false);
+    let write = || tool("Write", json!({"file_path": "n.txt"}), Some("ok"), false);
+    let order = |nodes: Vec<Node>, ui: &UiState| -> Vec<String> {
+        items(&run(&model(nodes), ui), 1)[3..]
+            .iter()
+            .map(said)
+            .collect()
+    };
+    let ui = UiState::default();
+
+    // "Run the Write tool, then say Done."
+    let mut nodes = chain();
+    nodes[3].content.text = "Done.".into();
+    nodes[3].content.tools = vec![at(write(), 0)];
+    assert_eq!(order(nodes.clone(), &ui), ["[Write]", "Done."]);
+    // Its margin icon, and the line of the View it opens, stay at its words.
+    let mut m = model(nodes.clone());
+    with_view(&mut m, &[(4, 0)]);
+    let d = run(&m, &ui);
+    let link = &d.scene.links[0];
+    assert_eq!((link.from_item, link.from_attachment), (4, Some(0)));
+    // A row from before the offsets: the words first, as it always drew.
+    nodes[3].content.tools[0].text_offset = None;
+    assert_eq!(order(nodes, &ui), ["Done.", "[Write]"]);
+
+    // Words between reads keep them from folding into one line.
+    let mut nodes = chain();
+    nodes[3].content.text = "First.\n\nThen.\n\nDone.".into();
+    nodes[3].content.tools = vec![
+        at(read("a"), 6),
+        at(read("b"), 6),
+        at(read("c"), 13),
+        at(write(), 13),
+    ];
+    assert_eq!(
+        order(nodes.clone(), &ui),
+        [
+            "First.",
+            "[Read 2 files]",
+            "Then.",
+            "[Read]",
+            "[Write]",
+            "Done."
+        ]
+    );
+    let min = UiState {
+        tools_min: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        order(nodes.clone(), &min),
+        ["First.", "Then.", "Done.", "[4 folded]"]
+    );
+    // Hidden, edited, or under its editor, the reply is one piece, where its last words are.
+    // Nothing stands between the reads then, so they fold into one line.
+    let tools = ["[Read 3 files]", "[Write]"];
+    let editing = UiState {
+        reply_editing: Some(4),
+        ..Default::default()
+    };
+    let whole = |nodes: Vec<Node>, ui: &UiState| {
+        let got = order(nodes, ui);
+        assert_eq!(got[..2], tools, "{got:?}");
+        assert_eq!(got.len(), 3, "{got:?}");
+        got[2].clone()
+    };
+    whole(nodes.clone(), &editing);
+    let mut hidden = nodes.clone();
+    hidden[3].content.hidden = true;
+    whole(hidden, &ui);
+    nodes[3].content.display_text = Some("Mine.".into());
+    assert_eq!(whole(nodes.clone(), &ui), "Mine.");
+    let original = UiState {
+        reply_show_orig: [4].into(),
+        ..Default::default()
+    };
+    assert_eq!(order(nodes, &original).len(), 6);
+}
+
+#[test]
+fn live_events_place_a_tool_call_among_the_words() {
+    let mut m = model(chain());
+    m.nodes[3].content.text.clear();
+    m.nodes[3].status = NodeStatus::Streaming;
+    let delta = |text: &str| Event::AssistantDelta {
+        node_id: 4,
+        text: text.into(),
+    };
+    m.apply(delta("First."));
+    m.apply(Event::ToolUse {
+        node_id: 4,
+        id: "t".into(),
+        name: "Bash".into(),
+        input: json!({"command": "ls"}),
+        started_at: None,
+        text_offset: Some(6),
+    });
+    m.apply(delta("\n\n"));
+    m.apply(delta("Done."));
+    let d = run(&m, &UiState::default());
+    let got: Vec<_> = items(&d, 1)[3..].iter().map(said).collect();
+    assert_eq!(got, ["First.", "[$]", "Done."]);
+}

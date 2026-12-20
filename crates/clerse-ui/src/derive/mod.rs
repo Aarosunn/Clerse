@@ -82,6 +82,8 @@ pub struct UiState {
     pub attempt_pick: HashMap<NodeId, AttemptPick>,
     /// Edited assistant replies currently toggled to show their original text (M26).
     pub reply_show_orig: BTreeSet<NodeId>,
+    /// The reply whose display text is being edited: drawn whole, under one editor.
+    pub reply_editing: Option<NodeId>,
     /// The chat (root node) whose Views window is lit until the time given (unix ms): Add > View
     /// found it there already.
     pub views_flash: Option<(NodeId, i64)>,
@@ -672,7 +674,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         }
         if let Some((n, tool)) = viewer::tool_of(model, &v.item)
             && let Some(&chat) = d.win_of_node.get(&n.id)
-            && let Some(from_item) = first_item(&d, chat, n.id)
+            && let Some(from_item) = icons_item(&d, chat, n.id)
         {
             let slot = n.content.tools[..tool]
                 .iter()
@@ -900,6 +902,18 @@ fn first_item(d: &Derived, win: WinId, node: NodeId) -> Option<usize> {
         .filter(|(k, v)| **v == node && k.0 == win)
         .map(|(k, _)| k.1)
         .min()
+}
+
+/// The item of window `win` the margin icons of reply `node` hang beside: its first piece of text.
+fn icons_item(d: &Derived, win: WinId, node: NodeId) -> Option<usize> {
+    let w = d.scene.windows.iter().find(|w| w.id == win)?;
+    let Body::Thread { items, .. } = &w.body else {
+        return None;
+    };
+    (items.iter().enumerate())
+        .filter(|(_, it)| matches!(it, Item::Assistant { .. }))
+        .map(|(i, _)| i)
+        .find(|&i| d.node_of_item.get(&(win, i)) == Some(&node))
 }
 
 /// The last item of window `win`.
