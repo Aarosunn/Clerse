@@ -55,7 +55,10 @@ fn the_fixture_fits_the_window_until_the_user_moves_the_camera(cx: &mut TestAppC
         )
     };
     let (p, q) = (centre(a, before), centre(b, after));
-    assert!((p.0 - q.0).abs() < 1e-3 && (p.1 - q.1).abs() < 1e-3, "{p:?} {q:?}");
+    assert!(
+        (p.0 - q.0).abs() < 1e-3 && (p.1 - q.1).abs() < 1e-3,
+        "{p:?} {q:?}"
+    );
 }
 
 #[gpui::test]
@@ -656,7 +659,10 @@ fn ctrl_and_meta_wheel_zoom_about_pointer(cx: &mut TestAppContext) {
     let q = crate::canvas::paint::quantize_zoom;
     let ratio = q(z3) / q(z2);
     for (a, b) in offsets.iter().zip(scrolled(cx)) {
-        assert!((f32::from(a.y) * ratio - f32::from(b.y)).abs() < 20., "{a:?} -> {b:?}");
+        assert!(
+            (f32::from(a.y) * ratio - f32::from(b.y)).abs() < 20.,
+            "{a:?} -> {b:?}"
+        );
     }
 }
 

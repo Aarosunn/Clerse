@@ -891,7 +891,10 @@ mod tests {
         assert!(shows_whole(cam, small));
         // A camera saved in a big window at 100%: too big here, so the fit wins.
         let big_saved = ((-20., -30.), 1.);
-        assert_eq!(opened_camera(Some(big_saved), Some(SECTION), small), Some(cam));
+        assert_eq!(
+            opened_camera(Some(big_saved), Some(SECTION), small),
+            Some(cam)
+        );
         // Saved further out than the fit: the user's view stays.
         let far = ((10., 10.), 0.3);
         assert_eq!(opened_camera(Some(far), Some(SECTION), small), Some(far));
@@ -924,7 +927,10 @@ mod tests {
         // Zoomed in by hand (the section is cut already): only recentred.
         let close = ((-400., -300.), 1.5);
         let kept = resized(close, Some(SECTION), big, small);
-        assert_eq!(kept, (crate::canvas::fit::recentre(close.0, big, small), 1.5));
+        assert_eq!(
+            kept,
+            (crate::canvas::fit::recentre(close.0, big, small), 1.5)
+        );
         // No section: recentred.
         assert_eq!(resized(at_big, None, big, small).1, at_big.1);
     }
@@ -948,7 +954,10 @@ mod tests {
             .collect();
         let steps: Vec<f32> = frames.windows(2).map(|w| w[1] - w[0]).collect();
         let moved = steps.iter().filter(|d| **d > 1e-4).count();
-        assert!(moved >= 9, "drawn zoom moved on {moved} of 14 frames: {frames:?}");
+        assert!(
+            moved >= 9,
+            "drawn zoom moved on {moved} of 14 frames: {frames:?}"
+        );
         assert!(steps.iter().all(|d| *d <= 0.02 + 1e-4), "{frames:?}");
         assert!((frames[14] - 1.).abs() < 1e-5);
         // The page's curve: halfway in time is halfway in zoom.

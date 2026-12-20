@@ -7,8 +7,8 @@ use std::time::Duration;
 use gpui::Context;
 
 use crate::app::workbench::{Source, Workbench};
-use crate::canvas::{camera, placement};
 use crate::canvas::scene::Rect;
+use crate::canvas::{camera, placement};
 
 /// How long the camera has to rest before it is saved.
 const CAMERA_SAVE_MS: u64 = 1000;
