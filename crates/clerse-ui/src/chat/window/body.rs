@@ -130,7 +130,19 @@ impl ThreadWindow {
                     ed
                 } else {
                     attachments = a;
-                    let mut md_el = ui::markdown(blocks, size).caret(*streaming).id(("md", i));
+                    // Only where the words are coming in, not on a piece a tool call ended.
+                    let writing = *streaming
+                        && !matches!(
+                            items.get(i + 1),
+                            Some(
+                                Item::Tool(_)
+                                    | Item::ToolGroup(_)
+                                    | Item::Plan(_)
+                                    | Item::PlanNote { .. }
+                                    | Item::Assistant { .. }
+                            )
+                        );
+                    let mut md_el = ui::markdown(blocks, size).caret(writing).id(("md", i));
                     if let Some(m) = md {
                         md_el = md_el.span(m.span).on_block_height(m.seen);
                     }
@@ -326,7 +338,7 @@ impl ThreadWindow {
             row = row
                 .debug_selector(move || format!("msg-{id}-{i}"))
                 .mb(u(MSG_BUBBLE_MB))
-                .on_hover(self.hover_listener(i));
+                .on_hover(self.hover_listener(i, HoverPart::Message));
         } else if matches!(
             it,
             Item::Assistant {
@@ -336,7 +348,7 @@ impl ThreadWindow {
         ) {
             row = row
                 .debug_selector(move || format!("reply-{id}-{i}"))
-                .on_hover(self.hover_listener(i));
+                .on_hover(self.hover_listener(i, HoverPart::Message));
         }
         if attachments.is_empty() {
             return row.into_any_element();

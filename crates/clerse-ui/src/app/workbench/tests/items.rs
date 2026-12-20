@@ -68,6 +68,7 @@ fn a_margin_icon_opens_only_its_own_tools_view(cx: &mut TestAppContext) {
                 name: "Read".into(),
                 input: json!({"file_path": path}),
                 started_at: None,
+                text_offset: None,
             }),
         );
         incoming(
@@ -103,13 +104,11 @@ fn a_margin_icon_opens_only_its_own_tools_view(cx: &mut TestAppContext) {
     );
 }
 
-/// The reply's action row hangs under its text; a tool line below leaves it that room.
-#[gpui::test]
-fn the_replys_action_row_does_not_sit_on_the_tool_line_under_it(cx: &mut TestAppContext) {
-    let (wb, cx) = open_live(cx);
+/// A finished reply with text and a tool line under it, the pointer on the text: its window and item.
+fn hovered_reply(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (u64, usize) {
     let ev = |e| Incoming::msg(ServerMsg::event(e));
     incoming(
-        &wb,
+        wb,
         cx,
         ev(Event::AssistantDelta {
             node_id: 2,
@@ -117,7 +116,7 @@ fn the_replys_action_row_does_not_sit_on_the_tool_line_under_it(cx: &mut TestApp
         }),
     );
     incoming(
-        &wb,
+        wb,
         cx,
         ev(Event::ToolUse {
             node_id: 2,
@@ -125,6 +124,7 @@ fn the_replys_action_row_does_not_sit_on_the_tool_line_under_it(cx: &mut TestApp
             name: "Bash".into(),
             input: json!({"command": "ls"}),
             started_at: None,
+            text_offset: None,
         }),
     );
     // Done: a streaming reply has no action row.
@@ -141,20 +141,52 @@ fn the_replys_action_row_does_not_sit_on_the_tool_line_under_it(cx: &mut TestApp
         let at = l.node_of_item.iter().filter(|(_, n)| **n == 2);
         at.map(|(k, _)| *k).min_by_key(|k| k.1).unwrap()
     });
-    let bounds = |cx: &mut VisualTestContext, sel: String| {
-        cx.debug_bounds(Box::leak(sel.into_boxed_str()))
-            .expect("drawn")
-    };
-    let text = bounds(cx, format!("reply-{win}-{reply}"));
+    let text = drawn(cx, format!("reply-{win}-{reply}")).expect("drawn");
     cx.simulate_mouse_move(text.center(), None, Modifiers::none());
     cx.run_until_parked();
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    let button = bounds(cx, format!("rhide-{win}-{reply}"));
-    let line = bounds(cx, format!("tool-{win}-{}-0", reply + 1));
+    (win, reply)
+}
+
+fn drawn(cx: &mut VisualTestContext, selector: String) -> Option<gpui::Bounds<Pixels>> {
+    cx.debug_bounds(Box::leak(selector.into_boxed_str()))
+}
+
+/// The reply's action row hangs under its text; a tool line below leaves it that room.
+#[gpui::test]
+fn the_replys_action_row_does_not_sit_on_the_tool_line_under_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let (win, reply) = hovered_reply(&wb, cx);
+    let button = drawn(cx, format!("rhide-{win}-{reply}")).expect("drawn");
+    let line = drawn(cx, format!("tool-{win}-{}-0", reply + 1)).expect("drawn");
     assert!(
         button.bottom() <= line.top(),
         "the action row {button:?} overlaps the tool line {line:?}"
+    );
+}
+
+/// One motion can carry the pointer from the text onto the buttons: gpui tells the buttons it came
+/// before it tells the text it left, and a button pressed after a rest there still works.
+#[gpui::test]
+fn the_replys_buttons_stay_when_the_pointer_jumps_onto_them(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let (win, reply) = hovered_reply(&wb, cx);
+    let hide = drawn(cx, format!("rhide-{win}-{reply}")).expect("drawn");
+    sent(&wb, cx);
+    cx.simulate_mouse_move(hide.center(), None, Modifiers::none());
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(
+            2 * clerse_theme::tokens::MSG_ACTIONS_HIDE_MS,
+        ));
+    cx.run_until_parked();
+    // No motion before the press: the pointer rests (`click_on` would move it).
+    cx.simulate_click(hide.center(), Modifiers::none());
+    let calls = sent(&wb, cx);
+    assert!(
+        calls.iter().any(|c| matches!(c, Call::ReplyUpdate { .. })),
+        "the press on hide was lost: {calls:?}"
     );
 }
 
@@ -182,6 +214,7 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
                 name: name.into(),
                 input,
                 started_at: None,
+                text_offset: None,
             }),
         );
         incoming(
@@ -296,6 +329,7 @@ fn add_plan(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
             name: "TaskCreate".into(),
             input: json!({"subject": "b"}),
             started_at: None,
+            text_offset: None,
         })),
     );
     let task = |id: &str, status| clerse_protocol::PlanTask {
@@ -542,4 +576,78 @@ fn the_plan_card_pins_to_a_progress_view_and_its_note_shows_it(cx: &mut TestAppC
         ),
         "clicking Progress note while pinned opens the View: {calls:?}"
     );
+}
+
+/// A reply in pieces around a tool call: "edit" on any piece opens one editor with the whole text,
+/// and the saved edit is one piece.
+#[gpui::test]
+fn editing_a_reply_in_pieces_edits_the_whole_reply(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let n = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
+        n.status = clerse_protocol::NodeStatus::Done;
+        n.content.text = "First.\n\nDone.".into();
+        n.content.tools = vec![clerse_protocol::ToolCall {
+            id: "t0".into(),
+            name: "Bash".into(),
+            input: json!({"command": "ls"}),
+            result: Some("ok".into()),
+            text_offset: Some(6),
+            ..Default::default()
+        }];
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let of_reply = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let l = t.live_ref().unwrap();
+            let mut v: Vec<_> = (l.node_of_item.iter())
+                .filter(|(_, n)| **n == 2)
+                .map(|(k, _)| *k)
+                .collect();
+            v.sort();
+            v
+        })
+    };
+    let pieces = of_reply(cx);
+    assert_eq!(pieces.len(), 3, "words, the command, words");
+    wb.update_in(cx, |t, w, cx| t.edit_reply(pieces[0].0, pieces[0].1, w, cx));
+    cx.run_until_parked();
+    assert_eq!(of_reply(cx).len(), 2, "the command and the editor");
+    let text = wb.read_with(cx, |t, cx| {
+        let e = t.msg_edit.as_ref().expect("still open");
+        e.editor.read(cx).text().to_string()
+    });
+    assert_eq!(text, "First.\n\nDone.");
+    wb.update_in(cx, |t, w, cx| {
+        t.finish_msg_edit(clerse_theme::components::EditEnd::Cancel, w, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(of_reply(cx), pieces, "cancelled: in pieces again");
+}
+
+/// A status longer than the room beside the branch tab ends in "…"; one that fits is whole.
+#[gpui::test]
+fn a_long_status_ends_in_an_ellipsis(cx: &mut TestAppContext) {
+    use clerse_theme::components::{composer_status, status_words};
+    let (_wb, cx) = open_live(cx);
+    let mut drawn = |status: &str, error| {
+        let words = status_words(status, error);
+        let layout = words.layout().clone();
+        cx.draw(
+            gpui::point(px(0.), px(0.)),
+            gpui::size(px(400.), px(40.)),
+            |_, _| gpui::div().flex().w(px(400.)).child(composer_status(words)),
+        );
+        layout.text()
+    };
+    assert_eq!(drawn("btw: short", false), "btw: short");
+    let long = "word ".repeat(60);
+    for error in [false, true] {
+        let got = drawn(&long, error);
+        assert!(got.ends_with('\u{2026}') && got.len() < long.len(), "{got}");
+        assert_eq!(got.starts_with("error"), error);
+    }
 }

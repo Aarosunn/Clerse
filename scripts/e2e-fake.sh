@@ -30,10 +30,11 @@
 # Usage: scripts/e2e-fake.sh [out-dir]   (runs `cargo build` first, under an 8 GB compile cap)
 # Env: E2E_SCALE (1), FAKE_CLAUDE_DELAY_MS (40).
 # E2E_REAL=1 (set by scripts/live-e2e-real.sh, with E2E_CLAUDE_BIN = the capped real claude): the same flow
-# with the real claude. Steps that rest on the fake's fixed reply are adapted: the first prompt asks for a
-# Write (so a card appears), a later card is answered if one comes (a real model may not ask), plan counts
-# and `--resume` / argv checks of the fake's log are dropped, and the stages whose pointer spots or
-# asserted text come from fixture replies (subagent strip, retry / attempts, hide a reply) are skipped and
+# with the real claude. Steps that rest on the fake's fixed reply are adapted: the prompts say which tools to
+# use (Write, so a card appears; the task tools, so a plan is made), each real turn is waited out, titles
+# derived from those longer prompts are replaced by the fake run's (the pointer spots depend on them), /plan
+# is typed whole, the fake's argv log check becomes a new-session-id check, and the stages whose pointer spots
+# or asserted text come from fixture replies (subagent strip, retry / attempts, hide a reply) are skipped and
 # named in <out>/skipped.txt. The default (E2E_REAL unset) is unchanged.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -61,8 +62,16 @@ export CLERSE_CLAUDE_BIN=${E2E_CLAUDE_BIN:-$bin_dir/clerse-fake-claude}
 real=${E2E_REAL:-}
 skipped() { echo "$*" >>"$out/skipped.txt"; echo "e2e-fake.sh: skipped with the real claude: $*" >&2; }
 [ -z "$real" ] || : >"$out/skipped.txt"
-p_hello=hello
-[ -z "$real" ] || p_hello="Use the Write tool to create note.txt containing the word hello, then say done."
+p_hello=hello p_second=second p_plan=plan p_third=third p_fourth=fourth
+slash_plan=pl # the real CLI lists skills that start with `pl`, above /plan (list order), so type it whole
+if [ -n "$real" ]; then
+  p_hello="Use the Write tool to create note.txt containing the word hello, then say done."
+  p_second="Use the Write tool to create second.txt containing the word two, then say done."
+  p_plan="Call TaskCreate three times for tasks a, b and c, mark each completed with TaskUpdate, then say done."
+  p_third="Reply with the single word third and use no tools."
+  p_fourth="Reply with the single word fourth and use no tools."
+  slash_plan=plan
+fi
 export FAKE_CLAUDE_DELAY_MS=${FAKE_CLAUDE_DELAY_MS:-40}
 export FAKE_CLAUDE_LOG=$work/fake.log
 # The headless sway has no DRM device ("Failed to get backend DRM FD"), so the client's frames reach it
@@ -138,6 +147,16 @@ pending_is() { [ "$(q events.subscribe '{"project_id":1}' | jq 'length')" = "$1"
 projects_are() { [ "$(q project.list '{}' | jq length)" = "$1" ]; }
 node_count_is() { [ "$(q node.list '{"project_id":1}' | jq length)" = "$1" ]; }
 allows() { grep -c '"behavior":"allow"' "$FAKE_CLAUDE_LOG" 2>/dev/null || true; }
+turns_idle() { nodes_ok '[.[] | select(.status == "streaming")] | length == 0'; }
+# A real turn runs on for seconds after its card is answered or its node appears: wait it out.
+real_idle() { [ -z "$real" ] || until_ok 30 turns_idle || fail "a real turn did not end; nodes: $(nodes)"; }
+# retitle <node> <title>: a real first prompt is a sentence, so the titles derived from it would move the
+# fixed pointer spots (crumb, tabs, heads). The owner's title is the one the fake run derives.
+retitle() {
+  [ -z "$real" ] ||
+    q chat.update "{\"node_id\":$1,\"title\":\"$2\",\"by\":\"owner\"}" | jq -e .id >/dev/null ||
+    fail "could not retitle node $1"
+}
 # until_ok <seconds> <command...>: retry a check until it passes or time runs out.
 until_ok() {
   local t=$1; shift
@@ -179,11 +198,13 @@ shot card                                         # the Write request waits on t
 keys y                                            # allow once
 until_ok 10 pending_is 0 || fail "request still pending after y"
 [ -n "$real" ] || [ "$(allows)" = 1 ] || fail "claude did not receive an allow (allows: $(allows))"
+real_idle
 sleep 2
 shot allowed                                      # card gone, turn done; the replayed deny.ndjson still reads "denied"
 # The mode pill in the chat's head (C23u, ADR 0013): clicks cycle ask -> auto -> plan -> bypass and the
 # daemon stores each (chat.get_mode); the pill shows the stored mode. A branch starts in ask.
 chat0=$(q node.list '{"project_id":1}' | jq '[.[] | select(.parent_id == null)][0].id')
+retitle "$chat0" hello
 mode_of() { q chat.get_mode "{\"node_id\":$1}" | jq -r .mode; }
 mode_is() { [ "$(mode_of "$1")" = "$2" ]; }
 [ "$(mode_of "$chat0")" = ask ] || fail "mode pill: a new chat did not start in ask: $(mode_of "$chat0")"
@@ -204,7 +225,7 @@ pointer_hover 4 500
 keys -k Return -s 400 /
 sleep 1
 shot slash                                        # the / list over the chat's composer, /clear first
-keys pl -s 300 -k Return
+keys "$slash_plan" -s 300 -k Return
 until_ok 5 mode_is "$chat0" plan || fail "slash: /pl + Enter did not store plan: $(mode_of "$chat0")"
 keys / -s 300 plan -s 300 -k Return
 until_ok 5 mode_is "$chat0" ask || fail "slash: /plan + Enter did not come back to ask: $(mode_of "$chat0")"
@@ -228,19 +249,22 @@ shot fan-right-gone                               # nothing right of the chat
 keys b
 sleep 1
 shot branch-draft                                 # the branch draft tile beside the chat
-keys -k Return -s 400 second -k Return            # the prompt goes in the new tile; the fork check below reads node.list
-until_ok 10 nodes_ok '. as $n | any($n[]; .role == "user" and .content.text == "second" and
-     (.parent_id as $p | any($n[]; .id == $p and .role == "assistant")))' ||
+keys -k Return -s 400 "'$p_second'" -k Return     # the prompt goes in the new tile; the fork check below reads node.list
+second_forked() {
+  q node.list '{"project_id":1}' | jq -e --arg t "$p_second" '. as $n | any($n[]; .role == "user" and .content.text == $t and
+     (.parent_id as $p | any($n[]; .id == $p and .role == "assistant")))' >/dev/null
+}
+until_ok 10 second_forked ||
   fail "fork: no user node \"second\" under the assistant reply; nodes: $(nodes)"
 nodes_ok '[.[] | select(.role == "user")] | length == 2' ||
   fail "expected exactly two prompts (command keys typed as text?); nodes: $(nodes)"
 if [ -z "$real" ]; then
   until_ok 15 pending_is 1 || fail "no permission request for the second prompt"
 else
+  turn_ended_or_card() { pending_is 1 || turns_idle; }
   until_ok 15 turn_ended_or_card || fail "the second prompt neither asked nor finished"
 fi
-turn_ended_or_card() { pending_is 1 || [ "$(q node.list '{"project_id":1}' | jq '[.[] | select(.status == "streaming")] | length')" = 0 ]; }
-branch0=$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "user" and .content.text == "second")][0].id')
+branch0=$(q node.list '{"project_id":1}' | jq --arg t "$p_second" '[.[] | select(.role == "user" and .content.text == $t)][0].id')
 [ "$(mode_of "$branch0")" = ask ] || fail "fork isolation: a branch of a bypass chat did not start in ask: $(mode_of "$branch0")"
 mode_is "$chat0" bypass || fail "fork isolation: branching changed the parent's mode: $(mode_of "$chat0")"
 q chat.set_mode "{\"node_id\":$chat0,\"mode\":\"ask\"}" >/dev/null   # the later steps run in ask again
@@ -253,6 +277,8 @@ sleep 1
 [ "$(q events.subscribe '{"project_id":1}' | jq length)" = 0 ] || keys y
 until_ok 10 pending_is 0 || fail "second request still pending after y"
 [ -n "$real" ] || [ "$(allows)" = 2 ] || fail "claude did not receive the second allow (allows: $(allows))"
+real_idle
+retitle "$branch0" second
 sleep 2
 shot forked                                       # the chat and its branch: two tiles of one section
 # The gutter between the two tiles (x 823 at the 81 % zoom the camera fits the section to): a drag
@@ -335,12 +361,8 @@ sleep 1
 
 last_reply() { q node.list '{"project_id":1}' | jq '[.[] | select(.role == "assistant")] | last | .id'; }
 plan_has() { [ "$(q plan.get "{\"node_id\":$(last_reply)}" | jq length)" = "$1" ]; }
-keys -k Return -s 400 plan -k Return              # a turn that makes its plan with TaskCreate / TaskUpdate
-if [ -z "$real" ]; then
-  until_ok 15 plan_has 3 || fail "no 3-task plan from the task tools; plan: $(q plan.get "{\"node_id\":$(last_reply)}")"
-else
-  skipped "plan: the 3-task plan comes from the plan_tasks fixture"
-fi
+keys -k Return -s 400 "'$p_plan'" -k Return       # a turn that makes its plan with TaskCreate / TaskUpdate
+until_ok 15 plan_has 3 || fail "no 3-task plan from the task tools; plan: $(q plan.get "{\"node_id\":$(last_reply)}")"
 until_ok 15 nodes_ok '[.[] | select(.role == "assistant")] | last | .status == "done"' || fail "plan turn did not finish"
 sleep 2
 # The checks above are daemon-side (the plan exists). That its card shows on screen is gated by
@@ -652,9 +674,10 @@ chat2_epoch_is() { q node.list '{"project_id":1}' | jq -e --argjson c "$chat2_id
 turn_done() { q node.list '{"project_id":1}' | jq -e --arg t "$1" '[.[] | select(.role == "user" and .content.text == $t)] | length == 1' >/dev/null &&
   [ "$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "assistant")] | last | .status' | tr -d '"')" = done ]; }
 spawns() { grep -c '^argv ' "$FAKE_CLAUDE_LOG"; }
-keys -k Return -s 400 third -k Return
-until_ok 15 turn_done third || fail "clear: the message before /clear did not finish; nodes: $(nodes)"
+keys -k Return -s 400 "'$p_third'" -k Return
+until_ok 15 turn_done "$p_third" || fail "clear: the message before /clear did not finish; nodes: $(nodes)"
 users=$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "user" and .content.text != "")] | length')
+retitle "$chat2_id" third
 sleep 1
 keys -k Return -s 400 /clear -s 400 -k Return
 until_ok 5 chat2_epoch_is 1 || fail "clear: /clear + Enter did not move chat 2's window epoch to 1; nodes: $(nodes)"
@@ -663,16 +686,23 @@ until_ok 5 chat2_epoch_is 1 || fail "clear: /clear + Enter did not move chat 2's
 sleep 1
 shot cleared                                      # chat 2: its message, then the divider "next message starts a fresh session"
 [ -n "$real" ] || spawned=$(spawns)
-keys fourth -k Return
-until_ok 15 turn_done fourth || fail "clear: the message after /clear did not finish; nodes: $(nodes)"
+keys "'$p_fourth'" -k Return
+until_ok 15 turn_done "$p_fourth" || fail "clear: the message after /clear did not finish; nodes: $(nodes)"
 if [ -z "$real" ]; then
   [ "$(spawns)" -gt "$spawned" ] || fail "clear: the next message did not start a new claude process (the cleared one was kept)"
   grep '^argv ' "$FAKE_CLAUDE_LOG" | tail -1 | grep -qv -- '--resume' ||
     fail "clear: the first message after /clear resumed the old session: $(grep '^argv ' "$FAKE_CLAUDE_LOG" | tail -1)"
 else
-  skipped "clear: the fake's argv log (new process, no --resume) is not there; the epoch check below still runs"
+  # No argv log: a session that did not resume has a new id.
+  session_of() {
+    q node.list '{"project_id":1}' | jq -r --arg t "$1" '. as $n | ([$n[] | select(.content.text == $t)][0].id) as $u
+      | [$n[] | select(.parent_id == $u and .role == "assistant")][0].claude_session_id // empty'
+  }
+  before_clear=$(session_of "$p_third") after_clear=$(session_of "$p_fourth")
+  [ -n "$before_clear" ] && [ -n "$after_clear" ] && [ "$before_clear" != "$after_clear" ] ||
+    fail "clear: the first message after /clear did not start a new session (before $before_clear, after $after_clear)"
 fi
-q node.list '{"project_id":1}' | jq -e '[.[] | select(.content.text == "fourth")][0].content.session_epoch == 1' >/dev/null ||
+q node.list '{"project_id":1}' | jq -e --arg t "$p_fourth" '[.[] | select(.content.text == $t)][0].content.session_epoch == 1' >/dev/null ||
   fail "clear: the message after /clear is not in epoch 1; nodes: $(nodes)"
 sleep 1
 shot cleared-next                                 # the divider now reads just "cleared", the new message below it
@@ -768,19 +798,20 @@ shot agents                                       # chat 2 with its subagent str
 # place with the pill "2/2" under the message and no window opens for the old attempt (shot); the
 # pill's ‹ shows the first attempt and its answer again (shot), and sends nothing. (Pointer spots
 # are the message, its retry button and the pill's ‹ in the tidied shot's camera, whose fit takes in
-# chat 2's subagent strip: 13 px x 0.806 = 10.5 px lower than a fit without it.)
+# chat 2's subagent strip: 13 px x 0.806 = 10.5 px lower than a fit without it. The list stands on its
+# bottom edge, so each tool line after reply text, with its 14 px of room, lifts what is above it by 11 px.)
 agents_id=$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "user" and .content.text == "agents")][0].id')
 resent_once() { q node.list '{"project_id":1}' | jq -e --argjson a "$agents_id" '[.[] | select(.content.resend_of == $a)] | length == 1' >/dev/null; }
-pointer_move 1193 719                             # the "agents" message (chat 2 full screen)
+pointer_move 1193 709                             # the "agents" message (chat 2 full screen)
 sleep 0.8
 shot retry-hover                                  # retry / edit / copy under the message
-pointer_click 1148 748                            # retry, the first of the four
-until_ok 15 resent_once || fail "attempts: retry did not resend \"agents\" (retry at 1148,748?); nodes: $(nodes)"
+pointer_click 1148 737                            # retry, the first of the four
+until_ok 15 resent_once || fail "attempts: retry did not resend \"agents\" (retry at 1148,737?); nodes: $(nodes)"
 until_ok 30 last_reply_done || fail "attempts: the new attempt's answer did not finish; nodes: $(nodes)"
 sleep 2
 shot retried                                      # the same window, the pill "2/2" under "agents", no new window
 count=$(q node.list '{"project_id":1}' | jq length)
-pointer_click 454 720                             # the pill's ‹, left of the "agents" bubble (M18)
+pointer_click 454 709                             # the pill's ‹, left of the "agents" bubble (M18)
 sleep 1
 park
 sleep 0.5
@@ -791,12 +822,12 @@ shot first-attempt                                # "1/2": the first attempt's a
 # text is kept (the window collapses it to a line; the shot shows that).
 hidden_replies() { q node.list '{"project_id":1}' | jq -c '[.[] | select(.role == "assistant" and .content.hidden == true) | .content.text[0:11]]'; }
 hide_click() {
-  pointer_move 700 285; sleep 0.8; pointer_glide 500 600; pointer_glide 454 639; sleep 0.5
+  pointer_move 700 263; sleep 0.8; pointer_glide 500 579; pointer_glide 454 617; sleep 0.5
   [ "$1" = 1 ] && shot reply-hover               # copy / hide / edit under the reply's text
-  pointer_click 454 641; settle
+  pointer_click 454 619; settle
 }
 reply_hidden() { [ "$(hidden_replies)" = '["All 3 tasks"]' ]; }
-gesture_until reply_hidden hide_click || fail "hide: the reply's hide button did not mark it hidden (buttons not at 454,641?); hidden: $(hidden_replies)"
+gesture_until reply_hidden hide_click || fail "hide: the reply's hide button did not mark it hidden (buttons not at 454,619?); hidden: $(hidden_replies)"
 sleep 1; settle
 shot reply-hidden                                 # the reply is one line now
 no_hidden() { [ "$(hidden_replies)" = '[]' ]; }

@@ -643,6 +643,7 @@ mod tests {
                     name: name.into(),
                     input: json!({"command": "false", "file_path": "/w/a"}),
                     started_at: None,
+                    text_offset: None,
                 },
                 Event::ToolResult {
                     node_id: 2,

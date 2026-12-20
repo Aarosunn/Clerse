@@ -11,34 +11,51 @@ use clerse_theme::components::{
 };
 use std::time::Duration;
 
+/// The two places that keep a message's buttons up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoverPart {
+    Message,
+    Buttons,
+}
+
 /// Which message shows retry / edit / copy: the one under the pointer, kept for
 /// `MSG_ACTIONS_HIDE_MS` after the pointer leaves it (long enough to reach the buttons, which hang
-/// under the bubble). Pure: the window feeds it hovers and runs the timer.
+/// under the bubble). Messages go by their key, not their index: a new turn folds older tool lines
+/// and shifts the indices. Pure: the window feeds it hovers and runs the timer.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct HoverHold {
-    shown: Option<usize>,
+    shown: Option<ItemKey>,
+    /// Where the pointer is now. One motion can enter a part and leave another, and gpui may tell
+    /// the entered part first: only leaving this one counts as leaving.
+    over: Option<(ItemKey, HoverPart)>,
     /// Bumped by every hover change: a hide timer only acts if nothing happened since it started.
     seq: u64,
 }
 
 impl HoverHold {
-    pub fn shown(&self) -> Option<usize> {
+    pub fn shown(&self) -> Option<ItemKey> {
         self.shown
     }
 
-    /// The pointer is on message `i` (or its buttons): it shows now, any pending hide is off.
+    /// The pointer is on this part of message `key`: its buttons show now, any pending hide is off.
     /// True when what shows changed.
-    pub fn enter(&mut self, i: usize) -> bool {
+    pub fn enter(&mut self, key: ItemKey, part: HoverPart) -> bool {
         self.seq += 1;
-        let changed = self.shown != Some(i);
-        self.shown = Some(i);
+        self.over = Some((key, part));
+        let changed = self.shown != Some(key);
+        self.shown = Some(key);
         changed
     }
 
-    /// The pointer left: the ticket a hide timer hands back to `expire`.
-    pub fn leave(&mut self) -> u64 {
+    /// The pointer left this part of message `key`: the ticket a hide timer hands back to `expire`,
+    /// or `None` when it is already on another part (nothing to hide).
+    pub fn leave(&mut self, key: ItemKey, part: HoverPart) -> Option<u64> {
+        if self.over != Some((key, part)) {
+            return None;
+        }
+        self.over = None;
         self.seq += 1;
-        self.seq
+        Some(self.seq)
     }
 
     /// The hide timer of `ticket` ran out: hide, unless the pointer came back since. True when
@@ -51,9 +68,18 @@ impl HoverHold {
         true
     }
 
+    /// The thread now has these messages: hide at once if the shown one is gone (a retry put a new
+    /// attempt in its place), as its buttons go without a "left".
+    pub fn retain(&mut self, keys: &[ItemKey]) {
+        if self.shown.is_some_and(|k| !keys.contains(&k)) {
+            self.clear();
+        }
+    }
+
     /// Hide at once (the message became an editor, or its edit was asked for).
     pub fn clear(&mut self) {
         self.seq += 1;
+        self.over = None;
         self.shown = None;
     }
 }
@@ -165,7 +191,7 @@ impl ThreadWindow {
                 .right(u(right))
         };
         let editing = self.msg_edit.as_ref().is_some_and(|(at, _, _)| *at == i);
-        if self.hover.shown() == Some(i) && !editing {
+        if self.shows_buttons(i) && !editing {
             let on = self.on_event.clone();
             let me = self.me.clone();
             let row = message_actions(
@@ -187,7 +213,7 @@ impl ThreadWindow {
                 }),
             )
             .id(("msg-actions", i))
-            .on_hover(self.hover_listener(i));
+            .on_hover(self.hover_listener(i, HoverPart::Buttons));
             out.push(under(0.).child(row).into_any_element());
         }
         out
@@ -195,7 +221,7 @@ impl ThreadWindow {
 
     /// What hangs under assistant reply `i` while hovered: copy, hide, edit (no branch button).
     pub(super) fn under_reply(&self, i: usize) -> Vec<AnyElement> {
-        if self.hover.shown() != Some(i) {
+        if !self.shows_buttons(i) {
             return vec![];
         }
         let id = self.win.id;
@@ -219,7 +245,7 @@ impl ThreadWindow {
             }),
         )
         .id(("reply-actions", i))
-        .on_hover(self.hover_listener(i));
+        .on_hover(self.hover_listener(i, HoverPart::Buttons));
         vec![
             div()
                 .absolute()
@@ -231,27 +257,35 @@ impl ThreadWindow {
         ]
     }
 
-    /// Hover in / out of user message `i` or its buttons.
+    fn shows_buttons(&self, i: usize) -> bool {
+        self.hover.shown().is_some() && self.hover.shown() == self.keys.get(i).copied()
+    }
+
+    /// Hover in / out of message `i` or its buttons.
     pub(super) fn hover_listener(
         &self,
         i: usize,
+        part: HoverPart,
     ) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
         let me = self.me.clone();
+        let key = self.keys[i];
         move |hovered, _, cx| {
             if let Some(me) = me.as_ref().and_then(|m| m.upgrade()) {
-                me.update(cx, |t, cx| t.msg_hover(i, *hovered, cx));
+                me.update(cx, |t, cx| t.msg_hover(key, part, *hovered, cx));
             }
         }
     }
 
-    fn msg_hover(&mut self, i: usize, hovered: bool, cx: &mut Context<Self>) {
+    fn msg_hover(&mut self, key: ItemKey, part: HoverPart, hovered: bool, cx: &mut Context<Self>) {
         if hovered {
-            if self.hover.enter(i) {
+            if self.hover.enter(key, part) {
                 cx.notify();
             }
             return;
         }
-        let ticket = self.hover.leave();
+        let Some(ticket) = self.hover.leave(key, part) else {
+            return;
+        };
         cx.spawn(async move |this, cx| {
             let wait = Duration::from_millis(MSG_ACTIONS_HIDE_MS);
             cx.background_executor().timer(wait).await;

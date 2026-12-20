@@ -14,6 +14,7 @@ fn ran(wb: &Entity<Workbench>, cx: &mut VisualTestContext, tools: &[(&str, serde
                 name: (*name).into(),
                 input: input.clone(),
                 started_at: None,
+                text_offset: None,
             })),
         );
         incoming(

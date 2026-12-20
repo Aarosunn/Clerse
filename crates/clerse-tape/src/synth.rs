@@ -322,12 +322,14 @@ pub fn synth(n_deltas: usize, threads: usize, gap_ms: u64) -> Tape {
     for (i, text) in parts.iter().enumerate() {
         b.t += gap_ms;
         if i == n_deltas / 2 {
+            tool.text_offset = Some(parts[..i].iter().map(String::len).sum::<usize>() as u32);
             b.event(Event::ToolUse {
                 node_id: asst_id,
                 id: tool_id.clone(),
                 name: tool.name.clone(),
                 input: tool.input.clone(),
                 started_at: None,
+                text_offset: tool.text_offset,
             });
             b.t += gap_ms * 4;
             b.event(Event::ToolResult {

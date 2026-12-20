@@ -53,6 +53,7 @@ exec bash $live_root/scripts/claude-capped.sh \\
   /home/aaron/Dev/Projects/Clerse/target-port-run/bin/c2-claude 0.50 $real_max \\
   $live_out/claude "\$@"
 WRAP
+    chmod +x "$live_out/real-claude"
     export CLERSE_CLAUDE_BIN=$live_out/real-claude
   else
     export CLERSE_CLAUDE_BIN=$live_bin/clerse-fake-claude
