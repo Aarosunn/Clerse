@@ -248,9 +248,39 @@ pub fn tool_view(
     }
 }
 
-/// The diff under an edit request's file path (canvas).
+/// A line's runs with their colours: the theme's syntax colour for each kind, `plain` for text
+/// that is no token (the code colour in a View, the card's text in a permission preview).
+pub fn syntax_runs(runs: crate::viewer::highlight::Runs<'_>, plain: u32) -> Vec<ui::CodeRun> {
+    use crate::viewer::highlight::Tok;
+    runs.into_iter()
+        .map(|(tok, text)| {
+            let c = match tok {
+                Tok::Plain => plain,
+                Tok::Comment => SYN_COMMENT,
+                Tok::Str => SYN_STRING,
+                Tok::Attr => SYN_ATTR,
+                Tok::Keyword => SYN_KEYWORD,
+                Tok::Macro => SYN_MACRO,
+                Tok::Type => SYN_TYPE,
+                Tok::Number => SYN_NUMBER,
+                Tok::Heading => SYN_HEADING,
+                Tok::Prompt => SYN_PROMPT,
+                Tok::Ok => SYN_OK,
+            };
+            ui::CodeRun {
+                italic: tok == Tok::Comment,
+                bold: tok == Tok::Heading,
+                ..ui::CodeRun::new(text.to_string(), c)
+            }
+        })
+        .collect()
+}
+
+/// The diff under an edit request's file path (canvas), in the colours of the file's language
+/// (UX page `askEdit`: `highlight(line, lang)` by the path's extension, as the diff View does).
 pub fn perm_preview(p: &crate::canvas::scene::PermissionCard) -> Option<AnyElement> {
-    use crate::canvas::scene::DiffKind as K;
+    use crate::canvas::scene::{CodeLang, DiffKind as K};
+    let lang = CodeLang::of_path(&p.command);
     (!p.preview.is_empty()).then(|| {
         let rows = p.preview.iter().map(|l| {
             let kind = match l.kind {
@@ -259,7 +289,12 @@ pub fn perm_preview(p: &crate::canvas::scene::PermissionCard) -> Option<AnyEleme
                 K::Context => ui::DiffKind::Context,
                 K::Gap => ui::DiffKind::Gap,
             };
-            ui::diff_line(l.number, l.text.clone(), kind)
+            let mut line = ui::diff_line(l.number, l.text.clone(), kind);
+            if kind != ui::DiffKind::Gap {
+                let runs = crate::viewer::highlight::highlight(&l.text, lang);
+                line.runs = syntax_runs(runs, PERM_CARD_TEXT);
+            }
+            line
         });
         ui::diff_preview(rows.collect(), p.preview_more).into_any_element()
     })

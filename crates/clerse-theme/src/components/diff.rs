@@ -1,7 +1,7 @@
 //! Diff parts: lines, columns, split and stacked views, previews.
 
 use super::*;
-use gpui::{ParentElement, SharedString, Styled, div};
+use gpui::{IntoElement, ParentElement, SharedString, Styled, div};
 
 /// How a diff line changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,22 +93,29 @@ pub fn diff_block(before: Vec<DiffLine>, after: Vec<DiffLine>) -> Div {
 }
 
 /// A few diff lines inside a permission card (UX page `.tperm-diff`): a dark well, no outline,
-/// each line a 22 px sign column (`+` green, `−` red, tinted rows) and its text in 12 px mono;
+/// each line a 22 px sign column (`+` green, `−` red, tinted rows) and its text in 12 px mono,
+/// syntax-coloured when the line has `runs` (`pre-wrap`: a long line wraps at its spaces);
 /// `more` lines were left out ("… N more lines").
 pub fn diff_preview(rows: Vec<DiffLine>, more: usize) -> Div {
     let row = |l: DiffLine| {
+        let text = if l.runs.is_empty() {
+            SharedString::from(l.text.replace(' ', "\u{a0}")).into_any_element()
+        } else {
+            code_text(&l.runs, 0.).into_any_element()
+        };
         let (sign, ink, bg) = match l.kind {
             DiffKind::Added => ("+", PERM_DIFF_ADD, Some(color_a(PERM_DIFF_ADD_BG))),
             DiffKind::Removed => ("\u{2212}", PERM_DIFF_DEL, Some(color_a(PERM_DIFF_DEL_BG))),
             DiffKind::Context => ("", TEXT_FAINT, None),
             DiffKind::Gap => ("", DIFF_GAP_INK, Some(color(DIFF_GAP_BG))),
         };
+        // 12 px / 1.55 (UX page `.tperm-diff`): on each cell, as `mono` sets its own height.
         let r = div()
             .w_full()
             .flex()
-            .line_height(gpui::relative(1.55))
             .child(
                 mono(TYPE_PERM_DIFF, ink)
+                    .line_height(gpui::relative(1.55))
                     .flex_none()
                     .w(u(22.))
                     .flex()
@@ -117,9 +124,10 @@ pub fn diff_preview(rows: Vec<DiffLine>, more: usize) -> Div {
             )
             .child(
                 mono(TYPE_PERM_DIFF, PERM_CARD_TEXT)
+                    .line_height(gpui::relative(1.55))
                     .flex_1()
                     .min_w_0()
-                    .child(SharedString::from(l.text.replace(' ', "\u{a0}"))),
+                    .child(text),
             );
         match bg {
             Some(b) => r.bg(b),

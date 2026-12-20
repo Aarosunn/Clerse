@@ -805,7 +805,7 @@ impl ThreadWindow {
                 let mut rows = diff_lines(rows);
                 for l in rows.iter_mut().filter(|l| l.kind != ui::DiffKind::Gap) {
                     let runs = crate::viewer::highlight::highlight(&l.text, lang);
-                    l.runs = syntax_runs(runs);
+                    l.runs = syntax_runs(runs, CODE_TEXT);
                 }
                 let rows = if diff_stacked(self.win.rect.w) {
                     ui::diff_stacked(rows)
@@ -848,7 +848,7 @@ impl ThreadWindow {
             } => {
                 let rows = lines.iter().enumerate().map(|(i, l)| {
                     let runs = crate::viewer::highlight::highlight(l, *lang);
-                    ui::code_row(first + i as u32, &syntax_runs(runs)).into_any_element()
+                    ui::code_row(first + i as u32, &syntax_runs(runs, CODE_TEXT)).into_any_element()
                 });
                 let mut v: Vec<AnyElement> = rows.collect();
                 v.extend(footer.iter().map(|f| {
@@ -903,7 +903,7 @@ impl ThreadWindow {
             Body::Terminal { lines, footer } => {
                 let rows = lines.iter().map(|l| {
                     let runs = crate::viewer::highlight::output(l);
-                    ui::output_row(&syntax_runs(runs)).into_any_element()
+                    ui::output_row(&syntax_runs(runs, CODE_TEXT)).into_any_element()
                 });
                 let mut v: Vec<AnyElement> = rows.collect();
                 if let Some(f) = footer {
@@ -1057,33 +1057,6 @@ impl ThreadWindow {
 /// shows old and new side by side (V22).
 fn diff_stacked(width: f32) -> bool {
     width < VIEW_DIFF_STACK_W
-}
-
-/// A line's runs with their colours: the theme's syntax colour for each kind.
-fn syntax_runs(runs: crate::viewer::highlight::Runs<'_>) -> Vec<ui::CodeRun> {
-    use crate::viewer::highlight::Tok;
-    runs.into_iter()
-        .map(|(tok, text)| {
-            let c = match tok {
-                Tok::Plain => CODE_TEXT,
-                Tok::Comment => SYN_COMMENT,
-                Tok::Str => SYN_STRING,
-                Tok::Attr => SYN_ATTR,
-                Tok::Keyword => SYN_KEYWORD,
-                Tok::Macro => SYN_MACRO,
-                Tok::Type => SYN_TYPE,
-                Tok::Number => SYN_NUMBER,
-                Tok::Heading => SYN_HEADING,
-                Tok::Prompt => SYN_PROMPT,
-                Tok::Ok => SYN_OK,
-            };
-            ui::CodeRun {
-                italic: tok == Tok::Comment,
-                bold: tok == Tok::Heading,
-                ..ui::CodeRun::new(text.to_string(), c)
-            }
-        })
-        .collect()
 }
 
 #[cfg(test)]
