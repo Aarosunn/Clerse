@@ -444,13 +444,25 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         self.key_pan.cancel();
+        // Ctrl / pinch zoom is taken before any window sees the event (`wheel_zoom`).
         let d = e.delta.pixel_delta(px(20.));
-        if e.modifiers.control || e.modifiers.platform {
-            let at = point(f32::from(e.position.x), f32::from(e.position.y));
-            let next = crate::canvas::camera::wheel_zoom(self.camera.zoom, f32::from(d.y));
-            self.set_zoom(next, at, cx);
-        } else {
-            self.pan_by(d.x.into(), d.y.into(), cx);
+        self.pan_by(d.x.into(), d.y.into(), cx);
+    }
+
+    /// Ctrl or meta + wheel, and a touchpad pinch (which reaches gpui as one): zoom about the
+    /// pointer (`artifact/ux.html`: the playground's wheel listener, `zoom * exp(-deltaY * 0.003)`).
+    /// Runs in the capture phase from the canvas layer, so it zooms over a chat or a View as
+    /// over bare canvas, and their bodies do not scroll. False when it did nothing (not on the
+    /// canvas, no modifier), so the event goes on.
+    pub(crate) fn wheel_zoom(&mut self, e: &ScrollWheelEvent, cx: &mut Context<Self>) -> bool {
+        if !(e.modifiers.control || e.modifiers.platform) || !self.on_canvas() {
+            return false;
         }
+        self.key_pan.cancel();
+        let d = e.delta.pixel_delta(px(20.));
+        let at = point(f32::from(e.position.x), f32::from(e.position.y));
+        let next = crate::canvas::camera::wheel_zoom(self.camera.zoom, f32::from(d.y));
+        self.set_zoom(next, at, cx);
+        true
     }
 }

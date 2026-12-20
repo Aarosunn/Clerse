@@ -618,9 +618,46 @@ fn ctrl_and_meta_wheel_zoom_about_pointer(cx: &mut TestAppContext) {
     });
     let z2 = wb.read_with(cx, |t, _| t.camera.zoom);
     assert!((z2 - z0).abs() < 1e-4, "meta+wheel back: {z1} -> {z2}");
+    // Over a chat window too (a touchpad pinch lands there most of the time): the canvas
+    // zooms and the window's body does not scroll (UX page: the playground's wheel listener).
+    let over = point(px(640.), px(500.));
+    let hit = wb.read_with(cx, |t, _| {
+        let (x, y) = t.drawn_camera().world(over);
+        (t.scene.windows.iter()).any(|w| {
+            let r = w.rect;
+            r.x <= x && x < r.x + r.w && r.y <= y && y < r.y + r.h
+        })
+    });
+    assert!(hit, "the pointer is over a window");
+    let scrolled = |cx: &mut VisualTestContext| {
+        wb.update(cx, |t, cx| {
+            (t.windows.values())
+                .map(|e| e.read(cx).scroll.offset())
+                .collect::<Vec<_>>()
+        })
+    };
+    let offsets = scrolled(cx);
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: over,
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-60.))),
+        modifiers: Modifiers::control(),
+        touch_phase: gpui::TouchPhase::Moved,
+    });
+    let z3 = wb.read_with(cx, |t, _| t.camera.zoom);
+    assert!(
+        (z3 - z2 * (-60.0_f32 * 0.003).exp()).abs() < 1e-4,
+        "ctrl+wheel over a window zooms: {z2} -> {z3}"
+    );
+    // Zoomed out, offsets follow the drawn zoom (a window pinned to its end re-pins, a few px
+    // off the plain ratio); none scrolled by the wheel's 60 px.
+    let q = crate::canvas::paint::quantize_zoom;
+    let ratio = q(z3) / q(z2);
+    for (a, b) in offsets.iter().zip(scrolled(cx)) {
+        assert!((f32::from(a.y) * ratio - f32::from(b.y)).abs() < 20., "{a:?} -> {b:?}");
+    }
 }
 
-/// A window's scroll offset is px of what is drawn: it follows the drawn zoom (85 %, then 90 %),
+/// A window's scroll offset is px of what is drawn: it follows the drawn zoom (87 %, then 90 %),
 /// not the exact one, so the text at the window's top stays there.
 #[gpui::test]
 fn scroll_offsets_follow_the_drawn_zoom(cx: &mut TestAppContext) {
