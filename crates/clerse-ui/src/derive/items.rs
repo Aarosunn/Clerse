@@ -1403,7 +1403,10 @@ mod group2_tests {
         assert_eq!(c.entries.len(), 1);
         let b = c.get_or_parse(1, 0, "hello **world", false, 16, 1024);
         assert_eq!(c.entries.len(), 1);
-        assert_ne!(a, b, "streaming=true auto-closes **, streaming=false keeps literal");
+        assert_ne!(
+            a, b,
+            "streaming=true auto-closes **, streaming=false keeps literal"
+        );
         // Same key & text returns an O(1) Arc clone of the exact same allocation.
         let b2 = c.get_or_parse(1, 0, "hello **world", false, 16, 1024);
         assert!(std::sync::Arc::ptr_eq(&b.0, &b2.0));

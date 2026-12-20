@@ -376,7 +376,11 @@ mod tests {
         let at = h.offset(FRAME, Goal::Tail);
         let p = h.plan(FRAME, at, None, |_| 200);
         assert_eq!(built(&p), vec![11], "only the visible reply is in the list");
-        assert_eq!(p.measure, vec![10], "at most one heavy reply beside per frame");
+        assert_eq!(
+            p.measure,
+            vec![10],
+            "at most one heavy reply beside per frame"
+        );
 
         // Medium replies (20 blocks each): up to 3 (60 <= 64) fit in one measure batch.
         let mut mid = Heights::default();

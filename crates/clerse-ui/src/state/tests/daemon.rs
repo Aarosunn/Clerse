@@ -810,10 +810,7 @@ fn switching_projects_clears_per_project_node_maps() {
         node_id: 10,
         mode: clerse_protocol::PermissionMode::Plan,
     });
-    assert_eq!(
-        m.permission_mode(10),
-        clerse_protocol::PermissionMode::Plan
-    );
+    assert_eq!(m.permission_mode(10), clerse_protocol::PermissionMode::Plan);
 
     // Switch to project 2 via the Hub.
     m.open_project(2);
