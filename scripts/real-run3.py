@@ -22,6 +22,7 @@ import json
 import os
 import select
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -1266,6 +1267,230 @@ def scenario_24_attachments(h: DaemonHarness) -> str:
     return f"asst={asst_id} atts=2(text+png) attachment.get_ok=True reply={reply[:60]!r}"
 
 
+def _proc_table() -> dict[int, tuple[int, int, str]]:
+    """Return {pid: (ppid, pgrp, cmdline)} from /proc."""
+    out: dict[int, tuple[int, int, str]] = {}
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        pid = int(entry)
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+            rparen = stat.rfind(")")
+            if rparen == -1:
+                continue
+            fields = stat[rparen + 2 :].split()
+            if len(fields) < 3:
+                continue
+            ppid = int(fields[1])
+            pgrp = int(fields[2])
+            cmd = (
+                Path(f"/proc/{pid}/cmdline")
+                .read_bytes()
+                .replace(b"\x00", b" ")
+                .decode("utf-8", errors="replace")
+                .strip()
+            )
+            out[pid] = (ppid, pgrp, cmd)
+        except OSError:
+            continue
+    return out
+
+
+def _descendant_pids_and_pgids(root_pid: int) -> tuple[set[int], set[int]]:
+    table = _proc_table()
+    children_map: dict[int, list[int]] = {}
+    for pid, (ppid, _pgrp, _cmd) in table.items():
+        children_map.setdefault(ppid, []).append(pid)
+    desc: set[int] = set()
+    pgids: set[int] = set()
+    stack = list(children_map.get(root_pid, []))
+    while stack:
+        p = stack.pop()
+        if p in desc:
+            continue
+        desc.add(p)
+        if p in table:
+            pgids.add(table[p][1])
+        stack.extend(children_map.get(p, []))
+    return desc, pgids
+
+
+def scenario_25_tool_call_text_offset(h: DaemonHarness) -> str:
+    c = h.client
+    pid, _ = h.ensure_proj1()
+    root = c.call("branch.create", {"project_id": pid})["id"]
+    prompt = (
+        "Do these three steps in exact order:\n"
+        "1. First, output a short sentence containing the exact token BEFORE_READ_MARKER.\n"
+        "2. Next, call the Read tool on hello.txt.\n"
+        "3. After reading hello.txt, output a short sentence containing the exact token AFTER_READ_MARKER "
+        "and quote the file's text."
+    )
+    s = c.call("turn.send", {"node_id": root, "prompt": prompt})
+    asst_id = s["assistant_node"]["id"]
+
+    def on_req(ev: dict[str, Any]) -> None:
+        c.call("permission.respond", {"request_id": ev["request_id"], "decision": "allow"})
+
+    node, events = c.wait_turn(asst_id, on_control_request=on_req)
+    assert node["status"] == "done", f"expected done, got {node}"
+    content = node.get("content", {})
+    text = content.get("text", "")
+    tools = content.get("tools", [])
+    assert len(tools) >= 1, f"expected >=1 tool call, got none; text={text!r}"
+
+    # Verify tool_use events carried text_offset matching stored ToolCall.text_offset
+    ev_offsets = {
+        e["id"]: e.get("text_offset")
+        for e in events
+        if e.get("event") == "tool_use" and e.get("node_id") == asst_id
+    }
+    offsets: list[int] = []
+    for tc in tools:
+        off = tc.get("text_offset")
+        assert isinstance(off, int), f"tool call missing integer text_offset: {tc}"
+        if tc["id"] in ev_offsets:
+            assert ev_offsets[tc["id"]] == off, (
+                f"tool_use event text_offset={ev_offsets[tc['id']]} != stored {off}"
+            )
+        offsets.append(off)
+    assert offsets == sorted(offsets), f"text_offset not monotonic: {offsets}"
+
+    # Verify text before and after the first tool call is in order
+    first_off = offsets[0]
+    text_bytes = text.encode("utf-8")
+    assert 0 < first_off < len(text_bytes), (
+        f"expected 0 < text_offset < len(text_bytes), got offset={first_off}, len={len(text_bytes)}, text={text!r}"
+    )
+    before_text = text_bytes[:first_off].decode("utf-8")
+    after_text = text_bytes[first_off:].decode("utf-8")
+    assert "before_read_marker" in before_text.lower(), (
+        f"BEFORE_READ_MARKER not before text_offset={first_off}: before={before_text!r} after={after_text!r}"
+    )
+    assert (
+        "after_read_marker" in after_text.lower() or "hello from proj-1" in after_text.lower()
+    ), f"AFTER_READ_MARKER/file text not after text_offset={first_off}: after={after_text!r}"
+    return (
+        f"asst={asst_id} tools={len(tools)} first_tool={tools[0]['name']} "
+        f"text_offset={first_off}/{len(text_bytes)} before_ok=True after_ok=True"
+    )
+
+
+def scenario_26_crash_recovery_mid_stream(h: DaemonHarness) -> str:
+    c = h.client
+    pid, _ = h.ensure_proj1()
+    root = c.call("branch.create", {"project_id": pid})["id"]
+    prompt = (
+        "Do these three steps in exact order without extra explanation:\n"
+        "1. First, output the exact phrase: BLOCK_ONE_SAVED.\n"
+        "2. Next, call the Read tool on hello.txt.\n"
+        "3. After reading hello.txt, list the numbers 1 through 120, one number per line."
+    )
+    s = c.call("turn.send", {"node_id": root, "prompt": prompt, "effort": "low"})
+    asst_id = s["assistant_node"]["id"]
+
+    saw_tool_result = False
+    post_tool_deltas = 0
+    post_tool_chars = 0
+    deadline = time.monotonic() + 90.0
+    while time.monotonic() < deadline:
+        ev = c.next_event(1.0)
+        if ev is None:
+            continue
+        etype = ev.get("event")
+        if etype == "control_request":
+            c.call("permission.respond", {"request_id": ev["request_id"], "decision": "allow"})
+        elif etype == "tool_result" and ev.get("node_id") == asst_id:
+            saw_tool_result = True
+        elif etype == "assistant_delta" and ev.get("node_id") == asst_id and saw_tool_result:
+            post_tool_deltas += 1
+            post_tool_chars += len(ev.get("text", ""))
+            if post_tool_deltas >= 3:
+                break
+        elif etype == "node_updated":
+            node = ev.get("node", {})
+            if node.get("id") == asst_id and node.get("status") != "streaming":
+                content = node.get("content", {})
+                if node.get("status") == "error" and (
+                    content.get("end") == "rate_limited"
+                    or content.get("api_status") == 429
+                    or check_usage_limit_text(content.get("error"))
+                ):
+                    raise UsageLimitError(f"Rate/usage limit hit: {content.get('error')}")
+                raise AssertionError(f"turn finished before we could kill daemon mid-stream: {node}")
+
+    assert saw_tool_result and post_tool_deltas >= 1, (
+        f"did not reach mid-stream after tool_result (saw_tool_result={saw_tool_result}, deltas={post_tool_deltas})"
+    )
+
+    # Snapshot daemon child processes before crashing the daemon with SIGKILL
+    assert h.proc is not None
+    daemon_pid = h.proc.pid
+    desc_pids, child_pgids = _descendant_pids_and_pgids(daemon_pid)
+    # Remove daemon's own pgid if any child shared it (children use process_group(0))
+    child_pgids.discard(os.getpgid(daemon_pid))
+
+    # Simulate abrupt crash (SIGKILL)
+    h.proc.kill()
+    h.proc.wait(timeout=5)
+    h.proc = None
+    if h.client is not None:
+        h.client.close()
+        h.client = None
+    if h.log_fp is not None:
+        h.log_fp.close()
+        h.log_fp = None
+
+    # Check whether any child claude process is left behind (poll up to 5s)
+    leftover: list[tuple[int, str]] = []
+    check_deadline = time.monotonic() + 5.0
+    while time.monotonic() < check_deadline:
+        table = _proc_table()
+        alive = []
+        for p, (_ppid, pg, cmd) in table.items():
+            if p in desc_pids or (pg in child_pgids and "claude" in cmd.lower()):
+                alive.append((p, cmd))
+        leftover = alive
+        if not leftover:
+            break
+        time.sleep(0.2)
+
+    # Clean up any leaked child process groups so we don't leave orphans on the host
+    if leftover:
+        for pg in child_pgids:
+            try:
+                os.killpg(pg, signal.SIGKILL)
+            except OSError:
+                pass
+        for p, _ in leftover:
+            try:
+                os.kill(p, signal.SIGKILL)
+            except OSError:
+                pass
+
+    # Restart daemon and verify crash recovery state
+    c = h.start()
+    c.call("events.subscribe", {"project_id": pid})
+    nodes = c.call("node.list", {"project_id": pid})
+    recovered = next((n for n in nodes if n["id"] == asst_id), None)
+    assert recovered is not None, f"node {asst_id} missing after restart"
+    assert recovered["status"] == "error", f"expected status=error after crash, got {recovered}"
+    end_reason = recovered.get("content", {}).get("end")
+    assert end_reason == "daemon_restarted", f"expected end=daemon_restarted, got {recovered['content']}"
+    kept_text = recovered.get("content", {}).get("text", "")
+    assert "block_one_saved" in kept_text.lower(), (
+        f"lost finished block text across crash: kept_text={kept_text!r}"
+    )
+    assert len(leftover) == 0, (
+        f"claude process(es) left behind after daemon SIGKILL: {leftover}"
+    )
+    return (
+        f"asst={asst_id} killed_after_deltas={post_tool_deltas} status={recovered['status']} "
+        f"end={end_reason} kept_len={len(kept_text)} block1_ok=True leftover_procs=0"
+    )
+
+
 SCENARIOS: list[tuple[int, str, str, Callable[[DaemonHarness], str]]] = [
     (1, "send_stream", "core", scenario_01_send_stream),
     (2, "permission_allow_once", "permissions", scenario_02_permission_allow_once),
@@ -1291,6 +1516,8 @@ SCENARIOS: list[tuple[int, str, str, Callable[[DaemonHarness], str]]] = [
     (22, "context_usage_and_cost", "telemetry", scenario_22_context_usage_and_cost),
     (23, "chat_describe_auto_title", "chat_features", scenario_23_chat_describe_and_auto_title),
     (24, "attachments_text_png", "attachments", scenario_24_attachments),
+    (25, "tool_call_text_offset", "ordering", scenario_25_tool_call_text_offset),
+    (26, "crash_recovery_mid_stream", "persistence", scenario_26_crash_recovery_mid_stream),
 ]
 
 
@@ -1329,7 +1556,7 @@ def main() -> int:
 
     h = DaemonHarness(daemon_bin, TMP_DIR)
     h.prepare_dirs(fresh=args.fresh)
-    saved = load_saved_results()
+    saved = {} if (args.fresh and not args.scenarios and args.from_num is None) else load_saved_results()
     waited_usage_limit = False
 
     h.start()
