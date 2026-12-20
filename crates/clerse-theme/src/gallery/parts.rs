@@ -281,7 +281,7 @@ fn suggest_demo(comp: R) -> Div {
         .child(at(comp).bg(color(SUGGEST_BG)).rounded(u(12.)))
         .child(at((o.x, o.y, 0., 0.)).child(suggest_list(
             g,
-            rows,
+            &rows,
             cursor,
             scroll,
             false,

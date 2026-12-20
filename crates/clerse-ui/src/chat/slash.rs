@@ -9,7 +9,9 @@
 //! commands last, dimmed. Unknown `/...` text is sent to Claude as typed; `/cost` is never listed
 //! (it is sent as typed too).
 
+use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 use super::mention;
 use clerse_protocol::SlashCommand;
@@ -297,6 +299,16 @@ pub enum Outcome {
     Native(Native),
 }
 
+/// Cached filter output for one `/` query string against a fixed revision of base rows.
+#[derive(Clone, Debug, PartialEq)]
+struct CachedQuery {
+    shown: Arc<[Shown]>,
+    suggest: Arc<[SuggestRow]>,
+}
+
+/// Cap on cached `/` queries per command-list revision.
+const QUERY_CACHE_CAP: usize = 64;
+
 /// The `/` list's state for the composer that has the keys.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SlashMenu {
@@ -308,7 +320,13 @@ pub struct SlashMenu {
     /// `project.files` has been sent for `files`.
     asked: bool,
     /// The rows matching what is typed (open only).
-    pub shown: Vec<Shown>,
+    pub shown: Arc<[Shown]>,
+    /// Pre-built theme rows matching `shown`, returned by [`Self::view`] in O(1).
+    suggest_rows: Arc<[SuggestRow]>,
+    /// Per-query filter cache for `Kind::Slash`, valid for `cache_rev`.
+    query_cache: HashMap<String, CachedQuery>,
+    /// Revision of the base `Row` list that `query_cache` was built from.
+    cache_rev: Option<u64>,
     /// The lit row.
     pub cursor: usize,
     /// A terminal-only command's message, shown in the list box until the text changes or the
@@ -320,13 +338,16 @@ pub struct SlashMenu {
     pub opened: u64,
     /// How far the rows are scrolled (design px): the lit row stays whole in view.
     pub scroll: f32,
+    /// Bumped whenever visible state (`kind`, `shown`, `cursor`, `scroll`, `message`, `opened`)
+    /// changes, so callers can detect changes in O(1) without cloning `SlashMenu`.
+    version: u64,
 }
 
 /// What the composer draws for the list.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SuggestBody {
     Rows {
-        rows: Vec<SuggestRow>,
+        rows: Arc<[SuggestRow]>,
         cursor: usize,
         scroll: f32,
     },
@@ -351,17 +372,38 @@ impl SlashMenu {
         self.is_open() || self.message.is_some()
     }
 
+    /// Monotonic counter of visible state changes.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    fn bump(&mut self) {
+        self.version = self.version.wrapping_add(1);
+    }
+
     /// The input's text or caret may have changed (`sugUpdate`): re-filter, or close when the
     /// caret is not in a `/word` or nothing matches. The lit row stays where it was (clamped)
     /// while the same kind of list stays open. A changed text drops a message.
     pub fn update(&mut self, text: &str, caret: usize, rows: &[Row]) {
+        self.update_inner(text, caret, rows, None);
+    }
+
+    /// Like [`Self::update`], reusing cached filter results for `rows_rev` (invalidated whenever
+    /// `rows_rev` changes).
+    pub fn update_cached(&mut self, text: &str, caret: usize, rows: &[Row], rows_rev: u64) {
+        self.update_inner(text, caret, rows, Some(rows_rev));
+    }
+
+    fn update_inner(&mut self, text: &str, caret: usize, rows: &[Row], rows_rev: Option<u64>) {
         let now = (text.to_string(), caret);
         if self.seen.as_ref() == Some(&now) {
             return;
         }
         self.seen = Some(now);
         let showed = self.shows();
-        self.message = None;
+        if self.message.take().is_some() {
+            self.bump();
+        }
         let Some(q) = query(text, caret) else {
             self.shut();
             return;
@@ -370,9 +412,11 @@ impl SlashMenu {
             return self.follow_files(q);
         }
         self.files = None;
-        let shown = rank(rows, &q.q);
+        let (shown, suggest) = self.rank_cached(rows, &q.q, rows_rev);
         if shown.is_empty() {
-            self.kind = None;
+            if self.kind.take().is_some() {
+                self.bump();
+            }
             return;
         }
         self.cursor = if self.kind == Some(q.kind) {
@@ -382,19 +426,58 @@ impl SlashMenu {
         };
         self.kind = Some(q.kind);
         self.shown = shown;
+        self.suggest_rows = suggest;
         if !showed {
             self.opened += 1;
             self.scroll = 0.;
         }
         self.follow();
+        self.bump();
+    }
+
+    fn rank_cached(
+        &mut self,
+        rows: &[Row],
+        q: &str,
+        rows_rev: Option<u64>,
+    ) -> (Arc<[Shown]>, Arc<[SuggestRow]>) {
+        if let Some(rev) = rows_rev {
+            if self.cache_rev != Some(rev) {
+                self.query_cache.clear();
+                self.cache_rev = Some(rev);
+            }
+            if let Some(hit) = self.query_cache.get(q) {
+                return (hit.shown.clone(), hit.suggest.clone());
+            }
+            let shown: Arc<[Shown]> = rank(rows, q).into();
+            let suggest: Arc<[SuggestRow]> = shown.iter().map(suggest_row).collect();
+            if self.query_cache.len() >= QUERY_CACHE_CAP {
+                self.query_cache.clear();
+            }
+            self.query_cache.insert(
+                q.to_owned(),
+                CachedQuery {
+                    shown: shown.clone(),
+                    suggest: suggest.clone(),
+                },
+            );
+            (shown, suggest)
+        } else {
+            let shown: Arc<[Shown]> = rank(rows, q).into();
+            let suggest: Arc<[SuggestRow]> = shown.iter().map(suggest_row).collect();
+            (shown, suggest)
+        }
     }
 
     /// The caret is in an `@word` (`q`): when it is a new one, the answer for it is wanted
     /// (`wants_files`). What the list shows stays until that answer comes; before any, nothing.
     fn follow_files(&mut self, q: Query) {
         if self.kind != Some(Kind::File) {
-            self.kind = None;
-            self.shown.clear();
+            if self.kind.take().is_some() {
+                self.bump();
+            }
+            self.shown = Arc::from([]);
+            self.suggest_rows = Arc::from([]);
         }
         if self.files.as_ref() != Some(&q) {
             self.files = Some(q);
@@ -426,22 +509,29 @@ impl SlashMenu {
             return;
         }
         let showed = self.shows();
-        self.shown = files.into_iter().map(|p| file_row(p, q)).collect();
-        if self.shown.is_empty() {
-            self.kind = None;
+        let shown: Arc<[Shown]> = files.into_iter().map(|p| file_row(p, q)).collect();
+        if shown.is_empty() {
+            self.shown = shown;
+            self.suggest_rows = Arc::from([]);
+            if self.kind.take().is_some() {
+                self.bump();
+            }
             return;
         }
         self.cursor = if self.kind == Some(Kind::File) {
-            self.cursor.min(self.shown.len() - 1)
+            self.cursor.min(shown.len() - 1)
         } else {
             0
         };
         self.kind = Some(Kind::File);
+        self.suggest_rows = shown.iter().map(suggest_row).collect();
+        self.shown = shown;
         if !showed {
             self.opened += 1;
             self.scroll = 0.;
         }
         self.follow();
+        self.bump();
     }
 
     /// What the composer draws, if anything.
@@ -450,7 +540,7 @@ impl SlashMenu {
             SuggestBody::Message(m.clone().into())
         } else if self.is_open() {
             SuggestBody::Rows {
-                rows: self.shown.iter().map(suggest_row).collect(),
+                rows: self.suggest_rows.clone(),
                 cursor: self.cursor,
                 scroll: self.scroll,
             }
@@ -478,6 +568,8 @@ impl SlashMenu {
 
     /// The rows changed (the chat's commands arrived): an open `/` list re-filters the same text.
     pub fn refresh(&mut self, rows: &[Row]) {
+        self.query_cache.clear();
+        self.cache_rev = None;
         if self.kind == Some(Kind::Slash)
             && let Some((text, caret)) = self.seen.take()
         {
@@ -485,15 +577,36 @@ impl SlashMenu {
         }
     }
 
+    /// Re-filter an open `/` list only when `rows_rev` differs from the revision already cached.
+    /// Returns `true` if a refresh ran.
+    pub fn refresh_cached(&mut self, rows: &[Row], rows_rev: u64) -> bool {
+        if self.cache_rev == Some(rows_rev) {
+            return false;
+        }
+        self.query_cache.clear();
+        self.cache_rev = Some(rows_rev);
+        if self.kind == Some(Kind::Slash)
+            && let Some((text, caret)) = self.seen.take()
+        {
+            self.update_cached(&text, caret, rows, rows_rev);
+            return true;
+        }
+        false
+    }
+
     /// Esc: shut the list. It stays shut until the text changes.
     pub fn close(&mut self) {
         self.shut();
-        self.message = None;
+        if self.message.take().is_some() {
+            self.bump();
+        }
     }
 
     /// Nothing open and no `@word` followed: an answer still on its way has no list to open.
     fn shut(&mut self) {
-        self.kind = None;
+        if self.kind.take().is_some() {
+            self.bump();
+        }
         self.files = None;
     }
 
@@ -518,6 +631,7 @@ impl SlashMenu {
             _ => return None,
         }
         self.follow();
+        self.bump();
         Some(Outcome::Handled)
     }
 
@@ -559,6 +673,7 @@ impl SlashMenu {
         // Shut, the `@word` query too: a late files answer must not replace the message.
         self.shut();
         self.message = Some(message);
+        self.bump();
     }
 
     /// `slashRun` on `text`: `None` sends it as typed.
@@ -1008,5 +1123,44 @@ mod tests {
             }
         );
         assert_eq!(m.pick(0, "@", &[]), Outcome::Handled, "shut: no row");
+    }
+
+    #[test]
+    fn cached_query_reuses_arc_rows_and_refresh_cached_skips_unchanged_rev() {
+        let rows_v1 = slash_rows(&[cmd("simplify"), cmd("superpowers:tdd")]);
+        let mut m = SlashMenu::default();
+        let v0 = m.version();
+
+        // Typing normal prose while closed does not bump version.
+        m.update_cached("hello", 5, &rows_v1, 1);
+        assert_eq!(m.version(), v0);
+
+        // Open `/` and capture the Arc pointer for query "".
+        m.update_cached("/", 1, &rows_v1, 1);
+        assert_ne!(m.version(), v0);
+        let first_ptr = match m.view().unwrap().body {
+            SuggestBody::Rows { rows, .. } => Arc::as_ptr(&rows) as *const SuggestRow,
+            _ => panic!("expected rows"),
+        };
+
+        // Filter to `/s`, then backspace back to `/`: hits the per-query cache (same Arc).
+        m.update_cached("/s", 2, &rows_v1, 1);
+        m.update_cached("/", 1, &rows_v1, 1);
+        let second_ptr = match m.view().unwrap().body {
+            SuggestBody::Rows { rows, .. } => Arc::as_ptr(&rows) as *const SuggestRow,
+            _ => panic!("expected rows"),
+        };
+        assert_eq!(first_ptr, second_ptr, "re-entering `/` reuses cached rows");
+
+        // Same rev -> refresh_cached is a no-op.
+        let v_before_noop = m.version();
+        assert!(!m.refresh_cached(&rows_v1, 1));
+        assert_eq!(m.version(), v_before_noop);
+
+        // New rev with an added command -> refresh_cached invalidates cache and shows it.
+        let rows_v2 = slash_rows(&[cmd("simplify"), cmd("superpowers:tdd"), cmd("verify")]);
+        assert!(m.refresh_cached(&rows_v2, 2));
+        assert_ne!(m.version(), v_before_noop);
+        assert!(shown_names(&m).contains(&"verify"));
     }
 }

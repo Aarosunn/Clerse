@@ -133,31 +133,51 @@ pub fn suggest_scroll(cursor: usize, scroll: f32, g: &SuggestGeom) -> f32 {
     }
 }
 
+/// The half-open index range of rows in `0..g.rows` whose vertical bounds intersect the viewport
+/// `[scroll, scroll + g.list_h]`. At most `g.visible + 1` rows are returned, so [`suggest_list`]
+/// only builds and shapes the rows on screen.
+pub fn suggest_visible_range(g: &SuggestGeom, scroll: f32) -> Range<usize> {
+    if g.rows == 0 || g.list_h <= 0. {
+        return 0..0;
+    }
+    let stride = g.row_h + SUGGEST_ROW_GAP;
+    if stride <= 0. {
+        return 0..g.rows.min(g.visible);
+    }
+    let scroll = scroll.clamp(0., g.max_scroll());
+    let first = ((scroll / stride).floor() as usize).min(g.rows);
+    let end = (((scroll + g.list_h) / stride).ceil() as usize).clamp(first, g.rows);
+    first..end
+}
+
 /// The suggestion list for `g`: `rows`, the `cursor` row lit, scrolled by `scroll` design px.
 /// `key` keys the rise (or, with `closing`, the sink); a closing list stays drawn until the
 /// caller drops it after `SUGGEST_CLOSE_MS`. Place it at [`SuggestGeom::origin`].
 pub fn suggest_list(
     g: SuggestGeom,
-    rows: Vec<SuggestRow>,
+    rows: &[SuggestRow],
     cursor: usize,
     scroll: f32,
     closing: bool,
     key: impl Into<ElementId>,
     on_pick: PickHandler,
 ) -> AnyElement {
+    let stride = g.row_h + SUGGEST_ROW_GAP;
+    let clamped_scroll = scroll.clamp(0., g.max_scroll());
+    let range = suggest_visible_range(&g, clamped_scroll);
+    let top = range.start as f32 * stride - clamped_scroll;
     let list = div()
         .absolute()
         .left_0()
-        .top(u(-scroll))
+        .top(u(top))
         .w_full()
         .flex()
         .flex_col()
         .gap(u(SUGGEST_ROW_GAP))
-        .children(
-            rows.into_iter()
-                .enumerate()
-                .map(|(i, r)| suggest_row(i, r, i == cursor, g.row_h, on_pick.clone())),
-        );
+        .children(range.filter_map(|i| {
+            rows.get(i)
+                .map(|r| suggest_row(i, r, i == cursor, g.row_h, on_pick.clone()))
+        }));
     bulge(g, list.into_any_element(), closing, key)
 }
 
@@ -284,8 +304,8 @@ fn bulge(
         .into_any_element()
 }
 
-fn suggest_row(i: usize, r: SuggestRow, on: bool, row_h: f32, on_pick: PickHandler) -> AnyElement {
-    let label = r.label.to_string();
+fn suggest_row(i: usize, r: &SuggestRow, on: bool, row_h: f32, on_pick: PickHandler) -> AnyElement {
+    let label = r.label.as_ref();
     let m = match_in(&r.matched, label.len());
     let part = |range: Range<usize>, c: u32| {
         label
@@ -321,7 +341,11 @@ fn suggest_row(i: usize, r: SuggestRow, on: bool, row_h: f32, on_pick: PickHandl
         })
         .child(text_run)
         .child(div().flex_1())
-        .children(r.note.map(|n| mono(11., TEXT_HINT).flex_none().child(n)))
+        .children(
+            r.note
+                .as_ref()
+                .map(|n| mono(11., TEXT_HINT).flex_none().child(n.clone())),
+        )
         .into_any_element()
 }
 
@@ -470,5 +494,24 @@ mod tests {
             narrow.list_h,
             2. * SUGGEST_MSG_PAD.0 + 2. * SUGGEST_MSG_LINE
         );
+    }
+
+    #[test]
+    fn visible_range_only_includes_rows_intersecting_the_viewport() {
+        let big = g(150);
+        // At rest: rows 0..6 (exactly SUGGEST_MAX_ROWS).
+        assert_eq!(suggest_visible_range(&big, 0.), 0..6);
+        // Scrolled one row down (27 + 1 = 28): rows 1..7.
+        assert_eq!(suggest_visible_range(&big, 28.), 1..7);
+        // Halfway between rows: 7 rows overlap the viewport.
+        assert_eq!(suggest_visible_range(&big, 14.), 0..7);
+        // Scrolled all the way to the bottom: last 6 rows.
+        assert_eq!(suggest_visible_range(&big, big.max_scroll()), 144..150);
+        // Clamped scroll beyond bounds stays valid.
+        assert_eq!(suggest_visible_range(&big, -10.), 0..6);
+        assert_eq!(suggest_visible_range(&big, 99_999.), 144..150);
+        // Short and empty lists.
+        assert_eq!(suggest_visible_range(&g(3), 0.), 0..3);
+        assert_eq!(suggest_visible_range(&g(0), 0.), 0..0);
     }
 }
