@@ -409,8 +409,8 @@ not seen any of it. Rule for the round: `artifact/ux.html` is the reference; no 
   screen (Hub, Settings, Views, tools panel, side chat, composer, canvas chrome, chat and branch windows, collapsed tools as
   inline wrenches); about 30 page tooltips; Hub list and Settings pages scroll.
 - **How verified:** each lane: fmt, clippy, nextest before merge; close-up pairs of the app beside the page with measured
-  boxes (`target-port-run/run3/shots/{look-c,look-c2,verify1}/`); final `main`: full workspace suite all green (1757
-  tests, doc tests, `scripts/e2e-fake.sh` every stage); row pass 161 PASS / 2 FAIL / 41 not automatable; perf on a true
+  boxes (`target-port-run/run3/shots/{look-c,look-c2,verify1}/`); final `main` 03a0407: full workspace suite all green (1759
+  tests, doc tests, `scripts/e2e-fake.sh` every stage); row pass 161 PASS / 2 FAIL / 41 not automatable, the two then fixed (C7 a real regression: dot trail not drawn; C15 a stale step); perf on a true
   release build: UI 45-61 MB, start-up 141-216 ms (the round cost about 2 MB). Cost and Usage numbers proven exact from the
   CLI to the screen by `scripts/real-cost.py` (5 real turns, $0.13).
 - **New tooling:** `scripts/observe.sh` (owner-run recorder of frame times, memory and marked shots on the real display),

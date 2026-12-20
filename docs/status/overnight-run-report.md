@@ -22,11 +22,11 @@ Still `part` (5) or `differs` (2):
 - `P16` (differs): app cycles Ask / Auto / Plan / Bypass; page cycles Auto / Plan / Bypass (kept by decision).
 - `M50` (differs): branch tiles keep the close-branch button with undo; page hides it (kept by decision).
 
-## Owner fix round (2026-12-20, 01:50 to @END@): read this first
+## Owner fix round (2026-12-20, 01:50 to 11:00): read this first
 
 Your first ten minutes with the app on a real display found what a night of headless tests had not: the look and motion
-were not the page's. Rule for this round: `artifact/ux.html` is the reference; no new features. @LANES@ lanes merged; final
-`main` @HEAD2@.
+were not the page's. Rule for this round: `artifact/ux.html` is the reference; no new features. 19 lanes merged; final
+`main` code `03a0407` (docs after it).
 
 **What you reported, and what happened**
 
@@ -60,10 +60,10 @@ were not the page's. Rule for this round: `artifact/ux.html` is the reference; n
   becomes a number. Checklist for your next pass: `docs/status/hand-test.md`.
 
 **Checks on the final `main`**
-- Full workspace suite on `e39e4b1`: fmt, clippy `-D warnings`, 1757 tests passed (13 real-tier skipped by design), doc tests, and the end-to-end script (every stage): all green.
+- Full workspace suite on `03a0407`: fmt, clippy `-D warnings`, 1759 tests passed (13 real-tier skipped by design), doc tests, and the end-to-end script (every stage): all green.
 - Memory and start-up after the round (true release): UI 45 to 61 MB (before the round 43 to 60), start-up 141 to 216 ms.
   Removing the bars and the zoom steps cost about 2 MB.
-- Regression pass (end-to-end script + 204 rows): end-to-end green; rows 161 PASS, 2 FAIL, 41 not automatable headless (before the round 156 / 7 / 41). The two: C7 (streaming dot trail on the link line) and C15 (dragging a derived chat's tab): @LAST@. Test steps were moved to the new layout; no assertion was dropped. Outputs: `target-port-run/run3/func/rows-owner-{cp,m,vs}`.
+- Regression pass (end-to-end script + 204 rows): end-to-end green; rows 161 PASS, 2 FAIL, 41 not automatable headless in the full pass (before the round 156 / 7 / 41); the two were then settled and pass: C7 was a real regression of this round (the pointer's dot trail was never drawn: seconds mixed with milliseconds; fixed with a test), C15 was a step grabbing 2 px outside the tab (step fixed, new app test for the drag). A full row pass was not repeated after those last two fixes. Test steps were moved to the new layout; no assertion was dropped. Outputs: `target-port-run/run3/func/rows-owner-{cp,m,vs}`.
 
 **Decisions waiting for you**
 

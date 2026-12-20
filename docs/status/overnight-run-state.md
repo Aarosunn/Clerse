@@ -240,3 +240,8 @@ lanes free (delete target-port-run/target-N only when lane N is merged and idle;
   run3/func/rows-owner-{cp,m,vs}), VERIFY1 e39e4b1 (picture-level fixes; pairs run3/shots/verify1/). fullsuite p14 running
   (LANE=1) on e39e4b1. LAST (session Sonnet, wt-4): apply run3/owner/verify1-slash-rows.patch, settle C15 and C7.
   Then: fill @END@ @LANES@ @HEAD2@ @SUITE2@ @REGR@ in the report, PROGRESS.md record, delete target-1 / target-4.
+- 11:00 OWNER FIX ROUND CLOSED. MERGED LAST 03a0407 (dot stream regression fixed, slash rows 29 px, C15 step). fullsuite p15
+  on 03a0407: ALL GREEN (fmt, clippy, nextest 1759 passed / 13 skipped, doc, E2E_OK). Report top section + PROGRESS.md
+  record written. Lane build folders deleted (target-port-run/target-1..4); worktrees wt-1..5 kept (all at or behind main).
+  Waiting for the owner: hand test (docs/status/hand-test.md), 12 decisions (report), app-only text list
+  (docs/status/app-only-text.md, -hub.md). Nothing running. Nothing pushed.
