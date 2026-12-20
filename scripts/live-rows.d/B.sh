@@ -734,10 +734,12 @@ row_C7_trail() {
   # its tab starts about x 190): a window under the pointer lets the stream go.
   pointer_move 100 800; sleep 3
   local a b c
+  echo "C7 app env: $(tr '\0' ' ' </proc/$live_ui_pid/environ 2>/dev/null | grep -o 'CLERSE_NO_MOTION=[^ ]*\|CLERSE_CURSOR=[^ ]*' | tr '\n' ' ') pid=$live_ui_pid" >&2
   a=$(snap c7-rest)
   pointer_move 110 800; pointer_glide 170 560 14; pointer_glide 100 300 14
   pointer_move 103 303; pointer_move 106 306; pointer_move 102 300
   b=$(snap c7-trail)
+  cp "$a" "$live_out/rows/C7-rest.png"; cp "$b" "$live_out/rows/C7-trail.png"
   [ "$(ae "$a" "$b")" -gt 60 ] || { fail "no trail after the pointer crossed the bare canvas ($(ae "$a" "$b") px)"; return 1; }
   sleep 1.6; pointer_move 102 300; sleep 0.3
   c=$(snap c7-later)

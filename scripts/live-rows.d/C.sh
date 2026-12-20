@@ -676,20 +676,26 @@ row_C15() { # A new chat is placed 120 below the previous chat's whole tree
   c_open_canvas || return 1
   sleep 1.2; c_settle
   c_select_chat_one
-  # Chat 2 is drawn below chat 1; locate its title tab from the screenshot (below chat 1's bottom)
+  # Chat 2 is drawn below chat 1; locate its title tab from the screenshot (below chat 1's bottom), once the camera's
+  # glide to the selected chat has landed
+  sleep 2.5; c_settle
   capture "$live_work/c15-find.png"
   local tx ty
   read -r tx ty < <(python3 -I - "$live_work/c15-find.png" <<'PY'
 import sys
 from PIL import Image
 im = Image.open(sys.argv[1]).convert("RGB")
-# Scan y=420..650, x=550..1200 for the top border of chat 2's folder tab (below chat 1's bottom)
+# Scan below chat 1 for the top border of chat 2's folder tab
 bg = im.getpixel((150, 520))
-for y in range(420, 650):
-    xs = [x for x in range(550, 1200) if sum(abs(a - b) for a, b in zip(im.getpixel((x, y)), bg)) > 35]
-    if len(xs) >= 30:
-        print(xs[0] + 40, y + 10)
-        sys.exit(0)
+lit = lambda x, y: sum(abs(a - b) for a, b in zip(im.getpixel((x, y)), bg)) > 35
+# the tab's top border is the first row below chat 1 with a run of 30 lit pixels in a row
+for y in range(420, 700):
+    run = 0
+    for x in range(300, 1300):
+        run = run + 1 if lit(x, y) else 0
+        if run >= 30:
+            print(x - 20, y + 10)
+            sys.exit(0)
 print(660, 515)
 PY
   )
@@ -787,25 +793,10 @@ row_C37() { # Chat window folds to a 32 px Parked strip; u unfolds it back
   c_two_reset || return 1
   # Chat 1 is at (100,100) w=888 h=626, chat_w=860; with 2 chats, head buttons are [ask] [-] [expand] [x].
   # `-` sits at world x ~ 890 (the head's pill, `-`, expand, x end 14 px inside the chat's column), y ~ 125.
-  # The selected chat's head is found on the screen (the camera fits the chat on selecting it, so its place is not the
-  # saved camera's): the brick bar's top, and the window frame's right border, from which the head's `-` is 84 px
-  # in (after the mode pill, before the arrows and x), 11 px below the bar's top.
+  # The layout's camera is what the screen shows (the section stays where canvas.set put it); the `-` is 134 world px
+  # down (head row) and 790 + 100 right.
   local fx fy a b c
-  capture "$live_work/c37-find.png" || return 1
-  read -r fx fy < <(python3 -I - "$live_work/c37-find.png" <<'PY'
-import sys
-from PIL import Image
-im = Image.open(sys.argv[1]).convert("RGB")
-brick = lambda p: p[0] > 150 and p[1] < 90 and p[2] < 80
-top = next(((x, y) for y in range(60, 900) for x in range(80, 1500, 4) if brick(im.getpixel((x, y)))), None)
-if top:
-    x0, y0 = top
-    edge = next((x for x in range(1100, 1599) if im.getpixel((x, y0 + 250))[0] > 60), None)
-    if edge:
-        print(edge - 84, y0 + 11)
-PY
-  )
-  [ -n "${fx:-}" ] || { fail "the selected chat's head was not found on the screen"; return 1; }
+  read -r fx fy < <(c_w2s 890 134)
   a=$(snap c37-open)
   pc "$fx" "$fy" 1.0; c_settle
   b=$(snap c37-folded)

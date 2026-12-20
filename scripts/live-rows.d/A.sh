@@ -146,6 +146,7 @@ chat_title() { q node.list '{"project_id":1}' | jq -r --argjson c "$(chat)" '.[]
 chat_field() { q node.list '{"project_id":1}' | jq -r --argjson c "$(chat)" ".[] | select(.id == \$c) | .content.$1 // \"\""; }
 
 a_M8() { # an empty chat: the mark, "What are we working on?", the composer's placeholder
+  local A_TRACK= # the empty chat stands alone, centred: its crops are absolute, not moved with a Views column
   a_ocr_want 6 700x200+470+380 'working on' || return 1
   a_ocr_want 10 600x40+450+470 'help you today' || return 1
   row_msg="empty chat reads \"What are we working on?\" and the placeholder"
@@ -300,13 +301,20 @@ a_M30() { # a command has its own $ row; a failed one opens its output by itself
 }
 text_gone() { ! a_ocr_has "$1" "$2"; }
 a_M31() { # the dash of a finished tool line minimises every tool to one chip; the chip brings them back
-  a_pcs 846 332 1.5
+  a_pcs 808 296 1.5 # the dash of the first tool line ("Read 2 files"), left of its mark
   until_ok 20 text_gone 700x200+210+300 'Edited 3 files|cat hello' || { fail "the tool rows were still listed after the dash"; return 1; }
   a_settle 20
   live_shot rows/M31-min.png
-  for y in 312 322 332; do a_ocr_has 700x200+210+300 'Edited 3 files' && break; a_pcs 257 $y 1.5; done
+  # The folded tools are wrenches after the last word of the sentence before them, with their time, mark and a "+" at
+  # that sentence's right end: the "+" lists every line again.
+  local x
+  # (the tail "[+] 0.0s mark" ends at x 842; its + is the 18 px square left of the time, clear until the tail is hovered)
+  for x in 785 779 791; do
+    a_ocr_has 700x200+210+300 'Edited 3 files' && break
+    a_pcs $x 247 1.5
+  done
   a_ocr_want 20 700x200+210+300 'Edited 3 files' || return 1
-  row_msg="the dash folded the tools to a chip (the rows left the list); the chip listed them again"
+  row_msg="the dash folded the tools to wrenches (the rows left the list); the sentence's + listed them again"
 }
 a_M32() { # a group of several items opens a panel on the chat's left edge; Esc closes. The camera moves the window
   # while the panel is open and does not come back, so the before/after compare is of the chat's own region, found again.
@@ -403,35 +411,39 @@ a_M42() { # Dismiss closes the card and leaves a "Progress · 3/3" line; the lin
   a_ocr_want 6 400x300+800+170 'Dismiss' || return 1
   gesture_until a_text_gone 400x300+800+170 'Dismiss' -- pc 1125 269 1.5 || { fail "Dismiss did not close the card"; return 1; }
   a_text_gone 250x40+900+160 '3/3' || { fail "the progress chip is still there after Dismiss: $OCR_TEXT"; return 1; }
-  a_ocr_want 12 300x30+530+300 'Progress' || return 1 # the line stands where the plan was made, above the reply's text
-  for i in 1 2 3; do pc $((560 + i * 20)) 315 1.5; a_ocr_has 400x300+800+170 'Dismiss' && break; done
+  a_ocr_want 12 300x30+530+274 'Progress' || return 1 # the line stands where the plan was made, above the reply's text
+  for i in 1 2 3; do pc $((560 + i * 15)) 289 1.5; a_ocr_has 400x300+800+170 'Dismiss' && break; done
   live_shot rows/M42-line.png
   a_ocr_want 12 400x300+800+170 'Dismiss' || return 1
   row_msg="Dismiss closed the card, the Progress line opened it again"
 }
 a_text_gone() { ! a_ocr_has "$1" "$2"; }
-fan_hover() { pointer_hover 425 520; sleep 1.3; }
+# The chat window's left edge is at x 466 here (it was 440 when these spots were measured): FAN_DX moves the spots.
+FAN_DX=26
+fan_hover() { pointer_hover $((425 + FAN_DX)) 520; sleep 1.3; }
 a_M45() { # the left edge radial: two round buttons appear on rest; none on the right
   pointer_move 300 800; sleep 1
   local a b
   a=$(snap rad-a)
   fan_hover
   b=$(snap rad-b)
+  mkdir -p "$live_out/rows"; cp "$b" "$live_out/rows/M45-fan.png"
   local top bottom
-  top=$(crop_ae "$a" "$b" 100x200+340+440)
+  top=$(crop_ae "$a" "$b" 100x200+$((340 + FAN_DX))+440)
   [ "$top" -gt 12 ] || { fail "no buttons drew at the left edge of the chat ($top px)"; return 1; }
-  pointer_hover 1232 520; sleep 1.2
-  [ "$(crop_ae "$a" "$(snap rad-c)" 120x240+1230+420)" -lt 25 ] || { fail "something drew right of the chat"; return 1; }
+  pointer_hover $((1232 - FAN_DX)) 520; sleep 1.2
+  [ "$(crop_ae "$a" "$(snap rad-c)" 120x240+$((1230 - FAN_DX))+420)" -lt 25 ] || { fail "something drew right of the chat"; return 1; }
   row_msg="the buttons drew $top px at the left edge on rest (M49 and V32 click both); nothing on the right"
 }
 a_M49() { # btw history empty text
-  fan_hover; pointer_move 395 540; sleep 0.3; pc 382 563 1.5
-  OCR_LEVEL=0%,60% a_ocr_want 12 460x500+140+330 'No btw|side' || return 1
+  # the fan's two buttons: Views list above (419,456), btw history under it (419,538)
+  fan_hover; pointer_move 419 540; sleep 0.3; pc 419 538 1.5
+  OCR_LEVEL=0%,60% a_ocr_want 12 700x500+150+300 'No btw|side' || return 1
 }
 a_V32() { # Views list empty text
   keys -k Escape -s 500
-  fan_hover; pointer_move 395 500; sleep 0.3; pc 382 475 1.5
-  OCR_LEVEL=0%,60% a_ocr_want 12 360x160+130+190 'No Views|this chat' || return 1
+  fan_hover; pointer_move 419 458; sleep 0.3; pc 419 456 1.5
+  OCR_LEVEL=0%,60% a_ocr_want 12 700x400+150+200 'No Views|this chat' || return 1
 }
 asides_n() { [ "$(q aside.list '{"project_id":1}' | jq length)" = "$1" ]; }
 a_M47() { # B opens the btw panel; Enter asks; the answer streams and the chat gets no node
@@ -461,6 +473,7 @@ a_card() {
   until_ok 15 pending_is 1 || { fail "no card after a new prompt"; return 1; }
 }
 a_M40() { # Stop marks the tool it cut short "not run" (the turn waits on its card; the daemon cancels it)
+  local A_TRACK= # no Views column opens for a cancelled card: the chat stays centred, crops are absolute
   a_card || return 1
   q turn.cancel "{\"node_id\":$(chat)}" >/dev/null
   until_ok 8 streaming_is0 || { fail "the turn did not stop"; return 1; }
@@ -537,7 +550,7 @@ a_M35() { # the card shows the first 9 lines of the diff, then "... N more lines
   prompt hello || return 1
   until_ok 15 pending_is 1 || { fail "no card"; return 1; }
   a_wake; live_shot rows/M35-card.png
-  local card=300x40+480+482 # the card's ninth line and the footer under it
+  local card=560x40+560+463 # the card's ninth line and the footer under it
   OCR_LEVEL=0%,60% a_ocr_want 15 "$card" '11 more line' || return 1
   OCR_LEVEL=0%,60% a_ocr_has "$card" 'line 9 of' || { fail "the card does not show its ninth line: $OCR_TEXT"; return 1; }
   grep -qi 'line 10 of' <<<"$OCR_TEXT" && { fail "the card shows a tenth line: $OCR_TEXT"; return 1; }
@@ -628,7 +641,8 @@ a_V24() { # the note takes typing; stored with the View
 }
 
 a_M3() { # a stopped turn leaves its own "stopped" row with the turn's time in the thread
-  a_ocr_want 15 1100x700+200+150 'stopped' || return 1
+  local A_TRACK=
+  a_ocr_want 15 500x60+700+265 'stopped' || return 1
   row_msg="the thread shows the stopped turn's own row (\"stopped\" with its time)"
 }
 # a_tag_fill: the fill colour of the composer's mode tag square (N / I / R), read from a fresh capture.
