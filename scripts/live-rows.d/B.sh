@@ -36,16 +36,19 @@ rowhook_B() {
   case "$B_IDS" in *" $1 "*) return 0 ;; esac
   b_world main
   # The app starts on the Hub: open the canvas of project 1 as reset_view does.
-  if [ "$B_RETURNED" = 1 ]; then B_RETURNED=; pointer_click 340 260; sleep 1.2; pointer_click 340 260; sleep 1.5; fi
+  if [ "$B_RETURNED" = 1 ]; then B_RETURNED=; b_click_hub_row; b_click_hub_row; sleep 0.3; fi
 }
 B_RETURNED=
 # b_register <id>...: rows this file owns.
 b_register() { B_IDS+="$* "; }
 
+# b_click_hub_row: the Hub's first canvas row (a click selects it, the next opens it). Pressed only while the Hub
+# is on screen: on the canvas the same spot lies inside a chat, where a press can open a tool row's View.
+b_click_hub_row() { if hub_up; then pointer_click 340 262; sleep 1.2; fi; }
 # b_open_hub_canvas: the app just started on the Hub; select the first canvas row and open it.
 b_open_canvas() {
   pointer_start >/dev/null 2>&1 || true
-  pointer_click 340 262; sleep 1.2; pointer_click 340 262
+  b_click_hub_row; b_click_hub_row
   b_canvas_settled || echo "live-rows B: the canvas did not open from the Hub" >&2
 }
 # b_canvas_settled: the chat's head stands at its fresh place and the dissolve from the Hub has ended.

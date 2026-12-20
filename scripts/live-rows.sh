@@ -39,6 +39,7 @@ trap 'live_stop' EXIT
 live_start || exit 1
 
 row_msg=
+row_id=
 crashed=
 # ---------------------------------------------------------------- recording
 want() { [ ${#ids[@]} -eq 0 ] && return 0; local i; for i in "${ids[@]}"; do [ "$i" = "$1" ] && return 0; done; return 1; }
@@ -75,6 +76,7 @@ row() {
     return 0
   fi
   row_msg=
+  row_id=$id
   if "$fn"; then
     sleep 0.3
     row_take_shot "$shot"
@@ -158,7 +160,10 @@ opens_and_closes() {
     back=$(snap oc-back)
     [ "$(ae "$before" "$back")" -le 300 ] && break
   done
-  [ "$(ae "$before" "$back")" -le 300 ] || { fail "Esc did not bring the screen back ($(ae "$before" "$back") px differ)"; return 1; }
+  [ "$(ae "$before" "$back")" -le 300 ] || {
+    cp "$before" "$live_out/rows/$row_id-before.png"; cp "$back" "$live_out/rows/$row_id-after-esc.png"
+    fail "Esc did not bring the screen back ($(ae "$before" "$back") px differ)"; return 1
+  }
 }
 mode_is() { [ "$(q chat.get_mode "{\"node_id\":$1}" | jq -r .mode)" = "$2" ]; }
 # allows: how many tool calls claude was allowed to run. Fake: the allow answers in its stdin log. Real: the tool
@@ -578,7 +583,7 @@ reset_view() {
   live_stop_ui
   live_launch_ui || return 1
   sleep 1
-  pointer_click 340 260; sleep 1.2; pointer_click 340 260 # the app starts on the Hub: select the canvas row, open it
+  b_click_hub_row; b_click_hub_row # the app starts on the Hub: select the canvas row, open it
   until_ok 10 live_canvas_ready || echo "live-rows: the canvas did not come back after reset_view" >&2
   sleep 1
 }
