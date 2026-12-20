@@ -597,3 +597,27 @@ fn editing_a_reply_in_pieces_edits_the_whole_reply(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(of_reply(cx), pieces, "cancelled: in pieces again");
 }
+
+/// A status longer than the room beside the branch tab ends in "…"; one that fits is whole.
+#[gpui::test]
+fn a_long_status_ends_in_an_ellipsis(cx: &mut TestAppContext) {
+    use clerse_theme::components::{composer_status, status_words};
+    let (_wb, cx) = open_live(cx);
+    let mut drawn = |status: &str, error| {
+        let words = status_words(status, error);
+        let layout = words.layout().clone();
+        cx.draw(
+            gpui::point(px(0.), px(0.)),
+            gpui::size(px(400.), px(40.)),
+            |_, _| gpui::div().flex().w(px(400.)).child(composer_status(words)),
+        );
+        layout.text()
+    };
+    assert_eq!(drawn("btw: short", false), "btw: short");
+    let long = "word ".repeat(60);
+    for error in [false, true] {
+        let got = drawn(&long, error);
+        assert!(got.ends_with('\u{2026}') && got.len() < long.len(), "{got}");
+        assert_eq!(got.starts_with("error"), error);
+    }
+}
