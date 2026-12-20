@@ -86,6 +86,18 @@ pub struct ContextData {
     pub note: Option<String>,
 }
 
+/// A bar segment's tooltip (UX `.cx-bar i[title]`): a category's "Name: 73.5k", the reserve's
+/// "Reserved for auto-compact: 50k". The free space and a bare total have none.
+pub fn bar_tip(d: &ContextData, kind: CtxBarKind) -> Option<String> {
+    match kind {
+        CtxBarKind::Row(i) => d.rows.get(i).map(|r| format!("{}: {}", r.name, r.tokens)),
+        CtxBarKind::Reserve => (d.dim.iter())
+            .find(|r| r.swatch == CtxSwatch::Reserve)
+            .map(|r| format!("{}: {}", r.name, r.tokens)),
+        CtxBarKind::Used | CtxBarKind::Free => None,
+    }
+}
+
 const ROW_ICON: f32 = 15.;
 /// An unrolled item row: 12 px mono on a 16 px line, 2 px air above and below.
 const ITEM_H: f32 = 20.;
@@ -246,6 +258,8 @@ impl RenderOnce for ContextPanel {
                     .flex_basis(basis)
                     .min_w(u(2.))
                     .when(si > 0, |s| s.border_l_1().border_color(color(CTX_PANEL_BG)));
+                let seg_el =
+                    seg_el.when_some(bar_tip(&d, seg.kind), |s, tip| s.tooltip(text_tip(tip)));
                 match seg.kind {
                     CtxBarKind::Row(i) => {
                         let dim = hover.is_some_and(|h| h != i);
@@ -635,5 +649,40 @@ mod tests {
     fn an_unrolled_group_is_as_tall_as_its_items_and_the_air_below() {
         assert_eq!(items_h(3), 3. * 20. + 4.);
         assert_eq!(items_h(0), 4.);
+    }
+
+    #[test]
+    fn bar_segments_are_named_like_the_pages_titles() {
+        let row = |name: &str, tokens: &str| CtxRow {
+            name: name.into(),
+            tokens: tokens.into(),
+            share: 1.,
+            color: CTX_TRACK,
+            icon: Icon::X,
+            items: vec![],
+        };
+        let dim = |name: &str, tokens: &str, swatch| CtxDim {
+            name: name.into(),
+            tokens: tokens.into(),
+            swatch,
+        };
+        let d = ContextData {
+            rows: vec![row("Messages", "21.4k")],
+            dim: vec![
+                dim("Free", "900k", CtxSwatch::Free),
+                dim("Reserved for auto-compact", "50k", CtxSwatch::Reserve),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            bar_tip(&d, CtxBarKind::Row(0)).as_deref(),
+            Some("Messages: 21.4k")
+        );
+        assert_eq!(
+            bar_tip(&d, CtxBarKind::Reserve).as_deref(),
+            Some("Reserved for auto-compact: 50k")
+        );
+        assert_eq!(bar_tip(&d, CtxBarKind::Free), None);
+        assert_eq!(bar_tip(&d, CtxBarKind::Row(3)), None);
     }
 }

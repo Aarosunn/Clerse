@@ -304,6 +304,9 @@ pub fn hidden_reply_margins(after_bubble: bool) -> [f32; 2] {
     [if after_bubble { -33. } else { -21. }, -8.]
 }
 
+/// The hidden reply line's tooltip (UX `.rfold`).
+pub const HIDDEN_REPLY_TIP: &str = "Hidden reply: click to open";
+
 /// A hidden assistant reply collapsed to a 2 px hairline inside a 16 px click target (M25,
 /// artifact `.play .rfold`). Click opens it. `after_bubble`: it follows a message of yours.
 pub fn hidden_reply_line(
@@ -323,6 +326,7 @@ pub fn hidden_reply_line(
         .items_center()
         .cursor_pointer()
         .group("rfold")
+        .tooltip(text_tip(HIDDEN_REPLY_TIP))
         .on_click(move |_, w, cx| on_open(w, cx))
         .child(
             div()

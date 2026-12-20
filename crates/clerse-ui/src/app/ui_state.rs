@@ -102,6 +102,8 @@ pub enum Hit {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ComposerView {
     pub model: String,
+    /// The effort level this thread sends with, if one was chosen or inherited ("High").
+    pub effort: Option<String>,
     /// The popover open on it: which one, its rows, the cursor row.
     pub menu: Option<(Menu, Vec<Row>, usize)>,
     /// Names of the attachments the next message carries (mirrors `Model::attachments`).
@@ -300,6 +302,7 @@ impl Controls {
     pub fn composer(&self, win: WinId, default_model: &str) -> ComposerView {
         ComposerView {
             model: self.model_label(win, default_model),
+            effort: self.effort.get(&win).map(|&i| EFFORTS[i].to_string()),
             menu: self.menu(win, default_model),
             chips: self.chips.clone(),
             cue: self

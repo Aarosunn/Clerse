@@ -8,7 +8,7 @@ use gpui::{
     point, prelude::FluentBuilder, px,
 };
 
-use super::{ClickHandler, ItemHandler, PlanMark, mono, progress_mark, text, text_w};
+use super::{ClickHandler, ItemHandler, PlanMark, mono, progress_mark, text, text_tip, text_w};
 use crate::icons::{Icon, icon};
 use crate::motion;
 use crate::tokens::*;
@@ -26,6 +26,8 @@ pub struct AgentTabView {
     pub label: SharedString,
     pub dot: AgentDot,
     pub count: SharedString,
+    /// The tab's tooltip, its whole line (UX `.ag-tab` title).
+    pub tip: SharedString,
 }
 
 const AGENT_EYE: f32 = 10.;
@@ -88,6 +90,9 @@ fn turned_eye(t: f32) -> impl IntoElement {
     .size_full()
 }
 
+/// The bar's tooltip (UX `.ag-bar` title).
+pub const AGENT_BAR_TIP: &str = "Subagents";
+
 /// The bar (`.ag-bar`): the eye (lit while something runs), `summary`, one segment per step
 /// and the chevron. The caller adds the click.
 pub fn agent_bar(summary: &str, running: bool, open: bool, marks: &[PlanMark]) -> Stateful<Div> {
@@ -119,6 +124,7 @@ pub fn agent_bar(summary: &str, running: bool, open: bool, marks: &[PlanMark]) -
     });
     div()
         .id("agent-bar")
+        .tooltip(text_tip(AGENT_BAR_TIP))
         .h(u(AGENT_BAR_H))
         .w_full()
         .flex()
@@ -200,6 +206,7 @@ pub fn agent_panel(
                 gpui::transparent_black()
             })
             .hover(|s| s.bg(color(AGENT_HOVER)))
+            .tooltip(text_tip(t.tip))
             .on_click(move |_, w, cx| on(i, w, cx))
             .child(dot)
             .child(
