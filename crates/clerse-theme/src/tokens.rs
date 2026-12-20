@@ -995,6 +995,11 @@ pub const SCROLL_INSET: f32 = 8.;
 pub const SCROLL_THUMB_MIN: f32 = 24.;
 pub const SCROLL_TRACK_MIN: f32 = 20.;
 pub const SCROLL_PAGE_FRAC: f32 = 0.9;
+/// The thumb inside a popup's or panel's list while it scrolls (`.play ::-webkit-scrollbar`):
+/// 5 px of a 9 px bar, 2 px in.
+pub const LIST_THUMB_W: f32 = 5.;
+pub const LIST_THUMB_INSET: f32 = 2.;
+pub const LIST_THUMB_A: u32 = 0xECEBE742;
 
 #[cfg(test)]
 mod tests {

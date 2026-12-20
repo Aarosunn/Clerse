@@ -8,9 +8,8 @@
 
 use super::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder,
+    AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
 };
 use std::rc::Rc;
 
@@ -50,9 +49,13 @@ pub enum BtwAction {
 pub type BtwHandler = Rc<dyn Fn(usize, BtwAction, &mut Window, &mut App)>;
 
 /// The list, or `empty` when there are no rows.
-pub fn btw_history_list(rows: Vec<BtwRow>, empty: &'static str, on: BtwHandler) -> Stateful<Div> {
+pub fn btw_history_list(
+    rows: Vec<BtwRow>,
+    empty: &'static str,
+    on: BtwHandler,
+) -> impl IntoElement {
     let none = rows.is_empty();
-    div()
+    let list = div()
         .id("btw-history-list")
         .flex()
         .flex_col()
@@ -69,7 +72,8 @@ pub fn btw_history_list(rows: Vec<BtwRow>, empty: &'static str, on: BtwHandler) 
                     .whitespace_normal()
                     .child(empty),
             )
-        })
+        });
+    scroll_list("btw-history-thumb", div(), list)
 }
 
 fn row(i: usize, r: BtwRow, on: &BtwHandler) -> AnyElement {

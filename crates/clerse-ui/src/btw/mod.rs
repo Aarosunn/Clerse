@@ -643,7 +643,9 @@ impl Workbench {
                         .line_height(gpui::relative(1.6))
                         .child(a.content.text.clone()),
                 };
-                body = body.child(
+                body = body.child(ui::scroll_list(
+                    "btw-body-thumb",
+                    div(),
                     div()
                         .id("btw-body")
                         .flex()
@@ -658,7 +660,7 @@ impl Workbench {
                                 .child(q.clone()),
                         )
                         .child(answer),
-                );
+                ));
                 if let Some(a) = a.filter(|a| a.status == NodeStatus::Done) {
                     let id = a.id;
                     body = body.child(div().flex().gap(u(8.)).child(ui::popout_button(

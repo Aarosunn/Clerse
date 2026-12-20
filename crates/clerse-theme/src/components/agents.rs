@@ -269,7 +269,9 @@ pub fn agent_panel(
                 )
                 .children(clear),
         )
-        .child(
+        .child(super::scroll_list(
+            ("agent-body-thumb", key),
+            div().flex_1(),
             div()
                 .id(("agent-body", key))
                 .flex_1()
@@ -279,7 +281,7 @@ pub fn agent_panel(
                 .pt(u(8.))
                 .pb(u(6.))
                 .child(body),
-        )
+        ))
 }
 
 /// A shadow (`BoxShadow` takes `Pixels` only, so not `u()`, like `window_shadow`).

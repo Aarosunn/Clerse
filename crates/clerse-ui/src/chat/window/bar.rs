@@ -8,7 +8,7 @@ use clerse_theme::components::{
 use clerse_theme::motion;
 use clerse_theme::tokens::SCROLL_INSET;
 use std::cell::Cell;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// Duration of a smooth track-click page glide (C38).
 const PAGE_GLIDE_MS: u64 = 160;
@@ -168,6 +168,7 @@ impl ThreadWindow {
         let mut bar = floating_scrollbar(id, axis, geom)
             .opacity(opacity)
             .active(active)
+            .dragging(dragging)
             .on_thumb_down(move |e, _, cx| {
                 let pos = coord(e.position) / k;
                 down.update(cx, |t, cx| {
@@ -208,7 +209,6 @@ impl ThreadWindow {
                 .ok();
             });
         }
-        let _ = Duration::ZERO;
         let follow = gpui::canvas(
             move |b, _, _| {
                 origin.set(match axis {
@@ -220,6 +220,8 @@ impl ThreadWindow {
                 if !dragging {
                     return;
                 }
+                // The closed hand stays while the pointer strays off the thin thumb.
+                window.set_window_cursor_style(gpui::CursorStyle::ClosedHand);
                 let moved = weak.clone();
                 window.on_mouse_event(move |e: &gpui::MouseMoveEvent, _, _, cx| {
                     let pos = coord(e.position) / k;

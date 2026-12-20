@@ -96,7 +96,9 @@ pub fn tools_list(
         .flex_col()
         .gap(u(LEFT_POPUP_GAP))
         .child(bar)
-        .child(
+        .child(super::scroll_list(
+            "tools-list-thumb",
+            div(),
             div()
                 .id("tools-list")
                 .flex()
@@ -105,5 +107,5 @@ pub fn tools_list(
                 .min_h_0()
                 .overflow_y_scroll()
                 .children(list),
-        )
+        ))
 }

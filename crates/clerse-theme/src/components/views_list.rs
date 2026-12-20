@@ -105,7 +105,9 @@ pub fn views_list(
         .flex_col()
         .gap(u(LEFT_POPUP_GAP))
         .child(head)
-        .child(
+        .child(super::scroll_list(
+            "views-list-thumb",
+            div(),
             div()
                 .id("views-list")
                 .flex()
@@ -122,5 +124,5 @@ pub fn views_list(
                             .child(empty),
                     )
                 }),
-        )
+        ))
 }
