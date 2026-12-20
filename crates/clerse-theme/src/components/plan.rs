@@ -4,7 +4,7 @@ use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
     AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
 };
 
 /// How a step of Claude's task list stands.
@@ -284,6 +284,10 @@ pub fn progress_list(
 
 /// The quiet "Progress · 2/5" line that stands for a dismissed or pinned plan card. It is the
 /// whole click target (artifact `.tplan`).
+/// The plan pill dropping in (UX page `cpIn`).
+const PLAN_PILL_IN_MS: u64 = 300;
+const PLAN_PILL_DROP: f32 = 6.;
+
 /// Floating top-right expandable progress pill inside a chat body (UX `.plan-pill`, M41/M42).
 pub fn plan_pill(
     id: impl Into<ElementId>,
@@ -292,7 +296,9 @@ pub fn plan_pill(
     current: &str,
     open: bool,
     on_toggle: impl Fn(&mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
+) -> gpui::AnyElement {
+    let id: ElementId = id.into();
+    let entry = (id.clone(), "in");
     let frac = if total > 0 {
         done as f32 / total as f32
     } else {
@@ -344,6 +350,17 @@ pub fn plan_pill(
                 .with_transformation(gpui::Transformation::rotate(gpui::percentage(0.5)))
         } else {
             icon(Icon::ChevronDown, u(12.), color(TEXT_HINT))
+        })
+        .relative()
+        // It drops in when the plan's line first stands (UX `cpIn`).
+        .map(|d| {
+            crate::motion::animate_eased(
+                d,
+                entry,
+                crate::motion::dur(PLAN_PILL_IN_MS),
+                crate::motion::ease_lift,
+                |d, t| d.top(u(-PLAN_PILL_DROP * (1. - t))).opacity(t),
+            )
         })
 }
 

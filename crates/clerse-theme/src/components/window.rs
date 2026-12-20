@@ -526,7 +526,7 @@ impl RenderOnce for WindowFrame {
             .children(tab_label_with(
                 big,
                 self.lead,
-                title,
+                (self.title.as_ref(), title),
                 self.meta.as_ref().map(|m| m.as_ref()),
                 self.pill,
                 self.clay,

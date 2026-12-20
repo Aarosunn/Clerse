@@ -29,3 +29,5 @@ agent-codex.svg: OpenAI/Codex mark from lobehub icons (github.com/lobehub/lobe-i
   Both are filled (fill="currentColor"), unlike the stroked Lucide icons above. Trademarks belong to their owners.
 chat-bubble.svg: drawn for Clerse (squarish bubble, curled tail); Clerse's own, not Lucide.
 history.svg, views-panel.svg, split.svg, eye.svg, eye-off.svg: the owner preview's hover-radial drawings on Lucide paths (clock, layout-panel-left, split, eye, eye-off; ISC).
+ctx-messages, ctx-tools, ctx-skills, ctx-prompt, ctx-memory, ctx-mcp, ctx-agents and ctx-view are the
+UX page's own line icons for the context panel (artifact/ux.html `CI`), not Lucide.

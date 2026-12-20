@@ -313,7 +313,7 @@ pub fn full_composer(
     slot: AnyElement,
     mut state: FullComposer,
     view: Option<&ComposerView>,
-    context_rows: &[(String, String)],
+    context: &clerse_theme::components::ContextData,
     composer_w: f32,
     on_hit: impl Fn(ComposerHit, &mut Window, &mut App) + 'static,
 ) -> ui::Composer {
@@ -331,11 +331,12 @@ pub fn full_composer(
         let (list, at) = suggest_list(s, composer_w, on_hit);
         c = c.suggest(list, at);
     }
+    // The panel names the model the box shows (a pick changes it before the next turn).
+    let mut context = context.clone();
+    context.model = v.model.clone();
+    c = c.context(context);
     match &v.menu {
         Some((m, rows, cursor)) => {
-            if *m == Menu::Context {
-                c = c.context_segments(crate::derive::context_segments(context_rows));
-            }
             c.menu(
                 match m {
                     Menu::Model => ui::ComposerMenu::Model,
@@ -343,11 +344,8 @@ pub fn full_composer(
                     Menu::Context => ui::ComposerMenu::Context,
                 },
                 match m {
-                    // Display-only rows from the scene: the header, then the categories.
-                    Menu::Context => context_rows
-                        .iter()
-                        .map(|(k, v)| ui::popover_row(k.clone()).right(v.clone()).disabled(true))
-                        .collect(),
+                    // The panel draws itself from the scene's numbers.
+                    Menu::Context => vec![],
                     _ => rows.iter().map(popover_row).collect(),
                 },
                 *cursor,

@@ -3,10 +3,11 @@
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
-    AnyElement, App, Div, HighlightStyle, InteractiveElement, IntoElement, ParentElement, Point,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, StyledText, Window, div,
+    AnyElement, App, Bounds, Div, HighlightStyle, InteractiveElement, IntoElement, ParentElement,
+    Pixels, Point, RenderOnce, SharedString, StatefulInteractiveElement, Styled, StyledText,
+    Window, div,
 };
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 /// The status line's text: what happened, after a red "error" when it is one.
 pub fn status_words(status: &str, error: bool) -> StyledText {
@@ -114,7 +115,7 @@ pub struct Composer {
     large: bool,
     on_hit: Option<HitHandler>,
     menu: Option<(ComposerMenu, Vec<PopoverRow>, usize)>,
-    context_segments: Vec<PopoverSegment>,
+    context: Option<ContextData>,
     queue: Vec<SharedString>,
     chips: Vec<SharedString>,
     cue: Option<SharedString>,
@@ -130,7 +131,7 @@ impl Composer {
             large: false,
             on_hit: None,
             menu: None,
-            context_segments: vec![],
+            context: None,
             queue: vec![],
             chips: vec![],
             cue: None,
@@ -145,7 +146,7 @@ impl Composer {
             large: false,
             on_hit: None,
             menu: None,
-            context_segments: vec![],
+            context: None,
             queue: vec![],
             chips: vec![],
             cue: None,
@@ -180,8 +181,9 @@ impl Composer {
         self
     }
     /// Proportional segments for the Context popover bar (M61).
-    pub fn context_segments(mut self, segments: Vec<PopoverSegment>) -> Self {
-        self.context_segments = segments;
+    /// The context panel's numbers; it opens when the open menu is [`ComposerMenu::Context`].
+    pub fn context(mut self, data: ContextData) -> Self {
+        self.context = Some(data);
         self
     }
     /// Cache-reset cue shown above the text area after a model/effort change until next send (M63).
@@ -395,8 +397,29 @@ fn mode_tag(mode: &str) -> Div {
         .child(letter)
 }
 
+/// How far past the meter's right edge the context panel reaches, and how far above the box it
+/// stands (design px; page `ctxPlace`: `right = meter - 40`, `bottom: 100% + 10px`).
+const CTX_FROM_METER: f32 = 40.;
+const CTX_ABOVE_BOX: f32 = 10.;
+
+/// Where the composer's box and its context meter were last drawn, shared with the probes.
+#[derive(Clone, Default)]
+struct Geo {
+    boxed: Rc<Cell<Bounds<Pixels>>>,
+    meter: Rc<Cell<Bounds<Pixels>>>,
+}
+
+/// An invisible element filling its parent that records the parent's bounds into `cell`.
+fn probe(cell: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
+    gpui::canvas(move |b, _, _| cell.set(b), |_, _, _, _| {})
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+}
+
 impl RenderOnce for Composer {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let suggesting = self.suggest.is_some();
         let Some(st) = self.full else {
             let (h, pl, size, send) = if self.large {
@@ -503,21 +526,31 @@ impl RenderOnce for Composer {
             |s| s.bg(color(SEND_HOVER)),
         );
         let typing = st.mode.as_ref() == "insert";
+        let ctx_open = matches!(&self.menu, Some((ComposerMenu::Context, _, _)));
+        // Where the box and the meter were last drawn: the context panel stands above the box,
+        // 40 px past the meter's right edge (page `ctxPlace`).
+        let geo = window
+            .use_keyed_state("composer-geo", cx, |_, _| Geo::default())
+            .read(cx)
+            .clone();
+        let (box_at, meter_at) = (geo.boxed.get(), geo.meter.get());
+        let rem = window.rem_size();
+        let ctx_at = gpui::point(
+            meter_at.right() + u(CTX_FROM_METER).to_pixels(rem),
+            box_at.top() - u(CTX_ABOVE_BOX).to_pixels(rem),
+        );
         let (plus, meter, model) = match self.menu {
             Some((at, rows, cursor)) => {
                 let pop = |anchor: AnyElement, id: &'static str| {
                     // The attach rows carry a "not available yet" hint: wider.
                     let w = match at {
                         ComposerMenu::Attach => 290.,
-                        ComposerMenu::Context => 300.,
-                        ComposerMenu::Model => 200.,
+                        ComposerMenu::Context | ComposerMenu::Model => 200.,
                     };
                     let mut p = popover(id, anchor, rows.clone(), cursor).width(w);
                     if at == ComposerMenu::Model {
                         // Models and Effort, then the levels beside them.
                         p = p.columns(rows.len() - 5).width(186.);
-                    } else if at == ComposerMenu::Context && !self.context_segments.is_empty() {
-                        p = p.segments(self.context_segments.clone());
                     }
                     if let Some(h) = &on {
                         let (a, b) = (h.clone(), h.clone());
@@ -530,7 +563,8 @@ impl RenderOnce for Composer {
                 match at {
                     ComposerMenu::Attach => (pop(plus, "composer-attach-menu"), meter, model),
                     ComposerMenu::Model => (plus, meter, pop(model, "composer-model-menu")),
-                    ComposerMenu::Context => (plus, pop(meter, "composer-context-menu"), model),
+                    // The context panel is not a list: it is drawn after the box (below).
+                    ComposerMenu::Context => (plus, meter, model),
                 }
             }
             None => (plus, meter, model),
@@ -544,7 +578,13 @@ impl RenderOnce for Composer {
             .child(gap(10.))
             .child(plus)
             .child(div().flex_1().min_w_0())
-            .child(div().flex_none().child(meter))
+            .child(
+                div()
+                    .flex_none()
+                    .relative()
+                    .child(meter)
+                    .child(probe(geo.meter.clone())),
+            )
             .child(gap(12.))
             .child(model)
             .child(gap(12.))
@@ -578,6 +618,7 @@ impl RenderOnce for Composer {
                     .rounded_bl(u(14.))
                     .bg(color(if typing { PILL_FOCUS } else { PILL }))
                     .relative()
+                    .child(probe(geo.boxed.clone()))
                     .children((!self.queue.is_empty()).then(|| queue_tray(self.queue, &on)))
                     .children((!self.chips.is_empty()).then(|| chip_row(self.chips, &on)))
                     .children(self.cue.map(|cue| {
@@ -594,6 +635,15 @@ impl RenderOnce for Composer {
                             .child(self.text_area),
                     )
                     .child(controls)
+                    .children(self.context.filter(|_| ctx_open).map(|data| {
+                        let mut popup =
+                            context_popup("composer-context-menu", data, ctx_open, ctx_at);
+                        if let Some(h) = &on {
+                            let h = h.clone();
+                            popup = popup.on_close(move |w, cx| h(ComposerHit::Dismiss, w, cx));
+                        }
+                        popup
+                    }))
                     // Last, so it draws over what is under the box's top edge.
                     .children(
                         self.suggest.map(|(list, at)| {

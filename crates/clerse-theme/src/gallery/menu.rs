@@ -27,6 +27,56 @@ fn row() -> Div {
     div().flex().items_center().gap(u(8.))
 }
 
+/// The numbers behind the gallery's context panel.
+fn context_sample() -> ContextData {
+    let row = |name: &str, tokens: &str, share: f32, color: u32, icon: Icon| CtxRow {
+        name: name.into(),
+        tokens: tokens.into(),
+        share,
+        color,
+        icon,
+        items: vec![],
+    };
+    let mut skills = row("Skills", "10k", 0.14, CTX_SKILLS, Icon::CtxSkills);
+    skills.items = vec![
+        ("artifact-design".into(), "3.4k".into()),
+        ("caveman".into(), "1.8k".into()),
+    ];
+    let bar = |kind, frac| CtxBar { kind, frac };
+    ContextData {
+        model: "Opus 5.5".into(),
+        used: "108k".into(),
+        window: "1M".into(),
+        verdict: "11% used".into(),
+        warn: false,
+        bar: vec![
+            bar(CtxBarKind::Row(0), 0.073),
+            bar(CtxBarKind::Row(1), 0.017),
+            bar(CtxBarKind::Row(2), 0.01),
+            bar(CtxBarKind::Free, 0.866),
+            bar(CtxBarKind::Reserve, 0.033),
+        ],
+        rows: vec![
+            row("Messages", "73.5k", 1., CTX_MSG, Icon::CtxMessages),
+            row("System tools", "17.1k", 0.23, CTX_TOOLS, Icon::CtxTools),
+            skills,
+        ],
+        dim: vec![
+            CtxDim {
+                name: "Free".into(),
+                tokens: "859k".into(),
+                swatch: CtxSwatch::Free,
+            },
+            CtxDim {
+                name: "Reserved for auto-compact".into(),
+                tokens: "33k".into(),
+                swatch: CtxSwatch::Reserve,
+            },
+        ],
+        note: None,
+    }
+}
+
 pub(super) fn menu_page() -> impl IntoElement {
     let buttons = spaced(
         "buttons: primary, warm, secondary, ghost, danger; focus and disabled",
@@ -291,13 +341,16 @@ pub(super) fn menu_page() -> impl IntoElement {
         .child(buttons)
         .child(chips)
         .child(segs);
+    let panel = group("context panel: used rows, hatched reserve, free", 340.)
+        .child(context_panel("gallery-context-panel", context_sample()));
     let mid = div()
         .flex()
         .flex_col()
         .gap(u(26.))
         .child(atoms)
         .child(sidebar)
-        .child(details);
+        .child(details)
+        .child(panel);
     let right = div()
         .flex()
         .flex_col()

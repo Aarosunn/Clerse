@@ -200,14 +200,15 @@ pub fn left_popup(
             clip,
             reveal,
             motion::dur(LEFT_POPUP_CLOSE_MS),
-            |t| t * t * t,
+            motion::ease_drawer_out,
             move |d, t| d.w(u(full * (1. - t))),
         )
     } else {
-        motion::animate(
+        motion::animate_eased(
             clip,
             reveal,
             motion::dur(LEFT_POPUP_OPEN_MS),
+            motion::ease_lift,
             move |d, t| d.w(u(full * t)),
         )
     };
@@ -270,13 +271,28 @@ pub fn left_popup_inside(
     if let Some(h) = max_h {
         panel = panel.max_h(u(h));
     }
-    motion::animate(
-        panel,
+    // The same wipe as beside the chat (UX `spOpen`): in from the right edge, the content still.
+    let clip = div()
+        .flex_none()
+        .overflow_hidden()
+        .flex()
+        .justify_end()
+        .min_h_0()
+        .child(panel);
+    let clip = motion::animate_eased(
+        clip,
         reveal,
         motion::dur(LEFT_POPUP_OPEN_MS),
-        move |d, t| d.opacity(t),
-    )
-    .into_any_element()
+        motion::ease_lift,
+        |d, t| d.w(u(LEFT_POPUP_W * t)),
+    );
+    div()
+        .flex()
+        .justify_end()
+        .min_h_0()
+        .w(u(LEFT_POPUP_W))
+        .child(clip)
+        .into_any_element()
 }
 
 #[cfg(test)]
