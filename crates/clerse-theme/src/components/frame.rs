@@ -392,7 +392,10 @@ impl RenderOnce for Crumb {
                         .debug_selector(|| "crumb-thread".into())
                         .flex()
                         .items_center()
-                        .gap(u(CRUMB_GAP))
+                        // The caret stands pulled toward its title (`.pcrumb .car
+                        // { margin-left: -6px }`): a smaller gap, since taffy sizes a row
+                        // that holds a negative margin as 0 wide.
+                        .gap(u(CRUMB_GAP - CRUMB_CARET_PULL))
                         .cursor_pointer()
                         .group("crumb-thread")
                         .child(
@@ -442,8 +445,6 @@ fn caret_button(turn: f32, open: bool) -> Div {
     div()
         .size(u(CRUMB_CARET_BOX))
         .flex_none()
-        // Pulled toward the title (`.pcrumb .car { margin-left: -6px }`).
-        .ml(u(-CRUMB_CARET_PULL))
         .flex()
         .items_center()
         .justify_center()

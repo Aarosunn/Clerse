@@ -683,9 +683,9 @@ row_C15() { # A new chat is placed 120 below the previous chat's whole tree
 import sys
 from PIL import Image
 im = Image.open(sys.argv[1]).convert("RGB")
-# Scan y=500..650, x=550..1200 for the top border of chat 2's folder tab (below chat 1's bottom)
+# Scan y=420..650, x=550..1200 for the top border of chat 2's folder tab (below chat 1's bottom)
 bg = im.getpixel((150, 520))
-for y in range(500, 650):
+for y in range(420, 650):
     xs = [x for x in range(550, 1200) if sum(abs(a - b) for a, b in zip(im.getpixel((x, y)), bg)) > 35]
     if len(xs) >= 30:
         print(xs[0] + 40, y + 10)
@@ -786,9 +786,9 @@ row_C31() { # Sections push each other as whole boxes (gap 80)
 row_C37() { # Chat window folds to a 32 px Parked strip; u unfolds it back
   c_two_reset || return 1
   # Chat 1 is at (100,100) w=888 h=626, chat_w=860; with 2 chats, head buttons are [ask] [-] [expand] [x].
-  # `-` sits at world x ~ 100+14+860-66 = 908, y ~ 100+12+13 = 125.
+  # `-` sits at world x ~ 890 (the head's pill, `-`, expand, x end 14 px inside the chat's column), y ~ 125.
   local fx fy a b c
-  read -r fx fy < <(c_w2s 908 125)
+  read -r fx fy < <(c_w2s 890 125)
   a=$(snap c37-open)
   pc "$fx" "$fy" 1.0; c_settle
   b=$(snap c37-folded)
@@ -1221,7 +1221,7 @@ row_V21() { # Diff card: path header, new-file badge, +a -d, "hunk 1 of 1"
   until_ok 6 views_n_gt 0 || { fail "o did not open Diff card from Write tool row"; return 1; }
   local txt
   txt=$(screen_text "$V_CROP")
-  grep -qi "note.txt" <<<"$txt" && grep -qiE "new file|hunk" <<<"$txt" || { fail "Diff card missing path/new-file/hunk: $txt"; return 1; }
+  grep -qiE "note\. ?txt" <<<"$txt" && grep -qiE "new file|hunk" <<<"$txt" || { fail "Diff card missing path/new-file/hunk: $txt"; return 1; }
   row_msg="Diff card opened from Write row with path, new-file badge and hunk header (OCR)"
 }
 
@@ -1263,7 +1263,8 @@ row_V25() { # Progress card shows the live plan items
   c_views_reset "{\"leaf\":$v1}" || return 1
   local txt
   txt=$(screen_text "$V_CROP")
-  grep -qiE "Build.?parser" <<<"$txt" && grep -qiE "Run.?tests" <<<"$txt" || { fail "Progress card missing plan steps: $txt"; return 1; }
+  # the finished step is struck through, which OCR drops from its second word: "Build" stands for it
+  grep -qiE "Build" <<<"$txt" && grep -qiE "Run.?tests" <<<"$txt" || { fail "Progress card missing plan steps: $txt"; return 1; }
   row_msg="Progress card rendered plan steps 'Build parser' and 'Run tests' (OCR)"
 }
 
@@ -1311,8 +1312,8 @@ row_V28() { # The chain button is shown but inert (linking off)
   c_views_reset "{\"leaf\":$v1}" || return 1
   local before after cx cy
   before=$(q view.list '{"project_id":1}')
-  # Chain button sits left of `-` on tiled card header (world x = 1524, y = 171)
-  read -r cx cy < <(c_w2s 1524 171)
+  # Chain button sits left of `-` on tiled card header (world x = 1494, y = 171)
+  read -r cx cy < <(c_w2s 1494 171)
   pc "$cx" "$cy" 0.8; c_settle
   after=$(q view.list '{"project_id":1}')
   b_eq "clicking chain button leaves view.list unchanged" "$after" "$before" || return 1
@@ -1346,7 +1347,7 @@ row_V31() { # Views list (a): left of chat, lists open/closed Views, Esc closes
   keys -k Escape -s 200 a; sleep 0.8; c_settle
   local txt
   txt=$(screen_text "450x500+65+80")
-  grep -qiE "[O0]penItem" <<<"$txt" && grep -qi "ClosedItem" <<<"$txt" || { keys -k Escape -s 200; fail "Views list missing OpenItem/ClosedItem: $txt"; return 1; }
+  grep -qiE "[O0]pen[Il1]?te" <<<"$txt" && grep -qi "ClosedItem" <<<"$txt" || { keys -k Escape -s 200; fail "Views list missing OpenItem/ClosedItem: $txt"; return 1; }
   keys -k Escape -s 300; sleep 0.6; c_settle
   local after_txt
   after_txt=$(screen_text "450x500+65+80")

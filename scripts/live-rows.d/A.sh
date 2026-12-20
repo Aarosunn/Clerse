@@ -147,7 +147,7 @@ chat_field() { q node.list '{"project_id":1}' | jq -r --argjson c "$(chat)" ".[]
 
 a_M8() { # an empty chat: the mark, "What are we working on?", the composer's placeholder
   a_ocr_want 6 700x200+470+380 'working on' || return 1
-  a_ocr_want 4 600x40+450+540 'help you today' || return 1
+  a_ocr_want 4 600x40+450+470 'help you today' || return 1
   row_msg="empty chat reads \"What are we working on?\" and the placeholder"
 }
 a_M4() { # the crumb's title opens the chat switcher, Esc closes it; the workspace opens the Hub
@@ -350,23 +350,24 @@ a_boot_plan() {
   a_settle 40
 }
 a_M41() { # the progress chip opens the card: title, "All done", the steps with their marks
-  pc 1157 190 1.5
-  a_ocr_want 15 460x260+950+180 'All done' || return 1
-  a_ocr_has 460x260+950+180 'ose file name' || { fail "the card lists no step: $OCR_TEXT"; return 1; }
+  pc 1153 175 1.5
+  a_ocr_want 15 400x300+800+170 'All ?done' || return 1
+  # the finished steps are struck through, which garbles their OCR: a word of two steps stands for them
+  a_ocr_has 400x300+800+170 'hoose|xplain' || { fail "the card lists no step: $OCR_TEXT"; return 1; }
   q plan.get "{\"node_id\":$(q node.list '{"project_id":1}' | jq '[.[]|select(.role=="assistant")]|last|.id')}" | jq -e 'length == 3 and all(.[]; .status == "completed")' >/dev/null ||
     { fail "plan.get does not hold three completed steps"; return 1; }
   row_msg="chip opened the card: All done, three steps, as plan.get holds them"
 }
 a_M42() { # Dismiss closes the card and leaves a "Progress · 3/3" line; the line brings it back
   local i
-  for i in 1 2 3; do a_ocr_has 460x260+950+180 'Dismiss' && break; pc 1157 190 1.5; done # the chip opens the card
-  a_ocr_want 6 460x260+950+180 'Dismiss' || return 1
-  gesture_until a_text_gone 460x260+950+180 'Dismiss' -- pc 1150 311 1.5 || { fail "Dismiss did not close the card"; return 1; }
-  a_text_gone 200x34+1056+173 '3/3' || { fail "the progress chip is still there after Dismiss: $OCR_TEXT"; return 1; }
-  a_ocr_want 12 300x30+456+277 'Progress' || return 1 # the line stands where the plan was made, above the reply's text
-  for i in 1 2 3; do pc $((470 + i * 20)) 291 1.5; a_ocr_has 460x260+950+180 'Dismiss' && break; done
+  for i in 1 2 3; do a_ocr_has 400x300+800+170 'Dismiss' && break; pc 1153 175 1.5; done # the chip opens the card
+  a_ocr_want 6 400x300+800+170 'Dismiss' || return 1
+  gesture_until a_text_gone 400x300+800+170 'Dismiss' -- pc 1125 269 1.5 || { fail "Dismiss did not close the card"; return 1; }
+  a_text_gone 250x40+900+160 '3/3' || { fail "the progress chip is still there after Dismiss: $OCR_TEXT"; return 1; }
+  a_ocr_want 12 300x30+530+300 'Progress' || return 1 # the line stands where the plan was made, above the reply's text
+  for i in 1 2 3; do pc $((560 + i * 20)) 315 1.5; a_ocr_has 400x300+800+170 'Dismiss' && break; done
   live_shot rows/M42-line.png
-  a_ocr_want 12 460x260+950+180 'Dismiss' || return 1
+  a_ocr_want 12 400x300+800+170 'Dismiss' || return 1
   row_msg="Dismiss closed the card, the Progress line opened it again"
 }
 a_text_gone() { ! a_ocr_has "$1" "$2"; }
@@ -408,8 +409,8 @@ aside_done() { [ "$(q aside.list '{"project_id":1}' | jq -r '.[0].status')" = do
 a_V25() { # Pin to View makes the progress View; the Views window shows the live plan
   keys -k Escape -s 500
   local i
-  for i in 1 2 3; do a_ocr_has 460x260+950+180 'Dismiss' && break; pc 1157 190 1.2; done
-  gesture_until views_are '["progress:progress"]' -- pc 956 311 1.5 || { fail "Pin to View made: $(view_kinds)"; return 1; }
+  for i in 1 2 3; do a_ocr_has 400x300+800+170 'Dismiss' && break; pc 1153 175 1.2; done
+  gesture_until views_are '["progress:progress"]' -- pc 960 269 1.5 || { fail "Pin to View made: $(view_kinds)"; return 1; }
   OCR_LEVEL=0%,70% a_ocr_want 15 800x700+800+100 'file.name' || return 1
 }
 
@@ -418,7 +419,7 @@ a_M40() { # Stop marks the tool it cut short "not run" (the turn waits on its ca
   q turn.cancel "{\"node_id\":$(chat)}" >/dev/null
   until_ok 8 streaming_is0 || { fail "the turn did not stop"; return 1; }
   q node.list '{"project_id":1}' | jq -e '[.[] | select(.role=="assistant")][0].content.tools[0].permission.outcome == "cancelled"' >/dev/null || { fail "the tool is not marked cancelled in the daemon"; return 1; }
-  a_ocr_want 20 760x120+440+230 'not run' || return 1
+  a_ocr_want 20 760x120+440+230 'not ?[Ilr1]un' || return 1
   row_msg="after turn.cancel the unfinished Write row reads not run (the window's own stop gesture is the known M69 finding)"
 }
 a_M63() { # a model change says the next message re-reads the chat
