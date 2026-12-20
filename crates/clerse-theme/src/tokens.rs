@@ -607,6 +607,8 @@ pub const MARK_DOT_LEFT: f32 = 4.;
 /// (`.cm-sl .sn.cur`: `color-mix(in srgb, accent 22%, transparent)`; .22 * 255 = 56 -> 0x38).
 pub const SHEET_NAV_CURRENT_A: u32 = 0x8A4A3B38;
 /// The dim under a keys sheet (`.cm-keys-wrap`: rgba(12,12,11,.35); .35 * 255 = 89 -> 0x59).
+/// How far the canvas's keys sheet host stands off the window's bottom edge.
+pub const KEYS_CANVAS_BOTTOM: f32 = 34.;
 pub const KEYS_SCRIM_A: u32 = 0x0F0B0A59;
 /// The keys sheet's drop shadow (`0 16px 40px -8px rgba(0,0,0,.55)`; .55 * 255 = 140 -> 0x8C).
 pub const KEYS_SHADOW_A: u32 = 0x0000008C;
