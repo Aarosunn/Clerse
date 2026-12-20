@@ -800,6 +800,10 @@ pub const SUGGEST_TEXT: u32 = 0xCCC6BE;
 /// fill the list's `max-height: 168px`), the gap between rows, how many rows show before it
 /// scrolls, a row's corner radius and padding (`.cpop button`: 6 px, `5px 9px` in the list).
 pub const SUGGEST_RIGHT: f32 = 34.;
+/// The composer's `+` menu (page `#pop-plus`): its width, and how far it stands left of and
+/// above the `+` button's corner.
+pub const ATTACH_MENU_W: f32 = 213.;
+pub const ATTACH_MENU_NUDGE: (f32, f32) = (-10., 6.);
 pub const SUGGEST_MIN_W: f32 = 300.;
 pub const SUGGEST_KEEP_LEFT: f32 = 110.;
 pub const SUGGEST_RADIUS: f32 = 12.;
