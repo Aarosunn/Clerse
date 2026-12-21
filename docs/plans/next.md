@@ -35,6 +35,16 @@ Open items:
 - The cache cue ("Next message re-reads the chat") shows after a model or effort pick. Does an effort change really
   lose the cache? Untested.
 - Owner's UI gripe about moving chat and Views windows: deferred.
+- Idea, not decided (owner, 2026-12-21): make Bash tool calls easy to read and follow. Today the tool row shows only the first line of
+  the command (`crates/clerse-ui/src/derive/items.rs:409`) and ignores the `description` Claude sends with every Bash call.
+  Plan: (1) show that description as the headline, the command beneath it; (2) format the command with the `tree-sitter-bash`
+  crate (Rust, tolerates half-written commands): one step per line for `|`, `&&`, `;`, command name emphasized, flags dim,
+  long heredocs folded to "heredoc, N lines" and opened on click; colours from `hub/live/shell.rs`. A pure function in
+  `clerse-ui/src/derive/`, unit-tested. Later, only if wanted: classify (read, write, delete, network, install) and flag
+  `rm -rf`, `curl | sh`, `sudo`, `eval`, writes outside the repo; display only, never blocks or auto-allows; `sh -c`, `eval`
+  and `$(…)` are shown as "can't summarize", never "safe". No AI summary unless the description proves wrong or missing.
+  Not tried: building `tree-sitter-bash` in this workspace. Skipped on purpose: shfmt (Go), bashlex (Python), ShellCheck
+  (spawned Haskell binary), Oils.
 
 ## Known gaps in the app
 - A written deny reason is shown live ("denied with a reply", `you: "text"`) but not stored with the tool call, so after
