@@ -22,6 +22,7 @@
 # dies, saves the last two shots and the logs to <out>/crash/ and writes <out>/FAILED.
 
 live_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
+source "$live_root/dev/scripts/lib/sway.sh"
 source "$live_root/dev/scripts/lib/drive.sh"
 
 live_out= live_work= live_real= live_bin= live_sampler_pid= live_sway_pid= live_daemon_pid= live_ui_pid=
@@ -94,19 +95,8 @@ live_stop_daemon() {
 
 # live_start: sway, daemon, app, sampler. The app's window is up and the splash is skipped on return.
 live_start() {
-  cat >"$live_work/sway.conf" <<CONF
-xwayland disable
-output HEADLESS-1 resolution ${LIVE_W:-1600}x${LIVE_H:-1000} scale 1
-default_border none
-default_floating_border none
-CONF
-  WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WAYLAND_DISPLAY= DISPLAY= \
-    sway -c "$live_work/sway.conf" >"$live_work/sway.log" 2>&1 &
-  live_sway_pid=$!
-  export SWAYSOCK="$XDG_RUNTIME_DIR/sway-ipc.$(id -u).$live_sway_pid.sock"
-  local i
-  for i in $(seq 100); do [ -S "$SWAYSOCK" ] && break; sleep 0.1; done
-  [ -S "$SWAYSOCK" ] || { echo "live: sway did not start" >&2; cat "$live_work/sway.log" >&2; return 1; }
+  sway_start "$live_work" "${LIVE_W:-1600}" "${LIVE_H:-1000}" 1 live || return
+  live_sway_pid=$sway_pid
   live_start_daemon || return
   live_launch_ui || return
   live_started_at=$(date +%s)

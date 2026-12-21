@@ -48,20 +48,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-cat > "$work/sway.conf" <<CONF
-xwayland disable
-output HEADLESS-1 resolution 1600x1000 scale 1
-default_border none
-default_floating_border none
-CONF
-
-WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WAYLAND_DISPLAY= DISPLAY= \
-  sway -c "$work/sway.conf" >"$work/sway.log" 2>&1 &
-sway_pid=$!
-
-export SWAYSOCK="$XDG_RUNTIME_DIR/sway-ipc.$(id -u).$sway_pid.sock"
-for _ in $(seq 50); do [ -S "$SWAYSOCK" ] && break; sleep 0.1; done
-[ -S "$SWAYSOCK" ] || { echo "perf-run: sway did not start" >&2; cat "$work/sway.log" >&2; exit 1; }
+source "$root/dev/scripts/lib/sway.sh"
+sway_start "$work" 1600 1000 1 perf-run || exit 1
 
 # shellcheck source=dev/scripts/lib/drive.sh
 source "$root/dev/scripts/lib/drive.sh"
