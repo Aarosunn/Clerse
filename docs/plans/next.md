@@ -62,9 +62,11 @@ protocol change if needed.
 **(c) A repo's own `.claude/settings.json`: owner still chooses.** Under `claude -p` its hooks run with no permission
 card (real test 2026-12-10). `--setting-sources user` stops them. Option 1: ask once per folder, "yes" remembered,
 "no" runs with `--setting-sources user`. Option 2: always pass `--setting-sources user`.
-Check first: does the project's `CLAUDE.md` still reach Claude under `user` alone? Never tested. It loads under
-`project`, `user,project`, `project,local` and the default (real runs 2026-11-30). If it does not, option 2 silently
-drops the project's instructions and needs another way in (e.g. `--append-system-prompt-file`).
+Checked 2026-12-21 (real Haiku run, ledger row): under `--setting-sources user` the project's `CLAUDE.md` does NOT reach
+Claude and the repo's hooks do not run; `--settings <file>` hooks and `--append-system-prompt-file` text do work. So
+option 2 silently drops the project's instructions and needs that flag (or `--add-dir` with
+`CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`) to bring them back. It loads under `project`, `user,project`,
+`project,local` and the default (real runs 2026-11-30).
 - Test: one real Haiku run per setting (ledger row) with a marker in a scratch repo's `CLAUDE.md` and a marker hook in
   its `.claude/settings.json`; record which markers appear and keep the captures as fixtures. Then fake-claude driver
   tests that the chosen flags are on the command line (option 1: the answer is stored per folder and asked once).

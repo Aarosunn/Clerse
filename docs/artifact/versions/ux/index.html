@@ -4905,7 +4905,7 @@
   const tRecall = (root, k, mem) => { const m = mem.get(k); mem.delete(k); if (!m || !root) return null; const want = new Set(m.keys.filter(k => !k.vp || tFind(root, k))) /* a window that stood there may be away */, find = n => { const ls = tLeaves(n); return ls.length === want.size && ls.every(l => want.has(l.k)) ? n : n.k ? null : find(n.a) || find(n.b); }, hit = find(root); if (!hit) return null;
     const old = { ...hit }, nw = TL(k), first = m.side === "l" || m.side === "t"; nw.w = nw.o = m.w; tSwap(hit, { dir: m.side === "l" || m.side === "r" ? "h" : "v", r: first ? m.r : 1 - m.r, a: first ? nw : old, b: first ? old : nw, w: old.w, h: old.h }); return { root, side: m.side }; };
   const tFixW = (n, g) => { if (n.k) return n.o ?? n.w; const a = tFixW(n.a, g), b = tFixW(n.b, g); if (n.dir === "h") { n.r = a / (a + b); n.w = a + b + g; } else n.w = Math.max(a, b); return n.w; };   /* every leaf keeps its width in px: the shares and the total follow */
-  const tSave = (n, id) => !n ? null : n.k ? { k: id(n.k), w: Math.round(n.o ?? n.w ?? 0) } : { d: n.dir, r: +n.r.toFixed(4), a: tSave(n.a, id), b: tSave(n.b, id) };
+  const tSave = (n, id) => !n ? null : n.k ? { k: id(n.k), w: +(n.o ?? n.w ?? 0).toFixed(3) } : { d: n.dir, r: +n.r.toFixed(4), a: tSave(n.a, id), b: tSave(n.b, id) };
   const tLoad = (s, res) => { if (!s || typeof s !== "object") return null; if (s.k !== undefined) { const k = res(String(s.k)); if (!k) return null; const l = TL(k); if (s.w > 0) l.w = l.o = s.w; return l; } const a = tLoad(s.a, res), b = tLoad(s.b, res); return a && b ? { dir: s.d === "v" ? "v" : "h", r: s.r > 0 && s.r < 1 ? s.r : 0.5, a, b } : a || b; };
   const tCount = s => !s || typeof s !== "object" ? 0 : s.k !== undefined ? 1 : tCount(s.a) + tCount(s.b);
   const tId = k => k === "chat" ? k : k.vp ? "p" + vwins.indexOf(k) : k.ag ? "a" + k.id : branches.includes(k) ? "b" + branches.indexOf(k) : (k.home === C ? "" : "c" + chats.indexOf(k.home)) + "v" + k.no;   /* a card from another chat: c1v2 = the second chat's card 2 */
@@ -5308,7 +5308,7 @@
     if (ev.button !== 0 || !C.sect) return; ev.preventDefault(); ev.stopPropagation();
     const g = ev.currentTarget || ev.target, x0 = ev.clientX, y0 = ev.clientY; g.setPointerCapture(ev.pointerId); g.classList.add("on");
     const L0 = layoutSnap();
-    const mv = e => onMove((e.clientX - x0) / zoom, (e.clientY - y0) / zoom), up = () => { g.classList.remove("on"); g.removeEventListener("pointermove", mv); g.removeEventListener("pointerup", up); g.removeEventListener("pointercancel", up); needRelax = true; tLeaves(C.sect.tree).forEach(l => { l.o = l.w; }); sectSave();   /* a width set by hand is the window's own now, stacked or not */
+    const mv = e => onMove((e.clientX - x0) / zoom, (e.clientY - y0) / zoom), up = () => { g.classList.remove("on"); g.removeEventListener("pointermove", mv); g.removeEventListener("pointerup", up); g.removeEventListener("pointercancel", up); needRelax = true; tLeaves(C.sect.tree).forEach(l => { l.o = l.w; }); tFit(C.sect); /* the shares follow the drawn (whole-pixel) widths, so a reload gives the same ones */ sectSave();   /* a width set by hand is the window's own now, stacked or not */
       const L1 = layoutSnap(); if (!layoutSame(L0, L1)) undoStep("resize in the section", () => layoutPut(L0), () => layoutPut(L1)); };
     g.addEventListener("pointermove", mv); g.addEventListener("pointerup", up); g.addEventListener("pointercancel", up);
   };
