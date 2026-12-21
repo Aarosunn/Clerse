@@ -245,7 +245,7 @@
     );
     if (k.demo.fast) g.querySelector(".tsum .tm").textContent = "1.7s";
   };
-  /* an edit row that opens its diff in a View by itself when autoView is true */
+  /* an edit row; autoView: the presenter's dot then clicks it, so its diff opens in a View (a View never opens by itself) */
   const editRow = async (k, path, ms, autoView = false, perm = null) => {
     const e = k.editOf(path), c = k.diffCount(k.editLines(e)), name = path.split("/").pop(), el = document.createElement("div"); el.className = "tcmd tedit";
     el.innerHTML = `<button class="trow" type="button"><span class="ticon">${k.WRENCH}</span><span class="tk">Edit</span><span class="ta"></span><span class="tm"></span><span class="tst">${k.SPIN}</span></button>`;
@@ -262,7 +262,7 @@
     try { await k.scriptWait(ms); } finally { stop(); }
     row.querySelector(".tst").className = "tst ok"; row.querySelector(".tst").textContent = "✓"; row.querySelector(".tm").innerHTML = k.countsHtml(c);
     el._items = [k.editItem(e, `+${c[0]} −${c[1]}`)]; k.finishTool(el, row, `Edit ${name}`);
-    if (autoView) k.vwEdit(el._items[0]);
+    if (autoView) { if (perm && !perm.fast) { await tap(row, perm, 160); undot(); } else k.vwEdit(el._items[0]); }
   };
 
   /* ---- redesigned branch cards and parallel fan ---- */
@@ -398,7 +398,7 @@
       await idle(x);
       await x.w(700);
 
-      /* turn 3: the plan is saved as a View; the file View opens beside the chat by itself once the edit is allowed */
+      /* turn 3: the plan is saved as a View; a click on the edit row opens the file View beside the chat once the edit is allowed */
       let planV = null, diffV = null;
       await ask(Q4, async () => {
         await k.sayLine("Here is the plan. I'll keep it in a View and start with settings.rs.");
