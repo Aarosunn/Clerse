@@ -37,7 +37,7 @@
   .win { position: absolute; left: 0; top: 0; }
   .win.gone { display: none; }
   .win.kids { cursor: pointer; }
-  .tab { position: relative; display: inline-flex; align-items: center; max-width: 100%; height: 26px; padding: 0 48px 0 14px; color: var(--cream); font: 600 13.5px var(--win-ui); white-space: nowrap; }
+  .tab { position: relative; display: inline-flex; align-items: center; max-width: 100%; height: 26px; padding: 0 66px 0 14px; color: var(--cream); font: 600 13.5px var(--win-ui); white-space: nowrap; }
   .tab svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
   .tab path { fill: var(--tab); transition: fill .2s; }
   .tab b { position: relative; font-weight: inherit; }
@@ -52,13 +52,13 @@
   .win.kids:hover .more { color: var(--text); }
 
   /* Features are read at the opening view's zoom (about 45%), so their type is larger than in a real chat window. */
-  .win:not(.root, .area) .tab { height: 32px; font-size: 19px; }
+  .win:not(.root, .area) .tab { height: 32px; padding-right: 80px; font-size: 19px; }
   .win:not(.root, .area) .body p { font-size: 19px; line-height: 1.32; }
   .win:not(.root, .area) .foot, .win:not(.root, .area) .ver { font-size: 15.5px; line-height: 20px; }
 
   .win.root .tab path, .win.area.open .tab path { fill: var(--brick); }
   /* The root and the areas are read from far away (the opening view is at about 45%), so their type is larger. */
-  .win.root .tab, .win.area .tab { height: 44px; padding: 0 80px 0 18px; font-size: 26px; }
+  .win.root .tab, .win.area .tab { height: 44px; padding: 0 112px 0 18px; font-size: 26px; }
   .win.root .body, .win.area .body { padding: 14px 18px; }
   .win.root .body p, .win.area .body p { font-size: 20px; line-height: 1.35; }
   .win.root .foot, .win.area .foot { font-size: 18px; line-height: 24px; }
