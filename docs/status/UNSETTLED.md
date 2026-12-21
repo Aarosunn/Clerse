@@ -7,7 +7,7 @@ the item there; "Copy my answers" gives the same ids back. An answered item: act
 - (decided 2026-12-21: look in the usual folders, then explain; in `docs/plans/next.md`, not built) From the app menu the daemon may not find `claude`. (tour: menu-launch)
 - (decided 2026-12-21: all of it before the tag, not now; in `docs/plans/next.md`) README and `docs/media/` redo, and the desktop entry's "Keyboard-driven". (tour: readme)
 - (deferred 2026-12-21: owner wants architectural changes first, then testing) One real task by the owner on a real display. (tour: real-task)
-- Side question (btw): read-only tools run unseen, only the CLI's deny stops writes. Sign off? `docs/spec/DECISIONS.md` (ADR 0007) (tour: btw-tools)
+- (deferred 2026-12-21: depends on a later architecture change) Side question (btw): read-only tools and the user's own allow rules run unseen; only the CLI's deny stops writes. Sign off? `docs/spec/DECISIONS.md` (ADR 0007) (tour: btw-tools)
 
 ## To test by hand
 - Subagent strip with several real agents running; one finished agent passes on fake Claude. `crates/clerse-ui/src/chat/agents.rs` (tour: agents-live)
