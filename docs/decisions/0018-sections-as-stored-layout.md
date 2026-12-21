@@ -3,7 +3,7 @@ Date: 2026-12-19 · Status: accepted (overnight run 3, P1/P4) ·
 Amends: ADR 0002 / ADR 0011 (canvas layout storage)
 
 ## Context
-Previously `CanvasLayout` stored only `camera` and a flat list of free-standing `WindowPlacement` rectangles (`chat`, `branch`, `view`). The UX page (`artifact/ux.html`) organizes each chat into a tiled **section** on the canvas: the chat column beside a binary-split tile tree (`TileTree`) of open branches and one Views window, which itself tiles that chat's Views cards (`views_tree`), plus memory of where folded/closed tiles return (`away`, `views_away`) and section flags (`flipped`, `folded`, `views_open`, `views_folded`, `views_name`).
+Previously `CanvasLayout` stored only `camera` and a flat list of free-standing `WindowPlacement` rectangles (`chat`, `branch`, `view`). The UX page (`docs/artifact/ux.html`) organizes each chat into a tiled **section** on the canvas: the chat column beside a binary-split tile tree (`TileTree`) of open branches and one Views window, which itself tiles that chat's Views cards (`views_tree`), plus memory of where folded/closed tiles return (`away`, `views_away`) and section flags (`flipped`, `folded`, `views_open`, `views_folded`, `views_name`).
 
 ## Decision
 - **Store sections in `CanvasLayout.sections` (`project:<id>/canvas_layout`).** Each chat that has been arranged or moved has at most one `SectionLayout` keyed by `root: NodeId`, stored whole via `canvas.set` and read back via `canvas.get` in the existing `settings` table (no new SQLite table or migration).

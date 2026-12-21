@@ -1,4 +1,4 @@
-//! Tests that read recorded `fixtures/claude/*.ndjson` and span the parser and the turn logic.
+//! Tests that read recorded `dev/fixtures/claude/*.ndjson` and span the parser and the turn logic.
 
 use super::command::unlisted_tools;
 use super::parser::{CliEvent, parse_line};
@@ -8,7 +8,7 @@ use serde_json::Value;
 
 fn fixture_text(name: &str) -> String {
     let path = format!(
-        "{}/../../fixtures/claude/{name}.ndjson",
+        "{}/../../dev/fixtures/claude/{name}.ndjson",
         env!("CARGO_MANIFEST_DIR")
     );
     std::fs::read_to_string(path).unwrap()
@@ -281,7 +281,7 @@ fn resume_fixture_is_plain_text() {
     assert_eq!(result_text(&evs), "note.txt");
 }
 
-// ---------- CLI 2.1.339 captures (B4; fixtures/claude/README.md) ----------
+// ---------- CLI 2.1.339 captures (B4; dev/fixtures/claude/README.md) ----------
 
 #[test]
 fn subagent_fixture_shows_only_the_spawn_at_the_top_level() {

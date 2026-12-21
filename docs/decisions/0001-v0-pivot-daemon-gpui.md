@@ -13,7 +13,7 @@ a local daemon that owns a conversation DAG in SQLite and drives `claude -p`, pl
   no UI deps; the UI never links the daemon and talks only over the socket.
 - Old Tauri/React scaffold, `ui/`, `AGENTS.md` and `docs/PRD.md` removed.
 
-## Deviations from SPEC.md, each verified against `claude` 2.1.332 (fixtures in `fixtures/claude/`)
+## Deviations from SPEC.md, each verified against `claude` 2.1.332 (fixtures in `dev/fixtures/claude/`)
 1. **AskUserQuestion** arrives as an ordinary `can_use_tool` control request; answering
    `allow` with `updatedInput.answers = {question: label}` works. No PreToolUse hook needed (SPEC §5.2).
 2. **Resume always adds `--fork-session`.** Two branches resuming the same session id would append

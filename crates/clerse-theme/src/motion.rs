@@ -123,7 +123,7 @@ pub fn splash_out(t: f32) -> f32 {
 /// Dot stream (cursor effect on the canvas dots): how long a lit dot takes to fade.
 pub const STREAM_LIFE_MS: u64 = 700;
 
-/// Floating pill scrollbar hold before fading out (C38, `artifact/ux.html` `floatBar`: 1100 ms).
+/// Floating pill scrollbar hold before fading out (C38, `docs/artifact/ux.html` `floatBar`: 1100 ms).
 pub const SCROLL_FADE_MS: u64 = 1100;
 
 /// First send glides the composer from centre to bottom (UX page `send`: `420 ms`,

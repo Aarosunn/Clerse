@@ -1,9 +1,10 @@
 //! Clerse design system: colour and size tokens, bundled fonts, shape painters.
 //!
 //! Source of truth for values is `tokens` (first taken from the 2026-11-27 design handoff and the
-//! mockups in `design/`; the visual source is now `artifact/`). Rule: no colour or font literal
-//! anywhere else in the workspace UI code; everything comes from `tokens`. Sizes go through
-//! `tokens::u` (rems) so the canvas can zoom by overriding the rem size.
+//! early mockups, which are in git history at tag `pre-restructure-2026-12-20`; the visual source
+//! is now `docs/artifact/`). Rule: no colour or font literal anywhere else in the workspace UI
+//! code; everything comes from `tokens`. Sizes go through `tokens::u` (rems) so the canvas can
+//! zoom by overriding the rem size.
 //!
 //! Design rules:
 //! - Accent: solid accent appears once per screen, on the one selected thing; anything else that

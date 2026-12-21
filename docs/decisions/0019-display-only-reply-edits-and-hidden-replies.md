@@ -3,7 +3,7 @@ Date: 2026-12-19 · Status: accepted (overnight run 3, P7/P8) ·
 Extends: SPEC §4.2 ("Own the message DAG in SQLite"), ADR 0005
 
 ## Context
-Users sometimes want to collapse a noisy assistant reply or trim/rewrite how a reply reads on screen without mutating the conversation history that Claude's session already saw. The UX page (`artifact/ux.html`) provides Hide/Unhide and Edit on finished assistant replies as purely visual overrides.
+Users sometimes want to collapse a noisy assistant reply or trim/rewrite how a reply reads on screen without mutating the conversation history that Claude's session already saw. The UX page (`docs/artifact/ux.html`) provides Hide/Unhide and Edit on finished assistant replies as purely visual overrides.
 
 ## Decision
 - **New RPC: `reply.update {node_id, hidden?, display_text?}`.** Applies only to finished (`status != streaming`), visible assistant nodes (`bad_request` for user nodes or streaming replies, `not_found` for unknown or deleted nodes). `display_text` is trimmed and capped at 1,000,000 characters; `""` clears it back to the original reply. Emits `node_updated` when changed.

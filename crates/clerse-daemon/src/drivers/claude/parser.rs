@@ -31,7 +31,7 @@ pub enum CliEvent {
     AssistantText(String),
     /// The model that actually answered (top-level `message_start` or `assistant.message.model`,
     /// ignoring `"<synthetic>"`). May differ from `Init.model` (e.g. Plan mode answering on Sonnet
-    /// when `--model haiku` was requested; ADR 0013, `fixtures/claude/mode_plan.ndjson`).
+    /// when `--model haiku` was requested; ADR 0013, `dev/fixtures/claude/mode_plan.ndjson`).
     AssistantModel(String),
     /// The `uuid` of a top-level `assistant` line: the last one of a turn is the point a fork
     /// resumes at (`--resume-session-at`).
@@ -50,7 +50,7 @@ pub enum CliEvent {
     },
     CanUseTool(AskLine),
     /// The CLI's answer to a control request WE sent (`response` is `None` for `subtype: "error"`).
-    /// Recorded: `fixtures/claude/context_usage.json` (see `features/context.rs`).
+    /// Recorded: `dev/fixtures/claude/context_usage.json` (see `features/context.rs`).
     ControlResponse {
         request_id: String,
         response: Option<Value>,
@@ -487,7 +487,7 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
 }
 
 /// Non-empty model name that is not the CLI's `"<synthetic>"` placeholder for local commands
-/// (such as `/model` in `fixtures/claude/model_*.ndjson`).
+/// (such as `/model` in `dev/fixtures/claude/model_*.ndjson`).
 fn real_model(v: &Value) -> Option<String> {
     v.as_str()
         .map(str::trim)
@@ -1110,7 +1110,7 @@ mod delta_tests {
 
     #[test]
     fn the_typed_delta_path_reads_lines_as_the_json_tree_does() {
-        let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/claude");
+        let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/../../dev/fixtures/claude");
         let mut lines: Vec<String> = std::fs::read_dir(fixtures)
             .unwrap()
             .map(|e| e.unwrap().path())

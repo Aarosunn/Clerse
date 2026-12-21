@@ -1,6 +1,6 @@
 //! Fixture hygiene (CLAUDE.md: fixtures are recorded, never hand-edited; no personal data or
 //! credentials in the repo). [`sanitize`] is what every capture goes through before it is written
-//! to `fixtures/claude/` (`record.rs`); [`findings`] is the scan the free tier runs over every
+//! to `dev/fixtures/claude/` (`record.rs`); [`findings`] is the scan the free tier runs over every
 //! committed fixture (`main.rs` `committed_fixtures_hold_no_personal_data`), which also checks
 //! that each one is a fixed point of [`sanitize`]. Neither reads `~/.claude`: the names a fixture
 //! may keep come from the committed built-in lists ([`BUILTIN_LISTS`]).
@@ -1210,7 +1210,8 @@ mod tests {
     #[test]
     fn a_context_answer_with_nothing_dropped_is_unchanged() {
         let text = std::fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/claude/context_usage.json"),
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../dev/fixtures/claude/context_usage.json"),
         )
         .unwrap();
         assert_eq!(sanitize(&text, &me(), None), text);

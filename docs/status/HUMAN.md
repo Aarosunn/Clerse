@@ -18,7 +18,7 @@ old text: `git show pre-cleanup-2026-12-20:docs/status/HUMAN.md`).
       so a global `defaultMode: auto` cannot bypass the permission bridge.
 - [ ] **ADR 0007 (btw): a side question relies on the CLI's own deny, and read-only tools may run.** The btw keeps
       the chat's tool list (`--permission-prompts none`) for the prompt cache; a recorded btw told to Write and `touch`
-      was denied by the CLI itself (`fixtures/claude/aside_deny.ndjson`), but the bridge is never involved, and tools
+      was denied by the CLI itself (`dev/fixtures/claude/aside_deny.ndjson`), but the bridge is never involved, and tools
       needing no approval (read-only, or covered by your own allow rules) run unseen in the working tree. Sign-off
       needed: this relaxes SPEC §4.4 for btw only.
 - [ ] **btw and the shared task list (widens ADR 0007).** A btw runs with the chat's `--tools` and task list
@@ -39,7 +39,7 @@ old text: `git show pre-cleanup-2026-12-20:docs/status/HUMAN.md`).
       - Added by run and ADR: run 6 (ADRs 0005, 0006, 0008, 0009: resend, per-turn model / effort / mode, context
         usage, concurrent turns, persistent sessions, attachments, `aside.*`); run 7 (ADRs 0010, 0011: plans, Views,
         inbox, canvas layout, soft delete); port runs (ADRs 0012-0016); run 3 (ADRs 0017-0022).
-- [ ] **Plan mode writes a file without asking** (recorded in `fixtures/claude/plan.ndjson`). In `--permission-mode
+- [ ] **Plan mode writes a file without asking** (recorded in `dev/fixtures/claude/plan.ndjson`). In `--permission-mode
       plan` the CLI wrote `~/.claude/plans/plan-<name>.md` itself with no `can_use_tool` request, so the write never
       reached the bridge; the plan came back as reply text (no `ExitPlanMode` card). Acceptable under "every tool
       approval goes through the bridge", or remove plan mode from the pill until the CLI asks? Not stopped today.
@@ -101,11 +101,11 @@ old text: `git show pre-cleanup-2026-12-20:docs/status/HUMAN.md`).
       `archive/<name>` from the 2026-12-07 cleanup (delete or keep). Worktrees `wt-B` / `wt-C` and branches
       `lane-b` / `lane-c` were removed on 2026-12-20.
 - [ ] **Persistent processes (ADR 0009):** (1) background shells die with their parked process (killed, evicted,
-      idle timeout, daemon stop): wanted? Recorded trigger: `fixtures/claude/bg_idle.ndjson`, a finished shell wakes
+      idle timeout, daemon stop): wanted? Recorded trigger: `dev/fixtures/claude/bg_idle.ndjson`, a finished shell wakes
       the CLI into a paid, unseen turn; the daemon kills such a process at once and logs it. (2) The default
       `max_live_processes` stays 3 and is not backed by a memory measurement; 0 turns the pool off. (3) The `No
       message found with message.uuid` text comes from the binary's strings, not a recording
-      (`fixtures/claude/gone_uuid.ndjson` is built from `gone.ndjson`). (4) A state string this build does not know
+      (`dev/fixtures/claude/gone_uuid.ndjson` is built from `gone.ndjson`). (4) A state string this build does not know
       (`ItemState::Unknown`) is written back as `active` / `unknown` on save: keeping the raw string needs a protocol
       change (a data-carrying variant), not built.
 - [ ] **Your database:** the first v0.1 daemon start ran migrations 0008-0016 on `~/.local/share/clerse/clerse.db`

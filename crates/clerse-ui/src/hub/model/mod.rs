@@ -4,8 +4,8 @@
 //! misc-6's inbox screen and its request pane with the Waiting sheet). Pure data, no gpui:
 //! plain structs, one per thing the mockups draw, shaped so a view maps them onto
 //! `clerse_theme::components::{menu, list, controls, basic}` without logic. Text is transcribed
-//! from design/menu/*.png and design/misc/*.png (menu-2, menu-3 and misc-5 removed 2026-12-07; in
-//! git history) and artifact/menu.js.
+//! from the menu-* and misc-* mockups (menu-2, menu-3 and misc-5 removed 2026-12-07; in
+//! git history) and docs/artifact/menu.js.
 //!
 //! Accent rule (`clerse_theme` crate doc): solid accent appears once per screen. Every element that can carry it
 //! has a `cursor` flag; [`MenuScene::validate`] checks exactly one is set across the screen and
@@ -309,7 +309,7 @@ pub struct Empty {
     pub new_canvas: Option<String>,
 }
 
-// ---- Waiting (artifact/menu.js `makeWaiting`) -------------------------------------------------
+// ---- Waiting (docs/artifact/menu.js `makeWaiting`) -------------------------------------------------
 
 /// A request's countdown at the scene's clock: the share of its whole span still left, and the
 /// time left. The view drains the bar from `fraction` to empty over `left_ms` (menu.js `drain`),

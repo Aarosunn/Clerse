@@ -1,4 +1,4 @@
-//! Real captures of the CLI behaviour the daemon relies on (`fixtures/claude/README.md`
+//! Real captures of the CLI behaviour the daemon relies on (`dev/fixtures/claude/README.md`
 //! has what each one showed). Each test is one real run on the ledger: Haiku unless it is about
 //! a model, the fewest processes that show the behaviour, every permission request denied. Re-run
 //! one to re-record its fixture:

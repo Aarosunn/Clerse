@@ -67,7 +67,7 @@ pub const CAM_FIT_MS: u64 = 320;
 /// How long a zoom button or key glides (artifact `zoomTo`: 220 ms, [`Ease::Glide`]).
 pub const ZOOM_GLIDE_MS: u64 = 220;
 /// Lowest zoom at which [`cam_fit_keep`] keeps the user's current zoom instead of refitting
-/// (`artifact/ux.html` `camFit`: `keepZoom && zoom >= 0.7`).
+/// (`docs/artifact/ux.html` `camFit`: `keepZoom && zoom >= 0.7`).
 pub const CAM_FIT_KEEP_MIN: f32 = 0.7;
 
 /// Camera (pan, zoom) that shows world rect `r` whole in canvas `c` (artifact `camFit`): centred
@@ -78,7 +78,7 @@ pub fn cam_fit(r: Rect, c: Rect) -> ((f32, f32), f32) {
     cam_fit_with(r, c, None)
 }
 
-/// [`cam_fit`] with `keepZoom` (`artifact/ux.html` `camFit(r, true)`): when `current_zoom` is at
+/// [`cam_fit`] with `keepZoom` (`docs/artifact/ux.html` `camFit(r, true)`): when `current_zoom` is at
 /// least [`CAM_FIT_KEEP_MIN`] (0.7), keeps that zoom and centres `r` in the clear area; below 0.7
 /// computes the fit zoom as [`cam_fit`] does.
 pub fn cam_fit_keep(r: Rect, c: Rect, current_zoom: f32) -> ((f32, f32), f32) {
@@ -156,10 +156,10 @@ pub fn resized(
 
 /// The standard view: a little zoomed out, so some canvas shows round the home chat (preview v22).
 pub const ZOOM_HOME: f32 = 0.9;
-/// User zoom range (`artifact/ux.html` `ZOOM_MIN = 0.2, ZOOM_MAX = 2`).
+/// User zoom range (`docs/artifact/ux.html` `ZOOM_MIN = 0.2, ZOOM_MAX = 2`).
 pub const ZOOM_MIN: f32 = 0.2;
 pub const ZOOM_MAX: f32 = 2.0;
-/// Wheel zoom sensitivity (`artifact/ux.html`: `zoom * Math.exp(-e.deltaY * 0.003)`).
+/// Wheel zoom sensitivity (`docs/artifact/ux.html`: `zoom * Math.exp(-e.deltaY * 0.003)`).
 pub const WHEEL_ZOOM_SENS: f32 = 0.003;
 
 /// Target zoom after a ctrl/meta+wheel step of `dy` px (positive = zoom in, GPUI convention),
@@ -360,7 +360,7 @@ pub enum Ease {
     Standard,
     /// Ease-out cubic, `1 - (1 - t)³`: full screen's camera (artifact `camGo`, index.html 2313).
     Cubic,
-    /// Slow start, slow stop, `0.5 - 0.5 cos(π t)`: the page's camera glides (`artifact/ux.html`
+    /// Slow start, slow stop, `0.5 - 0.5 cos(π t)`: the page's camera glides (`docs/artifact/ux.html`
     /// `glide`, used by `zoomTo` and `camFit`).
     Glide,
 }
@@ -417,7 +417,7 @@ impl Glide {
     }
 }
 
-/// Exponentially eased keyboard pan (`Shift+H/J/K/L`, `artifact/ux.html` `kpStep`).
+/// Exponentially eased keyboard pan (`Shift+H/J/K/L`, `docs/artifact/ux.html` `kpStep`).
 /// A single press moves a quarter of the canvas view (0.25); a held key repeat adds 0.12.
 /// Each frame advances 22 % of the remaining distance until within 0.5 px on both axes.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]

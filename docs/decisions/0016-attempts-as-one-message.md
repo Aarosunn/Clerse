@@ -6,7 +6,7 @@ Supersedes: the branch-window part of ADR 0005 (its data rule stays)
 ADR 0005 made retry and edit-and-resend a sibling turn: a new user node under the same parent, with
 `content.resend_of` naming the message it asks again; nothing sent is rewritten. The canvas then drew the
 newest attempt in the old one's place and every older attempt as an extra branch window. The artifact
-(`artifact/index.html` `attNew`, `attGo`, `attDraw`, CSS `.batt`) draws the attempts of one message as ONE
+(`docs/artifact/index.html` `attNew`, `attGo`, `attDraw`, CSS `.batt`) draws the attempts of one message as ONE
 message with a small `‹ n/N ›` pill under it: flipping shows another attempt and its answer, an attempt that
 ran tools says "ran tools" (flipping never undoes what those tools did), and older attempts are not drawn
 inline. The owner chose to port the switcher (port-run-2 "Owner decisions carried over").

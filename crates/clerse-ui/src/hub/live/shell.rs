@@ -1,4 +1,4 @@
-//! Waiting's shell colouring (artifact/menu.js `wtHl`, 371-394): comments, strings, `$vars`,
+//! Waiting's shell colouring (docs/artifact/menu.js `wtHl`, 371-394): comments, strings, `$vars`,
 //! operators, flags, keywords and the command word (the first word of each step). Not a
 //! parser, like the artifact's: heredoc bodies are coloured as shell too.
 // ponytail: a hand port of the artifact's one regex; swap for a real tokenizer (tree-sitter-bash)

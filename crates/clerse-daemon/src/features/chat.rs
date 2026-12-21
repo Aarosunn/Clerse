@@ -24,7 +24,7 @@ pub(crate) const MAX_BRANCH_AUTO_TITLE: usize = 32;
 /// Maximum length of a refined auto-title on a chat after a turn completes (P12, `niceTitle`).
 pub(crate) const MAX_AUTO_CHAT_TITLE: usize = 46;
 /// Maximum length of a Claude-generated chat description (matches `const MAX = 200` in
-/// `artifact/index.html`).
+/// `docs/artifact/index.html`).
 pub(crate) const DESCRIBE_MAX: usize = 200;
 /// Maximum number of concurrent `chat.describe` aside turns across all chats.
 const MAX_DESCRIBING: usize = 2;
@@ -739,7 +739,7 @@ pub(crate) fn auto_branch_description(prompt: &str) -> Option<String> {
 }
 
 /// Short auto-title for a chat after its turn completes (at most 46 characters; matches `niceTitle`
-/// in `artifact/ux.html`, P12).
+/// in `docs/artifact/ux.html`, P12).
 pub(crate) fn nice_title(prompt: &str) -> Option<String> {
     let collapsed = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
     if collapsed.is_empty() {

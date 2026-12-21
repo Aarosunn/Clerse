@@ -13,7 +13,7 @@ A terminal chat with an agent is one long scroll, and a retry or a side question
 
 <p align="center"><img src="docs/media/problem.gif" width="800" alt="Hunting for four answers in a terminal scroll, then the same chat laid out as a map"></p>
 
-The clips below come from the design preview, the clickable HTML prototype in [`artifact/`](artifact/) that the app is built from (sped up 1.5 to 3.5×). The screenshot at the top is the real Rust app.
+The clips below come from the design preview, the clickable HTML prototype in [`docs/artifact/`](docs/artifact/) that the app is built from (sped up 1.5 to 3.5×). The screenshot at the top is the real Rust app.
 
 **Tools, plans and diffs as windows.** Tool calls stream live in the chat. The plan and the file being edited open as Views beside the chat. Tool approvals show as a permission card.
 
@@ -62,7 +62,7 @@ Known limits:
 - Linux and macOS only.
 - Claude Code is the only agent driven today.
 
-Ideas for later (more agents, quota scheduling, multiplayer, a recursive harness) are in [`docs/plans/post-v0.md`](docs/plans/post-v0.md). Nothing there is built. The benchmarks behind the design (kept processes, forks and trimming against the prompt cache) are in the presentation deck in [`artifact/`](artifact/).
+Ideas for later (more agents, quota scheduling, multiplayer, a recursive harness) are in [`docs/plans/post-v0.md`](docs/plans/post-v0.md). Nothing there is built. The benchmarks behind the design (kept processes, forks and trimming against the prompt cache) are in the presentation deck in [`docs/artifact/`](docs/artifact/).
 
 ## Build and run
 
@@ -74,6 +74,8 @@ cargo build && target/debug/clerse
 
 The UI starts `clerse-daemon` beside itself if none is running. With `claude` installed and logged in, that is all.
 
+With [`just`](https://github.com/casey/just) installed, the root `justfile` has short names for all of this: `just run`, `just check`, `just e2e`; `just` alone lists them.
+
 Without spending any quota, using the replay CLI:
 
 ```sh
@@ -83,7 +85,7 @@ CLERSE_CLAUDE_BIN=$PWD/target/debug/clerse-fake-claude FAKE_CLAUDE_DELAY_MS=20 t
 
 The environment variable only reaches a daemon that the UI starts. If a daemon is already running, stop it (`pkill -x clerse-daemon`) before switching between fake and real.
 
-Checks: `cargo test --workspace` · `cargo clippy --workspace --all-targets -- -D warnings` · `cargo fmt --check` · `scripts/e2e-fake.sh`
+Checks: `cargo test --workspace` · `cargo clippy --workspace --all-targets -- -D warnings` · `cargo fmt --check` · `dev/scripts/e2e-fake.sh`
 
 ## Install on Arch
 
@@ -109,10 +111,9 @@ paru -U packaging/clerse-0.1.0-1-x86_64.pkg.tar.zst    # install or update
 | `crates/clerse-theme` | Design tokens, bundled Geist fonts, components, shape painters. |
 | `crates/clerse-tape` | Record and replay of the daemon socket, for development. |
 | `vendor/gpui` | gpui 0.2.2 with a few patches (listed in `vendor/gpui/CLERSE.md`). |
-| `artifact/` | The clickable HTML prototype (every screen, the deck, the benchmark data). The design source the app is ported from. |
-| `design/` | The mockups the colour tokens were sampled from, and provider icons. |
-| `fixtures/` | `claude/`: sanitised recordings of the real `claude` CLI, used by tests. `tapes/`: recorded daemon socket sessions that `clerse-tape` replays. |
-| `scripts/` | `e2e-fake.sh` (end-to-end run against the replay CLI), `shot.sh` and `measure.sh` (headless screenshots and pixel checks), `perf.sh`, `live-*.sh` (click-through passes of the real window), `smoke-real.sh` (real CLI, spends quota). Each script's header says how to run it. |
+| `docs/artifact/` | The clickable HTML prototype (every screen, the deck, the benchmark data). The design source the app is ported from. |
+| `dev/fixtures/` | `claude/`: sanitised recordings of the real `claude` CLI, used by tests. `tapes/`: recorded daemon socket sessions that `clerse-tape` replays. |
+| `dev/scripts/` | `e2e-fake.sh` (end-to-end run against the replay CLI), `shot.sh` and `measure.sh` (headless screenshots and pixel checks), `perf.sh`, `live-*.sh` (click-through passes of the real window), `smoke-real.sh` (real CLI, spends quota). Each script's header says how to run it. |
 | `packaging/` | Arch package (`PKGBUILD`, desktop entry, icon). |
 | `docs/` | [`SPEC.md`](docs/spec/SPEC.md) (what and why), [`V010-SPEC.md`](docs/spec/V010-SPEC.md) (the v0.1.0 spec), [`PROTOCOL.md`](docs/spec/PROTOCOL.md) (the client contract), [`decisions/`](docs/decisions/) (ADRs), [`PROGRESS.md`](docs/status/PROGRESS.md) (run records). |
 

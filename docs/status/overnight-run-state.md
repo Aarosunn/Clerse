@@ -3,7 +3,7 @@
 status: DONE
 
 Closing record. The run and the owner fix round after it are closed; the step-by-step log was cut on 2026-12-20
-(full log: `git show pre-cleanup-2026-12-20:docs/status/overnight-run-state.md`). `scripts/run-watchdog.sh` reads this
+(full log: `git show pre-cleanup-2026-12-20:docs/status/overnight-run-state.md`). `dev/scripts/run-watchdog.sh` reads this
 file and stops at the `status: DONE` line above: keep that line.
 
 - **What ran:** phases 0-6 plus the owner-added functional acceptance (2026-12-19), then the owner fix round
@@ -11,7 +11,7 @@ file and stops at the `status: DONE` line above: keep that line.
   worktrees `.runs/wt-1..5` and branches `run3-1..4`, `run3-5b` were removed in the 2026-12-20 cleanup (all merged); branch `run3-5` is kept (commits not in `main`).
 - **Final commit:** `main` 03a0407. Nothing pushed.
 - **Final checks (fullsuite p15 on 03a0407):** fmt, clippy, nextest 1759 passed / 13 skipped, doc tests,
-  `scripts/e2e-fake.sh` every stage: all green. Row pass 161 PASS / 2 FAIL / 41 not automatable; the two (C7 dot
+  `dev/scripts/e2e-fake.sh` every stage: all green. Row pass 161 PASS / 2 FAIL / 41 not automatable; the two (C7 dot
   trail, C15 stale step) were then fixed in 03a0407.
 - **Where the rest is:** what changed, numbers, calls made, spend and the owner's decisions:
   `docs/status/overnight-run-report.md`; run records: `docs/status/PROGRESS.md`.

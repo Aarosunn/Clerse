@@ -1,7 +1,7 @@
 # Component map: UX page → `clerse-theme` (updated 2026-12-19, overnight run 3)
 
-Which `clerse-theme` piece draws each element of the UX page (`artifact/ux.html`, the `.play`
-screen; the Hub is `artifact/ux-menu.js` and not here). Before writing any UI piece, find its row;
+Which `clerse-theme` piece draws each element of the UX page (`docs/artifact/ux.html`, the `.play`
+screen; the Hub is `docs/artifact/ux-menu.js` and not here). Before writing any UI piece, find its row;
 a new shape or component goes in `clerse-theme` with a gallery entry.
 
 **Maintained by every UI batch:** a batch that adds, replaces or retires a component updates the

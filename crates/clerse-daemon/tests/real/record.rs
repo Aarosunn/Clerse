@@ -1,5 +1,5 @@
-//! The recorder: real `claude` stdout saved as `fixtures/claude/<name>.ndjson` (CLAUDE.md:
-//! fixtures are recorded, never hand-edited; `fixtures/claude/README.md` lists them).
+//! The recorder: real `claude` stdout saved as `dev/fixtures/claude/<name>.ndjson` (CLAUDE.md:
+//! fixtures are recorded, never hand-edited; `dev/fixtures/claude/README.md` lists them).
 //!
 //! A capture is a real-tier test like any other (`RealRun::start`: gated by `CLERSE_REAL=1`,
 //! capped per process, logged on the ledger, refused past $50). It runs `claude` in
@@ -10,7 +10,7 @@
 //! asserts on the saved fixture.
 //!
 //! Why Rust and not a script: the ledger's lock, budget check and spend rules exist once
-//! (`run.rs`); a script would be a third copy beside `scripts/smoke-real.sh`'s.
+//! (`run.rs`); a script would be a third copy beside `dev/scripts/smoke-real.sh`'s.
 
 use crate::fixture::{Personal, findings, sanitize};
 use crate::run::RealRun;
@@ -25,9 +25,9 @@ use tokio::process::{Child, ChildStdin, ChildStdout};
 const TOOLS: &str = "Task,Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,WebSearch,WebFetch,Skill,\
 ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList,AskUserQuestion,ExitPlanMode";
 
-/// `fixtures/claude/`.
+/// `dev/fixtures/claude/`.
 pub fn fixtures_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/claude")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dev/fixtures/claude")
 }
 
 /// Raw captures, before sanitizing: in the build dir (never committed), so a fixture can be
@@ -45,7 +45,7 @@ pub fn project(run: &RealRun) -> PathBuf {
 }
 
 /// Saves process `n`'s stdout as the fixture `name`: the raw text (and the project path, for a
-/// later re-sanitize) goes to [`raw_dir`]; the sanitized text is written to `fixtures/claude/`
+/// later re-sanitize) goes to [`raw_dir`]; the sanitized text is written to `dev/fixtures/claude/`
 /// only if it has no findings. Returns the fixture text, or why it was not written. Call it
 /// after the process exited and before `run.record()` (which deletes the run's dir); it never
 /// panics, so the run is recorded whatever happens here.
@@ -67,7 +67,7 @@ pub fn save(run: &RealRun, n: u32, name: &str) -> Result<String, String> {
     write_fixture(name, &raw, &project)
 }
 
-/// The sanitized `raw` as `fixtures/claude/<name>.ndjson`, unless it still has findings.
+/// The sanitized `raw` as `dev/fixtures/claude/<name>.ndjson`, unless it still has findings.
 pub fn write_fixture(name: &str, raw: &str, project: &Path) -> Result<String, String> {
     let me = Personal::of_this_machine();
     let text = sanitize(raw, &me, Some(project));

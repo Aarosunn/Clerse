@@ -10,7 +10,7 @@ same tag (`docs/plans/port-run.md`, `port-run-2.md`, `ux-run.md`, `overnight-run
 
 ## Status (2026-12-20)
 - Overnight run 3 and the owner fix round after it are closed: `main` 03a0407, full suite green (1759 tests, doc
-  tests, `scripts/e2e-fake.sh`). The Rust app is ported to `artifact/ux.html` row by row (`docs/plans/parity.md`).
+  tests, `dev/scripts/e2e-fake.sh`). The Rust app is ported to `docs/artifact/ux.html` row by row (`docs/plans/parity.md`).
 - Next step: the owner's hand test on a real display (`docs/status/hand-test.md`), the 12 decisions in
   `docs/status/overnight-run-report.md`, the app-only text lists (`docs/status/app-only-text.md`, `-hub.md`).
 - Older open owner items: `docs/status/HUMAN.md`.
@@ -29,7 +29,7 @@ same tag (`docs/plans/port-run.md`, `port-run-2.md`, `ux-run.md`, `overnight-run
   the btw-branch cost fix; owner sign-off on btws running Task tools unseen (HUMAN.md).
 
 ### Cleanup run before the port (2026-12-07/08)
-- **What changed:** artifact source tracked in `artifact/`; Read mode and the Antigravity task deleted (710 -> 673
+- **What changed:** artifact source tracked in `docs/artifact/`; Read mode and the Antigravity task deleted (710 -> 673
   tests); crates reshaped into the core-area layout (0ec3707, moves only); docs audit; `target/run-notes/` backed up
   and trashed. Full record: `docs/archive/PROGRESS-2026-11.md`.
 - **How verified:** fmt, clippy, 673 tests after every Rust step; Playwright on every artifact screen.
@@ -43,9 +43,9 @@ same tag (`docs/plans/port-run.md`, `port-run-2.md`, `ux-run.md`, `overnight-run
 - **Left:** `migrations/0007_resume_point.sql` still names `docs/PROGRESS.md` (applied migration, never edited).
 
 ### Port run, night 1 (2026-12-08)
-- **What changed:** part B, test setup: `scripts/e2e-fake.sh`, the real tier (`crates/clerse-daemon/tests/real/`,
-  `scripts/claude-capped.sh`, `docs/status/cost-ledger.csv`, $50 stop), `SHOT_POINTER` steps, fixture sanitizer and
-  recorder. Part H, the Hub from `artifact/menu.js`: collections (migrations 0017, 0018, typed `ErrorCode`), list,
+- **What changed:** part B, test setup: `dev/scripts/e2e-fake.sh`, the real tier (`crates/clerse-daemon/tests/real/`,
+  `dev/scripts/claude-capped.sh`, `docs/status/cost-ledger.csv`, $50 stop), `SHOT_POINTER` steps, fixture sanitizer and
+  recorder. Part H, the Hub from `docs/artifact/menu.js`: collections (migrations 0017, 0018, typed `ErrorCode`), list,
   marking, Waiting sheet (answers held 5 s with undo), Settings (Daemon, always-allow rules, Usage, Cost), New canvas,
   one Hub undo stack.
 - **How verified:** fmt, clippy, full suite per commit under a 4 GB memory cap (673 -> 957 passed, 13 skipped);
@@ -90,7 +90,7 @@ same tag (`docs/plans/port-run.md`, `port-run-2.md`, `ux-run.md`, `overnight-run
 ### Arch package 0.1.0 (2026-12-10, d8d9dd2)
 - **What changed:** `packaging/` (PKGBUILD, `clerse.desktop`, `clerse.svg`, `clerse.install`); README "Install on
   Arch". No product code changed. Runtime needs: glibc, libgcc, libxcb, libxkbcommon(-x11), vulkan-icd-loader, wayland.
-- **How verified:** `makepkg -f`, package listed and extracted, `desktop-file-validate`, `scripts/shot.sh` with the
+- **How verified:** `makepkg -f`, package listed and extracted, `desktop-file-validate`, `dev/scripts/shot.sh` with the
   extracted binaries.
 - **Open:** the daemon spawns a bare `claude` from the PATH it inherits: a launcher that goes through systemd may
   not find `~/.local/bin/claude` (suggested: fall back to that path and show the path used; not done). No version
@@ -115,16 +115,16 @@ same tag (`docs/plans/port-run.md`, `port-run-2.md`, `ux-run.md`, `overnight-run
   at 50% alpha (`FRAME_A`). Launch stays on the Hub. Commits e55905b, 32b2552, eeeaa8d, 27f864b, 90f1f27.
 - **How verified:** 1513 passed; `e2e-fake.sh`; shots beside the artifact.
 - **Open (owner):** tab height and title size, message padding and composer margin differed from the v0 artifact and
-  were left; the reference is now `artifact/ux.html` (owner fix round below).
+  were left; the reference is now `docs/artifact/ux.html` (owner fix round below).
 
 ### UX run and follow-ups: the canvas preview (2026-12-16)
-- **What changed:** `artifact/ux.html` and `scripts/ux-check.js` only. Tiled sections (size, ratios and folds
+- **What changed:** `docs/artifact/ux.html` and `dev/scripts/ux-check.js` only. Tiled sections (size, ratios and folds
   survive reload), View cards that drag and tile in a binary split tree, rename in place, undo / redo, message action
   rows, hide a reply, display-only reply edit, one `‹ n/N ›` switcher for retry, edit and branch. Owner's branch model
   from the follow-ups: a branch is another version of one of YOUR messages, never of a reply; ctrl-drag your message =
   that version opens as a chat tile; ctrl-drag a reply = a note View. Review page: private artifact "Clerse UX
   updates" (https://claude.ai/artifact/G6kqVm75L9bh6uf7uhBAsF); it predates the follow-ups.
-- **How verified:** `node scripts/ux-check.js` after every step (last: 1600x1000 120/120, 1366x768 119/119,
+- **How verified:** `node dev/scripts/ux-check.js` after every step (last: 1600x1000 120/120, 1366x768 119/119,
   1920x1080 119/119); a Playwright probe per follow-up. Checks were replaced only where the owner changed the spec.
 - **Open (preview):** stacking two chat tiles leaves each at its minimum height; the main chat cannot be stacked or
   moved; the left ring and the keyboard can still branch from a reply into a window; hidden replies, reply edits and
@@ -147,17 +147,17 @@ Plan `docs/plans/overnight-run.md` (in git history, see the top); closing record
 - **Numbers (true release, median of 3):** UI memory 285-336 MB -> 43-60 MB (target one fifth: met, the 20-tile case
   just); start-up 650-740 ms -> 190-215 ms (target 2.5x: met); daemon 11.5-13.2 -> 8.2-9.0 MB; render time per frame
   unchanged at 0.12-0.32 ms (target 2.5x: not met).
-- **How verified:** final `main` ca731ae: fmt, clippy, 1678 tests, doc tests, `scripts/e2e-fake.sh` all green. Real
-  Claude (haiku): `scripts/real-run3.py` 26 of 26 daemon scenarios; `scripts/live-e2e-real.sh` green twice; row-by-row
-  through the window (`scripts/live-rows.sh --real`) 121 of 123 drivable rows; break-it pass
-  (`scripts/live-break.sh --real`, release build, 4 sessions of 27 min) 16 of 18 cases every round with no crash, hung
+- **How verified:** final `main` ca731ae: fmt, clippy, 1678 tests, doc tests, `dev/scripts/e2e-fake.sh` all green. Real
+  Claude (haiku): `dev/scripts/real-run3.py` 26 of 26 daemon scenarios; `dev/scripts/live-e2e-real.sh` green twice; row-by-row
+  through the window (`dev/scripts/live-rows.sh --real`) 121 of 123 drivable rows; break-it pass
+  (`dev/scripts/live-break.sh --real`, release build, 4 sessions of 27 min) 16 of 18 cases every round with no crash, hung
   turn, lost message or leftover `claude` process (the other two failed for harness reasons). A read-only review by Gemini
   Neon found 7 problems; all fixed. The window-level passes found about 25 bugs the unit suite had not (stop on a waiting
   card, lost queued message, reply order, hover buttons, memory leaks per drag / zoom / long reply, slow `/` list with the
   real CLI's command count, and more): each fixed with a test.
-- **New test tooling:** `scripts/lib/live.sh` (private headless session + 10 s memory / crash sampler),
-  `scripts/live-rows.sh` + `scripts/live-rows.d/{A,B,C}.sh` (parity rows through the real window), `scripts/live-break.sh`
-  (rough handling, `--jobs=N`), `scripts/live-e2e-real.sh`, `scripts/perf.sh`, `scripts/real-run3.py`.
+- **New test tooling:** `dev/scripts/lib/live.sh` (private headless session + 10 s memory / crash sampler),
+  `dev/scripts/live-rows.sh` + `dev/scripts/live-rows.d/{A,B,C}.sh` (parity rows through the real window), `dev/scripts/live-break.sh`
+  (rough handling, `--jobs=N`), `dev/scripts/live-e2e-real.sh`, `dev/scripts/perf.sh`, `dev/scripts/real-run3.py`.
 - **Spend (conservative ledger):** second account about $9.50 of $80; main account about $12.90 of $50.
 - **Open questions (for the owner, details in the report):** stepped canvas zoom (5% / 10%) added to bound text caches;
   icon column beside a reply (not on the page); `/pl` + Enter prefers a skill over `/plan`; section stops at the window
@@ -169,7 +169,7 @@ Plan `docs/plans/overnight-run.md` (in git history, see the top); closing record
 The owner ran the release app on a real display for ten minutes and found the look and motion were not the UX page's
 (no pinch zoom, content too large in a small window, stepped zoom, grey placeholder bars, janky streaming, missing
 working animation, different context and model popups, no sideways scroll in a View, stray texts). Headless tests had
-not seen any of it. Rule for the round: `artifact/ux.html` is the reference; no new features. Details and the table
+not seen any of it. Rule for the round: `docs/artifact/ux.html` is the reference; no new features. Details and the table
 "what you reported / what happened": `docs/status/overnight-run-report.md` (top section).
 - **What changed:** pinch and ctrl + wheel zoom (gpui 0.2.2 copied to `vendor/gpui` with pinch gestures added; list of
   changes in `vendor/gpui/CLERSE.md`); a chat's section fits the window on open and resize; continuous zoom at the page's
@@ -180,11 +180,11 @@ not seen any of it. Rule for the round: `artifact/ux.html` is the reference; no 
   inline wrenches); about 30 page tooltips; Hub list and Settings pages scroll.
 - **How verified:** each lane: fmt, clippy, nextest before merge; close-up pairs of the app beside the page with measured
   boxes (`.runs/run3/shots/{look-c,look-c2,verify1}/`); final `main` 03a0407: full workspace suite all green (1759
-  tests, doc tests, `scripts/e2e-fake.sh` every stage); row pass 161 PASS / 2 FAIL / 41 not automatable, the two then fixed (C7 a real regression: dot trail not drawn; C15 a stale step); perf on a true
+  tests, doc tests, `dev/scripts/e2e-fake.sh` every stage); row pass 161 PASS / 2 FAIL / 41 not automatable, the two then fixed (C7 a real regression: dot trail not drawn; C15 a stale step); perf on a true
   release build: UI 45-61 MB, start-up 141-216 ms (the round cost about 2 MB). Cost and Usage numbers proven exact from the
-  CLI to the screen by `scripts/real-cost.py` (5 real turns, $0.13).
-- **New tooling:** `scripts/observe.sh` (owner-run recorder of frame times, memory and marked shots on the real display),
-  `scripts/real-cost.py`, fixtures `canvas-look`, `canvas-look-full`, `hub-list-keys`; `docs/status/hand-test.md`;
+  CLI to the screen by `dev/scripts/real-cost.py` (5 real turns, $0.13).
+- **New tooling:** `dev/scripts/observe.sh` (owner-run recorder of frame times, memory and marked shots on the real display),
+  `dev/scripts/real-cost.py`, fixtures `canvas-look`, `canvas-look-full`, `hub-list-keys`; `docs/status/hand-test.md`;
   `docs/status/app-only-text.md` (+ `-hub.md`): every text the app shows that the page does not, for the owner to strike.
 - **Lessons:** headless pictures hid real-display problems, and "matches the page" claims from code reading were wrong:
   look work needs measured side-by-side pictures. Parallel look lanes collide in shared files (theme `motion.rs`,

@@ -1,4 +1,4 @@
-//! Waiting (artifact/menu.js `makeWaiting`, 371-534): every pending request in one list,
+//! Waiting (docs/artifact/menu.js `makeWaiting`, 371-534): every pending request in one list,
 //! soonest deadline first, the selected one open in place with its countdown, the whole
 //! request and its buttons; its keys and its say line.
 //!

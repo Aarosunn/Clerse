@@ -1,6 +1,6 @@
 # Text the app shows that the page does not (chat and canvas side), 2026-12-20
 
-For the owner to strike from. Nothing here was removed. Found by reading the code against `artifact/ux.html`,
+For the owner to strike from. Nothing here was removed. Found by reading the code against `docs/artifact/ux.html`,
 `ux-menu.js`, `ux-demo.js`; spot-check before striking. Hub and Settings: a second list comes from the verification
 sweep (`.runs/run3/owner/app-only-text.md`).
 

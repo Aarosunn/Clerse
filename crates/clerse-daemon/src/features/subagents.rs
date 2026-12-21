@@ -851,7 +851,7 @@ mod tests {
             )
             .is_none()
         );
-        // Orphan task_notification (like fixtures/claude/bg_idle.ndjson) is ignored.
+        // Orphan task_notification (like dev/fixtures/claude/bg_idle.ndjson) is ignored.
         assert!(
             c.on_task_notification(
                 &TaskNotificationLine {

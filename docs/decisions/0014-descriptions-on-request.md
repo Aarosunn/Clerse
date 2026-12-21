@@ -1,5 +1,5 @@
 # ADR 0014 — Descriptions on request
-Date: 2026-12-08 · Status: accepted (owner ruling, C19d) · Spec: `docs/spec/V010-SPEC.md` "2026-12-07 tour decisions", `artifact/index.html` (`cdesc`, `const MAX = 200`)
+Date: 2026-12-08 · Status: accepted (owner ruling, C19d) · Spec: `docs/spec/V010-SPEC.md` "2026-12-07 tour decisions", `docs/artifact/index.html` (`cdesc`, `const MAX = 200`)
 
 ## Context
 The daemon previously auto-wrote a chat's title and description after its first successful reply (`features::chat::agent_describe`, taking the reply's first sentence). The 2026-12-07 canvas tour decision changed that rule: only the user writes a chat's description unless the user explicitly asks Claude to ("Let Claude write it"). A mechanism is needed for Claude to write a one-sentence description on request without disturbing the main turn's prompt cache or permission model.
@@ -8,7 +8,7 @@ The daemon previously auto-wrote a chat's title and description after its first 
 - **Remove automatic descriptions.** `features::chat::agent_describe` and its turn-end hook in `drivers/claude/turn.rs` are removed. Finishing a turn never writes a description or title on the chat's root node.
 - **One-shot aside RPC (`chat.describe`).** Clicking "Let Claude write it" calls `chat.describe {chat_id} -> {description}`.
   - The daemon spawns a one-shot `claude -p` process sharing the btw aside command path (`drivers/claude/command.rs::describe_command`, `features/btw.rs` runner): `--permission-mode manual --permission-prompts none` (no permission bridge; any `control_request` is denied immediately), `--tools ""` (no tools at all), `--no-session-persistence` (no throwaway transcript left on disk), the chat's model, and `--resume <sid> [--resume-session-at <uuid>] --fork-session` over the chat's latest finished assistant session (with a single text-replay retry if the session is gone).
-  - Stdin sends a fixed prompt asking for one plain sentence describing what the chat is about, at most 200 characters (`artifact/index.html` `const MAX = 200`).
+  - Stdin sends a fixed prompt asking for one plain sentence describing what the chat is about, at most 200 characters (`docs/artifact/index.html` `const MAX = 200`).
   - The daemon trims, collapses whitespace, and cuts to at most 200 characters at a word boundary (`…`). On success, it stores the description on the chat's root node with `described_by = agent` (replacing any prior description, since the owner asked Claude to rewrite it) and emits the existing `node_updated` event so other clients update.
   - On an empty or failed answer, the existing description is left unchanged and the RPC returns a typed error (`internal`). A chat with no finished session yet returns `bad_request` ("nothing to describe yet"). A duplicate concurrent call for the same chat (or more than 2 concurrent describes) returns `busy`.
   - Socket dispatch runs `chat.describe` asynchronously so events and other RPCs on the same connection never block while Claude answers.

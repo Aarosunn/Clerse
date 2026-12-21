@@ -24,7 +24,7 @@ use serde_json::Value;
 use std::io::{BufRead, Write};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const DEFAULT_FIXTURE: &str = include_str!("../../../../fixtures/claude/deny.ndjson");
+const DEFAULT_FIXTURE: &str = include_str!("../../../../dev/fixtures/claude/deny.ndjson");
 
 fn main() {
     let log_path = std::env::var_os("FAKE_CLAUDE_LOG");

@@ -2,7 +2,7 @@
 //!
 //! A `claude -p --input-format stream-json` process takes a second user message after `result`,
 //! so a turn that continues from the node a process last produced can write to its stdin instead
-//! of paying a spawn + `--resume` (recorded: `fixtures/claude/multiturn.ndjson`).
+//! of paying a spawn + `--resume` (recorded: `dev/fixtures/claude/multiturn.ndjson`).
 //!
 //! Ownership: a [`Live`] is owned by exactly one place. While a turn runs it, the `Turn` owns it
 //! (so it is neither idle nor evictable). When the turn ends well it goes into the [`Pool`], keyed

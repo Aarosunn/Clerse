@@ -3,7 +3,7 @@ Date: 2026-12-19 · Status: accepted (overnight run 3, P9/P10) ·
 Extends: SPEC §4.2 ("Own the message DAG in SQLite"), ADR 0016
 
 ## Context
-ADR 0016 grouped retry/edit attempts (`resend_of`) under one message with a `‹ n/N ›` switcher while keeping deliberate branches as separate tiled windows. The UX page (`artifact/ux.html`) adds two bridges between the two representations:
+ADR 0016 grouped retry/edit attempts (`resend_of`) under one message with a `‹ n/N ›` switcher while keeping deliberate branches as separate tiled windows. The UX page (`docs/artifact/ux.html`) adds two bridges between the two representations:
 1. A deliberate branch can be **docked** onto its parent message's switcher (folding it out of the section's tile tree without deleting it) and undocked back to a tile later.
 2. An individual retry/edit **attempt** in a `resend_of` group (2+ attempts) can be **promoted** into its own branch window without duplicating its turns.
 

@@ -85,7 +85,7 @@ pub struct MinimapInput {
     pub toggle: Handler,
     pub press: MapPressHandler,
     /// While dragging on the map, freeze the drawn projection to the one captured on press
-    /// (`artifact/ux.html` `drawMap`: `if (mapDrag) ({ S, ox, oy } = mapDrag)`).
+    /// (`docs/artifact/ux.html` `drawMap`: `if (mapDrag) ({ S, ox, oy } = mapDrag)`).
     pub frozen: Option<MapProjection>,
 }
 

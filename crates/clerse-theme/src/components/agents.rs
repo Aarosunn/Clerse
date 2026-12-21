@@ -1,4 +1,4 @@
-//! A chat's subagent strip (`.cagents`, `artifact/index.html:5253-5299`): a bar fused to the top
+//! A chat's subagent strip (`.cagents`, `docs/artifact/index.html:5253-5299`): a bar fused to the top
 //! edge of the window, and above it (below it in full screen) the panel with one tab per agent
 //! and the picked agent's detail. Read only: the caller wires the clicks.
 

@@ -1,5 +1,5 @@
-//! The Hub's flows, replayed from tapes recorded off the real daemon (`fixtures/tapes/hub-*`,
-//! how: `fixtures/tapes/README.md`): each test steps a tape request by request and reads the Hub
+//! The Hub's flows, replayed from tapes recorded off the real daemon (`dev/fixtures/tapes/hub-*`,
+//! how: `dev/fixtures/tapes/README.md`): each test steps a tape request by request and reads the Hub
 //! scene the model would draw after it. The scene logic has its own tests; these prove the
 //! recorded daemon answers and events end up on the Hub's screen.
 use super::*;
@@ -13,7 +13,10 @@ const RECORDED_MS: i64 = 1_796_811_600_000;
 /// The tape's line count once the `nth` (from 0) request of `method` is done: the request, its
 /// answer and the events that follow it, up to the next request.
 fn through(tape: &str, method: &str, nth: usize) -> usize {
-    let path = format!("{}/../../fixtures/tapes/{tape}", env!("CARGO_MANIFEST_DIR"));
+    let path = format!(
+        "{}/../../dev/fixtures/tapes/{tape}",
+        env!("CARGO_MANIFEST_DIR")
+    );
     let text = std::fs::read_to_string(path).unwrap();
     let lines: Vec<serde_json::Value> = text
         .lines()

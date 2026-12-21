@@ -11,10 +11,18 @@
   - `v0.2.0.md` -> owner's decisions for the next version
   - `post-v0.md` -> post-v0 idea bank, nothing decided
   - `decision-change-test.md` -> test plan, not run: change an early decision, redo only what depended on it
-  - `parity.md` -> every UX-page behaviour as one row with its state in the app (`scripts/live-rows.sh` reads it)
+  - `parity.md` -> every UX-page behaviour as one row with its state in the app (`dev/scripts/live-rows.sh` reads it)
   - `component-map.md` -> which `clerse-theme` piece draws each UX-page element
   - `autonomous-runs.md` -> rules, runners and lessons for hands-off runs
   - `core-architecture.md`, `roadmap-ideas.md` -> owner's local drafts (untracked)
-- `feature-map/index.html` -> one-page map of every feature by state (prototype, app, planned); open in a browser
+- `feature-map.html` -> one-page map of every feature by state (prototype, app, planned); open in a browser
+- `artifact/` -> the published HTML prototype "Clerse Artifact" (every screen, the deck, the benchmark data); the design
+  source the app is ported from. Its files load each other by relative path. `before.html`, `before-menu.css` and
+  `before-menu.js` are a frozen snapshot: never edit
 - `media/` -> images and gifs used by the root `README.md`
 - `archive/` -> replaced specs and old logs, kept for the reasoning other docs point at
+
+Outside `docs/`: `crates/` (the code), `vendor/gpui` (patched gpui), `packaging/` (Arch package), `dev/scripts/`
+(test and measuring scripts) and `dev/fixtures/` (recorded `claude` output and socket tapes the tests replay), and
+the root `justfile` (short names for the usual commands). The early mockups (`design/`) were removed on 2026-12-20;
+they are in git history at tag `pre-restructure-2026-12-20`.

@@ -25,7 +25,7 @@ Still `part` (5) or `differs` (2):
 ## Owner fix round (2026-12-20, 01:50 to 11:00): read this first
 
 Your first ten minutes with the app on a real display found what a night of headless tests had not: the look and motion
-were not the page's. Rule for this round: `artifact/ux.html` is the reference; no new features. 19 lanes merged; final
+were not the page's. Rule for this round: `docs/artifact/ux.html` is the reference; no new features. 19 lanes merged; final
 `main` code `03a0407` (docs after it).
 
 **What you reported, and what happened**
@@ -45,7 +45,7 @@ were not the page's. Rule for this round: `artifact/ux.html` is the reference; n
 | Loading animation missing / spins once | The page's working mark is ported and runs for the whole turn; the empty chat's mark idles. The only thing that turns once is the rail logo when the menu closes, as on the page |
 | No "connecting to daemon" | Shown until the first project list arrives |
 | Stray messages | Not removed: listed for you in `docs/status/app-only-text.md`. Main finding: the page has **no status line** at the top right of the composer; the app's ("turn done · $…", "streaming…", "tool panel: click a file…", about 60 texts) is all extra |
-| Are Usage and Cost numbers right? | Yes, now proven: `scripts/real-cost.py` ran 5 real turns and every figure matches the CLI to the cent and the token, from CLI to database to screen. It found one bug: Settings pages (and the Hub list) could not scroll, cutting off rows of "Where it went". Fixed |
+| Are Usage and Cost numbers right? | Yes, now proven: `dev/scripts/real-cost.py` ran 5 real turns and every figure matches the CLI to the cent and the token, from CLI to database to screen. It found one bug: Settings pages (and the Hub list) could not scroll, cutting off rows of "Where it went". Fixed |
 
 **Also done**
 - Look audit, 75 differences from the page: fixed by screen (Hub and Settings, Views and its cards, tools panel, side chat,
@@ -56,7 +56,7 @@ were not the page's. Rule for this round: `artifact/ux.html` is the reference; n
 - Bugs found on the way and fixed: colours with transparency read as solid (navy boxes in permission cards, opaque flash);
   an endless redraw; input landing on the wrong thread during the `/clear` fade; the canvas title bar overlapping its text
   (broken by this round, caught by the regression pass); two tests that depended on wall-clock time.
-- `scripts/observe.sh`: run it while you use the app; it records frame times, memory and screenshots you mark, so "janky"
+- `dev/scripts/observe.sh`: run it while you use the app; it records frame times, memory and screenshots you mark, so "janky"
   becomes a number. Checklist for your next pass: `docs/status/hand-test.md`.
 
 **Checks on the final `main`**
@@ -88,7 +88,7 @@ scale in entry animations; anything on a real display (every picture here is fro
 **Usage:** Gemini's weekly limit is used up (0% until Dec 26). claude2 hit its 5-hour limit twice. Real Claude spend this
 round: $0.13 real (ledger rows $0.63, claude2).
 
-## Numbers (`scripts/perf.sh`, true release build, median of 3)
+## Numbers (`dev/scripts/perf.sh`, true release build, median of 3)
 
 Final = `bf31456` (`.runs/run3/perf/final.txt`; two builder lanes were running, so timings are a little noisy).
 
@@ -108,12 +108,12 @@ All through the real window, headless, each session with a 10 s memory / crash s
 | Pass | Result |
 |---|---|
 | Unit and integration suite, final `main` | fmt, clippy `-D warnings`, 1678 tests passed (13 real-tier tests skipped by design), doc tests: all green on `ca731ae` |
-| End-to-end script, fake Claude (`scripts/e2e-fake.sh`, 97 checks) | green on `ca731ae` (56 shots) |
-| End-to-end script, real Claude (`scripts/live-e2e-real.sh`) | green twice (`run3/func/e2e-real-2`, `-3`) |
-| 26 daemon scenarios, real Claude (`scripts/real-run3.py`) | 26 / 26 PASS on the final build (`run3/real/results-final.md`, `s26.log`) |
-| Row-by-row, fake Claude (`scripts/live-rows.sh`, 204 parity rows) | 156 PASS, 7 FAIL, 41 not automatable headless (`run3/func/rows-fake-final`). The 7: S4, S31, V7 (Esc does not restore a Hub / Settings / Views screen: app or step, not settled), C15, C16, C37 (two-chat canvas rows: step positions), S2, S24 (pass alone, fail in the long session). A recheck lane was still on these when the run closed |
+| End-to-end script, fake Claude (`dev/scripts/e2e-fake.sh`, 97 checks) | green on `ca731ae` (56 shots) |
+| End-to-end script, real Claude (`dev/scripts/live-e2e-real.sh`) | green twice (`run3/func/e2e-real-2`, `-3`) |
+| 26 daemon scenarios, real Claude (`dev/scripts/real-run3.py`) | 26 / 26 PASS on the final build (`run3/real/results-final.md`, `s26.log`) |
+| Row-by-row, fake Claude (`dev/scripts/live-rows.sh`, 204 parity rows) | 156 PASS, 7 FAIL, 41 not automatable headless (`run3/func/rows-fake-final`). The 7: S4, S31, V7 (Esc does not restore a Hub / Settings / Views screen: app or step, not settled), C15, C16, C37 (two-chat canvas rows: step positions), S2, S24 (pass alone, fail in the long session). A recheck lane was still on these when the run closed |
 | Row-by-row, real Claude | 121 PASS, 2 FAIL (S4, S31: a Hub / Settings screen not restored by Esc; same on fake), 81 not automatable on real (about 40 need canned replies) (`run3/func/rows-real-final2`, `rows-real-19`) |
-| Break-it, real Claude, release build (`scripts/live-break.sh`, 18 cases, 4 sessions x 27 min) | 16 cases PASS every round; 0 crashes, 0 hung turns, 0 lost messages, 0 leftover `claude` processes. `stop_midstream` and `fold_streaming` failed for harness reasons (session process cap used up; fake and real sessions mixed in one chat) and pass on fake Claude |
+| Break-it, real Claude, release build (`dev/scripts/live-break.sh`, 18 cases, 4 sessions x 27 min) | 16 cases PASS every round; 0 crashes, 0 hung turns, 0 lost messages, 0 leftover `claude` processes. `stop_midstream` and `fold_streaming` failed for harness reasons (session process cap used up; fake and real sessions mixed in one chat) and pass on fake Claude |
 | Heavy content on release (400-turn thread, zoom / resize / fold while streaming) | a frame within 1.1 s of input in 12 of 12 runs (debug builds lag badly: 16-48 s) |
 | Final code review (Gemini Neon, read-only) | 7 findings, all fixed (`018cc27`) |
 | Memory over a session (sampler) | leaks found and fixed (`bf31456`); a 57-minute fake session before the fix of those paths stayed at 44 -> 48 MB; no real-Claude soak was repeated after the fixes |

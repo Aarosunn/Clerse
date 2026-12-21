@@ -1,7 +1,7 @@
 //! Context usage: asking the turn's own `claude` process what fills its window, keeping the
 //! answer per assistant node, and normalising it for clients (ADR 0006).
 //!
-//! Recorded against the real CLI (`fixtures/claude/context_usage.json`): `claude -p` answers
+//! Recorded against the real CLI (`dev/fixtures/claude/context_usage.json`): `claude -p` answers
 //! a host `get_context_usage` request sent after `result`. Real answers include
 //! `system_tools_deferred` (kind `deferred`, NOT part of `totalTokens`) and `autocompact_buffer`
 //! (kind `buffer`). Still UNVERIFIED: the shape of `mcpTools` / `agents` / `memoryFiles` rows when
@@ -128,7 +128,7 @@ fn items(list: &Value, name_key: &str) -> Vec<ContextItem> {
 mod tests {
     use super::*;
 
-    const FAKE: &str = include_str!("../../../../fixtures/claude/context_usage.json");
+    const FAKE: &str = include_str!("../../../../dev/fixtures/claude/context_usage.json");
 
     /// The inner `response.response` of the recorded answer.
     fn sample() -> Value {

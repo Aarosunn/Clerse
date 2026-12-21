@@ -448,7 +448,7 @@ mod tests {
         let rects: Vec<Rect> = scene.windows.iter().map(|w| w.rect).collect();
         let main = rect(1);
         let edge = main.x + main.w;
-        // Anchors measured on design/canvas/canvas-1-workbench.png (2x px / 2).
+        // Anchors measured on the canvas-1-workbench mockup (2x px / 2).
         let anchor = |l: &crate::canvas::scene::Link| match (l.kind, l.from_item) {
             (LinkKind::Branch, 1) => Point { x: edge, y: 263. },
             (LinkKind::Branch, _) => Point { x: edge, y: 426. },

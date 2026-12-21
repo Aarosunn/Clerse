@@ -1014,7 +1014,7 @@ fn canvas_diff(banner: Option<&str>) -> Scene {
     scene
 }
 
-/// Dev fixture: an image View (a PNG from `artifact/`) where the changes window is.
+/// Dev fixture: an image View (a PNG from `docs/artifact/`) where the changes window is.
 fn canvas_image() -> Scene {
     let mut scene = canvas_1();
     for w in scene.windows.iter_mut().filter(|w| w.kind == WinKind::Diff) {
@@ -1026,7 +1026,7 @@ fn canvas_image() -> Scene {
         w.body = Body::Image {
             name: "ref-t3code.png".into(),
             media_type: "image/png".into(),
-            bytes: include_bytes!("../../../../artifact/ref-t3code.png")
+            bytes: include_bytes!("../../../../docs/artifact/ref-t3code.png")
                 .as_slice()
                 .into(),
         };

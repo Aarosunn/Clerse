@@ -1,4 +1,4 @@
-//! The menu screen (menu-1) and its sheets, settings (misc-7) and Waiting (artifact/menu.js
+//! The menu screen (menu-1) and its sheets, settings (misc-7) and Waiting (docs/artifact/menu.js
 //! `makeWaiting`), as one root view.
 //!
 //! Layout contract: `MenuView` draws the top bar, sidebar, the main card (rounded `MENU_CARD`
@@ -277,7 +277,7 @@ impl Tx {
 
 impl MenuView {
     /// A menu drawing a fixture scene (`--fixture`, the view tests). Shots hover a row with
-    /// `SHOT_POINTER` (scripts/shot.sh).
+    /// `SHOT_POINTER` (dev/scripts/shot.sh).
     pub fn new(scene: MenuScene) -> Self {
         Self::live(scene)
     }

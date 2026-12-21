@@ -1,4 +1,4 @@
-//! Waiting (H6, artifact/menu.js `makeWaiting`): the sheet's list, its selection, every key,
+//! Waiting (H6, docs/artifact/menu.js `makeWaiting`): the sheet's list, its selection, every key,
 //! the countdown, the say line and the sidebar's badge.
 use super::*;
 

@@ -40,4 +40,4 @@ Also score the list itself: how many listed files really depended, and how many 
 One action on an old message: change it. Clerse shows one line ("3 files depended on this"), Claude fixes them, and
 the user reviews only that diff. No graph view, no new panel.
 
-Every run goes through `scripts/claude-capped.sh` with a ledger row.
+Every run goes through `dev/scripts/claude-capped.sh` with a ledger row.

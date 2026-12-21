@@ -1,4 +1,4 @@
-//! Floating pill scrollbars outside a window's right and bottom edges (C38, `artifact/ux.html`
+//! Floating pill scrollbars outside a window's right and bottom edges (C38, `docs/artifact/ux.html`
 //! `.cwsb` / `floatBar`).
 //!
 //! Pure geometry ([`ScrollbarGeom`]) and visibility/fade/drag state ([`ScrollbarState`]) stay
@@ -29,7 +29,7 @@ pub enum ScrollAxis {
     Horizontal,
 }
 
-/// Pure track and thumb geometry for a scrollable axis (`artifact/ux.html` `floatBar` `upd`).
+/// Pure track and thumb geometry for a scrollable axis (`docs/artifact/ux.html` `floatBar` `upd`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScrollbarGeom {
     /// Track length in design px (`max(20, axis_len - 16)`).
@@ -73,7 +73,7 @@ impl ScrollbarGeom {
 
     /// New scroll offset after clicking the track at `click_track_px` (relative to track start),
     /// or `None` if the click landed on the thumb itself.
-    /// Pages by 90 % of the visible viewport (`artifact/ux.html`: `m.clientHeight * .9`).
+    /// Pages by 90 % of the visible viewport (`docs/artifact/ux.html`: `m.clientHeight * .9`).
     pub fn page_offset(&self, current_offset: f32, click_track_px: f32) -> Option<f32> {
         if click_track_px >= self.thumb_pos && click_track_px <= self.thumb_pos + self.thumb_len {
             return None;
@@ -183,7 +183,7 @@ impl SeenThumb {
 }
 
 /// Opacity of a window's pill: the thumb moving wakes it, and it fades 1.1 s after the last move
-/// (`artifact/ux.html` `floatBar`). The first frame only records where the thumb is, so a window
+/// (`docs/artifact/ux.html` `floatBar`). The first frame only records where the thumb is, so a window
 /// that is merely drawn shows no pill. Asks for frames while the pill is lit or fading.
 pub fn scroll_pill_opacity(
     id: &ElementId,

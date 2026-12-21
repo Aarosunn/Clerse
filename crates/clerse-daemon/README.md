@@ -13,7 +13,7 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
 | `control/permissions.rs` | pending approvals, deadline timer (and what a timeout does: deny, or deny and stop the turn), always-allowed tools (stored, ADR 0012), control_response lines |
 | `data/store.rs` | rusqlite: migrations (`migrations/*.sql`, `PRAGMA user_version`; run with foreign keys off, each checks them before it commits), projects, nodes, events, settings; `store/collections.rs`: the ordered collections (Inbox first, soft delete); `store/allow_rules.rs`: the always-allowed tools (soft delete, restore by id); `store/cost.rs`: `usage.cost` SQL aggregation over per-turn `cost_usd` and recorded `usage`; `store/clear.rs`: `/clear` window epochs, replaced sessions, and active window session cross-check (migration 0021) |
 | `features/` | `btw.rs` (side questions), `chat.rs`, `clear.rs` (`chat.clear` epoch clear, deletion safety checks, startup + hourly 7-day transcript retention sweep under `CLERSE_TRANSCRIPTS_DIR`), `collections.rs`, `commands.rs` (per-chat CLI slash commands from `init` / `commands_changed`), `files.rs` (`project.files` workspace file walker and matcher for `@file` completion), `mode.rs` (per-window permission modes), `plan.rs`, `subagents.rs` (in-memory per-chat subagent tracking from `Agent` spawns, `task_*`, and `parent_tool_use_id` lines), `context.rs`, `usage.rs` (Claude plan limits from `rate_limit_event`), `views.rs`: request handlers per feature |
-| `bin/clerse-fake-claude.rs` | replays `fixtures/claude/*.ndjson` in place of `claude`; tests + dev |
+| `bin/clerse-fake-claude.rs` | replays `dev/fixtures/claude/*.ndjson` in place of `claude`; tests + dev |
 
 ## Turn data flow
 1. `turn.send` → `claude::start_turn`: validate prompt, claim the chat's turn slot (`App::claim_turn`), reject a
@@ -73,7 +73,7 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
   whole run (real runs go one at a time). Refuses the run if the ledger is malformed or spent +
   reserve ($1 × max_processes) could pass $50. Writes a provisional reserve row first, so a killed
   run still counts, and `record` (or `Drop`) replaces it with the real spend.
-- The run's `claude` goes through `scripts/claude-capped.sh` (spawned by the daemon, so
+- The run's `claude` goes through `dev/scripts/claude-capped.sh` (spawned by the daemon, so
   env-scrubbed): `--max-budget-usd 1` per process, at most `max_processes`, each process's stdout
   kept in the run's dir. The spend is summed from that stdout: per process, the last `result`'s
   `total_cost_usd`, or $1 if a turn was still running, plus the last total before each
@@ -81,11 +81,11 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
 - `client.rs`: `run_daemon(&run)` refuses a `global/claude_bin` setting (it would bypass the
   wrapper); `Client::ended` / `aside_ended` wait without panicking (denying every permission
   request), so the run is recorded before any assert.
-  `scripts/smoke-real.sh` follows the same rules.
-- Fixtures: `captures.rs` records `fixtures/claude/*.ndjson` (the recorder is `record.rs`: through
+  `dev/scripts/smoke-real.sh` follows the same rules.
+- Fixtures: `captures.rs` records `dev/fixtures/claude/*.ndjson` (the recorder is `record.rs`: through
   the daemon, or `record::Direct` with the daemon's argv for a flag the daemon cannot pass yet);
   `fixture.rs` sanitizes them against the committed built-in name lists (`builtin-<version>.txt`;
   nothing reads `~/.claude`), and the free test `committed_fixtures_hold_no_personal_data` scans
   every committed fixture. Raw captures stay in `target/tmp/fixture-raw/` for a free re-sanitize
   (`sanitize_committed_fixtures`). How each fixture was made, the sanitizer rule and the CLI
-  findings: `fixtures/claude/README.md`.
+  findings: `dev/fixtures/claude/README.md`.

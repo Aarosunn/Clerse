@@ -263,7 +263,10 @@ fn play_tape_lines(
     name: &str,
     range: std::ops::Range<usize>,
 ) {
-    let path = format!("{}/../../fixtures/tapes/{name}", env!("CARGO_MANIFEST_DIR"));
+    let path = format!(
+        "{}/../../dev/fixtures/tapes/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    );
     let text = std::fs::read_to_string(path).unwrap();
     let tape: Vec<serde_json::Value> = text
         .lines()

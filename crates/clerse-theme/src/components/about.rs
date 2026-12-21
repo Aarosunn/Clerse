@@ -1,4 +1,4 @@
-//! A chat's description row (`.cdesc`, `artifact/index.html:5156-5168`): one line above the
+//! A chat's description row (`.cdesc`, `docs/artifact/index.html:5156-5168`): one line above the
 //! messages, or, while it is being written, the field with its bar.
 
 use std::rc::Rc;

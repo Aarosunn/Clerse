@@ -1,4 +1,4 @@
-//! The Waiting sheet (artifact/menu.js `makeWaiting`, menu.css 259-344 `.wtsheet`): a header,
+//! The Waiting sheet (docs/artifact/menu.js `makeWaiting`, menu.css 259-344 `.wtsheet`): a header,
 //! one list of rows (the selected one open in place: countdown bar, why, the code box, the
 //! buttons, the reply box), the say line, and the `?` keys sheet over it all.
 //!

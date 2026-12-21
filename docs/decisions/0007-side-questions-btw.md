@@ -30,12 +30,12 @@ permission bridge") for one narrow case. No other SPEC §4 decision changes.
 It means: **no approval is ever given.** It does not mean no tool runs. Tools the CLI runs without asking (read-only
 ones, anything the user's own allow rules cover) still run in a btw, with no card, in the chat's working tree, and
 their rows are not shown to the user in the Reader (Reader cut 2026-12-07). Everything that would need an approval is denied by the CLI itself
-(`--permission-prompts none`): recorded in `fixtures/claude/aside_deny.ndjson`, a btw told to Write a file and run
+(`--permission-prompts none`): recorded in `dev/fixtures/claude/aside_deny.ndjson`, a btw told to Write a file and run
 `touch` got both calls denied by the CLI ("no approval surface"), `permission_denials: [Write, Bash]`, no file created,
 no `control_request`, cache read 77k. The daemon's own deny of a `control_request` is a second layer that the CLI does
 not exercise with these flags. The safety property therefore rests on the CLI's own deny; the owner must sign off.
 
-## Verified against the real CLI (2.1.332, haiku, 2026-11-30; `fixtures/claude/aside_A.ndjson`)
+## Verified against the real CLI (2.1.332, haiku, 2026-11-30; `dev/fixtures/claude/aside_A.ndjson`)
 - `--permission-prompts none --no-session-persistence --resume <sid> --fork-session` work together (U3, U4).
 - Option A keeps the cache (U5). Options B and C lose it.
 - No task-list tool (`TodoWrite` or `Task*`) exists in a `-p` session under these flags (U6): the model searched for it

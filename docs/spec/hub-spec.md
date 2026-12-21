@@ -1,4 +1,4 @@
-# Hub port spec (from artifact/menu.js 1273 lines + artifact/menu.css 511 lines)
+# Hub port spec (from docs/artifact/menu.js 1273 lines + docs/artifact/menu.css 511 lines)
 
 Line numbers are menu.js unless marked css. Port Claude-only. Waiting (H6) and Settings (H7) are out of scope; only their sidebar rows are listed.
 "S" is the preview's single state object (line 120).

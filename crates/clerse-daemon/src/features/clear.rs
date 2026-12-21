@@ -65,10 +65,10 @@ pub fn transcripts_dir() -> PathBuf {
 ///
 /// Rule: every character that is not ASCII alphanumeric (`[A-Za-z0-9]`) is replaced with `'-'`.
 ///
-/// Source: verified against recorded real CLI 2.1.339 fixtures (`fixtures/claude/session_clear.ndjson`
-/// and `fixtures/claude/session_fresh.ndjson`: `"cwd": "/tmp/clerse-fixture-proj"` ->
+/// Source: verified against recorded real CLI 2.1.339 fixtures (`dev/fixtures/claude/session_clear.ndjson`
+/// and `dev/fixtures/claude/session_fresh.ndjson`: `"cwd": "/tmp/clerse-fixture-proj"` ->
 /// `"memory_paths": {"auto": "/home/user/.claude/projects/-tmp-clerse-fixture-proj/memory/"}`),
-/// `fixtures/claude/README.md`, and `crates/clerse-daemon/tests/real/captures.rs::transcripts`.
+/// `dev/fixtures/claude/README.md`, and `crates/clerse-daemon/tests/real/captures.rs::transcripts`.
 pub(crate) fn cwd_key(cwd: &str) -> String {
     cwd.chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
@@ -691,7 +691,7 @@ mod tests {
 
     #[test]
     fn cwd_key_matches_recorded_fixture_rule() {
-        // Matches fixtures/claude/session_clear.ndjson & session_fresh.ndjson line 1:
+        // Matches dev/fixtures/claude/session_clear.ndjson & session_fresh.ndjson line 1:
         // cwd "/tmp/clerse-fixture-proj" -> memory_paths.auto ".../-tmp-clerse-fixture-proj/memory/".
         assert_eq!(
             cwd_key("/tmp/clerse-fixture-proj"),

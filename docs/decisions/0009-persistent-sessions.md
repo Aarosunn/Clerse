@@ -3,7 +3,7 @@ Date: 2026-11-30 · Status: accepted for `v0.1` (owner reviews the branch) · Pl
 
 ADR 0001 #2 said: resume always adds `--fork-session`, so every assistant node has its own session id. That stays true
 for every **spawned** process. What changes: a turn that continues from the node a live process just produced no longer
-spawns; it writes the next user message to that process's stdin (recorded, `fixtures/claude/multiturn.ndjson`: same
+spawns; it writes the next user message to that process's stdin (recorded, `dev/fixtures/claude/multiturn.ndjson`: same
 session id, `system:init` again, ~0.07 s overhead instead of a spawn + resume). The continued session then holds
 several nodes. No SPEC §4 decision changes.
 
@@ -17,9 +17,9 @@ several nodes. No SPEC §4 decision changes.
   a spawn), (c) it is not a `turn.resend` (always a fork, ADR 0005) and (d) it is still alive.
 - **Otherwise spawn** `--resume SID --resume-session-at UUID --fork-session` (the `--resume-session-at` part only when A
   has a uuid). The new process has a fresh session id, so spawned branches still never share a transcript. Recorded:
-  `fixtures/claude/fork_at.ndjson`. The text the CLI prints when the uuid is not in the
+  `dev/fixtures/claude/fork_at.ndjson`. The text the CLI prints when the uuid is not in the
   session is `No message found with message.uuid of: <uuid>` (taken from the 2.1.332 binary's strings, NOT recorded;
-  `fixtures/claude/gone_uuid.ndjson` is `gone.ndjson` with that text). The resume-miss fallback (rerun with the history
+  `dev/fixtures/claude/gone_uuid.ndjson` is `gone.ndjson` with that text). The resume-miss fallback (rerun with the history
   as text) matches it and "No conversation found", for turns and btws (review-7 #1).
 - **Lifetime:** a turn that ended `done` parks its process in the pool under its node (the tip). At most
   `global/max_live_processes` idle processes (0-8, default 3; 0 = never keep one; the default is not backed by a measurement of memory use), least recently used killed first;
@@ -44,7 +44,7 @@ several nodes. No SPEC §4 decision changes.
   turn waits for that process (`live::Settling`, `Pool::take_wait`) and continues in it, so no second spawn. A Stop
   during the wait ends the turn at once, without touching the process (review-7 #3). (Earlier drafts spawned a fork;
   the code does not.)
-- **Unsolicited output while parked (recorded, `fixtures/claude/bg_idle.ndjson`, from `bg.ndjson`):** when a background
+- **Unsolicited output while parked (recorded, `dev/fixtures/claude/bg_idle.ndjson`, from `bg.ndjson`):** when a background
   shell ends, the CLI wakes by itself (task_notification, a new `init`, an `assistant`, a `result`): a paid turn nobody
   sent. A parked process that prints any of `assistant`, `result`, `control_request`, `system:init` or
   `system:task_notification` is killed at once (logged), so the next send spawns with `--resume-session-at`. Background

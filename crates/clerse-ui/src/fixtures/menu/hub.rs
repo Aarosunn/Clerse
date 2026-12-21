@@ -1,5 +1,5 @@
 //! The live Hub's sidebar (H2b) as fixtures: `hub::live::scene` over a fixed `Live`, driven
-//! through the real reducer, with the preview's data (artifact/menu.js: 13 canvases in six
+//! through the real reducer, with the preview's data (docs/artifact/menu.js: 13 canvases in six
 //! collections, 4 archived, 6 requests waiting).
 //!
 //! - `hub-sidebar`: labels, Recent current, every collection with its count.
@@ -579,7 +579,7 @@ fn data() -> Live {
     l
 }
 
-/// 30 days of seeded Claude-only cost data matching `artifact/menu.js` 566-583's Claude series
+/// 30 days of seeded Claude-only cost data matching `docs/artifact/menu.js` 566-583's Claude series
 /// and canvas/section/model breakdown, ending on 2025-12-03 (`NOW`).
 fn cost_fixture(l: &Live) -> CostReport {
     let mut seed: u64 = 7;

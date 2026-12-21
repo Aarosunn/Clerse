@@ -8,7 +8,7 @@ cargo build --release -p clerse-ui -p clerse-daemon
 target/release/clerse
 ```
 
-For each line: fine / wrong, and a screenshot if wrong. Compare with the page (`artifact/ux.html`) when unsure.
+For each line: fine / wrong, and a screenshot if wrong. Compare with the page (`docs/artifact/ux.html`) when unsure.
 
 ## 1. Zoom and camera (merged 02:45)
 - [ ] Two-finger pinch on bare canvas zooms about the pointer.

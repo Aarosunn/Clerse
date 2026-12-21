@@ -1,6 +1,6 @@
-//! Deterministic scenes for the performance harness (`scripts/perf.sh`).
+//! Deterministic scenes for the performance harness (`dev/scripts/perf.sh`).
 //!
-//! Each scene is self-contained and pure so `scripts/perf.sh` can drive it through
+//! Each scene is self-contained and pure so `dev/scripts/perf.sh` can drive it through
 //! `--fixture <name>` and input events without depending on internal layout numbers.
 
 use super::*;
@@ -256,7 +256,7 @@ fn perf_tiles_20() -> Scene {
     sc
 }
 
-/// Clean canvas with a chat window positioned at a known centered rect so `scripts/perf.sh`
+/// Clean canvas with a chat window positioned at a known centered rect so `dev/scripts/perf.sh`
 /// can grab its head and drag it smoothly across the canvas for 5 seconds.
 fn perf_drag() -> Scene {
     let chat_rect = r(480.0, 140.0, 520.0, 620.0);

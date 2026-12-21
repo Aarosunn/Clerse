@@ -1,4 +1,4 @@
-//! Settings > Cost daily bar chart painter and pure layout geometry (artifact/menu.js 596-646,
+//! Settings > Cost daily bar chart painter and pure layout geometry (docs/artifact/menu.js 596-646,
 //! menu.css 460-485; Claude-only).
 
 use crate::tokens::*;

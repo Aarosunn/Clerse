@@ -1,5 +1,5 @@
 //! Image View tab (`.tv-img` checkerboard + `.tv-bar` metadata bar and Replace button,
-//! `artifact/index.html:748-753`).
+//! `docs/artifact/index.html:748-753`).
 
 use std::rc::Rc;
 

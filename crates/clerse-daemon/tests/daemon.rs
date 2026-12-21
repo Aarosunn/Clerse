@@ -32,7 +32,7 @@ impl Env {
     async fn new(fixture: &str) -> Env {
         let dir = tempfile::tempdir().unwrap();
         let path = format!(
-            "{}/../../fixtures/claude/{fixture}.ndjson",
+            "{}/../../dev/fixtures/claude/{fixture}.ndjson",
             env!("CARGO_MANIFEST_DIR")
         );
         Env::build(dir, &path, "").await
@@ -42,7 +42,7 @@ impl Env {
     async fn with_context(fixture: &str, context: &str) -> Env {
         let dir = tempfile::tempdir().unwrap();
         let path = format!(
-            "{}/../../fixtures/claude/{fixture}.ndjson",
+            "{}/../../dev/fixtures/claude/{fixture}.ndjson",
             env!("CARGO_MANIFEST_DIR")
         );
         Env::build(dir, &path, &format!("FAKE_CLAUDE_CONTEXT='{context}'")).await
@@ -53,7 +53,7 @@ impl Env {
         let dir = tempfile::tempdir().unwrap();
         let path = |f: &str| {
             format!(
-                "{}/../../fixtures/claude/{f}.ndjson",
+                "{}/../../dev/fixtures/claude/{f}.ndjson",
                 env!("CARGO_MANIFEST_DIR")
             )
         };
@@ -67,7 +67,7 @@ impl Env {
         let dir = tempfile::tempdir().unwrap();
         let path = |f: &str| {
             format!(
-                "{}/../../fixtures/claude/{f}.ndjson",
+                "{}/../../dev/fixtures/claude/{f}.ndjson",
                 env!("CARGO_MANIFEST_DIR")
             )
         };
@@ -90,7 +90,7 @@ impl Env {
         std::fs::create_dir(dir.path().join("data")).unwrap();
         seed(dir.path());
         let path = format!(
-            "{}/../../fixtures/claude/{fixture}.ndjson",
+            "{}/../../dev/fixtures/claude/{fixture}.ndjson",
             env!("CARGO_MANIFEST_DIR")
         );
         Env::build(dir, &path, "").await
@@ -1655,7 +1655,7 @@ async fn the_global_model_can_be_cleared_with_null_or_an_empty_string() {
 /// Real recording: a `get_context_usage` `control_response` sent after a turn's `result`.
 const CONTEXT_SAMPLE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../fixtures/claude/context_usage.json"
+    "/../../dev/fixtures/claude/context_usage.json"
 );
 
 #[tokio::test]
@@ -3543,7 +3543,7 @@ async fn an_aside_runs_on_the_model_and_effort_the_chat_was_sent_with() {
 async fn an_aside_whose_session_is_gone_is_rerun_once_with_the_history_as_text() {
     // The CLI's transcript cache is disposable; a btw falls back like a turn does.
     let gone = format!(
-        "{}/../../fixtures/claude/gone.ndjson",
+        "{}/../../dev/fixtures/claude/gone.ndjson",
         env!("CARGO_MANIFEST_DIR")
     );
     let env = Env::with_aside(
@@ -3578,7 +3578,7 @@ async fn an_aside_whose_session_is_gone_is_rerun_once_with_the_history_as_text()
 async fn an_aside_whose_message_uuid_is_gone_is_rerun_once_with_the_history_as_text() {
     // Review-7 #1 (gone_uuid.ndjson is not a recording, see the turn test). Review-5 #5: the CLI's transcript cache is disposable; a btw falls back like a turn does.
     let gone = format!(
-        "{}/../../fixtures/claude/gone_uuid.ndjson",
+        "{}/../../dev/fixtures/claude/gone_uuid.ndjson",
         env!("CARGO_MANIFEST_DIR")
     );
     let env = Env::with_aside(
@@ -3845,7 +3845,7 @@ async fn a_daemon_shutdown_mid_btw_keeps_its_streamed_text() {
     ];
     std::fs::write(&aside, lines.join("\n")).unwrap();
     let main = format!(
-        "{}/../../fixtures/claude/allow.ndjson",
+        "{}/../../dev/fixtures/claude/allow.ndjson",
         env!("CARGO_MANIFEST_DIR")
     );
     let extra = format!(
@@ -4426,7 +4426,7 @@ async fn a_parked_process_that_starts_a_turn_on_its_own_is_killed_and_not_reused
     // Review-7 #2, recorded trigger (`bg_idle.ndjson`, from `bg.ndjson`): a background shell ends
     // while the process is parked, and the CLI starts an unsolicited turn (init, assistant, result).
     let idle = format!(
-        "{}/../../fixtures/claude/bg_idle.ndjson",
+        "{}/../../dev/fixtures/claude/bg_idle.ndjson",
         env!("CARGO_MANIFEST_DIR")
     );
     let env = Env::with_aside(
@@ -4911,7 +4911,7 @@ async fn a_btw_branch_whose_session_is_gone_replays_the_question_and_answer_as_t
         "allow",
         "aside_A",
         &format!(
-            "FAKE_CLAUDE_RESUMED_FIXTURE='{}/../../fixtures/claude/gone.ndjson'",
+            "FAKE_CLAUDE_RESUMED_FIXTURE='{}/../../dev/fixtures/claude/gone.ndjson'",
             env!("CARGO_MANIFEST_DIR")
         ),
     )
@@ -6194,7 +6194,7 @@ async fn chat_commands_are_captured_from_init_and_survive_reconnect_and_restart(
     assert_eq!(restarted, cmds);
 }
 
-/// C24a: replaying `fixtures/claude/subagent.ndjson` emits `subagent_updated` events, exposes
+/// C24a: replaying `dev/fixtures/claude/subagent.ndjson` emits `subagent_updated` events, exposes
 /// the tracked agent via `subagent.list` (reconnect-safe), keeps all 6 subagent tool calls out
 /// of top-level `node.content.tools`, and keeps the subagent's own TaskCreate/TaskUpdate steps
 /// on the subagent without polluting the main chat's `plan.get`.
@@ -6951,7 +6951,7 @@ async fn auto_bypass_and_plan_control_requests_bridge_with_turn_mode() {
 }
 
 /// C23d Invariant 5: Plan mode records the model the CLI actually answered with (`message.model`
-/// / `modelUsage`), NOT the requested alias or `system:init`'s model (`fixtures/claude/mode_plan.ndjson`
+/// / `modelUsage`), NOT the requested alias or `system:init`'s model (`dev/fixtures/claude/mode_plan.ndjson`
 /// requested `--model haiku` and init echoed `claude-haiku-5-5`, while the CLI answered on
 /// `claude-sonnet-5-5`).
 #[tokio::test]
@@ -6987,7 +6987,7 @@ async fn plan_mode_records_actual_reply_model_from_fixture() {
     assert_eq!(asst.content.text, "OK");
 }
 
-/// Replay `fixtures/claude/mode_auto.ndjson` through `chat.set_mode("auto")`: CLI runs tools
+/// Replay `dev/fixtures/claude/mode_auto.ndjson` through `chat.set_mode("auto")`: CLI runs tools
 /// without prompting, records them on the assistant node, and keeps the actual answering model.
 #[tokio::test]
 async fn auto_mode_fixture_replays_cleanly_without_prompting() {

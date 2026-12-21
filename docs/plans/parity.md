@@ -1,6 +1,6 @@
 # Parity: UX page vs Rust app (2026-12-19, reading only)
 
-What it is: every behaviour of `artifact/ux.html` (+ `ux-menu.js`, `ux-menu.css`) as one testable row, with its state in the app. The `app` column was brought up to date on 2026-12-19, after overnight run 3, from the batch reports, commits, tests and code reading; `done` rests on the batch that built the row and its passing tests, not on a fresh check of each row. Page px/ms values were not re-measured and no screenshots were compared for that update. The `app anchor` and `proof` columns are from the first reading and can be stale.
+What it is: every behaviour of `docs/artifact/ux.html` (+ `ux-menu.js`, `ux-menu.css`) as one testable row, with its state in the app. The `app` column was brought up to date on 2026-12-19, after overnight run 3, from the batch reports, commits, tests and code reading; `done` rests on the batch that built the row and its passing tests, not on a fresh check of each row. Page px/ms values were not re-measured and no screenshots were compared for that update. The `app anchor` and `proof` columns are from the first reading and can be stale.
 
 **Lanes:** P protocol+daemon · C canvas · M chat window · V Views · S Settings, Hub, sidebar, menus, popups.
 **app:** `done` = code plus a named test exist (found by grep and module docs; the page's px/ms values were NOT re-measured) · `part` = some of it · `missing` · `differs` = app does something else · `part?` = could not verify, the unknown is stated.

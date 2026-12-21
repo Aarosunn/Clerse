@@ -2,7 +2,7 @@
 Date: 2026-12-08 · Status: accepted (owner ruling, C21d)
 
 ## Context
-Users want `/clear` to start a fresh Claude session inside the same chat or branch window without losing visibility of earlier messages in the canvas history. Batch B4 recorded a real CLI 2.1.339 capture of sending a literal `/clear` message in `-p` stream-json mode (`fixtures/claude/session_clear.ndjson`, `fixtures/claude/README.md` §(c)): the CLI performs an in-process `conversation_reset`, emits a new `system:init` with a new `session_id`, resets `total_cost_usd` to `0`, and leaves the old `<S1>.jsonl` transcript file on disk alongside the new `<S2>.jsonl`.
+Users want `/clear` to start a fresh Claude session inside the same chat or branch window without losing visibility of earlier messages in the canvas history. Batch B4 recorded a real CLI 2.1.339 capture of sending a literal `/clear` message in `-p` stream-json mode (`dev/fixtures/claude/session_clear.ndjson`, `dev/fixtures/claude/README.md` §(c)): the CLI performs an in-process `conversation_reset`, emits a new `system:init` with a new `session_id`, resets `total_cost_usd` to `0`, and leaves the old `<S1>.jsonl` transcript file on disk alongside the new `<S2>.jsonl`.
 
 The owner ruled (2026-12-08) that Clerse must NOT send a literal `/clear` to the CLI; instead the daemon manages the clear boundary directly via process eviction, a per-window `session_epoch`, and a retention-gated transcript sweep.
 
@@ -38,7 +38,7 @@ Epoch scoping across DAG operations:
 ### 3. 7-day retention window and deletion safety rules
 The daemon sweeps `replaced_sessions` once at startup (`start()`) and hourly thereafter (`SWEEP_INTERVAL = 3600s`).
 - **Root:** `CLERSE_TRANSCRIPTS_DIR` environment override; default is Claude Code's own projects directory (`<home>/.claude/projects`, resolved via `directories::BaseDirs`, never a hard-coded separator). `CLERSE_TRANSCRIPTS_DIR` is scrubbed from child `claude` processes by the existing `CLERSE_*` prefix rule.
-- **Project `cwd` key:** every character not in ASCII alphanumeric (`[A-Za-z0-9]`) is replaced with `'-'`. Verified against real CLI 2.1.339 fixtures (`fixtures/claude/session_clear.ndjson`, `session_fresh.ndjson`: `"/tmp/clerse-fixture-proj"` → `"-tmp-clerse-fixture-proj"`).
+- **Project `cwd` key:** every character not in ASCII alphanumeric (`[A-Za-z0-9]`) is replaced with `'-'`. Verified against real CLI 2.1.339 fixtures (`dev/fixtures/claude/session_clear.ndjson`, `session_fresh.ndjson`: `"/tmp/clerse-fixture-proj"` → `"-tmp-clerse-fixture-proj"`).
 - **Strict deletion gate** (ALL must hold before `remove_file`; anything else is logged to stderr and kept):
   1. `session_id` parses as a 128-bit canonical lowercase hyphenated RFC 4122 UUID, re-formats identically to `session_id`, and the file name is strictly `<uuid>.jsonl` (no globbing, no path separators).
   2. `cwd_key` is a single normal path component (`Component::Normal`, rejecting empty, `.`, `..`, `/`, `\`).

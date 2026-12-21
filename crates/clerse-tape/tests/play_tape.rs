@@ -1,4 +1,4 @@
-//! Play `fixtures/tapes/stream-allow.ndjson` and watch a scripted client's view of a turn.
+//! Play `dev/fixtures/tapes/stream-allow.ndjson` and watch a scripted client's view of a turn.
 
 use clerse_tape::{Tape, serve};
 use serde_json::{Value, json};
@@ -18,7 +18,7 @@ fn read(r: &mut BufReader<UnixStream>) -> Value {
 fn deltas_then_result() {
     let tape = Tape::load(
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../fixtures/tapes/stream-allow.ndjson"),
+            .join("../../dev/fixtures/tapes/stream-allow.ndjson"),
     )
     .unwrap();
     let path = std::env::temp_dir().join(format!("clerse-tape-it-{}.sock", std::process::id()));

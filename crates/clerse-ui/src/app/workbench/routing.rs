@@ -463,7 +463,7 @@ impl Workbench {
     }
 
     /// Ctrl or meta + wheel (a touchpad pinch has its own event, [`Self::pinch_zoom`]): zoom about the
-    /// pointer (`artifact/ux.html`: the playground's wheel listener, `zoom * exp(-deltaY * 0.003)`).
+    /// pointer (`docs/artifact/ux.html`: the playground's wheel listener, `zoom * exp(-deltaY * 0.003)`).
     /// Runs in the capture phase from the canvas layer, so it zooms over a chat or a View as
     /// over bare canvas, and their bodies do not scroll. False when it did nothing (not on the
     /// canvas, no modifier), so the event goes on.

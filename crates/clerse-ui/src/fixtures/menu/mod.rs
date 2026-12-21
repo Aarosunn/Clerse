@@ -1,4 +1,4 @@
-//! menu-1 and misc-7 as data, transcribed from design/menu/*.png and design/misc/*.png
+//! menu-1 and misc-7 as data, transcribed from the menu-* and misc-* mockups
 //! (menu-2, menu-3, misc-5 and canvas-3 mockups removed 2026-12-07; in git history). The H1 port
 //! batch took out what menu.js does not have: the misc-5 palette and menu-4 Organize fixtures,
 //! and menu-1's Suggested cards, filter chips and details card; H6 took out misc-6's inbox (the

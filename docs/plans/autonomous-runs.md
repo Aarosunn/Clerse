@@ -23,10 +23,10 @@ Then nothing waits for review. Architecture guardrails and Hard rules in `CLAUDE
 | `bin/run-retry` | wraps a runner: waits out a usage limit and resumes |
 | `bin/cap-build cargo ...` | compile under an 8 GB cap with a slot limit (add `-j 8` yourself) |
 | `bin/cap-run` | run tests, the app or the daemon under a memory and time cap |
-| `bin/real-claude` | `CLERSE_CLAUDE_BIN` for real tests: claude2 through `scripts/claude-capped.sh` |
+| `bin/real-claude` | `CLERSE_CLAUDE_BIN` for real tests: claude2 through `dev/scripts/claude-capped.sh` |
 | `run3/gate <n> "<msg>"` | merge gate for lane n: merge main, build, test the crates in the diff, merge to main |
 | `run3/launch <name> <cmd...>` | start a job in its own systemd user unit (survives a headless turn) |
-| `scripts/run-watchdog.sh` | watchdog timer (below) |
+| `dev/scripts/run-watchdog.sh` | watchdog timer (below) |
 
 Runners never read credential files. Builders run in bypass mode with the runners' deny lists.
 
@@ -34,7 +34,7 @@ Runners never read credential files. Builders run in bypass mode with the runner
 - Builder: build plus the tests of the crates it touched. Nothing else.
 - Merge gate (script, no tokens): `cargo fmt --check`, build, tests of the crates in the diff. One commit per batch.
 - Full suite (nextest, doc tests, clippy `-D warnings`, fmt): once per phase end, in the background.
-- `scripts/e2e-fake.sh`: at a part's end and in every batch that changes a flow it drives; that batch updates it.
+- `dev/scripts/e2e-fake.sh`: at a part's end and in every batch that changes a flow it drives; that batch updates it.
 - Never weaken, skip or delete a test, lint or assertion. A test of behaviour the design changed is rewritten.
 - Failing batch: up to 3 root-cause attempts (third at high effort or Opus), then `git revert` it (never reset),
   log it in the state file and `docs/status/HUMAN.md`, mark dependents blocked, move on.
@@ -63,7 +63,7 @@ From a session where 15 minutes of edits took 3 hours because of test overhead.
 ## Safety
 - Every daemon or app launch uses a private `CLERSE_SOCKET` and `CLERSE_DATA_DIR` under `.runs/`; tests
   that touch transcripts set `CLERSE_TRANSCRIPTS_DIR` to a temp dir.
-- Real tier: every real `claude` goes through `scripts/claude-capped.sh` with a ledger row; sum
+- Real tier: every real `claude` goes through `dev/scripts/claude-capped.sh` with a ledger row; sum
   `docs/status/cost-ledger.csv` first and stop at the cap. A real Bypass turn only in a throwaway temp project with
   a harmless prompt. Never a real `/clear` that deletes files.
 - Never: `sudo`, `git push`, `git reset --hard`, `git clean`, force flags, `rm -rf`, work outside the repo, stopping
@@ -75,9 +75,9 @@ From a session where 15 minutes of edits took 3 hours because of test overhead.
 ## Reliability
 - Heartbeat: `touch .runs/run3/heartbeat` at every step. Long jobs write their pid to
   `.runs/logs/<name>.pid` so the watchdog knows work is alive.
-- Watchdog (`scripts/run-watchdog.sh`, every 5 minutes): reads the session's 5-hour usage, sets `near-limit` at 90%,
+- Watchdog (`dev/scripts/run-watchdog.sh`, every 5 minutes): reads the session's 5-hour usage, sets `near-limit` at 90%,
   resumes the session headless when the heartbeat is over 15 minutes old and no job is alive. Start:
-  `systemd-run --user --unit=run-watchdog --on-calendar='*:0/5' "$PWD/scripts/run-watchdog.sh"`. Stop the timer at
+  `systemd-run --user --unit=run-watchdog --on-calendar='*:0/5' "$PWD/dev/scripts/run-watchdog.sh"`. Stop the timer at
   the end (`systemctl --user stop run-watchdog.timer`).
 - Sleep inhibitor for the night: `systemd-run --user --unit=port-inhibit systemd-inhibit --what=idle:sleep sleep 14h`.
 
@@ -92,7 +92,7 @@ update the state file, touch the heartbeat, end the turn. The watchdog calls you
   session in bypass mode with the deny hook (`~/.claude/hooks/deny-in-bypass.sh`). On a denial: reach the goal a
   safer way or skip and log; never work around it.
 - The shared Playwright MCP browser is often locked by another session: take preview shots with a script
-  (`.runs/bin/preview-*.cjs`) against `python3 -m http.server` in `artifact/`.
+  (`.runs/bin/preview-*.cjs`) against `python3 -m http.server` in `docs/artifact/`.
 - After each builder ends, read its log and cut redundant checking from the next brief.
 - When an account hits its limit, move its next batch to another account; do not idle a lane.
 - Port from a row list, not from the whole design page: builders get rows.

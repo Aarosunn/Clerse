@@ -1,6 +1,6 @@
 //! Running one turn of `claude -p`: start/resend, the turn loop, attachments check.
 //!
-//! Wire format verified against claude 2.1.332; see `fixtures/claude/` and ADR 0001.
+//! Wire format verified against claude 2.1.332; see `dev/fixtures/claude/` and ADR 0001.
 
 use super::command::{command, warn_unlisted};
 use super::parser::{CliEvent, is_resume_miss, parse_line};
@@ -277,7 +277,7 @@ fn check_attachments<'a>(
 
 /// The `content` of the stdin user message. No attachments: the plain string, exactly as before.
 /// Otherwise blocks: images first, then one text block per text attachment, then the prompt.
-/// Verified against the real CLI: image blocks on stream-json stdin (`fixtures/claude/attach.ndjson`).
+/// Verified against the real CLI: image blocks on stream-json stdin (`dev/fixtures/claude/attach.ndjson`).
 fn user_content(prompt: &str, atts: &[AttachmentInput]) -> Value {
     if atts.is_empty() {
         return json!(prompt);

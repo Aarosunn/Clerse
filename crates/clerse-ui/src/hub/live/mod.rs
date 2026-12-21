@@ -27,7 +27,7 @@
 //! shows `running m:ss` from its streaming turn's start, a waiting one `waiting N s` to its
 //! nearest request deadline (waiting wins), both moving with `now_ms` (the view's 1 s tick).
 //!
-//! Waiting (H6, artifact/menu.js `makeWaiting`) is a sheet over the list ([`Layer::Waiting`]):
+//! Waiting (H6, docs/artifact/menu.js `makeWaiting`) is a sheet over the list ([`Layer::Waiting`]):
 //! every pending request in one list, soonest deadline first, the selected one open in place
 //! with its countdown, the whole request, and its buttons ([`waiting`]). A decision is held
 //! for its undo window ([`Held`]) and said on the sheet's own line. Gone with it: misc-6's

@@ -3,7 +3,7 @@ Date: 2026-12-19 · Status: accepted (overnight run 3, P2/P3/P6/V1/V26) ·
 Supersedes: the tabbed-View storage part of ADR 0011 (SQLite ownership and soft delete stay)
 
 ## Context
-ADR 0011 stored each View as a floating window holding an ordered array of tabs (`tabs_json`), with clients managing tab strips, tab dragging, tear-off, and merging. The UX page (`artifact/ux.html`) instead models each View as a single card holding one item (a diff, file, output, note, image, progress card, or checklist) that tiles inside its chat's Views window (or stands loose on the canvas).
+ADR 0011 stored each View as a floating window holding an ordered array of tabs (`tabs_json`), with clients managing tab strips, tab dragging, tear-off, and merging. The UX page (`docs/artifact/ux.html`) instead models each View as a single card holding one item (a diff, file, output, note, image, progress card, or checklist) that tiles inside its chat's Views window (or stands loose on the canvas).
 
 ## Decision
 - **One View = one item (`View.item: ViewItem`).** The `tabs` array is replaced by a single `item` field on `View`, plus `ViewKind::List` for user checklists and an optional `place: Option<ViewPlace>` (`{x, y, w, h}`) for loose Views outside their chat's Views window (`None` = tiled inside its chat's Views window).

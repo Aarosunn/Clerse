@@ -909,7 +909,7 @@ fn cost_page(l: &Live, st: &MenuState) -> (String, Cost) {
     (sh.subtitle, *c)
 }
 
-/// H7d: formatting helpers (`cents`, `money`, `ctok`) match `artifact/menu.js` 585-587, with
+/// H7d: formatting helpers (`cents`, `money`, `ctok`) match `docs/artifact/menu.js` 585-587, with
 /// sub-dollar headline precision so small real spend does not read `$0`.
 #[test]
 fn cost_formatting_matches_artifact_and_small_real_spend() {

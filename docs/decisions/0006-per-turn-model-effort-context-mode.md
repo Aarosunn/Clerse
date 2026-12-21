@@ -30,7 +30,7 @@ No SPEC §4 decision changes.
   (children fork the session), so a snapshot is never invalidated. `context.usage` normalises it into `ContextUsage`
   on every read, so the normaliser can improve without re-recording. Upgrade path: a table, if pruning is ever needed.
 - Calls made on the plan's owner questions: `summary` precision is enough; an idle process lingering up to 3 s is
-  acceptable; settings-table storage now. The run-6 recording (`fixtures/claude/context_usage.json`)
+  acceptable; settings-table storage now. The run-6 recording (`dev/fixtures/claude/context_usage.json`)
   settled the CLI side: `-p` answers after `result`, the envelope and inner field names are as parsed, `messages` is
   the row id. Not settled: that the recorded request used `detail: "summary"`, and non-empty `mcpTools`/`agents` rows.
 - If the CLI never answers: `context.usage` returns `null` and the UI keeps its header-only meter.
@@ -50,7 +50,7 @@ No SPEC §4 decision changes.
   owner to reword the CLAUDE.md hard rule; not built. The pill's old "auto" label is "ask".
 - Calls made on the plan's owner questions: drop `bypass` yes; the thread's pill does NOT reset itself after a plan is
   approved (the UI keeps what the user chose; it resends it); rename "auto" to "ask" yes.
-- **Recorded (run 6, `fixtures/claude/plan.ndjson`), and it differs from the plan's expectation** (review-4 #1):
+- **Recorded (run 6, `dev/fixtures/claude/plan.ndjson`), and it differs from the plan's expectation** (review-4 #1):
   (1) is false in one respect: in plan mode the CLI ran `Write` to `~/.claude/plans/plan-<name>.md` with
   `permission_decision: {decision: "accept", source: "config"}` and NO `can_use_tool`, so a file outside the project is
   written without passing the bridge (a `Write` on the node with no `permission`, which PROTOCOL.md defines as "the

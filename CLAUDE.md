@@ -3,18 +3,17 @@
 Clerse is a keyboard-driven canvas for Claude Code: a local Rust daemon owns a branchable conversation DAG in SQLite and drives the official `claude -p` CLI; a GPUI client draws it. Spec: `docs/spec/SPEC.md` (read only the section a task needs). Active v0.1.0 spec: `docs/spec/V010-SPEC.md` (its "2026-12-07 tour decisions" section wins). Contract: `docs/spec/PROTOCOL.md`. Decisions/deviations: `docs/decisions/`. Status: `docs/status/PROGRESS.md`. Blocked-on-human list: `docs/status/HUMAN.md`. Replaced specs and finished plans: `docs/archive/`.
 
 ## Layout
-- `artifact/` — the published HTML prototype "Clerse Artifact" (every screen); the design source the Rust app is ported from. `before.html`, `before-menu.css`, `before-menu.js` are a frozen snapshot: never edit.
-- `design/` — the mockups `clerse-theme/src/tokens.rs` sampled colours from, and provider icons. Design rules (accent, type, avoid): `clerse-theme/src/lib.rs` doc.
+- `docs/artifact/` — the published HTML prototype "Clerse Artifact" (every screen); the design source the Rust app is ported from. `before.html`, `before-menu.css`, `before-menu.js` are a frozen snapshot: never edit.
 - `docs/status/live-progress.md` — active side-chat queue log. Move, never delete.
 - `crates/clerse-protocol` — records, messages, events, socket/data paths + `preorder` (`records.rs`, `messages.rs`, `events.rs`, `paths.rs`; `lib.rs` re-exports). No I/O.
 - `crates/clerse-daemon` — by core area: `data/store` (SQLite), `control/permissions`, `execution/pool`, `comm/socket`, `drivers/claude/{command,parser,turn}` (driver + stream-json parser), `features/{btw,chat,clear,collections,commands,context,files,mode,plan,subagents,usage,views}`. Bins: `clerse-daemon`, `clerse-fake-claude` (replay CLI for tests/dev).
 - `crates/clerse-ui` — GPUI client, bin `clerse`. Feature folders: `app` (+ `workbench` core), `canvas`, `chat`, `views`, `btw`, `popups`, `hub` (`model`, `live`, `view`, `picker`), `fixtures`, `state`, `derive`, `markdown`, `viewer`. Pure state/keymap logic separate from rendering so it is unit-testable.
 - `crates/clerse-tape` — record/replay of the daemon socket (dev tool + lib; replay is a fake daemon, so the UI still only talks the protocol).
-- `crates/clerse-theme` — UI tokens, bundled Geist fonts, components, shape painters (gpui).
+- `crates/clerse-theme` — UI tokens, bundled Geist fonts, components, shape painters (gpui). Design rules (accent, type, avoid): `clerse-theme/src/lib.rs` doc.
 - `vendor/gpui` — gpui 0.2.2 with our patches (list and reasons: its `CLERSE.md`), used through `[patch.crates-io]`.
-- `fixtures/claude/` — sanitized real `claude` stream-json captures (2.1.332–2.1.339; what each is and how it was recorded: its `README.md`). Never hand-edit; re-record (recorder + sanitizer in `crates/clerse-daemon/tests/real/`).
-- `fixtures/tapes/` — recorded daemon socket sessions for `clerse-tape` (its `README.md`). Never hand-edit; re-record.
-- `scripts/` — each header says how to run it. Free: `e2e-fake.sh`, `shot.sh`, `measure.sh`, `perf.sh`, `observe.sh`, `ux-check.js` (checks `artifact/ux.html`), `live-rows.sh` (+ `live-rows.d/`) and `live-break.sh` (fake by default; `--real` spends quota). Real quota: `smoke-real.sh`, `live-e2e-real.sh`, `real-run3.py`, `real-cost.py`; all go through `claude-capped.sh`. `run-watchdog.sh`: overnight-run watchdog. `lib/`: shared helpers.
+- `dev/fixtures/claude/` — sanitized real `claude` stream-json captures (2.1.332–2.1.339; what each is and how it was recorded: its `README.md`). Never hand-edit; re-record (recorder + sanitizer in `crates/clerse-daemon/tests/real/`).
+- `dev/fixtures/tapes/` — recorded daemon socket sessions for `clerse-tape` (its `README.md`). Never hand-edit; re-record.
+- `dev/scripts/` — each header says how to run it. Free: `e2e-fake.sh`, `shot.sh`, `measure.sh`, `perf.sh`, `observe.sh`, `ux-check.js` (checks `docs/artifact/ux.html`), `live-rows.sh` (+ `live-rows.d/`) and `live-break.sh` (fake by default; `--real` spends quota). Real quota: `smoke-real.sh`, `live-e2e-real.sh`, `real-run3.py`, `real-cost.py`; all go through `claude-capped.sh`. `run-watchdog.sh`: overnight-run watchdog. `lib/`: shared helpers.
 - `packaging/` — Arch package: `PKGBUILD`, desktop entry, install notes, icon.
 
 ## How to work with me
@@ -34,6 +33,7 @@ I'm building this to get productive with AI while understanding everything we bu
 - Dev without quota: `CLERSE_CLAUDE_BIN=target/debug/clerse-fake-claude cargo run -p clerse-daemon`
 - Poke the socket: `socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/clerse/clerse.sock` then `{"id":1,"method":"project.list","params":{}}`
 - Env overrides: `CLERSE_SOCKET`, `CLERSE_DATA_DIR`, `CLERSE_CLAUDE_BIN`, `CLERSE_TRANSCRIPTS_DIR`.
+- Shortcuts: the root `justfile` names these (`just` lists them): `just check` (the four checks), `test`, `build`, `run`, `daemon`, `fake`, `e2e`, `shot`, `measure`, `perf`, `observe`, `rows`; `smoke-real` and `e2e-real` spend real quota (Hard rules apply).
 
 ## Architecture guardrails (reasoning: SPEC §2, §5)
 - The daemon never depends on a UI crate. The UI reaches the daemon only through the socket protocol — no in-process shortcuts.
@@ -49,9 +49,9 @@ I'm building this to get productive with AI while understanding everything we bu
 - Every tool approval goes through the permission bridge. The only exceptions are permission modes the user picks for a chat in the UI: Auto (the CLI's own classifier approves safe actions) and Bypass (`--permission-mode bypassPermissions`, no prompts). Never pass those modes, `--dangerously-skip-permissions`, or auto-allow tools otherwise.
 - Do not change a decision in SPEC §4 without writing an ADR in `docs/decisions/` and saying so.
 - Real `claude` usage is allowed (owner, 2026-12-07), capped at $50 total. Two test tiers:
-  - Free tier, on every commit: unit + proptest on pure state, `clerse-fake-claude` fixture replay, tape-driven UI, `scripts/e2e-fake.sh` headless screenshots.
-  - Real tier, opt-in per batch: `#[ignore]` + `CLERSE_REAL=1`, `scripts/smoke-real.sh`. Haiku by default. Each real test logs `total_cost_usd` to a ledger; stop at $50. Real runs also record new fixtures.
-  - Ledger: `docs/status/cost-ledger.csv`. Real tests: the `crates/clerse-daemon/tests/real/` target (`run.rs`: gate, $50 check, reserve row, spend from kept stdout; `client.rs`: `run_daemon`); every real `claude` runs through `scripts/claude-capped.sh` (per-process `--max-budget-usd`, process limit). `scripts/smoke-real.sh` follows the same rules.
+  - Free tier, on every commit: unit + proptest on pure state, `clerse-fake-claude` fixture replay, tape-driven UI, `dev/scripts/e2e-fake.sh` headless screenshots.
+  - Real tier, opt-in per batch: `#[ignore]` + `CLERSE_REAL=1`, `dev/scripts/smoke-real.sh`. Haiku by default. Each real test logs `total_cost_usd` to a ledger; stop at $50. Real runs also record new fixtures.
+  - Ledger: `docs/status/cost-ledger.csv`. Real tests: the `crates/clerse-daemon/tests/real/` target (`run.rs`: gate, $50 check, reserve row, spend from kept stdout; `client.rs`: `run_daemon`); every real `claude` runs through `dev/scripts/claude-capped.sh` (per-process `--max-budget-usd`, process limit). `dev/scripts/smoke-real.sh` follows the same rules.
 
 ## When to loop vs. stay hands-on (reasoning: SPEC §12)
 - Loop on your own until the check passes for mechanical work: lint/clippy fixes, fixture tests, boilerplate, compile-driven migrations. Show me the final diff, not each attempt.

@@ -25,7 +25,7 @@ which tools exist, every approval still goes through the permission bridge; it n
   Events with a `parent_tool_use_id` (a subagent's tasks) are skipped. Each branch has its own plan.
 - A btw's `TaskUpdate` becomes a tick overlay on the main chat's plan and a short note on the chat's next turn (the
   removed `plan_ticks` / `PLAN_HINT` logic, rewritten for the new tool shape; `docs/archive/plans/backend-attach-btw.md`).
-- Fixtures first: `fixtures/claude/plan.ndjson` is re-recorded with the list; whether `TaskUpdate` runs under the
+- Fixtures first: `dev/fixtures/claude/plan.ndjson` is re-recorded with the list; whether `TaskUpdate` runs under the
   btw's `--permission-prompts none` is recorded too (if it is denied, the btw tick is dropped and logged in HUMAN.md).
 
 ## Costs and risks
@@ -34,7 +34,7 @@ which tools exist, every approval still goes through the permission bridge; it n
   next turn.
 - If a user's own settings deny a listed tool, their settings still win (the list never grants permission).
 
-## As built (phase 2a, 2026-11-30; recordings `fixtures/claude/plan_tasks.ndjson`, `btw_tasks`, `btw_fork_notasks`)
+## As built (phase 2a, 2026-11-30; recordings `dev/fixtures/claude/plan_tasks.ndjson`, `btw_tasks`, `btw_fork_notasks`)
 - List (`claude.rs` `TOOLS`): `Task,Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,WebSearch,WebFetch,Skill,ToolSearch,
   Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList`. `WebFetch` is kept although CLI 2.1.333 does not expose it
   (harmless). `ToolSearch` must stay: the Task tools are deferred and loaded through it. Task tools never ask for
@@ -53,7 +53,7 @@ which tools exist, every approval still goes through the permission bridge; it n
 
 ## Amendment (run 7 P2 review fix, 2026-11-30)
 - Added `AskUserQuestion` and `ExitPlanMode`: without them Claude cannot ask the user a question card
-  (`fixtures/claude/ask.ndjson`) and a plan-mode turn can never send its plan approval. Both still go through the
+  (`dev/fixtures/claude/ask.ndjson`) and a plan-mode turn can never send its plan approval. Both still go through the
   permission bridge (`permissions.rs` `is_interactive`: asked every time, never "allow always"). In a btw they are
   refused like any other prompt (`--permission-prompts none`). Not yet verified against the real CLI's `system:init`.
 - Also left out on purpose: `EnterPlanMode` (plan mode is the user's per-turn choice, ADR 0006, not Claude's),

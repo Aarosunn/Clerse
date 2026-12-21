@@ -9,8 +9,8 @@ ADR 0006 restricted `PermissionMode` to `ask` and `plan` per turn so nothing cou
 ### 1. Four closed permission modes
 `PermissionMode` is a closed enum (`crates/clerse-protocol/src/records.rs`):
 - `ask` (default) → `--permission-mode manual`: asks through Clerse's permission bridge for every tool the user's own Claude allow rules do not cover.
-- `auto` → `--permission-mode auto`: Claude's own classifier approves safe actions without hitting the bridge; unsafe actions still ask through the bridge (recorded: `fixtures/claude/mode_auto.ndjson`).
-- `plan` → `--permission-mode plan`: read-only planning; no project tools run, though recorded (`fixtures/claude/plan.ndjson`) the CLI writes its own plan file under `~/.claude/plans/` without asking. A remembered "allow always" rule is not applied in a plan turn, and answering `allow_always` allows once without persisting a rule.
+- `auto` → `--permission-mode auto`: Claude's own classifier approves safe actions without hitting the bridge; unsafe actions still ask through the bridge (recorded: `dev/fixtures/claude/mode_auto.ndjson`).
+- `plan` → `--permission-mode plan`: read-only planning; no project tools run, though recorded (`dev/fixtures/claude/plan.ndjson`) the CLI writes its own plan file under `~/.claude/plans/` without asking. A remembered "allow always" rule is not applied in a plan turn, and answering `allow_always` allows once without persisting a rule.
 - `bypass` → `--permission-mode bypassPermissions`: the CLI skips permission prompts.
 
 Any other string (`bypassPermissions`, `acceptEdits`, `dontAsk`, `manual`, etc.) fails to parse on the wire. No client string ever reaches `--permission-mode`.
@@ -41,7 +41,7 @@ Branches made before these marks existed (before 123fb26) are marked by migratio
 2. **Banned flags never emitted:** `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`, `acceptEdits`, and `dontAsk` never appear in any command built by the daemon (`command`, `aside_command`, `describe_command`).
 3. **User-pick-only activation:** `auto` and `bypassPermissions` reach the CLI solely from a mode stored for that window via `chat.set_mode` — never from a default, global setting, `settings.set`, environment variable, `TurnOptions`, or inherited value.
 4. **Fork isolation:** every branch, fork, retry/edit sibling, and btw-branch starts in `ask`.
-5. **Actual reply model recorded in Plan mode:** the assistant node stores the model the CLI actually answered with (`stream_event:message_start` / top-level `assistant.message.model`, falling back to `result.model_usage_since_last_result` / `modelUsage`, ignoring `"<synthetic>"` from local commands like `/model`), rather than the requested alias or `system:init`'s model (B4 finding: `fixtures/claude/mode_plan.ndjson` requested `--model haiku` and `init` echoed `claude-haiku-5-5`, while the CLI answered on `claude-sonnet-5-5`).
+5. **Actual reply model recorded in Plan mode:** the assistant node stores the model the CLI actually answered with (`stream_event:message_start` / top-level `assistant.message.model`, falling back to `result.model_usage_since_last_result` / `modelUsage`, ignoring `"<synthetic>"` from local commands like `/model`), rather than the requested alias or `system:init`'s model (B4 finding: `dev/fixtures/claude/mode_plan.ndjson` requested `--model haiku` and `init` echoed `claude-haiku-5-5`, while the CLI answered on `claude-sonnet-5-5`).
 6. **Bridge stays active under Auto / Bypass:** any `control_request` (`can_use_tool`) the CLI still sends under `Auto` or `Bypass` goes through `control/permissions.rs` exactly as in `Ask` and is never auto-answered by the daemon.
 
 ### 5. Turn mode on `PermissionRequest` (plan-turn flag)

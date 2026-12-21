@@ -2,7 +2,7 @@
 
 Strike what you do not want. Nothing was removed. `{}` is a value filled in. Paths are under `crates/`.
 
-Method: UI string literals in my screens' code, minus those found anywhere in `artifact/ux*`, then
+Method: UI string literals in my screens' code, minus those found anywhere in `docs/artifact/ux*`, then
 filtered by hand. A text the page shows somewhere else is NOT listed. Chat rows (`chat/**`) are not covered.
 
 ## Hub (Recent, sidebar, Waiting sheet)

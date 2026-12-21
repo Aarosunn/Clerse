@@ -608,7 +608,7 @@ pub enum PermissionMode {
     /// still ask through the bridge (CLI `auto`). Only reaches the CLI from an explicit user pick
     /// for that window (`chat.set_mode`).
     Auto,
-    /// The CLI plans (CLI `plan`). Recorded (`fixtures/claude/plan.ndjson`): it runs no project
+    /// The CLI plans (CLI `plan`). Recorded (`dev/fixtures/claude/plan.ndjson`): it runs no project
     /// tools, but writes its own plan file under `~/.claude/plans/` without any permission
     /// request (no card, no `permission` on that tool row), and the plan comes back as reply
     /// text, not as an `ExitPlanMode` request.
@@ -1097,7 +1097,7 @@ pub enum SubagentStatus {
 
 /// One subagent spawned during a chat turn (`subagent.list`, `subagent_updated`).
 /// Claude reports the subagent's model (`message.model` / `tool_use_result.resolvedModel`),
-/// never its effort level (verified on CLI 2.1.339, `fixtures/claude/subagent.ndjson`).
+/// never its effort level (verified on CLI 2.1.339, `dev/fixtures/claude/subagent.ndjson`).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Subagent {
     /// The parent turn's `Agent` `tool_use_id` (unique per spawn).

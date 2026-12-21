@@ -242,7 +242,7 @@ fn the_builtin_lists_are_the_recorded_marks() {
 /// for one that is already clean). Run:
 /// `CLERSE_SANITIZE=1 cargo test -p clerse-daemon --test real sanitize_committed_fixtures -- --ignored`
 #[test]
-#[ignore = "tool: rewrites fixtures/claude/ in place, needs CLERSE_SANITIZE=1"]
+#[ignore = "tool: rewrites dev/fixtures/claude/ in place, needs CLERSE_SANITIZE=1"]
 fn sanitize_committed_fixtures() {
     if std::env::var("CLERSE_SANITIZE").as_deref() != Ok("1") {
         eprintln!("skipped sanitize_committed_fixtures: set CLERSE_SANITIZE=1 to run it");
