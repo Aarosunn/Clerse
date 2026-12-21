@@ -113,6 +113,21 @@
 .play .mk-agents .mrow[aria-checked="true"] .mk-ag { color: var(--cream); }
 .play .mk-agents .chk { margin-left: auto; }
 
+/* ---------- work for another chat ---------- */
+.play .blinks path.mk-give { stroke: #8c4a3e; }
+.play .blinks path.mk-give:is([data-way="there"], [data-way="back"]) { stroke: #d7754f; stroke-dasharray: 5 5; animation: vMarch 1s linear infinite; }
+.play .blinks path.mk-give[data-way="there"] { animation-direction: reverse; }
+.play .mk-gave .mk-ag { margin: 0; }
+.play .mk-from { display: block; margin-bottom: 2px; color: #aca69f; font: 12px/18px var(--ui); }
+.play .cwin .mk-file { align-self: flex-start; display: inline-flex; align-items: center; gap: 10px; margin: -3px -6px; padding: 3px 6px; border-radius: 7px; font: 12px var(--mono); }
+.play .cwin .mk-file:is(:hover, :focus-visible) { background: rgba(0, 0, 0, .25); }
+.play .mk-votes { display: flex; flex-direction: column; gap: 5px; }
+.play .mk-vote { display: grid; grid-template-columns: 17px 54px 88px 1fr; align-items: baseline; font: 13px/19px var(--ui); color: #c9bbb5; }
+.play .mk-vote b { color: #e9ddd8; font-weight: 600; }
+.play .mk-vote .mk-pill { align-self: center; line-height: 19px; }
+.play .mk-vote .mk-ag { align-self: center; margin: 0; color: #aca69f; }
+.play .mk-judge :is(.tperm-keys, .tperm-reply)[hidden] { display: none; }
+
 /* ---------- workflow ---------- */
 .play .mk-run { position: absolute; z-index: 1; padding: 12px 14px 14px; animation: tdFade .3s ease-out; font-family: var(--ui); }
 .play .mk-edge { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
@@ -163,4 +178,4 @@
 .play .mk-new { animation: tdFade .3s ease-out; }
 .play .mk-none { color: #908983; font: 12.5px/25px var(--mono); }
 .play.focus-stage .mk-run { filter: opacity(.18); pointer-events: none; }
-@media (prefers-reduced-motion: reduce) { .play :is(.mk-run, .mk-new, .mk-mine, .mk-flash, .mk-title i, .mk-check i), .play .mk-pill::before { animation: none !important; } .play .mk-drop { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .play :is(.mk-run, .mk-new, .mk-mine, .mk-flash, .mk-title i, .mk-check i), .play .mk-pill::before, .play .blinks path.mk-give { animation: none !important; } .play .mk-drop { transition: none; } }
