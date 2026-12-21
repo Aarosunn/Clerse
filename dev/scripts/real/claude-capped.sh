@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The real tier's `claude` (crates/clerse-daemon/tests/real/run.rs, dev/scripts/smoke-real.sh). A run's
-# daemon spawns a one-line wrapper that runs this with bash; it then
+# The real tier's `claude`. A run's wrapper (written by crates/clerse-daemon/tests/real/run.rs or
+# dev/scripts/lib/realrun.py) is one line that runs this with bash; the daemon spawns it, and this then
 # - claims process number n (1..max) by creating <run-dir>/claude-<n>.ndjson (noclobber, O_EXCL), so
 #   parallel spawns never share a number and a run can never start more than <max> processes;
 # - execs the official binary with --max-budget-usd <cap>, so the CLI stops a process that overspends;

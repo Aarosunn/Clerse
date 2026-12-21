@@ -15,10 +15,12 @@
 # folds, Hub, Settings); with row ids given only those run, each preparing what it needs.
 #
 # Rows without a step are recorded NOT-AUTOMATED with the reason from the table at the bottom, never skipped.
-# --real: the app's daemon runs the real claude (haiku, second account, capped); rows that reach a model
-# reply accept any text, and the real spend is appended to docs/status/cost-ledger.csv. Fake (default): the
-# deny fixture replays on every turn (a Write card, then "denied" text), so a turn waits on the card.
-# Env: LIVE_REAL_MAX (processes allowed in --real, 100).
+# --real: the app's daemon runs the real claude (haiku, capped); rows that reach a model reply accept any
+# text. It spends quota, so it needs CLERSE_REAL=1 and runs under dev/scripts/lib/realrun.py (ledger lock,
+# $50 check, the spend recorded in docs/status/cost-ledger.csv at exit; `just rows` refuses --real).
+# Fake (default): the deny fixture replays on every turn (a Write card, then "denied" text), so a turn
+# waits on the card.
+# Env: LIVE_REAL_MAX (processes allowed in --real, $0.50 each, default 80).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 out=${1:?usage: rows.sh <out-dir> [--real] [row-id ...]}
@@ -29,9 +31,9 @@ for a in "$@"; do
   if [ "$a" = --real ]; then real=--real; else ids+=("$a"); fi
 done
 export LIVE_NO_MOTION=1 # deterministic shots; break.sh runs with motion on
-export LIVE_LEDGER_LABEL="rows"
 # shellcheck source=lib/live.sh
 source "$root/dev/scripts/lib/live.sh"
+[ -z "$real" ] || live_real_guard test/rows.sh "${LIVE_REAL_MAX:-80}" "$out" bash "$0" "$out" "$@"
 for f in "$(dirname "$0")"/rows.d/*.sh; do [ -r "$f" ] && . "$f"; done
 live_init "$out" $real || exit 1
 mkdir -p "$live_out/rows"

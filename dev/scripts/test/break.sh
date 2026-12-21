@@ -19,13 +19,16 @@
 # <out>/break.csv: case,round,status,detail,shot. <out>/summary.md, <out>/soak.md, <out>/samples.csv.
 # Fake claude (default): the deny fixture replays (a Write card per turn) for card cases, a 800-chunk
 # stream fixture for streaming cases, a text-only one for the 400-message thread. --real: the real claude
-# (haiku, second account, capped) answers short prompts; cases that need a card or a 400-turn thread run on
+# (haiku, capped) answers short prompts; cases that need a card or a 400-turn thread run on
 # the fake for that case only (the daemon restarts with it), never on the real one.
-# Env: LIVE_REAL_MAX (processes allowed in --real, 150).
+# --real spends quota: it needs CLERSE_REAL=1 and runs under dev/scripts/lib/realrun.py (ledger lock, $50
+# check, the spend recorded in docs/status/cost-ledger.csv at exit), one session at a time (no --jobs).
+# Env: LIVE_REAL_MAX (processes allowed in --real, $0.50 each, default 80).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 out=${1:?usage: break.sh <out-dir> [--real] [minutes]}
 shift
+orig_args=("$@")
 real=
 minutes=60
 jobs=1
@@ -44,6 +47,10 @@ quick_cases="fast_typing odd_keys send_while_running stop_midstream drag_esc dra
 # --cases=a,b,c (or LIVE_CASES="a b c") runs just those cases once (proof runs); LIVE_QUICK sets the repeated ones.
 [ -z "${LIVE_CASES:-}" ] || all_cases=$LIVE_CASES
 [ -z "${LIVE_QUICK:-}" ] || quick_cases=$LIVE_QUICK
+if [ -n "$real" ] && [ "$jobs" -gt 1 ]; then
+  echo "break.sh: --real runs one session at a time (real runs share one ledger lock); drop --jobs" >&2
+  exit 2
+fi
 if [ "$jobs" -gt 1 ]; then
   read -ra cases <<<"$all_cases"
   mkdir -p "$out"
@@ -71,10 +78,9 @@ if [ "$jobs" -gt 1 ]; then
   echo "$(grep -c ',PASS,' "$out/break.csv") PASS, $(grep -c ',FAIL,' "$out/break.csv") FAIL: $out/break.csv"
   exit 0
 fi
-export LIVE_LEDGER_LABEL="live-break"
-export LIVE_REAL_MAX=${LIVE_REAL_MAX:-150}
 # shellcheck source=lib/live.sh
 source "$root/dev/scripts/lib/live.sh"
+[ -z "$real" ] || live_real_guard test/break.sh "${LIVE_REAL_MAX:-80}" "$out" bash "$0" "$out" "${orig_args[@]}"
 live_init "$out" $real || exit 1
 mkdir -p "$live_out/break"
 printf 'case,round,status,detail,shot\n' >"$live_out/break.csv"

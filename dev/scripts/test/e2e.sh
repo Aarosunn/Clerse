@@ -29,8 +29,9 @@
 # check exits 1 with a message. Prints the screenshot paths.
 # Usage: dev/scripts/test/e2e.sh [out-dir]   (runs `cargo build` first, under an 8 GB compile cap)
 # Env: E2E_SCALE (1), FAKE_CLAUDE_DELAY_MS (40).
-# E2E_REAL=1 (set by dev/scripts/real/e2e.sh, with E2E_CLAUDE_BIN = the capped real claude): the same flow
-# with the real claude. Steps that rest on the fake's fixed reply are adapted: the prompts say which tools to
+# E2E_REAL=1 (set by dev/scripts/real/e2e.sh, which runs this under dev/scripts/lib/realrun.py: CLERSE_REAL=1, ledger
+# lock and $50 check, capped claude; run directly it refuses): the same flow with the real claude (haiku).
+# Steps that rest on the fake's fixed reply are adapted: the prompts say which tools to
 # use (Write, so a card appears; the task tools, so a plan is made), each real turn is waited out, titles
 # derived from those longer prompts are replaced by the fake run's (the pointer spots depend on them), /plan
 # is typed whole, the fake's argv log check becomes a new-session-id check, and the stages whose pointer spots
@@ -58,8 +59,13 @@ mkdir -p "$work/project" "$work/data" "$work/transcripts"
 export CLERSE_SOCKET=$work/clerse.sock CLERSE_DATA_DIR=$work/data
 # `/clear` and the transcript sweep act under this root, never the owner's Claude projects.
 export CLERSE_TRANSCRIPTS_DIR=$work/transcripts
-export CLERSE_CLAUDE_BIN=${E2E_CLAUDE_BIN:-$bin_dir/clerse-fake-claude}
 real=${E2E_REAL:-}
+if [ -n "$real" ]; then
+  [ -n "${CLERSE_REAL_CLAUDE_BIN:-}" ] || { echo "e2e.sh: E2E_REAL=1 spends quota; run dev/scripts/real/e2e.sh (it holds the ledger and the cap)" >&2; exit 1; }
+  export CLERSE_CLAUDE_BIN=$CLERSE_REAL_CLAUDE_BIN
+else
+  export CLERSE_CLAUDE_BIN=$bin_dir/clerse-fake-claude
+fi
 skipped() { echo "$*" >>"$out/skipped.txt"; echo "e2e.sh: skipped with the real claude: $*" >&2; }
 [ -z "$real" ] || : >"$out/skipped.txt"
 p_hello=hello p_second=second p_plan=plan p_third=third p_fourth=fourth
@@ -80,7 +86,7 @@ export FAKE_CLAUDE_LOG=$work/fake.log
 # failed); with every driver loaded, as before that default, they are clean. Override with CLERSE_GPU.
 export CLERSE_GPU=${CLERSE_GPU:-any}
 
-# Defined before start_daemon, which sets the model through it for the real claude.
+# Defined before start_daemon, which checks claude_bin and sets the model through it for the real claude.
 q() {
   printf '{"id":1,"method":"%s","params":%s}\n' "$1" "$2" |
     socat -t2 - "UNIX-CONNECT:$CLERSE_SOCKET" | jq -c 'select(.id == 1) | .result' | head -1
@@ -95,7 +101,11 @@ start_daemon() {
   daemon_pid=$!
   for _ in $(seq 50); do [ -S "$CLERSE_SOCKET" ] && break; sleep 0.1; done
   [ -S "$CLERSE_SOCKET" ] || { echo "e2e.sh: daemon did not start" >&2; cat "$work/daemon.log" >&2; exit 1; }
-  [ -z "$real" ] || q settings.set '{"scope":"global","key":"model","value":"haiku"}' >/dev/null
+  [ -z "$real" ] && return 0
+  # A global/claude_bin setting would run claude without the wrapper's cap.
+  [ "$(q settings.get '{"scope":"global","key":"claude_bin"}')" = null ] ||
+    { echo "e2e.sh: global/claude_bin is set: it would run claude without the run's cap" >&2; exit 1; }
+  q settings.set "{\"scope\":\"global\",\"key\":\"model\",\"value\":\"${CLERSE_REAL_MODEL:-haiku}\"}" >/dev/null
 }
 
 sway_pid=
@@ -196,6 +206,9 @@ keys y                                            # allow once
 until_ok 10 pending_is 0 || fail "request still pending after y"
 [ -n "$real" ] || [ "$(allows)" = 1 ] || fail "claude did not receive an allow (allows: $(allows))"
 real_idle
+# Real claude: the allowed Write really ran (smoke-real.sh used to check this).
+[ -z "$real" ] || [ "$(tr -d '\n ' <"$work/project/note.txt" 2>/dev/null)" = hello ] ||
+  fail "real claude: note.txt was not written by the allowed Write: $(ls "$work/project")"
 sleep 2
 shot allowed                                      # card gone, turn done; the replayed deny.ndjson still reads "denied"
 # The mode pill in the chat's head (C23u, ADR 0013): clicks cycle ask -> auto -> plan -> bypass and the
@@ -271,10 +284,17 @@ until_ok 5 mode_is "$chat0" ask || fail "fork isolation: the chat did not come b
 none_saved() { q canvas.get '{"project_id":1}' | jq -e '(.sections // []) | length == 0' >/dev/null; }
 none_saved || fail "branch placement: a new branch saved a section before any arrangement; layout: $(q canvas.get '{"project_id":1}')"
 sleep 1
-[ "$(q events.subscribe '{"project_id":1}' | jq length)" = 0 ] || keys y
-until_ok 10 pending_is 0 || fail "second request still pending after y"
+# Fake: y allows. Real claude: n denies in the real window (smoke-real.sh used to check this): the request
+# is answered, the turn ends (done or error, never stuck) and the denied Write wrote nothing.
+answer=y
+[ -z "$real" ] || answer=n
+[ "$(q events.subscribe '{"project_id":1}' | jq length)" = 0 ] || keys "$answer"
+until_ok 10 pending_is 0 || fail "second request still pending after $answer"
 [ -n "$real" ] || [ "$(allows)" = 2 ] || fail "claude did not receive the second allow (allows: $(allows))"
 real_idle
+[ -z "$real" ] || [ ! -e "$work/project/second.txt" ] || fail "real claude: second.txt exists, the denied Write ran"
+[ -z "$real" ] || nodes_ok '[.[] | select(.role == "assistant" and (.status == "done" or .status == "error"))] | length == 2' ||
+  fail "real claude: the denied turn did not end; nodes: $(nodes)"
 retitle "$branch0" second
 sleep 2
 shot forked                                       # the chat and its branch: two tiles of one section

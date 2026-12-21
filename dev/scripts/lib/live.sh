@@ -1,5 +1,5 @@
 # Shared session helpers for the functional passes of the real window (dev/scripts/test/rows.sh,
-# dev/scripts/test/break.sh, dev/scripts/real/e2e.sh). Sourced (bash), not run.
+# dev/scripts/test/break.sh, and, through test/e2e.sh, dev/scripts/real/e2e.sh). Sourced (bash), not run.
 #
 #   source "$root/dev/scripts/lib/live.sh"
 #   live_init <out-dir> [--real]      # paths, env, private work dir; nothing started yet
@@ -8,11 +8,14 @@
 #   live_stop                         # stops what live_start started, by pid; writes soak.md
 #
 # One session = one private sway, one daemon, one app, one sampler, one work dir, one output dir; each has
-# its own CLERSE_SOCKET / CLERSE_DATA_DIR, so any number of sessions run at the same time.
+# its own CLERSE_SOCKET / CLERSE_DATA_DIR, so any number of fake sessions run at the same time.
 # Fake claude (default): clerse-fake-claude beside the binaries, FAKE_CLAUDE_* from the caller's env.
-# --real: CLERSE_CLAUDE_BIN is <out>/real-claude, a copy of .runs/bin/real-claude (same
-# claude-capped.sh, same second account, same $0.50 per-process cap) whose run dir is <out>/claude, so this
-# session's spend is exactly the sum of <out>/claude/claude-*.ndjson; the default model is haiku.
+# --real: the session spends quota, so the script must be running under the guard (dev/scripts/lib/realrun.py:
+# CLERSE_REAL=1, ledger lock and $50 check, the ledger row at exit): call `live_real_guard` first, which
+# re-runs the script under it. CLERSE_CLAUDE_BIN is then the guard's capped wrapper (<out>/claude/claude: $0.50
+# per process, at most LIVE_REAL_MAX processes, default 80), so the session's spend is the sum of
+# <out>/claude/claude-*.ndjson; the default model is CLERSE_REAL_MODEL (haiku). Every daemon start checks that
+# no global/claude_bin setting bypasses the wrapper.
 # Binaries: ${CARGO_TARGET_DIR:-<repo>/target}/${LIVE_PROFILE:-debug} (build first; this never builds). LIVE_PROFILE=release
 # runs an optimised build (cargo build --release -p clerse-ui -p clerse-daemon), to tell debug-build cost from product cost.
 # Under cap-run (which passes only CARGO_*/CLERSE_*/... through) set it after `env`: cap-run <n> <s> env LIVE_PROFILE=release ...
@@ -27,6 +30,17 @@ source "$live_root/dev/scripts/lib/drive.sh"
 
 live_out= live_work= live_real= live_bin= live_sampler_pid= live_sway_pid= live_daemon_pid= live_ui_pid=
 live_started_at=
+
+# live_real_guard <test> <max-processes> <out-dir> <command...>: with --real, once, before live_init: runs
+# <command> (the calling script, `bash "$0" ...`) under dev/scripts/lib/realrun.py with the run dir <out-dir>/claude;
+# this call does not return then. Inside the guard it does nothing. <test> is the ledger row's name.
+live_real_guard() {
+  [ -z "${CLERSE_REAL_RUN_DIR:-}" ] || return 0
+  local test=$1 max=$2 out
+  out=$(realpath -m "$3")
+  shift 3
+  exec python3 "$live_root/dev/scripts/lib/realrun.py" run --test "$test" --cap 0.50 --max "$max" --dir "$out/claude" -- "$@"
+}
 
 # live_init <out-dir> [--real]
 live_init() {
@@ -46,18 +60,9 @@ live_init() {
   export CLERSE_TRANSCRIPTS_DIR=$live_work/transcripts
   export CLERSE_TASKS_DIR=$live_work/tasks
   if [ -n "$live_real" ]; then
-    mkdir -p "$live_out/claude" || return
-    local real_max=${LIVE_REAL_MAX:-100}
-    cat >"$live_out/real-claude" <<WRAP
-#!/usr/bin/env bash
-# Copy of .runs/bin/real-claude with this session's own run dir (so its spend is its own).
-set -euo pipefail
-exec bash $live_root/dev/scripts/real/claude-capped.sh \\
-  ${LIVE_REAL_CLAUDE:-/home/aaron/Dev/Projects/Clerse/.runs/bin/c2-claude} 0.50 $real_max \\
-  $live_out/claude "\$@"
-WRAP
-    chmod +x "$live_out/real-claude"
-    export CLERSE_CLAUDE_BIN=$live_out/real-claude
+    [ -n "${CLERSE_REAL_CLAUDE_BIN:-}" ] && [ "${CLERSE_REAL_RUN_DIR:-}" = "$live_out/claude" ] ||
+      { echo "live: --real runs under the guard (live_real_guard), with its run dir <out>/claude" >&2; return 1; }
+    export CLERSE_CLAUDE_BIN=$CLERSE_REAL_CLAUDE_BIN
   else
     export CLERSE_CLAUDE_BIN=$live_bin/clerse-fake-claude
     export FAKE_CLAUDE_DELAY_MS=${FAKE_CLAUDE_DELAY_MS:-40}
@@ -78,7 +83,11 @@ live_start_daemon() {
   local i
   for i in $(seq 100); do [ -S "$CLERSE_SOCKET" ] && break; sleep 0.1; done
   [ -S "$CLERSE_SOCKET" ] || { echo "live: daemon did not start" >&2; cat "$live_work/daemon.log" >&2; return 1; }
-  [ -z "$live_real" ] || q settings.set '{"scope":"global","key":"model","value":"haiku"}' >/dev/null
+  [ -z "$live_real" ] && return 0
+  # A global/claude_bin setting would run claude without the wrapper's cap.
+  [ "$(q settings.get '{"scope":"global","key":"claude_bin"}')" = null ] ||
+    { echo "live: global/claude_bin is set: it would run claude without the run's cap" >&2; live_stop_daemon term; return 1; }
+  q settings.set "{\"scope\":\"global\",\"key\":\"model\",\"value\":\"${CLERSE_REAL_MODEL:-haiku}\"}" >/dev/null
 }
 
 # live_stop_daemon: SIGKILL (a crash) or, with "term", an orderly stop. Clears daemon.pid first so the
@@ -170,7 +179,6 @@ live_stop() {
   mkdir -p "$live_out/logs"
   cp "$live_work"/*.log "$live_out/logs/" 2>/dev/null || true
   live_soak
-  [ -z "$live_real" ] || live_ledger "${LIVE_LEDGER_LABEL:-live pass}"
   # the work dir is scratch (sockets, data): removed with the session
   rm -rf "$live_work"
   live_work=
@@ -341,41 +349,4 @@ live_soak() {
     if [ -s "$live_out/stuck.log" ]; then echo "- stuck turns:"; sed 's/^/  - /' "$live_out/stuck.log"; else echo "- stuck turns: none"; fi
     if [ -s "$live_out/leftover.txt" ]; then echo "- leftover claude processes after the session (stopped by pid):"; sed 's/^/  - /' "$live_out/leftover.txt"; else echo "- leftover claude processes after the session: none"; fi
   } >"$f"
-}
-
-# live_ledger <label>: appends the session's real spend to docs/status/cost-ledger.csv (date,test,model,usd),
-# summed from <out>/claude/claude-*.ndjson the way dev/scripts/real/checks.py does (the last `result`'s
-# total_cost_usd per process; a process that never settled is charged its $0.50 cap).
-live_ledger() {
-  local ledger=$live_root/docs/status/cost-ledger.csv usd
-  usd=$(python3 - "$live_out/claude" <<'PY'
-import glob, json, sys
-CAP = 0.50
-total = 0.0
-for p in sorted(glob.glob(sys.argv[1] + "/claude-*.ndjson")):
-    last, settled, banked, seen = None, False, 0.0, False
-    for line in open(p, errors="replace"):
-        try:
-            m = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(m, dict):
-            continue
-        seen = True
-        t = m.get("type")
-        if t == "result" and isinstance(m.get("total_cost_usd"), (int, float)):
-            last, settled = float(m["total_cost_usd"]), True
-        elif t == "conversation_reset":
-            banked += last or 0.0
-            last = None
-        elif (t in ("stream_event", "assistant", "user") and m.get("parent_tool_use_id") is None) or (t == "system" and m.get("subtype") == "init"):
-            settled = False
-    if not seen:
-        continue
-    total += banked + (last if settled and last is not None else max(CAP, last or 0.0))
-print(f"{total:.6f}")
-PY
-  ) || return 0
-  printf '%s,%s,haiku,%s\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$1 (${LIVE_REAL_ACCOUNT:-claude2}, run dir $(basename "$live_out"))" "$usd" >>"$ledger"
-  echo "live: real spend $usd USD appended to $ledger" >&2
 }
