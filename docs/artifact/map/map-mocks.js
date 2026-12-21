@@ -542,6 +542,119 @@
     return S;
   };
 
+  /* ---------- 5. other agents: a new chat picks its agent where the model is picked ---------- */
+  const AGENTS = {
+    claude: { name: "Claude", models: ["Fable 5.2", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5"], first: 1, efforts: ["Low", "Medium", "High", "Extra high", "Max"] },
+    codex: { name: "Codex", models: ["GPT-5.6 Sol", "GPT-5.6 Terra"], first: 0, efforts: ["Low", "Medium", "High", "Extra high"] },
+    gemini: { name: "Gemini", models: ["Gemini 4 Hydrogen"], first: 0, efforts: ["Low", "High"] },
+  };
+  const CHECK = '<svg class="chk" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.6l3.2 3.1L13 4.6"/></svg>';
+  const MORE = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5l4.5 4.5L6 12.5"/></svg>';
+  const LATE = "tests/late_answer.rs";
+  const NEWTEST = { kind: "new", hunks: [{ o: 0, n: 1, lines: ["+#[tokio::test]", "+async fn a_late_answer_is_ignored() {", "+    let bridge = Bridge::with_timeout(secs(5));", "+    let id = bridge.ask(\"cargo test\").await;", "+    advance(secs(6)).await;", "+    assert_eq!(bridge.answer(id, Allow), Err(Gone));", "+}"] }] };
+  const agents = (win, first) => {
+    const doc = win.document, D = win.__demo, CHS = win.__chats, S = {}, all = new Map(), ids = Object.keys(AGENTS), gen = D.dk("gen"), hooks = D.dk("makeHooks");
+    const blank = C => C.el.classList.contains("empty");
+
+    const add = C => {
+      const K = C.dk("({ isShut, dMsgs, dInput, send, closePops, SCRIPTS, EDITS, runScript, runCmd, runOneEdit, sayLine })"), q = s => C.el.querySelector(s), off = new win.AbortController(), on = { signal: off.signal };
+      const pop = K.pop = q("#pop-model"), model = q("#demo-model-name"), effort = q("#demo-effort");
+      K.C = C; K.turn = null; all.set(C, K); K.EDITS[LATE] = NEWTEST;
+      const A = () => AGENTS[K.id], name = () => A().name;
+      const dress = id => { K.id = id; C.el.dataset.mk = id; K.dInput.setAttribute("aria-label", "Message to " + name()); };
+      K.choose = id => {
+        if (id === K.id) return;
+        dress(id); model.textContent = A().models[A().first]; if (!A().efforts.includes(effort.textContent)) effort.textContent = "High";
+        if (!K.isShut(pop)) draw();
+      };
+
+      /* The page's picker with the agents as a first column, in a chat that has not begun. It is drawn here, as the page's own list is fixed.
+         at: the column (0 agents, 1 models and Effort, 2 levels) and the row in it */
+      let at = { col: 1, row: 0 };
+      const row = (col, i, text, on, more = "") => `<div class="mrow${at.col === col && at.row === i ? " on" : ""}${col === 1 && i === A().models.length && at.col === 2 ? " open" : ""}" data-mk-at="${col} ${i}" role="menuitem${more ? "" : "radio"}"${more ? "" : ` aria-checked="${on}"`}>${text}${on ? CHECK : ""}${more}</div>`;
+      const cols = () => [blank(C) ? ids.map(id => AGENTS[id].name) : [], [...A().models, "Effort"], A().efforts];
+      const draw = () => {
+        const [who, models, levels] = cols(), last = models.length - 1;
+        pop.innerHTML = (who.length ? `<div class="mcol mk-agents">${who.map((n, i) => row(0, i, `<i class="mk-ag" data-ag="${ids[i]}"></i>${n}`, ids[i] === K.id)).join("")}</div>` : "")
+          + `<div class="mcol mk-models">${models.slice(0, last).map((n, i) => row(1, i, n, n === model.textContent)).join("")}<hr>${row(1, last, "Effort", false, `<span class="val">${effort.textContent}${MORE}</span>`)}</div>`
+          + `<div class="mcol mlev${at.col === 2 || (at.col === 1 && at.row === last) ? " act" : ""}">${levels.map((n, i) => row(2, i, n, n === effort.textContent)).join("")}</div>`;
+        drawn.takeRecords();
+      };
+      const go = (col, i) => { if (at.col === col && at.row === i) return; at = { col, row: i }; draw(); };
+      const now = col => (col === 0 ? ids.indexOf(K.id) : col === 1 ? A().models.indexOf(model.textContent) : A().efforts.indexOf(effort.textContent));
+      const take = (col, i) => {
+        const was = model.textContent + effort.textContent;
+        if (col === 0) { at = { col, row: i }; K.choose(ids[i]); return; }
+        if (col === 1 && i === A().models.length) { go(2, now(2)); return; }
+        (col === 1 ? model : effort).textContent = cols()[col][i]; K.closePops();
+        if (!blank(C) && was !== model.textContent + effort.textContent) q("#demo-cue").hidden = false;   /* as the page does: the next message reads the chat again */
+      };
+      const drawn = new win.MutationObserver(() => { at = { col: 1, row: now(1) }; draw(); });   /* the page has just opened its own list */
+      drawn.observe(pop, { childList: true });
+      const spot = ev => ev.target.closest("[data-mk-at]")?.dataset.mkAt.split(" ").map(Number);
+      pop.addEventListener("pointermove", ev => { const s = spot(ev); if (s) go(...s); }, on);
+      pop.addEventListener("click", ev => { const s = spot(ev); if (s) take(...s); }, on);
+      K.key = key => {   /* j k h l, Enter, Esc as in the page; true: used */
+        const d = { ArrowDown: 1, j: 1, ArrowUp: -1, k: -1 }[key], n = cols()[at.col].length;
+        if (d) { const i = (at.row + d + n) % n; if (at.col === 0) take(0, i); else go(at.col, i); }
+        else if (key === "Enter" && at.col) take(at.col, at.row);
+        else if (["ArrowRight", "l", "Enter"].includes(key)) { if (at.col === 0) go(1, now(1)); else if (at.col === 1 && at.row === n - 1) go(2, now(2)); }
+        else if (["ArrowLeft", "h"].includes(key) || (key === "Escape" && at.col === 2)) { if (at.col === 2) go(1, A().models.length); else if (at.col === 1 && blank(C)) go(0, now(0)); }
+        else if (key === "Escape") K.closePops();
+        else return false;
+        return true;
+      };
+      K.row = (col, i) => pop.querySelector(`[data-mk-at="${col} ${i}"]`);
+
+      /* the page's card and its answers, in this agent's name */
+      const seen = new win.MutationObserver(list => list.forEach(m => m.addedNodes.forEach(n => {
+        if (n.nodeType !== 1) return;
+        if (n.matches(".tperm") && K.id !== "claude") {
+          const w = doc.createTreeWalker(n, 4); let t; while ((t = w.nextNode())) t.data = t.data.replace("Claude", name());
+          const ta = n.querySelector("textarea"); if (ta) { ta.placeholder = `Tell ${name()} why`; ta.setAttribute("aria-label", "Reply to " + name()); }
+        }
+        if (n.matches(".bubble") && n.parentNode === K.dMsgs) { K.SCRIPTS.mock = K.turn || (() => anything(K, name())); K.turn = null; K.runScript("mock"); }
+      })));
+      seen.observe(K.dMsgs, { childList: true, subtree: true });
+      K.off = () => { off.abort(); drawn.disconnect(); seen.disconnect(); delete K.SCRIPTS.mock; delete K.EDITS[LATE]; delete C.el.dataset.mk; K.closePops(); pop.replaceChildren(); };
+      dress("claude");
+      return K;
+    };
+    /* what a visitor's own message gets */
+    const anything = async (K, name) => {
+      await K.sayLine(`${name} would answer here. In this mockup it only asks to run a command.`);
+      const said = await K.runCmd({ cmd: "cargo test", ask: true, secs: 1.2, ok: true, meta: "6 passed", out: ["running 6 tests", "test result: ok. 6 passed; 0 failed"] });
+      await K.sayLine(said === "ok" ? "It ran, and all 6 tests pass." : "Then it does not run.");
+    };
+
+    const keys = ev => {   /* before the page's own keys, which know only its own list */
+      const K = all.get(CHS.cur); if (!K || K.isShut(K.pop) || ev.ctrlKey || ev.metaKey || !K.key(ev.key)) return;
+      ev.preventDefault(); ev.stopImmediatePropagation();
+    };
+    win.addEventListener("keydown", keys, true);
+
+    add(first); const hook = C => { if (!all.has(C)) add(C); };
+    hooks.push(hook);
+    /* a chat gets this size and stands right of the last one */
+    S.beside = (C, last) => {
+      const A = last.sect; Object.assign(C.box, { w: A.w - 28, h: A.h - 50 }); C.place(); C.tidy(true);
+      Object.assign(C.sect, { w: A.w, h: A.h, fx: 1 }); C.tidy(true);
+      C.shift(A.x + A.w + 62 - C.sect.x, A.y - C.sect.y); C.fitSection();
+      return all.get(C);
+    };
+    S.fit = (...list) => { const b = list.map(C => C.bbox()); fit(D, { L: Math.min(...b.map(r => r.L)), T: Math.min(...b.map(r => r.T)), R: Math.max(...b.map(r => r.R)), B: Math.max(...b.map(r => r.B)) }); };
+    undo.push(() => {
+      win.removeEventListener("keydown", keys, true); hooks.splice(hooks.indexOf(hook), 1); all.forEach(K => K.off());
+      if (D.dk("gen") !== gen) return;   /* the page has started over: these chats are gone already */
+      if (CHS.closed.includes(first)) D.dk("reopenChat")(first);
+      CHS.select(first);
+      [CHS.list, CHS.closed].forEach(list => { for (const C of [...list]) if (C !== first) { list.splice(list.indexOf(C), 1); C.destroy(); } });
+      D.dk("syncOff")(); D.dk("play").toggleAttribute("data-multi", false);
+      win.dispatchEvent(new win.Event("clerse:asks"));
+    });
+    return S;
+  };
+
   /* ---------- the scenes ---------- */
   const scenes = {
     "cv-terminal": { title: "A terminal beside the chat", async play(x) {
@@ -581,6 +694,37 @@
       await x.until(() => V.state(1) === "bad"); await x.wait(600);
       await x.click(V.send, 600);
       await x.type(K.dInput, "Why did it crash?"); await x.wait(500);
+    } },
+    "ag-codex": { title: "Start a chat with Codex", async play(x) {
+      const { C: A } = await x.chat({ w: 490, h: 680 }), S = agents(x.win, A), CHS = x.win.__chats;
+      /* a Gemini chat is there already, and at work */
+      const G = S.beside(x.D.newChat(), A); G.choose("gemini");
+      G.turn = async () => {
+        await G.sayLine("It names the setting, but not its limits. I'll check what the built docs say.");
+        await G.runCmd({ cmd: "rg -n timeout docs", secs: 9, ok: true, meta: "4 hits", out: ["docs/settings.md:12: timeout: how long a request waits"] });
+        const said = await G.runCmd({ cmd: "cargo doc", ask: true, secs: 1.6, ok: true, meta: "built", out: ["Generated target/doc/clerse/index.html"] });
+        await G.sayLine(said === "ok" ? "They have the same gap. One line fixes both: 5 seconds to one day." : "Then I go by the README alone: one line, 5 seconds to one day.");
+      };
+      G.send("Does the README explain the timeout?");
+      x.doc.activeElement.blur(); S.fit(A, G.C); await x.wait(900);
+
+      await x.click(x.doc.querySelector("#rl-new"), 450);
+      const chat = x.doc.querySelector('.pb-menu [data-k="chat"]'); await x.point(chat); chat.click();
+      const N = S.beside(CHS.cur, G.C); S.fit(G.C, N.C); await x.wait(700);
+      await x.click(N.C.el.querySelector("#demo-model"), 500);
+      await x.click(N.row(0, 1), 700);
+      await x.click(N.row(1, 0), 350);
+      N.turn = async () => {
+        await N.sayLine("I'll put it in a file of its own, then run the tests.");
+        await N.runOneEdit(LATE);
+        const said = await N.runCmd({ cmd: "cargo test", ask: true, secs: 1.8, ok: true, meta: "6 passed", out: ["running 6 tests", "test a_late_answer_is_ignored ... ok", "test result: ok. 6 passed; 0 failed"] });
+        await N.sayLine(said === "ok" ? "All 6 tests pass. A late answer is ignored." : "Then the test is written, but not run yet.");
+      };
+      await x.type(N.dInput, "Add a test for a late answer."); await x.wait(250);
+      await x.click(N.C.el.querySelector("#demo-send"), 700);
+      S.fit(A, G.C, N.C);
+      await x.until(() => [G, N].every(K => K.dMsgs.querySelector(".tperm"))); await x.wait(400);
+      await x.point(N.dMsgs.querySelector('.tperm [data-k="y"]')); await x.wait(300);   /* the answer is the visitor's */
     } },
     "ag-flows": { title: "Run a recipe", async play(x) {
       const K = await x.chat({ w: 1028, h: 360 }), W = workflow(x.win, K);

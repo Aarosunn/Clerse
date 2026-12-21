@@ -93,6 +93,26 @@
 .play .mk-log2 .mk-ran { color: var(--text); }
 .play .mk-log2 .mk-ran:not(:first-child) { margin-top: 8px; }
 
+/* ---------- other agents ---------- */
+/* the page draws only the selected chat's tab as a tile's tab; here chats stand side by side, so all of them get it */
+.play .cwin.insec[data-mk] .cwin-head { position: absolute; left: 0; right: 0; bottom: 100%; height: 26px; min-height: 0; padding: 0; background: none; border: 0; display: flex; align-items: flex-end; justify-content: space-between; pointer-events: none; }
+.play .cwin.insec[data-mk] .ctab { display: inline-flex; flex: 1 1 auto; min-width: 0; max-width: none; height: 26px; padding: 0 44px 0 14px; gap: 0; font-size: 13px; font-weight: 700; letter-spacing: -.005em; }
+.play .cwin.insec[data-mk] .ctab > :is(b, span) { display: none !important; }
+.play .cwin.insec[data-mk] .ctab:not([data-name])::after, .play #win.insec[data-mk] .ctab:not([data-name])::after { content: "Claude"; position: relative; }
+.play .cwin.insec[data-mk="codex"] .ctab:not([data-name])::after, .play #win.insec[data-mk="codex"] .ctab:not([data-name])::after { content: "Codex"; }
+.play .cwin.insec[data-mk="gemini"] .ctab:not([data-name])::after, .play #win.insec[data-mk="gemini"] .ctab:not([data-name])::after { content: "Gemini"; }
+/* an agent's shape: circle, square, triangle */
+.play .mk-ag, .play .cwin[data-mk] .ctab::before { content: ""; position: relative; z-index: 1; flex: none; width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; background: currentColor; }
+.play .mk-ag[data-ag="codex"], .play .cwin[data-mk="codex"] .ctab::before { border-radius: 1.5px; }
+.play .mk-ag[data-ag="gemini"], .play .cwin[data-mk="gemini"] .ctab::before { width: 10px; margin-right: 7px; border-radius: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.play .cwin[data-mk]:not(.insec) .ctab::before { margin-right: 0; }   /* that tab has a gap of its own */
+.play .mpick:has(.mk-agents) { transform: translateX(-141px); }   /* the models stay where they are without the agents */
+.play .mpick .mk-agents { box-sizing: border-box; width: 141px; min-width: 0; border-right: 1px solid #3a3836; }
+.play .mk-agents .mrow { justify-content: flex-start; gap: 0; }
+.play .mk-agents .mk-ag { color: #aca69f; }
+.play .mk-agents .mrow[aria-checked="true"] .mk-ag { color: var(--cream); }
+.play .mk-agents .chk { margin-left: auto; }
+
 /* ---------- workflow ---------- */
 .play .mk-run { position: absolute; z-index: 1; padding: 12px 14px 14px; animation: tdFade .3s ease-out; font-family: var(--ui); }
 .play .mk-edge { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
