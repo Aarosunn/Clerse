@@ -22,7 +22,7 @@ Status per item: [v19] = already in the preview; [P1] = add in phase 1 (preview)
 - Branch line that tracks a scrolled-away message (Branching review, v0.3.0).
 - Chat-to-chat messages, image-usage cutting, OpenCode Go models (POST-V0 ideas).
 - Files view and Columns view in the Hub.
-- Settings UI beyond what exists. "Deferred from v0" list in archive/V0.md (fallback tool row, long output, plan approval
+- Settings UI beyond what exists. "Deferred from v0" list in `docs/archive/V0.md` (fallback tool row, long output, plan approval
   card, plan auto-update) waits for real use.
 
 ## 2026-12-07 tour decisions (win over older text)
@@ -147,7 +147,8 @@ Code deleted 2026-12-07. The full design (columns, branch reading, selection lin
 
 ## 9. Hub (was "Menu")
 Rewritten in H8b (2026-12-08) to what shipped on `main` in the port run (H1-H8b; artifact `menu.js` is the design
-source, `target-port-run/logs/hub-spec.md` the port notes). Name "Hub" everywhere.
+source). Name "Hub" everywhere. Code comments that say `hub-spec N` cite the numbered rules in
+`docs/spec/hub-spec.md`.
 
 **Screen.** Top bar: brand (back to the canvas), the sidebar chevron (`[`), the search box ("Search {location}",
 same as `/`), the settings sun. Sidebar, top to bottom: `+ New`; Recent (no count); Archive (count when > 0);

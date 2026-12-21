@@ -1,6 +1,7 @@
 # Post-v0 ideas
 
-Notes from design discussions (2026-11). Nothing here is decided or scheduled; changing a SPEC decision needs an ADR.
+Notes from design discussions (2026-11 and 2026-12). Nothing here is decided or scheduled; changing a SPEC decision
+needs an ADR. Sections are dated; older ones predate the Rust port, so check the app before building from them.
 
 ## Homogeneous workspace
 Goal: run commands, dev servers and an editor without leaving Clerse. Each step is useful alone.
@@ -36,23 +37,6 @@ An ordinary Clerse project on Clerse's own code with read access to local usage 
 log, report, propose on a branch, scheduled report. Owner approves every change; it never edits permission rules,
 the permission bridge or CLAUDE.md on its own. Log counts and timings only. Test against `clerse-fake-claude`
 and a separate data folder.
-
-## Side questions (btw)
-- Every btw is saved automatically when answered; closing only hides it. Nothing from a btw goes into the chat.
-- Footer is one button, "Pin to viewer" (editable note tab).
-- Later: left-radial history of past btw's: re-view, delete, and branch from one (turn a btw into a branch).
-
-## Preview not touched yet
-- Different chats do not work in the preview: Add > Chat opens an empty copy of the main window (Lorem reply only);
-  switching, per-chat history and per-chat Viewers/links are not built. Revisit with branching.
-
-## Scope update (2026-11-29, owner)
-- "v0" now means the **UI preview**. Porting to the Rust app and the backend changes that support it come after.
-- MOVED INTO v0 (preview): window edges (left radial: notes + side chats; right radial: branch + artifacts space;
-  top: subagent directory; btw history) and multiple chats (switching, per-chat history, per-chat Viewers/links).
-- Context breakdown UI is already built in the preview. Subagent progress shown with fake data in the preview.
-- Still post-v0: run panel, real terminal, Neovim, meta Clerse.
-- SPEC section 6 still describes v0 as the app; reconcile it when the port starts.
 
 ## Deferred from v0 (2026-11-29, owner)
 Add as soon as real use runs into them.
@@ -463,16 +447,6 @@ Goal: Clerse runs everywhere. Order: Linux first, then Mac, then Windows.
 - **PRs**: solo, keep committing on `main` (small commits, one concern each). Use PRs only for risky or large changes
   (Rust port of the Hub, Windows IPC). Switch to PR-only with branch protection when the first outside contributor shows up.
 
-## Agent integration development: preview to Rust port workflow (2026-12-05 discussion, owner; nothing built)
-A light pipeline, inspired by CI/CD, so decisions are not lost between the preview and the Rust app:
-1. **Plan** (side chat): decisions held until the owner says "queue".
-2. **Queue**: Inbox entry in `docs/status/live-progress.md`; source of truth for decisions.
-3. **Build** (main chat): change the preview, publish; freeze a settled screen (snapshot like `before.html`).
-4. **Port spec**: per frozen screen, one short checklist in `docs/plans/` (behavior/key, preview file it comes from,
-   Rust file to change). The preview is the spec, so nothing is re-decided during the port.
-5. **Port**: one screen at a time, small commits on `main`.
-6. **Verify (the gate)**: `cargo test` + clippy + fmt green, plus a Rust screenshot next to the preview; the owner
-   checks taste and disputes only.
-7. **Done**: tick the screen in the checklist, add a run record to `PROGRESS.md`.
-- First port: the Hub (fully decided). Hold the checklist template until the canvas is decided so it covers both.
-- Skipped on purpose: automated screenshot diffing preview vs Rust (heavy; manual side-by-side for now).
+## Canvas layout stretch (2026-12-15, from the UX run plan; not promised, check the app first)
+Tabs below a minimum tile size, a new window splitting the focused tile, dragging a window into another section,
+sections without a chat, window-size variants.

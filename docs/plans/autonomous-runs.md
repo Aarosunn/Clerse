@@ -1,0 +1,98 @@
+# Autonomous runs: rules and lessons
+
+Reusable rules from the four finished hands-off runs (port run 1 and 2, 2026-12-08/10; UX run, 2026-12-15;
+overnight run 3, 2026-12-19). Their plans are in git history (tag `pre-cleanup-2026-12-20`: `docs/plans/port-run.md`,
+`port-run-2.md`, `overnight-run.md`, `ux-run.md`, `port-gap-map.md`); their records are in `docs/status/PROGRESS.md`.
+
+A run is autonomous only when the owner approved its plan in `docs/plans/` (`CLAUDE.md` "Approved autonomous runs").
+Then nothing waits for review. Architecture guardrails and Hard rules in `CLAUDE.md` always apply.
+
+## What a run plan needs
+- Goal, owner decisions, and sources in order (which wins when they disagree).
+- One state file in `docs/status/`: batch table (status, depends on, commits, notes) plus "Calls made". Update it
+  after every merge, phase change and decision. It must be enough to continue cold.
+- Checks (below), lanes if any, deliverables for the owner (one-page report, pictures first).
+- A work list of rows, not prose: `docs/plans/parity.md` is the model (one behaviour per row, source, status, proof).
+
+## Runners and helpers (`target-port-run/`, git-ignored, machine-local)
+| Helper | Use |
+|---|---|
+| `bin/run-c2 <name> <sonnet\|opus> <prompt> [worktree]` | builder or reviewer on the claude2 account |
+| `bin/run-agy <name> <model> <read\|edit> <prompt> [worktree]` | Gemini builder or reviewer (Gemini models only) |
+| `bin/run-codex <name> <read-only\|workspace-write> <prompt> [worktree]` | chores only; a run never depends on it |
+| `bin/run-retry` | wraps a runner: waits out a usage limit and resumes |
+| `bin/cap-build cargo ...` | compile under an 8 GB cap with a slot limit (add `-j 8` yourself) |
+| `bin/cap-run` | run tests, the app or the daemon under a memory and time cap |
+| `bin/real-claude` | `CLERSE_CLAUDE_BIN` for real tests: claude2 through `scripts/claude-capped.sh` |
+| `run3/gate <n> "<msg>"` | merge gate for lane n: merge main, build, test the crates in the diff, merge to main |
+| `run3/launch <name> <cmd...>` | start a job in its own systemd user unit (survives a headless turn) |
+| `scripts/run-watchdog.sh` | watchdog timer (below) |
+
+Runners never read credential files. Builders run in bypass mode with the runners' deny lists.
+
+## Checks
+- Builder: build plus the tests of the crates it touched. Nothing else.
+- Merge gate (script, no tokens): `cargo fmt --check`, build, tests of the crates in the diff. One commit per batch.
+- Full suite (nextest, doc tests, clippy `-D warnings`, fmt): once per phase end, in the background.
+- `scripts/e2e-fake.sh`: at a part's end and in every batch that changes a flow it drives; that batch updates it.
+- Never weaken, skip or delete a test, lint or assertion. A test of behaviour the design changed is rewritten.
+- Failing batch: up to 3 root-cause attempts (third at high effort or Opus), then `git revert` it (never reset),
+  log it in the state file and `docs/status/HUMAN.md`, mark dependents blocked, move on.
+
+## Working rules (copy into every builder brief)
+From a session where 15 minutes of edits took 3 hours because of test overhead.
+- Match the check to the change: one targeted test or probe, seconds long. The wide suite is never the feedback loop.
+- Tests the change makes stale: fix them in one pass at the end of the batch.
+- A test you just wrote fails: probe the product first (30 seconds). If the product is right, fix the test.
+- Every command and every wait inside a test has a timeout. A run far past its expected time is stopped and read.
+- Before a step expected to take over 5 minutes, log the expected time; at twice the estimate, stop and find out why.
+- Say in the batch result what was not checked.
+- Reuse before writing: find the element in `docs/plans/component-map.md`; new shapes go in `clerse-theme` with a
+  gallery entry.
+- Look before claiming a visual: close-up shot beside the reference, measure geometry. Compare colours against CSS
+  values and `tokens.rs`, never preview pixels (Chrome screenshots render the dark backgrounds a few steps off).
+
+## Lanes
+- Split by file area so lanes do not collide; name the shared files a batch may touch (additive edits only).
+- One worktree and one target dir per lane (`target-port-run/wt-<n>`, `target-<n>`, seeded with
+  `cp -a --reflink=auto target ...`). Always pass `CARGO_TARGET_DIR`; never `cargo clean` through a symlink.
+- Sync by merge, not rebase. A protocol change lands on `main` first. Reserve migration and ADR numbers in the plan.
+- One builder per tree. Builders commit in their own lane (no `--amend`, no red commits); only the orchestrator
+  commits to `main`.
+
+## Safety
+- Every daemon or app launch uses a private `CLERSE_SOCKET` and `CLERSE_DATA_DIR` under `target-port-run/`; tests
+  that touch transcripts set `CLERSE_TRANSCRIPTS_DIR` to a temp dir.
+- Real tier: every real `claude` goes through `scripts/claude-capped.sh` with a ledger row; sum
+  `docs/status/cost-ledger.csv` first and stop at the cap. A real Bypass turn only in a throwaway temp project with
+  a harmless prompt. Never a real `/clear` that deletes files.
+- Never: `sudo`, `git push`, `git reset --hard`, `git clean`, force flags, `rm -rf`, work outside the repo, stopping
+  anything the run did not start. Tag before the run.
+- Memory: compile under `MemoryMax=8G`, run under `MemoryMax=4G` with `RuntimeMaxSec` (two OOM kills crashed the
+  owner's terminal before the caps). A cap hit is a suspect: rerun that one process alone; only a repeatable overrun
+  is a bug. Never raise the cap. Under 15 GB free disk: `cargo clean` one lane's target dir.
+
+## Reliability
+- Heartbeat: `touch target-port-run/run3/heartbeat` at every step. Long jobs write their pid to
+  `target-port-run/logs/<name>.pid` so the watchdog knows work is alive.
+- Watchdog (`scripts/run-watchdog.sh`, every 5 minutes): reads the session's 5-hour usage, sets `near-limit` at 90%,
+  resumes the session headless when the heartbeat is over 15 minutes old and no job is alive. Start:
+  `systemd-run --user --unit=run-watchdog --on-calendar='*:0/5' "$PWD/scripts/run-watchdog.sh"`. Stop the timer at
+  the end (`systemctl --user stop run-watchdog.timer`).
+- Sleep inhibitor for the night: `systemd-run --user --unit=port-inhibit systemd-inhibit --what=idle:sleep sleep 14h`.
+
+## Headless mode (after a watchdog resume)
+Nobody sees the terminal and no notification will wake you. Each resume is one turn: read the state file, merge and
+review what finished, start the next batches detached (`target-port-run/run3/launch <name> bash
+target-port-run/bin/run-retry ...`; a `setsid nohup` child dies with the watchdog service when the turn ends),
+update the state file, touch the heartbeat, end the turn. The watchdog calls you again when the jobs have ended.
+
+## Lessons
+- Before the run the owner disables plugins that inject style rules or ask questions into subagents, and starts the
+  session in bypass mode with the deny hook (`~/.claude/hooks/deny-in-bypass.sh`). On a denial: reach the goal a
+  safer way or skip and log; never work around it.
+- The shared Playwright MCP browser is often locked by another session: take preview shots with a script
+  (`target-port-run/bin/preview-*.cjs`) against `python3 -m http.server` in `artifact/`.
+- After each builder ends, read its log and cut redundant checking from the next brief.
+- When an account hits its limit, move its next batch to another account; do not idle a lane.
+- Port from a row list, not from the whole design page: builders get rows.
