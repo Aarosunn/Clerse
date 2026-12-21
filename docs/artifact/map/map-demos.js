@@ -126,6 +126,19 @@
       b.dispatchEvent(new x.win.PointerEvent("pointerover", { bubbles: true })); await x.wait(500);
       return { b, button: a => K.dMsgs.querySelector(`.mact [data-a="${a}"]`) };
     };
+    /* ask on the side of the chat; done when the answer stands there */
+    x.side = async (K, q, text) => {
+      await x.click(K.C.el.querySelector("#demo-plus"), 600);
+      await x.click(K.C.el.querySelector("#plus-side"), 500);
+      const ask = x.$(".cside:not([hidden]) .cside-in");
+      await x.type(ask, q); await x.wait(300);
+      /* the answer is cut from the page's filler words: swap them for the moment of asking */
+      const words = x.D.dk("LOREM"), own = words.splice(0, words.length, ...text.split(" "));
+      try { x.key(ask, "Enter"); } finally { words.splice(0, words.length, ...own); }
+      await x.until(() => !x.$(".cside .cside-acts").hidden);
+      await x.wait(600);
+    };
+
     /* ---------- the Hub ---------- */
     /* open it on all canvases. Its lists outlive a scene, so what an earlier one moved, archived or added is taken back first, with the Hub's own keys */
     x.hub = async () => {
@@ -227,16 +240,14 @@
 
     "bt-ask": { title: "Ask a side question", async play(x) {
       const K = await x.chat(false, 2);
-      await x.click(K.C.el.querySelector("#demo-plus"), 600);
-      await x.click(K.C.el.querySelector("#plus-side"), 500);
-      const ask = x.$(".cside:not([hidden]) .cside-in");
-      await x.type(ask, "What does clamp do to a bad value?"); await x.wait(300);
-      /* the answer is cut from the page's filler words: swap them for the moment of asking */
-      const words = x.D.dk("LOREM"), text = "It moves the value to the nearest allowed one instead of rejecting it, so a typo can never switch the timeout off";
-      const own = words.splice(0, words.length, ...text.split(" "));
-      try { x.key(ask, "Enter"); } finally { words.splice(0, words.length, ...own); }
-      await x.until(() => !x.$(".cside .cside-acts").hidden);
-      await x.wait(600);
+      await x.side(K, "What does clamp do to a bad value?", "It moves the value to the nearest allowed one instead of rejecting it, so a typo can never switch the timeout off");
+    } },
+
+    "bt-pin": { title: "Keep a side answer as a note", async play(x) {
+      const K = await x.chat(false, 2);
+      await x.side(K, "Which file reads the timeout default?", "It is PermissionTimeouts::default in timeouts.rs and the settings loader only overrides it when the key is there");
+      await x.click(x.$(".cside #side-view"), 900);
+      x.fit(K.C); await x.wait(700);
     } },
 
     "vw-card": { title: "Files, diffs and notes as cards", async play(x) {
@@ -270,6 +281,18 @@
       const note = [...x.doc.querySelectorAll(".tview.insec")].find(v => v.querySelector("textarea"));
       await x.dragBy(note.querySelector(".tf-head, .vhead"), [at(first), { ...at(second), hold: 700 }]);
       await x.wait(600);
+    } },
+
+    "vw-note": { title: "Write a note, or make one of a reply", async play(x) {
+      const K = await x.chat(false, 2);
+      await x.click(K.C.el.querySelector("#demo-plus"), 500);
+      await x.click(K.C.el.querySelector("#plus-note"), 700);
+      await x.type(x.$(".tview.insec textarea"), "Ask how long people really wait."); await x.wait(300);
+      x.fit(K.C); await x.wait(700);
+      const reply = [...K.dMsgs.querySelectorAll(".prose")].pop(); reply.scrollIntoView({ block: "center" }); await x.wait(300);
+      const r = reply.getBoundingClientRect(), v = x.$(".vpanel").getBoundingClientRect();
+      await x.drag(reply, { x: r.left + 40, y: r.top + 14 }, [{ x: v.left + v.width / 2, y: v.bottom - 50, hold: 700 }], 0, { ctrlKey: true });
+      x.fit(K.C); await x.wait(700);
     } },
 
     "ch-live": { title: "Watch the answer arrive", async play(x) {
