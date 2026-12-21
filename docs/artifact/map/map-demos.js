@@ -89,7 +89,7 @@
     /* a clean canvas with one chat of n turns; tools: one of its answers read files */
     x.chat = async (withTools, n) => {
       const C = win.__chats.cur;
-      const K = C.dk("({ lkScene, SCRIPTS, runScript, sayLine, runCmd, runOneEdit, dMsgs, dInput, agAdd, agDraw, agBar, agTabs, ag })");
+      const K = C.dk("({ lkScene, SCRIPTS, runScript, sayLine, runCmd, runOneEdit, dMsgs, dInput, main, agCast, lib })");
       await K.lkScene(withTools, n); await x.wait(0);
       K.C = C;
       C.tidy(true);   /* tiles from the start, as in a filled canvas: new windows then join the section */
@@ -182,16 +182,10 @@
 
     "ag-strip": { title: "Watch the subagents", async play(x) {
       const K = await x.chat(false, 2);
-      K.agAdd("Scan permission call sites", ["List call sites", "Read the bridge", "Note gaps", "Report"], { rate: 2, model: "Haiku 5.5", eff: "Low" });
-      K.agAdd("Write timeout tests", ["Read tests", "Add a fake clock", "Write the cases", "Run the suite", "Report"], { rate: 5, calls: 1, model: "Sonnet 5.5", eff: "Medium" });
-      K.agAdd("Trace the restart path", ["Find the pipe close", "Follow the pending map", "Check the store", "Report"], { rate: 6 });
-      K.ag.sel = 0; K.agDraw();
-      K.C.tidy(true);   /* the section makes room for the strip above the chat's tab */
-      x.fit(K.C, 240); await x.wait(1600);   /* and room above: it opens upward */
-      await x.click(K.agBar, 1500);
-      await x.click(() => K.agTabs.children[1], 1300);
-      await x.click(() => K.agTabs.children[2], 1300);
-      await x.click(() => K.agTabs.children[0], 600);
+      K.agCast(K.main, { stuck: 7 }); await x.wait(1800);   /* one of the three gets stuck while you look at the list */
+      await x.click(K.main.ags.chip, 600);
+      await x.until(() => K.main.ags.list.some(a => a.s === "stuck")); await x.wait(1300);
+      await x.click(() => K.lib.querySelector(".ag-r"), 1400);   /* it is first in the list now */
     } },
 
     "co-slash": { title: "The composer and its / menu", async play(x) {
