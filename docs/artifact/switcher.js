@@ -1,4 +1,4 @@
-/* The shell. Bottom bar: Clerse (= the default version), Workhub (opens to Animation, Tour, Preview), then Blank/Prefilled and the versions.
+/* The shell. Bottom bar: Clerse (= the default version), Workhub (opens to Animation, Tour, Preview, Feature map), then Blank/Prefilled and the versions.
    Every screen is its own page in a frame; the frame is kept, so its state survives a trip to another screen.
    The deck has no button (owner 2026-12-18); it opens from a #slide-N link.
    Mouse for switching. Keyboard: the backtick key (`) shows or hides the bar, so the canvas can use the full height.
@@ -14,12 +14,13 @@
     ["ux", "UX", "ux", "The UX version: the default"],
   ];
   const DEFAULT = "ux";
-  const WORKHUB = [["anim", "Animation", "Launch animation sheet"], ["tour", "Tour", "Your review list: what to decide and what to test by hand"], ["preview", "Preview", "One-off design previews; they never change the Clerse screen"]];
+  const WORKHUB = [["anim", "Animation", "Launch animation sheet"], ["tour", "Tour", "Your review list: what to decide and what to test by hand"], ["preview", "Preview", "One-off design previews; they never change the Clerse screen"], ["map", "Feature map", "Every feature and plan on one canvas"]];
   /* screen -> [frame id, page]. Animation is a sheet inside v0's page, so the two share a frame and the hash picks. */
   const FRAME = {
     anim: ["sw-hub", "versions/v0/index.html#animation"],
     tour: ["sw-tour", "tour/tour.html"],
     preview: ["sw-preview", "preview/previews.html"],
+    map: ["sw-map", "map/map.html"],
   };
   VERSIONS.forEach(([m, , dir]) => { FRAME[m] = ["sw-" + m, `versions/${dir}/index.html#playground`]; });
   const TITLE = Object.fromEntries([...VERSIONS, ...WORKHUB].map(([m, t]) => [m, t]));
@@ -54,7 +55,7 @@
   /* data-m = the screen. Blank/Prefilled mirrors #wsnav of the version on screen. */
   const btn = ([m, t, , title]) => `<button type="button" data-m="${m}" title="${title}">${t}</button>`;
   bar.innerHTML = `<button type="button" data-m="${DEFAULT}" data-clerse>Clerse</button>`
-    + `<button type="button" data-wh-btn aria-expanded="false" title="Animation, Tour, Preview">Workhub<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 1l4 4-4 4"/></svg></button>`
+    + `<button type="button" data-wh-btn aria-expanded="false" title="Animation, Tour, Preview, Feature map">Workhub<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 1l4 4-4 4"/></svg></button>`
     + `<span class="sw-slot"><span class="sw-wh"><span class="sw-sep"></span>${WORKHUB.map(([m, t, title]) => btn([m, t, , title])).join("")}</span>`
     + `<span class="sw-hub"><span class="sw-sep"></span><button type="button" data-ws="blank">Blank</button><button type="button" data-ws="filled">Prefilled</button>`
     + `<span class="sw-sep"></span>${VERSIONS.filter(v => v[4] !== "hidden").map(btn).join("")}</span></span>`;

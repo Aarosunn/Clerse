@@ -10,7 +10,8 @@
   - `ideas.md` -> idea bank (nothing decided) and the measurements behind it
   - `autonomous-runs.md` -> rules, runners and lessons for hands-off runs
   - `core-architecture.md`, `roadmap-ideas.md` -> owner's local drafts (untracked)
-- `feature-map.html` -> one-page map of every feature by state (prototype, app, planned); open in a browser
+- `artifact/map/` -> the feature map: every feature and plan on one canvas (Clerse Artifact > Workhub > Feature map); the data is
+  in `map-data.js`
 - `artifact/` -> the published HTML prototype "Clerse Artifact" (every screen, the deck, the benchmark data); the design
   source the app is ported from. Files load each other by relative path. Layout: `CLAUDE.md`. `versions/before/` is a
   frozen snapshot: never edit

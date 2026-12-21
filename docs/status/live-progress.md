@@ -8,10 +8,5 @@ https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G. Only the main chat publishes 
 
 ## Inbox
 
-Artifact batches approved by the owner on 2026-12-21. One subagent each, in order; the main chat reviews and commits each.
-
-3. **Feature map as a Clerse canvas.** New Workhub entry "Feature map": full page, no border, pan and zoom, the real chat
-   window design with plain text. Root "Clerse" -> areas -> features; plans branch off the feature they extend (or their area
-   if new). Each window: name, 1-2 sentences, status (artifact / app / planned + version), an empty spot for a later visual
-   demo. Opens on areas only; a click unfolds one. Version filter that highlights, say, v0.2.0. Data from
-   `docs/feature-map.html`, refreshed, in its own data file; then the old page is retired.
+- Publish `docs/artifact/` to the Clerse Artifact: the demo canvas, the new Tour (`tour/items.js` and four `.webp`) and the
+  feature map (`map/`) are committed but not live. The session of 2026-12-21 had no access to the artifact.
