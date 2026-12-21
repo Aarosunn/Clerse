@@ -84,12 +84,12 @@ fn the_rails_bottom_buttons_open_their_screens(cx: &mut TestAppContext) {
 }
 
 /// The keys sheet lists what the UX page's `CANVAS_KEYS` lists: groups, rows and order. The
-/// table is read from `docs/artifact/ux.html` so a change there fails here.
+/// table is read from `docs/artifact/versions/ux/index.html` so a change there fails here.
 #[test]
 fn the_canvas_keys_are_the_artifacts_table() {
     let html = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/artifact/ux.html"
+        "/../../docs/artifact/versions/ux/index.html"
     ))
     .unwrap();
     let start = html.find("const CANVAS_KEYS = [").expect("table") + "const CANVAS_KEYS = ".len();
