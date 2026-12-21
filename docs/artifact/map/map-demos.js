@@ -238,7 +238,10 @@
       await x.click(x.$("#rl-new"), 500);
       await x.click(x.$('.pb-menu [data-k="view"]'), 700);
       x.fit(C); await x.wait(700);
-      const [first, second] = [...x.doc.querySelectorAll(".vpanel")].filter(w => w.offsetWidth);
+      const shown = () => [...x.doc.querySelectorAll(".vpanel")].filter(w => w.offsetWidth), r = shown()[0].getBoundingClientRect();
+      await x.dragBy(x.$(".vptab .tf-t.on"), [{ x: r.right - 25, y: r.top + r.height / 2, hold: 600 }]);   /* the new one opens as a tab: out of the row it has a place of its own */
+      await x.wait(500); x.fit(C); await x.wait(700);
+      const [first, second] = shown();
       const at = el => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
       const note = [...x.doc.querySelectorAll(".tview.insec")].find(v => v.querySelector("textarea"));
       await x.dragBy(note.querySelector(".tf-head, .vhead"), [at(first), { ...at(second), hold: 700 }]);
