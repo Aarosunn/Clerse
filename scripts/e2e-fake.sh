@@ -45,7 +45,7 @@ bin_dir=${CARGO_TARGET_DIR:-$root/target}/debug
 jobs=${E2E_JOBS:-8}
 # The binaries under test are always the current code (`cargo test` does not build the app).
 # Compiling is not running: it gets its own scope (outside any run cap the caller put this
-# script under) with the compile cap of docs/plans/port-run.md, Watchdogs (8 GB, -j 8).
+# script under) with the compile cap of docs/plans/autonomous-runs.md (8 GB, -j 8).
 systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 \
   cargo build --manifest-path "$root/Cargo.toml" -q -j "$jobs" -p clerse-ui -p clerse-daemon
 for b in clerse clerse-daemon clerse-fake-claude; do

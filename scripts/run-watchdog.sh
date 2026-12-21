@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Watchdog for the overnight run (docs/plans/overnight-run.md). It watches the orchestrator session's own
+# Watchdog for the overnight run (rules: docs/plans/autonomous-runs.md). It watches the orchestrator session's own
 # usage limit and resumes that session headless when it has gone quiet with nothing running.
 #   start: systemd-run --user --unit=run-watchdog --on-calendar='*:0/5' "$PWD/scripts/run-watchdog.sh"
 #   stop:  systemctl --user stop run-watchdog.timer
@@ -34,6 +34,6 @@ if [ "${pct:-0}" -ge 97 ]; then say "quiet, but the session is at ${pct}%: waiti
 say "RESUME pct=${pct:-?} beat=${age}m jobs=0"
 touch "$dir/heartbeat"
 timeout 3h claude -p --resume "$(cat "$dir/session-id")" --permission-mode bypassPermissions \
-  "Watchdog resume. You are headless now: nobody sees this terminal. Read docs/status/overnight-run-state.md and docs/plans/overnight-run.md (section Headless mode), then continue the run from the state file." \
+  "Watchdog resume. You are headless now: nobody sees this terminal. Read docs/status/overnight-run-state.md and docs/plans/autonomous-runs.md (section Headless mode), then continue the run from the state file." \
   < /dev/null >> "$dir/resume.log" 2>&1
 say "resume ended (exit $?)"

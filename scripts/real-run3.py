@@ -7,7 +7,7 @@ Drives `clerse-daemon` over its Unix socket against the real `claude` wrapper
 through scripts/claude-capped.sh).
 
 Usage:
-  python3 scripts/real-run3.py              # run all 24 scenarios
+  python3 scripts/real-run3.py              # run all 26 scenarios
   python3 scripts/real-run3.py 1 2 3        # run specific scenario numbers
   python3 scripts/real-run3.py --from 10    # run from scenario 10 onward
   python3 scripts/real-run3.py --fresh      # wipe tmp/real3 DB/projects first
@@ -436,7 +436,7 @@ class DaemonHarness:
 
 
 # ==============================================================================
-# 24 Scenarios
+# 26 Scenarios
 # ==============================================================================
 
 

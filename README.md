@@ -7,20 +7,15 @@ Clerse is a local desktop app for Claude Code. It replaces the single long termi
 
 *Aaron Sun · EECS 498/598 Open Source Innovation and Impact · v0.1.0*
 
----
+## What it does
 
-## The problem
-
-A terminal chat with an agent is one long scroll. The answer you need is somewhere above. A retry or a quick side question pushes everything further down. After a while it is easier to ask the same question again than to find the first answer.
+A terminal chat with an agent is one long scroll, and a retry or a side question pushes the answer you need further up.
 
 <p align="center"><img src="docs/media/problem.gif" width="800" alt="Hunting for four answers in a terminal scroll, then the same chat laid out as a map"></p>
-<p align="center"><sub>From the presentation: the same chat as a scroll, then as a map.</sub></p>
 
-## What Clerse does
+The clips below come from the design preview, the clickable HTML prototype in [`artifact/`](artifact/) that the app is built from (sped up 1.5 to 3.5×). The screenshot at the top is the real Rust app.
 
-The clips below come from the design preview, the clickable HTML prototype in [`artifact/`](artifact/) that the app is built from. They are sped up 1.5 to 3.5×. The app screenshots on this page come from the real Rust app.
-
-**Tools, plans and diffs as windows.** Tool calls stream live in the chat. The plan and the file you are editing open as Views beside the chat and stay there while the chat scrolls. Every tool approval goes through a permission card.
+**Tools, plans and diffs as windows.** Tool calls stream live in the chat. The plan and the file being edited open as Views beside the chat. Tool approvals show as a permission card.
 
 <p align="center"><img src="docs/media/turns.gif" width="800" alt="Four chat turns: a reply, tools running, the plan and diff opening as Views, a permission card"></p>
 
@@ -28,11 +23,11 @@ The clips below come from the design preview, the clickable HTML prototype in [`
 
 <p align="center"><img src="docs/media/btw.gif" width="800" alt="A side question asked and answered while the main chat keeps running"></p>
 
-**Branches side by side.** One prompt starts three attempts in parallel. Each attempt asks for permission, runs the tests, and the passing one is kept.
+**Branches side by side.** One prompt starts three attempts in parallel; the passing one is kept.
 
 <p align="center"><img src="docs/media/branches.gif" width="800" alt="Three branches start, ask for permission, run tests; the passing one is kept"></p>
 
-**Not just one provider (planned).** A branch can be handed to another agent: here a Codex branch draws an icon that opens in a View. In v0.1.0 Clerse drives Claude Code only. Other agents are post-v0 work (see below).
+**Other agents (planned, not built).** A branch could be handed to another agent, here Codex. v0.1.0 drives Claude Code only.
 
 <p align="center"><img src="docs/media/codex.gif" width="800" alt="A Codex branch generating an app icon shown in a View"></p>
 
@@ -47,50 +42,29 @@ flowchart LR
   P -- "card in the UI" --> UI
 ```
 
-- **The daemon owns the data.** Every message is a node in a graph (DAG) stored in SQLite. A branch is just another child of a message. Claude Code's own transcript files are treated as a disposable resume cache.
-- **The UI is replaceable.** It talks to the daemon only through the socket protocol in [`docs/spec/PROTOCOL.md`](docs/spec/PROTOCOL.md), so another client (web, terminal) could be written against the same contract.
-- **It drives the real CLI.** Clerse is not a new agent or a model wrapper. It runs `claude -p` with stream-json input and output and forks sessions with `--resume … --fork-session`.
+- **The daemon owns the data.** Every message is a node in a graph (DAG) stored in SQLite. A branch is just another child of a message. Claude Code's own transcript files are a disposable resume cache.
+- **The UI is replaceable.** It talks to the daemon only through the socket protocol in [`docs/spec/PROTOCOL.md`](docs/spec/PROTOCOL.md).
+- **It drives the real CLI.** Clerse runs `claude -p` with stream-json input and output and forks sessions with `--resume … --fork-session`. It is not a new agent or a model wrapper.
 
-### Safety rules (hard rules in the code and the review process)
+Safety rules:
 
 - Your own `claude` login is used. Clerse never reads, copies or logs auth tokens or credential files, and it strips API-key variables from the child process environment.
-- Each `claude` process is labelled `CLAUDE_CODE_ENTRYPOINT=clerse` (override: `CLERSE_CLAUDE_ENTRYPOINT`), our own name, never `cli`. Plain `claude -p` reports `sdk-cli`, which in our measurement used the 5-hour limit about 2.5x faster than the interactive CLI for the same work; Anthropic has published nothing on this, and how it meters `claude -p` may change at any time.
-- Every tool approval goes through the permission bridge. Clerse never passes `--dangerously-skip-permissions`, and nothing is auto-allowed that you did not approve.
+- Each `claude` process is labelled `CLAUDE_CODE_ENTRYPOINT=clerse` (override: `CLERSE_CLAUDE_ENTRYPOINT`), never `cli`. Plain `claude -p` reports `sdk-cli`, which in our measurement used the 5-hour limit about 2.5x faster than the interactive CLI for the same work. Anthropic has published nothing on this, and it may change.
+- Every tool approval goes through the permission bridge, unless you pick the Auto or Bypass mode for a chat yourself. Clerse never passes `--dangerously-skip-permissions`.
 - Tests run against `clerse-fake-claude`, which replays recorded CLI output, so the test suite spends no quota.
-
-## Benchmarks: why the UI's choices matter
-
-Every message sends the whole chat again. Claude Code keeps it in a prompt cache for an hour, and cached tokens cost a fraction of new ones. So how a UI starts, forks and trims chats decides what you pay and how long you wait. Results from prototype scripts (median of about 10 runs each, unless noted):
-
-| Benchmark | Question | Result |
-|---|---|---|
-| **A**: first word | Does the answer start sooner if the CLI process stays running? | **0.6 to 1.7 s sooner** (Haiku and Fable). Same tokens, less waiting. |
-| **B1**: new chat | Is forking a prepared ("pinned") chat cheaper than explaining the project again? | **13 to 16% of the cost** (Haiku). On Fable each fork wrote the notes again, so no saving is claimed for Fable. |
-| **B2**: 20 forks | Branch a chat 20 times: do you pay for the shared history 20 times? | **No**: about 27k tokens read from cache per fork, about 0.5k paid again (Haiku, clean setup). |
-| **B**: trim at a miss | After an hour away the chat is paid again. Is the work as good if old tool output is trimmed first? | **2.6 to 3.5× fewer tokens**, with no drop in the work score seen (Haiku 5.5 and Sonnet 5.5, about 20 runs each). |
-
-Caveats are stated on each slide of the presentation. For example, the trim rule was tuned on one of the two Haiku chats, and Sonnet scored 100 on both chats, so the task was easy for it.
 
 ## Status
 
-**v0.1.0 is the first usable version:** workspaces with their own canvas, multiple chats, branches, side questions (btw) with history, plans and diffs as Views, the Hub (workspace and chat browser, inbox, search), undo, and the permission card. It is tested with unit tests and an end-to-end script against the replay CLI, plus click-through runs of the real app in a headless Wayland session.
+v0.1.0 is the first usable version: workspaces with their own canvas, multiple chats, branches, side questions (btw), plans and diffs as Views, the Hub (workspace and chat browser, inbox, search), undo, permission cards and per-chat permission modes.
 
 Known limits:
 - Branches of one workspace share one working directory (no git worktrees yet).
 - Linux and macOS only.
 - Claude Code is the only agent driven today.
 
-## Future work (not built)
+Ideas for later (more agents, quota scheduling, multiplayer, a recursive harness) are in [`docs/plans/post-v0.md`](docs/plans/post-v0.md). Nothing there is built. The benchmarks behind the design (kept processes, forks and trimming against the prompt cache) are in the presentation deck in [`artifact/`](artifact/).
 
-- **Recursive harness.** Let the agent edit the files around the model (prompts, skills, tool rules, scripts), test each edit and keep the ones that help, as in Google's [Harness² paper](https://arxiv.org/abs/2610.14224). Clerse already runs branches side by side, so it could host that loop.
-- **Quota scheduling.** Use quota that would otherwise expire: shortly before a usage window resets, run saved workflows and evals. One example is checking whether a smaller model can reliably take a task.
-- **More agents.** Codex, Gemini (Antigravity) and others through the Agent Client Protocol, behind the same permission bridge.
-- **Multiplayer.** Each person keeps their own Clerse and login, with chats shared peer to peer (for example over Tailscale), so a team works from the same context.
-- **Hackathon teams.** Give beginners the same organised, reviewable agent workflow that experienced teams use.
-
-Design notes for all of this live in [`docs/plans/POST-V0.md`](docs/plans/POST-V0.md).
-
-## Try it
+## Build and run
 
 Prerequisites: Rust stable. Linux needs Wayland or X11, Vulkan, and the xkbcommon and fontconfig development libraries (for GPUI). macOS needs the Xcode command line tools.
 
@@ -107,7 +81,7 @@ cargo build
 CLERSE_CLAUDE_BIN=$PWD/target/debug/clerse-fake-claude FAKE_CLAUDE_DELAY_MS=20 target/debug/clerse
 ```
 
-The environment variable only reaches a daemon that the UI starts. If a daemon is already running, stop it before switching between fake and real.
+The environment variable only reaches a daemon that the UI starts. If a daemon is already running, stop it (`pkill -x clerse-daemon`) before switching between fake and real.
 
 Checks: `cargo test --workspace` · `cargo clippy --workspace --all-targets -- -D warnings` · `cargo fmt --check` · `scripts/e2e-fake.sh`
 
@@ -115,53 +89,31 @@ Checks: `cargo test --workspace` · `cargo clippy --workspace --all-targets -- -
 
 `packaging/PKGBUILD` builds a pacman package from this checkout (no download). It installs `clerse` and `clerse-daemon` to `/usr/bin`, a menu entry and an icon. You still need your own `claude` CLI, installed and logged in.
 
-**Build** (about 15 minutes; the package file lands in `packaging/` and git ignores it):
-
 ```sh
-cd packaging && makepkg -f
+(cd packaging && makepkg -f)                           # about 15 minutes; git ignores the package file
+paru -U packaging/clerse-0.1.0-1-x86_64.pkg.tar.zst    # install or update
 ```
 
-**Install or update:**
-
-```sh
-paru -U packaging/clerse-0.1.0-1-x86_64.pkg.tar.zst
-```
-
-**After an update**, the old daemon is still running the old code: it never stops by itself. Close every Clerse window, run `pkill -x clerse-daemon` (it saves and exits), then start Clerse again.
-
-**Copy your data before an update.** Everything lives in one SQLite database, `~/.local/share/clerse/clerse.db` (plus `clerse.db-wal` and `clerse.db-shm` beside it). A newer Clerse may upgrade that database the first time it starts. After that, an older Clerse may not read it correctly, so going back to an older version is **not safe** unless you put back a copy made before the update. To make one, stop the daemon first, then copy the whole folder:
-
-```sh
-pkill -x clerse-daemon
-cp -a ~/.local/share/clerse ~/clerse-data-before-0.2.0
-```
-
-**Go back to an older version:** keep the older package files in `packaging/` (each version has its own file name). Stop the daemon, install the older file, and put the copy back:
-
-```sh
-pkill -x clerse-daemon
-paru -U packaging/clerse-0.1.0-1-x86_64.pkg.tar.zst
-mv ~/.local/share/clerse ~/clerse-data-newer
-cp -a ~/clerse-data-before-0.2.0 ~/.local/share/clerse
-```
-
-Anything you did in the newer version is then only in `~/clerse-data-newer`.
-
-**Remove:** `paru -R clerse`. Your data in `~/.local/share/clerse` stays until you delete it yourself.
+- **After an update** the old daemon still runs the old code. Close every Clerse window, run `pkill -x clerse-daemon` (it saves and exits), then start Clerse again.
+- **Copy your data before an update.** Everything lives in `~/.local/share/clerse/` (`clerse.db` plus its `-wal` and `-shm` files). A newer Clerse may upgrade the database on first start, and an older Clerse may then not read it. Stop the daemon, then `cp -a ~/.local/share/clerse ~/clerse-data-backup`.
+- **Go back to an older version:** stop the daemon, install the older package file with `paru -U`, move the newer data folder aside and copy the backup back to `~/.local/share/clerse`.
+- **Remove:** `paru -R clerse`. Your data stays until you delete it yourself.
 
 ## Repository layout
 
 | Path | What it is |
 |---|---|
-| `artifact/` | The clickable HTML prototype (every screen, plus the benchmark data). The design source the app is ported from. |
-| `design/` | The mockups the colour tokens were sampled from, and provider icons. |
 | `crates/clerse-protocol` | Every IPC message, record and event (serde types), socket and data paths. No I/O. |
-| `crates/clerse-daemon` | Organised by area: SQLite store, permission bridge, session pool, socket server, `claude` driver and stream-json parser, features (btw, chat, plan, context, views). Also `clerse-fake-claude`. |
+| `crates/clerse-daemon` | SQLite store, permission bridge, session pool, socket server, `claude` driver and stream-json parser, features (btw, chat, plan, context, views, …). Also `clerse-fake-claude`. |
 | `crates/clerse-ui` | GPUI client (binary `clerse`), one folder per feature (canvas, chat, btw, views, hub, …). Pure state logic is kept apart from rendering so it can be unit tested. |
 | `crates/clerse-theme` | Design tokens, bundled Geist fonts, components, shape painters. |
 | `crates/clerse-tape` | Record and replay of the daemon socket, for development. |
-| `fixtures/claude/` | Sanitised recordings of the real `claude` CLI, used by tests. |
-| `scripts/` | End-to-end run against the replay CLI (`e2e-fake.sh`), real-CLI smoke test, screenshot and measuring helpers. |
-| `docs/` | [`SPEC.md`](docs/spec/SPEC.md) (what and why), [`V010-SPEC.md`](docs/spec/V010-SPEC.md) (the v0.1.0 spec), [`PROTOCOL.md`](docs/spec/PROTOCOL.md) (the client contract), [`decisions/`](docs/decisions/) (ADRs), [`PROGRESS.md`](docs/status/PROGRESS.md) (run records), `archive/` (replaced specs and finished plans). |
+| `vendor/gpui` | gpui 0.2.2 with a few patches (listed in `vendor/gpui/CLERSE.md`). |
+| `artifact/` | The clickable HTML prototype (every screen, the deck, the benchmark data). The design source the app is ported from. |
+| `design/` | The mockups the colour tokens were sampled from, and provider icons. |
+| `fixtures/` | `claude/`: sanitised recordings of the real `claude` CLI, used by tests. `tapes/`: recorded daemon socket sessions that `clerse-tape` replays. |
+| `scripts/` | `e2e-fake.sh` (end-to-end run against the replay CLI), `shot.sh` and `measure.sh` (headless screenshots and pixel checks), `perf.sh`, `live-*.sh` (click-through passes of the real window), `smoke-real.sh` (real CLI, spends quota). Each script's header says how to run it. |
+| `packaging/` | Arch package (`PKGBUILD`, desktop entry, icon). |
+| `docs/` | [`SPEC.md`](docs/spec/SPEC.md) (what and why), [`V010-SPEC.md`](docs/spec/V010-SPEC.md) (the v0.1.0 spec), [`PROTOCOL.md`](docs/spec/PROTOCOL.md) (the client contract), [`decisions/`](docs/decisions/) (ADRs), [`PROGRESS.md`](docs/status/PROGRESS.md) (run records). |
 
 License: MIT (declared in `Cargo.toml`).

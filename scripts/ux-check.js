@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* Regression check for artifact/ux.html (the UX preview). Asserts the bugs fixed so far stay fixed,
-   at three window sizes, with a clean console. Plan: docs/plans/ux-run.md.
+   at three window sizes, with a clean console. Plan: docs/plans/ux-run.md (finished run, in git history).
 
    Run:  (cd artifact && python3 -m http.server 8766 &)   then   node scripts/ux-check.js
    Env:  UX_URL (default http://localhost:8766/ux.html), PLAYWRIGHT_CORE, CHROME (paths; defaults below).

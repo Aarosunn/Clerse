@@ -13,3 +13,7 @@ __pycache__/
 /packaging/*.pkg.tar.*
 /packaging/src
 /packaging/pkg
+
+# Local drafts, kept out of the public repo
+/docs/plans/core-architecture.md
+/docs/plans/roadmap-ideas.md

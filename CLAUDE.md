@@ -7,12 +7,15 @@ Clerse is a keyboard-driven canvas for Claude Code: a local Rust daemon owns a b
 - `design/` — the mockups `clerse-theme/src/tokens.rs` sampled colours from, and provider icons. Design rules (accent, type, avoid): `clerse-theme/src/lib.rs` doc.
 - `docs/status/live-progress.md` — active side-chat queue log. Move, never delete.
 - `crates/clerse-protocol` — records, messages, events, socket/data paths + `preorder` (`records.rs`, `messages.rs`, `events.rs`, `paths.rs`; `lib.rs` re-exports). No I/O.
-- `crates/clerse-daemon` — by core area: `data/store` (SQLite), `control/permissions`, `execution/pool`, `comm/socket`, `drivers/claude/{command,parser,turn}` (driver + stream-json parser), `features/{btw,chat,plan,context,views}`. Bins: `clerse-daemon`, `clerse-fake-claude` (replay CLI for tests/dev).
+- `crates/clerse-daemon` — by core area: `data/store` (SQLite), `control/permissions`, `execution/pool`, `comm/socket`, `drivers/claude/{command,parser,turn}` (driver + stream-json parser), `features/{btw,chat,clear,collections,commands,context,files,mode,plan,subagents,usage,views}`. Bins: `clerse-daemon`, `clerse-fake-claude` (replay CLI for tests/dev).
 - `crates/clerse-ui` — GPUI client, bin `clerse`. Feature folders: `app` (+ `workbench` core), `canvas`, `chat`, `views`, `btw`, `popups`, `hub` (`model`, `live`, `view`, `picker`), `fixtures`, `state`, `derive`, `markdown`, `viewer`. Pure state/keymap logic separate from rendering so it is unit-testable.
 - `crates/clerse-tape` — record/replay of the daemon socket (dev tool + lib; replay is a fake daemon, so the UI still only talks the protocol).
 - `crates/clerse-theme` — UI tokens, bundled Geist fonts, components, shape painters (gpui).
+- `vendor/gpui` — gpui 0.2.2 with our patches (list and reasons: its `CLERSE.md`), used through `[patch.crates-io]`.
 - `fixtures/claude/` — sanitized real `claude` stream-json captures (2.1.332–2.1.339; what each is and how it was recorded: its `README.md`). Never hand-edit; re-record (recorder + sanitizer in `crates/clerse-daemon/tests/real/`).
-- `scripts/` — `e2e-fake.sh`, `smoke-real.sh`, `shot.sh`, `measure.sh`.
+- `fixtures/tapes/` — recorded daemon socket sessions for `clerse-tape` (its `README.md`). Never hand-edit; re-record.
+- `scripts/` — each header says how to run it. Free: `e2e-fake.sh`, `shot.sh`, `measure.sh`, `perf.sh`, `observe.sh`, `ux-check.js` (checks `artifact/ux.html`), `live-rows.sh` (+ `live-rows.d/`) and `live-break.sh` (fake by default; `--real` spends quota). Real quota: `smoke-real.sh`, `live-e2e-real.sh`, `real-run3.py`, `real-cost.py`; all go through `claude-capped.sh`. `run-watchdog.sh`: overnight-run watchdog. `lib/`: shared helpers.
+- `packaging/` — Arch package: `PKGBUILD`, desktop entry, install notes, icon.
 
 ## How to work with me
 I'm building this to get productive with AI while understanding everything we build (SPEC §12). No blind accepting: I need to be able to debug it. So:
@@ -56,7 +59,7 @@ I'm building this to get productive with AI while understanding everything we bu
 - Never make a check pass by weakening it: don't delete, skip, or loosen tests, lints, or assertions. If a check seems wrong, stop and tell me.
 
 ## Approved autonomous runs
-- When the owner has approved a run plan in `docs/plans/` (e.g. `port-run.md`), its rules replace "How to work with me" and "When to loop vs. stay hands-on" for that run: nothing waits for review. Architecture guardrails and Hard rules still apply.
+- When the owner has approved a run plan in `docs/plans/` (rules for such runs: `autonomous-runs.md`), its rules replace "How to work with me" and "When to loop vs. stay hands-on" for that run: nothing waits for review. Architecture guardrails and Hard rules still apply.
 
 ## Workflow
 - Commit on `main`, small commits, one concern each.
