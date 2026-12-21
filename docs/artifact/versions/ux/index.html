@@ -4606,7 +4606,7 @@
     if (queued) { queued.el.remove(); queued = null; }
     demo.tok++; clearInterval(turnClock.id); turnClock.id = 0; dTime.textContent = ""; if (pendingAsk) { pendingAsk.rej("reset"); pendingAsk = null; } closePanel(true);
     Object.assign(demo, { phase: "idle", t: 0, typing: null, words: 0, prose: null, end: null });
-    keep ? detachBranches() : clearBranches(); closeLib(); dMsgs.replaceChildren(dBox, dHello, mact); mact.classList.remove("show"); maFor = null; clearAttached(); sideQ.hidden = true; win.classList.add("empty"); dTitle.textContent = "New chat"; dInput.placeholder = "How can I help you today?";
+    keep ? detachBranches() : clearBranches(); closeLib(); dMsgs.replaceChildren(dBox, dHello, mact); mact.classList.remove("show"); maFor = null; clearAttached(); sideQ.hidden = true; win.classList.add("empty"); dTitle.textContent = "New chat"; delete dTitle.closest(".ctab").dataset.name; dInput.placeholder = "How can I help you today?";
     dInput.value = ""; grow(); closePops(); win.classList.remove("busy"); setMode("normal"); setStatus("");
     if (!keep) { vws.slice().forEach(vwDrop); vwGone.slice().forEach(vwDrop); vw = null; side.saved = []; }   // every View, closed ones too
     paintLogo(dm);
@@ -5071,22 +5071,26 @@
     const end = ev => { if (!dg) return; const d = dg; dg = null; ghost.classList.remove("show"); ghost.remove(); if (d.far && ev.type === "pointerup" && !d.home) attOut(d.ub); };
     dMsgs.addEventListener("pointerup", end); dMsgs.addEventListener("pointercancel", end); }
   /* ---- Rename: double-click a title, edit it in place. Enter (or clicking away) saves, Esc cancels, an empty name changes nothing.
-     The section and its chat share ONE name (the section's tab shows it; the Chat tab edits the same one). A branch, the Views window and each card have their own. ---- */
+     The section and its chat share ONE name: the section's tab, the crumb and the chat list show it. The Chat tab says "Chat" until you name the chat there; from then on it shows the name too, as a renamed branch does. A branch, the Views window and each card have their own. ---- */
   const inlineEdit = (host, value, label, onSave) => { if (host.dataset.ed) return; host.dataset.ed = 1; const inp = document.createElement("input"); inp.className = "sx-in"; inp.value = value; inp.maxLength = 80; inp.setAttribute("aria-label", label); inp.spellcheck = false;
     ["pointerdown", "mousedown", "dblclick", "click"].forEach(k => inp.addEventListener(k, e => e.stopPropagation()));   /* clicks in the field place the caret, never start a drag */
     host.classList.add("sx-ed"); host.appendChild(inp);
-    /* the field never leaves its header: in a stretched tab it ends before the slope; the section's tab is only as wide as its name, so that tab grows with the text instead, as far as the section has room */
-    const grow = host === sec.firstChild, cs = getComputedStyle(inp), pen = document.createElement("canvas").getContext("2d"); pen.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
-    const size = () => { const w = Math.min(clampN(pen.measureText(inp.value).width + 18, 96, 320), grow ? C.sect.w - 160 : host.clientWidth - 8 - Math.max(8, parseFloat(getComputedStyle(host).paddingRight))); inp.style.width = w + "px"; if (grow) { host.style.width = w + 15 + "px"; C.fitSection(); } };
+    /* the field never leaves its header: in a stretched tab it ends before the slope; the section's tab and the crumb are only as wide as the name, so they grow with the text instead, the tab as far as the section has room */
+    const secTab = host === sec.firstChild, grow = secTab || host.matches(".pcrumb .tt"), cs = getComputedStyle(inp), pen = document.createElement("canvas").getContext("2d"); pen.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    const size = () => { const w = Math.min(clampN(pen.measureText(inp.value).width + 18, 96, 320), secTab ? C.sect.w - 160 : grow ? 320 : host.clientWidth - 8 - Math.max(8, parseFloat(getComputedStyle(host).paddingRight))); inp.style.width = w + "px"; if (grow) host.style.width = w + (secTab ? 15 : 0) + "px"; if (secTab) C.fitSection(); };
     size(); inp.addEventListener("input", size); inp.focus(); inp.select();
-    let done = false; const fin = save => { if (done) return; done = true; const v = inp.value.trim(); inp.remove(); host.classList.remove("sx-ed"); delete host.dataset.ed; if (grow) { host.style.width = ""; C.fitSection(); } if (save && v && v !== value) onSave(v, value); };
+    let done = false; const fin = save => { if (done) return; done = true; const v = inp.value.trim(); inp.remove(); host.classList.remove("sx-ed"); delete host.dataset.ed; if (grow) host.style.width = ""; if (secTab) C.fitSection(); if (save && v && v !== value) onSave(v, value); };
     inp.addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Enter") { e.preventDefault(); fin(true); } else if (e.key === "Escape") { e.preventDefault(); fin(false); } }); inp.addEventListener("blur", () => fin(true)); };
   const nameSection = v => { dTitle.textContent = v; if (C.metaState) C.metaState.S.t = "user"; const tt = C === cur && document.querySelector(".pcrumb .tt"); if (tt) tt.textContent = v; sec._pk = null; C.fitSection(); };   /* the chat's title IS the section's name: tab, chat and top crumb show the same text */
   const nameBranch = (b, v) => { const tab = b.el.querySelector(":scope > .bw-head > .ctab"), t = tab.querySelector(":scope > b"); if (v === "Branch") delete tab.dataset.name; else tab.dataset.name = v; if (t && v !== "Branch") t.textContent = v; fitTab(tab); };
   const nameViews = v => { const S = C.sect; S.vname = v === "Views" ? "" : v; sectChrome(); sectSave(); };
   const nameCard = (w, n, v) => { const t = w.tabs[n]; if (!t) return; t.name = v; const s = w.el.querySelector(`.tf-t[data-n="${n}"] > span`); if (s) s.textContent = v; };
   const renamed = (what, v, old, put) => { put(v); undoStep(`rename ${what} to ${v}`, () => put(old), () => put(v)); };
-  const renameSection = () => inlineEdit(sec.firstChild, dTitle.textContent.trim() || "New chat", "Section and chat name", (v, old) => { renamed("section", v, old, nameSection); say(`renamed to ${v}: the section and its chat share the name (u undoes)`); });
+  const chatTab = dTitle.closest(".ctab");
+  const renameSection = (host = sec.firstChild) => inlineEdit(host, dTitle.textContent.trim() || "New chat", host === chatTab ? "Chat name" : "Section and chat name", (v, old) => {
+    const had = "name" in chatTab.dataset, put = (n, on) => { if (on) chatTab.dataset.name = n; else delete chatTab.dataset.name; nameSection(n); }, on = had || host === chatTab;   /* on: the Chat tab shows the name */
+    put(v, on); undoStep(`rename ${host === chatTab ? "chat" : "section"} to ${v}`, () => put(old, had), () => put(v, on)); say(`renamed to ${v}: the section and its chat share the name (u undoes)`); });
+  C.rename = host => { if (!C.sect) return false; renameSection(host); return true; };   /* the crumb's double-click: the field opens where you clicked */
   { let undoing = false;   /* minimise and restore of a card are undo steps too; the card's own button does the work */
     cam.addEventListener("click", ev => { const mb = ev.target.closest && ev.target.closest(".tview.insec .tv-min"), v = mb && vws.find(o => o.el.contains(mb)); if (!v || undoing) return; const now = !!v.min;
       const set = want => { if (!vws.includes(v) || v.loose) return false; if (!!v.min !== want) { undoing = true; try { mb.click(); } finally { undoing = false; } } };
@@ -5094,7 +5098,7 @@
   sec.firstChild.addEventListener("dblclick", ev => { ev.preventDefault(); renameSection(); });
   vpanel.firstChild.addEventListener("dblclick", ev => { if (ev.target.closest("button") || !C.sect) return; inlineEdit(vpanel.firstChild, C.sect.vname || "Views", "Views window name", (v, old) => { renamed("the Views window", v, old, nameViews); say(`Views window renamed to ${v} (u undoes)`); }); });
   cam.addEventListener("dblclick", ev => { if (!C.sect || !ev.target.closest || ev.target.closest("button, input, .tp-body")) return;
-    if (win.contains(ev.target) && ev.target.closest(".cwin-head .ctab")) { renameSection(); return; }
+    if (win.contains(ev.target) && ev.target.closest(".cwin-head .ctab")) { renameSection(chatTab); return; }
     const be = ev.target.closest(".bwin.insec"), b = be && branches.find(o => o.el === be), bt = b && ev.target.closest(".bw-head > .ctab");
     if (bt) { inlineEdit(bt, bt.dataset.name || "Branch", "Branch name", (v, old) => { renamed("branch", v, old, n => { if (!branches.includes(b)) return false; nameBranch(b, n); }); say(`branch renamed to ${v} (u undoes)`); }); return; }
     const ve = ev.target.closest(".tview.insec"), w = ve && vws.find(o => o.el === ve), vt = w && ev.target.closest(".tf-head, .vhead") && ve.querySelector(".tf-t.on");
@@ -5870,7 +5874,7 @@
   (window.__bwQ || []).forEach(window.__bwDesc); window.__bwQ = [];
   document.addEventListener("dblclick", e => { const SEL = ".play .ctab b, .pcrumb .tt";   /* drag code captures the pointer, so the target can be the head bar: hit-test the pointer too */
     const t = e.target.closest?.(SEL) || document.elementFromPoint(e.clientX, e.clientY)?.closest(SEL); if (!t) return; e.preventDefault();
-    if (t.classList.contains("tt")) { const C = CHS.cur; editTitle(C.titleEl, C.metaState); return; }
+    if (t.classList.contains("tt")) { const C = CHS.cur; if (!C.rename(t)) editTitle(C.titleEl, C.metaState); return; }
     const C = CHS.list.find(c => c.titleEl === t); editTitle(t, C && C.metaState); });
   window.__chatMeta = (t, d, C) => { C = C || CHS.cur; C && C.setMeta && C.setMeta(t, d); };
 })();
@@ -6055,9 +6059,10 @@
   .play .sx-in { all: unset; box-sizing: border-box; position: absolute; left: 8px; top: 50%; transform: translateY(-50%); z-index: 12; height: 20px; padding: 0 6px; border-radius: 5px; background: #171514; box-shadow: 0 0 0 1px #6A625C; color: #ECEBE7; font: 500 12.5px var(--ui); letter-spacing: 0; pointer-events: auto; cursor: text; }
   .play .sx-in:focus { box-shadow: 0 0 0 1.5px #A9A7A2; }
   .play .sx-ed { color: transparent !important; } .play .sx-ed::after { visibility: hidden; } .play .sx-ed > :not(.sx-in):not(.ctab-bg):not(.tf-curve):not(.vpmin) { visibility: hidden !important; }
+  .pcrumb .tt.sx-ed { position: relative; flex: none; overflow: visible; } .play .pcrumb .tt > .sx-in { left: 0; font: inherit; line-height: 20px; }
   .play .psection > span > .sx-in { left: 9px; font: inherit; }   /* the text stays where the name was; the dot stays too */
   .play #win.insec .ctab, .play .bwin.insec .ctab, .play .psection .vpanel > .vptab { pointer-events: auto; }   /* double-click renames */
-  .play .bwin.insec .ctab[data-name]::after { content: attr(data-name); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .play :is(.bwin, #win).insec .ctab[data-name]::after { content: attr(data-name); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .play .vmark { position: absolute; z-index: 8; width: 3px; border-radius: 2px; background: var(--brick); box-shadow: 0 0 8px rgba(180, 71, 58, .6); pointer-events: none; } .play .vmark[hidden] { display: none; }
   .play .psection .vpanel { transition: border-color .15s; } .play .psection .vpanel.vdrop { border-color: #8A4A3B; }
   .play .tview:is(.insec, .vcard) :is(.tf-head, .vhead) { cursor: grab; }
