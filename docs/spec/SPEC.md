@@ -35,7 +35,7 @@ A canvas control plane for Claude Code: a local Rust daemon owns a branchable co
 
 **Processes.** `clerse` (GPUI) talks over one Unix socket (NDJSON; requests, responses and events share it) to `clerse-daemon`, which spawns one `claude -p` child per live turn. The UI starts the daemon beside itself when no socket answers; the daemon outlives the window. Paths: `clerse_protocol::{socket_path, data_dir}`. Ids are SQLite integers, times unix-ms UTC.
 
-**Daemon areas** (`crates/clerse-daemon/src`): `data` (SQLite, WAL, append-only numbered migrations); `control` (permission bridge); `execution` (pool of parked processes); `comm` (socket server); `drivers/claude` (command builder, stream-json parser, turn runner); `features` (one module per user-visible feature: btw, chat, plan, views, ...).
+**Daemon areas** (`crates/clerse-daemon/src`): `data` (SQLite, WAL, append-only numbered migrations); `control` (permission bridge); `execution` (pool of parked processes); `communication` (socket server); `drivers/claude` (command builder, stream-json parser, turn runner); `features` (one module per user-visible feature: btw, chat, plan, views, ...).
 
 **Crates.** `clerse-protocol` (serde types and paths, no I/O); `clerse-daemon` (plus the `clerse-fake-claude` replay CLI); `clerse-ui` (bin `clerse`, theme in `clerse-ui/theme`); `dev/clerse-tape`; `crates/vendor/gpui`.
 

@@ -2,10 +2,10 @@
 //! bridges permission prompts, and serves the `clerse_protocol` API on a Unix socket.
 //!
 //! Module map: `data` (SQLite store) · `control` (permission bridge) · `execution` (pool of persistent processes) ·
-//! `comm` (socket server, request dispatch) · `drivers` (`claude` command builder, line parser, turn runner) ·
+//! `communication` (socket server, request dispatch) · `drivers` (`claude` command builder, line parser, turn runner) ·
 //! `features` (btw side questions, chat, plan, context snapshots, Views).
 
-mod comm;
+mod communication;
 mod control;
 mod data;
 mod drivers;
@@ -157,7 +157,7 @@ impl App {
     }
 
     /// Persist and fan out an event that is about no one workspace (the collection list): tagged
-    /// [`NO_PROJECT`], which `comm::socket::next_event` sends to every connection, subscribed to
+    /// [`NO_PROJECT`], which `communication::socket::next_event` sends to every connection, subscribed to
     /// a workspace or not.
     pub fn emit_to_all(&self, event: Event) {
         self.emit(NO_PROJECT, event);
@@ -337,7 +337,7 @@ impl Handle {
 pub async fn start(config: Config) -> io::Result<Handle> {
     // Socket first: a second daemon must fail here, before it can touch (and "recover") the DB
     // of a running one.
-    let (listener, lock) = comm::socket::bind(&config.socket).await?;
+    let (listener, lock) = communication::socket::bind(&config.socket).await?;
     match open_store(&config) {
         Ok(store) => {
             let app = Arc::new(App {
@@ -361,7 +361,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
             });
             features::clear::sweep_now(&app);
             features::clear::spawn_hourly_sweep(&app);
-            let accept = tokio::spawn(comm::socket::accept_loop(app.clone(), listener));
+            let accept = tokio::spawn(communication::socket::accept_loop(app.clone(), listener));
             Ok(Handle {
                 app,
                 accept,

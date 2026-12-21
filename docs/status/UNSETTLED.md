@@ -6,7 +6,7 @@ Decisions also on https://claude.ai/artifact/5Gh9PVdxVgFitzH5Wjka7q are marked "
 - Plan mode: the CLI writes `~/.claude/plans/` with no approval card. Accept, or drop Plan from the mode pill? `dev/fixtures/claude/plan.ndjson`
 - Side question (btw): read-only tools run unseen, only the CLI's deny stops writes. Sign off? `docs/spec/DECISIONS.md` (ADR 0007)
 - A btw can create or delete tasks on the chat's real list; the Plan card then disagrees. Accept, or change? `crates/clerse-daemon/src/features/plan.rs:94`
-- Any program running as you can set `global/claude_bin` over the socket. Accept or lock? `crates/clerse-daemon/src/comm/socket.rs:775`
+- Any program running as you can set `global/claude_bin` over the socket. Accept or lock? `crates/clerse-daemon/src/communication/socket.rs:775`
 - Hub answers wait 5 s so `u` can undo; quitting inside it drops them. Keep, or send at once? `crates/clerse-ui/src/hub/live/mod.rs:376`
 - ADR 0004 B1 (always `--permission-mode manual`, so your global `auto` cannot skip the bridge): approve? `crates/clerse-daemon/src/drivers/claude/command.rs:85`
 - Background shells die when their parked `claude` is killed or idles out. Wanted? `docs/spec/DECISIONS.md` (ADR 0009)
