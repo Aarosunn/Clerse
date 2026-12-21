@@ -1,0 +1,90 @@
+/* The look of the mockups in map-mocks.js. Loaded into the real page's document, so its variables and classes work here.
+   The page warms its own greys when it starts; the greys here are already the warm ones. */
+
+/* ---------- shared parts ---------- */
+.play .mk-btn { height: 22px; padding: 0 9px; border: 0; border-radius: 6px; background: #35302e; color: var(--text); font: 500 12px/1 var(--ui); white-space: nowrap; }
+.play .mk-btn:hover { background: #45403d; }
+.play :is(.mk-btn, .mk-key, .mk-tab, .mk-title, .mk-menu button):focus-visible { outline: 2px solid var(--cream); outline-offset: 1px; }
+.play .mk-key { display: inline-flex; align-items: center; padding: 2px 8px 2px 2px; border: 0; border-radius: 7px; background: none; color: #b8aba5; font: 12.5px/1 var(--ui); }
+.play .mk-key:hover { background: rgba(0, 0, 0, .25); color: var(--cream); }
+.play .mk-key kbd { display: inline-grid; place-items: center; min-width: 20px; height: 20px; margin-right: 6px; border-radius: 5px; background: #45403d; color: #e9ddd8; font: 600 12px var(--mono); }
+.play .mk-key[data-k="y"] kbd { background: #d7754f; color: #1e1d1c; }
+.play .mk-pill { display: inline-flex; align-items: center; gap: 6px; color: #aca69f; font: 500 11px/18px var(--mono); }
+.play .mk-pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--st-idle); }
+.play .mk-pill[data-st="live"]::before { background: var(--st-live); animation: pillBreath 1.4s ease-in-out infinite; }
+.play .mk-pill[data-st="ask"] { color: var(--cream); }
+.play .mk-pill[data-st="ask"]::before { background: var(--st-ask); }
+.play .mk-pill[data-st="done"]::before { background: var(--st-done); }
+
+.play .mk-win { position: relative; min-width: 0; }
+.play .mk-win .mk-tab { display: flex; width: 100%; height: 26px; padding: 0 44px 0 12px; border: 0; border-radius: 0; background: none; color: var(--cream); font: 700 13px var(--ui); letter-spacing: -.005em; }
+.play .mk-tab b { overflow: hidden; text-overflow: ellipsis; }
+.play .mk-tab .ctab-bg path { fill: #3a3533; transition: fill .2s; }
+.play .mk-on > .mk-tab .ctab-bg path { fill: var(--brick); }
+.play .mk-body { border: 2px solid var(--hairline); border-radius: 0 12px 12px 12px; background: #221e1d; }
+
+/* ---------- terminal ---------- */
+.play .mk-view .tv-link { display: none; }
+.play .mk-term { min-height: 100%; padding: 4px 14px 0; cursor: text; }
+.play .mk-line { display: flex; align-items: center; gap: 8px; min-height: 22px; }
+.play .mk-line > b { flex: none; color: #8fa7bc; font-weight: 500; }
+.play .mk-line em { color: #9db38c; font-style: normal; }
+.play .mk-line code { font: inherit; color: var(--text); }
+.play .mk-line input { all: unset; flex: 1; min-width: 0; color: var(--text); caret-color: var(--cream); cursor: text; }
+.play .mk-out { margin: 0 0 8px; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.play .mk-out:empty { display: none; }
+.play .mk-busy > .mk-line { visibility: visible; opacity: 0; }
+.play .mk-send { margin-left: auto; opacity: 0; transition: opacity .15s; }
+.play .mk-cmd:is(:hover, .mk-bad) .mk-send, .play .mk-send:focus-visible { opacity: 1; }
+
+/* ---------- workflow ---------- */
+.play .mk-run { position: absolute; z-index: 1; padding: 12px 14px 14px; animation: tdFade .3s ease-out; font-family: var(--ui); }
+.play .mk-edge { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.play .mk-edge path { fill: rgba(47, 34, 30, .22); stroke: #6b554c; stroke-width: 1.5px; transition: stroke .2s; }
+.play .mk-run[data-st="ask"] .mk-edge path { stroke: var(--brick); }
+.play .blinks path.mk-link { stroke: #8c4a3e; }
+.play .mk-title { position: absolute; left: 20px; top: -32px; height: 32px; padding: 0; border: 0; background: none; display: inline-flex; align-items: center; color: var(--text); font: 600 13.5px var(--ui); letter-spacing: -.005em; white-space: nowrap; touch-action: none; }
+.play .mk-title:hover { background: none; color: var(--cream); }
+.play .mk-title b { font-weight: 600; }
+.play .mk-title i { width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: var(--st-idle); }
+.play .mk-title svg { width: 12px; height: 12px; margin-left: 6px; color: #aca69f; }
+.play .mk-run[data-st="live"] .mk-title i { background: var(--st-live); animation: pillBreath 1.4s ease-in-out infinite; }
+.play .mk-run[data-st="ask"] .mk-title i { background: var(--st-ask); }
+.play .mk-run[data-st="done"] .mk-title i { background: var(--st-done); }
+.play .mk-menu { left: 8px; top: 4px; bottom: auto; min-width: 270px; }
+.play .mk-menu[hidden] { display: none; }
+.play .mk-menu button { border: 0; background: none; font: 13px var(--ui); align-items: baseline; }
+.play .mk-menu button:is(:hover, :focus-visible) { background: #35302e; outline: none; }
+.play .mk-bar { position: absolute; right: 16px; top: -28px; height: 22px; display: flex; align-items: center; gap: 14px; }
+.play .mk-budget { display: inline-flex; align-items: center; gap: 8px; color: #aca69f; font: 12px var(--ui); }
+.play .mk-budget .cmeter { margin: 0; }
+.play .mk-budget b { color: var(--text); font: 500 12px var(--mono); }
+.play .mk-steps { position: relative; display: flex; }
+.play .mk-step { flex: 1 1 0; cursor: pointer; }
+.play .mk-step .mk-body { height: 124px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.play .mk-step[data-st="ask"] .mk-body { border-color: var(--brick); }
+.play .mk-top { display: flex; justify-content: space-between; }
+.play .mk-cost { color: #aca69f; font: 12px/18px var(--mono); }
+.play .mk-step p { flex: 1; color: var(--text); font: 13.5px/1.4 var(--ui); }
+.play .mk-step:is([data-st="next"], [data-st="skip"]) p { color: #908983; }
+.play .mk-step code { font: 12.5px var(--mono); color: var(--cream); }
+.play .mk-check { display: flex; align-items: center; gap: 7px; height: 24px; color: #908983; font: 12px var(--ui); white-space: nowrap; }
+.play .mk-check i { flex: none; box-sizing: border-box; width: 11px; height: 11px; border: 1.5px solid #5c5653; border-radius: 50%; }
+.play .mk-step[data-st="check"] .mk-check i { border-color: #4a4744; border-top-color: #e0a08c; animation: tspin .75s linear infinite; }
+.play .mk-step[data-st="done"] .mk-check { color: #9db38c; }
+.play .mk-step[data-st="done"] .mk-check i { width: 6px; height: 10px; margin: -3px 3px 0 2px; border: solid #9db38c; border-width: 0 1.5px 1.5px 0; border-radius: 0; transform: rotate(45deg); }
+.play .mk-ask { display: none; gap: 6px; height: 24px; margin-left: -2px; }
+.play .mk-step[data-st="ask"] .mk-ask { display: flex; }
+.play .mk-step[data-st="ask"] .mk-check { display: none; }
+.play .mk-wire { flex: none; width: 28px; height: 2px; margin-top: 87px; background: var(--hairline); transition: background .3s; }
+.play .mk-wire.mk-past, .play .mk-drop { background: #8c4a3e; }
+.play .mk-drop { display: block; position: relative; width: 2px; height: 34px; margin: 0 0 -12px -15px; transition: left .26s cubic-bezier(.2, .8, .3, 1); }
+.play .mk-log .mk-tab { cursor: default; }
+.play .mk-log .mk-body { height: 128px; padding: 12px 14px; }
+.play .mk-row { display: grid; grid-template-columns: 44px 1fr auto; gap: 8px; color: #ccc6be; font: 12.5px/25px var(--mono); }
+.play .mk-row b { color: var(--text); font-weight: 600; }
+.play .mk-row em { color: #908983; font-style: normal; }
+.play .mk-new { animation: tdFade .3s ease-out; }
+.play .mk-none { color: #908983; font: 12.5px/25px var(--mono); }
+.play.focus-stage .mk-run { filter: opacity(.18); pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .play :is(.mk-run, .mk-new, .mk-pill::before, .mk-title i, .mk-check i) { animation: none !important; } .play .mk-drop { transition: none; } }

@@ -1,0 +1,378 @@
+/* Mockups of planned features for the feature map. A planned feature has no real page, so each scene adds its new window INTO the
+   real page (versions/ux/index.html, unedited), beside a real chat, and leaves it there for the visitor to use.
+   All added elements have a class that starts with mk-. clean(win) takes everything out again: call it before another scene plays.
+   Page hooks used: __demo.dk (canvas helpers) and C.dk (one chat's helpers), as in map-demos.js. */
+(() => {
+  const STOP = Symbol("scene stopped");
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const SECT = "ux-clerse-sect", KEYS = ["ux-clerse-view", "ux-clerse-ws", SECT];
+  let run = 0;          /* bumped by every play and clean: an older scene sees it at its next wait and ends */
+  let dot = null;       /* the demo pointer */
+  let kept = null;      /* saved localStorage values, while a scene runs */
+  let undo = [];        /* what clean() has to take back, besides the mk- elements */
+
+  /* ---------- a scene's tools (the few of map-demos.js needed here) ---------- */
+  const undot = () => { if (dot) dot.remove(); dot = null; };
+  const keep = win => { try { const ls = win.localStorage; kept = { ls, vals: KEYS.map(k => [k, ls.getItem(k)]) }; } catch (e) { kept = null; } };   /* a sandboxed frame has no storage */
+  const putBack = () => { if (kept) kept.vals.forEach(([k, v]) => (v === null ? kept.ls.removeItem(k) : kept.ls.setItem(k, v))); kept = null; };
+  const HELPERS = "({ lkScene, dMsgs, dInput, vws, vwMake, vwShow, vwDrop, attached, drawChips, highlight, closePops, fitTab, afterPlace, bLinks, cam, SCRIPTS, runScript, sayLine })";
+
+  const tools = (win, live) => {
+    const doc = win.document, mine = run, D = win.__demo, x = { win, doc, D };
+    x.wait = async ms => { await sleep(ms); if (mine !== run || !live()) throw STOP; };
+    x.until = async (test, ms = 12000) => { for (const end = Date.now() + ms; !test(); await x.wait(60)) if (Date.now() > end) throw new Error("map mockup: the page did not get there: " + test); };
+    x.point = async el => {
+      const r = el.getBoundingClientRect(), at = { x: r.left + Math.min(r.width / 2, 120), y: r.top + r.height / 2 };
+      if (!dot || !dot.isConnected) {
+        dot = doc.createElement("div"); dot.className = "lkdot mk-dot";
+        dot.style.left = at.x + 90 + "px"; dot.style.top = at.y + 70 + "px";
+        doc.body.append(dot); void dot.offsetWidth;
+      }
+      dot.style.left = at.x + "px"; dot.style.top = at.y + "px";
+      await x.wait(600);
+    };
+    x.click = async (el, after = 500) => { await x.point(el); el.click(); await x.wait(after); };
+    x.type = async (ta, text, ms = 30) => {
+      ta.focus({ preventScroll: true });
+      for (const ch of text) { ta.value += ch; ta.dispatchEvent(new win.Event("input", { bubbles: true })); await x.wait(ms); }
+    };
+    /* one chat of two turns, tiled in its section; size: another size for the chat window */
+    x.chat = async size => {
+      const C = win.__chats.cur, K = C.dk(HELPERS);
+      await K.lkScene(false, 2); await x.wait(0);
+      K.C = C; C.tidy(true);
+      if (size) { Object.assign(C.sect, { w: size.w, h: size.h, fx: 1 }); C.tidy(true); K.dMsgs.scrollTop = K.dMsgs.scrollHeight; }
+      fit(D, C.bbox()); await x.wait(500);
+      return K;
+    };
+    return x;
+  };
+  /* the camera glides until this part of the canvas is on screen; 40 more above, for the section's tab */
+  const fit = (D, b) => D.dk("camFit")({ x: b.L - 16, y: b.T - 40, w: b.R - b.L + 32, h: b.B - b.T + 56 });
+
+  /* ---------- shared parts of the mockups ---------- */
+  const make = (doc, tag, cls, html = "") => { const el = doc.createElement(tag); el.className = cls; el.innerHTML = html; if (tag === "button") el.type = "button"; return el; };
+  const TAB = '<svg class="ctab-bg" viewBox="0 0 300 42" preserveAspectRatio="none" aria-hidden="true"><path/></svg>';   /* the page's fitTab draws the path */
+  /* a window as in a section: a tab (a button) over a body */
+  const mockWin = (doc, K, name) => {
+    const el = make(doc, "section", "mk-win", `<button type="button" class="ctab mk-tab">${TAB}<b></b></button><div class="mk-body"></div>`), tab = el.firstChild;
+    tab.lastChild.textContent = name; K.fitTab(tab);
+    return { el, tab, body: el.lastChild };
+  };
+  const PILL = '<em class="mk-pill"></em>';   /* its look comes from data-st: next, live, ask, done, off */
+  const pill = (el, st, text) => { el.dataset.st = st; el.textContent = text; };
+  /* an entry of the composer's + menu: how a visitor opens the mockup */
+  const plusItem = (K, name, small, open) => {
+    const doc = K.C.el.ownerDocument, b = make(doc, "button", "mk-item", `${name} <small>${small}</small>`);
+    b.addEventListener("click", () => { K.closePops(); open(); });
+    K.C.el.querySelector("#pop-plus").append(b);
+    return b;
+  };
+  const inField = t => !!t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName);
+
+  /* ---------- 1. a terminal: a real View card with a small fake shell in it ---------- */
+  const NAMES = ["default_is_one_minute", "clamps_low_values", "clamps_high_values", "expired_request_is_denied", "late_answer_is_ignored"];
+  const shell = {
+    ls: () => ["Cargo.toml  README.md  src  tests"],
+    "git status": s => ["On branch main", ...(s.fixed ? ["Changes not staged for commit:", "  modified:   src/timeouts.rs"] : ["nothing to commit, working tree clean"])],
+    help: () => ["ls   git status   cargo test   clear   help"],
+    "cargo test": s => ["   Compiling clerse v0.1.0", "    Finished test profile in 1.42s", "running 5 tests",
+      ...NAMES.map((n, i) => `test timeouts::${n} ... ${i === 2 && !s.fixed ? "FAILED" : "ok"}`), "",
+      ...(s.fixed ? ["test result: ok. 5 passed; 0 failed"] : ["---- timeouts::clamps_high_values ----", "panicked at src/timeouts.rs:48:9:", "assertion `left == right` failed", "  left: 86400", " right: 3600", "", "test result: FAILED. 4 passed; 1 failed"])],
+  };
+  const terminal = (win, K) => {
+    const doc = win.document, S = { fixed: false, v: null, busy: false }, past = [];
+    let at = 0, tok = 0;
+    const open = () => {
+      if (S.v && K.vws.includes(S.v)) { if (S.v.min) S.v.el.querySelector(".tv-min").click(); S.input.focus({ preventScroll: true }); return; }
+      const v = S.v = K.vwMake();
+      v.linked = v.fromChat = false; v.to = null; v.line.classList.remove("on");   /* a terminal is not sent by itself: only what you send */
+      v.tabs.push({ kind: "out", name: "terminal", title: "Terminal", lines: [] }); K.vwShow(0, 0);
+      v.el.classList.add("mk-view");
+      const term = make(doc, "section", "mk-term", `<section class="mk-hist"></section><label class="mk-line"><b>clerse <em>main</em> $</b><input spellcheck="false" autocomplete="off" aria-label="Terminal"></label>`);
+      v.el.querySelector(".tp-body").replaceChildren(term);
+      S.term = term; S.hist = term.firstChild; S.input = term.querySelector("input"); S.busy = false; tok++;
+      term.parentNode.addEventListener("click", ev => { if (!ev.target.closest("button") && !String(win.getSelection())) S.input.focus({ preventScroll: true }); });
+      S.input.addEventListener("keydown", keys);
+      S.input.focus({ preventScroll: true });
+    };
+    const end = () => { const b = S.term.parentNode; b.scrollTop = b.scrollHeight; };
+    const keys = ev => {
+      ev.stopPropagation();   /* the canvas has keys of its own */
+      const inp = S.input, step = n => { ev.preventDefault(); at = Math.max(0, Math.min(past.length, at + n)); inp.value = past[at] || ""; inp.setSelectionRange(inp.value.length, inp.value.length); };
+      if (ev.key === "Enter") { ev.preventDefault(); if (!S.busy) { const t = inp.value; inp.value = ""; exec(t); } }
+      else if (ev.key === "ArrowUp") step(-1);
+      else if (ev.key === "ArrowDown") step(1);
+      else if (ev.key === "Escape") inp.blur();
+      else if (ev.ctrlKey && ev.key === "c" && inp.selectionStart === inp.selectionEnd) { ev.preventDefault(); if (S.busy) tok++; else inp.value = ""; }
+      else if (ev.ctrlKey && ev.key === "l") { ev.preventDefault(); if (!S.busy) S.hist.replaceChildren(); }
+    };
+    const exec = async text => {
+      const cmd = text.trim().replace(/\s+/g, " "), mine = ++tok;
+      if (cmd && past.at(-1) !== cmd) past.push(cmd);
+      at = past.length;
+      if (cmd === "clear") { S.hist.replaceChildren(); return; }
+      const block = make(doc, "section", "mk-cmd", '<section class="mk-line"><b>clerse <em>main</em> $</b><code></code></section><pre class="mk-out"></pre>'), out = block.lastChild;
+      block.querySelector("code").textContent = cmd; S.hist.append(block); end();
+      if (!cmd) return;
+      const known = Object.hasOwn(shell, cmd), slow = cmd === "cargo test", lines = known ? shell[cmd](S) : [`${cmd}: not in this mockup. Try help.`];
+      S.busy = true; S.term.classList.add("mk-busy");
+      for (const [i, line] of lines.entries()) {
+        if (slow) await sleep(i < 2 ? 420 : 90);
+        if (mine !== tok) { if (block.isConnected) out.append("^C"); break; }
+        out.insertAdjacentHTML("beforeend", (i ? "\n" : "") + K.highlight(line, known ? "out" : "")); end();
+      }
+      S.busy = false; S.term.classList.remove("mk-busy");
+      if (!known || cmd === "help" || mine !== tok) { end(); return; }
+      const bad = slow && !S.fixed, send = make(doc, "button", "mk-btn mk-send", "Send to chat");
+      block.classList.toggle("mk-bad", bad); block.firstChild.append(send); end();
+      send.addEventListener("click", () => {
+        const name = bad ? "cargo test: 1 failed" : cmd + ": output", had = K.attached.findIndex(f => f.mk);
+        if (had >= 0) K.attached.splice(had, 1);   /* one terminal output at a time */
+        K.attached.push({ name, url: null, mk: true, bad }); K.drawChips();
+        send.textContent = "Sent"; setTimeout(() => { send.textContent = "Send to chat"; }, 1400);
+        K.dInput.focus({ preventScroll: true });
+      });
+    };
+    /* the page answers a message with filler words: when the output goes out with one, play a fitting answer in their place */
+    const seen = new win.MutationObserver(list => list.forEach(m => m.addedNodes.forEach(b => {
+      const f = b.classList?.contains("bubble") && b.querySelector('.bfile[title^="cargo test: "], .bfile[title$=": output"]'); if (!f) return;
+      const bad = f.title === "cargo test: 1 failed";
+      K.SCRIPTS.mock = async () => {
+        await K.sayLine(bad ? "The upper limit in src/timeouts.rs is a whole day, but the test expects one hour. I'll change that one number." : "I see the output, and nothing in it failed.");
+        if (bad) { S.fixed = true; await K.sayLine("Fixed. Run cargo test again to see it pass."); }
+      };
+      K.runScript("mock");
+    })));
+    seen.observe(K.dMsgs, { childList: true });
+    undo.push(() => {
+      tok++; seen.disconnect(); delete K.SCRIPTS.mock;
+      if (S.v) K.vwDrop(S.v);
+      const i = K.attached.findIndex(f => f.mk); if (i >= 0) { K.attached.splice(i, 1); K.drawChips(); }
+    });
+    S.item = plusItem(K, "Terminal", "in this section", open);
+    return S;
+  };
+
+  /* ---------- 2. a workflow: a run of a recipe, as a section of its own under the chat ---------- */
+  /* step: what it does, the check after it, its cost, how long it plays (ms), what it did; ask: it stops before this command and waits for your OK */
+  const RECIPES = [
+    { name: "Build a feature", budget: 1, steps: [
+      { name: "Plan", does: "Reads the code, writes a plan", check: "The plan names every file", cost: 0.06, ms: 900, log: [["Read", "src/settings.rs", "84 lines"], ["Read", "src/bridge.rs", "212 lines"], ["Plan", "Add the setting, deny when it fires, test both", "3 files"]] },
+      { name: "Build", does: "Edits the files in the plan", check: "It compiles", cost: 0.31, ms: 1100, log: [["Edit", "src/settings.rs", "+24 −3"], ["Edit", "src/bridge.rs", "+31 −9"], ["Edit", "tests/timeout.rs", "+40 −0"], ["$", "cargo check", "ok"]] },
+      { name: "Check", does: "Runs the tests, fixes what fails", check: "All tests pass", cost: 0.05, ms: 900, log: [["$", "cargo test", "41 passed, 1 failed"], ["Edit", "src/bridge.rs", "+2 −1"], ["$", "cargo test", "42 passed"]] },
+      { name: "Review", does: "Reads the whole diff, then commits", check: "Nothing left to commit", cost: 0.07, ms: 600, log: [["Read", "the whole diff", "3 files"], ["Note", "No open remarks", ""]], ask: ["$", "git commit", "3 files"] } ] },
+    { name: "Fix a bug", budget: 0.5, steps: [
+      { name: "Reproduce", does: "Writes a test that shows the bug", check: "The new test fails", cost: 0.08, ms: 1200, log: [["Read", "src/store.rs", "140 lines"], ["Edit", "tests/store.rs", "+18 −0"], ["$", "cargo test", "1 failed"]] },
+      { name: "Fix", does: "Makes the smallest change", check: "The new test passes", cost: 0.12, ms: 1000, log: [["Note", "The last page is skipped when it is full", ""]], ask: ["Edit", "src/store.rs", "+3 −2"] },
+      { name: "Check", does: "Runs all the tests", check: "All tests pass", cost: 0.03, ms: 1000, log: [["$", "cargo test", "43 passed"]] },
+      { name: "Review", does: "Reads the diff once more", check: "No open remarks", cost: 0.05, ms: 900, log: [["Read", "the whole diff", "2 files"], ["Note", "No open remarks", ""]] } ] },
+    { name: "Update packages", budget: 0.4, steps: [
+      { name: "List", does: "Finds what is out of date", check: "Every package has a version", cost: 0.02, ms: 900, log: [["$", "cargo update --dry-run", "6 packages"]] },
+      { name: "Update", does: "Updates them all", check: "It compiles", cost: 0.04, ms: 900, log: [["Read", "6 change logs", "no breaking changes"]], ask: ["$", "cargo update", "6 packages"] },
+      { name: "Check", does: "Runs the tests", check: "All tests pass", cost: 0.03, ms: 1100, log: [["$", "cargo test", "42 passed"]] },
+      { name: "Report", does: "Writes down what changed", check: "All 6 packages are listed", cost: 0.03, ms: 900, log: [["Edit", "CHANGELOG.md", "+7 −0"]] } ] },
+  ];
+  const money = n => "$" + n.toFixed(2);
+  const WORD = { next: "next", live: "running", check: "checking", ask: "waiting for you", done: "done", off: "stopped", skip: "not run" };
+  const LOOK = { check: "live", skip: "next" };   /* the rest look like their name */
+
+  const workflow = (win, K) => {
+    const doc = win.document, D = win.__demo, C = K.C, F = {};
+    let root = null, line = null, R = RECIPES[0], steps = [], sel = 0, follow = true, state = "ready", tok = 0, answer = null;
+    const $ = s => root.querySelector(s);
+    const pos = { x: 0, y: 0 };
+
+    const open = () => {
+      if (!root) build();
+      const S = C.sect; pos.x = S.x; pos.y = S.y + S.h + 78; root.style.width = S.w + "px"; place(); load(R);
+      fit(D, F.bounds()); menu(true);
+    };
+    F.bounds = () => { const S = C.sect; return { L: Math.min(S.x, pos.x), T: Math.min(S.y, pos.y), R: Math.max(S.x + S.w, pos.x + root.offsetWidth), B: Math.max(S.y + S.h, pos.y + root.offsetHeight) }; };
+    const place = () => { if (!root) return; root.style.left = pos.x + "px"; root.style.top = pos.y + "px"; link(); };
+    /* the line from the chat's section down to this one */
+    const link = () => { const S = C.sect; if (!line || !S) return; const xa = S.x + 60, xb = pos.x + 60, ya = S.y + S.h, yb = pos.y - 32; line.setAttribute("d", `M${xa} ${ya}V${(ya + yb) / 2}H${xb}V${yb}`); };
+    /* the section's outline and its tab as one line: the shape of the page's drawSect */
+    const outline = () => {
+      const W = root.offsetWidth, H = root.offsetHeight, T = $(".mk-title").offsetWidth + 76, r = 22;
+      $(".mk-edge").setAttribute("viewBox", `0 0 ${W} ${H}`);
+      $(".mk-edge path").setAttribute("d", `M0 ${H - r}L0 -26Q0 -32 6 -32H${T - 60}C${T - 46} -32 ${T - 41} -25 ${T - 36} -16S${T - 24} 0 ${T - 8} 0H${W - r}Q${W} 0 ${W} ${r}V${H - r}Q${W} ${H} ${W - r} ${H}H${r}Q0 ${H} 0 ${H - r}Z`);
+    };
+    const menu = on => {
+      const m = $(".mk-menu"); if (m.hidden === !on) return;
+      m.hidden = !on; $(".mk-title").setAttribute("aria-expanded", String(on));
+      if (on) m.children[RECIPES.indexOf(R)].focus({ preventScroll: true });
+    };
+
+    const build = () => {
+      root = make(doc, "div", "mk-run", `<svg class="mk-edge" aria-hidden="true"><path/></svg>
+        <button type="button" class="mk-title" aria-expanded="false" title="Pick a recipe"><i></i><b></b><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5l3 3 3-3"/></svg></button>
+        <div class="cpop mk-menu" hidden></div>
+        <div class="mk-bar"><span class="mk-budget" title="The run stops when the budget is spent">Budget <span class="cmeter"></span><b></b></span><button type="button" class="mk-btn mk-go"></button></div>
+        <div class="mk-steps"></div><i class="mk-drop"></i>`);
+      const log = mockWin(doc, K, ""); log.el.classList.add("mk-log", "mk-on"); log.tab.tabIndex = -1; root.append(log.el); F.log = log;
+      RECIPES.forEach(r => { const b = make(doc, "button", "", "<span></span><small></small>"); b.firstChild.textContent = r.name; b.lastChild.textContent = `${r.steps.length} steps, up to ${money(r.budget)}`; b.addEventListener("click", () => { menu(false); load(r); $(".mk-go").focus({ preventScroll: true }); }); $(".mk-menu").append(b); });
+      $(".mk-menu").addEventListener("keydown", ev => {
+        const bs = [...$(".mk-menu").children], d = { ArrowDown: 1, ArrowUp: -1 }[ev.key]; if (!d) return;
+        ev.preventDefault(); ev.stopPropagation(); bs[(bs.indexOf(doc.activeElement) + d + bs.length) % bs.length].focus();
+      });
+      $(".mk-go").addEventListener("click", () => (state === "live" || state === "ask" ? stop() : start()));
+      K.cam.append(root);
+      line = doc.createElementNS("http://www.w3.org/2000/svg", "path"); line.setAttribute("class", "mk-link"); K.bLinks.append(line);
+      drag($(".mk-title"));
+    };
+    /* the tab moves the section; a press that does not move opens the recipes */
+    const drag = h => {
+      let moved = false;
+      h.addEventListener("click", () => { if (!moved) menu($(".mk-menu").hidden); moved = false; });
+      h.addEventListener("pointerdown", ev => {
+        if (ev.button !== 0) return; moved = false; const p = { ...pos }, z = D.dk("zoom"); h.setPointerCapture(ev.pointerId);
+        const mv = e => { const dx = e.clientX - ev.clientX, dy = e.clientY - ev.clientY; if (!moved && Math.hypot(dx, dy) < 5) return; moved = true; menu(false); pos.x = p.x + dx / z; pos.y = p.y + dy / z; place(); };
+        const up = () => { h.removeEventListener("pointermove", mv); h.removeEventListener("pointerup", up); h.removeEventListener("pointercancel", up); };
+        h.addEventListener("pointermove", mv); h.addEventListener("pointerup", up); h.addEventListener("pointercancel", up);
+      });
+    };
+
+    /* a recipe, not started */
+    const load = r => {
+      R = r; tok++; answer = null; state = "ready"; sel = 0; follow = true;
+      $(".mk-title b").textContent = r.name;
+      $(".mk-steps").replaceChildren(...r.steps.flatMap((s, i) => {
+        const w = mockWin(doc, K, s.name); w.el.classList.add("mk-step");
+        w.body.innerHTML = `<div class="mk-top">${PILL}<span class="mk-cost"></span></div><p></p><div class="mk-check"><i></i><span></span></div>
+          <div class="mk-ask"><button type="button" class="mk-key" data-k="y"><kbd>y</kbd>Allow</button><button type="button" class="mk-key" data-k="n"><kbd>n</kbd>Stop</button></div>`;
+        w.body.querySelector(".mk-check span").textContent = s.check;
+        w.el.addEventListener("click", ev => { const k = ev.target.closest(".mk-key"); if (k) { reply(k.dataset.k === "y"); return; } sel = i; follow = false; paint(); });
+        w.tab.addEventListener("keydown", ev => { const d = { ArrowRight: 1, ArrowLeft: -1 }[ev.key], to = d && steps[i + d]; if (!to) return; ev.preventDefault(); ev.stopPropagation(); to.w.tab.focus({ preventScroll: true }); to.w.tab.click(); });
+        steps[i] = { s, w, st: "next", cost: 0, log: [] };
+        return i ? [make(doc, "i", "mk-wire"), w.el] : [w.el];
+      }));
+      steps.length = r.steps.length;
+      paint(); outline();
+    };
+    const paint = () => {
+      const spent = steps.reduce((n, t) => n + t.cost, 0);
+      root.dataset.st = state;
+      steps.forEach((t, i) => {
+        const el = t.w.el, ask = t.st === "ask";
+        el.dataset.st = t.st; el.classList.toggle("mk-on", i === sel); t.w.tab.setAttribute("aria-pressed", String(i === sel));
+        pill(el.querySelector(".mk-pill"), LOOK[t.st] || t.st, WORD[t.st]);
+        el.querySelector(".mk-cost").textContent = t.cost ? money(t.cost) : "";
+        const p = el.querySelector("p"); p.textContent = ask ? (t.s.ask[0] === "$" ? "Wants to run " : "Wants to edit ") : t.s.does;
+        if (ask) { const c = doc.createElement("code"); c.textContent = t.s.ask[1]; p.append(c); }
+        if (i) el.previousElementSibling.classList.toggle("mk-past", !["next", "skip"].includes(t.st));
+      });
+      const t = steps[sel], log = F.log;
+      log.tab.querySelector("b").textContent = `${t.s.name}: what it did`;
+      const rows = t.log.map(([verb, what, meta], i) => { const r = make(doc, "div", "mk-row", "<b></b><span></span><em></em>"); [verb, what, meta].forEach((v, j) => { r.children[j].textContent = v; }); if (i === t.log.length - 1 && t.fresh) r.classList.add("mk-new"); return r; });
+      t.fresh = false;
+      log.body.replaceChildren(...(rows.length ? rows : [make(doc, "p", "mk-none", t.st === "live" ? "Starting" : "Nothing yet")]));
+      $(".mk-drop").style.left = t.w.el.offsetLeft + t.w.el.offsetWidth / 2 + "px";
+      $(".mk-budget b").textContent = `${money(spent)} of ${money(R.budget)}`;
+      $(".cmeter").style.setProperty("--pct", spent / R.budget);
+      $(".mk-go").textContent = { ready: "Run", live: "Stop", ask: "Stop", done: "Run again", off: "Run again" }[state];
+    };
+
+    const start = async () => {
+      load(R); state = "live"; const mine = tok, on = () => mine === tok && root;
+      const add = (t, row) => { t.log.push(row); t.fresh = true; paint(); };
+      for (const [i, t] of steps.entries()) {
+        if (follow) sel = i;
+        t.st = "live"; paint();
+        const n = 10, rows = t.s.log;
+        for (let k = 1; k <= n; k++) {   /* its cost runs up while its lines come in */
+          await sleep(t.s.ms / n); if (!on()) return;
+          t.cost = t.s.cost * k / n * (t.s.ask ? 0.7 : 1);
+          if (Math.floor(k * rows.length / n) > t.log.length) add(t, rows[t.log.length]); else paint();
+        }
+        if (t.s.ask) {
+          t.st = state = "ask"; paint();
+          const ok = await new Promise(r => { answer = r; }); if (!on() || !ok) return;
+          t.st = state = "live"; paint(); await sleep(450); if (!on()) return;
+          t.cost = t.s.cost; add(t, t.s.ask);
+        }
+        t.st = "check"; paint(); await sleep(320); if (!on()) return;
+        t.st = "done"; paint(); await sleep(120); if (!on()) return;
+      }
+      state = "done"; paint();
+    };
+    const stop = () => { tok++; answer = null; state = "off"; steps.forEach(t => { t.st = t.st === "done" ? "done" : t.st === "next" ? "skip" : "off"; }); paint(); };
+    const reply = ok => { if (!answer) return; const a = answer; answer = null; if (ok) a(true); else stop(); };
+
+    const keys = ev => {
+      if (!root || ev.ctrlKey || ev.metaKey || ev.altKey || inField(ev.target) || doc.querySelector(".cm-root")) return;
+      if (ev.key === "Escape" && !$(".mk-menu").hidden) { ev.preventDefault(); ev.stopPropagation(); menu(false); $(".mk-title").focus({ preventScroll: true }); return; }
+      if (answer && (ev.key === "y" || ev.key === "n")) { ev.preventDefault(); ev.stopPropagation(); reply(ev.key === "y"); }
+    };
+    const away = ev => { if (root && !ev.target.closest?.(".mk-menu, .mk-title")) menu(false); };
+    doc.addEventListener("keydown", keys, true); doc.addEventListener("pointerdown", away, true);
+    K.afterPlace.push(link);   /* the line follows the chat */
+    undo.push(() => { tok++; doc.removeEventListener("keydown", keys, true); doc.removeEventListener("pointerdown", away, true); const i = K.afterPlace.indexOf(link); if (i >= 0) K.afterPlace.splice(i, 1); root = line = null; });
+    F.item = plusItem(K, "Recipe", "saved steps", open);
+    F.pick = i => $(".mk-menu").children[i]; F.go = () => $(".mk-go"); F.state = () => state; F.allow = () => $('.mk-step[data-st="ask"] [data-k="y"]');
+    return F;
+  };
+
+  /* ---------- the scenes ---------- */
+  const scenes = {
+    "cv-terminal": { title: "A terminal beside the chat", async play(x) {
+      const K = await x.chat(), T = terminal(x.win, K);
+      await x.click(K.C.el.querySelector("#demo-plus"), 350);
+      await x.click(T.item, 450);
+      fit(x.D, K.C.bbox()); await x.wait(450);
+      await x.type(T.input, "cargo test", 45); await x.wait(200);
+      T.input.dispatchEvent(new x.win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      await x.until(() => T.term.querySelector(".mk-bad .mk-send")); await x.wait(500);
+      await x.click(T.term.querySelector(".mk-bad .mk-send"), 600);
+      await x.type(K.dInput, "Fix this test."); await x.wait(500);
+    } },
+    "ag-flows": { title: "Run a recipe", async play(x) {
+      const K = await x.chat({ w: 1028, h: 360 }), W = workflow(x.win, K);
+      await x.click(K.C.el.querySelector("#demo-plus"), 350);
+      await x.click(W.item, 500);
+      await x.click(W.pick(0), 350);
+      await x.click(W.go(), 0);
+      await x.until(() => W.state() === "ask"); await x.wait(200);
+      await x.point(W.allow()); await x.wait(300);   /* the answer is the visitor's */
+    } },
+  };
+
+  /* ---------- running them ---------- */
+  const clean = win => {
+    run++; undot(); putBack();
+    undo.splice(0).forEach(f => { try { f(); } catch (e) {} });   /* the page may have thrown the chat away already */
+    let doc = null; try { doc = win.document; } catch (e) {}
+    if (doc) doc.querySelectorAll('[class*="mk-"]').forEach(e => { if ([...e.classList].some(c => c.startsWith("mk-"))) e.remove(); });
+  };
+  const styles = win => new Promise(done => {
+    const l = win.document.createElement("link"); l.rel = "stylesheet"; l.className = "mk-css"; l.onload = l.onerror = done;
+    l.href = new URL("map-mocks.css", document.baseURI).href; win.document.head.append(l);
+  });
+  const play = scene => async (win, live = () => true) => {
+    window.ClerseMapDemos?.stop(win);   /* a real scene may still hold the pointer and the storage keys */
+    clean(win);
+    const mine = run, D = win.__demo, doc = win.document;
+    keep(win);
+    try {
+      if (doc.querySelector("#clf").dataset.ws !== "filled") doc.querySelector('#wsnav button[data-ws="filled"]').click();
+      win.localStorage.removeItem(SECT);   /* the default window layout */
+    } catch (e) {}
+    try {
+      win.ClerseMenu.close(); win.ClerseMenu.resetInbox();
+      if (doc.activeElement) doc.activeElement.blur();
+      D.run(() => {}); D.reset();
+      const x = tools(win, live);
+      await styles(win); await x.wait(300);
+      const cam = D.dk("cam"), chat = win.__chats.cur.el, gone = new win.MutationObserver(() => { if (!chat.isConnected) clean(win); });   /* the visitor opened another canvas */
+      gone.observe(cam, { childList: true }); undo.push(() => gone.disconnect());
+      await scene(x);
+    } catch (e) {
+      if (e !== STOP) throw e;
+    } finally {
+      if (mine === run) { undot(); putBack(); }
+    }
+  };
+  Object.values(scenes).forEach(s => { s.planned = true; s.play = play(s.play); });
+
+  window.ClerseMapMocks = { scenes, clean };
+})();
