@@ -228,11 +228,13 @@
     putLarge(r.left - BORDER * k, r.top - (TAB + BORDER) * k, k);
     void large.offsetWidth;
     large.classList.add("on", "moving");
+    el[id].classList.add("away"); camEl.classList.add("dim");   /* it has become the large window; the rest of the map steps back */
     placeLarge();
     if (inner) play(); else makeFrame();
   };
   const leave = () => {
     if (!used) return;
+    el[used].classList.remove("away"); camEl.classList.remove("dim");
     used = null; run++; halt();
     large.classList.remove("on", "live");
     inner.blur();   /* the keys belong to the map's page again */

@@ -93,6 +93,7 @@
   #large { position: absolute; left: 0; top: 0; transform-origin: 0 0; visibility: hidden; cursor: default; }
   #large.on { visibility: visible; }
   #large.moving { transition: transform .25s cubic-bezier(.2, 0, 0, 1); }
+  #cam { transition: opacity .2s; } #cam.dim { opacity: .3; } .win.away { visibility: hidden; }   /* while a demo is large: the map steps back, and the picture it grew from is not shown twice */
   #large .tab { display: flex; width: max-content; }
   #large .tab path { fill: var(--brick); }
   #large .tab button { position: relative; margin-left: 12px; padding: 1px 7px; border-radius: 5px; font: 500 12px/18px var(--win-ui); }
