@@ -56,28 +56,28 @@ fake *args:
 
 # end-to-end run of the app against fake Claude: `just e2e [out-dir]`
 e2e *args:
-    dev/scripts/e2e-fake.sh "$@"
+    dev/scripts/test/e2e.sh "$@"
 
 # headless screenshot: `just shot <fixture> <out.png>`
 shot *args:
-    dev/scripts/shot.sh "$@"
+    dev/scripts/tools/shot.sh "$@"
 
 # pixel checks on a screenshot: `just measure <png> px|regions|run ...`
 measure *args:
-    dev/scripts/measure.sh "$@"
+    dev/scripts/tools/measure.sh "$@"
 
 # performance numbers (builds target/release): `just perf <out.json> [scenario...]`
 perf *args:
-    dev/scripts/perf.sh "$@"
+    dev/scripts/tools/perf.sh "$@"
 
 # record frame times and memory of a session on the real display: `just observe [out-dir]`
 observe *args:
-    dev/scripts/observe.sh "$@"
+    dev/scripts/tools/observe.sh "$@"
 
-# behaviour rows (dev/scripts/live-rows.d/rows.txt) through the real window, fake Claude only: `just rows <out-dir> [row-id ...]`
+# behaviour rows (dev/scripts/test/rows.d/rows.txt) through the real window, fake Claude only: `just rows <out-dir> [row-id ...]`
 rows *args:
-    @case " $* " in *" --real "*) echo "just rows: fake only; --real spends real Claude quota (run dev/scripts/live-rows.sh yourself)" >&2; exit 1 ;; esac
-    dev/scripts/live-rows.sh "$@"
+    @case " $* " in *" --real "*) echo "just rows: fake only; --real spends real Claude quota (run dev/scripts/test/rows.sh yourself)" >&2; exit 1 ;; esac
+    dev/scripts/test/rows.sh "$@"
 
 # ---- REAL CLAUDE QUOTA ----
 # The recipes below run the real `claude` and spend real quota (ledger: docs/status/cost-ledger.csv,
@@ -89,4 +89,4 @@ smoke-real *args:
 
 # REAL QUOTA: the e2e flow on the real CLI: `just e2e-real <out-dir>`
 e2e-real *args:
-    dev/scripts/live-e2e-real.sh "$@"
+    dev/scripts/real/e2e.sh "$@"

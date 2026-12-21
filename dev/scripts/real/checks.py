@@ -4,13 +4,13 @@ Overnight run 3, phase 5: real Claude end-to-end verification driver.
 
 Drives `clerse-daemon` over its Unix socket against the real `claude` wrapper
 (`/home/aaron/Dev/Projects/Clerse/.runs/bin/real-claude`, claude2
-through dev/scripts/claude-capped.sh).
+through dev/scripts/real/claude-capped.sh).
 
 Usage:
-  python3 dev/scripts/real-run3.py              # run all 26 scenarios
-  python3 dev/scripts/real-run3.py 1 2 3        # run specific scenario numbers
-  python3 dev/scripts/real-run3.py --from 10    # run from scenario 10 onward
-  python3 dev/scripts/real-run3.py --fresh      # wipe tmp/real3 DB/projects first
+  python3 dev/scripts/real/checks.py              # run all 26 scenarios
+  python3 dev/scripts/real/checks.py 1 2 3        # run specific scenario numbers
+  python3 dev/scripts/real/checks.py --from 10    # run from scenario 10 onward
+  python3 dev/scripts/real/checks.py --fresh      # wipe tmp/real3 DB/projects first
 """
 
 from __future__ import annotations

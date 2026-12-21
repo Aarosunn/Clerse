@@ -1,5 +1,5 @@
-# Shared session helpers for the functional passes of the real window (dev/scripts/live-rows.sh,
-# dev/scripts/live-break.sh, dev/scripts/live-e2e-real.sh). Sourced (bash), not run.
+# Shared session helpers for the functional passes of the real window (dev/scripts/test/rows.sh,
+# dev/scripts/test/break.sh, dev/scripts/real/e2e.sh). Sourced (bash), not run.
 #
 #   source "$root/dev/scripts/lib/live.sh"
 #   live_init <out-dir> [--real]      # paths, env, private work dir; nothing started yet
@@ -51,7 +51,7 @@ live_init() {
 #!/usr/bin/env bash
 # Copy of .runs/bin/real-claude with this session's own run dir (so its spend is its own).
 set -euo pipefail
-exec bash $live_root/dev/scripts/claude-capped.sh \\
+exec bash $live_root/dev/scripts/real/claude-capped.sh \\
   ${LIVE_REAL_CLAUDE:-/home/aaron/Dev/Projects/Clerse/.runs/bin/c2-claude} 0.50 $real_max \\
   $live_out/claude "\$@"
 WRAP
@@ -149,7 +149,7 @@ EOF
   done
   swaymsg -t get_tree | grep -q '"app_id": "clerse"' || { echo "live: no clerse window" >&2; cat "$live_work/ui.log" >&2; return 1; }
   live_ui_pid=$(<"$live_work/ui.pid")
-  # The splash plays ~6.5 s; a key while it shows only skips it (see e2e-fake.sh).
+  # The splash plays ~6.5 s; a key while it shows only skips it (see test/e2e.sh).
   sleep 0.5
   keys -k space
   sleep 1
@@ -354,7 +354,7 @@ live_soak() {
 }
 
 # live_ledger <label>: appends the session's real spend to docs/status/cost-ledger.csv (date,test,model,usd),
-# summed from <out>/claude/claude-*.ndjson the way dev/scripts/real-run3.py does (the last `result`'s
+# summed from <out>/claude/claude-*.ndjson the way dev/scripts/real/checks.py does (the last `result`'s
 # total_cost_usd per process; a process that never settled is charged its $0.50 cap).
 live_ledger() {
   local ledger=$live_root/docs/status/cost-ledger.csv usd

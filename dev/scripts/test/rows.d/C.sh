@@ -1,10 +1,10 @@
-# Batch ROWS-C of the row-by-row pass (dev/scripts/live-rows.sh sources every dev/scripts/live-rows.d/*.sh):
+# Batch ROWS-C of the row-by-row pass (dev/scripts/test/rows.sh sources every dev/scripts/test/rows.d/*.sh):
 # widens the live pass across the remaining S (Hub, rail, Waiting), C (canvas, sections, tiles,
 # gutters, scrollbars) and V (Views window, cards, drags, list) rows.
 #
 # Reuses B.sh's world/OCR/socket helpers (b_world, b_turn, b_settle_turns, ocr, screen_has, etc.).
 # Registers its row ids into B_IDS as well so rowhook_B does not bounce back to `main` between
-# consecutive C.sh rows, and selective runs (`live-rows.sh out C21 C27`) skip the unused main-world
+# consecutive C.sh rows, and selective runs (`rows.sh out C21 C27`) skip the unused main-world
 # setup.
 
 C_IDS=" "

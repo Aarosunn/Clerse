@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replays for dev/scripts/live-rows.d/A.sh, derived at run time from the committed real captures.
+"""Replays for dev/scripts/test/rows.d/A.sh, derived at run time from the committed real captures.
 
     rows-a-fixtures.py <dev/fixtures/claude dir> <out dir>
 

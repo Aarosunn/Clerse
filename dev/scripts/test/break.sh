@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The break-it pass: rough handling of the real window, one long session with the sampler on.
 #
-#   dev/scripts/live-break.sh <out-dir> [--real] [minutes] [--cases=a,b,c] [--jobs=N]   (default 60 minutes, all cases)
+#   dev/scripts/test/break.sh <out-dir> [--real] [minutes] [--cases=a,b,c] [--jobs=N]   (default 60 minutes, all cases)
 #
 # --jobs=N deals the cases over N sessions run side by side (each has its own sway, daemon and data) into
 # <out>/job<i>/, then merges their rows into <out>/break.csv. A busy machine slows the app: read a
@@ -23,8 +23,8 @@
 # the fake for that case only (the daemon restarts with it), never on the real one.
 # Env: LIVE_REAL_MAX (processes allowed in --real, 150).
 set -uo pipefail
-root=$(cd "$(dirname "$0")/../.." && pwd)
-out=${1:?usage: live-break.sh <out-dir> [--real] [minutes]}
+root=$(cd "$(dirname "$0")/../../.." && pwd)
+out=${1:?usage: break.sh <out-dir> [--real] [minutes]}
 shift
 real=
 minutes=60
@@ -32,10 +32,10 @@ jobs=1
 for a in "$@"; do
   case $a in
     --real) real=--real ;;
-    --jobs=*[!0-9]* | --jobs= | --jobs=0) echo "live-break.sh: --jobs takes a number of sessions" >&2; exit 2 ;;
+    --jobs=*[!0-9]* | --jobs= | --jobs=0) echo "break.sh: --jobs takes a number of sessions" >&2; exit 2 ;;
     --jobs=*) jobs=${a#--jobs=} ;;
     --cases=*) LIVE_CASES=${a#--cases=}; LIVE_CASES=${LIVE_CASES//,/ } ;;
-    *[!0-9]*) echo "live-break.sh: unknown argument $a" >&2; exit 2 ;;
+    *[!0-9]*) echo "break.sh: unknown argument $a" >&2; exit 2 ;;
     *) minutes=$a ;;
   esac
 done
@@ -168,7 +168,7 @@ if left is not None and top is not None:
 PY
   )
 }
-# drag_slow X1 Y1 X2 Y2: hover, rest 0.3 s (a press straight after a hover is lost, see e2e-fake.sh `grab`), press, glide, release.
+# drag_slow X1 Y1 X2 Y2: hover, rest 0.3 s (a press straight after a hover is lost, see e2e.sh `grab`), press, glide, release.
 drag_slow() { pointer_hover "$1" "$2"; sleep 0.3; pointer_down; pointer_glide "$3" "$4"; pointer_up; }
 # tab_at X Y: the chat's folder tab is drawn at X,Y (to 2 px).
 tab_at() { look_for_tab; [ -n "$TX" ] && [ $((TX - $1)) -ge -2 ] && [ $((TX - $1)) -le 2 ] && [ $((TY - $2)) -ge -2 ] && [ $((TY - $2)) -le 2 ]; }

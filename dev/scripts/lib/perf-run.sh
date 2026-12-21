@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Single-run executor for dev/scripts/perf.sh (invoked through cap-run).
+# Single-run executor for dev/scripts/tools/perf.sh (invoked through cap-run).
 # Usage: bash dev/scripts/lib/perf-run.sh <scenario> <bin_dir> <out_run_json>
 #
 # Runs one scenario in a private headless sway (1600x1000, scale 1) with private CLERSE_SOCKET,
@@ -18,7 +18,7 @@ fake_claude="$bin_dir/clerse-fake-claude"
 
 work=$(mktemp -d)
 mkdir -p "$work/project" "$work/data" "$work/transcripts"
-printf '# Perf Project\n\nSmall deterministic workspace for dev/scripts/perf.sh.\n' > "$work/project/README.md"
+printf '# Perf Project\n\nSmall deterministic workspace for dev/scripts/tools/perf.sh.\n' > "$work/project/README.md"
 
 export CLERSE_SOCKET="$work/clerse.sock"
 export CLERSE_DATA_DIR="$work/data"

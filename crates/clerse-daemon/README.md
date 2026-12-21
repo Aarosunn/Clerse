@@ -73,7 +73,7 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
   whole run (real runs go one at a time). Refuses the run if the ledger is malformed or spent +
   reserve ($1 × max_processes) could pass $50. Writes a provisional reserve row first, so a killed
   run still counts, and `record` (or `Drop`) replaces it with the real spend.
-- The run's `claude` goes through `dev/scripts/claude-capped.sh` (spawned by the daemon, so
+- The run's `claude` goes through `dev/scripts/real/claude-capped.sh` (spawned by the daemon, so
   env-scrubbed): `--max-budget-usd 1` per process, at most `max_processes`, each process's stdout
   kept in the run's dir. The spend is summed from that stdout: per process, the last `result`'s
   `total_cost_usd`, or $1 if a turn was still running, plus the last total before each

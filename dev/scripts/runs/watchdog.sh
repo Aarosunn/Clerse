@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Watchdog for the overnight run (rules: docs/plans/autonomous-runs.md). It watches the orchestrator session's own
 # usage limit and resumes that session headless when it has gone quiet with nothing running.
-#   start: systemd-run --user --unit=run-watchdog --on-calendar='*:0/5' "$PWD/dev/scripts/run-watchdog.sh"
+#   start: systemd-run --user --unit=run-watchdog --on-calendar='*:0/5' "$PWD/dev/scripts/runs/watchdog.sh"
 #   stop:  systemctl --user stop run-watchdog.timer
 # Files (.runs/run3/): session-id (written by the orchestrator), heartbeat (touched by the
 # orchestrator on every step), session-pct (this script: the 5-hour window's percent used), near-limit
@@ -11,7 +11,7 @@
 # no builder or registered job is alive (logs/*.pid), and the session's window is under 97%. One resume at a time
 # (flock).
 set -u
-root=$(cd "$(dirname "$0")/../.." && pwd)
+root=$(cd "$(dirname "$0")/../../.." && pwd)
 dir=$root/.runs/run3 logs=$root/.runs/logs
 state=$root/docs/status/overnight-run-state.md
 mkdir -p "$dir"

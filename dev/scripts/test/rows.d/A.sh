@@ -1,5 +1,5 @@
-# Batch ROWS-A of dev/scripts/live-rows.sh: the M lane (chat) and the V lane (Views) of dev/scripts/live-rows.d/rows.txt.
-# Sourced by live-rows.sh (bash), never run. It defines row_<ID> functions in the convention of live-rows.sh: row()
+# Batch ROWS-A of dev/scripts/test/rows.sh: the M lane (chat) and the V lane (Views) of dev/scripts/test/rows.d/rows.txt.
+# Sourced by rows.sh (bash), never run. It defines row_<ID> functions in the convention of rows.sh: row()
 # runs the row_<ID> it finds for a row id, shoots and records it.
 #
 # Rows that need a special replay (a card for a command, a plan, a subagent, tool rows with no card, an API error)
@@ -12,11 +12,11 @@
 #   a_define <group> "<ids>" "<VAR=value ...>"   the rows of a group and the replay it needs (@repo/x = dev/fixtures/claude/x,
 #                                                @fx/x = a replay derived by dev/scripts/lib/rows-a-fixtures.py)
 #   a_na <id> <reason>                           a row that stays NOT-AUTOMATED, with its own reason
-# A group's steps are the functions a_<ID> (like s_<ID> of live-rows.sh) and the optional a_boot_<group>.
+# A group's steps are the functions a_<ID> (like s_<ID> of rows.sh) and the optional a_boot_<group>.
 
 declare -gA A_IDS=() A_ENV=() A_RAN=() A_NA_REASON=() A_GROUP_OF=()
 
-# row_<ID> is the step convention of live-rows.sh (return 0 / 1, row() records and shoots). A group's row_<ID> runs
+# row_<ID> is the step convention of rows.sh (return 0 / 1, row() records and shoots). A group's row_<ID> runs
 # the group's session once, then hands back the result its session stored for that row: the message in row_msg, the
 # shot it took in row_shot (row() files it as the row's shot), pass or fail as the return value.
 a_define() {
@@ -110,7 +110,7 @@ a_session() {
   trap 'live_stop' EXIT
   live_start || exit 1
   a_results() { echo "$A_RESULTS_DIR"; }
-  if declare -F "a_boot_$g" >/dev/null; then "a_boot_$g" || echo "live-rows A: boot of group $g failed" >&2; fi
+  if declare -F "a_boot_$g" >/dev/null; then "a_boot_$g" || echo "rows A: boot of group $g failed" >&2; fi
   for id in ${A_IDS[$g]}; do a_step "$id"; done
   live_stop
   trap - EXIT
@@ -584,7 +584,7 @@ a_M44() { # the strip opens the agent panel (read only); Esc closes it
 # ---------------------------------------------------------------- hover rows
 # The hover rows are painted a moment after the pointer arrives and only in part under the headless sway; a hover
 # drew 6-22 px of them and the presses on their buttons did not land in 3 of 3 runs, so a pass or a fail from them
-# would say nothing about the app. (live-rows.sh already records M14 and M17 as NOT-AUTOMATED for the same reason.)
+# would say nothing about the app. (rows.sh already records M14 and M17 as NOT-AUTOMATED for the same reason.)
 a_na M24 "step written and run three times: the reply's hover row drew 6 px (the row is painted a moment after the pointer and only partly under the headless sway), so a pass or a fail would say nothing about the app"
 a_na M25 "depends on M24's hover row: the hide button press did not land in 3 of 3 runs (the row was not drawn when the press came)"
 

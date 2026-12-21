@@ -27,9 +27,9 @@
 # daemon on the default socket is never touched). Each step is verified against the daemon
 # (node.list / events.subscribe over the socket) and the fake claude's stdin log; any failed
 # check exits 1 with a message. Prints the screenshot paths.
-# Usage: dev/scripts/e2e-fake.sh [out-dir]   (runs `cargo build` first, under an 8 GB compile cap)
+# Usage: dev/scripts/test/e2e.sh [out-dir]   (runs `cargo build` first, under an 8 GB compile cap)
 # Env: E2E_SCALE (1), FAKE_CLAUDE_DELAY_MS (40).
-# E2E_REAL=1 (set by dev/scripts/live-e2e-real.sh, with E2E_CLAUDE_BIN = the capped real claude): the same flow
+# E2E_REAL=1 (set by dev/scripts/real/e2e.sh, with E2E_CLAUDE_BIN = the capped real claude): the same flow
 # with the real claude. Steps that rest on the fake's fixed reply are adapted: the prompts say which tools to
 # use (Write, so a card appears; the task tools, so a plan is made), each real turn is waited out, titles
 # derived from those longer prompts are replaced by the fake run's (the pointer spots depend on them), /plan
@@ -37,7 +37,7 @@
 # or asserted text come from fixture replies (subagent strip, retry / attempts, hide a reply) are skipped and
 # named in <out>/skipped.txt. The default (E2E_REAL unset) is unchanged.
 set -euo pipefail
-root=$(cd "$(dirname "$0")/../.." && pwd)
+root=$(cd "$(dirname "$0")/../../.." && pwd)
 out=$(realpath -m "${1:-$root/target/e2e}")
 scale=${E2E_SCALE:-1}
 # Binaries come from cargo's target dir (a worktree lane sets CARGO_TARGET_DIR); E2E_JOBS lowers -j for it.
@@ -49,7 +49,7 @@ jobs=${E2E_JOBS:-8}
 systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 \
   cargo build --manifest-path "$root/Cargo.toml" -q -j "$jobs" -p clerse-ui -p clerse-daemon
 for b in clerse clerse-daemon clerse-fake-claude; do
-  [ -x "$bin_dir/$b" ] || { echo "e2e-fake.sh: $bin_dir/$b not built (cargo build)" >&2; exit 1; }
+  [ -x "$bin_dir/$b" ] || { echo "e2e.sh: $bin_dir/$b not built (cargo build)" >&2; exit 1; }
 done
 mkdir -p "$out"
 
@@ -60,7 +60,7 @@ export CLERSE_SOCKET=$work/clerse.sock CLERSE_DATA_DIR=$work/data
 export CLERSE_TRANSCRIPTS_DIR=$work/transcripts
 export CLERSE_CLAUDE_BIN=${E2E_CLAUDE_BIN:-$bin_dir/clerse-fake-claude}
 real=${E2E_REAL:-}
-skipped() { echo "$*" >>"$out/skipped.txt"; echo "e2e-fake.sh: skipped with the real claude: $*" >&2; }
+skipped() { echo "$*" >>"$out/skipped.txt"; echo "e2e.sh: skipped with the real claude: $*" >&2; }
 [ -z "$real" ] || : >"$out/skipped.txt"
 p_hello=hello p_second=second p_plan=plan p_third=third p_fourth=fourth
 slash_plan=pl # the real CLI lists skills that start with `pl`, above /plan (list order), so type it whole
@@ -94,7 +94,7 @@ start_daemon() {
   "$bin_dir/clerse-daemon" >>"$work/daemon.log" 2>&1 &
   daemon_pid=$!
   for _ in $(seq 50); do [ -S "$CLERSE_SOCKET" ] && break; sleep 0.1; done
-  [ -S "$CLERSE_SOCKET" ] || { echo "e2e-fake.sh: daemon did not start" >&2; cat "$work/daemon.log" >&2; exit 1; }
+  [ -S "$CLERSE_SOCKET" ] || { echo "e2e.sh: daemon did not start" >&2; cat "$work/daemon.log" >&2; exit 1; }
   [ -z "$real" ] || q settings.set '{"scope":"global","key":"model","value":"haiku"}' >/dev/null
 }
 
@@ -118,14 +118,14 @@ trap cleanup EXIT
 
 export SWAYSOCK="$XDG_RUNTIME_DIR/sway-ipc.$(id -u).$sway_pid.sock"
 for _ in $(seq 50); do [ -S "$SWAYSOCK" ] && break; sleep 0.1; done
-[ -S "$SWAYSOCK" ] || { echo "e2e-fake.sh: sway did not start" >&2; cat "$work/sway.log" >&2; exit 1; }
+[ -S "$SWAYSOCK" ] || { echo "e2e.sh: sway did not start" >&2; cat "$work/sway.log" >&2; exit 1; }
 source "$root/dev/scripts/lib/drive.sh" # capture, keys, the pointer verbs (shared with shot.sh)
 drive_init "$work"
 
 start_daemon
 swaymsg -q exec "cd $work/project && env CLERSE_SOCKET=$CLERSE_SOCKET CLERSE_DATA_DIR=$CLERSE_DATA_DIR CLERSE_TRANSCRIPTS_DIR=$CLERSE_TRANSCRIPTS_DIR $bin_dir/clerse >$work/ui.log 2>&1"
 for _ in $(seq 100); do swaymsg -t get_tree | grep -q '"app_id": "clerse"' && break; sleep 0.1; done
-swaymsg -t get_tree | grep -q '"app_id": "clerse"' || { echo "e2e-fake.sh: no clerse window" >&2; cat "$work/ui.log" >&2; exit 1; }
+swaymsg -t get_tree | grep -q '"app_id": "clerse"' || { echo "e2e.sh: no clerse window" >&2; cat "$work/ui.log" >&2; exit 1; }
 # The launch splash plays (5.6 s), holds 0.5 s and fades (0.47 s); a key while it shows only skips
 # it (artifact `wsplash`). Skip it once it takes keys (after its first 50 ms), then wait out the
 # fade, rather than sleeping past it (a slow frame there turned the first real key into the skip).
@@ -142,7 +142,7 @@ shot() {
 }
 
 # q <method> <params-json>: one request on a fresh connection; prints its result.
-fail() { echo "e2e-fake.sh: FAIL: $*" >&2; shot failed >&2; exit 1; }
+fail() { echo "e2e.sh: FAIL: $*" >&2; shot failed >&2; exit 1; }
 # nodes_ok <jq filter over node.list of project 1 that must yield true>
 nodes_ok() { q node.list '{"project_id":1}' | jq -e "$1" >/dev/null; }
 nodes() { q node.list '{"project_id":1}' | jq -c '[.[] | {id, parent_id, role, text: .content.text[0:30]}]'; }
@@ -958,4 +958,4 @@ gesture_until chat3_views_open drawer_view || fail "drawer: the View row (122,19
 sleep 1
 shot drawer-view                                  # chat 3 with its empty Views window
 q node.list '{"project_id":1}' | jq -c '.[] | {id, parent_id, role, status, text: .content.text[0:60], tools: [.content.tools[]? | .name], off: .content.off_canvas}' > "$out/nodes.ndjson"
-echo "e2e-fake.sh: all checks passed" >&2
+echo "e2e.sh: all checks passed" >&2

@@ -4,12 +4,12 @@ Overnight run 3, batch COSTCHECK: end-to-end verification of Cost, Context, and 
 numbers from real Claude CLI stdout -> SQLite -> protocol -> Settings UI.
 
 Drives `clerse-daemon` over its Unix socket against `/home/aaron/Dev/Projects/Clerse/.runs/bin/real-claude`
-(claude2 account through dev/scripts/claude-capped.sh, Haiku default, $0.50 cap/process).
+(claude2 account through dev/scripts/real/claude-capped.sh, Haiku default, $0.50 cap/process).
 
 Usage:
-  python3 dev/scripts/real-cost.py                 # run real turns + assertions + headless UI check
-  python3 dev/scripts/real-cost.py --no-ui         # run real turns + protocol assertions only
-  python3 dev/scripts/real-cost.py --ui-only       # reuse existing tmp/COSTCHECK data dir for UI check
+  python3 dev/scripts/real/cost.py                 # run real turns + assertions + headless UI check
+  python3 dev/scripts/real/cost.py --no-ui         # run real turns + protocol assertions only
+  python3 dev/scripts/real/cost.py --ui-only       # reuse existing tmp/COSTCHECK data dir for UI check
 """
 
 from __future__ import annotations
@@ -58,7 +58,7 @@ def find_newest_binaries() -> tuple[Path, Path]:
 
 
 def process_cost_usd(path: Path) -> tuple[float, bool]:
-    """Mirror of dev/scripts/real-run3.py process_cost_usd."""
+    """Mirror of dev/scripts/real/checks.py process_cost_usd."""
     total: float | None = None
     settled = False
     banked_micros = 0

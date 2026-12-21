@@ -3,7 +3,7 @@
 //! real test:
 //! - Without `CLERSE_REAL=1` it prints a skip line and returns `None`: nothing is spawned.
 //! - It resolves the official `claude` (an absolute path on `PATH`) and writes the run's wrapper,
-//!   [`RealRun::claude_bin`] (for `Config::claude_bin`), which runs `dev/scripts/claude-capped.sh`:
+//!   [`RealRun::claude_bin`] (for `Config::claude_bin`), which runs `dev/scripts/real/claude-capped.sh`:
 //!   each process gets `--max-budget-usd PROCESS_CAP`, the run may start at most `max_processes`,
 //!   and each process's stdout is kept in the run's dir. The daemon spawns the wrapper, so the
 //!   daemon's env scrub covers it; this module never spawns `claude` itself. A `global/claude_bin`
@@ -100,9 +100,9 @@ fn ledger_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/status/cost-ledger.csv")
 }
 
-/// `dev/scripts/claude-capped.sh`, the body of every run's wrapper.
+/// `dev/scripts/real/claude-capped.sh`, the body of every run's wrapper.
 fn capped_script() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dev/scripts/claude-capped.sh")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dev/scripts/real/claude-capped.sh")
 }
 
 /// What a ledger's text says was spent. An error, never a silent $0, for an empty ledger, a last
@@ -965,7 +965,7 @@ mod tests {
     #[test]
     fn the_run_wrapper_hands_its_argv_to_claude_capped() {
         let s = wrapper_script(
-            "/r/dev/scripts/claude-capped.sh",
+            "/r/dev/scripts/real/claude-capped.sh",
             "/b/claude",
             Usd::dollars(1),
             3,
@@ -974,7 +974,7 @@ mod tests {
         assert!(s.starts_with("#!/bin/sh\n"), "{s}");
         assert!(
             s.ends_with(
-                "\nexec bash '/r/dev/scripts/claude-capped.sh' '/b/claude' 1.000000 3 '/t/run' \"$@\"\n"
+                "\nexec bash '/r/dev/scripts/real/claude-capped.sh' '/b/claude' 1.000000 3 '/t/run' \"$@\"\n"
             ),
             "{s}"
         );

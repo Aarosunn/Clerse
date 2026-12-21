@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Helpers for dev/scripts/perf.sh: stream fixture generator, run packaging, and median aggregation."""
+"""Helpers for dev/scripts/tools/perf.sh: stream fixture generator, run packaging, and median aggregation."""
 
 from __future__ import annotations
 

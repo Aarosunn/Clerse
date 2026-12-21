@@ -8,7 +8,7 @@ them (`crates/clerse-daemon/src/drivers/claude/tests.rs`, `tests/daemon.rs`).
 
 - **Recorder**: the real-tier capture tests in `crates/clerse-daemon/tests/real/captures.rs`
   (helpers in `record.rs`). Each capture is one `RealRun` (`run.rs`): gated by `CLERSE_REAL=1`,
-  every `claude` process capped at $1 through `dev/scripts/claude-capped.sh`, one row per run in
+  every `claude` process capped at $1 through `dev/scripts/real/claude-capped.sh`, one row per run in
   `docs/status/cost-ledger.csv`, refused if spent + reserve could pass $50.
 - **Two routes**: through the daemon (`client::run_daemon`: the daemon's own argv, env scrub and
   permission bridge), or `record::Direct` for a flag the daemon cannot pass yet: the daemon's chat

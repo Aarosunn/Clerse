@@ -1,4 +1,4 @@
-# Drive clerse inside the private headless sway of dev/scripts/shot.sh and dev/scripts/e2e-fake.sh:
+# Drive clerse inside the private headless sway of dev/scripts/tools/shot.sh and dev/scripts/test/e2e.sh:
 # capture the screen, type keys, move and press the pointer. Sourced (bash), not run.
 #   source "$root/dev/scripts/lib/drive.sh"; drive_init <scratch-dir>   (after SWAYSOCK is exported)
 # grim and wtype need that sway's Wayland socket, so they run inside it (`swaymsg exec`) and a

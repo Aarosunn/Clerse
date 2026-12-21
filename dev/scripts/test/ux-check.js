@@ -2,7 +2,7 @@
 /* Regression check for docs/artifact/ux.html (the UX preview). Asserts the bugs fixed so far stay fixed,
    at three window sizes, with a clean console. Plan: docs/plans/ux-run.md (finished run, in git history).
 
-   Run:  (cd docs/artifact && python3 -m http.server 8766 &)   then   node dev/scripts/ux-check.js
+   Run:  (cd docs/artifact && python3 -m http.server 8766 &)   then   node dev/scripts/test/ux-check.js
    Env:  UX_URL (default http://localhost:8766/ux.html), PLAYWRIGHT_CORE, CHROME (paths; defaults below).
    Exit code 0 = all pass. Add a check here whenever a UX bug is fixed. */
 const HOME = process.env.HOME;

@@ -56,7 +56,7 @@ fn follow_state(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (bool, Pi
 
 /// The reply of a sent turn grows past the window's bottom: the window keeps following it. The
 /// model selecting the new reply when the turn starts moves the cursor, and that move must not
-/// stop the follow (found by `dev/scripts/e2e-fake.sh`: the plan card stayed below the fold).
+/// stop the follow (found by `dev/scripts/test/e2e.sh`: the plan card stayed below the fold).
 #[gpui::test]
 fn a_sent_turn_keeps_following_its_reply_past_the_window_bottom(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);

@@ -49,9 +49,9 @@ I'm building this to get productive with AI while understanding everything we bu
 - Every tool approval goes through the permission bridge. The only exceptions are permission modes the user picks for a chat in the UI: Auto (the CLI's own classifier approves safe actions) and Bypass (`--permission-mode bypassPermissions`, no prompts). Never pass those modes, `--dangerously-skip-permissions`, or auto-allow tools otherwise.
 - Do not change a decision in SPEC §4 without writing an ADR in `docs/decisions/` and saying so.
 - Real `claude` usage is allowed (owner, 2026-12-07), capped at $50 total. Two test tiers:
-  - Free tier, on every commit: unit + proptest on pure state, `clerse-fake-claude` fixture replay, tape-driven UI, `dev/scripts/e2e-fake.sh` headless screenshots.
+  - Free tier, on every commit: unit + proptest on pure state, `clerse-fake-claude` fixture replay, tape-driven UI, `dev/scripts/test/e2e.sh` headless screenshots.
   - Real tier, opt-in per batch: `#[ignore]` + `CLERSE_REAL=1`, `dev/scripts/smoke-real.sh`. Haiku by default. Each real test logs `total_cost_usd` to a ledger; stop at $50. Real runs also record new fixtures.
-  - Ledger: `docs/status/cost-ledger.csv`. Real tests: the `crates/clerse-daemon/tests/real/` target (`run.rs`: gate, $50 check, reserve row, spend from kept stdout; `client.rs`: `run_daemon`); every real `claude` runs through `dev/scripts/claude-capped.sh` (per-process `--max-budget-usd`, process limit). `dev/scripts/smoke-real.sh` follows the same rules.
+  - Ledger: `docs/status/cost-ledger.csv`. Real tests: the `crates/clerse-daemon/tests/real/` target (`run.rs`: gate, $50 check, reserve row, spend from kept stdout; `client.rs`: `run_daemon`); every real `claude` runs through `dev/scripts/real/claude-capped.sh` (per-process `--max-budget-usd`, process limit). `dev/scripts/smoke-real.sh` follows the same rules.
 
 ## When to loop vs. stay hands-on
 - Loop on your own until the check passes for mechanical work: lint/clippy fixes, fixture tests, boilerplate, compile-driven migrations. Show me the final diff, not each attempt.

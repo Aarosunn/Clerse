@@ -8,7 +8,7 @@
 # Real tier budget, the rules of crates/clerse-daemon/tests/real/run.rs: the run holds a lock on
 # docs/status/cost-ledger.csv from start to end (real runs go one at a time). It refuses to start
 # if the ledger is malformed or spent + its reserve ($1 per claude process, at most 3) could pass
-# the $50 cap. The daemon's `claude` runs through dev/scripts/claude-capped.sh: --max-budget-usd 1
+# the $50 cap. The daemon's `claude` runs through dev/scripts/real/claude-capped.sh: --max-budget-usd 1
 # per process, at most 3 processes, each one's stdout kept. A provisional row charging the whole
 # reserve goes in first, so a killed run still counts; at exit it is replaced by what the
 # processes spent, summed from their kept stdout.
@@ -86,7 +86,7 @@ export CLERSE_SOCKET=$work/clerse.sock CLERSE_DATA_DIR=$work/data
 # The daemon's `claude` (sway and the UI inherit it too, should the UI start a daemon). The daemon
 # scrubs its env before spawning it.
 printf '#!/usr/bin/env bash\nexec bash %q %q %q %q %q "$@"\n' \
-  "$root/dev/scripts/claude-capped.sh" "$claude" "$process_cap" "$max_processes" "$work" >"$work/claude"
+  "$root/dev/scripts/real/claude-capped.sh" "$claude" "$process_cap" "$max_processes" "$work" >"$work/claude"
 chmod +x "$work/claude"
 export CLERSE_CLAUDE_BIN=$work/claude
 export FAKE_CLAUDE_DELAY_MS=${FAKE_CLAUDE_DELAY_MS:-40}
