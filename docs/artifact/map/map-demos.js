@@ -210,6 +210,62 @@
       x.fit(K.C); await x.wait(600);
     } },
 
+    "ch-live": { title: "Watch the answer arrive", async play(x) {
+      const K = await x.chat(false, 1);
+      await x.ask(K, "What happens when the timer fires?", async () => {
+        await K.sayLine("The daemon answers the request itself: it denies it, removes the entry from the map and writes one line to the log.");
+        await K.sayLine("Claude then sees a normal denial, so the turn goes on without the tool. If you click Allow a moment too late, nothing happens: the entry is already gone.");
+      });
+      await x.idle(K); await x.wait(500);
+    } },
+
+    "ch-tools": { title: "What Claude read and changed", async play(x) {
+      const K = await x.chat(true, 2);
+      await x.made(K, () => K.send("Enter should always continue the chat."), async () => {
+        await K.runEdits();
+        await K.sayLine("Done in three files. Enter always continues now, and the queue has a file of its own.");
+      });
+      await x.wait(700);
+      for (const [line, file] of [[0, 0], [1, 1]]) {   /* what it read, then what it changed */
+        await x.click(K.dMsgs.querySelectorAll(".tgroup .tsum")[line], 900);
+        await x.click(() => x.doc.querySelectorAll(".tpanel .tp-list [data-i]")[file], 700);
+        await x.click(x.$(".tpanel .cside-x"), 300);
+      }
+      x.fit(K.C); await x.wait(700);
+    } },
+
+    "ch-plan": { title: "Follow the plan", async play(x) {
+      const K = await x.chat(false, 2);
+      const steps = ["Change what Enter does", "Update the composer test", "Run the daemon tests"];
+      await x.ask(K, "Enter should always continue the chat.", async () => {
+        await K.sayLine("Three steps, one after another.");
+        K.planSet(steps);
+        for (const i of [0, 1]) { K.planStep(i); await K.runOneEdit(["crates/clerse-ui/src/views/input.rs", "crates/clerse-ui/tests/composer.rs"][i]); K.planStep(i, "done"); }
+        K.planStep(2); await K.runCmd("run"); K.planStep(2, "done");
+        await K.sayLine("Enter always continues now, and all tests pass.");
+      });
+      const card = K.C.el.querySelector("#demo-prog");
+      await x.until(() => !card.hidden); await x.wait(300);
+      await x.click(card.querySelector(".cp-head"), 0);
+      await x.idle(K); await x.wait(500);
+    } },
+
+    "ch-ask": { title: "Answer a question", async play(x) {
+      const K = await x.chat(false, 2);
+      await x.ask(K, "The composer test fails. Can you fix it?", K.SCRIPTS.question);   /* the page's own question */
+      await x.until(() => x.$(".tq")); await x.wait(1500);
+      await x.click(x.$('.tq [data-i="0"]'), 0);
+      await x.idle(K); await x.wait(500);
+    } },
+
+    "ch-retry": { title: "Try a message again", async play(x) {
+      const K = await x.chat(false, 2), { button } = await x.hover(K);
+      await x.click(button("retry"), 0);
+      x.answer(K, () => K.sayLine("One change is enough: clamp the value where the settings load, and let the timer read it from there."));
+      await x.idle(K); await x.wait(400);
+      for (const way of [".ba-p", ".ba-x"]) await x.click(() => K.dMsgs.querySelector(".batt " + way), 1000);
+    } },
+
     "perm-card": { title: "Approve a command", async play(x) {
       const K = await x.chat(false, 2);
       await x.ask(K, "Clear the old screenshots.", async () => {

@@ -16,6 +16,9 @@ const MOMENT = {
   "cv-tile": [".bmark.on", 2200],                   /* the window in the hand, the box round its new place */
   "cv-fold": [".cwin.maxed", 900],                  /* full screen */
   "cv-focus": [".focus-stage .cwin.fo", 700],       /* the others dimmed */
+  "ch-live": [".cwin.busy", 2700],                  /* half an answer */
+  "ch-plan": [".cprog.open .cp-list li.done:nth-child(2)", 700],                     /* two steps done, one running */
+  "ch-ask": [".tq", 1000],                          /* the question, not yet answered */
   "perm-card": [".tperm", 1200],                    /* the question, not yet answered */
   "perm-modes": ['.pmode[data-m="bypass"]', 500],   /* a mode that is not the usual one */
   "set-usage": ['.cs-seg .on[data-act="cby"][data-i="2"]', 700],                     /* cost by model: the list of canvases names projects */
