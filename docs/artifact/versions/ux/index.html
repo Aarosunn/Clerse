@@ -3366,6 +3366,7 @@
   const intoView = el => { setTimeout(() => { const v = el.getBoundingClientRect(), q = play.getBoundingClientRect(); if (el.isConnected && (v.right > q.right || v.left < q.left)) { agKeep(); const c = view(); panTo(c.x + c.w / 2 + (v.right > q.right ? v.right - q.right + 40 : v.left - q.left - 90) / zoom, c.y + c.h / 2); } }, 450);   /* off screen to the side: the camera moves just far enough. Later, because a new tile still has to land */
   };
   const vwSize = () => ({ w: 460, h: Math.min(Math.max(320, box.h), 460) });   /* a new View's size, beside its chat */
+  let vSeq = 0;   /* a card's number in this chat (v.no), the same after a reload: the saved layout names cards by it */
   const vwMake = at => {   // at: { x, y } world point for a torn-off window; none: beside the chat
     const el = document.createElement("div"); el.className = "tfloat tview"; el.setAttribute("role", "region");
     el.innerHTML = `<div class="vhead"><div class="ctab vtab"><svg class="ctab-bg" viewBox="0 0 300 42" preserveAspectRatio="none" aria-hidden="true"><path d="M0 42V11Q0 0 11 0H236C251 0 256 9 261 21S273 42 290 42H300Z"/></svg><b>View</b><span class="vcount"></span></div><div class="vctl"><button type="button" class="tv-add" title="Add to this View" aria-label="Add to this View" aria-expanded="false">+</button><button type="button" class="tv-link" aria-pressed="false" title="Not linked: click to link it to the closest chat (hover shows which)" aria-label="Link to the closest chat">${LINK_SVG}<svg class="ul" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.8 12.3l1.7-1.7a5 5 0 0 0-7.1-7.1l-1.7 1.7"/><path d="M5.2 11.7l-1.7 1.7a5 5 0 0 0 7.1 7.1l1.7-1.7"/><path d="M8 2v3M2 8h3M16 19v3M19 16h3"/></svg></button><button type="button" class="tv-min" title="Minimise to its tab" aria-label="Minimise this View"><svg viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path class="dash" d="M2 6.5h9"/><rect class="box" x="2.5" y="2.5" width="8" height="8" rx="1.5"/></svg></button><button type="button" class="tv-x" title="Close this View (u undoes)" aria-label="Close this View">&times;</button></div></div>`
@@ -3439,7 +3440,7 @@
     el.querySelector(".vhead").addEventListener("dblclick", ev => { if (ev.target.closest("button, .vtab b")) return;   /* the title renames (editTitle), the rest of the head maximises */ const v = me(); if (v && v.slot) vwMaxToggle(v); });
     vwTearable(el);
     const line = document.createElementNS("http://www.w3.org/2000/svg", "path"); line.setAttribute("class", "vlink"); bLinks.appendChild(line);
-    cam.appendChild(el); adopt(el); adopt(line); const ln = !at?.added || !!at?.link; vw = { el, line, tabs: [], cur: null, slide: !at, linked: ln, to: ln ? C : null, fromChat: !at?.added, free: true }; vws.push(vw); floatBar(el, rectOf(el)); floatBar(el, rectOf(el), null, true);   /* at.link: a View handed over by another chat's link (vwAccept) arrives linked here */   // linked: a View opened from a chat starts linked to it (owner 2026-12-06: the line means linked, so the first chain click unlinks); fromChat: it hangs off the chat
+    cam.appendChild(el); adopt(el); adopt(line); const ln = !at?.added || !!at?.link; vw = { el, line, tabs: [], cur: null, slide: !at, linked: ln, to: ln ? C : null, fromChat: !at?.added, free: true, no: vSeq++, w: ln ? useWin() : null }; vws.push(vw); floatBar(el, rectOf(el)); floatBar(el, rectOf(el), null, true);   /* at.link: a View handed over by another chat's link (vwAccept) arrives linked here */   // linked: a View opened from a chat starts linked to it (owner 2026-12-06: the line means linked, so the first chain click unlinks); fromChat: it hangs off the chat
     if (vw.linked) line.classList.add("on"); linkSync(vw);
     if (!at) requestAnimationFrame(slideIntoView);
     return vw;
@@ -4785,24 +4786,34 @@
      their rects (chat box, vwPut, branch pos + size), so the rest of the page keeps working. Left tile = the chat. Right column = the Views panel (one frame
      with the open Views tiled inside) and the open branches, stacked. Drag the gutters for the ratios, the section's right/bottom edge for its size.
      Not done yet: tabs below a minimum size, a new window splitting the focused tile, dragging a window into another section, sections without a chat. */
-  const TG = 14, TPAD = 14, THEAD = 12, T_CTAB = 26, T_CHAT_MIN = 390, T_COL_MIN = 340, T_TILE_MIN = 200, T_BR_MIN = 440, T_PHEAD = 28, FOLD_P = T_CTAB + 22;
+  const TG = 14, TPAD = 14, THEAD = 12, T_CTAB = 26, T_CHAT_MIN = 390, T_COL_MIN = 340, T_TILE_MIN = 200, T_BR_MIN = 440, T_PHEAD = 28;
   /* a minimised card leaves the Views window (no stub, owner 2026-12-18): the Views list in the left radial still lists it and brings it back */
-  let vopen = false;   /* Add > View asked for a Views window while there is no card to put in it: the window shows empty until its first card */
+  /* ---- Views windows (owner 2026-12-21): a section has any number. vwins holds them all, W = { vp: true, n: its number, name, el, tree: its cards' split tree, mem: where a card that left stood,
+     empty: opened by hand, no card yet, used: the higher, the later you used it }. A card knows its window (v.w). A window shows while a card of it is open; one with none left stays in the list unseen, so an undo finds it again. ---- */
+  const vwins = []; let useSeq = 0;
+  const cardsOf = W => vws.filter(v => v.w === W && !v.branch && !v.loose), openIn = W => cardsOf(W).filter(v => !v.hid && !v.min);
+  const winLive = W => W.empty || cardsOf(W).length > 0, winShown = W => W.empty || openIn(W).length > 0;
+  const winName = W => W.name || (W.n > 1 ? "Views " + W.n : "Views");
+  const useWin = W => { W = W || vwins.filter(winLive).sort((a, b) => b.used - a.used)[0] || mkWin(); W.used = ++useSeq; return W; };   /* a new card goes to the window used last; none: a new one */
   const tMinViews = () => vws.filter(v => !v.branch && !v.hid && v.min && !v.loose);
-  const minOf = k => k === "panel" ? (C.sect && C.sect.pinH || T_TILE_MIN) : k === "chat" ? 300 : T_BR_MIN;   /* the chat: less than a branch, so the gutter under it moves without growing the section first */   /* a branch is a whole chat (composer row and all): it needs room for its messages */
-  const tOpenViews = () => vws.filter(v => !v.branch && !v.hid && !v.min && !v.loose);
+  const minOf = k => k.vp ? T_TILE_MIN : k === "chat" ? 300 : T_BR_MIN;   /* the chat: less than a branch, so the gutter under it moves without growing the section first */   /* a branch is a whole chat (composer row and all): it needs room for its messages */
   const tOpenBranches = () => branches.filter(b => !b.at && !b.loose && !hidAll(b) && !b.el.classList.contains("min")).sort((a, b) => (a.ord ?? 1e6 + branches.indexOf(a)) - (b.ord ?? 1e6 + branches.indexOf(b)));   /* ord: where a header drag put the tile in the row; new tiles go last */
-  const tSig = () => tOpenViews().map(v => vws.indexOf(v)).join(",") + "|" + tMinViews().map(v => vws.indexOf(v)).join(",") + "|" + tOpenBranches().map(b => branches.indexOf(b)).join(",") + "|" + tOpenAgents().map(w => w.id + "." + (w.P.br ? branches.indexOf(w.P.br) : "")).join(",");
+  const tSig = () => vwins.map(W => winShown(W) ? "w" + openIn(W).map(v => vws.indexOf(v)).join(",") : "").join(";") + "|" + tMinViews().map(v => vws.indexOf(v)).join(",") + "|" + tOpenBranches().map(b => branches.indexOf(b)).join(",") + "|" + tOpenAgents().map(w => w.id + "." + (w.P.br ? branches.indexOf(w.P.br) : "")).join(",");
   /* the agents' windows, one per agent, open or not: { ag: true, id, a: the agent, P: the pane of the window that started it, on: open, fold: it went into the chip and remembers its place, seq: when it opened, pos, el, msgs, pane }. Any number can be open. Tiles like the branches, but never saved. */
   const agW = [], tOpenAgents = () => { const bs = tOpenBranches(); return agW.filter(w => w.on && (!w.P.br || bs.includes(w.P.br))); };   /* a folded or deleted branch takes its agents' windows with it */
   const agPut = w => Object.assign(w.el.style, { left: w.pos.x + "px", top: w.pos.y + "px", width: w.pos.w + "px", height: w.pos.h + "px" }) && tp && w.el.contains(tp.owner) && posPanel();   /* its list of files goes with it */
   const tWins = () => [...tOpenBranches(), ...tOpenAgents()];
-  const vpanel = document.createElement("div"); vpanel.className = "vpanel"; vpanel.innerHTML = `<div class="ctab vptab"><svg class="ctab-bg" viewBox="0 0 300 42" preserveAspectRatio="none" aria-hidden="true"><path d="M0 42V11Q0 0 11 0H236C251 0 256 9 261 21S273 42 290 42H300Z"/></svg><span></span><button type="button" class="vpmin" title="Fold the Views window" aria-label="Fold the Views window"><svg viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 6.5h9"/></svg></button></div>`; vpanel.hidden = true;
+  const VP_HTML = `<div class="ctab vptab"><svg class="ctab-bg" viewBox="0 0 300 42" preserveAspectRatio="none" aria-hidden="true"><path d="M0 42V11Q0 0 11 0H236C251 0 256 9 261 21S273 42 290 42H300Z"/></svg><span></span><button type="button" class="vpadd" title="Add a View" aria-label="Add a View" aria-expanded="false">+</button><button type="button" class="vpx" title="Close this window (u undoes)" aria-label="Close this Views window"><svg viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l7 7M10 3l-7 7"/></svg></button></div>`;
+  const mkWin = () => { const el = document.createElement("div"), W = { vp: true, n: 0, name: "", el, tree: null, mem: new Map(), saved: null, empty: false, used: ++useSeq }, tab = (el.innerHTML = VP_HTML, el.firstChild), q = s => tab.querySelector(s);
+    el.className = "vpanel"; el.hidden = true; sec.append(el); vwins.push(W); tab.querySelectorAll("button").forEach(b => b.addEventListener("pointerdown", ev => ev.stopPropagation()));
+    q(".vpadd").addEventListener("click", () => vpMenuOpen(vpmenu.hidden || vpFor !== W, W)); q(".vpx").addEventListener("click", () => winClose(W));
+    tab.addEventListener("dblclick", ev => { if (ev.target.closest("button") || !C.sect) return; inlineEdit(tab, winName(W), "Views window name", (v, old) => { const n0 = W.name; nameWin(W, v); undoStep(`rename ${old} to ${v}`, () => nameWin(W, n0), () => nameWin(W, v)); say(`Views window renamed to ${v} (u undoes)`); }); });
+    return W; };
   const gutV = document.createElement("i"); gutV.className = "sgut v"; gutV.hidden = true;
   const edges = ["e", "s", "se"].map(k => { const h = document.createElement("i"); h.className = "shd " + k; return h; });
   let gutH = [];
   const SVGNS = "http://www.w3.org/2000/svg", spath = document.createElementNS(SVGNS, "svg"), spp = document.createElementNS(SVGNS, "path");
-  spath.setAttribute("class", "spath"); spath.appendChild(spp); sec.append(spath, vpanel, gutV, ...edges);
+  spath.setAttribute("class", "spath"); spath.appendChild(spp); sec.append(spath, gutV, ...edges);
   const STAB = 32, SRAD = 22;
   const drawSect = S => {   /* the section's outline and its folder-tab as ONE line (no filled tab): out of the top-left corner, tail sloping into the top edge, like a chat's tab */
     const t = sec.firstChild, W = Math.round(S.w), H = Math.round(S.h), TW = Math.round(t.offsetWidth + 20 + 56), key = W + "," + H + "," + TW; if (key === sec._pk) return; sec._pk = key;
@@ -4822,23 +4833,23 @@
   const sectChrome = () => {
     const S = C.sect, R = S && S.rel; if (!R) return;
     const put = (el, r) => { el.hidden = !r; if (r) Object.assign(el.style, { left: r.x + "px", top: r.y + "px", width: r.w + "px", height: r.h + "px" }); };
-    put(vpanel, R.panel); vpanel.classList.toggle("folded", !!S.vfold); if (R.panel) { const pb = vpanel.querySelector(".vpmin"), t = S.vfold ? "Unfold the Views window" : "Fold the Views window"; pb.title = t; pb.setAttribute("aria-label", t); vpanel.querySelector("span").textContent = (S.vname || "Views") + " · " + R.nv; fitTab(vpanel.firstChild); } put(gutV, R.gv);
+    vwins.forEach(W => { put(W.el, R.panels.get(W)); if (W.el.hidden) return; const t = `${winName(W)} · ${openIn(W).length}`, s = W.el.querySelector(".vptab > span"); if (s.textContent !== t) s.textContent = t; fitTab(W.el.firstChild); }); put(gutV, R.gv);
     while (gutH.length > R.gh.length) gutH.pop().remove();
     while (gutH.length < R.gh.length) { const g = document.createElement("i"); g.className = "sgut h"; sec.appendChild(g); gutH.push(g); }
     gutH.forEach((g, i) => { g.dataset.i = i; g.className = "sgut st " + (R.gh[i].v ? "v" : "h"); put(g, R.gh[i]); });
   };
   /* ---- Glide: a layout change that is not a direct drag (fold, minimise, restore, drop, reset) tweens from the old rects to the new ones.
      The MODEL is tweened (chat box, View rects, branch spots, panel, the frame via S.disp), so place / posBranches / fitSection keep drawing it; C.sect itself already
-     holds the end state, so relax plans with that. What is folding away stays where it was and is clipped by the shrinking frame or Views window, like a blind. ---- */
+     holds the end state, so relax plans with that. What reaches past the shrinking frame is clipped by it. ---- */
   let gl = null;
-  const snapL = () => { const S = C.sect; return { f: { x: S.x, y: S.y, w: S.w, h: S.h }, box: { x: box.x, y: box.y, w: box.w, h: box.h }, panel: S.rel && S.rel.panel ? { ...S.rel.panel } : null,
-    vs: new Map(vws.filter(v => v.el.classList.contains("insec") && !v.min && !v.hid && !v.el.classList.contains("pfold")).map(v => [v, vwRect(v)])),
+  const snapL = () => { const S = C.sect; return { f: { x: S.x, y: S.y, w: S.w, h: S.h }, box: { x: box.x, y: box.y, w: box.w, h: box.h }, panels: new Map(S.rel ? S.rel.panels : []),
+    vs: new Map(vws.filter(v => v.el.classList.contains("insec") && !v.min && !v.hid).map(v => [v, vwRect(v)])),
     bs: new Map(tWins().filter(b => b.pos && b.el.classList.contains("insec")).map(b => [b, { x: b.pos.x, y: b.pos.y, w: b.el.offsetWidth, h: b.el.offsetHeight }])) }; };
-  const glClip = (F, P) => {   /* F: the frame as drawn now (world), P: the Views window as drawn now (section-relative); none = clear */
-    const S = C.sect, els = [win, vpanel, ...branches.map(b => b.el), ...agW.map(w => w.el), ...vws.map(v => v.el)].filter(el => el.isConnected && !el.classList.contains("held") && (el === vpanel || el.classList.contains("insec")));   /* held: a dropped window on its way to its place, on top of everything */
+  const glClip = F => {   /* F: the frame as drawn now (world); none = clear */
+    const S = C.sect, inS = el => el.parentNode === sec, els = [win, ...vwins.map(W => W.el), ...branches.map(b => b.el), ...agW.map(w => w.el), ...vws.map(v => v.el)].filter(el => el.isConnected && !el.classList.contains("held") && (inS(el) ? !el.hidden : el.classList.contains("insec")));   /* held: a dropped window on its way to its place, on top of everything */
     if (!F) { els.forEach(el => { el.style.clipPath = ""; }); return; }
-    const fb = F.y + F.h - 2, pb = P ? S.y + P.y + P.h - 2 : Infinity;
-    els.forEach(el => { const top = (el === vpanel ? S.y : 0) + (parseFloat(el.style.top) || 0), bot = top + (parseFloat(el.style.height) || el.offsetHeight), ov = bot - (el.classList.contains("tview") ? Math.min(fb, pb) : fb);
+    const fb = F.y + F.h - 2;
+    els.forEach(el => { const top = (inS(el) ? S.y : 0) + (parseFloat(el.style.top) || 0), bot = top + (parseFloat(el.style.height) || el.offsetHeight), ov = bot - fb;
       el.style.clipPath = ov > 0.5 ? `inset(-60px -20px ${ov.toFixed(1)}px -20px)` : ""; });   /* negative top: the tab above the window stays */
   };
   const glApply = (g, e) => { const S = C.sect, A = g.A, B = g.B, ox = S.x - B.f.x, oy = S.y - B.f.y;   /* ox, oy: the section was pushed or dragged meanwhile */
@@ -4846,14 +4857,14 @@
     S.disp = L(A.f, B.f);
     B.vs.forEach((r, v) => { if (vws.includes(v)) vwPut(v, L(A.vs.get(v) || r, r)); });
     B.bs.forEach((r, b) => { if (!b.ag && !branches.includes(b)) return; const q = L(A.bs.get(b) || r, r); if (b.ag) { b.pos = q; agPut(b); return; } b.pos = { x: q.x, y: q.y }; b.el.style.width = q.w + "px"; b.el.style.height = q.h + "px"; });
-    let P = null; if (B.panel) { const a = A.panel || B.panel, b = B.panel; P = { x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e, w: a.w + (b.w - a.w) * e, h: a.h + (b.h - a.h) * e }; Object.assign(vpanel.style, { left: P.x + "px", top: P.y + "px", width: P.w + "px", height: P.h + "px" }); }
-    Object.assign(box, L(A.box, B.box)); place(); glClip(S.disp, P); C.fitSection(); };
+    B.panels.forEach((b, W) => { const a = A.panels.get(W) || b; Object.assign(W.el.style, { left: a.x + (b.x - a.x) * e + "px", top: a.y + (b.y - a.y) * e + "px", width: a.w + (b.w - a.w) * e + "px", height: a.h + (b.h - a.h) * e + "px" }); });
+    Object.assign(box, L(A.box, B.box)); place(); glClip(S.disp); C.fitSection(); };
   const glStop = () => { if (!gl) return; const g = gl, S = C.sect; gl = null; cancelAnimationFrame(g.raf); glClip(null); S.disp = null; if (g.done) g.done(); tileNow(); C.fitSection(); };
   const glideTo = (change, done, now, from) => {   /* change(): put the model in its end state; done(): what must wait for the end (hiding what folded away); from: start rects of Views that come in from outside */
     glStop(); const S = C.sect; if (!S || !S.rel || now || reduced || box.before || win.classList.contains("min")) { change(); if (done) done(); return; }
     const A = snapL(); if (from) from.forEach((r, v) => A.vs.set(v, r)); const at = [dMsgs, ...branches.map(b => b.el.querySelector(".bw-msgs"))].filter(Boolean).map(m => [m, m.scrollTop]); change(); const B = snapL();
-    A.vs.forEach((r, v) => { if (!B.vs.has(v)) v.el.classList.remove("pfold"); });   /* cards of a folding Views window stay up while it closes over them */
-    B.vs.forEach((r, v) => { if (!A.vs.has(v) && !A.panel === !B.panel && A.panel && Math.abs(A.panel.h - B.panel.h) < 1 && v.el.animate) v.el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: "ease-out" }); });   /* a View that comes back fades in at its tile */
+    const fade = el => el.animate && el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: "ease-out" });   /* a View or a window that comes (back) fades in at its place */
+    B.vs.forEach((r, v) => { if (!A.vs.has(v)) fade(v.el); }); B.panels.forEach((r, W) => { if (!A.panels.has(W)) fade(W.el); });
     gl = { A, B, done, t0: performance.now(), raf: 0 }; glApply(gl, 0); at.forEach(([m, t]) => { m.scrollTop = t; });   /* measuring the end state can clamp a list's scroll: back to where the reader was */
     const step = t => { const g = gl; if (!g) return; const k = clampN((t - g.t0) / 260, 0, 1); glApply(g, 1 - (1 - k) ** 3); if (k < 1) g.raf = requestAnimationFrame(step); else glStop(); };
     gl.raf = requestAnimationFrame(step);
@@ -4861,7 +4872,7 @@
   /* ---- Split tree (2026-12-16): tiling as a tiling window manager does it (Hyprland's dwindle layout). A node is a leaf { k } (one tile) or a split
      { dir: "h" side by side | "v" stacked, r: the first child's share, a, b }. Dropping a tile on the left / right / top / bottom half of another splits that tile there.
      Three trees. S.col = the section's left column: the main chat is a fixed leaf of it, always the top one, with the tiles stacked below it (owner 2026-12-21: anchored top left, stacking only below).
-     S.tree = the tiles right of that column (open branches, the Views window); S.vtree = the cards inside the Views window. ---- */
+     S.tree = the tiles right of that column (open branches, agents' windows, Views windows); W.tree = the cards inside the Views window W. ---- */
   const TL = k => ({ k, w: 0, h: 0 });
   const tLeaves = (n, out = []) => { if (!n) return out; if (n.k) out.push(n); else { tLeaves(n.a, out); tLeaves(n.b, out); } return out; };
   const tFind = (n, k, par = null) => !n ? null : n.k ? (n.k === k ? { n, par } : null) : tFind(n.a, k, n) || tFind(n.b, k, n);
@@ -4882,7 +4893,7 @@
   const tSave = (n, id) => !n ? null : n.k ? { k: id(n.k) } : { d: n.dir, r: +n.r.toFixed(4), a: tSave(n.a, id), b: tSave(n.b, id) };
   const tLoad = (s, res) => { if (!s || typeof s !== "object") return null; if (s.k !== undefined) { const k = res(String(s.k)); return k ? TL(k) : null; } const a = tLoad(s.a, res), b = tLoad(s.b, res); return a && b ? { dir: s.d === "v" ? "v" : "h", r: s.r > 0 && s.r < 1 ? s.r : 0.5, a, b } : a || b; };
   const tCount = s => !s || typeof s !== "object" ? 0 : s.k !== undefined ? 1 : tCount(s.a) + tCount(s.b);
-  const tId = k => k === "panel" || k === "chat" ? k : k.ag ? "a" + k.id : branches.includes(k) ? "b" + branches.indexOf(k) : "v" + vws.indexOf(k);
+  const tId = k => k === "chat" ? k : k.vp ? "p" + vwins.indexOf(k) : k.ag ? "a" + k.id : branches.includes(k) ? "b" + branches.indexOf(k) : "v" + k.no;
   const tSigOf = n => !n ? "" : n.k ? tId(n.k) : `${n.dir}${n.r.toFixed(4)}(${tSigOf(n.a)},${tSigOf(n.b)})`;
   const tMove = (tree, k, tk, side) => tInsert(tRemove(tCopy(tree), k), k, tk, side);
   /* a tile (branch, Views window) moves within or between S.col and S.tree. On the main chat there are two places only: below it, or the first column right of it. fx: the left column's share of the width */
@@ -4897,37 +4908,52 @@
     const w = Math.max(sw - 2 * TPAD, tree ? mc + TG + tMinW(tree, TM) : col.k ? 0 : mc), h = Math.max(S.h - S.head - TPAD, tree ? tMinH(tree, TM) : 0, col.k ? 0 : tMinH(col, TM));
     const cw = tree ? clampN(Math.round(w * fx), mc, w - TG - tMinW(tree, TM)) : w;
     tLay(col, x, y, cw, h, TM, R, gs); if (tree) tLay(tree, x + cw + TG, y, w - cw - TG, h, TM, R, gs); return { w, h, cw, R, gs }; };
-  const TM = { w: k => k === "panel" ? T_COL_MIN : T_CHAT_MIN, h: k => minOf(k), g: TG }, VM = { w: () => 170, h: () => 120, g: 8 };
-  const tAddTop = (T, k, w) => { const nw = TL(k); nw.w = w; if (!T) return nw;   /* by default a new tile joins the row: a branch after the last branch, the Views window last */
-    if (k !== "panel" && T.k === "panel") return { dir: "h", r: 0.5, a: nw, b: T };
-    if (k !== "panel" && !T.k && T.dir === "h" && T.b.k === "panel") { T.a = { dir: "h", r: 0.5, a: T.a, b: nw }; return T; }
+  const TM = { w: k => k.vp ? T_COL_MIN : T_CHAT_MIN, h: k => minOf(k), g: TG }, VM = { w: () => 170, h: () => 120, g: 8 };
+  const tAddTop = (T, k, w) => { const nw = TL(k); nw.w = w; if (!T) return nw;   /* by default a new tile joins the row: a branch after the last branch, the Views windows last */
+    const allV = n => tLeaves(n).every(l => l.k.vp); if (!k.vp && allV(T)) return { dir: "h", r: 0.5, a: nw, b: T };
+    if (!k.vp && !T.k && T.dir === "h" && allV(T.b)) { T.a = tAddTop(T.a, k, w); return T; }
     return { dir: "h", r: 0.5, a: T, b: nw }; };
   const tJoin = (T, k, mem) => {   /* a tile that is in neither tree joins them, where it was before if that is known; true: the section takes its width too */
     if (tFind(T.tree, k) || tFind(T.col, k)) return false; const m = mem.get(k), inCol = !!m && !!tFind(T.col, m.keys[0]), back = tRecall(inCol ? T.col : T.tree, k, mem); if (back) return !inCol && (back.side === "l" || back.side === "r");
-    T.tree = tAddTop(T.tree, k, k === "panel" ? C.sect.def.pw : T.cwpx); return true; };
+    T.tree = tAddTop(T.tree, k, k.vp ? C.sect.def.pw : T.cwpx); return true; };
+  const tLeave = (T, k, mem) => {   /* a tile leaves; true: it stood beside its neighbour, so its width goes with it (one that was stacked leaves its room to the other) */
+    if (tFind(T.col, k)) { T.col = tForget(T.col, k, mem); return false; } const f = tFind(T.tree, k); if (!f) return false; const beside = !f.par || f.par.dir === "h"; T.tree = tForget(T.tree, k, mem); return beside; };
   const tFit = T => { const tw = T.tree ? tFixW(T.tree, TG) : 0, iw = T.cwpx + (T.tree ? TG + tw : 0); T.w = iw + 2 * TPAD; T.fx = T.cwpx / iw; };   /* the section as wide as its tiles */
-  const cardRects = (vs, q) => { const S = C.sect;   /* the cards' tree inside the Views window; a new card splits the largest one along its longer side (2026-12-18: was the newest, which left the 4th card a sliver) */
-    if (S.savedV) { const t = tLoad(S.savedV, id => vs.includes(vws[+id.slice(1)]) ? vws[+id.slice(1)] : null); if (vs.length) { if (vs.every(v => tFind(t, v))) { S.vtree = t; if (tLeaves(t).length === tCount(S.savedV)) S.savedV = null; } else S.savedV = null; } }
-    tLeaves(S.vtree).forEach(l => { if (!vs.includes(l.k)) S.vtree = tForget(S.vtree, l.k, S.mem); });
-    vs.forEach(v => { if (tFind(S.vtree, v)) return; if (!S.vtree) { S.vtree = TL(v); return; } if (tRecall(S.vtree, v, S.mem)) return; tLay(S.vtree, q.x, q.y, q.w, q.h, VM, new Map(), []); const last = tLeaves(S.vtree).reduce((a, b) => b.w * b.h > a.w * a.h + 1 ? b : a); S.vtree = tInsert(S.vtree, v, last.k, last.w >= last.h * 1.15 ? "r" : "b"); });
-    const out = new Map(), gs = []; if (S.vtree) tLay(S.vtree, q.x, q.y, q.w, q.h, VM, out, gs); return { out, gs }; };
+  const inner = r => ({ x: r.x + 8, y: r.y + T_CTAB + 8, w: r.w - 16, h: r.h - T_CTAB - 16 });   /* the room for cards in a Views window's tile */
+  const addCard = (tree, v, q) => { if (!tree) return TL(v); tLay(tree, q.x, q.y, q.w, q.h, VM, new Map(), []); const last = tLeaves(tree).reduce((a, b) => b.w * b.h > a.w * a.h + 1 ? b : a); return tInsert(tree, v, last.k, last.w >= last.h * 1.15 ? "r" : "b"); };   /* a new card splits the largest one along its longer side (2026-12-18: was the newest, which left the 4th card a sliver) */
+  const cardRects = (W, vs, q) => {   /* lays out the cards of one Views window */
+    if (W.saved) { const t = tLoad(W.saved, id => vs.find(v => tId(v) === id) || null); if (vs.every(v => tFind(t, v))) { W.tree = t; if (tLeaves(t).length === tCount(W.saved)) W.saved = null; } else W.saved = null; }
+    tLeaves(W.tree).forEach(l => { if (!vs.includes(l.k)) W.tree = tForget(W.tree, l.k, W.mem); });
+    vs.forEach(v => { if (!tFind(W.tree, v) && !(W.tree && tRecall(W.tree, v, W.mem))) W.tree = addCard(W.tree, v, q); });
+    const out = new Map(), gs = []; tLay(W.tree, q.x, q.y, q.w, q.h, VM, out, gs); return { out, gs }; };
+  const winNumbers = () => { const L = vwins.filter(winLive); vwins.forEach(W => { if (!L.includes(W)) W.n = 0; }); L.forEach(W => { if (W.n && !L.some(o => o !== W && o.n === W.n)) return; W.n = 0; let n = 1; while (L.some(o => o.n === n)) n++; W.n = n; }); };   /* the lowest free number, kept as long as the window lives: "Views", "Views 2" ... */
+  const camSoon = () => { const S = C.sect;
+      if (C === cur && S.rel) { clearTimeout(S.fitT); S.fitT = setTimeout(() => { if (C !== cur || !C.sect || box.before || agBack()) return; const g = C.bbox(); const as = tOpenAgents(), now = as.map(w => w.id).join(), ag = now && now !== S.agFit; S.agFit = now;
+        const zFor = q => (play.clientWidth - 64) / (q.R - q.L + 32);
+        if (ag && zFor(g) < 0.5) {   /* the whole section would be under 50%, too small to read. An agent you open or close shows the newest agent's window, the window that started it and the open list, and more agents' windows while the zoom stays at 50%; the rest is a pan away */
+          const box4 = e => { const x = parseFloat(e.style.left), y = parseFloat(e.style.top); return { L: x, T: y, R: x + e.offsetWidth, B: y + e.offsetHeight }; }, own = w => w.P.br ? w.P.br.el : win, L = [...as].sort((x, y) => y.seq - x.seq), q = box4(L[0].el);
+          const add = (e, min) => { const b = box4(e), u = { L: Math.min(q.L, b.L), T: Math.min(q.T, b.T), R: Math.max(q.R, b.R), B: Math.max(q.B, b.B) }; if (zFor(u) >= min) Object.assign(q, u); };
+          add(own(L[0]), 0.4); if (!lib.hidden) add(lib, 0.4); L.slice(1).forEach(w => { add(w.el, 0.5); add(own(w), 0.5); });
+          Object.assign(g, q); }
+        else if (!lib.hidden) g.L = Math.min(g.L, parseFloat(lib.style.left));   /* an open left popup stays on screen too */ camFit({ x: g.L - 16, y: g.T - 40, w: g.R - g.L + 32, h: g.B - g.T + 56 }); agHold(); }, 40); } };   /* the section changed its size: the camera follows, so the whole of it stays on screen (as Tidy fits it) */
   C.tileSection = () => { glStop(); tileNow(); };   /* direct: gutter and edge drags, Tidy, the first layout */
   const tileNow = () => {
     if (box.before || win.classList.contains("min")) return;
-    const vs = tOpenViews(), ms = tMinViews(), bs = tOpenBranches(), tiles = vs.length || vopen ? ["panel"] : [], as = tOpenAgents(), head = THEAD;   /* tiles right of the main chat: each open branch, and ONE Views window */
+    vws.forEach(v => { if (!v.branch && !v.loose && !vwins.includes(v.w)) v.w = useWin(); });
+    const bs = tOpenBranches(), as = tOpenAgents(), head = THEAD, any = vwins.some(winShown);   /* tiles right of the main chat: open branches, agents' windows, Views windows */
     let S = C.sect;
-    if (!S) { const cw0 = tiles.length ? Math.round((box.w + TG + 620) * 0.52) : box.w;   /* the chat's width beside a Views window about as wide: the Views are not squeezed */
-      S = C.sect = { x: box.x - TPAD, y: box.y - head, w: cw0 + 2 * TPAD, h: Math.max(box.h + head + TPAD, (tiles.length ? 300 : 0) + head + TPAD), fx: 1, cwpx: cw0, col: TL("chat"), tree: null, vtree: null, mem: new Map(), wt: new Map() };   /* fx: the left column's share of the width; cwpx: its width as last drawn */
+    if (!S) { const cw0 = any ? Math.round((box.w + TG + 620) * 0.52) : box.w;   /* the chat's width beside a Views window about as wide: the Views are not squeezed */
+      S = C.sect = { x: box.x - TPAD, y: box.y - head, w: cw0 + 2 * TPAD, h: Math.max(box.h + head + TPAD, (any ? 300 : 0) + head + TPAD), fx: 1, cwpx: cw0, col: TL("chat"), tree: null, mem: new Map(), wt: new Map() };   /* fx: the left column's share of the width; cwpx: its width as last drawn */
       S.def = { cw: cw0, pw: box.w + 620 - cw0, h: S.h };   /* what a double-click on a gutter or edge puts back: these widths, every tile in the row */
-      const sv = tiles.length ? sectLoad() : null;   /* a saved layout from before the reload */
-      if (sv && sv.h > 0) { S.h = sv.h; S.vfold = !!sv.vfold; S.vname = typeof sv.vname === "string" ? sv.vname.slice(0, 80) : ""; if (sv.v === 2 && sv.w > 0 && sv.fx > 0 && sv.fx <= 1) { S.saved = { w: sv.w, fx: sv.fx, tree: sv.tree, col: sv.col }; S.savedV = sv.vtree || null; } } }
-    S.head = head; S.sig = tSig(); S.keys = tiles; S.hs = [];
-    const keys = [...bs, ...tiles]; let refit = false;
+      const sv = any ? sectLoad() : null;   /* a saved layout from before the reload */
+      if (sv && sv.h > 0) { S.h = sv.h; winsLoad(sv); if (sv.v >= 2 && sv.w > 0 && sv.fx > 0 && sv.fx <= 1) { S.saved = { w: sv.w, fx: sv.fx, tree: sv.tree, col: sv.col }; } } }
+    winNumbers(); S.head = head; S.sig = tSig(); S.hs = [];
+    const wins = vwins.filter(winShown), keys = [...bs, ...wins]; let refit = false;
     if (S.saved && keys.length) {   /* the saved splits come back once their tiles exist (branches open a moment after the chat) */
-      const sv = S.saved, res = id => id === "chat" ? "chat" : id === "panel" ? (tiles.length ? "panel" : null) : bs.includes(branches[+id.slice(1)]) ? branches[+id.slice(1)] : null, t = tLoad(sv.tree, res), c0 = tLoad(sv.col, res), col = tTop(c0) ? c0 : TL("chat");   /* a layout saved before 2026-12-21 has no left column (and may have had the chat on the right): the chat goes back to the left, the rest as saved */
+      const sv = S.saved, res = id => id === "chat" ? "chat" : id[0] === "p" ? wins.find(W => W === S.loaded[id === "panel" ? 0 : +id.slice(1)]) || null : bs.includes(branches[+id.slice(1)]) ? branches[+id.slice(1)] : null, t = tLoad(sv.tree, res), c0 = tLoad(sv.col, res), col = tTop(c0) ? c0 : TL("chat");   /* a layout saved before 2026-12-21 has no left column (and may have had the chat on the right): the chat goes back to the left, the rest as saved */
       if (keys.every(k => tFind(t, k) || tFind(col, k))) { S.tree = t; S.col = col; S.w = sv.w; S.fx = sv.fx; S.cwpx = Math.round((sv.w - 2 * TPAD) * sv.fx); if (tLeaves(t).length + tLeaves(col).length === tCount(sv.tree) + (tCount(sv.col) || 1)) S.saved = null; } else S.saved = null; }
-    tLeaves(S.col).forEach(l => { if (l.k !== "chat" && !keys.includes(l.k) && !as.includes(l.k)) S.col = tForget(S.col, l.k, S.mem); });
-    tLeaves(S.tree).forEach(l => { if (keys.includes(l.k) || as.includes(l.k)) return; const f = tFind(S.tree, l.k); if (!f.par || f.par.dir === "h") refit = true; S.tree = tForget(S.tree, l.k, S.mem); });   /* a tile that was beside its neighbour takes its width with it; one that was stacked leaves its room to the other */
+    tLeaves(S.col).forEach(l => { if (l.k !== "chat" && !keys.includes(l.k) && !as.includes(l.k)) tLeave(S, l.k, S.mem); });
+    tLeaves(S.tree).forEach(l => { if (!keys.includes(l.k) && !as.includes(l.k) && tLeave(S, l.k, S.mem)) refit = true; });
     keys.forEach(k => { if (tJoin(S, k, S.mem)) refit = true; });
     /* an agent's window stands right of the window that started it (a second one right of the first): the main chat stays top left */
     as.forEach(w => { if (tFind(S.tree, w) || tFind(S.col, w)) { w.fold = false; return; }
@@ -4938,61 +4964,56 @@
       tFind(S.tree, w).n.w = S.cwpx; });
     if (refit) {   /* a tile came or went: the section grows or shrinks by its width, so every other tile keeps its size */
       tFit(S);
-      if (C === cur && S.rel) { clearTimeout(S.fitT); S.fitT = setTimeout(() => { if (C !== cur || !C.sect || box.before || agBack()) return; const g = C.bbox(); const now = as.map(w => w.id).join(), ag = now && now !== S.agFit; S.agFit = now;
-        const zFor = q => (play.clientWidth - 64) / (q.R - q.L + 32);
-        if (ag && zFor(g) < 0.5) {   /* the whole section would be under 50%, too small to read. An agent you open or close shows the newest agent's window, the window that started it and the open list, and more agents' windows while the zoom stays at 50%; the rest is a pan away */
-          const box4 = e => { const x = parseFloat(e.style.left), y = parseFloat(e.style.top); return { L: x, T: y, R: x + e.offsetWidth, B: y + e.offsetHeight }; }, own = w => w.P.br ? w.P.br.el : win, L = [...as].sort((x, y) => y.seq - x.seq), q = box4(L[0].el);
-          const add = (e, min) => { const b = box4(e), u = { L: Math.min(q.L, b.L), T: Math.min(q.T, b.T), R: Math.max(q.R, b.R), B: Math.max(q.B, b.B) }; if (zFor(u) >= min) Object.assign(q, u); };
-          add(own(L[0]), 0.4); if (!lib.hidden) add(lib, 0.4); L.slice(1).forEach(w => { add(w.el, 0.5); add(own(w), 0.5); });
-          Object.assign(g, q); }
-        else if (!lib.hidden) g.L = Math.min(g.L, parseFloat(lib.style.left));   /* an open left popup stays on screen too */ camFit({ x: g.L - 16, y: g.T - 40, w: g.R - g.L + 32, h: g.B - g.T + 56 }); agHold(); }, 40); } }   /* the camera follows, so the whole section stays on screen (as Tidy fits it) */
-    if (vs.length) vopen = false;   /* the window has a card: from here it lives and goes with its cards again */
-    const pf = !!S.vfold && vs.length > 0;   /* the Views window is folded to its tab: the Views inside are hidden and the tile is only a strip */
-    const pinH = S.pinH = pf ? FOLD_P : 0;   /* pinH: the panel's fixed height when folded */
-    /* minimised cards keep .insec, so the CSS hides them; with every card minimised there is no Views window at all */
-    ms.forEach(v => { v.el.classList.add("insec"); v.line.classList.add("insec-line"); });
+      camSoon(); }  
+    /* minimised cards keep .insec, so the CSS hides them; a window with every card minimised is gone until one comes back */
+    tMinViews().forEach(v => { v.el.classList.add("insec"); v.line.classList.add("insec-line"); });
     const ix = S.x + TPAD, iy = S.y + head, L = layTiles(S), R = L.R, gs = L.gs, cw = S.cwpx = L.cw, ih = L.h, cr0 = R.get("chat"); S.w = L.w + 2 * TPAD; S.h = L.h + head + TPAD;   /* cw: the left column */
     win.classList.add("insec"); box.x = cr0.x; box.y = cr0.y + T_CTAB; box.w = cr0.w; box.h = cr0.h - T_CTAB; place();
     bs.forEach(k => { const r = R.get(k); k.el.classList.add("insec"); k.path.classList.add("insec-line"); k.pos = { x: r.x, y: r.y }; k.el.style.width = r.w + "px"; k.el.style.height = r.h + "px"; k.h = r.h; fitTab(k.el.querySelector(":scope > .bw-head > .ctab")); });
     agW.forEach(w => { const r = as.includes(w) && R.get(w); w.el.hidden = !r; w.el.classList.toggle("insec", !!r); w.pos = r ? { ...r } : null; if (r) { agPut(w); fitTab(w.el.querySelector(".bw-head > .ctab")); } });
-    const rel = { gh: [], nv: vs.length };
-    if (tiles.length) { const r = R.get("panel"), h = pinH || r.h; S.hs.push(h);
-      rel.panel = { x: r.x - S.x, y: r.y + T_CTAB - S.y, w: r.w, h: h - T_CTAB };   /* ONE Views window: its tab above, the Views tiled inside (no tabs of their own) */
-      const cr = pf || !vs.length ? { out: new Map(), gs: [] } : cardRects(vs, { x: r.x + 8, y: r.y + T_CTAB + 8, w: r.w - 16, h: h - T_CTAB - 16 }); gs.push(...cr.gs);
-      vs.forEach(v => { v.el.classList.toggle("pfold", pf); if (pf) return; const q = cr.out.get(v); v.slot = q; v.free = true; vwPut(v, q); v.el.classList.add("tiled", "insec"); v.line.classList.add("insec-line"); }); }
+    const rel = { gh: [], panels: new Map() };
+    wins.forEach(W => { const r = R.get(W), vs = openIn(W); S.hs.push(r.h); rel.panels.set(W, { x: r.x - S.x, y: r.y + T_CTAB - S.y, w: r.w, h: r.h - T_CTAB });   /* its tab above, its cards tiled inside (no tabs of their own) */
+      if (!vs.length) return; W.empty = false; const cr = cardRects(W, vs, inner(r)); gs.push(...cr.gs);   /* it has a card: from here it lives and goes with its cards */
+      vs.forEach(v => { v.slot = cr.out.get(v); v.free = true; vwPut(v, v.slot); v.el.classList.add("tiled", "insec"); v.line.classList.add("insec-line"); }); });
     S.splits = gs; rel.gh = gs.map(g => { const v = g.n.dir === "h", top = v && g.g === TG ? T_CTAB : 0; return { x: g.x - S.x, y: g.y + top - S.y, w: g.w, h: g.h - top, v }; });   /* one gutter per split: drag it to change the share */
     if (S.tree) rel.gv = { x: ix + cw - S.x, y: iy + T_CTAB - S.y, w: TG, h: ih - T_CTAB };   /* the gutter between the left column and the rest */
     fitTab(win.querySelector(":scope > .cwin-head > .ctab"));
     S.rel = rel; sectChrome(); posBranches(); vwLink(); needRelax = true; C.fitSection();   /* frame and outline in the same tick as the tiles */
   };
-  vpanel.querySelector(".vpmin").addEventListener("pointerdown", ev => ev.stopPropagation());
   /* Undo (u) and redo (Ctrl+R) for what the section adds: folds, minimise, gutter and edge drags, card drags, section moves, renames. Each step is two closures on the shared UNDO stack. */
   const undoStep = (title, back, again) => UNDO.push(title, () => { if (!chatsHere().includes(C) || !C.sect) return false; return back(); }, () => { if (!chatsHere().includes(C) || !C.sect) return false; return again(); });
-  const layoutSnap = () => { const S = C.sect; S.saved = S.savedV = null;   /* the user is arranging by hand now: a layout still waiting from the last reload no longer applies */
-    return { w: S.w, h: S.h, fx: S.fx, col: tCopy(S.col), tree: tCopy(S.tree), vtree: tCopy(S.vtree), sig: tSigOf(S.col) + "|" + tSigOf(S.tree) + "|" + tSigOf(S.vtree) }; };
-  const layoutPut = L => { const S = C.sect; glideTo(() => { S.w = L.w; S.h = L.h; S.fx = L.fx; S.cwpx = Math.round((L.w - 2 * TPAD) * L.fx); S.col = tCopy(L.col); S.tree = tCopy(L.tree); S.vtree = tCopy(L.vtree); tileNow(); });   /* tileNow drops tiles that are gone and adds new ones */ needRelax = true; sectSave(); };
+  const layoutSnap = () => { const S = C.sect; S.saved = null; vwins.forEach(W => { W.saved = null; });   /* the user is arranging by hand now: a layout still waiting from the last reload no longer applies */
+    return { w: S.w, h: S.h, fx: S.fx, col: tCopy(S.col), tree: tCopy(S.tree), wins: vwins.map(W => [W, tCopy(W.tree), W.empty, cardsOf(W)]), sig: [S.col, S.tree, ...vwins.map(W => W.tree)].map(tSigOf).join("|") }; };
+  const layoutPut = (L, from) => {   /* from: see glideTo */ const S = C.sect, n = () => tLeaves(S.tree).length + tLeaves(S.col).length, n0 = n(); glideTo(() => { S.w = L.w; S.h = L.h; S.fx = L.fx; S.cwpx = Math.round((L.w - 2 * TPAD) * L.fx); S.col = tCopy(L.col); S.tree = tCopy(L.tree); L.wins.forEach(([W, t, empty, cards]) => { W.tree = tCopy(t); W.empty = empty; cards.forEach(v => { v.w = W; }); }); tileNow(); }, null, false, from);   /* tileNow drops tiles that are gone and adds new ones */ if (n() !== n0) camSoon(); needRelax = true; sectSave(); };
   const layoutSame = (a, b) => a.w === b.w && a.h === b.h && a.fx === b.fx && a.sig === b.sig;
-  const layoutDefault = () => { const S = C.sect; S.col = TL("chat"); S.tree = S.vtree = null; S.mem = new Map(); S.cwpx = S.def.cw; S.w = S.def.cw + 2 * TPAD; S.fx = 1; S.h = S.def.h; tileNow(); };   /* every tile back in the row at its first size */
-  const foldViews = (on, quiet) => { const S = C.sect; if (!S || !!S.vfold === on) return; if (win.classList.contains("min")) win.classList.remove("min"); glideTo(() => { S.vfold = on; tileNow(); }); sectSave(); if (!quiet) say(S.vfold ? "Views window folded to its tab: the dash unfolds it" : "Views window unfolded"); };
-  vpanel.querySelector(".vpmin").addEventListener("click", () => { const S = C.sect; if (!S) return; const on = !S.vfold; foldViews(on); undoStep(on ? "fold the Views window" : "unfold the Views window", () => foldViews(!on, true), () => foldViews(on, true)); });
-  /* The Views window's + (owner 2026-12-18): a small menu of View types; the new View tiles into the window. The menu lives on the canvas, above the cards. */
-  const vpadd = document.createElement("button"); vpadd.type = "button"; vpadd.className = "vpadd"; vpadd.title = "Add a View"; vpadd.setAttribute("aria-label", "Add a View"); vpadd.setAttribute("aria-expanded", "false"); vpadd.textContent = "+"; vpanel.firstChild.appendChild(vpadd);
+  const layoutDefault = () => { const S = C.sect; S.col = TL("chat"); S.tree = null; S.mem = new Map(); vwins.forEach(W => { W.tree = null; W.mem = new Map(); }); S.cwpx = S.def.cw; S.w = S.def.cw + 2 * TPAD; S.fx = 1; S.h = S.def.h; tileNow(); };   /* every tile back in the row at its first size */
+  const nameWin = (W, v) => { W.name = v; if (winName({ ...W, name: "" }) === v) W.name = ""; sectChrome(); sectSave(); };
+  const winClose = W => {   /* the window and every card in it; the cards stay in the Views list, as closed */
+    const name = winName(W), L0 = layoutSnap(), at = cardsOf(W).map(v => [v, vws.indexOf(v)]);
+    const out = () => { if (!winLive(W)) return false; cardsOf(W).forEach(vwCloseRaw); W.empty = false; glideTo(tileNow); needRelax = true; sectSave(); };
+    out(); undoStep(`close ${name}`, () => { at.forEach(([v, i]) => { if (v.gone) { v.gi = i; vwReopen(v); } }); layoutPut(L0); }, out);
+    say(at.length ? `${name} closed with its ${at.length} card${at.length > 1 ? "s" : ""} (u undoes)` : `${name} closed (u undoes)`); };
+  /* A Views window's + (owner 2026-12-18): a small menu of View types; the new View tiles into that window. The menu lives on the canvas, above the cards. */
+  let vpFor = null;   /* the window whose + is open */
   const vpmenu = document.createElement("div"); vpmenu.className = "cpop tv-menu vp-menu"; vpmenu.hidden = true; cam.appendChild(vpmenu); adopt(vpmenu);
   vpmenu.innerHTML = '<button type="button" data-a="note">Note <small>you write it</small></button><button type="button" data-a="image">Image <small>screenshot, mock-up</small></button><button type="button" data-a="file">File <small>text or code</small></button>';
-  const vpMenuOpen = on => { vpmenu.hidden = !on; vpadd.setAttribute("aria-expanded", String(on)); if (!on) return;
-    const r = play.getBoundingClientRect(), b = vpadd.getBoundingClientRect(); vpmenu.style.left = (b.right - r.left - panX) / zoom - vpmenu.offsetWidth + "px"; vpmenu.style.top = (b.bottom - r.top - panY) / zoom + 6 + "px"; };   /* under the +, right edges level */
-  vpadd.addEventListener("pointerdown", ev => ev.stopPropagation()); vpadd.addEventListener("click", () => vpMenuOpen(vpmenu.hidden));
+  const vpMenuOpen = (on, W = vpFor) => { vpFor = W; vpmenu.hidden = !on; vwins.forEach(o => o.el.querySelector(".vpadd").setAttribute("aria-expanded", String(on && o === W))); if (!on) return;
+    const r = play.getBoundingClientRect(), b = W.el.querySelector(".vpadd").getBoundingClientRect(); vpmenu.style.left = (b.right - r.left - panX) / zoom - vpmenu.offsetWidth + "px"; vpmenu.style.top = (b.bottom - r.top - panY) / zoom + 6 + "px"; };   /* under the +, right edges level */
   docOn("pointerdown", ev => { if (!vpmenu.hidden && !(ev.target.closest && ev.target.closest(".vp-menu, .vpadd"))) vpMenuOpen(false); });
-  vpmenu.addEventListener("click", ev => { const b = ev.target.closest("button"); if (!b) return; vpMenuOpen(false); const k = b.dataset.a; if (C.sect && C.sect.vfold) foldViews(false, true); revealAll();
+  vpmenu.addEventListener("click", ev => { const b = ev.target.closest("button"); if (!b) return; vpMenuOpen(false); const k = b.dataset.a; useWin(vpFor); revealAll();
     if (k === "note") { vwMake(); vwNewNote(); } else vwAdd({ kind: "empty", want: k, name: k, title: `empty ${k} ${++blankSeq}` }); });   /* image and file start empty: drop one in, or Choose */
-  /* The section's layout survives a reload: size, gutter ratios and the Views window's fold, per workspace and chat slot, in localStorage (a double-click on a gutter or edge puts the default back). */
+  /* The section's layout survives a reload: size, gutter ratios and the Views windows (names, cards, places), per workspace and chat slot, in localStorage (a double-click on a gutter or edge puts the default back). */
   const SKEY = "ux-clerse-sect", sectKey = () => ((document.querySelector(".clf") || {}).dataset?.ws || "filled") + ":" + chats.indexOf(C);
   const sectLoad = () => { try { return (JSON.parse(localStorage.getItem(SKEY)) || {})[sectKey()] || null; } catch (e) { return null; } };
-  const sectSave = () => { const S = C.sect; if (!S || !S.keys || !S.keys.length) return;
+  const winsLoad = sv => {   /* the saved windows, in the same order: C.sect.loaded. Before v3 a section had one: vtree and vname */
+    const L = Array.isArray(sv.wins) ? sv.wins : [{ name: sv.vname, tree: sv.vtree }], w0 = vwins.find(winLive), ids = t => !t || typeof t !== "object" ? [] : t.k !== undefined ? [String(t.k)] : [...ids(t.a), ...ids(t.b)];
+    C.sect.loaded = L.map((o, i) => { const W = i ? mkWin() : w0; W.name = typeof o.name === "string" ? o.name.slice(0, 80) : ""; W.empty = !!o.empty; W.used = +o.used || 0; useSeq = Math.max(useSeq, W.used); W.saved = o.tree || null;
+      const own = Array.isArray(o.cards) ? o.cards : ids(o.tree); vws.forEach(v => { if (!v.loose && own.includes(tId(v))) v.w = W; }); return W; }); };
+  const sectSave = () => { const S = C.sect, live = vwins.filter(winLive), id = k => k.vp ? "p" + live.indexOf(k) : tId(k); if (!S || !live.length) return;
     let L = S; const gone = [...tLeaves(S.col), ...tLeaves(S.tree)].map(l => l.k).filter(k => k.ag); if (gone.length) {   /* without the agent windows, at the width the section has when they are closed */
       L = { col: tCopy(S.col), tree: tCopy(S.tree) }; gone.forEach(w => { L.col = tRemove(L.col, w); L.tree = tRemove(L.tree, w); }); const iw = S.cwpx + (L.tree ? TG + tFixW(L.tree, TG) : 0); L.w = iw + 2 * TPAD; L.fx = S.cwpx / iw; }
-    try { const all = JSON.parse(localStorage.getItem(SKEY)) || {}; all[sectKey()] = { v: 2, w: L.w, h: S.h, fx: L.fx, col: tSave(L.col, tId), tree: tSave(L.tree, tId), vtree: tSave(S.vtree, tId), vfold: !!S.vfold, vname: S.vname || "" }; localStorage.setItem(SKEY, JSON.stringify(all)); } catch (e) {} };
-  /* ---- Dragging a window of the section (owner 2026-12-21), one way for all: branches, agents' windows, the Views window, View cards.
+    try { const all = JSON.parse(localStorage.getItem(SKEY)) || {}; all[sectKey()] = { v: 3, w: L.w, h: S.h, fx: L.fx, col: tSave(L.col, id), tree: tSave(L.tree, id), wins: live.map(W => ({ name: W.name, empty: W.empty, used: W.used, cards: cardsOf(W).map(tId), tree: tSave(W.tree, tId) })) }; localStorage.setItem(SKEY, JSON.stringify(all)); } catch (e) {} };
+  /* ---- Dragging a window of the section (owner 2026-12-21), one way for all: branches, agents' windows, Views windows, View cards.
      Nothing else moves while you drag. ONE outlined box shows the place the window takes if you let go now: it starts at the window's own place, glides from place to place, and goes back home over nothing.
      The window shrinks round the pointer, so it does not hide the box; on a drop it glides into the box, and only then the box fades. Esc, a cancelled pointer or a page that loses focus: back home.
      All of it is in world units and read fresh every frame, so the camera may move and tiles may come and go meanwhile.
@@ -5009,7 +5030,7 @@
     if (dragEnd) dragEnd(); const { el } = o, HOME = { key: "home", r: o.home }, id = ev.pointerId;
     let x = ev.clientX, y = ev.clientY, on = false, s = 1, v = null, goal = HOME, want = HOME, since = 0, from = null, gt = 0, t0 = 0, land = null, raf = 0; const x0 = x, y0 = y;
     const world = () => { const r = play.getBoundingClientRect(); return { x: (x - r.left - panX) / zoom, y: (y - r.top - panY) / zoom }; };
-    const org = e => { const f = e === vpanel ? sec.style : null, n = q => parseFloat(q) || 0; return { x: n(e.style.left) + (f ? n(f.left) : 0), y: n(e.style.top) + (f ? n(f.top) : 0) }; };   /* where the layout has it now, without the drag */
+    const org = e => { const f = e.parentNode === sec ? sec.style : null, n = q => parseFloat(q) || 0; return { x: n(e.style.left) + (f ? n(f.left) : 0), y: n(e.style.top) + (f ? n(f.top) : 0) }; };   /* where the layout has it now, without the drag */
     const p0 = world(), a0 = org(el), grab = { x: p0.x - a0.x, y: p0.y - a0.y };
     const boxAt = now => { const k = reduced ? 1 : (now - gt) / DGLIDE, b = goal.r(); return k < 1 ? dMix(from, b, dEase(k)) : b; };   /* a place that moves with the pointer is followed without lag once the glide is over */
     const aim = (pl, now) => { if (pl.key !== goal.key) { from = boxAt(now); gt = now; } goal = pl; };
@@ -5019,7 +5040,7 @@
       const p = world(), pl = o.find(p, grab) || HOME; if (pl.key !== want.key) since = now; want = pl; if (want.key === goal.key || now - since >= DSETTLE) aim(want, now);
       s = 1 - (1 - DSMALL) * (reduced ? 1 : dEase((now - t0) / 160)); v = { x: p.x - grab.x * s, y: p.y - grab.y * s }; pose(); bmarkPut(boxAt(now)); };
     const bmarkPut = r => Object.assign(bmark.style, { left: r.x + "px", top: r.y + "px", width: r.w + "px", height: r.h + "px" });
-    const start = () => { on = true; glStop(); if (o.start) o.start(); getSelection().removeAllRanges(); play.classList.add("tdrag"); sec.classList.toggle("vheld", el === vpanel); o.els.forEach(e => e.classList.add("held", "dragging"));
+    const start = () => { on = true; glStop(); if (o.start) o.start(); getSelection().removeAllRanges(); play.classList.add("tdrag"); sec.classList.toggle("vheld", el.parentNode === sec); o.els.forEach(e => e.classList.add("held", "dragging"));
       clearTimeout(bmarkT); bmark.classList.remove("on"); bmark.style.display = "block"; bmarkPut(o.home()); void bmark.offsetWidth; bmark.classList.add("on"); t0 = performance.now(); frame(t0); };
     const off = () => { ["pointermove", "pointerup", "pointercancel"].forEach(t => removeEventListener(t, ptr, true)); removeEventListener("blur", drop); removeEventListener("keydown", esc, true); };
     const end = () => { off(); cancelAnimationFrame(raf); dragEnd = null; if (!on) return; play.classList.remove("tdrag"); sec.classList.remove("vheld"); o.els.forEach(e => { e.classList.remove("held", "dragging"); e.style.translate = e.style.scale = e.style.opacity = ""; });
@@ -5037,39 +5058,38 @@
     cands.forEach(([k, r]) => { if (!r.w || !r.h) return; const dx = Math.max(r.x - x, 0, x - r.x - r.w), dy = Math.max(r.y - y, 0, y - r.y - r.h), d = dx * dx + dy * dy; if (d >= bd || d && !near) return; bd = d;
       const nx = clampN((x - r.x) / r.w, 0, 1), ny = clampN((y - r.y) / r.h, 0, 1), m = Math.min(nx, 1 - nx, ny, 1 - ny); best = { k, side: m === nx ? "l" : m === 1 - nx ? "r" : m === ny ? "t" : "b" }; });
     return best; };
-  const tileAt = (T, k) => { const r = layTiles(T).R.get(k), h = C.sect.pinH; return r && k === "panel" && h ? { ...r, h } : r; };   /* a tile's place for these trees; a folded Views window is only its strip */
-  /* ---- View cards. The card's header strip is the handle. Inside the Views window a card lands beside or under another; on the canvas outside the section it floats as a loose, unlinked View, and there the box
-     shows that floating place, so it follows the pointer; a loose View dragged back over the Views window tiles again. ---- */
-  const viewsIn = () => { const S = C.sect, p = S.rel.panel; return { x: S.x + p.x + 8, y: S.y + p.y + 8, w: p.w - 16, h: p.h - 16 }; };   /* the room for cards inside the Views window */
-  const cardAt = (tree, v) => { const q = viewsIn(), out = new Map(); tLay(tree, q.x, q.y, q.w, q.h, VM, out, []); return out.get(v); };
-  const newViewsAt = () => {   /* the Views window a loose card would open in a section that has none: joined to copies of the trees just as tileNow does it */
-    const S = C.sect, T = { col: tCopy(S.col), tree: tCopy(S.tree), cwpx: S.cwpx, w: S.w, fx: S.fx }; if (tJoin(T, "panel", new Map(S.mem))) tFit(T); return layTiles(T).R.get("panel"); };
+  const tileAt = (T, k) => layTiles(T).R.get(k);   /* a tile's place for these trees */
+  /* ---- View cards. The card's header strip is the handle. In a Views window a card lands beside or under another, in its own window or another one; on the canvas outside the section it floats as a loose, unlinked View,
+     and there the box shows that floating place, so it follows the pointer; a loose View dragged back over a Views window tiles again. ---- */
+  const cardAt = (T, W, tree, v) => { const q = inner(tileAt(T, W)), out = new Map(); tLay(tree, q.x, q.y, q.w, q.h, VM, out, []); return out.get(v); };   /* T: the section's trees, W: the window, tree: its cards' tree */
+  const treesCopy = () => { const S = C.sect; return { col: tCopy(S.col), tree: tCopy(S.tree), cwpx: S.cwpx, w: S.w, fx: S.fx }; };
   const setLoose = (v, on) => { v.loose = on; v.el.classList.toggle("vcard", on);   /* vcard: a loose View keeps the card look outside the section */ v.linked = !on; v.to = on ? null : C; v.fromChat = !on; v.line.classList.toggle("on", !on); v.el.querySelector(".tv-link").setAttribute("aria-pressed", String(!on));
-    if (on) { v.slot = null; v.max = false; v.free = true; v.el.classList.remove("insec", "tiled", "vmax", "pfold"); v.line.classList.remove("insec-line"); } };
-  const cardOut = (v, at) => {   /* out of the section: a floating View of a comfortable size where it was dropped */
-    const r = vwRect(v); setLoose(v, true); vwPut(v, { x: at ? at.x : r.x, y: at ? at.y : r.y, w: at && at.w || Math.max(r.w, 420), h: at && at.h || Math.max(r.h, 300) }); glideTo(tileNow); vwLink(); needRelax = true; };
-  const cardIn = (v, tree) => { const from = new Map([[v, vwRect(v)]]); setLoose(v, false); if (tree) C.sect.vtree = tCopy(tree); glideTo(tileNow, null, false, from); vwLink(); };   /* tree: the cards' tree with this card in its place (none: it splits the newest card) */
-  const cardDrag = (v, ev) => { const has = () => vws.includes(v), r0 = vwRect(v);   /* tiled or loose. One undo step either way */
-    const free = at => ({ key: "free", r: () => at(), drop: () => {
-      if (v.loose) { const to = at(), put = r => { if (!has() || !v.loose) return false; vwPut(v, r); vwLink(); }; put(to); needRelax = true; UNDO.push(`move View ${vwName(v)}`, () => put(r0), () => put(to)); return; }
-      const t0 = tCopy(C.sect.vtree), to = at(); cardOut(v, to); undoStep(`pull View ${vwName(v)} out`, () => { if (!has()) return false; cardIn(v, t0); }, () => { if (!has()) return false; cardOut(v, to); });
-      say(`View ${vwName(v)} pulled out of the section: it floats, unlinked. Drag it back onto the Views window to tile it again (u undoes)`); } });
-    const tile = (key, r, tree, hide) => ({ key, r, hide, drop: () => {
-      if (v.loose) { cardIn(v, tree); const t1 = tCopy(C.sect.vtree); undoStep(`tile View ${vwName(v)}`, () => { if (!has()) return false; cardOut(v, r0); }, () => { if (!has()) return false; cardIn(v, t1); });
-        say(`View ${vwName(v)} tiled in the Views window (u undoes)`); return; }
-      const L0 = layoutSnap(); glideTo(() => { C.sect.vtree = tree; tileNow(); }); sectSave(); const L1 = layoutSnap(), go = L => { if (!has() || v.loose) return false; layoutPut(L); };
-      undoStep(`move View ${vwName(v)}`, () => go(L0), () => go(L1)); say(`View ${vwName(v)} moved (u undoes)`); } });
-    const floats = (pt, grab) => ({ x: pt.x - grab.x, y: pt.y - grab.y, w: v.loose ? r0.w : Math.max(r0.w, 420), h: v.loose ? r0.h : Math.max(r0.h, 300) });   /* a floating View has a comfortable size */
+    if (on) { v.slot = null; v.max = false; v.free = true; v.el.classList.remove("insec", "tiled", "vmax"); v.line.classList.remove("insec-line"); } };
+  const cardStep = (title, v, go) => {   /* one card, one drop, one undo step. go(): what the drop does */
+    const here = () => ({ loose: v.loose, r: vwRect(v) }), a = here(), A = layoutSnap(); go(); needRelax = true; sectSave(); const b = here(), B = layoutSnap();
+    const put = (s, L) => { if (!vws.includes(v)) return false; const from = new Map([[v, vwRect(v)]]); setLoose(v, s.loose); if (s.loose) vwPut(v, s.r); if (!a.loose || !b.loose) layoutPut(L, s.loose ? null : from); vwLink(); };
+    undoStep(title, () => put(a, A), () => put(b, B)); };
+  const cardPlace = (v, p) => {   /* where in this section the card may land at world point p: a place (see winDrag), null = nowhere here, undefined = the canvas */
+    const S = C.sect; if (!S || !inBox(S, p)) return undefined;
+    const tiled = !v.loose, shown = vwins.filter(winShown), over = shown.find(o => inBox(tileAt(S, o), p)); if (!over && tiled) return null;   /* a tiled card over the rest of its section: nothing to land on */
+    if (!over && shown.length) return undefined;   /* a loose one may float there */
+    /* W: the window it goes to, tree: that window's cards with this one in its place. The rect comes from copies of the section's trees, changed just as tileNow will change them: a window the card leaves empty goes, a missing one opens */
+    const place = (W, tree, key) => ({ key, r: () => { const T = treesCopy(), last = tiled && v.w !== W && openIn(v.w).length < 2; if (!W ? tJoin(T, NEWWIN, new Map()) : last && tLeave(T, v.w, new Map())) tFit(T); return cardAt(T, W || NEWWIN, tCopy(tree), v); },
+      drop: () => { cardStep(tiled ? `move View ${vwName(v)}` : `tile View ${vwName(v)}`, v, () => { const from = new Map([[v, vwRect(v)]]); setLoose(v, false); v.w = useWin(W || mkWin()); v.w.tree = tree; glideTo(tileNow, null, false, from); vwLink(); });
+        say(`View ${vwName(v)} ${tiled ? "moved" : "tiled in " + winName(v.w)} (u undoes)`); } });
+    if (!over) return place(null, TL(v), "new");
+    const same = tiled && v.w === over, others = openIn(over).filter(q => q !== v), id = "w" + vwins.indexOf(over);
+    if (!others.length) return same ? null : place(over, TL(v), id);
+    const hit = dropSide(others.map(q => [q, vwRect(q)]), p.x, p.y, !same), sim = hit && tMove(over.tree, v, hit.k, hit.side); if (!sim || same && tSigOf(sim) === tSigOf(over.tree)) return null;
+    return place(over, sim, id + tSigOf(sim)); };
+  const NEWWIN = { vp: true };   /* stands for a window that is not there yet */
+  const cardDrag = (v, ev) => { const r0 = vwRect(v), was = v.loose;   /* tiled or loose. One undo step either way */
+    const floats = (pt, grab) => ({ x: pt.x - grab.x, y: pt.y - grab.y, w: was ? r0.w : Math.max(r0.w, 420), h: was ? r0.h : Math.max(r0.h, 300) });   /* a floating View has a comfortable size */
     winDrag(ev, { el: v.el, els: [v.el], start: () => { vw = v; },
-      home: () => { const S = C.sect; return !has() ? null : v.loose ? vwRect(v) : S && S.rel.panel && !S.vfold && tFind(S.vtree, v) ? cardAt(S.vtree, v) : null; },
-      find: (p, grab) => { const S = C.sect, afloat = () => free(() => floats(p, grab)); if (!S) return afloat();
-        const inSec = inBox(S, p), none = vpanel.hidden, W = none ? null : tileAt(S, "panel"), over = none ? inSec && v.loose : inBox(W, p);
-        if (!over) return inSec && !v.loose ? null : afloat();   /* a tiled card over the rest of its section: nothing to land on */
-        const others = tOpenViews().filter(q => q !== v);
-        if (v.loose && S.vfold) return tile("fold", () => { const w = none ? newViewsAt() : tileAt(C.sect, "panel"); return { ...w, h: FOLD_P }; }, null, true);   /* into the folded strip */
-        if (v.loose && !others.length) return tile("first", none ? () => { const w = newViewsAt(); return { x: w.x + 8, y: w.y + T_CTAB + 8, w: w.w - 16, h: w.h - T_CTAB - 16 }; } : viewsIn, null);
-        const hit = dropSide(others.map(q => [q, vwRect(q)]), p.x, p.y, v.loose), sim = hit && tMove(S.vtree, v, hit.k, hit.side); if (!sim || tSigOf(sim) === tSigOf(S.vtree)) return null;
-        return tile(tSigOf(sim), () => cardAt(sim, v), sim); } }); };
+      home: () => !vws.includes(v) ? null : v.loose ? vwRect(v) : C.sect && winShown(v.w) && tFind(v.w.tree, v) ? cardAt(C.sect, v.w, v.w.tree, v) : null,
+      find: (p, grab) => { const at = cardPlace(v, p); if (at !== undefined) return at;
+        return { key: "free", r: () => floats(p, grab), drop: () => { const to = floats(p, grab); cardStep(`${was ? "move" : "pull"} View ${vwName(v)}${was ? "" : " out"}`, v, () => { if (!was) setLoose(v, true); vwPut(v, to); if (!was) glideTo(tileNow); vwLink(); });
+          if (!was) say(`View ${vwName(v)} pulled out of the section: it floats, unlinked. Drag it back onto a Views window to tile it again (u undoes)`); } }; } }); };
   cam.addEventListener("pointerdown", ev => { if (ev.button !== 0 || !ev.target.closest) return; const el = ev.target.closest(".tview"), v = el && vws.find(o => o.el === el); if (!v || v.min || ev.target.closest("button, .tp-body, .rs, .cpop")) return;
     if (el.classList.contains("insec")) { if (!ev.target.closest(".tf-head, .vhead")) return; ev.preventDefault(); ev.stopPropagation(); cardDrag(v, ev); }   /* capture phase: the old head drag (free tiles) never starts inside a section */
     else if (v.loose && el.classList.contains("vcard") && ev.target.closest(".tf-head, .vhead")) { ev.preventDefault(); ev.stopPropagation(); cardDrag(v, ev); } }, true);   /* capture: neither the old head drag nor the tab tear starts on a loose card */
@@ -5182,7 +5202,6 @@
     inp.addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Enter") { e.preventDefault(); fin(true); } else if (e.key === "Escape") { e.preventDefault(); fin(false); } }); inp.addEventListener("blur", () => fin(true)); };
   const nameSection = v => { dTitle.textContent = v; if (C.metaState) C.metaState.S.t = "user"; const tt = C === cur && document.querySelector(".pcrumb .tt"); if (tt) tt.textContent = v; sec._pk = null; C.fitSection(); };   /* the chat's title IS the section's name: tab, chat and top crumb show the same text */
   const nameBranch = (b, v) => { const tab = b.el.querySelector(":scope > .bw-head > .ctab"), t = tab.querySelector(":scope > b"); if (v === "Branch") delete tab.dataset.name; else tab.dataset.name = v; if (t && v !== "Branch") t.textContent = v; fitTab(tab); };
-  const nameViews = v => { const S = C.sect; S.vname = v === "Views" ? "" : v; sectChrome(); sectSave(); };
   const nameCard = (w, n, v) => { const t = w.tabs[n]; if (!t) return; t.name = v; const s = w.el.querySelector(`.tf-t[data-n="${n}"] > span`); if (s) s.textContent = v; };
   const renamed = (what, v, old, put) => { put(v); undoStep(`rename ${what} to ${v}`, () => put(old), () => put(v)); };
   const chatTab = dTitle.closest(".ctab");
@@ -5195,7 +5214,6 @@
       const set = want => { if (!vws.includes(v) || v.loose) return false; if (!!v.min !== want) { undoing = true; try { mb.click(); } finally { undoing = false; } } };
       undoStep(`${now ? "minimise" : "restore"} View ${vwName(v)}`, () => set(!now), () => set(now)); }); }
   sec.firstChild.addEventListener("dblclick", ev => { ev.preventDefault(); renameSection(); });
-  vpanel.firstChild.addEventListener("dblclick", ev => { if (ev.target.closest("button") || !C.sect) return; inlineEdit(vpanel.firstChild, C.sect.vname || "Views", "Views window name", (v, old) => { renamed("the Views window", v, old, nameViews); say(`Views window renamed to ${v} (u undoes)`); }); });
   cam.addEventListener("dblclick", ev => { if (!C.sect || !ev.target.closest || ev.target.closest("button, input, .tp-body")) return;
     if (win.contains(ev.target) && ev.target.closest(".cwin-head .ctab")) { renameSection(chatTab); return; }
     const be = ev.target.closest(".bwin.insec"), b = be && branches.find(o => o.el === be), bt = b && ev.target.closest(".bw-head > .ctab");
@@ -5203,15 +5221,15 @@
     const ve = ev.target.closest(".tview.insec"), w = ve && vws.find(o => o.el === ve), vt = w && ev.target.closest(".tf-head, .vhead") && ve.querySelector(".tf-t.on");
     if (vt) { const n = +vt.dataset.n, cur0 = (w.tabs[n] && w.tabs[n].name || "").trim(); inlineEdit(vt, cur0, "View name", (v, old) => { renamed("View", v, old, x => { if (!vws.includes(w)) return false; nameCard(w, n, x); }); say(`View renamed to ${v} (u undoes)`); }); } });
   cam.addEventListener("pointerdown", ev => {   /* a tiled branch does not float by its head (the old free-window drag): the head reorders it among the chat tiles. The main chat is not dragged: it is the section's anchor, top left */
-    /* 2026-12-16: the Views window's tab drags too, and any tile can land beside or under any other, and (2026-12-21) under the main chat. */
-    if (!(ev.button === 0 && ev.target.closest && !ev.target.closest("button, input, .sx-in"))) return; const hb = ev.target.closest(".bwin.insec > .bw-head"), hp = !hb && vpanel.contains(ev.target) && ev.target.closest(".vptab");
-    if (!hb && !hp) return; const o = hb ? [...branches, ...agW].find(b => b.el.contains(ev.target)) : "panel"; if (!o || !C.sect || !(tFind(C.sect.tree, o) || tFind(C.sect.col, o))) return; if (hb) ev.stopPropagation();
-    const el = hb ? o.el : vpanel, sig = t => tSigOf(t.col) + "|" + tSigOf(t.tree);
-    winDrag(ev, { el, els: hb ? [el] : [vpanel, ...tOpenViews().map(v => v.el)], dy: hb ? 0 : T_CTAB,   /* the Views window takes its cards along; its own box starts under its tab */
+    /* 2026-12-16: a Views window's tab drags too, and any tile can land beside or under any other, and (2026-12-21) under the main chat. */
+    if (!(ev.button === 0 && ev.target.closest && !ev.target.closest("button, input, .sx-in"))) return; const hb = ev.target.closest(".bwin.insec > .bw-head"), hp = !hb && ev.target.closest(".vptab");
+    if (!hb && !hp) return; const o = hb ? [...branches, ...agW].find(b => b.el.contains(ev.target)) : vwins.find(W => W.el.contains(ev.target)); if (!o || !C.sect || !(tFind(C.sect.tree, o) || tFind(C.sect.col, o))) return; if (hb) ev.stopPropagation();
+    const el = o.el, sig = t => tSigOf(t.col) + "|" + tSigOf(t.tree);
+    winDrag(ev, { el, els: hb ? [el] : [el, ...openIn(o).map(v => v.el)], dy: hb ? 0 : T_CTAB,   /* a Views window takes its cards along; its own box starts under its tab */
       home: () => C.sect ? tileAt(C.sect, o) : null,
       find: p => { const S = C.sect, hit = dropSide([...layTiles(S).R].filter(([k]) => k !== o), p.x, p.y), sim = hit && tPlace(S, o, hit.k, hit.side); if (!sim || sig(sim) === sig(S)) return null;
         return { key: sig(sim), r: () => tileAt(sim, o), drop: () => { const L0 = layoutSnap(); glideTo(() => { Object.assign(C.sect, sim); tileNow(); }); needRelax = true; sectSave(); const L1 = layoutSnap();
-          undoStep("move a tile", () => layoutPut(L0), () => layoutPut(L1)); say(`${!hb ? "Views window" : o.ag ? o.a.name : brLabel(o)} moved (u undoes)`); } }; } });
+          undoStep("move a tile", () => layoutPut(L0), () => layoutPut(L1)); say(`${!hb ? winName(o) : o.ag ? o.a.name : brLabel(o)} moved (u undoes)`); } }; } });
   }, true);
   { const tab = sec.firstChild;   /* the section's tab is its handle: drag it to move the section with everything in it */
     tab.addEventListener("pointerdown", ev => { if (ev.button !== 0 || !C.sect) return; ev.preventDefault(); ev.stopPropagation(); tab.setPointerCapture(ev.pointerId); sec.classList.add("moving");
@@ -5261,10 +5279,10 @@
   /* Add: a new Viewer window holding one empty view of the chosen kind, beside this chat. */
   let blankSeq = 0;
   C.addView = k => {   /* the Add menu: a free View at the screen centre, not linked (owner 2026-12-07: from a chat = linked, from the menu = free) */
-    if (k === "view") {   /* owner 2026-12-18: Add > View is a Views window inside this chat's section, empty until its + adds something. A section holds one: if it is there already, show it */
-      if (box.before) return; if (win.classList.contains("min")) win.classList.remove("min");
-      if (tOpenViews().length) { if (C.sect && C.sect.vfold) foldViews(false, true); flashEl(vpanel, 900); say("this section already has its Views window: its + adds a note, image or file"); return; }
-      vopen = true; if (C.sect) glideTo(tileNow); else C.tileSection(); say("Views window added to this section: its + adds a note, image or file"); return; }
+    if (k === "view") {   /* owner 2026-12-21: Add > View opens one more Views window in this chat's section, empty until its + , a drop or a clicked file puts a card in it */
+      if (box.before) win.querySelector("#win-max").click();   /* it stands beside the chat: leave full screen first */ if (win.classList.contains("min")) win.classList.remove("min");
+      if (!C.sect) C.tileSection(); const W = mkWin(), set = on => { if (!on) { cardsOf(W).forEach(vwCloseRaw); } W.empty = on; glideTo(tileNow); needRelax = true; sectSave(); }; set(true); undoStep("add a Views window", () => set(false), () => set(true));
+      say("a new Views window: its + adds a note, image or file, and a file you click opens in it"); return; }
     revealAll(); const r = play.getBoundingClientRect(), s = vwSize();
     const rs = [...chatsHere().flatMap(T => T.rects()), ...vws.filter(v => v.loose && v.el.isConnected).map(v => [v.el.offsetLeft, v.el.offsetTop, v.el.offsetWidth, v.el.offsetHeight])];   /* every window: chats, branches, Views */
     const hit = (x, y) => rs.some(([a, b, w, h]) => x < a + w + 32 && x + s.w + 32 > a && y < b + h + 32 && y + s.h + 32 > b);
@@ -5441,7 +5459,7 @@
     branches.splice(0).forEach(b => { b.pane.destroy(); b.el.remove(); b.path.remove(); });
     [tp && tp.el, tf && tf.el, sideQ, lib, sec, win, vmark, bmark].forEach(e => e && e.remove()); agW.splice(0).forEach(agDrop);   /* lib: the Views list, else an open one stays on the canvas after a rebuild */
   };
-  Object.assign(C, { box, place, refill, home, step: dt => [...panes(), ...agW.filter(w => w.on).map(w => w.pane)].forEach(p => p.demoStep(dt)), reset: demoReset, prefill, prefill2, runDemo, closePops, vws, branches, msgs: dMsgs, status: dMeta, titleEl: dTitle, input: dInput,
+  Object.assign(C, { box, place, refill, home, step: dt => [...panes(), ...agW.filter(w => w.on).map(w => w.pane)].forEach(p => p.demoStep(dt)), reset: demoReset, prefill, prefill2, runDemo, closePops, vws, vwins, branches, msgs: dMsgs, status: dMeta, titleEl: dTitle, input: dInput,
     quiet: () => { panes().forEach(p => { p.closePops(); p.ctxOpen(false); }); selMsg(null); C.closeTools(); },   /* what a chat leaves behind when you move to another */
     stop: main.stopTurn, send, btwList: () => side.saved, agList: () => agList(C), newNote: vwNewNote, flyToBranch: b => jumpToBranch(b), closeTools: () => { closeFloat(); if (tp) closePanel(true); } });
   /* busy: the chat's own turn. waiting, asks and state count its branches too: the section, the chat list and the rail badge show the whole chat */
@@ -6113,13 +6131,12 @@
   .play .tview .tv-link .ul { display: none !important; }
   .play .tview .tv-link[aria-pressed="true"]:is(:hover, .hov) svg:not(.ul) { display: block; }   /* no swap to the broken chain while linking is off: hover keeps the same chain */
   .play .vctl .tv-link[aria-pressed="true"]:is(:hover, .hov) { color: #D9A592; }
-  .play .psection .vpanel .vpmin { all: unset; box-sizing: border-box; position: absolute; right: -28px; top: 2px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: #A9A7A2; opacity: 1; cursor: pointer; pointer-events: auto; z-index: 3; }
-  .play .psection .vpanel .vpmin:hover { background: #2B2A29; color: #ECEBE7; } .play .psection .vpanel .vpmin svg { width: 12px; height: 12px; }
-  /* the Views window's + sits left of its fold button; the tab is 26px shorter to make room, so the fold button stays over the cards' own */
-  .play .psection .vpanel > .vptab { width: calc(100% - 66px); } .play .psection .vpanel .vpmin { right: -54px; }
+  .play .psection .vpanel .vpx { all: unset; box-sizing: border-box; position: absolute; right: -28px; top: 2px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: #A9A7A2; opacity: 1; cursor: pointer; pointer-events: auto; z-index: 3; }
+  .play .psection .vpanel .vpx:hover { background: #2B2A29; color: #ECEBE7; } .play .psection .vpanel .vpx svg { width: 12px; height: 12px; }
+  /* a Views window's buttons, right of its tab: add, close. The last one stands over the cards' own */
+  .play .psection .vpanel > .vptab { width: calc(100% - 66px); } .play .psection .vpanel .vpx { right: -54px; }
   .play .psection .vpanel .vpadd { all: unset; box-sizing: border-box; position: absolute; right: -28px; top: 2px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: #A9A7A2; font: 500 17px/1 var(--ui); cursor: pointer; pointer-events: auto; z-index: 3; }
   .play .psection .vpanel .vpadd:hover, .play .psection .vpanel .vpadd[aria-expanded="true"] { background: #2B2A29; color: #ECEBE7; }
-  .play .psection .vpanel.folded .vpadd { display: none; }
   .play .cpop.vp-menu { right: auto; bottom: auto; z-index: 70; }
   /* batch 2: branching is the action-row button only. The right-side hover ring (New branch / children) and the branch handle beside a reply are gone; the left ring (btw history, Views list) stays. */
   .play .rzone[data-side="r"], .play .radial[data-side="r"], .play .bhandle { display: none !important; }
@@ -6177,7 +6194,7 @@
   .play :is(.bwin, #win).insec .ctab[data-name]::after { content: attr(data-name); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .play .vmark { position: absolute; z-index: 8; width: 3px; border-radius: 2px; background: var(--brick); box-shadow: 0 0 8px rgba(180, 71, 58, .6); pointer-events: none; } .play .vmark[hidden] { display: none; }
   .play .tview:is(.insec, .vcard) :is(.tf-head, .vhead) { cursor: grab; }
-  .play .tview.pfold, .play .tview.insec.vmin { visibility: hidden !important; pointer-events: none !important; }   /* a minimised card is gone from the Views window; the Views list (left radial) brings it back */
+  .play .tview.insec.vmin { visibility: hidden !important; pointer-events: none !important; }   /* a minimised card is gone from the Views window; the Views list (left radial) brings it back */
   .pcrumb .tt { cursor: pointer; } .pcrumb .tt:hover { color: #fff; }
   .pcrumb .car { all: unset; cursor: pointer; display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; color: #78766F; border-radius: 6px; margin-left: -6px; flex: none; } .pcrumb .car:hover, .pcrumb .car[aria-expanded="true"] { color: #ECEBE7; background: #3D302B; } .pcrumb .car:focus-visible { outline: 2px solid var(--brick); }
   .pcrumb .car svg { width: 10px; height: 10px; transition: transform .15s; } .pcrumb .car[aria-expanded="true"] svg { transform: rotate(180deg); }
