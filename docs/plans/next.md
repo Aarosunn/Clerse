@@ -9,6 +9,7 @@ Clean-UI pass in the real app (headless screenshots), tag `v0.1.0`, push.
 Redo `README.md` and every image in `docs/media/` completely before any major release (owner, 2026-12-20). All six
 images date from 2026-12-04, before the redesign: the screenshot still shows the removed Section and Tidy buttons,
 the Parked and Context columns and Read mode.
+Confirmed 2026-12-21: do all of it before the tag, not now. `dev/packaging/clerse.desktop` still says "Keyboard-driven"; fix it in the same pass.
 
 Cuts: C1 (left hover radial) and C6 (btw history with turn-into-branch and pin) stay, owner 2026-12-05 and 2026-12-07.
 C7 (a btw's tick on the chat's task list) stays too, owner 2026-12-05; what the Plan card does with a btw's other task

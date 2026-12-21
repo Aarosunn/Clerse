@@ -24,7 +24,8 @@
   button:focus-visible { outline: 2px solid var(--cream); outline-offset: 2px; }
 
   /* The canvas. The dots follow the camera (map.js sets their size and place). */
-  #view { position: fixed; inset: 0; overflow: hidden; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none;
+  /* clip, not hidden: a focus inside the demo frame could scroll a hidden box and shift the map. */
+  #view { position: fixed; inset: 0; overflow: clip; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none;
     background-color: var(--canvas); background-image: radial-gradient(var(--dot) 1.2px, transparent 1.3px); }
   #view.panning, #view.panning * { cursor: grabbing; }
   #cam { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
@@ -42,9 +43,7 @@
   .tab b { position: relative; font-weight: inherit; }
   .body { padding: 11px 14px 11px 15px; background: var(--window); border: 2px solid var(--hairline); border-radius: 0 12px 12px 12px; box-shadow: 0 10px 28px rgba(0, 0, 0, .45); transition: border-color .2s; }
   .body p { margin: 0; color: #DED8CF; font: 400 15.5px/1.42 var(--prose); }
-  /* The empty spot for a later visual demo. */
-  .demo { float: right; width: 54px; height: 38px; margin: 3px 0 0 12px; border: 1px solid #302E2D; border-radius: 7px; background: #1A1918; }
-  .foot { clear: both; display: flex; align-items: center; gap: 7px; padding-top: 9px; color: var(--hint); font: 400 12.5px/18px var(--win-ui); white-space: nowrap; }
+  .foot { display: flex; align-items: center; gap: 7px; padding-top: 9px; color: var(--hint); font: 400 12.5px/18px var(--win-ui); white-space: nowrap; }
   .foot .dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--in-app); }
   .foot .more { display: flex; align-items: center; gap: 6px; margin-left: auto; padding: 0 2px; border-radius: 4px; color: var(--secondary); }
   .foot .more svg { width: 9px; height: 9px; transition: transform .2s; }
@@ -53,18 +52,46 @@
   .win.kids:hover .more { color: var(--text); }
 
   .win.root .tab path, .win.area.open .tab path { fill: var(--brick); }
+  /* The root and the areas are read from far away (the opening view is at about 45%), so their type is larger. */
+  .win.root .tab, .win.area .tab { height: 44px; padding: 0 80px 0 18px; font-size: 26px; }
+  .win.root .body, .win.area .body { padding: 14px 18px; }
+  .win.root .body p, .win.area .body p { font-size: 20px; line-height: 1.35; }
+  .win.root .foot, .win.area .foot { font-size: 18px; line-height: 24px; }
+  .win.area .more svg { width: 14px; height: 14px; }
   .win.art .dot { background: var(--in-art); }
   /* Planned: only an outline, nothing is filled in yet. */
   .win.plan .tab { color: var(--secondary); }
   .win.plan .tab path { fill: var(--canvas); stroke: var(--plan-line); stroke-width: 1.5; stroke-dasharray: 5 4; }
   .win.plan .body { background: var(--canvas); border: 1.5px dashed var(--plan-line); box-shadow: none; }
   .win.plan .body p { color: #B4AEA6; }
-  .win.plan .demo { background: none; border-style: dashed; border-color: #3B3836; }
   .win.plan .dot { background: none; border: 1.5px solid var(--hint); }
   .ver { color: var(--cream); font: 500 12px/18px var(--mono); }
 
+  /* A demo window: laid out at the real page's size and scaled down (map.js), so its texts for the small state are huge. */
+  .win.demo { cursor: pointer; }
+  .win.demo .page { transform-origin: 0 0; }
+  .win.demo .tab { display: flex; width: max-content; }
+  .win.demo .body { display: grid; place-items: center; padding: 0; }
+  .win.demo .tab button { position: relative; margin-left: 12px; padding: 1px 7px; border-radius: 5px; color: var(--secondary); font: 500 12px/18px var(--win-ui); }
+  .win.demo .tab b + button { margin-left: 22px; }
+  .win.demo .tab button:hover { background: #57504C; color: var(--text); }
+  .win.demo:not(.entered) .tab button { visibility: hidden; }
+  .win.demo.entered { cursor: default; }
+  .win.demo.entered .tab path { fill: var(--brick); }
+  .win.demo .here, #frame .wait { color: var(--hint); font: 400 54px var(--win-ui); }
+  .win.demo:hover .here { color: var(--text); }
+  /* The one live page. It stands over the demo window in use; the shield keeps the mouse for the map until you enter. */
+  #frame { position: absolute; left: 0; top: 0; transform-origin: 0 0; overflow: hidden; border-radius: 0 10px 10px 10px; background: var(--canvas); }
+  #frame.off { visibility: hidden; }
+  #frame iframe { display: block; width: 100%; height: 100%; border: 0; }
+  #frame .shield { position: absolute; inset: 0; display: grid; place-items: center; cursor: pointer; }
+  #frame.entered .shield { display: none; }
+  #frame .wait { position: absolute; inset: 0; display: grid; place-items: center; background: var(--canvas); pointer-events: none; }
+  #frame.ready .wait { display: none; }
+
   /* A version is chosen: its items are lit, the rest steps back. */
   .filtering .win { filter: opacity(.24); }
+  .filtering .win.demo { filter: none; }   /* only there when you opened it yourself */
   .filtering .win.way { filter: opacity(.62); }
   .filtering .win.hit { filter: none; }
   .filtering .win.hit .body { border-color: var(--brick); }
@@ -126,6 +153,7 @@
 
 <script src="map-data.js"></script>
 <script src="map-layout.js"></script>
+<script src="map-demos.js"></script>
 <script src="map.js"></script>
 </body>
 </html>

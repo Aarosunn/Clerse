@@ -5,7 +5,7 @@ the item there; "Copy my answers" gives the same ids back. An answered item: act
 
 ## Before v0.1.0
 - (decided 2026-12-21: look in the usual folders, then explain; in `docs/plans/next.md`, not built) From the app menu the daemon may not find `claude`. (tour: menu-launch)
-- README and `docs/media/` redo: before the tag? `dev/packaging/clerse.desktop` also still says "Keyboard-driven". `docs/plans/next.md` (tour: readme)
+- (decided 2026-12-21: all of it before the tag, not now; in `docs/plans/next.md`) README and `docs/media/` redo, and the desktop entry's "Keyboard-driven". (tour: readme)
 - One real task by the owner on a real display. (tour: real-task)
 - Side question (btw): read-only tools run unseen, only the CLI's deny stops writes. Sign off? `docs/spec/DECISIONS.md` (ADR 0007) (tour: btw-tools)
 

@@ -1,0 +1,279 @@
+/* Scenes for the feature map. Each one drives the real page (versions/ux/index.html, unedited) in the map's iframe:
+   real clicks, typing and drags on its own controls, then it stops and leaves the page to the visitor.
+   Two hooks of that page are used, as demo.js does: __demo.dk (canvas helpers) and C.dk (one chat's helpers).
+   They only prepare the sample conversation and replace the filler answers with text that fits. */
+(() => {
+  const STOP = Symbol("scene stopped");
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  let run = 0;          /* bumped by every play and stop: an older scene sees it at its next wait and ends */
+  let dot = null;       /* the page's own demo pointer (.lkdot) */
+  let kept = null;      /* saved localStorage values, while a scene runs */
+
+  /* ---------- localStorage: shared with the Clerse screen, so every scene puts it back ---------- */
+  const SECT = "ux-clerse-sect", KEYS = ["ux-clerse-view", "ux-clerse-ws", SECT];
+  const keep = win => {
+    try { const ls = win.localStorage; kept = { ls, vals: KEYS.map(k => [k, ls.getItem(k)]) }; } catch (e) { kept = null; }   /* a sandboxed frame has no storage */
+  };
+  const putBack = () => {
+    if (kept) kept.vals.forEach(([k, v]) => (v === null ? kept.ls.removeItem(k) : kept.ls.setItem(k, v)));
+    kept = null;
+  };
+
+  /* ---------- one scene's tools ---------- */
+  const tools = (win, live) => {
+    const doc = win.document, mine = run, D = win.__demo;
+    const ok = () => mine === run && live();
+    const x = { win, doc, D };
+    x.$ = s => doc.querySelector(s);
+    x.wait = async ms => { await sleep(ms); if (!ok()) throw STOP; };
+    x.until = async (test, ms = 8000) => {
+      for (const end = Date.now() + ms; !test(); await x.wait(60)) if (Date.now() > end) throw new Error("map demo: the page did not get there: " + test);
+    };
+    const fire = (el, type, at, o = {}) => el.dispatchEvent(new win.PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, pointerType: "mouse", clientX: at.x, clientY: at.y, ...o }));
+    x.middle = el => { const r = el.getBoundingClientRect(); return { x: r.left + Math.min(r.width / 2, 120), y: r.top + r.height / 2 }; };
+
+    /* the pointer glides to a point (its glide is the page's own CSS) */
+    x.point = async at => {
+      if (!dot || dot.ownerDocument !== doc || !dot.isConnected) {
+        if (dot) dot.remove();
+        dot = doc.createElement("div"); dot.className = "lkdot";
+        dot.style.left = at.x + 90 + "px"; dot.style.top = at.y + 70 + "px";
+        doc.body.append(dot); void dot.offsetWidth;
+      }
+      dot.style.left = at.x + "px"; dot.style.top = at.y + "px";
+      await x.wait(650);
+    };
+    x.click = async (el, after = 500) => {
+      await x.point(x.middle(el));
+      const at = x.middle(el);   /* it may have moved while the pointer was on its way */
+      fire(el, "pointerdown", at, { buttons: 1 }); fire(el, "pointerup", at);
+      el.click();
+      await x.wait(after);
+    };
+    x.key = (el, key) => el.dispatchEvent(new win.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    x.type = async (ta, text, ms = 26) => {
+      ta.focus({ preventScroll: true });
+      for (const ch of text) { ta.value += ch; ta.dispatchEvent(new win.Event("input", { bubbles: true })); await x.wait(ms); }
+    };
+    /* Press on `el` at `from`, follow the points, let go. A scripted pointer cannot be captured (the browser throws), so
+       capture is a no-op on the elements in question while we drag; the events go to `el` anyway. */
+    x.drag = async (el, from, points, button = 0) => {
+      await x.point(from);
+      const path = []; for (let e = el; e && e !== doc; e = e.parentElement) path.push(e);
+      path.forEach(e => { e.setPointerCapture = () => {}; });
+      dot.style.transition = "none";
+      let at = from;
+      try {
+        fire(el, "pointerdown", at, { button, buttons: button ? 4 : 1 });
+        for (const to of points) {
+          const a = at, n = 45;
+          for (let i = 1; i <= n; i++) {
+            const k = i / n, e = k * k * (3 - 2 * k);
+            at = { x: a.x + (to.x - a.x) * e, y: a.y + (to.y - a.y) * e };
+            dot.style.left = at.x + "px"; dot.style.top = at.y + "px";
+            fire(el, "pointermove", at, { button: -1, buttons: button ? 4 : 1 });
+            await x.wait(16);
+          }
+        }
+      } finally {   /* also when stopped half way: a drag that never ends would block the page */
+        fire(el, "pointerup", at, { button });
+        path.forEach(e => { delete e.setPointerCapture; });
+        if (dot) dot.style.transition = "";
+      }
+      await x.wait(500);
+    };
+
+    /* ---------- the sample chat ---------- */
+    /* a clean canvas with one chat of n turns; tools: one of its answers read files */
+    x.chat = async (withTools, n) => {
+      const C = win.__chats.cur;
+      const K = C.dk("({ lkScene, SCRIPTS, EDIT_STEPS, runScript, sayLine, runCmd, runEdits, dMsgs, dInput, side, agAdd, agDraw, agBar, agTabs, ag })");
+      await K.lkScene(withTools, n); await x.wait(0);
+      K.C = C;
+      x.fit(C); await x.wait(700);
+      return K;
+    };
+    /* the camera glides until the whole chat with its windows is on screen */
+    x.fit = C => { const b = C.bbox(); D.dk("camFit")({ x: b.L - 16, y: b.T - 40, w: b.R - b.L + 32, h: b.B - b.T + 56 }); };
+    /* the page answers a sent message with filler: play this turn in its place */
+    x.answer = (K, turn) => { K.SCRIPTS.map = turn; K.runScript("map"); };
+    x.idle = K => x.until(() => !K.C.busy, 15000);
+    return x;
+  };
+
+  /* ---------- the scenes ---------- */
+  const scenes = {
+    "cv-cam": { title: "Pan, zoom and move windows", async play(x) {
+      await x.D.prefillSimple(); await x.wait(900);
+      const play = x.$("#play"), r = play.getBoundingClientRect(), from = { x: r.left + r.width * 0.5, y: r.bottom - 90 };
+      await x.drag(play, from, [{ x: from.x - 220, y: from.y - 110 }, { x: from.x + 40, y: from.y - 20 }], 1);   /* the middle button pans */
+      const [zoomOut, , zoomIn] = x.doc.querySelectorAll(".pb-zoom button");
+      await x.click(zoomIn, 350); await x.click(zoomIn, 700);
+      await x.click(zoomOut, 350);
+      for (let i = 0; i < 3; i++) await x.click(zoomOut, 300);
+      /* a View card pulled out of the section floats on the canvas */
+      const card = [...x.doc.querySelectorAll(".tview.insec")].find(v => v.offsetWidth && v.querySelector("textarea")) || x.$(".tview.insec");
+      const head = card.querySelector(".tf-head, .vhead"), h = head.getBoundingClientRect(), s = x.$(".psection").getBoundingClientRect();
+      await x.drag(head, { x: h.left + 40, y: h.top + h.height / 2 }, [{ x: s.right - 140, y: s.bottom + 40 }]);
+    } },
+
+    "br-new": { title: "Branch from a message", async play(x) {
+      const K = await x.chat(false, 3);
+      const from = [...K.dMsgs.querySelectorAll(".bubble")][1];
+      from.scrollIntoView({ block: "center" }); await x.wait(300);
+      await x.point(x.middle(from));
+      from.dispatchEvent(new x.win.PointerEvent("pointerover", { bubbles: true })); await x.wait(500);   /* its buttons show on hover */
+      await x.click(K.dMsgs.querySelector('.mact [data-a="branch"]'), 400);
+      await x.type(from.querySelector(".bedit"), "What if each tool had its own timeout?");
+      await x.click(from.querySelector(".bedit-acts .go"), 0);
+      x.answer(K, () => K.sayLine("Then a small table keyed by tool works: Bash 30 s, Edit 120 s, and anything else uses the default."));
+      await x.idle(K); await x.wait(700);
+      /* both versions sit behind the 2/2 counter; dragged out, this one becomes a chat of its own */
+      const count = K.dMsgs.querySelector(".batt .ba-n"), w = K.C.el.getBoundingClientRect();
+      const c = count.getBoundingClientRect();
+      await x.drag(count, { x: c.left + c.width / 2, y: c.top + c.height / 2 }, [{ x: w.right + 90, y: c.top + 30 }]);
+      x.fit(K.C); await x.wait(600);
+    } },
+
+    "bt-ask": { title: "Ask a side question", async play(x) {
+      const K = await x.chat(false, 2);
+      await x.click(K.C.el.querySelector("#demo-plus"), 600);
+      await x.click(K.C.el.querySelector("#plus-side"), 500);
+      const ask = x.$(".cside:not([hidden]) .cside-in");
+      await x.type(ask, "What does clamp do to a bad value?"); await x.wait(300);
+      /* the answer is cut from the page's filler words: swap them for the moment of asking */
+      const words = x.D.dk("LOREM"), text = "It moves the value to the nearest allowed one instead of rejecting it, so a typo can never switch the timeout off";
+      const own = words.splice(0, words.length, ...text.split(" "));
+      try { x.key(ask, "Enter"); } finally { words.splice(0, words.length, ...own); }
+      await x.until(() => !x.$(".cside .cside-acts").hidden);
+      await x.wait(900);
+    } },
+
+    "vw-card": { title: "Files, diffs and notes as cards", async play(x) {
+      const K = await x.chat(true, 2);
+      await K.runEdits().catch(e => { if (e !== "reset") throw e; }); await x.wait(500);
+      const groups = [...K.dMsgs.querySelectorAll(".tgroup")];
+      const openRow = async (g, n) => {   /* unfold a tool line, then click one of its files */
+        if (!g.querySelector(".trow").offsetHeight) await x.click(g.querySelector(".tsum"), 600);
+        await x.click(g.querySelectorAll(".trow")[n], 1000);
+      };
+      await openRow(groups[0], 0);
+      await openRow(groups[1], 0);
+      await x.click(K.C.el.querySelector("#demo-plus"), 500);
+      await x.click(K.C.el.querySelector("#plus-note"), 700);
+      const note = [...x.doc.querySelectorAll(".tview textarea")].pop();
+      await x.type(note, "Check the late answer case.");
+      x.fit(K.C); await x.wait(600);
+    } },
+
+    "perm-card": { title: "Approve a command", async play(x) {
+      const K = await x.chat(false, 2);
+      await x.type(K.dInput, "Clear the old screenshots."); await x.wait(250);
+      await x.click(K.C.el.querySelector("#demo-send"), 0);
+      x.answer(K, async () => {
+        await K.sayLine("They are all in one folder, so one command does it.");
+        await K.runCmd("ask");   /* waits for the card */
+        await K.sayLine("Done: 48 old files are gone.");
+      });
+      await x.until(() => x.$(".tperm")); await x.wait(1800);
+      await x.click(x.$('.tperm [data-k="y"]'), 0);
+      await x.idle(K); await x.wait(500);
+    } },
+
+    "ag-strip": { title: "Watch the subagents", async play(x) {
+      const K = await x.chat(false, 2);
+      K.agAdd("Scan permission call sites", ["List call sites", "Read the bridge", "Note gaps", "Report"], { rate: 2, model: "Haiku 5.5", eff: "Low" });
+      K.agAdd("Write timeout tests", ["Read tests", "Add a fake clock", "Write the cases", "Run the suite", "Report"], { rate: 5, calls: 1, model: "Sonnet 5.5", eff: "Medium" });
+      K.agAdd("Trace the restart path", ["Find the pipe close", "Follow the pending map", "Check the store", "Report"], { rate: 6 });
+      K.ag.sel = 0; K.agDraw(); await x.wait(1800);
+      await x.click(K.agBar, 1500);
+      await x.click(K.agTabs.children[1], 1300);
+      await x.click(K.agTabs.children[2], 1300);
+      await x.click(K.agTabs.children[0], 600);
+    } },
+
+    "co-slash": { title: "The composer and its / menu", async play(x) {
+      const K = await x.chat(false, 2), ta = K.dInput;
+      await x.click(ta, 200);
+      await x.type(ta, "/"); await x.wait(900);
+      for (let i = 0; i < 4; i++) { x.key(ta, "ArrowDown"); await x.wait(260); }
+      await x.type(ta, "mod", 200); await x.wait(700);
+      await x.click(x.$(".csug button"), 1600);   /* /model opens the model picker */
+      ta.focus({ preventScroll: true }); await x.click(ta, 300);
+      await x.type(ta, "/"); await x.wait(500);
+    } },
+
+    "hub-list": { title: "Canvases and collections", async play(x) {
+      x.win.ClerseMenu.open("home", 1);
+      x.$('.cm-sidebar [data-act="nav"]').click();   /* all canvases, whatever list was left open */
+      await x.wait(1100);
+      for (let i = 0; i < 3; i++) { x.key(x.win, "j"); await x.wait(450); }
+      await x.click(x.$('.cm-sidebar [data-id="c:Desktop"]'), 1700);
+      await x.click(x.$('.cm-sidebar [data-id="c:Clerse"]'), 800);
+    } },
+
+    "perm-modes": { title: "Permission modes", async play(x) {
+      const K = await x.chat(false, 2), pill = K.C.el.querySelector(".pmode");
+      await x.wait(500);
+      for (let i = 0; i < 3; i++) await x.click(pill, 1300);   /* auto, plan, bypass and back to auto */
+    } },
+
+    "set-usage": { title: "Usage and cost", async play(x) {
+      x.win.ClerseMenu.open("settings", 0); await x.wait(700);
+      await x.click(x.$('.cm-sheet [data-act="snav"][data-i="2"]'), 1900);
+      await x.click(x.$('.cm-sheet [data-act="snav"][data-i="3"]'), 1400);
+      await x.click(x.$('.cm-sheet [data-act="cby"][data-i="2"]'), 1400);
+      await x.click(x.$('.cm-sheet [data-act="cby"][data-i="0"]'), 500);
+    } },
+  };
+
+  /* ---------- running them ---------- */
+  const undot = () => { if (dot) dot.remove(); dot = null; };
+  const clean = win => {   /* the same start for every scene: no menu, no pointer, one empty chat */
+    const M = win.ClerseMenu;
+    undot(); M.close(); M.resetInbox();
+    if (win.document.activeElement) win.document.activeElement.blur();
+    win.__demo.run(() => {});   /* stops a demo of the page itself, should one run */
+    win.__demo.reset();
+  };
+  const play = scene => async (win, live = () => true) => {
+    run++; putBack();
+    const mine = run;
+    keep(win);
+    try {
+      const menuNav = win.document.querySelector("#clf").dataset.ws;
+      if (menuNav !== "filled") win.document.querySelector('#wsnav button[data-ws="filled"]').click();   /* the visitor opened the demo canvas from the Hub */
+      win.localStorage.removeItem(SECT);   /* the default window layout, not one the visitor saved on the Clerse screen */
+    } catch (e) {}
+    try {
+      clean(win);
+      const x = tools(win, live);
+      await x.wait(300);   /* the menu's fade */
+      await scene(x);
+    } catch (e) {
+      if (e !== STOP) throw e;
+    } finally {
+      if (mine === run) { undot(); putBack(); }   /* a newer scene has already done this and owns both now */
+    }
+  };
+  Object.values(scenes).forEach(s => { s.play = play(s.play); });
+
+  const prepare = async win => {
+    const doc = win.document;
+    for (let i = 0; i < 100 && !(win.__demo && win.__chats && win.ClerseMenu && doc.body.dataset.tab); i++) await sleep(50);
+    run++; putBack(); keep(win);
+    try {
+      if (doc.body.dataset.tab !== "play") { doc.querySelector('.tabs button[data-tab="play"]').click(); await sleep(60); }
+      if (doc.querySelector("#clf").dataset.ws !== "filled") doc.querySelector('#wsnav button[data-ws="filled"]').click();
+      win.__setFs(true);
+      doc.querySelectorAll(".pfs").forEach(e => { e.style.display = "none"; });   /* the preview's fullscreen button is not part of the app */
+      const splash = doc.querySelector("#wsplash");
+      for (let i = 0; i < 100 && !splash.hidden; i++) { win.dispatchEvent(new win.PointerEvent("pointerdown")); await sleep(100); }   /* a press skips it */
+      win.dispatchEvent(new win.PointerEvent("pointerup"));   /* or the page thinks a button is still held */
+      win.ClerseMenu.close(); await sleep(200);
+    } finally { putBack(); }
+  };
+  const stop = win => { run++; undot(); putBack(); if (win && win.__demo) win.__demo.run(() => {}); };
+
+  window.ClerseMapDemos = { page: "../versions/ux/index.html", size: { w: 1280, h: 800 }, prepare, scenes, stop };
+})();
