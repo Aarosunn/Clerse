@@ -75,7 +75,8 @@ const TOKEN_RUN: usize = 40;
 /// The CLI's own names per version, oldest first (format and origin: the files' headers). A
 /// capture of a version not listed is judged by the newest list; `main.rs`
 /// `the_builtin_lists_are_the_recorded_marks` fails until a recorded version has its own list.
-pub const BUILTIN_LISTS: &[(&str, &str)] = &[("2.1.339", include_str!("builtin-2.1.339.txt"))];
+pub const BUILTIN_LISTS: &[(&str, &str)] =
+    &[("2.1.339", include_str!("claude-commands-2.1.339.txt"))];
 /// Keys ending in `uuid` that hold the CLI's own message and session ids.
 const KNOWN_UUID_KEYS: &[&str] = &[
     "uuid",
