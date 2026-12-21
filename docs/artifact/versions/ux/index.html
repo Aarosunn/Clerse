@@ -2677,15 +2677,16 @@
   };
   const BV_LINES = ["use std::time::Duration;", "", "pub struct PermissionTimeouts {", "    pub bash: Duration,", "    pub edit: Duration,", "    pub default: Duration,", "}", "", "impl PermissionTimeouts {", "    pub fn for_tool(&self, tool: &str) -> Duration {", "        match tool {", "            \"Bash\" => self.bash,", "            \"Edit\" | \"Write\" => self.edit,", "            _ => self.default,", "        }", "    }", "}"];
    /* Artifacts = one per branch: it opens the Artifacts space scoped to this branch (the old per-branch Viewer window is no longer opened) */
-  const delBranch = b => {   /* removes it and every branch under it. No confirm (LOCKED 2026-11-30): u undoes, so the pieces are only detached and kept */
+  const delBranch = b => { const { rm, back, n } = cutBranch(b); rm(); UNDO.push(`delete ${b.name()}`, back, () => { if (!branches.includes(b)) return false; rm(); });
+    say(`deleted ${b.name()}${n > 1 ? ` and ${n - 1} under it` : ""}: u brings it back`); };
+  const cutBranch = b => {   /* rm removes it and every branch under it. No confirm (LOCKED 2026-11-30): u undoes, so the pieces are only detached and kept */
     const gone = []; const walk = o => { gone.push(o); branches.filter(k => k.parent === o).forEach(walk); }; walk(b);
     if (tp && gone.some(o => o.el.contains(tp.owner))) closePanel(true);
     if (bf && gone.includes(bf)) bfLeave();
     const at = gone.map(o => branches.indexOf(o)), pieces = o => [o.el, o.path, ...(o.rings || []).flatMap(r => [r.zone, r.ring])];
     const rm = () => { gone.forEach(o => { if (o.pane.working()) o.pane.stopTurn();   /* nobody could answer it or see it: it stops, and u brings it back stopped */ (o.shared || []).forEach(n => { n.style.display = "none"; }); (o.rings || []).forEach(r => { const i = rings.indexOf(r); if (i >= 0) rings.splice(i, 1); }); pieces(o).forEach(e => e.remove()); const i = branches.indexOf(o); if (i >= 0) branches.splice(i, 1); }); selWin(null); posBranches(); };
     const back = () => { gone.map((o, k) => [at[k], o]).sort((x, y) => x[0] - y[0]).forEach(([i, o]) => { branches.splice(Math.min(i, branches.length), 0, o); cam.appendChild(o.el); bLinks.append(o.path); (o.rings || []).forEach(r => { cam.append(r.zone, r.ring); rings.push(r); }); (o.shared || []).forEach(n => { n.style.display = ""; }); }); posBranches(); };
-    rm(); UNDO.push(`delete ${b.name()}`, back, () => { if (!branches.includes(b)) return false; rm(); });
-    say(`deleted ${b.name()}${gone.length > 1 ? ` and ${gone.length - 1} under it` : ""}: u brings it back`);
+    return { rm, back, n: gone.length };
   };
   const clearB = b => {   /* /clear in a branch: the same window, a fresh session (nothing inherited); its own branches stay, detached, as with the chat */
     const P = b.pane, end = () => { P.halt(); agClear(P); b.msgs.replaceChildren(P.dBox, P.mact); b.base = 0; detachBranches(b); syncCtx(b); say("branch cleared: your next message starts a fresh session"); };
@@ -3376,12 +3377,13 @@
   };
   const vwSize = () => ({ w: 460, h: Math.min(Math.max(320, box.h), 460) });   /* a new View's size, beside its chat */
   let vSeq = 0;   /* a card's number in this chat (v.no), the same after a reload: the saved layout names cards by it */
-  const vwMake = at => {   // at: { x, y } world point for a torn-off window; none: beside the chat
-    const el = document.createElement("div"); el.className = "tfloat tview"; el.setAttribute("role", "region");
-    el.innerHTML = `<div class="vhead"><div class="ctab vtab"><svg class="ctab-bg" viewBox="0 0 300 42" preserveAspectRatio="none" aria-hidden="true"><path d="M0 42V11Q0 0 11 0H236C251 0 256 9 261 21S273 42 290 42H300Z"/></svg><b>View</b><span class="vcount"></span></div><div class="vctl"><button type="button" class="tv-add" title="Add to this View" aria-label="Add to this View" aria-expanded="false">+</button><button type="button" class="tv-link" aria-pressed="false" title="Not linked: click to link it to the closest chat (hover shows which)" aria-label="Link to the closest chat">${LINK_SVG}<svg class="ul" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.8 12.3l1.7-1.7a5 5 0 0 0-7.1-7.1l-1.7 1.7"/><path d="M5.2 11.7l-1.7 1.7a5 5 0 0 0 7.1 7.1l1.7-1.7"/><path d="M8 2v3M2 8h3M16 19v3M19 16h3"/></svg></button><button type="button" class="tv-min" title="Minimise to its tab" aria-label="Minimise this View"><svg viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path class="dash" d="M2 6.5h9"/><rect class="box" x="2.5" y="2.5" width="8" height="8" rx="1.5"/></svg></button><button type="button" class="tv-x" title="Close this View (u undoes)" aria-label="Close this View">&times;</button></div></div>`
+  const vwHtml = () => `<div class="vhead"><div class="ctab vtab"><svg class="ctab-bg" viewBox="0 0 300 42" preserveAspectRatio="none" aria-hidden="true"><path d="M0 42V11Q0 0 11 0H236C251 0 256 9 261 21S273 42 290 42H300Z"/></svg><b>View</b><span class="vcount"></span></div><div class="vctl"><button type="button" class="tv-add" title="Add to this View" aria-label="Add to this View" aria-expanded="false">+</button><button type="button" class="tv-link" aria-pressed="false" title="Not linked: click to link it to the closest chat (hover shows which)" aria-label="Link to the closest chat">${LINK_SVG}<svg class="ul" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.8 12.3l1.7-1.7a5 5 0 0 0-7.1-7.1l-1.7 1.7"/><path d="M5.2 11.7l-1.7 1.7a5 5 0 0 0 7.1 7.1l1.7-1.7"/><path d="M8 2v3M2 8h3M16 19v3M19 16h3"/></svg></button><button type="button" class="tv-min" title="Minimise to its tab" aria-label="Minimise this View"><svg viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path class="dash" d="M2 6.5h9"/><rect class="box" x="2.5" y="2.5" width="8" height="8" rx="1.5"/></svg></button><button type="button" class="tv-x" title="Close this View (u undoes)" aria-label="Close this View">&times;</button></div></div>`
       + `<div class="vbody"><div class="tf-head"><div class="tf-tabs"></div></div><div class="tp-body" tabindex="0"></div></div><div class="rs rs-r" aria-hidden="true"></div><div class="rs rs-b" aria-hidden="true"></div><div class="rs rs-c tv-grip" aria-hidden="true"></div>
       <div class="cpop tv-menu" hidden><button type="button" data-a="note">New note <small>you write it</small></button><button type="button" data-a="image">Image <small>screenshot, mock-up</small></button><button type="button" data-a="file">File <small>text or code</small></button><button type="button" data-a="sample">Sample image <small>demo</small></button></div>
       <input type="file" class="tv-pick-img" accept="image/*" hidden><input type="file" class="tv-pick-file" hidden>`;
+  const vwMake = at => {   // at: { x, y } world point for a torn-off window; none: beside the chat
+    const el = document.createElement("div"); el.className = "tfloat tview"; el.setAttribute("role", "region");
+    el.innerHTML = vwHtml();
     // to the right of the chat, its tab level with the chat's tab, as tall as the chat
     const stp = (vws.filter(x => !x.branch).length % 6) * 28; el.style.left = (at ? at.x : box.x + box.w + 32 + stp) + "px"; el.style.top = (at ? at.y : box.y + stp) + "px"; el.style.width = vwSize().w + "px"; el.style.height = vwSize().h + "px";   /* new Views appear top right of the chat, each a step down and right */
     const me = () => vws.find(v => v.el === el);
@@ -5056,7 +5058,8 @@
      The window shrinks round the pointer, so it does not hide the box; on a drop it glides into the box, and only then the box fades. Esc, a cancelled pointer or a page that loses focus: back home.
      All of it is in world units and read fresh every frame, so the camera may move and tiles may come and go meanwhile.
      A place = { key: the same key is the same place, r(): its rect, drop(): what letting go there does; it returns the elements that stand there from now on, if they are not the ones you dragged, hide: the window disappears into it }.
-     o = { el, els: everything that moves along, dy: from the box's top to el's top, home(): the window's own rect (null: it is gone), find(p, grab): the place at world point p (null: none; grab: from el's corner to the point it was taken by), start() } ---- */
+     drop() may return { els, home }: what stands there from now on.
+     o = { el, els: everything that moves along, dy: from the box's top to el's top, home(): the window's own rect (null: it is gone), mini(): makes a miniature to drag instead of a window (a message being pulled out: it grows out of home() and goes back into it), find(p, grab): the place at world point p (null: none; grab: from el's corner to the point it was taken by), start() } ---- */
   const DSMALL = 0.55, DSETTLE = 70, DGLIDE = 220, DLAND = 260;   /* DSETTLE: ms a new place must hold before the box goes there, so passing over a window does not shake it */
   const vmark = document.createElement("i"); vmark.className = "vmark"; vmark.hidden = true; cam.appendChild(vmark); adopt(vmark);   /* the old landing bar, never shown: ux-check.js asserts that it stays hidden */
   const bmark = document.createElement("div"); bmark.className = "bmark"; cam.appendChild(bmark); adopt(bmark);
@@ -5065,28 +5068,29 @@
   const dMix = (a, b, e) => Object.fromEntries(Object.keys(a).map(k => [k, a[k] + (b[k] - a[k]) * e]));
   let dragEnd = null, bmarkT = 0;   /* dragEnd: ends the running drag or landing at once */
   const winDrag = (ev, o) => {
-    if (dragEnd) dragEnd(); let { el } = o; const HOME = { key: "home", r: o.home }, id = ev.pointerId;
+    if (dragEnd) dragEnd(); let { el, home } = o; const HOME = { key: "home", r: () => home() }, id = ev.pointerId;
     let x = ev.clientX, y = ev.clientY, on = false, s = 1, v = null, goal = HOME, want = HOME, since = 0, from = null, gt = 0, t0 = 0, land = null, raf = 0; const x0 = x, y0 = y;
     const world = () => { const r = play.getBoundingClientRect(); return { x: (x - r.left - panX) / zoom, y: (y - r.top - panY) / zoom }; };
     const org = e => { const f = e.parentNode === sec ? sec.style : null, n = q => parseFloat(q) || 0; return { x: n(e.style.left) + (f ? n(f.left) : 0), y: n(e.style.top) + (f ? n(f.top) : 0) }; };   /* where the layout has it now, without the drag */
-    const p0 = world(), a0 = org(el), grab = { x: p0.x - a0.x, y: p0.y - a0.y };
+    const p0 = world(), a0 = el && org(el), grab = el ? { x: p0.x - a0.x, y: p0.y - a0.y } : { x: 90, y: 14 };   /* a miniature is held by its tab */
     const boxAt = now => { const k = reduced ? 1 : (now - gt) / DGLIDE, b = goal.r(); return k < 1 ? dMix(from, b, dEase(k)) : b; };   /* a place that moves with the pointer is followed without lag once the glide is over */
     const aim = (pl, now) => { if (pl.key !== goal.key) { from = boxAt(now); gt = now; } goal = pl; };
     const pose = () => { const a = org(el); o.els.forEach(e => { const b = org(e); e.style.translate = `${v.x - a.x + (b.x - a.x) * (s - 1)}px ${v.y - a.y + (b.y - a.y) * (s - 1)}px`; e.style.scale = s; }); };   /* v: el's corner on screen (world). translate and scale, not transform: the opening animations own that one */
-    const frame = now => { raf = requestAnimationFrame(frame); if (!el.isConnected || !o.home()) { end(); return; }
-      if (land) { const k = reduced ? 1 : (now - land.t) / DLAND, e = dEase(k), g = goal.r(); s = land.s + ((land.hide ? 0.2 : 1) - land.s) * e; v = dMix(land.v, { x: g.x, y: g.y + (o.dy || 0) }, e); if (land.hide) el.style.opacity = 1 - e; pose(); bmarkPut(boxAt(now)); if (k >= 1 && !chatsHere().some(T => T.gliding())) end(); return; }
+    const frame = now => { raf = requestAnimationFrame(frame); if (!el.isConnected || !(land && land.hide) && !home()) { end(); return; }
+      if (land) { const k = reduced ? 1 : (now - land.t) / DLAND, e = dEase(k), g = goal.r(); s = land.s + ((land.back ? g.w / el.offsetWidth : land.hide ? 0.2 : 1) - land.s) * e; v = dMix(land.v, { x: g.x, y: g.y + (o.dy || 0) }, e); if (land.hide || land.back) el.style.opacity = land.back ? 1 - Math.max(0, k * 2 - 1) : 1 - e; pose(); bmarkPut(boxAt(now)); if (k >= 1 && !chatsHere().some(T => T.gliding())) end(); return; }
       const p = world(), pl = o.find(p, grab) || HOME; if (pl.key !== want.key) since = now; want = pl; if (want.key === goal.key || now - since >= DSETTLE) aim(want, now);
-      s = 1 - (1 - DSMALL) * (reduced ? 1 : dEase((now - t0) / 160)); v = { x: p.x - grab.x * s, y: p.y - grab.y * s }; pose(); bmarkPut(boxAt(now)); };
+      s = 1 - (1 - DSMALL) * (reduced ? 1 : dEase((now - t0) / 160)); v = { x: p.x - grab.x * s, y: p.y - grab.y * s }; if (o.mini) grow(now, p); pose(); bmarkPut(boxAt(now)); };
+    const grow = (now, p) => { const h = home(), k = reduced ? 1 : dEase((now - t0) / 200), s1 = clampN(h.w / el.offsetWidth, 0.1, 1); s = s1 + (DSMALL - s1) * k; v = dMix({ x: h.x, y: h.y }, { x: p.x - grab.x * s, y: p.y - grab.y * s }, k); el.style.opacity = 0.25 + 0.65 * k; };   /* out of the message, into the hand */
     const bmarkPut = r => Object.assign(bmark.style, { left: r.x + "px", top: r.y + "px", width: r.w + "px", height: r.h + "px" });
     const lift = up => o.els.forEach(e => { e.classList.toggle("held", up); e.classList.toggle("dragging", up); if (!up) e.style.translate = e.style.scale = e.style.opacity = ""; });
-    const start = () => { on = true; chatsHere().forEach(T => T.glStop()); if (o.start) o.start(); getSelection().removeAllRanges(); play.classList.add("tdrag"); sec.classList.toggle("vheld", el.parentNode === sec); lift(true);
-      clearTimeout(bmarkT); bmark.classList.remove("on"); bmark.style.display = "block"; bmarkPut(o.home()); void bmark.offsetWidth; bmark.classList.add("on"); t0 = performance.now(); frame(t0); };
+    const start = () => { on = true; chatsHere().forEach(T => T.glStop()); if (o.start) o.start(); if (o.mini) { el = o.mini(); o.els = [el]; } getSelection().removeAllRanges(); play.classList.add("tdrag"); sec.classList.toggle("vheld", el.parentNode === sec); lift(true);
+      clearTimeout(bmarkT); bmark.classList.remove("on"); bmark.style.display = "block"; bmarkPut(home()); void bmark.offsetWidth; bmark.classList.add("on"); t0 = performance.now(); frame(t0); };
     const off = () => { ["pointermove", "pointerup", "pointercancel"].forEach(t => removeEventListener(t, ptr, true)); removeEventListener("blur", drop); removeEventListener("keydown", esc, true); };
-    const end = () => { off(); cancelAnimationFrame(raf); dragEnd = null; if (!on) return; play.classList.remove("tdrag"); sec.classList.remove("vheld"); lift(false);
+    const end = () => { off(); cancelAnimationFrame(raf); dragEnd = null; if (!on) return; play.classList.remove("tdrag"); sec.classList.remove("vheld"); lift(false); if (o.mini && el.dataset.mini) el.remove(); if (o.end) o.end();
       bmark.classList.remove("on"); bmarkT = setTimeout(() => { bmark.style.display = "none"; }, reduced ? 0 : 180); };
-    const letGo = keep => { off(); if (!on) { end(); return; } const now = performance.now(), to = keep && o.home() && o.find(world(), grab) || HOME; cancelAnimationFrame(raf); play.classList.remove("tdrag");
-      aim(to, now); land = { t: now, s, v, hide: to.hide }; const els = to.drop && to.drop(); if (els && els[0] !== el) become(els); goal = { key: "landed", r: to.hide ? to.r : o.home }; frame(now); };   /* the place is the window's own from here; drawn in the same tick, so nothing flashes */
-    const become = els => { lift(false); el = els[0]; o.els = els; els.forEach(e => { e.style.clipPath = ""; }); lift(true); };   /* the drop made a new element: it goes on from the same spot and size */
+    const letGo = keep => { off(); if (!on) { end(); return; } const now = performance.now(), to0 = keep && home() && o.find(world(), grab), to = to0 || HOME; cancelAnimationFrame(raf); play.classList.remove("tdrag");
+      aim(to, now); land = { t: now, s, v, hide: to.hide }; const got = to.drop && to.drop(), els = got && (got.els || got); if (got && got.home) home = got.home; if (els && els[0] !== el) become(els); else if (o.mini) { land.back = true; land.hide = false; if (keep && o.nowhere) o.nowhere(); aim(HOME, now); } goal = { key: "landed", r: to.hide && !land.back ? to.r : home }; frame(now); };   /* the place is the window's own from here; drawn in the same tick, so nothing flashes */
+    const become = els => { lift(false); if (o.mini) { land.s *= el.offsetWidth / els[0].offsetWidth; el.remove(); } el = els[0]; o.els = els; els.forEach(e => { e.style.clipPath = ""; }); lift(true); };   /* the drop made a new element: it goes on from the same spot and size */
     const drop = () => letGo(false);
     const esc = e => { if (on && e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); drop(); } };   /* first in line: Esc ends the drag and closes nothing else */
     const ptr = e => { if (e.pointerId !== id) return; if (e.type === "pointercancel") { drop(); return; } x = e.clientX; y = e.clientY; if (e.type === "pointerup") letGo(true); else if (!on && Math.hypot(x - x0, y - y0) >= 5) start(); };   /* a press that does not move is a click */
@@ -5121,23 +5125,31 @@
   const cardLanded = v => { window.__chats.select(C); winSel(v.w); return [v.el]; };   /* the card you moved is the selected one, so the window it is in now lights up */
   const cardPlace = C.cardPlace = (v, p) => {   /* where in this section the card may land at world point p: a place (see winDrag), null = nowhere here, undefined = the canvas */
     const S = C.sect; if (!S) return undefined;
-    const sym = vwins.find(W => !W.sym.hidden && (v.loose || v.w !== W) && inBox(symRect(W), p)); if (sym) return { key: C.id + "s" + vwins.indexOf(sym), r: () => symRect(sym), hide: true, drop: () => { cardStep(`put View ${vwName(v)} into ${winName(sym)}`, v, () => { setLoose(v, false); v.w = sym; glideTo(tileNow); vwLink(); }); say(`View ${vwName(v)} is in ${winName(sym)}, which stays minimised (u undoes)`); return [v.el]; } };
-    if (!inBox(S, p)) return undefined;
+    const near = r => inBox({ x: r.x - 160, y: r.y - 160, w: r.w + 320, h: r.h + 320 }, p), sym = vwins.find(W => !W.sym.hidden && (v.loose || v.w !== W) && inBox(symRect(W), p)); if (sym) return { key: C.id + "s" + vwins.indexOf(sym), r: () => symRect(sym), hide: true, drop: () => { if (v.make) return cardNew(v, sym); cardStep(`put View ${vwName(v)} into ${winName(sym)}`, v, () => { setLoose(v, false); v.w = sym; glideTo(tileNow); vwLink(); }); say(`View ${vwName(v)} is in ${winName(sym)}, which stays minimised (u undoes)`); return [v.el]; } };
+    if (!inBox(S, p) && !(v.make && v.own === C && !vwins.some(winShown) && near(S))) return undefined;   /* a reply pulled out of a chat with no Views window: beside the section it opens one */
     const tiled = !v.loose, shown = vwins.filter(winShown), over = shown.find(o => inBox(tileAt(S, o), p)); if (!over && tiled && (v.sec === C || shown.length)) return null;   /* a tiled card over the rest of a section: nothing to land on, unless that section has no window yet */
     if (!over && shown.length) return undefined;   /* a loose one may float there */
     /* W: the window it goes to, tree: that window's cards with this one in its place. The rect comes from copies of the section's trees, changed just as tileNow will change them: a window the card leaves empty goes, a missing one opens */
     const place = (W, tree, key) => ({ key: C.id + key, r: () => { const T = treesCopy(), last = tiled && v.sec === C && v.w !== W && openIn(v.w).length < 2; if (!W ? tJoin(T, NEWWIN, new Map()) : last && tLeave(T, v.w, new Map())) tFit(T); return cardAt(T, W || NEWWIN, tCopy(tree), v); },
-      drop: () => { const other = v.sec !== C; cardStep(tiled ? `move View ${vwName(v)}` : `tile View ${vwName(v)}`, v, () => { const from = new Map([[v, vwRect(v)]]); setLoose(v, false); v.w = useWin(W || mkWin()); v.w.tree = tree; glideTo(tileNow, null, false, from); vwLink(); });
+      drop: () => { if (v.make) return cardNew(v, W || mkWin(), tree); const other = v.sec !== C; cardStep(tiled ? `move View ${vwName(v)}` : `tile View ${vwName(v)}`, v, () => { const from = new Map([[v, vwRect(v)]]); setLoose(v, false); v.w = useWin(W || mkWin()); v.w.tree = tree; glideTo(tileNow, null, false, from); vwLink(); });
         say(`View ${vwName(v)} ${other ? "moved to the section of " + chatName(C) : tiled ? "moved" : "tiled in " + winName(v.w)} (u undoes)`); return cardLanded(v); } });
     if (!over) return place(null, TL(v), "new");
     const same = tiled && v.w === over, others = openIn(over).filter(q => q !== v), id = "w" + vwins.indexOf(over);
     if (!others.length) return same ? null : place(over, TL(v), id);
     const hit = dropSide(others.map(q => [q, vwRect(q)]), p.x, p.y, !same), sim = hit && tMove(over.tree, v, hit.k, hit.side); if (!sim || same && tSigOf(sim) === tSigOf(over.tree)) return null;
     return place(over, sim, id + tSigOf(sim)); };
+  /* A card for a tab that has none yet (N: a stand-in, see replyOut), in window W with these trees, or loose at rect to. One undo step, with what the message does (N.on, N.off) */
+  C.cardNew = (N, to) => cardNew(N, null, null, to);
+  const cardNew = (N, W, tree, to) => { const A = layoutSnap(); vwMake({ x: 0, y: 0, added: true }); const v = vw; v.tabs.push(N.make); vwShow(0); vwPut(v, to || { x: 0, y: 0, w: FREE.w, h: FREE.h }); setLoose(v, !!to); if (to) v.el.classList.add("vcard");
+    if (!to) { v.w = W; W.used = ++useSeq; if (tree) { tFind(tree, N).n.k = v; W.tree = tree; } const from = new Map([[v, vwRect(v)]]); glideTo(tileNow, null, false, from); }
+    N.on(); needRelax = true; sectSave(); vwLink(); if (!to && !W.min) cardLanded(v); const B = layoutSnap();
+    undoStep("pull a reply out", () => { if (!vws.includes(v)) return false; vwCloseRaw(v); vwGone.splice(vwGone.indexOf(v), 1); N.off(); layoutPut(A); needRelax = true; }, () => { if (vws.includes(v)) return false; vwGone.push(v); v.gone = true; vwReopen(v); N.on(); if (!to) layoutPut(B); needRelax = true; });
+    say(to ? "reply moved into a floating note; the line in the chat opens it again" : "reply moved into a note View; the line in the chat opens it again"); return { els: [v.el], home: () => v.sec.cardHome(v) }; };
+  const FREE = { w: 420, h: 300 };   /* a floating card's size */
   const NEWWIN = { vp: true };   /* stands for a window that is not there yet */
   C.cardHome = v => !vws.includes(v) ? null : v.loose ? vwRect(v) : C.sect && v.w && winShown(v.w) && tFind(v.w.tree, v) ? cardAt(C.sect, v.w, v.w.tree, v) : null;
   const cardDrag = (v, ev) => { const r0 = vwRect(v), was = v.loose;   /* tiled or loose. One undo step either way */
-    const floats = (pt, grab) => ({ x: pt.x - grab.x, y: pt.y - grab.y, w: was ? r0.w : Math.max(r0.w, 420), h: was ? r0.h : Math.max(r0.h, 300) });   /* a floating View has a comfortable size */
+    const floats = (pt, grab) => ({ x: pt.x - grab.x, y: pt.y - grab.y, w: was ? r0.w : Math.max(r0.w, FREE.w), h: was ? r0.h : Math.max(r0.h, FREE.h) });   /* a floating View has a comfortable size */
     winDrag(ev, { el: v.el, els: [v.el], start: () => { vw = v; },
       home: () => v.sec.cardHome(v),
       find: (p, grab) => { for (const T of [C, ...chatsHere().filter(T => T !== C)]) { const at = T.cardPlace(v, p); if (at !== undefined) return at; }   /* this section, then the others */
@@ -5150,27 +5162,29 @@
      A reply = copy, hide, edit. Hide folds the reply to one line (click it to open). Edit changes only what is DISPLAYED: Claude still has
      the original until a compact or a new session, so the original is kept, the reply is marked "edited" and a toggle shows either. ---- */
   const HIDE_I = SV('<path d="M9.9 4.2A10.6 10.6 0 0 1 12 4c7 0 10 8 10 8a13.2 13.2 0 0 1-1.7 2.7"/><path d="M6.6 6.6A13.5 13.5 0 0 0 2 12s3 8 10 8a9.7 9.7 0 0 0 5.4-1.6"/><path d="m2 2 20 20"/><path d="M14.1 14.1a3 3 0 0 1-4.2-4.2"/>');
-  /* Ctrl + drag a message. Yours: release = it opens as a branch in its own chat tile. A reply: release = it becomes a note View, and the reply folds to its line. */
-  const dragOuts = P => { const dMsgs = P.msgs, win = P.el, docOn = P.docOn;   /* both drags, for one window: the chat's below, a branch's and an agent's in bwWire */
-  { let dg = null; const ghost = document.createElement("div"); ghost.className = "vghost"; adopt(ghost);
-    dMsgs.addEventListener("pointerdown", ev => { if (ev.button !== 0 || !ev.ctrlKey || !ev.target.closest) return; const m = ev.target.closest(".bubble:not(.vclone):not(.editing), .prose:not(.vclone):not(.rediting)"); if (!m || m.parentNode !== dMsgs || P.ag && m.matches(".bubble") || ev.target.closest("button, textarea, a")) return;   /* an agent's task does not become a branch; its answers do become notes */
-      ev.preventDefault(); ev.stopPropagation(); dMsgs.setPointerCapture(ev.pointerId); dg = { m, mine: m.matches(".bubble"), x: ev.clientX, y: ev.clientY, far: false }; }, true);
-    /* owner 2026-12-18: the preview shows from the start of the drag (was after 24px); over the window it came from it is dimmed and a release there cancels, Esc cancels too */
-    docOn("keydown", ev => { if (dg && ev.key === "Escape") { ev.preventDefault(); end({ type: "cancel" }); } });
-    dMsgs.addEventListener("pointermove", ev => { if (!dg) return; dg.far = dg.far || Math.hypot(ev.clientX - dg.x, ev.clientY - dg.y) > 6; dg.home = inRect(win.getBoundingClientRect(), ev.clientX, ev.clientY); ghost.classList.toggle("dim", dg.home); if (ghost.parentNode !== document.body) document.body.appendChild(ghost); if (!ghost.firstChild) { ghost.innerHTML = "<i></i><span></span>"; ghost.lastChild.textContent = (dg.mine ? dg.m.dataset.text || dg.m.textContent : replyText(dg.m)).trim().slice(0, 120); ghost.classList.toggle("note", !dg.mine); }   /* a small window-shaped blob with the message in it, not a line of instructions */
-      ghost.classList.toggle("show", dg.far); dg.m.classList.toggle("cdrag", dg.far); ghost.style.left = ev.clientX + 12 + "px"; ghost.style.top = ev.clientY + 12 + "px"; });
-    const end = ev => { if (!dg) return; const d = dg; dg = null; ghost.classList.remove("show"); ghost.remove(); ghost.replaceChildren(); d.m.classList.remove("cdrag"); if (!d.far || ev.type !== "pointerup") return;
-      if (d.home) { say("dropped in the window it came from: nothing changed"); return; }
-      if (d.mine) verOut(d.m); else { vwMake(); vwNewNote(replyText(d.m), P.br || P.ag || undefined); hideReply(d.m);   /* a View of its own */ say("reply moved into a note View; the line in the chat opens it again"); } };
-    dMsgs.addEventListener("pointerup", end); dMsgs.addEventListener("pointercancel", end); }   /* capture: the row's own handler would read it as Retry */
-  { let dg = null;   /* drag the n/N counter out */
-    const ghost = document.createElement("div"); ghost.className = "vghost"; ghost.innerHTML = "<i></i><span></span>"; adopt(ghost);
-    dMsgs.addEventListener("pointerdown", ev => { const n = ev.button === 0 && ev.target.closest && ev.target.closest(".batt .ba-n"); if (!n) return; const ub = n.parentNode.previousElementSibling; if (!ub || !ub._att) return; ev.preventDefault(); ev.stopPropagation(); n.setPointerCapture(ev.pointerId); dg = { n, ub, x: ev.clientX, y: ev.clientY, far: false }; ghost.lastChild.textContent = (ub.dataset.text || ub.textContent).trim().slice(0, 120); });
-    dMsgs.addEventListener("pointermove", ev => { if (!dg) return; dg.far = dg.far || Math.hypot(ev.clientX - dg.x, ev.clientY - dg.y) > 6; dg.home = inRect(win.getBoundingClientRect(), ev.clientX, ev.clientY); ghost.classList.toggle("dim", dg.home); if (ghost.parentNode !== document.body) document.body.appendChild(ghost); ghost.classList.toggle("show", dg.far); ghost.style.left = ev.clientX + 12 + "px"; ghost.style.top = ev.clientY + 12 + "px"; });   /* same rule as a dragged message: shown from the start, dimmed over its own window, a release there cancels */
-    docOn("keydown", ev => { if (dg && ev.key === "Escape") { ev.preventDefault(); end({ type: "cancel" }); } });
-    const end = ev => { if (!dg) return; const d = dg; dg = null; ghost.classList.remove("show"); ghost.remove(); if (d.far && ev.type === "pointerup" && !d.home) attOut(d.ub); };
-    dMsgs.addEventListener("pointerup", end); dMsgs.addEventListener("pointercancel", end); }
-  };
+  /* Ctrl + drag a message, or drag its n/N counter. Yours: a branch in its own chat tile. A reply: a note View, and the reply folds to its line. The same drag as a window's (winDrag):
+     a miniature of what it becomes, and the one box where it will land. Back over its own window, or over nothing: the box rests on the message and a release changes nothing. */
+  const wRect = e => { const r = e.getBoundingClientRect(), q = play.getBoundingClientRect(); return { x: (r.left - q.left - panX) / zoom, y: (r.top - q.top - panY) / zoom, w: r.width / zoom, h: r.height / zoom }; };
+  const miniOf = (el, w, h, at) => { el.dataset.mini = 1; el.setAttribute("aria-hidden", "true"); Object.assign(el.style, { left: at.x + "px", top: at.y + "px", width: w + "px", height: h + "px", pointerEvents: "none" }); cam.append(el); return el; };
+  const noteMini = (text, at) => { const el = document.createElement("div"); el.className = "tfloat tview vcard"; el.innerHTML = vwHtml(); el.querySelector(".tf-tabs").innerHTML = `<div class="tf-t on">${CURVE}<span></span></div>`; el.querySelector(".tf-t span").textContent = noteName(text);
+    const b = el.querySelector(".tp-body"), ta = document.createElement("textarea"); b.dataset.kind = "note"; ta.className = "tv-note"; ta.value = text; ta.tabIndex = -1; b.append(ta); return miniOf(el, FREE.w, FREE.h, at); };
+  const chatMini = (P, ub, at) => { const { el, msgs } = bwShell(""), S = C.sect, t = (ub.dataset.text || ub.textContent).trim(); el.classList.add("insec", "sel"); el.style.setProperty("--win-ui", win.style.getPropertyValue("--win-ui")); el.querySelector(".ctab b").textContent = t.length > 32 ? t.slice(0, 31).trimEnd() + "\u2026" : t;
+    msgs.replaceChildren(...[ub, ...P.attTail(ub)].map(n => { const c = n.cloneNode(true); c.classList.remove("cdrag", "msel"); return c; })); const pm = P.el.querySelector(".pmode"); if (pm) el.querySelector(".pmode").replaceWith(pm.cloneNode(true)); miniOf(el, S.cwpx, S.h - S.head - TPAD, at); fitTab(el.querySelector(".ctab")); return el; };
+  const replyOut = (P, m) => { const text = replyText(m), t = { kind: "note", by: P.br || P.ag || undefined, own: C, name: noteName(text), title: "note " + ++noteSeq, text }, N = { make: t, own: C, tabs: [t], cur: 0, on: () => hideReply(m), off: () => showReply(m) }, floats = (p, g) => ({ x: p.x - g.x, y: p.y - g.y, ...FREE });
+    return { mini: at => noteMini(text, at), find: (p, g) => { for (const T of [C, ...chatsHere().filter(T => T !== C)]) { const at = T.cardPlace(N, p); if (at !== undefined) return at; } return { key: "free", r: () => floats(p, g), drop: () => C.cardNew(N, floats(p, g)) }; } }; };
+  const chatOut = (P, ub, count) => { const K = { home: C, no: "new" };   /* K: stands for the branch in the trees until it is there */
+    return { mini: at => chatMini(P, ub, at), nowhere: () => { const w = outWhy(ub, count); if (w) say(w); }, find: p => { const S = C.sect; if (!S || outWhy(ub, count)) return null;
+      const R = [...layTiles(S).R], on = R.some(([, r]) => inBox(r, p)), by = !on && inBox({ x: S.x - 160, y: S.y - 160, w: S.w + 320, h: S.h + 320 }, p), hit = dropSide(R, p.x, p.y, by); if (!hit) return null;   /* just outside a tile the nearest one counts, so a chat that is alone in its section has a place beside and under it */
+      const T = tNew(S, K, hit.k, hit.side); return { key: tSigOf(T.col) + "|" + tSigOf(T.tree), r: () => tileAt(T, K), drop: () => { ub.classList.remove("cdrag"); const A = layoutSnap(), { b, undo, redo } = pullOut(ub, count);
+        S.mem.delete(b); (tFind(T.tree, K) || tFind(T.col, K)).n.k = b; glideTo(() => { Object.assign(S, T); tileNow(); }); camSoon(); needRelax = true; sectSave(); const B = layoutSnap();
+        undoStep("pull a message out", () => { undo(); layoutPut(A); }, () => { redo(); layoutPut(B); }); return { els: [b.el], home: () => branches.includes(b) && C.sect && (tFind(S.tree, b) || tFind(S.col, b)) ? tileAt(S, b) : null }; } }; } }; };
+  const tNew = (S, k, tk, side) => { const T = { ...tPlace(S, k, tk, side), cwpx: S.cwpx }, f = tFind(T.tree, k); if (f) f.n.w = f.n.o = S.cwpx; tFit(T); return { col: T.col, tree: T.tree, fx: T.fx, w: T.w }; };   /* a new chat tile brings its own width, as wide as the main chat: the others keep theirs */
+  const dragOuts = P => P.msgs.addEventListener("pointerdown", ev => { if (ev.button !== 0 || !ev.target.closest) return; const n = ev.target.closest(".batt .ba-n"), m = n ? n.parentNode.previousElementSibling : ev.ctrlKey && ev.target.closest(".bubble:not(.vclone):not(.editing), .prose:not(.vclone):not(.rediting)");
+    if (!m || (n ? !m._att : m.parentNode !== P.msgs || P.ag && m.matches(".bubble") || ev.target.closest("button, textarea, a"))) return;   /* an agent's task does not become a branch; its answers do become notes */
+    ev.preventDefault(); ev.stopPropagation(); const mine = !!n || m.matches(".bubble"), o = mine ? chatOut(P, m, !!n) : replyOut(P, m);
+    const home = () => { if (!m.isConnected) return null; const a = wRect(m), b = wRect(P.msgs), y = clampN(a.y, b.y, b.y + b.h - 24); return { x: a.x, y, w: a.w, h: Math.max(24, Math.min(a.y + a.h, b.y + b.h) - y) }; };   /* the part of the message you can see */
+    winDrag(ev, { ...o, mini: () => o.mini(home()), home, start: () => { if (!C.sect && !box.before) C.tileSection(); m.classList.add("cdrag"); }, end: () => m.classList.remove("cdrag"),
+      find: (p, g) => inBox(wRect(P.el), p) ? null : o.find(p, g) }); }, true);   /* capture: the row's own handler would read it as Retry */
   dragOuts(main);
   const ract = document.createElement("div"); ract.className = "mact ract";
   ract.innerHTML = `<button type="button" data-a="copy" title="Copy" aria-label="Copy">${ICON.copy}</button><button type="button" data-a="hide" title="Hide this reply (one line; click it to open)" aria-label="Hide this reply">${HIDE_I}</button><button type="button" data-a="edit" title="Edit what is shown (Claude keeps the original)" aria-label="Edit this reply">${ICON.edit}</button>`;
@@ -5225,22 +5239,19 @@
     const cur = A[ub._ai]; A.splice(A.indexOf(E), 1); ub._ai = A.indexOf(cur); o.docked = false; o.dockE = o.dockOn = null; attTidy(ub); posBranches(); needRelax = true; selWin(o);
     if (!quiet) { undoStep("open a folded branch", () => dockB(o, true), () => undockB(o, true)); say(`${brLabel(o)} is its own chat tile again (u undoes)`); }
   };
-  /* Ctrl-drag your message out: the version on screen (the message and all under it) opens in its own chat tile. It never starts an empty branch.
-     With other versions on the switcher the shown one moves out; the message's only version stays in the chat and the tile gets a copy. */
-  const verOut = ub => { const P = paneOf(ub), A = ub._att, E = A && A[ub._ai]; if (E && (E.br || A.filter(e => !e.br).length > 1)) { attOut(ub); return; }
-    if (P.busy()) { say("pull the message out once this answer finishes"); return; }
-    const o = makeBwin(ub); o.pane.take([ub, ...P.attTail(ub)]);
-    syncCtx(o); posBranches(); say("this version is now also a chat tile beside the chat"); };
-  const attOut = ub => {   /* the shown version leaves the switcher and becomes a chat tile */
-    const P = paneOf(ub), A = ub._att, E = A && A[ub._ai]; if (!E) return;
-    if (E.br) { undockB(E.br); return; }
-    if (P.busy()) { say("pull a version out once this answer finishes"); return; }
-    if (A.filter(e => !e.br).length < 2) { say("this is the message's only attempt: it stays in the chat"); return; }
-    if (A.some(e => e.br && e.baseE === E)) { say("folded branches fork from this attempt: open them first"); return; }
-    const i = ub._ai, nodes = P.attTake(ub), T = A.slice(0, i).reverse().find(e => !e.br) || A.slice(i + 1).find(e => !e.br);
+  /* Your message out: the version on screen (the message and all under it) opens in its own chat tile. It never starts an empty branch.
+     With other versions on the switcher, or by its counter, the shown one moves out; the message's only version stays in the chat and the tile gets a copy. */
+  const outMoves = (ub, count) => { const A = ub._att, E = A && A[ub._ai]; return !!E && (count || !!E.br || A.filter(e => !e.br).length > 1); };
+  const outWhy = (ub, count) => {   /* why it cannot leave now, or null */
+    const P = paneOf(ub), A = ub._att, E = A && A[ub._ai]; if (E && E.br) return null; if (P.busy()) return "pull the message out once this answer finishes";
+    if (!outMoves(ub, count)) return null; if (A.filter(e => !e.br).length < 2) return "this is the message's only attempt: it stays in the chat"; return A.some(e => e.br && e.baseE === E) ? "folded branches fork from this attempt: open them first" : null; };
+  const pullOut = (ub, count) => { const P = paneOf(ub), A = ub._att, E = A && A[ub._ai], fold = b => ({ b, undo: () => dockB(b, true), redo: () => undockB(b, true) });   /* the branch, and how to take it back; the drag puts it in its place */
+    if (E && E.br) { undockB(E.br, true); say(`${brLabel(E.br)} is its own chat tile again (u undoes)`); return fold(E.br); }
+    if (!outMoves(ub, count)) { const b = makeBwin(ub); b.pane.take([ub, ...P.attTail(ub)]); syncCtx(b); posBranches(); const { rm, back } = cutBranch(b); say("this version is now also a chat tile beside the chat (u undoes)"); return { b, undo: rm, redo: back }; }
+    const i = ub._ai, nodes = P.attTake(ub), T = A.slice(0, i).reverse().find(e => !e.br) || A.slice(i + 1).find(e => !e.br);   /* the shown version leaves the switcher; undo folds it back onto the message */
     A.splice(i, 1); T.nodes.forEach(n => P.msgs.insertBefore(n, P.dBox)); T.nodes = null; ub._ai = A.indexOf(T); attText(ub, T.text); attTidy(ub);
-    const o = makeBwin(ub); o.pane.newAsk(E.text); o.pane.take(nodes);
-    syncCtx(o); posBranches(); say("that version is now a branch in its own chat tile beside the chat; the message shows another version");   /* its tab says Branch like any other: it is a branch now, not an attempt (owner 2026-12-18) */
+    const b = makeBwin(ub); b.pane.newAsk(E.text); b.pane.take(nodes);
+    syncCtx(b); posBranches(); say("that version is now a branch in its own chat tile beside the chat; the message shows another version (u undoes)"); return fold(b);   /* its tab says Branch like any other: it is a branch now, not an attempt (owner 2026-12-18) */
   };
   /* ---- Rename: double-click a title, edit it in place. Enter (or clicking away) saves, Esc cancels, an empty name changes nothing.
      The section and its chat share ONE name: the section's tab, the crumb and the chat list show it. The Chat tab says "Chat" until you name the chat there; from then on it shows the name too, as a renamed branch does. A branch, the Views window and each card have their own. ---- */
@@ -6222,17 +6233,7 @@
   .play .brnote { flex: none; align-self: flex-end; direction: ltr; display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-radius: 8px; background: #23261F; color: #9DB08C; font: 12px var(--ui); }
   .play .brnote svg { width: 13px; height: 13px; flex: none; }
   .play .cwin .brnote button { color: #C9C7C2; text-decoration: underline dotted; text-underline-offset: 3px; font: inherit; } .play .cwin .brnote button:hover { color: #ECEBE7; }
-  .play .cdrag { opacity: .45; }
-  /* what follows the pointer while something is dragged out: a small window-shaped blob (a tab, then the first words), never a line of instructions */
-  /* owner 2026-12-18: a mini chat window (brick tab, the message as a bubble, a thin composer), no tilt and no red outline; a reply (.note) is a mini View card with the grey file header */
-  .vghost { position: fixed; z-index: 99; display: none; box-sizing: border-box; width: 188px; height: 122px; color: #DAD9D5; font: 11px/1.4 var(--ui, system-ui); pointer-events: none; filter: drop-shadow(0 14px 22px rgba(0, 0, 0, .55)); transition: opacity .15s; } .vghost.show { display: block; }
-  .vghost.dim { opacity: .45; }   /* over the window it came from: a release here cancels */
-  .vghost::before { content: ""; position: absolute; inset: 15px 0 0 0; border: 1.5px solid #3B3634; border-radius: 0 10px 10px 10px; background: #221E1D; }
-  .vghost i { position: absolute; left: 0; top: 0; width: 44%; height: 16px; border-radius: 5px 9px 0 0; background: #B4473A; }
-  .vghost span { position: absolute; right: 10px; top: 27px; max-width: 150px; box-sizing: border-box; padding: 5px 9px 0; border-bottom: 5px solid #2B2A29;   /* a border, not padding: a clamped third line would show in the padding */ border-radius: 10px; background: #2B2A29; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .vghost::after { content: ""; position: absolute; left: 9px; right: 9px; bottom: 9px; height: 20px; border-radius: 7px; background: #2B2A29; }
-  .vghost.note i { background: #262422; width: 52%; } .vghost.note::after { display: none; }
-  .vghost.note span { left: 10px; right: 10px; top: 26px; max-width: none; padding: 0; border: 0; background: none; color: #C9C7C2; -webkit-line-clamp: 5; }
+  .play .cdrag { opacity: .45 !important; }   /* the message being pulled out; over its opening animation too */
   .play .cwin-msgs > .mact:not(.ract) { transform: translateX(-28px); }   /* four buttons now: retry, edit, copy, branch */
   .play .mact [hidden] { display: none !important; }
   .play .rhid { display: none !important; }

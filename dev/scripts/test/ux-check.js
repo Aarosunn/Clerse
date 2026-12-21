@@ -229,19 +229,20 @@ const actions = async page => {
   await hover("#win .cwin-msgs .prose"); await page.click('.ract [data-a="edit"]'); await page.keyboard.type(" zzz"); await page.keyboard.press("Escape"); await wait(200); s = await st();
   add("Esc cancels a reply edit", s.edited === "Short version.", s);
   /* 2026-12-16: the branch button on your message opens no window: the message gets its next version on the switcher at once and an empty box to type in */
-  const ver = () => page.evaluate(() => { const C = window.__chats.cur, ta = C.msgs.querySelector(".bubble.editing textarea"), tile = C.branches.at(-1); return { branches: C.branches.length, batt: [...C.msgs.querySelectorAll(".batt .ba-n")].map(n => n.textContent).join(), box: ta ? ta.value : null, folds: C.msgs.querySelectorAll(".rfold").length, cards: [...document.querySelectorAll(".tview.insec")].filter(v => v.offsetWidth).length, blob: !!document.querySelector(".vghost.show") && document.querySelector(".vghost.show").getBoundingClientRect().height > 40, blobText: (document.querySelector(".vghost.show span") || {}).textContent || "",
+  const ver = () => page.evaluate(() => { const C = window.__chats.cur, ta = C.msgs.querySelector(".bubble.editing textarea"), tile = C.branches.at(-1); return { branches: C.branches.length, batt: [...C.msgs.querySelectorAll(".batt .ba-n")].map(n => n.textContent).join(), box: ta ? ta.value : null, folds: C.msgs.querySelectorAll(".rfold").length, cards: [...document.querySelectorAll(".tview.insec")].filter(v => v.offsetWidth).length, blob: !!document.querySelector("[data-mini]") && document.querySelector("[data-mini]").getBoundingClientRect().height > 40, blobText: (document.querySelector("[data-mini] .bb") || {}).textContent || "",
     tileFirst: tile ? (tile.msgs.querySelector(".bb") || {}).textContent || "" : "", tileMsgs: tile ? tile.msgs.querySelectorAll(".bb, .bp").length : 0 }; });
   const v0 = await ver();
   await hover("#win .cwin-msgs .bubble"); await page.click('#win .cwin-msgs .mact:not(.ract) [data-a="branch"]'); await wait(400); let v = await ver();
   add("the branch button on your message opens no window: the switcher reads 2/2 and an empty box waits", v.branches === v0.branches && v.batt === "2/2" && v.box === "", v);
   await page.keyboard.press("Escape"); await wait(300); v = await ver();
   add("Esc cancels the new version: no switcher, no box", v.batt === "" && v.box === null && v.branches === v0.branches, v);
-  /* Ctrl-drag: your message's version opens as a chat tile (with its messages, never empty); a reply becomes a note View and folds to its line. The pointer carries a window-shaped blob, not a line of text. */
-  const cdrag = async sel => { const i = await hover(sel), b = await page.locator(sel).nth(Math.max(0, i)).boundingBox(), x = b.x + Math.min(60, b.width / 2), y = b.y + Math.min(14, b.height / 2); await page.keyboard.down("Control"); await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(await outsideX(page), y + 50, { steps: 5 }); const mid = await ver(); await page.mouse.up(); await page.keyboard.up("Control"); await wait(1500); return mid; };
+  /* Ctrl-drag: your message's version opens as a chat tile (with its messages, never empty); a reply becomes a note View and folds to its line. The pointer carries a miniature of what it becomes. A reply is let go over the Views window: a card has no place over a branch. */
+  const overViews = () => page.evaluate(() => { const r = [...document.querySelectorAll(".vpanel")].find(e => e.offsetWidth).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height * .9]; });
+  const cdrag = async (sel, views) => { const i = await hover(sel), b = await page.locator(sel).nth(Math.max(0, i)).boundingBox(), x = b.x + Math.min(60, b.width / 2), y = b.y + Math.min(14, b.height / 2); await page.keyboard.down("Control"); await page.mouse.move(x, y); await page.mouse.down(); const to = views ? await overViews() : [await outsideX(page), y + 50]; await page.mouse.move(to[0], to[1], { steps: 5 }); await wait(300); const mid = await ver(); await page.mouse.up(); await page.keyboard.up("Control"); await wait(1500); return mid; };
   { const txt = await page.evaluate(i => document.querySelectorAll("#win .cwin-msgs .bubble")[i].textContent.trim(), Math.max(0, await hover("#win .cwin-msgs .bubble"))), mid = await cdrag("#win .cwin-msgs .bubble"); v = await ver();
     add("Ctrl-drag on your message carries a blob with its words", mid.blob && txt.startsWith(mid.blobText.slice(0, 20)) && mid.blobText.length > 3, [mid.blob, mid.blobText]);
     add("and opens that version as a chat tile: the message first, its replies after", v.branches === v0.branches + 1 && v.tileFirst === txt && v.tileMsgs >= 2, [v0.branches, v, txt]); }
-  { const mid = await cdrag("#win .cwin-msgs .prose:not(.redited)");   /* not the edited reply: its short text ends in the edit toggle, right where the press would land */ v = await ver();
+  { const mid = await cdrag("#win .cwin-msgs .prose:not(.redited)", true);   /* not the edited reply: its short text ends in the edit toggle, right where the press would land */ v = await ver();
     add("Ctrl-drag on a reply makes a note View and folds the reply to its line", mid.blob && v.cards === v0.cards + 1 && v.folds === v0.folds + 1, [v0, v]);
     await page.click(".rfold"); await wait(300); }
   return out;
@@ -273,7 +274,7 @@ const versions = async page => {
   add("Ctrl+R folds it again", s.docked === 1 && s.batt.length === 1, s);
   await page.click(".batt .ba-x"); await still();
   { const b = await page.locator(".batt .ba-n").boundingBox(); await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.down(); await page.mouse.move(await outsideX(page), b.y + 90, { steps: 6 });
-    const ghost = await page.evaluate(() => { const g = document.querySelector(".vghost.show"); return !!g && g.getBoundingClientRect().width > 0; }); await page.mouse.up(); await still(); s = await st();
+    const ghost = await page.evaluate(() => { const g = document.querySelector("[data-mini]"); return !!g && g.getBoundingClientRect().width > 0; }); await page.mouse.up(); await still(); s = await st();
     add("dragging the counter out carries a blob and opens the version as a chat tile", ghost && s.tiles === s0.tiles && s.docked === 0 && s.batt.length === 0 && s.clones === 0 && s.prose === s0.prose && s.inside, [ghost, s]); }
   /* retry makes attempt 2 on the same switcher; a docked branch joins it as 3/3 */
   await page.evaluate(() => { const C = window.__chats.cur, b = [...C.msgs.querySelectorAll(":scope > .bubble")].pop(); b.scrollIntoView({ block: "center" }); }); await page.waitForTimeout(300);
