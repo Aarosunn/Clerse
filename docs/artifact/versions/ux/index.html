@@ -5313,21 +5313,38 @@
         const dx = tx, dy = ty; UNDO.pushL("move section", () => { if (!chatsHere().includes(C)) return false; C.shift(-dx, -dy); C.fitSection(); }, () => { if (!chatsHere().includes(C)) return false; C.shift(dx, dy); C.fitSection(); }, cs0, C); } };   /* like a chat move: the chats it pushed go back too */
       tab.addEventListener("pointermove", mv); tab.addEventListener("pointerup", up); tab.addEventListener("pointercancel", up); }); }
   const tMin = () => { const S = C.sect, T = S && S.tree; return { w: (S ? tMinW(S.col, TM) : T_CHAT_MIN) + (T ? TG + tMinW(T, TM) : 0) + 2 * TPAD, h: Math.max(250, S && !S.col.k ? tMinH(S.col, TM) : 0, T ? tMinH(T, TM) : 0) + (S ? S.head : THEAD) + TPAD }; };
+  /* A dragged edge moves only what touches it (owner 2026-12-21). tPush gives node n a new size along one axis (hz: its width) when its first (left, top) or its last edge moved: the tiles at that edge change,
+     and the next ones behind them only once those are at their minimum. It counts from the sizes at the start of the drag (tMark), so dragging back brings them back. */
+  const tMark = n => { if (!n) return; n.w0 = n.w; n.h0 = n.h; n.r0 = n.r; if (!n.k) { tMark(n.a); tMark(n.b); } };
+  const tPush = (n, size, first, hz, M) => { if (!n || n.k) return; const was = hz ? n.w0 : n.h0; if (n.dir !== (hz ? "h" : "v")) { tPush(n.a, size, first, hz, M); tPush(n.b, size, first, hz, M); return; }
+    const min = hz ? tMinW : tMinH, a0 = hz ? n.a.w0 : n.a.h0, free = size - M.g, a = first ? Math.max(min(n.a, M), a0 + size - was) : free - Math.max(min(n.b, M), was - M.g - a0 + size - was);
+    n.r = size === was && a === a0 ? n.r0 : a / free; tPush(n.a, a, first, hz, M); tPush(n.b, free - a, first, hz, M); };
+  const tUndrag = n => { if (n && !n.k) { n.r = n.r0; tUndrag(n.a); tUndrag(n.b); } };
+  const tPath = (root, n) => { if (!root) return null; if (root === n) return [n]; if (root.k) return null; const q = tPath(root.a, n) || tPath(root.b, n); return q && [root, ...q]; };
+  const gutMove = (path, d, M, out) => {   /* the gutter of the last split of path moves by d; what its two sides cannot give, the next gutter on that side gives (out: the one beside the whole tree). Returns how far it went */
+    const n = path.at(-1), hz = n.dir === "h", min = hz ? tMinW : tMinH, a0 = hz ? n.a.w0 : n.a.h0, tot = (hz ? n.w0 : n.h0) - M.g, lo = min(n.a, M), hi = tot - min(n.b, M), a1 = a0 + d, over = a1 > hi ? a1 - hi : a1 < lo ? a1 - lo : 0; let got = 0;
+    if (over) { let i = path.length - 2; while (i >= 0 && !(path[i].dir === n.dir && (over > 0 ? path[i].a : path[i].b) === path[i + 1])) i--; got = i >= 0 ? gutMove(path.slice(0, i + 1), over, M, out) : hz ? out(over) : 0; }
+    const free = tot + Math.abs(got), a = over > 0 ? hi + got : over < 0 ? lo : a1; n.r = a === a0 && !got ? n.r0 : a / free; tPush(n.a, a, false, hz, M); tPush(n.b, free - a, true, hz, M); return d - over + got; };
   const gdrag = (ev, onMove) => {
     if (ev.button !== 0 || !C.sect) return; ev.preventDefault(); ev.stopPropagation();
     const g = ev.currentTarget || ev.target, x0 = ev.clientX, y0 = ev.clientY; g.setPointerCapture(ev.pointerId); g.classList.add("on");
-    const L0 = layoutSnap();
-    const mv = e => onMove((e.clientX - x0) / zoom, (e.clientY - y0) / zoom), up = () => { g.classList.remove("on"); g.removeEventListener("pointermove", mv); g.removeEventListener("pointerup", up); g.removeEventListener("pointercancel", up); needRelax = true; [C.sect.col, C.sect.tree].forEach(t => tLeaves(t).forEach(l => { l.o = l.w; })); tFit(C.sect); /* the shares follow the drawn (whole-pixel) widths, so a reload gives the same ones */ sectSave();   /* a width set by hand is the window's own now, stacked or not */
+    const L0 = layoutSnap(), S = C.sect, all = () => [S.col, S.tree].flatMap(t => tLeaves(t)), ws = () => S.w + ":" + all().map(l => l.w), w0 = ws(), fx0 = S.fx, trees = [S.col, S.tree, ...vwins.map(W => W.tree)]; trees.forEach(tMark);
+    const mv = e => { S.fx = fx0; trees.forEach(tUndrag); onMove((e.clientX - x0) / zoom, (e.clientY - y0) / zoom); }, up = () => { g.classList.remove("on"); g.removeEventListener("pointermove", mv); g.removeEventListener("pointerup", up); g.removeEventListener("pointercancel", up); needRelax = true; if (ws() !== w0) { all().forEach(l => { l.o = l.w; }); tFit(S); } sectSave();   /* a width set by hand is the window's own now, stacked or not */
       const L1 = layoutSnap(); if (!layoutSame(L0, L1)) undoStep("resize in the section", () => layoutPut(L0), () => layoutPut(L1)); };
     g.addEventListener("pointermove", mv); g.addEventListener("pointerup", up); g.addEventListener("pointercancel", up);
   };
-  edges.forEach(h => h.addEventListener("pointerdown", ev => { const S = C.sect; if (!S) return; const k = h.className.replace("shd ", ""), w0 = S.w, h0 = S.h;
-    gdrag(ev, (dx, dy) => { const m = tMin(); if (k.includes("e")) S.w = Math.max(m.w, Math.round(w0 + dx)); if (k.includes("s")) S.h = Math.max(m.h, Math.round(h0 + dy)); C.tileSection(); }); }));
+  const setCol = (S, iw, cw, first) => { S.fx = cw / iw; tPush(S.col, cw, false, true, TM); tPush(S.tree, iw - TG - cw, first, true, TM); };   /* the chat's column gets cw of iw; first: the gutter beside it moved, not the section's edge */
+  edges.forEach(h => h.addEventListener("pointerdown", ev => { const S = C.sect; if (!S) return; const k = h.className.replace("shd ", ""), w0 = S.w, h0 = S.h, tw0 = S.tree && S.tree.w;
+    gdrag(ev, (dx, dy) => { const m = tMin();
+      if (k.includes("e")) { S.w = Math.max(m.w, Math.round(w0 + dx)); const iw = S.w - 2 * TPAD; if (S.tree) setCol(S, iw, iw - TG - Math.max(tMinW(S.tree, TM), tw0 + S.w - w0), false); else tPush(S.col, iw, false, true, TM); }   /* the chat is the last to give */
+      if (k.includes("s")) { S.h = Math.max(m.h, Math.round(h0 + dy)); [S.col, S.tree].forEach(t => tPush(t, S.h - S.head - TPAD, false, false, TM)); }
+      C.tileSection(); }); }));
   gutV.addEventListener("pointerdown", ev => { const S = C.sect; if (!S || !S.tree) return; const iw = S.w - 2 * TPAD, cw0 = S.cwpx, mc = tMinW(S.col, TM);
-    gdrag(ev, dx => { S.fx = clampN((cw0 + dx) / iw, mc / iw, Math.max(mc, iw - TG - tMinW(S.tree, TM)) / iw); C.tileSection(); }); });
-  sec.addEventListener("pointerdown", ev => { const g = ev.target.closest && ev.target.closest(".sgut.st"); if (!g || !C.sect) return; const sp = C.sect.splits[+g.dataset.i]; if (!sp) return;   /* a split's gutter: drag = that split's share */
-    const n = sp.n, hz = n.dir === "h", a0 = hz ? n.a.w : n.a.h, tot = (hz ? n.w : n.h) - sp.g, ma = hz ? tMinW(n.a, sp.M) : tMinH(n.a, sp.M), mb = hz ? tMinW(n.b, sp.M) : tMinH(n.b, sp.M);
-    gdrag(ev, (dx, dy) => { n.r = clampN(a0 + (hz ? dx : dy), ma, Math.max(ma, tot - mb)) / tot; C.tileSection(); }); });
+    gdrag(ev, dx => { setCol(S, iw, clampN(Math.round(cw0 + dx), mc, Math.max(mc, iw - TG - tMinW(S.tree, TM))), true); C.tileSection(); }); });
+  sec.addEventListener("pointerdown", ev => { const g = ev.target.closest && ev.target.closest(".sgut.st"); if (!g || !C.sect) return; const sp = C.sect.splits[+g.dataset.i]; if (!sp) return;   /* a split's gutter: the tiles on both sides of it */
+    const S = C.sect, iw = S.w - 2 * TPAD, cw0 = S.cwpx, root = [S.col, S.tree, ...vwins.map(W => W.tree)].find(t => tPath(t, sp.n)), path = tPath(root, sp.n);
+    const out = d => { if (!S.tree || root !== (d > 0 ? S.col : S.tree)) return 0; const cw = clampN(cw0 + d, tMinW(S.col, TM), iw - TG - tMinW(S.tree, TM)); setCol(S, iw, cw, true); return cw - cw0; };   /* past the last tile of a side: the gutter beside the chat's column */
+    gdrag(ev, (dx, dy) => { gutMove(path, Math.round(sp.n.dir === "h" ? dx : dy), sp.M, out); C.tileSection(); }); });
   sec.addEventListener("dblclick", ev => { const S = C.sect; if (!S || !S.def || !document.elementsFromPoint(ev.clientX, ev.clientY).some(e => sec.contains(e) && e.matches(".sgut, .shd"))) return;   /* like a window's resize handle: double-click = the default layout. Hit-test the point: a gutter drag captures the pointer on the section, so the target is not the gutter */
     const L0 = layoutSnap(); glideTo(layoutDefault); const L1 = layoutSnap(); if (layoutSame(L0, L1)) return; needRelax = true; sectSave();
     undoStep("default section layout", () => layoutPut(L0), () => layoutPut(L1)); say("section back to its default size and ratios (u undoes)"); });
