@@ -26,7 +26,7 @@ window.CLERSE_MAP = {
     { id: "views", row: "bottom", cols: 1, name: "Views", text: "Cards for files, changes and notes." },
     { id: "btw", row: "bottom", cols: 1, name: "btw", text: "Side questions, kept out of the chat." },
     { id: "look", row: "bottom", cols: 1, name: "Look and motion", text: "Colours, fonts, logo and movement." },
-    { id: "composer", row: "bottom", cols: 1, name: "Composer", text: "The box you write in." },
+    { id: "composer", row: "bottom", cols: 2, name: "Composer", text: "The box you write in." },
     { id: "chat", row: "bottom", cols: 2, name: "Chat window", text: "One conversation with Claude." },
   ],
 
@@ -271,7 +271,7 @@ window.CLERSE_MAP = {
     { id: "co-slash", parent: "composer", name: "Commands with /", in: "both",
       text: "Your own skills and Clerse's commands in one list. Those that need a terminal say so." },
     { id: "co-files", parent: "composer", name: "Files and pictures", in: "both",
-      text: "Type @ for a project file, use +, or paste and drop. Each becomes a small chip above the text." },
+      text: "Type @ to name a project file. What you add with +, paste or drop becomes a small chip above the text." },
     { id: "co-thumbs", parent: "co-files", name: "Small pictures on chips", in: "artifact",
       text: "The artifact shows the picture itself. The app still shows an icon." },
     { id: "co-clear", parent: "composer", name: "/clear", in: "both",

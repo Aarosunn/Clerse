@@ -362,6 +362,54 @@
       await x.type(ta, "/"); await x.wait(500);
     } },
 
+    "co-send": { title: "Send, and write the next one", async play(x) {
+      const K = await x.chat(false, 1), asked = () => K.dMsgs.querySelectorAll(".bubble").length;
+      await x.ask(K, "Let Enter always continue the chat.", async () => {
+        await K.runOneEdit("crates/clerse-ui/src/views/input.rs");
+        await K.sayLine("Done. Enter goes on with the chat you are in now, also when a branch is open beside it, and the old switch is gone.");
+      });
+      await x.type(K.dInput, "Then update the composer test."); await x.wait(250);
+      x.key(K.dInput, "Enter");   /* it waits above the text box and goes when the answer ends */
+      await x.until(() => asked() === 3, 20000);
+      x.answer(K, async () => {
+        await K.runOneEdit("crates/clerse-ui/tests/composer.rs");
+        await K.sayLine("Updated: it now expects Enter to continue, and it passes.");
+      });
+      await x.idle(K); await x.wait(500);
+    } },
+
+    "co-model": { title: "Pick an account, a model and the effort", async play(x) {
+      const K = await x.chat(false, 2), pop = s => () => K.C.el.querySelector("#pop-model " + s), open = K.C.el.querySelector("#demo-model");
+      await x.click(open, 1100);
+      await x.click(pop('[data-acct="3"]'), 1000);   /* each account has its own models */
+      await x.click(pop('[data-acct="1"]'), 1000);
+      await x.click(pop('[data-row="0"]'), 1100);    /* the name in the text box changes */
+      await x.click(open, 700);
+      await x.click(pop('[data-sub="3"]'), 800);
+    } },
+
+    "co-files": { title: "Name a file, add a picture", async play(x) {
+      const K = await x.chat(false, 2), ta = K.dInput;
+      await x.click(ta, 200);
+      await x.type(ta, "Does the card fit? See @"); await x.wait(900);
+      await x.type(ta, "set", 160); await x.wait(500);
+      await x.click(x.$(".csug button"), 700);
+      /* a screenshot from the clipboard: one of the map's own pictures */
+      const img = new Image(), paper = document.createElement("canvas"); img.src = "pictures/perm-card.webp"; await img.decode();
+      paper.width = img.naturalWidth; paper.height = img.naturalHeight; paper.getContext("2d").drawImage(img, 0, 0);
+      const blob = await new Promise(r => paper.toBlob(r)), clip = new x.win.DataTransfer(); await x.wait(0);
+      clip.items.add(new x.win.File([blob], "permission-card.png", { type: "image/png" }));
+      ta.dispatchEvent(new x.win.ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: clip })); await x.wait(900);
+    } },
+
+    "co-clear": { title: "Start fresh in the same window", async play(x) {
+      const K = await x.chat(false, 2), ta = K.dInput;
+      await x.click(ta, 200);
+      await x.type(ta, "/cl", 160); await x.wait(800);
+      await x.click(x.$(".csug button"), 0);
+      await x.until(() => x.$("#win.empty")); await x.wait(1200);
+    } },
+
     "hub-collections": { title: "A new collection", async play(x) {
       await x.hub();
       await x.click(x.$('.cm-sidebar [data-act="addcoll"]'), 500);

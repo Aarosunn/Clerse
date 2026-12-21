@@ -17,6 +17,8 @@ const MOMENT = {
   "cv-fold": [".cwin.maxed", 900],                  /* full screen */
   "cv-focus": [".focus-stage .cwin.fo", 700],       /* the others dimmed */
   "hub-mark": [".cm-tr.marked ~ .cm-tr.marked ~ .cm-tr.marked", 300],                 /* three marked, not yet moved */
+  "co-send": [".cqueued", 500],                     /* the next message waits in line */
+  "co-model": ['#pop-model [data-acct="1"].on', 700],                                /* the second account and its models */
   "ch-live": [".cwin.busy", 2700],                  /* half an answer */
   "ch-plan": [".cprog.open .cp-list li.done:nth-child(2)", 700],                     /* two steps done, one running */
   "ch-ask": [".tq", 1000],                          /* the question, not yet answered */
