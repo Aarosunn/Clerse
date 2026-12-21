@@ -9,10 +9,6 @@ https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G. Only the main chat publishes 
 ## Inbox
 
 ## Queued batch (sent to the Clerse chat 2026-12-21; remove an item when it is done)
-1. **Branch windows work like a chat.** In `docs/artifact/versions/ux/index.html` a branch window answers with one of three canned
-   texts (`BR_REPLIES`, line ~3057, used at ~3164) as a plain paragraph, so it has none of the main chat's reply rows (tool cards,
-   thinking, Views, plan, questions). The owner wants a branch to behave and look the same as a chat: same reply engine and rows,
-   no shortcuts or differences. Check `demo.js` and the same code in v0.
 6. **Better drop preview and fade animations.** Owner: the preview of where a dragged window or View will drop, and its fade
    in/out, need better animation. Exact look not given; ask the owner (or show two options) before building. Covers windows,
    branches and View cards.
