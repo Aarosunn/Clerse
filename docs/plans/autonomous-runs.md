@@ -39,7 +39,7 @@ Runners never read credential files. Builders run in bypass mode with the runner
 - `dev/scripts/e2e-fake.sh`: at a part's end and in every batch that changes a flow it drives; that batch updates it.
 - Never weaken, skip or delete a test, lint or assertion. A test of behaviour the design changed is rewritten.
 - Failing batch: up to 3 root-cause attempts (third at high effort or Opus), then `git revert` it (never reset),
-  log it in the state file and `docs/status/HUMAN.md`, mark dependents blocked, move on.
+  log it in the state file and `docs/status/UNSETTLED.md`, mark dependents blocked, move on.
 
 ## Working rules (copy into every builder brief)
 From a session where 15 minutes of edits took 3 hours because of test overhead.

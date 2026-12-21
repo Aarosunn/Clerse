@@ -26,7 +26,7 @@ which tools exist, every approval still goes through the permission bridge; it n
 - A btw's `TaskUpdate` becomes a tick overlay on the main chat's plan and a short note on the chat's next turn (the
   removed `plan_ticks` / `PLAN_HINT` logic, rewritten for the new tool shape).
 - Fixtures first: `dev/fixtures/claude/plan.ndjson` is re-recorded with the list; whether `TaskUpdate` runs under the
-  btw's `--permission-prompts none` is recorded too (if it is denied, the btw tick is dropped and logged in HUMAN.md).
+  btw's `--permission-prompts none` is recorded too (if it is denied, the btw tick is dropped and logged).
 
 ## Costs and risks
 - A tool the CLI adds later is unavailable until the constant is updated; the init log line is how we notice.
@@ -62,4 +62,4 @@ which tools exist, every approval still goes through the permission bridge; it n
   up when the tool finishes), not at the node the btw was asked at: the CLI list is per chat, so that is what the
   Plan card at the tip must show, and the note is taken by the next turn from the tip. Only the status of a btw's
   `TaskUpdate` is applied; creates, deletes and renames are logged, not mirrored (the CLI already ran them; risk in
-  `docs/status/HUMAN.md`).
+  `docs/status/UNSETTLED.md`).

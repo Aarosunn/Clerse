@@ -55,4 +55,4 @@ Branches made before these marks existed (before 123fb26) are marked by migratio
 ## Costs and risks
 - `Auto` and `Bypass` delegate tool approval (partially or completely) to Claude Code's CLI when the user explicitly selects them for a window; C23u will pair Bypass with an unmistakable approvals-off cue in the window chrome.
 - Changing a window's mode evicts its parked process, so the next turn pays a spawn + `--resume-session-at` (same cost as changing model or effort, ADR 0009).
-- In `Plan` mode, the CLI may still write to `~/.claude/plans/` without raising `can_use_tool` (unchanged from ADR 0006, open question in `docs/status/HUMAN.md`).
+- In `Plan` mode, the CLI may still write to `~/.claude/plans/` without raising `can_use_tool` (unchanged from ADR 0006, open question in `docs/status/UNSETTLED.md`).

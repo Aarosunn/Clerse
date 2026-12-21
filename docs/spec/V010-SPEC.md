@@ -2,7 +2,7 @@
 
 The final rule for every v0.1.0 feature. Build from THIS file, not from the old v0 review log (deleted 2026-12-20; that log had
 corrections layered on top of each other; where they disagree, this file wins). If something here is unclear, take the
-reversible default, log it in `docs/status/HUMAN.md`, and continue.
+reversible default, log it in `docs/status/UNSETTLED.md`, and continue.
 
 v0.1.0 = first usable version: the whole v0 preview below, in the GPUI app, on real daemon data. Messy is fine;
 the owner starts testing it. Roadmap after: v0.2.0 bug fixes, v0.3.0 branches, v0.5.0 subagents (messaging agents directly).

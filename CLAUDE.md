@@ -1,6 +1,6 @@
 # Clerse — agent rules
 
-Clerse is a keyboard-driven canvas for Claude Code: a local Rust daemon owns a branchable conversation DAG in SQLite and drives the official `claude -p` CLI; a GPUI client draws it. Spec: `docs/spec/SPEC.md` (read only the section a task needs). Active v0.1.0 spec: `docs/spec/V010-SPEC.md` (its "2026-12-07 tour decisions" section wins). Contract: `docs/spec/PROTOCOL.md`. Decisions/deviations: `docs/decisions/`. Blocked-on-human list: `docs/status/HUMAN.md`. Replaced specs and finished plans were deleted on 2026-12-20; they are in git history (tag `pre-cleanup-2026-12-20`, under `docs/archive/`).
+Clerse is a keyboard-driven canvas for Claude Code: a local Rust daemon owns a branchable conversation DAG in SQLite and drives the official `claude -p` CLI; a GPUI client draws it. Spec: `docs/spec/SPEC.md` (read only the section a task needs). Active v0.1.0 spec: `docs/spec/V010-SPEC.md` (its "2026-12-07 tour decisions" section wins). Contract: `docs/spec/PROTOCOL.md`. Decisions/deviations: `docs/decisions/`. Blocked-on-human list: `docs/status/UNSETTLED.md`. Replaced specs and finished plans were deleted on 2026-12-20; they are in git history (tag `pre-cleanup-2026-12-20`, under `docs/archive/`).
 
 ## Layout
 - `docs/artifact/` — the published HTML prototype "Clerse Artifact" (every screen); the design source the Rust app is ported from. `before.html`, `before-menu.css`, `before-menu.js` are a frozen snapshot: never edit.

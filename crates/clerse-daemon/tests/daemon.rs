@@ -3428,7 +3428,7 @@ async fn an_aside_answers_while_a_turn_waits_on_a_permission() {
             .any(|e| matches!(e, Event::ControlRequest(r) if r.request_id != req.request_id))
     );
     // The argv: no bridge (anything that would prompt is refused), a fresh session (the turn has
-    // none yet). Tools that need no approval still run (ADR 0007; Task tools, HUMAN.md).
+    // none yet). Tools that need no approval still run (ADR 0007; Task tools).
     let argv = env.argv(1);
     assert!(argv.contains("--permission-prompts none"), "{argv}");
     // ADR 0007 amendment: the btw's transcript is kept, so `aside.branch` can resume it.

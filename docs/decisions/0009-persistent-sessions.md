@@ -49,7 +49,7 @@ several nodes. No SPEC §4 decision changes.
   sent. A parked process that prints any of `assistant`, `result`, `control_request`, `system:init` or
   `system:task_notification` is killed at once (logged), so the next send spawns with `--resume-session-at`. Background
   shells therefore die with their process (when it is killed, evicted, idles out or the daemon stops); owner decision
-  in `docs/status/HUMAN.md`.
+  in `docs/status/UNSETTLED.md`.
 - Lowering `max_live_processes` kills the extra idle processes at once (`Pool::trim`, review-7 #4).
 
 ## Costs and risks

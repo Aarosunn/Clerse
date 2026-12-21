@@ -378,7 +378,7 @@ pub const HOLD_TICKS: u8 = 5;
 /// A Waiting answer (y / a / n / N) held for its undo window. A sent `permission.respond`
 /// cannot be taken back (the daemon has no undo for it), so the Hub keeps the answer for
 /// [`HOLD_TICKS`] seconds: `u` drops it, [`due`] sends it (sooner when the request's own
-/// deadline is near). Lead default, logged in docs/status/HUMAN.md.
+/// deadline is near). Lead default, open in docs/status/UNSETTLED.md.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Held {
     pub request: PermissionRequest,
