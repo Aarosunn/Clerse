@@ -6,8 +6,10 @@
 # Files (.runs/run3/): session-id (written by the orchestrator), heartbeat (touched by the
 # orchestrator on every step), session-pct (this script: the 5-hour window's percent used), near-limit
 # (present at 90% or more: the orchestrator then stops using its own subagents), watchdog.log.
-# It resumes only when: the state file is not DONE, the heartbeat is over 15 minutes old, no builder or
-# registered job is alive (logs/*.pid), and the session's window is under 97%. One resume at a time (flock).
+# The run creates its state file (docs/status/overnight-run-state.md) at its start; with no such file this script
+# does nothing. It resumes only when: the state file exists and is not DONE, the heartbeat is over 15 minutes old,
+# no builder or registered job is alive (logs/*.pid), and the session's window is under 97%. One resume at a time
+# (flock).
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 dir=$root/.runs/run3 logs=$root/.runs/logs
@@ -16,6 +18,11 @@ mkdir -p "$dir"
 exec 9>"$dir/watchdog.lock"; flock -n 9 || exit 0
 say() { echo "$(date '+%F %T') $*" >> "$dir/watchdog.log"; }
 cd "$root" || exit 1
+if [ ! -f "$state" ]; then
+  say "no state file: a run creates $state at its start; not resuming"
+  echo "run-watchdog: no state file $state (a run creates it at its start); not resuming" >&2
+  exit 0
+fi
 grep -q '^status: DONE' "$state" 2>/dev/null && exit 0
 [ -s "$dir/session-id" ] || { say "no session-id yet"; exit 0; }
 

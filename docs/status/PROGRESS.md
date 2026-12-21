@@ -12,7 +12,7 @@ same tag (`docs/plans/port-run.md`, `port-run-2.md`, `ux-run.md`, `overnight-run
 - Overnight run 3 and the owner fix round after it are closed: `main` 03a0407, full suite green (1759 tests, doc
   tests, `dev/scripts/e2e-fake.sh`). The Rust app is ported to `docs/artifact/ux.html` row by row (`docs/plans/parity.md`).
 - Next step: the owner's hand test on a real display (`docs/status/hand-test.md`), the 12 decisions in
-  `docs/status/overnight-run-report.md`, the app-only text lists (`docs/status/app-only-text.md`, `-hub.md`).
+  `docs/status/HUMAN.md` (first section), the app-only text lists (`docs/status/app-only-text.md`, `-hub.md`).
 - Older open owner items: `docs/status/HUMAN.md`.
 - Local commits after `origin/main` (c24043b) are not pushed.
 - Paths under `target/run-notes/` in older records are in the backup `~/Backups/clerse/run-notes-2026-12-07.tar.zst`;

@@ -10,7 +10,9 @@ Then nothing waits for review. Architecture guardrails and Hard rules in `CLAUDE
 ## What a run plan needs
 - Goal, owner decisions, and sources in order (which wins when they disagree).
 - One state file in `docs/status/`: batch table (status, depends on, commits, notes) plus "Calls made". Update it
-  after every merge, phase change and decision. It must be enough to continue cold.
+  after every merge, phase change and decision. It must be enough to continue cold. The run creates it at its start
+  (`docs/status/overnight-run-state.md` is the path `dev/scripts/run-watchdog.sh` reads; with no file the watchdog
+  does nothing) and ends it with a `status: DONE` line, which stops the watchdog.
 - Checks (below), lanes if any, deliverables for the owner (one-page report, pictures first).
 - A work list of rows, not prose: `docs/plans/parity.md` is the model (one behaviour per row, source, status, proof).
 
@@ -96,3 +98,12 @@ update the state file, touch the heartbeat, end the turn. The watchdog calls you
 - After each builder ends, read its log and cut redundant checking from the next brief.
 - When an account hits its limit, move its next batch to another account; do not idle a lane.
 - Port from a row list, not from the whole design page: builders get rows.
+- The release profile is fat LTO + 1 codegen unit: a measuring rebuild costs 10-35 min. Optimise lanes measure with
+  `CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_INCREMENTAL=true`
+  (1-2 min); only the final table uses the true profile. Perf readings taken while lanes compile are noisy.
+- The merge gate skips the build when a merge has no crate change (a docs merge once cost a 30-minute cold build).
+- agy Neon at `-high` drains its 5-hour window about 4x faster than `-medium`: medium for builders, high for one short
+  read-only review at a time. In the one trial Neon was slower than Helium (22 vs 6 min) but more complete.
+- One protocol record has one writer lane; merges are merge commits per batch (no squash), so lanes can take `main`
+  without rebasing.
+- The orchestrator reads stats and tails only, never full diffs, to save its own 5-hour window.
