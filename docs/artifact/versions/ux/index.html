@@ -2488,7 +2488,7 @@
   // Mock-up: tool rows, played by trigger phrases. A message containing "demo read", "demo run",
   // "demo fail", "demo ask" or "demo turn" plays a scripted turn: short sentences with tool rows
   // between them. Reads and searches run live, then fold into one summary line; a command gets its own
-  // row with a timer; a failed command opens its last lines by itself; a command that needs permission
+  // row with a timer; a failed command shows a red cross (a click opens its output); a command that needs permission
   // waits under a card (y allow, a always, n deny; the mode tag shows R). Click or Enter on the summary
   // opens its rows; on a row, a side window with the file's lines or the command's output.
   const SPIN = '<span class="tspin" aria-label="running"></span>';
@@ -4187,8 +4187,8 @@
     } else tm.textContent = `${c.meta} \u00b7 ${c.secs.toFixed(1)}s`;
     el._items = [{ kind: "$", arg: c.cmd, meta: `${c.meta} \u00b7 ${c.secs.toFixed(1)}s`, lines: always ? c.out.concat(["", "(Bash is now always allowed)"]) : c.out, mark: t => !c.ok && /FAILED|panicked|expected/.test(t) ? "bad" : "" }];
     if (c.ok) { st.className = "tst ok"; st.textContent = "\u2713"; finishTool(el, row, "$ " + c.cmd); return "ok"; }
-    st.className = "tst bad"; st.textContent = "\u2717"; el.classList.add("failed");   // a failure opens its output in the floating window by itself
-    finishTool(el, row, "$ " + c.cmd); if (!W.ag) { closePanel(true); openFloat(el, 0); }
+    st.className = "tst bad"; st.textContent = "\u2717"; el.classList.add("failed");   // its red cross says it; a click opens the output (Views open only when you click, owner 2026-12-21)
+    finishTool(el, row, "$ " + c.cmd);
     return "fail";
   };
   docOn("keydown", ev => {
@@ -4785,7 +4785,7 @@
      their rects (chat box, vwPut, branch pos + size), so the rest of the page keeps working. Left tile = the chat. Right column = the Views panel (one frame
      with the open Views tiled inside) and the open branches, stacked. Drag the gutters for the ratios, the section's right/bottom edge for its size.
      Not done yet: tabs below a minimum size, a new window splitting the focused tile, dragging a window into another section, sections without a chat. */
-  const TG = 14, TPAD = 14, THEAD = 12, T_CTAB = 26, T_CHAT_MIN = 390, T_COL_MIN = 340, T_TILE_MIN = 200, T_BR_MIN = 440, T_PHEAD = 28, FOLD_P = T_CTAB + 22, SFOLD_H = 56;
+  const TG = 14, TPAD = 14, THEAD = 12, T_CTAB = 26, T_CHAT_MIN = 390, T_COL_MIN = 340, T_TILE_MIN = 200, T_BR_MIN = 440, T_PHEAD = 28, FOLD_P = T_CTAB + 22;
   /* a minimised card leaves the Views window (no stub, owner 2026-12-18): the Views list in the left radial still lists it and brings it back */
   let vopen = false;   /* Add > View asked for a Views window while there is no card to put in it: the window shows empty until its first card */
   const tMinViews = () => vws.filter(v => !v.branch && !v.hid && v.min && !v.loose);
@@ -4803,7 +4803,6 @@
   let gutH = [];
   const SVGNS = "http://www.w3.org/2000/svg", spath = document.createElementNS(SVGNS, "svg"), spp = document.createElementNS(SVGNS, "path");
   spath.setAttribute("class", "spath"); spath.appendChild(spp); sec.append(spath, vpanel, gutV, ...edges);
-  const smin = document.createElement("button"); smin.type = "button"; smin.className = "smin"; smin.title = "Fold the section to its tab"; smin.setAttribute("aria-label", "Fold the section to its tab"); smin.innerHTML = '<svg viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 6.5h9"/></svg>'; sec.appendChild(smin);
   const STAB = 32, SRAD = 22;
   const drawSect = S => {   /* the section's outline and its folder-tab as ONE line (no filled tab): out of the top-left corner, tail sloping into the top edge, like a chat's tab */
     const t = sec.firstChild, W = Math.round(S.w), H = Math.round(S.h), TW = Math.round(t.offsetWidth + 20 + 56), key = W + "," + H + "," + TW; if (key === sec._pk) return; sec._pk = key;
@@ -4849,7 +4848,7 @@
     B.bs.forEach((r, b) => { if (!b.ag && !branches.includes(b)) return; const q = L(A.bs.get(b) || r, r); if (b.ag) { b.pos = q; agPut(b); return; } b.pos = { x: q.x, y: q.y }; b.el.style.width = q.w + "px"; b.el.style.height = q.h + "px"; });
     let P = null; if (B.panel) { const a = A.panel || B.panel, b = B.panel; P = { x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e, w: a.w + (b.w - a.w) * e, h: a.h + (b.h - a.h) * e }; Object.assign(vpanel.style, { left: P.x + "px", top: P.y + "px", width: P.w + "px", height: P.h + "px" }); }
     Object.assign(box, L(A.box, B.box)); place(); glClip(S.disp, P); C.fitSection(); };
-  const glStop = () => { if (!gl) return; const g = gl, S = C.sect; gl = null; cancelAnimationFrame(g.raf); glClip(null); S.disp = null; if (g.done) g.done(); if (!S.sfold) tileNow(); C.fitSection(); };
+  const glStop = () => { if (!gl) return; const g = gl, S = C.sect; gl = null; cancelAnimationFrame(g.raf); glClip(null); S.disp = null; if (g.done) g.done(); tileNow(); C.fitSection(); };
   const glideTo = (change, done, now, from) => {   /* change(): put the model in its end state; done(): what must wait for the end (hiding what folded away); from: start rects of Views that come in from outside */
     glStop(); const S = C.sect; if (!S || !S.rel || now || reduced || box.before || win.classList.contains("min")) { change(); if (done) done(); return; }
     const A = snapL(); if (from) from.forEach((r, v) => A.vs.set(v, r)); const at = [dMsgs, ...branches.map(b => b.el.querySelector(".bw-msgs"))].filter(Boolean).map(m => [m, m.scrollTop]); change(); const B = snapL();
@@ -4914,14 +4913,14 @@
     const out = new Map(), gs = []; if (S.vtree) tLay(S.vtree, q.x, q.y, q.w, q.h, VM, out, gs); return { out, gs }; };
   C.tileSection = () => { glStop(); tileNow(); };   /* direct: gutter and edge drags, Tidy, the first layout */
   const tileNow = () => {
-    if (box.before || win.classList.contains("min") || (C.sect && C.sect.sfold)) return;
+    if (box.before || win.classList.contains("min")) return;
     const vs = tOpenViews(), ms = tMinViews(), bs = tOpenBranches(), tiles = vs.length || vopen ? ["panel"] : [], as = tOpenAgents(), head = THEAD;   /* tiles right of the main chat: each open branch, and ONE Views window */
     let S = C.sect;
     if (!S) { const cw0 = tiles.length ? Math.round((box.w + TG + 620) * 0.52) : box.w;   /* the chat's width beside a Views window about as wide: the Views are not squeezed */
       S = C.sect = { x: box.x - TPAD, y: box.y - head, w: cw0 + 2 * TPAD, h: Math.max(box.h + head + TPAD, (tiles.length ? 300 : 0) + head + TPAD), fx: 1, cwpx: cw0, col: TL("chat"), tree: null, vtree: null, mem: new Map(), wt: new Map() };   /* fx: the left column's share of the width; cwpx: its width as last drawn */
       S.def = { cw: cw0, pw: box.w + 620 - cw0, h: S.h };   /* what a double-click on a gutter or edge puts back: these widths, every tile in the row */
       const sv = tiles.length ? sectLoad() : null;   /* a saved layout from before the reload */
-      if (sv && sv.h > 0) { S.h = sv.h; S.vfold = !!sv.vfold; S.vname = typeof sv.vname === "string" ? sv.vname.slice(0, 80) : ""; if (sv.v === 2 && sv.w > 0 && sv.fx > 0 && sv.fx <= 1) { S.saved = { w: sv.w, fx: sv.fx, tree: sv.tree, col: sv.col }; S.savedV = sv.vtree || null; } if (sv.sfold) queueMicrotask(() => foldSect(true, true)); } }
+      if (sv && sv.h > 0) { S.h = sv.h; S.vfold = !!sv.vfold; S.vname = typeof sv.vname === "string" ? sv.vname.slice(0, 80) : ""; if (sv.v === 2 && sv.w > 0 && sv.fx > 0 && sv.fx <= 1) { S.saved = { w: sv.w, fx: sv.fx, tree: sv.tree, col: sv.col }; S.savedV = sv.vtree || null; } } }
     S.head = head; S.sig = tSig(); S.keys = tiles; S.hs = [];
     const keys = [...bs, ...tiles]; let refit = false;
     if (S.saved && keys.length) {   /* the saved splits come back once their tiles exist (branches open a moment after the chat) */
@@ -4970,8 +4969,8 @@
   /* Undo (u) and redo (Ctrl+R) for what the section adds: folds, minimise, gutter and edge drags, card drags, section moves, renames. Each step is two closures on the shared UNDO stack. */
   const undoStep = (title, back, again) => UNDO.push(title, () => { if (!chatsHere().includes(C) || !C.sect) return false; return back(); }, () => { if (!chatsHere().includes(C) || !C.sect) return false; return again(); });
   const layoutSnap = () => { const S = C.sect; S.saved = S.savedV = null;   /* the user is arranging by hand now: a layout still waiting from the last reload no longer applies */
-    return { w: S.w, h: S.sfold ? S.h0 || S.h : S.h, fx: S.fx, col: tCopy(S.col), tree: tCopy(S.tree), vtree: tCopy(S.vtree), sig: tSigOf(S.col) + "|" + tSigOf(S.tree) + "|" + tSigOf(S.vtree) }; };
-  const layoutPut = L => { const S = C.sect; if (S.sfold) return false; glideTo(() => { S.w = L.w; S.h = L.h; S.fx = L.fx; S.cwpx = Math.round((L.w - 2 * TPAD) * L.fx); S.col = tCopy(L.col); S.tree = tCopy(L.tree); S.vtree = tCopy(L.vtree); tileNow(); });   /* tileNow drops tiles that are gone and adds new ones */ needRelax = true; sectSave(); };
+    return { w: S.w, h: S.h, fx: S.fx, col: tCopy(S.col), tree: tCopy(S.tree), vtree: tCopy(S.vtree), sig: tSigOf(S.col) + "|" + tSigOf(S.tree) + "|" + tSigOf(S.vtree) }; };
+  const layoutPut = L => { const S = C.sect; glideTo(() => { S.w = L.w; S.h = L.h; S.fx = L.fx; S.cwpx = Math.round((L.w - 2 * TPAD) * L.fx); S.col = tCopy(L.col); S.tree = tCopy(L.tree); S.vtree = tCopy(L.vtree); tileNow(); });   /* tileNow drops tiles that are gone and adds new ones */ needRelax = true; sectSave(); };
   const layoutSame = (a, b) => a.w === b.w && a.h === b.h && a.fx === b.fx && a.sig === b.sig;
   const layoutDefault = () => { const S = C.sect; S.col = TL("chat"); S.tree = S.vtree = null; S.mem = new Map(); S.cwpx = S.def.cw; S.w = S.def.cw + 2 * TPAD; S.fx = 1; S.h = S.def.h; tileNow(); };   /* every tile back in the row at its first size */
   const foldViews = (on, quiet) => { const S = C.sect; if (!S || !!S.vfold === on) return; if (win.classList.contains("min")) win.classList.remove("min"); glideTo(() => { S.vfold = on; tileNow(); }); sectSave(); if (!quiet) say(S.vfold ? "Views window folded to its tab: the dash unfolds it" : "Views window unfolded"); };
@@ -4986,23 +4985,13 @@
   docOn("pointerdown", ev => { if (!vpmenu.hidden && !(ev.target.closest && ev.target.closest(".vp-menu, .vpadd"))) vpMenuOpen(false); });
   vpmenu.addEventListener("click", ev => { const b = ev.target.closest("button"); if (!b) return; vpMenuOpen(false); const k = b.dataset.a; if (C.sect && C.sect.vfold) foldViews(false, true); revealAll();
     if (k === "note") { vwMake(); vwNewNote(); } else vwAdd({ kind: "empty", want: k, name: k, title: `empty ${k} ${++blankSeq}` }); });   /* image and file start empty: drop one in, or Choose */
-  smin.addEventListener("pointerdown", ev => ev.stopPropagation());
-  smin.addEventListener("click", () => { const S = C.sect; if (!S) return; const on = !S.sfold; foldSect(on); undoStep(on ? "fold the section" : "unfold the section", () => { foldSect(!on); }, () => { foldSect(on); }); });
-  const foldSect = (on, quiet) => {   /* fold the whole section to its tab: the chat, the Views window and the branches hide, the frame shrinks to a strip */
-    const S = C.sect; if (!S) return; on = on ?? !S.sfold; if (on === !!S.sfold) return;
-    const cls = () => { sec.classList.toggle("sfolded", !!S.sfold); [win, ...branches.map(b => b.el), ...agW.map(w => w.el), ...vws.map(v => v.el)].forEach(e => e.classList.toggle("sfold", !!S.sfold)); };
-    if (on) closeLib();   /* no edge left for it to join */
-    if (on) glideTo(() => { S.sfold = true; S.h0 = S.h; S.h = SFOLD_H; }, cls, quiet);   /* the frame closes over the tiles, then they hide */
-    else glideTo(() => { S.sfold = false; S.h = S.h0 || S.h; cls(); tileNow(); }, null, quiet);
-    const t = S.sfold ? "Unfold the section" : "Fold the section to its tab"; smin.title = t; smin.setAttribute("aria-label", t);
-    C.fitSection(); needRelax = true; if (quiet) return; sectSave(); say(S.sfold ? "Section folded to its tab: the dash unfolds it" : "Section unfolded"); };
-  /* The section's layout survives a reload: size, gutter ratios and both fold states, per workspace and chat slot, in localStorage (a double-click on a gutter or edge puts the default back). */
+  /* The section's layout survives a reload: size, gutter ratios and the Views window's fold, per workspace and chat slot, in localStorage (a double-click on a gutter or edge puts the default back). */
   const SKEY = "ux-clerse-sect", sectKey = () => ((document.querySelector(".clf") || {}).dataset?.ws || "filled") + ":" + chats.indexOf(C);
   const sectLoad = () => { try { return (JSON.parse(localStorage.getItem(SKEY)) || {})[sectKey()] || null; } catch (e) { return null; } };
   const sectSave = () => { const S = C.sect; if (!S || !S.keys || !S.keys.length) return;
     let L = S; const gone = [...tLeaves(S.col), ...tLeaves(S.tree)].map(l => l.k).filter(k => k.ag); if (gone.length) {   /* without the agent windows, at the width the section has when they are closed */
       L = { col: tCopy(S.col), tree: tCopy(S.tree) }; gone.forEach(w => { L.col = tRemove(L.col, w); L.tree = tRemove(L.tree, w); }); const iw = S.cwpx + (L.tree ? TG + tFixW(L.tree, TG) : 0); L.w = iw + 2 * TPAD; L.fx = S.cwpx / iw; }
-    try { const all = JSON.parse(localStorage.getItem(SKEY)) || {}; all[sectKey()] = { v: 2, w: L.w, h: S.sfold ? S.h0 || S.h : S.h, fx: L.fx, col: tSave(L.col, tId), tree: tSave(L.tree, tId), vtree: tSave(S.vtree, tId), vfold: !!S.vfold, sfold: !!S.sfold, vname: S.vname || "" }; localStorage.setItem(SKEY, JSON.stringify(all)); } catch (e) {} };
+    try { const all = JSON.parse(localStorage.getItem(SKEY)) || {}; all[sectKey()] = { v: 2, w: L.w, h: S.h, fx: L.fx, col: tSave(L.col, tId), tree: tSave(L.tree, tId), vtree: tSave(S.vtree, tId), vfold: !!S.vfold, vname: S.vname || "" }; localStorage.setItem(SKEY, JSON.stringify(all)); } catch (e) {} };
   /* ---- Dragging a window of the section (owner 2026-12-21), one way for all: branches, agents' windows, the Views window, View cards.
      Nothing else moves while you drag. ONE outlined box shows the place the window takes if you let go now: it starts at the window's own place, glides from place to place, and goes back home over nothing.
      The window shrinks round the pointer, so it does not hide the box; on a drop it glides into the box, and only then the box fades. Esc, a cancelled pointer or a page that loses focus: back home.
@@ -5072,8 +5061,8 @@
       undoStep(`move View ${vwName(v)}`, () => go(L0), () => go(L1)); say(`View ${vwName(v)} moved (u undoes)`); } });
     const floats = (pt, grab) => ({ x: pt.x - grab.x, y: pt.y - grab.y, w: v.loose ? r0.w : Math.max(r0.w, 420), h: v.loose ? r0.h : Math.max(r0.h, 300) });   /* a floating View has a comfortable size */
     winDrag(ev, { el: v.el, els: [v.el], start: () => { vw = v; },
-      home: () => { const S = C.sect; return !has() ? null : v.loose ? vwRect(v) : S && !S.sfold && S.rel.panel && !S.vfold && tFind(S.vtree, v) ? cardAt(S.vtree, v) : null; },
-      find: (p, grab) => { const S = C.sect, afloat = () => free(() => floats(p, grab)); if (!S || S.sfold) return afloat();
+      home: () => { const S = C.sect; return !has() ? null : v.loose ? vwRect(v) : S && S.rel.panel && !S.vfold && tFind(S.vtree, v) ? cardAt(S.vtree, v) : null; },
+      find: (p, grab) => { const S = C.sect, afloat = () => free(() => floats(p, grab)); if (!S) return afloat();
         const inSec = inBox(S, p), none = vpanel.hidden, W = none ? null : tileAt(S, "panel"), over = none ? inSec && v.loose : inBox(W, p);
         if (!over) return inSec && !v.loose ? null : afloat();   /* a tiled card over the rest of its section: nothing to land on */
         const others = tOpenViews().filter(q => q !== v);
@@ -5219,7 +5208,7 @@
     if (!hb && !hp) return; const o = hb ? [...branches, ...agW].find(b => b.el.contains(ev.target)) : "panel"; if (!o || !C.sect || !(tFind(C.sect.tree, o) || tFind(C.sect.col, o))) return; if (hb) ev.stopPropagation();
     const el = hb ? o.el : vpanel, sig = t => tSigOf(t.col) + "|" + tSigOf(t.tree);
     winDrag(ev, { el, els: hb ? [el] : [vpanel, ...tOpenViews().map(v => v.el)], dy: hb ? 0 : T_CTAB,   /* the Views window takes its cards along; its own box starts under its tab */
-      home: () => C.sect && !C.sect.sfold ? tileAt(C.sect, o) : null,
+      home: () => C.sect ? tileAt(C.sect, o) : null,
       find: p => { const S = C.sect, hit = dropSide([...layTiles(S).R].filter(([k]) => k !== o), p.x, p.y), sim = hit && tPlace(S, o, hit.k, hit.side); if (!sim || sig(sim) === sig(S)) return null;
         return { key: sig(sim), r: () => tileAt(sim, o), drop: () => { const L0 = layoutSnap(); glideTo(() => { Object.assign(C.sect, sim); tileNow(); }); needRelax = true; sectSave(); const L1 = layoutSnap();
           undoStep("move a tile", () => layoutPut(L0), () => layoutPut(L1)); say(`${!hb ? "Views window" : o.ag ? o.a.name : brLabel(o)} moved (u undoes)`); } }; } });
@@ -5248,7 +5237,7 @@
   sec.addEventListener("pointerdown", ev => { const g = ev.target.closest && ev.target.closest(".sgut.st"); if (!g || !C.sect) return; const sp = C.sect.splits[+g.dataset.i]; if (!sp) return;   /* a split's gutter: drag = that split's share */
     const n = sp.n, hz = n.dir === "h", a0 = hz ? n.a.w : n.a.h, tot = (hz ? n.w : n.h) - sp.g, ma = hz ? tMinW(n.a, sp.M) : tMinH(n.a, sp.M), mb = hz ? tMinW(n.b, sp.M) : tMinH(n.b, sp.M);
     gdrag(ev, (dx, dy) => { n.r = clampN(a0 + (hz ? dx : dy), ma, Math.max(ma, tot - mb)) / tot; C.tileSection(); }); });
-  sec.addEventListener("dblclick", ev => { const S = C.sect; if (!S || !S.def || S.sfold || !document.elementsFromPoint(ev.clientX, ev.clientY).some(e => sec.contains(e) && e.matches(".sgut, .shd"))) return;   /* like a window's resize handle: double-click = the default layout. Hit-test the point: a gutter drag captures the pointer on the section, so the target is not the gutter */
+  sec.addEventListener("dblclick", ev => { const S = C.sect; if (!S || !S.def || !document.elementsFromPoint(ev.clientX, ev.clientY).some(e => sec.contains(e) && e.matches(".sgut, .shd"))) return;   /* like a window's resize handle: double-click = the default layout. Hit-test the point: a gutter drag captures the pointer on the section, so the target is not the gutter */
     const L0 = layoutSnap(); glideTo(layoutDefault); const L1 = layoutSnap(); if (layoutSame(L0, L1)) return; needRelax = true; sectSave();
     undoStep("default section layout", () => layoutPut(L0), () => layoutPut(L1)); say("section back to its default size and ratios (u undoes)"); });
   const rects0 = C.rects, bbox0 = C.bbox, nudge0 = C.nudge, fit0 = C.fitSection;
@@ -5257,7 +5246,7 @@
   C.nudge = () => C.sect ? false : nudge0();   /* the tiles never overlap, so no branch nudging inside a section */
   C.fitSection = () => {
     const S = C.sect; if (!S) return fit0();
-    if (!box.before && !win.classList.contains("min") && !S.sfold && tSig() !== S.sig) { if (S.rel) glideTo(tileNow); else tileNow(); }   /* a window opened, closed, folded or came back: tile again, gliding */
+    if (!box.before && !win.classList.contains("min") && tSig() !== S.sig) { if (S.rel) glideTo(tileNow); else tileNow(); }   /* a window opened, closed, folded or came back: tile again, gliding */
     const F = S.disp || S;   /* mid-glide the frame is drawn at its tweened size */
     const k = [F.x, F.y, F.w, F.h].join(); if (k !== sec._k) { sec._k = k; needRelax = true; Object.assign(sec.style, { left: F.x + "px", top: F.y + "px", width: F.w + "px", height: F.h + "px" }); }
     sec.classList.add("spd"); sec.classList.toggle("csel", C === cur && play.dataset.sel !== "branch");   /* the chat that owns the Views is the selected one: its header lights up like the Chat tab */
@@ -5273,7 +5262,7 @@
   let blankSeq = 0;
   C.addView = k => {   /* the Add menu: a free View at the screen centre, not linked (owner 2026-12-07: from a chat = linked, from the menu = free) */
     if (k === "view") {   /* owner 2026-12-18: Add > View is a Views window inside this chat's section, empty until its + adds something. A section holds one: if it is there already, show it */
-      if (box.before) return; if (win.classList.contains("min")) win.classList.remove("min"); if (C.sect && C.sect.sfold) foldSect(false);
+      if (box.before) return; if (win.classList.contains("min")) win.classList.remove("min");
       if (tOpenViews().length) { if (C.sect && C.sect.vfold) foldViews(false, true); flashEl(vpanel, 900); say("this section already has its Views window: its + adds a note, image or file"); return; }
       vopen = true; if (C.sect) glideTo(tileNow); else C.tileSection(); say("Views window added to this section: its + adds a note, image or file"); return; }
     revealAll(); const r = play.getBoundingClientRect(), s = vwSize();
@@ -6132,8 +6121,6 @@
   .play .psection .vpanel .vpadd:hover, .play .psection .vpanel .vpadd[aria-expanded="true"] { background: #2B2A29; color: #ECEBE7; }
   .play .psection .vpanel.folded .vpadd { display: none; }
   .play .cpop.vp-menu { right: auto; bottom: auto; z-index: 70; }
-  .play .psection .smin { all: unset; box-sizing: border-box; position: absolute; top: -27px; right: 16px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: #A9A7A2; cursor: pointer; pointer-events: auto; z-index: 2; }
-  .play .psection .smin:hover { background: #2B2A29; color: #ECEBE7; } .play .psection .smin svg { width: 12px; height: 12px; }
   /* batch 2: branching is the action-row button only. The right-side hover ring (New branch / children) and the branch handle beside a reply are gone; the left ring (btw history, Views list) stays. */
   .play .rzone[data-side="r"], .play .radial[data-side="r"], .play .bhandle { display: none !important; }
   .play .bwin.insec > .bw-head { cursor: grab; }
@@ -6191,8 +6178,6 @@
   .play .vmark { position: absolute; z-index: 8; width: 3px; border-radius: 2px; background: var(--brick); box-shadow: 0 0 8px rgba(180, 71, 58, .6); pointer-events: none; } .play .vmark[hidden] { display: none; }
   .play .tview:is(.insec, .vcard) :is(.tf-head, .vhead) { cursor: grab; }
   .play .tview.pfold, .play .tview.insec.vmin { visibility: hidden !important; pointer-events: none !important; }   /* a minimised card is gone from the Views window; the Views list (left radial) brings it back */
-  .play .sfold { visibility: hidden !important; pointer-events: none !important; }
-  .play .psection.sfolded > :not(span):not(.spath):not(.smin) { display: none !important; }
   .pcrumb .tt { cursor: pointer; } .pcrumb .tt:hover { color: #fff; }
   .pcrumb .car { all: unset; cursor: pointer; display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; color: #78766F; border-radius: 6px; margin-left: -6px; flex: none; } .pcrumb .car:hover, .pcrumb .car[aria-expanded="true"] { color: #ECEBE7; background: #3D302B; } .pcrumb .car:focus-visible { outline: 2px solid var(--brick); }
   .pcrumb .car svg { width: 10px; height: 10px; transition: transform .15s; } .pcrumb .car[aria-expanded="true"] svg { transform: rotate(180deg); }
