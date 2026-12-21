@@ -2,7 +2,7 @@
    Checked against the repo on 2026-12-21.
 
    AREA:    id, row ("top" | "bottom": above or below the root), cols (columns of features: 1 or 2), name, text.
-            The order here is the order on the page; the areas with 2 columns stand at the ends, which keeps the opening view narrow.
+            The order here is the order on the page; the longest areas, with 2 columns, stand at the ends, which keeps the opening view narrow.
    FEATURE: id (unique), parent (an area, or the feature it extends), name, text (one or two plain sentences),
             in:   "both" (artifact and app) | "app" | "artifact" | null (planned, not made yet),
             ver:  the version it is planned for: "v0.2.0" ... "v1.0" | "later" (wanted, no version) | "idea" (nothing decided).
@@ -22,7 +22,7 @@ window.CLERSE_MAP = {
     { id: "release", row: "top", cols: 1, name: "Build and release", text: "How Clerse is tested and shared." },
     { id: "daemon", row: "top", cols: 2, name: "Daemon", text: "The part that runs behind the window." },
     { id: "canvas", row: "bottom", cols: 2, name: "Canvas", text: "The space your chats stand on." },
-    { id: "branches", row: "bottom", cols: 1, name: "Branches", text: "Try another way without losing the first." },
+    { id: "branches", row: "bottom", cols: 2, name: "Branches", text: "Try another way without losing the first." },
     { id: "views", row: "bottom", cols: 1, name: "Views", text: "Cards for files, changes and notes." },
     { id: "btw", row: "bottom", cols: 1, name: "btw", text: "Side questions, kept out of the chat." },
     { id: "look", row: "bottom", cols: 1, name: "Look and motion", text: "Colours, fonts, logo and movement." },

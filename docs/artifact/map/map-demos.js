@@ -181,6 +181,26 @@
       x.fit(K.C); await x.wait(600);
     } },
 
+    "br-fold": { title: "Fold a branch onto its message", async play(x) {
+      await x.D.prefillSimple(); await x.wait(900);
+      await x.click(x.$(".bwin.insec .bw-fold"), 1300);
+      const main = x.$("#win .cwin-msgs");
+      await x.click(() => main.querySelector(".batt .ba-x"), 1500);   /* the counter flips to the branch, shown in the chat itself */
+      await x.click(() => main.querySelector(".batt .ba-br"), 900);
+      x.fit(x.win.__chats.cur); await x.wait(600);
+    } },
+
+    "br-pull": { title: "Pull an earlier try out", async play(x) {
+      const K = await x.chat(false, 2);
+      const { button } = await x.hover(K);
+      await x.made(K, () => button("retry").click(), () => K.sayLine("One change is enough: clamp the value where the settings load, and let the timer read it from there."));
+      await x.wait(700);
+      await x.click(() => K.dMsgs.querySelector(".batt .ba-p"), 900);
+      const w = K.C.el.getBoundingClientRect(), count = K.dMsgs.querySelector(".batt .ba-n");
+      await x.dragBy(count, [{ x: w.right + 90, y: w.top + w.height * 0.4, hold: 600 }]);
+      x.fit(K.C); await x.wait(700);
+    } },
+
     "bt-ask": { title: "Ask a side question", async play(x) {
       const K = await x.chat(false, 2);
       await x.click(K.C.el.querySelector("#demo-plus"), 600);
@@ -208,6 +228,21 @@
       const note = [...x.doc.querySelectorAll(".tview textarea")].pop();
       await x.type(note, "Check the late answer case.");
       x.fit(K.C); await x.wait(600);
+    } },
+
+    "vw-window": { title: "A second Views window", async play(x) {
+      await x.D.prefillSimple(); await x.wait(400);
+      const C = x.win.__chats.cur;
+      C.dk("dockB(branches[0], true)"); await x.wait(500);   /* the sample's branch, folded away: it leaves room */
+      x.fit(C); await x.wait(700);
+      await x.click(x.$("#rl-new"), 500);
+      await x.click(x.$('.pb-menu [data-k="view"]'), 700);
+      x.fit(C); await x.wait(700);
+      const [first, second] = [...x.doc.querySelectorAll(".vpanel")].filter(w => w.offsetWidth);
+      const at = el => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
+      const note = [...x.doc.querySelectorAll(".tview.insec")].find(v => v.querySelector("textarea"));
+      await x.dragBy(note.querySelector(".tf-head, .vhead"), [at(first), { ...at(second), hold: 700 }]);
+      await x.wait(600);
     } },
 
     "ch-live": { title: "Watch the answer arrive", async play(x) {
@@ -304,6 +339,23 @@
       for (let i = 0; i < 3; i++) { x.key(x.win, "j"); await x.wait(450); }
       await x.click(x.$('.cm-sidebar [data-id="c:Desktop"]'), 1700);
       await x.click(x.$('.cm-sidebar [data-id="c:Clerse"]'), 800);
+    } },
+
+    "hub-waiting": { title: "Everything that waits for you", async play(x) {
+      const K = await x.chat(false, 2);
+      /* the chat asks what the first entry of the sample list says, and you are in another chat */
+      x.answer(K, async () => {
+        await K.sayLine("Next, clippy on the daemon.");
+        const said = await K.runCmd({ cmd: "cargo clippy -p clerse-daemon -- -D warnings", ask: true, secs: 1.4, ok: true, meta: "no warnings", out: ["    Finished `dev` profile target(s) in 1.32s"] });
+        await K.sayLine(said === "ok" ? "Clippy is clean." : "Then I'll leave clippy out.");
+      });
+      await x.until(() => x.$(".tperm"));
+      x.D.newChat(); x.doc.activeElement.blur(); await x.wait(700);
+      await x.click(x.$("#rl-inbox"), 1100);
+      const row = i => () => x.doc.querySelectorAll(".wt .wr")[i];
+      await x.click(() => row(2)().querySelector(".wr-l"), 1000);
+      await x.click(() => row(0)().querySelector(".wr-l"), 900);
+      await x.click(() => row(0)().querySelector('[data-k="Enter"]'), 1000);
     } },
 
     "perm-modes": { title: "Permission modes", async play(x) {
