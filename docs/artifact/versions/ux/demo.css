@@ -139,49 +139,6 @@
   display: none;
 }
 
-/* Tool rows and permission cards inside branch windows. */
-.play .bwin .trow {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 5px 0;
-  color: #A9A7A2;
-  font: 13px var(--mono);
-  min-width: 0;
-  white-space: nowrap;
-}
-.play .bwin .trow .ta {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.play .bwin .trow .tm {
-  margin-left: auto;
-  flex: none;
-  color: #78766F;
-}
-.play .bwin .tperm {
-  margin: 6px 0 2px;
-}
-.play .bwin .tperm code {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.play .bwin .tperm-keys button {
-  all: unset;
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 8px 3px 3px;
-  border-radius: 7px;
-  color: #B8ABA5;
-  font: 12.5px var(--win-ui, var(--ui));
-  cursor: pointer;
-}
-.play .bwin .tperm-keys button:hover {
-  background: rgba(0, 0, 0, .25);
-  color: #F1E3C8;
-}
-
 /* Step 9: visible test outcome (green check on winner, red marks on failures) and Keep action. */
 .dm-on .play .bwin .dm-res {
   display: flex;

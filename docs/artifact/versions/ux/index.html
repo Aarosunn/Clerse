@@ -72,41 +72,21 @@
   .play .bwin { position: absolute; width: 360px; transition: top .22s cubic-bezier(.2, .8, .3, 1); display: flex; flex-direction: column; font-family: var(--win-ui, var(--ui)); animation: bwIn .32s cubic-bezier(.2, .8, .3, 1) both; transform-origin: 0 30px; }
   @keyframes bwIn { from { opacity: 0; transform: translateX(-26px) scale(.96); } }
   .play .bwin .bw-head { display: flex; align-items: flex-end; justify-content: space-between; }
-  .play .bwin.bchat .ctab { height: 38px; font-size: 14.5px; font-weight: 700; padding: 0 58px 0 14px; gap: 8px; max-width: calc(100% - 40px); }
   .play .bwin .ctab-bg { position: absolute; inset: 0; width: 100%; height: 100%; }
   .play .bwin .ctab-bg path { fill: #3A3533; transition: fill .2s; }
   .play .bwin.sel .ctab-bg path { fill: var(--brick); }
   .play[data-sel="branch"] #win .ctab-bg path { fill: #3A3533; }
   .play #win .ctab-bg path { transition: fill .2s; }
-  .play .bwin .bw-x { all: unset; margin: 0 8px 8px 0; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: #78766F; cursor: pointer; font-size: 15px; }
-  .play .bwin .bw-x:hover { background: #2A2928; color: var(--text); }
   .play .bwin .bw-body { background: #201F1E; border: 2px solid var(--hairline); border-radius: 0 12px 12px 12px; box-shadow: 0 10px 28px rgba(0, 0, 0, .45); padding: 14px 14px 12px; display: flex; flex-direction: column; gap: 10px; }
   .play .bwin.sel .bw-body { border-color: #4A4744; }
-  .play .bwin .bw-msgs { display: flex; flex-direction: column; gap: 10px; max-height: 260px; overflow-y: auto; }
-  .play .bwin .bw-msgs:empty { display: none; }
-  .play .bwin .bb { align-self: flex-end; max-width: 86%; padding: 8px 13px; border-radius: 15px; background: #2B2A29; color: var(--text); font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; animation: bump .6s cubic-bezier(.22, .7, .3, 1) both; }
-  .play .bwin .bp { margin: 0; color: var(--text); font: var(--reply-size, 15px)/1.55 var(--reply-font, var(--ui)); animation: tfTab .3s both; }
-  .play .bwin:not(.cwin) .bw-comp { display: flex; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 12px; border-radius: 12px; background: #2A2928; }
-  .play .bwin:not(.cwin) .bw-comp textarea { all: unset; flex: 1 1 auto; min-width: 0; min-height: 22px; max-height: 90px; font: 14px/1.5 var(--win-ui, var(--ui)); color: var(--text); overflow-wrap: anywhere; white-space: pre-wrap; cursor: text; }
-  .play .bwin:not(.cwin) .bw-comp textarea::placeholder { color: #6F6C68; }
-  .play .bwin:not(.cwin) .bw-comp button { all: unset; flex: none; width: 28px; height: 28px; border-radius: 9px; background: #3A3836; color: #C9C7C2; display: grid; place-items: center; cursor: pointer; }
-  .play .bwin.sel:not(.cwin) .bw-comp button { background: var(--brick); color: var(--cream); }
+  .play .bwin .bb:not(.bubble) { align-self: self-end; width: fit-content; max-width: 82%; margin: 0 0 12px; padding: 10px 16px; border-radius: 18px; background: #2B2A29; color: var(--text); font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }   /* rows a demo script writes itself; a real turn uses the chat's own .bubble and .prose */
+  .play .bwin .bp:not(.prose) { margin: 0; max-width: none; color: #DAD9D5; font: var(--reply-size, 15px)/1.6 var(--reply-font, var(--ui)); }
   .play .bwin.cwin:not(.sel) button.csend { background: #3A3836; color: #C9C7C2; }   /* like the chat's send: gray unless this window is the focused one */
-  .play .bwin:not(.cwin) .bw-comp svg { width: 14px; height: 14px; }
-  .play .bwin .bw-tag { align-self: flex-start; display: inline-flex; align-items: center; gap: 5px; margin: -2px 0 -6px 2px; color: #8D8A85; font: 11.5px var(--mono); }
-  .play .bwin .bw-tag svg { width: 10px; height: 10px; }
-  @media (prefers-reduced-motion: reduce) { .play .bwin, .play .bwin .bb, .play .bwin .bp { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .play .bwin { animation: none; } }
 
   /* branches (owner 2026-12-05, "Branch = chat"): a branch is a chat with forked context, so it gets the chat's window: its size (homeSize, set in makeBwin), tab, frame and composer; no sage */
-  .play .bwin.bchat { width: 400px; }
   .play .bwin.dragging { transition: none; }
-  .play .bwin:not(.bchat) .bw-body { flex: 1; min-height: 0; padding: 0; gap: 0; overflow: hidden; }
-  .play .bwin:not(.bchat) .bw-msgs, .play .bwin:not(.bchat) .bw-msgs:empty { display: flex; flex: 1; min-height: 0; max-height: none; padding: 16px max(30px, calc((100% - 680px) / 2)) 30px; gap: 20px; }
-  .play .bwin:not(.bchat) .bb { padding: 10px 16px; border-radius: 18px; font-size: 15px; max-width: 82%; }
-  .play .bwin:not(.bchat) .bp { color: #DAD9D5; }
-  .play .bwin:not(.bchat) .bw-comp { position: relative; flex: none; margin: 0 16px 16px; padding: 17px 18px 14px; border-radius: 0 14px 14px 14px; background: var(--raised); }
-  .play .bwin:not(.bchat) .bw-comp > button { width: 34px; height: 34px; border-radius: 11px; }
-  .play .bwin:not(.bchat) .bw-top { padding: 10px 20px 0; margin: 0; }
+  .play .bwin .bw-body { flex: 1; min-height: 0; padding: 0; gap: 0; overflow: hidden; }
   .play .blinks path.blk { stroke: #8C4A3E; }
   .play .blinks path.blk.on { stroke: #B4473A; }
   /* fold: the tab on a thin strip, like a chat (FOLD_STRIP); .anim only while it glides */
@@ -137,26 +117,18 @@
   .play .bwin .ctab .bw-warn { flex: none; width: 18px; height: 18px; display: grid; place-items: center; padding: 0; border-radius: 50%; background: #E3A857; color: #3A2410; }
   .play .bwin .bw-warn[hidden] { display: none; }
   .play .bwin .bw-warn svg { width: 11px; height: 11px; }
-  .play .bwin:not(.cwin) .bw-ctl { display: flex; gap: 14px; padding: 0 12px 11px; color: #78766F; }   /* the chat's control row (.cwin-ctl) */
-  .play .bwin:not(.cwin) .bw-ctl button { all: unset; box-sizing: border-box; width: 21px; height: 22px; padding: 4px; display: grid; place-items: center; border-radius: 5px; color: #78766F; cursor: pointer; font-size: 17px; line-height: 1; }
-  .play .bwin:not(.cwin) .bw-ctl button:hover, .play .bwin:not(.cwin) .bw-ctl button[aria-pressed="true"] { background: #2A2928; color: var(--text); }
   .play .bwin .bw-ctl button:focus-visible, .play .bwin .bw-conf button:focus-visible, .play .bwin .bw-turn:focus-visible { outline: 2px solid var(--cream); outline-offset: 1px; }
-  .play .bwin:not(.cwin) .bw-ctl svg { width: 13px; height: 13px; }
   .play .bwin .bw-conf { display: none; align-items: center; gap: 6px; margin: 0 8px 8px 0; font: 12px var(--ui); color: var(--sage-soft); white-space: nowrap; }
   .play .bwin.confirming .bw-conf { display: flex; }
   .play .bwin.confirming .bw-ctl { display: none; }
   .play .bwin .bw-conf button { all: unset; box-sizing: border-box; height: 22px; padding: 0 9px; border-radius: 6px; background: #2A2E26; color: var(--text); font: 600 11.5px var(--ui); cursor: pointer; }
   .play .bwin .bw-conf .bw-yes { background: var(--brick); color: var(--cream); }
   .play .bwin .bw-conf button:hover { filter: brightness(1.15); }
-  .play .bwin .bw-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: -2px; }
   .play .bwin .bw-turn { all: unset; box-sizing: border-box; height: 22px; padding: 0 8px; border-radius: 7px; border: 1px solid #3B3634; color: #C9C2B8; font: 500 12px var(--mono); cursor: pointer; }   /* quiet, as the approved mock's .bu-note */
   .play .bwin .bw-turn { position: relative; opacity: 0; transition: opacity .15s; } .play .bwin .bw-turn::before { content: ""; position: absolute; inset: -12px; }   /* UX: shows only when the pointer is close */
   .play .bwin .bw-turn:hover, .play .bwin .bw-turn:focus-visible { opacity: 1; }
   .play .bwin .bw-turn:hover:not(:disabled) { background: #2C2725; color: #F0EAE1; }
   .play .bwin .bw-turn:disabled { cursor: default; color: #8D8A85; }
-  .play .bwin .bw-ctx { display: inline-flex; align-items: center; gap: 7px; font: 11px var(--mono); color: #8D8A85; }
-  .play .bwin .bw-ctx .cmeter { margin: 0; width: 44px; height: 9px; }
-  .play .bwin .bw-ctx .cmeter::before { width: max(3px, calc(var(--pct, 0) * 100%)); background: #ECEBE7; }
   .play .bwin .bw-ctx .cmeter::after { content: ""; position: absolute; inset: 0 auto 0 0; width: max(2px, calc(var(--inh, 0) * 100%)); background: #8D8A85; }   /* the grey part is inherited */
   .play .bwin .msel { outline: 1.5px solid #77736E; outline-offset: 4px; border-radius: 4px; }
   .play .bflash { animation: bFlash 1.3s ease-out; border-radius: 6px; }
@@ -1287,10 +1259,6 @@
   .play .insec .rs { display: none !important; }   /* windows are not resizable: only the section is */
   .play .bwin.insec .ctab { flex: 1 1 auto; min-width: 0; max-width: none; height: 26px; font-size: 13px; padding: 0 44px 0 12px; }   /* the tab runs right up to the controls; its tail is drawn to the real width by fitTab */
   /* a branch is the chat component (.cwin): the same head (auto pill, fold, expand), body and composer */
-  .play .bwin.cwin .bw-msgs { max-height: none; flex: 1; min-height: 0; padding: 14px max(30px, calc((100% - 680px) / 2)) 30px; gap: 20px; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 28px); mask-image: linear-gradient(to bottom, transparent 0, #000 28px); }   /* the chat's own column: text up to 680 px wide, centred, 30 px side margins when narrow */
-  .play .bwin.cwin .bb { align-self: self-end; width: fit-content; max-width: 82%; margin: 0 0 12px; padding: 10px 16px; border-radius: 18px; background: #2B2A29; color: var(--text); font-size: 15px; line-height: 1.45; }   /* the chat's message bubble: right, same size */
-  .play .bwin.cwin .bp { margin: 0; max-width: none; color: #DAD9D5; font: var(--reply-size, 15px)/1.6 var(--reply-font, var(--ui)); }
-  .play .bwin.cwin .bw-top { display: none; }
   .play .bwin.insec .ctab .bw-turn { position: relative; order: 1; margin-left: -7px; height: 18px; padding: 0 6px; border: 0; border-radius: 6px; background: rgba(0, 0, 0, .22); color: var(--cream); font: 600 11px/18px var(--mono); opacity: 1; pointer-events: auto; cursor: pointer; white-space: nowrap; }   /* the branch point: a ↖ in the file header, its name opens on hover */
   .play .bwin.insec .ctab .bw-turn::before { display: none; }
   .play .bwin.insec .ctab .bw-turn > span { display: none; }
@@ -1299,11 +1267,10 @@
   .play .bwin.cwin .ccomposer { flex: none; }
   .play .crow > .cctx, .play .crow > .cvctx + .cctx { margin-left: auto !important; }   /* chat and branch: the context and model sit right, next to send */
   /* a branch is the chat: same tab ("Branch", fixed text, no rename), same composer look */
-  .play .bwin.insec .ctab > b, .play .bwin.insec .ctab > .bw-pen, .play .bwin.insec .ctab > .bw-meta, .play .bwin.insec .ctab > .bw-warn { display: none !important; }
+  .play .bwin.insec .ctab > b, .play .bwin.insec .ctab > .bw-pen, .play .bwin.insec .ctab > .bw-meta, .play .bwin.insec .ctab > .ctime, .play .bwin.insec .ctab > .bw-warn { display: none !important; }
   .play .bwin.insec .ctab::after { content: "Branch"; position: relative; }
   .play :is(.insec, .vcard) .tf-t { border-top-left-radius: 6px; }   /* top-left: a little round, still straighter than the other corners */
   .play .bwin.insec .ctab { pointer-events: none; font-weight: 700; letter-spacing: -.005em; }
-  .play .bwin.insec .bw-msgs { padding-bottom: 30px; }   /* last lines clear the branch label over the composer, as in the chat */
   .play .tview:is(.insec, .vcard) .vctl { padding: 0 4px 3px; gap: 2px; }
   .play .bwin.insec .bw-ctl { display: flex; align-items: center; gap: 12px; padding: 0 8px 4px; }   /* the chat's control row */
   .play ::-webkit-scrollbar { width: 9px; height: 9px; } .play ::-webkit-scrollbar-track, .play ::-webkit-scrollbar-corner { background: transparent; } .play ::-webkit-scrollbar-button { display: none; }
@@ -2440,14 +2407,14 @@
     if (under > 0) { const from = panX, to = panX + under * zoom, t0 = performance.now(); const step = now => { const k = Math.min(1, (now - t0) / 280), e = 1 - Math.pow(1 - k, 3); panX = from + (to - from) * e; applyCam(); if (k < 1) requestAnimationFrame(step); }; requestAnimationFrame(step); }
   }
   };
-  const openSide = () => {
-    pAt = null; unfoldFirst(); closePops(); closeLib(); closePanel(true); sideReset(); sideQ.classList.remove("closing"); sideQ.hidden = false; posSide(); sIn.focus();
-    panSide();
+  const openSide = (o = null) => {   /* o: the branch it was asked from (its + menu); null = the chat */
+    pAt = o; if (!o) unfoldFirst(); closePops(); closeLib(); closePanel(true); sideReset(); sideQ.classList.remove("closing"); sideQ.hidden = false; posSide(); sIn.focus();
+    panSide(); pFollow();
     say("btw: answered now, not added to the chat");
   };
   const closeSide = () => {
     if (sideQ.hidden) return;   /* already shut: opening Views calls this, and must not pull focus into the composer (then a and Esc stopped closing Views) */
-    clearInterval(side.timer); clearTimeout(side.timer); dInput.focus();
+    clearInterval(side.timer); clearTimeout(side.timer); (pBr() ? pAt.pane : main).dInput.focus();
     if (reduced) { sideQ.hidden = true; return; }
     sideQ.classList.add("closing"); setTimeout(() => { if (sideQ.classList.contains("closing")) { sideQ.hidden = true; sideQ.classList.remove("closing"); } }, 190);
   };
@@ -2455,15 +2422,15 @@
     const q = sIn.value.trim(); if (!q) return;
     side.q = q; side.a = sideAnswer(); side.words = 0; sIn.hidden = true; sBody.hidden = false;
     // A btw never adds to the plan. Telling it a part is done ticks the plan off, for when Claude missed the progress.
-    const part = nx("progress") && plan.items.some(it => !it.tag) && q.match(/\bdemo plan (1|2|finish)\b/i);
-    const tick = () => { if (!part) return; const k = part[1].toLowerCase(); if (k === "finish") { plan.items.forEach(it => { if (!it.tag) it.st = "done"; }); planRender(); } else planEnsure(k === "1" ? 2 : 3); };
+    const A = pBr(), P = A ? A.pane : main, M = A ? A.meta : C, part = nx("progress") && P.plan.items.some(it => !it.tag) && q.match(/\bdemo plan (1|2|finish)\b/i);   /* the window it was asked in */
+    const tick = () => { if (!part) return; const k = part[1].toLowerCase(); if (k === "finish") { P.plan.items.forEach(it => { if (!it.tag) it.st = "done"; }); P.planRender(); } else P.planEnsure(k === "1" ? 2 : 3); };
     if (part) side.a = "Got it, I've ticked that off the plan.";
-    if (C.wantsDesc?.(q)) side.a = C.describe() ? "Done: I wrote this chat's description from what it is working on." : "There is nothing in this chat to describe yet.";   /* v0: the description is yours; Claude writes it only when asked */
+    if (M.wantsDesc?.(q)) side.a = M.describe() ? "Done: I wrote this chat's description from what it is working on." : "There is nothing in this chat to describe yet.";   /* v0: the description is yours; Claude writes it only when asked */
     sBody.innerHTML = `<b></b><i class="cside-eye" aria-label="answering"></i><span></span>`; sBody.firstChild.textContent = q;
     const words = side.a.split(" "), out = sBody.lastChild;
     side.timer = setTimeout(() => { sBody.querySelector(".cside-eye")?.remove(); side.timer = setInterval(() => { out.textContent = words.slice(0, ++side.words).join(" "); if (side.words >= words.length) { clearInterval(side.timer); sActs.hidden = false; const own = pBr(); side.saved.push({ q: side.q, a: side.a, at: Date.now(), turn: own ? own.msgs.querySelectorAll(".bb").length : dMsgs.querySelectorAll(".bubble").length, br: null, own }); btwRefresh(); tick(); focusMine($("side-view")); } }, reduced ? 0 : 35); }, reduced ? 0 : 1100);   // the eye spins, then the answer streams
   };
-  sIn.addEventListener("focus", () => setMode("insert")); sIn.addEventListener("blur", () => setMode("normal"));
+  ["focus", "blur"].forEach(k => sIn.addEventListener(k, () => (pBr() ? pAt.pane : main).setMode(k === "focus" ? "insert" : "normal")));
   sIn.addEventListener("input", () => { sIn.style.height = "auto"; sIn.style.height = Math.min(180, sIn.scrollHeight) + "px"; });   // 3 lines to start, grows as you type
   $("side-view").addEventListener("click", () => { vwNewNote(`${side.q}\n\n${side.a}`); closeSide(); say("btw pinned as a note tab in a View"); });
   sIn.addEventListener("keydown", ev => {
@@ -2493,9 +2460,7 @@
     if (!nx("branch")) { say("btw: branches are off (Before view)"); return; }
     if (e.br && branches.includes(e.br)) { jumpToBranch(e.br); say(`this btw already has a branch: ${e.br.name()}`); return e.br; }
     const p = btwReply(e); if (!p) { say("btw: this chat has no reply to branch from yet"); return; }
-    revealAll(); const b = makeBwin(p, null), m = b.el.querySelector(".bw-msgs"), nm = b.el.querySelector("b");
-    m.innerHTML = '<div class="bb"></div><p class="bp"></p>'; m.firstChild.textContent = e.q; m.lastChild.textContent = e.a;
-    nm.textContent = e.q.length > 32 ? e.q.slice(0, 31).trimEnd() + "…" : e.q; syncCtx(b); setBS(b, "just now"); document.activeElement?.blur?.();
+    revealAll(); const b = makeBwin(p); seedB(b, e.q.length > 32 ? e.q.slice(0, 31).trimEnd() + "…" : e.q, e.q, e.a);
     e.br = b; posBranches(); btwRefresh(); jumpToBranch(b); say(`btw turned into ${b.name()}: from turn ${b.turn}, the btw and its answer are its first two turns; the btw stays in history`);
     return b;
   };
@@ -2553,10 +2518,10 @@
   const PANEL_W = 300;
   const posPanel = () => {
     if (!tp) return;
-    const inside = box.before;   // expanded: no room beside it, so it opens over the window's left side
-    const top = box.y + Math.round(box.h * .1), H = Math.round(box.h * .8);   /* like the Views list: grows down to 80% of the chat's height */
+    const o = ownerOf(tp.owner), g = o ? ringGeo(o) : box, inside = !o && !!box.before;   // expanded: no room beside it, so it opens over the window's left side. g: the window the tool line is in
+    const top = g.y + Math.round(g.h * .1), H = Math.round(g.h * .8);   /* like the Views list: grows down to 80% of the chat's height */
     tp.el.classList.toggle("inside", inside);
-    tp.el.style.left = (inside ? box.x + 14 : box.x - PANEL_W + 4) + "px"; tp.el.style.top = top + "px"; tp.el.style.width = PANEL_W + "px"; tp.el.style.maxHeight = H + "px";
+    tp.el.style.left = (inside ? g.x + 14 : g.x - PANEL_W + 4) + "px"; tp.el.style.top = top + "px"; tp.el.style.width = PANEL_W + "px"; tp.el.style.maxHeight = H + "px";
     posFloat();
   };
   afterPlace.push(posPanel);
@@ -2665,15 +2630,11 @@
       lay(b);
     }); };
     lay(null);
+    if (tp && ownerOf(tp.owner)) posPanel();   /* a branch moves without the chat's place() */
     posRings();
   };
   dMsgs.addEventListener("scroll", posBranches);   /* afterPlace gets posBranches after vwLink (see there) */
-  const BR_REPLIES = ["On this branch nothing in main changes. Here I would try it the other way and compare the two before merging either.", "Still only on this branch. Say the word and I will carry the result back to main.", "Noted. This stays separate from main until you decide."];
-  // at: { x, y } makes a standalone new chat (bottom bar Add > Chat) instead of a branch: no parent, no line,
-  // placed where asked and moved by its header; Tidy leaves it alone (not connected to the main chat).
-  let chatSeq = 0;
-  const branchFrom = (p, at) => {
-    if (at) return makeBwin(null, at);
+  const branchFrom = p => {
     if (!nx("branch") || !p || !p.isConnected || !p.matches(".prose, .bubble, .bb, .bp")) { say("branch: pick a message first (hover it)"); return; }
     return makeBwin(p);
   };
@@ -2698,18 +2659,15 @@
     if (hidAll(b)) { let h = b; while (h) { h.hidden = false; h = h.parent; } posBranches(); }
     poke(b.el); const w = worldOf(b.el); panTo(w.x, w.y); flashEl(b.el);
   };
-  const mainTok = () => { try { return ctxRows().reduce((n, r) => n + r.tok, 0); } catch (e) { return 11800; } };
   const ownTok = n => n ? 300 + n * 420 : 0;   /* fake: what a branch's own messages add */
-  const syncCtx = b => {   /* the meter counts what the branch inherits (up to turn N of its parent) plus its own turns */
-    if (b.at) return; const own = ownTok(b.msgs.children.length), tot = b.base + own, c = b.el.querySelector(".bw-ctx"), m = c.querySelector(".cmeter");
-    c.querySelector(".cnum").textContent = "~" + fmtT(tot); c.title = `Context ~${fmtT(tot)}: ${fmtT(b.base)} inherited from ${b.parent ? b.parent.name() : "main"} up to turn ${b.turn}, plus ${fmtT(own)} of its own`;
-    m.style.setProperty("--pct", tot / CTX_MAX); m.style.setProperty("--inh", b.base / CTX_MAX);
-  };
-  const setBS = (b, t) => {   /* the same status pill as a chat window */
-    const s = b.el.querySelector(".bw-meta"); b.doneAt = t === "just now" ? Date.now() : 0; if (s.textContent === t) return;
-    s.textContent = t; s.dataset.s = t ? PILL[t] || "idle" : ""; b.el.classList.toggle("waiting", PILL[t] === "ask"); s.classList.remove("swap"); void s.offsetWidth; s.classList.add("swap");
-  };
-  every(() => branches.forEach(b => { if (b.doneAt) { const s = b.el.querySelector(".bw-meta"), t = ageText(b.doneAt); if (s.textContent !== t) s.textContent = t; } }), 15000);
+  const msgsOf = b => [...b.msgs.children].filter(n => !n.matches(".markbox, .mact, .tdur, .batt, .rfold"));
+  const syncCtx = b => b.pane.ctxMeter();   /* the meter counts what the branch inherits (up to turn N of its parent) plus its own turns */
+  const setBS = (b, t) => b.pane.setStatus(t);
+  const seedB = (b, title, q, a) => {   /* a sample branch: its name, one message of yours and its answer */
+    b.el.querySelector("b").textContent = title; b.pane.newAsk(q); b.pane.newSay(a); syncCtx(b); setBS(b, "just now"); document.activeElement?.blur?.(); };
+  const panes = () => [main, ...branches.map(b => b.pane)];
+  const asker = () => { const L = panes().filter(p => p.asking() && !hidAll(p.br)); return L.find(p => p.front()) || (L.length === 1 ? L[0] : null); };   /* whose card takes the keys: the selected window's, else the only one that asks */
+  const plansRender = () => panes().forEach(p => p.planRender());
   const bfLeave = () => {   /* leaving the stage hides the Viewer (it is kept: reopening shows it again) */
     if (!bf) return; const b = bf; bf = null; play.classList.remove("bfocus"); document.querySelectorAll(".bkeep").forEach(e => e.classList.remove("bkeep"));
     if (b.vwr) b.vwr.bhid = true; posBranches(); say("left the branch stage");
@@ -2718,13 +2676,18 @@
    /* Artifacts = one per branch: it opens the Artifacts space scoped to this branch (the old per-branch Viewer window is no longer opened) */
   const delBranch = b => {   /* removes it and every branch under it. No confirm (LOCKED 2026-11-30): u undoes, so the pieces are only detached and kept */
     const gone = []; const walk = o => { gone.push(o); branches.filter(k => k.parent === o).forEach(walk); }; walk(b);
+    if (tp && gone.some(o => o.el.contains(tp.owner))) closePanel(true);
     if (bf && gone.includes(bf)) bfLeave();
     const at = gone.map(o => branches.indexOf(o)), pieces = o => [o.el, o.path, ...(o.rings || []).flatMap(r => [r.zone, r.ring])];
-    const rm = () => { gone.forEach(o => { (o.shared || []).forEach(n => { n.style.display = "none"; }); (o.rings || []).forEach(r => { const i = rings.indexOf(r); if (i >= 0) rings.splice(i, 1); }); pieces(o).forEach(e => e.remove()); const i = branches.indexOf(o); if (i >= 0) branches.splice(i, 1); }); selWin(null); posBranches(); };
+    const rm = () => { gone.forEach(o => { if (o.pane.working()) o.pane.stopTurn();   /* nobody could answer it or see it: it stops, and u brings it back stopped */ (o.shared || []).forEach(n => { n.style.display = "none"; }); (o.rings || []).forEach(r => { const i = rings.indexOf(r); if (i >= 0) rings.splice(i, 1); }); pieces(o).forEach(e => e.remove()); const i = branches.indexOf(o); if (i >= 0) branches.splice(i, 1); }); selWin(null); posBranches(); };
     const back = () => { gone.map((o, k) => [at[k], o]).sort((x, y) => x[0] - y[0]).forEach(([i, o]) => { branches.splice(Math.min(i, branches.length), 0, o); cam.appendChild(o.el); bLinks.append(o.path); (o.rings || []).forEach(r => { cam.append(r.zone, r.ring); rings.push(r); }); (o.shared || []).forEach(n => { n.style.display = ""; }); }); posBranches(); };
     rm(); UNDO.push(`delete ${b.name()}`, back, () => { if (!branches.includes(b)) return false; rm(); });
     say(`deleted ${b.name()}${gone.length > 1 ? ` and ${gone.length - 1} under it` : ""}: u brings it back`);
   };
+  const clearB = b => {   /* /clear in a branch: the same window, a fresh session (nothing inherited); its own branches stay, detached, as with the chat */
+    const P = b.pane, end = () => { P.halt(); b.msgs.replaceChildren(P.dBox, P.mact); b.base = 0; detachBranches(b); syncCtx(b); say("branch cleared: your next message starts a fresh session"); };
+    if (reduced) { end(); return; }
+    Promise.all([...b.msgs.children].filter(e => e !== P.dBox && e !== P.mact).map(e => e.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-10px)" }], { duration: 260, easing: "cubic-bezier(.4,0,.2,1)", fill: "forwards" }).finished)).then(end); };
   const foldB = b => {   /* fold to the tab on a thin strip, like a chat; posBranches each frame keeps the lines on it while the height glides */
     if (C.sect && !b.at && !b.loose && dockB(b)) return;   /* batch 2: in a section a fold docks the branch on its message's switcher instead */
     const el = b.el, m = el.classList.toggle("min"), btn = el.querySelector(".bw-fold"); el.classList.add("anim");
@@ -2733,35 +2696,36 @@
     say(m ? `${b.name()} folded to its tab: the square unfolds it` : `${b.name()} unfolded`);
   };
   const markWarn = (b, text) => { const w = b.el.querySelector(".bw-warn"); w.hidden = false; w.title = text; w.setAttribute("aria-label", text); };
-  const makeBwin = (p, at, opt) => {
-    const parent = at || !p ? null : ownerOf(p), FOL = Node.DOCUMENT_POSITION_FOLLOWING, upTo = (list, m) => list.filter(o => o === m || (o.compareDocumentPosition(m) & FOL)).length;
-    let turn = 0, base = 0;
-    if (!at && !parent) { const bs = [...dMsgs.querySelectorAll(".bubble")]; turn = Math.max(1, upTo(bs, p));
-      base = Math.round(mainTok() * turn / Math.max(turn, bs.length)); }
-    else if (!at) { const ms = [...parent.msgs.children]; turn = parent.turn + Math.max(1, upTo([...parent.msgs.querySelectorAll(".bb")], p)); base = parent.base + ownTok(ms.indexOf(p) + 1); }
-    const n = at ? ++chatSeq : ++brSeq;
-    const el = document.createElement("div"); el.className = "bwin" + (at ? " bchat" : " cwin");   /* UX: a branch is the chat component (cwin) with its own name and the branch-point chip */
-    el.innerHTML = `<div class="bw-head${at ? "" : " cwin-head"}"><div class="ctab"><svg class="ctab-bg" viewBox="0 0 300 42" preserveAspectRatio="none" aria-hidden="true"><path d="M0 42V11Q0 0 11 0H236C251 0 256 9 261 21S273 42 290 42H300Z"/></svg><b></b>${at ? "" : `<button type="button" class="bw-pen" aria-label="Rename the branch" title="Rename (or double-click the name)">${PEN_I}</button><span class="bw-meta"></span><span class="bw-warn" hidden>${WARN_I}</span>`}</div>`
-      + (at ? '<button type="button" class="bw-x" aria-label="Close" title="Close">&times;</button>' : `<div class="cwin-ctl bw-ctl"><button type="button" class="pmode" data-m="auto" title="Permission mode · click to change">auto</button><button type="button" class="bw-fold" aria-label="Fold the branch to its tab" title="Fold"><svg viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path class="dash" d="M2 6.5h9"/><rect class="box" x="2.5" y="2.5" width="8" height="8" rx="1.5"/></svg></button><button type="button" class="bw-max" aria-label="Expand the branch" title="Expand"><svg viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 1.5h4v4M11.5 1.5L7.5 5.5M5.5 11.5h-4v-4M1.5 11.5l4-4"/></svg></button><button type="button" class="bw-del" aria-label="Delete this branch" title="Delete this branch (u undoes)">&times;</button></div>`) + `</div>`
-      + `<div class="bw-body${at ? "" : " cwin-body"}">${at ? "" : `<div class="bw-top"><button type="button" class="bw-turn" title="Show the message this branch forks">↖<span> branch point</span></button></div>`}<div class="bw-msgs${at ? "" : " cwin-msgs"}"></div>${at ? `<div class="bw-tag">chat-${n}</div>` : ""}${at ? `<div class="bw-comp"><textarea rows="1" placeholder="Ask anything" aria-label="Message"></textarea><button type="button" aria-label="Send">${$("demo-send").innerHTML}</button></div>` : `<div class="ccomposer bw-comp"><div class="cbranch">branch-${n}<svg class="cb-curve" viewBox="0 0 36 34" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0C8.4 0 11.2 7.3 14 17S20.8 34 30.4 34H36V34H0Z"/></svg></div><textarea class="cinput" rows="1" placeholder="Reply, or press / for commands" aria-label="Message to Claude"></textarea><div class="crow"><span class="cmode" data-mode="normal" title="normal">N</span><button class="cicon" type="button" aria-label="Attach">+</button><span class="cctx bw-ctx" title="Context: how much of the model's window this branch has used"><span class="cmeter" aria-hidden="true"></span><span class="cnum"></span></span><button class="cmodel" type="button"><span>Opus 5.5</span><span class="ceff">High</span> &#8964;</button><button class="csend" type="button" aria-label="Send">${$("demo-send").innerHTML}</button></div></div>`}</div>`;
-    { const tn = el.querySelector(".bw-turn"), ct = el.querySelector(".ctab"); if (tn && ct) ct.appendChild(tn); }
-    if (!at) el.querySelector(".bw-body").style.setProperty("background", "#221D1C", "important");   /* a branch body: a touch browner than the chat (set inline: a stylesheet value renders greyer here) */   /* the branch-point symbol lives in the file header */
-    const nameEl = el.querySelector("b"), msgs = el.querySelector(".bw-msgs"), DEF = at ? "New chat" : "New branch"; nameEl.textContent = DEF; const tabEl = el.querySelector(".ctab"), tip = () => { tabEl.title = nameEl.textContent; }; tip(); new MutationObserver(tip).observe(nameEl, { childList: true, characterData: true, subtree: true });   /* hover shows the whole name */
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path"); if (!at) path.setAttribute("class", "blk"); bLinks.append(path);
-    const b = { el, from: p, parent, path, at, msgs, turn, base, hidden: false, name: () => nameEl.textContent }; branches.push(b);
-    if (!at) { const bd = { el, titleEl: nameEl, msgs, status: el.querySelector(".bw-meta") }; (window.__bwDesc || (d => (window.__bwQ = window.__bwQ || []).push(d)))(bd); b.meta = bd; }   /* the chat's description row, same code; b.meta: so a seeded name can be marked as set (setMeta), else the first message renames the branch */ if (!at) { const mk = dBox.cloneNode(true); mk.removeAttribute("id"); msgs.appendChild(mk); let stick = true; msgs.addEventListener("scroll", () => { stick = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 40; }, { passive: true }); const toEnd = () => { if (stick) msgs.scrollTop = msgs.scrollHeight; };   /* like the chat, it rests at its end until you scroll up */
-      new MutationObserver(() => { if (msgs.lastElementChild !== mk) msgs.appendChild(mk); toEnd(); }).observe(msgs, { childList: true }); new ResizeObserver(toEnd).observe(msgs); }   /* the Clerse mark ends the messages, as in the chat */
-    floatBar(el, rectOf(el)); floatBar(el, rectOf(el), null, true); if (!at) { const s = homeSize(); b.h = s.h; el.style.width = s.w + "px"; el.style.height = s.h + "px"; el.style.setProperty("--win-ui", win.style.getPropertyValue("--win-ui")); }   /* a branch is a chat: a new chat's size and typeface */ new ResizeObserver(() => { needRelax = true; }).observe(el); /* a branch growing with a reply can cover the one below without changing the section frame, so ask for a nudge on every resize */ cam.appendChild(el); adopt(el); adopt(path); if (!at) b.rings = [mkRing(b, "l"), mkRing(b, "r")];   /* a branch has the same rings as a chat */
-    el.querySelector(".bw-head").addEventListener("pointerdown", ev => {   /* a branch moves by its header, like a chat window; a standalone chat too */
+  const makeBwin = p => {
+    const parent = ownerOf(p), FOL = Node.DOCUMENT_POSITION_FOLLOWING, upTo = (list, m) => list.filter(o => o === m || (o.compareDocumentPosition(m) & FOL)).length;
+    let turn = 0, base = 0;   /* base: the messages it inherits, in tokens */
+    if (!parent) { const bs = [...dMsgs.querySelectorAll(".bubble")]; turn = Math.max(1, upTo(bs, p)); base = Math.round(main.msgTok() * turn / Math.max(turn, bs.length)); }
+    else { turn = parent.turn + Math.max(1, upTo([...parent.msgs.querySelectorAll(".bb")], p)); base = parent.base + ownTok(msgsOf(parent).indexOf(p) + 1); }
+    const n = ++brSeq, el = document.createElement("div"); el.className = "bwin cwin";   /* UX: a branch is the chat component (cwin) with its own name and the branch-point chip */
+    el.innerHTML = `<div class="bw-head cwin-head"><div class="ctab"><svg class="ctab-bg" viewBox="0 0 300 42" preserveAspectRatio="none" aria-hidden="true"><path d="M0 42V11Q0 0 11 0H236C251 0 256 9 261 21S273 42 290 42H300Z"/></svg><b></b><button type="button" class="bw-pen" aria-label="Rename the branch" title="Rename (or double-click the name)">${PEN_I}</button><span class="bw-meta"></span><span class="ctime" id="demo-time"></span><span class="bw-warn" hidden>${WARN_I}</span><button type="button" class="bw-turn" title="Show the message this branch forks">↖<span> branch point</span></button></div>`
+      + `<div class="cwin-ctl bw-ctl"><button type="button" class="pmode" id="perm-mode"></button><button type="button" class="bw-fold" aria-label="Fold the branch to its tab" title="Fold"><svg viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path class="dash" d="M2 6.5h9"/><rect class="box" x="2.5" y="2.5" width="8" height="8" rx="1.5"/></svg></button><button type="button" class="bw-max" aria-label="Expand the branch" title="Expand"><svg viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 1.5h4v4M11.5 1.5L7.5 5.5M5.5 11.5h-4v-4M1.5 11.5l4-4"/></svg></button><button type="button" class="bw-del" aria-label="Delete this branch" title="Delete this branch (u undoes)">&times;</button></div></div>`;
+    { const body = winTpl.querySelector(".cwin-body").cloneNode(true); body.classList.add("bw-body"); body.style.setProperty("background", "#221D1C", "important");   /* the chat's own body: messages, plan card, text box and menus. A touch browner than the chat (set inline: a stylesheet value renders greyer here) */
+      body.querySelectorAll(".rs, #side-q").forEach(e => e.remove());   /* its resize handles come below; the one btw panel serves every window */
+      body.querySelector(".cwin-msgs").classList.add("bw-msgs"); body.querySelector(".ccomposer").classList.add("bw-comp"); body.querySelector(".cctx").classList.add("bw-ctx"); body.querySelector(".cbranch").firstChild.data = `branch-${n}`; el.append(body); }
+    const nameEl = el.querySelector("b"), msgs = el.querySelector(".bw-msgs"), DEF = "New branch"; nameEl.textContent = DEF; const tabEl = el.querySelector(".ctab"), tip = () => { tabEl.title = nameEl.textContent; }; tip(); new MutationObserver(tip).observe(nameEl, { childList: true, characterData: true, subtree: true });   /* hover shows the whole name */
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path"); path.setAttribute("class", "blk"); bLinks.append(path);
+    const b = { el, from: p, parent, path, msgs, turn, base, hidden: false, name: () => nameEl.textContent };
+    b.pane = mkPane({ el, msgs, status: el.querySelector(".bw-meta"), br: b, asked: t => {   /* auto-named from its first message */
+      if (nameEl.textContent === DEF && !nameEl.dataset.ed) { nameEl.textContent = t.length > 32 ? t.slice(0, 31).trimEnd() + "…" : t; nameEl.classList.remove("fx"); void nameEl.offsetWidth; nameEl.classList.add("fx"); } posBranches(); } });
+    msgs.prepend(b.pane.dBox); paintLogo(b.pane.dm); dragOuts(b.pane); branches.push(b);
+    new MutationObserver(() => { const last = [...msgs.children].filter(e => !e.matches(".mact")).pop(); if (last && last !== b.pane.dBox) last.after(b.pane.dBox); }).observe(msgs, { childList: true });   /* the mark ends the messages also when a script (demo.js) appends its own rows */
+    { const bd = { el, titleEl: nameEl, msgs, status: el.querySelector(".bw-meta") }; (window.__bwDesc || (d => (window.__bwQ = window.__bwQ || []).push(d)))(bd); b.meta = bd; }   /* the chat's description row, same code; b.meta: so a seeded name can be marked as set (setMeta), else the first message renames the branch */
+    floatBar(el, rectOf(el)); floatBar(el, rectOf(el), null, true); { const s = homeSize(); b.h = s.h; el.style.width = s.w + "px"; el.style.height = s.h + "px"; el.style.setProperty("--win-ui", win.style.getPropertyValue("--win-ui")); }   /* a branch is a chat: a new chat's size and typeface */ new ResizeObserver(() => { needRelax = true; }).observe(el); /* a branch growing with a reply can cover the one below without changing the section frame, so ask for a nudge on every resize */ cam.appendChild(el); adopt(el); adopt(path); b.rings = [mkRing(b, "l"), mkRing(b, "r")];   /* a branch has the same rings as a chat */
+    el.querySelector(".bw-head").addEventListener("pointerdown", ev => {   /* a branch moves by its header, like a chat window */
       if (ev.button !== 0 || ev.target.closest("button, input")) return; ev.preventDefault(); const h = ev.currentTarget; h.setPointerCapture(ev.pointerId);
-      const sx = ev.clientX, sy = ev.clientY, a0 = at ? { ...b.at } : { x: parseFloat(el.style.left), y: parseFloat(el.style.top) }, snap = () => branches.map(o => [o, o.pos && { ...o.pos }]), put = s => s.forEach(([o, p]) => { o.pos = p && { ...p }; }), s0 = snap(), cs0 = UNDO.spots(), hd = heading(); let moved = false, hg = null;
-      const kids = at ? [] : s0.filter(([o, p]) => { if (!p) return false; for (let u = o.parent; u; u = u.parent) if (u === b) return true; return false; });   /* its sub-branches ride along (they no longer re-stack) */
-      const mv = e => { moved = true; el.classList.add("dragging"); const q = { x: a0.x + (e.clientX - sx) / zoom, y: a0.y + (e.clientY - sy) / zoom }; hg = hd(q.x - a0.x, q.y - a0.y); if (at) b.at = q; else { b.pos = q; kids.forEach(([o, p]) => { o.pos = { x: p.x + q.x - a0.x, y: p.y + q.y - a0.y }; }); } posBranches(); };
+      const sx = ev.clientX, sy = ev.clientY, a0 = { x: parseFloat(el.style.left), y: parseFloat(el.style.top) }, snap = () => branches.map(o => [o, o.pos && { ...o.pos }]), put = s => s.forEach(([o, p]) => { o.pos = p && { ...p }; }), s0 = snap(), cs0 = UNDO.spots(), hd = heading(); let moved = false, hg = null;
+      const kids = s0.filter(([o, p]) => { if (!p) return false; for (let u = o.parent; u; u = u.parent) if (u === b) return true; return false; });   /* its sub-branches ride along (they no longer re-stack) */
+      const mv = e => { moved = true; el.classList.add("dragging"); const q = { x: a0.x + (e.clientX - sx) / zoom, y: a0.y + (e.clientY - sy) / zoom }; hg = hd(q.x - a0.x, q.y - a0.y); b.pos = q; kids.forEach(([o, p]) => { o.pos = { x: p.x + q.x - a0.x, y: p.y + q.y - a0.y }; }); posBranches(); };
       const up = () => { el.classList.remove("dragging"); h.removeEventListener("pointermove", mv); h.removeEventListener("pointerup", up); h.removeEventListener("pointercancel", up); needRelax = true;
-        if (moved) { const p = b.at || b.pos; mover = { c: C, b, g: hg || dirOf(p.x - a0.x, p.y - a0.y) }; const to = at ? { ...b.at } : null, s1 = snap(); UNDO.pushL(`move ${b.name()}`, () => { if (!branches.includes(b)) return false; if (at) b.at = { ...a0 }; else put(s0); posBranches(); }, () => { if (!branches.includes(b)) return false; if (at) b.at = { ...to }; else put(s1); posBranches(); }, cs0, C); } };   /* undo puts back every branch, nudged ones too */
+        if (moved) { const p = b.pos; mover = { c: C, b, g: hg || dirOf(p.x - a0.x, p.y - a0.y) }; const s1 = snap(); UNDO.pushL(`move ${b.name()}`, () => { if (!branches.includes(b)) return false; put(s0); posBranches(); }, () => { if (!branches.includes(b)) return false; put(s1); posBranches(); }, cs0, C); } };   /* undo puts back every branch, nudged ones too */
       h.addEventListener("pointermove", mv); h.addEventListener("pointerup", up); h.addEventListener("pointercancel", up);
     });
-    if (!at) ["r", "b", "c"].forEach(k => { const h = document.createElement("div"); h.className = "rs rs-" + k; h.setAttribute("aria-hidden", "true"); h.title = "Drag to resize, double-click for the default size"; el.append(h);   /* a branch is a chat: it resizes like one (owner 2026-12-07) */
+    ["r", "b", "c"].forEach(k => { const h = document.createElement("div"); h.className = "rs rs-" + k; h.setAttribute("aria-hidden", "true"); h.title = "Drag to resize, double-click for the default size"; el.append(h);   /* a branch is a chat: it resizes like one (owner 2026-12-07) */
       h.addEventListener("pointerdown", ev => { if (ev.button !== 0 || el.classList.contains("min")) return; ev.preventDefault(); ev.stopPropagation(); h.setPointerCapture(ev.pointerId);
         const sx = ev.clientX, sy = ev.clientY, w0 = el.offsetWidth, h0 = b.h;
         const mv = e => { if (k !== "b") el.style.width = Math.max(320, w0 + (e.clientX - sx) / zoom) + "px"; if (k !== "r") { b.h = Math.max(240, h0 + (e.clientY - sy) / zoom); el.style.height = b.h + "px"; } posBranches(); };
@@ -2769,30 +2733,16 @@
         h.addEventListener("pointermove", mv); h.addEventListener("pointerup", up); h.addEventListener("pointercancel", up); });
       h.addEventListener("dblclick", () => { if (el.classList.contains("min")) return; const s = homeSize(); b.h = s.h; el.classList.add("anim"); el.style.width = s.w + "px"; el.style.height = s.h + "px";   /* glides back like a chat */
         const t0 = performance.now(), f = now => { posBranches(); if (now - t0 < 340) requestAnimationFrame(f); else { el.classList.remove("anim"); needRelax = true; } }; requestAnimationFrame(f); }); });
-    const ta = el.querySelector(".bw-comp textarea");   /* the composer's, not the description row's */
-    const sendB = () => {
-      const t = ta.value.trim(); if (!t) return; ta.value = ""; ta.style.height = "";
-      const bb = document.createElement("div"); bb.className = "bb"; bb.textContent = t; msgs.appendChild(bb);
-      if (nameEl.textContent === DEF && !nameEl.dataset.ed) { nameEl.textContent = t.length > 32 ? t.slice(0, 31).trimEnd() + "…" : t; nameEl.classList.remove("fx"); void nameEl.offsetWidth; nameEl.classList.add("fx"); }   /* auto-named from its first message */
-      if (!at) { setBS(b, "thinking"); syncCtx(b); } posBranches();
-      setTimeout(() => { if (!el.isConnected) return; const bp = document.createElement("p"); bp.className = "bp"; bp.textContent = at ? LOREM.slice(0, 40).join(" ") + "." : BR_REPLIES[(msgs.querySelectorAll(".bp").length) % BR_REPLIES.length]; msgs.appendChild(bp); msgs.scrollTop = msgs.scrollHeight; if (!at) { setBS(b, "just now"); syncCtx(b); } posBranches(); }, reduced ? 60 : 900);
-    };
-    ta.addEventListener("keydown", ev => { ev.stopPropagation(); if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); sendB(); } else if (ev.key === "Escape") { ta.blur(); } });
-    ta.addEventListener("input", () => { ta.style.height = "auto"; ta.style.height = Math.min(90, ta.scrollHeight) + "px"; posBranches(); });
-    el.querySelector(".bw-comp .csend, .bw-comp > button").addEventListener("click", sendB);
-    { const pm = el.querySelector(".pmode"); if (pm) { let md = "auto"; const ks = Object.keys(PMODES); pm.addEventListener("click", ev => { ev.stopPropagation(); md = ks[(ks.indexOf(md) + 1) % ks.length]; pm.dataset.m = md; pm.textContent = md; pm.title = PMODES[md] + " \u00b7 click to change"; }); }   /* the same permission pill as the chat */
-      const mx = el.querySelector(".bw-max"); if (mx) mx.addEventListener("click", ev => { ev.stopPropagation(); camFit({ x: (parseFloat(el.style.left) || 0) - 16, y: (parseFloat(el.style.top) || 0) - 40, w: el.offsetWidth + 32, h: el.offsetHeight + 56 }); }); }
+    {      const mx = el.querySelector(".bw-max"); if (mx) mx.addEventListener("click", ev => { ev.stopPropagation(); camFit({ x: (parseFloat(el.style.left) || 0) - 16, y: (parseFloat(el.style.top) || 0) - 40, w: el.offsetWidth + 32, h: el.offsetHeight + 56 }); }); }
     el.addEventListener("pointerdown", () => selWin(b), true);
-    if (at) el.querySelector(".bw-x").addEventListener("click", () => { branches.splice(branches.indexOf(b), 1); el.remove(); path.remove(); selWin(null); posBranches(); say("chat closed"); });
-    else {
+    {
       el.querySelector(".bw-pen").addEventListener("click", () => nameEl.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));   /* the title script turns the name into a field */
       el.querySelector(".bw-turn").addEventListener("click", () => jumpToMsg(b));
       el.querySelector(".bw-fold").addEventListener("click", () => foldB(b));
       el.querySelector(".bw-del").addEventListener("click", () => delBranch(b));
       syncCtx(b);
     }
-    posBranches(); if (!at) { mover = { c: C, b, g: "d" }; needRelax = true; }   /* a new branch takes its corner spot; whatever is there yields */ selWin(b); ta.focus({ preventScroll: true });
-    if (at) { say(`chat-${n}: a new chat of its own, not connected to main`); return b; }
+    posBranches(); mover = { c: C, b, g: "d" }; needRelax = true;   /* a new branch takes its corner spot; whatever is there yields */ selWin(b); b.pane.dInput.focus({ preventScroll: true });
     const v = view(), over = parseFloat(el.style.left) + el.offsetWidth + 24 - (v.x + v.w), overY = parseFloat(el.style.top) + Math.min(el.offsetHeight, 260) + 24 - (v.y + v.h);   // bring the new branch into view (it is below-right)
     /* batch 2: a branch is a tile in the section row and the section fit moves the camera (tileNow). This older pan raced the launch fit: its last frames could put the camera back ~700px off. */
     if (false && (over > 0 || overY > 0)) { const fx = panX, fy = panY, tx = panX - Math.max(0, over) * zoom, ty = panY - Math.max(0, overY) * zoom, t0 = performance.now(); const step = now => { const k = reduced ? 1 : Math.min(1, (now - t0) / 280), e = 1 - Math.pow(1 - k, 3); panX = fx + (tx - fx) * e; panY = fy + (ty - fy) * e; applyCam(); if (k < 1) requestAnimationFrame(step); }; requestAnimationFrame(step); }
@@ -2818,7 +2768,7 @@
   };
   const vwName = v => !v.tabs.length ? "View" : v.tabs[Math.min(v.cur ?? 0, v.tabs.length - 1)].name.trim() + (v.tabs.length > 1 ? ` +${v.tabs.length - 1}` : "");
   const vwState = v => v.gone ? "closed" : v.hid ? "hidden" : v.min ? "minimised" : "open";
-  const vwReopen = v => { if (!v.gone) return false; vwGone.splice(vwGone.indexOf(v), 1); v.gone = false; v.hid = false; cam.appendChild(v.el); bLinks.appendChild(v.line); vws.splice(v.gi ?? vws.length, 0, v); vw = v; vwLink(); planRender(); return true; };   /* back at its old place in the list: Tidy tiles in list order */
+  const vwReopen = v => { if (!v.gone) return false; vwGone.splice(vwGone.indexOf(v), 1); v.gone = false; v.hid = false; cam.appendChild(v.el); bLinks.appendChild(v.line); vws.splice(v.gi ?? vws.length, 0, v); vw = v; vwLink(); plansRender(); return true; };   /* back at its old place in the list: Tidy tiles in list order */
   const vwReveal = v => {   /* the Views list: one click brings it back (closed: reopened; hidden: shown; minimised: restored; open: found) */
     const was = vwState(v); if (v.gone) vwReopen(v); v.hid = false; if (v.min) v.el.querySelector(".tv-min").click();
     vw = v; vwLink(); if (!C.sect || v.loose) { const w = worldOf(v.el); panTo(w.x, w.y); }   /* a card in the section re-tiles beside the chat, which is already on screen: panning to it pushed the chat off the left edge */ flashEl(v.el); say(`View ${vwName(v)}: ${was === "open" ? "here it is" : "back (was " + was + ")"}`);
@@ -2855,8 +2805,8 @@
   cam.appendChild(lib); adopt(lib);
   let libSig = "";
   const libFill = force => {
-    const o = pBr() || C;   /* a branch's list (owner 2026-12-07): only Views opened from its own replies (none can be yet in the preview) */
-    const all = o === C ? [...vws.filter(v => !v.branch && !v.loose), ...vwGone] : [], rows = all.map(v => ({ n: vwName(v), st: vwState(v), go: () => vwReveal(v) }));
+    const o = pBr() || C;   /* a branch's list (owner 2026-12-07): only Views opened from its own replies; the chat's list has every View of the section */
+    const all = [...vws.filter(v => !v.branch && !v.loose), ...vwGone].filter(v => o === C || v.tabs.some(t => t.by === o)), rows = all.map(v => ({ n: vwName(v), st: vwState(v), go: () => vwReveal(v) }));
     const sig = JSON.stringify([o === C, rows.map(r => [r.n, r.st])]); if (!force && sig === libSig) return; libSig = sig;
     const list = lib.querySelector(".vl-list"); list.replaceChildren();
     if (!rows.length) { const n = document.createElement("p"); n.className = "hl-none"; n.textContent = o === C ? "No Views yet in this chat." : "No Views opened from this branch yet."; list.append(n); }
@@ -2925,12 +2875,13 @@
     toggleKids(C); if (!await step("all hidden", 2000)) return; toggleKids(C); if (!await step("shown again", 1500)) return;
     say("7/7 Views demo done: click a file in a tool line, hover the chat's edges");
   };
-  const clearBranches = () => { bfLeave(); branches.splice(0).forEach(b => { b.el.remove(); b.path.remove(); }); selMsg(null); bHandle.classList.remove("show"); C.selB = null; if (C === cur) play.dataset.sel = "main"; };
+  const clearBranches = () => { bfLeave(); branches.splice(0).forEach(b => { b.pane.destroy(); b.el.remove(); b.path.remove(); }); selMsg(null); bHandle.classList.remove("show"); C.selB = null; if (C === cur) play.dataset.sel = "main"; };
   hookNx(() => { if (!nx("branch")) clearBranches(); });
-  const detachBranches = () => {   /* /clear (owner 2026-12-05): a branch has its own session (--fork-session), so it stays where it is as its own chat; only its line to the cleared message goes */
-    bfLeave(); branches.filter(b => !b.parent && !b.at).forEach(b => { b.loose = true; b.hidden = false; b.pos = b.pos || { x: parseFloat(b.el.style.left) || 0, y: parseFloat(b.el.style.top) || 0 }; b.path.setAttribute("d", "");
-      const t = b.el.querySelector(".bw-turn"); if (t) { t.textContent = "forked from a cleared chat"; t.disabled = true; t.title = "The message this branch forked from was cleared. The branch keeps its own session."; } });
-    selMsg(null); bHandle.classList.remove("show"); C.selB = null; if (C === cur) play.dataset.sel = "main"; posBranches();
+  const detachBranches = (from = null) => {   /* /clear (owner 2026-12-05): a branch has its own session (--fork-session), so it stays where it is as its own chat; only its line to the cleared message goes */
+    bfLeave(); branches.filter(b => b.parent === from && !b.at).forEach(b => { b.loose = true; b.hidden = false; b.pos = b.pos || { x: parseFloat(b.el.style.left) || 0, y: parseFloat(b.el.style.top) || 0 }; b.path.setAttribute("d", "");
+      const t = b.el.querySelector(".bw-turn"); if (t) { t.textContent = from ? "forked from a cleared branch" : "forked from a cleared chat"; t.disabled = true; t.title = "The message this branch forked from was cleared. The branch keeps its own session."; } });
+    selMsg(null); bHandle.classList.remove("show"); selWin(from);   /* the cleared window stays the selected one */
+    posBranches();
   };
   docOn("pointerdown", ev => { if (bf && ev.target.closest?.(".play") && !ev.target.closest(".bkeep")) bfLeave(); }, true);   /* a click on the greyed canvas leaves */
   docOn("keydown", ev => { if (bf && ev.key === "Escape") { ev.preventDefault(); ev.stopImmediatePropagation(); bfLeave(); } }, true);
@@ -2949,7 +2900,7 @@
     selMsg(p); branchFrom(p);
   };
   const ringDefs = (o, sd) => sd === "l" ? [   /* the first is the top button: Views on top, btw history under it (owner 2026-12-18) */
-      { k: "art", t: () => "Views", ic: () => RI.views, n: () => o === C ? vws.filter(v => !v.branch).length + vwGone.length : 0, on: () => !lib.hidden && pAt === (o === C ? null : o), go: () => toggleLib(o) },
+      { k: "art", t: () => "Views", ic: () => RI.views, n: () => [...vws.filter(v => !v.branch), ...vwGone].filter(v => o === C || v.tabs.some(t => t.by === o)).length, on: () => !lib.hidden && pAt === (o === C ? null : o), go: () => toggleLib(o) },
       { k: "hist", t: () => "btw history", ic: () => RI.hist, n: () => btwFor(o === C ? null : o).length, on: () => !sideQ.hidden && !!sideQ.dataset.hv && pAt === (o === C ? null : o), go: () => C.openBtwHistory(o) }]
     : [{ k: "nb", t: () => "New branch", ic: () => RI.nbr, go: () => newBranchOf(o) },
       { k: "kids", t: () => kidsHid(o) ? "Show all children" : "Hide all children", ic: () => kidsHid(o) ? RI.eyeoff : RI.eye, n: () => { const k = kidsOf(o); return k.brs.length + k.vs.length; }, hot: () => kidsOf(o).brs.some(b => b.el.classList.contains("waiting")), on: () => kidsHid(o), go: () => toggleKids(o) }];
@@ -3023,7 +2974,7 @@
   C.branchDemo = async () => {
     const D = window.__demo, g = D.gen, live = () => g === D.gen && win.isConnected, wait = ms => new Promise((r, j) => setTimeout(() => live() ? r() : j(D.STOP), reduced ? Math.min(ms, 120) : ms));   /* a stale demo stops at its next wait (Reset, or another demo started) */
     const key = k => document.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })), step = async (t, ms) => { say(t); await wait(ms); return live(); };
-    const typeIn = async (b, text) => { const ta = b.el.querySelector(".bw-comp textarea"); ta.focus({ preventScroll: true }); for (const ch of text) { if (!live()) return; ta.value += ch; ta.dispatchEvent(new Event("input")); await wait(20); } ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); };
+    const typeIn = async (b, text) => { const ta = b.el.querySelector(".bw-comp textarea"); ta.focus({ preventScroll: true }); b.pane.demo.lkThink = THINK.quick; for (const ch of text) { if (!live()) return; ta.value += ch; ta.dispatchEvent(new Event("input")); await wait(20); } ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); };
     if (demo.phase !== "idle") { say("branching demo: wait for the running turn to end"); return; }
     poke(win); C.closeTools(); document.activeElement?.blur?.();
     if (win.classList.contains("empty")) { say("branching demo: this chat is empty, so a sample conversation is filled in first"); await C.prefill(); if (!live()) return; }
@@ -3031,11 +2982,12 @@
     const wc = worldOf(win); panTo(wc.x + 330, wc.y);
     /* no keys in v0 (owner 2026-12-07): the demo picks the second message itself (what hovering it does) and branches from it */
     const pick = () => { const sb = C.selB && C.selB.el.isConnected ? C.selB : null, all = [...(sb ? sb.msgs.querySelectorAll(".bb, .bp") : dMsgs.querySelectorAll(".prose, .bubble"))]; selMsg(all[Math.min(1, all.length - 1)] || null); }, br = () => branchFrom(mSel || bFor);
+    const idleB = async b => { for (let i = 0; i < 200 && live() && b.pane.busy(); i++) await wait(150); };
     if (!await step("1/8 pick an older reply (not the last one)", 900)) return;
     pick(); if (!await step("2/8 branch from it. The branch opens under the chat, shifted right, clear of it", 1100)) return;
     br(); const b1 = branches.at(-1); if (!b1 || b1.at || !await step("3/8 a message in the branch: it is auto-named from it", 700)) return;
     await typeIn(b1, "What if each tool had its own timeout?"); if (!await step("the pill says Working, then just now; the meter counts the inherited turns", 1500)) return;
-    document.activeElement?.blur?.(); pick(); if (!await step("4/8 branch inside the branch: a branch of a branch goes right of that branch, one column further right", 1100)) return;
+    document.activeElement?.blur?.(); await idleB(b1); pick(); if (!await step("4/8 branch inside the branch: a branch of a branch goes right of that branch, one column further right", 1100)) return;
     br(); const b2 = branches.at(-1); if (!b2 || b2.parent !== b1 || !await step("it is named from its first message too", 600)) return;
     await typeIn(b2, "And fall back to the default after a timeout?"); if (!await step("5/8 back in main: another branch of the chat stacks below the first", 1500)) return;
     document.activeElement?.blur?.(); poke(win); selMsg(null); selWin(null); pick(); await wait(450);
@@ -3088,7 +3040,7 @@
       }
       if (k === "branch") {
         if (!await ready(false, 3)) return; const ps = [...dMsgs.querySelectorAll(".prose")];
-        const mk = (p, title, q, a) => { const b = makeBwin(p), m = b.el.querySelector(".bw-msgs"); b.el.querySelector("b").textContent = title; m.innerHTML = '<div class="bb"></div><p class="bp"></p>'; m.firstChild.textContent = q; m.lastChild.textContent = a; syncCtx(b); setBS(b, "just now"); document.activeElement?.blur?.(); selWin(null); posBranches(); return b; };
+        const mk = (p, title, q, a) => { const b = makeBwin(p); seedB(b, title, q, a); selWin(null); posBranches(); return b; };
         if (!await step("1/3 a branch of the chat: under it, shifted right, clear of its edge", 1300)) return;
         const b1 = mk(ps[0], "Per-tool timeouts", "Try a table keyed by tool instead of one number.", "Bash 30 s, Edit and Write 120 s, WebFetch 45 s; anything unlisted falls back to the default."); fitAll();
         if (!await step("its line leaves the forked reply and drops onto the branch's top edge", 2200)) return;
@@ -3341,7 +3293,7 @@
       body.querySelector("span").textContent = t.want === "image" ? "Drop an image" : "Drop a file";
       body.querySelector("button").addEventListener("click", () => t.want === "image" ? vw.el.vwPickImg(vw.cur) : vw.el.vwPickFile(vw.cur));
     }
-    else if (t.kind === "progress") { body.innerHTML = plan.items.length ? '<ol class="cp-list tv-prog"></ol>' : '<p class="tv-empty">No progress yet.</p>'; const ol = body.querySelector("ol"); if (ol) planFill(ol); }
+    else if (t.kind === "progress") { body.innerHTML = t.pane.plan.items.length ? '<ol class="cp-list tv-prog"></ol>' : '<p class="tv-empty">No progress yet.</p>'; const ol = body.querySelector("ol"); if (ol) t.pane.planFill(ol); }
     else if (t.kind === "list") {   // a progress list you keep yourself: Enter adds a step, click ticks it
       body.innerHTML = '<ol class="cp-list tv-prog"></ol><input class="tv-step" placeholder="Add a step" spellcheck="false">';
       const ol = body.querySelector("ol"), inp = body.querySelector("input");
@@ -3367,13 +3319,13 @@
   };
   const vwShow = (n, fresh) => { const prev = vw.cur; vw.cur = n; vwDraw(fresh, prev); vwLink(); };
   const vwDrop = v => { v.el.remove(); v.line.remove(); const i = vws.indexOf(v), j = vwGone.indexOf(v); if (i >= 0) vws.splice(i, 1); if (j >= 0) vwGone.splice(j, 1); if (vw === v) vw = vws.at(-1) || null; };   /* gone for good (Reset) */
-  const vwCloseRaw = v => { v.el.remove(); v.line.remove(); v.gi = vws.indexOf(v); vws.splice(v.gi, 1); v.gone = true; vwGone.push(v); if (vw === v) vw = vws.at(-1) || null; vwLink(); planRender(); };   /* closed, but kept */
+  const vwCloseRaw = v => { v.el.remove(); v.line.remove(); v.gi = vws.indexOf(v); vws.splice(v.gi, 1); v.gone = true; vwGone.push(v); if (vw === v) vw = vws.at(-1) || null; vwLink(); plansRender(); };   /* closed, but kept */
   const vwClose = (v = vw) => { if (!v || !vws.includes(v)) return; vwCloseRaw(v); UNDO.push(`close View ${vwName(v)}`, () => vwReopen(v), () => { if (!vws.includes(v)) return false; vwCloseRaw(v); }); say("View closed: u undoes it, and the Views list (left radial) brings it back"); };
   const vwKind = t => ({ list: "progress", out: "output", edit: "diff", new: "diff", empty: t.want === "image" ? "image" : "file" })[t.kind] || t.kind;   /* the title word for a tab */
-  const vwTabOut = (v, n) => { const t = v.tabs.splice(n, 1)[0], c = n < v.cur ? v.cur - 1 : Math.min(v.cur, v.tabs.length - 1); v.cur = null; vw = v; vwShow(c); planRender(); return t; };
+  const vwTabOut = (v, n) => { const t = v.tabs.splice(n, 1)[0], c = n < v.cur ? v.cur - 1 : Math.min(v.cur, v.tabs.length - 1); v.cur = null; vw = v; vwShow(c); plansRender(); return t; };
   const vwCloseTab = n => {
     const v = vw; if (v.tabs.length === 1) { vwClose(v); return; } const t = vwTabOut(v, n);
-    UNDO.push(`close tab ${t.name}`, () => { if (!vws.includes(v) && !vwReopen(v)) return false; vw = v; v.tabs.splice(Math.min(n, v.tabs.length), 0, t); vwShow(Math.min(n, v.tabs.length - 1)); planRender(); },
+    UNDO.push(`close tab ${t.name}`, () => { if (!vws.includes(v) && !vwReopen(v)) return false; vw = v; v.tabs.splice(Math.min(n, v.tabs.length), 0, t); vwShow(Math.min(n, v.tabs.length - 1)); plansRender(); },
       () => { const k = v.tabs.indexOf(t); if (k < 0 || v.tabs.length < 2) return false; vwTabOut(v, k); });
   };
   /* One thing per View (owner 2026-12-18): vwHas finds the View that already shows a tab (it becomes vw) and returns the tab's index, else -1;
@@ -3382,9 +3334,9 @@
   const vwFresh = () => { if (!vw || vw.branch || !vws.includes(vw) || vw.tabs.length) vwMake(); return vw; };
   const openFloat = (owner, i) => {   /* a file or command line opens as a tab in a View; the temporary popup stays only in the Before view */
     if (!nx("viewer")) return openFloatOld(owner, i);
-    const it = owner._items[i]; if (!it) return; revealAll();
-    if (it.edit) { const k = vwDiff(it, true); vw.tabs[k].from = C; vwShow(k, k); say(`${tabName(it)}: a diff tab in a View`); }
-    else vwOwn(it.kind === "$" ? { kind: "out", name: tabName(it), title: "out " + it.arg, lines: ["$ " + it.arg, ...it.lines] } : { kind: "file", name: tabName(it), title: it.arg, lines: it.lines.slice(), lang: langOf(it) });
+    const it = owner._items[i], by = ownerOf(owner) || undefined; if (!it) return; revealAll();
+    if (it.edit) { const k = vwDiff(it, true, by); vw.tabs[k].from = C; vwShow(k, k); say(`${tabName(it)}: a diff tab in a View`); }
+    else vwOwn(it.kind === "$" ? { kind: "out", by, name: tabName(it), title: "out " + it.arg, lines: ["$ " + it.arg, ...it.lines] } : { kind: "file", by, name: tabName(it), title: it.arg, lines: it.lines.slice(), lang: langOf(it) });
     flashEl(vw.el, 900);
   };
   const vwSize = () => ({ w: 460, h: Math.min(Math.max(320, box.h), 460) });   /* a new View's size, beside its chat */
@@ -3466,16 +3418,16 @@
     if (!at) requestAnimationFrame(slideIntoView);
     return vw;
   };
-  const vwAdd = (tab, quiet) => {   // the same thing twice is one View; a new thing gets a View of its own
-    let n = vwHas(t => t.kind === tab.kind && t.title === tab.title);
+  const vwAdd = (tab, quiet) => {   // the same thing twice is one View; a new thing gets a View of its own. tab.by: the branch whose tool line opened it (none = the chat), so the two never share one
+    let n = vwHas(t => t.kind === tab.kind && t.title === tab.title && t.by === tab.by);
     const isNew = n < 0; if (isNew) { vwFresh(); tab.turn = tn(); vw.tabs.push(tab); n = vw.tabs.length - 1; }
     vwShow(n, isNew ? n : undefined); if (!quiet) say(isNew ? `in a View: ${tab.name}` : `already in a View: ${tab.name}`);
     return n;
   };
   const vwOwn = (tab, quiet) => { const n = vwAdd(tab, quiet); vw.tabs[n].from = C; return n; };   /* opened from this chat's own replies: already in its session, never sent to it */
-  const vwDiff = (it, quiet) => {   // one View per file; a newer edit to the same file replaces what it shows
-    const title = "diff " + it.edit.path, n = vwHas(t => t.title === title); if (n < 0) vwFresh();
-    const tab = { kind: "diff", turn: n < 0 ? tn() : vw.tabs[n].turn, name: it.edit.path.split("/").pop(), title, edit: it.edit, state: it.state, err: it.err, hi: 0 };
+  const vwDiff = (it, quiet, by) => {   // one View per file; a newer edit to the same file replaces what it shows
+    const title = "diff " + it.edit.path, n = vwHas(t => t.title === title && t.by === by); if (n < 0) vwFresh();
+    const tab = { kind: "diff", by, turn: n < 0 ? tn() : vw.tabs[n].turn, name: it.edit.path.split("/").pop(), title, edit: it.edit, state: it.state, err: it.err, hi: 0 };
     const isNew = n < 0, k = isNew ? vw.tabs.push(tab) - 1 : (Object.assign(vw.tabs[n], tab), n);
     if (!quiet) vwShow(k, isNew ? k : undefined);
     return k;
@@ -3524,12 +3476,12 @@
   // message there, then only tabs that are new or changed since they were last sent. The composer shows what will go; the sent bubble lists what went.
   const LINK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>';
   const fmtK = n => n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, "") + "k" : String(n);
-  const vwTokens = t => t.kind === "empty" ? 0 : t.kind === "list" ? Math.ceil(t.items.map(x => x.text).join("\n").length / 4) + 12 : t.kind === "progress" ? Math.ceil(plan.items.map(x => x.text).join("\n").length / 4) + 12 : t.kind === "image" ? Math.min(1600, Math.ceil((t.px || 300000) / 750)) : Math.ceil((t.kind === "note" ? t.text : t.kind === "diff" ? editLines(t.edit).join("\n") : t.lines.join("\n")).length / 4) + 12;   // images: about w*h/750
+  const vwTokens = t => t.kind === "empty" ? 0 : t.kind === "list" ? Math.ceil(t.items.map(x => x.text).join("\n").length / 4) + 12 : t.kind === "progress" ? Math.ceil(t.pane.plan.items.map(x => x.text).join("\n").length / 4) + 12 : t.kind === "image" ? Math.min(1600, Math.ceil((t.px || 300000) / 750)) : Math.ceil((t.kind === "note" ? t.text : t.kind === "diff" ? editLines(t.edit).join("\n") : t.lines.join("\n")).length / 4) + 12;   // images: about w*h/750
   const chatName = T => (T.titleEl?.textContent.trim()) || "New chat";
   const chatsHere = () => (window.__chats ? window.__chats.list : [C]);   /* the chats on this canvas */
   const closestChat = v => { const r = vwRect(v), cx = r.x + r.w / 2, cy = r.y + Math.min(r.h, 200) / 2;   /* point-to-rect distance to each chat window (branches are not targets) */
     let best = C, bd = Infinity; chatsHere().forEach(T => { const b = T.box; if (!b) return; const dx = Math.max(b.x - cx, 0, cx - (b.x + b.w)), dy = Math.max(b.y - cy, 0, cy - (b.y + b.h)), d = Math.hypot(dx, dy); if (d < bd) { bd = d; best = T; } }); return best; };
-  const vwSig = t => [t.kind, t.title, t.text ?? "", t.lines ? t.lines.join("\n") : "", t.items ? JSON.stringify(t.items) : "", t.edit ? JSON.stringify(t.edit.hunks || t.edit) : "", t.src || "", t.kind === "progress" ? JSON.stringify(plan.items) : ""].join("|");
+  const vwSig = t => [t.kind, t.title, t.text ?? "", t.lines ? t.lines.join("\n") : "", t.items ? JSON.stringify(t.items) : "", t.edit ? JSON.stringify(t.edit.hunks || t.edit) : "", t.src || "", t.kind === "progress" ? JSON.stringify(t.pane.plan.items) : ""].join("|");
   /* What a chat already has lives on the CHAT, not the View (owner 2026-12-07): seen = tab -> content signature when it was sent; t.from = the chat that opened it from its own replies (in its session already). So a tab goes to a chat once, through unlink/relink and moves, and again only when it changes */
   const seenBy = T => T.seen || (T.seen = new WeakMap());
   const vwLinkedTo = T => vws.flatMap(v => v.linked && v.to === T && !v.branch ? v.tabs.filter(t => t.kind !== "empty" && (t.kind !== "note" || t.text.trim()) && t.from !== T && seenBy(T).get(t) !== (t.sigNow = vwSig(t))).map(t => (t.tokNow = vwTokens(t), t.vOwner = v, t)) : []);
@@ -3593,7 +3545,7 @@
     if (now || reduced) p.remove(); else { p.classList.add("closing"); setTimeout(() => p.remove(), 190); }
   };
   const togglePanel = owner => {
-    if (nx("viewer") && owner._items && owner._items.some(it => it.edit)) { const its = owner._items.filter(it => it.edit); its.forEach(it => { const k = vwDiff(it, true); vw.tabs[k].from = C; vwShow(k, k); });   /* each diff is its own View */ say(`${its.length > 1 ? its.length + " diffs" : "the diff"} in a View`); return; }
+    if (nx("viewer") && owner._items && owner._items.some(it => it.edit)) { const its = owner._items.filter(it => it.edit); its.forEach(it => { const k = vwDiff(it, true, ownerOf(owner) || undefined); vw.tabs[k].from = C; vwShow(k, k); });   /* each diff is its own View */ say(`${its.length > 1 ? its.length + " diffs" : "the diff"} in a View`); return; }
     if (tp && tp.owner === owner) { closePanel(); say("tool panel closed"); return; }
     if (!owner._items) return;
     if (owner._items.length === 1) {                  // one thing (a single command): straight to its window
@@ -3612,7 +3564,7 @@
     say("tool panel: click a file to open it; Esc or the same line closes");
   };
   docOn("keydown", ev => {
-    if ((!tp && !tf) || main.asking() || ev.ctrlKey || ev.metaKey || ev.altKey || ev.target.matches?.("textarea, input")) return;
+    if ((!tp && !tf) || panes().some(p => p.pending()) || ev.ctrlKey || ev.metaKey || ev.altKey || ev.target.matches?.("textarea, input")) return;
     if (ev.key === "Escape") { if (tf) { closeFloat(); say("closed all tabs"); } else { closePanel(); say("tool panel closed"); } }
     else return;
     ev.preventDefault(); ev.stopPropagation(); if (tp) renderPanel();
@@ -3634,16 +3586,20 @@
   const editOf = (path, hunks) => ({ path, kind: EDITS[path].kind, hunks: hunks ? hunks.map(h => EDITS[path].hunks[h]) : EDITS[path].hunks });
   const countsHtml = ([a, d]) => `<span class="dv-add">+${a}</span> <span class="dv-del">\u2212${d}</span>`;
   const editItem = (e, meta, state = "done", err = "") => ({ kind: e.kind === "new" ? "Write" : "Edit", arg: e.path, meta, lines: editLines(e), mark: l => l[0] === "+" ? "add" : l[0] === "-" ? "del" : "", edit: e, state, err });
+  const EXTRA = ".twrs, .ptail, .rmark";   /* not the reply's words: a folded tool line's wrench and its time + tick, and the edit toggle */
   const CTX_MAX = 1e6, CTX_RESERVE = 33e3;
   const fmtT = n => n >= 1e6 ? (n / 1e6).toFixed(n % 1e6 ? 1 : 0) + "M" : n >= 1000 ? (n / 1000).toFixed(n >= 1e5 ? 0 : 1).replace(/\.0$/, "") + "k" : String(Math.round(n));
   const THINK = { quick: INTRO + 0.2, medium: 7, long: 14 };   // seconds of thinking when the message contains the word
-  /* ---- One conversation engine, many windows. mkPane runs everything a turn needs on ONE window W = { el, msgs, status, br }: the status pill, the text box with its
+  /* ---- One conversation engine, many windows. mkPane runs everything a turn needs on ONE window W = { el, msgs, status, br, asked }: the status pill, the text box with its
      menus and queue, the messages with their buttons, tool rows, cards, plan, context meter, stop. The chat is one pane and each of its branches is another, so they
-     answer with the same functions; nothing in here may reach for "the chat's list" or "the chat's box". br = the branch a pane belongs to, null for the chat.
+     answer with the same functions; nothing in here may reach for "the chat's list" or "the chat's box". br = the branch a pane belongs to, null for the chat; asked(text) hears each new message.
      What the panes share (Views, layout, the btw panel, sample files) stays outside. (Its body is not indented, like mkChat's.) ---- */
   const mkPane = W => {
   const win = W.el, dMsgs = W.msgs, dMeta = W.status, $ = id => win.querySelector("#" + id), dInput = $("demo-input"), dMode = $("demo-mode"), comp = win.querySelector(".ccomposer");
-  const own = [], keep = f => (...a) => { const off = f(...a); own.push(off); return off; }, docOn = keep(chatOn), every = keep(chatEvery), hookNx = keep(chatHookNx);   /* listeners go with the pane, not only with the chat */
+  const own = [], keep = f => (...a) => { const off = f(...a); own.push(off); return off; }, docOn = keep(chatOn), front = () => C === cur && (C.selB || null) === W.br /* the selected window: the one the keys are for */, every = keep(chatEvery), hookNx = keep(chatHookNx);   /* listeners go with the pane, not only with the chat */
+  /* one message of yours, one paragraph of a reply. bb and bp: the names a branch's messages always had (demo.js, checks) */
+  const newAsk = text => { const b = document.createElement("div"); b.className = W.br ? "bubble bb" : "bubble"; b.textContent = text; b.dataset.text = text; dMsgs.insertBefore(b, dBox); return b; };
+  const newSay = (text = "") => { const p = document.createElement("p"); p.className = W.br ? "prose bp" : "prose"; p.textContent = text; dMsgs.insertBefore(p, dBox); return p; };
   let permMode = "auto";
   const pBtn = $("perm-mode");
   const setPerm = m => { permMode = m; pBtn.dataset.m = m; pBtn.textContent = m; pBtn.title = PMODES[m] + " \u00b7 click to change"; pBtn.setAttribute("aria-label", "Permission mode: " + PMODES[m]); pBtn.classList.remove("swap"); void pBtn.offsetWidth; pBtn.classList.add("swap"); };
@@ -3717,6 +3673,7 @@
   // Keys, yazi-style: up/down (k/j) move, right (l) goes into the levels from Effort, left (h) comes back,
   // Enter picks, Esc steps back a column, then closes. ctrl+m opens and closes the picker.
   docOn("keydown", ev => {
+    if (!front()) return;
     if (ev.ctrlKey && ev.key.toLowerCase() === "m" && play.contains(document.activeElement) || ev.ctrlKey && ev.key.toLowerCase() === "m" && !popModel.hidden) { ev.preventDefault(); if (isShut(popModel)) openModels(); else closePops(); return; }
     if (isShut(popModel) || ev.ctrlKey || ev.metaKey) return;
     const k = ev.key, n = EFFORT_ROW + 1, m = EFFORTS.length, go = { ArrowDown: 1, j: 1, ArrowUp: -1, k: -1 }[k];
@@ -3728,12 +3685,12 @@
     else return;
     ev.preventDefault(); ev.stopPropagation();
   }, true);
-  docOn("pointerdown", ev => { if (!ev.target.closest(".cpop, #demo-plus, #demo-model")) closePops(); });
+  docOn("pointerdown", ev => { if (!comp.contains(ev.target) || !ev.target.closest(".cpop, #demo-plus, #demo-model")) closePops(); });
   // Your messages: hovering one shows retry, edit and copy under it, as in Claude. Copy copies the
   // text. Edit opens it in place (Enter saves, Esc cancels). Retry (or a saved edit) on the latest message
   // starts a new attempt and keeps the old one (see attNew); for an older one, the app would branch from it.
   const mact = document.createElement("div"); mact.className = "mact";
-  mact.innerHTML = `<button type="button" data-a="retry" title="Retry" aria-label="Retry">${ICON.retry}</button><button type="button" data-a="edit" title="Edit" aria-label="Edit">${ICON.edit}</button><button type="button" data-a="copy" title="Copy" aria-label="Copy">${ICON.copy}</button>`;
+  mact.innerHTML = `<button type="button" data-a="retry" title="Retry" aria-label="Retry">${ICON.retry}</button><button type="button" data-a="edit" title="Edit" aria-label="Edit">${ICON.edit}</button><button type="button" data-a="copy" title="Copy" aria-label="Copy">${ICON.copy}</button><button type="button" data-a="branch" title="Branch from this message" aria-label="Branch from this message">${BR_ICON}</button>`;
   dMsgs.appendChild(mact);
   let maFor = null, maHide = 0;
   const showMa = b => {
@@ -3766,10 +3723,17 @@
     const p = chain[0].from, old = p && p !== b && p.isConnected && dMsgs.contains(p) && !!(b.compareDocumentPosition(attTop(p)) & 4), after = old ? attTop(p) : attEnd(b);
     const first = old ? null : chain[0].msgs.querySelector(":scope > .bb"); E.alt = !!first; if (first) attText(b, first.textContent); T.rest = []; for (let n = after.nextSibling; n && n !== dBox; n = n.nextSibling) T.rest.push(n); T.rest.forEach(n => n.remove());
     E.shown = []; chain.forEach((o, k) => { const stop = chain[k + 1] ? chain[k + 1].from : null; let done = false;
-      [...o.msgs.children].forEach(n => { if (done || n === first || (n === o.msgs.lastElementChild && !n.matches(".bb, .bp"))) return; let c;
-        if (n.matches(".bb")) { c = document.createElement("div"); c.className = "bubble vclone"; c.textContent = n.textContent; } else if (n.matches(".bp")) { c = document.createElement("p"); c.className = "prose vclone"; c.innerHTML = n.innerHTML; } else { c = n.cloneNode(true); c.classList.add("vclone"); }
-        E.shown.push(c); if (n === stop) done = true; }); });
+      [...o.msgs.children].forEach(n => { if (done || n === first) return; const c = copyRow(n); if (!c) return; c.classList.add("vclone"); E.shown.push(c); if (n === stop) done = true; }); });
     E.shown.forEach(n => dMsgs.insertBefore(n, dBox)); b._ai = b._att.indexOf(E); };
+  /* a message or tool row shown in another window: the same row there, its buttons working. null = not part of the conversation (the mark, the hover buttons, a switcher) */
+  const copyRow = n => {
+    if (n.nodeType !== 1 || n.matches(".markbox, .mact, .batt, .rfold, .bhandle")) return null;
+    const c = n.cloneNode(true); c.classList.remove("bb", "bp", "msel", "rhid", "hasatt", "hastail", "bflash"); c.style.paddingRight = "";
+    if (W.br) { if (c.matches(".bubble")) c.classList.add("bb"); if (c.matches(".prose")) c.classList.add("bp"); }
+    c.querySelectorAll(EXTRA + ", .tfold, .alsoin, .tsw, .terr button").forEach(e => e.remove());
+    if (n.matches(".tdone")) { c._items = n._items; c.classList.remove("tdone", "tmin", "tmin-bare", "tsel"); finishTool(c, c.querySelector(".tsum, .trow"), n._label); }
+    return c; };
+  const take = ns => ns.forEach(n => { const c = copyRow(n); if (c) dMsgs.insertBefore(c, dBox); });
   const attPos = b => { const s = attEnd(b); if (s === b) return; s.style.top = b.offsetTop + Math.round((Math.min(b.offsetHeight, 44) - 26) / 2) + "px"; s.style.left = Math.max(0, b.offsetLeft - s.offsetWidth - 6) + "px"; };
   new ResizeObserver(() => dMsgs.querySelectorAll(":scope > .bubble").forEach(b => { if (b._att) attPos(b); })).observe(dMsgs);
   const attDraw = b => {
@@ -3835,7 +3799,8 @@
     if (btn.dataset.a === "copy") {
       const ok = () => { btn.innerHTML = ICON.done; say("copied"); setTimeout(() => { if (btn.isConnected) btn.innerHTML = ICON.copy; }, 1200); };
       try { navigator.clipboard.writeText(text).then(ok, () => say("this browser blocked copying")); } catch { say("this browser blocked copying"); }
-    } else if (btn.dataset.a === "edit") editBubble(b);
+    } else if (btn.dataset.a === "branch") editBubble(b, true);
+    else if (btn.dataset.a === "edit") editBubble(b);
     else if (demo.phase !== "idle") say("one turn at a time: retry once this answer finishes");
     else if (!isLastAsk(b)) say("retry: in the app this would branch from this message, keeping what came after");
     else attNew(b, text, text);
@@ -3873,7 +3838,7 @@
   win.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; win.classList.remove("dropping"); } });
   win.addEventListener("drop", ev => { if (!hasFiles(ev)) return; ev.preventDefault(); dragDepth = 0; win.classList.remove("dropping"); addFiles(ev.dataTransfer.files, "attached"); });
 
-  $("plus-side").addEventListener("click", openSide);
+  $("plus-side").addEventListener("click", () => openSide(W.br));
   $("plus-note").addEventListener("click", () => { closePops(); if (!nx("viewer")) { say("notes live in a View: switch its chip on"); return; } vwNewNote(); });
   // A box not laid out yet (0 wide) would wrap the placeholder into a tall column, so leave it at one row.
   const grow = () => { dInput.style.height = "auto"; if (!dInput.clientWidth) return; dInput.style.height = Math.min(dInput.scrollHeight, 110) + "px"; };
@@ -3886,7 +3851,7 @@
   const SUG_FILES = ["crates/clerse-ui/src/views/input.rs", "crates/clerse-ui/src/queue.rs", "crates/clerse-ui/src/views/settings.rs", "crates/clerse-ui/tests/composer.rs",
     "crates/clerse-daemon/src/store.rs", "crates/clerse-daemon/src/permissions.rs", "crates/clerse-daemon/tests/timeouts.rs", "crates/clerse-protocol/src/lib.rs", "docs/spec/SPEC.md"];
   const SLASH_NATIVE = {
-    clear: ["clears this chat, fresh session", () => clearSoft()],
+    clear: [`clears this ${W.br ? "branch" : "chat"}, fresh session`, () => W.br ? clearB(W.br) : clearSoft()],
     model: ["opens the model picker", () => openModels()],
     effort: ["opens the effort picker", () => { openModels(); Object.assign(pick, { col: 1, row: EFFORT_ROW }); fillModels(); }],
     plan: ["switches Plan mode", () => { setPerm(permMode === "plan" ? "auto" : "plan"); say(PMODES[permMode]); }],
@@ -3971,11 +3936,11 @@
     }
   });
   const hist = Object.assign([], { at: -1, draft: "" });   // sent messages, oldest first
-  $("demo-send").addEventListener("click", () => { if (nx("stop") && ["thinking", "streaming", "script"].includes(demo.phase)) stopTurn(); else send(dInput.value); });
+  $("demo-send").addEventListener("click", () => { if (nx("stop") && working()) stopTurn(); else send(dInput.value); });
   docOn("keydown", ev => {   // ctrl+c stops the running turn (the app's key), unless text is selected (then it copies)
     const t = ev.target, inSel = t.matches?.("textarea, input") && t.selectionStart !== t.selectionEnd;
     if (!(ev.ctrlKey && ev.key.toLowerCase() === "c") || !nx("stop") || String(getSelection()) || inSel) return;
-    if (["thinking", "streaming", "script"].includes(demo.phase)) { ev.preventDefault(); stopTurn(); }
+    if (front() && working()) { ev.preventDefault(); stopTurn(); }
   });
 
   let minPref = false;   // finished tools start the way the user last left one
@@ -4038,7 +4003,7 @@
   // Scripted turns. Every wait checks the turn is still the one that started, so Reset stops it.
   const scriptWait = ms => new Promise((res, rej) => { const tok = demo.tok; setTimeout(() => tok === demo.tok ? res() : rej("reset"), demo.fast ? 0 : reduced ? Math.min(ms, 60) : ms); });
   const sayLine = async text => {
-    const p = document.createElement("p"); p.className = "prose"; dMsgs.insertBefore(p, dBox); setStatus("writing");
+    const p = newSay(); setStatus("writing");
     for (const word of text.split(" ")) { const w = document.createElement("span"); w.className = "w"; w.textContent = word + " "; p.appendChild(w); toEnd(); await scriptWait(38 + Math.random() * 40); }
   };
   const tickers = new Set();
@@ -4191,7 +4156,7 @@
     return "fail";
   };
   docOn("keydown", ev => {
-    if (!pendingAsk || pendingAsk.replying || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (!pendingAsk || asker() !== P || pendingAsk.replying || ev.ctrlKey || ev.metaKey || ev.altKey) return;
     if (ev.target.matches?.("textarea, input")) return;   // typing somewhere else: the keys are text there
     const k = ev.key.toLowerCase(); if (k.length !== 1 || !"yandr".includes(k)) return;
     ev.preventDefault(); ev.stopPropagation();
@@ -4212,13 +4177,13 @@
     pCard.querySelector(".cp-cur").textContent = cur ? cur.text : done === n ? "All done" : "Paused \u00b7 picks up next turn";
     pCard.style.setProperty("--p", n ? done / n : 0); pCard.classList.toggle("all", n > 0 && done === n);
     planFill(pCard.querySelector(".cp-list"));
-    vwEach(() => { const k = vw.tabs.findIndex(t => t.kind === "progress"); if (k >= 0) { vw.tabs[k].name = `progress ${done}/${n}`; if (k === vw.cur) vwDraw(); else { const sp = vw.el.querySelector(`.tf-t[data-n="${k}"] span`); if (sp) sp.textContent = vw.tabs[k].name; } } });
+    vwEach(() => { const k = vw.tabs.findIndex(myPlan); if (k >= 0) { vw.tabs[k].name = `progress ${done}/${n}`; if (k === vw.cur) vwDraw(); else { const sp = vw.el.querySelector(`.tf-t[data-n="${k}"] span`); if (sp) sp.textContent = vw.tabs[k].name; } } });
   };
   // A quiet Progress line in the chat for each change to the list; the card itself always holds the current state.
   const planNote = text => {
     const prev = dBox.previousElementSibling, inl = prev && prev.matches(".prose");   // after the sentence before it, like a wrench
     const l = document.createElement(inl ? "span" : "div"); l.className = "tplan" + (inl ? " tplan-in" : ""); l.innerHTML = `<button type="button"><span class="ticon">\u2630</span><span class="tk">Progress</span><span class="ta"></span></button>`;
-    l.querySelector(".ta").textContent = "\u00b7 " + text; l.firstChild.addEventListener("click", () => { if (planPinned()) { vwEach(() => { const k = vw.tabs.findIndex(t => t.kind === "progress"); if (k >= 0) vwShow(k); }); } else { plan.dismissed = false; planRender(); planOpen(true); } });
+    l.querySelector(".ta").textContent = "\u00b7 " + text; l.firstChild.addEventListener("click", () => { if (planPinned()) { vwEach(() => { const k = vw.tabs.findIndex(myPlan); if (k >= 0) vwShow(k); }); } else { plan.dismissed = false; planRender(); planOpen(true); } });
     if (inl) prev.insertBefore(l, prev.querySelector(":scope > .twrs, :scope > .ptail")); else dMsgs.insertBefore(l, dBox); toEnd();
   };
   const planSet = texts => {
@@ -4226,7 +4191,7 @@
     planNote(`${texts.length} steps`);
     pCard.classList.remove("fresh"); void pCard.offsetWidth; pCard.classList.add("fresh");
   };
-  const planPinned = () => vws.some(v => v.tabs.some(t => t.kind === "progress"));
+  const myPlan = t => t.kind === "progress" && t.pane === P, planPinned = () => vws.some(v => v.tabs.some(myPlan));   /* one plan per window, so one progress View each */
   const planIdx = text => plan.items.findIndex(it => it.text === text);
   const planAdd = (text, at = plan.items.length, more = {}) => { plan.items.splice(at, 0, { text, st: "todo", ...more }); planRender(); };
   const planDone = () => plan.items.filter(it => !it.tag && it.st === "done").length + "/" + plan.items.filter(it => !it.tag).length;
@@ -4237,7 +4202,7 @@
   pCard.querySelector(".cp-x").addEventListener("click", () => { plan.dismissed = true; planRender(); planOpen(false); say("progress list dismissed: the Progress note in the chat brings it back"); });
   pCard.querySelector(".cp-pin").addEventListener("click", () => {
     if (!nx("viewer")) { say("Views are off: switch the chip on to pin the list"); return; }
-    vwOwn({ kind: "progress", name: "progress", title: "progress" }); planOpen(false); planRender(); say("progress pinned to a View: it updates there now");
+    vwOwn({ kind: "progress", by: W.br || undefined, pane: P, name: "progress", title: "progress" }); planOpen(false); planRender(); say("progress pinned to a View: it updates there now");
   });
   hookNx(planRender);
   // nx: ctx. The context bar opens a breakdown: one stacked bar (auto-compact reserve hatched at the end), rows
@@ -4252,9 +4217,10 @@
     agents: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/>',
     viewer: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
   };
+  const msgTok = () => demo.ctxFull ? 765e3 : W.br ? W.br.base + ownTok(msgsOf(W.br).length) : 73.5e3;
   const ctxRows = () => {
-    const full = demo.ctxFull, rows = [
-      { k: "msg", name: "Messages", tok: full ? 765e3 : 73.5e3, c: "#D08A6E" },
+    const o = W.br, rows = [
+      { k: "msg", name: "Messages", tok: msgTok(), c: "#D08A6E", items: o ? [[`${o.parent ? o.parent.name() : "main"} up to turn ${o.turn}`, o.base], ["this branch", msgTok() - o.base]] : null },
       { k: "tools", name: "System tools", tok: 17.1e3, c: "#8FA7BC" },
       { k: "skills", name: "Skills", tok: 10e3, c: "#B5C98E", items: [["superpowers:brainstorming", 2.1e3], ["artifact-design", 3.4e3], ["caveman", 1.8e3], ["ponytail", 1.6e3], ["14 more", 1.1e3]] },
       { k: "prompt", name: "System prompt", tok: 3e3, c: "#E3C27D" },
@@ -4262,7 +4228,7 @@
       { k: "mcp", name: "MCP instructions", tok: 1.6e3, c: "#7FB8A8" },
       { k: "agents", name: "Agents", tok: 374, c: "#A9A7A2", items: [["Explore", 120], ["Plan", 98], ["general-purpose", 156]] },
     ];
-    const v = vwSent(); if (v.length) rows.push({ k: "viewer", name: "View (linked)", tok: v.reduce((n, t) => n + vwTokens(t), 0), c: "#F1E3C8", items: v.map(t => [t.name, vwTokens(t)]) });
+    const v = W.br ? [] : vwSent(); if (v.length) rows.push({ k: "viewer", name: "View (linked)", tok: v.reduce((n, t) => n + vwTokens(t), 0), c: "#F1E3C8", items: v.map(t => [t.name, vwTokens(t)]) });
     return rows.sort((a, b) => b.tok - a.tok);
   };
   const ctxBtn = $("demo-ctx"); ctxBtn.setAttribute("role", "button"); ctxBtn.tabIndex = 0;
@@ -4272,6 +4238,7 @@
     const num = ctxBtn.querySelector(".cnum"), txt = on ? fmtT(used) : "11.8k"; if (num.textContent !== txt) num.textContent = txt;   /* a write rebuilds the minimap, so only when it changed */
     ctxBtn.querySelector(".cmeter").style.setProperty("--pct", on ? pct : "");
     ctxBtn.classList.toggle("warn", on && pct >= 0.75);
+    if (W.br) ctxBtn.querySelector(".cmeter").style.setProperty("--inh", (used - msgTok() + W.br.base) / CTX_MAX);   /* the grey part of a branch's meter: there before its first message */
     return { used, pct };
   };
   const ctxDraw = () => {
@@ -4389,7 +4356,7 @@
       await sayLine(pick === 0 ? "Updating the test. It will check that Enter continues and that the switch is gone." : pick === 1 ? "Bringing the switch back. I'll restore it next to the mode tag and leave the test as it is." : "Leaving both. The test stays red until you decide.");
     },
     error: async () => { await sayLine("That went through on the second try. The first one hit an overloaded API before anything ran, so nothing needs undoing."); },
-    subagents: async () => { await sayLine("I'll split this across three subagents."); C.agClear(); agAdd("Scan permission call sites", ["List call sites", "Read the bridge", "Note gaps", "Report"], { rate: 2, model: "Haiku 5.5", eff: "Low" }); agAdd("Write timeout tests", ["Read tests", "Add a fake clock", "Write the cases", "Run the suite", "Fix failures", "Report"], { rate: 5, calls: 1, model: "Sonnet 5.5", eff: "Medium" }); agAdd("Trace the restart path", ["Find the pipe close", "Follow the pending map", "Check the store", "Check reconnect", "Report"], { rate: 6 }); ag.sel = 0; agDraw(); await sayLine("They're running now: the strip on top of this chat shows them, click it for their tabs."); },   /* preview only */
+    subagents: async () => { await sayLine("I'll split this across three subagents."); if (!W.br) C.agClear();   /* one strip per section, on the chat: a branch adds its agents to it */ agAdd("Scan permission call sites", ["List call sites", "Read the bridge", "Note gaps", "Report"], { rate: 2, model: "Haiku 5.5", eff: "Low" }); agAdd("Write timeout tests", ["Read tests", "Add a fake clock", "Write the cases", "Run the suite", "Fix failures", "Report"], { rate: 5, calls: 1, model: "Sonnet 5.5", eff: "Medium" }); agAdd("Trace the restart path", ["Find the pipe close", "Follow the pending map", "Check the store", "Check reconnect", "Report"], { rate: 6 }); ag.sel = 0; agDraw(); await sayLine(`They're running now: the strip on top of ${W.br ? "the" : "this"} chat shows them, click it for their tabs.`); },   /* preview only */
     subagent: async () => SCRIPTS.subagents(),
     ask: async () => { await sayLine("The old screenshots are stale, so I'll clear them first."); await sayLine(afterAsk(await runCmd("ask"))); },
     turn: async () => { await sayLine("First, how the store keeps the tree."); await runReads(); await sayLine("Each message keeps its parent's id. Now the tests."); await runCmd("run"); await sayLine("The daemon is fine. Clearing stale screenshots needs your okay."); await sayLine(afterAsk(await runCmd("ask")) + " Last, the UI tests."); await runCmd("fail"); await sayLine("One failure, in a test that still expects the old switch."); },
@@ -4416,7 +4383,7 @@
     const H = 3600e3, steps = [["thinking"], ["reading"], ["writing"], ["running"], ["waiting for you"], ["failed"], ["stopped"],
       ["just now", Date.now()], ["just now", Date.now() - 5 * 60e3], ["just now", Date.now() - 3 * H], ["just now", Date.now() - 30 * H], ["just now", Date.now() - 72 * H]];
     try { for (const [t, at] of steps) { setStatus(t, at); await scriptWait(1300); } } catch (e) { if (e !== "reset") throw e; return; }
-    const pr = document.createElement("p"); pr.className = "prose"; pr.textContent = "That was every state the header can show."; dMsgs.insertBefore(pr, dBox);
+    newSay("That was every state the header can show.");
     win.classList.remove("busy"); demo.phase = "idle"; setStatus("just now"); stopTurnClock(); toEnd();
   };
   // nx: question. Claude asks; the card takes 1 2 3 or a click, then shrinks to what you chose.
@@ -4432,6 +4399,7 @@
     };
     const onKey = ev => {
       if (!card.isConnected) { offKey(); return; }
+      if (asker() !== P) return;
       if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.target.matches?.("textarea, input")) return;
       const i = "123456789".indexOf(ev.key); if (i < 0 || i >= opts.length) return;
       ev.preventDefault(); ev.stopPropagation(); done(i);
@@ -4463,6 +4431,7 @@
     } catch (e) { if (e !== "reset") throw e; }
   };
   // -- a turn: the message, a random wait, the answer streamed, the logo back --
+  const working = () => ["thinking", "streaming", "script"].includes(demo.phase), busy = () => demo.phase !== "idle" || demo.typing !== null;   /* busy: also while the mark comes back after the answer */
   const demo = { tok: 0, phase: "idle", t: 0, q: 0, typing: null, think: 0, words: 0, next: 0, prose: null, end: null };
   // Follow the bottom only while the reader is there: scrolling up stops it, scrolling back down (or sending)
   // resumes it. Growth without a scroll event leaves the flag as it was.
@@ -4518,7 +4487,7 @@
   };
   const queueBack = why => {   // the queued text returns to the box, ahead of anything already typed
     const t = queued.parts.join("\n\n"); queued.el.remove(); queued = null;
-    dInput.value = dInput.value.trim() ? t + "\n\n" + dInput.value : t; grow(); if (C === cur) { dInput.focus(); dInput.setSelectionRange(dInput.value.length, dInput.value.length); }
+    dInput.value = dInput.value.trim() ? t + "\n\n" + dInput.value : t; grow(); if (front()) { dInput.focus(); dInput.setSelectionRange(dInput.value.length, dInput.value.length); }
     say(why);
   };
   const send = (text, again, carry) => {
@@ -4535,14 +4504,13 @@
       win.classList.remove("empty"); dHello.remove(); dInput.placeholder = "Reply, or press / for commands";
       const line = text.trim().split("\n")[0]; if (!C.metaState || C.metaState.S.t === "auto") dTitle.textContent = line.length > 80 ? line.slice(0, 79).trimEnd() + "\u2026" : line;   // the chat takes its name from the first prompt, as in the app
     }
-    const b = again || document.createElement("div");
-    if (!again) { b.className = "bubble"; b.textContent = text.trim(); b.dataset.text = text.trim(); dMsgs.insertBefore(b, dBox); }
+    const b = again || newAsk(text.trim());
     if (!again && attached.length) {                           // attached files go out with the message, shown above its text
       const fl = document.createElement("div"); fl.className = "bfiles";
       fl.innerHTML = attached.map(f => fileChip(f)).join(""); b.prepend(fl);
       attached.length = 0; drawChips();   // the bubble keeps the previews
     }
-    if (!again) vwStamp(b);
+    if (!again) { if (W.br) W.asked(text.trim()); else vwStamp(b); }   /* linked Views go with the chat's messages only: a branch is not a link target */
     if (!again) { if (text.trim() && hist[hist.length - 1] !== text.trim()) hist.push(text.trim()); hist.at = -1; dInput.value = ""; grow(); }
     closePops(); win.classList.add("busy"); setStatus("thinking");
     if (again) { /* the composer did not send anything */ }
@@ -4559,7 +4527,7 @@
     startTurnClock();
     if (trig) { runScript(trig[1].toLowerCase(), carry); return; }
     if (reduced) {                                   // no motion: the answer is simply there
-      const pr = document.createElement("p"); pr.className = "prose"; pr.textContent = LOREM.join(" "); dMsgs.insertBefore(pr, dBox);
+      newSay(LOREM.join(" "));
       win.classList.remove("busy"); setStatus("just now"); stopTurnClock(); say(`${how}: answered`); toEnd(); return;
     }
     // How long it thinks: a keyword in the message sets it, otherwise it is random. It is never
@@ -4581,7 +4549,7 @@
     if (demo.phase === "thinking" || demo.phase === "streaming") {
       paintWork(dm, workPose(demo.t));
       if (demo.phase === "thinking" && demo.t >= demo.think) {
-        demo.prose = document.createElement("p"); demo.prose.className = "prose"; dMsgs.insertBefore(demo.prose, dBox);
+        demo.prose = newSay();
         demo.phase = "streaming"; demo.next = demo.t; setStatus("writing"); say("streaming the answer");
       }
       if (demo.phase === "streaming" && demo.t >= demo.next) {
@@ -4621,22 +4589,22 @@
     demo.tok++; clearInterval(turnClock.id); turnClock.id = 0; dTime.textContent = ""; if (pendingAsk) { pendingAsk.rej("reset"); pendingAsk = null; }
     Object.assign(demo, { phase: "idle", t: 0, typing: null, words: 0, prose: null, end: null });
     mact.classList.remove("show"); maFor = null; clearAttached();
+    dInput.value = ""; grow(); closePops(); win.classList.remove("busy"); setMode("normal"); setStatus(""); paintLogo(dm);
   };
   const destroy = () => { demo.tok++; [...tickers].forEach(f => f()); clearInterval(turnClock.id); if (pendingAsk) { pendingAsk.rej("reset"); pendingAsk = null; } queued = null; own.splice(0).forEach(f => f()); };   /* the queue watcher ends itself once queued is null */
-  return { SCRIPTS, attDraw, attEnd, attLeave, attTail, attTake, attText, attTop, attached, brLabel, closePops, ctxOpen, ctxRows, dBox, dChips, dHello, demo, demoStep, destroy, dm, drawChips, editBubble, finishTool, grow, halt, isLastAsk,
-    mact, pCard, plan, planEnsure, planFill, planIcon, planOpen, planRender, planSet, planStep, runCmd, runEdits, runGroup, runOneEdit, runReads, runScript, sayLine, scriptWait, send, setMode, setStatus, stopTurn, ticker, toEnd,
-    asking: () => !!pendingAsk, hovered: () => maFor };
+  const P = { SCRIPTS, attDraw, attEnd, attLeave, attTail, attTake, attText, attTop, attached, brLabel, busy, closePops, ctxMeter, ctxOpen, dBox, dChips, dHello, dInput, demo, demoStep, destroy, dm, docOn, drawChips, el: win, finishTool, front, grow, halt, isLastAsk,
+    mact, msgTok, msgs: dMsgs, newAsk, newSay, pCard, plan, planEnsure, planFill, planIcon, planOpen, planRender, planSet, planStep, runCmd, runEdits, runGroup, runOneEdit, runReads, runScript, sayLine, scriptWait, send, setMode, setStatus, stopTurn, take, ticker, toEnd, working,
+    br: W.br, pending: () => !!pendingAsk, asking: () => !!pendingAsk || !!dMsgs.querySelector(":scope > .tq"), waiting: () => win.classList.contains("waiting") };   /* pending: a permission card; asking: that or a question */
+  return P;
   };
   const main = mkPane({ el: win, msgs: dMsgs, status: dMeta, br: null });   /* the chat's own window; its parts keep their plain names here */
-  const { SCRIPTS, attDraw, attEnd, attLeave, attTail, attTake, attText, attTop, attached, brLabel, closePops, ctxOpen, ctxRows, dBox, dChips, dHello, demo, demoStep, dm, drawChips, editBubble, finishTool, grow, isLastAsk,
-    mact, pCard, plan, planEnsure, planFill, planIcon, planOpen, planRender, planSet, planStep, runCmd, runEdits, runGroup, runOneEdit, runReads, runScript, sayLine, scriptWait, send, setMode, setStatus, stopTurn, ticker, toEnd } = main;
+  const { SCRIPTS, attDraw, attEnd, attLeave, attTail, attTake, attText, attTop, attached, brLabel, closePops, dBox, dChips, dHello, demo, dm, drawChips, finishTool, grow, isLastAsk,
+    mact, pCard, plan, planEnsure, planFill, planIcon, planOpen, planRender, planSet, planStep, runCmd, runEdits, runGroup, runOneEdit, runReads, runScript, sayLine, scriptWait, send, setMode, setStatus, ticker, toEnd } = main;
   const demoReset = keep => {   /* keep: /clear, the same window empties in place (no move, no resize); its Views stay */
     C.agClear && C.agClear();
     main.halt(); closePanel(true);
-    keep ? detachBranches() : clearBranches(); closeLib(); dMsgs.replaceChildren(dBox, dHello, mact); sideQ.hidden = true; win.classList.add("empty"); dTitle.textContent = "New chat"; delete dTitle.closest(".ctab").dataset.name; dInput.placeholder = "How can I help you today?";
-    dInput.value = ""; grow(); closePops(); win.classList.remove("busy"); setMode("normal"); setStatus("");
+    keep ? detachBranches() : clearBranches(); closeLib(); dMsgs.replaceChildren(dBox, dHello, mact); sideQ.hidden = true; win.classList.add("empty"); dTitle.textContent = "New chat"; delete dTitle.closest(".ctab").dataset.name; dInput.placeholder = "How can I help you today?"; grow();
     if (!keep) { vws.slice().forEach(vwDrop); vwGone.slice().forEach(vwDrop); vw = null; side.saved = []; }   // every View, closed ones too
-    paintLogo(dm);
     if (keep) { place(); say("chat cleared: your next message starts a fresh session"); } else { home(); say("ready: everything reset"); }
   };
   const clearSoft = () => {   /* /clear: messages fade and lift away and each branch line pulls back into its branch (the branches stay, detached), then the empty chat fades in; Views stay */
@@ -4694,7 +4662,7 @@
       const p3 = says("Probably: a command can be judged in seconds, a diff needs reading. I'd try that on a branch so this line stays as it is.");
       dur("6s");
       [...dMsgs.querySelectorAll(".tgroup > .tsum .tm")].forEach((e, i) => { e.textContent = ["3.1s", "5.4s"][i] || "2.0s"; });
-      const br = (p, title, q, a, st = "just now") => { const b = makeBwin(p), m = b.el.querySelector(".bw-msgs"); b.el.querySelector("b").textContent = title; if (b.meta && b.meta.setMeta) b.meta.setMeta(title);   /* a given name stays: the crumb shows it, not the first message (owner 2026-12-18) */ m.innerHTML = `<div class="bb"></div><p class="bp"></p>`; m.firstChild.textContent = q; m.lastChild.textContent = a; syncCtx(b); setBS(b, st); document.activeElement?.blur?.(); return b; };
+      const br = (p, title, q, a) => { const b = makeBwin(p); if (b.meta && b.meta.setMeta) b.meta.setMeta(title);   /* a given name stays: the crumb shows it, not the first message (owner 2026-12-18) */ seedB(b, title, q, a); return b; };
       const shareFile = (b, path) => {   /* LOCKED: warn, never block. The main chat's edit row and the branch's tab both say the file was also edited */
         const row = [...dMsgs.querySelectorAll(".tgroup .trow")].find(r => r.querySelector(".ta")?.textContent === path); if (!b || !row) return;
         const t = `Also edited in ${b.name()}. A warning only; nothing is blocked.`, a = document.createElement("span"); a.className = "alsoin"; a.textContent = "also edited in " + b.name(); a.title = t + " Click to jump there.";
@@ -4704,7 +4672,7 @@
         markWarn(b, `Also edited in the main chat: ${path}. A warning only; nothing is blocked.`);
       };
       (window.__wsBranches = window.__wsBranches || []).push(br(a3, "Per-tool timeouts", "Try a table keyed by tool instead of one number.", "Bash 30 s, Edit and Write 120 s, WebFetch 45 s, and anything unlisted falls back to the default."),
-        ...(opt.simple ? [] : [br(a3, "Restart safety", "What happens to a pending request if the daemon restarts?", "It is lost: the pipe to claude closes and the turn ends. I would deny on restart rather than replay.", "waiting for you")]));
+        ...(opt.simple ? [] : [br(a3, "Restart safety", "What happens to a pending request if the daemon restarts?", "It is lost: the pipe to claude closes and the turn ends. I would deny on restart rather than replay.")]));
       selWin(null); shareFile(window.__wsBranches.at(opt.simple ? -1 : -2), "crates/clerse-ui/src/views/input.rs");
       vwShow(vwDiff(editItem(editOf("crates/clerse-ui/src/views/input.rs", [0]), "+2 −4"), true));   /* quiet makes the tab without drawing it; the diff is alone in its View now, so draw it */ vwNewNote("Check what Claude Code does on SIGTERM before we persist anything."); vws.forEach(v => v.tabs.forEach(t => { t.turn = t.kind === "note" ? 1 : 2; })); C.viewSeed();
       { const n = Date.now(); side.saved = [{ q: "What does clamp do in this setting?", a: "It keeps the value inside a safe range: below the minimum becomes the minimum, above the maximum becomes the maximum, so a typo cannot switch the timeout off.", at: n - 2 * 86400000, turn: 1, br: null }, { q: "Is Duration Copy?", a: "Yes. std::time::Duration is Copy, so you can pass it by value and keep it in the settings struct without cloning.", at: n - 3 * 3600000, turn: 2, br: null }, { q: "Which file reads the timeout default?", a: "The default comes from PermissionTimeouts::default in timeouts.rs; the settings loader only overrides it when the key is present.", at: n - 11 * 60000, turn: 3, br: null }]; }
@@ -5009,12 +4977,11 @@
     if (el.classList.contains("insec")) { if (!ev.target.closest(".tf-head, .vhead")) return; ev.preventDefault(); ev.stopPropagation(); cardDrag(v, ev); }   /* capture phase: the old head drag (free tiles) never starts inside a section */
     else if (v.loose && el.classList.contains("vcard") && ev.target.closest(".tf-head, .vhead")) { ev.preventDefault(); ev.stopPropagation(); looseDrag(v, ev); } }, true);   /* capture: neither the old head drag nor the tab tear starts on a loose card */
   /* ---- Batch 2, message actions. Hover a message: a small row under it. Yours = retry, edit, copy, branch (the chat's old row plus branch).
-     A reply = copy, hide, edit, branch. Hide folds the reply to one line (click it to open). Edit changes only what is DISPLAYED: Claude still has
+     A reply = copy, hide, edit. Hide folds the reply to one line (click it to open). Edit changes only what is DISPLAYED: Claude still has
      the original until a compact or a new session, so the original is kept, the reply is marked "edited" and a toggle shows either. ---- */
   const HIDE_I = SV('<path d="M9.9 4.2A10.6 10.6 0 0 1 12 4c7 0 10 8 10 8a13.2 13.2 0 0 1-1.7 2.7"/><path d="M6.6 6.6A13.5 13.5 0 0 0 2 12s3 8 10 8a9.7 9.7 0 0 0 5.4-1.6"/><path d="m2 2 20 20"/><path d="M14.1 14.1a3 3 0 0 1-4.2-4.2"/>');
-  mact.insertAdjacentHTML("beforeend", `<button type="button" data-a="branch" title="Branch from this message" aria-label="Branch from this message">${BR_ICON}</button>`);
-  mact.addEventListener("click", ev => { const btn = ev.target.closest('[data-a="branch"]'); if (!btn) return; ev.stopPropagation(); const b = main.hovered(); if (b) editBubble(b, true); }, true);
   /* Ctrl + drag a message. Yours: release = it opens as a branch in its own chat tile. A reply: release = it becomes a note View, and the reply folds to its line. */
+  const dragOuts = P => { const dMsgs = P.msgs, win = P.el, docOn = P.docOn;   /* both drags, for one window: the chat's below, each branch's in makeBwin */
   { let dg = null; const ghost = document.createElement("div"); ghost.className = "vghost"; adopt(ghost);
     dMsgs.addEventListener("pointerdown", ev => { if (ev.button !== 0 || !ev.ctrlKey || !ev.target.closest) return; const m = ev.target.closest(".bubble:not(.vclone):not(.editing), .prose:not(.vclone):not(.rediting)"); if (!m || m.parentNode !== dMsgs || ev.target.closest("button, textarea, a")) return;
       ev.preventDefault(); ev.stopPropagation(); dMsgs.setPointerCapture(ev.pointerId); dg = { m, mine: m.matches(".bubble"), x: ev.clientX, y: ev.clientY, far: false }; }, true);
@@ -5026,16 +4993,24 @@
       if (d.home) { say("dropped in the window it came from: nothing changed"); return; }
       if (d.mine) verOut(d.m); else { vwMake(); vwNewNote(replyText(d.m)); hideReply(d.m);   /* a View of its own */ say("reply moved into a note View; the line in the chat opens it again"); } };
     dMsgs.addEventListener("pointerup", end); dMsgs.addEventListener("pointercancel", end); }   /* capture: the row's own handler would read it as Retry */
+  { let dg = null;   /* drag the n/N counter out */
+    const ghost = document.createElement("div"); ghost.className = "vghost"; ghost.innerHTML = "<i></i><span></span>"; adopt(ghost);
+    dMsgs.addEventListener("pointerdown", ev => { const n = ev.button === 0 && ev.target.closest && ev.target.closest(".batt .ba-n"); if (!n) return; const ub = n.parentNode.previousElementSibling; if (!ub || !ub._att) return; ev.preventDefault(); ev.stopPropagation(); n.setPointerCapture(ev.pointerId); dg = { n, ub, x: ev.clientX, y: ev.clientY, far: false }; ghost.lastChild.textContent = (ub.dataset.text || ub.textContent).trim().slice(0, 120); });
+    dMsgs.addEventListener("pointermove", ev => { if (!dg) return; dg.far = dg.far || Math.hypot(ev.clientX - dg.x, ev.clientY - dg.y) > 6; dg.home = inRect(win.getBoundingClientRect(), ev.clientX, ev.clientY); ghost.classList.toggle("dim", dg.home); if (ghost.parentNode !== document.body) document.body.appendChild(ghost); ghost.classList.toggle("show", dg.far); ghost.style.left = ev.clientX + 12 + "px"; ghost.style.top = ev.clientY + 12 + "px"; });   /* same rule as a dragged message: shown from the start, dimmed over its own window, a release there cancels */
+    docOn("keydown", ev => { if (dg && ev.key === "Escape") { ev.preventDefault(); end({ type: "cancel" }); } });
+    const end = ev => { if (!dg) return; const d = dg; dg = null; ghost.classList.remove("show"); ghost.remove(); if (d.far && ev.type === "pointerup" && !d.home) attOut(d.ub); };
+    dMsgs.addEventListener("pointerup", end); dMsgs.addEventListener("pointercancel", end); }
+  };
+  dragOuts(main);
   const ract = document.createElement("div"); ract.className = "mact ract";
-  ract.innerHTML = `<button type="button" data-a="copy" title="Copy" aria-label="Copy">${ICON.copy}</button><button type="button" data-a="hide" title="Hide this reply (one line; click it to open)" aria-label="Hide this reply">${HIDE_I}</button><button type="button" data-a="edit" title="Edit what is shown (Claude keeps the original)" aria-label="Edit this reply">${ICON.edit}</button><button type="button" data-a="branch" title="Branch from this message" aria-label="Branch from this message">${BR_ICON}</button>`;
+  ract.innerHTML = `<button type="button" data-a="copy" title="Copy" aria-label="Copy">${ICON.copy}</button><button type="button" data-a="hide" title="Hide this reply (one line; click it to open)" aria-label="Hide this reply">${HIDE_I}</button><button type="button" data-a="edit" title="Edit what is shown (Claude keeps the original)" aria-label="Edit this reply">${ICON.edit}</button>`;
   let raFor = null, raHide = 0;
   const mineMsg = p => p && (dMsgs.contains(p) || branches.some(b => b.msgs.contains(p)));
   const showRa = p => { clearTimeout(raHide); if (p === raFor || p.classList.contains("rediting")) return; raFor = p; const box = p.closest(".cwin-msgs"); if (ract.parentNode !== box) box.appendChild(ract);
-    const mine = p.matches(".bb"); ract.querySelectorAll('[data-a="hide"], [data-a="edit"]').forEach(b => { b.hidden = mine; }); ract.querySelector('[data-a="branch"]').hidden = !mine;   /* branch only from your own messages, never from a reply */ ract.querySelector('[data-a="copy"]').innerHTML = ICON.copy;   /* your message inside a branch: copy and branch */
-    ract.style.top = p.offsetTop + p.offsetHeight + 2 + "px"; ract.style.left = (mine ? p.offsetLeft + p.offsetWidth - 56 : p.offsetLeft - 4) + "px"; ract.classList.add("show"); };
+    ract.querySelector('[data-a="copy"]').innerHTML = ICON.copy;   /* replies only, in the chat and in a branch (no branch button: you branch from your own messages) */
+    ract.style.top = p.offsetTop + p.offsetHeight + 2 + "px"; ract.style.left = p.offsetLeft - 4 + "px"; ract.classList.add("show"); };
   const hideRa = () => { clearTimeout(raHide); raHide = setTimeout(() => { ract.classList.remove("show"); raFor = null; }, 260); };
-  cam.addEventListener("pointerover", ev => { if (!ev.target.closest) return; if (ev.target.closest(".ract")) { clearTimeout(raHide); return; } const p = ev.target.closest(".prose, .bp, .bb"); if (p && mineMsg(p)) showRa(p); else if (raFor) hideRa(); });
-  const EXTRA = ".twrs, .ptail, .rmark";   /* not the reply's words: a folded tool line's wrench and its time + tick, and the edit toggle */
+  cam.addEventListener("pointerover", ev => { if (!ev.target.closest) return; if (ev.target.closest(".ract")) { clearTimeout(raHide); return; } const p = ev.target.closest(".prose, .bp"); if (p && mineMsg(p)) showRa(p); else if (raFor) hideRa(); });
   const replyText = p => { if (!p.querySelector(EXTRA)) return (p.innerText || p.textContent || "").trim(); const c = p.cloneNode(true); c.querySelectorAll(EXTRA).forEach(x => x.remove()); return (c.textContent || "").trim(); };
   const hideReply = p => { if (p._fold) return; const f = document.createElement("button"); f.type = "button"; f.className = "rfold"; f.title = "Hidden reply: click to open"; f.setAttribute("aria-label", "Open this hidden reply");
     f.addEventListener("click", () => showReply(p)); p._fold = f; p.before(f); p.classList.add("rhid"); ract.classList.remove("show"); raFor = null; posBranches(); };   /* a bare line: no text of the reply stays on screen */
@@ -5059,22 +5034,22 @@
   ract.addEventListener("click", ev => { const btn = ev.target.closest("[data-a]"), p = raFor; if (!btn || !p) return; const a = btn.dataset.a;
     if (a === "copy") { const ok = () => { btn.innerHTML = ICON.done; say("copied"); setTimeout(() => { if (btn.isConnected) btn.innerHTML = ICON.copy; }, 1200); }; try { navigator.clipboard.writeText(replyText(p)).then(ok, () => say("this browser blocked copying")); } catch { say("this browser blocked copying"); } }
     else if (a === "hide") { hideReply(p); say("reply hidden to one line: click it to open"); }
-    else if (a === "edit") editReply(p);
-    else if (a === "branch") { ract.classList.remove("show"); raFor = null; branchFrom(p); } });
+    else if (a === "edit") editReply(p); });
   /* ---- Batch 2, versions. Folding a branch tile docks it on the message it forks from: the window goes, the message's switcher counts it.
      Flipping to it shows it in place; its chip, the note above it, or dragging the counter out opens it as a chat tile again.
      Dragging the counter out on a retry / edit attempt turns that attempt into a branch tile of its own. ---- */
   const ownerBubble = o => { let r = o; while (r.parent) r = r.parent; const p = r.from; if (!p || !p.isConnected || !dMsgs.contains(p)) return null; let n = attTop(p); while (n && !(n.matches && n.matches(".bubble:not(.vclone)"))) n = n.previousElementSibling; return n; };
+  const under = (k, o) => { for (let u = k.parent; u; u = u.parent) if (u === o) return true; return false; }, paneOf = m => (ownerOf(m) || { pane: main }).pane;
   const dockB = (o, quiet) => {
     if (o.docked) return true; const ub = ownerBubble(o); if (!ub) { say(`${o.name()}: the message it forks is not shown, so it cannot fold onto it`); return true; }
-    if (demo.phase !== "idle" && isLastAsk(ub)) { say("fold the branch once this answer finishes"); return true; }
+    if (demo.phase !== "idle" && isLastAsk(ub) || branches.some(k => k.pane.working() && (k === o || under(k, o)))) { say("fold the branch once this answer finishes"); return true; }
     if (!ub._att) { ub._att = [{ text: ub.dataset.text || ub.textContent, nodes: null }]; ub._ai = 0; }
     attLeave(ub); const A = ub._att, E = { br: o, baseE: A[ub._ai], text: A[ub._ai].text }; A.push(E); o.docked = true; o.dockE = E; o.dockOn = ub; if (C.selB === o) selWin(null);
     attDraw(ub); posBranches(); needRelax = true;
     if (!quiet) { undoStep("fold a branch onto its message", () => undockB(o, true), () => dockB(o, true)); say(`${brLabel(o)} folded onto its message: ‹ ${A.length}/${A.length} › left of the message flips to it (u undoes)`); }
     return true;
   };
-  const attTidy = ub => { const A = ub._att; if (A.length < 2 && !A[0].nodes) { const s = attEnd(ub); if (s !== ub) s.remove(); ub._att = null; ub.classList.remove("hasatt"); } else attDraw(ub); };   /* one version left: no switcher */
+  const attTidy = ub => { const A = ub._att; if (A.length < 2 && !A[0].nodes) { const s = attEnd(ub); if (s !== ub) s.remove(); ub._att = null; ub.classList.remove("hasatt"); } else paneOf(ub).attDraw(ub); };   /* one version left: no switcher */
   const undockB = (o, quiet) => {
     const ub = o.dockOn, E = o.dockE; if (!o.docked || !ub || !E) return false; const A = ub._att; if (A[ub._ai] === E) attLeave(ub);
     const cur = A[ub._ai]; A.splice(A.indexOf(E), 1); ub._ai = A.indexOf(cur); o.docked = false; o.dockE = o.dockOn = null; attTidy(ub); posBranches(); needRelax = true; selWin(o);
@@ -5082,31 +5057,21 @@
   };
   /* Ctrl-drag your message out: the version on screen (the message and all under it) opens in its own chat tile. It never starts an empty branch.
      With other versions on the switcher the shown one moves out; the message's only version stays in the chat and the tile gets a copy. */
-  const verOut = ub => { const A = ub._att, E = A && A[ub._ai]; if (E && (E.br || A.filter(e => !e.br).length > 1)) { attOut(ub); return; }
-    if (demo.phase !== "idle") { say("pull the message out once this answer finishes"); return; }
-    const tail = attTail(ub), o = makeBwin(ub), last = () => o.msgs.lastElementChild, put = n => o.msgs.insertBefore(n, last()), mk = (tag, cls, n, html) => { const c = document.createElement(tag); c.className = cls; if (html) c.innerHTML = n.innerHTML; else c.textContent = n.dataset.text || n.textContent; c.querySelectorAll(EXTRA).forEach(x => x.remove()); return c; };
-    put(mk("div", "bb", ub)); tail.forEach(n => { if (n.nodeType !== 1 || n.matches(".rfold, .batt, .mact")) return; put(n.matches(".prose") ? mk("p", "bp", n, true) : n.matches(".bubble") ? mk("div", "bb", n) : n.cloneNode(true)); });
+  const verOut = ub => { const P = paneOf(ub), A = ub._att, E = A && A[ub._ai]; if (E && (E.br || A.filter(e => !e.br).length > 1)) { attOut(ub); return; }
+    if (P.busy()) { say("pull the message out once this answer finishes"); return; }
+    const o = makeBwin(ub); o.pane.take([ub, ...P.attTail(ub)]);
     syncCtx(o); posBranches(); say("this version is now also a chat tile beside the chat"); };
   const attOut = ub => {   /* the shown version leaves the switcher and becomes a chat tile */
-    const A = ub._att, E = A && A[ub._ai]; if (!E) return;
+    const P = paneOf(ub), A = ub._att, E = A && A[ub._ai]; if (!E) return;
     if (E.br) { undockB(E.br); return; }
-    if (demo.phase !== "idle") { say("pull a version out once this answer finishes"); return; }
+    if (P.busy()) { say("pull a version out once this answer finishes"); return; }
     if (A.filter(e => !e.br).length < 2) { say("this is the message's only attempt: it stays in the chat"); return; }
     if (A.some(e => e.br && e.baseE === E)) { say("folded branches fork from this attempt: open them first"); return; }
-    const i = ub._ai, nodes = attTake(ub), T = A.slice(0, i).reverse().find(e => !e.br) || A.slice(i + 1).find(e => !e.br);
-    A.splice(i, 1); T.nodes.forEach(n => dMsgs.insertBefore(n, dBox)); T.nodes = null; ub._ai = A.indexOf(T); attText(ub, T.text); attTidy(ub);
-    const o = makeBwin(ub), last = () => o.msgs.lastElementChild, put = n => o.msgs.insertBefore(n, last());
-    const q = document.createElement("div"); q.className = "bb"; q.textContent = E.text; put(q);
-    nodes.forEach(n => { if (n.nodeType !== 1) return; if (n.matches(".prose")) { const p = document.createElement("p"); p.className = "bp"; p.innerHTML = n.innerHTML; put(p); } else put(n); });
+    const i = ub._ai, nodes = P.attTake(ub), T = A.slice(0, i).reverse().find(e => !e.br) || A.slice(i + 1).find(e => !e.br);
+    A.splice(i, 1); T.nodes.forEach(n => P.msgs.insertBefore(n, P.dBox)); T.nodes = null; ub._ai = A.indexOf(T); attText(ub, T.text); attTidy(ub);
+    const o = makeBwin(ub); o.pane.newAsk(E.text); o.pane.take(nodes);
     syncCtx(o); posBranches(); say("that version is now a branch in its own chat tile beside the chat; the message shows another version");   /* its tab says Branch like any other: it is a branch now, not an attempt (owner 2026-12-18) */
   };
-  { let dg = null;   /* drag the n/N counter out */
-    const ghost = document.createElement("div"); ghost.className = "vghost"; ghost.innerHTML = "<i></i><span></span>"; adopt(ghost);
-    dMsgs.addEventListener("pointerdown", ev => { const n = ev.button === 0 && ev.target.closest && ev.target.closest(".batt .ba-n"); if (!n) return; const ub = n.parentNode.previousElementSibling; if (!ub || !ub._att) return; ev.preventDefault(); ev.stopPropagation(); n.setPointerCapture(ev.pointerId); dg = { n, ub, x: ev.clientX, y: ev.clientY, far: false }; ghost.lastChild.textContent = (ub.dataset.text || ub.textContent).trim().slice(0, 120); });
-    dMsgs.addEventListener("pointermove", ev => { if (!dg) return; dg.far = dg.far || Math.hypot(ev.clientX - dg.x, ev.clientY - dg.y) > 6; dg.home = inRect(win.getBoundingClientRect(), ev.clientX, ev.clientY); ghost.classList.toggle("dim", dg.home); if (ghost.parentNode !== document.body) document.body.appendChild(ghost); ghost.classList.toggle("show", dg.far); ghost.style.left = ev.clientX + 12 + "px"; ghost.style.top = ev.clientY + 12 + "px"; });   /* same rule as a dragged message: shown from the start, dimmed over its own window, a release there cancels */
-    docOn("keydown", ev => { if (dg && ev.key === "Escape") { ev.preventDefault(); end({ type: "cancel" }); } });
-    const end = ev => { if (!dg) return; const d = dg; dg = null; ghost.classList.remove("show"); ghost.remove(); if (d.far && ev.type === "pointerup" && !d.home) attOut(d.ub); };
-    dMsgs.addEventListener("pointerup", end); dMsgs.addEventListener("pointercancel", end); }
   /* ---- Rename: double-click a title, edit it in place. Enter (or clicking away) saves, Esc cancels, an empty name changes nothing.
      The section and its chat share ONE name: the section's tab, the crumb and the chat list show it. The Chat tab says "Chat" until you name the chat there; from then on it shows the name too, as a renamed branch does. A branch, the Views window and each card have their own. ---- */
   const inlineEdit = (host, value, label, onSave) => { if (host.dataset.ed) return; host.dataset.ed = 1; const inp = document.createElement("input"); inp.className = "sx-in"; inp.value = value; inp.maxLength = 80; inp.setAttribute("aria-label", label); inp.spellcheck = false;
@@ -5305,7 +5270,7 @@
   agTabs.addEventListener("click", ev => { const b = ev.target.closest(".ag-tab"); if (b) { ag.sel = +b.dataset.k; agDraw(); } });
   agClr.addEventListener("click", () => { ag.list = ag.list.filter(a => !a.done); ag.sel = 0; agDraw(); say("finished agents cleared"); });
   docOn("keydown", ev => {   /* normal mode: Esc closes the subagent directory */
-    if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.target.matches?.("textarea, input") || ev.target.closest?.(".tview") || tp || tf || main.asking() || win.classList.contains("min") || !ag.list.length || !nx("agents") || document.querySelector(".cm-root")) return;
+    if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.target.matches?.("textarea, input") || ev.target.closest?.(".tview") || tp || tf || panes().some(p => p.pending()) || win.classList.contains("min") || !ag.list.length || !nx("agents") || document.querySelector(".cm-root")) return;
     if (ev.key === "Escape" && ag.open) agToggle(false); });
   C.agQuiet = back => { if (back && agPan) { panY -= agPan; applyCam(); } agPan = 0; if (ag.open) { ag.open = false; agDraw(); } };   /* expand / put back: the tabs close; on expand their pan is undone first, so the view put back later is the one from before they opened */
   C.agClear = () => { ag.list = []; ag.open = false; agPan = 0; agDraw(); };
@@ -5346,13 +5311,14 @@
     main.destroy(); clearInterval(side.timer); clearTimeout(side.timer);
     mine.splice(0).forEach(f => f());
     vws.splice(0).forEach(v => { v.el.remove(); v.line.remove(); });
-    branches.splice(0).forEach(b => { b.el.remove(); b.path.remove(); });
+    branches.splice(0).forEach(b => { b.pane.destroy(); b.el.remove(); b.path.remove(); });
     [tp && tp.el, tf && tf.el, sideQ, lib, sec, win, vmark, bmark].forEach(e => e && e.remove());   /* lib: the Views list, else an open one stays on the canvas after a rebuild */
   };
-  Object.assign(C, { box, place, refill, home, step: demoStep, reset: demoReset, prefill, prefill2, runDemo, closePops, vws, branches, msgs: dMsgs, status: dMeta, titleEl: dTitle, input: dInput,
-    quiet: () => { closePops(); selMsg(null); ctxOpen(false); C.closeTools(); },   /* what a chat leaves behind when you move to another */
-    stop: stopTurn, send, btwList: () => side.saved, agList: () => ag.list, newNote: vwNewNote, flyToBranch: b => jumpToBranch(b), closeTools: () => { closeFloat(); if (tp) closePanel(true); } });
-  Object.defineProperties(C, { busy: { get: () => demo.phase !== "idle" || demo.typing !== null }, waiting: { get: () => win.classList.contains("waiting") }, state: { get: () => win.classList.contains("waiting") ? "waiting" : (demo.phase !== "idle" || demo.typing !== null) ? "working" : win.classList.contains("empty") ? "idle" : "done" } });
+  Object.assign(C, { box, place, refill, home, step: dt => panes().forEach(p => p.demoStep(dt)), reset: demoReset, prefill, prefill2, runDemo, closePops, vws, branches, msgs: dMsgs, status: dMeta, titleEl: dTitle, input: dInput,
+    quiet: () => { panes().forEach(p => { p.closePops(); p.ctxOpen(false); }); selMsg(null); C.closeTools(); },   /* what a chat leaves behind when you move to another */
+    stop: main.stopTurn, send, btwList: () => side.saved, agList: () => ag.list, newNote: vwNewNote, flyToBranch: b => jumpToBranch(b), closeTools: () => { closeFloat(); if (tp) closePanel(true); } });
+  /* busy: the chat's own turn. waiting, asks and state count its branches too: the section, the chat list and the rail badge show the whole chat */
+  Object.defineProperties(C, { busy: { get: main.busy }, asks: { get: () => panes().filter(p => p.waiting()).length }, waiting: { get: () => C.asks > 0 }, state: { get: () => C.waiting ? "waiting" : panes().some(p => p.busy()) ? "working" : win.classList.contains("empty") ? "idle" : "done" } });
   /* leaving the home state by any path (send, prefill, menu, reset) drops the home composer's tall inline height */
   { let was = win.classList.contains("empty"); new MutationObserver(() => { const now = win.classList.contains("empty"); if (was && !now) { dInput.style.height = "auto"; grow(); } was = now; }).observe(win, { attributes: true, attributeFilter: ["class"] });
     new ResizeObserver(() => { if (!win.classList.contains("empty") && dInput.clientWidth && dInput.offsetHeight > 30 && !dInput.value) { dInput.style.height = "auto"; grow(); } }).observe(dInput); }   /* a pane that was hidden when the chat filled in */
@@ -5914,8 +5880,8 @@
   .play .tview.dim .vtab .vcount { background: rgba(0, 0, 0, .18); color: var(--mute-ink); }
   .play .tview.dim .tf-t.on { color: var(--mute-ink); }
   .play .blinks path.dim, .play .blinks path.blk.dim, .play .blinks path.vlink.bv.dim { stroke: var(--mute); }
-  .play .bwin.dim:not(.bchat) .bw-body, .play .bwin.dim:not(.bchat).sel .bw-body, .play .bwin.dim:not(.bchat).waiting .bw-body { border-color: #2F2824; }
-  .play .bwin.dim:not(.bchat) .bw-pen, .play .bwin.dim .bw-meta { color: var(--mute-ink); }
+  .play .bwin.dim .bw-body, .play .bwin.dim.sel .bw-body, .play .bwin.dim.waiting .bw-body { border-color: #2F2824; }
+  .play .bwin.dim .bw-pen, .play .bwin.dim .bw-meta { color: var(--mute-ink); }
   .play .cwin.dim:not(.waiting) .cwin-body, .play .bwin.dim .bw-body, .play .tview.dim .vbody { border-color: #2F2824; }
   .play .cwin.dim .cwin-ctl button:not(.pmode) { color: #57524E; }
   .play .psection { pointer-events: auto; border-color: #6A4538; background: rgba(47, 34, 30, .26); transition: border-color .2s, background .2s; }
@@ -6163,7 +6129,7 @@
 })();
 </script>
 <script>addEventListener("clersemenu:close", () => { const l = document.getElementById("rl-logo"); if (!l) return; l.classList.remove("turn"); void l.offsetWidth; l.classList.add("turn"); setTimeout(() => l.classList.remove("turn"), 450); });</script>
-<script>(() => { let base = 0; const live = () => (window.__chats ? window.__chats.all.filter(c => c.waiting).length : 0), set = () => { const n = base + live(), b = document.querySelector(".rl-badge"); if (b) { b.dataset.n = n; b.textContent = n; } };   /* the menu's pending count plus every chat that waits on you */
+<script>(() => { let base = 0; const live = () => (window.__chats ? window.__chats.all.reduce((n, c) => n + c.asks, 0) : 0), set = () => { const n = base + live(), b = document.querySelector(".rl-badge"); if (b) { b.dataset.n = n; b.textContent = n; } };   /* the menu's pending count plus every window (chat or branch) that waits on you */
   addEventListener("clersemenu:pending", e => { base = +e.detail || 0; set(); }); addEventListener("clerse:asks", set); addEventListener("load", () => { if (window.ClerseMenu) base = +ClerseMenu.pending || 0; set(); }); })();</script>
 
 </body></html>
