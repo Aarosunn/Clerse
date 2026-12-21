@@ -59,7 +59,7 @@
     tab.lastChild.textContent = name; K.fitTab(tab);
     return { el, tab, body: el.lastChild };
   };
-  const PILL = '<em class="mk-pill"></em>';   /* its look comes from data-st: next, live, ask, done, off */
+  const PILL = '<em class="mk-pill"></em>';   /* its look comes from data-st: next, live, ask, done, off; a server: boot, up, bad */
   const pill = (el, st, text) => { el.dataset.st = st; el.textContent = text; };
   /* an entry of the composer's + menu: how a visitor opens the mockup */
   const plusItem = (K, name, small, open) => {
@@ -75,6 +75,26 @@
     v.tabs.push({ kind: "out", name, title, lines: [] }); K.vwShow(0, 0);
     v.el.classList.add("mk-view"); v.el.querySelector(".tp-body").replaceChildren(node);
     return v;
+  };
+  /* "Send to chat": some output goes into the composer as a chip, one at a time */
+  const unchip = K => { const i = K.attached.findIndex(f => f.mk); if (i >= 0) { K.attached.splice(i, 1); K.drawChips(); } };
+  const sender = (doc, K, name) => {
+    const b = make(doc, "button", "mk-btn mk-send", "Send to chat");
+    b.addEventListener("click", () => {
+      unchip(K); K.attached.push({ name: name(), url: null, mk: true }); K.drawChips();
+      b.textContent = "Sent"; setTimeout(() => { b.textContent = "Send to chat"; }, 1400);
+      K.dInput.focus({ preventScroll: true });
+    });
+    return b;
+  };
+  /* the page answers a message with filler words: when such a chip goes out with one, `reply(its name)` plays in their place */
+  const answers = (win, K, chips, reply) => {
+    const seen = new win.MutationObserver(list => list.forEach(m => m.addedNodes.forEach(b => {
+      const f = b.classList?.contains("bubble") && b.querySelector(chips); if (!f) return;
+      K.SCRIPTS.mock = () => reply(f.title); K.runScript("mock");
+    })));
+    seen.observe(K.dMsgs, { childList: true });
+    undo.push(() => { seen.disconnect(); delete K.SCRIPTS.mock; unchip(K); });
   };
   const inField = t => !!t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName);
 
@@ -128,32 +148,15 @@
       }
       S.busy = false; S.term.classList.remove("mk-busy");
       if (!known || cmd === "help" || mine !== tok) { end(); return; }
-      const bad = slow && !S.fixed, send = make(doc, "button", "mk-btn mk-send", "Send to chat");
-      block.classList.toggle("mk-bad", bad); block.firstChild.append(send); end();
-      send.addEventListener("click", () => {
-        const name = bad ? "cargo test: 1 failed" : cmd + ": output", had = K.attached.findIndex(f => f.mk);
-        if (had >= 0) K.attached.splice(had, 1);   /* one terminal output at a time */
-        K.attached.push({ name, url: null, mk: true, bad }); K.drawChips();
-        send.textContent = "Sent"; setTimeout(() => { send.textContent = "Send to chat"; }, 1400);
-        K.dInput.focus({ preventScroll: true });
-      });
+      const bad = slow && !S.fixed, name = bad ? "cargo test: 1 failed" : cmd + ": output";
+      block.classList.toggle("mk-bad", bad); block.firstChild.append(sender(doc, K, () => name)); end();
     };
-    /* the page answers a message with filler words: when the output goes out with one, play a fitting answer in their place */
-    const seen = new win.MutationObserver(list => list.forEach(m => m.addedNodes.forEach(b => {
-      const f = b.classList?.contains("bubble") && b.querySelector('.bfile[title^="cargo test: "], .bfile[title$=": output"]'); if (!f) return;
-      const bad = f.title === "cargo test: 1 failed";
-      K.SCRIPTS.mock = async () => {
-        await K.sayLine(bad ? "The upper limit in src/timeouts.rs is a whole day, but the test expects one hour. I'll change that one number." : "I see the output, and nothing in it failed.");
-        if (bad) { S.fixed = true; await K.sayLine("Fixed. Run cargo test again to see it pass."); }
-      };
-      K.runScript("mock");
-    })));
-    seen.observe(K.dMsgs, { childList: true });
-    undo.push(() => {
-      tok++; seen.disconnect(); delete K.SCRIPTS.mock;
-      if (S.v) K.vwDrop(S.v);
-      const i = K.attached.findIndex(f => f.mk); if (i >= 0) { K.attached.splice(i, 1); K.drawChips(); }
+    answers(win, K, '.bfile[title^="cargo test: "], .bfile[title$=": output"]', async name => {
+      const bad = name === "cargo test: 1 failed";
+      await K.sayLine(bad ? "The upper limit in src/timeouts.rs is a whole day, but the test expects one hour. I'll change that one number." : "I see the output, and nothing in it failed.");
+      if (bad) { S.fixed = true; await K.sayLine("Fixed. Run cargo test again to see it pass."); }
     });
+    undo.push(() => { tok++; if (S.v) K.vwDrop(S.v); });
     S.item = plusItem(K, "Terminal", "in this section", open);
     return S;
   };
@@ -453,6 +456,92 @@
     return Object.assign(S, { offer });
   };
 
+  /* ---------- 4. dev servers: saved commands in a View card, the output of one of them below ---------- */
+  /* boot: its first lines; then `runs` comes round and round; crash: what ends it after the first round, until Claude has fixed it */
+  const SERVERS = [
+    { name: "web", cmd: "npm run dev", boot: ["VITE ready in 412 ms", "Local: http://localhost:5173/"],
+      runs: ["GET / 200 in 6 ms", "GET /src/main.ts 200 in 3 ms", "hmr update /src/chat.css", "GET /src/chat.ts 200 in 4 ms"] },
+    { name: "api", cmd: "cargo run -p api", boot: ["Finished dev profile in 0.38s", "Running target/debug/api", "listening on 127.0.0.1:4000"],
+      runs: ["GET /chats 200 in 3 ms", "POST /permissions 202 in 5 ms", "GET /chats/7 200 in 2 ms"],
+      crash: ["POST /permissions/12/answer", "thread 'main' panicked at src/timeouts.rs:31:14:", "called `Option::unwrap()` on a `None` value", "exit code 101"] },
+    { name: "worker", cmd: "cargo run -p worker", boot: ["Finished dev profile in 0.21s", "waiting for jobs"],
+      runs: ["job 31 title a chat: done in 0.8s", "job 32 count tokens: done in 0.1s", "job 33 clean old files: done in 0.3s"] },
+  ];
+  const NOW = { off: "stopped", boot: "starting", up: "running", bad: "crashed" }, EMPTY = { off: "Not running", bad: "Crashed" };
+  const servers = (win, K) => {
+    const doc = win.document, S = { v: null }, MOST = 200;   /* lines kept of each */
+    let shown = null, fixed = false;
+    const box = make(doc, "section", "mk-srv", `<section class="mk-list"></section><section class="mk-obar"><b></b></section><section class="mk-log2" tabindex="0" aria-label="Output"></section>`);
+    const [list, bar, out] = box.children, send = sender(doc, K, () => shown.name + ": crashed"), clear = make(doc, "button", "mk-btn", "Clear");
+    bar.append(send, clear);
+    clear.addEventListener("click", () => { shown.lines = []; show(shown); });
+
+    const all = SERVERS.map(def => {
+      const row = make(doc, "section", "mk-one", `<button type="button" class="mk-pick" title="Show its output"><b></b><span></span>${PILL}</button><button type="button" class="mk-btn mk-again" title="Restart" aria-label="Restart ${def.name}"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 6a4 4 0 1 1-1.2-2.85M10 1.2v2.3H7.7"/></svg></button><button type="button" class="mk-btn mk-go"></button>`);
+      const s = { ...def, row, st: "off", lines: [], tok: 0 }, [pick, again, go] = row.children;
+      pick.children[0].textContent = def.name; pick.children[1].textContent = def.cmd;
+      pick.addEventListener("click", () => show(s));
+      again.addEventListener("click", () => start(s));
+      go.addEventListener("click", () => (s.st === "up" || s.st === "boot" ? stop(s) : start(s)));
+      list.append(row); return s;
+    });
+    box.addEventListener("keydown", ev => {
+      if (!["Enter", " ", "ArrowUp", "ArrowDown"].includes(ev.key)) return;
+      ev.stopPropagation();   /* the canvas has keys of its own */
+      const d = { ArrowDown: 1, ArrowUp: -1 }[ev.key], to = d && ev.target.closest(".mk-list") && all[all.indexOf(shown) + d];
+      if (to) { ev.preventDefault(); show(to); to.row.firstChild.focus({ preventScroll: true }); }
+    });
+
+    const set = (s, st) => {
+      s.st = st; s.row.dataset.st = st;
+      pill(s.row.querySelector(".mk-pill"), st, NOW[st]);
+      const go = s.row.lastChild; go.textContent = st === "up" || st === "boot" ? "Stop" : "Start"; go.setAttribute("aria-label", `${go.textContent} ${s.name}`);
+      if (s === shown) { send.hidden = st !== "bad"; if (!s.lines.length) show(s); }
+    };
+    const show = s => {
+      shown = s; all.forEach(o => { o.row.classList.toggle("mk-here", o === s); o.row.firstChild.setAttribute("aria-pressed", String(o === s)); });
+      bar.firstChild.textContent = s.name; send.hidden = s.st !== "bad";
+      out.replaceChildren(...(s.lines.length ? s.lines.map(draw) : [make(doc, "p", "mk-none", EMPTY[s.st] || "Waiting for output")])); out.scrollTop = out.scrollHeight;
+    };
+    const draw = t => make(doc, "pre", t.startsWith("$ ") ? "mk-ran" : "", K.highlight(t, "out"));
+    const say = (s, t) => {
+      s.lines.push(t); if (s.lines.length > MOST) s.lines.shift();
+      if (s !== shown) return;
+      const end = out.scrollTop + out.clientHeight > out.scrollHeight - 30;   /* scrolled up to read: stays there */
+      if (s.lines.length === 1) out.replaceChildren(); else if (out.children.length >= MOST) out.firstChild.remove();
+      out.append(draw(t)); if (end) out.scrollTop = out.scrollHeight;
+    };
+    const start = async s => {
+      const mine = ++s.tok, next = async (t, ms) => { await sleep(ms); if (mine !== s.tok) return false; say(s, t); return true; };
+      set(s, "boot"); show(s); say(s, "$ " + s.cmd);
+      for (const t of s.boot) if (!await next(t, 260)) return;
+      set(s, "up");
+      for (let i = 0; ; i++) {
+        if (s.crash && !fixed && i === s.runs.length) break;
+        if (!await next(s.runs[i % s.runs.length], i < s.runs.length ? 550 : 1700)) return;
+      }
+      for (const [i, t] of s.crash.entries()) if (!await next(t, i ? 40 : 600)) return;
+      set(s, "bad");
+    };
+    const stop = s => { s.tok++; say(s, "stopped"); set(s, "off"); };
+
+    /* closing the tile stops nothing: opened again, it shows what ran on */
+    const open = () => {
+      if (S.v && K.vws.includes(S.v)) { if (S.v.min) S.v.el.querySelector(".tv-min").click(); }
+      else { if (S.v) K.vwDrop(S.v); S.v = tile(K, "servers", "Dev servers", box); show(shown); }
+      shown.row.firstChild.focus({ preventScroll: true });
+    };
+    shown = all[0]; all.forEach(s => set(s, "off"));
+    answers(win, K, '.bfile[title$=": crashed"]', async () => {
+      await K.sayLine("The request was answered just as its timer fired, so its entry was already gone and unwrap() panicked. I'll treat a missing entry as answered.");
+      fixed = true; await K.sayLine("Fixed. Start api again: it stays up now.");
+    });
+    undo.push(() => { all.forEach(s => { s.tok++; }); if (S.v) K.vwDrop(S.v); });
+    S.item = plusItem(K, "Dev servers", "saved commands", open);
+    S.go = i => all[i].row.lastChild; S.state = i => all[i].st; S.send = send;
+    return S;
+  };
+
   /* ---------- the scenes ---------- */
   const scenes = {
     "cv-terminal": { title: "A terminal beside the chat", async play(x) {
@@ -481,6 +570,17 @@
       await keys(["Escape"], 250); await keys(":w", 150); await keys(["Enter"], 350);
       await x.point(K.dMsgs.querySelector(".mk-mine .trow")); await x.wait(250);
       N.input.focus({ preventScroll: true });
+    } },
+    "cv-servers": { title: "Send a crash to the chat", async play(x) {
+      const K = await x.chat(), V = servers(x.win, K);
+      await x.click(K.C.el.querySelector("#demo-plus"), 350);
+      await x.click(V.item, 450);
+      fit(x.D, K.C.bbox()); await x.wait(450);
+      await x.click(V.go(0), 900);
+      await x.click(V.go(1), 0);
+      await x.until(() => V.state(1) === "bad"); await x.wait(600);
+      await x.click(V.send, 600);
+      await x.type(K.dInput, "Why did it crash?"); await x.wait(500);
     } },
     "ag-flows": { title: "Run a recipe", async play(x) {
       const K = await x.chat({ w: 1028, h: 360 }), W = workflow(x.win, K);
