@@ -18,7 +18,7 @@ const inPage = async (size) => {
   const R = e => e.getBoundingClientRect(), cs = (e, p) => getComputedStyle(e, p);
   const C = window.__chats.cur, S = C.sect, sec = document.querySelector(".psection");
   const zoom = R(sec).width / sec.offsetWidth, near = (a, b, t = 1.5) => Math.abs(a - b) <= t;
-  const cards = () => [...document.querySelectorAll(".tview.insec")].filter(v => v.style.display !== "none" && !v.classList.contains("pfold") && !v.classList.contains("sfold"));
+  const cards = () => [...document.querySelectorAll(".tview.insec")].filter(v => v.style.display !== "none" && !v.classList.contains("wmin"));
   const vis = b => b.offsetWidth > 0 && cs(b).display !== "none";
 
   /* 0. as loaded, before anything re-tiles: every tile sits inside the section frame (a branch tile once landed 27px low: a nudge glide kept adding to its tiled spot) */
@@ -47,7 +47,7 @@ const inPage = async (size) => {
     add(`card ${i}: no dead strip above the header`, near(R(t).top, R(v).top, 2.5 * zoom), ((R(t).top - R(v).top) / zoom).toFixed(1));
     /* 3. short grey header that ends before the first button */
     add(`card ${i}: header 28px`, near(t.offsetHeight, 28, 0.6), t.offsetHeight);
-    add(`card ${i}: header grey #262422`, cs(t).backgroundColor === "rgb(38, 36, 34)", cs(t).backgroundColor);
+    add(`card ${i}: header quiet brick #5A3029, its chat is selected`, cs(t).backgroundColor === "rgb(90, 48, 41)", cs(t).backgroundColor);
     const curve = t.querySelector(".tf-curve"), tail = Math.max(R(t).right, curve ? R(curve).right : 0);
     const btns = [...v.querySelectorAll(".vctl button")].filter(vis), gap = (Math.min(...btns.map(b => R(b).left)) - tail) / zoom;
     add(`card ${i}: tail ends ~16px before the first button`, gap >= 14 && gap <= 40, gap.toFixed(1));
@@ -65,28 +65,26 @@ const inPage = async (size) => {
     if (body) { body.scrollTop = 60; await sleep(80); add("scrolled card: content clipped inside the box", /auto|scroll|hidden/.test(cs(body).overflowY) && body.scrollTop > 0, cs(body).overflowY + " " + body.scrollTop); body.scrollTop = 0; }
     else add("scrolled card: content clipped inside the box", true, "no card overflows at this size"); }
 
-  /* 6. fold buttons */
-  const vpmin = document.querySelector(".vpanel .vpmin"), smin = document.querySelector(".psection .smin"), vptab = document.querySelector(".vpanel .vptab");
+  /* 6. the Views window's buttons: add, minimise (to a round symbol at the section's top right), close. A section itself does not fold (owner 2026-12-21) */
+  const vpmin = document.querySelector(".vpanel .vpmin"), vpx = document.querySelector(".vpanel .vpx"), sym = () => document.querySelector(".psection .vsym:not([hidden])"), vptab = document.querySelector(".vpanel .vptab");
   const minR = Math.max(...cards().map(v => R(v.querySelector(".tv-min")).right));
-  add("Views fold button over the cards' minimise", near(R(vpmin).right, minR, 2), (R(vpmin).right - minR).toFixed(1));
-  { const tailEnd = R(vptab.querySelector(".ctab-bg")).right - 10 * zoom, gap = (R(vpmin).left - tailEnd) / zoom;
-    add("Views tab tail ends ~16px before its fold button", gap >= 14 && gap <= 40, gap.toFixed(1)); }
-  add("section fold button above the frame, top right", R(smin).bottom <= R(sec).top + 2 && R(sec).right - R(smin).right < 40 * zoom && R(smin).right <= R(sec).right, [(R(sec).top - R(smin).bottom).toFixed(1), (R(sec).right - R(smin).right).toFixed(1)]);
+  add("Views close button over the cards' minimise", near(R(vpx).right, minR, 2), (R(vpx).right - minR).toFixed(1));
+  { const tailEnd = R(vptab.querySelector(".ctab-bg")).right - 10 * zoom, gap = (R(document.querySelector(".vpanel .vpadd")).left - tailEnd) / zoom;
+    add("Views tab tail ends ~16px before its first button", gap >= 14 && gap <= 40, gap.toFixed(1)); }
+  add("the section has no fold button, no window is minimised yet", !document.querySelector(".psection .smin") && !sym(), !!sym());
   const snap = () => JSON.stringify([...document.querySelectorAll(".psection, .cwin, .tview.insec, .vpanel")].map(e => [e.style.left, e.style.top, e.style.width, e.style.height]));
   /* folds and reflows glide: wait until nothing moves any more (frames can run slow under load, so no fixed wait) */
   const live = () => snap() + [...document.querySelectorAll(".tview, .cwin, .vpanel")].map(e => e.style.clipPath + (e.classList.contains("anim") ? "a" : "")).join() + document.querySelector(".vpanel").hidden;
   const settle = async () => { await sleep(350); for (let i = 0, same = 0, last = ""; i < 40 && same < 3; i++) { const now = live(); same = now === last ? same + 1 : 0; last = now; await sleep(120); } };
-  { const a = snap(); vpmin.click(); await settle(); const folded = !!S.vfold && cards().length === 0; vpmin.click(); await settle();
-    add("Views fold hides the cards", folded, folded); add("Views unfold restores the layout exactly", snap() === a, snap() === a ? "same" : "differs"); }
-  { const a = snap(); smin.click(); await settle(); const folded = !!S.sfold && sec.offsetHeight < 80; smin.click(); await settle();
-    add("section fold shrinks to its tab", folded, sec.offsetHeight); add("section unfold restores the layout exactly", snap() === a, snap() === a ? "same" : "differs"); }
+  { const a = snap(), w0 = sec.offsetWidth; vpmin.click(); await settle(); const gone = cs(document.querySelector(".vpanel")).visibility === "hidden" && cards().length === 0, y = sym();
+    add("minimise hides the Views window and its cards, the section gives its width back", gone && sec.offsetWidth < w0 - 300, [gone, w0, sec.offsetWidth]);
+    add("one round symbol above the frame, top right", !!y && document.querySelectorAll(".psection .vsym:not([hidden])").length === 1 && R(y).bottom <= R(sec).top + 2 && R(sec).right - R(y).right < 40 * zoom && R(y).right <= R(sec).right, y && [(R(sec).top - R(y).bottom).toFixed(1), (R(sec).right - R(y).right).toFixed(1)]);
+    y.click(); await settle(); add("a click on the symbol restores the layout exactly", snap() === a && !sym(), snap() === a ? "same" : "differs"); }
 
   /* A5. folds glide: between the click and the end state there are in-between frames (no snap), and nothing stays clipped afterwards */
-  { const panel = document.querySelector(".vpanel"), seen = async (el, click) => { const h0 = el.offsetHeight, hs = []; let on = true; const tick = () => { hs.push(el.offsetHeight); if (on) requestAnimationFrame(tick); }; click(); requestAnimationFrame(tick); await settle(); on = false; const h1 = el.offsetHeight; return { h0, h1, mid: hs.filter(h => h > Math.min(h0, h1) + 2 && h < Math.max(h0, h1) - 2).length }; };
-    const a = await seen(panel, () => vpmin.click()), b = await seen(panel, () => vpmin.click());
-    add("Views fold glides (in-between frames)", a.mid >= 2 && b.mid >= 2 && a.h1 < a.h0 && b.h1 === a.h0, [a, b]);
-    const c = await seen(sec, () => smin.click()), d = await seen(sec, () => smin.click());
-    add("section fold glides (in-between frames)", c.mid >= 2 && d.mid >= 2 && c.h1 < c.h0 && d.h1 === c.h0, [c, d].map(x => JSON.stringify(x)));
+  { const el = sec, seen = async click => { const w0 = el.offsetWidth, ws = []; let on = true; const tick = () => { ws.push(el.offsetWidth); if (on) requestAnimationFrame(tick); }; click(); requestAnimationFrame(tick); await settle(); on = false; const w1 = el.offsetWidth; return { w0, w1, mid: ws.filter(w => w > Math.min(w0, w1) + 2 && w < Math.max(w0, w1) - 2).length }; };
+    const a = await seen(() => vpmin.click()), b = await seen(() => sym().click());
+    add("minimise and bring back glide: the section narrows and widens (in-between frames)", a.mid >= 2 && b.mid >= 2 && a.w1 < a.w0 && b.w1 === a.w0, [a, b]);
     const clipped = [...document.querySelectorAll(".tview, .cwin, .vpanel")].filter(e => e.style.clipPath).length;
     add("after a glide nothing stays clipped", clipped === 0, clipped); }
 
@@ -112,7 +110,7 @@ const inPage = async (size) => {
     add("start: chat ~52% of chat + Views column", fx > 0.46 && fx < 0.56, fx.toFixed(3));
     const row = open.every(b => Math.abs(R(b.el).bottom - R(C.el).bottom) < 2 && R(b.el).left > R(C.el).right && R(b.el).right < R(document.querySelector(".vpanel")).left && Math.abs(b.el.offsetWidth - C.el.offsetWidth) <= 2);
     add("open branches are chat tiles in the row: between the chat and the Views window, same width and bottom", open.length > 0 && row, open.map(b => [b.el.offsetWidth, C.el.offsetWidth]));
-    { const n = document.querySelectorAll(".psection .sgut.st").length, want = C.sect.splits.length, leaves = n => !n ? 0 : n.k ? 1 : leaves(n.a) + leaves(n.b), tl = leaves(C.sect.tree), vl = leaves(C.sect.vtree);   /* 2026-12-16: tiles and cards sit in split trees; n leaves = n - 1 splits, each with one gutter to drag */
+    { const n = document.querySelectorAll(".psection .sgut.st").length, want = C.sect.splits.length, leaves = n => !n ? 0 : n.k ? 1 : leaves(n.a) + leaves(n.b), tl = leaves(C.sect.tree), vl = C.vwins.reduce((n, W) => n + leaves(W.tree), 0);   /* 2026-12-16: tiles and cards sit in split trees; n leaves = n - 1 splits, each with one gutter to drag */
       add("every split has its gutter: tiles right of the chat and the cards in the Views window", n === want && want === Math.max(0, tl - 1) + Math.max(0, vl - 1) && tl === open.length + 1 && vl === cards().length, [n, want, tl, vl]); } }
   if (size === "1600x1000") {
     const cut = cards().map(v => v.querySelector(".tf-t.on > span")).filter(s => s.scrollWidth > s.clientWidth + 1).map(s => s.textContent.trim());
@@ -121,11 +119,11 @@ const inPage = async (size) => {
   return out;
 };
 
-/* A4. the section layout survives a reload: gutter ratio, section size, both folds. Runs in Node: it reloads the page. */
+/* A4. the section layout survives a reload: gutter ratio, section size, a minimised Views window. Runs in Node: it reloads the page. */
 /* UX_TRACE=1 prints where the section is on screen while the page loads (for chasing a camera that ends up off after a reload). */
 const trace = async (page, tag) => { if (!process.env.UX_TRACE) return; console.log("   trace", tag, await page.evaluate(() => { const s = document.querySelector(".psection"), C = window.__chats && window.__chats.cur; if (!s || !C || !C.sect) return "no section"; const r = s.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right), "z", (C.el.getBoundingClientRect().width / C.el.offsetWidth).toFixed(3), "tab", document.body.dataset.tab, "nb", C.sect.nb, "branches", C.branches.length, "hover", [...document.querySelectorAll(":hover")].pop()?.className].join(" "); }).catch(e => "err " + e.message.split("\n")[0])); };
 const toCanvas = async page => { for (let i = 0; i < 6; i++) { await page.waitForTimeout(1000); await trace(page, "load+" + (i + 1) + "s"); } await page.locator(".cm-tr.cur").click(); /* the "demo" row: the Hub's cursor starts on it */ await trace(page, "clicked"); await page.waitForTimeout(750); await trace(page, "+750"); await page.waitForTimeout(750); await trace(page, "+1500"); };
-const sect = page => page.evaluate(() => { const S = window.__chats.cur.sect; return { fx: +S.fx.toFixed(4), w: Math.round(S.w), h: Math.round(S.sfold ? S.h0 : S.h), vfold: !!S.vfold, sfold: !!S.sfold, hs: S.hs.map(Math.round).join() }; });
+const sect = page => page.evaluate(() => { const S = window.__chats.cur.sect; return { fx: +S.fx.toFixed(4), w: Math.round(S.w), h: Math.round(S.h), min: window.__chats.cur.vwins.some(W => W.min), hs: S.hs.map(Math.round).join() }; });
 const persist = async page => {
   const out = [], add = (name, ok, got) => out.push({ name, ok: !!ok, got: JSON.stringify(got) });
   const rest = async sel => { for (let i = 0, last = ""; i < 30; i++) { const now = JSON.stringify(await page.locator(sel).first().boundingBox()); if (now === last) return; last = now; await page.waitForTimeout(150); } };   /* the handle has stopped moving (camera and glides at rest) */
@@ -137,11 +135,9 @@ const persist = async page => {
   await page.reload(); await toCanvas(page);
   const s2 = await sect(page); add("reload keeps size and gutter ratios", s2.fx === s1.fx && s2.w === s1.w && s2.h === s1.h && s2.hs === s1.hs, [s1, s2]);
   await page.click(".vpanel .vpmin"); await page.waitForTimeout(1600); await page.reload(); await toCanvas(page);
-  const s3 = await sect(page); add("reload keeps the Views window folded", s3.vfold && await page.locator(".vpanel.folded").count() === 1, s3);
-  await page.click(".vpanel .vpmin"); await page.waitForTimeout(1600); await page.click(".psection .smin"); await page.waitForTimeout(1600); await page.reload(); await toCanvas(page);
-  const s4 = await sect(page); add("reload keeps the section folded", s4.sfold && !s4.vfold && await page.locator(".psection.sfolded").count() === 1, s4);
-  await page.click(".psection .smin"); await page.waitForTimeout(1600);
-  const s5 = await sect(page); add("unfold after reload restores the saved layout", !s5.sfold && s5.h === s1.h && s5.hs === s1.hs, [s1, s5]);
+  const s3 = await sect(page); add("reload keeps the Views window minimised, the section without its width", s3.min && s3.w < s1.w - 300 && await page.locator(".vsym:not([hidden])").count() === 1, [s1, s3]);
+  await page.click(".vsym:not([hidden])"); await page.waitForTimeout(1600);
+  const s5 = await sect(page); add("bringing it back after the reload restores the saved layout", !s5.min && s5.fx === s1.fx && s5.w === s1.w && s5.h === s1.h && s5.hs === s1.hs, [s1, s5]);
   { const b = await page.locator(".psection .sgut.v:not(.st)").first().boundingBox(); await page.mouse.dblclick(b.x + b.width / 2, b.y + 30); await page.waitForTimeout(1600); }
   const s6 = await sect(page); add("double-click on a gutter puts the default layout back", s6.fx === s0.fx && s6.w === s0.w && s6.h === s0.h && s6.hs === s0.hs, [s0, s6]);
   await page.reload(); await toCanvas(page);
@@ -285,7 +281,7 @@ const versions = async page => {
   /* B9, 2026-12-16: tiles split as a tiling window manager splits them. A branch tile's header dropped on the bottom half of another tile stacks it under that tile;
      a see-through box shows the landing place first and the tile lands exactly there. The main chat stays the left column. u puts it back. */
   { const geo = () => page.evaluate(() => { const C = window.__chats.cur, R = e => e.getBoundingClientRect(), q = e => { const r = R(e); return [r.left, r.top, r.width, r.height].map(Math.round); }, m = document.querySelector(".bmark");
-      return { tiles: [...document.querySelectorAll(".bwin.insec")].filter(e => getComputedStyle(e).display !== "none").map(q), chatRight: Math.round(R(C.el).right), mark: getComputedStyle(m).display !== "none" ? q(m) : null, tree: (function sig(n) { return !n ? "" : n.k ? (n.k === "panel" ? "P" : "B") : n.dir + "(" + sig(n.a) + "," + sig(n.b) + ")"; })(C.sect.tree) }; });
+      return { tiles: [...document.querySelectorAll(".bwin.insec")].filter(e => getComputedStyle(e).display !== "none").map(q), chatRight: Math.round(R(C.el).right), mark: getComputedStyle(m).display !== "none" ? q(m) : null, tree: (function sig(n) { return !n ? "" : n.k ? (n.k.vp ? "P" : "B") : n.dir + "(" + sig(n.a) + "," + sig(n.b) + ")"; })(C.sect.tree) }; });
     const g0 = await geo(), hs = page.locator(".bwin.insec > .bw-head"), a = await hs.nth(1).boundingBox(), t = g0.tiles[0];
     await page.mouse.move(a.x + a.width / 4, a.y + a.height / 2); await page.mouse.down(); await page.mouse.move(a.x + a.width / 4 - 40, a.y + 20, { steps: 3 });   /* a quarter along: on the tab, clear of the header's buttons at any zoom */ await page.mouse.move(t[0] + t[2] / 2, t[1] + t[3] - 24, { steps: 8 }); await page.waitForTimeout(300);
     const mid = await geo(); await page.mouse.up(); await still(); const g1 = await geo(), A = g1.tiles[1], B = g1.tiles[0], near = (p, q, d = 3) => !!p && !!q && p.every((v, i) => Math.abs(v - q[i]) <= d);
@@ -305,7 +301,7 @@ const renameUndo = async page => {
   const L = () => page.evaluate(() => { const C = window.__chats.cur, S = C.sect, R = e => e.getBoundingClientRect(), after = s => getComputedStyle(document.querySelector(s), "::after").content.replace(/"/g, "");
     const tiled = [...document.querySelectorAll(".tview.insec")].filter(v => getComputedStyle(v).visibility !== "hidden").map(v => ({ n: v.querySelector(".tf-t.on > span").textContent.trim(), r: R(v) })).sort((a, b) => a.r.top - b.r.top || a.r.left - b.r.left);
     return { sec: document.querySelector(".psection > span").textContent, crumb: document.querySelector(".pcrumb .tt").textContent, title: C.titleEl.textContent, chatTab: after("#win .cwin-head .ctab"), branch: after(".bwin.insec .bw-head > .ctab"), views: document.querySelector(".vptab > span").textContent,
-      cards: tiled.map(t => t.n), loose: [...document.querySelectorAll(".tview:not(.insec)")].filter(v => v.offsetWidth).length, editors: document.querySelectorAll(".sx-in").length, vfold: !!S.vfold, sfold: !!S.sfold, fx: +S.fx.toFixed(4), w: Math.round(S.w), undo: window.__undo.st.length }; });
+      cards: tiled.map(t => t.n), loose: [...document.querySelectorAll(".tview:not(.insec)")].filter(v => v.offsetWidth).length, editors: document.querySelectorAll(".sx-in").length, vmin: window.__chats.cur.vwins.some(W => W.min), fx: +S.fx.toFixed(4), w: Math.round(S.w), undo: window.__undo.st.length }; });
   const same = (a, b, keys) => keys.every(k => JSON.stringify(a[k]) === JSON.stringify(b[k]));
   const dbl = async (sel, dx = 30) => { const b = await page.locator(sel).first().boundingBox(); await page.mouse.dblclick(b.x + dx, b.y + b.height / 2); await wait(250); };
   const type = async (text, key = "Enter") => { if (text) await page.keyboard.type(text); else await page.keyboard.press("Backspace"); await page.keyboard.press(key); await wait(300); };
@@ -324,8 +320,7 @@ const renameUndo = async page => {
   for (let i = 0; i < 5; i++) await u(); const h = await L(); add("u five times puts every name back", same(s0, h, NAMES), h);
   /* folds */
   await page.click(".vpanel .vpmin"); await still(); const f1 = await L(); await u(); const f2 = await L(); await redo(); const f3 = await L(); await u();
-  add("undo and redo the Views fold", f1.vfold && !f2.vfold && f3.vfold && same(s0, f2, ["cards"]), [f1.vfold, f2.vfold, f3.vfold]);
-  await page.click(".psection .smin"); await still(); const g1 = await L(); await u(); const g2 = await L(); add("undo the section fold", g1.sfold && !g2.sfold && same(s0, g2, ["cards", "w"]), [g1.sfold, g2.sfold]);
+  add("undo and redo a minimised Views window", f1.vmin && !f2.vmin && f3.vmin && same(s0, f2, ["cards"]), [f1.vmin, f2.vmin, f3.vmin]);
   /* minimise */
   await page.click(".tview.insec .tv-min"); await still(); const m1 = await L(); await u(); const m2 = await L(); add("undo a minimise", m1.cards.length === s0.cards.length - 1 && same(s0, m2, ["cards"]), [m1.cards, m2.cards]);
   /* drags */

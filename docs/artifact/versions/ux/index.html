@@ -4892,19 +4892,19 @@
   const tMinW = (n, M) => n.k ? M.w(n.k) : n.dir === "h" ? tMinW(n.a, M) + M.g + tMinW(n.b, M) : Math.max(tMinW(n.a, M), tMinW(n.b, M));
   const tMinH = (n, M) => n.k ? M.h(n.k) : n.dir === "v" ? tMinH(n.a, M) + M.g + tMinH(n.b, M) : Math.max(tMinH(n.a, M), tMinH(n.b, M));
   const tLay = (n, x, y, w, h, M, out, gs) => { n.x = x; n.y = y; n.w = w; n.h = h; if (n.k) { out.set(n.k, { x, y, w, h }); return; }   /* a share never takes a child under its minimum */
-    if (n.dir === "h") { const free = w - M.g, ma = tMinW(n.a, M), aw = Math.round(clampN(free * n.r, ma, Math.max(ma, free - tMinW(n.b, M)))); tLay(n.a, x, y, aw, h, M, out, gs); tLay(n.b, x + aw + M.g, y, free - aw, h, M, out, gs); gs.push({ n, x: x + aw, y, w: M.g, h, g: M.g, M }); }
+    if (n.dir === "h") { const free = w - M.g, ma = tMinW(n.a, M), aw = Math.round(clampN(free * n.r, ma, Math.max(ma, free - tMinW(n.b, M)))); tLay(n.a, x, y, aw, h, M, out, gs); tLay(n.b, x + aw + M.g, y, free - aw, h, M, out, gs); gs.push({ n, x: x + aw, y, w: M.g, h, g: M.g, M }); [n.a, n.b].forEach(c => { if (c.k) c.o = c.w; }); }   /* o: a tile's own width, the one a window beside another has; a stacked one is stretched to its column and keeps its own */
     else { const free = h - M.g, ma = tMinH(n.a, M), ah = Math.round(clampN(free * n.r, ma, Math.max(ma, free - tMinH(n.b, M)))); tLay(n.a, x, y, w, ah, M, out, gs); tLay(n.b, x, y + ah + M.g, w, free - ah, M, out, gs); gs.push({ n, x, y: y + ah, w, h: M.g, g: M.g, M }); } };
   const tSwap = (dst, src) => { Object.keys(dst).forEach(key => delete dst[key]); Object.assign(dst, src); };   /* the node object stays, so its parent still points at it */
   const tRemove = (root, k) => { const f = tFind(root, k); if (!f) return root; if (!f.par) return null; tSwap(f.par, f.par.a === f.n ? f.par.b : f.par.a); return root; };
   const tInsert = (root, k, tk, side, r = 0.5) => { const f = tFind(root, tk); if (!f) return root; const old = { ...f.n }, nw = TL(k), first = side === "l" || side === "t"; tSwap(f.n, { dir: side === "l" || side === "r" ? "h" : "v", r: first ? r : 1 - r, a: first ? nw : old, b: first ? old : nw, w: old.w, h: old.h }); return root; };
   const tCopy = n => !n ? null : n.k ? { ...n } : { ...n, a: tCopy(n.a), b: tCopy(n.b) };
   /* A tile that goes away for a while (minimised, folded, docked) comes back where it was: on leaving it notes what it sat beside, on which side and with what share. */
-  const tForget = (root, k, mem) => { const f = tFind(root, k); if (f && f.par) { const first = f.par.a === f.n; mem.set(k, { keys: tLeaves(first ? f.par.b : f.par.a).map(l => l.k), side: f.par.dir === "h" ? (first ? "l" : "r") : (first ? "t" : "b"), r: first ? f.par.r : 1 - f.par.r, w: f.n.w }); } return tRemove(root, k); };
+  const tForget = (root, k, mem) => { const f = tFind(root, k); if (f && f.par) { const first = f.par.a === f.n; mem.set(k, { keys: tLeaves(first ? f.par.b : f.par.a).map(l => l.k), side: f.par.dir === "h" ? (first ? "l" : "r") : (first ? "t" : "b"), r: first ? f.par.r : 1 - f.par.r, w: f.n.o ?? f.n.w }); } return tRemove(root, k); };
   const tRecall = (root, k, mem) => { const m = mem.get(k); mem.delete(k); if (!m || !root) return null; const want = new Set(m.keys.filter(k => !k.vp || tFind(root, k))) /* a window that stood there may be away */, find = n => { const ls = tLeaves(n); return ls.length === want.size && ls.every(l => want.has(l.k)) ? n : n.k ? null : find(n.a) || find(n.b); }, hit = find(root); if (!hit) return null;
-    const old = { ...hit }, nw = TL(k), first = m.side === "l" || m.side === "t"; nw.w = m.w; tSwap(hit, { dir: m.side === "l" || m.side === "r" ? "h" : "v", r: first ? m.r : 1 - m.r, a: first ? nw : old, b: first ? old : nw, w: old.w, h: old.h }); return { root, side: m.side }; };
-  const tFixW = (n, g) => { if (n.k) return n.w; const a = tFixW(n.a, g), b = tFixW(n.b, g); if (n.dir === "h") { n.r = a / (a + b); n.w = a + b + g; } else n.w = Math.max(a, b); return n.w; };   /* every leaf keeps its width in px: the shares and the total follow */
-  const tSave = (n, id) => !n ? null : n.k ? { k: id(n.k) } : { d: n.dir, r: +n.r.toFixed(4), a: tSave(n.a, id), b: tSave(n.b, id) };
-  const tLoad = (s, res) => { if (!s || typeof s !== "object") return null; if (s.k !== undefined) { const k = res(String(s.k)); return k ? TL(k) : null; } const a = tLoad(s.a, res), b = tLoad(s.b, res); return a && b ? { dir: s.d === "v" ? "v" : "h", r: s.r > 0 && s.r < 1 ? s.r : 0.5, a, b } : a || b; };
+    const old = { ...hit }, nw = TL(k), first = m.side === "l" || m.side === "t"; nw.w = nw.o = m.w; tSwap(hit, { dir: m.side === "l" || m.side === "r" ? "h" : "v", r: first ? m.r : 1 - m.r, a: first ? nw : old, b: first ? old : nw, w: old.w, h: old.h }); return { root, side: m.side }; };
+  const tFixW = (n, g) => { if (n.k) return n.o ?? n.w; const a = tFixW(n.a, g), b = tFixW(n.b, g); if (n.dir === "h") { n.r = a / (a + b); n.w = a + b + g; } else n.w = Math.max(a, b); return n.w; };   /* every leaf keeps its width in px: the shares and the total follow */
+  const tSave = (n, id) => !n ? null : n.k ? { k: id(n.k), w: Math.round(n.o ?? n.w ?? 0) } : { d: n.dir, r: +n.r.toFixed(4), a: tSave(n.a, id), b: tSave(n.b, id) };
+  const tLoad = (s, res) => { if (!s || typeof s !== "object") return null; if (s.k !== undefined) { const k = res(String(s.k)); if (!k) return null; const l = TL(k); if (s.w > 0) l.w = l.o = s.w; return l; } const a = tLoad(s.a, res), b = tLoad(s.b, res); return a && b ? { dir: s.d === "v" ? "v" : "h", r: s.r > 0 && s.r < 1 ? s.r : 0.5, a, b } : a || b; };
   const tCount = s => !s || typeof s !== "object" ? 0 : s.k !== undefined ? 1 : tCount(s.a) + tCount(s.b);
   const tId = k => k === "chat" ? k : k.vp ? "p" + vwins.indexOf(k) : k.ag ? "a" + k.id : branches.includes(k) ? "b" + branches.indexOf(k) : (k.home === C ? "" : "c" + chats.indexOf(k.home)) + "v" + k.no;   /* a card from another chat: c1v2 = the second chat's card 2 */
   const tSigOf = n => !n ? "" : n.k ? tId(n.k) : `${n.dir}${n.r.toFixed(4)}(${tSigOf(n.a)},${tSigOf(n.b)})`;
@@ -4913,24 +4913,26 @@
   const tPlace = (S, k, tk, side) => { let col = tRemove(tCopy(S.col), k), tree = tRemove(tCopy(S.tree), k), fx = S.fx;
     if (tk !== "chat") { if (tFind(col, tk)) tInsert(col, k, tk, side); else tInsert(tree, k, tk, side); }
     else if (side === "b") tInsert(col, k, "chat", "b"); else tree = tree ? { dir: "h", r: 0.5, a: TL(k), b: tree } : TL(k);
-    if (tree && !S.tree) fx = Math.min(fx, 0.52);   /* the first column right of a chat that had the whole width */
-    return { col, tree, fx }; };
+    const was = tFind(S.tree, k) || tFind(S.col, k), mine = tFind(tree, k), T = { col, tree, cwpx: S.cwpx, w: S.w, fx };
+    if (mine && was) mine.n.w = mine.n.o = was.n.o ?? was.n.w;   /* it keeps its own width where it lands */
+    tFit(T);   /* the section goes back to the width its windows need: what a window leaves behind is gone, hand-set widths are in the windows' own widths */
+    return { col, tree, fx: T.fx, w: T.w }; };
   const tTop = n => !!n && (n.k ? n.k === "chat" : n.dir === "v" && tTop(n.a));   /* the main chat is this column's top tile, full width */
   const layTiles = ({ col, tree, fx, w: sw = C.sect.w }) => {   /* every tile's rect for these trees; the section grows when the tiles' minimums need more room. Drawing and the drop preview both use it, so they cannot differ */
     const S = C.sect, x = S.x + TPAD, y = S.y + S.head, mc = tMinW(col, TM), R = new Map(), gs = [];
     const w = Math.max(sw - 2 * TPAD, tree ? mc + TG + tMinW(tree, TM) : col.k ? 0 : mc), h = Math.max(S.h - S.head - TPAD, tree ? tMinH(tree, TM) : 0, col.k ? 0 : tMinH(col, TM));
     const cw = tree ? clampN(Math.round(w * fx), mc, w - TG - tMinW(tree, TM)) : w;
-    tLay(col, x, y, cw, h, TM, R, gs); if (tree) tLay(tree, x + cw + TG, y, w - cw - TG, h, TM, R, gs); return { w, h, cw, R, gs }; };
+    tLay(col, x, y, cw, h, TM, R, gs); if (tree) tLay(tree, x + cw + TG, y, w - cw - TG, h, TM, R, gs); if (tree && tree.k) tree.o = tree.w; return { w, h, cw, R, gs }; };
   const TM = { w: k => k.vp ? T_COL_MIN : T_CHAT_MIN, h: k => minOf(k), g: TG }, VM = { w: () => 170, h: () => 120, g: 8 };
-  const tAddTop = (T, k, w) => { const nw = TL(k); nw.w = w; if (!T) return nw;   /* by default a new tile joins the row: a branch after the last branch, the Views windows last */
+  const tAddTop = (T, k, w) => { const nw = TL(k); nw.w = nw.o = w; if (!T) return nw;   /* by default a new tile joins the row: a branch after the last branch, the Views windows last */
     const allV = n => tLeaves(n).every(l => l.k.vp); if (!k.vp && allV(T)) return { dir: "h", r: 0.5, a: nw, b: T };
     if (!k.vp && !T.k && T.dir === "h" && allV(T.b)) { T.a = tAddTop(T.a, k, w); return T; }
     return { dir: "h", r: 0.5, a: T, b: nw }; };
-  const tJoin = (T, k, mem) => {   /* a tile that is in neither tree joins them, where it was before if that is known ("beside" a tile), else at the end ("new"); then the section takes its width too */
-    if (tFind(T.tree, k) || tFind(T.col, k)) return false; const m = mem.get(k), inCol = !!m && !!tFind(T.col, m.keys[0]), back = tRecall(inCol ? T.col : T.tree, k, mem); if (back) return !inCol && (back.side === "l" || back.side === "r") && "beside";
-    T.tree = tAddTop(T.tree, k, k.vp ? C.sect.def.pw : T.cwpx); return "new"; };
-  const tLeave = (T, k, mem) => {   /* a tile leaves; true: it stood beside its neighbour, so its width goes with it (one that was stacked leaves its room to the other) */
-    if (tFind(T.col, k)) { T.col = tForget(T.col, k, mem); return false; } const f = tFind(T.tree, k); if (!f) return false; const beside = !f.par || f.par.dir === "h"; T.tree = tForget(T.tree, k, mem); return beside; };
+  const tJoin = (T, k, mem) => {   /* a tile that is in neither tree joins them, where it was before if that is known, else at the end. true: it is right of the chat's column, so the section takes its width too */
+    if (tFind(T.tree, k) || tFind(T.col, k)) return false; const m = mem.get(k), inCol = !!m && !!tFind(T.col, m.keys[0]), back = tRecall(inCol ? T.col : T.tree, k, mem); if (back) return !inCol;
+    T.tree = tAddTop(T.tree, k, k.vp ? C.sect.def.pw : T.cwpx); return true; };
+  const tLeave = (T, k, mem) => {   /* a tile leaves; true: it was right of the chat's column, so the section gives its width back */
+    if (tFind(T.col, k)) { T.col = tForget(T.col, k, mem); return false; } if (!tFind(T.tree, k)) return false; T.tree = tForget(T.tree, k, mem); return true; };
   const tFit = T => { const tw = T.tree ? tFixW(T.tree, TG) : 0, iw = T.cwpx + (T.tree ? TG + tw : 0); T.w = iw + 2 * TPAD; T.fx = T.cwpx / iw; };   /* the section as wide as its tiles */
   const inner = r => ({ x: r.x + 8, y: r.y + T_CTAB + 8, w: r.w - 16, h: r.h - T_CTAB - 16 });   /* the room for cards in a Views window's tile */
   const addCard = (tree, v, q) => { if (!tree) return TL(v); tLay(tree, q.x, q.y, q.w, q.h, VM, new Map(), []); const last = tLeaves(tree).reduce((a, b) => b.w * b.h > a.w * a.h + 1 ? b : a); return tInsert(tree, v, last.k, last.w >= last.h * 1.15 ? "r" : "b"); };   /* a new card splits the largest one along its longer side (2026-12-18: was the newest, which left the 4th card a sliver) */
@@ -4964,10 +4966,13 @@
     const wins = vwins.filter(winShown), keys = [...bs, ...wins]; let refit = false;
     if (S.saved && keys.length) {   /* the saved splits come back once their tiles exist (branches open a moment after the chat) */
       const sv = S.saved, res = id => id === "chat" ? "chat" : id[0] === "p" ? vwins.find(W => (W.min || winShown(W)) && W === S.loaded[id === "panel" ? 0 : +id.slice(1)]) || null : bs.includes(branches[+id.slice(1)]) ? branches[+id.slice(1)] : null, t = tLoad(sv.tree, res), c0 = tLoad(sv.col, res), col = tTop(c0) ? c0 : TL("chat");   /* a layout saved before 2026-12-21 has no left column (and may have had the chat on the right): the chat goes back to the left, the rest as saved */
-      if (keys.every(k => tFind(t, k) || tFind(col, k))) { S.tree = t; S.col = col; S.w = sv.w; S.fx = sv.fx; S.cwpx = Math.round((sv.w - 2 * TPAD) * sv.fx); if (tLeaves(t).length + tLeaves(col).length === tCount(sv.tree) + (tCount(sv.col) || 1)) S.saved = null; } else S.saved = null; }
+      if (keys.every(k => tFind(t, k) || tFind(col, k))) { S.tree = t; S.col = col; S.w = sv.w; S.fx = sv.fx; S.cwpx = Math.round((sv.w - 2 * TPAD) * sv.fx);
+        if (t) {   /* the section is as wide as the windows that came back need: an agent's window does not come back after a reload. A layout saved without the windows' own widths may be stretched: there no window is wider than its normal width */
+          const ls = tLeaves(t); if (ls.some(l => !l.o)) { const R = layTiles({ col, tree: t, fx: sv.fx, w: sv.w }).R; ls.forEach(l => { l.o = Math.min(R.get(l.k).w, l.k.vp ? S.def.pw : S.def.cw); }); } tFit(S); }
+        if (tLeaves(t).length + tLeaves(col).length === tCount(sv.tree) + (tCount(sv.col) || 1)) S.saved = null; } else S.saved = null; }
     tLeaves(S.col).forEach(l => { if (l.k !== "chat" && !keys.includes(l.k) && !as.includes(l.k)) tLeave(S, l.k, S.mem); });
-    tLeaves(S.tree).forEach(l => { if (!keys.includes(l.k) && !as.includes(l.k) && tLeave(S, l.k, S.mem) && !l.k.min) refit = true; });   /* a minimised window leaves its room to the others and comes back into it */
-    keys.forEach(k => { const how = tJoin(S, k, S.mem); if (!how) return; if (!k.kept) { refit = true; return; } if (how === "new" && !S.tree.k) S.tree.r = 1 - 1 / tLeaves(S.tree).length; }); vwins.forEach(W => { W.kept = W.min; });   /* kept: it was minimised, so its room is in the section */
+    tLeaves(S.tree).forEach(l => { if (!keys.includes(l.k) && !as.includes(l.k) && tLeave(S, l.k, S.mem)) refit = true; });   /* a tile that goes takes the width it needed with it, beside its neighbour or stacked: the others keep their own widths */
+    keys.forEach(k => { if (tJoin(S, k, S.mem)) refit = true; });
     /* an agent's window stands right of the window that started it (a second one right of the first): the main chat stays top left */
     as.forEach(w => { if (tFind(S.tree, w) || tFind(S.col, w)) { w.fold = false; return; }
       const m = w.fold && S.mem.get(w), col = !!m && !!tFind(S.col, m.keys[0]), back = m && tRecall(col ? S.col : S.tree, w, S.mem); w.fold = false; S.mem.delete(w);   /* unfolded: back to its place, if that is still there */
@@ -5001,7 +5006,7 @@
   const layoutSame = (a, b) => a.w === b.w && a.h === b.h && a.fx === b.fx && a.sig === b.sig;
   const layoutDefault = () => { const S = C.sect; S.col = TL("chat"); S.tree = null; S.mem = new Map(); vwins.forEach(W => { W.tree = null; W.mem = new Map(); }); S.cwpx = S.def.cw; S.w = S.def.cw + 2 * TPAD; S.fx = 1; S.h = S.def.h; tileNow(); };   /* every tile back in the row at its first size */
   const nameWin = (W, v) => { W.name = v; if (winName({ ...W, name: "" }) === v) W.name = ""; sectChrome(); sectSave(); };
-  const symRect = W => ({ x: C.sect.x + syms.offsetLeft + W.sym.offsetLeft, y: C.sect.y + syms.offsetTop + W.sym.offsetTop, w: W.sym.offsetWidth, h: W.sym.offsetHeight });
+  const symRect = W => ({ x: C.sect.x + C.sect.w - sec.offsetWidth + syms.offsetLeft + W.sym.offsetLeft /* where it is once the section has its new width */, y: C.sect.y + syms.offsetTop + W.sym.offsetTop, w: W.sym.offsetWidth, h: W.sym.offsetHeight });
   const winFly = (W, out) => {   /* the window shrinks into its symbol (out) or grows out of it, with its cards; the glide of the other tiles runs beside it */
     if (reduced || !W.el.animate) return; const S = C.sect, to = symRect(W), els = [W.el, ...openIn(W).map(v => v.el)], at = e => ({ x: parseFloat(e.style.left) + (e === W.el ? S.x : 0), y: parseFloat(e.style.top) + (e === W.el ? S.y : 0) }), a = at(W.el), k = to.w / Math.max(1, parseFloat(W.el.style.width));
     sec.classList.add("vheld"); els.forEach(e => { const o = at(e), far = { translate: `${to.x - o.x + (o.x - a.x) * k}px ${to.y - o.y + (o.y - a.y) * k}px`, scale: k, opacity: 0 }, near = { translate: "0px 0px", scale: 1, opacity: 1 };
@@ -5044,7 +5049,7 @@
   const sectSave = () => { const S = C.sect, live = vwins.filter(winLive), id = k => k.vp ? "p" + live.indexOf(k) : tId(k); if (!S || !live.length) return;
     let L = S; const gone = [...tLeaves(S.col), ...tLeaves(S.tree)].map(l => l.k).filter(k => k.ag); if (gone.length) {   /* without the agent windows, at the width the section has when they are closed */
       L = { col: tCopy(S.col), tree: tCopy(S.tree) }; gone.forEach(w => { L.col = tRemove(L.col, w); L.tree = tRemove(L.tree, w); }); const iw = S.cwpx + (L.tree ? TG + tFixW(L.tree, TG) : 0); L.w = iw + 2 * TPAD; L.fx = S.cwpx / iw; }
-    const away = live.filter(W => W.min).sort((a, b) => b.used - a.used); if (away.length) { const T = { col: tCopy(L.col), tree: tCopy(L.tree), cwpx: S.cwpx }, mem = new Map(S.mem); away.forEach(W => tJoin(T, W, mem)); L = { w: L.w, fx: L.fx, col: T.col, tree: T.tree }; }   /* a minimised window is saved at its place */
+    const away = live.filter(W => W.min).sort((a, b) => b.used - a.used); if (away.length) { const T = { col: tCopy(L.col), tree: tCopy(L.tree), cwpx: S.cwpx }, mem = new Map(S.mem); away.forEach(W => tJoin(T, W, mem)); tFit(T); L = { w: T.w, fx: T.fx, col: T.col, tree: T.tree }; }   /* a minimised window is saved at its place */
     try { const all = JSON.parse(localStorage.getItem(SKEY)) || {}; all[sectKey()] = { v: 3, w: L.w, h: S.h, fx: L.fx, col: tSave(L.col, id), tree: tSave(L.tree, id), wins: live.map(W => ({ name: W.name, empty: W.empty, min: W.min, used: W.used, cards: cardsOf(W).map(tId), tree: tSave(W.tree, tId) })) }; localStorage.setItem(SKEY, JSON.stringify(all)); } catch (e) {} };
   /* ---- Dragging a window of the section (owner 2026-12-21), one way for all: branches, agents' windows, Views windows, View cards.
      Nothing else moves while you drag. ONE outlined box shows the place the window takes if you let go now: it starts at the window's own place, glides from place to place, and goes back home over nothing.
@@ -5292,7 +5297,7 @@
     if (ev.button !== 0 || !C.sect) return; ev.preventDefault(); ev.stopPropagation();
     const g = ev.currentTarget || ev.target, x0 = ev.clientX, y0 = ev.clientY; g.setPointerCapture(ev.pointerId); g.classList.add("on");
     const L0 = layoutSnap();
-    const mv = e => onMove((e.clientX - x0) / zoom, (e.clientY - y0) / zoom), up = () => { g.classList.remove("on"); g.removeEventListener("pointermove", mv); g.removeEventListener("pointerup", up); g.removeEventListener("pointercancel", up); needRelax = true; sectSave();
+    const mv = e => onMove((e.clientX - x0) / zoom, (e.clientY - y0) / zoom), up = () => { g.classList.remove("on"); g.removeEventListener("pointermove", mv); g.removeEventListener("pointerup", up); g.removeEventListener("pointercancel", up); needRelax = true; tLeaves(C.sect.tree).forEach(l => { l.o = l.w; }); sectSave();   /* a width set by hand is the window's own now, stacked or not */
       const L1 = layoutSnap(); if (!layoutSame(L0, L1)) undoStep("resize in the section", () => layoutPut(L0), () => layoutPut(L1)); };
     g.addEventListener("pointermove", mv); g.addEventListener("pointerup", up); g.addEventListener("pointercancel", up);
   };
