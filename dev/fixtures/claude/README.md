@@ -2,7 +2,7 @@
 
 Real `claude` stdout (stream-json, one JSON value per line), sanitized. Never hand-edited
 (CLAUDE.md): re-record instead. `clerse-fake-claude` replays them; parser and daemon tests read
-them (`crates/clerse-daemon/src/drivers/claude/tests.rs`, `tests/daemon.rs`).
+them (`crates/clerse-daemon/src/drivers/claude/tests.rs`, `tests/daemon/`).
 
 ## How a fixture is made
 
