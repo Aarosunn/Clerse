@@ -15,7 +15,7 @@
   const undot = () => { if (dot) dot.remove(); dot = null; };
   const keep = win => { try { const ls = win.localStorage; kept = { ls, vals: KEYS.map(k => [k, ls.getItem(k)]) }; } catch (e) { kept = null; } };   /* a sandboxed frame has no storage */
   const putBack = () => { if (kept) kept.vals.forEach(([k, v]) => (v === null ? kept.ls.removeItem(k) : kept.ls.setItem(k, v))); kept = null; };
-  const HELPERS = "({ lkScene, dMsgs, dInput, vws, vwMake, vwShow, vwDrop, attached, drawChips, highlight, closePops, fitTab, afterPlace, bLinks, cam, SCRIPTS, runScript, sayLine, EDITS, runOneEdit, editItem, openFloat, vwCloseRaw, dBox, diffCount, countsHtml })";
+  const HELPERS = "({ lkScene, dMsgs, dInput, runCmd, vws, vwMake, vwShow, vwDrop, attached, drawChips, highlight, closePops, fitTab, afterPlace, bLinks, cam, SCRIPTS, runScript, sayLine, EDITS, runOneEdit, editItem, openFloat, vwCloseRaw, dBox, diffCount, countsHtml })";
 
   const tools = (win, live) => {
     const doc = win.document, mine = run, D = win.__demo, x = { win, doc, D };
@@ -78,12 +78,12 @@
   };
   /* "Send to chat": some output goes into the composer as a chip, one at a time */
   const unchip = K => { const i = K.attached.findIndex(f => f.mk); if (i >= 0) { K.attached.splice(i, 1); K.drawChips(); } };
+  const chip = (K, name) => { unchip(K); K.attached.push({ name, url: null, mk: true }); K.drawChips(); K.dInput.focus({ preventScroll: true }); };
   const sender = (doc, K, name) => {
     const b = make(doc, "button", "mk-btn mk-send", "Send to chat");
     b.addEventListener("click", () => {
-      unchip(K); K.attached.push({ name: name(), url: null, mk: true }); K.drawChips();
+      chip(K, name());
       b.textContent = "Sent"; setTimeout(() => { b.textContent = "Send to chat"; }, 1400);
-      K.dInput.focus({ preventScroll: true });
     });
     return b;
   };
@@ -656,6 +656,106 @@
     return S;
   };
 
+  /* ---------- 8. story: a long run told in rounds, in a View card: the goal, what changed, the proof, the result ---------- */
+  const TESTED = ["asks_before_a_command", "allow_runs_it", "deny_stops_it", "two_requests_at_once", "silence_is_a_deny", "clamps_low_values", "clamps_high_values", "a_late_answer_is_ignored", "shows_the_seconds_left"];
+  const testRun = (n, bad) => ({ what: "cargo test", ok: !bad, meta: bad ? "1 failed" : `${n} passed`, out: [`running ${n} tests`, ...TESTED.slice(0, n).map(t => `test ${t} ... ${t === bad ? "FAILED" : "ok"}`), "",
+    ...(bad ? ["assertion `left == right` failed", "  left: 86400", " right: 3600", "", `test result: FAILED. ${n - 1} passed; 1 failed`] : [`test result: ok. ${n} passed; 0 failed`])] });
+  const added = (path, ...lines) => ({ path, kind: "new", hunks: [{ o: 0, n: 1, lines: lines.map(l => "+" + l) }] });
+  const CARDTEST = added("tests/card.rs", "#[tokio::test(start_paused = true)]", "async fn shows_the_seconds_left() {", "    let card = Card::new(\"cargo test\", secs(5));", "    assert!(card.title().ends_with(\"(5s)\"));", "    advance(secs(2)).await;", "    assert!(card.title().ends_with(\"(3s)\"));", "}");
+  /* gap: what the proof does not show */
+  const STORY = [
+    { name: "Timer", mins: 24, goal: "A request that nobody answers is denied", result: "After the time limit the request is denied, and its entry is gone.", proof: [testRun(5)], files: [
+      { path: "src/bridge.rs", kind: "edit", hunks: [{ o: 21, n: 21, lines: [" pub async fn ask(&self, cmd: &str) -> Id {", "     let id = self.next_id();", "     self.pending.insert(id, Request::new(cmd));", "+    self.deny_after(id, self.limit);", "     id", " }", "+", "+fn deny_after(&self, id: Id, limit: Duration) {", "+    let pending = self.pending.clone();", "+    spawn(async move {", "+        sleep(limit).await;", "+        if let Some(req) = pending.remove(&id) {", "+            req.answer(Deny);", "+        }", "+    });", "+}"] }] },
+      added("tests/silence.rs", "#[tokio::test(start_paused = true)]", "async fn silence_is_a_deny() {", "    let bridge = Bridge::with_timeout(secs(5));", "    let id = bridge.ask(\"cargo test\").await;", "    advance(secs(6)).await;", "    assert_eq!(bridge.state(id), Denied);", "}")] },
+    { name: "Limits", mins: 31, goal: "A bad setting can't switch the timer off", result: "The limit stays between 5 seconds and 1 hour. The first try allowed a whole day, and a test caught it.", proof: [testRun(7, "clamps_high_values"), testRun(7)], files: [
+      { path: FILE, kind: "edit", hunks: [{ o: 3, n: 3, lines: [" " + CODE[2], " ", "-const LIMIT: Duration = Duration::from_secs(60);", ...[CODE[4], LIMIT + "3600;", ...CODE.slice(6, 11)].map(l => "+" + l), " "] }] },
+      added("tests/limits.rs", "#[test]", "fn clamps_low_values() {", "    assert_eq!(clamped(0), secs(5));", "}", "", "#[test]", "fn clamps_high_values() {", "    assert_eq!(clamped(90_000), secs(3600));", "}")] },
+    { name: "Card", mins: 38, goal: "The card shows the time that is left", result: "The card counts down the seconds until the request is denied.", gap: "No test covers this", proof: [{ what: "cargo check", ok: true, meta: "compiles", out: ["    Checking clerse v0.1.0", "    Finished dev profile in 1.12s"] }], files: [
+      { path: "src/card.rs", kind: "edit", hunks: [{ o: 34, n: 34, lines: [" pub fn title(&self) -> String {", "-    format!(\"Claude wants to run {}\", self.cmd)", "+    let left = self.deadline - Instant::now();", "+    format!(\"Claude wants to run {} ({}s)\", self.cmd, left.as_secs())", " }"] }] }] },
+    { name: "Late answer", mins: 19, goal: "An answer that comes too late does nothing", result: "A late answer gets an error back, and nothing runs.", proof: [testRun(8)], files: [
+      { path: "src/bridge.rs", kind: "edit", hunks: [{ o: 48, n: 59, lines: [" pub fn answer(&self, id: Id, a: Answer) -> Result<(), Gone> {", "-    self.pending.remove(&id).unwrap().answer(a);", "+    let req = self.pending.remove(&id).ok_or(Gone)?;", "+    req.answer(a);", "     Ok(())", " }"] }] },
+      { ...NEWTEST, path: LATE }] },
+  ];
+  const story = (win, K) => {
+    const doc = win.document, S = { v: null }, all = STORY.map(r => ({ ...r, st: "", open: -1 }));   /* st: "", fine or asked; open: the row whose proof is unfolded */
+    let at = 0;
+    const box = make(doc, "section", "mk-story", `<section class="mk-rounds">${all.map(() => `<button type="button" class="mk-round">${PILL}</button>`).join("")}</section><section class="mk-tale"></section>
+      <section class="mk-foot"><button type="button" class="mk-btn" data-s="back">Back</button><button type="button" class="mk-btn" data-s="next">Next</button><span></span><button type="button" class="mk-key" data-s="ask"><kbd>a</kbd>Ask about it</button><button type="button" class="mk-key" data-k="y" data-s="fine"><kbd>y</kbd><b></b></button></section>`);
+    box.tabIndex = -1; box.setAttribute("aria-label", "Story of the run");
+    const [tabs, tale, foot] = box.children, button = s => foot.querySelector(`[data-s="${s}"]`);
+
+    /* the row in the chat that opens it */
+    const row = make(doc, "div", "tcmd mk-told", '<button class="trow" type="button" title="Read the run round by round"><span class="ticon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6h.01M5 12h.01M5 18h.01M10 6h9M10 12h9M10 18h9"/></svg></span><span class="tk">Story</span><span class="ta"></span><span class="tm"></span></button>');
+    const mins = all.reduce((n, r) => n + r.mins, 0);
+    row.querySelector(".ta").textContent = `${all.length} rounds in ${Math.floor(mins / 60)}h ${mins % 60}m`;
+    row.firstChild.addEventListener("click", () => open());
+
+    const code = (t, lang) => K.highlight(t, lang) || " ";
+    const diff = e => `<div class="dv-rows">${e.hunks.map(h => { let o = h.o, n = h.n; return h.lines.map(l => { const k = l[0]; return `<div class="dl ${k === "+" ? "add" : k === "-" ? "del" : ""}"><i>${k === "+" ? "" : o++}</i><i>${k === "-" ? "" : n++}</i><b>${k === "-" ? "\u2212" : k}</b><span>${code(l.slice(1), "rust")}</span></div>`; }).join(""); }).join("")}</div>`;
+    const rowsOf = r => [...r.files.map(e => ({ name: e.path, meta: K.countsHtml(K.diffCount(e.hunks.flatMap(h => h.lines))), more: () => diff(e) })),
+      ...r.proof.map(t => ({ sign: t.ok ? "ok" : "bad", name: t.what, meta: t.meta, more: () => `<pre>${t.out.map(l => code(l, "out")).join("\n")}</pre>` }))];
+    const draw = () => {
+      const r = all[at], had = [...tale.querySelectorAll(".mk-fact")].indexOf(doc.activeElement), list = rowsOf(r);
+      all.forEach((o, i) => { const b = tabs.children[i]; pill(b.firstChild, { fine: "done", asked: "live" }[o.st] || (o.gap ? "bad" : "next"), o.name); b.classList.toggle("mk-here", i === at); b.setAttribute("aria-pressed", String(i === at)); b.title = `Round ${i + 1}: ${o.goal}`; });
+      const facts = (from, to) => list.slice(from, to).map((f, n) => { const i = from + n, on = r.open === i; return `<button type="button" class="mk-fact" aria-expanded="${on}" data-i="${i}">${f.sign ? `<b class="mk-sign" data-ok="${f.sign}">${f.sign === "ok" ? "\u2713" : "\u2715"}</b>` : ""}<code>${f.name}</code><em>${f.meta}</em>${MORE}</button>${on ? `<section class="mk-more">${f.more()}</section>` : ""}`; }).join("");
+      const part = (name, html) => `<h4>${name}</h4><section>${html}</section>`, n = r.files.length;
+      tale.innerHTML = `<section class="mk-when"><span>Round ${at + 1} of ${all.length}</span><span>${r.mins} min</span></section>${part("Goal", `<p class="mk-goal">${r.goal}</p>`)}${part("Changed", facts(0, n))}${part("Proof", facts(n) + (r.gap ? `<p class="mk-gap"><b class="mk-sign" data-ok="gap">!</b>${r.gap}</p>` : ""))}${part("Result", `<p>${r.result}</p>`)}`;
+      if (had >= 0) tale.querySelectorAll(".mk-fact")[had]?.focus({ preventScroll: true });
+      const fine = all.filter(o => o.st === "fine").length;
+      button("back").disabled = !at; button("next").disabled = at === all.length - 1;
+      button("fine").lastChild.textContent = r.st === "fine" ? "Not fine" : "Fine";
+      foot.querySelector("span").textContent = row.querySelector(".tm").textContent = `${fine} of ${all.length} fine`;
+    };
+    const go = i => { if (!all[i] || i === at) return; at = i; draw(); tale.scrollTop = 0; if (doc.activeElement?.disabled || !box.contains(doc.activeElement)) box.focus({ preventScroll: true }); };
+    const acts = {
+      back: () => go(at - 1), next: () => go(at + 1),
+      ask: () => chip(K, `Round ${at + 1}: ${all[at].name}`),
+      fine: () => {   /* and on to the next round that is still open */
+        const r = all[at]; if (r.st === "fine") { r.st = ""; draw(); return; }
+        r.st = "fine"; draw(); const to = [...all.keys()].map(i => (at + 1 + i) % all.length).find(i => !all[i].st); if (to !== undefined) go(to);
+      },
+    };
+    foot.addEventListener("click", ev => { const b = ev.target.closest("[data-s]"); if (b) acts[b.dataset.s](); });
+    tabs.addEventListener("click", ev => { const b = ev.target.closest(".mk-round"); if (b) go([...tabs.children].indexOf(b)); });
+    tale.addEventListener("click", ev => {
+      const b = ev.target.closest(".mk-fact"); if (!b) return;
+      const r = all[at], i = +b.dataset.i; r.open = r.open === i ? -1 : i; draw();
+      const el = tale.querySelector(`[data-i="${i}"]`), a = el.getBoundingClientRect(), z = a.height / el.offsetHeight || 1, more = el.nextElementSibling;
+      if (r.open === i) { const over = (more.getBoundingClientRect().bottom - tale.getBoundingClientRect().bottom) / z + 8, room = (a.top - tale.getBoundingClientRect().top) / z - 8; if (over > 0) tale.scrollTop += Math.min(over, room); }
+    });
+    box.addEventListener("keydown", ev => {
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      if (ev.key === "Enter" || ev.key === " ") { ev.stopPropagation(); return; }   /* the canvas has keys of its own */
+      const act = { ArrowLeft: "back", ArrowRight: "next", y: "fine", a: "ask" }[ev.key]; if (!act) return;
+      ev.preventDefault(); ev.stopPropagation(); acts[act]();
+    });
+
+    const open = () => {
+      if (S.v && K.vws.includes(S.v)) { if (S.v.min) S.v.el.querySelector(".tv-min").click(); }
+      else {
+        if (S.v) K.vwDrop(S.v); S.v = tile(K, "story", "Story of the run", box);
+        box.parentNode.addEventListener("click", ev => { if (!ev.target.closest("button") && !String(win.getSelection())) box.focus({ preventScroll: true }); });
+      }
+      box.focus({ preventScroll: true });
+    };
+    answers(win, K, '.bfile[title^="Round "]', async name => {
+      const i = parseInt(name.slice(6), 10) - 1, r = all[i], was = r.st; r.st = "asked"; draw();
+      let after = was;
+      try {
+        if (!r.gap) { await K.sayLine(`Claude would answer about round ${i + 1} here. In this mockup only round 3 has something to fix.`); return; }
+        await K.sayLine("Right, I only checked that it compiles. I'll add a test.");
+        await K.runOneEdit(CARDTEST.path);
+        const run = testRun(9); await K.runCmd({ cmd: run.what, secs: 1.2, ok: true, meta: run.meta, out: run.out });
+        Object.assign(r, { files: [...r.files, CARDTEST], proof: [run], gap: "", open: -1 }); after = "";
+        await K.sayLine("Now a test covers it. Round 3 shows the new proof.");
+      } finally { r.st = after; draw(); }
+    });
+    K.EDITS[CARDTEST.path] = CARDTEST;
+    draw(); K.dMsgs.insertBefore(row, K.dBox); K.dMsgs.scrollTop = K.dMsgs.scrollHeight;
+    undo.push(() => { delete K.EDITS[CARDTEST.path]; if (S.v) K.vwDrop(S.v); });
+    return Object.assign(S, { row: row.firstChild, button, fact: i => tale.querySelector(`[data-i="${i}"]`) });
+  };
+
   /* ---------- 6. one chat gives work to another: a row and a line show it, two agents judge the result, you keep it or send it back ---------- */
   const INTIME = ["+", "+#[tokio::test]", "+async fn a_timely_answer_counts() {", "+    let bridge = Bridge::with_timeout(secs(5));", "+    let id = bridge.ask(\"cargo test\").await;", "+    advance(secs(4)).await;", "+    assert_eq!(bridge.answer(id, Allow), Ok(()));", "+}"];
   const FIRST = NEWTEST.hunks[0].lines, REMARK = "Also test a timely answer.";
@@ -1013,6 +1113,22 @@
       S.fit(A, G.C, N.C);
       await x.until(() => [G, N].every(K => K.dMsgs.querySelector(".tperm"))); await x.wait(400);
       await x.point(N.dMsgs.querySelector('.tperm [data-k="y"]')); await x.wait(300);   /* the answer is the visitor's */
+    } },
+    "ag-story": { title: "Review a long run", async play(x) {
+      const K = await x.chat(), demo = K.C.dk("demo");
+      /* the long run is over already */
+      demo.fast = true; K.C.dk("send")("Build it, and show the time that is left. Go on until it is done.");
+      K.SCRIPTS.mock = () => K.sayLine("Done, in four rounds. A request now times out, the card counts down, and a late answer does nothing.");
+      K.runScript("mock"); await x.until(() => demo.phase !== "script"); demo.fast = false;
+      K.C.dk('demo.phase = "idle"; win.classList.remove("busy"); paintLogo(dm)');
+      const T = story(x.win, K); x.doc.activeElement.blur(); await x.wait(700);
+      await x.click(T.row, 450);
+      fit(x.D, K.C.bbox()); await x.wait(700);
+      await x.click(T.fact(2), 1300);
+      await x.click(T.button("fine"), 900);
+      await x.click(T.button("fine"), 1100);
+      await x.click(T.button("ask"), 500);
+      await x.type(K.dInput, "Can you test this?"); await x.wait(500);
     } },
     "ag-delegate": { title: "Give work to another chat", async play(x) {
       const { C } = await x.chat({ w: 560, h: 680 }), S = agents(x.win, C), A = S.of(C);

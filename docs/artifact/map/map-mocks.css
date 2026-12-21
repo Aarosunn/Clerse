@@ -45,7 +45,7 @@
 /* ---------- Neovim ---------- */
 .play .mk-nv { flex: none; display: inline-flex; align-items: center; height: 20px; margin: -2px 0; opacity: 0; transition: opacity .15s; cursor: pointer; }
 .play .trow:is(:hover, :focus-visible) .mk-nv, .play .mk-nv:is(.mk-show, :focus-visible) { opacity: 1; }
-.play .tfloat.tview .tp-body:has(> :is(.mk-vim, .mk-srv)) { padding: 0; overflow: hidden; }
+.play .tfloat.tview .tp-body:has(> :is(.mk-vim, .mk-srv, .mk-story)) { padding: 0; overflow: hidden; }
 .play .mk-vim { position: relative; display: flex; flex-direction: column; height: 100%; cursor: text; }
 .play .mk-buf { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden auto; }
 .play .mk-text { flex: none; padding-top: 6px; }
@@ -112,6 +112,38 @@
 .play .mk-agents .mk-ag { color: #aca69f; }
 .play .mk-agents .mrow[aria-checked="true"] .mk-ag { color: var(--cream); }
 .play .mk-agents .chk { margin-left: auto; }
+
+/* ---------- story of a run ---------- */
+.play .mk-story { display: flex; flex-direction: column; height: 100%; outline: none; font: 13px/20px var(--ui); color: var(--text); white-space: normal; }
+.play .mk-rounds { flex: none; display: flex; border-bottom: 1px solid var(--hairline); }
+.play .mk-round { flex: 1 1 auto; height: 34px; padding: 0 6px; border: 0; border-radius: 0; background: none; }
+.play .mk-round:first-child { border-radius: 0; }
+.play .mk-round:hover { background: #242120; }
+.play .mk-round.mk-here { background: #2f2b29; }
+.play .mk-round.mk-here .mk-pill { color: var(--cream); }
+.play .mk-round .mk-pill { white-space: nowrap; }
+.play :is(.mk-round, .mk-fact):focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--cream); }
+.play .mk-tale { flex: 1; min-height: 0; overflow: hidden auto; display: grid; grid-template-columns: 76px minmax(0, 1fr); align-content: start; row-gap: 14px; padding: 10px 14px 14px; }
+.play .mk-when { grid-column: 1 / -1; display: flex; justify-content: space-between; color: #aca69f; font: 12px/18px var(--mono); }
+.play .mk-tale h4 { margin: 0; color: #aca69f; font: 400 13px/20px var(--ui); }
+.play .mk-tale p { margin: 0; color: var(--text); font: 13.5px/20px var(--ui); }
+.play .mk-tale .mk-goal { color: var(--cream); font-weight: 600; }
+.play .mk-fact { display: flex; align-items: center; gap: 8px; width: calc(100% + 16px); height: 26px; margin: 0 -8px; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: #ccc6be; font: 12.5px/26px var(--mono); text-align: left; }
+.play .mk-tale h4 + section > .mk-fact:first-child { margin-top: -3px; }
+.play .mk-fact:hover { background: #282524; color: var(--text); }
+.play .mk-fact code { flex: 1; min-width: 0; overflow: hidden; font: inherit; text-overflow: ellipsis; white-space: nowrap; }
+.play .mk-fact em { color: #aca69f; font-style: normal; white-space: nowrap; }
+.play .mk-fact svg { flex: none; width: 12px; height: 12px; color: #908983; transition: transform .15s; }
+.play .mk-fact[aria-expanded="true"] svg { transform: rotate(90deg); }
+.play .mk-sign { flex: none; width: 10px; color: #9db38c; font: 600 12px/20px var(--mono); }
+.play .mk-sign:is([data-ok="bad"], [data-ok="gap"]) { color: #e07a5f; }
+.play .mk-tale .mk-gap { display: flex; align-items: center; gap: 8px; height: 26px; color: #e9b4a4; }
+.play .mk-more { margin: 2px -14px 8px -90px; padding: 6px 0; background: #181615; animation: tdFade .2s ease-out; }
+.play .mk-more pre { margin: 0; padding: 0 14px; color: #c9c7c2; font: 12px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.play .mk-foot { flex: none; display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 12px 0 14px; border-top: 1px solid var(--hairline); }
+.play .mk-foot > span { margin: 0 auto 0 6px; color: #aca69f; font: 12px var(--ui); white-space: nowrap; }
+.play .mk-foot .mk-btn:disabled { opacity: .4; pointer-events: none; }
+.play .mk-foot .mk-key b { font-weight: 400; }
 
 /* ---------- work for another chat ---------- */
 .play .blinks path.mk-give { stroke: #8c4a3e; }
@@ -196,4 +228,4 @@
 .play .mk-new { animation: tdFade .3s ease-out; }
 .play .mk-none { color: #908983; font: 12.5px/25px var(--mono); }
 .play.focus-stage .mk-run { filter: opacity(.18); pointer-events: none; }
-@media (prefers-reduced-motion: reduce) { .play :is(.mk-run, .mk-new, .mk-mine, .mk-flash, .mk-title i, .mk-check i), .play .mk-pill::before, .play .blinks path.mk-give { animation: none !important; } .play .mk-drop { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .play :is(.mk-run, .mk-more, .mk-new, .mk-mine, .mk-flash, .mk-title i, .mk-check i), .play .mk-pill::before, .play .blinks path.mk-give { animation: none !important; } .play .mk-drop { transition: none; } }
