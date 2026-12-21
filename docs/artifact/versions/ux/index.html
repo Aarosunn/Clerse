@@ -1051,6 +1051,10 @@
   .mpick .mrow { display: flex; align-items: center; justify-content: space-between; gap: 22px; padding: 8px 11px; border-radius: 7px; color: var(--text); font-size: 14px; cursor: pointer; user-select: none; white-space: nowrap; }
   .mpick .mrow.on { background: #323130; }
   .mpick .mrow svg { width: 15px; height: 15px; flex: none; }
+  .mpick .macc { min-width: 150px; border-right: 1px solid #3A3836; }
+  .mpick .macc .mrow:hover { background: #323130; }
+  .mpick .mname { display: flex; align-items: center; gap: 9px; }
+  .mpick .mrow.none { visibility: hidden; }
   .mpick .chk { color: #E0A08C; }
   .mpick hr { border: 0; border-top: 1px solid #3A3836; margin: 5px 4px; }
   .cmodel .ceff { color: #8D8A84; margin-left: 3px; }
@@ -3675,27 +3679,37 @@
   const dm = { body: dBox.querySelector("path"), eye: dBox.querySelector(".weye"), eyePath: dBox.querySelector(".weye path"), size: 30 };
   const dHello = document.createElement("p"); dHello.className = "chello"; dHello.textContent = "What are we working on?";
   // -- the composer --
-  const MODELS = ["Fable 5.2", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5"];
+  /* Accounts: a CLI with its own sign-in. Claude 2 is the same claude CLI with its own config folder, so its models carry the account's name (the owner can rename an account in the app).
+     A chat's model is its full label ("Opus 5.5 · Claude 2"): labels are unique, so the label alone says the account. top: how many effort levels the CLI has. */
+  const CLAUDES = ["Fable 5.2", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5"];
+  const ACCTS = [{ name: "Claude", icon: "claude", models: CLAUDES, top: 5 }, { name: "Claude 2", icon: "claude", models: CLAUDES, tag: " \u00b7 Claude 2", top: 5 },
+    { name: "Antigravity", icon: "antigravity", models: ["Gemini 4 Neon", "Gemini 4 Hydrogen"], top: 4 }, { name: "Codex", icon: "codex", models: ["GPT-5.6 Sol", "GPT-5.6 Terra"], top: 4 }];
+  const mLabel = (a, i) => ACCTS[a].models[i] + (ACCTS[a].tag || ""), acctOf = label => Math.max(0, ACCTS.findIndex((A, a) => A.models.some((_, i) => mLabel(a, i) === label)));
   const popPlus = $("pop-plus"), popModel = $("pop-model"), bPlus = $("demo-plus"), bModel = $("demo-model"), modelName = $("demo-model-name");
   const closePops = () => { hidePop(popPlus); hidePop(popModel); bPlus.setAttribute("aria-expanded", "false"); bModel.setAttribute("aria-expanded", "false"); };
   const togglePop = (pop, btn) => { const open = isShut(pop); closePops(); if (open) showPop(pop); btn.setAttribute("aria-expanded", String(open)); };
   const EFFORTS = ["Low", "Medium", "High", "Extra high", "Max"];
   const effortName = $("demo-effort");
-  // One box, two columns side by side like yazi: models then Effort on the left, the levels always on the right
-  // (dim until you are on Effort or in them). Built once per open; hover and keys only move classes, so the box
-  // never changes size and nothing slides under the mouse. col 0 rows: models, then Effort (EFFORT_ROW); col 1: levels.
-  const pick = { col: 0, row: 0, sub: 0 };
+  // One box, three columns side by side like yazi: accounts, the account's models then Effort, the levels always on the right
+  // (dim until you are on Effort or in them). Hover and keys only move classes; another account (a click, or j k in its column) refills
+  // the models, and rows it does not have stay as blanks, so the box never changes size and nothing slides under the mouse.
+  // col -1: accounts (pick.acct = the one shown); col 0 rows: models, then Effort (EFFORT_ROW); col 1: levels, those of the chat's own model.
+  const pick = { col: 0, row: 0, sub: 0, acct: 0 };
   const CHECK = `<svg class="chk" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.6l3.2 3.1L13 4.6"/></svg>`;
   const MORE = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5l4.5 4.5L6 12.5"/></svg>`;
-  const EFFORT_ROW = MODELS.length;
+  const EFFORT_ROW = CLAUDES.length;
   const fillModels = () => {
-    popModel.innerHTML = `<div class="mcol">${MODELS.map((n, i) => `<div class="mrow" data-row="${i}" role="menuitemradio" aria-checked="${n === modelName.textContent}">${n}${n === modelName.textContent ? CHECK : ""}</div>`).join("")}`
+    const now = modelName.textContent, own = acctOf(now), blank = '<div class="mrow none" aria-hidden="true">&nbsp;</div>';
+    popModel.innerHTML = `<div class="mcol macc">${ACCTS.map((A, a) => `<div class="mrow" data-acct="${a}" role="menuitemradio" aria-checked="${a === own}"><span class="mname"><img src="icons/icon-${A.icon}.svg" width="15" height="15" alt="">${A.name}</span>${a === own ? CHECK : ""}</div>`).join("")}</div>`
+      + `<div class="mcol">${CLAUDES.map((_, i) => { const n = ACCTS[pick.acct].models[i], on = n && mLabel(pick.acct, i) === now; return n ? `<div class="mrow" data-row="${i}" role="menuitemradio" aria-checked="${on}">${n}${on ? CHECK : ""}</div>` : blank; }).join("")}`
       + `<hr><div class="mrow" data-row="${EFFORT_ROW}" role="menuitem">Effort<span class="val"><span class="effv"></span>${MORE}</span></div></div>`
-      + `<div class="mcol mlev">${EFFORTS.map((e, i) => `<div class="mrow" data-sub="${i}" role="menuitemradio">${e}<span class="chkslot"></span></div>`).join("")}</div>`;
+      + `<div class="mcol mlev">${EFFORTS.map((e, i) => i < ACCTS[own].top ? `<div class="mrow" data-sub="${i}" role="menuitemradio">${e}<span class="chkslot"></span></div>` : blank).join("")}</div>`;
     paintPick();
   };
+  const showAcct = a => { Object.assign(pick, { col: -1, row: 0, acct: a }); fillModels(); };
   const paintPick = () => {
     const inEff = pick.col === 1 || pick.row === EFFORT_ROW;
+    popModel.querySelectorAll("[data-acct]").forEach(r => { const on = +r.dataset.acct === pick.acct; r.classList.toggle("on", on && pick.col === -1); r.classList.toggle("open", on && pick.col !== -1); });
     popModel.querySelectorAll("[data-row]").forEach(r => { const i = +r.dataset.row; r.classList.toggle("on", pick.col === 0 && pick.row === i); r.classList.toggle("open", i === EFFORT_ROW && pick.col === 1); });
     popModel.querySelectorAll("[data-sub]").forEach(r => { const i = +r.dataset.sub; r.classList.toggle("on", pick.col === 1 && pick.sub === i); r.querySelector(".chkslot").innerHTML = EFFORTS[i] === effortName.textContent ? CHECK : ""; });
     popModel.querySelector(".mlev").classList.toggle("act", inEff);
@@ -3703,14 +3717,17 @@
   };
   const setPick = (col, row, sub) => { if (col === pick.col && row === pick.row && sub === pick.sub) return; Object.assign(pick, { col, row, sub }); paintPick(); };
   const openModels = () => {
-    Object.assign(pick, { col: 0, row: Math.max(0, MODELS.indexOf(modelName.textContent)), sub: Math.max(0, EFFORTS.indexOf(effortName.textContent)) });
+    const acct = acctOf(modelName.textContent);
+    Object.assign(pick, { acct, col: 0, row: Math.max(0, ACCTS[acct].models.findIndex((_, i) => mLabel(acct, i) === modelName.textContent)), sub: Math.max(0, EFFORTS.indexOf(effortName.textContent)) });
     fillModels(); togglePop(popModel, bModel);
     // Left edge under the model name's left edge (it opens to the right of where the name starts).
     const par = popModel.offsetParent.getBoundingClientRect(), b = bModel.getBoundingClientRect();
     popModel.style.right = "auto"; popModel.style.left = (b.left - par.left) / zoom + "px";
   };
   const cacheCue = (old, now) => { if (old !== now && !win.classList.contains("empty")) $("demo-cue").hidden = false; };   /* a different model/effort on a chat with history: the next turn re-reads it all */
-  const chooseModel = i => { cacheCue(modelName.textContent, MODELS[i]); modelName.textContent = MODELS[i]; closePops(); say(`model for this chat: ${MODELS[i]}, ${effortName.textContent} effort`); };
+  const chooseModel = i => { const m = mLabel(pick.acct, i), top = ACCTS[pick.acct].top; cacheCue(modelName.textContent, m); modelName.textContent = m;
+    if (EFFORTS.indexOf(effortName.textContent) >= top) effortName.textContent = EFFORTS[top - 1];   /* this CLI has no Max: its highest instead */
+    closePops(); say(`model for this chat: ${m}, ${effortName.textContent} effort`); };
   const chooseEffort = i => { cacheCue(effortName.textContent, EFFORTS[i]); effortName.textContent = EFFORTS[i]; closePops(); say(`effort for this chat: ${EFFORTS[i]}`); };
   bPlus.addEventListener("click", () => togglePop(popPlus, bPlus));
   bModel.addEventListener("click", openModels);
@@ -3719,20 +3736,21 @@
     if (r) setPick(0, +r.dataset.row, pick.sub); else if (l) setPick(1, EFFORT_ROW, +l.dataset.sub);
   });
   popModel.addEventListener("click", ev => {
-    const r = ev.target.closest("[data-row]"), l = ev.target.closest("[data-sub]");
-    if (l) chooseEffort(+l.dataset.sub); else if (r && +r.dataset.row < EFFORT_ROW) chooseModel(+r.dataset.row); else if (r) setPick(1, EFFORT_ROW, pick.sub);
+    const r = ev.target.closest("[data-row]"), l = ev.target.closest("[data-sub]"), a = ev.target.closest("[data-acct]");
+    if (a) showAcct(+a.dataset.acct); else if (l) chooseEffort(+l.dataset.sub); else if (r && +r.dataset.row < EFFORT_ROW) chooseModel(+r.dataset.row); else if (r) setPick(1, EFFORT_ROW, pick.sub);
   });
-  // Keys, yazi-style: up/down (k/j) move, right (l) goes into the levels from Effort, left (h) comes back,
+  // Keys, yazi-style: up/down (k/j) move, right (l) goes into the levels from Effort, left (h) comes back, and from the models to the accounts,
   // Enter picks, Esc steps back a column, then closes. ctrl+m opens and closes the picker.
   docOn("keydown", ev => {
     if (!front() || W.ag) return;
     if (ev.ctrlKey && ev.key.toLowerCase() === "m" && play.contains(document.activeElement) || ev.ctrlKey && ev.key.toLowerCase() === "m" && !popModel.hidden) { ev.preventDefault(); if (isShut(popModel)) openModels(); else closePops(); return; }
     if (isShut(popModel) || ev.ctrlKey || ev.metaKey) return;
-    const k = ev.key, n = EFFORT_ROW + 1, m = EFFORTS.length, go = { ArrowDown: 1, j: 1, ArrowUp: -1, k: -1 }[k];
-    if (go) { if (pick.col === 0) setPick(0, (pick.row + go + n) % n, pick.sub); else setPick(1, EFFORT_ROW, (pick.sub + go + m) % m); }
+    const k = ev.key, rows = [...ACCTS[pick.acct].models.keys(), EFFORT_ROW], n = rows.length, m = ACCTS[acctOf(modelName.textContent)].top, go = { ArrowDown: 1, j: 1, ArrowUp: -1, k: -1 }[k];
+    if (go) { if (pick.col === -1) showAcct((pick.acct + go + ACCTS.length) % ACCTS.length); else if (pick.col === 0) setPick(0, rows[(rows.indexOf(pick.row) + go + n) % n], pick.sub); else setPick(1, EFFORT_ROW, (pick.sub + go + m) % m); }
     else if ((k === "ArrowRight" || k === "l") && pick.col === 0 && pick.row === EFFORT_ROW) setPick(1, EFFORT_ROW, pick.sub);
-    else if ((k === "ArrowLeft" || k === "h") && pick.col === 1) setPick(0, EFFORT_ROW, pick.sub);
-    else if (k === "Enter") { if (pick.col === 1) chooseEffort(pick.sub); else if (pick.row < EFFORT_ROW) chooseModel(pick.row); else setPick(1, EFFORT_ROW, pick.sub); }
+    else if ((k === "ArrowRight" || k === "l") && pick.col === -1) setPick(0, 0, pick.sub);
+    else if ((k === "ArrowLeft" || k === "h") && pick.col > -1) setPick(pick.col - 1, pick.col ? EFFORT_ROW : 0, pick.sub);
+    else if (k === "Enter") { if (pick.col === -1) setPick(0, 0, pick.sub); else if (pick.col === 1) chooseEffort(pick.sub); else if (pick.row < EFFORT_ROW) chooseModel(pick.row); else setPick(1, EFFORT_ROW, pick.sub); }
     else if (k === "Escape") { if (pick.col === 1) setPick(0, EFFORT_ROW, pick.sub); else closePops(); }
     else return;
     ev.preventDefault(); ev.stopPropagation();
@@ -5426,18 +5444,19 @@
      ["say", text] | ["read", [[Read | Search, what, hits]], hit lines] | ["cmd", { cmd, secs, ok, meta, out }] | ["edit", path] ---- */
   const AG_P = "crates/clerse-daemon/src/", TEST_CMD = "cargo nextest run -p clerse-daemon", LOCKED = { cmd: TEST_CMD, secs: 1.4, ok: false, meta: "did not start", out: ["error: failed to open: target/debug/.cargo-lock", "", "Caused by:", "  Text file busy (os error 26)"] };
   const AGENTS = {
-    rev: { name: "Reviewer", model: "Sonnet 5.5", eff: "Medium", task: "Review the timeout change in the permission bridge. Add a test for every issue you find.", steps: [["Read the diff", "reading permissions.rs"], ["Check the store", "reading store.rs"], ["Write findings", "writing the findings"]],
+    /* each agent on another account: a chat can start agents on any model */
+    rev: { name: "Reviewer", model: "Opus 5.5 \u00b7 Claude 2", icon: "claude", eff: "Medium", task: "Review the timeout change in the permission bridge. Add a test for every issue you find.", steps: [["Read the diff", "reading permissions.rs"], ["Check the store", "reading store.rs"], ["Write findings", "writing the findings"]],
       run: [[["say", "I'll start with the bridge itself, then look at what else touches a pending request."], ["read", [["Read", AG_P + "control/permissions.rs"], ["Search", "\"timeout\" in crates/clerse-daemon", 3]], [AG_P + "control/permissions.rs:11    let answer = timeout(set.timeout(), rx);", AG_P + "control/permissions.rs:12    let limit = set.timeout().clamp(MIN, MAX);", AG_P + "drivers/claude/turn.rs:4    self.show_deadline(req.id, self.settings.timeout());"]], ["say", "The setting is clamped, but one line too late: the timer has already started with the raw value."]],
         [["read", [["Read", AG_P + "store.rs"], ["Search", "\"expired\" in crates/clerse-daemon", 2]], [AG_P + "control/permissions.rs:20    self.log.expired(id, after);", AG_P + "control/permissions.rs:21    self.deny(id)   // deny() logs the request too"]], ["say", "The store is fine. The log is not: an expired request is written once by on_timeout and once more by deny."]],
         [["say", "Two issues. I'll add a test for each, so they stay visible until they are fixed."], ["edit", "crates/clerse-daemon/tests/timeouts.rs"], ["cmd", { cmd: TEST_CMD + " --test timeouts", secs: 2.2, ok: false, meta: "2 failed", out: ["    Starting 5 tests across 1 binary", "        PASS timeouts denies_when_time_is_up", "        PASS timeouts an_answer_stops_the_timer", "        PASS timeouts a_late_answer_is_ignored", "        FAIL timeouts the_timer_uses_the_clamped_limit", "        FAIL timeouts an_expired_request_is_logged_once", "", "     Summary 5 tests run: 3 passed, 2 failed"] }]]],
       res: "2 issues in permissions.rs", ans: "Two issues, both in permissions.rs. The clamp runs after the timer starts (lines 11 and 12), so a timeout of 0 denies at once. An expired request is logged twice (lines 20 and 21). Both have a test in tests/timeouts.rs that fails until they are fixed." },
-    test: { name: "Test runner", model: "Haiku 5.5", eff: "Medium", task: "Run the daemon tests and report failures.", steps: [["Build", "building the daemon"], ["Run tests", "running the tests"], ["Report", "writing the report"]],
+    test: { name: "Test runner", model: "GPT-5.6 Terra", icon: "codex", eff: "Medium", task: "Run the daemon tests and report failures.", steps: [["Build", "building the daemon"], ["Run tests", "running the tests"], ["Report", "writing the report"]],
       run: [[["say", "Building the daemon first."], ["cmd", { cmd: "cargo build -p clerse-daemon", secs: 3.4, ok: true, meta: "built", out: ["   Compiling clerse-protocol v0.1.0", "   Compiling clerse-daemon v0.1.0", "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.38s"] }]],
         [["cmd", { cmd: TEST_CMD, secs: 4.1, ok: true, meta: "212 passed", out: ["    Starting 212 tests across 9 binaries", "        PASS clerse-daemon store::branch_is_second_child", "        PASS clerse-daemon permissions::denies_on_timeout", "        ...", "     Summary 212 tests run: 212 passed, 0 skipped"] }]],
         [["read", [["Search", "\"#[ignore]\" in crates/clerse-daemon", 2]], ["crates/clerse-daemon/tests/real/turns.rs:14   #[ignore]   // spends real quota", "crates/clerse-daemon/tests/real/turns.rs:39   #[ignore]   // spends real quota"]]]],
       stuck: [["cmd", LOCKED], ["say", "The build folder is busy. Trying again."], ["cmd", LOCKED], ["say", "Once more, in case another build was finishing."], ["cmd", LOCKED]],   /* instead of its second step */
       res: "212 passed, 0 failed", ans: "212 passed, 0 failed. Two tests are skipped on purpose: they spend real quota." },
-    exp: { name: "Explorer", model: "Haiku 5.5", eff: "Medium", task: "Find every caller of PermissionSettings::timeout.", steps: [["Search crates/", "searching crates/"], ["List callers", "listing the callers"]],
+    exp: { name: "Explorer", model: "Gemini 4 Neon", icon: "antigravity", eff: "Medium", task: "Find every caller of PermissionSettings::timeout.", steps: [["Search crates/", "searching crates/"], ["List callers", "listing the callers"]],
       run: [[["read", [["Search", "\".timeout()\" in crates/", 4]], [AG_P + "drivers/claude/turn.rs:4    self.show_deadline(req.id, self.settings.timeout());", AG_P + "execution/pool.rs:4    self.idle.max(set.timeout() + GRACE)", AG_P + "communication/socket.rs:61    timeout_ms: set.timeout().as_millis() as u64,", AG_P + "data/settings.rs:27    out.insert(\"timeout\", self.timeout().as_secs());"]], ["say", "Four files outside the bridge. I'll open the two where the line alone does not say what it is for."]],
         [["read", [["Read", AG_P + "drivers/claude/turn.rs"], ["Read", AG_P + "execution/pool.rs"]]]]],
       res: "found 4 callers", ans: "4 callers: turn.rs shows the deadline, pool.rs keeps a waiting process alive, socket.rs sends the value to the UI, settings.rs saves it." } };
@@ -5488,7 +5507,7 @@
     if (!L.length) { if (!box.querySelector(".hl-none")) box.innerHTML = `<p class="hl-none">No agents ${P.br ? "in this branch" : "in this chat"} yet.</p>`; return; }
     if (box.querySelectorAll(".ag-r").length !== L.length) box.replaceChildren(...L.map(() => { const b = document.createElement("button"); b.type = "button"; b.innerHTML = "<b></b><span></span><small></small>"; b.addEventListener("click", () => agOpen(b._P, b._a)); return b; }));
     L.forEach((a, i) => { const b = box.children[i], on = a.w.g.on && a.w.g.tabs.includes(a.w), c = `ag-r ${a.s}${on ? " on" : ""}`; b._a = a; b._P = P; if (b.className !== c) b.className = c; b.setAttribute("aria-pressed", String(on));
-      agHtml(b.children[0], agMark(a) + spEsc(a.name)); agHtml(b.children[1], spEsc(agNow(a))); agHtml(b.children[2], `${a.s === "done" ? "" : `${agTools(a)} \u00b7 `}${agMins(a)}m`); }); };
+      agHtml(b.children[0], `${agMark(a)}${spEsc(a.name)}<img class="ag-ic" src="icons/icon-${a.icon}.svg" width="14" height="14" alt="" title="${a.model}">`); agHtml(b.children[1], spEsc(agNow(a))); agHtml(b.children[2], `${a.s === "done" ? "" : `${agTools(a)} \u00b7 `}${agMins(a)}m`); }); };
   const agWinDraw = w => { const a = w.a, q = s => w.el.querySelector(s), ta = w.pane.dInput, note = a.s === "done" ? "This agent is finished" : "Can't message a running agent yet";
     agHtml(w.tab.children[1], agMark(a)); w.tab.classList.toggle("hot", !!AG_WHY[a.s]); w.tab.title = `${a.name}: ${AG_ST[a.s].toLowerCase()}`; agHtml(q(".ag-st"), agMark(a) + AG_ST[a.s]); q(".ag-st").className = "ag-st " + a.s; agHtml(q(".ag-why"), AG_WHY[a.s] || "");
     agHtml(q(".ag-nums"), `${agTools(a)} \u00b7 ${agMins(a)}m \u00b7 ${a.model} ${a.eff}`); agHtml(q(".ag-steps"), a.steps.map(([t], i) => `<li class="${i < a.at ? "done" : i === a.at ? "doing" : ""}">${spEsc(t)}</li>`).join(""));
@@ -6190,6 +6209,7 @@
   .play .ag-r:hover { background: #2B2A29; } .play .ag-r.on { background: #1C1A19; } .play .ag-r:focus-visible { outline: 2px solid #5C5652; }
   .play .ag-r b { display: flex; align-items: center; gap: 7px; font: 600 13.5px var(--ui); color: var(--text); }
   .play .ag-r span, .play .ag-r small { padding-left: 22px; } .play .ag-r span { font: 13px var(--ui); color: #A5A29D; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .play .ag-r small { font: 12px var(--ui); color: #8D8A85; }
+  .play .ag-r .ag-ic { margin-left: auto; flex: none; }
   .play .ag-r:is(.stuck, .perm) span { color: #E8A48F; } .play .ag-r.done b { color: #A5A29D; }
   /* the agents window is a branch's window (.bwin); only what is its own is here: a tab per agent, the shown agent's facts under the header, the text box that is off */
   .play .bwin[hidden] { display: none; }

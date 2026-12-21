@@ -120,7 +120,7 @@
   /* ---------- state ---------- */
   var S = { zone: 'list', sb: 0, L: { icons: false, mainW: 1000 }, overlay: null, cur: 0, showSb: lsGet('sidebar'), coll: null, list: 'recent', newColls: [], addColl: null, fdlg: null, search: null,
     pending: null, icur: 0,   /* pending is filled at the end of the script, once PENDING exists */
-    set: { sec: 0, zone: 'nav', timeout: 60, when: 0, urow: 0, ushut: [false, false, false], cby: 0 }, newRules: [] };
+    set: { sec: 0, zone: 'nav', timeout: 60, when: 0, urow: 0, ushut: [false, false, false, false], cby: 0 }, newRules: [] };
   var lastAgx = null, openedArch = null, root = null, DATA = 'filled', onOpenThread = null, sbSec = -1;   /* sbSec: the settings section the page scroll belongs to */
   function blank() { return DATA === 'blank'; }
   function empty(msg, sub, btnLabel) {
@@ -556,6 +556,7 @@ echo "pushed"`;
   /* Usage per provider, in this order. Mock numbers: each CLI reports its own limits; Clerse shows the last report and when it came. */
   var USAGE = [
     ['Claude Code', '2 min ago', [['Current session', 'Resets in 3 h 12 min', 34], ['This week, all models', 'Resets Mon 9:00', 21], ['This week, Fable', 'Resets Mon 9:00', 47]]],
+    ['Claude 2', '6 min ago', [['Current session', 'Resets in 2 h 20 min', 72], ['This week, all models', 'Resets Thu 14:00', 38]]],   /* a second sign-in of the same CLI has its own limits */
     ['Antigravity', '14 min ago', [['Current session', 'Resets in 1 h 40 min', 58], ['This week', 'Resets Tue 2:00', 12]]],
     ['Codex', '1 h ago', [['5 h limit', 'Resets in 4 h 05 min', 9], ['Weekly limit', 'Resets Sun 18:30', 63]]]];
   /* Cost (ported from the Preview tab, owner 2026-12-07): what the last 30 days would cost at API rates, from each turn's total_cost_usd.
@@ -738,7 +739,7 @@ echo "pushed"`;
     if (st.sec === 0) body += '<div class="cm-scard" style="margin-top:22px">' + [['Status', 'Running'], ['Canvases and chats', counts()], ['Socket', '$XDG_RUNTIME_DIR/clerse/clerse.sock'], ['Data', '~/.local/share/clerse']].map(function (r, i, a) {
       return '<div class="srow' + (i === a.length - 1 ? ' last' : '') + '"><div class="a">' + r[0] + '</div><span class="cm-mono" style="font-size:12.5px;color:var(--t2)">' + r[1] + '</span></div>'; }).join('') + '</div>';
     else if (st.sec === 2 && (st.urow = Math.min(st.urow, uShown().length - 1)) >= 0) body += '<div class="ss">Your plan limits, as each provider\'s CLI reports them.</div>' + uShown().map(function (p, pi) {   /* each provider in its own colours; its header folds it */
-      var shut = st.ushut[pi], th = ['claude', 'agy', 'codex'][pi];
+      var shut = st.ushut[pi], th = ['claude', 'claude', 'agy', 'codex'][pi];
       return '<div class="cm-ulb u-' + th + (shut ? ' shut' : '') + (st.zone === 'page' && st.urow === pi ? ' focus' : '') + '" data-act="ufold" data-i="' + pi + '">' + ic('chevron-down', 13) + UICONS[pi] + p[0] +
         (shut && !blank() ? uSum(p) : '') + '<small>' + (blank() ? '' : 'updated ' + p[1]) + '</small></div>' +
         '<div class="cm-ufold' + (shut ? ' shut' : '') + '"><div><div class="cm-scard u-' + th + '">' + (blank() ? '<div class="cm-uempty">No report yet. Usage appears after your first chat.</div>' : p[2].map(function (u, i, a) {
@@ -1105,7 +1106,7 @@ echo "pushed"`;
     close();
   }
   /* Usage: fold or open a provider in place (no redraw, so it animates); i < 0 only moves the highlight */
-  var UICONS = [pic('claude', 15), pic('agy', 15), pic('codex', 15)];   /* USAGE order: Claude Code, Antigravity, Codex */
+  var UICONS = [pic('claude', 15), pic('claude', 15), pic('agy', 15), pic('codex', 15)];   /* USAGE order: Claude Code, Claude 2, Antigravity, Codex */
   function uShown() { return blank() ? USAGE.slice(0, 1) : USAGE; }   /* only the harnesses you have: Blank assumes just Claude Code */
   function uPct(u) { return blank() ? 0 : u[2]; }
   function uSum(p) { return '<span class="sum cm-mono">' + p[2].map(function (u) { return uPct(u) + '%'; }).join(' \u00b7 ') + '</span>'; }   /* a folded provider's percentages, after its name */
