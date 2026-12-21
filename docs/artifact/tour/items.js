@@ -70,11 +70,6 @@ const ITEMS = [
     say: "You saw this in the dev app on your screen. I have not looked at the app's code for it yet, and I could not see it in headless runs.",
     opts: [["before", "Before the tag", "The first release shows the logo."], ["after", "After the tag", "The tag comes sooner."]], rec: "before",
     details: "crates/clerse-ui (find where the app draws the mark)" },
-  { id: "plan-file", sec: "app", scope: "App", title: "Plan mode saves a file",
-    q: "Plan mode saves its plan as a file without asking. Is that fine?",
-    say: "In the recorded test Claude wrote that one file in its own folder (~/.claude/plans), not in your project. On 5 December you leaned towards accepting it.",
-    opts: [["accept", "Fine", "Nothing changes."], ["row", "Fine, but show it in the chat", "You see a line for the file and can open it."], ["drop", "No, remove Plan mode", "Three modes remain: Ask, Auto, Bypass."]], rec: "accept",
-    details: "dev/fixtures/claude/plan.ndjson" },
   { id: "btw-tasks", sec: "app", scope: "App", title: "Side questions and the task list",
     q: "A side question can also add, rename or delete the chat's tasks. What should the plan card do?",
     say: "On 5 December you kept that a side question may tick tasks, and those ticks show on the card. Other changes do not show, so the card can be wrong.",
@@ -173,7 +168,8 @@ const ITEMS = [
 ];
 
 const CHECKED = [
-  { id: "c-ask-mode", scope: "App", title: "Start in Auto, no Ask", say: "You decided (2026-12-21): new chats start in Auto and Ask goes away (option 2). Plan is not part of this: it stays as it is until you decide it. Not built yet." },
+  { id: "c-plan-file", scope: "App", title: "Plan mode and its file", say: "You decided (2026-12-21): remove Plan mode and `/plan`. In `claude -p` it has no approval step, writes a file without asking and restarts the process on each flip. Written up as ADR 0023; not built yet." },
+  { id: "c-ask-mode", scope: "App", title: "Start in Auto, no Ask", say: "You decided (2026-12-21): new chats start in Auto and Ask goes away. Plan was decided separately (c-plan-file). Written up as ADR 0023; not built yet." },
   { id: "c-logo", scope: "Artifact", title: "The logo in the artifact", say: "You said (2026-12-21): it works fine in the artifact. The blank logo you saw was in the dev app; that is its own item under “App: your call”." },
   { id: "c-demo-canvas", scope: "Artifact", title: "The demo canvas", say: "You decided (2026-12-21): it is what you wanted. The first row under Recent is “demo”; the Demo and Before buttons are gone." },
   { id: "c-agents-design", scope: "Artifact", title: "The new subagents design", say: "You decided (2026-12-21): it looks good, as drawn. It goes in the next port batch (artifact first, then the app). The message box to an agent still needs its own research: how a message reaches a running agent is not decided." },

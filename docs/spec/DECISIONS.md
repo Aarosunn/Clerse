@@ -196,3 +196,12 @@ User nodes linked by `resend_of` (transitively, only between siblings, never pas
 2026-12-20 · accepted (owner decision). Replaced the low-zoom part of ADR 0002 "Perf".
 
 A window never draws messages as grey placeholder bars; text is real text at every zoom. The old body below 0.6 drew bars of each message's line count; the owner never agreed to it and the bars read as broken text. Speed is kept by culling, building only messages near the view and the quantised rem. A restored camera is clamped into 0.2-2, not raised to 0.6.
+
+## ADR 0023: Two permission modes: Auto (default) and Bypass; Ask and Plan removed
+2026-12-21 · accepted (owner decision), **not built yet**. Supersedes ADR 0013's four modes and its Ask default, and ADR 0004 B1 (always `--permission-mode manual`). Amends the CLAUDE.md hard rule: Auto as a new chat's default is allowed (it is the user's choice, made once here); Bypass still only when the user picks it for a window.
+
+- **Ask removed, Auto is the default.** Auto still asks for risky actions (the CLI's own classifier). Not checked: that Auto works on every account and model; if one lacks it, the daemon needs a fallback to the CLI's manual mode.
+- **Plan removed, `/plan` too.** In `claude -p` there is no "approve this plan" step (`ExitPlanMode` never arrives; ADR 0006 §3), the CLI writes `~/.claude/plans/<name>.md` without asking (`dev/fixtures/claude/plan.ndjson`), and a flip restarts the window's process, because the mode is in the pool key (ADR 0013 §5). The interactive CLI switches mode inside the running session and shows an approval prompt; ours was read-only with neither. The owner can ask for read-only in words, and Auto still stops on risky actions.
+- **To build:** `PermissionMode` loses `ask` and `plan`; `chat/mode.rs`, the pill, `/plan` (`chat/slash.rs`), `ctrl-l`, the daemon's mode handling, the artifact's `/plan` command and its Plan wording, then PROTOCOL.md and the tests. Old stored `ask` or `plan` values read as Auto.
+- **Bring Plan back only when** the approval step works in `-p`, or the CLI can switch mode inside a running process. Neither is checked.
+
