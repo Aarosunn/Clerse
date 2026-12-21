@@ -968,12 +968,10 @@
   .ccomposer:focus-within { background: #2D2C2B; }
   .cwin-ctl button { padding: 4px; border-radius: 5px; color: #78766F; }
   .cwin-ctl button:hover { color: var(--text); background: #2A2928; }
-  /* Permission mode (preview only): one quiet look for all three, only the tint differs. */
+  /* Permission mode (preview only): one quiet look for both, only the tint differs. */
   .cwin-ctl button.pmode { display: inline-flex; align-items: center; gap: 6px; align-self: center; height: 22px; padding: 0 9px; border-radius: 11px; background: #262524; color: #A9A7A2; font: 500 12px var(--mono); transition: background .2s, color .2s, box-shadow .2s; }
   .cwin-ctl button.pmode::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .8; }
   .cwin-ctl button.pmode:hover { background: #302E2D; color: var(--text); }
-  .cwin-ctl button.pmode[data-m="plan"] { background: #1F3036; color: #9CCBD8; }
-  .cwin-ctl button.pmode[data-m="plan"]:hover { background: #263B42; }
   .cwin-ctl button.pmode[data-m="bypass"] { background: var(--brick); color: var(--cream); }
   .cwin-ctl button.pmode[data-m="bypass"]:hover { background: #C6523F; color: var(--cream); }
   .cwin-ctl button.pmode.swap { animation: pillSwap .22s cubic-bezier(.2, .8, .3, 1); }
@@ -1541,7 +1539,7 @@
             <li>Send <kbd>demo read</kbd> <kbd>demo run</kbd> <kbd>demo fail</kbd> <kbd>demo ask</kbd> or <kbd>demo turn</kbd> (all); <kbd>demo subagents</kbd> or <kbd>demo subagents ask</kbd> (one needs permission).</li>
             <li>Ask card: <kbd>y</kbd> once &middot; <kbd>a</kbd> always &middot; <kbd>n</kbd> deny &middot; <kbd>d</kbd> defer &middot; <kbd>r</kbd> deny with reason.</li>
             <li>Click a line (<kbd>Enter</kbd>) for its files; dash minimises it to a wrench.</li>
-            <li>Mode pill cycles auto / plan / bypass.</li>
+            <li>Mode pill: auto or bypass.</li>
           </ul></section>
           <section><h3>Edits and plans</h3><ul>
             <li><kbd>demo edit</kbd> &middot; <kbd>demo edit ask</kbd> &middot; <kbd>demo edit fail</kbd>: diffs; <kbd>[</kbd> <kbd>]</kbd> jump hunks.</li>
@@ -2270,8 +2268,8 @@
   const hookNx = f => { nxHooks.push(f); const off = () => { const i = nxHooks.indexOf(f); if (i >= 0) nxHooks.splice(i, 1); }; mine.push(off); return off; };
   const chatOn = docOn, chatEvery = every, chatHookNx = hookNx;   /* a pane wraps these three under the same names (mkPane) */
   const adopt = el => { el.dataset.ch = C.id; el.classList.toggle("dim", C !== cur); return el; };   /* owned by this chat: pressing it selects the chat; dim while another is selected */
-  // Permission mode (preview only; the app hardcodes manual and bypass needs an ADR). Click cycles auto -> plan -> bypass.
-  const PMODES = { auto: "auto: safe actions are approved, risky ones ask", plan: "plan: read-only, Claude proposes before changing anything", bypass: "bypass: no permission prompts at all" };
+  // Permission mode (ADR 0023: two modes, a window starts in auto). A click switches.
+  const PMODES = { auto: "auto: safe actions are approved, risky ones ask", bypass: "bypass: no permission prompts at all" };
   // The header status: the word picks the pill's look; "just now" then ages on its own (5 min ago, 3 h ago, yesterday, a date).
   const PILL = { thinking: "live", reading: "live", editing: "live", writing: "live", running: "live", "waiting for you": "ask", failed: "fail", stopped: "stop" };
   const ageText = at => {
@@ -3904,14 +3902,13 @@
     clear: [`clears this ${W.br ? "branch" : "chat"}, fresh session`, () => W.br ? clearB(W.br) : clearSoft()],
     model: ["opens the model picker", () => openModels()],
     effort: ["opens the effort picker", () => { openModels(); Object.assign(pick, { col: 1, row: EFFORT_ROW }); fillModels(); }],
-    plan: ["switches Plan mode", () => { setPerm(permMode === "plan" ? "auto" : "plan"); say(PMODES[permMode]); }],
     context: ["opens context", () => ctxOpen(true)],
     usage: ["opens Settings › Usage", () => window.ClerseMenu && window.ClerseMenu.open("settings", 2)],
   };
   const SLASH_PASS = ["compact", "simplify", "debug", "verify", "security-review", "deep-research", "batch", "loop", "recap", "dataviz"];   /* from the fixture init list; /cost too is sent as typed (no cost page yet) */
   const SLASH_NA = ["login", "logout", "memory", "config", "doctor", "mcp", "permissions", "resume", "hooks", "ide", "terminal-setup", "vim", "exit"];   /* terminal-only */
   const nat = n => ({ n, d: SLASH_NATIVE[n][0], k: "native" }), pass = n => ({ n, d: "sent to Claude", k: "pass" });
-  const SLASH_ROWS = [nat("clear"), pass("compact"), ...SLASH_PASS.slice(1).map(pass), ...["model", "effort", "plan", "context", "usage"].map(nat), ...SLASH_NA.map(n => ({ n, d: "not supported in Clerse", k: "na" }))];   /* owner's order */
+  const SLASH_ROWS = [nat("clear"), pass("compact"), ...SLASH_PASS.slice(1).map(pass), ...["model", "effort", "context", "usage"].map(nat), ...SLASH_NA.map(n => ({ n, d: "not supported in Clerse", k: "na" }))];   /* owner's order */
   const sugEl = document.createElement("div"); sugEl.className = "cpop csug"; sugEl.hidden = true; sugEl.setAttribute("role", "listbox"); dInput.parentNode.appendChild(sugEl);
   const sug = { kind: null, from: 0, q: "", rows: [], i: 0 };
   const sugClose = () => { sug.kind = null; hidePop(sugEl); };

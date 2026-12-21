@@ -14,7 +14,7 @@ const AT_ONCE = 4;           /* scenes that play side by side */
 /* scenes whose end says less than their middle: what to wait for in the page, then how long (ms) */
 const MOMENT = {
   "perm-card": [".tperm", 1200],                    /* the question, not yet answered */
-  "perm-modes": ['.pmode[data-m="plan"]', 500],     /* a mode that is not the usual one */
+  "perm-modes": ['.pmode[data-m="bypass"]', 500],   /* a mode that is not the usual one */
   "set-usage": ['.cs-seg .on[data-act="cby"][data-i="2"]', 700],                     /* cost by model: the list of canvases names projects */
 };
 

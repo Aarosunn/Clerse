@@ -211,7 +211,7 @@
     "perm-modes": { title: "Permission modes", async play(x) {
       const K = await x.chat(false, 2), pill = K.C.el.querySelector(".pmode");
       await x.wait(500);
-      for (let i = 0; i < 3; i++) await x.click(pill, 1300);   /* auto, plan, bypass and back to auto */
+      for (let i = 0; i < 2; i++) await x.click(pill, 1600);   /* auto, bypass and back to auto */
     } },
 
     "set-usage": { title: "Usage and cost", async play(x) {
