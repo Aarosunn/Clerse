@@ -7,6 +7,8 @@
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   let run = 0;          /* bumped by every play and stop: an older scene sees it at its next wait and ends */
   let dot = null;       /* the page's own demo pointer (.lkdot) */
+  let hubStart = "";    /* the Hub's sidebar with its counts, before the first scene there */
+  const NEW_COLL = "Study";   /* the collection a scene adds */
   let kept = null;      /* saved localStorage values, while a scene runs */
 
   /* ---------- localStorage: shared with the Clerse screen, so every scene puts it back ---------- */
@@ -124,6 +126,46 @@
       b.dispatchEvent(new x.win.PointerEvent("pointerover", { bubbles: true })); await x.wait(500);
       return { b, button: a => K.dMsgs.querySelector(`.mact [data-a="${a}"]`) };
     };
+    /* ask on the side of the chat; done when the answer stands there */
+    x.side = async (K, q, text) => {
+      await x.click(K.C.el.querySelector("#demo-plus"), 600);
+      await x.click(K.C.el.querySelector("#plus-side"), 500);
+      const ask = x.$(".cside:not([hidden]) .cside-in");
+      await x.type(ask, q); await x.wait(300);
+      /* the answer is cut from the page's filler words: swap them for the moment of asking */
+      const words = x.D.dk("LOREM"), own = words.splice(0, words.length, ...text.split(" "));
+      try { x.key(ask, "Enter"); } finally { words.splice(0, words.length, ...own); }
+      await x.until(() => !x.$(".cside .cside-acts").hidden);
+      await x.wait(600);
+    };
+
+    /* ---------- the Hub ---------- */
+    /* open it on all canvases. Its lists outlive a scene, so what an earlier one moved, archived or added is taken back first, with the Hub's own keys */
+    x.hub = async () => {
+      const M = win.ClerseMenu, nav = id => x.$(`.cm-sidebar [data-act="nav"][data-id="${id}"]`), press = k => x.key(win, k);
+      const counts = () => [...doc.querySelectorAll(".cm-sidebar [data-act='nav']")].filter(e => e.dataset.id !== "c:" + NEW_COLL).map(e => e.dataset.id + (e.querySelector(".l + .c")?.textContent || "")).join();
+      M.open("home", 1);
+      hubStart ||= counts();
+      for (let i = 0; i < 60 && counts() !== hubStart && x.$(".cm-toast")?.textContent !== "Nothing to undo"; i++) press("u");
+      if (nav("c:" + NEW_COLL)) { nav("c:" + NEW_COLL).click(); press("d"); press("d"); }
+      nav("recent").click();   /* whatever list was left open */
+      await x.wait(1100);
+    };
+    x.nav = id => () => x.$(`.cm-sidebar [data-act="nav"][data-id="${id}"]`);
+    x.canvas = name => () => [...doc.querySelectorAll(".cm-main .cm-tr")].find(r => r.querySelector(".nm .tx").textContent === name);
+    /* drag a row of the Hub onto something: the browser's own drag and drop, unlike the windows on the canvas */
+    x.carry = async (from, to) => {
+      const data = new win.DataTransfer(), send = (el, type) => { const at = x.middle(el); return el.dispatchEvent(new win.DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: data, clientX: at.x, clientY: at.y })); };
+      await x.point(x.middle(from()));
+      send(from(), "dragstart"); await x.wait(200);
+      try {
+        await x.point(x.middle(to()));
+        send(to(), "dragover"); await x.wait(500);
+        send(to(), "drop");
+      } finally { send(x.$(".cm-main"), "dragend"); }
+      await x.wait(900);
+    };
+
     /* drag by the middle of a small thing, or by the left end of a header */
     x.dragBy = (el, points) => { const r = el.getBoundingClientRect(); return x.drag(el, { x: r.left + Math.min(r.width / 2, 60), y: r.top + r.height / 2 }, points); };
     return x;
@@ -198,16 +240,14 @@
 
     "bt-ask": { title: "Ask a side question", async play(x) {
       const K = await x.chat(false, 2);
-      await x.click(K.C.el.querySelector("#demo-plus"), 600);
-      await x.click(K.C.el.querySelector("#plus-side"), 500);
-      const ask = x.$(".cside:not([hidden]) .cside-in");
-      await x.type(ask, "What does clamp do to a bad value?"); await x.wait(300);
-      /* the answer is cut from the page's filler words: swap them for the moment of asking */
-      const words = x.D.dk("LOREM"), text = "It moves the value to the nearest allowed one instead of rejecting it, so a typo can never switch the timeout off";
-      const own = words.splice(0, words.length, ...text.split(" "));
-      try { x.key(ask, "Enter"); } finally { words.splice(0, words.length, ...own); }
-      await x.until(() => !x.$(".cside .cside-acts").hidden);
-      await x.wait(600);
+      await x.side(K, "What does clamp do to a bad value?", "It moves the value to the nearest allowed one instead of rejecting it, so a typo can never switch the timeout off");
+    } },
+
+    "bt-pin": { title: "Keep a side answer as a note", async play(x) {
+      const K = await x.chat(false, 2);
+      await x.side(K, "Which file reads the timeout default?", "It is PermissionTimeouts::default in timeouts.rs and the settings loader only overrides it when the key is there");
+      await x.click(x.$(".cside #side-view"), 900);
+      x.fit(K.C); await x.wait(700);
     } },
 
     "vw-card": { title: "Files, diffs and notes as cards", async play(x) {
@@ -241,6 +281,18 @@
       const note = [...x.doc.querySelectorAll(".tview.insec")].find(v => v.querySelector("textarea"));
       await x.dragBy(note.querySelector(".tf-head, .vhead"), [at(first), { ...at(second), hold: 700 }]);
       await x.wait(600);
+    } },
+
+    "vw-note": { title: "Write a note, or make one of a reply", async play(x) {
+      const K = await x.chat(false, 2);
+      await x.click(K.C.el.querySelector("#demo-plus"), 500);
+      await x.click(K.C.el.querySelector("#plus-note"), 700);
+      await x.type(x.$(".tview.insec textarea"), "Ask how long people really wait."); await x.wait(300);
+      x.fit(K.C); await x.wait(700);
+      const reply = [...K.dMsgs.querySelectorAll(".prose")].pop(); reply.scrollIntoView({ block: "center" }); await x.wait(300);
+      const r = reply.getBoundingClientRect(), v = x.$(".vpanel").getBoundingClientRect();
+      await x.drag(reply, { x: r.left + 40, y: r.top + 14 }, [{ x: v.left + v.width / 2, y: v.bottom - 50, hold: 700 }], 0, { ctrlKey: true });
+      x.fit(K.C); await x.wait(700);
     } },
 
     "ch-live": { title: "Watch the answer arrive", async play(x) {
@@ -333,10 +385,82 @@
       await x.type(ta, "/"); await x.wait(500);
     } },
 
+    "co-send": { title: "Send, and write the next one", async play(x) {
+      const K = await x.chat(false, 1), asked = () => K.dMsgs.querySelectorAll(".bubble").length;
+      await x.ask(K, "Let Enter always continue the chat.", async () => {
+        await K.runOneEdit("crates/clerse-ui/src/views/input.rs");
+        await K.sayLine("Done. Enter goes on with the chat you are in now, also when a branch is open beside it, and the old switch is gone.");
+      });
+      await x.type(K.dInput, "Then update the composer test."); await x.wait(250);
+      x.key(K.dInput, "Enter");   /* it waits above the text box and goes when the answer ends */
+      await x.until(() => asked() === 3, 20000);
+      x.answer(K, async () => {
+        await K.runOneEdit("crates/clerse-ui/tests/composer.rs");
+        await K.sayLine("Updated: it now expects Enter to continue, and it passes.");
+      });
+      await x.idle(K); await x.wait(500);
+    } },
+
+    "co-model": { title: "Pick an account, a model and the effort", async play(x) {
+      const K = await x.chat(false, 2), pop = s => () => K.C.el.querySelector("#pop-model " + s), open = K.C.el.querySelector("#demo-model");
+      await x.click(open, 1100);
+      await x.click(pop('[data-acct="3"]'), 1000);   /* each account has its own models */
+      await x.click(pop('[data-acct="1"]'), 1000);
+      await x.click(pop('[data-row="0"]'), 1100);    /* the name in the text box changes */
+      await x.click(open, 700);
+      await x.click(pop('[data-sub="3"]'), 800);
+    } },
+
+    "co-files": { title: "Name a file, add a picture", async play(x) {
+      const K = await x.chat(false, 2), ta = K.dInput;
+      await x.click(ta, 200);
+      await x.type(ta, "Does the card fit? See @"); await x.wait(900);
+      await x.type(ta, "set", 160); await x.wait(500);
+      await x.click(x.$(".csug button"), 700);
+      /* a screenshot from the clipboard: one of the map's own pictures */
+      const img = new Image(), paper = document.createElement("canvas"); img.src = "pictures/perm-card.webp"; await img.decode();
+      paper.width = img.naturalWidth; paper.height = img.naturalHeight; paper.getContext("2d").drawImage(img, 0, 0);
+      const blob = await new Promise(r => paper.toBlob(r)), clip = new x.win.DataTransfer(); await x.wait(0);
+      clip.items.add(new x.win.File([blob], "permission-card.png", { type: "image/png" }));
+      ta.dispatchEvent(new x.win.ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: clip })); await x.wait(900);
+    } },
+
+    "co-clear": { title: "Start fresh in the same window", async play(x) {
+      const K = await x.chat(false, 2), ta = K.dInput;
+      await x.click(ta, 200);
+      await x.type(ta, "/cl", 160); await x.wait(800);
+      await x.click(x.$(".csug button"), 0);
+      await x.until(() => x.$("#win.empty")); await x.wait(1200);
+    } },
+
+    "hub-collections": { title: "A new collection", async play(x) {
+      await x.hub();
+      await x.click(x.$('.cm-sidebar [data-act="addcoll"]'), 500);
+      const name = x.$(".cm-cinput");
+      await x.type(name, NEW_COLL, 90); await x.wait(300);
+      x.key(name, "Enter"); await x.wait(700);
+      await x.carry(x.canvas("linalg-notes"), x.nav("c:" + NEW_COLL));
+      await x.click(x.nav("c:" + NEW_COLL), 900);
+    } },
+
+    "hub-mark": { title: "Move a few canvases together", async play(x) {
+      await x.hub();
+      await x.click(x.canvas("nvim-config"), 500);
+      for (const k of [" ", " ", "j", "j", "j", " "]) { x.key(x.win, k); await x.wait(320); }   /* space marks and goes one down */
+      await x.wait(500);
+      await x.carry(x.canvas("nvim-config"), x.nav("c:Learning"));   /* one of them takes the others along */
+      await x.click(x.nav("c:Learning"), 900);
+    } },
+
+    "hub-archive": { title: "Put a canvas away", async play(x) {
+      await x.hub();
+      await x.click(x.canvas("linalg-notes"), 700);
+      x.key(x.win, "d"); await x.wait(200); x.key(x.win, "d"); await x.wait(1300);
+      await x.click(x.nav("archive"), 1200);
+    } },
+
     "hub-list": { title: "Canvases and collections", async play(x) {
-      x.win.ClerseMenu.open("home", 1);
-      x.$('.cm-sidebar [data-act="nav"]').click();   /* all canvases, whatever list was left open */
-      await x.wait(1100);
+      await x.hub();
       for (let i = 0; i < 3; i++) { x.key(x.win, "j"); await x.wait(450); }
       await x.click(x.$('.cm-sidebar [data-id="c:Desktop"]'), 1700);
       await x.click(x.$('.cm-sidebar [data-id="c:Clerse"]'), 800);

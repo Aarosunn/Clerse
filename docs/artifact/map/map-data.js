@@ -2,7 +2,7 @@
    Checked against the repo on 2026-12-21.
 
    AREA:    id, row ("top" | "bottom": above or below the root), cols (columns of features: 1 or 2), name, text.
-            The order here is the order on the page; the longest areas, with 2 columns, stand at the ends, which keeps the opening view narrow.
+            The order here is the order on the page; the longest areas, with 2 columns, stand near the ends, which keeps the opening view narrow.
    FEATURE: id (unique), parent (an area, or the feature it extends), name, text (one or two plain sentences),
             in:   "both" (artifact and app) | "app" | "artifact" | null (planned, not made yet),
             ver:  the version it is planned for: "v0.2.0" ... "v1.0" | "later" (wanted, no version) | "idea" (nothing decided).
@@ -16,17 +16,17 @@ window.CLERSE_MAP = {
 
   areas: [
     { id: "agents", row: "top", cols: 2, name: "Agents", text: "Claude, its helpers and other agents." },
-    { id: "hub", row: "top", cols: 1, name: "Hub", text: "The start page: all your canvases." },
+    { id: "hub", row: "top", cols: 2, name: "Hub", text: "The start page: all your canvases." },
     { id: "settings", row: "top", cols: 1, name: "Settings", text: "Rules, usage and cost." },
     { id: "perm", row: "top", cols: 1, name: "Permissions", text: "What Claude may do, and who says yes." },
     { id: "release", row: "top", cols: 1, name: "Build and release", text: "How Clerse is tested and shared." },
     { id: "daemon", row: "top", cols: 2, name: "Daemon", text: "The part that runs behind the window." },
     { id: "canvas", row: "bottom", cols: 2, name: "Canvas", text: "The space your chats stand on." },
     { id: "branches", row: "bottom", cols: 2, name: "Branches", text: "Try another way without losing the first." },
-    { id: "views", row: "bottom", cols: 1, name: "Views", text: "Cards for files, changes and notes." },
+    { id: "views", row: "bottom", cols: 2, name: "Views", text: "Cards for files, changes and notes." },
     { id: "btw", row: "bottom", cols: 1, name: "btw", text: "Side questions, kept out of the chat." },
     { id: "look", row: "bottom", cols: 1, name: "Look and motion", text: "Colours, fonts, logo and movement." },
-    { id: "composer", row: "bottom", cols: 1, name: "Composer", text: "The box you write in." },
+    { id: "composer", row: "bottom", cols: 2, name: "Composer", text: "The box you write in." },
     { id: "chat", row: "bottom", cols: 2, name: "Chat window", text: "One conversation with Claude." },
   ],
 
@@ -271,7 +271,7 @@ window.CLERSE_MAP = {
     { id: "co-slash", parent: "composer", name: "Commands with /", in: "both",
       text: "Your own skills and Clerse's commands in one list. Those that need a terminal say so." },
     { id: "co-files", parent: "composer", name: "Files and pictures", in: "both",
-      text: "Type @ for a project file, use +, or paste and drop. Each becomes a small chip above the text." },
+      text: "Type @ to name a project file. What you add with +, paste or drop becomes a small chip above the text." },
     { id: "co-thumbs", parent: "co-files", name: "Small pictures on chips", in: "artifact",
       text: "The artifact shows the picture itself. The app still shows an icon." },
     { id: "co-clear", parent: "composer", name: "/clear", in: "both",
@@ -296,7 +296,7 @@ window.CLERSE_MAP = {
       text: "A minimised branch sits behind the arrows of the message it came from. Flip to it to read it and go on there." },
     { id: "br-pull", parent: "branches", name: "Drag a message out", in: "both",
       text: "Hold ctrl and drag one of your messages out of the chat. A new branch starts where you drop it." },
-    { id: "br-delete", parent: "branches", name: "Delete and bring back", in: "both",
+    { id: "br-delete", parent: "branches", name: "Delete and bring back", in: "app",
       text: "A deleted branch can be undone. Nothing is thrown away." },
     { id: "br-warn", parent: "branches", name: "“Also edited in”", in: "both",
       text: "All branches work in the same folder. A warning shows when two of them changed one file." },
