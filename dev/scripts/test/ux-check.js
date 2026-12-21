@@ -69,8 +69,9 @@ const inPage = async (size) => {
   const vpmin = document.querySelector(".vpanel .vpmin"), vpx = document.querySelector(".vpanel .vpx"), sym = () => document.querySelector(".psection .vsym:not([hidden])"), vptab = document.querySelector(".vpanel .vptab");
   const minR = Math.max(...cards().map(v => R(v.querySelector(".tv-min")).right));
   add("Views close button over the cards' minimise", near(R(vpx).right, minR, 2), (R(vpx).right - minR).toFixed(1));
-  { const tailEnd = R(vptab.querySelector(".ctab-bg")).right - 10 * zoom, gap = (R(document.querySelector(".vpanel .vpadd")).left - tailEnd) / zoom;
-    add("Views tab tail ends ~16px before its first button", gap >= 14 && gap <= 40, gap.toFixed(1)); }
+  { const vpadd = document.querySelector(".vpanel .vpadd"), tailEnd = R(vptab.querySelector(".ctab-bg")).right - 10 * zoom, gap = (R(vpadd).left - tailEnd) / zoom, seat = (R(vpmin).left - R(vpadd).right) / zoom;
+    /* the Views window's + sits between the tab and the minimise button since 317d1ec0 (2026-12-19): the tail ends ~16px before the +, which sits 4px left of the minimise button */
+    add("Views tab tail ends ~16px before its first button (the +), which sits just left of the minimise button", gap >= 14 && gap <= 40 && seat >= 0 && seat <= 8, [gap.toFixed(1), seat.toFixed(1)]); }
   add("the section has no fold button, no window is minimised yet", !document.querySelector(".psection .smin") && !sym(), !!sym());
   const snap = () => JSON.stringify([...document.querySelectorAll(".psection, .cwin, .tview.insec, .vpanel")].map(e => [e.style.left, e.style.top, e.style.width, e.style.height]));
   /* folds and reflows glide: wait until nothing moves any more (frames can run slow under load, so no fixed wait) */
@@ -192,6 +193,9 @@ const dnd = async page => {
   return out;
 };
 
+/* A drag released inside the window it started in is cancelled (f800f3b0, 2026-12-19), so drags that must land end this far right of the chat window. */
+const outsideX = page => page.evaluate(() => document.querySelector("#win").getBoundingClientRect().right + 80);
+
 /* E3-E5. hover action rows (yours: retry edit copy branch; reply: copy hide edit branch), hide a reply to one line, edit a reply for display only. */
 const actions = async page => {
   const out = [], add = (name, ok, got) => out.push({ name, ok: !!ok, got: JSON.stringify(got) });
@@ -233,7 +237,7 @@ const actions = async page => {
   await page.keyboard.press("Escape"); await wait(300); v = await ver();
   add("Esc cancels the new version: no switcher, no box", v.batt === "" && v.box === null && v.branches === v0.branches, v);
   /* Ctrl-drag: your message's version opens as a chat tile (with its messages, never empty); a reply becomes a note View and folds to its line. The pointer carries a window-shaped blob, not a line of text. */
-  const cdrag = async sel => { const i = await hover(sel), b = await page.locator(sel).nth(Math.max(0, i)).boundingBox(), x = b.x + Math.min(60, b.width / 2), y = b.y + Math.min(14, b.height / 2); await page.keyboard.down("Control"); await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 60, y + 50, { steps: 5 }); const mid = await ver(); await page.mouse.up(); await page.keyboard.up("Control"); await wait(1500); return mid; };
+  const cdrag = async sel => { const i = await hover(sel), b = await page.locator(sel).nth(Math.max(0, i)).boundingBox(), x = b.x + Math.min(60, b.width / 2), y = b.y + Math.min(14, b.height / 2); await page.keyboard.down("Control"); await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(await outsideX(page), y + 50, { steps: 5 }); const mid = await ver(); await page.mouse.up(); await page.keyboard.up("Control"); await wait(1500); return mid; };
   { const txt = await page.evaluate(i => document.querySelectorAll("#win .cwin-msgs .bubble")[i].textContent.trim(), Math.max(0, await hover("#win .cwin-msgs .bubble"))), mid = await cdrag("#win .cwin-msgs .bubble"); v = await ver();
     add("Ctrl-drag on your message carries a blob with its words", mid.blob && txt.startsWith(mid.blobText.slice(0, 20)) && mid.blobText.length > 3, [mid.blob, mid.blobText]);
     add("and opens that version as a chat tile: the message first, its replies after", v.branches === v0.branches + 1 && v.tileFirst === txt && v.tileMsgs >= 2, [v0.branches, v, txt]); }
@@ -268,7 +272,7 @@ const versions = async page => {
   await page.keyboard.press("Control+r"); await still(); s = await st();
   add("Ctrl+R folds it again", s.docked === 1 && s.batt.length === 1, s);
   await page.click(".batt .ba-x"); await still();
-  { const b = await page.locator(".batt .ba-n").boundingBox(); await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.down(); await page.mouse.move(b.x + 120, b.y + 90, { steps: 6 });
+  { const b = await page.locator(".batt .ba-n").boundingBox(); await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.down(); await page.mouse.move(await outsideX(page), b.y + 90, { steps: 6 });
     const ghost = await page.evaluate(() => { const g = document.querySelector(".vghost.show"); return !!g && g.getBoundingClientRect().width > 0; }); await page.mouse.up(); await still(); s = await st();
     add("dragging the counter out carries a blob and opens the version as a chat tile", ghost && s.tiles === s0.tiles && s.docked === 0 && s.batt.length === 0 && s.clones === 0 && s.prose === s0.prose && s.inside, [ghost, s]); }
   /* retry makes attempt 2 on the same switcher; a docked branch joins it as 3/3 */
@@ -276,7 +280,7 @@ const versions = async page => {
   { const b = await page.locator("#win .cwin-msgs > .bubble").last().boundingBox(); await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.waitForTimeout(300); await page.click('#win .cwin-msgs .mact:not(.ract) [data-a="retry"]'); }
   await page.waitForTimeout(800); await idle(); await still(); s = await st();
   add("retry adds an attempt to the same switcher (2/2)", s.batt.length === 1 && s.batt[0].t === "2/2" && !s.batt[0].br, s);
-  { const b = await page.locator(".batt .ba-n").boundingBox(); await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.down(); await page.mouse.move(b.x + 140, b.y + 80, { steps: 6 }); await page.mouse.up(); await still(); s = await st();
+  { const b = await page.locator(".batt .ba-n").boundingBox(); await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.down(); await page.mouse.move(await outsideX(page), b.y + 80, { steps: 6 }); await page.mouse.up(); await still(); s = await st();
     add("dragging an attempt out makes it a chat tile of its own; the message shows the other attempt", s.tiles === s0.tiles + 1 && s.n === s0.n + 1 && s.batt.length === 0 && s.inside && s.panelIn, s); }
   /* B9, 2026-12-16: tiles split as a tiling window manager splits them. A branch tile's header dropped on the bottom half of another tile stacks it under that tile;
      a see-through box shows the landing place first and the tile lands exactly there. The main chat stays the left column. u puts it back. */
