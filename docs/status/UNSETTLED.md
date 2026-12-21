@@ -26,9 +26,10 @@ the item there; "Copy my answers" gives the same ids back. An answered item: act
 - Background shells die when their parked `claude` is killed or idles out. Wanted? ADR 0009 (tour: bg-shells)
 - App-only texts, about 60 in the chat and 100 in Hub, Settings, btw and Views: which stay? `git show 8864c540:docs/status/app-only-text.md`, `app-only-text-hub.md` (tour: status-text)
 - `/pl` + Enter picks a `plugin...` skill before `/plan`: skills are listed first. Change? `crates/clerse-ui/src/chat/slash.rs:224` (tour: slash-match)
+- The logo does not show in the dev app (owner, 2026-12-21; the artifact is fine). Not looked at yet: fix before or after the tag? (tour: logo-app)
 
 ## Artifact decisions
-- Wordmark marks were blank for the owner; all three colours draw in headless Chrome with no console error. Still blank? (tour: logo)
+None open.
 
 ## Later
 - Six app / page differences (tour: small-diffs): question card countdown and "decline"; full path on the edit card; two-finger scroll pans bare canvas; delete button on branch windows; left fan shut in full screen (`crates/clerse-ui/src/popups/radial.rs:5`); a dragged section keeps 140 px on screen, the page has no limit (`crates/clerse-ui/src/canvas/drag.rs:46`).

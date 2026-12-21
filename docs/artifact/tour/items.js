@@ -65,6 +65,11 @@ const ITEMS = [
     details: "crates/clerse-ui/src/hub/picker.rs" },
 
   /* ---------- App: your call ---------- */
+  { id: "logo-app", sec: "app", scope: "App", title: "The logo does not show in the app",
+    q: "The logo is blank or missing in the dev app (it works in the artifact). Fix it before the v0.1.0 tag?",
+    say: "You saw this in the dev app on your screen. I have not looked at the app's code for it yet, and I could not see it in headless runs.",
+    opts: [["before", "Before the tag", "The first release shows the logo."], ["after", "After the tag", "The tag comes sooner."]], rec: "before",
+    details: "crates/clerse-ui (find where the app draws the mark)" },
   { id: "ask-mode", sec: "app", scope: "App", title: "Always start in Ask",
     q: "Should every new chat start in Ask, even if your own Claude settings say Auto?",
     say: "Today it does. Before that, a real test wrote a file with no card, because of your own settings.",
@@ -108,13 +113,6 @@ const ITEMS = [
     details: "crates/clerse-ui/src/chat/slash.rs:224" },
 
   /* ---------- Artifact: your call ---------- */
-  { id: "logo", sec: "art", scope: "Artifact", title: "The logo that was blank",
-    q: "Do you see the logo beside the word “clerse”?",
-    say: "It was blank for you once. In a clean browser it now shows in all three colours, with no errors, so only your browser can tell.",
-    show: ["Show me the logo", "anim", { scroll: "Wordmark" }],
-    opts: [["ok", "Yes, I see it", "Closed."], ["blank", "Still blank", "Say in the note which browser you use."]],
-    details: "docs/artifact/versions/v0/index.html:1675" },
-
   /* ---------- Later ---------- */
   { id: "small-diffs", sec: "later", scope: "App", title: "Six small differences",
     q: "The app differs from the design in six small ways. Keep the app's way?",
@@ -180,6 +178,7 @@ const ITEMS = [
 ];
 
 const CHECKED = [
+  { id: "c-logo", scope: "Artifact", title: "The logo in the artifact", say: "You said (2026-12-21): it works fine in the artifact. The blank logo you saw was in the dev app; that is its own item under “App: your call”." },
   { id: "c-demo-canvas", scope: "Artifact", title: "The demo canvas", say: "You decided (2026-12-21): it is what you wanted. The first row under Recent is “demo”; the Demo and Before buttons are gone." },
   { id: "c-agents-design", scope: "Artifact", title: "The new subagents design", say: "You decided (2026-12-21): it looks good, as drawn. It goes in the next port batch (artifact first, then the app). The message box to an agent still needs its own research: how a message reaches a running agent is not decided." },
   { id: "c-agents-open", scope: "Artifact", title: "Where an agent opens", say: "You decided (2026-12-21): its own window beside the chat, as drawn." },
