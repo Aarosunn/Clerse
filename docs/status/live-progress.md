@@ -13,9 +13,6 @@ https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G. Only the main chat publishes 
    known how a message reaches a running agent; and the port to the app, a later batch.
 12. **Deferred by the owner (2026-12-21): six more planned features as clickable demos**, like Terminal and Workflows: Neovim, dev servers, Codex/Gemini, agents
    that help each other, search all chats, story mode.
-13. **Dragging a message looks as good as dragging a window** (owner, 2026-12-21). Ctrl + drag of a reply (becomes a note View)
-   and of your own message (becomes a branch): a miniature of what it will become follows the pointer, and the orange box shows
-   where it lands, home when over nothing, with the same glide (`winDrag` in `versions/ux/index.html`).
 15. **One agents window per chat, agents as tabs** (owner, 2026-12-21; replaces a window per agent). Agents of the same chat share one
     window and switch by the header tabs; another chat or branch has its own agents window. Brief: `.runs/briefs/UX8.md`.
 16. **Remove Plan from the artifact** (owner, 2026-12-21; ADR 0023). The mode pill has two modes, auto (default) and bypass: drop
