@@ -13,17 +13,14 @@ https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G. Only the main chat publishes 
    known how a message reaches a running agent; and the port to the app, a later batch.
 19. **Background shells** (owner, through the side chat, 2026-12-21): the mockup is in the Preview screen, for the owner to judge; not in
     `ux` before the owner approves it. Open: when a shell finishes, does Claude react by itself (A) or does the owner choose (B)?
-20. **Views windows stack with tabs** (owner, 2026-12-21), like the agents of a chat, to switch between them in one place. With
-    a subagent of the main chat in `.runs/wt-tabs` (UX11).
-21. **Branches are explicit** (discussed with the owner, 2026-12-21). With a subagent of the main chat in `.runs/wt-branch` (UX12).
-    - Retry and edit replace; `u` brings the old back; no version is kept.
-    - Only the Branch button or Ctrl + drag of your message makes a branch: empty, with that message in its box.
-    - `<1/2>` flips between the chat and its branches in place, or drags one out to see it beside the chat. You continue what you see.
-    - No "use this one". Later: branches share the project's files, so two that edit code can collide.
+22. **Branches share the project's files**: two branches that both edit code can collide (noted with the owner, 2026-12-21; later).
 
 ## Owner's review of `ux` and the Feature map (remove a line when the owner has checked it)
 - The section keeps its width when something opens; a dragged edge moves only the window beside it
-- Several Views windows with cards from any chat: again after item 20
+- Views windows stack with tabs (Add > View makes a tab; drag one out to stand beside)
+- Branches: only the Branch button or Ctrl + drag makes one, empty with your message in its box; `<1/2>` flips or drags one out; you
+  continue what you see; retry and edit replace, `u` brings back; the arrow lights the message
+- Accounts in the model picker, agents on any model (side chat)
 
 Later, not in this session (owner, 2026-12-21):
 - Feature map: the new layout and pictures
