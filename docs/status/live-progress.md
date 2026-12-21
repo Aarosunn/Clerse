@@ -21,8 +21,10 @@ https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G. Only the main chat publishes 
 - Branches: only the Branch button or Ctrl + drag makes one, empty with your message in its box; `<1/2>` flips or drags one out; you
   continue what you see; retry and edit replace, `u` brings back; the arrow lights the message
 - Accounts in the model picker, agents on any model (side chat)
+- `/clear` with a branch open: every window stays in its place
+- To decide: the delete button of a branch (hidden now) back or not; a new branch keeps its chat's model and account or not
 
 Later, not in this session (owner, 2026-12-21):
 - Feature map: the new layout and pictures
-- Feature map: 12 demos of existing features
+- Feature map: 12 demos of existing features, and 9 more (Hub, Composer, Notes, Pin as a note)
 - Feature map: six planned demos (Neovim, dev servers, Codex/Gemini, agents helping each other, search all chats, story mode)
