@@ -43,7 +43,7 @@ impl Model {
     }
 
     /// Opening `id` (Hub, inbox): select it and, if its chat was closed, put the
-    /// chat back on the canvas (V010-SPEC 2 "reopening restores ...").
+    /// chat back on the canvas.
     pub(super) fn open_node(&mut self, id: NodeId) -> Vec<Call> {
         self.select(Some(id));
         match self.root_of(id) {

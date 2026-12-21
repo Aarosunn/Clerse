@@ -1,6 +1,6 @@
 # Clerse — agent rules
 
-Clerse is a keyboard-driven canvas for Claude Code: a local Rust daemon owns a branchable conversation DAG in SQLite and drives the official `claude -p` CLI; a GPUI client draws it. Spec: `docs/spec/SPEC.md` (read only the section a task needs). Active v0.1.0 spec: `docs/spec/V010-SPEC.md` (its "2026-12-07 tour decisions" section wins). Contract: `docs/spec/PROTOCOL.md`. Decisions/deviations: `docs/decisions/`. Blocked-on-human list: `docs/status/HUMAN.md`. Replaced specs and finished plans were deleted on 2026-12-20; they are in git history (tag `pre-cleanup-2026-12-20`, under `docs/archive/`).
+Clerse is a keyboard-driven canvas for Claude Code: a local Rust daemon owns a branchable conversation DAG in SQLite and drives the official `claude -p` CLI; a GPUI client draws it. Spec: `docs/spec/SPEC.md` (key decisions §4, how the app works today §7; read only the section a task needs). Contract: `docs/spec/PROTOCOL.md`. Decisions/deviations: `docs/decisions/`. Blocked-on-human list: `docs/status/HUMAN.md`. Replaced specs and finished plans were deleted on 2026-12-20; they are in git history (tag `pre-cleanup-2026-12-20`, under `docs/archive/`).
 
 ## Layout
 - `docs/artifact/` — the published HTML prototype "Clerse Artifact" (every screen); the design source the Rust app is ported from. `before.html`, `before-menu.css`, `before-menu.js` are a frozen snapshot: never edit.
@@ -17,7 +17,7 @@ Clerse is a keyboard-driven canvas for Claude Code: a local Rust daemon owns a b
 - `dev/packaging/` — Arch package: `PKGBUILD`, desktop entry, install notes, icon.
 
 ## How to work with me
-I'm building this to get productive with AI while understanding everything we build (SPEC §12). No blind accepting: I need to be able to debug it. So:
+I'm building this to get productive with AI while understanding everything we build. No blind accepting: I need to be able to debug it. So:
 - Before non-trivial work, state the approach in 2–3 lines so I can predict and check it.
 - Keep each change small enough to review in one sitting.
 - After each change: what it does, why this way, and review hotspots (where it could be wrong, what to check).
@@ -53,7 +53,7 @@ I'm building this to get productive with AI while understanding everything we bu
   - Real tier, opt-in per batch: `#[ignore]` + `CLERSE_REAL=1`, `dev/scripts/smoke-real.sh`. Haiku by default. Each real test logs `total_cost_usd` to a ledger; stop at $50. Real runs also record new fixtures.
   - Ledger: `docs/status/cost-ledger.csv`. Real tests: the `crates/clerse-daemon/tests/real/` target (`run.rs`: gate, $50 check, reserve row, spend from kept stdout; `client.rs`: `run_daemon`); every real `claude` runs through `dev/scripts/claude-capped.sh` (per-process `--max-budget-usd`, process limit). `dev/scripts/smoke-real.sh` follows the same rules.
 
-## When to loop vs. stay hands-on (reasoning: SPEC §12)
+## When to loop vs. stay hands-on
 - Loop on your own until the check passes for mechanical work: lint/clippy fixes, fixture tests, boilerplate, compile-driven migrations. Show me the final diff, not each attempt.
 - Hands-on (small steps, explain, wait for my review) for core design: protocol, event schema, claude driver, permission bridge, anything touching auth or safety.
 - Never make a check pass by weakening it: don't delete, skip, or loosen tests, lints, or assertions. If a check seems wrong, stop and tell me.

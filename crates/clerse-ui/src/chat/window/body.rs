@@ -856,7 +856,7 @@ impl ThreadWindow {
                     .iter()
                     .map(|b| ui::diff_banner(&b.text, b.failed).into_any_element())
                     .collect();
-                // Side by side from 480 px wide, stacked below that (V010 §4).
+                // Side by side from 480 px wide, stacked below that.
                 let lang = crate::canvas::scene::CodeLang::of_path(path);
                 let mut rows = diff_lines(rows);
                 for l in rows.iter_mut().filter(|l| l.kind != ui::DiffKind::Gap) {

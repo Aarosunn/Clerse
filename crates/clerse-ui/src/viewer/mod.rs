@@ -1,4 +1,4 @@
-//! Views (V010-SPEC 4): the daemon's `View`s drawn as cards, and the calls the View actions
+//! Views: the daemon's `View`s drawn as cards, and the calls the View actions
 //! send. Pure: no gpui. A View holds one item; the daemon stores it with its state and link,
 //! and the canvas layout stores where the card sits (`placement`). Answers and `view_updated`
 //! events update `Model::views`, so nothing here changes local state optimistically.
@@ -442,7 +442,7 @@ pub fn find_tool(model: &Model, node: NodeId, t: usize) -> Option<ViewId> {
         .map(|v| v.id)
 }
 
-/// A click on a tool line (V010-SPEC 4): its content opens as a card. The View that holds it
+/// A click on a tool line: its content opens as a card. The View that holds it
 /// opens again if it was not open; else the daemon is asked for one (which hands back the
 /// file's View, showing this edit, when there is one).
 pub fn open_tool(model: &Model, node: NodeId, t: usize) -> Vec<Call> {
@@ -520,7 +520,7 @@ fn item_call(view_id: ViewId, item: ViewItem) -> Call {
     }
 }
 
-/// One row of a window's Views list (V010 §4): a View of that window in any state.
+/// One row of a window's Views list: a View of that window in any state.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CollectionRow {
     pub view: ViewId,

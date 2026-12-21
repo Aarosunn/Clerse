@@ -182,7 +182,7 @@ impl Workbench {
         cx.notify();
     }
 
-    /// The Hub's New found an existing canvas (hub-spec 6): its toast shows for
+    /// The Hub's New found an existing canvas: its toast shows for
     /// `OPEN_DELAY_MS`, then the canvas opens and the Hub closes, if nothing dropped it.
     fn open_after_toast(&mut self, serial: u64, window: &mut Window, cx: &mut Context<Self>) {
         let wait = std::time::Duration::from_millis(crate::hub::live::OPEN_DELAY_MS);
@@ -374,7 +374,7 @@ impl Workbench {
             self.start_rename(win, window, cx);
             return self.after_model(window, cx);
         }
-        // ctrl-o: add a project by picking its folder (V010-SPEC 1). ctrl-n still types a path.
+        // ctrl-o: add a project by picking its folder. ctrl-n still types a path.
         if key == "ctrl-o" && self.live_ref().is_some_and(|l| l.model.can_pick_folder()) {
             return self.pick_project(window, cx);
         }

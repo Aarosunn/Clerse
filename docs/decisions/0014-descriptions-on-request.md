@@ -1,5 +1,5 @@
 # ADR 0014 — Descriptions on request
-Date: 2026-12-08 · Status: accepted (owner ruling, C19d) · Spec: `docs/spec/V010-SPEC.md` "2026-12-07 tour decisions", `docs/artifact/index.html` (`cdesc`, `const MAX = 200`)
+Date: 2026-12-08 · Status: accepted (owner ruling, C19d) · Spec: `docs/spec/SPEC.md` §7 (Chats), `docs/artifact/index.html` (`cdesc`, `const MAX = 200`)
 
 ## Context
 The daemon previously auto-wrote a chat's title and description after its first successful reply (`features::chat::agent_describe`, taking the reply's first sentence). The 2026-12-07 canvas tour decision changed that rule: only the user writes a chat's description unless the user explicitly asks Claude to ("Let Claude write it"). A mechanism is needed for Claude to write a one-sentence description on request without disturbing the main turn's prompt cache or permission model.

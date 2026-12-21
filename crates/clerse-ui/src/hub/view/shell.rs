@@ -138,7 +138,7 @@ pub fn top_bar(t: &TopBar, m: &fit::MenuFit, brand_from: Option<f32>, tx: &Tx) -
                 .h(u(36.))
                 .flex()
                 .items_center()
-                // Live data has no session count (SPEC §7.7): 0 hides the chip, and its gap.
+                // Live data has no session count: 0 hides the chip, and its gap.
                 .children((t.live > 0).then(|| {
                     div().flex_none().mr(u(15.)).child(
                         chip(format!("{} live", t.live))

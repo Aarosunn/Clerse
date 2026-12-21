@@ -1254,7 +1254,7 @@ fn ctrl_o_waits_for_the_hubs_sheet_and_fields_to_close() {
     );
 }
 
-/// H8b (hub-spec 8): `u` and `ctrl-r` on the Hub say verbatim toasts, each step is the
+/// H8b: `u` and `ctrl-r` on the Hub say verbatim toasts, each step is the
 /// entry's daemon call, and a step the daemon refuses is the error toast and leaves the stack.
 #[test]
 fn the_hubs_undo_and_redo_toast_verbatim_and_a_refused_step_leaves_the_stack() {
@@ -1385,7 +1385,7 @@ fn a_step_that_gets_no_answer_leaves_the_stack_and_matches_no_later_answer() {
     );
 }
 
-/// H8b (hub-spec 8): adding a collection, a new canvas (and one restored from Archive), cut,
+/// H8b: adding a collection, a new canvas (and one restored from Archive), cut,
 /// marks and the filter are not undoable: the Hub's stack stays empty.
 #[test]
 fn what_the_hub_does_not_undo_leaves_its_stack_alone() {

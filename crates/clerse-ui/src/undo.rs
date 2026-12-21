@@ -1,4 +1,4 @@
-//! Undo / redo (V010-SPEC 3): one stack per surface; `u` undoes the newest action of the focused
+//! Undo / redo: one stack per surface; `u` undoes the newest action of the focused
 //! surface, `ctrl-r` redoes it. An entry is data: the daemon calls that take the action back and
 //! the ones that do it again (soft deletes and their restores, `chat.canvas`), or, for a canvas
 //! move, the placements it changed ([`Placements`]): those are applied onto the layout as it is

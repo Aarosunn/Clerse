@@ -1,4 +1,4 @@
-//! `derive` on small hand-built models: threads, links, cards, selection (SPEC §7.7).
+//! `derive` on small hand-built models: threads, links, cards, selection.
 
 use clerse_protocol::{
     Call, Event, Node, NodeContent, NodeId, NodeStatus, PermissionOutcome, PermissionRequest,
@@ -134,7 +134,7 @@ fn single_chain_is_one_window() {
     );
     assert_eq!(d.node_of_item[&(1, 2)], 3);
     let labels: Vec<_> = d.scene.sections.iter().map(|s| s.label.as_str()).collect();
-    // One section per chat row, labelled with the chat's title (V010-SPEC 2).
+    // One section per chat row, labelled with the chat's title.
     assert_eq!(labels, ["prompt 1"]);
     assert!(d.scene.links.is_empty());
 }

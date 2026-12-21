@@ -1,4 +1,4 @@
-//! The live `Model` as a `Scene` (SPEC §7.7 is the spec). Pure: no gpui.
+//! The live `Model` as a `Scene`. Pure: no gpui.
 //!
 //! A thread is a chain of nodes from a head to a leaf. Heads: every root, every fork head (made
 //! with `f`), and any child that is neither a fork head nor its parent's continuation.
@@ -444,7 +444,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         let wins = parked_w.into_iter().zip(c.rects);
         d.scene.windows.extend(wins.map(|(w, r)| placed(w, r)));
     }
-    // A diff is side by side only when its card is wide enough (V010 §4).
+    // A diff is side by side only when its card is wide enough.
     let free_w = |v: &clerse_protocol::View| {
         if v.item.kind == clerse_protocol::ViewKind::Diff {
             clerse_theme::tokens::DIFF_WIN_W

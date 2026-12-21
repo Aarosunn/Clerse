@@ -1,9 +1,8 @@
 # docs
 
-- `spec/SPEC.md` -> original v0 spec: philosophy, locked decisions (§4), architecture, roadmap seams, compliance
-- `spec/V010-SPEC.md` -> active v0.1.0 feature rules (its 2026-12-07 tour decisions win)
+- `spec/SPEC.md` -> current spec: principles, locked decisions (§4), architecture, how the app works today, not-built seams, account rules
 - `spec/PROTOCOL.md` -> socket wire contract between the daemon and any client
-- `decisions/` -> ADRs: why each change from SPEC
+- `decisions/` -> ADRs: why each decision or change
 - `status/` -> `HUMAN.md` (waiting on the owner), `live-progress.md` (side-chat queue), `cost-ledger.csv` (real `claude`
   spend; the cap check reads it)
 - `plans/` -> what is next and how to build it:

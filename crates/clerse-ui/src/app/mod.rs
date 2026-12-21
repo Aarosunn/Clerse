@@ -55,7 +55,7 @@ pub const POPOVER: &str = "Popover";
 /// Key context of the workbench root.
 pub const CONTEXT: &str = "Canvas";
 
-/// Canvas keys (SPEC §7.3). Letters live in "Canvas && !TextInput", so they never fire while the
+/// Canvas keys. Letters live in "Canvas && !TextInput", so they never fire while the
 /// composer's input has focus: typed text reaches the input through the IME path instead.
 pub fn bind_keys(cx: &mut App) {
     let canvas = Some("Canvas && !TextInput");
@@ -82,7 +82,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-p", PinFile, canvas),
         KeyBinding::new("z", ToggleFocus, canvas),
         KeyBinding::new("p", Park, canvas),
-        // Chords, so they work while typing too (SPEC §7.3).
+        // Chords, so they work while typing too.
         KeyBinding::new("ctrl-m", OpenModelPicker, Some(CONTEXT)),
         KeyBinding::new("ctrl-u", OpenAttachMenu, Some(CONTEXT)),
         // The context panel (g = gauge) and the ask / plan pill (l).

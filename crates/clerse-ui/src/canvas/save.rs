@@ -1,4 +1,4 @@
-//! The workspace's saved canvas (V010-SPEC 1, 3): a free window's drop is saved to the daemon
+//! The workspace's saved canvas: a free window's drop is saved to the daemon
 //! (`canvas.set`) as an undoable action (a card's: `views::drag`) (sections: `canvas::drag`); the camera is saved a moment
 //! after it comes to rest and put back when the workspace opens. Impls on the workbench.
 

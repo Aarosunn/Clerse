@@ -44,7 +44,7 @@ fn the_cursor_stays_on_its_workspace_when_rows_re_sort() {
     assert_eq!(scene(&l, &st).cursors(), ["b"]);
 }
 
-/// Rewritten (H3, hub-spec 3): `/` opens the filter in the top bar; it keeps the canvases whose
+/// Rewritten (H3): `/` opens the filter in the top bar; it keeps the canvases whose
 /// name holds the text, any case. A chat's title no longer counts (the test that pinned that,
 /// `a_search_that_matches_a_chat_lists_its_workspace_and_counts_it`, went with it). (How the
 /// box shows it, typing or not: `the_search_box_names_the_location_until_the_filter_opens`.)
@@ -66,7 +66,7 @@ fn the_filter_keeps_canvases_whose_name_holds_its_text() {
     assert_eq!(sc.shell.status.position, "1 of 1");
 }
 
-/// hub-spec 3: Esc takes back one thing at a time and never leaves the Hub (menu.js "v0: Esc
+/// Esc takes back one thing at a time and never leaves the Hub (menu.js "v0: Esc
 /// never leaves the Hub list"). In the field it clears and closes the filter; on the list it
 /// closes an open filter (after range, marks and cut, H4a), then does nothing. Enter or Down
 /// in the field hands the keys back with the text kept. Tab still leaves.

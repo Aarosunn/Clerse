@@ -191,7 +191,7 @@ pub fn window_views<'a>(scene: &'a Scene, hidden: &HashSet<WinId>) -> Vec<WinVie
         .collect()
 }
 
-/// How a permission option is drawn. Keys are the product's (SPEC §7.3): y allow, a always,
+/// How a permission option is drawn. Keys are the product's: y allow, a always,
 /// n / d deny or defer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OptionRole {

@@ -1,4 +1,4 @@
-//! The crumb's chat switcher (V010-SPEC 2): the chat title and its caret open a list of this
+//! The crumb's chat switcher: the chat title and its caret open a list of this
 //! workspace's chats on the canvas (status dot, branch count); arrows / j k move, Enter picks,
 //! Esc closes; a double click on the title renames the chat instead. Rows come from the scene,
 //! so the list shows exactly the chats drawn. Pure except `list`.

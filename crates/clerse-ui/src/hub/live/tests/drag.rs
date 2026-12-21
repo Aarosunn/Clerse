@@ -1,4 +1,4 @@
-//! Dragging list rows onto a sidebar collection (H4b, hub-spec 5, menu.js 1186-1211): which
+//! Dragging list rows onto a sidebar collection (H4b, menu.js 1186-1211): which
 //! canvases a drag takes, where a drop counts, what it sends and says.
 
 use super::*;

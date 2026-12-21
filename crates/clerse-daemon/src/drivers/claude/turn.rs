@@ -415,7 +415,7 @@ fn begin_turn(
         .get_project(target.project_id)
         .map_err(internal)?
         .ok_or_else(|| internal("node's project is missing"))?;
-    // A send in an archived canvas restores it, even one refused as busy below (hub-spec 7);
+    // A send in an archived canvas restores it, even one refused as busy below;
     // one from a node nothing can be sent from does not. Busy is still the answer that wins.
     let wrong = wrong_target(&target, resend);
     if wrong.is_none() {
@@ -534,7 +534,7 @@ fn begin_turn(
         .map_or(0.0, |sid| app.store.session_cost_base(sid).unwrap_or(0.0));
 
     // Linked Views missing from this epoch's context or changed since it last got them
-    // (V010-SPEC 4), found before anything is stored: with the client's own attachments they
+    // (found before anything is stored): with the client's own attachments they
     // must fit one message's limits. `windows` keeps the full chain so a View linked to the chat
     // root stays linked after `/clear`, while `epoch_chain` makes the fresh session receive it.
     let linked = if resend {
@@ -893,7 +893,7 @@ fn kind_word(a: &AttachmentRef) -> &'static str {
 /// The chain as plain text before `prompt`, for a process that cannot resume the session.
 pub(crate) fn replay_text(chain: &[Node], prompt: &str) -> String {
     // ponytail: replays the whole chain uncompressed; a long history can blow the context
-    // window. Upgrade path: summarise or trim old turns (SPEC §4.2 "prompt assembly").
+    // window. Upgrade path: summarise or trim old turns.
     let mut text = String::from(
         "[Earlier conversation, replayed by Clerse because the original session could not be resumed]\n\n",
     );
@@ -1607,7 +1607,7 @@ type Notes = Vec<(&'static str, String)>;
 
 /// One-time notes for a turn continuing from `parent` (never across a `/clear` boundary: the
 /// caller passes the last node of this epoch), shown on the bubble too: a btw changed this
-/// branch's plan since Claude last spoke (V010-SPEC 10), and/or this is the first turn on a
+/// branch's plan since Claude last spoke, and/or this is the first turn on a
 /// branch made from a btw whose tools the CLI denied (its resumed transcript shows the denials).
 /// The deny note belongs to the btw branch's own window: only a turn that `continues_window`
 /// carries it; a plain branch, fork, retry or edit off the btw's reply leaves it pending. It is

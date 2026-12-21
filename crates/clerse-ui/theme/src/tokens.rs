@@ -636,7 +636,7 @@ pub const SWITCHER_SHADOW_A: u32 = 0x00000059;
 pub const SWITCHER_TOP: f32 = 46.;
 
 // ---- Side popouts: radials, btw panel, btw history ----
-/// Side popouts (btw panel, btw history, hover radials; V010-SPEC 5, 7): background (the
+/// Side popouts (btw panel, btw history, hover radials): background (the
 /// preview's `--rad-bg`), the light grey hairline every popout has, the hairline while the
 /// panel's text box has the focus.
 pub const POPOUT_BG: u32 = 0x221E1D;
@@ -674,7 +674,7 @@ pub const TYPE_BTW_ACTION: f32 = 12.5;
 pub const HISTORY_DELETE: u32 = 0xE0A08C;
 
 // ---- View windows, the Views list, left popups ----
-/// A View's window tab (V010 §4 look), and the selected View's.
+/// A View's window tab and the selected View's.
 pub const VIEW_TAB: u32 = 0x3A3533;
 pub const VIEW_TAB_PICKED: u32 = 0x4A4542;
 /// A View's tab strip (the frame's fill) and its code body (and the shown tab's chip).
@@ -698,7 +698,7 @@ pub const TYPE_TOOL_PANEL: f32 = 12.5;
 /// Narrower than this (canvas px) a View's diff stacks its rows instead of side by side.
 pub const VIEW_DIFF_STACK_W: f32 = 480.;
 
-// H2b: the Hub sidebar (docs/artifact/menu.css; hub-spec 0, 2)
+// H2b: the Hub sidebar (docs/artifact/menu.css)
 /// The soft keycap: no outline, a raised fill (`.cm-status .h .cm-kbd`, the `? keys` hint).
 pub const KEYCAP_SOFT: u32 = 0x302B29;
 /// Keyboard focus ring on the New button: a gap in the app's dark, then the text colour
@@ -716,7 +716,7 @@ pub const TYPE_BRAND: f32 = 16.4;
 /// The Hub's search placeholder ("Search Recent", `.cm-search` 13.5px).
 pub const TYPE_SEARCH_HINT: f32 = 13.5;
 
-// H3: the Hub list (docs/artifact/menu.css; hub-spec 3)
+// H3: the Hub list (docs/artifact/menu.css)
 /// A canvas name in the list (`.cm-tr .nm`: 500 13.8px).
 pub const TYPE_TABLE_NAME: f32 = 13.8;
 /// The list's head "All canvases" (`.cm-tbl-head`, 13.2px hint; its count is mono 12 faint).

@@ -97,7 +97,7 @@ fn the_empty_lists_new_canvas_button_is_new(cx: &mut TestAppContext) {
     assert!(got.borrow().contains(&Click::New), "{:?}", got.borrow());
 }
 
-/// hub-spec 2's measures, at 1600 x 1000: rows 38 tall (their pill 36), New 118 x 44 (icons
+/// The sidebar's measures, at 1600 x 1000: rows 38 tall (their pill 36), New 118 x 44 (icons
 /// 48 x 48), the sidebar 240 or 64, the daemon card its full width. Icons stand where the canvas
 /// rail's buttons do (menu.css `.ic`): New 58 down, the rows 9 and the daemon card 8.5 lower.
 #[gpui::test]
@@ -588,7 +588,7 @@ fn a_click_moves_the_cursor_then_opens_across_the_day_headers(cx: &mut TestAppCo
     assert_eq!(wb.read_with(cx, |t, _| t.view()), View::Canvas);
 }
 
-/// hub-spec 3's measures, as drawn: the column names' band 36 px, a day header 38, a row 40,
+/// The list's measures, as drawn: the column names' band 36 px, a day header 38, a row 40,
 /// and a status pill 20 (the list at 1600 x 1000).
 #[gpui::test]
 fn the_list_draws_its_head_headers_rows_and_pills_at_their_heights(cx: &mut TestAppContext) {
@@ -853,8 +853,8 @@ fn new_collection_opens_the_name_field_and_enter_adds_it(cx: &mut TestAppContext
     assert!(sent(&wb, cx).is_empty());
 }
 
-/// H2b review: a closing name field slides back up over the sidebar's time (hub-spec 2,
-/// `.cm-slide` reversed) with what was typed, timed from its first draw, then leaves the tree.
+/// H2b review: a closing name field slides back up over the sidebar's time (`.cm-slide`
+/// reversed) with what was typed, timed from its first draw, then leaves the tree.
 /// Read from the view's state: the test window's debug bounds can lag a frame behind under load.
 #[gpui::test]
 fn the_name_field_slides_back_up_when_it_closes(cx: &mut TestAppContext) {

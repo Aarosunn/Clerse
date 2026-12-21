@@ -233,7 +233,7 @@ fn daemon_rows(cx: &Ctx) -> Vec<(String, String)> {
 
 /// The Permissions page (menu.js `makePerms`): the timeout, what a timeout does and the model,
 /// then the always-allowed tools the daemon keeps. misc-7's toggles and per-tool timeouts have no
-/// backend and are gone (SPEC §7.7: never invented). The focus mark shows only while the keys are
+/// backend and are gone (never invented). The focus mark shows only while the keys are
 /// on the page.
 fn permissions(live: &Live, st: &MenuState) -> Permissions {
     let row = (st.sheet.zone == SheetZone::Page).then(|| st.row.min(last_row(live)));

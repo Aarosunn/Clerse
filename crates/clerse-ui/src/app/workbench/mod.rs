@@ -146,7 +146,7 @@ pub struct Workbench {
     pub(crate) drafts: HashMap<WinId, String>,
     /// The window whose draft is in the input now.
     pub(crate) composer_win: Option<WinId>,
-    /// Prompts sent in this session, oldest first, per chat (V010-SPEC 2: a chat and its
+    /// Prompts sent in this session, oldest first, per chat (a chat and its
     /// branches share one list; key: `history_key`). View state only: not persisted.
     pub(crate) history: HashMap<WinId, crate::chat::SentHistory>,
     /// Messages sent while their window's turn runs: held until it ends (see `queue`).

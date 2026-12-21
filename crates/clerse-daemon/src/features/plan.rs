@@ -1,4 +1,4 @@
-//! The Plan card's data (ADR 0010, V010-SPEC section 10): built from Claude's `TaskCreate` /
+//! The Plan card's data (ADR 0010): built from Claude's `TaskCreate` /
 //! `TaskUpdate` calls in the stream, applied once the tool's result says it worked. The daemon
 //! never reads the CLI's own task files. Subagent calls never get here (`parse_line` drops lines
 //! with a `parent_tool_use_id`).
@@ -90,7 +90,7 @@ pub(crate) fn on_result(app: &App, project_id: ProjectId, node: NodeId, tool: &T
 }
 
 /// The part of a btw's finished tool call the daemon applies to the plan: a `TaskUpdate`'s
-/// status, nothing else (V010-SPEC 10). A create, delete or rename the CLI already ran on the
+/// status, nothing else. A create, delete or rename the CLI already ran on the
 /// shared list is not mirrored, only logged (docs/status/HUMAN.md: no bridge can stop it).
 fn btw_tick(tool: &ToolCall) -> Option<ToolCall> {
     let ignored = match tool.name.as_str() {

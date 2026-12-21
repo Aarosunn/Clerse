@@ -132,7 +132,7 @@ pub enum SideItem {
     Daemon,
 }
 
-/// The Hub sidebar (hub-spec 2, menu.js `sidebarRaw`).
+/// The Hub sidebar (menu.js `sidebarRaw`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sidebar {
     /// The "New" button.
@@ -270,7 +270,7 @@ pub struct WsTable {
     /// The cursor row is drawn quiet (grey, not the accent): the sidebar has the keyboard focus
     /// (menu.js `.sbfoc .cm-tr.cur`). It is still the list's cursor.
     pub quiet: bool,
-    /// Rows can be dragged onto a sidebar collection (hub-spec 5): every list but Archive's.
+    /// Rows can be dragged onto a sidebar collection: every list but Archive's.
     pub draggable: bool,
     /// How many canvases are picked (marks and the live range, the ones a filter hides too): a
     /// drag that starts on a marked row takes them all.
@@ -692,7 +692,7 @@ pub struct Screen {
     pub main: Home,
 }
 
-/// A one-line notice floating over the bottom of the Hub (hub-spec 0), or Waiting's say line:
+/// A one-line notice floating over the bottom of the Hub, or Waiting's say line:
 /// it shows for [`TOAST_MS`] ([`SAY_MS`]) from when the view first draws it. `serial` tells two
 /// toasts with the same text apart, so a repeated notice shows again.
 #[derive(Debug, Clone, PartialEq, Eq)]

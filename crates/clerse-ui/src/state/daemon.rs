@@ -309,7 +309,7 @@ impl Model {
         let value = match result {
             Ok(v) => v,
             // The name field's add, refused for its name (taken, empty, too long): a quiet no-op,
-            // as menu.js ignores a name the list has (hub-spec 1).
+            // as menu.js ignores a name the list has.
             Err(e)
                 if matches!(call, Call::CollectionAdd { .. })
                     && matches!(e.code, ErrorCode::AlreadyExists | ErrorCode::BadRequest) =>
@@ -451,7 +451,7 @@ impl Model {
                     return vec![];
                 };
                 if let Some(before) = hub {
-                    // The Hub stays: the canvas is new, existing or restored (hub-spec 6).
+                    // The Hub stays: the canvas is new, existing or restored.
                     match self.projects.iter_mut().find(|p| p.id == project.id) {
                         Some(p) => *p = project.clone(),
                         None => self.projects.push(project.clone()),

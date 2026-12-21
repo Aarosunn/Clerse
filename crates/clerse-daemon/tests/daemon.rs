@@ -384,7 +384,7 @@ fn sid_of(nodes: &[Node], id: i64) -> String {
         .unwrap()
 }
 
-// ---------- SPEC §6.1 ----------
+// ---------- first acceptance checks ----------
 
 #[tokio::test]
 async fn projects_start_empty_and_add_is_idempotent() {
@@ -2712,7 +2712,7 @@ async fn project_update_collects_and_archives_softly() {
     assert_eq!(unknown.unwrap_err().0, "not_found");
 }
 
-/// H5 (hub-spec 7): a message sent in an archived canvas brings it back to Recent in its
+/// H5: a message sent in an archived canvas brings it back to Recent in its
 /// collection, at the request: a send refused as busy restores it too, a malformed one does not.
 #[tokio::test]
 async fn sending_in_an_archived_canvas_restores_it() {
@@ -4802,7 +4802,7 @@ async fn a_btw_asked_mid_turn_branches_under_the_reply_its_session_forked() {
 
 #[tokio::test]
 async fn a_btw_turns_into_one_branch_that_resumes_its_own_session() {
-    // V010-SPEC 5 (ADR 0007 amendment): the btw keeps its session on disk; the branch's first
+    // ADR 0007 amendment: the btw keeps its session on disk; the branch's first
     // turn is the btw's question + answer (no model call), and the next message resumes the
     // btw's own session with --fork-session.
     let mut env = Env::with_aside("allow", "aside_A", "").await;
@@ -4983,7 +4983,7 @@ async fn a_btw_without_an_answer_turns_into_a_branch_that_reasks_its_question() 
 
 #[tokio::test]
 async fn a_deleted_branch_hides_until_restored() {
-    // V010-SPEC 3: deletes are "mark deleted" + restore (undo); purged later.
+    // Deletes are "mark deleted" + restore (undo); purged later.
     let mut env = Env::with_aside("allow", "aside_A", "").await;
     let mut c = env.client().await;
     let (pid, a1, _u2) = two_turns(&env, &mut c).await;
@@ -5117,7 +5117,7 @@ async fn a_deleted_btw_or_one_in_a_deleted_branch_does_not_branch() {
 
 #[tokio::test]
 async fn closing_a_chat_takes_it_off_canvas_and_its_running_turn_keeps_running() {
-    // V010-SPEC 2: close = off canvas (no confirm), reopen restores; the turn is untouched.
+    // Close = off canvas (no confirm), reopen restores; the turn is untouched.
     let mut env = Env::with_aside("allow", "aside_A", "FAKE_CLAUDE_DELAY_MS='100'").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
@@ -5153,7 +5153,7 @@ async fn closing_a_chat_takes_it_off_canvas_and_its_running_turn_keeps_running()
     assert!(n["content"].get("off_canvas").is_none(), "{n}");
 }
 
-// ---------- Views (V010-SPEC 4, ADR 0011) ----------
+// ---------- Views (ADR 0011) ----------
 
 #[tokio::test]
 async fn views_are_stored_updated_and_soft_deleted_across_restarts() {
@@ -5324,7 +5324,7 @@ async fn a_linked_view_sent_with_a_stopped_turn_is_sent_again_from_its_reply() {
 
 #[tokio::test]
 async fn linked_views_go_into_the_context_when_missing_or_changed_and_unlinked_ones_never() {
-    // V010-SPEC 4 "Link": appended before a message when missing from the chat's context or
+    // Appended before a message when missing from the chat's context or
     // changed since last sent; what was sent is read back from the chain's own attachments.
     let env = Env::new("allow").await;
     let mut c = env.client().await;
@@ -5760,7 +5760,7 @@ async fn a_branch_linked_view_is_not_sent_to_main_or_sibling_branch() {
     );
 }
 
-// ---------- inbox (V010-SPEC 9) ----------
+// ---------- inbox ----------
 
 #[tokio::test]
 async fn the_inbox_lists_pending_requests_and_keeps_decisions_across_restarts() {
@@ -5809,7 +5809,7 @@ fn wall_ms() -> i64 {
         .as_millis() as i64
 }
 
-// ---------- Canvas layout per project (V010-SPEC 1, backend item 9) ----------
+// ---------- Canvas layout per project (backend item 9) ----------
 
 #[tokio::test]
 async fn canvas_layout_is_kept_per_project_across_restarts() {

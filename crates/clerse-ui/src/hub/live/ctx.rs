@@ -136,7 +136,7 @@ impl<'a> Ctx<'a> {
         let all = workspaces(live);
         let view = location(live, s);
         let ws_filter = s.filter.as_deref().unwrap_or("");
-        // The location's canvases whose name holds the filter, any case (hub-spec 3), newest
+        // The location's canvases whose name holds the filter, any case, newest
         // first.
         let shown: Vec<usize> = (0..all.len())
             .filter(|&i| view.passes(all[i].p) && hit(&all[i].p.name, ws_filter))

@@ -557,7 +557,7 @@ fn input_edits_respect_utf8_boundaries() {
     assert_eq!(i.text, "y");
 }
 
-/// SPEC §7.3: `:` and ctrl-k open no command palette (removed in H1): on the canvas both keys do
+/// `:` and ctrl-k open no command palette (removed in H1): on the canvas both keys do
 /// nothing at all, not even a "not in v0" status line.
 #[test]
 fn colon_and_ctrl_k_do_nothing_on_the_canvas() {

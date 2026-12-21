@@ -531,7 +531,7 @@ fn shift_enter_adds_a_row_up_walks_it_before_history_and_enter_sends_both(cx: &m
     assert_eq!(sent(&wb, cx), vec![turn("x\ny")]);
 }
 
-/// V010 §2: each chat has its own composer history (a chat and its branches share one).
+/// Each chat has its own composer history (a chat and its branches share one).
 #[gpui::test]
 fn each_chat_steps_through_its_own_sent_messages(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);

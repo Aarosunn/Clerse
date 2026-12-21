@@ -13,7 +13,7 @@ impl Model {
             return vec![];
         }
         // The menu owns every key while it shows; request keys act only through the inbox's own
-        // actions (SPEC §7.7).
+        // actions.
         if self.view == View::Menu {
             return self.menu_key(key);
         }
@@ -28,7 +28,7 @@ impl Model {
         }
     }
 
-    /// `c` Canvas, `tab` menu and back (SPEC §7.3). Never while typing; a request card
+    /// `c` Canvas, `tab` menu and back. Never while typing; a request card
     /// on screen (Modal) does not block them, none of them is a request key.
     pub(super) fn switch_view(&mut self, key: &str) -> bool {
         if !matches!(self.mode, Mode::Normal | Mode::Modal) {
@@ -256,7 +256,7 @@ impl Model {
                 self.leave_menu(View::Canvas);
                 calls
             }
-            // V010-SPEC 3: the Hub's own undo stack (`act` / `undo` / `redo` land on
+            // The Hub's own undo stack (`act` / `undo` / `redo` land on
             // `Surface::Hub` while the Hub shows); the status says what was taken back.
             Action::Do { label, undo, redo } => {
                 let calls = self.act(&label, undo, redo.clone());
@@ -323,10 +323,10 @@ impl Model {
             "g" if was_g => self.select(self.shown().first().map(|&i| self.nodes[i].id)),
             "g" => self.pending_g = true,
             "G" => self.select(self.shown().last().map(|&i| self.nodes[i].id)),
-            // V010-SPEC 6: `b` branches from the selected message (btw opens from `+` / the radial).
+            // `b` branches from the selected message (btw opens from `+` / the radial).
             "b" => return self.branch(),
             "E" => self.arm_description(),
-            // V010-SPEC 3 / 4: undo / redo on the focused surface, `a` the collection panel.
+            // Undo / redo on the focused surface, `a` the collection panel.
             "u" => return self.undo(),
             "ctrl-r" => return self.redo(),
             "a" => self.toggle_collection(),
@@ -341,7 +341,7 @@ impl Model {
                 self.path_input.set(&self.cwd.clone());
                 self.set_mode(Mode::AddProject);
             }
-            // V010-SPEC 2: cycle the chats; workspaces switch in the Hub.
+            // Cycle the chats; workspaces switch in the Hub.
             "[" => self.cycle_chat(-1),
             "]" => self.cycle_chat(1),
             "ctrl-c" => return self.stop_turn(),
@@ -411,7 +411,7 @@ impl Model {
             self.leave_modal();
             return vec![];
         };
-        // Only the card on screen answers (SPEC §7.7). The selection can be elsewhere (the request
+        // Only the card on screen answers. The selection can be elsewhere (the request
         // arrived while typing in another thread, then a click left the composer): bring the
         // card on screen and let this key do nothing else.
         if self.selected != Some(req.node_id) {

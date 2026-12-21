@@ -1,4 +1,4 @@
-//! The sidebar (hub-spec 2, H2b): collections with counts, the name field, collapse, keyboard
+//! The sidebar (H2b): collections with counts, the name field, collapse, keyboard
 //! focus, reorder and delete, the daemon card, the status bar.
 use super::*;
 
@@ -114,7 +114,7 @@ fn the_sidebar_lists_collections_in_order_with_their_counts_and_a_new_collection
     assert_eq!((sb.waiting.count, sb.waiting.alert), (Some(1), true));
     assert!(sb.canvas_off);
     assert_eq!(sb.daemon, "Daemon stopped");
-    // H2b review: Waiting is never the current row, not even with its sheet open (hub-spec 2).
+    // H2b review: Waiting is never the current row, not even with its sheet open.
     // H6: the sheet sits over the list, so the list's location (Recent) stays current behind
     // it (menu.js `go('inbox')` sets only the overlay).
     let mut over = MenuState::default();
@@ -158,7 +158,7 @@ fn a_collection_row_is_a_location_for_the_list_the_title_the_status_and_the_sear
     assert!(sc.shell.sidebar.collections[1].current);
     assert!(!sc.shell.sidebar.nav[0].current);
     // `dd` archives in a collection as in Recent (the list has the keys after a press on it).
-    // Rewritten (H4a): the label counts the canvases (hub-spec 8), it no longer names one.
+    // Rewritten (H4a): the label counts the canvases, it no longer names one.
     click(&mut st, &l, Click::List);
     let a = keys(&mut st, &l, &["d", "d"]);
     assert!(matches!(&a[..], [Action::Do { label, .. }] if label == "archive 1 canvas"));
@@ -606,7 +606,7 @@ fn a_toast_shows_again_when_said_again_and_a_key_leaves_it() {
     assert_ne!(again.serial, first.serial, "a new toast, so it shows again");
 }
 
-/// H8b (hub-spec 8): `u` and `ctrl-r` are the Hub's undo and redo, except where they are text
+/// H8b: `u` and `ctrl-r` are the Hub's undo and redo, except where they are text
 /// (the filter, the collection name) or under the `?` sheet, which is modal.
 #[test]
 fn u_is_ignored_in_a_text_field_and_under_the_keys_sheet() {

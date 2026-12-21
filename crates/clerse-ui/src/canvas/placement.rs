@@ -1,4 +1,4 @@
-//! A workspace's saved canvas (V010-SPEC 1): window placements and the camera, as the daemon
+//! A workspace's saved canvas: window placements and the camera, as the daemon
 //! stores them (`canvas.get` / `canvas.set`, `CanvasLayout`). Pure: no gpui.
 //!
 //! Derive draws a chat, its branches and its Views as its section lays them out

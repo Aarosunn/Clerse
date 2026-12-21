@@ -261,7 +261,7 @@ pub fn table_columns(
         .collect()
 }
 
-/// The Hub list's columns (hub-spec 3, menu.js `tableFit`): Name, Collection, Chats, Last
+/// The Hub list's columns (menu.js `tableFit`): Name, Collection, Chats, Last
 /// active, Status at their design widths; Status takes the rest.
 pub const HUB_DESIGN: [Option<f32>; 5] = [Some(236.), Some(124.), Some(78.), Some(115.), None];
 /// The narrowest each gets before the next one hides.
@@ -517,7 +517,7 @@ mod tests {
 
     use ColFit::{Fixed as F, Flex, Hidden as H};
 
-    /// hub-spec 3: while the shown columns do not fit at their minimums, Chats hides, then
+    /// While the shown columns do not fit at their minimums, Chats hides, then
     /// Collection, then Status, then Last active; the name never does. The widths are the
     /// preview's (menu.js `tableFit`, measured at 1600 and 760 with the sidebar open).
     #[test]

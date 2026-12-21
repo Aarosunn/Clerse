@@ -1,4 +1,4 @@
-//! Home (main card): the location's title, the list's head and the list (hub-spec 3).
+//! Home (main card): the location's title, the list's head and the list.
 use super::Tx;
 use super::sh;
 use super::table::ws_table;

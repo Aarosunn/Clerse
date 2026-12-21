@@ -1,4 +1,4 @@
-//! The sidebar (hub-spec 2, menu.js `sidebarRaw`): its rows, the name field, collapse, keyboard
+//! The sidebar (menu.js `sidebarRaw`): its rows, the name field, collapse, keyboard
 //! focus, and the collection keys (`< <` / `> >` move, `d d` deletes, `p` pastes the cut).
 //!
 //! Focus is held by item, not index ([`SideFocus`]), so it stays on a collection when the list
@@ -100,7 +100,7 @@ pub(super) fn focus_item(live: &Live, st: &MenuState) -> Option<SideItem> {
     })
 }
 
-/// A key while the sidebar has the keyboard (hub-spec 2, menu.js 1057: j k move, Enter opens and
+/// A key while the sidebar has the keyboard (menu.js 1057: j k move, Enter opens and
 /// hands the keys back, `< <` / `> >` / `d d` / `p` on a collection). `Some`: the sidebar took it (its
 /// answer inside); `None`: the key works as on the list (`u`, Esc, ...). `armed` is the first
 /// key of a doubled command pressed just before.
@@ -143,7 +143,7 @@ pub(super) fn side_key(
                 _ => move_by(live, id, 1),
             }
         }
-        // `p` pastes the cut into the focused collection (hub-spec 4b); elsewhere it says where
+        // `p` pastes the cut into the focused collection; elsewhere it says where
         // a paste goes.
         "p" => match collection {
             Some(id) => paste(st, live, id),
@@ -342,7 +342,7 @@ pub(super) fn sidebar(cx: &Ctx) -> Sidebar {
     let waiting = waiting(live, st).count();
     Sidebar {
         new_label: s("New"),
-        // Recent has no count; Archive counts the archived (hub-spec 1).
+        // Recent has no count; Archive counts the archived.
         nav: vec![
             row(Glyph::Clock, "Recent", None, here(HomeView::Recent)),
             row(
@@ -367,7 +367,7 @@ pub(super) fn sidebar(cx: &Ctx) -> Sidebar {
             .collect(),
         add_collection: s("New collection"),
         name_field: (st.editing == Editing::Collection).then(|| st.text.clone()),
-        // Never the current row, not even with its sheet open (hub-spec 2). The badge counts
+        // Never the current row, not even with its sheet open. The badge counts
         // the requests still waiting (a held answer reads as decided).
         waiting: NavRow {
             alert: waiting > 0,

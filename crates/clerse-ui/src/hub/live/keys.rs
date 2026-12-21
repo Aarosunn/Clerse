@@ -106,7 +106,7 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
             st.armed = Some('d');
             None
         }
-        // Marking (hub-spec 4): `space` marks, `v` a range, `x` cuts, `p` pastes into the
+        // Marking: `space` marks, `v` a range, `x` cuts, `p` pastes into the
         // collection on screen (Recent says where a paste goes).
         " " | "space" if marking(st) => {
             toggle_mark(st, live);
@@ -263,7 +263,7 @@ pub(super) fn marking(st: &MenuState) -> bool {
     st.layer == Layer::None && st.home_view != HomeView::Archive
 }
 
-/// Esc takes back one thing at a time (hub-spec 4, menu.js 1056): the live range (its rows
+/// Esc takes back one thing at a time (menu.js 1056): the live range (its rows
 /// stay marked), then the marks and the cut together, then an open filter. It never leaves the
 /// Hub (menu.js "v0: Esc never leaves the Hub list"); Tab does.
 fn escape(st: &mut MenuState, live: &Live) {

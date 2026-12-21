@@ -1,4 +1,4 @@
-//! New canvas, folder first (H8a, hub-spec 6): what the Hub does with the answer to the
+//! New canvas, folder first (H8a): what the Hub does with the answer to the
 //! `project.add` its folder picker sent (menu.js `fdlgOpen` 909-919, `newCanvas` 857).
 //!
 //! One canvas per folder: the daemon matches the path and answers the canvas it has (restoring
@@ -50,7 +50,7 @@ pub fn can_add(st: &MenuState) -> bool {
 
 /// The folder picker answered `path` from the Hub: the `project.add` to send, filing a new
 /// canvas in the viewed collection. Recent and Archive, and a sheet over the list (Waiting,
-/// Settings), file it in the Inbox, the daemon's default (hub-spec 6, menu.js
+/// Settings), file it in the Inbox, the daemon's default (menu.js
 /// `S.coll || 'Inbox'`). The call is kept with what the Hub knows now until its answer
 /// ([`add_answered`]); a live range ends, as the cursor is about to jump, and an existing canvas
 /// still waiting to open stays shut.

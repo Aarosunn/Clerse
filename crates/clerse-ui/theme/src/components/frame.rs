@@ -300,7 +300,7 @@ impl Crumb {
         self.open = on;
         self
     }
-    /// The chat title becomes a button with a caret (the chat switcher, V010-SPEC 2).
+    /// The chat title becomes a button with a caret (the chat switcher).
     pub fn on_thread(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_thread = Some(Rc::new(f));
         self

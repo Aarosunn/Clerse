@@ -21,7 +21,7 @@ use std::collections::{BTreeSet, HashMap};
 use crate::hub::live::{self as menu_live, Action, Editing, Layer, MenuState};
 use crate::undo::{Entry, Placements, Surface, Token, Undo};
 
-/// The top-level view in live mode (SPEC §7.3: `c`, `tab`).
+/// The top-level view in live mode (`c`, `tab`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
     Canvas,
@@ -418,7 +418,7 @@ pub struct Model {
 /// What a timed-out request does besides being denied ("continue" or "stop").
 const ON_TIMEOUT: &str = "permission_on_timeout";
 
-/// The settings the menu may write (SPEC §7.7); `global/claude_bin` never.
+/// The settings the menu may write; `global/claude_bin` never.
 const MENU_SETTINGS: [&str; 3] = ["permission_timeout_secs", "model", ON_TIMEOUT];
 
 impl Model {
@@ -679,7 +679,7 @@ impl Model {
     /// Request id of the permission on screen: the oldest one whose card is drawn, i.e. in the
     /// current project, on a loaded node, in a chat on the canvas. Only this one takes keys.
     /// Requests for other projects, closed chats or nodes not loaded only count in the inbox
-    /// badge and are answered in the Hub (SPEC §7.7, review-p4 high 1).
+    /// badge and are answered in the Hub (review-p4 high 1).
     pub fn front_request(&self) -> Option<&str> {
         self.front().map(|p| p.request_id.as_str())
     }
@@ -742,7 +742,7 @@ impl Model {
     }
 }
 
-/// Claude's plan tools (V010-SPEC 10): the daemon builds the plan from them; the plan card stands
+/// Claude's plan tools: the daemon builds the plan from them; the plan card stands
 /// in for their tool lines.
 pub fn is_task_tool(name: &str) -> bool {
     matches!(name, "TaskCreate" | "TaskUpdate" | "TaskList" | "TaskGet")

@@ -1,4 +1,4 @@
-//! H8a: the Hub's New, after the folder picker (hub-spec 6).
+//! H8a: the Hub's New, after the folder picker.
 use super::*;
 
 /// alpha, beta, gamma (newest) plus an archived delta, filed: alpha in Work, the rest in the
@@ -287,7 +287,7 @@ fn an_add_ends_the_range() {
     assert_eq!(st.marked, BTreeSet::from([3, 2]));
 }
 
-/// H8afix (hub-spec 6: the viewed collection, else the Inbox): from Waiting or over the settings
+/// H8afix (the viewed collection, else the Inbox): from Waiting or over the settings
 /// sheet no collection is viewed, though Home behind still names one; the new canvas goes to the
 /// Inbox and the Hub lands on Recent, where it shows.
 #[test]

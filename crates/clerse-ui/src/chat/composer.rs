@@ -556,7 +556,7 @@ impl Workbench {
                     crate::viewer::linked_note_view(m, node, head)
                 })
             }
-            // V010-SPEC 5: the btw panel out of the chat's left edge.
+            // The btw panel out of the chat's left edge.
             AttachRow::SideQuestion => self.open_btw(window, cx),
         }
     }

@@ -2,7 +2,7 @@
 Date: 2026-11-26 · Status: accepted (pending owner review)
 
 ## Context
-SPEC §7.1 names `bezel-canvas` 0.2.30 first. v0 needs a read-only view of auto-laid-out cards
+The old SPEC §7.1 (`git show 338b7a0f:docs/spec/SPEC.md`) names `bezel-canvas` 0.2.30 first. v0 needs a read-only view of auto-laid-out cards
 driven entirely by our own modal keys (j/k, f, y/n/a/d…), plus straight 1px edges (§7.5).
 
 ## Tried
@@ -15,7 +15,7 @@ mirroring our `Node` tree into a JSON Canvas document on every delta and suppres
 editing model, all to draw boxes we already lay out ourselves.
 
 ## Decision
-Upstream `gpui = "0.2.2"` and SPEC §7.5's fallback: absolutely positioned `div()` cards in a
+Upstream `gpui = "0.2.2"` and the old SPEC §7.5's fallback: absolutely positioned `div()` cards in a
 clipped, pannable/zoomable container plus one `canvas()` element painting the edges. Layout
 (`state::layout`) and camera-follow are pure, unit-tested functions; the canvas is two render fns.
 

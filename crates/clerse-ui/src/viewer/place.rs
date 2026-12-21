@@ -1,4 +1,4 @@
-//! Where a card sits (V010 §4, UX page `cardOut`, `cardIn`, `looseDrag`): in its chat's Views
+//! Where a card sits (UX page `cardOut`, `cardIn`, `looseDrag`): in its chat's Views
 //! window, or loose on the canvas at the rect its View stores (`View::place`, one source of
 //! truth). A loose card is unlinked; a card that tiles again is linked to its chat. Each move is
 //! one `view.update` and one undo step. Pure: no gpui.

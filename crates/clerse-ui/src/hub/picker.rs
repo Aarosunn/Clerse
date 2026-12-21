@@ -1,4 +1,4 @@
-//! Project picker (V010-SPEC 1): `$TERMINAL -e yazi --cwd-file=<file>`; the user quits yazi
+//! Project picker: `$TERMINAL -e yazi --cwd-file=<file>`; the user quits yazi
 //! inside the wanted folder and yazi writes that folder to the file. The caller falls back to the
 //! system folder dialog (gpui's `prompt_for_paths`, the desktop portal) when this returns `Err`.
 use std::path::Path;
