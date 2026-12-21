@@ -17,3 +17,6 @@ https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G. Only the main chat publishes 
    feels wrong. Keep the edit inside the header. Owner's report, not yet looked at; check `ux` and v0.
 3. **Rename a chat window.** The owner cannot rename a chat window in the artifact. Not yet looked at: find out whether it is
    missing or broken, and make it rename like the section and branch names do.
+4. **Full screen window: zoom and fit.** (a) In full screen mode, zooming breaks the illusion of full screen (owner's words; what
+   shows when zoomed has not been looked at yet). (b) The full-screen fit is too tight: it should be wider. Check both in `ux`
+   and v0.
