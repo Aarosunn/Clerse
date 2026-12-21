@@ -7,6 +7,8 @@
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   let run = 0;          /* bumped by every play and stop: an older scene sees it at its next wait and ends */
   let dot = null;       /* the page's own demo pointer (.lkdot) */
+  let hubStart = "";    /* the Hub's sidebar with its counts, before the first scene there */
+  const NEW_COLL = "Study";   /* the collection a scene adds */
   let kept = null;      /* saved localStorage values, while a scene runs */
 
   /* ---------- localStorage: shared with the Clerse screen, so every scene puts it back ---------- */
@@ -124,6 +126,33 @@
       b.dispatchEvent(new x.win.PointerEvent("pointerover", { bubbles: true })); await x.wait(500);
       return { b, button: a => K.dMsgs.querySelector(`.mact [data-a="${a}"]`) };
     };
+    /* ---------- the Hub ---------- */
+    /* open it on all canvases. Its lists outlive a scene, so what an earlier one moved, archived or added is taken back first, with the Hub's own keys */
+    x.hub = async () => {
+      const M = win.ClerseMenu, nav = id => x.$(`.cm-sidebar [data-act="nav"][data-id="${id}"]`), press = k => x.key(win, k);
+      const counts = () => [...doc.querySelectorAll(".cm-sidebar [data-act='nav']")].filter(e => e.dataset.id !== "c:" + NEW_COLL).map(e => e.dataset.id + (e.querySelector(".l + .c")?.textContent || "")).join();
+      M.open("home", 1);
+      hubStart ||= counts();
+      for (let i = 0; i < 60 && counts() !== hubStart && x.$(".cm-toast")?.textContent !== "Nothing to undo"; i++) press("u");
+      if (nav("c:" + NEW_COLL)) { nav("c:" + NEW_COLL).click(); press("d"); press("d"); }
+      nav("recent").click();   /* whatever list was left open */
+      await x.wait(1100);
+    };
+    x.nav = id => () => x.$(`.cm-sidebar [data-act="nav"][data-id="${id}"]`);
+    x.canvas = name => () => [...doc.querySelectorAll(".cm-main .cm-tr")].find(r => r.querySelector(".nm .tx").textContent === name);
+    /* drag a row of the Hub onto something: the browser's own drag and drop, unlike the windows on the canvas */
+    x.carry = async (from, to) => {
+      const data = new win.DataTransfer(), send = (el, type) => { const at = x.middle(el); return el.dispatchEvent(new win.DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: data, clientX: at.x, clientY: at.y })); };
+      await x.point(x.middle(from()));
+      send(from(), "dragstart"); await x.wait(200);
+      try {
+        await x.point(x.middle(to()));
+        send(to(), "dragover"); await x.wait(500);
+        send(to(), "drop");
+      } finally { send(x.$(".cm-main"), "dragend"); }
+      await x.wait(900);
+    };
+
     /* drag by the middle of a small thing, or by the left end of a header */
     x.dragBy = (el, points) => { const r = el.getBoundingClientRect(); return x.drag(el, { x: r.left + Math.min(r.width / 2, 60), y: r.top + r.height / 2 }, points); };
     return x;
@@ -333,10 +362,34 @@
       await x.type(ta, "/"); await x.wait(500);
     } },
 
+    "hub-collections": { title: "A new collection", async play(x) {
+      await x.hub();
+      await x.click(x.$('.cm-sidebar [data-act="addcoll"]'), 500);
+      const name = x.$(".cm-cinput");
+      await x.type(name, NEW_COLL, 90); await x.wait(300);
+      x.key(name, "Enter"); await x.wait(700);
+      await x.carry(x.canvas("linalg-notes"), x.nav("c:" + NEW_COLL));
+      await x.click(x.nav("c:" + NEW_COLL), 900);
+    } },
+
+    "hub-mark": { title: "Move a few canvases together", async play(x) {
+      await x.hub();
+      await x.click(x.canvas("nvim-config"), 500);
+      for (const k of [" ", " ", "j", "j", "j", " "]) { x.key(x.win, k); await x.wait(320); }   /* space marks and goes one down */
+      await x.wait(500);
+      await x.carry(x.canvas("nvim-config"), x.nav("c:Learning"));   /* one of them takes the others along */
+      await x.click(x.nav("c:Learning"), 900);
+    } },
+
+    "hub-archive": { title: "Put a canvas away", async play(x) {
+      await x.hub();
+      await x.click(x.canvas("linalg-notes"), 700);
+      x.key(x.win, "d"); await x.wait(200); x.key(x.win, "d"); await x.wait(1300);
+      await x.click(x.nav("archive"), 1200);
+    } },
+
     "hub-list": { title: "Canvases and collections", async play(x) {
-      x.win.ClerseMenu.open("home", 1);
-      x.$('.cm-sidebar [data-act="nav"]').click();   /* all canvases, whatever list was left open */
-      await x.wait(1100);
+      await x.hub();
       for (let i = 0; i < 3; i++) { x.key(x.win, "j"); await x.wait(450); }
       await x.click(x.$('.cm-sidebar [data-id="c:Desktop"]'), 1700);
       await x.click(x.$('.cm-sidebar [data-id="c:Clerse"]'), 800);
