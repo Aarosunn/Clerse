@@ -17,6 +17,11 @@ https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G. Only the main chat publishes 
     `ux` before the owner approves it. Open: when a shell finishes, does Claude react by itself (A) or does the owner choose (B)?
 20. **Views windows stack with tabs** (owner, 2026-12-21), like the agents of a chat, to switch between them in one place. With
     a subagent of the main chat in `.runs/wt-tabs` (UX11), merged with item 18 afterwards.
+21. **Branches are explicit** (discussed with the owner, 2026-12-21). With a subagent of the main chat in `.runs/wt-branch` (UX12).
+    - Retry and edit replace; `u` brings the old back; no version is kept.
+    - Only the Branch button or Ctrl + drag of your message makes a branch: empty, with that message in its box.
+    - `<1/2>` flips between the chat and its branches in place, or drags one out to see it beside the chat. You continue what you see.
+    - No "use this one". Later: branches share the project's files, so two that edit code can collide.
 
 ## Owner's review of `ux` and the Feature map (remove a line when the owner has checked it)
 - Several Views windows with cards from any chat: again after items 18 and 20
