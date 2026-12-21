@@ -52,34 +52,34 @@
       el.click();
       await x.wait(after);
     };
-    x.key = (el, key) => el.dispatchEvent(new win.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    x.key = (el, key, o = {}) => el.dispatchEvent(new win.KeyboardEvent("keydown", { key, ...o, bubbles: true, cancelable: true }));
     x.type = async (ta, text, ms = 16) => {
       ta.focus({ preventScroll: true });
       for (const ch of text) { ta.value += ch; ta.dispatchEvent(new win.Event("input", { bubbles: true })); await x.wait(ms); }
     };
     /* Press on `el` at `from`, follow the points ({ x, y, hold: ms to rest there }), let go. A scripted pointer cannot be captured (the browser throws), so
        capture is a no-op on the elements in question while we drag; the events go to `el` anyway. */
-    x.drag = async (el, from, points, button = 0) => {
+    x.drag = async (el, from, points, button = 0, held = {}) =>   /* held: { ctrlKey: true } */ {
       await x.point(from);
       const path = []; for (let e = el; e && e !== doc; e = e.parentElement) path.push(e);
       path.forEach(e => { e.setPointerCapture = () => {}; });
       dot.style.transition = "none";
       let at = from;
       try {
-        fire(el, "pointerdown", at, { button, buttons: button ? 4 : 1 });
+        fire(el, "pointerdown", at, { button, buttons: button ? 4 : 1, ...held });
         for (const to of points) {
           const a = at, n = 45;
           for (let i = 1; i <= n; i++) {
             const k = i / n, e = k * k * (3 - 2 * k);
             at = { x: a.x + (to.x - a.x) * e, y: a.y + (to.y - a.y) * e };
             dot.style.left = at.x + "px"; dot.style.top = at.y + "px";
-            fire(el, "pointermove", at, { button: -1, buttons: button ? 4 : 1 });
+            fire(el, "pointermove", at, { button: -1, buttons: button ? 4 : 1, ...held });
             await x.wait(16);
           }
           await x.wait(to.hold || 0);
         }
       } finally {   /* also when stopped half way: a drag that never ends would block the page */
-        fire(el, "pointerup", at, { button });
+        fire(el, "pointerup", at, { button, ...held });
         path.forEach(e => { delete e.setPointerCapture; });
         if (dot) dot.style.transition = "";
       }
@@ -169,19 +169,18 @@
 
     "br-new": { title: "Branch from a message", async play(x) {
       const K = await x.chat(false, 3);
-      const { b: from, button } = await x.hover(K, 1);
-      await x.click(button("branch"), 400);
-      await x.type(from.querySelector(".bedit"), "What if each tool had its own timeout?");
-      await x.click(from.querySelector(".bedit-acts .go"), 0);
-      x.answer(K, () => K.sayLine("Then a small table keyed by tool works: Bash 30 s, Edit 120 s, and anything else uses the default."));
-      await x.idle(K); await x.wait(400);
-      /* both versions sit behind the 2/2 counter; dragged out, this one becomes a chat of its own */
-      const count = K.dMsgs.querySelector(".batt .ba-n"), w = K.C.el.getBoundingClientRect();
-      await x.dragBy(count, [{ x: w.right + 90, y: count.getBoundingClientRect().top + 30 }]);
-      x.fit(K.C); await x.wait(600);
+      const { button } = await x.hover(K, 1);
+      await x.click(button("branch"), 900);
+      x.fit(K.C); await x.wait(700);
+      /* an empty window, the message's text in its box: change it and send */
+      const b = K.C.branches.at(-1), box = b.pane.dInput;
+      box.value = ""; await x.type(box, "What if each tool had its own timeout?"); await x.wait(250);
+      await x.click(b.el.querySelector("#demo-send"), 0);
+      b.pane.SCRIPTS.map = () => b.pane.sayLine("Then a small table keyed by tool works: Bash 30 s, Edit 120 s, and anything else uses the default."); b.pane.runScript("map");
+      await x.until(() => !b.pane.busy(), 15000); await x.wait(400);
     } },
 
-    "br-fold": { title: "Fold a branch onto its message", async play(x) {
+    "br-fold": { title: "Minimise a branch to its message", async play(x) {
       await x.D.prefillSimple(); await x.wait(900);
       await x.click(x.$(".bwin.insec .bw-fold"), 1300);
       const main = x.$("#win .cwin-msgs");
@@ -190,14 +189,10 @@
       x.fit(x.win.__chats.cur); await x.wait(600);
     } },
 
-    "br-pull": { title: "Pull an earlier try out", async play(x) {
+    "br-pull": { title: "Drag a message out", async play(x) {
       const K = await x.chat(false, 2);
-      const { button } = await x.hover(K);
-      await x.made(K, () => button("retry").click(), () => K.sayLine("One change is enough: clamp the value where the settings load, and let the timer read it from there."));
-      await x.wait(700);
-      await x.click(() => K.dMsgs.querySelector(".batt .ba-p"), 900);
-      const w = K.C.el.getBoundingClientRect(), count = K.dMsgs.querySelector(".batt .ba-n");
-      await x.dragBy(count, [{ x: w.right + 90, y: w.top + w.height * 0.4, hold: 600 }]);
+      const { b } = await x.hover(K), r = b.getBoundingClientRect(), w = K.C.el.getBoundingClientRect();
+      await x.drag(b, { x: r.left + 30, y: r.top + r.height / 2 }, [{ x: w.right + 90, y: w.top + w.height * 0.4, hold: 600 }], 0, { ctrlKey: true });
       x.fit(K.C); await x.wait(700);
     } },
 
@@ -233,7 +228,7 @@
     "vw-window": { title: "A second Views window", async play(x) {
       await x.D.prefillSimple(); await x.wait(400);
       const C = x.win.__chats.cur;
-      C.dk("dockB(branches[0], true)"); await x.wait(500);   /* the sample's branch, folded away: it leaves room */
+      C.dk("dock(branches[0])"); await x.wait(500);   /* the sample's branch, folded away: it leaves room */
       x.fit(C); await x.wait(700);
       await x.click(x.$("#rl-new"), 500);
       await x.click(x.$('.pb-menu [data-k="view"]'), 700);
@@ -298,7 +293,10 @@
       await x.click(button("retry"), 0);
       x.answer(K, () => K.sayLine("One change is enough: clamp the value where the settings load, and let the timer read it from there."));
       await x.idle(K); await x.wait(400);
-      for (const way of [".ba-p", ".ba-x"]) await x.click(() => K.dMsgs.querySelector(".batt " + way), 1000);
+      /* the new answer took the place of the old one; u brings the old one back, ctrl + r the new one */
+      x.win.document.activeElement?.blur?.();
+      x.key(x.doc.body, "u"); await x.wait(1400);
+      x.key(x.doc.body, "r", { ctrlKey: true }); await x.wait(900);
     } },
 
     "perm-card": { title: "Approve a command", async play(x) {
