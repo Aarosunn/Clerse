@@ -49,7 +49,7 @@ filtered by hand. A text the page shows somewhere else is NOT listed. Chat rows 
 - `side question asked` — clerse-ui/src/state/daemon.rs:501
 - `btw turned into a branch` — clerse-ui/src/state/daemon.rs:524
 - `side question failed: {e}` — clerse-ui/src/state/daemon.rs:970
-- tooltip `Go to the branch made from this btw` — clerse-theme/src/components/btw_list.rs:101
+- tooltip `Go to the branch made from this btw` — clerse-ui/theme/src/components/btw_list.rs:101
 
 ## Views window, View cards, Views list, tools panel
 - `View fills the Views window; double-click its header to restore` — clerse-ui/src/views/drag.rs:120
@@ -66,7 +66,7 @@ filtered by hand. A text the page shows somewhere else is NOT listed. Chat rows 
 - `no View of kind {kind}` — clerse-ui/src/viewer/mod.rs:796
 - `open a chat first: a View belongs to a chat` — clerse-ui/src/viewer/mod.rs:841
 - `cannot read: {e}` — clerse-ui/src/derive/mod.rs:161
-- tooltips `Add a View` — clerse-theme/src/components/views_window.rs:175; `Close the Views list` — views_list.rs:59; `Close the tool panel` — tools_panel.rs:60
+- tooltips `Add a View` — clerse-ui/theme/src/components/views_window.rs:175; `Close the Views list` — views_list.rs:59; `Close the tool panel` — tools_panel.rs:60
 
 ## Context panel
 - `no turn yet` — clerse-ui/src/derive/context.rs:96

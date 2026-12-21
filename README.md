@@ -89,11 +89,11 @@ Checks: `cargo test --workspace` · `cargo clippy --workspace --all-targets -- -
 
 ## Install on Arch
 
-`packaging/PKGBUILD` builds a pacman package from this checkout (no download). It installs `clerse` and `clerse-daemon` to `/usr/bin`, a menu entry and an icon. You still need your own `claude` CLI, installed and logged in.
+`dev/packaging/PKGBUILD` builds a pacman package from this checkout (no download). It installs `clerse` and `clerse-daemon` to `/usr/bin`, a menu entry and an icon. You still need your own `claude` CLI, installed and logged in.
 
 ```sh
-(cd packaging && makepkg -f)                           # about 15 minutes; git ignores the package file
-paru -U packaging/clerse-0.1.0-1-x86_64.pkg.tar.zst    # install or update
+(cd dev/packaging && makepkg -f)                           # about 15 minutes; git ignores the package file
+paru -U dev/packaging/clerse-0.1.0-1-x86_64.pkg.tar.zst    # install or update
 ```
 
 - **After an update** the old daemon still runs the old code. Close every Clerse window, run `pkill -x clerse-daemon` (it saves and exits), then start Clerse again.
@@ -108,13 +108,13 @@ paru -U packaging/clerse-0.1.0-1-x86_64.pkg.tar.zst    # install or update
 | `crates/clerse-protocol` | Every IPC message, record and event (serde types), socket and data paths. No I/O. |
 | `crates/clerse-daemon` | SQLite store, permission bridge, session pool, socket server, `claude` driver and stream-json parser, features (btw, chat, plan, context, views, …). Also `clerse-fake-claude`. |
 | `crates/clerse-ui` | GPUI client (binary `clerse`), one folder per feature (canvas, chat, btw, views, hub, …). Pure state logic is kept apart from rendering so it can be unit tested. |
-| `crates/clerse-theme` | Design tokens, bundled Geist fonts, components, shape painters. |
+| `crates/clerse-ui/theme` | Design tokens, bundled Geist fonts, components, shape painters. |
 | `crates/clerse-tape` | Record and replay of the daemon socket, for development. |
-| `vendor/gpui` | gpui 0.2.2 with a few patches (listed in `vendor/gpui/CLERSE.md`). |
+| `crates/vendor/gpui` | gpui 0.2.2 with a few patches (listed in `crates/vendor/gpui/CLERSE.md`). |
 | `docs/artifact/` | The clickable HTML prototype (every screen, the deck, the benchmark data). The design source the app is ported from. |
 | `dev/fixtures/` | `claude/`: sanitised recordings of the real `claude` CLI, used by tests. `tapes/`: recorded daemon socket sessions that `clerse-tape` replays. |
 | `dev/scripts/` | `e2e-fake.sh` (end-to-end run against the replay CLI), `shot.sh` and `measure.sh` (headless screenshots and pixel checks), `perf.sh`, `live-*.sh` (click-through passes of the real window), `smoke-real.sh` (real CLI, spends quota). Each script's header says how to run it. |
-| `packaging/` | Arch package (`PKGBUILD`, desktop entry, icon). |
+| `dev/packaging/` | Arch package (`PKGBUILD`, desktop entry, icon). |
 | `docs/` | [`SPEC.md`](docs/spec/SPEC.md) (what and why), [`V010-SPEC.md`](docs/spec/V010-SPEC.md) (the v0.1.0 spec), [`PROTOCOL.md`](docs/spec/PROTOCOL.md) (the client contract), [`decisions/`](docs/decisions/) (ADRs), [`PROGRESS.md`](docs/status/PROGRESS.md) (run records). |
 
 License: MIT (declared in `Cargo.toml`).

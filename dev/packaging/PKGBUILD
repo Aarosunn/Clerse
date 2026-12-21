@@ -1,7 +1,7 @@
-# Builds Clerse from this checkout (no download): `cd packaging && makepkg -f`.
+# Builds Clerse from this checkout (no download): `cd dev/packaging && makepkg -f`.
 # The version comes from the workspace Cargo.toml, the only place it lives.
 
-_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 pkgname=clerse
 pkgver=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$_root/Cargo.toml" | head -n1)
@@ -30,6 +30,6 @@ build() {
 package() {
   install -Dm755 "$_root/target/release/clerse" "$pkgdir/usr/bin/clerse"
   install -Dm755 "$_root/target/release/clerse-daemon" "$pkgdir/usr/bin/clerse-daemon"
-  install -Dm644 "$_root/packaging/clerse.desktop" "$pkgdir/usr/share/applications/clerse.desktop"
-  install -Dm644 "$_root/packaging/clerse.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/clerse.svg"
+  install -Dm644 "$_root/dev/packaging/clerse.desktop" "$pkgdir/usr/share/applications/clerse.desktop"
+  install -Dm644 "$_root/dev/packaging/clerse.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/clerse.svg"
 }

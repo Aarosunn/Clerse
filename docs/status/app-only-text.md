@@ -13,7 +13,7 @@ Mark each: keep / remove / reword.
 
 | # | Text | When | Code |
 |---|---|---|---|
-| A1 | "turn done · $0.0123", "streaming…", "connected", "ready — ? for keys", "project X — Enter to write a prompt", "new chat #N — type a prompt, Enter sends", "connecting to daemon…", "no projects yet — ctrl-n to add one" | every turn, open, start-up | `clerse-theme/src/components/composer.rs:14-33,711-727`; `clerse-ui/src/state/daemon.rs` |
+| A1 | "turn done · $0.0123", "streaming…", "connected", "ready — ? for keys", "project X — Enter to write a prompt", "new chat #N — type a prompt, Enter sends", "connecting to daemon…", "no projects yet — ctrl-n to add one" | every turn, open, start-up | `clerse-ui/theme/src/components/composer.rs:14-33,711-727`; `clerse-ui/src/state/daemon.rs` |
 | A2 | red "error" + reason ("turn failed: …", "can't reach clerse-daemon at …", "send failed: …") | any failure. Removing this needs another place for errors | `state/daemon.rs:943-945,1038`; `chat/live.rs:145,403`; `app/client.rs:79,157` |
 | A3 | "tool panel: click a file to open it; Esc or the same line closes" | opening the tool panel | `popups/tools_panel.rs:164` |
 | A4 | "<Tool> allowed" / "<Tool> denied: <reason>"; "You chose: X"; "question declined" | after answering a card | `state/daemon.rs:912-916`; `state/keys.rs:471,532,551` |
@@ -33,14 +33,14 @@ Mark each: keep / remove / reword.
 | B2 | "times out in 47s" on a question card | question card | Claude asks a question (the page has a timer on permission cards only) | `derive/items.rs:122-128` |
 | B3 | extra "decline" answer on a question card | question card | same | `derive/items.rs:143` |
 | B4 | "Claude wants to use <Tool>", raw JSON of the tool input, "always allow <Tool>" | permission card | any tool other than Bash or Edit (the page only has those two cards) | `derive/items.rs:159-197` |
-| B5 | "Display only: Claude still has the original" | beside Cancel / Save | editing a reply | `clerse-theme/src/components/message_actions.rs:237` |
+| B5 | "Display only: Claude still has the original" | beside Cancel / Save | editing a reply | `clerse-ui/theme/src/components/message_actions.rs:237` |
 | B6 | "Enter saves, Shift+Enter newline, Esc cancels" and a "Let Claude write it" button | under the description field | editing a description | `chat/window/about.rs:11,37` |
 | B7 | "no turn yet", "The breakdown appears after the first reply.", "The breakdown is not available." | context panel | before the first reply | `derive/context.rs:95-105` |
 | B8 | "ok" / "failed" footer under command output | Bash output View | opening a Bash tool | `derive/items.rs:633-637` |
 | B9 | "answering…", "failed" as a side-chat history answer | btw history | running or failed side question | `btw/mod.rs:137` |
 | B10 | "failed · N" | subagent tabs | an agent fails | `chat/agents.rs:48` |
 | B11 | "send a message first: the chat starts with it"; "a turn is running: stop it first, then /clear" | slash list box | `/clear` or `/plan` at the wrong time | `chat/slash.rs:259,262` |
-| B12 | "offline" | rail | daemon disconnected | `clerse-theme/src/components/rail.rs:572` |
+| B12 | "offline" | rail | daemon disconnected | `clerse-ui/theme/src/components/rail.rs:572` |
 | B13 | "Add a workspace" overlay with "↵ add · esc cancel" | centre of the canvas | ctrl+n | `app/workbench/overlays.rs:271` |
 | B14 | "Parked · N", "Pinned · N" sections | canvas | after `p` / shift+p (features the page does not have) | `canvas/layout.rs:188,214` |
 | B15 | "image (image/png) cannot be drawn", "image could not be read", "gone: the message that made it was deleted" | View body | broken or deleted source | `viewer/mod.rs:119,162` |

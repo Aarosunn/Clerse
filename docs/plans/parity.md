@@ -4,7 +4,7 @@ What it is: every behaviour of `docs/artifact/ux.html` (+ `ux-menu.js`, `ux-menu
 
 **Lanes:** P protocol+daemon · C canvas · M chat window · V Views · S Settings, Hub, sidebar, menus, popups.
 **app:** `done` = code plus a named test exist (found by grep and module docs; the page's px/ms values were NOT re-measured) · `part` = some of it · `missing` · `differs` = app does something else · `part?` = could not verify, the unknown is stated.
-**Anchors** are under `crates/`: `UI/` = clerse-ui/src, `TH/` = clerse-theme/src, `D/` = clerse-daemon/src, `P/` = clerse-protocol/src. A path that does not exist yet is where the code should go.
+**Anchors** are under `crates/`: `UI/` = clerse-ui/src, `TH/` = clerse-ui/theme/src, `D/` = clerse-daemon/src, `P/` = clerse-protocol/src. A path that does not exist yet is where the code should go.
 **UX source:** `x:` = ux.html, `mj:` = ux-menu.js, `mc:` = ux-menu.css; the text after it is what to grep.
 **proof:** a test name (exists) or, if not done, the test to write: U pure unit · G gpui visual · S daemon socket · F fixture shot.
 

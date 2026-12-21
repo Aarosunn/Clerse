@@ -7,7 +7,7 @@ a new shape or component goes in `clerse-theme` with a gallery entry.
 **Maintained by every UI batch:** a batch that adds, replaces or retires a component updates the
 rows it touches (the Rust column and notes) in the same commit.
 
-Paths: `TH/` = `crates/clerse-theme/src/`, `c/` = `TH/components/`, `s/` = `TH/shapes/`. Gallery
+Paths: `TH/` = `crates/clerse-ui/theme/src/`, `c/` = `TH/components/`, `s/` = `TH/shapes/`. Gallery
 parts page: `clerse --fixture gallery-parts`.
 
 ## Frame, rail, bars

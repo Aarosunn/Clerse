@@ -10,7 +10,7 @@ old text: `git show pre-cleanup-2026-12-20:docs/status/HUMAN.md`).
       hook; resume always `--fork-session`; node `status` column; reject-when-busy instead of a queue; Linux/macOS
       only; allow-always held in daemon memory).
 - [ ] **ADR 0002**: plain upstream `gpui 0.2.2` instead of `bezel-canvas`. `Cargo.lock` pins `libc 0.2.189` /
-      `mio 1.2.0` for it. (Since 2026-12-20 gpui is vendored with pinch gestures: `vendor/gpui/CLERSE.md`, report
+      `mio 1.2.0` for it. (Since 2026-12-20 gpui is vendored with pinch gestures: `crates/vendor/gpui/CLERSE.md`, report
       decision "vendored gpui".)
 - [ ] **ADR 0003**: socket trust model: any same-user process (incl. the agent's own Bash) could answer permission
       prompts over the socket. Accepted for v0; `CLERSE_*` is scrubbed from the child env.

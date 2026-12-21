@@ -22,7 +22,7 @@
 - `media/` -> images and gifs used by the root `README.md`
 - `archive/` -> replaced specs and old logs, kept for the reasoning other docs point at
 
-Outside `docs/`: `crates/` (the code), `vendor/gpui` (patched gpui), `packaging/` (Arch package), `dev/scripts/`
+Outside `docs/`: `crates/` (the code), `crates/vendor/gpui` (patched gpui), `dev/packaging/` (Arch package), `dev/scripts/`
 (test and measuring scripts) and `dev/fixtures/` (recorded `claude` output and socket tapes the tests replay), and
 the root `justfile` (short names for the usual commands). The early mockups (`design/`) were removed on 2026-12-20;
 they are in git history at tag `pre-restructure-2026-12-20`.

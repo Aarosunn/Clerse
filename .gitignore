@@ -9,10 +9,10 @@ target
 docs/Harness2.pdf
 __pycache__/
 
-# Arch packages built by packaging/PKGBUILD, and makepkg work folders
-/packaging/*.pkg.tar.*
-/packaging/src
-/packaging/pkg
+# Arch packages built by dev/packaging/PKGBUILD, and makepkg work folders
+/dev/packaging/*.pkg.tar.*
+/dev/packaging/src
+/dev/packaging/pkg
 
 # Local drafts, kept out of the public repo
 /docs/plans/core-architecture.md
