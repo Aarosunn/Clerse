@@ -2377,8 +2377,7 @@
      inside. Its box is that screen area in world units; its tab (26 units) stands above it, so the top moves with the zoom to keep the tab clear of the crumb. */
   let fullFrom = 0;   /* while the camera glides to it the box waits at its end place */
   const fullBox = (z, px, py) => { const top = 37 + 26 * z; return { x: (8 - px) / z, y: (top - py) / z, w: (play.clientWidth - 16) / z, h: (play.clientHeight - top - 62) / z }; };
-  const refill = () => { if (!box.before || performance.now() < fullFrom) return; const atEnd = dMsgs.scrollHeight - dMsgs.scrollTop - dMsgs.clientHeight < 40;
-    Object.assign(box, fullBox(zoom, panX, panY)); place(); if (atEnd) dMsgs.scrollTop = dMsgs.scrollHeight; };   /* bigger text needs more lines: a chat that was at its end stays there */
+  const refill = () => { if (!box.before || performance.now() < fullFrom) return; Object.assign(box, fullBox(zoom, panX, panY)); place(); };
   const homeSize = () => { const W = play.clientWidth / ZOOM_HOME, H = play.clientHeight / ZOOM_HOME; return { w: Math.min(860, W - 140), h: Math.min(900, H - 200) }; };   /* a new chat's size, measured at the home zoom so it does not grow when zoomed out; also what a double-click on an edge puts back */
   const home = () => { const v = view(), s = homeSize(); box.w = s.w; box.h = s.h; /* the standard view: canvas margin round it, reaching down to just above the bottom bar */ box.x = v.x + (v.w - box.w) / 2; box.y = v.y + 122; box.before = null; win.classList.remove("min", "maxed");  place(); };
   // Dragging: by the tab row to move, by an edge to resize.
@@ -4460,8 +4459,10 @@
   // Follow the bottom only while the reader is there: scrolling up stops it, scrolling back down (or sending)
   // resumes it. Growth without a scroll event leaves the flag as it was.
   let follow = true;
-  dMsgs.addEventListener("scroll", () => { follow = dMsgs.scrollHeight - dMsgs.scrollTop - dMsgs.clientHeight < 40; }, { passive: true });
+  let msgsH = 0;   /* the list's height when follow was last right: a scroll event that arrives while the window is being resized says nothing about the reader */
+  dMsgs.addEventListener("scroll", () => { if (dMsgs.clientHeight === msgsH) follow = dMsgs.scrollHeight - dMsgs.scrollTop - dMsgs.clientHeight < 40; }, { passive: true });
   const toEnd = force => { if (force === true) follow = true; if (follow) dMsgs.scrollTop = dMsgs.scrollHeight; };
+  new ResizeObserver(() => { msgsH = dMsgs.clientHeight; toEnd(); }).observe(dMsgs);   /* a chat resting at its end stays there when its window changes size (a tile stacked under it, zoom in full screen), as a branch does */
   // Queued message: a tray fused to the top of the text box ("Next  text  edit  x"). More sends stack in it as
   // new paragraphs; past 3 lines it shows "+N more". The answer ends -> it is sent at once and the working mark
   // keeps spinning (no close, no intro): only its text slides up into the chat. Stopped or failed -> it is not
@@ -4754,7 +4755,7 @@
   /* a minimised card leaves the Views window (no stub, owner 2026-12-18): the Views list in the left radial still lists it and brings it back */
   let vopen = false;   /* Add > View asked for a Views window while there is no card to put in it: the window shows empty until its first card */
   const tMinViews = () => vws.filter(v => !v.branch && !v.hid && v.min && !v.loose);
-  const minOf = k => k === "panel" ? (C.sect && C.sect.pinH || T_TILE_MIN) : T_BR_MIN;   /* a branch is a whole chat (composer row and all): it needs room for its messages */
+  const minOf = k => k === "panel" ? (C.sect && C.sect.pinH || T_TILE_MIN) : k === "chat" ? 300 : T_BR_MIN;   /* the chat: less than a branch, so the gutter under it moves without growing the section first */   /* a branch is a whole chat (composer row and all): it needs room for its messages */
   const tOpenViews = () => vws.filter(v => !v.branch && !v.hid && !v.min && !v.loose);
   const tOpenBranches = () => branches.filter(b => !b.at && !b.loose && !hidAll(b) && !b.el.classList.contains("min")).sort((a, b) => (a.ord ?? 1e6 + branches.indexOf(a)) - (b.ord ?? 1e6 + branches.indexOf(b)));   /* ord: where a header drag put the tile in the row; new tiles go last */
   const tSig = () => tOpenViews().map(v => vws.indexOf(v)).join(",") + "|" + tMinViews().map(v => vws.indexOf(v)).join(",") + "|" + tOpenBranches().map(b => branches.indexOf(b)).join(",");
@@ -4813,16 +4814,17 @@
   const glStop = () => { if (!gl) return; const g = gl, S = C.sect; gl = null; cancelAnimationFrame(g.raf); glClip(null); S.disp = null; if (g.done) g.done(); if (!S.sfold) tileNow(); C.fitSection(); };
   const glideTo = (change, done, now, from) => {   /* change(): put the model in its end state; done(): what must wait for the end (hiding what folded away); from: start rects of Views that come in from outside */
     glStop(); const S = C.sect; if (!S || !S.rel || now || reduced || box.before || win.classList.contains("min")) { change(); if (done) done(); return; }
-    const A = snapL(); if (from) from.forEach((r, v) => A.vs.set(v, r)); change(); const B = snapL();
+    const A = snapL(); if (from) from.forEach((r, v) => A.vs.set(v, r)); const at = [dMsgs, ...branches.map(b => b.el.querySelector(".bw-msgs"))].filter(Boolean).map(m => [m, m.scrollTop]); change(); const B = snapL();
     A.vs.forEach((r, v) => { if (!B.vs.has(v)) v.el.classList.remove("pfold"); });   /* cards of a folding Views window stay up while it closes over them */
     B.vs.forEach((r, v) => { if (!A.vs.has(v) && !A.panel === !B.panel && A.panel && Math.abs(A.panel.h - B.panel.h) < 1 && v.el.animate) v.el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: "ease-out" }); });   /* a View that comes back fades in at its tile */
-    gl = { A, B, done, t0: performance.now(), raf: 0 }; glApply(gl, 0);
+    gl = { A, B, done, t0: performance.now(), raf: 0 }; glApply(gl, 0); at.forEach(([m, t]) => { m.scrollTop = t; });   /* measuring the end state can clamp a list's scroll: back to where the reader was */
     const step = t => { const g = gl; if (!g) return; const k = clampN((t - g.t0) / 260, 0, 1); glApply(g, 1 - (1 - k) ** 3); if (k < 1) g.raf = requestAnimationFrame(step); else glStop(); };
     gl.raf = requestAnimationFrame(step);
   };
   /* ---- Split tree (2026-12-16): tiling as a tiling window manager does it (Hyprland's dwindle layout). A node is a leaf { k } (one tile) or a split
      { dir: "h" side by side | "v" stacked, r: the first child's share, a, b }. Dropping a tile on the left / right / top / bottom half of another splits that tile there.
-     Two trees: S.tree = the tiles right of the main chat (each open branch, the Views window); S.vtree = the cards inside the Views window. The main chat is not in a tree: it is always the left column. ---- */
+     Three trees. S.col = the section's left column: the main chat is a fixed leaf of it, always the top one, with the tiles stacked below it (owner 2026-12-21: anchored top left, stacking only below).
+     S.tree = the tiles right of that column (open branches, the Views window); S.vtree = the cards inside the Views window. ---- */
   const TL = k => ({ k, w: 0, h: 0 });
   const tLeaves = (n, out = []) => { if (!n) return out; if (n.k) out.push(n); else { tLeaves(n.a, out); tLeaves(n.b, out); } return out; };
   const tFind = (n, k, par = null) => !n ? null : n.k ? (n.k === k ? { n, par } : null) : tFind(n.a, k, n) || tFind(n.b, k, n);
@@ -4843,9 +4845,21 @@
   const tSave = (n, id) => !n ? null : n.k ? { k: id(n.k) } : { d: n.dir, r: +n.r.toFixed(4), a: tSave(n.a, id), b: tSave(n.b, id) };
   const tLoad = (s, res) => { if (!s || typeof s !== "object") return null; if (s.k !== undefined) { const k = res(String(s.k)); return k ? TL(k) : null; } const a = tLoad(s.a, res), b = tLoad(s.b, res); return a && b ? { dir: s.d === "v" ? "v" : "h", r: s.r > 0 && s.r < 1 ? s.r : 0.5, a, b } : a || b; };
   const tCount = s => !s || typeof s !== "object" ? 0 : s.k !== undefined ? 1 : tCount(s.a) + tCount(s.b);
-  const tId = k => k === "panel" ? "panel" : branches.includes(k) ? "b" + branches.indexOf(k) : "v" + vws.indexOf(k);
+  const tId = k => k === "panel" || k === "chat" ? k : branches.includes(k) ? "b" + branches.indexOf(k) : "v" + vws.indexOf(k);
   const tSigOf = n => !n ? "" : n.k ? tId(n.k) : `${n.dir}${n.r.toFixed(4)}(${tSigOf(n.a)},${tSigOf(n.b)})`;
-  const tMove = (tree, k, tk, side) => { let t = tRemove(tCopy(tree), k); if (tk === "chat") return t ? { dir: "h", r: 0.5, a: TL(k), b: t } : TL(k); return tInsert(t, k, tk, side); };   /* on the chat = the first place right of it */
+  const tMove = (tree, k, tk, side) => tInsert(tRemove(tCopy(tree), k), k, tk, side);
+  /* a tile (branch, Views window) moves within or between S.col and S.tree. On the main chat there are two places only: below it, or the first column right of it. fx: the left column's share of the width */
+  const tPlace = (S, k, tk, side) => { let col = tRemove(tCopy(S.col), k), tree = tRemove(tCopy(S.tree), k), fx = S.fx;
+    if (tk !== "chat") { if (tFind(col, tk)) tInsert(col, k, tk, side); else tInsert(tree, k, tk, side); }
+    else if (side === "b") tInsert(col, k, "chat", "b"); else tree = tree ? { dir: "h", r: 0.5, a: TL(k), b: tree } : TL(k);
+    if (tree && !S.tree) fx = Math.min(fx, 0.52);   /* the first column right of a chat that had the whole width */
+    return { col, tree, fx }; };
+  const tTop = n => !!n && (n.k ? n.k === "chat" : n.dir === "v" && tTop(n.a));   /* the main chat is this column's top tile, full width */
+  const layTiles = ({ col, tree, fx }) => {   /* every tile's rect for these trees; the section grows when the tiles' minimums need more room. Drawing and the drop preview both use it, so they cannot differ */
+    const S = C.sect, x = S.x + TPAD, y = S.y + S.head, mc = tMinW(col, TM), R = new Map(), gs = [];
+    const w = Math.max(S.w - 2 * TPAD, tree ? mc + TG + tMinW(tree, TM) : col.k ? 0 : mc), h = Math.max(S.h - S.head - TPAD, tree ? tMinH(tree, TM) : 0, col.k ? 0 : tMinH(col, TM));
+    const cw = tree ? clampN(Math.round(w * fx), mc, w - TG - tMinW(tree, TM)) : w;
+    tLay(col, x, y, cw, h, TM, R, gs); if (tree) tLay(tree, x + cw + TG, y, w - cw - TG, h, TM, R, gs); return { w, h, cw, R, gs }; };
   const TM = { w: k => k === "panel" ? T_COL_MIN : T_CHAT_MIN, h: k => minOf(k), g: TG }, VM = { w: () => 170, h: () => 120, g: 8 };
   const tAddTop = (T, k, w) => { const nw = TL(k); nw.w = w; if (!T) return nw;   /* by default a new tile joins the row: a branch after the last branch, the Views window last */
     if (k !== "panel" && T.k === "panel") return { dir: "h", r: 0.5, a: nw, b: T };
@@ -4862,17 +4876,18 @@
     const vs = tOpenViews(), ms = tMinViews(), bs = tOpenBranches(), tiles = vs.length || vopen ? ["panel"] : [], head = THEAD + (C.agTop || 0);   /* tiles right of the main chat: each open branch, and ONE Views window */
     let S = C.sect;
     if (!S) { const cw0 = tiles.length ? Math.round((box.w + TG + 620) * 0.52) : box.w;   /* the chat's width beside a Views window about as wide: the Views are not squeezed */
-      S = C.sect = { x: box.x - TPAD, y: box.y - head, w: cw0 + 2 * TPAD, h: Math.max(box.h + head + TPAD, (tiles.length ? 300 : 0) + head + TPAD), fx: 1, cwpx: cw0, tree: null, vtree: null, mem: new Map(), wt: new Map() };   /* fx: the chat's share of the width; cwpx: its width as last drawn */
+      S = C.sect = { x: box.x - TPAD, y: box.y - head, w: cw0 + 2 * TPAD, h: Math.max(box.h + head + TPAD, (tiles.length ? 300 : 0) + head + TPAD), fx: 1, cwpx: cw0, col: TL("chat"), tree: null, vtree: null, mem: new Map(), wt: new Map() };   /* fx: the left column's share of the width; cwpx: its width as last drawn */
       S.def = { cw: cw0, pw: box.w + 620 - cw0, h: S.h };   /* what a double-click on a gutter or edge puts back: these widths, every tile in the row */
       const sv = tiles.length ? sectLoad() : null;   /* a saved layout from before the reload */
-      if (sv && sv.h > 0) { S.h = sv.h; S.flip = !!sv.flip; S.vfold = !!sv.vfold; S.vname = typeof sv.vname === "string" ? sv.vname.slice(0, 80) : ""; if (sv.v === 2 && sv.w > 0 && sv.fx > 0 && sv.fx <= 1) { S.saved = { w: sv.w, fx: sv.fx, tree: sv.tree }; S.savedV = sv.vtree || null; } if (sv.sfold) queueMicrotask(() => foldSect(true, true)); } }
+      if (sv && sv.h > 0) { S.h = sv.h; S.vfold = !!sv.vfold; S.vname = typeof sv.vname === "string" ? sv.vname.slice(0, 80) : ""; if (sv.v === 2 && sv.w > 0 && sv.fx > 0 && sv.fx <= 1) { S.saved = { w: sv.w, fx: sv.fx, tree: sv.tree, col: sv.col }; S.savedV = sv.vtree || null; } if (sv.sfold) queueMicrotask(() => foldSect(true, true)); } }
     S.head = head; S.sig = tSig(); S.keys = tiles; S.hs = [];
     const keys = [...bs, ...tiles]; let refit = false;
     if (S.saved && keys.length) {   /* the saved splits come back once their tiles exist (branches open a moment after the chat) */
-      const sv = S.saved, t = tLoad(sv.tree, id => id === "panel" ? (tiles.length ? "panel" : null) : bs.includes(branches[+id.slice(1)]) ? branches[+id.slice(1)] : null);
-      if (keys.every(k => tFind(t, k))) { S.tree = t; S.w = sv.w; S.fx = sv.fx; S.cwpx = Math.round((sv.w - 2 * TPAD) * sv.fx); if (tLeaves(t).length === tCount(sv.tree)) S.saved = null; } else S.saved = null; }
+      const sv = S.saved, res = id => id === "chat" ? "chat" : id === "panel" ? (tiles.length ? "panel" : null) : bs.includes(branches[+id.slice(1)]) ? branches[+id.slice(1)] : null, t = tLoad(sv.tree, res), c0 = tLoad(sv.col, res), col = tTop(c0) ? c0 : TL("chat");   /* a layout saved before 2026-12-21 has no left column (and may have had the chat on the right): the chat goes back to the left, the rest as saved */
+      if (keys.every(k => tFind(t, k) || tFind(col, k))) { S.tree = t; S.col = col; S.w = sv.w; S.fx = sv.fx; S.cwpx = Math.round((sv.w - 2 * TPAD) * sv.fx); if (tLeaves(t).length + tLeaves(col).length === tCount(sv.tree) + (tCount(sv.col) || 1)) S.saved = null; } else S.saved = null; }
+    tLeaves(S.col).forEach(l => { if (l.k !== "chat" && !keys.includes(l.k)) S.col = tForget(S.col, l.k, S.mem); });
     tLeaves(S.tree).forEach(l => { if (keys.includes(l.k)) return; const f = tFind(S.tree, l.k); if (!f.par || f.par.dir === "h") refit = true; S.tree = tForget(S.tree, l.k, S.mem); });   /* a tile that was beside its neighbour takes its width with it; one that was stacked leaves its room to the other */
-    keys.forEach(k => { if (tFind(S.tree, k)) return; const back = tRecall(S.tree, k, S.mem); if (back) { if (back.side === "l" || back.side === "r") refit = true; return; } S.tree = tAddTop(S.tree, k, k === "panel" ? S.def.pw : S.cwpx); refit = true; });
+    keys.forEach(k => { if (tFind(S.tree, k) || tFind(S.col, k)) return; const m = S.mem.get(k), inCol = !!m && !!tFind(S.col, m.keys[0]), back = tRecall(inCol ? S.col : S.tree, k, S.mem); if (back) { if (!inCol && (back.side === "l" || back.side === "r")) refit = true; return; } S.tree = tAddTop(S.tree, k, k === "panel" ? S.def.pw : S.cwpx); refit = true; });
     if (refit) {   /* a tile came or went: the section grows or shrinks by its width, so every other tile keeps its size */
       const tw = S.tree ? tFixW(S.tree, TG) : 0, iw1 = S.cwpx + (S.tree ? TG + tw : 0); S.w = iw1 + 2 * TPAD; S.fx = S.cwpx / iw1;
       if (C === cur && S.rel) { clearTimeout(S.fitT); S.fitT = setTimeout(() => { if (C !== cur || !C.sect || box.before) return; const g = C.bbox(); camFit({ x: g.L - 16, y: g.T - 40, w: g.R - g.L + 32, h: g.B - g.T + 56 }); }, 40); } }   /* the camera follows, so the whole section stays on screen (as Tidy fits it) */
@@ -4881,12 +4896,8 @@
     const pinH = S.pinH = pf ? FOLD_P : 0;   /* pinH: the panel's fixed height when folded */
     /* minimised cards keep .insec, so the CSS hides them; with every card minimised there is no Views window at all */
     ms.forEach(v => { v.el.classList.add("insec"); v.line.classList.add("insec-line"); });
-    let iw = S.w - 2 * TPAD, ih = S.h - head - TPAD; const ix = S.x + TPAD, iy = S.y + head;
-    if (S.tree) { const nw = T_CHAT_MIN + TG + tMinW(S.tree, TM), nh = tMinH(S.tree, TM); if (iw < nw) { iw = nw; S.w = iw + 2 * TPAD; } if (ih < nh) { ih = nh; S.h = ih + head + TPAD; } }   /* splits never push a tile under its minimum: the section grows instead */
-    const cw = S.tree ? clampN(Math.round(iw * S.fx), T_CHAT_MIN, iw - TG - tMinW(S.tree, TM)) : iw, R = new Map(), gs = [];   /* cw: the main chat, always the left column */
-    const flip = !!S.flip && !!S.tree, cx = flip ? ix + iw - cw : ix;   /* S.flip (owner 2026-12-18: the main chat can be moved): the chat is the right column and the other tiles are left of it */
-    S.cwpx = cw; S.lay = { x: flip ? ix : ix + cw + TG, y: iy, w: iw - cw - TG, h: ih }; if (S.tree) tLay(S.tree, S.lay.x, iy, S.lay.w, ih, TM, R, gs); S.trects = R;
-    win.classList.add("insec"); box.x = cx; box.y = iy + T_CTAB; box.w = cw; box.h = ih - T_CTAB; place();
+    const ix = S.x + TPAD, iy = S.y + head, L = layTiles(S), R = L.R, gs = L.gs, cw = S.cwpx = L.cw, ih = L.h, cr0 = R.get("chat"); S.w = L.w + 2 * TPAD; S.h = L.h + head + TPAD;   /* cw: the left column */
+    win.classList.add("insec"); box.x = cr0.x; box.y = cr0.y + T_CTAB; box.w = cr0.w; box.h = cr0.h - T_CTAB; place();
     bs.forEach(k => { const r = R.get(k); k.el.classList.add("insec"); k.path.classList.add("insec-line"); k.pos = { x: r.x, y: r.y }; k.el.style.width = r.w + "px"; k.el.style.height = r.h + "px"; k.h = r.h; fitTab(k.el.querySelector(":scope > .bw-head > .ctab")); });
     const rel = { gh: [], nv: vs.length };
     if (tiles.length) { const r = R.get("panel"), h = pinH || r.h; S.hs.push(h);
@@ -4894,7 +4905,7 @@
       const cr = pf || !vs.length ? { out: new Map(), gs: [] } : cardRects(vs, { x: r.x + 8, y: r.y + T_CTAB + 8, w: r.w - 16, h: h - T_CTAB - 16 }); gs.push(...cr.gs);
       vs.forEach(v => { v.el.classList.toggle("pfold", pf); if (pf) return; const q = cr.out.get(v); v.slot = q; v.free = true; vwPut(v, q); v.el.classList.add("tiled", "insec"); v.line.classList.add("insec-line"); }); }
     S.splits = gs; rel.gh = gs.map(g => { const v = g.n.dir === "h", top = v && g.g === TG ? T_CTAB : 0; return { x: g.x - S.x, y: g.y + top - S.y, w: g.w, h: g.h - top, v }; });   /* one gutter per split: drag it to change the share */
-    if (S.tree) rel.gv = { x: (flip ? cx - TG : ix + cw) - S.x, y: iy + T_CTAB - S.y, w: TG, h: ih - T_CTAB };   /* the gutter between the main chat and the rest */
+    if (S.tree) rel.gv = { x: ix + cw - S.x, y: iy + T_CTAB - S.y, w: TG, h: ih - T_CTAB };   /* the gutter between the left column and the rest */
     fitTab(win.querySelector(":scope > .cwin-head > .ctab"));
     S.rel = rel; sectChrome(); posBranches(); vwLink(); needRelax = true; C.fitSection();   /* frame and outline in the same tick as the tiles */
   };
@@ -4902,10 +4913,10 @@
   /* Undo (u) and redo (Ctrl+R) for what the section adds: folds, minimise, gutter and edge drags, card drags, section moves, renames. Each step is two closures on the shared UNDO stack. */
   const undoStep = (title, back, again) => UNDO.push(title, () => { if (!chatsHere().includes(C) || !C.sect) return false; return back(); }, () => { if (!chatsHere().includes(C) || !C.sect) return false; return again(); });
   const layoutSnap = () => { const S = C.sect; S.saved = S.savedV = null;   /* the user is arranging by hand now: a layout still waiting from the last reload no longer applies */
-    return { w: S.w, h: S.sfold ? S.h0 || S.h : S.h, fx: S.fx, tree: tCopy(S.tree), vtree: tCopy(S.vtree), sig: tSigOf(S.tree) + "|" + tSigOf(S.vtree) }; };
-  const layoutPut = L => { const S = C.sect; if (S.sfold) return false; glideTo(() => { S.w = L.w; S.h = L.h; S.fx = L.fx; S.cwpx = Math.round((L.w - 2 * TPAD) * L.fx); S.tree = tCopy(L.tree); S.vtree = tCopy(L.vtree); tileNow(); });   /* tileNow drops tiles that are gone and adds new ones */ needRelax = true; sectSave(); };
+    return { w: S.w, h: S.sfold ? S.h0 || S.h : S.h, fx: S.fx, col: tCopy(S.col), tree: tCopy(S.tree), vtree: tCopy(S.vtree), sig: tSigOf(S.col) + "|" + tSigOf(S.tree) + "|" + tSigOf(S.vtree) }; };
+  const layoutPut = L => { const S = C.sect; if (S.sfold) return false; glideTo(() => { S.w = L.w; S.h = L.h; S.fx = L.fx; S.cwpx = Math.round((L.w - 2 * TPAD) * L.fx); S.col = tCopy(L.col); S.tree = tCopy(L.tree); S.vtree = tCopy(L.vtree); tileNow(); });   /* tileNow drops tiles that are gone and adds new ones */ needRelax = true; sectSave(); };
   const layoutSame = (a, b) => a.w === b.w && a.h === b.h && a.fx === b.fx && a.sig === b.sig;
-  const layoutDefault = () => { const S = C.sect; S.flip = false; S.tree = S.vtree = null; S.mem = new Map(); S.cwpx = S.def.cw; S.w = S.def.cw + 2 * TPAD; S.fx = 1; S.h = S.def.h; tileNow(); };   /* every tile back in the row at its first size */
+  const layoutDefault = () => { const S = C.sect; S.col = TL("chat"); S.tree = S.vtree = null; S.mem = new Map(); S.cwpx = S.def.cw; S.w = S.def.cw + 2 * TPAD; S.fx = 1; S.h = S.def.h; tileNow(); };   /* every tile back in the row at its first size */
   const foldViews = (on, quiet) => { const S = C.sect; if (!S || !!S.vfold === on) return; if (win.classList.contains("min")) win.classList.remove("min"); glideTo(() => { S.vfold = on; tileNow(); }); sectSave(); if (!quiet) say(S.vfold ? "Views window folded to its tab: the dash unfolds it" : "Views window unfolded"); };
   vpanel.querySelector(".vpmin").addEventListener("click", () => { const S = C.sect; if (!S) return; const on = !S.vfold; foldViews(on); undoStep(on ? "fold the Views window" : "unfold the Views window", () => foldViews(!on, true), () => foldViews(on, true)); });
   /* The Views window's + (owner 2026-12-18): a small menu of View types; the new View tiles into the window. The menu lives on the canvas, above the cards. */
@@ -4931,7 +4942,7 @@
   const SKEY = "ux-clerse-sect", sectKey = () => ((document.querySelector(".clf") || {}).dataset?.ws || "filled") + ":" + chats.indexOf(C);
   const sectLoad = () => { try { return (JSON.parse(localStorage.getItem(SKEY)) || {})[sectKey()] || null; } catch (e) { return null; } };
   const sectSave = () => { const S = C.sect; if (!S || !S.keys || !S.keys.length) return;
-    try { const all = JSON.parse(localStorage.getItem(SKEY)) || {}; all[sectKey()] = { v: 2, w: S.w, h: S.sfold ? S.h0 || S.h : S.h, fx: S.fx, tree: tSave(S.tree, tId), vtree: tSave(S.vtree, tId), vfold: !!S.vfold, sfold: !!S.sfold, vname: S.vname || "", flip: !!S.flip }; localStorage.setItem(SKEY, JSON.stringify(all)); } catch (e) {} };
+    try { const all = JSON.parse(localStorage.getItem(SKEY)) || {}; all[sectKey()] = { v: 2, w: S.w, h: S.sfold ? S.h0 || S.h : S.h, fx: S.fx, col: tSave(S.col, tId), tree: tSave(S.tree, tId), vtree: tSave(S.vtree, tId), vfold: !!S.vfold, sfold: !!S.sfold, vname: S.vname || "" }; localStorage.setItem(SKEY, JSON.stringify(all)); } catch (e) {} };
   /* ---- Drag and drop for View cards. The card's header strip is the handle. Inside the Views window a brick bar shows where it will land and the
      cards glide to the new order; dropped outside the section it floats as a loose, unlinked View; a loose View dragged back over the Views window tiles again. ---- */
   const vmark = document.createElement("i"); vmark.className = "vmark"; vmark.hidden = true; cam.appendChild(vmark); adopt(vmark);   /* adopted: it goes when the chat goes */
@@ -5115,34 +5126,24 @@
     cands.forEach(([k, r]) => { if (!r.width || !r.height) return; const dx = Math.max(r.left - x, 0, x - r.right), dy = Math.max(r.top - y, 0, y - r.bottom), d = dx * dx + dy * dy; if (d >= bd) return; bd = d;
       const nx = clampN((x - r.left) / r.width, 0, 1), ny = clampN((y - r.top) / r.height, 0, 1), m = Math.min(nx, 1 - nx, ny, 1 - ny); best = { k, side: m === nx ? "l" : m === 1 - nx ? "r" : m === ny ? "t" : "b" }; });
     return best; };
-  cam.addEventListener("pointerdown", ev => {   /* a tiled branch does not float by its head (the old free-window drag): the head reorders it among the chat tiles. The chat stays first: it is the section's anchor */
-    /* 2026-12-16: the Views window's tab drags too, and any tile can land anywhere in the row (the chat is not dragged, but tiles can go in front of it).
+  cam.addEventListener("pointerdown", ev => {   /* a tiled branch does not float by its head (the old free-window drag): the head reorders it among the chat tiles. The main chat is not dragged: it is the section's anchor, top left */
+    /* 2026-12-16: the Views window's tab drags too, and any tile can land beside or under any other, and (2026-12-21) under the main chat.
        No bar: a see-through box shows the exact place and size the tile will take, as a tiling window manager previews a move. */
     if (!(ev.button === 0 && ev.target.closest && !ev.target.closest("button, input, .sx-in"))) return; const hb = ev.target.closest(".bwin.insec > .bw-head"), hp = !hb && vpanel.contains(ev.target) && ev.target.closest(".vptab");
-    if (!hb && !hp) return; const o = hb ? branches.find(b => b.el.contains(ev.target)) : "panel"; if (!o || !C.sect || !tFind(C.sect.tree, o)) return; if (hb) ev.stopPropagation();
-    if (tLeaves(C.sect.tree).length < 2) return; const h = hb || hp, x0 = ev.clientX, y0 = ev.clientY, el = hb ? o.el : vpanel, own = (hb ? el : vpanel).getBoundingClientRect(); let on = false, sim = null;
+    if (!hb && !hp) return; const o = hb ? branches.find(b => b.el.contains(ev.target)) : "panel"; if (!o || !C.sect || !(tFind(C.sect.tree, o) || tFind(C.sect.col, o))) return; if (hb) ev.stopPropagation();
+    const h = hb || hp, x0 = ev.clientX, y0 = ev.clientY, el = hb ? o.el : vpanel, own = (hb ? el : vpanel).getBoundingClientRect(); let on = false, sim = null;
     const elOf = k => k === "chat" ? win : k === "panel" ? vpanel : k.el;
-    const mv = e => { const dx = e.clientX - x0, dy = e.clientY - y0; if (!on && Math.hypot(dx, dy) < 6) return; if (!on) { on = true; glStop(); el.classList.add(hb ? "bdrag" : "pdrag"); if (!hb) { tblob.lastChild.textContent = vpanel.querySelector("span").textContent; document.body.appendChild(tblob); tblob.classList.add("show", "note"); } }
+    const mv = e => { const dx = e.clientX - x0, dy = e.clientY - y0; if (!on && Math.hypot(dx, dy) < 6) return; if (!on) { on = true; glStop(); el.classList.add(hb ? "bdrag" : "pdrag"); play.classList.add("tdrag"); getSelection().removeAllRanges(); if (!hb) { tblob.lastChild.textContent = vpanel.querySelector("span").textContent; document.body.appendChild(tblob); tblob.classList.add("show", "note"); } }
       if (hb) el.style.transform = `translate(${dx / zoom}px, ${dy / zoom}px)`; else { tblob.style.left = e.clientX + 12 + "px"; tblob.style.top = e.clientY + 12 + "px"; }
-      const S = C.sect, L = S.lay, hit = dropSide(["chat", ...tLeaves(S.tree).map(l => l.k)].filter(k => k !== o).map(k => [k, elOf(k).getBoundingClientRect()]), e.clientX, e.clientY, own);
-      sim = hit ? tMove(S.tree, o, hit.k, hit.k === "chat" ? "r" : hit.side) : null; if (sim && tSigOf(sim) === tSigOf(S.tree)) sim = null;
-      if (!sim) { bmark.style.display = "none"; return; } const out = new Map(); tLay(sim, L.x, L.y, Math.max(L.w, tMinW(sim, TM)), Math.max(L.h, tMinH(sim, TM)), TM, out, []); const r = out.get(o);   /* as tileNow will lay it out: the section grows when the tiles' minimums need more room */
+      const S = C.sect, sig = t => tSigOf(t.col) + "|" + tSigOf(t.tree), hit = dropSide([...tLeaves(S.col), ...tLeaves(S.tree)].map(l => l.k).filter(k => k !== o).map(k => [k, elOf(k).getBoundingClientRect()]), e.clientX, e.clientY, own);
+      sim = hit ? tPlace(S, o, hit.k, hit.side) : null; if (sim && sig(sim) === sig(S)) sim = null;
+      if (!sim) { bmark.style.display = "none"; return; } const r = { ...layTiles(sim).R.get(o) }; if (o === "panel" && S.pinH) r.h = S.pinH;   /* a folded Views window is only its strip */
       Object.assign(bmark.style, { display: "block", left: r.x + "px", width: r.w + "px", top: r.y + "px", height: r.h + "px" }); };
     const up = () => { removeEventListener("pointermove", mv, true); removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true); bmark.style.display = "none"; tblob.classList.remove("show"); tblob.remove(); if (!on) return;
-      el.classList.remove("bdrag", "pdrag"); if (hb) { el.classList.add("bdrop"); el.style.transform = ""; setTimeout(() => el.classList.remove("bdrop"), 300); }
-      if (!sim) return; const L0 = layoutSnap(), t = sim; glideTo(() => { C.sect.tree = t; tileNow(); }); needRelax = true; sectSave(); const L1 = layoutSnap();
+      el.classList.remove("bdrag", "pdrag"); play.classList.remove("tdrag"); if (hb) { el.classList.add("bdrop"); el.style.transform = ""; setTimeout(() => el.classList.remove("bdrop"), 300); }
+      if (!sim) return; const L0 = layoutSnap(), t = sim; glideTo(() => { Object.assign(C.sect, t); tileNow(); }); needRelax = true; sectSave(); const L1 = layoutSnap();
       undoStep("move a tile", () => layoutPut(L0), () => layoutPut(L1)); say(`${hb ? brLabel(o) : "Views window"} moved (u undoes)`); };
     addEventListener("pointermove", mv, true); addEventListener("pointerup", up, true); addEventListener("pointercancel", up, true);   /* on the window, with no pointer capture: a capture would send the double-click that renames a tab to the head instead of the tab */
-  }, true);
-  cam.addEventListener("pointerdown", ev => {   /* owner 2026-12-18: the main chat can be moved. Drag its Chat tab to the other end of the row: it becomes the right (or left) column; it never leaves its section. The see-through box shows where it lands. ponytail: left or right end only, not between or under other tiles (the chat is not a leaf of the split tree) */
-    if (ev.button !== 0 || !ev.target.closest || !win.contains(ev.target) || !win.classList.contains("insec") || ev.target.closest("button, input, .sx-in")) return; if (!ev.target.closest(".cwin-head .ctab")) return;
-    const S = C.sect; if (!S || !S.tree || S.sfold) return; const x0 = ev.clientX, y0 = ev.clientY, f0 = !!S.flip; let on = false, want = f0;
-    const mv = e => { if (!on && Math.hypot(e.clientX - x0, e.clientY - y0) < 6) return; if (!on) { on = true; glStop(); win.classList.add("cmove"); }
-      const r = sec.getBoundingClientRect(); want = e.clientX > r.left + r.width / 2; if (want === f0 || !inRect(r, e.clientX, e.clientY)) { want = f0; bmark.style.display = "none"; return; }
-      const iw = S.w - 2 * TPAD; Object.assign(bmark.style, { display: "block", left: (want ? S.x + TPAD + iw - S.cwpx : S.x + TPAD) + "px", width: S.cwpx + "px", top: S.y + S.head + "px", height: S.h - S.head - TPAD + "px" }); };
-    const up = () => { removeEventListener("pointermove", mv, true); removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true); bmark.style.display = "none"; win.classList.remove("cmove"); if (!on || want === f0) return;
-      const set = f => { if (!C.sect) return false; glideTo(() => { C.sect.flip = f; tileNow(); }); needRelax = true; sectSave(); }; set(want); undoStep("move the chat", () => set(f0), () => set(want)); say(`chat moved to the ${want ? "right" : "left"} of its section (u undoes)`); };
-    addEventListener("pointermove", mv, true); addEventListener("pointerup", up, true); addEventListener("pointercancel", up, true);
   }, true);
   { const tab = sec.firstChild;   /* the section's tab is its handle: drag it to move the section with everything in it */
     tab.addEventListener("pointerdown", ev => { if (ev.button !== 0 || !C.sect) return; ev.preventDefault(); ev.stopPropagation(); tab.setPointerCapture(ev.pointerId); sec.classList.add("moving");
@@ -5152,7 +5153,7 @@
       const up = () => { sec.classList.remove("moving"); tab.removeEventListener("pointermove", mv); tab.removeEventListener("pointerup", up); tab.removeEventListener("pointercancel", up); if (tx || ty) { mover = { c: C, g: dirOf(tx, ty) }; needRelax = true;
         const dx = tx, dy = ty; UNDO.pushL("move section", () => { if (!chatsHere().includes(C)) return false; C.shift(-dx, -dy); C.fitSection(); }, () => { if (!chatsHere().includes(C)) return false; C.shift(dx, dy); C.fitSection(); }, cs0, C); } };   /* like a chat move: the chats it pushed go back too */
       tab.addEventListener("pointermove", mv); tab.addEventListener("pointerup", up); tab.addEventListener("pointercancel", up); }); }
-  const tMin = () => { const S = C.sect, T = S && S.tree; return { w: T_CHAT_MIN + (T ? TG + tMinW(T, TM) : 0) + 2 * TPAD, h: Math.max(250, T ? tMinH(T, TM) : 0) + (S ? S.head : THEAD) + TPAD }; };
+  const tMin = () => { const S = C.sect, T = S && S.tree; return { w: (S ? tMinW(S.col, TM) : T_CHAT_MIN) + (T ? TG + tMinW(T, TM) : 0) + 2 * TPAD, h: Math.max(250, S && !S.col.k ? tMinH(S.col, TM) : 0, T ? tMinH(T, TM) : 0) + (S ? S.head : THEAD) + TPAD }; };
   const gdrag = (ev, onMove) => {
     if (ev.button !== 0 || !C.sect) return; ev.preventDefault(); ev.stopPropagation();
     const g = ev.currentTarget || ev.target, x0 = ev.clientX, y0 = ev.clientY; g.setPointerCapture(ev.pointerId); g.classList.add("on");
@@ -5163,8 +5164,8 @@
   };
   edges.forEach(h => h.addEventListener("pointerdown", ev => { const S = C.sect; if (!S) return; const k = h.className.replace("shd ", ""), w0 = S.w, h0 = S.h;
     gdrag(ev, (dx, dy) => { const m = tMin(); if (k.includes("e")) S.w = Math.max(m.w, Math.round(w0 + dx)); if (k.includes("s")) S.h = Math.max(m.h, Math.round(h0 + dy)); C.tileSection(); }); }));
-  gutV.addEventListener("pointerdown", ev => { const S = C.sect; if (!S || !S.tree) return; const iw = S.w - 2 * TPAD, cw0 = S.cwpx;
-    gdrag(ev, dx => { S.fx = clampN((cw0 + (S.flip ? -dx : dx)) / iw, T_CHAT_MIN / iw, Math.max(T_CHAT_MIN, iw - TG - tMinW(S.tree, TM)) / iw); C.tileSection(); }); });
+  gutV.addEventListener("pointerdown", ev => { const S = C.sect; if (!S || !S.tree) return; const iw = S.w - 2 * TPAD, cw0 = S.cwpx, mc = tMinW(S.col, TM);
+    gdrag(ev, dx => { S.fx = clampN((cw0 + dx) / iw, mc / iw, Math.max(mc, iw - TG - tMinW(S.tree, TM)) / iw); C.tileSection(); }); });
   sec.addEventListener("pointerdown", ev => { const g = ev.target.closest && ev.target.closest(".sgut.st"); if (!g || !C.sect) return; const sp = C.sect.splits[+g.dataset.i]; if (!sp) return;   /* a split's gutter: drag = that split's share */
     const n = sp.n, hz = n.dir === "h", a0 = hz ? n.a.w : n.a.h, tot = (hz ? n.w : n.h) - sp.g, ma = hz ? tMinW(n.a, sp.M) : tMinH(n.a, sp.M), mb = hz ? tMinW(n.b, sp.M) : tMinH(n.b, sp.M);
     gdrag(ev, (dx, dy) => { n.r = clampN(a0 + (hz ? dx : dy), ma, Math.max(ma, tot - mb)) / tot; C.tileSection(); }); });
@@ -6024,8 +6025,9 @@
   .play .rzone[data-side="r"], .play .radial[data-side="r"], .play .bhandle { display: none !important; }
   .play .bwin.insec > .bw-head { cursor: grab; } .play .bwin.insec.bdrag { z-index: 30; opacity: .92; cursor: grabbing; } .play .bwin.insec.bdrop { transition: transform .26s cubic-bezier(.2,.8,.2,1); }
   .play .bmark { position: absolute; display: none; z-index: 60; box-sizing: border-box; border-radius: 12px; background: rgba(224, 112, 90, .16); border: 2px solid rgba(224, 112, 90, .8); pointer-events: none; transition: left .12s ease, top .12s ease, width .12s ease, height .12s ease; }   /* the landing preview: the exact place and size the dragged tile will take */
+  .play.tdrag, .play.tdrag * { user-select: none !important; }   /* dragging a tile over text does not select it */
   .play .vpanel.pdrag { opacity: .5; } .play .vpanel .vptab { cursor: grab; }
-  .play #win.insec .cwin-head .ctab { cursor: grab; } .play .cwin.cmove { opacity: .55; }   /* the main chat moves by its tab; dimmed while its landing box shows */
+  .play #win.insec .cwin-head .ctab { cursor: default; }   /* the main chat stays at the top left: its tab does not drag */
   /* batch 2: the version switcher sits left of your message (placed by attPos) */
   .play .cwin .cwin-msgs > .batt { position: absolute; z-index: 2; margin: 0; align-self: auto; white-space: nowrap; }
   .play .cwin .cwin-msgs > .bubble.hasatt { max-width: calc(100% - 118px); }
