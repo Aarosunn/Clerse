@@ -8,27 +8,9 @@ const SECTIONS = [["before", "Before v0.1.0"], ["hand", "App: test by hand"], ["
 
 const ITEMS = [
   /* ---------- Before v0.1.0 ---------- */
-  { id: "menu-launch", sec: "before", scope: "App", title: "Claude not found from the app menu",
-    q: "Clerse is opened from the app menu and cannot find Claude. What should it do?",
-    say: "Claude usually sits in a folder inside your home (~/.local/bin). App menus often do not look there. I started Clerse with Claude out of reach: the picture shows all a new user gets. I could not try a real app menu.",
-    why: "a new user's very first message can fail, with no hint how to fix it.",
-    img: ["no-claude.webp", "A chat with one message and a red Failed line: Could not start claude, No such file or directory"],
-    opts: [["look", "Look in the usual folders too, then explain", "It just works for most people. If Claude is really missing, the message says how to install it."],
-      ["explain", "Only explain", "The first message still fails, but the text says what to do."],
-      ["leave", "Leave it", "Starting from a terminal is the safe way."]], rec: "look",
-    details: "crates/clerse-daemon/src/main.rs:15, dev/packaging/clerse.desktop" },
-  { id: "readme", sec: "before", scope: "App", title: "README and its pictures",
-    q: "Redo the README and all its pictures before the v0.1.0 tag?",
-    say: "You asked for a full redo before any major release. The six pictures are from 4 December, before the redesign. The app menu entry also still says “Keyboard-driven”, which is postponed.",
-    why: "it is the first thing people see, and it shows an app that no longer exists.",
-    img: ["readme-old.webp", "The README's screenshot of the old design, with the removed Section and Tidy buttons and Parked column"],
-    opts: [["before", "Yes, all of it before the tag", "The tag waits until text and pictures are new."],
-      ["shot", "Only the big screenshot now", "Faster. The five clips stay old until the next release."],
-      ["after", "After the tag", "v0.1.0 goes out with the old pictures."]], rec: "before",
-    details: "README.md, docs/media/, dev/packaging/clerse.desktop, docs/plans/next.md" },
-  { id: "real-task", sec: "before", scope: "App", title: "One real task on your screen",
+  { id: "real-task", sec: "later", scope: "App", title: "One real task on your screen",
     q: "Does one small real task go well from start to end?",
-    say: "The automatic walk-through passes, but on an invisible screen with a practice Claude.",
+    say: "Deferred (2026-12-21): you want architectural changes first, then testing. The automatic walk-through passes, but on an invisible screen with a practice Claude.",
     why: "last time, your first ten minutes found problems that all the automatic tests had missed.",
     steps: ["Click New and pick a small project.", { t: "Ask for a small change to one file.", quota: 1 }, "Allow the change on the card, then click the line about the edit to see it.",
       { t: "Point at your message, click the branch button, ask for another way.", quota: 1 }, "Watch the text arrive while you drag a window."],
@@ -217,6 +199,8 @@ const ITEMS = [
 ];
 
 const CHECKED = [
+  { id: "c-menu-launch", scope: "App", title: "Claude not found from the app menu", say: "You decided (2026-12-21): look in the usual folders too, then explain how to install. It is a file-exists check only; nothing runs. Not built yet, planned in docs/plans/next.md." },
+  { id: "c-readme", scope: "App", title: "README and its pictures", say: "You decided (2026-12-21): redo all of it before the v0.1.0 tag, but not now. The desktop entry's “Keyboard-driven” gets fixed in the same pass." },
   { id: "c-walk", scope: "App", title: "The whole app, end to end", say: "The automatic walk-through passes on an invisible screen with a practice Claude: send, approve, branch, Views, side question, plan, /clear, retry, restart." },
   { id: "c-agents", scope: "App", title: "The subagent strip opens and closes", say: "Tested with one finished agent: it shows the step, the model and the last tool calls. Real running agents are in “test by hand”." },
   { id: "c-drag", scope: "App", title: "Drags land in the right place", say: "Moving a group, a branch, the main chat, a View card out and back, and the Views window all work, and undo brings each one back." },
