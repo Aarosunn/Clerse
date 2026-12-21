@@ -30,6 +30,7 @@ Open items:
   agent (smaller diff now)? Spec §9 says with the second driver.
 - Idle `claude -p` processes: the owner chose 1 hour unused and a 4 GB budget (2026-12-05, held); the code has 10 minutes
   and at most 3 (`crates/clerse-daemon/src/execution/pool.rs:27`). The cache after a fork: unchecked.
+- Idea, untested (owner, 2026-12-21): keep one bare `claude -p` per model and effort (system prompt, tools, CLAUDE.md, nothing else) and fork each new agent or branch from it with `--resume --fork-session`, so it starts on a cache read (0.1x) instead of writing about 25k tokens (1.25x). It needs an identical start of prompt (same model, effort, tools list, folder; ADR 0010) and a live cache: 5 minutes by default, refreshed on each use, or the 1-hour option at 2x write cost. Test (real tier, Haiku, ledger row): fork twice from one base, compare `cache_read` and `cache_creation` on the second. Also answers "the cache after a fork: unchecked" below.
 - `/compact` is pass-through. No fixture has a `compact_boundary`; record one first (real run, ledger row).
 - The cache cue ("Next message re-reads the chat") shows after a model or effort pick. Does an effort change really
   lose the cache? Untested.
