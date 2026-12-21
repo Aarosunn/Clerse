@@ -12,6 +12,7 @@ A canvas control plane for Claude Code: a local Rust daemon owns a branchable co
 - Drive the CLI, do not reimplement it.
 - Boring IPC: a Unix socket, newline-delimited JSON; no gRPC, protobuf or broker.
 - The UI is a replaceable client: the daemon has no UI dependency; the UI reaches it only through the socket.
+- Everything should be doable from the keyboard in the end; that work is deferred, so for now features only need to work with the mouse, and key gaps are not bugs (owner, 2026-12-20).
 - Deferred is not forgotten: each idea in §9 keeps a seam.
 
 ## 4. Key decisions
