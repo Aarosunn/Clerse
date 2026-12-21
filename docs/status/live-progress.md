@@ -27,4 +27,4 @@ https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G. Only the main chat publishes 
 15. **One agents window per chat, agents as tabs** (owner, 2026-12-21; replaces a window per agent). Agents of the same chat share one
     window and switch by the header tabs; another chat or branch has its own agents window. Brief for 14 and 15: `.runs/briefs/UX8.md`.
 
-The owner said go on 2026-12-21: 9 and 13 are being built in that order, then 14 and 15 (10 and 8 are done). 12 is deferred: start it only when the owner asks.
+The owner said go on 2026-12-21: 9 and 13 are being built in that order, then 15; 14 is built beside them in its own worktree (`.runs/briefs/FIT.md`) (10 and 8 are done). 12 is deferred: start it only when the owner asks.
