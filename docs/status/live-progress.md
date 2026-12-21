@@ -13,3 +13,7 @@ https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G. Only the main chat publishes 
    texts (`BR_REPLIES`, line ~3057, used at ~3164) as a plain paragraph, so it has none of the main chat's reply rows (tool cards,
    thinking, Views, plan, questions). The owner wants a branch to behave and look the same as a chat: same reply engine and rows,
    no shortcuts or differences. Check `demo.js` and the same code in v0.
+2. **Section name editing overflows its header.** Renaming a section: the edit field extends outside the section's file header and
+   feels wrong. Keep the edit inside the header. Owner's report, not yet looked at; check `ux` and v0.
+3. **Rename a chat window.** The owner cannot rename a chat window in the artifact. Not yet looked at: find out whether it is
+   missing or broken, and make it rename like the section and branch names do.
