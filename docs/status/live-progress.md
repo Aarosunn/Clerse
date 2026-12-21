@@ -11,3 +11,15 @@ https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G. Only the main chat publishes 
 ## Queued batch (sent to the Clerse chat 2026-12-21; remove an item when it is done)
 7. **Subagents design, what is left** (the design itself is in `ux` since 2026-12-21): the message box to an agent, once it is
    known how a message reaches a running agent; and the port to the app, a later batch.
+18. **The section stretches** (owner's review, 2026-12-21): opening a card, a Views window or bringing one back must not widen the
+    section when there is room; dragging the right edge or a gutter changes only the windows that touch it. With claude2 (UX10).
+
+## Owner's review of `ux` and the Feature map (remove a line when the owner has checked it)
+- Several Views windows with cards from any chat: again after item 18
+- Views open only when you click
+- Replying on a branch goes back to that branch
+- Agents of one chat in one window, with tabs
+- Clicking a Waiting entry selects the right chat
+- Feature map: the new layout and pictures
+- Feature map: 12 demos of existing features
+- Feature map: six planned demos (Neovim, dev servers, Codex/Gemini, agents helping each other, search all chats, story mode)
