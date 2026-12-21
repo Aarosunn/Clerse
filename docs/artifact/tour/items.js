@@ -108,13 +108,6 @@ const ITEMS = [
     details: "crates/clerse-ui/src/chat/slash.rs:224" },
 
   /* ---------- Artifact: your call ---------- */
-  { id: "demo-canvas", sec: "art", scope: "Artifact", title: "The demo canvas",
-    q: "Is the demo canvas what you wanted?",
-    say: "New today: the first row under Recent is “demo”, a small canvas with one chat, one branch and four Views. The Demo and Before buttons are gone.",
-    show: ["Open the Hub", "ux", {}],
-    steps: ["Click “Open the Hub” above, then the “demo” row.", "Look around, then go back to the Hub with the logo.", "Switch between Blank and Prefilled in the bottom bar."],
-    expect: "The demo stays small and the same. Blank has no demo row.",
-    details: "docs/artifact/versions/ux/demo.js, commit 1c1f1c37" },
   { id: "logo", sec: "art", scope: "Artifact", title: "The logo that was blank",
     q: "Do you see the logo beside the word “clerse”?",
     say: "It was blank for you once. In a clean browser it now shows in all three colours, with no errors, so only your browser can tell.",
@@ -187,6 +180,7 @@ const ITEMS = [
 ];
 
 const CHECKED = [
+  { id: "c-demo-canvas", scope: "Artifact", title: "The demo canvas", say: "You decided (2026-12-21): it is what you wanted. The first row under Recent is “demo”; the Demo and Before buttons are gone." },
   { id: "c-agents-design", scope: "Artifact", title: "The new subagents design", say: "You decided (2026-12-21): it looks good, as drawn. It goes in the next port batch (artifact first, then the app). The message box to an agent still needs its own research: how a message reaches a running agent is not decided." },
   { id: "c-agents-open", scope: "Artifact", title: "Where an agent opens", say: "You decided (2026-12-21): its own window beside the chat, as drawn." },
   { id: "c-menu-launch", scope: "App", title: "Claude not found from the app menu", say: "You decided (2026-12-21): look in the usual folders too, then explain how to install. It is a file-exists check only; nothing runs. Not built yet, planned in docs/plans/next.md." },
