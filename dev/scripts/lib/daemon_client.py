@@ -8,6 +8,7 @@ Import with the lib dir on sys.path.
 
 from __future__ import annotations
 
+import json
 import os
 import select
 import shutil

@@ -20,7 +20,7 @@ say() { echo "$(date '+%F %T') $*" >> "$dir/watchdog.log"; }
 cd "$root" || exit 1
 if [ ! -f "$state" ]; then
   say "no state file: a run creates $state at its start; not resuming"
-  echo "run-watchdog: no state file $state (a run creates it at its start); not resuming" >&2
+  echo "watchdog: no state file $state (a run creates it at its start); not resuming" >&2
   exit 0
 fi
 grep -q '^status: DONE' "$state" 2>/dev/null && exit 0
