@@ -1,6 +1,5 @@
-//! Full screen (C12; artifact `#win-max`, index.html 2309-2322, CSS 413-420; V010-SPEC "Full
-//! screen (was Expand)"): a chat's arrows control fills the canvas with it at 80% zoom, and the
-//! arrows again put it back exactly.
+//! Full screen (C12; artifact `#win-max`, index.html 2309-2322, CSS 413-420): a chat's arrows
+//! control fills the canvas with it at 80% zoom, and the arrows again put it back exactly.
 //!
 //! Expanding remembers the camera ([`Expand::camera`]) and draws the chat at its full-screen rect
 //! ([`full_screen`]: the canvas between the top crumb and the bottom bar, 8 px sides, in canvas

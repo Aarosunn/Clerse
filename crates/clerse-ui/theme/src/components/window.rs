@@ -273,7 +273,7 @@ pub struct WindowFrame {
     on_close: Option<(Icon, ClickHandler)>,
     /// A chat's permission-mode pill before the glyphs, and what its click does.
     mode_pill: Option<(ModePill, RingHandler)>,
-    /// A View's chain (V010 §4): lit when linked; click toggles, hover previews.
+    /// A View's chain: lit when linked; click toggles, hover previews.
     chain: Option<bool>,
     on_tab: Option<ClickHandler>,
     on_head_down: Option<DownHandler>,
@@ -367,7 +367,7 @@ impl WindowFrame {
         self.tiled_view = on;
         self
     }
-    /// The View look (V010 §4): grey header tab, strip-grey frame fill, code-dark content.
+    /// The View look: grey header tab, strip-grey frame fill, code-dark content.
     pub fn viewer(mut self) -> Self {
         self.viewer = true;
         self

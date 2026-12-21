@@ -1,4 +1,4 @@
-//! The workbench arrangement (V010-SPEC 2, 6): every chat is a section (`canvas::section`) and
+//! The workbench arrangement: every chat is a section (`canvas::section`) and
 //! the ones nobody placed stand in a column, oldest at the top, so a section that grows pushes the
 //! later ones down. The Parked column stays on the left, pinned files on the right. A chat that is
 //! parked has no section: its branches stand free, each at its parent's bottom-right corner

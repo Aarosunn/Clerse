@@ -440,7 +440,7 @@ pub fn add_project(
     Ok(known)
 }
 
-/// A message sent in an archived workspace brings it back to the top of Recent (hub-spec 7):
+/// A message sent in an archived workspace brings it back to the top of Recent:
 /// see [`restore`]. An active workspace is left alone (no event).
 pub fn restore_on_send(app: &Arc<App>, project: &Project) -> Result<(), RpcError> {
     if project.state == ItemState::Archived {

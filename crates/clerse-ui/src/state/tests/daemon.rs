@@ -229,7 +229,7 @@ fn permissions_from_other_projects_are_queued() {
     let mut req = permission("r1", "Bash", json!({}));
     req.project_id = 7;
     m.apply(Event::ControlRequest(req));
-    // Queued for the inbox badge, but it does not take the keys here (SPEC §7.7).
+    // Queued for the inbox badge, but it does not take the keys here.
     assert_eq!(m.permissions.len(), 1);
     assert_eq!(m.mode, Mode::Normal);
     assert_eq!(m.front_request(), None);

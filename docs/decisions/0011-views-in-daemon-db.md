@@ -1,5 +1,5 @@
 # ADR 0011 — Views are stored in the daemon's database
-Date: 2026-11-30 · Status: accepted for `v0.1` (owner reviews the branch) · Spec: `docs/spec/V010-SPEC.md` section 4, backend item 6
+Date: 2026-11-30 · Status: accepted for `v0.1` (owner reviews the branch) · Spec: `docs/spec/SPEC.md` §7 (Views), backend item 6
 
 v0.1.0 has one window type, the View: a floating window with tabs (diff, file, output, note, image, progress). The
 collection panel lists every View of a chat with its state, and Read mode places them next to the turn they belong to (Read mode cut 2026-12-07).

@@ -172,7 +172,7 @@ pub struct Win {
     /// The selected View (the one clicked last): its tab is drawn a step lighter. The chat
     /// selection (`Scene::selected`) is separate; brick marks only the selected chat.
     pub picked: bool,
-    /// A View linked to a chat or branch: its chain is lit (V010 §4).
+    /// A View linked to a chat or branch: its chain is lit.
     pub linked: bool,
     /// Content scale of this window relative to the canvas (1.0 normal; small side windows are drawn reduced).
     pub scale: f32,
@@ -219,7 +219,7 @@ impl Win {
     }
 }
 
-/// What a chat's description row says (artifact `.cdesc`, V010 tour decisions: only the owner
+/// What a chat's description row says (artifact `.cdesc`, only the owner
 /// writes it, unless the owner asks Claude to).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct About {
@@ -379,7 +379,7 @@ pub enum Body {
         /// "−4", drawn red.
         removed: Option<String>,
     },
-    /// A View's progress tab (V010 §4, §10): Claude's plan (the daemon's, at the chat's tip)
+    /// A View's progress tab: Claude's plan (the daemon's, at the chat's tip)
     /// and the user's own items (stored as the tab's text).
     Progress {
         plan: Vec<PlanStep>,
@@ -782,7 +782,7 @@ pub enum LinkKind {
     Attachment,
     /// Thin orange: a thread split off a message.
     Branch,
-    /// A View linked to a chat or branch (V010 §4): solid; its tabs go with the next message
+    /// A View linked to a chat or branch: solid; its tabs go with the next message
     /// there. An unlinked View's line to where it was made is `Attachment`, drawn dotted.
     ViewLinked,
 }

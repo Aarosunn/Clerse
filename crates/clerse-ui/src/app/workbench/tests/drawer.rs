@@ -172,7 +172,7 @@ fn add_progress(t: &mut Workbench, cx: &mut gpui::Context<Workbench>) {
     cx.notify();
 }
 
-/// V010 §4: a chat's progress card (its drawer row went in C2a; C25u reaches it from the chat)
+/// A chat's progress card (its drawer row went in C2a; C25u reaches it from the chat)
 /// makes the chat's one progress card; its own items tick by click.
 #[gpui::test]
 fn the_progress_card_is_made_for_the_chat_and_its_items_tick_by_click(cx: &mut TestAppContext) {

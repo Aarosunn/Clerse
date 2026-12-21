@@ -1,4 +1,4 @@
-//! Dragging list rows onto a sidebar collection (hub-spec 5, menu.js 1186-1211).
+//! Dragging list rows onto a sidebar collection (menu.js 1186-1211).
 //!
 //! The view starts a drag from a row ([`Click::DragStart`]) and reports its drop on a collection
 //! row ([`Click::Drop`]); between them the model holds the dragged canvases by id, so a re-sort

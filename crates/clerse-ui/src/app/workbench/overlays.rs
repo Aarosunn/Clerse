@@ -235,7 +235,7 @@ impl Workbench {
         frame.into_any_element()
     }
 
-    /// The menu (SPEC §7.3 `tab`), drawn over the canvas, which stays as it was. The scene is
+    /// The menu (`tab`), drawn over the canvas, which stays as it was. The scene is
     /// rebuilt from the model on every frame the workbench renders (keys, events, the ticker's
     /// countdown); `set_scene` only notifies when it changed.
     pub(crate) fn menu(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

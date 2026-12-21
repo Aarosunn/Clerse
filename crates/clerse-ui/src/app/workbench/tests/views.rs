@@ -341,7 +341,7 @@ fn the_views_list_and_the_btw_history_take_turns_and_a_closed_list_fades_out(
     assert!(!wb.read_with(cx, |t, _| t.views.is_drawn()));
 }
 
-/// V010 §4: `a` opens the Views panel left of the chat; it lists closed Views too and a
+/// `a` opens the Views panel left of the chat; it lists closed Views too and a
 /// row's click opens one again (undoable); its x closes the panel.
 #[gpui::test]
 fn the_views_panel_lists_a_closed_view_and_a_click_opens_it(cx: &mut TestAppContext) {

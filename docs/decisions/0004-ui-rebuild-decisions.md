@@ -2,16 +2,16 @@
 Date: 2026-11-27 · Status: accepted (B1 pending owner review)
 
 ## Context
-The UI was rebuilt from `design/HANDOFF.md` (removed 2026-12-08, in git history; its rules now sit in the `clerse-theme` crate doc) and its mockups, which replace SPEC §7.2 and §7.5 visually. Behaviour still comes from the SPEC and the daemon as built. The sources left some things open, and one daemon change was needed for safety. The mapping from UI to protocol is SPEC §7.7; the keys are SPEC §7.3; the canvas choice is ADR 0002.
+The UI was rebuilt from `design/HANDOFF.md` (removed 2026-12-08, in git history; its rules now sit in the `clerse-theme` crate doc) and its mockups, which replace the old SPEC §7.2 and §7.5 visually (`git show 338b7a0f:docs/spec/SPEC.md`). Behaviour still comes from the SPEC and the daemon as built. The sources left some things open, and one daemon change was needed for safety. The mapping from UI to protocol is SPEC §7.7; the keys are SPEC §7.3; the canvas choice is ADR 0002.
 
 ## Decisions
 - D1. Headless screenshots use sway's headless backend + grim instead of Xvfb + `import` (Xvfb is not installed; installing needs root). Same output: 1600×1000 PNG.
 - D2. `PROGRESS.md` lives in `docs/` beside the v0 files (repo convention in CLAUDE.md).
 - D3. Mockup zoom labels ("72%", "100%") are sample data: fixtures draw at camera scale 1.0 and show the label from the scene. Real data shows the real camera zoom, where 100% is the mockups' natural size.
 - D4. The replay player is a fake daemon on a socket, not an in-process shortcut, so the UI still reaches data only through the protocol (CLAUDE.md guardrail).
-- D5. j/k keep SPEC semantics (nodes), so a message cursor exists inside the selected window. It is drawn as a lighter grey marker, never orange (accent rule).
-- D6. Fork heads are persisted with `settings.set` (scope `project:<id>`, key `ui.fork_heads`), because thread windows cannot be derived correctly without them (SPEC §7.7). Other UI-only state (parked windows, open attachments, minimap hidden) stays in memory.
-- D7. Keys the sources leave open: `o` attachment, `tab` menu, `r` / `c` Reader / Canvas on the canvas too (cut 2026-12-07: Read mode removed, V010-SPEC §8).
+- D5. j/k keep the old SPEC's semantics (nodes), so a message cursor exists inside the selected window. It is drawn as a lighter grey marker, never orange (accent rule).
+- D6. Fork heads are persisted with `settings.set` (scope `project:<id>`, key `ui.fork_heads`), because thread windows cannot be derived correctly without them (old SPEC §7.7). Other UI-only state (parked windows, open attachments, minimap hidden) stays in memory.
+- D7. Keys the sources leave open: `o` attachment, `tab` menu, `r` / `c` Reader / Canvas on the canvas too (cut 2026-12-07: Read mode removed).
 - D8. "Deny and tell Claude why" is `deny` + `message` (not `defer`), on `N`, in the inbox detail only.
 - D9. The model picker edits `global/model` as text and is labelled as global.
 
@@ -30,7 +30,7 @@ The UI was rebuilt from `design/HANDOFF.md` (removed 2026-12-08, in git history;
 Inside `clerse-ui`, three layers, one direction of dependency (views → scene → model):
 
 1. **model** (`state.rs`): pure. `Model::key`, `Model::apply(event)` and `Model::on_response` return `Vec<Call>`.
-   No gpui. It owns the SPEC keymap, the permission queue, the reconnect logic and which view is shown.
+   No gpui. It owns the keymap, the permission queue, the reconnect logic and which view is shown.
 2. **scene** (`scene.rs`, `derive.rs`, `layout.rs`, `route.rs`, `reader.rs` (removed 2026-12-07), `menu_live.rs`): pure. A scene is
    what one screen shows. Two producers: fixtures (mockup sample data, `--fixture <name>`) and derives from the
    live `Model`. `layout` places windows, `route` turns links plus measured anchors into lane-routed polylines.
@@ -55,7 +55,7 @@ thread's head `NodeId`, so window entities survive re-derivation.
   refreshed when the menu opens.
 - The daemon drops events for a connection whose queue is full; the UI treats `node_updated` as authoritative
   and re-runs `node.list` on reconnect.
-- Mockup data the daemon has no source for (SPEC §7.7) is fixture-only and never wired to invented protocol.
+- Mockup data the daemon has no source for (old SPEC §7.7) is fixture-only and never wired to invented protocol.
 
 ## Addendum (2026-11-29): waiting highlight is solid
 The owner changed the "waiting for you" highlight in the preview (L2tcXA8W v9/v10): a solid frame in `#C27A4E`

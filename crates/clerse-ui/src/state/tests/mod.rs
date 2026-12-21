@@ -36,7 +36,7 @@ fn project(id: ProjectId, name: &str) -> Project {
     }
 }
 
-/// Model with project 1 open and the SPEC §7.2 tree: 1 → 2 → {3, 4}, given
+/// Model with project 1 open and the tree 1 → 2 → {3, 4}, given
 /// in scrambled order like a daemon replay might.
 fn model() -> Model {
     let mut m = Model::new("/home/me");

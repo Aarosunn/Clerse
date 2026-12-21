@@ -1,4 +1,4 @@
-//! Views (V010-SPEC 4, ADR 0011): cards holding one item each, stored so the Views list
+//! Views (ADR 0011): cards holding one item each, stored so the Views list
 //! survives restarts. Clients create and change them; delete is soft (undo).
 
 use crate::App;
@@ -229,7 +229,7 @@ pub fn restore(app: &App, id: ViewId) -> Result<View, RpcError> {
     Ok(v)
 }
 
-/// What linked Views add to a message (V010-SPEC 4 "Link"): every View linked to one of
+/// What linked Views add to a message: every View linked to one of
 /// `windows` (the chat/branch nodes on the new message's path) whose rendering differs from what
 /// `chain` last sent for it, read back from the chain's own attachments. So a fork from before a
 /// View was sent gets it again, and an unchanged View is sent once. Unlinked Views send nothing.

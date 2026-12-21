@@ -1,12 +1,12 @@
-//! The menu on live data: protocol records → [`MenuScene`] (SPEC §7.7 is the spec), and the menu
-//! keys (SPEC §7.3) as a pure reducer over [`MenuState`]. No gpui, no IO: the caller fills [`Live`]
+//! The menu on live data: protocol records → [`MenuScene`], and the menu
+//! keys as a pure reducer over [`MenuState`]. No gpui, no IO: the caller fills [`Live`]
 //! from the daemon (`project.list`, `collection.list`, one `node.list` per project,
 //! `events.subscribe` + `control_request`s, `settings.get`) and performs the [`Action`] a key
 //! returns.
 //!
-//! SPEC §7.7 "Missing from the backend", here: collections → the daemon stores them (H2a); the
+//! Collections: the daemon stores them (H2a); the
 //! sidebar lists them in order with their counts, adds one through its name field, and reorders
-//! (`< <` / `> >`) and deletes (`d d`) the focused one (H2b, hub-spec 2). Recent, Archive and each
+//! (`< <` / `> >`) and deletes (`d d`) the focused one (H2b). Recent, Archive and each
 //! collection are the locations Home lists (opening an archived one does not restore it);
 //! outside Archive the list marks Yazi-style ([`marks`], H4a): `space`, `v`, `x` and `p` move
 //! canvases between collections and `dd` archives the marked ones, else the cursor's; dragging
@@ -23,7 +23,7 @@
 //! and its chat list, and the `m` collection field. Gone with H3: sorting by a column (menu.js
 //! keeps the list newest first) and the filter's match on chat titles (it matches names).
 //!
-//! The list (H3, hub-spec 3): Recent groups its rows by local day ([`when`]); a running canvas
+//! The list (H3): Recent groups its rows by local day ([`when`]); a running canvas
 //! shows `running m:ss` from its streaming turn's start, a waiting one `waiting N s` to its
 //! nearest request deadline (waiting wins), both moving with `now_ms` (the view's 1 s tick).
 //!
@@ -77,7 +77,7 @@ pub use ui::*;
 use waiting::*;
 pub use waiting::{open_waiting, timed_out};
 
-/// Agent column and tag: the daemon has no provider field (SPEC §7.7).
+/// Agent column and tag: the daemon has no provider field.
 pub const AGENT: &str = "Claude Code";
 /// The daemon's default and clamp for `global/permission_timeout_secs` (`control/permissions.rs`).
 pub const TIMEOUT_DEFAULT: u64 = 60;
@@ -131,7 +131,7 @@ pub struct Live {
     pub cost_report: Option<CostReport>,
 }
 
-/// Where Home is, the location (hub-spec 2): the sidebar's Recent or Archive row (menu.js `NAV`),
+/// Where Home is, the location: the sidebar's Recent or Archive row (menu.js `NAV`),
 /// or one collection. A workspace is in exactly one of Recent and Archive; a collection lists its
 /// workspaces that are not archived (menu.js `rows`: a collection is Recent filtered to it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -279,7 +279,7 @@ pub struct MenuState {
     pub toast: Option<Toast>,
     /// A `d d` on a collection the daemon has not answered yet (see [`Deleting`]).
     pub deleting: Option<Deleting>,
-    /// `space` marks and ended `v` ranges (hub-spec 4): canvases, so they outlive a filter and
+    /// `space` marks and ended `v` ranges: canvases, so they outlive a filter and
     /// a change of location. Only canvases that are listed and not archived count ([`marks`]).
     pub marked: BTreeSet<ProjectId>,
     /// The live `v` range: the canvas it started on. Its rows run from there to the cursor in
@@ -428,7 +428,7 @@ pub enum Action {
     /// Send this call: `permission.respond` or `settings.set`. After a `settings.set` succeeds
     /// the caller stores the value in [`Live`].
     Send(Call),
-    /// An undoable Hub action (V010-SPEC 3): send `redo` now and push the entry on the Hub's
+    /// An undoable Hub action: send `redo` now and push the entry on the Hub's
     /// undo stack (`Model::act`).
     Do {
         label: String,

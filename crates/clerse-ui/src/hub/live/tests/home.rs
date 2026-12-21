@@ -131,7 +131,7 @@ fn a_canvas_runs_as_its_last_activity_says_else_as_its_snapshot() {
     assert_eq!(pills, [None, running("1:05"), running("20:00")]);
 }
 
-/// hub-spec 3: Recent groups its rows Today / This week / Earlier (which day is which:
+/// Recent groups its rows Today / This week / Earlier (which day is which:
 /// `when::group`'s tests), each header counting its rows. Headers are not rows. A collection,
 /// Archive and an open filter, even an empty one, list without them.
 #[test]
@@ -232,7 +232,7 @@ fn each_location_heads_its_list_and_a_collection_drops_its_column() {
     }
 }
 
-/// hub-spec 3 (menu.js `homeScreen`): an empty list says why, the first that applies: a
+/// An empty list (menu.js `homeScreen`) says why, the first that applies: a
 /// collection with no canvas; no canvas at all (with the button that starts one); a filter
 /// that matches none; an empty Archive or Recent.
 #[test]

@@ -1,4 +1,4 @@
-//! Views on the canvas (V010-SPEC 4): the mouse and key actions on View cards, sent to the
+//! Views on the canvas: the mouse and key actions on View cards, sent to the
 //! daemon (`viewer` builds the calls; answers and `view_updated` redraw). Impls on the
 //! workbench.
 

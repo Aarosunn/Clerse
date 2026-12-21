@@ -1,4 +1,4 @@
-//! The Hub sidebar (hub-spec 2, menu.js `sidebarRaw`): New, Recent and Archive, the collections
+//! The Hub sidebar (menu.js `sidebarRaw`): New, Recent and Archive, the collections
 //! with the name field and "New collection", the pinned Waiting and Canvas rows, the daemon card.
 //! Two layouts: labels (240 px) and icons (64 px), where the row under the pointer, or the one
 //! the keyboard is on, opens its bulge (the label pill).

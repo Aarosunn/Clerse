@@ -312,7 +312,7 @@ pub struct Aside {
     pub branch_node_id: Option<NodeId>,
 }
 
-/// A View: one thing to look at, a card (V010-SPEC 4, ADR 0011). Stored by the daemon so the
+/// A View: one thing to look at, a card (ADR 0011). Stored by the daemon so the
 /// Views list and the cards survive restarts.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct View {
@@ -322,7 +322,7 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node_id: Option<NodeId>,
     /// The chat or branch (its window's node) whose context gets this View before each message
-    /// (V010-SPEC 4 "Link"). `None` = unlinked: sends nothing.
+    /// (the link). `None` = unlinked: sends nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linked_id: Option<NodeId>,
     pub state: ViewState,
@@ -383,7 +383,7 @@ pub enum ViewKind {
     Unknown,
 }
 
-/// One project's canvas (V010-SPEC 1: each workspace has its own canvas): where the camera was
+/// One project's canvas (each workspace has its own canvas): where the camera was
 /// and where each window sits. Written whole by the client (`canvas.set`), read back with
 /// `canvas.get`; the daemon only checks and stores it. Entries for windows that no longer exist
 /// are kept as sent: the client skips them.

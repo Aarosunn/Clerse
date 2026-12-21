@@ -354,7 +354,7 @@ fn paint_lines(
             .map(|p| point(px(ox + p.x * z), px(oy + p.y * z)))
             .collect();
         let viewer = j.kind == LinkKind::ViewLinked;
-        // View lines (V010 §4 look): linked solid, unlinked dotted.
+        // View lines: linked solid, unlinked dotted.
         let dash = match j.kind {
             LinkKind::Attachment => Some(VIEW_DOT),
             _ => None,

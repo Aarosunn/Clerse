@@ -305,7 +305,7 @@ impl Follow {
         self.restored
     }
 
-    /// The workspace's saved camera (V010-SPEC 1), once per opening of a project, as soon as its
+    /// The workspace's saved camera, once per opening of a project, as soon as its
     /// layout has loaded (`saved`: `None` while `canvas.get` has not answered, `Some(None)` when
     /// nothing was saved): `Some(saved)` that once, else `None`. Call after `step`, so it wins
     /// over the fit on opening ([`opened_camera`] decides what is shown).

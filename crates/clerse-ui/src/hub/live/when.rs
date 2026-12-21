@@ -1,4 +1,4 @@
-//! Hub times on the local calendar (hub-spec 3): the "Last active" text, the Today / This week /
+//! Hub times on the local calendar: the "Last active" text, the Today / This week /
 //! Earlier groups of Recent, and the status pill's `m:ss` clock.
 //!
 //! Text and group come from the same count of local calendar days, so they always agree: a
@@ -59,7 +59,7 @@ impl Group {
     }
 }
 
-/// The days a [`Group::ThisWeek`] spans: day 7 is Earlier (hub-spec 3 left it open; "< 7").
+/// The days a [`Group::ThisWeek`] spans: day 7 is Earlier (the design left day 7 open; "< 7").
 const WEEK_DAYS: i64 = 7;
 /// Under this many hours today reads "N h ago"; from it on, the clock time ("today 9:12").
 const HOURS_AGO: i64 = 4;

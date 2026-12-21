@@ -37,7 +37,7 @@ fn dragging_a_pinned_file_moves_it_and_the_zoom_reset_puts_it_back(cx: &mut Test
     });
 }
 
-/// V010 §2: the crumb's chat title opens the chat list; arrows + Enter pick a chat, Esc
+/// The crumb's chat title opens the chat list; arrows + Enter pick a chat, Esc
 /// closes it, a double click renames instead.
 #[gpui::test]
 fn the_crumb_title_opens_the_chat_switcher(cx: &mut TestAppContext) {
@@ -179,7 +179,7 @@ fn a_turn_status_shows_only_in_its_own_window(cx: &mut TestAppContext) {
     assert_eq!(status_of(cx, 1).as_deref(), Some("message copied"));
 }
 
-/// V010 §2, §3, §6: a chat's x closes it (off the canvas, no confirm) and a branch's bin
+/// A chat's x closes it (off the canvas, no confirm) and a branch's bin
 /// deletes it; `u` takes each back.
 #[gpui::test]
 fn the_x_closes_a_chat_and_the_bin_deletes_a_branch_and_u_takes_them_back(cx: &mut TestAppContext) {
@@ -309,7 +309,7 @@ fn closing_a_branch_with_a_running_attempt_sends_nothing(cx: &mut TestAppContext
     assert_eq!(status, crate::state::BRANCH_STILL_RUNNING);
 }
 
-/// V010 §1, §3, V9: a loose card's drag is stored as its place (`view.update`), and `u` /
+/// V9: a loose card's drag is stored as its place (`view.update`), and `u` /
 /// `ctrl-r` take the move back and do it again.
 #[gpui::test]
 fn a_window_move_is_saved_and_undone_with_u(cx: &mut TestAppContext) {

@@ -384,7 +384,7 @@ pub fn diff_split(rows: Vec<DiffLine>) -> Vec<Div> {
         .collect()
 }
 
-/// The rows of an edit stacked (a narrow View, V010 §4): one full-width row each, in order.
+/// The rows of an edit stacked (a narrow View): one full-width row each, in order.
 pub fn diff_stacked(rows: Vec<DiffLine>) -> Vec<Div> {
     rows.into_iter()
         .map(|l| {

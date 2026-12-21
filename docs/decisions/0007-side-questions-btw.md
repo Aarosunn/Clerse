@@ -46,8 +46,8 @@ not exercise with these flags. The safety property therefore rests on the CLI's 
   correction as turns (`per_turn_cost`). Rate limits are shared with the main turn.
 - ADR 0003 still applies: any same-user process can call `aside.ask` and spend quota, as with `turn.send`.
 
-## Amendment 2026-11-30: btw transcripts are kept (V010-SPEC 5, run 7 P2c)
-- Why: V010-SPEC 5 (owner-reviewed) says "Turn into branch" RESUMES the btw's own forked session: no rerun, cache
+## Amendment 2026-11-30: btw transcripts are kept (run 7 P2c)
+- Why: the owner-reviewed btw rule (SPEC §7, side questions) says "Turn into branch" RESUMES the btw's own forked session: no rerun, cache
   warm, forked from when the btw was asked. With `--no-session-persistence` there is no transcript to resume, so P2b
   re-asked the question (one more answer).
 - Decision: `aside_command` drops `--no-session-persistence`. The btw's `session_id` (from its init; the rerun's when

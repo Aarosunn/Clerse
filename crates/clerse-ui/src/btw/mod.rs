@@ -1,4 +1,4 @@
-//! btw (V010-SPEC 5), impls on the workbench. The btw panel is a left popup (`.cside`): it grows
+//! btw: impls on the workbench. The btw panel is a left popup (`.cside`): it grows
 //! out of the chat's left edge (opened from `+` > btw, `B`, or the left radial's clock) and has
 //! two modes, the ask box and the history list. The question is answered at once by `aside.ask`,
 //! nothing goes into the chat, the daemon keeps every answer. Closing (x, Esc) only hides the
@@ -379,7 +379,7 @@ impl Workbench {
 
     /// A refused btw (`busy` at three running, model check): back into the panel's box when the
     /// panel asked it (it shows the box again, not "asking…"), else into the composer it came
-    /// from. Nothing lands in the chat's composer from the panel (V010-SPEC 5).
+    /// from. Nothing lands in the chat's composer from the panel.
     pub(crate) fn return_refused_ask(&mut self, cx: &mut Context<Self>) {
         let Some((node, q)) = self.live_mut().and_then(|l| l.model.refused_ask.take()) else {
             return;

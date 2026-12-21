@@ -1,4 +1,4 @@
-//! Hover radial (V010-SPEC 7, artifact `mkRing`), impls on the workbench. After 90 ms of hover
+//! Hover radial (artifact `mkRing`), impls on the workbench. After 90 ms of hover
 //! in a 28 px zone just outside a chat's (or a branch's) left edge, an arc fan grows out of that
 //! edge: a bump and two round buttons, no labels (the Views list on top, btw history under it). The right radial
 //! and branch handle were removed (M46): branching lives in the message action row (M14/M19).

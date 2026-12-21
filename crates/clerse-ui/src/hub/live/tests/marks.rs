@@ -1,4 +1,4 @@
-//! Yazi-style marking on the list (H4a, hub-spec 4, menu.js 256-292 and 1041-1094): `space`,
+//! Yazi-style marking on the list (H4a, menu.js 256-292 and 1041-1094): `space`,
 //! `v`, `x`, `p`, `d d` over the marked set, Esc's three steps, the toasts and the status bar.
 
 use super::*;

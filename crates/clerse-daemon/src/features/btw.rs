@@ -163,7 +163,7 @@ pub fn restore(app: &App, id: AsideId) -> Result<Aside, RpcError> {
     Ok(a)
 }
 
-/// `aside.branch` (V010-SPEC 5, ADR 0007 amendment). The branch's first turn is the btw's question
+/// `aside.branch` (ADR 0007 amendment). The branch's first turn is the btw's question
 /// and answer, made without a model call, and its reply carries the btw's own session: the
 /// branch's next message resumes it (`--fork-session`, like every spawn). A btw with no finished
 /// answer or no stored session (cancelled, failed, or from before the amendment) falls back to

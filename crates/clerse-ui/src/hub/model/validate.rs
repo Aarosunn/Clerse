@@ -264,7 +264,7 @@ impl MenuScene {
                 filled("sidebar label", &n.label)?;
             }
             // Home's location is one row (Recent, Archive or a collection); Waiting is never
-            // current (hub-spec 2), not even with its sheet open.
+            // current, not even with its sheet open.
             let current = rows().filter(|n| n.current).count();
             if current != 1 || sh.sidebar.waiting.current {
                 return Err(format!(

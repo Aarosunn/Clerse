@@ -1,4 +1,4 @@
-//! Side popout pieces (V010-SPEC 5, 7): the small glyph and text buttons inside the btw panel,
+//! Side popout pieces: the small glyph and text buttons inside the btw panel,
 //! and the hover radials' arc fan the tour locked (owner 2026-12-07; artifact `.radial`): a bump
 //! out of the window edge and round buttons fanned on an arc, no labels.
 

@@ -1,4 +1,4 @@
-//! Chats on the canvas (V010-SPEC 2, 3, 6): a chat window's x closes the chat (off the canvas,
+//! Chats on the canvas: a chat window's x closes the chat (off the canvas,
 //! kept in the Hub), a branch window's bin deletes the branch. No confirm: `u` takes either back
 //! (the model records them, `Model::close_chat` / `delete_branch`). Impls on the
 //! workbench.
@@ -11,7 +11,7 @@ use crate::canvas::scene::WinId;
 
 impl Workbench {
     /// Whose composer history the input steps through: the chat (root node) of the window the
-    /// composer is in, so a chat and its branches share one list (V010-SPEC 2). Fixtures: the
+    /// composer is in, so a chat and its branches share one list. Fixtures: the
     /// window itself.
     pub(crate) fn history_key(&self) -> WinId {
         let win = self.composer_win.unwrap_or(crate::derive::EMPTY_WIN);
@@ -59,7 +59,7 @@ impl Workbench {
     }
 }
 
-// ---- the crumb's chat switcher (V010-SPEC 2; rows and keys in `app::switcher`)
+// ---- the crumb's chat switcher (rows and keys in `app::switcher`)
 
 use std::rc::Rc;
 

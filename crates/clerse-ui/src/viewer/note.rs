@@ -1,4 +1,4 @@
-//! Working notes (V010-SPEC 4): the name a note takes from its text, the update that stores
+//! Working notes: the name a note takes from its text, the update that stores
 //! an edit, and when edits are stored. Pure: the editor itself is `chat::note_editor`.
 
 use std::collections::HashMap;

@@ -237,7 +237,7 @@ pub(super) fn thread_win(
         .map(|(&idx, &n)| (idx, n))
         .collect();
     let visible_nodes: Vec<&Node> = visible.iter().map(|(_, n)| *n).collect();
-    // The plan card (V010-SPEC 10) stands where the thread last used a Task tool and shows the
+    // The plan card stands where the thread last used a Task tool and shows the
     // daemon's plan at the thread's tip (`Model::plan_at`); Task tool lines are not drawn.
     let plan_anchor = visible_nodes
         .iter()

@@ -12,7 +12,7 @@ use clerse_protocol::{Effort, TurnOptions};
 
 use crate::canvas::scene::WinId;
 
-/// The model picker's rows (owner's list; the daemon has no model list, SPEC §7.7).
+/// The model picker's rows (owner's list; the daemon has no model list).
 pub const MODELS: [&str; 4] = ["Fable 5.2", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5"];
 /// What `--model` gets for each row of `MODELS`. UNVERIFIED: that every alias is one the CLI knows
 /// ("fable" especially); an unknown one comes back as a typed API error on the turn.

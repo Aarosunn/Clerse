@@ -1,4 +1,4 @@
-//! Yazi-style marking on the list (hub-spec 4, menu.js 252-292): `space` marks, `v` marks a
+//! Yazi-style marking on the list (menu.js 252-292): `space` marks, `v` marks a
 //! range, `x` cuts, `p` pastes into a collection, `d d` archives the marked set.
 //!
 //! Marks and the cut hold canvases by id (menu.js holds the objects), so they outlive a filter,

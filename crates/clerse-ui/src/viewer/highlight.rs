@@ -1,4 +1,4 @@
-//! Syntax colours for a View's file and output cards (V010 §4, artifact `highlight` / `outHtml`).
+//! Syntax colours for a View's file and output cards (artifact `highlight` / `outHtml`).
 //! Pure: a line goes in, runs of text with a kind come out; the kinds' colours are the theme's.
 
 use crate::canvas::scene::CodeLang;

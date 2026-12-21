@@ -1,4 +1,4 @@
-//! Home's canvas list (hub-spec 3, menu.js `tableHead` / `wsRow`): column names, day group
+//! Home's canvas list (menu.js `tableHead` / `wsRow`): column names, day group
 //! headers, rows, and the empty state under the names.
 use super::{RowDrag, Tx};
 use crate::canvas::fit::{ColFit, hub_columns};
