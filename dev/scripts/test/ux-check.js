@@ -35,8 +35,13 @@ const inPage = async (size) => {
   /* 1. Views cards: one border colour, also after a card is clicked (no lit selected card) */
   const cols = () => [...new Set(cards().map(v => cs(v.querySelector(".tp-body")).borderTopColor))];
   add("cards: one border colour", cols().length === 1, cols());
+  /* the chat is selected: its cards' headers are lit; a click on a card selects its Views window instead, and the headers go grey (owner 2026-12-21) */
+  const heads = () => cards().map(v => cs(v.querySelector(".tf-t.on")).backgroundColor), winLit = () => document.querySelector(".vpanel").classList.contains("sel");
+  add("chat selected: every card's header is quiet brick #5A3029, the Views window is not selected", heads().every(c => c === "rgb(90, 48, 41)") && !winLit(), [heads(), winLit()]);
   cards()[0].querySelector(".tp-body").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); await sleep(120);
   add("cards: no lit selected card", cols().length === 1, cols());
+  await sleep(400);   /* the header's colour fades */
+  add("a card clicked: its Views window is selected", winLit(), winLit());
 
   /* 2. the box's top border runs under the file header */
   for (const [i, v] of cards().entries()) {
@@ -47,7 +52,7 @@ const inPage = async (size) => {
     add(`card ${i}: no dead strip above the header`, near(R(t).top, R(v).top, 2.5 * zoom), ((R(t).top - R(v).top) / zoom).toFixed(1));
     /* 3. short grey header that ends before the first button */
     add(`card ${i}: header 28px`, near(t.offsetHeight, 28, 0.6), t.offsetHeight);
-    add(`card ${i}: header quiet brick #5A3029, its chat is selected`, cs(t).backgroundColor === "rgb(90, 48, 41)", cs(t).backgroundColor);
+    add(`card ${i}: header grey #262422, its window is selected`, cs(t).backgroundColor === "rgb(38, 36, 34)", cs(t).backgroundColor);
     const curve = t.querySelector(".tf-curve"), tail = Math.max(R(t).right, curve ? R(curve).right : 0);
     const btns = [...v.querySelectorAll(".vctl button")].filter(vis), gap = (Math.min(...btns.map(b => R(b).left)) - tail) / zoom;
     add(`card ${i}: tail ends ~16px before the first button`, gap >= 14 && gap <= 40, gap.toFixed(1));
