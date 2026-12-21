@@ -20,9 +20,6 @@ https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G. Only the main chat publishes 
 
 ## Owner's review of `ux` and the Feature map (remove a line when the owner has checked it)
 - Several Views windows with cards from any chat: again after items 18 and 20
-- Views open only when you click
-- Replying on a branch goes back to that branch
-- Clicking a Waiting entry selects the right chat
 
 Later, not in this session (owner, 2026-12-21):
 - Feature map: the new layout and pictures
