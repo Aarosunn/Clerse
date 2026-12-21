@@ -57,7 +57,7 @@
       ta.focus({ preventScroll: true });
       for (const ch of text) { ta.value += ch; ta.dispatchEvent(new win.Event("input", { bubbles: true })); await x.wait(ms); }
     };
-    /* Press on `el` at `from`, follow the points, let go. A scripted pointer cannot be captured (the browser throws), so
+    /* Press on `el` at `from`, follow the points ({ x, y, hold: ms to rest there }), let go. A scripted pointer cannot be captured (the browser throws), so
        capture is a no-op on the elements in question while we drag; the events go to `el` anyway. */
     x.drag = async (el, from, points, button = 0) => {
       await x.point(from);
@@ -76,6 +76,7 @@
             fire(el, "pointermove", at, { button: -1, buttons: button ? 4 : 1 });
             await x.wait(16);
           }
+          await x.wait(to.hold || 0);
         }
       } finally {   /* also when stopped half way: a drag that never ends would block the page */
         fire(el, "pointerup", at, { button });
@@ -89,7 +90,7 @@
     /* a clean canvas with one chat of n turns; tools: one of its answers read files */
     x.chat = async (withTools, n) => {
       const C = win.__chats.cur;
-      const K = C.dk("({ lkScene, SCRIPTS, runScript, sayLine, runCmd, runOneEdit, dMsgs, dInput, main, agCast, lib })");
+      const K = C.dk("({ lkScene, SCRIPTS, runScript, sayLine, runCmd, runOneEdit, runEdits, planSet, planStep, send, demo, dMsgs, dInput, main, agCast, lib })");
       await K.lkScene(withTools, n); await x.wait(0);
       K.C = C;
       C.tidy(true);   /* tiles from the start, as in a filled canvas: new windows then join the section */
@@ -101,6 +102,30 @@
     /* the page answers a sent message with filler: play this turn in its place */
     x.answer = (K, turn) => { K.SCRIPTS.map = turn; K.runScript("map"); };
     x.idle = K => x.until(() => !K.C.busy, 15000);
+    /* write a message, send it, and this turn answers */
+    x.ask = async (K, text, turn) => {
+      await x.type(K.dInput, text); await x.wait(250);
+      await x.click(K.C.el.querySelector("#demo-send"), 0);
+      x.answer(K, turn);
+    };
+    /* a turn that is there already when the scene starts: start() sends it, and it answers without its waits */
+    x.made = async (K, start, turn) => {
+      K.demo.fast = true;
+      start(); x.answer(K, turn);
+      await x.until(() => K.demo.phase !== "script");
+      K.demo.fast = false;
+      K.C.dk('demo.phase = "idle"; win.classList.remove("busy"); paintLogo(dm)');   /* nor the logo's way back, as the page's own sample does */
+    };
+    /* the last message, or number `i`, with the pointer on it: its buttons show on hover. Returns a finder for them */
+    x.hover = async (K, i = -1) => {
+      const b = [...K.dMsgs.querySelectorAll(".bubble")].at(i);
+      b.scrollIntoView({ block: "center" }); await x.wait(300);
+      await x.point(x.middle(b));
+      b.dispatchEvent(new x.win.PointerEvent("pointerover", { bubbles: true })); await x.wait(500);
+      return { b, button: a => K.dMsgs.querySelector(`.mact [data-a="${a}"]`) };
+    };
+    /* drag by the middle of a small thing, or by the left end of a header */
+    x.dragBy = (el, points) => { const r = el.getBoundingClientRect(); return x.drag(el, { x: r.left + Math.min(r.width / 2, 60), y: r.top + r.height / 2 }, points); };
     return x;
   };
 
@@ -119,21 +144,40 @@
       await x.drag(head, { x: h.left + 40, y: h.top + h.height / 2 }, [{ x: s.right - 140, y: s.bottom + 40 }]);
     } },
 
+    "cv-tile": { title: "Move a window to another place", async play(x) {
+      await x.D.prefillSimple(); await x.wait(900);
+      const chat = x.win.__chats.cur.el.getBoundingClientRect(), views = x.$(".vpanel").getBoundingClientRect();
+      /* over the Views first: the box shows the place there, then it glides on to the place under the chat */
+      await x.dragBy(x.$(".bwin.insec > .bw-head"), [{ x: views.right - 40, y: views.top + views.height / 2, hold: 500 }, { x: chat.left + chat.width / 2, y: chat.bottom - 40, hold: 700 }]);
+      x.fit(x.win.__chats.cur); await x.wait(700);
+    } },
+
+    "cv-fold": { title: "Fold the Views, or fill the screen", async play(x) {
+      await x.D.prefillSimple(); await x.wait(900);
+      await x.click(x.$(".vpanel .vpmin"), 1100);
+      await x.click(x.$(".vsym:not([hidden])"), 900);
+      const full = x.$("#win-max");
+      await x.click(full, 1700);
+      await x.click(full, 900);
+    } },
+
+    "cv-focus": { title: "Focus on one chat", async play(x) {
+      await x.D.prefillSimple(); await x.wait(900);
+      await x.click(x.$(".pb-fbtn"), 2200);
+      await x.click(x.$(".pb-focus"), 1000);
+    } },
+
     "br-new": { title: "Branch from a message", async play(x) {
       const K = await x.chat(false, 3);
-      const from = [...K.dMsgs.querySelectorAll(".bubble")][1];
-      from.scrollIntoView({ block: "center" }); await x.wait(300);
-      await x.point(x.middle(from));
-      from.dispatchEvent(new x.win.PointerEvent("pointerover", { bubbles: true })); await x.wait(500);   /* its buttons show on hover */
-      await x.click(K.dMsgs.querySelector('.mact [data-a="branch"]'), 400);
+      const { b: from, button } = await x.hover(K, 1);
+      await x.click(button("branch"), 400);
       await x.type(from.querySelector(".bedit"), "What if each tool had its own timeout?");
       await x.click(from.querySelector(".bedit-acts .go"), 0);
       x.answer(K, () => K.sayLine("Then a small table keyed by tool works: Bash 30 s, Edit 120 s, and anything else uses the default."));
       await x.idle(K); await x.wait(400);
       /* both versions sit behind the 2/2 counter; dragged out, this one becomes a chat of its own */
       const count = K.dMsgs.querySelector(".batt .ba-n"), w = K.C.el.getBoundingClientRect();
-      const c = count.getBoundingClientRect();
-      await x.drag(count, { x: c.left + c.width / 2, y: c.top + c.height / 2 }, [{ x: w.right + 90, y: c.top + 30 }]);
+      await x.dragBy(count, [{ x: w.right + 90, y: count.getBoundingClientRect().top + 30 }]);
       x.fit(K.C); await x.wait(600);
     } },
 
@@ -168,9 +212,7 @@
 
     "perm-card": { title: "Approve a command", async play(x) {
       const K = await x.chat(false, 2);
-      await x.type(K.dInput, "Clear the old screenshots."); await x.wait(250);
-      await x.click(K.C.el.querySelector("#demo-send"), 0);
-      x.answer(K, async () => {
+      await x.ask(K, "Clear the old screenshots.", async () => {
         await K.sayLine("They are all in one folder, so one command does it.");
         await K.runCmd("ask");   /* waits for the card */
         await K.sayLine("Done: 48 old files are gone.");

@@ -13,6 +13,9 @@ const AT_ONCE = 4;           /* scenes that play side by side */
 
 /* scenes whose end says less than their middle: what to wait for in the page, then how long (ms) */
 const MOMENT = {
+  "cv-tile": [".bmark.on", 2200],                   /* the window in the hand, the box round its new place */
+  "cv-fold": [".cwin.maxed", 900],                  /* full screen */
+  "cv-focus": [".focus-stage .cwin.fo", 700],       /* the others dimmed */
   "perm-card": [".tperm", 1200],                    /* the question, not yet answered */
   "perm-modes": ['.pmode[data-m="bypass"]', 500],   /* a mode that is not the usual one */
   "set-usage": ['.cs-seg .on[data-act="cby"][data-i="2"]', 700],                     /* cost by model: the list of canvases names projects */
