@@ -4880,8 +4880,8 @@
   const tRecall = (root, k, mem) => { const m = mem.get(k); mem.delete(k); if (!m || !root) return null; const want = new Set(m.keys), find = n => { const ls = tLeaves(n); return ls.length === want.size && ls.every(l => want.has(l.k)) ? n : n.k ? null : find(n.a) || find(n.b); }, hit = find(root); if (!hit) return null;
     const old = { ...hit }, nw = TL(k), first = m.side === "l" || m.side === "t"; nw.w = nw.o = m.w; tSwap(hit, { dir: m.side === "l" || m.side === "r" ? "h" : "v", r: first ? m.r : 1 - m.r, a: first ? nw : old, b: first ? old : nw, w: old.w, h: old.h }); return { root, side: m.side }; };
   const tFixW = (n, g) => { if (n.k) return n.o ?? n.w; const a = tFixW(n.a, g), b = tFixW(n.b, g); if (n.dir === "h") { n.r = a / (a + b); n.w = a + b + g; } else n.w = Math.max(a, b); return n.w; };   /* every leaf keeps its width in px: the shares and the total follow */
-  const tSave = (n, id) => !n ? null : n.k ? { k: id(n.k) } : { d: n.dir, r: +n.r.toFixed(4), a: tSave(n.a, id), b: tSave(n.b, id) };
-  const tLoad = (s, res) => { if (!s || typeof s !== "object") return null; if (s.k !== undefined) { const k = res(String(s.k)); return k ? TL(k) : null; } const a = tLoad(s.a, res), b = tLoad(s.b, res); return a && b ? { dir: s.d === "v" ? "v" : "h", r: s.r > 0 && s.r < 1 ? s.r : 0.5, a, b } : a || b; };
+  const tSave = (n, id) => !n ? null : n.k ? { k: id(n.k), w: Math.round(n.o ?? n.w ?? 0) } : { d: n.dir, r: +n.r.toFixed(4), a: tSave(n.a, id), b: tSave(n.b, id) };
+  const tLoad = (s, res) => { if (!s || typeof s !== "object") return null; if (s.k !== undefined) { const k = res(String(s.k)); if (!k) return null; const l = TL(k); if (s.w > 0) l.w = l.o = s.w; return l; } const a = tLoad(s.a, res), b = tLoad(s.b, res); return a && b ? { dir: s.d === "v" ? "v" : "h", r: s.r > 0 && s.r < 1 ? s.r : 0.5, a, b } : a || b; };
   const tCount = s => !s || typeof s !== "object" ? 0 : s.k !== undefined ? 1 : tCount(s.a) + tCount(s.b);
   const tId = k => k === "panel" || k === "chat" ? k : k.ag ? "a" + k.id : branches.includes(k) ? "b" + branches.indexOf(k) : "v" + vws.indexOf(k);
   const tSigOf = n => !n ? "" : n.k ? tId(n.k) : `${n.dir}${n.r.toFixed(4)}(${tSigOf(n.a)},${tSigOf(n.b)})`;
@@ -4928,7 +4928,10 @@
     const keys = [...bs, ...tiles]; let refit = false;
     if (S.saved && keys.length) {   /* the saved splits come back once their tiles exist (branches open a moment after the chat) */
       const sv = S.saved, res = id => id === "chat" ? "chat" : id === "panel" ? (tiles.length ? "panel" : null) : bs.includes(branches[+id.slice(1)]) ? branches[+id.slice(1)] : null, t = tLoad(sv.tree, res), c0 = tLoad(sv.col, res), col = tTop(c0) ? c0 : TL("chat");   /* a layout saved before 2026-12-21 has no left column (and may have had the chat on the right): the chat goes back to the left, the rest as saved */
-      if (keys.every(k => tFind(t, k) || tFind(col, k))) { S.tree = t; S.col = col; S.w = sv.w; S.fx = sv.fx; S.cwpx = Math.round((sv.w - 2 * TPAD) * sv.fx); if (tLeaves(t).length + tLeaves(col).length === tCount(sv.tree) + (tCount(sv.col) || 1)) S.saved = null; } else S.saved = null; }
+      if (keys.every(k => tFind(t, k) || tFind(col, k))) { S.tree = t; S.col = col; S.w = sv.w; S.fx = sv.fx; S.cwpx = Math.round((sv.w - 2 * TPAD) * sv.fx);
+        if (t) {   /* the section is as wide as the windows that came back need: an agent's window does not come back after a reload. A layout saved without the windows' own widths may be stretched: there no window is wider than its normal width */
+          const ls = tLeaves(t); if (ls.some(l => !l.o)) { const R = layTiles({ col, tree: t, fx: sv.fx, w: sv.w }).R; ls.forEach(l => { l.o = Math.min(R.get(l.k).w, l.k === "panel" ? S.def.pw : S.def.cw); }); } tFit(S); }
+        if (tLeaves(t).length + tLeaves(col).length === tCount(sv.tree) + (tCount(sv.col) || 1)) S.saved = null; } else S.saved = null; }
     tLeaves(S.col).forEach(l => { if (l.k !== "chat" && !keys.includes(l.k) && !as.includes(l.k)) S.col = tForget(S.col, l.k, S.mem); });
     tLeaves(S.tree).forEach(l => { if (keys.includes(l.k) || as.includes(l.k)) return; refit = true; S.tree = tForget(S.tree, l.k, S.mem); });   /* a tile that goes takes the width it needed with it, beside its neighbour or stacked: the others keep their own widths */
     keys.forEach(k => { if (tJoin(S, k, S.mem)) refit = true; });
