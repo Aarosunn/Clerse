@@ -5121,7 +5121,7 @@
   const cardLanded = v => { window.__chats.select(C); winSel(v.w); return [v.el]; };   /* the card you moved is the selected one, so the window it is in now lights up */
   const cardPlace = C.cardPlace = (v, p) => {   /* where in this section the card may land at world point p: a place (see winDrag), null = nowhere here, undefined = the canvas */
     const S = C.sect; if (!S) return undefined;
-    const sym = vwins.find(W => !W.sym.hidden && v.w !== W && inBox(symRect(W), p)); if (sym) return { key: C.id + "s" + vwins.indexOf(sym), r: () => symRect(sym), hide: true, drop: () => { cardStep(`put View ${vwName(v)} into ${winName(sym)}`, v, () => { setLoose(v, false); v.w = sym; glideTo(tileNow); vwLink(); }); say(`View ${vwName(v)} is in ${winName(sym)}, which stays minimised (u undoes)`); return [v.el]; } };
+    const sym = vwins.find(W => !W.sym.hidden && (v.loose || v.w !== W) && inBox(symRect(W), p)); if (sym) return { key: C.id + "s" + vwins.indexOf(sym), r: () => symRect(sym), hide: true, drop: () => { cardStep(`put View ${vwName(v)} into ${winName(sym)}`, v, () => { setLoose(v, false); v.w = sym; glideTo(tileNow); vwLink(); }); say(`View ${vwName(v)} is in ${winName(sym)}, which stays minimised (u undoes)`); return [v.el]; } };
     if (!inBox(S, p)) return undefined;
     const tiled = !v.loose, shown = vwins.filter(winShown), over = shown.find(o => inBox(tileAt(S, o), p)); if (!over && tiled && (v.sec === C || shown.length)) return null;   /* a tiled card over the rest of a section: nothing to land on, unless that section has no window yet */
     if (!over && shown.length) return undefined;   /* a loose one may float there */
