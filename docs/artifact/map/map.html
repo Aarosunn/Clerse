@@ -54,7 +54,7 @@
   /* Features are read at the opening view's zoom (about 45%), so their type is larger than in a real chat window. */
   .win:not(.root, .area, .demo) .tab { height: 32px; font-size: 19px; }
   .win:not(.root, .area, .demo) .body p { font-size: 19px; line-height: 1.32; }
-  .win:not(.root, .area, .demo) .foot, .win:not(.root, .area, .demo) .ver { font-size: 15.5px; line-height: 20px; }
+  .win:not(.root, .area, .demo) .foot, .win:not(.root, .area, .demo) .ver { font-size: 14px; line-height: 20px; }
 
   .win.root .tab path, .win.area.open .tab path { fill: var(--brick); }
   /* The root and the areas are read from far away (the opening view is at about 45%), so their type is larger. */
@@ -72,7 +72,7 @@
   .win.plan .dot { background: none; border: 1.5px solid var(--hint); }
   .ver { color: var(--cream); font: 500 12px/18px var(--mono); }
 
-  /* A demo window: laid out at the real page's size and scaled down (map.js), so its texts for the small state are huge. */
+  /* A demo window: laid out at the real page's size and scaled down (map.js), so the body's text for the small state is huge. */
   .win.demo { cursor: pointer; transform-origin: 0 0; }
   .win.demo.entered { z-index: 1; }   /* large: over every other window */
   .win.demo.entered, #frame.entered { transition: transform .25s cubic-bezier(.2, 0, 0, 1); }
@@ -80,9 +80,14 @@
   .win.demo .tab { display: flex; width: max-content; }
   .win.demo .body { display: grid; place-items: center; padding: 0; }
   .win.demo .tab button { position: relative; margin-left: 12px; padding: 1px 7px; border-radius: 5px; color: var(--secondary); font: 500 12px/18px var(--win-ui); }
-  .win.demo .tab b + button { margin-left: 22px; }
+  .win.demo .tab :not(button) + button { margin-left: 22px; }
   .win.demo .tab button:hover { background: #57504C; color: var(--text); }
-  .win.demo:not(.entered) .tab button { visibility: hidden; }
+  /* Small, the window shows its own tab (.name) in the map's size; large, the one of the page. */
+  .win.demo .name { position: absolute; left: 0; top: 0; z-index: 1; height: 32px; padding-right: 58px; font-size: 16px; }
+  .win.demo .name b { overflow: hidden; text-overflow: ellipsis; }
+  .win.demo.entered .name, .win.demo:not(.entered) .page .tab { visibility: hidden; }
+  .mock { position: relative; flex: none; margin-left: 10px; padding: 0 7px; border-radius: 5px; background: var(--cream); color: var(--clay); font: 600 12px/18px var(--win-ui); }
+  .win.demo .name .mock { font-size: 14.5px; line-height: 21px; }
   .win.demo.entered { cursor: default; }
   .win.demo.entered .tab path { fill: var(--brick); }
   .win.demo.entered .tab button { color: var(--cream); }
@@ -164,6 +169,7 @@
 <script src="map-data.js"></script>
 <script src="map-layout.js"></script>
 <script src="map-demos.js"></script>
+<script src="map-mocks.js"></script>
 <script src="map.js"></script>
 </body>
 </html>
