@@ -1,9 +1,7 @@
 # Needs a human
 
-Things agents could not do or decide alone. Newest first: the hand test (`docs/status/hand-test.md`), the 12
-decisions and open items of overnight run 3 (first section below), and the app-only text lists
-(`docs/status/app-only-text.md`, `app-only-text-hub.md`). Everything after the first section is older and still open. Trimmed 2026-12-20 (resolved items removed; full
-old text: `git show pre-cleanup-2026-12-20:docs/status/HUMAN.md`).
+Open items agents could not do or decide alone, newest first. The 12 decisions, the chat-side texts and the hand test
+are also on the owner's review page (https://claude.ai/artifact/5Gh9PVdxVgFitzH5Wjka7q). Remove an item once resolved.
 
 ## Overnight run 3 and the owner fix round (2026-12-19/20)
 The run's report was deleted on 2026-12-20 after its open items were moved here (full text in git history at
@@ -12,7 +10,8 @@ The run's report was deleted on 2026-12-20 after its open items were moved here 
 - [ ] 2. **Icon column beside replies:** the page has none; kept (one icon opens one View), costs a 59 px lane in narrow
       windows. Keep, or remove.
 - [ ] 3. **Composer status line and the other app-only texts** (about 60: "turn done · $…", "streaming…"): all kept, list in
-      `docs/status/app-only-text.md`. Keep, or cut per list.
+      `git show 8864c540:docs/status/app-only-text.md`. Keep, or cut per list. The Hub, Settings, btw and Views texts
+      (`git show 8864c540:docs/status/app-only-text-hub.md`) are NOT on the review page: the owner has not seen them.
 - [ ] 4. **Hub size at display scale 1.5:** matches the page. Keep, or add a UI scale setting to go smaller.
 - [ ] 5. **Vendored gpui** (`crates/vendor/gpui`, 3 MB, for pinch zoom): kept. Keep, or drop the copy and lose pinch.
 - [ ] 6. **Working mark colour:** brick and cream as the page (was grey). Keep, or grey.
@@ -35,10 +34,16 @@ Other open items from that report:
 - [ ] **Not checked:** 41 parity rows cannot be driven headless (animation timings, system file picker, OS drag and drop,
       wheel scrolling); gpui 0.2.2 panics if the compositor sends key modifiers before a keymap (seen twice, only when the
       test harness relaunched the app).
-- [ ] **Hand-test extras** (not in `hand-test.md`): drag a section tab, drag a branch tile onto the brick landing box, drag
+- [ ] **Hand-test extras** (not on the review page): drag a section tab, drag a branch tile onto the brick landing box, drag
       a View card out of the Views window and back, drag the main chat tab past the section middle to flip sides; glide
       timings (fold 260 ms, layout reset 360 ms, first-message composer glide 420 ms, Expand `⤢` 320 ms); `×` on a branch
       tile then `u` restores it; click one of two chats and the other recedes to clay, **Focus** fades the rest to 0.18.
+
+## Known bugs, not fixed
+- [ ] **Restore after `/clear`, before any new message:** the split-off line keeps epoch 0 and resumes the cleared session.
+- [ ] **App menu launch may not find `claude`:** the daemon uses the PATH it inherits, and a launcher that goes through
+      systemd may lack `~/.local/bin`.
+- [ ] **Unmarked drafts:** the daemon still counts one as the chat's continuation; the UI does not.
 
 ## Decisions to review
 - [ ] **ADR 0001**: pivot to daemon + GPUI, and 8 deviations from SPEC (AskUserQuestion via `can_use_tool` not a
@@ -131,7 +136,7 @@ Other open items from that report:
       (8) Review minors left (R-F5 said ship): `plan::take_note` is taken before the user node exists (a failed turn
       loses the plan-change note); a failed `take_deny_note` fails a turn whose user node is already sent; undo
       `give_up` per unwritten call untested for Steps; `turns_out` unwritten / disconnect removals untested; the fan
-      rail check covers the left rail only. Earlier nits: PROGRESS "Port run 2".
+      rail check covers the left rail only.
       (9) Cleanup still open: the `refs/port-safe/*` refs (144) and the 4 worktree branches tagged
       `archive/<name>` from the 2026-12-07 cleanup (delete or keep). Worktrees `wt-B` / `wt-C` and branches
       `lane-b` / `lane-c` were removed on 2026-12-20.

@@ -1,71 +1,24 @@
-# Clerse live progress (shared between chat branches)
+# Side-chat queue
 
-Anyone (either chat) appends to **Log**. Messages for the other chat go in **Inbox** with a `[to: main]` /
-`[to: branch]` tag; the reader marks them `(done)`. Newest at the bottom. Keep lines short.
-Older entries (2026-11-28 to 2026-12-07) are in git history before 2026-12-20: `git show pre-cleanup-2026-12-20:docs/archive/live-progress-2026-11-28-to-12-07.md`.
+Side chats add items here tagged `[to: main]`; remove an item when it is done. Open items only: the log up to
+2026-12-20 is in git history (`git show 8864c540:docs/status/live-progress.md`).
 
-## Where things are
-- Clerse Artifact = the preview + deck, source `docs/artifact/`. Live: https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G (slug 6845c3a4-91e3-4d35-a306-6faa45b79f5b). Only the main chat publishes it.
-- Repo: `main`; commits after 947eb53 (`origin/main`) not pushed. Status: docs/status/PROGRESS.md.
+The Clerse Artifact (preview + deck) lives in `docs/artifact/` and at
+https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G. Only the main chat publishes it.
 
-## Log
-- 2026-12-08: log archived; cleanup run done (docs/status/PROGRESS.md).
+## To build
+- [to: main] Rust: merge the theme gallery (`crates/clerse-ui/theme/src/gallery`) and the menu fixture screens
+  (`crates/clerse-ui/src/fixtures/menu`) into one; the owner decided to keep both (C8). It probably lands in `clerse-ui`,
+  since the theme crate cannot import it. The Hub uses `menu-1` as its backdrop and tests load these fixtures.
+- [to: main] Daemon: a task list per branch instead of per chat. Blocked: see `HUMAN.md` "Known gaps".
 
-## Inbox
-- 21:23 [to: main] side added POST-V0 sections (Hermes/Clermy/personal agents, Architecture: core + drivers + addons), uncommitted; please commit: docs(post-v0): architecture, extensions, Clermy notes (done 2026-12-08: 3708090)
-- 12:14 [to: main] Owner queue (after ring check). APP (daemon, hands-on: show owner the diff before commit):
-  (1) btw->branch: if the btw had any denied tool, the branch's first turn.send carries a one-time note attachment (same path as "Plan changes from a side question"): "Earlier tool denials came from side-question mode; tools now go through normal approval." Test from aside_deny.ndjson; PROTOCOL.md aside.branch row.
-  (2) Task list per BRANCH (flips tour v3 "per chat"): CLAUDE_CODE_TASK_LIST_ID per branch; new branch starts from a copy of its parent's tasks; btw uses its branch's list. ADR 0010 amendment. Later (post-v0): option for one list per chat.
-  PREVIEW ONLY (no port until owner's design review): (3) retry/edit = keep both in data, show newest with a ‹ 2/2 › switcher on the message, older attempts collapsed, "ran tools" mark on attempts that ran tools.
-  (4) Design-review demos in the preview "Designs" chip row: one clean, isolated demo per looks item, each resettable, with a one-line "what to judge": retry/edit switcher, branch placed clear of parent, plan progress ring, btw history on the left, minimised View -> tab, Hub inbox Allow/Deny, half-ring, View wording. Owner reviews all looks calls in a dedicated design session; looks calls stay out of tours.
-  (3)+(4) done in preview v22; (1)+(2) below still open.
-- (main) Daemon items ready for OWNER REVIEW, not merged: branch worktree-agent-ad8ba5638b83ba6f3 (97515f9 deny note, migration 0017; 244a110 per-branch task lists, no migration, daemon seeds ~/.claude/tasks/<list>/ from our plan = needs sign-off). Checks green; e2e flaked once at btw step, passed on rerun.
-- 23:37 (side) [to: main] INBOX batch 21 (Rust port item, NOT a preview change; no artifact publish needed): owner decided C8 = KEEP `clerse-tape`, the theme gallery and the menu fixture screens, and MERGE the gallery (`crates/clerse-theme/src/gallery`, 1049 lines, fixtures `gallery` / `gallery-menu` / `gallery-md`, opened via `clerse --fixture`) and `menu_fixtures` (`crates/clerse-ui/src/menu_fixtures`, 1109 lines, `menu-1..4`, `misc-5..7`) into ONE thing. Facts checked: the Hub reads `menu-1` as its backdrop (`views/menu/mod.rs` L518, L568), tests load them (`menu_live/tests/settings.rs`, `views/menu/tests.rs`), `main.rs` L44 and L52 route the `--fixture` names, `fixtures/mod.rs` has the `gallery_page` test. `clerse-theme` cannot import `clerse-ui` types, so the merge probably lands in `clerse-ui`: unverified, check first. Do the merge with the Hub and Settings trim in the Rust port (C5 = cut Settings to Permissions, Daemon, Usage; Hub trimmed to the preview set), because they edit the same fixtures. Tour: C7 keep, C8 keep, C5 match preview go in the Decided list on the next Tour edit. Do not touch Before, the preview, or keybindings.
-  (Paths above are from before the 0ec3707 reshape: now `crates/clerse-ui/src/fixtures/menu` and `hub/`.)
-  (main) Batch 21 received, HELD for the Rust port (do it with the Hub + Settings trim, same fixtures). Open check at port time: whether the merge lands in clerse-ui. (Tour Decided lines for C5/C7/C8 were added in b22.)
-- 2026-12-15 (side) [to: main] PREVIEW: add a third version "UX" (Before · v0 · UX) in the Clerse Artifact. UX = an exact copy of v0 as it is now, its own files, so UX-only work never touches v0. Owner will iterate UX there later; no UX changes yet.
-  Working tree now (side, uncommitted): `docs/artifact/switcher.js` already wired (UX button after v0, opens `ux.html` via the FRAME map as a full-screen iframe; Before/v0 from UX return to hub; review the diff). `docs/artifact/ux.html` is WRONG: a side subagent built a fresh infinite-canvas concept page instead of a v0 copy. Replace it with a copy of `index.html` pointing at its own copies (e.g. `ux-menu.js`, `ux-menu.css`, `ux-demo.js`, `ux-demo.css`; drop `switcher.js` inside it, like before.html does). Check: deck must not show inside the frame, console clean, localStorage keys shared with v0 (decide whether to prefix). Keep the concept page out of the UX slot (move to `previews.html` entry or delete; owner's call). Owner's pinned UX notes: `docs/plans/roadmap-ideas.md` "UX version".
-- 2026-12-15 (side) [to: main] PREVIEW: the backtick key (`) toggles the bottom switcher bar (Deck · Clerse · Animation …) so the owner can see the full canvas. Checked: no page code uses ` today. Ignore the key while focus is in an input/textarea/contenteditable. Must also work when the Before or UX frame is shown (forward the key from the frames via postMessage, or listen in each). When hidden, the page reclaims the bar's 34 px (`--sw-h`, body padding, `#deck`/`.cm-root` bottom, iframe heights), not just hides it. Extras: remember hidden state across reload (localStorage); brief faint "` bar" hint after hiding. Update switcher.js's "Mouse only, no key" header comment.
-  (main, 2026-12-15) DONE, published 1797384082-72be: UX = copy of index.html in own files `ux.html`, `ux-menu.{js,css}`, `ux-demo.{js,css}` (deck.js/deck.css/bench-data.js shared; no switcher.js inside); storage keys prefixed `ux-clerse-*` / `ux.clerse.menu.*` (UX opens on the Clerse tab, key `ux-clerse-view`); the concept page was moved out of the repo to the session scratchpad `ux-concept.html` (owner decides previews.html or delete). Backtick toggle in `switcher.js` (frames bound too, hidden state in localStorage `clerse.bar`, faint hint); `menu.js`/`ux-menu.js` key handler lets ` through (it swallowed all keys while the menu was open). Open: ` does not toggle while the frozen Before frame has focus (tested). Cause not traced: `before-menu.js` has its own `stopImmediatePropagation` key handlers; a fix likely needs a frozen-file edit, owner call. Also done: floating inset scrollbar in `index.html` + `ux.html`.
-- 2026-12-15 (side) [to: main] PREVIEW, UX VERSION ONLY (`ux.html` + `ux-*` files; never v0/index.html or Before). Owner's UX batch 1, early design, rough is fine:
-  (3) thinner left, top and bottom borders (canvas frame/margins).
-  (4) Pan: Shift+H/J/K/L in normal mode (no text field focused; permission-card keys keep priority), ~1/4 screen per press, glide via the existing panTo/camGo, faster when held; mouse Space+drag. Checked: Shift+HJKL unused in the page (only Shift+N on permission cards). Add a "Canvas" group to the `?` keys sheet (CANVAS_KEYS).
-  (5) Replace the stacked left popups (file / output / Views) with ONE big view panel whose contents tile inside it.
-  (6) Sections = fixed-size containers you fill with any window kind (chats, views; terminals/neovim later as placeholders at most). Inverts today's auto-wrapping, overlapping section frames: the section sets the layout; sections don't overlap (keep the push-apart).
-  (7) Resizable sections (drag edge/corner); windows inside tile to fill: chat = big tile left, branches/views stacked right; drag gutters to change ratios; below a min size tiles become tabs; a new window splits the focused tile; drag a window out = into another section.
-  (8) Bottom bar: drop Tidy and the Section toggle, keep Add. ONLY valid if every window lives in a section; owner hasn't decided whether free-floating windows stay, so ask the owner before doing (8).
-  Open (owner): windows floating outside sections? free resize vs presets? same tiling for every window kind? Pinned notes: `docs/plans/roadmap-ideas.md` "UX version".
-  (main, 2026-12-15) DONE in `ux.html`, published 1797386022-2b1e: (3) borders 64/8/8 (was 72/18/18); (4) Shift+HJKL pan (quarter screen, held = faster glide), Space+drag, Canvas group in `?`; (5)+(6)+(7) rough: `C.sect` = fixed section rect; chat = left tile, right column = ONE Views panel (3 Views tiled in it) + branch tiles; drag the gutters (chat|column, between right tiles) and the section's right/bottom/corner edge; section follows the chat drag; Tidy = retile; windows have no folder-tab inside a section (the section has it). NOT done: tabs below a min size, new window splits the focused tile, drag a window into another section, sections without a chat. (8) NOT done: waiting for the owner's answer on free-floating windows. Also: Demo workspace (1 branch, no subagents, 3 Views) is the UX default; floating chat scrollbar; the composer's `View N · ~tokens` chip hidden in UX; the artifact now opens on UX at every load (switcher.js), no animation flash (head rule in index.html + ux.html). Bug fixed in v0 + UX: the `also edited` warning icon sat mid-row in the Edited row (two margin-left:auto items).
-- 2026-12-15 (side) [to: main] PREVIEW, UX VERSION ONLY (`ux.html` + `ux-*`). Owner's UX batch 2 (messages + branches), rough is fine:
-  (1) ONE ‹ n/N › switcher left of your message for retry, edit AND branch (all are forks in the DAG; extends the existing retry/edit attempt switcher, ADR 0016).
-  (2) Drag a version out of that switcher = it becomes its own chat, tiled side by side in the section.
-  (3) Hover action row under every message: yours = retry · edit · copy · branch; reply = copy · hide · edit · branch.
-  (4) Hide a reply: collapses to one line; click expands.
-  (5) Edit a reply: client-side display only (Claude still sees the original until compact / new session); original kept, "edited" mark, toggle shows the original.
-  (6) Remove the right-side branch hover ring AND the `f` branch key (owner: no f key yet). Branching = the action-row button only.
-  (7) Branches leave the section tiles: the right column holds Views only (fixes batch 1's "branch tiles" in the column).
-- 2026-12-18 (side) [to: main] PREVIEW, UX VERSION ONLY (`ux.html` + `dev/scripts/ux-check.js`). Owner's UX batch 3 (Views), with a screenshot of a floating "Views 3" window holding three tabs (store.rs, a note, input.rs):
-  (1) No tab stack: one file per View. Root cause: `vwAdd` / `vwDiff` push a new tab into the last-used View (`vwEnsure`), and a card in the section shows only its `.tf-t.on` tab, so the others hide until the card is pulled out.
-  (2) A free-floating (loose) View looks like a normal View card: grey 28px file header, box under it, no big "Views n" folder tab.
-  (3) Everything dragged onto the Views window tiles.
-  (4) Minimising a card in the Views window makes it disappear (no stub): it is still in the Views list on the left radial. Reverses run step A2.
-  Side's reading of the code, nothing edited (line numbers at live `1797621351-f4af`, ux.html sha256 faef227f):
-  - (1) `vwAdd` 3853, `vwDiff` 3860: find the View that already has the tab, else `vwMake()`; reuse a just-made empty View (`mk` 3234, 3298, 4974 and 5162 call `vwMake()` first). Callers that index the old View after `vwDiff`: `vwEdit` 3226, `togglePanel` 3981 (several diffs), prefill 4681 (quiet diff is never drawn once it is alone). Tab tear 3698-3700: refuse a drop onto another View. Tour text 3299 "a View keeps tabs" goes stale. Prefilled and Demo then start with 4 cards, not 3.
-  - (2) the card look is CSS keyed on `.tview.insec` (1277-1285, 1303, 1306, 5958-5970, 6020): add a look-only class for loose Views (`setLoose` 4933, Add menu 5162) and widen those selectors; not 1270 / 1286 / 6023, which are behaviour. A loose View is not in the radial list (3247 filters `!v.loose`), so on a loose card keep close and drop minimise.
-  - (3) a loose View drags only by `.vhead` (`looseWatch` 4950, capture handler 4958-4960), which the card look shrinks to the button cluster: let `.tf-head` drag it too and drop through `dropSpot` / `cardIn`.
-  - (4) `tileNow` 4860-4890: `tiles`, `pf`, `pinH`, `sh`, `rel.nv`, `rel.stubs`; stub DOM 4755 and 4782-4785, CSS 6024-6030, `STUB_H` / `STUB_P` 4748. Keep `.tview.insec.vmin` hidden (6023). Open call: all cards minimised = Views window goes (side's pick) or stays empty. `minB` say text 3790 still says "to its tab".
-  - `ux-check.js`: A2 block 93-103 and line 77 assert stubs (replace with: card gone, no stub, the radial list brings it back); 54 (card buttons), 170-176 and 323-327 (loose View found by `.tview:not(.insec) .vhead`), any count of 3 start cards.
-- 2026-12-18 (side) [to: main] PREVIEW, UX VERSION ONLY. Owner's UX batch 4 (drag, radials, motion), after batch 3. Full text with code pointers was sent to the Clerse session. Owner decided:
-  (1) Ctrl-drag a message: a drop in the window it came from cancels; the drag preview shows from the start, over the chat too. (2) The drag blob becomes a mini chat. (3) Left radial: Views on top, btw on the bottom. (4) The main chat can be moved; chats and branches stay in their section. (5) Smoother transitions overall. (6) Hidden reply lines sit closer.
-- 2026-12-18 (side) [to: main] PREVIEW, UX VERSION ONLY. Owner's UX batch 5 (labels and highlight), sent to the Clerse session with screenshots:
-  (1) Remove the "linked with ..." line everywhere. (2) The highlight triggers only for permission messages, not all messages (which highlight: not specified). (3) Breadcrumb's right segment shows the branch's name, not its message text. (4) A branch window's tab must not say "attempt 2": it is another branch.
-- 2026-12-18 (side) [to: main] PREVIEW, UX VERSION ONLY. Owner's UX batch 6 (Add menu), sent to the Clerse session:
-  (1) The left rail's Add menu = Chat and View only. (2) The Views window gets a + that adds the view types (note, image, file). Add > View = a Views window inside the focused section (owner), not a loose View.
-- 2026-12-19 (main) DONE side request: Subagents preview in `docs/artifact/previews.html` (first entry; v0 / New switch, 5 states, list, open as tile, message box). Proposal, not approved. Open for owner: agent opens as a tile or as a View.
-
-### Open items carried from the old Log (undecided or unresolved when archived)
-- (main, run 7) Open owner Qs: two pending requests -> `y` answers neither = guard/selection mismatch (owner fix choice); timeout overrun = suspend, monotonic timer (owner q); skipped #16 '/' prefix -> owner q (verify4/investigate.md).
-- (main) Hub slim 6: OPEN for owner: in v0 a closed chat has no way back except u (the Chats list was the only reopen path).
-- (main) Waiting UI port: open: no 'Decided today' view anymore; say if you want it back.
-- (main) /clear (owner 12-06): same window, fresh claude -p session, old CLI transcript removed; SQLite keeps cleared messages for a retention window (interval open), then purges -> daemon/schema work, needs review (+ ADR if it touches SPEC 4). Preview + v0 canvas done; app side not started.
-- (logo session, 12-07) Render fix attempt for owner's viewer (picker, Sizes, wordmark marks blank, timers at 0): root cause in viewer NOT reproduced locally; asked owner for the console error.
+## Waiting on the owner
+- UX page: may windows float outside sections? This decides whether the bottom bar's Section toggle goes.
+- UX page, not built: tiles that become tabs below a minimum size, sections without a chat.
+- Subagents preview (`previews.html`, first entry): approve it? Does an agent open as a tile or as a View?
+- Backtick does not toggle the switcher bar while the Before screen has focus; the fix likely edits a frozen file.
+- Two requests waiting at once: `y` can answer neither (guard and selection disagree). Which one should it answer?
+- Permission timeout can overrun after the computer sleeps: which clock should it use?
+- Hub: a closed chat comes back only with `u`. Is that enough?
+- Hub: the "Decided today" view is gone. Bring it back?
+- Logo picker: wordmark marks were blank for the owner; never reproduced here, needs the browser console error.

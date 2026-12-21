@@ -4,8 +4,8 @@
 - `spec/V010-SPEC.md` -> active v0.1.0 feature rules (its 2026-12-07 tour decisions win)
 - `spec/PROTOCOL.md` -> socket wire contract between the daemon and any client
 - `decisions/` -> ADRs: why each change from SPEC
-- `status/` -> where things stand: `PROGRESS.md` (status + run records), `HUMAN.md` (waiting on the owner),
-  `live-progress.md` (side-chat queue log), `cost-ledger.csv` (real `claude` spend), run reports
+- `status/` -> `HUMAN.md` (waiting on the owner), `live-progress.md` (side-chat queue), `cost-ledger.csv` (real `claude`
+  spend; the cap check reads it)
 - `plans/` -> what is next and how to build it:
   - `v0.1.0-slim.md` -> what is still open before the v0.1.0 tag (cut table, open items)
   - `v0.2.0.md` -> owner's decisions for the next version

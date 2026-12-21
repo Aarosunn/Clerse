@@ -2,7 +2,7 @@
 
 Reusable rules from the four finished hands-off runs (port run 1 and 2, 2026-12-08/10; UX run, 2026-12-15;
 overnight run 3, 2026-12-19). Their plans are in git history (tag `pre-cleanup-2026-12-20`: `docs/plans/port-run.md`,
-`port-run-2.md`, `overnight-run.md`, `ux-run.md`, `port-gap-map.md`); their records are in `docs/status/PROGRESS.md`.
+`port-run-2.md`, `overnight-run.md`, `ux-run.md`, `port-gap-map.md`); their records too (`docs/status/PROGRESS.md`).
 
 A run is autonomous only when the owner approved its plan in `docs/plans/` (`CLAUDE.md` "Approved autonomous runs").
 Then nothing waits for review. Architecture guardrails and Hard rules in `CLAUDE.md` always apply.

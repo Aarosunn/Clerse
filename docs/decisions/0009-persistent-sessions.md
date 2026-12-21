@@ -1,5 +1,5 @@
 # ADR 0009 — Persistent stream-json sessions (amends ADR 0001 #2)
-Date: 2026-11-30 · Status: accepted for `v0.1` (owner reviews the branch) · Plan: `docs/status/PROGRESS.md` "Next (v0.1)" P1
+Date: 2026-11-30 · Status: accepted for `v0.1` (owner reviews the branch)
 
 ADR 0001 #2 said: resume always adds `--fork-session`, so every assistant node has its own session id. That stays true
 for every **spawned** process. What changes: a turn that continues from the node a live process just produced no longer

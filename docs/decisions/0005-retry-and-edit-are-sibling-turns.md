@@ -33,5 +33,5 @@ the record of what ran must stay.
 - A retried turn's cost shows the parent session's cumulative total until the per-turn cost fix lands (same release).
 - A client that lays out the new user node as an ordinary branch shows the retry in its BRANCHES column; it should
   read `resend_of` to put the new attempt in the old one's place.
-- When persistent sessions land (`PROGRESS.md` P1), a resend of turn k must cut at the last message of turn k-1
+- When persistent sessions land (ADR 0009), a resend of turn k must cut at the last message of turn k-1
   (`--resume-session-at`); nothing here blocks that.

@@ -4233,8 +4233,7 @@ async fn an_aside_forks_at_its_node_while_a_live_process_holds_later_turns() {
 /// `cargo test -p clerse-daemon --test daemon measure_turn_overhead -- --ignored --nocapture`
 /// Fake-claude timing only: wall time of 6 chained turns when every turn spawns (cap 0) and when
 /// they continue one live process. The fake replays instantly, so the difference is the daemon's
-/// plus the process's spawn cost; the real CLI's spawn and resume cost is on top (see PROGRESS.md
-/// "Lead: real runs").
+/// plus the process's spawn cost; the real CLI's spawn and resume cost is on top.
 #[tokio::test]
 #[ignore]
 async fn measure_turn_overhead() {

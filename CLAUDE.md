@@ -1,10 +1,10 @@
 # Clerse — agent rules
 
-Clerse is a keyboard-driven canvas for Claude Code: a local Rust daemon owns a branchable conversation DAG in SQLite and drives the official `claude -p` CLI; a GPUI client draws it. Spec: `docs/spec/SPEC.md` (read only the section a task needs). Active v0.1.0 spec: `docs/spec/V010-SPEC.md` (its "2026-12-07 tour decisions" section wins). Contract: `docs/spec/PROTOCOL.md`. Decisions/deviations: `docs/decisions/`. Status: `docs/status/PROGRESS.md`. Blocked-on-human list: `docs/status/HUMAN.md`. Replaced specs and finished plans were deleted on 2026-12-20; they are in git history (tag `pre-cleanup-2026-12-20`, under `docs/archive/`).
+Clerse is a keyboard-driven canvas for Claude Code: a local Rust daemon owns a branchable conversation DAG in SQLite and drives the official `claude -p` CLI; a GPUI client draws it. Spec: `docs/spec/SPEC.md` (read only the section a task needs). Active v0.1.0 spec: `docs/spec/V010-SPEC.md` (its "2026-12-07 tour decisions" section wins). Contract: `docs/spec/PROTOCOL.md`. Decisions/deviations: `docs/decisions/`. Blocked-on-human list: `docs/status/HUMAN.md`. Replaced specs and finished plans were deleted on 2026-12-20; they are in git history (tag `pre-cleanup-2026-12-20`, under `docs/archive/`).
 
 ## Layout
 - `docs/artifact/` — the published HTML prototype "Clerse Artifact" (every screen); the design source the Rust app is ported from. `before.html`, `before-menu.css`, `before-menu.js` are a frozen snapshot: never edit.
-- `docs/status/live-progress.md` — active side-chat queue log. Move, never delete.
+- `docs/status/live-progress.md` — side-chat queue, open items only: remove an item when it is done.
 - `crates/clerse-protocol` — records, messages, events, socket/data paths + `preorder` (`records.rs`, `messages.rs`, `events.rs`, `paths.rs`; `lib.rs` re-exports). No I/O.
 - `crates/clerse-daemon` — by core area: `data/store` (SQLite), `control/permissions`, `execution/pool`, `comm/socket`, `drivers/claude/{command,parser,turn}` (driver + stream-json parser), `features/{btw,chat,clear,collections,commands,context,files,mode,plan,subagents,usage,views}`. Bins: `clerse-daemon`, `clerse-fake-claude` (replay CLI for tests/dev).
 - `crates/clerse-ui` — GPUI client, bin `clerse`. Feature folders: `app` (+ `workbench` core), `canvas`, `chat`, `views`, `btw`, `popups`, `hub` (`model`, `live`, `view`, `picker`), `fixtures`, `state`, `derive`, `markdown`, `viewer`. Pure state/keymap logic separate from rendering so it is unit-testable.
@@ -64,7 +64,7 @@ I'm building this to get productive with AI while understanding everything we bu
 ## Workflow
 - Commit on `main`, small commits, one concern each.
 - A task is done only when checks pass and it is verified (test, or fake-claude demo).
-- Finish with a run record in `docs/status/PROGRESS.md`: what changed, how verified, open questions.
+- The commit message is the record: what changed, how verified. Open questions go to the owner in the reply.
 
 ## Learned rules
 <!-- Add a rule here whenever an agent makes the same mistake twice. Keep this file under ~80 lines. -->

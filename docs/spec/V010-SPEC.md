@@ -247,4 +247,4 @@ count), a provider per canvas (every row is Claude Code).
 ## Backend work list (phase 2)
 Done in run 7 (2026-11-30, now on main): task-tool plans with btw ticks, btw -> branch, soft delete + restore, off-canvas
 chats, Views in the database, linked Views in the context, inbox list, canvas per project, project picker, streaming
-kept in memory. Record: `docs/status/PROGRESS.md` "Run 7"; the original list: `git show 959761d:docs/V010-SPEC.md`.
+kept in memory. The original list: `git show 959761d:docs/V010-SPEC.md`.
