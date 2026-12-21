@@ -15,12 +15,13 @@ https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G. Only the main chat publishes 
     section when there is room; dragging the right edge or a gutter changes only the windows that touch it. With claude2 (UX10).
 19. **Background shells** (owner, through the side chat, 2026-12-21): a mockup in the Preview screen; not in `ux` before the owner
     approves it. Open: does Claude react by itself when a shell finishes, or does the owner choose? With claude2 (SHELLS).
+20. **Views windows stack with tabs** (owner, 2026-12-21), like the agents of a chat, to switch between them in one place. After
+    item 18 (UX11).
 
 ## Owner's review of `ux` and the Feature map (remove a line when the owner has checked it)
-- Several Views windows with cards from any chat: again after item 18
+- Several Views windows with cards from any chat: again after items 18 and 20
 - Views open only when you click
 - Replying on a branch goes back to that branch
-- Agents of one chat in one window, with tabs
 - Clicking a Waiting entry selects the right chat
 
 Later, not in this session (owner, 2026-12-21):
