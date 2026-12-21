@@ -41,17 +41,19 @@
         doc.body.append(dot); void dot.offsetWidth;
       }
       dot.style.left = at.x + "px"; dot.style.top = at.y + "px";
-      await x.wait(650);
+      await x.wait(600);
     };
-    x.click = async (el, after = 500) => {
-      await x.point(x.middle(el));
-      const at = x.middle(el);   /* it may have moved while the pointer was on its way */
+    /* target: an element, or a function that finds it (for lists the page redraws while the pointer is on its way) */
+    x.click = async (target, after = 500) => {
+      const find = () => (typeof target === "function" ? target() : target);
+      await x.point(x.middle(find()));
+      const el = find(), at = x.middle(el);
       fire(el, "pointerdown", at, { buttons: 1 }); fire(el, "pointerup", at);
       el.click();
       await x.wait(after);
     };
     x.key = (el, key) => el.dispatchEvent(new win.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
-    x.type = async (ta, text, ms = 26) => {
+    x.type = async (ta, text, ms = 16) => {
       ta.focus({ preventScroll: true });
       for (const ch of text) { ta.value += ch; ta.dispatchEvent(new win.Event("input", { bubbles: true })); await x.wait(ms); }
     };
@@ -87,14 +89,15 @@
     /* a clean canvas with one chat of n turns; tools: one of its answers read files */
     x.chat = async (withTools, n) => {
       const C = win.__chats.cur;
-      const K = C.dk("({ lkScene, SCRIPTS, EDIT_STEPS, runScript, sayLine, runCmd, runEdits, dMsgs, dInput, side, agAdd, agDraw, agBar, agTabs, ag })");
+      const K = C.dk("({ lkScene, SCRIPTS, runScript, sayLine, runCmd, runOneEdit, dMsgs, dInput, agAdd, agDraw, agBar, agTabs, ag })");
       await K.lkScene(withTools, n); await x.wait(0);
       K.C = C;
+      C.tidy(true);   /* tiles from the start, as in a filled canvas: new windows then join the section */
       x.fit(C); await x.wait(700);
       return K;
     };
     /* the camera glides until the whole chat with its windows is on screen */
-    x.fit = C => { const b = C.bbox(); D.dk("camFit")({ x: b.L - 16, y: b.T - 40, w: b.R - b.L + 32, h: b.B - b.T + 56 }); };
+    x.fit = (C, above = 40) => { const b = C.bbox(); D.dk("camFit")({ x: b.L - 16, y: b.T - above, w: b.R - b.L + 32, h: b.B - b.T + above + 16 }); };
     /* the page answers a sent message with filler: play this turn in its place */
     x.answer = (K, turn) => { K.SCRIPTS.map = turn; K.runScript("map"); };
     x.idle = K => x.until(() => !K.C.busy, 15000);
@@ -108,12 +111,11 @@
       const play = x.$("#play"), r = play.getBoundingClientRect(), from = { x: r.left + r.width * 0.5, y: r.bottom - 90 };
       await x.drag(play, from, [{ x: from.x - 220, y: from.y - 110 }, { x: from.x + 40, y: from.y - 20 }], 1);   /* the middle button pans */
       const [zoomOut, , zoomIn] = x.doc.querySelectorAll(".pb-zoom button");
-      await x.click(zoomIn, 350); await x.click(zoomIn, 700);
-      await x.click(zoomOut, 350);
-      for (let i = 0; i < 3; i++) await x.click(zoomOut, 300);
+      await x.click(zoomIn, 300); await x.click(zoomIn, 700);
+      await x.click(zoomOut, 300); await x.click(zoomOut, 500);
       /* a View card pulled out of the section floats on the canvas */
       const card = [...x.doc.querySelectorAll(".tview.insec")].find(v => v.offsetWidth && v.querySelector("textarea")) || x.$(".tview.insec");
-      const head = card.querySelector(".tf-head, .vhead"), h = head.getBoundingClientRect(), s = x.$(".psection").getBoundingClientRect();
+      const head = card.querySelector(".tf-head, .vhead"), h = head.getBoundingClientRect(), s = x.$(".psection").getBoundingClientRect();   /* lands under the section, clear of the bottom bar */
       await x.drag(head, { x: h.left + 40, y: h.top + h.height / 2 }, [{ x: s.right - 140, y: s.bottom + 40 }]);
     } },
 
@@ -127,7 +129,7 @@
       await x.type(from.querySelector(".bedit"), "What if each tool had its own timeout?");
       await x.click(from.querySelector(".bedit-acts .go"), 0);
       x.answer(K, () => K.sayLine("Then a small table keyed by tool works: Bash 30 s, Edit 120 s, and anything else uses the default."));
-      await x.idle(K); await x.wait(700);
+      await x.idle(K); await x.wait(400);
       /* both versions sit behind the 2/2 counter; dragged out, this one becomes a chat of its own */
       const count = K.dMsgs.querySelector(".batt .ba-n"), w = K.C.el.getBoundingClientRect();
       const c = count.getBoundingClientRect();
@@ -146,19 +148,17 @@
       const own = words.splice(0, words.length, ...text.split(" "));
       try { x.key(ask, "Enter"); } finally { words.splice(0, words.length, ...own); }
       await x.until(() => !x.$(".cside .cside-acts").hidden);
-      await x.wait(900);
+      await x.wait(600);
     } },
 
     "vw-card": { title: "Files, diffs and notes as cards", async play(x) {
       const K = await x.chat(true, 2);
-      await K.runEdits().catch(e => { if (e !== "reset") throw e; }); await x.wait(500);
-      const groups = [...K.dMsgs.querySelectorAll(".tgroup")];
-      const openRow = async (g, n) => {   /* unfold a tool line, then click one of its files */
-        if (!g.querySelector(".trow").offsetHeight) await x.click(g.querySelector(".tsum"), 600);
-        await x.click(g.querySelectorAll(".trow")[n], 1000);
-      };
-      await openRow(groups[0], 0);
-      await openRow(groups[1], 0);
+      x.answer(K, () => K.runOneEdit("crates/clerse-ui/src/views/input.rs"));
+      await x.idle(K); await x.wait(300);
+      await x.click(K.dMsgs.querySelector(".tgroup .tsum"), 500);   /* the files it read, as a list */
+      await x.click(() => x.$(".tpanel .tp-list [data-i]"), 700);
+      await x.click(x.$(".tpanel .cside-x"), 300);
+      await x.click(K.dMsgs.querySelector(".tedit .trow"), 700);   /* an edit opens its diff */
       await x.click(K.C.el.querySelector("#demo-plus"), 500);
       await x.click(K.C.el.querySelector("#plus-note"), 700);
       const note = [...x.doc.querySelectorAll(".tview textarea")].pop();
@@ -185,11 +185,13 @@
       K.agAdd("Scan permission call sites", ["List call sites", "Read the bridge", "Note gaps", "Report"], { rate: 2, model: "Haiku 5.5", eff: "Low" });
       K.agAdd("Write timeout tests", ["Read tests", "Add a fake clock", "Write the cases", "Run the suite", "Report"], { rate: 5, calls: 1, model: "Sonnet 5.5", eff: "Medium" });
       K.agAdd("Trace the restart path", ["Find the pipe close", "Follow the pending map", "Check the store", "Report"], { rate: 6 });
-      K.ag.sel = 0; K.agDraw(); await x.wait(1800);
+      K.ag.sel = 0; K.agDraw();
+      K.C.tidy(true);   /* the section makes room for the strip above the chat's tab */
+      x.fit(K.C, 240); await x.wait(1600);   /* and room above: it opens upward */
       await x.click(K.agBar, 1500);
-      await x.click(K.agTabs.children[1], 1300);
-      await x.click(K.agTabs.children[2], 1300);
-      await x.click(K.agTabs.children[0], 600);
+      await x.click(() => K.agTabs.children[1], 1300);
+      await x.click(() => K.agTabs.children[2], 1300);
+      await x.click(() => K.agTabs.children[0], 600);
     } },
 
     "co-slash": { title: "The composer and its / menu", async play(x) {
@@ -222,8 +224,10 @@
       x.win.ClerseMenu.open("settings", 0); await x.wait(700);
       await x.click(x.$('.cm-sheet [data-act="snav"][data-i="2"]'), 1900);
       await x.click(x.$('.cm-sheet [data-act="snav"][data-i="3"]'), 1400);
-      await x.click(x.$('.cm-sheet [data-act="cby"][data-i="2"]'), 1400);
-      await x.click(x.$('.cm-sheet [data-act="cby"][data-i="0"]'), 500);
+      const by = i => () => x.$(`.cm-sheet [data-act="cby"][data-i="${i}"]`);
+      by(0)().scrollIntoView({ block: "center", behavior: "smooth" }); await x.wait(800);
+      await x.click(by(2), 1200);   /* where it went: by model, then by canvas again */
+      await x.click(by(0), 500);
     } },
   };
 
@@ -241,8 +245,7 @@
     const mine = run;
     keep(win);
     try {
-      const menuNav = win.document.querySelector("#clf").dataset.ws;
-      if (menuNav !== "filled") win.document.querySelector('#wsnav button[data-ws="filled"]').click();   /* the visitor opened the demo canvas from the Hub */
+      if (win.document.querySelector("#clf").dataset.ws !== "filled") win.document.querySelector('#wsnav button[data-ws="filled"]').click();   /* the visitor opened the demo canvas from the Hub */
       win.localStorage.removeItem(SECT);   /* the default window layout, not one the visitor saved on the Clerse screen */
     } catch (e) {}
     try {
