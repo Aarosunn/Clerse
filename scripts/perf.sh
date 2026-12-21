@@ -24,7 +24,7 @@
 #   PERF_RUNS       Runs per scenario for the median (default: 3).
 #   PERF_NO_BUILD   Set to 1 to skip `cargo build --release` when binaries already exist.
 #   PERF_BUILD      Set to 1 to force `cargo build --release` even if binaries exist.
-#   PERF_CAP_RUN    Path to cap-run wrapper (auto-detected under target-port-run/bin/cap-run).
+#   PERF_CAP_RUN    Path to cap-run wrapper (auto-detected under .runs/bin/cap-run).
 #   CARGO_TARGET_DIR Target directory for release binaries (default: <repo>/target).
 #
 # Motion is kept ON (CLERSE_NO_MOTION is never set). Every scenario runs in a private headless
@@ -62,14 +62,14 @@ perf_py="$root/scripts/lib/perf.py"
 
 cap_build=${PERF_CAP_BUILD:-}
 if [ -z "$cap_build" ]; then
-  for cand in "$root/../../bin/cap-build" "$root/target-port-run/bin/cap-build"; do
+  for cand in "$root/../../bin/cap-build" "$root/.runs/bin/cap-build"; do
     if [ -x "$cand" ]; then cap_build=$cand; break; fi
   done
 fi
 
 cap_run=${PERF_CAP_RUN:-}
 if [ -z "$cap_run" ]; then
-  for cand in "$root/../../bin/cap-run" "$root/target-port-run/bin/cap-run"; do
+  for cand in "$root/../../bin/cap-run" "$root/.runs/bin/cap-run"; do
     if [ -x "$cand" ]; then cap_run=$cand; break; fi
   done
 fi

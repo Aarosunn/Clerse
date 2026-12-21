@@ -3,7 +3,7 @@
 Overnight run 3, batch COSTCHECK: end-to-end verification of Cost, Context, and Usage
 numbers from real Claude CLI stdout -> SQLite -> protocol -> Settings UI.
 
-Drives `clerse-daemon` over its Unix socket against `/home/aaron/Dev/Projects/Clerse/target-port-run/bin/real-claude`
+Drives `clerse-daemon` over its Unix socket against `/home/aaron/Dev/Projects/Clerse/.runs/bin/real-claude`
 (claude2 account through scripts/claude-capped.sh, Haiku default, $0.50 cap/process).
 
 Usage:
@@ -30,10 +30,10 @@ from typing import Any, Callable
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CLERSE_ROOT = Path("/home/aaron/Dev/Projects/Clerse")
-REAL_CLAUDE_BIN = CLERSE_ROOT / "target-port-run/bin/real-claude"
-REAL_OUT_DIR = CLERSE_ROOT / "target-port-run/run3/real"
-SHOTS_DIR = CLERSE_ROOT / "target-port-run/run3/shots"
-TMP_DIR = CLERSE_ROOT / "target-port-run/tmp/COSTCHECK"
+REAL_CLAUDE_BIN = CLERSE_ROOT / ".runs/bin/real-claude"
+REAL_OUT_DIR = CLERSE_ROOT / ".runs/run3/real"
+SHOTS_DIR = CLERSE_ROOT / ".runs/run3/shots"
+TMP_DIR = CLERSE_ROOT / ".runs/tmp/COSTCHECK"
 LEDGER_CSV = REPO_ROOT / "docs/status/cost-ledger.csv"
 
 PROCESS_CAP_USD = 0.50
@@ -45,7 +45,7 @@ def find_newest_binaries() -> tuple[Path, Path]:
     """Pick the newest clerse-daemon among target-{1,2,3,4}/debug and the clerse beside it."""
     candidates: list[tuple[float, Path, Path]] = []
     for n in (1, 2, 3, 4):
-        d = CLERSE_ROOT / f"target-port-run/target-{n}/debug"
+        d = CLERSE_ROOT / f".runs/target-{n}/debug"
         daemon = d / "clerse-daemon"
         app = d / "clerse"
         if daemon.exists() and app.exists():

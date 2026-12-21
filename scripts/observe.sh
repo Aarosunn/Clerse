@@ -801,7 +801,7 @@ cmd_run() {
   require_python
 
   if [ -z "$out_dir" ]; then
-    out_dir="$repo_root/target-port-run/observe-$(date +%Y%m%d-%H%M%S)"
+    out_dir="$repo_root/.runs/observe-$(date +%Y%m%d-%H%M%S)"
   fi
   out_dir=$(realpath -m "$out_dir")
   mkdir -p "$out_dir"

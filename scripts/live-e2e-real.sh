@@ -4,7 +4,7 @@
 #   scripts/live-e2e-real.sh <out-dir>
 #
 # Runs e2e-fake.sh with E2E_REAL=1 and E2E_CLAUDE_BIN = <out>/real-claude, a copy of
-# target-port-run/bin/real-claude whose run dir is <out>/claude (so this run's spend is the sum of
+# .runs/bin/real-claude whose run dir is <out>/claude (so this run's spend is the sum of
 # <out>/claude/claude-*.ndjson), at most LIVE_REAL_MAX processes (default 60) of $0.50 each. The flow, its
 # private sway / socket / data dir and its checks are those of e2e-fake.sh; what rests on the fake's fixed
 # reply text is adapted there (see its header) and the skipped stages are listed in <out>/skipped.txt.
@@ -17,10 +17,10 @@ mkdir -p "$out/claude" || exit 1
 max=${LIVE_REAL_MAX:-60}
 cat >"$out/real-claude" <<WRAP
 #!/usr/bin/env bash
-# Copy of target-port-run/bin/real-claude with this run's own run dir.
+# Copy of .runs/bin/real-claude with this run's own run dir.
 set -euo pipefail
 exec bash $root/scripts/claude-capped.sh \\
-  /home/aaron/Dev/Projects/Clerse/target-port-run/bin/c2-claude 0.50 $max \\
+  /home/aaron/Dev/Projects/Clerse/.runs/bin/c2-claude 0.50 $max \\
   $out/claude "\$@"
 WRAP
 chmod +x "$out/real-claude"

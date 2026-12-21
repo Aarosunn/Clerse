@@ -3,7 +3,7 @@
 Overnight run 3, phase 5: real Claude end-to-end verification driver.
 
 Drives `clerse-daemon` over its Unix socket against the real `claude` wrapper
-(`/home/aaron/Dev/Projects/Clerse/target-port-run/bin/real-claude`, claude2
+(`/home/aaron/Dev/Projects/Clerse/.runs/bin/real-claude`, claude2
 through scripts/claude-capped.sh).
 
 Usage:
@@ -36,9 +36,9 @@ from typing import Any, Callable
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CLERSE_ROOT = Path("/home/aaron/Dev/Projects/Clerse")
-REAL_CLAUDE_BIN = CLERSE_ROOT / "target-port-run/bin/real-claude"
-REAL_OUT_DIR = CLERSE_ROOT / "target-port-run/run3/real"
-TMP_DIR = CLERSE_ROOT / "target-port-run/tmp/real3"
+REAL_CLAUDE_BIN = CLERSE_ROOT / ".runs/bin/real-claude"
+REAL_OUT_DIR = CLERSE_ROOT / ".runs/run3/real"
+TMP_DIR = CLERSE_ROOT / ".runs/tmp/real3"
 RESULTS_JSON = REAL_OUT_DIR / "results.json"
 
 MAX_PROCESS_BUDGET = 140
@@ -51,7 +51,7 @@ def find_daemon_bin() -> Path:
     candidates = []
     if target_dir:
         candidates.append(Path(target_dir) / "debug/clerse-daemon")
-    candidates.append(CLERSE_ROOT / "target-port-run/target-3/debug/clerse-daemon")
+    candidates.append(CLERSE_ROOT / ".runs/target-3/debug/clerse-daemon")
     candidates.append(REPO_ROOT / "target/debug/clerse-daemon")
     for p in candidates:
         if p.exists():

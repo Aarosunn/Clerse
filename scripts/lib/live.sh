@@ -10,7 +10,7 @@
 # One session = one private sway, one daemon, one app, one sampler, one work dir, one output dir; each has
 # its own CLERSE_SOCKET / CLERSE_DATA_DIR, so any number of sessions run at the same time.
 # Fake claude (default): clerse-fake-claude beside the binaries, FAKE_CLAUDE_* from the caller's env.
-# --real: CLERSE_CLAUDE_BIN is <out>/real-claude, a copy of target-port-run/bin/real-claude (same
+# --real: CLERSE_CLAUDE_BIN is <out>/real-claude, a copy of .runs/bin/real-claude (same
 # claude-capped.sh, same second account, same $0.50 per-process cap) whose run dir is <out>/claude, so this
 # session's spend is exactly the sum of <out>/claude/claude-*.ndjson; the default model is haiku.
 # Binaries: ${CARGO_TARGET_DIR:-<repo>/target}/${LIVE_PROFILE:-debug} (build first; this never builds). LIVE_PROFILE=release
@@ -49,10 +49,10 @@ live_init() {
     local real_max=${LIVE_REAL_MAX:-100}
     cat >"$live_out/real-claude" <<WRAP
 #!/usr/bin/env bash
-# Copy of target-port-run/bin/real-claude with this session's own run dir (so its spend is its own).
+# Copy of .runs/bin/real-claude with this session's own run dir (so its spend is its own).
 set -euo pipefail
 exec bash $live_root/scripts/claude-capped.sh \\
-  ${LIVE_REAL_CLAUDE:-/home/aaron/Dev/Projects/Clerse/target-port-run/bin/c2-claude} 0.50 $real_max \\
+  ${LIVE_REAL_CLAUDE:-/home/aaron/Dev/Projects/Clerse/.runs/bin/c2-claude} 0.50 $real_max \\
   $live_out/claude "\$@"
 WRAP
     chmod +x "$live_out/real-claude"

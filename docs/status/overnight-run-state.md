@@ -8,7 +8,7 @@ file and stops at the `status: DONE` line above: keep that line.
 
 - **What ran:** phases 0-6 plus the owner-added functional acceptance (2026-12-19), then the owner fix round
   (2026-12-20, 01:50 to 11:00). Rollback tag `pre-overnight-run` = 05d3e59. Lanes:
-  worktrees `target-port-run/wt-1..5` and branches `run3-1..4`, `run3-5b` were removed in the 2026-12-20 cleanup (all merged); branch `run3-5` is kept (commits not in `main`).
+  worktrees `.runs/wt-1..5` and branches `run3-1..4`, `run3-5b` were removed in the 2026-12-20 cleanup (all merged); branch `run3-5` is kept (commits not in `main`).
 - **Final commit:** `main` 03a0407. Nothing pushed.
 - **Final checks (fullsuite p15 on 03a0407):** fmt, clippy, nextest 1759 passed / 13 skipped, doc tests,
   `scripts/e2e-fake.sh` every stage: all green. Row pass 161 PASS / 2 FAIL / 41 not automatable; the two (C7 dot

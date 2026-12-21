@@ -1,6 +1,6 @@
 # Overnight run 3: report (2026-12-19, finished late evening)
 
-Base tag: `pre-overnight-run` (`05d3e59`). Final HEAD: `code ed0d1f6 (docs after it)`. Contact sheet: `target-port-run/run3/sheet/index.html` (39 paired states: 39 matches, 0 mismatches after Batch FIX; 18 single-sided).
+Base tag: `pre-overnight-run` (`05d3e59`). Final HEAD: `code ed0d1f6 (docs after it)`. Contact sheet: `.runs/run3/sheet/index.html` (39 paired states: 39 matches, 0 mismatches after Batch FIX; 18 single-sided).
 
 ## Ported (`docs/plans/parity.md`)
 
@@ -51,7 +51,7 @@ were not the page's. Rule for this round: `artifact/ux.html` is the reference; n
 - Look audit, 75 differences from the page: fixed by screen (Hub and Settings, Views and its cards, tools panel, side chat,
   composer, empty chat, canvas chrome, chat and branch windows: tabs, reading column, message bubble, plan card, permission
   and question cards, tool rows, collapsed tools as the page's inline wrenches). Close-up pairs, app beside page:
-  `target-port-run/run3/shots/{look-c,look-c2,verify1}/`.
+  `.runs/run3/shots/{look-c,look-c2,verify1}/`.
 - About 30 tooltips the page has and the app lacked.
 - Bugs found on the way and fixed: colours with transparency read as solid (navy boxes in permission cards, opaque flash);
   an endless redraw; input landing on the wrong thread during the `/clear` fade; the canvas title bar overlapping its text
@@ -63,7 +63,7 @@ were not the page's. Rule for this round: `artifact/ux.html` is the reference; n
 - Full workspace suite on `03a0407`: fmt, clippy `-D warnings`, 1759 tests passed (13 real-tier skipped by design), doc tests, and the end-to-end script (every stage): all green.
 - Memory and start-up after the round (true release): UI 45 to 61 MB (before the round 43 to 60), start-up 141 to 216 ms.
   Removing the bars and the zoom steps cost about 2 MB.
-- Regression pass (end-to-end script + 204 rows): end-to-end green; rows 161 PASS, 2 FAIL, 41 not automatable headless in the full pass (before the round 156 / 7 / 41); the two were then settled and pass: C7 was a real regression of this round (the pointer's dot trail was never drawn: seconds mixed with milliseconds; fixed with a test), C15 was a step grabbing 2 px outside the tab (step fixed, new app test for the drag). A full row pass was not repeated after those last two fixes. Test steps were moved to the new layout; no assertion was dropped. Outputs: `target-port-run/run3/func/rows-owner-{cp,m,vs}`.
+- Regression pass (end-to-end script + 204 rows): end-to-end green; rows 161 PASS, 2 FAIL, 41 not automatable headless in the full pass (before the round 156 / 7 / 41); the two were then settled and pass: C7 was a real regression of this round (the pointer's dot trail was never drawn: seconds mixed with milliseconds; fixed with a test), C15 was a step grabbing 2 px outside the tab (step fixed, new app test for the drag). A full row pass was not repeated after those last two fixes. Test steps were moved to the new layout; no assertion was dropped. Outputs: `.runs/run3/func/rows-owner-{cp,m,vs}`.
 
 **Decisions waiting for you**
 
@@ -90,7 +90,7 @@ round: $0.13 real (ledger rows $0.63, claude2).
 
 ## Numbers (`scripts/perf.sh`, true release build, median of 3)
 
-Final = `bf31456` (`target-port-run/run3/perf/final.txt`; two builder lanes were running, so timings are a little noisy).
+Final = `bf31456` (`.runs/run3/perf/final.txt`; two builder lanes were running, so timings are a little noisy).
 
 | Measure | Baseline (`c9209e4`) | Final | Target | Met |
 |---|---|---|---|---|

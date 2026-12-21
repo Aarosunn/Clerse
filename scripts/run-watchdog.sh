@@ -3,14 +3,14 @@
 # usage limit and resumes that session headless when it has gone quiet with nothing running.
 #   start: systemd-run --user --unit=run-watchdog --on-calendar='*:0/5' "$PWD/scripts/run-watchdog.sh"
 #   stop:  systemctl --user stop run-watchdog.timer
-# Files (target-port-run/run3/): session-id (written by the orchestrator), heartbeat (touched by the
+# Files (.runs/run3/): session-id (written by the orchestrator), heartbeat (touched by the
 # orchestrator on every step), session-pct (this script: the 5-hour window's percent used), near-limit
 # (present at 90% or more: the orchestrator then stops using its own subagents), watchdog.log.
 # It resumes only when: the state file is not DONE, the heartbeat is over 15 minutes old, no builder or
 # registered job is alive (logs/*.pid), and the session's window is under 97%. One resume at a time (flock).
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
-dir=$root/target-port-run/run3 logs=$root/target-port-run/logs
+dir=$root/.runs/run3 logs=$root/.runs/logs
 state=$root/docs/status/overnight-run-state.md
 mkdir -p "$dir"
 exec 9>"$dir/watchdog.lock"; flock -n 9 || exit 0

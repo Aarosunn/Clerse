@@ -14,7 +14,7 @@ Then nothing waits for review. Architecture guardrails and Hard rules in `CLAUDE
 - Checks (below), lanes if any, deliverables for the owner (one-page report, pictures first).
 - A work list of rows, not prose: `docs/plans/parity.md` is the model (one behaviour per row, source, status, proof).
 
-## Runners and helpers (`target-port-run/`, git-ignored, machine-local)
+## Runners and helpers (`.runs/`, git-ignored, machine-local)
 | Helper | Use |
 |---|---|
 | `bin/run-c2 <name> <sonnet\|opus> <prompt> [worktree]` | builder or reviewer on the claude2 account |
@@ -54,14 +54,14 @@ From a session where 15 minutes of edits took 3 hours because of test overhead.
 
 ## Lanes
 - Split by file area so lanes do not collide; name the shared files a batch may touch (additive edits only).
-- One worktree and one target dir per lane (`target-port-run/wt-<n>`, `target-<n>`, seeded with
+- One worktree and one target dir per lane (`.runs/wt-<n>`, `target-<n>`, seeded with
   `cp -a --reflink=auto target ...`). Always pass `CARGO_TARGET_DIR`; never `cargo clean` through a symlink.
 - Sync by merge, not rebase. A protocol change lands on `main` first. Reserve migration and ADR numbers in the plan.
 - One builder per tree. Builders commit in their own lane (no `--amend`, no red commits); only the orchestrator
   commits to `main`.
 
 ## Safety
-- Every daemon or app launch uses a private `CLERSE_SOCKET` and `CLERSE_DATA_DIR` under `target-port-run/`; tests
+- Every daemon or app launch uses a private `CLERSE_SOCKET` and `CLERSE_DATA_DIR` under `.runs/`; tests
   that touch transcripts set `CLERSE_TRANSCRIPTS_DIR` to a temp dir.
 - Real tier: every real `claude` goes through `scripts/claude-capped.sh` with a ledger row; sum
   `docs/status/cost-ledger.csv` first and stop at the cap. A real Bypass turn only in a throwaway temp project with
@@ -73,8 +73,8 @@ From a session where 15 minutes of edits took 3 hours because of test overhead.
   is a bug. Never raise the cap. Under 15 GB free disk: `cargo clean` one lane's target dir.
 
 ## Reliability
-- Heartbeat: `touch target-port-run/run3/heartbeat` at every step. Long jobs write their pid to
-  `target-port-run/logs/<name>.pid` so the watchdog knows work is alive.
+- Heartbeat: `touch .runs/run3/heartbeat` at every step. Long jobs write their pid to
+  `.runs/logs/<name>.pid` so the watchdog knows work is alive.
 - Watchdog (`scripts/run-watchdog.sh`, every 5 minutes): reads the session's 5-hour usage, sets `near-limit` at 90%,
   resumes the session headless when the heartbeat is over 15 minutes old and no job is alive. Start:
   `systemd-run --user --unit=run-watchdog --on-calendar='*:0/5' "$PWD/scripts/run-watchdog.sh"`. Stop the timer at
@@ -83,8 +83,8 @@ From a session where 15 minutes of edits took 3 hours because of test overhead.
 
 ## Headless mode (after a watchdog resume)
 Nobody sees the terminal and no notification will wake you. Each resume is one turn: read the state file, merge and
-review what finished, start the next batches detached (`target-port-run/run3/launch <name> bash
-target-port-run/bin/run-retry ...`; a `setsid nohup` child dies with the watchdog service when the turn ends),
+review what finished, start the next batches detached (`.runs/run3/launch <name> bash
+.runs/bin/run-retry ...`; a `setsid nohup` child dies with the watchdog service when the turn ends),
 update the state file, touch the heartbeat, end the turn. The watchdog calls you again when the jobs have ended.
 
 ## Lessons
@@ -92,7 +92,7 @@ update the state file, touch the heartbeat, end the turn. The watchdog calls you
   session in bypass mode with the deny hook (`~/.claude/hooks/deny-in-bypass.sh`). On a denial: reach the goal a
   safer way or skip and log; never work around it.
 - The shared Playwright MCP browser is often locked by another session: take preview shots with a script
-  (`target-port-run/bin/preview-*.cjs`) against `python3 -m http.server` in `artifact/`.
+  (`.runs/bin/preview-*.cjs`) against `python3 -m http.server` in `artifact/`.
 - After each builder ends, read its log and cut redundant checking from the next brief.
 - When an account hits its limit, move its next batch to another account; do not idle a lane.
 - Port from a row list, not from the whole design page: builders get rows.

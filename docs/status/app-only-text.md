@@ -2,7 +2,7 @@
 
 For the owner to strike from. Nothing here was removed. Found by reading the code against `artifact/ux.html`,
 `ux-menu.js`, `ux-demo.js`; spot-check before striking. Hub and Settings: a second list comes from the verification
-sweep (`target-port-run/run3/owner/app-only-text.md`).
+sweep (`.runs/run3/owner/app-only-text.md`).
 
 **Main finding:** the page hides its status row (`#demo-status`, `ux.html:1233`, `display:none` on the Play tab). The app
 draws one at the top right of the composer, so every message in group A is app-only by place.
