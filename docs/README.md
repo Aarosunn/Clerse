@@ -2,7 +2,7 @@
 
 - `spec/SPEC.md` -> current spec: principles, locked decisions (§4), architecture, how the app works today, not-built seams, account rules
 - `spec/PROTOCOL.md` -> socket wire contract between the daemon and any client
-- `spec/decisions.md` -> ADRs: why each decision or change (one entry per number)
+- `spec/DECISIONS.md` -> ADRs: why each decision or change (one entry per number)
 - `status/` -> `UNSETTLED.md` (open questions for the owner), `live-progress.md` (side-chat inbox), `cost-ledger.csv` (real `claude`
   spend; the cap check reads it)
 - `plans/` -> what is next:

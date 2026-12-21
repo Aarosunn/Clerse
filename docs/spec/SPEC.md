@@ -1,6 +1,6 @@
 # Clerse spec
 
-Wire contract: `PROTOCOL.md`. Why a rule changed: `decisions.md` (ADRs). Changing a §4 decision needs an ADR entry there.
+Wire contract: `PROTOCOL.md`. Why a rule changed: `DECISIONS.md` (ADRs). Changing a §4 decision needs an ADR entry there.
 
 ## 1. What Clerse is and is not
 
