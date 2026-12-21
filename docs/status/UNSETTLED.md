@@ -18,7 +18,6 @@ the item there; "Copy my answers" gives the same ids back. An answered item: act
 - Folder picker: yazi in `$TERMINAL`, and the portal dialog. `crates/clerse-ui/src/hub/picker.rs` (tour: folder)
 
 ## App decisions
-- ADR 0004 B1 (always `--permission-mode manual`, so a global `auto` cannot skip the bridge): approve? `crates/clerse-daemon/src/drivers/claude/command.rs:85` (tour: ask-mode)
 - Plan mode: the CLI writes `~/.claude/plans/` with no approval card. Accept, or drop Plan from the mode pill? `dev/fixtures/claude/plan.ndjson` (tour: plan-file)
 - A btw can tick (kept, owner 2026-12-05), create, rename or delete tasks on the chat's real list; only ticks reach the Plan card. Mirror the rest, or leave? `crates/clerse-daemon/src/features/plan.rs:94` (tour: btw-tasks)
 - Any program running as you can set `global/claude_bin` over the socket. Accept or lock? `crates/clerse-daemon/src/communication/socket.rs:775` (tour: claude-switch)

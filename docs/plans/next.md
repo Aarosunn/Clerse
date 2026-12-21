@@ -21,6 +21,8 @@ folders (`~/.local/bin` first) for a `claude` file and spawns that path; if none
 file-exists check only; `crates/clerse-daemon/src/main.rs:15`, `CLERSE_CLAUDE_BIN` and `global/claude_bin` still win.
 Test: with `PATH` lacking `claude`, a fake `claude` in the folder is found; none found gives the install message.
 
+Decided, not built (owner, 2026-12-21): new chats start in Auto and the Ask mode is removed (the pill is auto, plan, bypass; the artifact's pill already is). Plan is a separate question and stays as it is. To do with the build: an ADR that supersedes the Ask default in ADR 0013 and ADR 0004 B1 (`--permission-mode manual`), and reword the CLAUDE.md Hard rule so Auto as the default is allowed. Not checked: that Auto works on every account and model; if not, the daemon needs a fallback to ask.
+
 Owner, 2026-12-21: the next port batch includes the new subagents design (`docs/artifact/preview/previews.html:890`), as drawn: a chip in the chat's header (red when an agent is stuck or needs you), a list on the left, and a clicked agent opens as its own read-only window beside the chat. Artifact first, then the app. The message box to an agent needs its own research first (how a message reaches a running agent is open).
 
 Open items:
