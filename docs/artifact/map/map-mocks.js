@@ -15,7 +15,7 @@
   const undot = () => { if (dot) dot.remove(); dot = null; };
   const keep = win => { try { const ls = win.localStorage; kept = { ls, vals: KEYS.map(k => [k, ls.getItem(k)]) }; } catch (e) { kept = null; } };   /* a sandboxed frame has no storage */
   const putBack = () => { if (kept) kept.vals.forEach(([k, v]) => (v === null ? kept.ls.removeItem(k) : kept.ls.setItem(k, v))); kept = null; };
-  const HELPERS = "({ lkScene, dMsgs, dInput, vws, vwMake, vwShow, vwDrop, attached, drawChips, highlight, closePops, fitTab, afterPlace, bLinks, cam, SCRIPTS, runScript, sayLine })";
+  const HELPERS = "({ lkScene, dMsgs, dInput, vws, vwMake, vwShow, vwDrop, attached, drawChips, highlight, closePops, fitTab, afterPlace, bLinks, cam, SCRIPTS, runScript, sayLine, EDITS, runOneEdit, editItem, openFloat, vwCloseRaw, dBox, diffCount, countsHtml })";
 
   const tools = (win, live) => {
     const doc = win.document, mine = run, D = win.__demo, x = { win, doc, D };
@@ -68,6 +68,14 @@
     K.C.el.querySelector("#pop-plus").append(b);
     return b;
   };
+  /* a real View card in the chat's section, with `node` as its content */
+  const tile = (K, name, title, node) => {
+    const v = K.vwMake();
+    v.linked = v.fromChat = false; v.to = null; v.line.classList.remove("on");   /* it is not sent to the chat by itself */
+    v.tabs.push({ kind: "out", name, title, lines: [] }); K.vwShow(0, 0);
+    v.el.classList.add("mk-view"); v.el.querySelector(".tp-body").replaceChildren(node);
+    return v;
+  };
   const inField = t => !!t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName);
 
   /* ---------- 1. a terminal: a real View card with a small fake shell in it ---------- */
@@ -85,12 +93,8 @@
     let at = 0, tok = 0;
     const open = () => {
       if (S.v && K.vws.includes(S.v)) { if (S.v.min) S.v.el.querySelector(".tv-min").click(); S.input.focus({ preventScroll: true }); return; }
-      const v = S.v = K.vwMake();
-      v.linked = v.fromChat = false; v.to = null; v.line.classList.remove("on");   /* a terminal is not sent by itself: only what you send */
-      v.tabs.push({ kind: "out", name: "terminal", title: "Terminal", lines: [] }); K.vwShow(0, 0);
-      v.el.classList.add("mk-view");
       const term = make(doc, "section", "mk-term", `<section class="mk-hist"></section><label class="mk-line"><b>clerse <em>main</em> $</b><input spellcheck="false" autocomplete="off" aria-label="Terminal"></label>`);
-      v.el.querySelector(".tp-body").replaceChildren(term);
+      S.v = tile(K, "terminal", "Terminal", term);
       S.term = term; S.hist = term.firstChild; S.input = term.querySelector("input"); S.busy = false; tok++;
       term.parentNode.addEventListener("click", ev => { if (!ev.target.closest("button") && !String(win.getSelection())) S.input.focus({ preventScroll: true }); });
       S.input.addEventListener("keydown", keys);
@@ -313,6 +317,142 @@
     return F;
   };
 
+  /* ---------- 3. Neovim: a file of the chat in a View card, with a very small vim in it ---------- */
+  const FILE = "src/timeouts.rs", LIMIT = "const MAX: u64 = ";
+  const CODE = ["//! How long a permission request may wait.", "", "use std::time::Duration;", "", "const MIN: u64 = 5;", LIMIT + "86400;", "",
+    "/// Keeps the setting between MIN and MAX.", "pub fn clamped(secs: u64) -> Duration {", "    Duration::from_secs(secs.clamp(MIN, MAX))", "}", "",
+    "#[cfg(test)]", "mod tests {", "    use super::*;", "", "    #[test]", "    fn clamps_high_values() {", "        assert_eq!(clamped(90_000), clamped(MAX));", "    }", "}"];
+  const CLAUDES = { kind: "edit", hunks: [{ o: 3, n: 3, lines: [" " + CODE[2], " ", "-const LIMIT: Duration = Duration::from_secs(60);", ...CODE.slice(4, 11).map(l => "+" + l), " "] }] };
+
+  /* what changed from a to b, as the page's diff hunks, with two lines around each change */
+  const hunks = (a, b) => {
+    const n = a.length, m = b.length, L = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0)), ops = [];
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    for (let i = 0, j = 0; i < n || j < m;) {
+      const at = { o: i + 1, n: j + 1 };
+      if (i < n && j < m && a[i] === b[j]) { ops.push({ ...at, t: " " + a[i++] }); j++; }
+      else if (i < n && (j === m || L[i + 1][j] >= L[i][j + 1])) ops.push({ ...at, t: "-" + a[i++] });
+      else ops.push({ ...at, t: "+" + b[j++] });
+    }
+    const near = ops.map((_, k) => ops.slice(Math.max(0, k - 2), k + 3).some(o => o.t[0] !== " ")), out = [];
+    ops.forEach((o, k) => { if (!near[k]) return; if (!near[k - 1]) out.push({ o: o.o, n: o.n, lines: [] }); out.at(-1).lines.push(o.t); });
+    return out;
+  };
+
+  const neovim = (win, K) => {
+    const doc = win.document, S = { v: null }, same = (a, b) => a.join("\n") === b.join("\n");
+    let disk = CODE.slice(), base = disk, row = null;      /* the saved file; the file before your edits; their row in the chat */
+    let lines, r, c, mode, cmd, msg, pend, past, before;   /* the open buffer; past: undo steps, before: the text when insert mode began */
+    K.EDITS[FILE] = CLAUDES;
+
+    /* the button on the chat's edit row; a span, as the row is a button itself */
+    const offer = tool => {
+      const b = make(doc, "span", "mk-btn mk-nv", "Open in Neovim"), go = ev => { ev.preventDefault(); ev.stopPropagation(); open(); };
+      b.setAttribute("role", "button"); b.tabIndex = 0;
+      b.addEventListener("click", go); b.addEventListener("keydown", ev => { if (ev.key === "Enter" || ev.key === " ") go(ev); });
+      tool.querySelector(".ta").after(b); return S.button = b;
+    };
+    const open = () => {
+      if (S.v && K.vws.includes(S.v)) { if (S.v.min) S.v.el.querySelector(".tv-min").click(); S.input.focus({ preventScroll: true }); return; }
+      if (S.v) K.vwDrop(S.v);   /* closed with its x: its text is gone, as with a real editor */
+      const vim = S.vim = make(doc, "section", "mk-vim", `<section class="mk-buf"><section class="mk-text"></section><pre class="mk-tilde" aria-hidden="true">${"~\n".repeat(60)}</pre></section>
+        <section class="mk-mode"><b></b><span></span><em></em></section><section class="mk-cmdl" aria-live="polite"></section><textarea class="mk-keys" spellcheck="false" autocomplete="off" aria-label="Neovim: ${FILE}"></textarea>`);
+      S.v = tile(K, "nvim timeouts.rs", "Neovim: " + FILE, vim); S.input = vim.lastChild;
+      lines = disk.slice(); r = 4; c = 0; mode = "n"; cmd = pend = ""; past = []; before = null;   /* at the first line Claude changed */
+      msg = `"${FILE}" ${lines.length} lines`;
+      S.input.addEventListener("keydown", ev => { ev.stopPropagation(); if (press(ev)) { ev.preventDefault(); draw(); } });
+      ["focus", "blur"].forEach(t => S.input.addEventListener(t, () => vim.classList.toggle("mk-off", t === "blur")));
+      vim.parentNode.addEventListener("click", ev => { if (String(win.getSelection())) return; place(ev); S.input.focus({ preventScroll: true }); });
+      draw(); S.input.focus({ preventScroll: true });
+    };
+    const place = ev => {   /* a click puts the cursor there */
+      const line = ev.target.closest(".mk-text > div"), at = line && doc.caretRangeFromPoint?.(ev.clientX, ev.clientY); if (!line || mode === "c") return;
+      r = [...line.parentNode.children].indexOf(line);
+      const code = line.lastChild; if (at && code.contains(at.startContainer)) { const g = doc.createRange(); g.setStart(code, 0); g.setEnd(at.startContainer, at.startOffset); c = g.toString().length; } else c = lines[r].length;
+      draw();
+    };
+
+    const step = was => { if (!same(was.lines, lines)) past.push(was); };
+    const now = () => ({ lines: lines.slice(), r, c });
+    const move = key => {
+      if (key === "h" || key === "ArrowLeft") c--; else if (key === "l" || key === "ArrowRight") c++;
+      else if (key === "j" || key === "ArrowDown") r++; else if (key === "k" || key === "ArrowUp") r--; else return false;
+      return true;
+    };
+    /* true: the key was for the editor */
+    const press = ev => {
+      const key = ev.key;
+      if (ev.ctrlKey || ev.metaKey || ev.altKey && key.length > 1 || (key.length > 1 && !/^(Escape|Enter|Backspace|Tab|Arrow\w+)$/.test(key))) return false;
+      if (mode === "i") {
+        const l = lines[r];
+        if (key === "Escape") { mode = "n"; c--; step(before); }
+        else if (key === "Enter") { const pad = l.slice(0, c).match(/^ */)[0]; lines.splice(r, 1, l.slice(0, c), pad + l.slice(c)); r++; c = pad.length; }
+        else if (key === "Backspace") { if (c) { lines[r] = l.slice(0, c - 1) + l.slice(c); c--; } else if (r) { c = lines[r - 1].length; lines[r - 1] += l; lines.splice(r--, 1); } }
+        else if (key.length === 1 || key === "Tab") { const t = key === "Tab" ? "    " : key; lines[r] = l.slice(0, c) + t + l.slice(c); c += t.length; }
+        else move(key);
+        return true;
+      }
+      if (mode === "c") {
+        if (key === "Escape" || (key === "Backspace" && !cmd)) { mode = "n"; cmd = ""; }
+        else if (key === "Backspace") cmd = cmd.slice(0, -1);
+        else if (key === "Enter") { mode = "n"; const t = cmd.trim(); cmd = ""; exec(t); }
+        else if (key.length === 1) cmd += key;
+        return true;
+      }
+      if (key === "Tab") return false;   /* leaves the editor */
+      msg = "";
+      if (pend) { const dd = key === "d"; pend = ""; if (dd) { const was = now(); lines.splice(r, 1); if (!lines.length) lines.push(""); c = 0; step(was); } else if (key !== "Escape") msg = `d${key}: not in this mockup. Try dd`; return true; }
+      if (move(key) || key === "Escape") return true;
+      if (key === "i") { mode = "i"; before = now(); }
+      else if (key === "d") pend = "d";
+      else if (key === ":") mode = "c";
+      else if (key === "x") { const was = now(); lines[r] = lines[r].slice(0, c) + lines[r].slice(c + 1); step(was); }
+      else if (key === "u") { const was = past.pop(); if (was) ({ lines, r, c } = was); else msg = "Already at the oldest change"; }
+      else msg = `${key === " " ? "Space" : key}: not in this mockup. Try i, x, dd, u or :w`;
+      return true;
+    };
+    const exec = t => {
+      if (t === "w" || t === "wq") { disk = lines.slice(); msg = `"${FILE}" ${lines.length} lines written`; told(); if (t === "wq") quit(); }
+      else if (t === "q" && !same(lines, disk)) msg = "Not saved yet. :w saves, :q! throws the change away";
+      else if (t === "q" || t === "q!") quit();
+      else if (t) msg = `:${t}: not in this mockup. Try :w or :q`;
+    };
+    const quit = () => { const v = S.v; S.v = null; K.vwCloseRaw(v); K.vwDrop(v); K.dInput.focus({ preventScroll: true }); };
+
+    const draw = () => {
+      if (!S.v) return;
+      r = Math.max(0, Math.min(lines.length - 1, r)); c = Math.max(0, Math.min(lines[r].length - (mode === "i" ? 0 : 1), c));
+      const text = S.vim.querySelector(".mk-text"), buf = text.parentNode, [name, file, at] = S.vim.querySelector(".mk-mode").children;
+      text.replaceChildren(...lines.map((l, i) => { const d = make(doc, "div", i === r ? "mk-here" : "", `<i>${i + 1}</i><span>${K.highlight(l, "rust")}</span>`); if (i === r) cursor(d.lastChild); return d; }));
+      S.vim.dataset.mode = mode; name.textContent = { n: "NORMAL", i: "INSERT", c: "COMMAND" }[mode];
+      file.textContent = FILE + (same(lines, disk) ? "" : " [+]"); at.textContent = `${r + 1}:${c + 1}`;
+      const line = S.vim.querySelector(".mk-cmdl"); line.textContent = mode === "c" ? ":" + cmd : mode === "i" ? "" : pend || msg; if (mode === "c") line.append(make(doc, "span", "mk-cur", " "));
+      const d = text.children[r], top = d.offsetTop - text.offsetTop; if (top < buf.scrollTop) buf.scrollTop = r ? top : 0; else if (top + d.offsetHeight > buf.scrollTop + buf.clientHeight) buf.scrollTop = top + d.offsetHeight - buf.clientHeight;
+    };
+    const cursor = code => {   /* wraps the character at c */
+      const w = doc.createTreeWalker(code, 4), cur = make(doc, "span", "mk-cur"); let left = c, t;
+      while ((t = w.nextNode())) { if (left < t.length) { const ch = t.splitText(left); ch.splitText(1); ch.replaceWith(cur); cur.append(ch); return; } left -= t.length; }
+      cur.textContent = " "; code.append(cur);
+    };
+
+    /* a save shows in the chat as a row of its own, like Claude's edits; a new one after each message */
+    const told = () => {
+      if (row && row.matches(":has(~ .bubble)")) { base = row.saved; row = null; }
+      const e = { path: FILE, kind: "edit", hunks: hunks(base, disk) }, n = K.diffCount(e.hunks.flatMap(h => h.lines));
+      if (!e.hunks.length) { if (row) row.remove(); row = null; return; }
+      if (!row) {
+        row = make(doc, "div", "tcmd tedit mk-mine", '<button class="trow" type="button" title="Open the diff"><span class="ticon"></span><span class="tk">You edited</span><span class="ta">timeouts.rs</span><span class="tm"></span><span class="tst ok">&#10003;</span></button>');
+        row.querySelector(".ticon").innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l1-5L16 4l4 4L9 19z"/></svg>';
+        const mine = row; row.firstChild.addEventListener("click", () => K.openFloat(mine, 0));
+        K.dMsgs.insertBefore(row, K.dBox); K.dMsgs.scrollTop = K.dMsgs.scrollHeight;
+      }
+      row.saved = disk; row._items = [K.editItem(e, "")]; row.querySelector(".tm").innerHTML = K.countsHtml(n);
+      row.firstChild.classList.remove("mk-flash"); void row.offsetWidth; row.firstChild.classList.add("mk-flash");
+    };
+    undo.push(() => { delete K.EDITS[FILE]; delete K.SCRIPTS.mock; K.vws.filter(v => v === S.v || v.tabs.some(t => t.edit?.path === FILE)).forEach(K.vwDrop); });
+    return Object.assign(S, { offer });
+  };
+
   /* ---------- the scenes ---------- */
   const scenes = {
     "cv-terminal": { title: "A terminal beside the chat", async play(x) {
@@ -325,6 +465,22 @@
       await x.until(() => T.term.querySelector(".mk-bad .mk-send")); await x.wait(500);
       await x.click(T.term.querySelector(".mk-bad .mk-send"), 600);
       await x.type(K.dInput, "Fix this test."); await x.wait(500);
+    } },
+    "cv-neovim": { title: "Edit a file in Neovim", async play(x) {
+      const K = await x.chat(), N = neovim(x.win, K);
+      K.SCRIPTS.mock = async () => { await K.runOneEdit(FILE); await K.sayLine("Done. The timeout now stays between five seconds and one day."); };
+      K.runScript("mock"); await x.wait(100); await x.until(() => !K.C.busy);
+      const tool = [...K.dMsgs.querySelectorAll(".tedit")].pop(), button = N.offer(tool);
+      await x.point(tool.firstChild); button.classList.add("mk-show"); await x.wait(200);
+      await x.click(button, 300);
+      fit(x.D, K.C.bbox()); await x.wait(400);
+      const keys = async (list, ms) => { for (const key of list) { N.input.dispatchEvent(new x.win.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); await x.wait(ms); } };
+      await keys("j", 300); await keys("l".repeat(LIMIT.length), 16); await x.wait(150);
+      await keys("xxxxx", 110);
+      await keys("i", 300); await keys("3600", 110); await x.wait(150);
+      await keys(["Escape"], 250); await keys(":w", 150); await keys(["Enter"], 350);
+      await x.point(K.dMsgs.querySelector(".mk-mine .trow")); await x.wait(250);
+      N.input.focus({ preventScroll: true });
     } },
     "ag-flows": { title: "Run a recipe", async play(x) {
       const K = await x.chat({ w: 1028, h: 360 }), W = workflow(x.win, K);

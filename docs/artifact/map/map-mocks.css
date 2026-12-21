@@ -37,6 +37,31 @@
 .play .mk-send { margin-left: auto; opacity: 0; transition: opacity .15s; }
 .play .mk-cmd:is(:hover, .mk-bad) .mk-send, .play .mk-send:focus-visible { opacity: 1; }
 
+/* ---------- Neovim ---------- */
+.play .mk-nv { flex: none; display: inline-flex; align-items: center; height: 20px; margin: -2px 0; opacity: 0; transition: opacity .15s; cursor: pointer; }
+.play .trow:is(:hover, :focus-visible) .mk-nv, .play .mk-nv:is(.mk-show, :focus-visible) { opacity: 1; }
+.play .tfloat.tview .tp-body:has(> .mk-vim) { padding: 0; overflow: hidden; }
+.play .mk-vim { position: relative; display: flex; flex-direction: column; height: 100%; cursor: text; }
+.play .mk-buf { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden auto; }
+.play .mk-text { flex: none; padding-top: 6px; }
+.play .mk-text .mk-here { background: #282524; }
+.play .mk-text .mk-here i { color: #d7a65f; }
+.play .mk-tilde { flex: 1 1 0; min-height: 0; margin: 0; padding-left: 35px; overflow: hidden; color: #5a5754; font: inherit; }
+.play .mk-cur { background: var(--cream); color: #1e1d1c; white-space: pre; }
+.play .mk-vim[data-mode="i"] .mk-cur { background: none; color: inherit; box-shadow: inset 2px 0 var(--cream); }
+.play .mk-vim[data-mode="c"] .mk-text .mk-cur { background: none; color: inherit; }
+.play .mk-off .mk-cur { background: none; color: inherit; box-shadow: inset 0 0 0 1px #aca69f; }
+.play .mk-mode { flex: none; display: flex; align-items: center; height: 22px; background: #2f2b29; color: #ccc6be; }
+.play .mk-mode b { align-self: stretch; display: flex; align-items: center; margin-right: 12px; padding: 0 10px; background: #45403d; color: var(--cream); font-weight: 600; }
+.play .mk-vim[data-mode="i"] .mk-mode b { background: var(--sage); color: var(--sage-ink); }
+.play .mk-vim[data-mode="c"] .mk-mode b { background: var(--brick); }
+.play .mk-mode em { margin-left: auto; padding-right: 14px; color: #aca69f; font-style: normal; }
+.play .mk-cmdl { flex: none; min-height: 26px; padding: 3px 10px 4px; color: #ccc6be; }
+.play .mk-keys { all: unset; position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; }
+.play .mk-mine { animation: tdFade .3s ease-out; }
+.play .mk-flash { animation: mkFlash 1.6s ease-out; }
+@keyframes mkFlash { 0%, 40% { background: #3a302c; } }
+
 /* ---------- workflow ---------- */
 .play .mk-run { position: absolute; z-index: 1; padding: 12px 14px 14px; animation: tdFade .3s ease-out; font-family: var(--ui); }
 .play .mk-edge { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
@@ -87,4 +112,4 @@
 .play .mk-new { animation: tdFade .3s ease-out; }
 .play .mk-none { color: #908983; font: 12.5px/25px var(--mono); }
 .play.focus-stage .mk-run { filter: opacity(.18); pointer-events: none; }
-@media (prefers-reduced-motion: reduce) { .play :is(.mk-run, .mk-new, .mk-pill::before, .mk-title i, .mk-check i) { animation: none !important; } .play .mk-drop { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .play :is(.mk-run, .mk-new, .mk-mine, .mk-flash, .mk-pill::before, .mk-title i, .mk-check i) { animation: none !important; } .play .mk-drop { transition: none; } }
