@@ -270,7 +270,7 @@ const versions = async page => {
   add("the chat and the Views window keep their widths when a tile leaves", Math.abs(s.chatW - s0.chatW) <= 2 && Math.abs(s.panelW - s0.panelW) <= 2 && s.panelIn, [s0.chatW, s.chatW, s0.panelW, s.panelW]);
   const msg1 = s.batt[0] && s.batt[0].msg;
   await page.click(".batt .ba-x"); await still(); s = await st();
-  add("flipping to the branch swaps the message itself and what is under it (2/2, another message text, no note line)", s.batt[0].t === "2/2" && s.batt[0].br && s.batt[0].msg !== msg1 && s.batt[0].msg.length > 3 && s.away === 1 && !s.note && s.prose < s0.prose, [msg1, s]);
+  add("flipping to the branch swaps the message itself and what is under it (2/2, another message text, no note line)", s.batt[0].t === "2/2" && s.batt[0].br && s.batt[0].msg !== msg1 && s.batt[0].msg.length > 3 && s.away === 1 && !s.note && s.last !== s0.last, [msg1, s]);
   await page.click(".batt .ba-p"); await still(); s = await st();
   add("flipping back restores the message and the chat's own messages", s.batt[0].t === "1/2" && s.batt[0].msg === msg1 && s.away === 0 && s.prose === s0.prose, s);
   await page.keyboard.press("u"); await still(); s = await st();
