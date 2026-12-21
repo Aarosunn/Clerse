@@ -21,10 +21,10 @@ https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G. Only the main chat publishes 
    it back. The section's own minimize button goes. Views open only when the user clicks something: a clicked file or diff goes to
    the Views window used last in that section (minimized: it comes back; none: a new one).
 10. **"Edited 3 files" does not list its files** when clicked, while "Read 3 files" does (owner, 2026-12-21, sample chat in `ux`).
-12. **Six more planned features as clickable demos**, last, like Terminal and Workflows: Neovim, dev servers, Codex/Gemini, agents
+12. **Deferred by the owner (2026-12-21): six more planned features as clickable demos**, like Terminal and Workflows: Neovim, dev servers, Codex/Gemini, agents
    that help each other, search all chats, story mode.
 13. **Dragging a message looks as good as dragging a window** (owner, 2026-12-21). Ctrl + drag of a reply (becomes a note View)
    and of your own message (becomes a branch): a miniature of what it will become follows the pointer, and the orange box shows
    where it lands, home when over nothing, with the same glide (`winDrag` in `versions/ux/index.html`).
 
-The owner said go on 2026-12-21: 10, 8, 9 and 13 are being built in that order, then 12.
+The owner said go on 2026-12-21: 10, 8, 9 and 13 are being built in that order. 12 is deferred: start it only when the owner asks.
