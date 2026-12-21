@@ -889,6 +889,80 @@
   };
   PREVIEWS.unshift({ id: "agents", name: "Subagents", sub: "header chip, radial, side panel", note: "Proposal, not approved. The chip in the chat header, or the middle button of the left radial (hover just left of the chat), opens Agents. Click an agent to open it.", mount: mountAgents });
 
+  /* ---- Drop preview: what the canvas shows while a window is dragged. A = the others make room, B = an outlined box glides. The chat stays top left, like in the ux page. ---- */
+  const mountDrop = host => {
+    const W = 1120, H = 580, G = 12, T = 26, MIN_MOVE = 5, SETTLE = 70;   /* world px; SETTLE: ms a new place must hold before anything moves, so passing over a window does not shake the page */
+    const NAME = { chat: "Chat", branch: "Branch", views: "Views", tests: "Test runner" }, line = (w, c = "") => `<u class="${c}" style="width:${w}%"></u>`;
+    const BODY = {
+      chat: `<p class="me">Make the timeout a setting, and clamp bad values.</p><p>Two changes: a timeout field in the settings, clamped to a sane range, and the daemon denies the request when the timer fires.</p><p class="me">Should Bash get a different timeout from Edit?</p><p>Probably: a command can be judged in seconds, a diff needs reading.</p>`,
+      branch: `<p class="me">Try a table keyed by tool.</p><p>Bash 30 s, Edit and Write 120 s, anything else falls back to the default.</p>`,
+      views: `<div class="code">${line(52)}${line(74)}${line(66, "del")}${line(70, "add")}${line(58, "add")}${line(40)}${line(62)}${line(30)}</div>`,
+      tests: `<div class="code">${line(64)}${line(48)}${line(56)}${line(80)}${line(36)}</div>` };
+    let cols = [["chat"], ["branch"], ["views", "tests"]], mode = "a", drag = null;
+    host.innerHTML = `<style>
+      .dp { width: 100%; max-width: 1160px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+      .dp-st { display: flex; background: #1D1C1B; border: 1px solid #33312F; border-radius: 9px; padding: 2px; }
+      .dp-st button { all: unset; cursor: pointer; padding: 5px 13px; border-radius: 7px; font: 12.5px Geist, system-ui, sans-serif; color: #A9A7A2; }
+      .dp-st button:hover { color: #ECEBE7; } .dp-st button[aria-pressed="true"] { background: #34312F; color: #ECEBE7; } .dp-st button:focus-visible { outline: 1px solid #A9A7A2; }
+      .dp-view { position: relative; width: 100%; overflow: hidden; border-radius: 14px; background: #141313 radial-gradient(#222120 1.2px, transparent 1.3px) 0 0 / 24px 24px; touch-action: none; user-select: none; }
+      .dp-in { position: absolute; left: 0; top: 0; width: ${W}px; height: ${H}px; transform-origin: 0 0; }
+      .dp-w, .dp-slot { position: absolute; left: 0; top: 0; box-sizing: border-box; }
+      .dp-w { display: flex; flex-direction: column; color: #F0EAE1; font: 14px/1.5 "DM Sans", system-ui, sans-serif; transition: transform .26s cubic-bezier(.2, .8, .25, 1), width .26s cubic-bezier(.2, .8, .25, 1), height .26s cubic-bezier(.2, .8, .25, 1), opacity .16s; }
+      .dp-tab { flex: none; align-self: flex-start; height: ${T}px; box-sizing: border-box; padding: 0 16px; border-radius: 8px 12px 0 0; background: #3A3533; display: flex; align-items: center; font-size: 13px; font-weight: 700; cursor: grab; }
+      .dp-w[data-k="chat"] .dp-tab { background: #B4473A; color: #F1E3C8; cursor: default; }
+      .dp-body { flex: 1; min-height: 0; overflow: hidden; box-sizing: border-box; padding: 16px 20px; background: #221E1D; border: 2px solid #3B3634; border-radius: 0 12px 12px 12px; }
+      .dp-body p { margin: 0 0 14px; font: 15px/1.55 "Source Serif 4", Georgia, serif; color: #DED8CF; }
+      .dp-body p.me { width: fit-content; max-width: 84%; margin-left: auto; padding: 7px 13px; border-radius: 12px; background: #2E2927; font: 13.5px/1.45 "DM Sans", system-ui, sans-serif; color: #F0EAE1; }
+      .dp-body u { display: block; height: 7px; margin: 0 0 11px; border-radius: 4px; background: #3B3634; } .dp-body u.del { background: #5A2D27; } .dp-body u.add { background: #34482F; }
+      .dp-w.held { z-index: 5; transition: opacity .16s; cursor: grabbing; } .dp-w.held .dp-tab { cursor: grabbing; } .dp-w.held .dp-body { box-shadow: 0 18px 44px rgba(0, 0, 0, .55); }
+      .dp-w.land { z-index: 5; }
+      .dp-slot { z-index: 2; opacity: 0; pointer-events: none; border-radius: 12px; transition: opacity .18s; } .dp-slot.on { opacity: 1; }
+      .dp-slot.glide { transition: opacity .18s, transform .22s cubic-bezier(.2, .8, .25, 1), width .22s cubic-bezier(.2, .8, .25, 1), height .22s cubic-bezier(.2, .8, .25, 1); }
+      .dp[data-mode="a"] .dp-slot { z-index: 0; background: rgba(241, 227, 200, .045); }
+      .dp[data-mode="b"] .dp-slot { z-index: 4; background: rgba(224, 112, 90, .07); border: 2px solid rgba(224, 112, 90, .75); }
+      @media (prefers-reduced-motion: reduce) { .dp-w, .dp-slot, .dp-slot.glide { transition: none; } }
+    </style><div class="dp" data-mode="a"><div class="dp-st"><button type="button" data-m="a">A: the others make room</button><button type="button" data-m="b">B: an outlined box glides</button></div>
+      <div class="dp-view"><div class="dp-in"><div class="dp-slot"></div>${Object.keys(NAME).map(k => `<section class="dp-w" data-k="${k}"><div class="dp-tab">${NAME[k]}</div><div class="dp-body">${BODY[k]}</div></section>`).join("")}</div></div></div>`;
+    const wrap = host.querySelector(".dp"), view = host.querySelector(".dp-view"), inner = host.querySelector(".dp-in"), slot = host.querySelector(".dp-slot"), el = k => host.querySelector(`.dp-w[data-k="${k}"]`);
+    let zoom = 1;
+    const fit = () => { zoom = Math.min(1, view.clientWidth / W, Math.max(300, innerHeight - 190) / H); view.style.height = H * zoom + "px"; inner.style.transform = `translate(${(view.clientWidth - W * zoom) / 2}px, 0) scale(${zoom})`; };
+
+    /* a layout = columns from left to right, each a list from top to bottom; the first column starts with the chat and is a bit wider */
+    const rects = c => { const pad = 24, share = c.map((_, i) => i ? 1 : 1.25), sum = share.reduce((a, b) => a + b), free = W - 2 * pad - G * (c.length - 1), R = {}; let x = pad;
+      c.forEach((ks, i) => { const w = free * share[i] / sum, h = (H - 2 * pad - G * (ks.length - 1)) / ks.length; ks.forEach((k, j) => { R[k] = { x, y: pad + j * (h + G), w, h }; }); x += w + G; }); return R; };
+    const put = (e, r) => Object.assign(e.style, { transform: `translate(${r.x}px, ${r.y}px)`, width: r.w + "px", height: r.h + "px" });
+    const show = (c, but) => { const R = rects(c); Object.keys(R).forEach(k => k !== but && put(el(k), R[k])); return R; };
+    /* where the pointer would put `k`. Always read from the layout the drag began with, so windows that make room do not change the answer */
+    const target = (k, x, y) => { const R = rects(cols), t = Object.keys(R).find(n => x >= R[n].x - G / 2 && x <= R[n].x + R[n].w + G / 2 && y >= R[n].y - G / 2 && y <= R[n].y + R[n].h + G / 2);
+      if (!t) return null; if (t === k) return cols;
+      const r = R[t], u = (x - r.x) / r.w, v = (y - r.y) / r.h, side = t === "chat" ? (v > .6 ? "b" : "r") : [["l", u], ["r", 1 - u], ["t", v], ["b", 1 - v]].sort((a, b) => a[1] - b[1])[0][0];
+      const c = cols.map(ks => ks.filter(n => n !== k)), i = c.findIndex(ks => ks.includes(t)), j = c[i].indexOf(t);
+      if (side === "l" || side === "r") c.splice(i + (side === "r"), 0, [k]); else c[i].splice(j + (side === "b"), 0, k);
+      return c.filter(ks => ks.length); };
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const aim = c => { const d = drag, first = !slot.classList.contains("on"); d.to = c;
+      if (mode === "a") show(c || cols, d.k);
+      if (!c) { slot.classList.remove("on"); return; }
+      slot.classList.toggle("glide", !first); put(slot, rects(c)[d.k]); void slot.offsetWidth; slot.classList.add("on"); };
+    const at = e => { const b = inner.getBoundingClientRect(); return [(e.clientX - b.left) / zoom, (e.clientY - b.top) / zoom]; };
+    const SMALL = .55;   /* the held window shrinks round the pointer, so it does not hide where it will land */
+    const hold = () => { const d = drag, r = d.r; d.e.style.transform = `translate(${d.x - d.gx * SMALL}px, ${d.y - d.gy * SMALL}px) scale(${SMALL})`; d.e.style.transformOrigin = "0 0"; d.e.style.width = r.w + "px"; d.e.style.height = r.h + "px"; };
+    const end = keep => { const d = drag; if (!d) return; drag = null; clearTimeout(d.wait); removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", drop);
+      if (!d.on) return; if (keep && d.next) cols = d.next; slot.classList.remove("on");
+      d.e.classList.remove("held"); d.e.classList.add("land"); d.e.style.opacity = ""; show(cols); setTimeout(() => d.e.classList.remove("land"), 300); };
+    const up = () => end(true), drop = () => end(false);
+    const move = e => { const d = drag; [d.x, d.y] = at(e); if (!d.on) { if (Math.hypot(d.x - d.x0, d.y - d.y0) < MIN_MOVE) return; d.on = true; d.e.classList.add("held"); d.e.style.opacity = ".9"; d.next = cols; aim(cols); }
+      hold(); const c = target(d.k, d.x, d.y); if (same(c, d.next)) return; d.next = c; clearTimeout(d.wait); d.wait = setTimeout(() => { if (!same(d.to, d.next)) aim(d.next); }, SETTLE); };
+    view.addEventListener("pointerdown", e => { const t = e.target.closest(".dp-tab"), w = t && t.parentNode; if (e.button || !w || w.dataset.k === "chat" || drag) return; e.preventDefault();
+      const [x, y] = at(e), r = rects(cols)[w.dataset.k]; drag = { k: w.dataset.k, e: w, r, x, y, x0: x, y0: y, gx: x - r.x, gy: y - r.y, on: false, next: cols, to: null };
+      addEventListener("pointermove", move); addEventListener("pointerup", up); addEventListener("pointercancel", drop); });
+    const setMode = m => { drop(); mode = wrap.dataset.mode = m; host.querySelectorAll("[data-m]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.m === m))); };
+    host.querySelector(".dp-st").addEventListener("click", e => { const b = e.target.closest("[data-m]"); if (b) setMode(b.dataset.m); });
+    const ro = new ResizeObserver(fit); ro.observe(view); fit(); setMode("a"); show(cols);
+    return { key: k => { if (k === "Escape") drop(); else if (k === "a" || k === "b") setMode(k); else if (k === "r") return "reset"; }, stop: () => { drop(); ro.disconnect(); } };
+  };
+  PREVIEWS.unshift({ id: "drop", name: "Dragging a window", sub: "where it lands: A or B", note: "Drag Branch, Views or Test runner by its tab. Switch between A and B above. The chat stays top left.", mount: mountDrop });
+
   const items = document.getElementById("pv-items"), stage = document.getElementById("pv-stage");
   let live = null, curP = null;
   const pick = p => {
