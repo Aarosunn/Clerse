@@ -395,7 +395,7 @@
   /* An expanded window does not fold: its fold button goes away until it is put back. */
   .cwin.maxed #win-min { display: none; }
   .play .cwin.maxed { z-index: 4; box-shadow: 0 18px 60px rgba(0, 0, 0, .55); background: var(--canvas); }   /* expanded: over branches, other chats and Views; the canvas colour behind its header row so nothing shows through beside the tab */
-  .play.exp-on :is(.tview, .bwin, .agwin, .psection, .blinks, .pmap, .cwin:not(.maxed)) { visibility: hidden; }   /* full screen: nothing of the canvas shows round the chat */   /* hidden, not removed: they keep their spots. The map too: the camera layer is its own stacking context, so the chat cannot rise above it */
+  .play.exp-on :is(.tview, .bwin, .psection, .blinks, .pmap, .cwin:not(.maxed)) { visibility: hidden; }   /* full screen: nothing of the canvas shows round the chat */   /* hidden, not removed: they keep their spots. The map too: the camera layer is its own stacking context, so the chat cannot rise above it */
   .play .cwin.maxed:not(.empty) .cwin-msgs { padding-left: max(30px, 10%); padding-right: max(30px, 10%); }   /* full screen: the text takes 80% of the window (a share, not px, so it fills the screen at any zoom) */
   .play .cwin.maxed:not(.empty) .ccomposer { width: min(calc(100% - 32px), calc(80% + 32px)); }
   /* The canvas camera: the window lives on a layer that zooms out (ctrl or pinch on the wheel, or the
@@ -1568,7 +1568,7 @@
             <ul><li>Views: every View floats on the canvas and appears top right of the chat; click a file in a tool line to open it as a View. <kbd>a</kbd> (or the left radial's Views button) opens the chat's collection panel on its left: every View with its state (open, minimised, hidden, closed); a click opens one as a floating View. Tidy (or <kbd>g</kbd>) tiles the open Views as compact squares beside the chat, newest top left, extra columns when they do not fit; drag one onto another to swap, double-click a header to maximise, move one and it floats again.</li>
               <li>Chats: Add &gt; Chat makes a new one below the others (rows = chats, columns = branch depth); click the title or caret in the top crumb for a list with status and branches; <kbd>[</kbd> <kbd>]</kbd> also switch. The x on a chat closes it off the canvas, no confirm (<kbd>u</kbd> undoes); nothing is deleted. A running turn keeps running while closed. Each chat has its own Up/Down history, queue and Views.</li>
               <li>btw history: the left radial's btw history (or the clock in the btw panel header) turns the btw panel into a list of this chat's past btws, newest first; the same button closes it. Click one to open it in place: Pin as note, Turn into branch (the btw's own forked session), Delete (no question; <kbd>u</kbd> undoes). Closing the btw panel only hides it.</li>
-              <li>Subagents: a chat or branch with subagents has a chip in its header ("3 agents", moving while they run; quiet when done; red with "1 stuck" or "1 needs permission"). Click it, or the left radial's Agents button, for the list on the window's left edge (<kbd>Esc</kbd> or x closes): the ones that need you first. Click an agent to open it in a read-only window beside its chat: its steps, last tool calls, result or what is wrong. Two open at most, a third replaces the oldest; they are not saved. Read only: to tell an agent something, ask the chat that started it. Prefilled chat A has three agents; the demo button makes new ones.</li></ul></section>
+              <li>Subagents: a chat or branch with subagents has a chip in its header ("3 agents", moving while they run; quiet when done; red with "1 stuck" or "1 needs permission"). Click it, or the left radial's Agents button, for the list on the window's left edge (<kbd>Esc</kbd> or x closes): the ones that need you first. Click an agent to open it beside its chat: a window like a branch's, with its steps, everything it did, its result or what is wrong. Open as many as you like (x closes one); they are not saved. Its text box is off: to tell an agent something, ask the chat that started it. Prefilled chat A has three agents; the demo button makes new ones.</li></ul></section>
           <section><h3>Looks to judge</h3><ul class="g-demos">
             <li><button type="button" data-lk="retry">Retry / edit switcher</button></li>
             <li><button type="button" data-lk="branch">Branch placement</button></li>
@@ -2497,6 +2497,10 @@
     "crates/clerse-daemon/src/store.rs": ["use rusqlite::{params, Connection};", "", "/// One message in the DAG. `parent_id` is None only for a thread's first message.", "pub struct Message {", "    pub id: i64,", "    pub parent_id: Option<i64>,", "    pub role: Role,", "    pub created_ms: i64,", "}", "", "impl Store {", "    pub fn children(&self, id: i64) -> Result<Vec<Message>> {", "        let mut q = self.db.prepare(\"SELECT * FROM messages WHERE parent_id = ?1\")?;", "        q.query_map(params![id], Message::from_row)?.collect()", "    }", "}"],
     "crates/clerse-protocol/src/lib.rs": ["//! Every IPC message. No I/O here.", "", "#[derive(Serialize, Deserialize)]", "pub struct Branch {", "    pub from: i64,     // the reply the new branch grows from", "    pub prompt: String,", "}", "", "pub fn preorder(nodes: &[Node]) -> Vec<i64> { /* ... */ }"],
     "docs/spec/SPEC.md": ["## 5. The conversation DAG", "", "Every message has at most one parent. A branch is a second", "child of the same reply; nothing is copied.", "", "Our SQLite DAG is the source of truth. Claude's JSONL", "transcripts are a disposable resume cache."],
+    /* what the sample subagents read */
+    "crates/clerse-daemon/src/control/permissions.rs": ["use std::time::Duration;", "use tokio::time::timeout;", "", "const MIN: Duration = Duration::from_secs(5);", "const MAX: Duration = Duration::from_secs(600);", "", "impl Bridge {", "    /// Waits for your answer; no answer in time counts as a deny.", "    pub async fn wait(&self, req: Request, set: &PermissionSettings) -> Answer {", "        let rx = self.pending.insert(req.id);", "        let answer = timeout(set.timeout(), rx);", "        let limit = set.timeout().clamp(MIN, MAX);", "        match answer.await {", "            Ok(Ok(a)) => a,", "            _ => self.on_timeout(req.id, limit),", "        }", "    }", "", "    fn on_timeout(&self, id: RequestId, after: Duration) -> Answer {", "        self.log.expired(id, after);", "        self.deny(id)   // deny() logs the request too", "    }", "}"],
+    "crates/clerse-daemon/src/drivers/claude/turn.rs": ["impl Turn {", "    async fn on_permission(&mut self, req: Request) -> Result<()> {", "        // the bridge owns the wait; the turn only shows how long it lasts", "        self.show_deadline(req.id, self.settings.timeout());", "        let answer = self.bridge.wait(req, &self.settings).await;", "        self.reply(answer).await", "    }", "}"],
+    "crates/clerse-daemon/src/execution/pool.rs": ["impl Pool {", "    /// A process that waits for you is not idle: it is never evicted before its question runs out.", "    fn idle_after(&self, set: &PermissionSettings) -> Duration {", "        self.idle.max(set.timeout() + GRACE)", "    }", "}"],
   };
   const SEARCH_HITS = ["crates/clerse-daemon/src/store.rs:5   pub parent_id: Option<i64>,", "crates/clerse-daemon/src/store.rs:13  ... WHERE parent_id = ?1", "crates/clerse-daemon/src/ipc.rs:88    let parent_id = req.from;", "crates/clerse-protocol/src/lib.rs:41  pub parent_id: Option<i64>,", "crates/clerse-ui/src/derive.rs:212   by_parent.entry(m.parent_id)", "docs/spec/PROTOCOL.md:57                  parent_id   integer or null"];
   const CMDS = {
@@ -2515,7 +2519,7 @@
   const PANEL_W = 300;
   const posPanel = () => {
     if (!tp) return;
-    const o = ownerOf(tp.owner), g = o ? ringGeo(o) : box, inside = !o && !!box.before;   // expanded: no room beside it, so it opens over the window's left side. g: the window the tool line is in
+    const o = srcOf(tp.owner), g = o ? ringGeo(o) : box, inside = !o && !!box.before;   // expanded: no room beside it, so it opens over the window's left side. g: the window the tool line is in
     const top = g.y + Math.round(g.h * .1), H = Math.round(g.h * .8);   /* like the Views list: grows down to 80% of the chat's height */
     tp.el.classList.toggle("inside", inside);
     tp.el.style.left = (inside ? g.x + 14 : g.x - PANEL_W + 4) + "px"; tp.el.style.top = top + "px"; tp.el.style.width = PANEL_W + "px"; tp.el.style.maxHeight = H + "px";
@@ -2550,8 +2554,9 @@
   dMsgs.addEventListener("pointerover", ev => { if (!nx("branch")) return; if (ev.target.closest(".bhandle")) { clearTimeout(bHide); return; } const p = ev.target.closest(".prose"); p ? showHandle(p) : hideHandle(); });
   dMsgs.addEventListener("pointerleave", () => { if (nx("branch")) hideHandle(); });
   const ownerOf = m => { const w = m && m.closest(".bwin"); return w ? branches.find(o => o.el === w) || null : null; };   /* the branch a message lives in; null = this chat */
+  const srcOf = m => ownerOf(m) || agW.find(w => w.el.contains(m)) || null;   /* the same, but an agent's window counts too */
   const selMsg = m => { if (mSel) mSel.classList.remove("msel"); mSel = m; if (m) { m.classList.add("msel"); m.scrollIntoView({ block: "nearest" }); if (m.matches(".prose") && !m.closest(".bwin")) showHandle(m); else { bHandle.classList.remove("show"); bFor = null; } } else hideHandle(); };
-  const selWin = b => { C.selB = b; if (C === cur) play.dataset.sel = b ? "branch" : "main"; branches.forEach(o => { o.el.classList.toggle("sel", o === b); o.path.classList.toggle("on", o === b); }); if (mSel && ownerOf(mSel) !== b) selMsg(null); };
+  const selWin = b => { C.selB = b; if (C === cur) play.dataset.sel = b ? "branch" : "main"; branches.forEach(o => { o.el.classList.toggle("sel", o === b); o.path.classList.toggle("on", o === b); }); agW.forEach(w => w.el.classList.toggle("sel", w === b)); if (mSel && srcOf(mSel) !== b) selMsg(null); };   /* b: a branch or an agent's window; null = the chat */
   win.addEventListener("pointerdown", () => selWin(null), true);
   // Boxy line with rounded elbows (the app's connector: corner radius 14): across, down/up, across.
   const elbow = (xa, ya, mx, yb, xb) => {
@@ -2633,6 +2638,7 @@
   dMsgs.addEventListener("scroll", posBranches);   /* afterPlace gets posBranches after vwLink (see there) */
   const branchFrom = p => {
     if (!nx("branch") || !p || !p.isConnected || !p.matches(".prose, .bubble, .bb, .bp")) { say("branch: pick a message first (hover it)"); return; }
+    if (p.closest(".agwin")) { say("an agent's messages cannot be branched: branch the chat that started it"); return; }
     return makeBwin(p);
   };
   /* ---- one branch's helpers ---- */
@@ -2663,7 +2669,7 @@
   const seedB = (b, title, q, a) => {   /* a sample branch: its name, one message of yours and its answer */
     b.el.querySelector("b").textContent = title; b.pane.newAsk(q); b.pane.newSay(a); syncCtx(b); setBS(b, "just now"); document.activeElement?.blur?.(); };
   const panes = () => [main, ...branches.map(b => b.pane)];
-  const asker = () => { const L = panes().filter(p => p.asking() && !hidAll(p.br)); return L.find(p => p.front()) || (L.length === 1 ? L[0] : null); };   /* whose card takes the keys: the selected window's, else the only one that asks */
+  const asker = () => { const L = panes().filter(p => p.asking() && !hidAll(p.br)); return L.find(p => p.front()) || agW.map(w => w.pane).find(p => p.front() && p.asking()) || (L.length === 1 ? L[0] : null); };   /* whose card takes the keys: the selected window's, else the only one that asks */
   const plansRender = () => panes().forEach(p => p.planRender());
   const bfLeave = () => {   /* leaving the stage hides the Viewer (it is kept: reopening shows it again) */
     if (!bf) return; const b = bf; bf = null; play.classList.remove("bfocus"); document.querySelectorAll(".bkeep").forEach(e => e.classList.remove("bkeep"));
@@ -2828,7 +2834,7 @@
     const t = o === C ? null : o; if (!t) unfoldFirst(); closeSide(); closePanel(true); lRing()?.hold(false); if (m === "agents") agKeep();
     pAt = t; lMode = m; lib.dataset.m = m; lib.querySelector(".cside-tag").textContent = m === "agents" ? "Agents" : "Views"; lib.setAttribute("aria-label", m === "agents" ? "Agents" : "Views"); lib.querySelector(".cside-note").textContent = ""; lib.querySelector(".vl-list").replaceChildren();
     libFill(true); lib.classList.remove("closing"); lib.hidden = false; libPos(); if (!still) panSide(lib); lRing()?.hold(false); lRing()?.hide(); lRing()?.sync(); pFollow(); posRings(); agChips();
-    say(m === "agents" ? "agents: click one to open it, read only, in its own window \u00b7 to tell one something, ask the chat that started it \u00b7 Esc closes" : t ? `Views: ${t.name()}'s collection (Views opened from its replies)` : "Views: this chat's collection; a click opens one as a floating View. Tidy tiles them beside the chat"); };
+    say(m === "agents" ? "agents: click one to open it in its own window \u00b7 to tell one something, ask the chat that started it \u00b7 Esc closes" : t ? `Views: ${t.name()}'s collection (Views opened from its replies)` : "Views: this chat's collection; a click opens one as a floating View. Tidy tiles them beside the chat"); };
   const closeLib = now => { if (lib.hidden) return; const rg = lRing(), end = () => { lib.hidden = true; lib.classList.remove("closing"); rg?.sync(); posRings(); }; rg?.hold(false);
     if (reduced || now === true) end(); else { lib.classList.add("closing"); setTimeout(() => { if (lib.classList.contains("closing")) end(); }, 190); }
     agChips(); if (lMode === "agents") agBack(); };
@@ -3351,10 +3357,13 @@
   const vwFresh = () => { if (!vw || vw.branch || !vws.includes(vw) || vw.tabs.length) vwMake(); return vw; };
   const openFloat = (owner, i) => {   /* a file or command line opens as a tab in a View; the temporary popup stays only in the Before view */
     if (!nx("viewer")) return openFloatOld(owner, i);
-    const it = owner._items[i], by = ownerOf(owner) || undefined; if (!it) return; revealAll();
+    const it = owner._items[i], by = srcOf(owner) || undefined; if (!it) return; revealAll();
     if (it.edit) { const k = vwDiff(it, true, by); vw.tabs[k].from = C; vwShow(k, k); say(`${tabName(it)}: a diff tab in a View`); }
     else vwOwn(it.kind === "$" ? { kind: "out", by, name: tabName(it), title: "out " + it.arg, lines: ["$ " + it.arg, ...it.lines] } : { kind: "file", by, name: tabName(it), title: it.arg, lines: it.lines.slice(), lang: langOf(it) });
     flashEl(vw.el, 900);
+    if (by && by.ag) intoView(vw.el);   /* beside agents' windows the camera shows only part of the section */
+  };
+  const intoView = el => { setTimeout(() => { const v = el.getBoundingClientRect(), q = play.getBoundingClientRect(); if (el.isConnected && (v.right > q.right || v.left < q.left)) { agKeep(); const c = view(); panTo(c.x + c.w / 2 + (v.right > q.right ? v.right - q.right + 40 : v.left - q.left - 90) / zoom, c.y + c.h / 2); } }, 450);   /* off screen to the side: the camera moves just far enough. Later, because a new tile still has to land */
   };
   const vwSize = () => ({ w: 460, h: Math.min(Math.max(320, box.h), 460) });   /* a new View's size, beside its chat */
   const vwMake = at => {   // at: { x, y } world point for a torn-off window; none: beside the chat
@@ -3596,6 +3605,8 @@
       { o: 12, n: 12, lines: [" #[test]", "-fn composer_shows_continue_branch_switch() {", "-    let c = composer(&scene());", "-    assert!(c.has(\"Continue\") && c.has(\"Branch\"));", "+fn composer_has_no_send_switch() {", "+    let c = composer(&scene());", "+    assert!(!c.has(\"Continue\") && !c.has(\"Branch\"));", "+    assert!(c.has_send_button());", " }"] }] },
     "crates/clerse-ui/src/queue.rs": { kind: "new", hunks: [
       { o: 0, n: 1, lines: ["+//! The queued message: one per window, sent when the turn ends.", "+", "+pub struct Queued {", "+    pub text: String,", "+}", "+", "+impl Queued {", "+    /// A further send joins as a new paragraph.", "+    pub fn append(&mut self, more: &str) {", "+        self.text.push_str(PARAGRAPH);", "+        self.text.push_str(more);", "+    }", "+}"] }] },
+    "crates/clerse-daemon/tests/timeouts.rs": { kind: "edit", hunks: [   /* the sample Reviewer's tests */
+      { o: 31, n: 31, lines: [" }", "+", "+#[tokio::test]", "+async fn the_timer_uses_the_clamped_limit() {", "+    let b = bridge_with_timeout(0);   // clamps to 5 s", "+    let answer = b.wait(request(1));", "+    assert!(still_waiting_after(1, answer).await);", "+}", "+", "+#[tokio::test]", "+async fn an_expired_request_is_logged_once() {", "+    let b = bridge_with_timeout(5);", "+    b.wait(request(2)).await;", "+    assert_eq!(b.log.count(2), 1);", "+}"] }] },
   };
   const diffCount = ls => [ls.filter(l => l[0] === "+").length, ls.filter(l => l[0] === "-").length];
   const editLines = e => e.hunks.flatMap(h => h.lines);
@@ -3611,10 +3622,11 @@
   /* ---- One conversation engine, many windows. mkPane runs everything a turn needs on ONE window W = { el, msgs, status, br, asked }: the status pill, the text box with its
      menus and queue, the messages with their buttons, tool rows, cards, plan, context meter, stop. The chat is one pane and each of its branches is another, so they
      answer with the same functions; nothing in here may reach for "the chat's list" or "the chat's box". br = the branch a pane belongs to, null for the chat; asked(text) hears each new message.
+     ag = the subagent's window a pane belongs to: its run is a script, nobody types in it (agMake).
      What the panes share (Views, layout, the btw panel, sample files) stays outside. (Its body is not indented, like mkChat's.) ---- */
   const mkPane = W => {
   const win = W.el, dMsgs = W.msgs, dMeta = W.status, $ = id => win.querySelector("#" + id), dInput = $("demo-input"), dMode = $("demo-mode"), comp = win.querySelector(".ccomposer");
-  const own = [], keep = f => (...a) => { const off = f(...a); own.push(off); return off; }, docOn = keep(chatOn), front = () => C === cur && (C.selB || null) === W.br /* the selected window: the one the keys are for */, every = keep(chatEvery), hookNx = keep(chatHookNx);   /* listeners go with the pane, not only with the chat */
+  const own = [], keep = f => (...a) => { const off = f(...a); own.push(off); return off; }, docOn = keep(chatOn), front = () => C === cur && (C.selB || null) === (W.br || W.ag || null) /* the selected window: the one the keys are for */, every = keep(chatEvery), hookNx = keep(chatHookNx);   /* listeners go with the pane, not only with the chat */
   /* one message of yours, one paragraph of a reply. bb and bp: the names a branch's messages always had (demo.js, checks) */
   const newAsk = text => { const b = document.createElement("div"); b.className = W.br ? "bubble bb" : "bubble"; b.textContent = text; b.dataset.text = text; dMsgs.insertBefore(b, dBox); return b; };
   const newSay = (text = "") => { const p = document.createElement("p"); p.className = W.br ? "prose bp" : "prose"; p.textContent = text; dMsgs.insertBefore(p, dBox); return p; };
@@ -3695,7 +3707,7 @@
   // Keys, yazi-style: up/down (k/j) move, right (l) goes into the levels from Effort, left (h) comes back,
   // Enter picks, Esc steps back a column, then closes. ctrl+m opens and closes the picker.
   docOn("keydown", ev => {
-    if (!front()) return;
+    if (!front() || W.ag) return;
     if (ev.ctrlKey && ev.key.toLowerCase() === "m" && play.contains(document.activeElement) || ev.ctrlKey && ev.key.toLowerCase() === "m" && !popModel.hidden) { ev.preventDefault(); if (isShut(popModel)) openModels(); else closePops(); return; }
     if (isShut(popModel) || ev.ctrlKey || ev.metaKey) return;
     const k = ev.key, n = EFFORT_ROW + 1, m = EFFORTS.length, go = { ArrowDown: 1, j: 1, ArrowUp: -1, k: -1 }[k];
@@ -3713,12 +3725,13 @@
   // starts a new attempt and keeps the old one (see attNew); for an older one, the app would branch from it.
   const mact = document.createElement("div"); mact.className = "mact";
   mact.innerHTML = `<button type="button" data-a="retry" title="Retry" aria-label="Retry">${ICON.retry}</button><button type="button" data-a="edit" title="Edit" aria-label="Edit">${ICON.edit}</button><button type="button" data-a="copy" title="Copy" aria-label="Copy">${ICON.copy}</button><button type="button" data-a="branch" title="Branch from this message" aria-label="Branch from this message">${BR_ICON}</button>`;
+  if (W.ag) mact.querySelectorAll('[data-a]:not([data-a="copy"])').forEach(b => b.remove());   /* an agent's task is not yours to retry, edit or branch */
   dMsgs.appendChild(mact);
   let maFor = null, maHide = 0;
   const showMa = b => {
     clearTimeout(maHide); if (b === maFor || b.classList.contains("editing") || b.classList.contains("vclone")) return; maFor = b;   /* vclone: a docked branch's message shown in place has no retry or edit */
     mact.querySelector('[data-a="copy"]').innerHTML = ICON.copy;
-    mact.style.top = b.offsetTop + b.offsetHeight + 2 + "px"; mact.style.left = b.offsetLeft + b.offsetWidth - 82 + "px"; mact.classList.add("show");
+    mact.style.top = b.offsetTop + b.offsetHeight + 2 + "px"; mact.style.left = b.offsetLeft + b.offsetWidth - (W.ag ? -2 : 82) + "px"; mact.classList.add("show");
   };
   const hideMa = () => { clearTimeout(maHide); maHide = setTimeout(() => { mact.classList.remove("show"); maFor = null; }, 260); };
   dMsgs.addEventListener("pointerover", ev => { if (ev.target.closest(".mact")) { clearTimeout(maHide); return; } const b = ev.target.closest(".bubble"); b ? showMa(b) : hideMa(); });
@@ -3855,10 +3868,12 @@
   });
   let dragDepth = 0;
   const hasFiles = ev => [...(ev.dataTransfer?.types || [])].includes("Files");
+  if (!W.ag) {
   win.addEventListener("dragenter", ev => { if (!hasFiles(ev)) return; ev.preventDefault(); dragDepth++; win.classList.add("dropping"); });
   win.addEventListener("dragover", ev => { if (hasFiles(ev)) ev.preventDefault(); });
   win.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; win.classList.remove("dropping"); } });
   win.addEventListener("drop", ev => { if (!hasFiles(ev)) return; ev.preventDefault(); dragDepth = 0; win.classList.remove("dropping"); addFiles(ev.dataTransfer.files, "attached"); });
+  }
 
   $("plus-side").addEventListener("click", () => openSide(W.br));
   $("plus-note").addEventListener("click", () => { closePops(); if (!nx("viewer")) { say("notes live in a View: switch its chip on"); return; } vwNewNote(); });
@@ -3962,7 +3977,7 @@
   docOn("keydown", ev => {   // ctrl+c stops the running turn (the app's key), unless text is selected (then it copies)
     const t = ev.target, inSel = t.matches?.("textarea, input") && t.selectionStart !== t.selectionEnd;
     if (!(ev.ctrlKey && ev.key.toLowerCase() === "c") || !nx("stop") || String(getSelection()) || inSel) return;
-    if (front() && working()) { ev.preventDefault(); stopTurn(); }
+    if (front() && !W.ag && working()) { ev.preventDefault(); stopTurn(); }
   });
 
   let minPref = false;   // finished tools start the way the user last left one
@@ -4023,16 +4038,16 @@
     if (minPref) setMin(el, true, true);
   };
   // Scripted turns. Every wait checks the turn is still the one that started, so Reset stops it.
-  const scriptWait = ms => new Promise((res, rej) => { const tok = demo.tok; setTimeout(() => tok === demo.tok ? res() : rej("reset"), demo.fast ? 0 : reduced ? Math.min(ms, 60) : ms); });
+  const scriptWait = ms => new Promise((res, rej) => { const tok = demo.tok; setTimeout(() => tok === demo.tok ? res() : rej("reset"), demo.fast ? 0 : reduced && !demo.real ? Math.min(ms, 60) : Math.min(ms, 2e9)); });   /* real: a wait that is work (an agent's), not motion. 2e9: past that a browser timer fires at once */
   const sayLine = async text => {
     const p = newSay(); setStatus("writing");
     for (const word of text.split(" ")) { const w = document.createElement("span"); w.className = "w"; w.textContent = word + " "; p.appendChild(w); toEnd(); await scriptWait(38 + Math.random() * 40); }
   };
   const tickers = new Set();
   const ticker = (el, from) => { const id = setInterval(() => { el.textContent = ((performance.now() - from) / 1000).toFixed(1) + "s"; }, 100); const stop = () => { clearInterval(id); tickers.delete(stop); }; tickers.add(stop); return stop; };
-  const runReads = () => runGroup(READ_STEPS, { status: "reading", verb: k => k === "Read" ? "Reading" : "Searching",
-    item: (kind, arg, meta) => ({ kind, arg, meta, lines: kind === "Read" ? FILE_TEXT[arg] : SEARCH_HITS, mark: kind === "Read" ? null : () => "hit" }),
-    sum: st => { const n = st.filter(x => x[0] === "Read").length; return [`Read ${n} files`, `\u00b7 ${st.length - n} search`]; } });
+  const runReads = (steps = READ_STEPS, hits = SEARCH_HITS, each) => runGroup(steps, { status: "reading", verb: k => k === "Read" ? "Reading" : "Searching", each,
+    item: (kind, arg, meta) => ({ kind, arg, meta, lines: kind === "Read" ? FILE_TEXT[arg] : hits, mark: kind === "Read" ? null : () => "hit" }),
+    sum: st => { const n = st.filter(x => x[0] === "Read").length, q = st.length - n, f = `${n} file${n === 1 ? "" : "s"}`, h = `${q} search${q === 1 ? "" : "es"}`; return n ? [`Read ${f}`, q ? `\u00b7 ${h}` : ""] : [`Ran ${h}`, ""]; } });
   const EDIT_STEPS = [["Edit", "crates/clerse-ui/src/views/input.rs", 0], ["Edit", "crates/clerse-ui/tests/composer.rs", 0], ["Edit", "crates/clerse-ui/src/views/input.rs", 1], ["Write", "crates/clerse-ui/src/queue.rs", 0]];
   const runEdits = async () => {
     const steps = EDIT_STEPS.map(([k, p, h], i) => [k, p, 520 + i * 160, countsText(diffCount(EDITS[p].hunks[h].lines))]);
@@ -4105,7 +4120,7 @@
       const stop = ticker(r.querySelector(".tm"), performance.now());
       try { await scriptWait(ms); } finally { stop(); }
       r.querySelector(".tm").textContent = meta; r.querySelector(".tst").className = "tst ok"; r.querySelector(".tst").textContent = "\u2713";
-      items.push(o.item(kind, arg, meta));
+      items.push(o.item(kind, arg, meta)); if (o.each) o.each();
     }
     stopSum();
     const [sk, sa] = o.sum(steps);
@@ -4116,7 +4131,7 @@
   };
   let pendingAsk = null;
   const runCmd = async key => {
-    const c = CMDS[key], el = document.createElement("div"); el.className = "tcmd";
+    const c = typeof key === "string" ? CMDS[key] : key, el = document.createElement("div"); el.className = "tcmd";   /* or a command of its own: { cmd, secs, ok, meta, out, id: the question's name (answer), asked(a): hears the answer } */
     el.innerHTML = `<button class="trow" type="button"><span class="ticon">${WRENCH}</span><span class="tk">$</span><span class="ta"></span><span class="tm"></span><span class="tst">${SPIN}</span></button>`;
     el.querySelector(".ta").textContent = c.cmd; dMsgs.insertBefore(el, dBox); toEnd();
     const row = el.firstChild, tm = row.querySelector(".tm"), st = row.querySelector(".tst");
@@ -4136,7 +4151,7 @@
         const tick = () => { const left = Math.max(0, LIMIT - (performance.now() - t0) / 1000); tleft.textContent = `times out in ${Math.ceil(left)}s`; tleft.classList.toggle("soon", left <= 10); if (left <= 0) res({ k: "timeout" }); };
         tick(); countdown = setInterval(tick, 250);
         pendingAsk = {
-          res, rej, replying: false,
+          res, rej, id: c.id, replying: false,
           reply() { this.replying = true; keys.hidden = true; rbox.hidden = false; rta.focus(); setMode("insert"); },
           back() { this.replying = false; rbox.hidden = true; keys.hidden = false; rta.blur(); setMode("request"); },
         };
@@ -4149,7 +4164,7 @@
         keys.addEventListener("click", ev => { const b = ev.target.closest("[data-k]"); if (!b || !pendingAsk) return; if (b.dataset.k === "r") pendingAsk.reply(); else res({ k: b.dataset.k }); });
         rbox.addEventListener("click", ev => { const b = ev.target.closest("[data-r]"); if (!b || !pendingAsk) return; if (b.dataset.r === "back") pendingAsk.back(); else if (rta.value.trim()) res({ k: "r", text: rta.value.trim() }); else rta.focus(); });
       }).finally(() => clearInterval(countdown));
-      pendingAsk = null; card.remove(); setMode("normal");
+      pendingAsk = null; card.remove(); setMode("normal"); if (c.asked) c.asked(answer);
       const stopWith = (label, result, said) => {
         st.className = "tst off"; st.textContent = "\u2715"; tm.textContent = label;
         if (said) { const q = document.createElement("div"); q.className = "tperm-said"; q.style.margin = "2px 0 4px 19px"; q.textContent = `you: \u201c${said}\u201d`; el.appendChild(q); }
@@ -4173,7 +4188,7 @@
     el._items = [{ kind: "$", arg: c.cmd, meta: `${c.meta} \u00b7 ${c.secs.toFixed(1)}s`, lines: always ? c.out.concat(["", "(Bash is now always allowed)"]) : c.out, mark: t => !c.ok && /FAILED|panicked|expected/.test(t) ? "bad" : "" }];
     if (c.ok) { st.className = "tst ok"; st.textContent = "\u2713"; finishTool(el, row, "$ " + c.cmd); return "ok"; }
     st.className = "tst bad"; st.textContent = "\u2717"; el.classList.add("failed");   // a failure opens its output in the floating window by itself
-    finishTool(el, row, "$ " + c.cmd); closePanel(true); openFloat(el, 0);
+    finishTool(el, row, "$ " + c.cmd); if (!W.ag) { closePanel(true); openFloat(el, 0); }
     return "fail";
   };
   docOn("keydown", ev => {
@@ -4238,7 +4253,7 @@
     agents: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/>',
     viewer: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
   };
-  const msgTok = () => demo.ctxFull ? 765e3 : W.br ? W.br.base + ownTok(msgsOf(W.br).length) : 73.5e3;
+  const msgTok = () => demo.ctxFull ? 765e3 : W.br ? W.br.base + ownTok(msgsOf(W.br).length) : W.ag ? ownTok(msgsOf(W.ag).length) : 73.5e3;
   const ctxRows = () => {
     const o = W.br, rows = [
       { k: "msg", name: "Messages", tok: msgTok(), c: "#D08A6E", items: o ? [[`${o.parent ? o.parent.name() : "main"} up to turn ${o.turn}`, o.base], ["this branch", msgTok() - o.base]] : null },
@@ -4249,7 +4264,7 @@
       { k: "mcp", name: "MCP instructions", tok: 1.6e3, c: "#7FB8A8" },
       { k: "agents", name: "Agents", tok: 374, c: "#A9A7A2", items: [["Explore", 120], ["Plan", 98], ["general-purpose", 156]] },
     ];
-    const v = W.br ? [] : vwSent(); if (v.length) rows.push({ k: "viewer", name: "View (linked)", tok: v.reduce((n, t) => n + vwTokens(t), 0), c: "#F1E3C8", items: v.map(t => [t.name, vwTokens(t)]) });
+    const v = W.br || W.ag ? [] : vwSent(); if (v.length) rows.push({ k: "viewer", name: "View (linked)", tok: v.reduce((n, t) => n + vwTokens(t), 0), c: "#F1E3C8", items: v.map(t => [t.name, vwTokens(t)]) });
     return rows.sort((a, b) => b.tok - a.tok);
   };
   const ctxBtn = $("demo-ctx"); ctxBtn.setAttribute("role", "button"); ctxBtn.tabIndex = 0;
@@ -4379,10 +4394,11 @@
     error: async () => { await sayLine("That went through on the second try. The first one hit an overloaded API before anything ran, so nothing needs undoing."); },
     subagents: async () => { agCast(P, { stuck: 10 }); await sayLine("Started three agents: a reviewer, a test runner and an explorer."); },   /* preview only; the test runner gets stuck after 10 s */
     subagent: async () => SCRIPTS.subagents(),
-    "subagents ask": async () => {   /* an agent's permission question is asked in the window that started it */
-      agCast(P); await sayLine("Started three agents: a reviewer, a test runner and an explorer."); await scriptWait(2500);
-      const a = P.ags.list[1]; agHalt(P, a, "perm"); let ans = "ok";
-      try { await sayLine("The test runner wants to clean the build first."); ans = await runCmd("clean"); } finally { agHalt(P, a, "run"); }
+    "subagents ask": async () => {   /* an agent's permission question: the same card in the window that started it and in the agent's own. The first answer counts for both */
+      agCast(P, { ask: true }); await sayLine("Started three agents: a reviewer, a test runner and an explorer.");
+      const a = P.ags.list[1]; while (a.s === "run" && !a.answer && P.ags.list.includes(a)) await scriptWait(120);
+      if (!a.answer) await sayLine("The test runner wants to clean the build first.");
+      const ans = a.answer ? "ya".includes(a.answer.k) ? "ok" : "no" : await runCmd({ ...CMDS.clean, id: "clean", asked: x => a.w.pane.answer("clean", x) });
       await sayLine(ans === "ok" ? "Allowed. The test runner carries on." : "Not allowed. The test runner carries on without it."); },
     "subagent ask": async () => SCRIPTS["subagents ask"](),
     ask: async () => { await sayLine("The old screenshots are stale, so I'll clear them first."); await sayLine(afterAsk(await runCmd("ask"))); },
@@ -4446,15 +4462,16 @@
     Object.assign(demo, { phase: "idle", t: 0 }); win.classList.remove("busy"); setStatus("failed"); stopTurnClock(); paintLogo(dm); toEnd();
     say("failed: Retry asks the same message again");
   };
+  const settle = () => {   /* a script ended: the mark turns back into the logo */
+    const k = workPose(demo.t); demo.end = { deg: k.eye[0], size: k.eye[1], splits: k.turn ? splitSteps(k.turn) : [0, 0, 0] };
+    demo.phase = "back"; demo.t = 0; setStatus("just now"); stopTurnClock(); };
   const runScript = async (name, carry) => {
     Object.assign(demo, { phase: "script", t: carry ?? 0 });
     say(`demo ${name}: a scripted turn with tool rows`);
     try {
       await scriptWait(700); await SCRIPTS[name]();
       if (queueHandoff()) return;
-      const k = workPose(demo.t);
-      demo.end = { deg: k.eye[0], size: k.eye[1], splits: k.turn ? splitSteps(k.turn) : [0, 0, 0] };
-      demo.phase = "back"; demo.t = 0; setStatus("just now"); stopTurnClock();
+      settle();
     } catch (e) { if (e !== "reset") throw e; }
   };
   // -- a turn: the message, a random wait, the answer streamed, the logo back --
@@ -4620,8 +4637,8 @@
   };
   const destroy = () => { demo.tok++; [...tickers].forEach(f => f()); clearInterval(turnClock.id); if (pendingAsk) { pendingAsk.rej("reset"); pendingAsk = null; } queued = null; own.splice(0).forEach(f => f()); };   /* the queue watcher ends itself once queued is null */
   const P = { SCRIPTS, ags, attDraw, attEnd, attLeave, attTail, attTake, attText, attTop, attached, brLabel, busy, closePops, ctxMeter, ctxOpen, dBox, dChips, dHello, dInput, demo, demoStep, destroy, dm, docOn, drawChips, el: win, finishTool, front, grow, halt, isLastAsk,
-    mact, msgTok, msgs: dMsgs, newAsk, newSay, pCard, plan, planEnsure, planFill, planIcon, planOpen, planRender, planSet, planStep, runCmd, runEdits, runGroup, runOneEdit, runReads, runScript, sayLine, scriptWait, send, setMode, setStatus, stopTurn, take, ticker, toEnd, working,
-    br: W.br, pending: () => !!pendingAsk, asking: () => !!pendingAsk || !!dMsgs.querySelector(":scope > .tq"), waiting: () => win.classList.contains("waiting") };   /* pending: a permission card; asking: that or a question */
+    mact, msgTok, msgs: dMsgs, newAsk, newSay, pCard, plan, planEnsure, planFill, planIcon, planOpen, planRender, planSet, planStep, runCmd, runEdits, runGroup, runOneEdit, runReads, runScript, sayLine, scriptWait, send, setMode, setStatus, stopTurn, take, ticker, toEnd, working, settle,
+    br: W.br, ag: W.ag, answer: (id, a) => { if (pendingAsk && pendingAsk.id === id) pendingAsk.res(a); }, perm: () => permMode, pending: () => !!pendingAsk, asking: () => !!pendingAsk || !!dMsgs.querySelector(":scope > .tq"), waiting: () => win.classList.contains("waiting") };   /* pending: a permission card; asking: that or a question */
   return P;
   };
   const main = mkPane({ el: win, msgs: dMsgs, status: dMeta, br: null });   /* the chat's own window; its parts keep their plain names here */
@@ -4768,17 +4785,17 @@
      their rects (chat box, vwPut, branch pos + size), so the rest of the page keeps working. Left tile = the chat. Right column = the Views panel (one frame
      with the open Views tiled inside) and the open branches, stacked. Drag the gutters for the ratios, the section's right/bottom edge for its size.
      Not done yet: tabs below a minimum size, a new window splitting the focused tile, dragging a window into another section, sections without a chat. */
-  const TG = 14, TPAD = 14, THEAD = 12, T_CTAB = 26, T_CHAT_MIN = 390, T_COL_MIN = 340, T_TILE_MIN = 200, T_BR_MIN = 440, T_AG_W = 340, T_AG_MIN = 280, T_PHEAD = 28, FOLD_P = T_CTAB + 22, SFOLD_H = 56;
+  const TG = 14, TPAD = 14, THEAD = 12, T_CTAB = 26, T_CHAT_MIN = 390, T_COL_MIN = 340, T_TILE_MIN = 200, T_BR_MIN = 440, T_PHEAD = 28, FOLD_P = T_CTAB + 22, SFOLD_H = 56;
   /* a minimised card leaves the Views window (no stub, owner 2026-12-18): the Views list in the left radial still lists it and brings it back */
   let vopen = false;   /* Add > View asked for a Views window while there is no card to put in it: the window shows empty until its first card */
   const tMinViews = () => vws.filter(v => !v.branch && !v.hid && v.min && !v.loose);
-  const minOf = k => k === "panel" ? (C.sect && C.sect.pinH || T_TILE_MIN) : k === "chat" || k.ag ? 300 : T_BR_MIN;   /* the chat: less than a branch, so the gutter under it moves without growing the section first */   /* a branch is a whole chat (composer row and all): it needs room for its messages */
+  const minOf = k => k === "panel" ? (C.sect && C.sect.pinH || T_TILE_MIN) : k === "chat" ? 300 : T_BR_MIN;   /* the chat: less than a branch, so the gutter under it moves without growing the section first */   /* a branch is a whole chat (composer row and all): it needs room for its messages */
   const tOpenViews = () => vws.filter(v => !v.branch && !v.hid && !v.min && !v.loose);
   const tOpenBranches = () => branches.filter(b => !b.at && !b.loose && !hidAll(b) && !b.el.classList.contains("min")).sort((a, b) => (a.ord ?? 1e6 + branches.indexOf(a)) - (b.ord ?? 1e6 + branches.indexOf(b)));   /* ord: where a header drag put the tile in the row; new tiles go last */
-  const tSig = () => tOpenViews().map(v => vws.indexOf(v)).join(",") + "|" + tMinViews().map(v => vws.indexOf(v)).join(",") + "|" + tOpenBranches().map(b => branches.indexOf(b)).join(",") + "|" + tOpenAgents().map(w => agW.indexOf(w) + "." + (w.P.br ? branches.indexOf(w.P.br) : "")).join(",");
-  /* the agent windows: two at most, kept and reused. { el, P: the window whose agent it shows, a: the agent (null = closed), seq: when it opened, pos }. Tiles like the branches, but never saved. */
-  const agW = [], tOpenAgents = () => { const bs = tOpenBranches(); return agW.filter(w => w.a && (!w.P.br || bs.includes(w.P.br))); };   /* a folded or deleted branch takes its agents' windows with it */
-  const agPut = w => Object.assign(w.el.style, { left: w.pos.x + "px", top: w.pos.y + "px", width: w.pos.w + "px", height: w.pos.h + "px" });
+  const tSig = () => tOpenViews().map(v => vws.indexOf(v)).join(",") + "|" + tMinViews().map(v => vws.indexOf(v)).join(",") + "|" + tOpenBranches().map(b => branches.indexOf(b)).join(",") + "|" + tOpenAgents().map(w => w.id + "." + (w.P.br ? branches.indexOf(w.P.br) : "")).join(",");
+  /* the agents' windows, one per agent, open or not: { ag: true, id, a: the agent, P: the pane of the window that started it, on: open, fold: it went into the chip and remembers its place, seq: when it opened, pos, el, msgs, pane }. Any number can be open. Tiles like the branches, but never saved. */
+  const agW = [], tOpenAgents = () => { const bs = tOpenBranches(); return agW.filter(w => w.on && (!w.P.br || bs.includes(w.P.br))); };   /* a folded or deleted branch takes its agents' windows with it */
+  const agPut = w => Object.assign(w.el.style, { left: w.pos.x + "px", top: w.pos.y + "px", width: w.pos.w + "px", height: w.pos.h + "px" }) && tp && w.el.contains(tp.owner) && posPanel();   /* its list of files goes with it */
   const tWins = () => [...tOpenBranches(), ...tOpenAgents()];
   const vpanel = document.createElement("div"); vpanel.className = "vpanel"; vpanel.innerHTML = `<div class="ctab vptab"><svg class="ctab-bg" viewBox="0 0 300 42" preserveAspectRatio="none" aria-hidden="true"><path d="M0 42V11Q0 0 11 0H236C251 0 256 9 261 21S273 42 290 42H300Z"/></svg><span></span><button type="button" class="vpmin" title="Fold the Views window" aria-label="Fold the Views window"><svg viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 6.5h9"/></svg></button></div>`; vpanel.hidden = true;
   const gutV = document.createElement("i"); gutV.className = "sgut v"; gutV.hidden = true;
@@ -4866,7 +4883,7 @@
   const tSave = (n, id) => !n ? null : n.k ? { k: id(n.k) } : { d: n.dir, r: +n.r.toFixed(4), a: tSave(n.a, id), b: tSave(n.b, id) };
   const tLoad = (s, res) => { if (!s || typeof s !== "object") return null; if (s.k !== undefined) { const k = res(String(s.k)); return k ? TL(k) : null; } const a = tLoad(s.a, res), b = tLoad(s.b, res); return a && b ? { dir: s.d === "v" ? "v" : "h", r: s.r > 0 && s.r < 1 ? s.r : 0.5, a, b } : a || b; };
   const tCount = s => !s || typeof s !== "object" ? 0 : s.k !== undefined ? 1 : tCount(s.a) + tCount(s.b);
-  const tId = k => k === "panel" || k === "chat" ? k : k.ag ? "a" + agW.indexOf(k) : branches.includes(k) ? "b" + branches.indexOf(k) : "v" + vws.indexOf(k);
+  const tId = k => k === "panel" || k === "chat" ? k : k.ag ? "a" + k.id : branches.includes(k) ? "b" + branches.indexOf(k) : "v" + vws.indexOf(k);
   const tSigOf = n => !n ? "" : n.k ? tId(n.k) : `${n.dir}${n.r.toFixed(4)}(${tSigOf(n.a)},${tSigOf(n.b)})`;
   const tMove = (tree, k, tk, side) => tInsert(tRemove(tCopy(tree), k), k, tk, side);
   /* a tile (branch, Views window) moves within or between S.col and S.tree. On the main chat there are two places only: below it, or the first column right of it. fx: the left column's share of the width */
@@ -4881,7 +4898,7 @@
     const w = Math.max(sw - 2 * TPAD, tree ? mc + TG + tMinW(tree, TM) : col.k ? 0 : mc), h = Math.max(S.h - S.head - TPAD, tree ? tMinH(tree, TM) : 0, col.k ? 0 : tMinH(col, TM));
     const cw = tree ? clampN(Math.round(w * fx), mc, w - TG - tMinW(tree, TM)) : w;
     tLay(col, x, y, cw, h, TM, R, gs); if (tree) tLay(tree, x + cw + TG, y, w - cw - TG, h, TM, R, gs); return { w, h, cw, R, gs }; };
-  const TM = { w: k => k === "panel" ? T_COL_MIN : k.ag ? T_AG_MIN : T_CHAT_MIN, h: k => minOf(k), g: TG }, VM = { w: () => 170, h: () => 120, g: 8 };
+  const TM = { w: k => k === "panel" ? T_COL_MIN : T_CHAT_MIN, h: k => minOf(k), g: TG }, VM = { w: () => 170, h: () => 120, g: 8 };
   const tAddTop = (T, k, w) => { const nw = TL(k); nw.w = w; if (!T) return nw;   /* by default a new tile joins the row: a branch after the last branch, the Views window last */
     if (k !== "panel" && T.k === "panel") return { dir: "h", r: 0.5, a: nw, b: T };
     if (k !== "panel" && !T.k && T.dir === "h" && T.b.k === "panel") { T.a = { dir: "h", r: 0.5, a: T.a, b: nw }; return T; }
@@ -4914,13 +4931,22 @@
     tLeaves(S.tree).forEach(l => { if (keys.includes(l.k) || as.includes(l.k)) return; const f = tFind(S.tree, l.k); if (!f.par || f.par.dir === "h") refit = true; S.tree = tForget(S.tree, l.k, S.mem); });   /* a tile that was beside its neighbour takes its width with it; one that was stacked leaves its room to the other */
     keys.forEach(k => { if (tJoin(S, k, S.mem)) refit = true; });
     /* an agent's window stands right of the window that started it (a second one right of the first): the main chat stays top left */
-    as.forEach(w => { if (tFind(S.tree, w) || tFind(S.col, w)) return; S.mem.delete(w); refit = true;
-      const by = as.find(o => o !== w && o.P === w.P && tFind(S.tree, o)) || (w.P.br && tFind(S.tree, w.P.br) ? w.P.br : null);
+    as.forEach(w => { if (tFind(S.tree, w) || tFind(S.col, w)) { w.fold = false; return; }
+      const m = w.fold && S.mem.get(w), col = !!m && !!tFind(S.col, m.keys[0]), back = m && tRecall(col ? S.col : S.tree, w, S.mem); w.fold = false; S.mem.delete(w);   /* unfolded: back to its place, if that is still there */
+      if (back) { if (!col && (back.side === "l" || back.side === "r")) refit = true; return; } refit = true;
+      const by = as.filter(o => o !== w && o.P === w.P && tFind(S.tree, o)).sort((x, y) => y.seq - x.seq)[0] /* right of the one opened last */ || (w.P.br && tFind(S.tree, w.P.br) ? w.P.br : null);
       if (by) tInsert(S.tree, w, by, "r"); else S.tree = S.tree ? { dir: "h", r: 0.5, a: TL(w), b: S.tree } : TL(w);
-      tFind(S.tree, w).n.w = T_AG_W; });
+      tFind(S.tree, w).n.w = S.cwpx; });
     if (refit) {   /* a tile came or went: the section grows or shrinks by its width, so every other tile keeps its size */
       tFit(S);
-      if (C === cur && S.rel) { clearTimeout(S.fitT); S.fitT = setTimeout(() => { if (C !== cur || !C.sect || box.before || agBack()) return; const g = C.bbox(); if (!lib.hidden) g.L = Math.min(g.L, parseFloat(lib.style.left));   /* an open left popup stays on screen too */ camFit({ x: g.L - 16, y: g.T - 40, w: g.R - g.L + 32, h: g.B - g.T + 56 }); }, 40); } }   /* the camera follows, so the whole section stays on screen (as Tidy fits it) */
+      if (C === cur && S.rel) { clearTimeout(S.fitT); S.fitT = setTimeout(() => { if (C !== cur || !C.sect || box.before || agBack()) return; const g = C.bbox(); const now = as.map(w => w.id).join(), ag = now && now !== S.agFit; S.agFit = now;
+        const zFor = q => (play.clientWidth - 64) / (q.R - q.L + 32);
+        if (ag && zFor(g) < 0.5) {   /* the whole section would be under 50%, too small to read. An agent you open or close shows the newest agent's window, the window that started it and the open list, and more agents' windows while the zoom stays at 50%; the rest is a pan away */
+          const box4 = e => { const x = parseFloat(e.style.left), y = parseFloat(e.style.top); return { L: x, T: y, R: x + e.offsetWidth, B: y + e.offsetHeight }; }, own = w => w.P.br ? w.P.br.el : win, L = [...as].sort((x, y) => y.seq - x.seq), q = box4(L[0].el);
+          const add = (e, min) => { const b = box4(e), u = { L: Math.min(q.L, b.L), T: Math.min(q.T, b.T), R: Math.max(q.R, b.R), B: Math.max(q.B, b.B) }; if (zFor(u) >= min) Object.assign(q, u); };
+          add(own(L[0]), 0.4); if (!lib.hidden) add(lib, 0.4); L.slice(1).forEach(w => { add(w.el, 0.5); add(own(w), 0.5); });
+          Object.assign(g, q); }
+        else if (!lib.hidden) g.L = Math.min(g.L, parseFloat(lib.style.left));   /* an open left popup stays on screen too */ camFit({ x: g.L - 16, y: g.T - 40, w: g.R - g.L + 32, h: g.B - g.T + 56 }); agHold(); }, 40); } }   /* the camera follows, so the whole section stays on screen (as Tidy fits it) */
     if (vs.length) vopen = false;   /* the window has a card: from here it lives and goes with its cards again */
     const pf = !!S.vfold && vs.length > 0;   /* the Views window is folded to its tab: the Views inside are hidden and the tile is only a strip */
     const pinH = S.pinH = pf ? FOLD_P : 0;   /* pinH: the panel's fixed height when folded */
@@ -4929,7 +4955,7 @@
     const ix = S.x + TPAD, iy = S.y + head, L = layTiles(S), R = L.R, gs = L.gs, cw = S.cwpx = L.cw, ih = L.h, cr0 = R.get("chat"); S.w = L.w + 2 * TPAD; S.h = L.h + head + TPAD;   /* cw: the left column */
     win.classList.add("insec"); box.x = cr0.x; box.y = cr0.y + T_CTAB; box.w = cr0.w; box.h = cr0.h - T_CTAB; place();
     bs.forEach(k => { const r = R.get(k); k.el.classList.add("insec"); k.path.classList.add("insec-line"); k.pos = { x: r.x, y: r.y }; k.el.style.width = r.w + "px"; k.el.style.height = r.h + "px"; k.h = r.h; fitTab(k.el.querySelector(":scope > .bw-head > .ctab")); });
-    agW.forEach(w => { const r = as.includes(w) && R.get(w); w.el.hidden = !r; w.el.classList.toggle("insec", !!r); w.pos = r ? { ...r } : null; if (r) { agPut(w); fitTab(w.el.querySelector(".ctab")); } });
+    agW.forEach(w => { const r = as.includes(w) && R.get(w); w.el.hidden = !r; w.el.classList.toggle("insec", !!r); w.pos = r ? { ...r } : null; if (r) { agPut(w); fitTab(w.el.querySelector(".bw-head > .ctab")); } });
     const rel = { gh: [], nv: vs.length };
     if (tiles.length) { const r = R.get("panel"), h = pinH || r.h; S.hs.push(h);
       rel.panel = { x: r.x - S.x, y: r.y + T_CTAB - S.y, w: r.w, h: h - T_CTAB };   /* ONE Views window: its tab above, the Views tiled inside (no tabs of their own) */
@@ -4974,8 +5000,8 @@
   const SKEY = "ux-clerse-sect", sectKey = () => ((document.querySelector(".clf") || {}).dataset?.ws || "filled") + ":" + chats.indexOf(C);
   const sectLoad = () => { try { return (JSON.parse(localStorage.getItem(SKEY)) || {})[sectKey()] || null; } catch (e) { return null; } };
   const sectSave = () => { const S = C.sect; if (!S || !S.keys || !S.keys.length) return;
-    let L = S; if (agW.some(w => tFind(S.tree, w) || tFind(S.col, w))) {   /* without the agent windows, at the width the section has when they are closed */
-      L = { col: tCopy(S.col), tree: tCopy(S.tree) }; agW.forEach(w => { L.col = tRemove(L.col, w); L.tree = tRemove(L.tree, w); }); const iw = S.cwpx + (L.tree ? TG + tFixW(L.tree, TG) : 0); L.w = iw + 2 * TPAD; L.fx = S.cwpx / iw; }
+    let L = S; const gone = [...tLeaves(S.col), ...tLeaves(S.tree)].map(l => l.k).filter(k => k.ag); if (gone.length) {   /* without the agent windows, at the width the section has when they are closed */
+      L = { col: tCopy(S.col), tree: tCopy(S.tree) }; gone.forEach(w => { L.col = tRemove(L.col, w); L.tree = tRemove(L.tree, w); }); const iw = S.cwpx + (L.tree ? TG + tFixW(L.tree, TG) : 0); L.w = iw + 2 * TPAD; L.fx = S.cwpx / iw; }
     try { const all = JSON.parse(localStorage.getItem(SKEY)) || {}; all[sectKey()] = { v: 2, w: L.w, h: S.sfold ? S.h0 || S.h : S.h, fx: L.fx, col: tSave(L.col, tId), tree: tSave(L.tree, tId), vtree: tSave(S.vtree, tId), vfold: !!S.vfold, sfold: !!S.sfold, vname: S.vname || "" }; localStorage.setItem(SKEY, JSON.stringify(all)); } catch (e) {} };
   /* ---- Dragging a window of the section (owner 2026-12-21), one way for all: branches, agents' windows, the Views window, View cards.
      Nothing else moves while you drag. ONE outlined box shows the place the window takes if you let go now: it starts at the window's own place, glides from place to place, and goes back home over nothing.
@@ -5063,9 +5089,9 @@
      the original until a compact or a new session, so the original is kept, the reply is marked "edited" and a toggle shows either. ---- */
   const HIDE_I = SV('<path d="M9.9 4.2A10.6 10.6 0 0 1 12 4c7 0 10 8 10 8a13.2 13.2 0 0 1-1.7 2.7"/><path d="M6.6 6.6A13.5 13.5 0 0 0 2 12s3 8 10 8a9.7 9.7 0 0 0 5.4-1.6"/><path d="m2 2 20 20"/><path d="M14.1 14.1a3 3 0 0 1-4.2-4.2"/>');
   /* Ctrl + drag a message. Yours: release = it opens as a branch in its own chat tile. A reply: release = it becomes a note View, and the reply folds to its line. */
-  const dragOuts = P => { const dMsgs = P.msgs, win = P.el, docOn = P.docOn;   /* both drags, for one window: the chat's below, each branch's in makeBwin */
+  const dragOuts = P => { const dMsgs = P.msgs, win = P.el, docOn = P.docOn;   /* both drags, for one window: the chat's below, a branch's and an agent's in bwWire */
   { let dg = null; const ghost = document.createElement("div"); ghost.className = "vghost"; adopt(ghost);
-    dMsgs.addEventListener("pointerdown", ev => { if (ev.button !== 0 || !ev.ctrlKey || !ev.target.closest) return; const m = ev.target.closest(".bubble:not(.vclone):not(.editing), .prose:not(.vclone):not(.rediting)"); if (!m || m.parentNode !== dMsgs || ev.target.closest("button, textarea, a")) return;
+    dMsgs.addEventListener("pointerdown", ev => { if (ev.button !== 0 || !ev.ctrlKey || !ev.target.closest) return; const m = ev.target.closest(".bubble:not(.vclone):not(.editing), .prose:not(.vclone):not(.rediting)"); if (!m || m.parentNode !== dMsgs || P.ag && m.matches(".bubble") || ev.target.closest("button, textarea, a")) return;   /* an agent's task does not become a branch; its answers do become notes */
       ev.preventDefault(); ev.stopPropagation(); dMsgs.setPointerCapture(ev.pointerId); dg = { m, mine: m.matches(".bubble"), x: ev.clientX, y: ev.clientY, far: false }; }, true);
     /* owner 2026-12-18: the preview shows from the start of the drag (was after 24px); over the window it came from it is dimmed and a release there cancels, Esc cancels too */
     docOn("keydown", ev => { if (dg && ev.key === "Escape") { ev.preventDefault(); end({ type: "cancel" }); } });
@@ -5087,7 +5113,7 @@
   const ract = document.createElement("div"); ract.className = "mact ract";
   ract.innerHTML = `<button type="button" data-a="copy" title="Copy" aria-label="Copy">${ICON.copy}</button><button type="button" data-a="hide" title="Hide this reply (one line; click it to open)" aria-label="Hide this reply">${HIDE_I}</button><button type="button" data-a="edit" title="Edit what is shown (Claude keeps the original)" aria-label="Edit this reply">${ICON.edit}</button>`;
   let raFor = null, raHide = 0;
-  const mineMsg = p => p && (dMsgs.contains(p) || branches.some(b => b.msgs.contains(p)));
+  const mineMsg = p => p && (dMsgs.contains(p) || [...branches, ...agW].some(b => b.msgs.contains(p)));
   const showRa = p => { clearTimeout(raHide); if (p === raFor || p.classList.contains("rediting")) return; raFor = p; const box = p.closest(".cwin-msgs"); if (ract.parentNode !== box) box.appendChild(ract);
     ract.querySelector('[data-a="copy"]').innerHTML = ICON.copy;   /* replies only, in the chat and in a branch (no branch button: you branch from your own messages) */
     ract.style.top = p.offsetTop + p.offsetHeight + 2 + "px"; ract.style.left = p.offsetLeft - 4 + "px"; ract.classList.add("show"); };
@@ -5189,7 +5215,7 @@
     if (vt) { const n = +vt.dataset.n, cur0 = (w.tabs[n] && w.tabs[n].name || "").trim(); inlineEdit(vt, cur0, "View name", (v, old) => { renamed("View", v, old, x => { if (!vws.includes(w)) return false; nameCard(w, n, x); }); say(`View renamed to ${v} (u undoes)`); }); } });
   cam.addEventListener("pointerdown", ev => {   /* a tiled branch does not float by its head (the old free-window drag): the head reorders it among the chat tiles. The main chat is not dragged: it is the section's anchor, top left */
     /* 2026-12-16: the Views window's tab drags too, and any tile can land beside or under any other, and (2026-12-21) under the main chat. */
-    if (!(ev.button === 0 && ev.target.closest && !ev.target.closest("button, input, .sx-in"))) return; const hb = ev.target.closest(".bwin.insec > .bw-head, .agwin.insec > .ag-head"), hp = !hb && vpanel.contains(ev.target) && ev.target.closest(".vptab");
+    if (!(ev.button === 0 && ev.target.closest && !ev.target.closest("button, input, .sx-in"))) return; const hb = ev.target.closest(".bwin.insec > .bw-head"), hp = !hb && vpanel.contains(ev.target) && ev.target.closest(".vptab");
     if (!hb && !hp) return; const o = hb ? [...branches, ...agW].find(b => b.el.contains(ev.target)) : "panel"; if (!o || !C.sect || !(tFind(C.sect.tree, o) || tFind(C.sect.col, o))) return; if (hb) ev.stopPropagation();
     const el = hb ? o.el : vpanel, sig = t => tSigOf(t.col) + "|" + tSigOf(t.tree);
     winDrag(ev, { el, els: hb ? [el] : [vpanel, ...tOpenViews().map(v => v.el)], dy: hb ? 0 : T_CTAB,   /* the Views window takes its cards along; its own box starts under its tab */
@@ -5291,24 +5317,59 @@
     await new Promise(r => setTimeout(r, 80)); C.setMeta && C.setMeta("Clock algorithm", "How a second-chance clock picks its victim page, and whether the daemon's resume cache needs one.");
   };
 
-  /* ---- Subagents (fake data). Every window (the chat, each branch) has its own list, P.ags; its chip, the left list and the agent windows all draw from it.
-     An agent: { name, task, steps [what, what it is doing now], tools, res, ans, s: run | stuck | perm | done, at: the step it is on, calls, mins, tk: seconds it has run }. ---- */
+  /* ---- Subagents (fake data). Every window (the chat, each branch) has its own list, P.ags; its chip, the left list and the agents' windows all draw from it.
+     An agent: { name, task, steps [what, what it is doing now], run, res, ans, s: run | stuck | perm | done, at: the step it is on, calls: tools used, mins, tk: seconds it has run, w: its window }.
+     run = what it does, a list per step, played by agRun in the agent's own pane of the turn engine, so its messages ARE its run and grow also while the window is closed:
+     ["say", text] | ["read", [[Read | Search, what, hits]], hit lines] | ["cmd", { cmd, secs, ok, meta, out }] | ["edit", path] ---- */
+  const AG_P = "crates/clerse-daemon/src/", TEST_CMD = "cargo nextest run -p clerse-daemon", LOCKED = { cmd: TEST_CMD, secs: 1.4, ok: false, meta: "did not start", out: ["error: failed to open: target/debug/.cargo-lock", "", "Caused by:", "  Text file busy (os error 26)"] };
   const AGENTS = {
-    rev: { name: "Reviewer", model: "Sonnet 5.5", eff: "Medium", task: "Review the timeout change in the permission bridge.", steps: [["Read the diff", "reading permissions.rs"], ["Check the store", "reading store.rs"], ["Write findings", "writing the findings"]],
-      tools: ["Read control/permissions.rs", "Grep \"timeout\" in clerse-daemon", "Read data/store.rs"], res: "2 issues in permissions.rs", ans: "Two issues, both in permissions.rs: the clamp runs after the timer starts (line 88), and an expired request is logged twice." },
+    rev: { name: "Reviewer", model: "Sonnet 5.5", eff: "Medium", task: "Review the timeout change in the permission bridge. Add a test for every issue you find.", steps: [["Read the diff", "reading permissions.rs"], ["Check the store", "reading store.rs"], ["Write findings", "writing the findings"]],
+      run: [[["say", "I'll start with the bridge itself, then look at what else touches a pending request."], ["read", [["Read", AG_P + "control/permissions.rs"], ["Search", "\"timeout\" in crates/clerse-daemon", 3]], [AG_P + "control/permissions.rs:11    let answer = timeout(set.timeout(), rx);", AG_P + "control/permissions.rs:12    let limit = set.timeout().clamp(MIN, MAX);", AG_P + "drivers/claude/turn.rs:4    self.show_deadline(req.id, self.settings.timeout());"]], ["say", "The setting is clamped, but one line too late: the timer has already started with the raw value."]],
+        [["read", [["Read", AG_P + "store.rs"], ["Search", "\"expired\" in crates/clerse-daemon", 2]], [AG_P + "control/permissions.rs:20    self.log.expired(id, after);", AG_P + "control/permissions.rs:21    self.deny(id)   // deny() logs the request too"]], ["say", "The store is fine. The log is not: an expired request is written once by on_timeout and once more by deny."]],
+        [["say", "Two issues. I'll add a test for each, so they stay visible until they are fixed."], ["edit", "crates/clerse-daemon/tests/timeouts.rs"], ["cmd", { cmd: TEST_CMD + " --test timeouts", secs: 2.2, ok: false, meta: "2 failed", out: ["    Starting 5 tests across 1 binary", "        PASS timeouts denies_when_time_is_up", "        PASS timeouts an_answer_stops_the_timer", "        PASS timeouts a_late_answer_is_ignored", "        FAIL timeouts the_timer_uses_the_clamped_limit", "        FAIL timeouts an_expired_request_is_logged_once", "", "     Summary 5 tests run: 3 passed, 2 failed"] }]]],
+      res: "2 issues in permissions.rs", ans: "Two issues, both in permissions.rs. The clamp runs after the timer starts (lines 11 and 12), so a timeout of 0 denies at once. An expired request is logged twice (lines 20 and 21). Both have a test in tests/timeouts.rs that fails until they are fixed." },
     test: { name: "Test runner", model: "Haiku 5.5", eff: "Medium", task: "Run the daemon tests and report failures.", steps: [["Build", "building the daemon"], ["Run tests", "running the tests"], ["Report", "writing the report"]],
-      tools: ["Bash cargo build -p clerse-daemon", "Bash cargo nextest run -p clerse-daemon", "Bash cargo nextest run -p clerse-daemon"], res: "212 passed, 0 failed", ans: "212 passed, 0 failed." },
+      run: [[["say", "Building the daemon first."], ["cmd", { cmd: "cargo build -p clerse-daemon", secs: 3.4, ok: true, meta: "built", out: ["   Compiling clerse-protocol v0.1.0", "   Compiling clerse-daemon v0.1.0", "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.38s"] }]],
+        [["cmd", { cmd: TEST_CMD, secs: 4.1, ok: true, meta: "212 passed", out: ["    Starting 212 tests across 9 binaries", "        PASS clerse-daemon store::branch_is_second_child", "        PASS clerse-daemon permissions::denies_on_timeout", "        ...", "     Summary 212 tests run: 212 passed, 0 skipped"] }]],
+        [["read", [["Search", "\"#[ignore]\" in crates/clerse-daemon", 2]], ["crates/clerse-daemon/tests/real/turns.rs:14   #[ignore]   // spends real quota", "crates/clerse-daemon/tests/real/turns.rs:39   #[ignore]   // spends real quota"]]]],
+      stuck: [["cmd", LOCKED], ["say", "The build folder is busy. Trying again."], ["cmd", LOCKED], ["say", "Once more, in case another build was finishing."], ["cmd", LOCKED]],   /* instead of its second step */
+      res: "212 passed, 0 failed", ans: "212 passed, 0 failed. Two tests are skipped on purpose: they spend real quota." },
     exp: { name: "Explorer", model: "Haiku 5.5", eff: "Medium", task: "Find every caller of PermissionSettings::timeout.", steps: [["Search crates/", "searching crates/"], ["List callers", "listing the callers"]],
-      tools: ["Grep \"timeout\" in crates/", "Read drivers/claude/turn.rs"], res: "found 4 callers", ans: "4 callers: turn.rs, pool.rs, socket.rs, settings.rs." } };
-  const AG_RANK = { perm: 0, stuck: 1, run: 2, done: 3 }, AG_MARK = { run: "", stuck: "!", perm: "?", done: "\u2713" }, AG_NOW = { stuck: "same command failed 3\u00d7", perm: "wants to run cargo clean" };
-  const AG_WHY = { stuck: () => "The same command failed 3 times with the same error.", perm: P => `Waiting for permission to run cargo clean. Answer it in ${P.br ? "its branch" : "the main chat"}.` };
+      run: [[["read", [["Search", "\".timeout()\" in crates/", 4]], [AG_P + "drivers/claude/turn.rs:4    self.show_deadline(req.id, self.settings.timeout());", AG_P + "execution/pool.rs:4    self.idle.max(set.timeout() + GRACE)", AG_P + "communication/socket.rs:61    timeout_ms: set.timeout().as_millis() as u64,", AG_P + "data/settings.rs:27    out.insert(\"timeout\", self.timeout().as_secs());"]], ["say", "Four files outside the bridge. I'll open the two where the line alone does not say what it is for."]],
+        [["read", [["Read", AG_P + "drivers/claude/turn.rs"], ["Read", AG_P + "execution/pool.rs"]]]]],
+      res: "found 4 callers", ans: "4 callers: turn.rs shows the deadline, pool.rs keeps a waiting process alive, socket.rs sends the value to the UI, settings.rs saves it." } };
+  const AG_RANK = { perm: 0, stuck: 1, run: 2, done: 3 }, AG_MARK = { run: "", stuck: "!", perm: "?", done: "\u2713" }, AG_NOW = { stuck: "same command failed 3\u00d7", perm: "wants to run cargo clean" }, AG_ST = { run: "Running", stuck: "Stuck", perm: "Needs you", done: "Done" };
+  const AG_WHY = { stuck: "The same command failed 3 times with the same error.", perm: "Waiting for permission to run cargo clean: answer below." };
   const agPane = o => o === C ? main : o.pane, agList = o => agPane(o).ags.list;
-  const agMark = a => `<i class="ag-mk ${a.s}">${AG_MARK[a.s]}</i>`, agMins = a => Math.max(1, a.mins + Math.floor(a.tk / 60));
-  const agNow = a => a.s === "done" ? a.res : AG_NOW[a.s] || a.steps[a.at][1];
+  const agMark = a => `<i class="ag-mk ${a.s}">${AG_MARK[a.s]}</i>`, agMins = a => Math.max(1, a.mins + Math.floor(a.tk / 60)), agTools = a => `${a.calls} tool${a.calls === 1 ? "" : "s"}`;
+  const agNow = a => a.s === "done" ? a.res : AG_NOW[a.s] || a.steps[Math.min(a.at, a.steps.length - 1)][1];
   const agHtml = (el, h) => { if (el._h !== h) { el._h = h; el.innerHTML = h; } };   /* only what changed is redrawn, so a mark keeps turning and a click is not lost */
-  const agAdd = (P, k, o = {}) => { const a = { ...AGENTS[k], s: "run", at: 0, calls: 0, mins: 0, tk: 0, rate: 6, stuck: 0, ...o }; if (a.s === "done") a.at = a.steps.length; P.ags.list.push(a); return a; };   /* rate: seconds per step; stuck: the second it gets stuck at */
-  const agCast = (P, o = {}) => { agClear(P); agAdd(P, "rev", { calls: 1, rate: 8 }); agAdd(P, "test", { calls: 1, stuck: o.stuck }); agAdd(P, "exp", { calls: 2, rate: 4 }); agDraw(P); };
-  const agHalt = (P, a, s) => { if (a.s !== "done") a.s = s; agDraw(P); };
+  /* o: { at: the step it is on already (the ones before are history), s: the state it is in, rate: seconds per step, stuck: gets stuck in its second step (a number: after about that many seconds), ask: asks before it } */
+  const agAdd = (P, k, o = {}) => { const a = { ...AGENTS[k], fails: AGENTS[k].stuck, stuck: 0, ask: false, s: "run", at: 0, mins: 0, tk: 0, rate: 6, ...o, calls: 0 }; if (a.s === "done") a.at = a.steps.length; if (a.s === "stuck") a.stuck = 1; if (a.s === "perm") a.ask = true;
+    P.ags.list.push(a); agMake(P, a); agRun(a); return a; };
+  const agCast = (P, o = {}) => { agClear(P); agAdd(P, "rev", { rate: 8 }); agAdd(P, "test", { stuck: o.stuck, ask: o.ask, rate: o.ask ? 2 : o.stuck ? o.stuck * .6 : 6 }); agAdd(P, "exp", { rate: 4 }); agDraw(P); };
+  const agSet = (a, s) => { a.s = s; agDraw(a.P); };
+  const agRun = async a => { const K = a.w.pane, D = K.demo, n = a.steps.length, was = a.s, tool = () => { a.calls++; agDraw(a.P); };
+    const row = async (e, slot, old) => {   /* slot: how long a tool takes, ms */
+      if (e[0] === "say") { if (old) K.newSay(e[1]); else await K.sayLine(e[1]); return; }
+      if (e[0] === "read") { const st = e[1].map(([k, what, hits]) => [k, what, slot / e[1].length, k === "Read" ? FILE_TEXT[what].length + " lines" : hits + " hits"]), g = await K.runReads(st, e[2], tool); if (old) g.querySelector(".tsum .tm").textContent = (.6 * st.length + .3).toFixed(1) + "s"; return; }
+      if (e[0] === "edit") { await K.runOneEdit(e[1]); tool(); if (!old) await K.scriptWait(Math.max(0, slot - 700)); return; }
+      const r = await K.runCmd(old ? e[1] : { ...e[1], secs: slot / 1000 }); tool(); return r; };
+    D.real = true; Object.assign(D, { phase: "script", t: 0 }); K.newAsk(a.task);
+    try {
+      for (let i = 0; i < n; i++) { const old = D.fast = i < a.at || was === "stuck", L = i === 1 && a.stuck ? a.fails : a.run[i], tools = L.filter(e => e[0] !== "say").length; if (!old) { a.at = i; agDraw(a.P); }
+        if (i === 1 && a.ask) { D.fast = false; await agAsk(a); }
+        for (const e of L) await row(e, a.rate * 1000 / (i === 1 && a.stuck ? tools * 2 : tools), old);   /* a command that fails, fails fast */
+        if (i === 1 && a.stuck) { D.fast = false; D.phase = "idle"; K.setStatus("stopped"); paintLogo(K.dm); agSet(a, "stuck"); return; } }
+      if (was === "done") K.newSay(a.ans); else await K.sayLine(a.ans);
+      const d = document.createElement("div"); d.className = "tdur"; d.title = "How long this agent took"; d.textContent = agMins(a) + "m"; K.msgs.insertBefore(d, K.dBox); K.toEnd();
+      D.fast = false; a.at = n; K.settle(); if (was === "done") { D.phase = "idle"; paintLogo(K.dm); } agSet(a, "done");
+    } catch (e) { if (e !== "reset") throw e; } };   /* reset: the agent was cleared */
+  /* its permission question: the real card in its own messages. The window that started it may show the same question ("subagents ask"): the first answer counts for both */
+  const agAsk = async a => { const K = a.w.pane; await K.sayLine("The build folder has files from an older compiler, so I want to clean it first.");
+    if (a.P.perm() !== "bypass") agSet(a, "perm");
+    const r = await K.runCmd({ ...CMDS.clean, ask: a.s === "perm", id: "clean", asked: x => { a.answer = x; agSet(a, "run"); a.P.answer("clean", x); } });
+    if (r === "ok") { a.calls++; agDraw(a.P); } else await K.sayLine("Then I'll test with the build folder as it is."); };
   /* what one window shows of its agents */
   const agChip = P => {
     const L = P.ags.list, n = k => L.filter(a => a.s === k).length, b = P.ags.chip, run = L.length - n("done");
@@ -5322,45 +5383,50 @@
     agHtml(lib.querySelector(".cside-note"), L.length ? `${run ? run + " running" : "All finished"} \u00b7 ${Math.max(...L.map(agMins))}m` : "");
     if (!L.length) { if (!box.querySelector(".hl-none")) box.innerHTML = `<p class="hl-none">No agents ${P.br ? "in this branch" : "in this chat"} yet.</p>`; return; }
     if (box.querySelectorAll(".ag-r").length !== L.length) box.replaceChildren(...L.map(() => { const b = document.createElement("button"); b.type = "button"; b.innerHTML = "<b></b><span></span><small></small>"; b.addEventListener("click", () => agOpen(b._P, b._a)); return b; }));
-    L.forEach((a, i) => { const b = box.children[i], on = agW.some(w => w.a === a), c = `ag-r ${a.s}${on ? " on" : ""}`; b._a = a; b._P = P; if (b.className !== c) b.className = c; b.setAttribute("aria-pressed", String(on));
-      agHtml(b.children[0], agMark(a) + spEsc(a.name)); agHtml(b.children[1], spEsc(agNow(a))); agHtml(b.children[2], `${a.s === "done" ? "" : `${a.calls} tool${a.calls === 1 ? "" : "s"} \u00b7 `}${agMins(a)}m`); }); };
-  const agWinDraw = w => { const a = w.a, q = s => w.el.querySelector(s); if (!a) return;
-    agHtml(q(".ctab b"), agMark(a) + spEsc(a.name)); q(".ag-x").setAttribute("aria-label", "Close " + a.name); w.el.setAttribute("aria-label", a.name + ", read only"); agHtml(q(".ag-task"), spEsc(a.task));
-    agHtml(q(".ag-why"), AG_WHY[a.s] ? AG_WHY[a.s](w.P) : ""); agHtml(q(".ag-steps"), a.steps.map(([t], i) => `<li class="${i < a.at ? "done" : i === a.at ? "doing" : ""}">${spEsc(t)}</li>`).join(""));
-    agHtml(q(".ag-tools"), `<small>${a.calls} tool call${a.calls === 1 ? "" : "s"}</small>` + a.tools.slice(0, a.calls).map(t => { const [v, ...r] = t.split(" "); return `<div class="ag-tool"><b>${v}</b> ${spEsc(r.join(" "))}</div>`; }).join(""));
-    agHtml(q(".ag-ans"), a.s === "done" ? spEsc(a.ans) : ""); agHtml(q(".ag-foot"), `<span class="ag-via">via ${spEsc(w.P.el.querySelector(".cbranch").firstChild.data)}</span>${a.model} <em>${a.eff}</em>`); };
+    L.forEach((a, i) => { const b = box.children[i], on = a.w.on, c = `ag-r ${a.s}${on ? " on" : ""}`; b._a = a; b._P = P; if (b.className !== c) b.className = c; b.setAttribute("aria-pressed", String(on));
+      agHtml(b.children[0], agMark(a) + spEsc(a.name)); agHtml(b.children[1], spEsc(agNow(a))); agHtml(b.children[2], `${a.s === "done" ? "" : `${agTools(a)} \u00b7 `}${agMins(a)}m`); }); };
+  const agWinDraw = w => { const a = w.a, q = s => w.el.querySelector(s), ta = w.pane.dInput, note = a.s === "done" ? "This agent is finished" : "Can't message a running agent yet";
+    agHtml(q(".ctab b"), agMark(a) + spEsc(a.name)); agHtml(q(".ag-st"), agMark(a) + AG_ST[a.s]); q(".ag-st").className = "ag-st " + a.s; agHtml(q(".ag-why"), AG_WHY[a.s] || "");
+    agHtml(q(".ag-nums"), `${agTools(a)} \u00b7 ${agMins(a)}m \u00b7 ${a.model} ${a.eff}`); agHtml(q(".ag-steps"), a.steps.map(([t], i) => `<li class="${i < a.at ? "done" : i === a.at ? "doing" : ""}">${spEsc(t)}</li>`).join(""));
+    if (ta.placeholder !== note) { ta.placeholder = note; ta.setAttribute("aria-label", note); }
+    const via = "via " + w.P.el.querySelector(".cbranch").firstChild.data.trim(), t = q(".cbranch").firstChild; if (t.data !== via) t.data = via; };
   const agDraw = P => { agChip(P); if (libOn(P.br || C, "agents")) agFill(); agW.forEach(w => { if (w.P === P) agWinDraw(w); }); };
-  const agClear = P => { P.ags.list = []; agW.forEach(w => { if (w.P === P) agShut(w); }); agDraw(P); };
+  const agClear = P => { P.ags.list = []; agW.filter(w => w.P === P).forEach(w => { agShut(w); agW.splice(agW.indexOf(w), 1); agDrop(w); }); agDraw(P); };
+  const agDrop = w => { w.pane.destroy(); w.bars.forEach(b => b.off()); w.el.remove(); };
   /* the view: opening the list or an agent moves the camera; when both are closed again it glides back, unless you moved it in between */
   let agCam = null, agCamT = 0;   /* { z, x, y, at: where our own move ended (null = still moving) } */
   const agMoved = m => !!m && (Math.abs(m.z - zoom) > .001 || Math.hypot(m.x - panX, m.y - panY) > 2);
-  const agKeep = () => { if (box.before) return; if (agCam && agMoved(agCam.at)) agCam = null;   /* you moved it: from here on, that is the view to go back to */ agCam ||= { z: zoom, x: panX, y: panY }; agCam.at = null; clearTimeout(agCamT); agCamT = setTimeout(() => { if (agCam) agCam.at = { z: zoom, x: panX, y: panY }; }, 800); };
-  const agBack = () => { const c = agCam; if (!c || libOn(pBr() || C, "agents") || agW.some(w => w.a)) return false; agCam = null; clearTimeout(agCamT);
-    if (box.before || agMoved(c.at)) return false; camGo(c.z, c.x, c.y); return true; };
-  /* an agent's window. fitSection sees that the open windows changed and tiles them (tileNow) */
-  const agMake = () => { const el = document.createElement("section"), w = { el, ag: true, a: null, P: null, seq: 0, pos: null }; el.className = "agwin"; el.hidden = true; el.style.setProperty("--win-ui", win.style.getPropertyValue("--win-ui"));
-    el.innerHTML = `<div class="ag-head"><div class="ctab"><svg class="ctab-bg" viewBox="0 0 300 42" preserveAspectRatio="none" aria-hidden="true"><path d="M0 42V11Q0 0 11 0H236C251 0 256 9 261 21S273 42 290 42H300Z"/></svg><b></b></div><div class="ag-ctl"><span class="ag-ro">read only</span><button type="button" class="ag-x">\u00d7</button></div></div>`
-      + `<div class="ag-body"><div class="ag-task"></div><div class="ag-msgs"><p class="ag-why"></p><ul class="ag-steps"></ul><div class="ag-tools"></div><p class="ag-ans"></p></div><div class="ag-foot"></div></div>`;
-    el.querySelector(".ag-x").addEventListener("click", () => { agClose(w); say(`${w.was} closed: the list opens it again`); });
-    cam.appendChild(el); adopt(el); floatBar(el, rectOf(el)); agW.push(w); return w; };
+  const agKeep = () => { if (box.before) return; if (agCam && agMoved(agCam.at)) agCam = null;   /* you moved it: from here on, that is the view to go back to */ agCam ||= { z: zoom, x: panX, y: panY }; agHold(); };
+  const agHold = () => { if (!agCam) return; agCam.at = null; clearTimeout(agCamT); agCamT = setTimeout(() => { if (agCam) agCam.at = { z: zoom, x: panX, y: panY }; }, 800); };   /* our own move starts now: where it ends is noted once it has ended (tileNow calls it again when the camera really starts) */
+  const agBack = () => { const c = agCam; if (!c || libOn(pBr() || C, "agents") || agW.some(w => w.on)) return false; agCam = null; clearTimeout(agCamT);
+    if (box.before || agMoved(c.at)) return false;
+    const g = C.bbox(), L = -c.x / c.z, W = play.clientWidth / c.z; if (Math.min(g.R, L + W) - Math.max(g.L, L) < Math.min(g.R - g.L, W) / 2) return false;   /* the view was set beside windows that are gone now and would be mostly empty: the whole section is shown instead (tileNow) */
+    camGo(c.z, c.x, c.y); return true; };
+  /* an agent's window: a branch's window (bwShell, bwWire) with its facts on top and its text box off. Made with the agent, hidden until you open it; fitSection sees that the open windows changed and tiles them (tileNow).
+     What a branch has and an agent has not: a name to change, retry / edit / branch on its task, the mode pill, the hover buttons at its left edge, delete (x only closes the window), a place in the saved layout. */
   let agSeq = 0;
-  const agShut = w => { if (!w.a) return; w.was = w.a.name; w.a = null; w.el.hidden = true; };
+  const agMake = (P, a) => { const w = a.w = { ...bwShell("via"), ag: true, id: ++agSeq, a, P, on: false, fold: false, seq: 0, pos: null, name: () => a.name }, { el } = w, q = s => el.querySelector(s); a.P = P;
+    el.classList.add("agwin"); el.hidden = true; el.setAttribute("role", "region"); el.setAttribute("aria-label", "Agent " + a.name); q(".bw-pen").remove(); q(".bw-del").remove();
+    const fold = q(".bw-fold"); fold.title = "Fold into the agents chip"; fold.setAttribute("aria-label", "Fold " + a.name + " into the agents chip"); q(".bw-max").setAttribute("aria-label", "Expand " + a.name);
+    q(".bw-ctl").insertAdjacentHTML("beforeend", '<button type="button" class="ag-x" title="Close"><svg viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 3l7 7M10 3l-7 7"/></svg></button>'); q(".ag-x").setAttribute("aria-label", "Close " + a.name);
+    q(".bw-body").insertAdjacentHTML("afterbegin", '<div class="ag-facts"><div class="ag-task"></div><div class="ag-line"><span class="ag-st"></span><ol class="ag-steps"></ol><span class="ag-nums"></span></div><p class="ag-why"></p></div>'); q(".ag-task").textContent = q(".ag-task").title = a.task;
+    bwWire(w, { br: null, ag: w }); agW.push(w); q(".pmode").hidden = true; q("#demo-model-name").textContent = a.model; q("#demo-effort").textContent = a.eff;
+    const comp = q(".ccomposer"); comp.classList.add("off"); comp.setAttribute("aria-disabled", "true"); comp.querySelectorAll("textarea, button, input").forEach(e => { e.disabled = true; }); const ctx = q(".cctx"); ctx.removeAttribute("tabindex"); ctx.setAttribute("aria-disabled", "true");
+    const from = q(".bw-turn"), start = () => P.br ? P.br.el : win; from.title = "Show the chat that started it"; from.setAttribute("aria-label", from.title); from.addEventListener("click", () => { poke(start()); const c = worldOf(start()); panTo(c.x, c.y); flashEl(start()); });
+    fold.addEventListener("click", () => { agFold(w); undoStep("fold an agent's window", () => { if (!agW.includes(w)) return false; if (!w.on) agOpen(P, a); }, () => { if (!agW.includes(w)) return false; agFold(w); }); say(`${a.name} folded into the agents chip: its list opens it again where it was (u undoes)`); });
+    q(".ag-x").addEventListener("click", () => { agClose(w); say(`${a.name} closed: the list opens it again`); }); return w; };
+  const agShut = w => { if (!w.on) return; w.on = w.fold = false; w.el.hidden = true; if (C.selB === w) selWin(w.P.br || null); if (tp && w.el.contains(tp.owner)) closePanel(true); };
   const agClose = w => { agKeep(); agShut(w); agDraw(w.P); setTimeout(agBack, 400); };   /* the re-tile's camera fit does this first; the timer is for a tile whose going changes no width */
-  const agOpen = (P, a) => {
-    const open = agW.find(w => w.a === a); if (open) { agClose(open); return; }   /* a second click on its row closes it */
+  const agFold = w => { agClose(w); w.fold = true; };   /* tileNow notes its place when it goes (S.mem) and puts it back there */
+  const agOpen = (P, a) => { const w = a.w;
     if (box.before) { bMax.click(); agCam = null; openLib(P.br || C, "agents", true); }   /* its window stands beside the chat: leave full screen first; the list stays */
-    agKeep(); const live = agW.filter(w => w.a).sort((x, y) => x.seq - y.seq), w = live.length < 2 ? agW.find(x => !x.a) || agMake() : live[0], S = C.sect;   /* two at most: a third takes the oldest one's window */
-    if (w.a && w.P !== P && S) { S.tree = tRemove(S.tree, w); S.col = tRemove(S.col, w); }   /* it belongs to another window now, so it moves beside that one */
-    Object.assign(w, { P, a, seq: ++agSeq }); w.el.classList.remove("in"); void w.el.offsetWidth; w.el.classList.add("in"); agDraw(P); if (!S) C.tileSection();
-    say(`${a.name}: read only. To tell it something, ask ${P.br ? "its branch" : "the main chat"}; x closes it`); };
-  every(() => panes().forEach(P => { if (!P.ags.list.some(a => a.s !== "done")) return;
-    P.ags.list.forEach(a => { if (a.s === "done") return; a.tk++; if (a.s !== "run") return;
-      if (a.tk % 2 === 0) a.calls++; if (a.stuck && a.tk >= a.stuck) { a.s = "stuck"; return; }
-      if (a.tk % a.rate === 0 && ++a.at >= a.steps.length) a.s = "done"; });
-    agDraw(P); }), 1000);
+    if (w.on) { selWin(w); intoView(w.el); flashEl(w.el); say(`${a.name} is open: x closes it`); return; }
+    agKeep(); w.on = true; w.seq = ++agSeq; agDraw(P); selWin(w); if (!C.sect) C.tileSection();
+    say(`${a.name}: what it does, as it does it. To tell it something, ask ${P.br ? "its branch" : "the main chat"}; x closes it`); };
+  every(() => panes().forEach(P => { const L = P.ags.list.filter(a => a.s !== "done"); if (!L.length) return; L.forEach(a => a.tk++); agDraw(P); }), 1000);
   C.agQuiet = back => {   /* full screen on or off: the list closes; before it goes on, the view it moved is put back first, so leaving full screen returns to that one */
-    if (lib.hidden || lMode !== "agents") return; lMode = "views"; closeLib(true); const c = agCam; if (agW.some(w => w.a)) return; agCam = null; if (back && c) { zoom = c.z; panX = c.x; panY = c.y; applyCam(); } };
-  C.agSeed = () => { agClear(main); agAdd(main, "rev", { at: 1, calls: 12, mins: 2, rate: 20 }); agAdd(main, "test", { at: 1, calls: 5, mins: 4, rate: 22 }); agAdd(main, "exp", { s: "done", calls: 11, mins: 1 }); agDraw(main); };   /* Prefilled chat A: one finished, two running slowly, so the chip stays alive for a while */
+    if (lib.hidden || lMode !== "agents") return; lMode = "views"; closeLib(true); const c = agCam; if (agW.some(w => w.on)) return; agCam = null; if (back && c) { zoom = c.z; panX = c.x; panY = c.y; applyCam(); } };
+  C.agSeed = () => { agClear(main); agAdd(main, "rev", { at: 1, mins: 2, rate: 20 }); agAdd(main, "test", { at: 1, mins: 4, rate: 22 }); agAdd(main, "exp", { s: "done", mins: 1 }); agDraw(main); };   /* Prefilled chat A: one finished, two running slowly, so the chip stays alive for a while */
   /* Demo button "Subagents": the chip, the list, an agent that gets stuck, two agent windows, a third. */
   C.agentDemo = async () => {
     const D = window.__demo, g = D.gen, live = () => g === D.gen && win.isConnected, wait = ms => new Promise((r, j) => setTimeout(() => live() ? r() : j(D.STOP), reduced ? Math.min(ms, 120) : ms));   /* a stale demo stops at its next wait (Reset, or another demo started) */
@@ -5372,10 +5438,10 @@
     chip.click(); if (!await step("2/5 click the chip: their list opens on the chat's left edge, with what each one is doing", 2600)) return;
     for (let i = 0; i < 100 && !main.ags.list.some(a => a.s === "stuck"); i++) await wait(150);
     if (!await step("3/5 one is stuck: the chip turns red and says so, and the list puts it first", 2200)) return;
-    row("Test runner"); if (!await step("4/5 click an agent: its own read-only window beside the chat, with its steps, last tool calls and what is wrong", 2800)) return;
+    row("Test runner"); if (!await step("4/5 click an agent: its own window beside the chat, like a branch's, with what it did and what is wrong; its text box is off", 2800)) return;
     row("Reviewer"); if (!await step("a second one opens beside it", 2000)) return;
     row("Explorer"); if (!await step("a third takes the place of the oldest: two at most", 2200)) return;
-    say("5/5 the x closes a window; with the list closed too, the view goes back to where it was"); agW.forEach(w => { if (w.a) w.el.querySelector(".ag-x").click(); }); await wait(700); closeLib(); await wait(700);
+    say("5/5 the x closes a window; with the list closed too, the view goes back to where it was"); agW.forEach(w => { if (w.on) w.el.querySelector(".ag-x").click(); }); await wait(700); closeLib(); await wait(700);
     say("Subagents demo done: the chip opens the list; to tell an agent something, ask the chat that started it");
   };
 
@@ -5384,9 +5450,9 @@
     mine.splice(0).forEach(f => f());
     vws.splice(0).forEach(v => { v.el.remove(); v.line.remove(); });
     branches.splice(0).forEach(b => { b.pane.destroy(); b.el.remove(); b.path.remove(); });
-    [tp && tp.el, tf && tf.el, sideQ, lib, ...agW.map(w => w.el), sec, win, vmark, bmark].forEach(e => e && e.remove());   /* lib: the Views list, else an open one stays on the canvas after a rebuild */
+    [tp && tp.el, tf && tf.el, sideQ, lib, sec, win, vmark, bmark].forEach(e => e && e.remove()); agW.splice(0).forEach(agDrop);   /* lib: the Views list, else an open one stays on the canvas after a rebuild */
   };
-  Object.assign(C, { box, place, refill, home, step: dt => panes().forEach(p => p.demoStep(dt)), reset: demoReset, prefill, prefill2, runDemo, closePops, vws, branches, msgs: dMsgs, status: dMeta, titleEl: dTitle, input: dInput,
+  Object.assign(C, { box, place, refill, home, step: dt => [...panes(), ...agW.filter(w => w.on).map(w => w.pane)].forEach(p => p.demoStep(dt)), reset: demoReset, prefill, prefill2, runDemo, closePops, vws, branches, msgs: dMsgs, status: dMeta, titleEl: dTitle, input: dInput,
     quiet: () => { panes().forEach(p => { p.closePops(); p.ctxOpen(false); }); selMsg(null); C.closeTools(); },   /* what a chat leaves behind when you move to another */
     stop: main.stopTurn, send, btwList: () => side.saved, agList: () => agList(C), newNote: vwNewNote, flyToBranch: b => jumpToBranch(b), closeTools: () => { closeFloat(); if (tp) closePanel(true); } });
   /* busy: the chat's own turn. waiting, asks and state count its branches too: the section, the chat list and the rail badge show the whole chat */
@@ -5425,7 +5491,7 @@
       const up = () => { sb.classList.remove("drag"); wake(); th.removeEventListener("pointermove", mv); th.removeEventListener("pointerup", up); th.removeEventListener("pointercancel", up); };
       th.addEventListener("pointermove", mv); th.addEventListener("pointerup", up); th.addEventListener("pointercancel", up); });
     sb.addEventListener("pointerdown", ev => { if (ev.target === th || !g || !m) return; ev.preventDefault(); const r = th.getBoundingClientRect(); if (hz) m.scrollBy({ left: (ev.clientX < r.left ? -1 : 1) * m.clientWidth * .9, behavior: "smooth" }); else m.scrollBy({ top: (ev.clientY < r.top ? -1 : 1) * m.clientHeight * .9, behavior: "smooth" }); });
-    return sb; };
+    sb.off = () => { FBS.delete(upd); sb.remove(); }; return sb; };
   floatBar(win, () => win.classList.contains("min") || win.classList.contains("empty") ? null : { x: box.x, y: box.y, w: box.w, h: box.h }, () => dMsgs);
   win.querySelector(".ccls").addEventListener("click", () => closeChat(C));   /* LOCKED: closing = off canvas, no confirm; the chat is kept (closeChat) */
   C.dk = s => eval(s);   /* demo.js (presentation flow): reaches this chat's own helpers */
@@ -5965,7 +6031,7 @@
   .play.focus-stage .cwin:not(.fo) { filter: opacity(.18); pointer-events: none; }
   .play .cwin { transition: transform .16s cubic-bezier(.2, .8, .3, 1), filter .25s; }
 
-  /* ---- Subagents (fake data), as drawn in the Preview screen's "Subagents": a chip in the window's header, their list on its left edge, and a read-only window per clicked agent ---- */
+  /* ---- Subagents (fake data), as drawn in the Preview screen's "Subagents": a chip in the window's header, their list on its left edge, and a window like a branch's per clicked agent ---- */
   .cwin-ctl button.agchip { display: inline-flex; align-items: center; gap: 6px; align-self: center; box-sizing: border-box; height: 22px; padding: 0 9px; border-radius: 11px; background: #262524; color: #A9A7A2; font: 500 12px var(--mono); white-space: nowrap; transition: background-color .15s; }
   .cwin-ctl button.agchip:hover, .cwin-ctl button.agchip[aria-pressed="true"] { background: #38322F; color: var(--text); }
   .cwin-ctl button.agchip i { flex: none; width: 7px; height: 7px; border-radius: 2px; background: #6F6C68; }
@@ -5986,30 +6052,21 @@
   .play .ag-r b { display: flex; align-items: center; gap: 7px; font: 600 13.5px var(--ui); color: var(--text); }
   .play .ag-r span, .play .ag-r small { padding-left: 22px; } .play .ag-r span { font: 13px var(--ui); color: #A5A29D; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .play .ag-r small { font: 12px var(--ui); color: #8D8A85; }
   .play .ag-r:is(.stuck, .perm) span { color: #E8A48F; } .play .ag-r.done b { color: #A5A29D; }
-  /* an agent's window: a tile of the section, grey tab, read only */
-  .play .agwin { position: absolute; z-index: 1; display: flex; flex-direction: column; font: 14px/1.5 var(--win-ui, var(--ui)); color: #F0EAE1; }
-  .play .agwin[hidden] { display: none; } .play .agwin.in { animation: agIn .28s cubic-bezier(.2, .8, .3, 1) both; transform-origin: 0 30px; }
-  @keyframes agIn { from { opacity: 0; transform: translateX(-14px) scale(.97); } }
-  .play .ag-head { flex: none; height: 26px; display: flex; align-items: flex-end; cursor: grab; }
-  .play .agwin .ctab { flex: 1 1 auto; min-width: 0; max-width: none; height: 26px; padding: 0 44px 0 14px; color: #F0EAE1; font-size: 13px; font-weight: 700; letter-spacing: -.005em; } .play .agwin .ctab-bg path { fill: #3A3533; }
-  .play .agwin .ctab b { display: flex; align-items: center; gap: 8px; font-weight: 700; cursor: inherit; }
-  .play .ag-ctl { flex: none; display: flex; align-items: center; gap: 12px; padding: 0 8px 4px; }
-  .play .ag-ro { box-sizing: border-box; height: 22px; display: flex; align-items: center; padding: 0 9px; border-radius: 11px; background: #262524; color: #A9A7A2; font: 500 12px var(--mono); white-space: nowrap; }
-  .play .ag-x { all: unset; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 5px; cursor: pointer; font-size: 15px; color: #8D8A85; } .play .ag-x:hover { background: #2B2A29; color: var(--text); } .play .ag-x:focus-visible { outline: 2px solid var(--cream); }
-  .play .ag-body { flex: 1; min-height: 0; display: flex; flex-direction: column; background: #221E1D; border: 2px solid #3B3634; border-radius: 0 12px 12px 12px; box-shadow: 0 10px 28px rgba(0, 0, 0, .45); }
-  .play .ag-task { padding: 10px 20px 0; color: #7B7570; font-size: 11.5px; }
-  .play .ag-msgs { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; display: flex; flex-direction: column; gap: 16px; padding: 16px 20px 12px; }
-  .play .ag-msgs > :empty { display: none; } .play .ag-msgs p { margin: 0; max-width: none; }
-  .play .ag-msgs .ag-why { color: #E8A48F; font-size: 13.5px; } .play .ag-msgs .ag-ans { color: #DED8CF; font: 15px/1.6 var(--reply-font, var(--ui)); }
-  .play .ag-steps { list-style: none; margin: 0; padding: 0; } .play .ag-steps li { display: flex; align-items: center; gap: 9px; height: 24px; color: #7B7570; font-size: 13.5px; }
-  .play .ag-steps li::before { content: ""; box-sizing: border-box; flex: none; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid #5A5754; }
-  .play .ag-steps li.done::before { background: #8FB98A; border-color: #8FB98A; } .play .ag-steps li.doing { color: #F0EAE1; } .play .ag-steps li.doing::before { background: #E0A08C; border-color: #E0A08C; }
-  .play .ag-tools small { display: block; margin-bottom: 2px; color: #7B7570; font-size: 11.5px; }
-  .play .ag-tool { display: flex; align-items: baseline; gap: 8px; color: #7B7570; font: 12px/1.75 var(--mono); white-space: nowrap; overflow: hidden; } .play .ag-tool b { color: #F0EAE1; font-weight: 500; }
-  .play .ag-foot { position: relative; flex: none; margin: 24px 14px 12px; padding: 9px 15px; background: #2C2725; border-radius: 0 12px 12px 12px; text-align: right; color: #A9A29A; font-size: 12.5px; white-space: nowrap; } .play .ag-foot em { font-style: normal; color: #7B7570; }
-  .play .ag-via { position: absolute; left: 0; top: -22px; height: 22px; padding: 0 10px; display: flex; align-items: center; background: #2C2725; border-radius: 8px 8px 0 0; color: #F0EAE1; font: 11.5px var(--mono); }
-  .play .agwin.dim .ctab-bg path { fill: var(--mute); } .play .agwin.dim .ctab { color: var(--mute-ink); } .play .agwin.dim .ag-body { border-color: #2F2824; }
-  @media (prefers-reduced-motion: reduce) { .play .agwin.in, .cwin-ctl button.agchip.run i, .play .ag-mk.run::before { animation: none; } }
+  /* an agent's window is a branch's window (.bwin); only what is its own is here: its name in the tab, its facts under the header, the text box that is off */
+  .play .bwin[hidden] { display: none; }
+  .play .bwin.agwin.insec .ctab > b { display: flex !important; align-items: center; gap: 8px; cursor: inherit; } .play .bwin.agwin.insec .ctab::after { display: none; }
+  .play .ag-facts { flex: none; display: flex; flex-direction: column; gap: 7px; padding: 9px 20px 10px; border-bottom: 1px solid #3B302B; font: 12.5px/1.45 var(--ui); color: #A5A29D; }   /* starts where a branch's description stands */
+  .play .ag-task { color: #8D8A85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .play .ag-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+  .play .ag-st { display: inline-flex; align-items: center; gap: 7px; color: var(--text); font-weight: 600; } .play .ag-st:is(.stuck, .perm) { color: #E8A48F; }
+  .play .ag-nums { margin-left: auto; white-space: nowrap; }
+  .play .ag-why { margin: 0; color: #E8A48F; } .play .ag-why:empty { display: none; }
+  .play .ag-steps { list-style: none; margin: 0; padding: 0; display: flex; align-items: center; gap: 14px; min-width: 0; }
+  .play .ag-steps li { display: flex; align-items: center; gap: 6px; color: #7B7570; white-space: nowrap; }
+  .play .ag-steps li::before { content: ""; box-sizing: border-box; flex: none; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid #5A5754; }
+  .play .ag-steps li.done { color: #A5A29D; } .play .ag-steps li.done::before { background: #8FB98A; border-color: #8FB98A; } .play .ag-steps li.doing { color: #F0EAE1; } .play .ag-steps li.doing::before { background: #E0A08C; border-color: #E0A08C; }
+  .play .ccomposer.off { cursor: not-allowed; } .play .ccomposer.off > * { pointer-events: none; } .play .ccomposer.off > :not(.cbranch) { opacity: .5; } .play .ccomposer.off .cinput::placeholder { color: #C9C7C2; } .play .bwin.agwin .ccomposer.off button.csend, .play .bwin.agwin .ccomposer.off .cmode { background: #3A3836; color: #C9C7C2; }
+  @media (prefers-reduced-motion: reduce) { .cwin-ctl button.agchip.run i, .play .ag-mk.run::before { animation: none; } }
   .cm-keyshost .cm-keys .kg { grid-template-rows: repeat(5, auto); }   /* canvas keys sheet: Claude asks has 5 rows, keep it one column */
   .cm-keyshost .cm-keys .kk { width: 104px; }   /* "y a n d" is 4 keys wide */
 </style>
