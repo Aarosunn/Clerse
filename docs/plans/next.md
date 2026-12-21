@@ -10,19 +10,16 @@ Redo `README.md` and every image in `docs/media/` completely before any major re
 images date from 2026-12-04, before the redesign: the screenshot still shows the removed Section and Tidy buttons,
 the Parked and Context columns and Read mode.
 
-Undecided cuts (owner never ruled them; all three are built and work). A cut goes out of code, protocol and
+Cuts: C1 (left hover radial) and C6 (btw history with turn-into-branch and pin) stay, owner 2026-12-05 and 2026-12-07.
+C7 (a btw's tick on the chat's task list) stays too, owner 2026-12-05; what the Plan card does with a btw's other task
+changes is open in `docs/status/UNSETTLED.md`. A cut goes out of code, protocol and
 `PROTOCOL.md` together with one ADR, after a tag.
-- C1, hover radials: the right radial is gone, the left one (`crates/clerse-ui/src/popups/radial.rs`, `fan.rs`) stays.
-  Keep it or cut it?
-- C6, btw history: the list in the btw panel stays. Keep or cut turn-into-branch and pin as note?
-- C7, a btw's `TaskUpdate` tick on the chat's real task list (`crates/clerse-daemon/src/features/plan.rs`, `btw_tick`)?
-  Keep or cut?
 
 Open items:
 - Driver seam: no `Driver` trait exists; `drivers/claude/` is the only driver. Add the trait now, or with the second
   agent (smaller diff now)? Spec §9 says with the second driver.
-- Do btw panels move with their chat? Unchecked.
-- Idle `claude -p` process lifetime (`global/live_idle_secs`, default 600) and the cache after a fork: unchecked.
+- Idle `claude -p` processes: the owner chose 1 hour unused and a 4 GB budget (2026-12-05, held); the code has 10 minutes
+  and at most 3 (`crates/clerse-daemon/src/execution/pool.rs:27`). The cache after a fork: unchecked.
 - `/compact` is pass-through. No fixture has a `compact_boundary`; record one first (real run, ledger row).
 - The cache cue ("Next message re-reads the chat") shows after a model or effort pick. Does an effort change really
   lose the cache? Untested.

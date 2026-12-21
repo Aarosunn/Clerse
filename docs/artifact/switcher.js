@@ -14,7 +14,7 @@
     ["ux", "UX", "ux", "The UX version: the default"],
   ];
   const DEFAULT = "ux";
-  const WORKHUB = [["anim", "Animation", "Launch animation sheet"], ["tour", "Tour", "Walk through the deferred items"], ["preview", "Preview", "One-off design previews; they never change the Clerse screen"]];
+  const WORKHUB = [["anim", "Animation", "Launch animation sheet"], ["tour", "Tour", "Your review list: what to decide and what to test by hand"], ["preview", "Preview", "One-off design previews; they never change the Clerse screen"]];
   /* screen -> [frame id, page]. Animation is a sheet inside v0's page, so the two share a frame and the hash picks. */
   const FRAME = {
     anim: ["sw-hub", "versions/v0/index.html#animation"],
