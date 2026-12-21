@@ -135,6 +135,18 @@ impl Motion {
         self.visit(root, 0, None, &mut fresh, &[]);
         let round = self.round;
         self.live.retain(|_, l| l.seen == round);
+        // Back before it had faded: it goes on from there, instead of a second copy coming in.
+        let live = &mut self.live;
+        self.ghosts.retain(|(d, left)| {
+            let Some(l) = live.get_mut(&d.id) else {
+                return true;
+            };
+            if l.show.at < d.alpha * left {
+                l.show.at = d.alpha * left;
+                l.wait = 0.;
+            }
+            false
+        });
         if !self.still {
             let live = &self.live;
             let gone = before

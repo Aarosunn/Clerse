@@ -174,6 +174,22 @@ fn value(cx: &Cx, key: &str, v: &Value, w: f32, inside: bool, depth: usize) -> O
         ),
         _ => return None,
     };
+    // A figure's parts may have been given names of their own (`load = Down([..])`).
+    let inline;
+    let args = if is_box(name, &args) {
+        args
+    } else {
+        let mut room = 1500;
+        inline = args
+            .all
+            .iter()
+            .map(|v| inlined(cx, v, &mut Vec::new(), &mut room))
+            .collect::<Vec<_>>();
+        Args {
+            all: &inline,
+            done: args.done,
+        }
+    };
     let figure = |title: &str, body: Option<Node>| Some(panel(cx.m, key, title, body, w, inside));
     let fw = if inside { w } else { w - 2. * PAD };
     match name {
@@ -235,6 +251,42 @@ fn value(cx: &Cx, key: &str, v: &Value, w: f32, inside: bool, depth: usize) -> O
             figure(title, circuit::build(cx.m, a.list(0)).map(|n| fit(n, fw)))
         }
         _ => None,
+    }
+}
+
+/// Holds components, which it draws by name.
+fn is_box(name: &str, a: &Args) -> bool {
+    matches!(name, "Col" | "Column" | "Row" | "Card") || name == "Stack" && is_layout(a)
+}
+
+/// The value with every name that is a statement replaced by what it stands for. `open`: the names
+/// being replaced, so one that holds itself ends; `room`: how much there may be in all.
+fn inlined<'a>(cx: &'a Cx, v: &'a Value, open: &mut Vec<&'a str>, room: &mut usize) -> Value {
+    if *room == 0 {
+        return Value::Null;
+    }
+    *room -= 1;
+    match v {
+        Value::Ref(n) if open.contains(&n.as_str()) => Value::Null,
+        Value::Ref(n) => {
+            let Some(s) = cx.doc.get(n) else {
+                return v.clone();
+            };
+            open.push(n);
+            let v = inlined(cx, &s.value, open, room);
+            open.pop();
+            v
+        }
+        Value::List { items, done } => Value::List {
+            items: items.iter().map(|v| inlined(cx, v, open, room)).collect(),
+            done: *done,
+        },
+        Value::Call { name, args, done } => Value::Call {
+            name: name.clone(),
+            args: args.iter().map(|v| inlined(cx, v, open, room)).collect(),
+            done: *done,
+        },
+        v => v.clone(),
     }
 }
 

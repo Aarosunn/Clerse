@@ -239,3 +239,27 @@ fn bars_never_leave_their_axis() {
             >= 5
     );
 }
+
+/// Models like to name a figure's parts first and put them together after.
+#[test]
+fn a_figure_finds_its_named_parts() {
+    let count = |body: &str| {
+        let mut m = Motion::default();
+        m.still = true;
+        m.aim(&reply(
+            &split(&format!("```ui\n{body}\n```"), true),
+            true,
+            &Rough,
+            760.,
+        ));
+        m.frame().len()
+    };
+    let whole = count(
+        r#"root = Circuit("t", [Down([V("V", "5 V")]), Down([R("R1", "1 k"), Par([L("M"), DUp("D")])])])"#,
+    );
+    let parts = "root = Circuit(\"t\", [src, load])\nsrc = Down([V(\"V\", \"5 V\")])\nload = Down([r, Par([m, d])])\nr = R(\"R1\", \"1 k\")\nm = L(\"M\")\nd = DUp(\"D\")";
+    assert!(whole > 10);
+    assert_eq!(count(parts), whole);
+    // Names that go in circles end.
+    count("root = Circuit(\"t\", [a, a, a])\na = Down([b, b, b, b])\nb = Par([a, a, a, a])");
+}

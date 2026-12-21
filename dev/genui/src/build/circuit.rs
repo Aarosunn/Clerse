@@ -22,6 +22,10 @@ struct Pen<'a> {
     taps: Vec<(String, P, usize)>,
     /// The column or top-wire part being drawn.
     col: usize,
+    /// Free of the columns before this one: where a wire to a base goes down.
+    gap: f32,
+    /// This column hangs from nothing: no lead above its first point.
+    loose: bool,
 }
 
 /// A part, or parts in series / parallel, with how much room it takes along and to either side of
@@ -192,7 +196,7 @@ fn kind(name: &str) -> Sym {
         "R" | "Resistor" => Sym::Res,
         "C" | "Capacitor" => Sym::Cap,
         "L" | "Inductor" => Sym::Ind,
-        "D" | "Diode" => Sym::Diode,
+        "D" | "Diode" | "DUp" => Sym::Diode,
         "LED" | "Led" => Sym::Led,
         "Lamp" | "Bulb" => Sym::Lamp,
         "SW" | "Switch" => Sym::Switch,
@@ -264,7 +268,12 @@ impl Pen<'_> {
             }
             What::Side(label, part, left) => {
                 let c = p(b.len / 2., 0.);
-                self.wire(format!("{key}thru"), vec![p(0., 0.), p(b.len, 0.)]);
+                let from = if std::mem::take(&mut self.loose) {
+                    c
+                } else {
+                    p(0., 0.)
+                };
+                self.wire(format!("{key}thru"), vec![from, p(b.len, 0.)]);
                 self.joint(key, c);
                 self.taps.push((label.clone(), c, self.col));
                 let long = part.as_ref().map_or(26., |p| p.len);
@@ -358,7 +367,9 @@ impl Pen<'_> {
             Sym::Box if hang => 15.,
             Sym::Box => mid - 8.,
         };
-        self.wire(format!("{key}<"), line(&[(-mid, 0.), (-body, 0.)]));
+        if !std::mem::take(&mut self.loose) {
+            self.wire(format!("{key}<"), line(&[(-mid, 0.), (-body, 0.)]));
+        }
         self.wire(format!("{key}>"), line(&[(body, 0.), (mid, 0.)]));
         let ring = |s: &mut Self, r: f32| {
             let c = p(0., 0.);
@@ -404,7 +415,9 @@ impl Pen<'_> {
                 stroke(self, line(&[(4., -7.), (4., 7.)]), INK);
             }
             Sym::Diode | Sym::Led => {
-                let pts = line(&[(-8., -9.), (-8., 9.), (8., 0.)]);
+                // Conducts along the wire, or against it: a flyback diode, a Zener.
+                let k = if name == "DUp" { -1. } else { 1. };
+                let pts = line(&[(-8. * k, -9.), (-8. * k, 9.), (8. * k, 0.)]);
                 self.g.push(Node::new(
                     format!("{key}f"),
                     Kind::Poly {
@@ -417,7 +430,7 @@ impl Pen<'_> {
                         alpha: 1.,
                     },
                 ));
-                stroke(self, line(&[(8., -9.), (8., 9.)]), INK);
+                stroke(self, line(&[(8. * k, -9.), (8. * k, 9.)]), INK);
                 if sym == Sym::Led {
                     for d in [0., 7.] {
                         let mut n = Node::line(
@@ -500,7 +513,8 @@ impl Pen<'_> {
                     .map(|t| t.1)
                 {
                     Some(t) => {
-                        let x = base.0 - 20.;
+                        // Down beside its own column: further on it would run into what hangs there.
+                        let x = self.gap.min(base.0 - 12.);
                         self.wire(format!("{key}far"), vec![t, (x, t.1), (x, base.1), base]);
                     }
                     None => {
@@ -591,6 +605,35 @@ impl Pen<'_> {
     }
 }
 
+/// Names of the points that drive a transistor.
+fn controls<'a>(b: &'a Block, out: &mut Vec<&'a str>) {
+    match &b.what {
+        What::Series(bs) | What::Par(bs) => bs.iter().for_each(|b| controls(b, out)),
+        What::Part(p, _, by) if matches!(kind(p), Sym::Npn | Sym::Mos) => out.push(by),
+        _ => {}
+    }
+}
+
+/// A column that begins with a signal coming in starts at that point: joined to the top wire it
+/// would tie the signal to the supply. The first column does so only if it drives a transistor.
+fn starts_loose(b: &Block, first: bool, controls: &[&str]) -> bool {
+    let one = std::slice::from_ref(b);
+    let bs = if let What::Series(bs) = &b.what {
+        bs
+    } else {
+        one
+    };
+    let (mut comes_in, mut drives) = (false, false);
+    for b in bs {
+        match &b.what {
+            What::Side(_, _, true) => comes_in = true,
+            What::Part(p, a, _) if kind(p) == Sym::Tap => drives |= controls.contains(&a.as_str()),
+            _ => break,
+        }
+    }
+    comes_in && (drives || !first)
+}
+
 pub fn build(m: &dyn Measure, items: &[Value]) -> Option<Node> {
     let hangs = |v: &Value| {
         matches!(v, Value::Call { name, .. } if name == "Down") || matches!(v, Value::List { .. })
@@ -602,6 +645,13 @@ pub fn build(m: &dyn Measure, items: &[Value]) -> Option<Node> {
     if blocks.is_empty() {
         return None;
     }
+    let mut by = Vec::new();
+    blocks.iter().for_each(|b| controls(&b.1, &mut by));
+    let loose: Vec<bool> = blocks
+        .iter()
+        .enumerate()
+        .map(|(i, (hang, b))| *hang && starts_loose(b, i == 0, &by))
+        .collect();
     let deep = blocks
         .iter()
         .filter(|b| b.0)
@@ -622,6 +672,8 @@ pub fn build(m: &dyn Measure, items: &[Value]) -> Option<Node> {
         g: Node::group("circuit"),
         taps: Vec::new(),
         col: 0,
+        gap: 0.,
+        loose: false,
     };
     let mut x = 0f32;
     // Where the top wire has got to, and the columns that reach the bottom one.
@@ -633,19 +685,23 @@ pub fn build(m: &dyn Measure, items: &[Value]) -> Option<Node> {
         let key = format!("p{i}");
         pen.col = i;
         if *hang {
+            pen.gap = x.max(right) + 9.;
+            pen.loose = loose[i];
             let axis = x.max(right) + b.lo + if i == 0 { 0. } else { 18. };
-            if let Some(e) = end {
+            if let Some(e) = end.filter(|_| !loose[i]) {
                 pen.wire(format!("{key}t"), vec![(e, top), (axis, top)]);
             }
             let lead = (h - b.len) / 2.;
-            pen.wire(format!("{key}a"), vec![(axis, top), (axis, top + lead)]);
+            if !loose[i] {
+                pen.wire(format!("{key}a"), vec![(axis, top), (axis, top + lead)]);
+            }
             pen.wire(
                 format!("{key}b"),
                 vec![(axis, top + h - lead), (axis, top + h)],
             );
             pen.draw(b, &key, (axis, top + lead), true);
             // Three wires meet: a joint.
-            if i > 0 && i + 1 < blocks.len() {
+            if end.is_some() && !loose[i] && loose[i + 1..].contains(&false) {
                 pen.g.push(
                     Node::rect(format!("{key}j"), WIRE, 3.)
                         .at(axis - 3., top - 3.)
@@ -654,14 +710,17 @@ pub fn build(m: &dyn Measure, items: &[Value]) -> Option<Node> {
                 );
             }
             feet.push(axis);
-            end = Some(axis);
+            if !loose[i] {
+                end = Some(axis);
+            }
             x = axis;
             right = axis + b.hi;
         } else {
             // Parts above the wire clear the labels of the column before; those reach right of it.
-            let start = end.unwrap_or(0.) + 8.;
-            if end.is_some() {
-                pen.wire(format!("{key}t"), vec![(start - 8., top), (start, top)]);
+            let past = if i > 0 && loose[i - 1] { right } else { 0. };
+            let start = end.unwrap_or(0.).max(past) + 8.;
+            if let Some(e) = end {
+                pen.wire(format!("{key}t"), vec![(e, top), (start, top)]);
             }
             pen.draw(b, &key, (start, top), false);
             end = Some(start + b.len);
@@ -701,4 +760,47 @@ pub fn build(m: &dyn Measure, items: &[Value]) -> Option<Node> {
         bottom += 26.;
     }
     Some(pen.g.size(right.max(x), bottom.max(top + below)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Flat;
+    impl Measure for Flat {
+        fn width(&self, s: &str, f: crate::node::Font) -> f32 {
+            s.len() as f32 * f.size * 0.5
+        }
+    }
+
+    /// Whether column `i` is wired to the top.
+    fn on_top(src: &str, i: usize) -> bool {
+        let doc = crate::lang::parse(&format!("root = Circuit(\"t\", {src})"), true);
+        let Some(Value::Call { args, .. }) = doc.get("root").map(|s| &s.value) else {
+            panic!("{src}")
+        };
+        let Value::List { items, .. } = &args[1] else {
+            panic!("{src}")
+        };
+        let g = build(&Flat, items).unwrap();
+        g.children.iter().any(|n| n.key == format!("p{i}a"))
+    }
+
+    #[test]
+    fn a_driven_gate_is_not_tied_to_the_supply() {
+        let gate = r#"Down([In("pin", R("Rg")), Tap("G"), R("Rpd")])"#;
+        let load = r#"Down([L("M"), NMOS("Q", "G")])"#;
+        let all = format!(r#"[Down([V("V")]), {gate}, {load}]"#);
+        assert!(on_top(&all, 0) && !on_top(&all, 1) && on_top(&all, 2));
+        assert!(!on_top(&format!("[{gate}, {load}]"), 0));
+        // An output, or a point of a divider, does belong to the top wire.
+        assert!(on_top(
+            r#"[Down([V("V")]), R("R1"), Down([Tap("Vout"), R("R2")])]"#,
+            2
+        ));
+        assert!(on_top(
+            r#"[Down([V("V")]), R("R1"), Down([Out("Vout"), C("C1")])]"#,
+            2
+        ));
+    }
 }

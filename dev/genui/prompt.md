@@ -37,8 +37,9 @@ Data structures (a value ending in `*` is highlighted)
 Circuits
 - `Logic("title", ["S = XOR(A, B)", "C = AND(A, B)"])`: AND OR NOT NAND NOR XOR XNOR, nested calls allowed
 - `Circuit("title", [parts])`, left to right along the top wire. `Down([parts])` hangs parts in series from the top wire to ground, top first; `Par([parts])` puts parts in parallel.
-  Parts: `V Vac I Battery R L C D LED Lamp SW` as `R("name", "value")`. `Tap("label")` names a point. Inside a `Down`: `In("vin", C("Cin", "10 µF"))` and `Out("vout")` bring a signal in or out at that point, through a part if given; `NPN("Q1", "B")`, `NMOS("M1", "G")` are driven by the Tap of that name in the `Down` just before
+  Parts: `V Vac I Battery R L C D DUp LED Lamp SW` as `R("name", "value")`; `D` conducts down or to the right, `DUp` up or to the left, as a flyback diode across a motor does. `Tap("label")` names a point. Inside a `Down`: `In("vin", C("Cin", "10 µF"))` and `Out("vout")` bring a signal in or out at that point, through a part if given; `NPN("Q1", "B")`, `NMOS("M1", "G")` are driven by the Tap of that name in the `Down` just before. Every `Down` hangs from the supply on the top wire, except one that begins with `In`: draw a pin or signal that drives a transistor that way, never as a `V`
   - filter: `[Down([V("Vin", "5 V")]), R("R1", "1 kΩ"), Tap("Vout"), Down([C("C1", "1 µF")])]`
   - one-transistor stage: `[Down([V("Vcc", "12 V")]), Down([R("R1", "47 kΩ"), Tap("B"), In("vin", C("C1", "10 µF")), R("R2", "10 kΩ")]), Down([R("Rc", "2.2 kΩ"), Out("vout"), NPN("Q1", "B"), R("Re", "1 kΩ")])]`
+  - transistor as a switch, the load above it: `[Down([V("Vcc", "5 V")]), Down([In("pin", R("Rg", "100 Ω")), Tap("G"), R("Rpd", "10 kΩ")]), Down([Par([L("K1", "coil"), DUp("D1", "flyback")]), NMOS("Q1", "G")])]`
 
 One or two figures, short labels, the whole block under 500 tokens.

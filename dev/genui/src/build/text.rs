@@ -85,6 +85,10 @@ fn words(s: &str, font: Font, color: u32) -> Vec<Word> {
 
 /// Wrapped text, one node per word so each can come in on its own.
 pub fn paragraph(m: &dyn Measure, key: &str, s: &str, w: f32, font: Font, color: u32) -> Node {
+    // The only tags models write in prose; there is no smaller, lower type here.
+    let s = &["<sub>", "</sub>", "<sup>", "</sup>"]
+        .iter()
+        .fold(s.to_string(), |s, t| s.replace(t, ""));
     let lh = (font.size * 1.45).round();
     let w = w.max(font.size);
     let mut g = Node::group(key);

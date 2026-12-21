@@ -10,12 +10,28 @@ const HEAD: Font = Font::medium(12.5);
 const CELL: Font = Font::ui(13.5);
 const PADX: f32 = 12.;
 
-/// A cell that is nothing but a known state reads as a mark and its word.
-fn tone(s: &str) -> Option<u32> {
+/// A cell that is nothing but a known state reads as a mark and its word. High and low are bad and
+/// good only in a column about something bad: `head` says so.
+fn tone(head: &str, s: &str) -> Option<u32> {
+    let head = head.to_lowercase();
+    let bad = [
+        "sever",
+        "risk",
+        "priority",
+        "impact",
+        "urgen",
+        "difficult",
+        "danger",
+    ]
+    .iter()
+    .any(|w| head.contains(w));
     Some(match s.trim().to_lowercase().as_str() {
-        "critical" | "high" | "error" | "failed" | "fail" | "blocker" => DANGER,
-        "medium" | "warning" | "warn" | "moderate" => SECTION_DOT_WAITING,
-        "low" | "pass" | "passed" => SUCCESS,
+        "high" if bad => DANGER,
+        "medium" | "moderate" if bad => SECTION_DOT_WAITING,
+        "low" if bad => SUCCESS,
+        "critical" | "error" | "failed" | "fail" | "blocker" => DANGER,
+        "warning" | "warn" => SECTION_DOT_WAITING,
+        "pass" | "passed" => SUCCESS,
         "info" | "nit" => TEXT_HINT,
         _ => return None,
     })
@@ -83,7 +99,7 @@ pub fn grid(m: &dyn Measure, cols: &[String], rows: &[Value], done: bool, w: f32
         let mut line = Node::group(format!("r{r}"));
         let mut h = 20f32;
         for (c, s) in row.iter().enumerate() {
-            let t = match tone(s) {
+            let t = match tone(&cols[c], s) {
                 Some(color) => {
                     let mut p = Node::group(format!("c{c}"));
                     p.push(
@@ -149,7 +165,7 @@ fn widths(m: &dyn Measure, cols: &[String], cells: &[Vec<String>], w: f32) -> Ve
             let body = cells
                 .iter()
                 .filter_map(|r| r.get(c))
-                .map(|s| m.width(s, CELL) + if tone(s).is_some() { 14. } else { 0. })
+                .map(|s| m.width(s, CELL) + if tone(&cols[c], s).is_some() { 14. } else { 0. })
                 .fold(head, f32::max);
             ((body + PADX) / 28.).ceil() * 28.
         })
@@ -190,4 +206,16 @@ fn widths(m: &dyn Measure, cols: &[String], cells: &[Vec<String>], w: f32) -> Ve
         out.iter_mut().for_each(|x| *x /= over);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn high_is_only_bad_where_the_column_says_so() {
+        assert_eq!(tone("Severity", "high"), Some(DANGER));
+        assert_eq!(tone("tokio", "high"), None);
+        assert_eq!(tone("Result", "failed"), Some(DANGER));
+    }
 }
