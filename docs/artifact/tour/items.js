@@ -108,18 +108,6 @@ const ITEMS = [
     details: "crates/clerse-ui/src/chat/slash.rs:224" },
 
   /* ---------- Artifact: your call ---------- */
-  { id: "agents-design", sec: "art", scope: "Artifact", title: "The new subagents design",
-    q: "Should the new subagents design replace the strip?",
-    say: "Now: a strip on top of the chat. New: a chip in the chat's header that turns red when an agent is stuck or needs you, and a list on the left. The new one also has a box to message an agent, but how a message would reach it is not decided.",
-    show: ["Show me the new design", "preview", { click: ['[data-id="agents"]', '[data-st="stuck"]'] }],
-    opts: [["nobox", "Yes, without the message box", "You see problems at once. Notes to an agent go through the main chat, as today."], ["all", "Yes, as drawn", "The message box needs its own research first."], ["strip", "No, keep the strip", "Nothing changes in the app."]], rec: "nobox",
-    details: "docs/artifact/preview/previews.html:890, docs/plans/ideas.md" },
-  { id: "agents-open", sec: "art", scope: "Artifact", title: "Where an agent opens",
-    q: "In the new design, where should a clicked agent open?",
-    say: "The drawing opens it as its own read-only window beside the chat.",
-    show: ["Show me one open", "preview", { click: ['[data-id="agents"]', '[data-st="open"]'] }],
-    opts: [["window", "Its own window beside the chat", "As drawn. It looks like a chat and closes with ×."], ["view", "A card in the Views window", "It sits with files and diffs, and can be moved like them."], ["none", "Neither, I kept the strip", ""]], rec: "window",
-    details: "docs/artifact/preview/previews.html:890" },
   { id: "demo-canvas", sec: "art", scope: "Artifact", title: "The demo canvas",
     q: "Is the demo canvas what you wanted?",
     say: "New today: the first row under Recent is “demo”, a small canvas with one chat, one branch and four Views. The Demo and Before buttons are gone.",
@@ -199,6 +187,8 @@ const ITEMS = [
 ];
 
 const CHECKED = [
+  { id: "c-agents-design", scope: "Artifact", title: "The new subagents design", say: "You decided (2026-12-21): it looks good, as drawn. It goes in the next port batch (artifact first, then the app). The message box to an agent still needs its own research: how a message reaches a running agent is not decided." },
+  { id: "c-agents-open", scope: "Artifact", title: "Where an agent opens", say: "You decided (2026-12-21): its own window beside the chat, as drawn." },
   { id: "c-menu-launch", scope: "App", title: "Claude not found from the app menu", say: "You decided (2026-12-21): look in the usual folders too, then explain how to install. It is a file-exists check only; nothing runs. Not built yet, planned in docs/plans/next.md." },
   { id: "c-readme", scope: "App", title: "README and its pictures", say: "You decided (2026-12-21): redo all of it before the v0.1.0 tag, but not now. The desktop entry's “Keyboard-driven” gets fixed in the same pass." },
   { id: "c-walk", scope: "App", title: "The whole app, end to end", say: "The automatic walk-through passes on an invisible screen with a practice Claude: send, approve, branch, Views, side question, plan, /clear, retry, restart." },

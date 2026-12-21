@@ -28,8 +28,6 @@ the item there; "Copy my answers" gives the same ids back. An answered item: act
 - `/pl` + Enter picks a `plugin...` skill before `/plan`: skills are listed first. Change? `crates/clerse-ui/src/chat/slash.rs:224` (tour: slash-match)
 
 ## Artifact decisions
-- Subagents preview "not approved": approve? `docs/artifact/preview/previews.html:890` (tour: agents-design)
-- Does an agent open as its own window or as a View? (tour: agents-open)
 - The demo canvas (commit 1c1f1c37): as wanted? (tour: demo-canvas)
 - Wordmark marks were blank for the owner; all three colours draw in headless Chrome with no console error. Still blank? (tour: logo)
 

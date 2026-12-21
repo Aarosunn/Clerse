@@ -21,7 +21,7 @@ folders (`~/.local/bin` first) for a `claude` file and spawns that path; if none
 file-exists check only; `crates/clerse-daemon/src/main.rs:15`, `CLERSE_CLAUDE_BIN` and `global/claude_bin` still win.
 Test: with `PATH` lacking `claude`, a fake `claude` in the folder is found; none found gives the install message.
 
-Owner, 2026-12-21: the next port batch includes the new subagents design (artifact first, then the app). The two Tour answers (`agents-design`, `agents-open`) say which design and where an agent opens; they are not recorded here yet.
+Owner, 2026-12-21: the next port batch includes the new subagents design (`docs/artifact/preview/previews.html:890`), as drawn: a chip in the chat's header (red when an agent is stuck or needs you), a list on the left, and a clicked agent opens as its own read-only window beside the chat. Artifact first, then the app. The message box to an agent needs its own research first (how a message reaches a running agent is open).
 
 Open items:
 - Driver seam: no `Driver` trait exists; `drivers/claude/` is the only driver. Add the trait now, or with the second

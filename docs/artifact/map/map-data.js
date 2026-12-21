@@ -1,8 +1,8 @@
 /* The feature map's data, and nothing else. map-layout.js places it, map.js draws it.
    Checked against the repo on 2026-12-21.
 
-   AREA:    id, row ("top" | "bottom": above or below the root), cols (columns of features: 1 or 2), name, text.
-            The order here is the order on the page; the areas with 2 columns stand at the ends, which keeps the opening view narrow.
+   AREA:    id, side ("left" | "right" of the root), cols (2 = its features stand in two columns, else one), name, text.
+            The order here is the order on the page, from top to bottom.
    FEATURE: id (unique), parent (an area, or the feature it extends), name, text (one or two plain sentences),
             in:   "both" (artifact and app) | "app" | "artifact" | null (planned, not made yet),
             ver:  the version it is planned for: "v0.2.0" ... "v1.0" | "later" (wanted, no version) | "idea" (nothing decided).
@@ -15,19 +15,19 @@ window.CLERSE_MAP = {
   versions: ["v0.1.0", "v0.2.0", "v0.3", "v0.4", "v0.5", "v0.6", "v0.7", "v0.8", "v1.0", "later", "idea"],
 
   areas: [
-    { id: "agents", row: "top", cols: 2, name: "Agents", text: "Claude, its helpers and other agents." },
-    { id: "hub", row: "top", cols: 1, name: "Hub", text: "The start page: all your canvases." },
-    { id: "settings", row: "top", cols: 1, name: "Settings", text: "Rules, usage and cost." },
-    { id: "perm", row: "top", cols: 1, name: "Permissions", text: "What Claude may do, and who says yes." },
-    { id: "release", row: "top", cols: 1, name: "Build and release", text: "How Clerse is tested and shared." },
-    { id: "daemon", row: "top", cols: 2, name: "Daemon", text: "The part that runs behind the window." },
-    { id: "canvas", row: "bottom", cols: 2, name: "Canvas", text: "The space your chats stand on." },
-    { id: "branches", row: "bottom", cols: 1, name: "Branches", text: "Try another way without losing the first." },
-    { id: "views", row: "bottom", cols: 1, name: "Views", text: "Cards for files, changes and notes." },
-    { id: "btw", row: "bottom", cols: 1, name: "btw", text: "Side questions, kept out of the chat." },
-    { id: "look", row: "bottom", cols: 1, name: "Look and motion", text: "Colours, fonts, logo and movement." },
-    { id: "composer", row: "bottom", cols: 1, name: "Composer", text: "The box you write in." },
-    { id: "chat", row: "bottom", cols: 2, name: "Chat window", text: "One conversation with Claude." },
+    { id: "hub", side: "left", name: "Hub", text: "The start page: all your canvases." },
+    { id: "settings", side: "left", name: "Settings", text: "Rules, usage and cost." },
+    { id: "perm", side: "left", name: "Permissions", text: "What Claude may do, and who says yes." },
+    { id: "agents", side: "left", name: "Agents", text: "Claude, its helpers and other agents." },
+    { id: "daemon", side: "left", name: "Daemon", text: "The part that runs behind the window." },
+    { id: "release", side: "left", name: "Build and release", text: "How Clerse is tested and shared." },
+    { id: "canvas", side: "right", cols: 2, name: "Canvas", text: "The space your chats stand on." },
+    { id: "chat", side: "right", name: "Chat window", text: "One conversation with Claude." },
+    { id: "composer", side: "right", name: "Composer", text: "The box you write in." },
+    { id: "branches", side: "right", name: "Branches", text: "Try another way without losing the first." },
+    { id: "views", side: "right", name: "Views", text: "Cards for files, changes and notes." },
+    { id: "btw", side: "right", name: "btw", text: "Side questions, kept out of the chat." },
+    { id: "look", side: "right", name: "Look and motion", text: "Colours, fonts, logo and movement." },
   ],
 
   features: [

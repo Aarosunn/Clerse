@@ -1,13 +1,13 @@
 /* Draws the feature map and handles the mouse. The data is in map-data.js, the placing in map-layout.js, the demo scenes in
    map-demos.js. State: `open` (what is unfolded), `cam` (x, y, zoom), `filter` (the chosen version) and the demo in use.
    Every window has one fixed place. A change of `open` goes through refresh(): it decides what is visible; then a glide
-   fades windows and lines in or out. Opening and closing never moves the camera; only you, Fit and the version filter do. */
+   fades windows and lines in or out. Opening and closing never moves the camera. Only you and Fit do,
+   and a version's match that is off screen. Some windows share a place, so opening one can close another (see rivals). */
 (() => {
   const DATA = window.CLERSE_MAP, L = window.ClerseMapLayout;
   const $ = id => document.getElementById(id);
   const view = $("view"), camEl = $("cam"), svg = $("lines");
 
-  const READ = 0.75;             /* the camera never picks a smaller zoom when it goes to something: text would get too small */
   const MIN = 0.12, MAX = 2;     /* how far you can zoom yourself */
   const GLIDE = 320;             /* ms, as on the ux page */
   const DOT = 24;                /* the dot grid, as on the ux page */
@@ -58,13 +58,13 @@
   };
   /* A demo window is built at the real page's size, plus a normal border and tab, and scaled down to a child's width. */
   const BORDER = 2, TAB = 26, page = DEMOS?.size || { w: 1280, h: 800 };
-  const SCALE = (L.W - L.INDENT) / (page.w + 2 * BORDER);
+  const SCALE = L.KID_W / (page.w + 2 * BORDER);
   const demoHtml = n => `<div class="page" style="width:${page.w + 2 * BORDER}px;transform:scale(${SCALE})">`
     + `<div class="tab"><svg aria-hidden="true"><path/></svg><b>${esc(n.name)}</b><button type="button" class="replay">Replay</button><button type="button" class="close">Close</button></div>`
     + `<div class="body" style="height:${page.h + 2 * BORDER}px"><button type="button" class="here">Show it here</button></div></div>`;
   const winHtml = n => `<div class="tab"><svg aria-hidden="true"><path/></svg><b>${esc(n.name)}</b></div>`
     + `<div class="body"><p>${esc(n.text)}</p><div class="foot">${foot(n)}</div></div>`;
-  const widthOf = n => (n.kind === "root" ? L.ROOT_W : n.kind === "area" || node[parent[n.id]].kind === "area" ? L.W : L.W - L.INDENT);
+  const widthOf = n => (n.kind === "root" ? L.ROOT_W : n.kind === "area" ? L.AREA_W : node[parent[n.id]].kind === "area" ? L.W : L.KID_W);
   const el = {}, line = {};
   Object.values(node).forEach(n => {
     const e = document.createElement("section");
@@ -163,8 +163,13 @@
   };
   const centred = (r, z) => { const f = free(); return { z, x: f.x + f.w / 2 - (r.x + r.w / 2) * z, y: f.y + f.h / 2 - (r.y + r.h / 2) * z }; };
   const fitZoom = r => { const f = free(); return Math.min(1, f.w / r.w, f.h / r.h); };
-  const boundsOf = ids => L.bounds(ids.filter(id => visible.has(id)).map(id => spot[id]));
-  const overview = () => { const r = boundsOf(Object.keys(el)); return centred(r, fitZoom(r)); };
+  /* Room for every place, taken or not: from this view, whatever you open appears on screen and nothing has to move. */
+  const overview = () => { const r = L.bounds(Object.values(spot)); return centred(r, fitZoom(r)); };
+  /* The view as it is, shifted only as far as needed to bring `r` on screen. */
+  const camShow = r => {
+    const f = free(), x = r.x * cam.z + cam.x, y = r.y * cam.z + cam.y;
+    return { z: cam.z, x: cam.x + Math.max(0, f.x - x) - Math.max(0, x + r.w * cam.z - f.x - f.w), y: cam.y + Math.max(0, f.y - y) - Math.max(0, y + r.h * cam.z - f.y - f.h) };
+  };
   const zoomAt = (z, px, py) => {
     z = clamp(z, MIN, MAX);
     const k = z / cam.z;
@@ -250,10 +255,12 @@
     orderLines();
     if (used && !visible.has(used)) unuse();
   };
+  /* What shares its space with the children of `id` (map-layout.js): the other areas on its side, or the other features of its area. */
+  const rivals = id => (node[id].kind === "area" ? DATA.areas.filter(a => a.side === node[id].side).map(a => a.id) : kids[parent[id]]).filter(k => k !== id);
   const toggle = id => {
     if (id === root.id) { open.clear(); refresh(); return glide(); }
     const opening = !open.has(id);
-    if (opening) open.add(id); else open.delete(id);
+    if (opening) { rivals(id).forEach(k => open.delete(k)); open.add(id); } else open.delete(id);
     auto.delete(id);
     refresh();
     glide();   /* only fades: the camera stays where it is */
@@ -261,27 +268,24 @@
   };
 
   /* ---------- the version filter ---------- */
-  /* Show the lit items of one area together if they fit at a readable zoom, otherwise go to item number `at`. */
-  const camHit = () => {
-    const all = L.bounds(hits.map(id => spot[id]));
-    if (fitZoom(all) >= READ) return centred(all, fitZoom(all));
-    const same = L.bounds(hits.filter(id => areaOf(id) === areaOf(hits[at])).map(id => spot[id]));
-    return fitZoom(same) >= READ ? centred(same, fitZoom(same)) : centred(spot[hits[at]], clamp(cam.z, READ, 1));
+  /* Unfold the way to match number `at`, then to as many of the next ones as fit beside it (see rivals). */
+  const openHits = () => {
+    open = new Set();
+    hits.forEach((_, i) => {
+      const way = []; for (let p = parent[hits[(at + i) % hits.length]]; p !== root.id; p = parent[p]) way.push(p);
+      if (!way.some(p => rivals(p).some(k => open.has(k)))) way.forEach(p => open.add(p));
+    });
+    auto = new Set(open);
   };
+  const showHit = () => { openHits(); refresh(); showFilter(); glide(camShow(spot[hits[at]])); };
   const setFilter = v => {
-    if (v && !filter) before = { open: new Set(open), cam: { ...cam } };
+    if (v && !filter) before = open;   /* comes back on clear */
     filter = v; at = 0; hits = v ? hitsOf(v) : [];
-    if (v) {
-      /* only the branches with a match; what was open before comes back on clear */
-      open = new Set(); auto = new Set();
-      hits.forEach(id => { for (let p = parent[id]; p !== root.id; p = parent[p]) { open.add(p); auto.add(p); } });
-    } else { open = before.open; auto = new Set(); }
-    refresh();
-    showFilter();
-    glide(v ? camHit() : before.cam);
-    if (!v) before = null;
+    if (v) return showHit();
+    open = before; before = null; auto = new Set();
+    refresh(); showFilter(); glide();
   };
-  const step = d => { at = (at + d + hits.length) % hits.length; refresh(); showFilter(); glide(camHit()); };
+  const step = d => { at = (at + d + hits.length) % hits.length; showHit(); };
   const showFilter = () => {
     document.querySelectorAll("#chips button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === filter));
     $("step").hidden = !filter;
