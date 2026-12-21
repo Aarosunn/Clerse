@@ -265,7 +265,7 @@ impl Pen<'_> {
             What::Side(label, part, left) => {
                 let c = p(b.len / 2., 0.);
                 self.wire(format!("{key}thru"), vec![p(0., 0.), p(b.len, 0.)]);
-                self.joint(&key.to_string(), c);
+                self.joint(key, c);
                 self.taps.push((label.clone(), c, self.col));
                 let long = part.as_ref().map_or(26., |p| p.len);
                 match part {
@@ -669,6 +669,17 @@ pub fn build(m: &dyn Measure, items: &[Value]) -> Option<Node> {
             right = right.max(x);
             below = below.max(b.hi);
         }
+    }
+    // Ends in a part on the top wire: the loop closes through it. An open end is said with a Tap.
+    if let (Some((false, b)), Some(e), false) = (blocks.last(), end, feet.is_empty())
+        && !matches!(b.what, What::Part(p, ..) if kind(p) == Sym::Tap)
+    {
+        pen.wire(
+            "close".into(),
+            vec![(e, top), (e + 14., top), (e + 14., top + h)],
+        );
+        feet.push(e + 14.);
+        right = right.max(e + 14.);
     }
     let mut bottom = top + h;
     if let (Some(a), Some(b)) = (feet.first().copied(), feet.last().copied()) {

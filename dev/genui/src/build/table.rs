@@ -13,10 +13,10 @@ const PADX: f32 = 12.;
 /// A cell that is nothing but a known state reads as a mark and its word.
 fn tone(s: &str) -> Option<u32> {
     Some(match s.trim().to_lowercase().as_str() {
-        "critical" | "high" | "error" | "failed" | "fail" | "blocker" | "no" => DANGER,
-        "medium" | "warning" | "warn" | "moderate" | "partial" => SECTION_DOT_WAITING,
-        "low" | "ok" | "pass" | "passed" | "done" | "yes" | "good" => SUCCESS,
-        "info" | "nit" | "minor" | "none" => TEXT_HINT,
+        "critical" | "high" | "error" | "failed" | "fail" | "blocker" => DANGER,
+        "medium" | "warning" | "warn" | "moderate" => SECTION_DOT_WAITING,
+        "low" | "pass" | "passed" => SUCCESS,
+        "info" | "nit" => TEXT_HINT,
         _ => return None,
     })
 }

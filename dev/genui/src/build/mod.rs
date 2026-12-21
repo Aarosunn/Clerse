@@ -181,8 +181,9 @@ fn value(cx: &Cx, key: &str, v: &Value, w: f32, inside: bool, depth: usize) -> O
             let items = children(cx, args.list(0), w, inside, depth);
             Some(column(key, items, w, GAP))
         }
-        // Its columns are as wide as there are items: wait for the last name.
-        "Row" if !args.get(0).is_some_and(Value::done) => None,
+        // How many fit side by side depends on how many there are and of what kind: wait for the
+        // last name and the first item.
+        "Row" if !args.get(0).is_some_and(Value::done) || !known(cx, args.list(0)) => None,
         "Row" => Some(row(cx, key, args.list(0), w, inside, depth)),
         "Card" => {
             let (title, a) = args.titled();
@@ -244,6 +245,12 @@ fn is_layout(a: &Args) -> bool {
         .any(|v| matches!(v, Value::Ref(_) | Value::Call { .. }))
 }
 
+fn known(cx: &Cx, items: &[Value]) -> bool {
+    cx.doc.done
+        || !matches!(items.first(), Some(Value::Ref(r))
+            if cx.doc.get(r).is_none_or(|s| matches!(s.value, Value::Ref(_))))
+}
+
 fn children(cx: &Cx, items: &[Value], w: f32, inside: bool, depth: usize) -> Vec<Node> {
     items
         .iter()
@@ -271,13 +278,13 @@ fn row(cx: &Cx, key: &str, items: &[Value], w: f32, inside: bool, depth: usize) 
             Value::Ref(r) => cx.doc.get(r).map(|s| &s.value),
             v => Some(v),
         };
-        // Not written yet: assume it fits, as most rows are of small things.
-        v.is_none_or(|v| matches!(v, Value::Call { name, .. } if name == "Stat"))
+        // Not written yet, or only part of its name: like the ones before it.
+        !matches!(v, Some(Value::Call { name, .. }) if name != "Stat")
     };
     let min = if items.iter().all(small) {
         MIN_COL
     } else {
-        260.
+        215.
     };
     let per = (((w + GAP) / (min + GAP)).floor() as usize).clamp(1, n);
     // Four that don't fit in one line make 2 + 2, not 3 + 1.
@@ -411,6 +418,16 @@ fn stat(m: &dyn Measure, key: &str, a: &Args, w: f32, inside: bool) -> Node {
     n.size(w, y + pad)
 }
 
+/// What stands before and after a number: `$42`, `42%`, `42 ms`.
+pub fn around(unit: &str) -> (String, String) {
+    match unit.trim() {
+        "" => Default::default(),
+        u @ ("$" | "€" | "£" | "¥") => (u.into(), String::new()),
+        u @ ("%" | "x" | "×" | "°") => (String::new(), u.into()),
+        u => (String::new(), format!(" {u}")),
+    }
+}
+
 /// A number that counts up to `v`.
 pub fn number(key: &str, v: f64, unit: &str, font: Font, color: u32) -> Node {
     let shown = crate::lang::num(v);
@@ -420,7 +437,7 @@ pub fn number(key: &str, v: f64, unit: &str, font: Font, color: u32) -> Node {
         Kind::Num {
             value: v,
             decimals,
-            unit: (String::new(), unit.into()),
+            unit: around(unit),
             font,
             color,
             center: false,

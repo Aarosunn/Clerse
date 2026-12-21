@@ -58,6 +58,8 @@ struct Live {
     value: Spring,
     pts: Vec<(Spring, Spring)>,
     wait: f32,
+    /// How fast `show` runs: a long curve takes a little longer to draw.
+    pace: f32,
     seen: u64,
 }
 
@@ -101,6 +103,8 @@ pub struct Drawn {
     pub alpha: f32,
     /// 0..1: how much of a line is drawn.
     pub show: f32,
+    /// Speed, px a second.
+    pub v: P,
     pub kind: Kind,
     /// x, y, w, h it must stay inside.
     pub clip: Option<[f32; 4]>,
@@ -173,7 +177,7 @@ impl Motion {
                 Enter::Rise => y += RISE,
                 Enter::GrowX => w = 0.,
                 Enter::GrowUp => h = 0.,
-                Enter::Fade | Enter::Pop | Enter::Draw => {}
+                Enter::Fade | Enter::Pop | Enter::Draw | Enter::Trace | Enter::Tip => {}
             }
             // It joins in flight: as far from its place, and as fast, as the sibling nearest to
             // it, so what is drawn together moves together.
@@ -196,6 +200,8 @@ impl Motion {
                 ),
                 None => (Spring::rest(at.0), Spring::rest(at.1)),
             };
+            // What grows up stands on an axis: it never leaves it for a gridline on the move.
+            let stands_still = n.enter == Enter::GrowUp;
             // A line's points each follow what they touch; the line's own place then stays put.
             let (sx, sy) = if pts.is_empty() {
                 join((n.x, y), (n.x + n.w / 2., n.y + n.h / 2.))
@@ -204,13 +210,13 @@ impl Motion {
             };
             Live {
                 x: sx,
-                y: sy,
+                y: if stands_still { Spring::rest(y) } else { sy },
                 w: Spring::rest(w),
                 h: Spring::rest(h),
                 // A group is only a place: what is in it comes in on its own.
                 show: Spring::rest(if drawable { 0. } else { 1. }),
                 value: Spring::rest(0.),
-                pts: if n.enter == Enter::Draw {
+                pts: if matches!(n.enter, Enter::Draw | Enter::Trace) {
                     pts.iter()
                         .map(|p| join(*p, (n.x + p.0, n.y + p.1)))
                         .collect()
@@ -220,6 +226,7 @@ impl Motion {
                     pts.iter().map(|p| join(*p, from)).collect()
                 },
                 wait: if drawable { wait } else { 0. },
+                pace: if n.enter == Enter::Trace { 0.7 } else { 1. },
                 seen: 0,
             }
         });
@@ -308,22 +315,22 @@ impl Motion {
                 }
                 continue;
             }
-            for s in [
-                &mut l.x,
-                &mut l.y,
-                &mut l.w,
-                &mut l.h,
-                &mut l.show,
-                &mut l.value,
-            ] {
+            for s in [&mut l.x, &mut l.y, &mut l.w, &mut l.h, &mut l.value] {
                 moving |= s.step(dt);
             }
+            moving |= l.show.step(dt * l.pace);
             for p in &mut l.pts {
                 moving |= p.0.step(dt) | p.1.step(dt);
             }
         }
-        self.ghosts.retain_mut(|(_, left)| {
+        self.ghosts.retain_mut(|(d, left)| {
             *left -= dt / LEAVE;
+            // It coasts to a stop while it fades.
+            let (dx, dy) = (d.v.0 * dt * left.max(0.), d.v.1 * dt * left.max(0.));
+            (d.x, d.y) = (d.x + dx, d.y + dy);
+            if let Kind::Line { pts, .. } | Kind::Poly { pts, .. } = &mut d.kind {
+                pts.iter_mut().for_each(|p| *p = (p.0 + dx, p.1 + dy));
+            }
             *left > 0.
         });
         moving || !self.ghosts.is_empty()
@@ -334,7 +341,7 @@ impl Motion {
         let mut out: Vec<Drawn> = Vec::with_capacity(self.slots.len() + self.ghosts.len());
         for s in &self.slots {
             let l = &self.live[&s.id];
-            let (px, py, pa, pclip) = s.parent.map_or((0., 0., 1., None), |i| {
+            let (px, py, pa, pclip, pv) = s.parent.map_or((0., 0., 1., None, (0., 0.)), |i| {
                 let p = &out[i];
                 (
                     p.x,
@@ -345,6 +352,7 @@ impl Motion {
                     } else {
                         p.clip
                     },
+                    p.v,
                 )
             });
             let show = l.show.at.clamp(0., 1.);
@@ -352,7 +360,17 @@ impl Motion {
             if s.enter == Enter::GrowUp {
                 y -= h;
             }
-            if s.enter == Enter::Pop {
+            if s.enter == Enter::Tip
+                && let Some(Drawn {
+                    kind: Kind::Line { pts, .. },
+                    show,
+                    ..
+                }) = out.last()
+            {
+                let tip = along(pts, length(pts) * show);
+                (x, y) = (tip.0 - w / 2., tip.1 - h / 2.);
+            }
+            if matches!(s.enter, Enter::Pop | Enter::Tip) {
                 let k = 0.9 + 0.1 * show;
                 (x, y) = (x + w * (1. - k) / 2., y + h * (1. - k) / 2.);
                 (w, h) = (w * k, h * k);
@@ -372,6 +390,8 @@ impl Motion {
             // Most of the way early, then easing in: a wire is there before its boxes have faded in.
             let drawn = if s.enter == Enter::Draw {
                 1. - (1. - show).powi(2)
+            } else if s.enter == Enter::Trace {
+                show
             } else {
                 1.
             };
@@ -383,6 +403,7 @@ impl Motion {
                 h,
                 alpha: pa * show,
                 show: drawn,
+                v: (pv.0 + l.x.v, pv.1 + l.y.v),
                 kind,
                 clip: pclip,
             });
@@ -406,22 +427,23 @@ fn inside(clip: Option<[f32; 4]>, p: &Drawn) -> Option<[f32; 4]> {
 /// number of points first, so it bends into its new shape instead of being swapped.
 fn retarget(live: &mut Vec<(Spring, Spring)>, to: &[P]) {
     if live.len() != to.len() {
-        let now: Vec<P> = live.iter().map(|p| (p.0.at, p.1.at)).collect();
-        let start: Vec<P> = if now.is_empty() {
-            to.to_vec()
-        } else if to.len() > now.len() && prefix(live, to) {
-            // It only got longer (a chart's next point): the new part leaves from its end.
-            let last = now[now.len() - 1];
-            (0..to.len())
-                .map(|i| now.get(i).copied().unwrap_or(last))
-                .collect()
+        if to.len() > live.len() && !live.is_empty() && prefix(live, to) {
+            // It only got longer (a chart's next point): the new part leaves from its end, as fast
+            // as the end is moving, so a dot that rides on the tip stays on it.
+            let last = live[live.len() - 1];
+            live.resize(to.len(), last);
         } else {
-            resample(&now, to.len())
-        };
-        *live = start
-            .iter()
-            .map(|p| (Spring::rest(p.0), Spring::rest(p.1)))
-            .collect();
+            let now: Vec<P> = live.iter().map(|p| (p.0.at, p.1.at)).collect();
+            let start = if now.is_empty() {
+                to.to_vec()
+            } else {
+                resample(&now, to.len())
+            };
+            *live = start
+                .iter()
+                .map(|p| (Spring::rest(p.0), Spring::rest(p.1)))
+                .collect();
+        }
     }
     for (l, t) in live.iter_mut().zip(to) {
         (l.0.to, l.1.to) = *t;

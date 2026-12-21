@@ -1,0 +1,292 @@
+{
+"prompt": "how do I wire an LED to 5V with a switch and drive a motor with an nmos from a gpio",
+"model": "claude-opus-5-6",
+"output_tokens": 434,
+"cost_usd": 0.0434756,
+"deltas": [
+[
+1680,
+"Put a"
+],
+[
+2220,
+" series"
+],
+[
+2220,
+" resistor with the LED,"
+],
+[
+2220,
+" and use"
+],
+[
+2221,
+" the NMOS as a low"
+],
+[
+2221,
+"-side switch with"
+],
+[
+2221,
+" a flyback diode across the"
+],
+[
+2221,
+" motor.\n\n```ui"
+],
+[
+2221,
+"\nroot = Col([led, mot"
+],
+[
+2222,
+"or])\nled = Circu"
+],
+[
+2222,
+"it(\"LED with switch"
+],
+[
+2270,
+"\", [Down([V(\""
+],
+[
+2319,
+"Vcc\", \"5 V"
+],
+[
+2722,
+"\")]), SW(\"S1"
+],
+[
+2722,
+"\","
+],
+[
+2722,
+" \"on/off\"), R(\""
+],
+[
+2722,
+"R1\", \"330 "
+],
+[
+2723,
+"Ω\"), Down([LED"
+],
+[
+2723,
+"(\"D1\", \"red\")])"
+],
+[
+2723,
+"])\nmotor = Circu"
+],
+[
+2723,
+"it(\"Motor driven"
+],
+[
+2749,
+" from"
+],
+[
+2797,
+" GPIO\", [Down"
+],
+[
+2845,
+"([V(\"G"
+],
+[
+2892,
+"PIO\", \"3.3"
+],
+[
+3070,
+" V\")]), R(\""
+],
+[
+3070,
+"Rg\", \"100"
+],
+[
+3070,
+" Ω\"), T"
+],
+[
+3084,
+"ap(\"G\"), Down(["
+],
+[
+3133,
+"R(\"Rpd\", \""
+],
+[
+3187,
+"10 kΩ\")]"
+],
+[
+3232,
+"), Down([V(\"V"
+],
+[
+3277,
+"motor\", \"5 V"
+],
+[
+3598,
+"\"), Par(["
+],
+[
+3598,
+"L(\"Motor"
+],
+[
+3599,
+"\", \"DC\""
+],
+[
+3599,
+"), D(\"D2"
+],
+[
+3599,
+"\", \"flyback"
+],
+[
+3599,
+"\")]), NM"
+],
+[
+3599,
+"OS(\"M1"
+],
+[
+3641,
+"\", \"G\")])])"
+],
+[
+3692,
+"\n```\n\nThe fly"
+],
+[
+3746,
+"back diode's cath"
+],
+[
+3798,
+"ode (stripe)"
+],
+[
+3850,
+" must go to motor +"
+],
+[
+4175,
+", its anode to"
+],
+[
+4175,
+" the MOSF"
+],
+[
+4175,
+"ET drain; go"
+],
+[
+4175,
+" by this if the dr"
+],
+[
+4175,
+"awn diode dire"
+],
+[
+4175,
+"ction looks different."
+],
+[
+4178,
+" Tie the G"
+],
+[
+4224,
+"PIO board's"
+],
+[
+4286,
+" ground to the mot"
+],
+[
+4315,
+"or supply's "
+],
+[
+4369,
+"ground, and power the mot"
+],
+[
+4423,
+"or from that supply,"
+],
+[
+4702,
+" never from the GP"
+],
+[
+4702,
+"IO pin."
+],
+[
+4702,
+" Pick a logic"
+],
+[
+4702,
+"-level MOSF"
+],
+[
+4702,
+"ET with RDS("
+],
+[
+4702,
+"on) specified at or"
+],
+[
+4751,
+" below your GPIO"
+],
+[
+4800,
+" voltage (e."
+],
+[
+4849,
+"g. AO3400"
+],
+[
+4901,
+" for a small 3"
+],
+[
+4956,
+".3 V-dri"
+],
+[
+5004,
+"ven motor), and r"
+],
+[
+5046,
+"ate it and the diode for the"
+],
+[
+5094,
+" motor's stall current."
+]
+]
+}

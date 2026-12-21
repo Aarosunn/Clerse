@@ -688,24 +688,59 @@ pub fn logic(m: &dyn Measure, lines: &[Value]) -> Option<Node> {
             1
         }
     };
-    let edges: Vec<Edge> = wires
-        .iter()
-        .map(|(from, to, pin)| Edge {
-            from: *from,
-            to: *to,
-            label: None,
-            pin: Some(pin_at(*pin, pins(*to))),
-        })
-        .collect();
-    let l = layout(
-        &sizes,
-        &edges,
-        &Options {
-            gap: 20.,
-            channel: 16.,
-            ties: false,
-        },
-    );
+    let place = |wires: &[(usize, usize, usize)]| {
+        let edges: Vec<Edge> = wires
+            .iter()
+            .map(|(from, to, pin)| Edge {
+                from: *from,
+                to: *to,
+                label: None,
+                pin: Some(pin_at(*pin, pins(*to))),
+            })
+            .collect();
+        layout(
+            &sizes,
+            &edges,
+            &Options {
+                gap: 20.,
+                channel: 16.,
+                ties: false,
+            },
+        )
+    };
+    let mut wires = wires;
+    let mut l = place(&wires);
+    // Swapping the inputs of these changes nothing but how the wires cross: take them in the order
+    // they come in.
+    for _ in 0..2 {
+        let before = wires.clone();
+        for (at, (_, p)) in parts.iter().enumerate() {
+            let Part::Gate(op, _) = p else { continue };
+            if !matches!(op.as_str(), "AND" | "OR" | "NAND" | "NOR" | "XOR" | "XNOR") {
+                continue;
+            }
+            let mut into: Vec<usize> = (0..wires.len()).filter(|i| wires[*i].1 == at).collect();
+            into.sort_by(|a, b| {
+                let y = |i: usize| {
+                    let from = l.nodes[wires[i].0];
+                    // Feedback comes from underneath.
+                    if from.0 >= l.nodes[at].0 {
+                        f32::MAX
+                    } else {
+                        l.vias[i].last().map_or(from.1, |v| v.1)
+                    }
+                };
+                y(*a).total_cmp(&y(*b)).then(wires[*a].2.cmp(&wires[*b].2))
+            });
+            into.iter()
+                .enumerate()
+                .for_each(|(pin, i)| wires[*i].2 = pin);
+        }
+        if wires == before {
+            break;
+        }
+        l = place(&wires);
+    }
     let mut g = Node::group("logic");
     let mut bottom = l.size.1;
     let mut routes: Vec<Vec<P>> = Vec::new();
@@ -728,7 +763,15 @@ pub fn logic(m: &dyn Measure, lines: &[Value]) -> Option<Node> {
             ];
         }
         let mut n = Node::line(
-            format!("w:{}>{}.{}", parts[w.0].0, parts[w.1].0, w.2),
+            format!(
+                "w:{}>{}.{}",
+                parts[w.0].0,
+                parts[w.1].0,
+                wires[..i]
+                    .iter()
+                    .filter(|x| (x.0, x.1) == (w.0, w.1))
+                    .count()
+            ),
             pts.clone(),
             WIRE,
             1.5,

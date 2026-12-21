@@ -68,6 +68,10 @@ pub enum Enter {
     Pop,
     /// A line drawn from its start.
     Draw,
+    /// The same but slower, for a curve one follows with the eye.
+    Trace,
+    /// Pops in on the drawn tip of the line just before it, and stays there.
+    Tip,
 }
 
 #[derive(Debug, Clone, PartialEq)]

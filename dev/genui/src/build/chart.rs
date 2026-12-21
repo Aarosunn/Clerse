@@ -115,7 +115,9 @@ pub fn build(m: &dyn Measure, a: &Args, w: f32, line: bool) -> Option<Node> {
         g.push(l);
     }
     let body = if line {
-        lines(m, &labels, &ss, &unit, w)
+        // The value at the end belongs to a line that is alone, known once the list is closed.
+        let alone = ss.len() == 1 && a.get(1).is_some_and(Value::done);
+        lines(m, &labels, &ss, alone, &unit, w)
     } else {
         let slot = (w - 44.) / labels.len() as f32;
         let upright = labels.iter().all(|l| m.width(l, AXIS) <= slot - 8.)
@@ -132,12 +134,9 @@ pub fn build(m: &dyn Measure, a: &Args, w: f32, line: bool) -> Option<Node> {
     Some(g.size(w, h))
 }
 
-fn unit_after(unit: &str) -> String {
-    match unit {
-        "" => String::new(),
-        "%" | "x" | "×" | "s" | "ms" if unit != "ms" && unit != "s" => unit.into(),
-        u => format!(" {u}"),
-    }
+fn with_unit(v: String, unit: &str) -> String {
+    let (before, after) = super::around(unit);
+    format!("{before}{v}{after}")
 }
 
 /// Horizontal bars: room for real labels, and the value at the tip.
@@ -152,9 +151,8 @@ fn bars(m: &dyn Measure, labels: &[String], ss: &[Series], unit: &str, w: f32) -
     let all = || ss.iter().flat_map(|s| s.values.iter().copied());
     let max = all().fold(0., f64::max).max(1e-9);
     let min = all().fold(0., f64::min);
-    let after = unit_after(unit);
     let vw = all()
-        .map(|v| m.width(&format!("{}{after}", num(v)), SMALL))
+        .map(|v| m.width(&with_unit(num(v), unit), SMALL))
         .fold(24., f32::max)
         + 12.;
     let room = w - lw - vw;
@@ -187,11 +185,11 @@ fn bars(m: &dyn Measure, labels: &[String], ss: &[Series], unit: &str, w: f32) -
                     .size(len.min(4.), bh)
                     .enter(Enter::GrowX),
             );
-            let label = number(&format!("v{i}-{s}"), *v, &after, SMALL, TEXT_SECONDARY);
-            let (lh, reach) = (label.h, if *v < 0. { 8. } else { len + 8. });
+            let label = number(&format!("v{i}-{s}"), *v, unit, SMALL, TEXT_SECONDARY);
+            let (lh, reach) = (label.h, if *v < 0. { 0. } else { len });
             g.push(
                 label
-                    .at(zero, y + bh / 2. - 9.)
+                    .at(zero + 8., y + bh / 2. - 9.)
                     .size(reach, lh)
                     .enter(Enter::GrowX),
             );
@@ -217,7 +215,7 @@ fn grid(m: &dyn Measure, g: &mut Node, lo: f64, hi: f64, step: f64, w: f32, unit
     };
     let brief = unit.chars().count() <= 3;
     let extra = if brief {
-        m.width(&unit_after(unit), AXIS)
+        m.width(&with_unit(String::new(), unit), AXIS)
     } else {
         0.
     };
@@ -244,7 +242,7 @@ fn grid(m: &dyn Measure, g: &mut Node, lo: f64, hi: f64, step: f64, w: f32, unit
         // A short unit sits on the top number, a longer name above the axis.
         let last = i + 1 == ticks.len();
         let s = if last && brief {
-            format!("{}{}", short(*v), unit_after(unit))
+            with_unit(short(*v), unit)
         } else {
             short(*v)
         };
@@ -287,34 +285,38 @@ fn columns(m: &dyn Measure, labels: &[String], ss: &[Series], unit: &str, w: f32
             let Some(v) = se.values.get(i) else { continue };
             let h = ((*v / hi) as f32 * PLOT_H).max(1.5);
             let x = x0 + s as f32 * (bw + 2.);
-            g.push(
-                Node::rect(format!("b{i}-{s}"), SERIES[s], 4f32.min(bw / 2.))
-                    .at(x, base - h)
-                    .size(bw, h)
-                    .enter(Enter::GrowUp),
-            );
+            let mut bar = Node::rect(format!("b{i}-{s}"), SERIES[s], 4f32.min(bw / 2.))
+                .at(x, base - h)
+                .size(bw, h)
+                .enter(Enter::GrowUp);
+            if ss.len() == 1 && labels.len() <= 10 {
+                // Part of the bar, so it stands on top of it however high the bar is by now.
+                let mut v = number("v", *v, "", SMALL, TEXT_SECONDARY).at(bw / 2., -20.);
+                if let Kind::Num { center, .. } = &mut v.kind {
+                    *center = true;
+                }
+                bar.push(v);
+            }
+            g.push(bar);
             g.push(
                 Node::rect(format!("q{i}-{s}"), SERIES[s], 0.)
                     .at(x, base - h.min(4.))
                     .size(bw, h.min(4.))
                     .enter(Enter::GrowUp),
             );
-            if ss.len() == 1 && labels.len() <= 10 {
-                let mut v = number(&format!("v{i}"), *v, "", SMALL, TEXT_SECONDARY)
-                    .at(cx, base - h - 20.)
-                    .size(0., h + 20.)
-                    .enter(Enter::GrowUp);
-                if let Kind::Num { center, .. } = &mut v.kind {
-                    *center = true;
-                }
-                g.push(v);
-            }
         }
     }
     g.size(w, base + 28.)
 }
 
-fn lines(m: &dyn Measure, labels: &[String], ss: &[Series], unit: &str, w: f32) -> Node {
+fn lines(
+    m: &dyn Measure,
+    labels: &[String],
+    ss: &[Series],
+    alone: bool,
+    unit: &str,
+    w: f32,
+) -> Node {
     let all = || ss.iter().flat_map(|s| s.values.iter().copied());
     let (max, min) = (
         all().fold(f64::MIN, f64::max),
@@ -369,17 +371,17 @@ fn lines(m: &dyn Measure, labels: &[String], ss: &[Series], unit: &str, w: f32) 
             continue;
         };
         if pts.len() > 1 {
-            g.push(Node::line(format!("s{s}"), pts, SERIES[s], 2.));
+            g.push(Node::line(format!("s{s}"), pts, SERIES[s], 2.).enter(Enter::Trace));
         }
         let mut dot = Node::rect(format!("e{s}"), SERIES[s], 6.)
             .stroke(super::PANEL, 2.)
             .at(end.0 - 6., end.1 - 6.)
             .size(12., 12.);
-        dot.enter = Enter::Pop;
+        dot.enter = Enter::Tip;
         g.push(dot);
-        if ss.len() == 1 {
+        if alone {
             let v = se.values[se.values.len().min(labels.len()) - 1];
-            let mut v = number("v", v, &unit_after(unit), Font::medium(12.5), TEXT)
+            let mut v = number("v", v, unit, Font::medium(12.5), TEXT)
                 .at((end.0).min(w - 24.), (end.1 - 28.).max(-10.));
             if let Kind::Num { center, .. } = &mut v.kind {
                 *center = true;
@@ -418,7 +420,7 @@ pub fn plot(m: &dyn Measure, a: &Args, w: f32) -> Option<Node> {
                 .collect()
         })
         .collect();
-    // One curve that shoots up must not flatten the others: past 6x the second one it is cut.
+    // One curve that shoots up must not flatten the others: past 20x the second one it is cut.
     let mut tops: Vec<f64> = curves
         .iter()
         .map(|c| {
@@ -430,7 +432,7 @@ pub fn plot(m: &dyn Measure, a: &Args, w: f32) -> Option<Node> {
         .collect();
     tops.sort_by(f64::total_cmp);
     let max = match tops[..] {
-        [.., b, a] if b > 0. && a > b * 6. => b * 2.5,
+        [.., b, a] if b > 0. && a > b * 20. => b * 4.,
         [.., a] => a.min(1e12),
         _ => 1.,
     };
@@ -442,7 +444,7 @@ pub fn plot(m: &dyn Measure, a: &Args, w: f32) -> Option<Node> {
         .fold(0., f64::min)
         .max(-max.max(1.) * 3.);
     // n·log n dips a hair under zero before 1: not worth an axis step.
-    let min = if min > -0.03 * max { 0. } else { min };
+    let min = if min > -0.15 * max { 0. } else { min };
     let (lo, hi, step) = scale(min, max.max(min + 1e-6));
     let mut g = Node::group("plot");
     let l = legend(

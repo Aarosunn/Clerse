@@ -214,7 +214,7 @@ pub fn layout(sizes: &[P], edges: &[Edge], opt: &Options) -> Layout {
         let skipped = chain
             .iter()
             .map(|l| links[*l].b)
-            .filter(|v| !vs[*v].real && vs[*v].rank % 2 == 0);
+            .filter(|v| !vs[*v].real && vs[*v].rank.is_multiple_of(2));
         let mut vias: Vec<P> = skipped.map(|v| (mid[vs[v].rank], vs[v].c)).collect();
         if back[i] {
             vias.reverse();
@@ -497,19 +497,37 @@ fn tracks(here: &[usize], links: &[Link], vs: &[Vertex]) -> (Vec<usize>, usize) 
         let (x, y) = (key(x), key(y));
         x.0.cmp(&y.0).then(x.1.total_cmp(&y.1))
     });
+    // A line must have turned off a height before another line arrives at it, or the two would run
+    // on top of each other and read as one.
+    let meets = |x: &Turn, y: &Turn| x.net != y.net && (x.b - y.a).abs() < 7.;
+    for _ in 0..turns.len() {
+        let late = (0..turns.len()).find_map(|i| {
+            (i + 1..turns.len())
+                .find(|j| meets(&turns[i], &turns[*j]) && !meets(&turns[*j], &turns[i]))
+                .map(|j| (i, j))
+        });
+        let Some((i, j)) = late else { break };
+        let t = turns.remove(j);
+        turns.insert(i, t);
+    }
     let mut out = vec![0; here.len()];
     let mut used: Vec<Vec<(f32, f32, usize)>> = Vec::new();
-    for t in &turns {
+    for (n, t) in turns.iter().enumerate() {
         let (lo, hi) = (t.a.min(t.b), t.a.max(t.b));
         let free = |u: &[(f32, f32, usize)]| {
             u.iter()
                 .all(|(l, h, net)| *net == t.net || hi + 4. < *l || *h + 4. < lo)
         };
-        let same = used
+        let least = turns[..n]
             .iter()
-            .position(|u| u.iter().any(|x| x.2 == t.net) && free(u));
+            .filter(|e| meets(t, e))
+            .map(|e| out[e.i] + 1)
+            .max()
+            .unwrap_or(0);
+        let fits = |k: &usize| free(&used[*k]);
+        let same = (least..used.len()).find(|k| used[*k].iter().any(|x| x.2 == t.net) && fits(k));
         let k = same
-            .or_else(|| used.iter().position(|u| free(u)))
+            .or_else(|| (least..used.len()).find(fits))
             .unwrap_or(used.len());
         if k == used.len() {
             used.push(Vec::new());

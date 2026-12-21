@@ -17,7 +17,7 @@ struct Word {
 /// most likely still on its way.
 fn words(s: &str, font: Font, color: u32) -> Vec<Word> {
     let mut out: Vec<Word> = Vec::new();
-    let (mut code, mut bold, mut space) = (false, false, false);
+    let (mut code, mut bold, mut space, mut em) = (false, false, false, false);
     let mut cur = String::new();
     let mut it = s.chars().peekable();
     let flush =
@@ -61,6 +61,16 @@ fn words(s: &str, font: Font, color: u32) -> Vec<Word> {
                 it.next();
                 flush(&mut cur, &mut space, code, bold, &mut out);
                 bold = !bold;
+            }
+            // *emphasis*: opens before a letter, closes after one.
+            '*' if !code
+                && if em {
+                    !cur.is_empty()
+                } else {
+                    cur.is_empty() && it.peek().is_some_and(|c| c.is_alphabetic())
+                } =>
+            {
+                em = !em;
             }
             c if c.is_whitespace() => {
                 flush(&mut cur, &mut space, code, bold, &mut out);

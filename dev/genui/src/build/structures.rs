@@ -153,7 +153,9 @@ fn linked(m: &dyn Measure, items: &[String], w: f32) -> Node {
                 .size(6., 6.),
         );
         g.push(c);
-        let (nx, ny) = at(i + 1);
+        // The end stays beside the last node, whatever the line holds.
+        let last = i + 1 == items.len();
+        let (nx, ny) = if last { (x + step, y) } else { at(i + 1) };
         let from = (x + cw - 10., y + H / 2.);
         let pts = if ny == y {
             vec![from, (nx - 1., from.1)]
@@ -169,14 +171,14 @@ fn linked(m: &dyn Measure, items: &[String], w: f32) -> Node {
         g.push(arrow(format!("a{i}"), pts));
     }
     let n = items.len();
-    let (x, y) = at(n);
+    let (x, y) = at(n - 1);
     g.push(centered(
         m,
         "nil",
         "null",
         Font::mono(12.5),
         TEXT_HINT,
-        x + if n.is_multiple_of(per) { cw / 2. } else { 18. },
+        x + step + 18.,
         y + H / 2.,
     ));
     g.size(n.min(per) as f32 * step + 40., y + H)

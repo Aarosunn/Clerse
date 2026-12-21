@@ -219,6 +219,9 @@ impl Render for Player {
         let view_h = vh - HEAD - head_h - 16.;
         if (width - self.width).abs() > 0.5 {
             self.width = width;
+            if self.freeze.is_some() {
+                self.restart(); // the window took another size: form again at this one
+            }
             self.build();
         }
         let now = Instant::now();

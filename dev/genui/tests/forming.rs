@@ -135,15 +135,19 @@ fn damaged_replies_never_panic() {
     });
 }
 
-/// Played as recorded: nothing visible jumps, and the finished picture stands still.
+/// Place, step and opacity on the frame before.
+type Was = ((f32, f32), Option<(f32, f32)>, f32);
+
+/// Played as recorded: nothing visible jumps, and the finished picture stands still. A jump is a
+/// sudden change of speed: a spring sets off on a 600 px move with 12 px in its first frame, a
+/// teleport of 30 px is 30.
 #[test]
 fn nothing_jumps_while_forming() {
     for (name, d) in samples() {
         let mut m = Motion::default();
         let (mut text, mut used, mut t) = (String::new(), 0, d[0].0 - 50.);
-        let mut last: HashMap<u64, (f32, f32, f32)> = HashMap::new();
+        let mut last: HashMap<u64, Was> = HashMap::new();
         let mut worst = (0f32, String::new());
-        let mut travel = 0f32;
         let end = d[d.len() - 1].0 + 3000.;
         while t < end {
             t += 1000. / 60.;
@@ -159,38 +163,79 @@ fn nothing_jumps_while_forming() {
             m.step(1. / 60.);
             let mut now = HashMap::new();
             for n in m.frame() {
-                if let Some((x, y, a)) = last.get(&n.id)
-                    && *a > 0.15
+                let mut step = None;
+                if let Some((at, before, alpha)) = last.get(&n.id) {
+                    let s = (n.x - at.0, n.y - at.1);
+                    step = Some(s);
+                    // What has just come has no speed to compare with: it joins its neighbours'.
+                    let jerk = before.map_or(0., |b| (s.0 - b.0).hypot(s.1 - b.1));
                     // Words re-wrap at once, by design.
-                    && !matches!(n.kind, Kind::Text { .. })
-                {
-                    let step = (n.x - x).hypot(n.y - y);
-                    travel += step * n.alpha;
-                    if step > worst.0 {
-                        worst = (
-                            step,
-                            format!("{:?} at {t:.0} ms", n.kind)
-                                .chars()
-                                .take(90)
-                                .collect(),
-                        );
+                    if *alpha > 0.05 && !matches!(n.kind, Kind::Text { .. }) && jerk > worst.0 {
+                        let what: String = format!("{:?}", n.kind).chars().take(80).collect();
+                        worst = (jerk, format!("{what} at {t:.0} ms"));
                     }
                 }
-                now.insert(n.id, (n.x, n.y, n.alpha));
+                now.insert(n.id, ((n.x, n.y), step, n.alpha));
             }
             last = now;
         }
         assert!(!m.step(1. / 60.), "{name}: still moving 3 s after its end");
         println!(
-            "{name:<18} worst step {:>5.1} px/frame  travel {travel:>7.0}  {}",
+            "{name:<18} worst change {:>5.1} px/frame  {}",
             worst.0, worst.1
         );
-        // The spring's own top speed for a move of 400 px is 32 px a frame.
         assert!(
-            worst.0 < 32.,
-            "{name}: {} px in one frame: {}",
+            worst.0 < 16.,
+            "{name}: speed changed by {} px in one frame: {}",
             worst.0,
             worst.1
         );
     }
+}
+
+/// A row must know its columns from the start: finding out halfway sends its panels across each other.
+#[test]
+fn a_row_keeps_its_columns_while_it_is_written() {
+    let text = "```ui\nroot = Row([a, b, c, d])\na = Stat(\"A\", 1)\nb = Stat(\"B\", 2)\nc = Stat(\"C\", 3)\nd = Stat(\"D\", 4)\n```";
+    fn cols(n: &clerse_genui::node::Node) -> Option<Vec<i32>> {
+        let is = |k: &str| k.starts_with('#');
+        if n.children.iter().filter(|c| is(&c.key)).count() > 1 {
+            return Some(n.children.iter().map(|c| c.x as i32).collect());
+        }
+        n.children.iter().find_map(cols)
+    }
+    let mut seen: Vec<Vec<i32>> = (1..=text.len())
+        .filter_map(|n| cols(&reply(&split(&text[..n], false), false, &Rough, 760.)))
+        .collect();
+    assert!(seen.len() > 20);
+    seen.dedup();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+}
+
+/// Bars that come while the scale changes under them.
+#[test]
+fn bars_never_leave_their_axis() {
+    let text =
+        "```ui\nroot = Bar(\"t\", [\"a\", \"b\", \"c\", \"d\", \"e\"], [3, 8, 40, 90, 700])\n```";
+    let mut m = Motion::default();
+    for n in 1..=text.len() {
+        m.aim(&reply(&split(&text[..n], false), false, &Rough, 760.));
+        m.step(1. / 60.);
+        let feet: Vec<f32> = m
+            .frame()
+            .iter()
+            .filter(|d| matches!(d.kind, Kind::Rect { stroke: None, .. }) && d.alpha > 0.01)
+            .map(|d| d.y + d.h)
+            .collect();
+        for f in &feet {
+            assert!((f - feet[0]).abs() < 0.05, "at {n}: {feet:?}");
+        }
+    }
+    assert!(
+        m.frame()
+            .iter()
+            .filter(|d| matches!(d.kind, Kind::Rect { stroke: None, .. }))
+            .count()
+            >= 5
+    );
 }
