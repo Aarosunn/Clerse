@@ -12,8 +12,8 @@
   - `core-architecture.md`, `roadmap-ideas.md` -> owner's local drafts (untracked)
 - `feature-map.html` -> one-page map of every feature by state (prototype, app, planned); open in a browser
 - `artifact/` -> the published HTML prototype "Clerse Artifact" (every screen, the deck, the benchmark data); the design
-  source the app is ported from. Its files load each other by relative path. `before.html`, `before-menu.css` and
-  `before-menu.js` are a frozen snapshot: never edit
+  source the app is ported from. Files load each other by relative path. Layout: `CLAUDE.md`. `versions/before/` is a
+  frozen snapshot: never edit
 - `media/` -> images and gifs used by the root `README.md`
 
 Outside `docs/`: `crates/` (the code), `crates/vendor/gpui` (patched gpui), `dev/packaging/` (Arch package), `dev/scripts/`
