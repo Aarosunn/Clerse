@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The real tier's `claude`. A run's wrapper (written by crates/clerse-daemon/tests/real/run.rs or
+# The capped `claude` of the real tier. A run's wrapper (written by crates/clerse-daemon/tests/real/run.rs or
 # dev/scripts/lib/realrun.py) is one line that runs this with bash; the daemon spawns it, and this then
 # - claims process number n (1..max) by creating <run-dir>/claude-<n>.ndjson (noclobber, O_EXCL), so
 #   parallel spawns never share a number and a run can never start more than <max> processes;
