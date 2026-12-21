@@ -2819,7 +2819,7 @@
   /* ---- the left side panel: this chat's collection (Views: diffs, files, output, notes) with each one's state. A click opens it as a floating View.
      The left radial's Views button and the key a toggle it. Tidy (or key g) tiles the open Views beside the chat. ---- */
   const lib = document.createElement("div"); lib.className = "vlib"; lib.hidden = true; lib.setAttribute("role", "region"); lib.setAttribute("aria-label", "Views");
-  lib.innerHTML = '<div class="cside-head"><span class="cside-tag">Views</span><button class="cside-x" type="button" aria-label="Close the list">&times;</button></div><div class="cside-note"></div><div class="vl-list"></div>';
+  lib.innerHTML = '<div class="cside-head"><span class="cside-tag">Views</span><button class="cside-x" type="button" aria-label="Close the list">&times;</button></div><div class="cside-note"></div><button type="button" class="ag-all" hidden>Open all in one window</button><div class="vl-list"></div>';
   cam.appendChild(lib); adopt(lib);
   let libSig = "", lMode = "views";   /* lMode: the panel lists the window's Views or its agents */
   const libOn = (o, m) => !lib.hidden && !lib.classList.contains("closing") && lMode === m && pAt === (o === C ? null : o);
@@ -2838,7 +2838,7 @@
   const lRing = () => pBr() ? pAt.rings?.[0] : radials.l;
   const openLib = (o = C, m = "views", still) => {   /* still: something else is moving the camera */
     const t = o === C ? null : o; if (!t) unfoldFirst(); closeSide(); closePanel(true); lRing()?.hold(false); if (m === "agents") agKeep();
-    pAt = t; lMode = m; lib.dataset.m = m; lib.querySelector(".cside-tag").textContent = m === "agents" ? "Agents" : "Views"; lib.setAttribute("aria-label", m === "agents" ? "Agents" : "Views"); lib.querySelector(".cside-note").textContent = ""; lib.querySelector(".vl-list").replaceChildren();
+    pAt = t; lMode = m; lib.dataset.m = m; lib.querySelector(".cside-tag").textContent = m === "agents" ? "Agents" : "Views"; lib.setAttribute("aria-label", m === "agents" ? "Agents" : "Views"); lib.querySelector(".cside-note").textContent = ""; lib.querySelector(".ag-all").hidden = true; lib.querySelector(".vl-list").replaceChildren();
     libFill(true); lib.classList.remove("closing"); lib.hidden = false; libPos(); if (!still) panSide(lib); lRing()?.hold(false); lRing()?.hide(); lRing()?.sync(); pFollow(); posRings(); agChips();
     say(m === "agents" ? "agents: click one to open it in its own window \u00b7 to tell one something, ask the chat that started it \u00b7 Esc closes" : t ? `Views: ${t.name()}'s collection (Views opened from its replies)` : "Views: this chat's collection; a click opens one as a floating View. Tidy tiles them beside the chat"); };
   const closeLib = now => { if (lib.hidden) return; const rg = lRing(), end = () => { lib.hidden = true; lib.classList.remove("closing"); rg?.sync(); posRings(); }; rg?.hold(false);
@@ -5450,6 +5450,7 @@
   const agFill = () => {   /* the left list: what needs you first, then the running ones, then the done */
     const P = agPane(pBr() || C), box = lib.querySelector(".vl-list"), L = [...P.ags.list].sort((a, b) => AG_RANK[a.s] - AG_RANK[b.s]), run = L.filter(a => a.s !== "done").length;
     agHtml(lib.querySelector(".cside-note"), L.length ? `${run ? run + " running" : "All finished"} \u00b7 ${Math.max(...L.map(agMins))}m` : "");
+    lib.querySelector(".ag-all").hidden = L.length < 2 || L.every(a => a.w.g.on && a.w.g.tabs.includes(a.w));   /* nothing left to open: no button */
     if (!L.length) { if (!box.querySelector(".hl-none")) box.innerHTML = `<p class="hl-none">No agents ${P.br ? "in this branch" : "in this chat"} yet.</p>`; return; }
     if (box.querySelectorAll(".ag-r").length !== L.length) box.replaceChildren(...L.map(() => { const b = document.createElement("button"); b.type = "button"; b.innerHTML = "<b></b><span></span><small></small>"; b.addEventListener("click", () => agOpen(b._P, b._a)); return b; }));
     L.forEach((a, i) => { const b = box.children[i], on = a.w.g.on && a.w.g.tabs.includes(a.w), c = `ag-r ${a.s}${on ? " on" : ""}`; b._a = a; b._P = P; if (b.className !== c) b.className = c; b.setAttribute("aria-pressed", String(on));
@@ -5520,6 +5521,10 @@
     const was = g.on; if (was && g.cur === w) { selWin(w); intoView(w.el); flashEl(w.el); say(`${a.name} is shown already`); return; }
     if (!was) { agKeep(); g.seq = ++agSeq; } agTabs(g, { tabs: g.tabs.includes(w) ? g.tabs : [...g.tabs, w], cur: w, on: true }); selWin(w); if (was) intoView(w.el); else if (!C.sect) C.tileSection();
     say(`${a.name}: what it does, as it does it. To tell it something, ask ${P.br ? "its branch" : "the main chat"}; the x on its tab closes it`); };
+  const agOpenAll = P => {   /* every agent of the list gets a tab in the chat's agents window; the one shown stays, else the first of the list (what needs you) */
+    const L = [...P.ags.list].sort((a, b) => AG_RANK[a.s] - AG_RANK[b.s]); if (!L.length) return; const g = L[0].w.g; if (!g.on || box.before) agOpen(P, g.on ? g.cur.a : L[0]);
+    agTabs(g, { tabs: [...g.tabs, ...L.map(a => a.w).filter(w => !g.tabs.includes(w))] }); selWin(g.cur); agDraw(P); say(`${L.length} agents in one window, a tab each`); };
+  lib.querySelector(".ag-all").addEventListener("click", () => agOpenAll(agPane(pBr() || C)));
   every(() => panes().forEach(P => { const L = P.ags.list.filter(a => a.s !== "done"); if (!L.length) return; L.forEach(a => a.tk++); agDraw(P); }), 1000);
   C.agQuiet = back => {   /* full screen on or off: the list closes; before it goes on, the view it moved is put back first, so leaving full screen returns to that one */
     if (lib.hidden || lMode !== "agents") return; lMode = "views"; closeLib(true); const c = agCam; if (agG.some(g => g.on)) return; agCam = null; if (back && c) { zoom = c.z; panX = c.x; panY = c.y; applyCam(); } };
@@ -6144,6 +6149,8 @@
   .play .vlib[data-m="agents"] { gap: 10px; padding: 14px 16px; }
   .play .vlib .cside-note { font-family: var(--ui); } .play .vlib .cside-note:empty { display: none; }
   .play .vlib.inside { border-right: 2px solid var(--hairline); border-radius: 18px; } .play .vlib.inside::before, .play .vlib.inside::after { display: none; }   /* full screen: over the chat's left side, like the btw panel */
+  .play .ag-all { all: unset; box-sizing: border-box; flex: none; align-self: flex-start; padding: 4px 9px; border: 1px solid #45413E; border-radius: 7px; font: 13px var(--ui); color: var(--text); cursor: pointer; } .play .ag-all[hidden] { display: none; }
+  .play .ag-all:hover { background: #2B2A29; } .play .ag-all:focus-visible { outline: 2px solid #5C5652; }
   .play .ag-r { all: unset; box-sizing: border-box; flex: none; display: flex; flex-direction: column; gap: 2px; padding: 7px 8px; border-radius: 8px; cursor: pointer; }
   .play .ag-r:hover { background: #2B2A29; } .play .ag-r.on { background: #1C1A19; } .play .ag-r:focus-visible { outline: 2px solid #5C5652; }
   .play .ag-r b { display: flex; align-items: center; gap: 7px; font: 600 13.5px var(--ui); color: var(--text); }
