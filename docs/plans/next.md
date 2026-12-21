@@ -46,6 +46,23 @@ Open items:
   Not tried: building `tree-sitter-bash` in this workspace. Skipped on purpose: shfmt (Go), bashlex (Python), ShellCheck
   (spawned Haskell binary), Oils.
 
+## Directory layout (proposed 2026-12-21, owner has not confirmed)
+Repos stay clean; Clerse keeps its files under `~/.clerse/` (`clerse.db`, `CLAUDE.md`, `settings.json`,
+`projects/<proj>/{CLAUDE.md,settings.json,notes/}`, `meta/CLAUDE.md`; `CLERSE_DATA_DIR` already moves the DB). `claude` runs
+with the repo as cwd (layout B) and gets `--append-system-prompt-file` and `--settings` on every spawn. Tested with real
+Haiku runs (ledger rows `dirtest*`; scripts not kept). Cwd = Clerse folder plus `--add-dir <repo>` (layout A) is worse: plain
+`git status` fails, no git context, nested `CLAUDE.md`, repo hooks and deny rules lost. A symlinked cwd resolves to the real path.
+- B traps: Claude edits or creates the repo's `CLAUDE.md` (add a rule line and a `--settings` deny); always-allow can write
+  `repo/.claude/settings.local.json` (answer with destination `session`); rule edits skip old chats (snapshot,
+  `--system-prompt-snapshot off` changes the cache prefix); no Clerse skills (`--add-dir <rules folder>` works); auto-memory is
+  keyed to the repo path.
+- Any layout: Auto mode sends no requests to the bridge and wrote outside the working dirs (bears on ADR 0023's Auto
+  default); the repo's `permissions.allow` is dropped until the workspace is trusted (trusted case untested).
+- Agents: `meta` is a normal chat with its own prompt, cwd `~/.clerse/meta/`, acting only through core actions (decided
+  2026-12-07); `clersedev` is a normal project on the Clerse source repo. Developing Clerse in Clerse needs a stable
+  installed copy outside the repo; old daemon survives a rebuild (v0.2.0 d).
+- Untested: `claudeMdExcludes` to ignore a repo's `CLAUDE.md`; a trusted workspace.
+
 ## Known gaps in the app
 - A written deny reason is shown live ("denied with a reply", `you: "text"`) but not stored with the tool call, so after
   a restart it reads "denied" (`crates/clerse-ui/src/derive/items.rs` `rejection_stat`, reasons held in memory in
