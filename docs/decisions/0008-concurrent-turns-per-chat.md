@@ -1,5 +1,5 @@
 # ADR 0008 — One turn per chat, several chats at once (amends ADR 0001 #5)
-Date: 2026-11-30 · Status: accepted for `v0.1` (owner reviews the branch) · Plan: `docs/archive/plans/backend-run5-ports.md` item 3
+Date: 2026-11-30 · Status: accepted for `v0.1` (owner reviews the branch) · Plan: `backend-run5-ports.md` item 3, in git history before 2026-12-20 (tag `pre-cleanup-2026-12-20`, `docs/archive/plans/`)
 
 ADR 0001 #5 said: one turn at a time across the whole daemon (`App.busy`). That blocks the multi-chat design.
 No other SPEC §4 decision changes.

@@ -1,5 +1,5 @@
 # ADR 0007 — Side questions ("btw") run without the permission bridge
-Date: 2026-11-30 · Status: proposed, needs owner sign-off (it relaxes SPEC §4.4) · Plan: `docs/archive/plans/backend-attach-btw.md` section 3
+Date: 2026-11-30 · Status: proposed, needs owner sign-off (it relaxes SPEC §4.4) · Plan: `backend-attach-btw.md` section 3, in git history before 2026-12-20 (tag `pre-cleanup-2026-12-20`, `docs/archive/plans/`)
 
 Relaxes ADR 0001 #5 ("one `claude` process at a time") and SPEC §4.4 ("every tool approval goes through the
 permission bridge") for one narrow case. No other SPEC §4 decision changes.

@@ -20,7 +20,6 @@
   source the app is ported from. Its files load each other by relative path. `before.html`, `before-menu.css` and
   `before-menu.js` are a frozen snapshot: never edit
 - `media/` -> images and gifs used by the root `README.md`
-- `archive/` -> replaced specs and old logs, kept for the reasoning other docs point at
 
 Outside `docs/`: `crates/` (the code), `crates/vendor/gpui` (patched gpui), `dev/packaging/` (Arch package), `dev/scripts/`
 (test and measuring scripts) and `dev/fixtures/` (recorded `claude` output and socket tapes the tests replay), and

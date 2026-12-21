@@ -1,6 +1,6 @@
 # Clerse v0.1.0 spec (written by the side chat 2026-11-30, owner-reviewed decisions)
 
-The final rule for every v0.1.0 feature. Build from THIS file, not from the review log in `docs/archive/V0.md` (that log has
+The final rule for every v0.1.0 feature. Build from THIS file, not from the old v0 review log (deleted 2026-12-20; that log had
 corrections layered on top of each other; where they disagree, this file wins). If something here is unclear, take the
 reversible default, log it in `docs/status/HUMAN.md`, and continue.
 
@@ -22,7 +22,7 @@ Status per item: [v19] = already in the preview; [P1] = add in phase 1 (preview)
 - Branch line that tracks a scrolled-away message (Branching review, v0.3.0).
 - Chat-to-chat messages, image-usage cutting, OpenCode Go models (POST-V0 ideas).
 - Files view and Columns view in the Hub.
-- Settings UI beyond what exists. "Deferred from v0" list in `docs/archive/V0.md` (fallback tool row, long output, plan approval
+- Settings UI beyond what exists. "Deferred from v0" list (fallback tool row, long output, plan approval
   card, plan auto-update) waits for real use.
 
 ## 2026-12-07 tour decisions (win over older text)
@@ -32,7 +32,8 @@ Status per item: [v19] = already in the preview; [P1] = add in phase 1 (preview)
   M running", one bar segment per step). Click opens one tab per agent: status, task, tool-call count, the agent's
   model and effort, its steps and last 3 tool calls. Esc closes. No message box: to tell an agent something, the user
   asks the main chat, which relays with SendMessage (delivered at the agent's next tool call; a finished agent cannot
-  get it, docs/archive/plans/subagent-messaging.md). Backend to verify with a real capture: the stream carries each subagent's
+  get it: the driver always passes `--fork-session`, and `--resume <agent id> --fork-session` fails with "No transcript
+  found for agent ID", recorded on claude 2.1.332). Backend to verify with a real capture: the stream carries each subagent's
   tool calls (parent_tool_use_id), its model and effort, and its TaskCreate/TaskUpdate steps. No steps -> show the
   tool-call count, no bar. In full screen the tabs drop down over the chat.
 - **Chat description: only the user writes it.** Claude writes it only when asked: "Let Claude write it", a chat

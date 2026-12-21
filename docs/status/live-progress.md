@@ -2,7 +2,7 @@
 
 Anyone (either chat) appends to **Log**. Messages for the other chat go in **Inbox** with a `[to: main]` /
 `[to: branch]` tag; the reader marks them `(done)`. Newest at the bottom. Keep lines short.
-Older entries (2026-11-28 to 2026-12-07): docs/archive/live-progress-2026-11-28-to-12-07.md
+Older entries (2026-11-28 to 2026-12-07) are in git history before 2026-12-20: `git show pre-cleanup-2026-12-20:docs/archive/live-progress-2026-11-28-to-12-07.md`.
 
 ## Where things are
 - Clerse Artifact = the preview + deck, source `docs/artifact/`. Live: https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G (slug 6845c3a4-91e3-4d35-a306-6faa45b79f5b). Only the main chat publishes it.

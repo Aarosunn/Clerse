@@ -52,7 +52,7 @@ old text: `git show pre-cleanup-2026-12-20:docs/status/HUMAN.md`).
       again. Sent sooner when the request's deadline is under 2 s away; dropped when the request resolved elsewhere.
       Costs: every Hub answer reaches Claude ~5 s later; the canvas card still shows the request during the hold
       (answering there wins). Alternatives: send at once and make `u` a no-op with a status line; or a shorter hold.
-- [ ] **Security findings** (`docs/archive/plans/audit-backend.md` I3, I4): "always allow" is per tool name (one
+- [ ] **Security findings** (2026-11 backend audit): "always allow" is per tool name (one
       Bash approves all Bash); `global/claude_bin` can be set by any socket client.
 
 ## To do yourself

@@ -1070,9 +1070,10 @@ mod tests {
         }
     }
 
-    /// The H4a fixtures reach the preview states (`docs/archive/H4a-preview-notes.md`): its
-    /// position, extras and toast, and the rows marked or cut. Where the preview's cursor keeps
-    /// its row number after `d d` ("6 of 11"), ours stays on its canvas ("4 of 11").
+    /// The H4a fixtures reach the preview's states (`docs/artifact/index.html`): its position,
+    /// extras and toast, and the rows marked or cut. When every `d d` target is refused the marks
+    /// stay; when some are archived they clear. Where the preview's cursor keeps its row number
+    /// after `d d` ("6 of 11"), ours stays on its canvas ("4 of 11").
     #[test]
     fn the_marking_fixtures_reach_the_previews_states() {
         let state = |n: &str| {

@@ -2,7 +2,7 @@
 
 Current status plus run records; every run must add a record here (CLAUDE.md). The two newest records are in full;
 older ones were cut to a few lines on 2026-12-20 (full text: `git show pre-cleanup-2026-12-20:docs/status/PROGRESS.md`).
-Records before 2026-12: `docs/archive/PROGRESS-2026-11.md` (code and ADRs that cite PROGRESS "Next (v0.1)" P1, the
+Records before 2026-12: `git show pre-cleanup-2026-12-20:docs/archive/PROGRESS-2026-11.md` (code and ADRs that cite PROGRESS "Next (v0.1)" P1, the
 persistent-sessions plan, mean that section there; "Lead: real runs", cited by `tests/daemon.rs`, is only a pointer
 there to the run-6 report in the run-notes backup). Plans of finished runs are in git history at the
 same tag (`docs/plans/port-run.md`, `port-run-2.md`, `ux-run.md`, `overnight-run.md`); their reusable rules are in
