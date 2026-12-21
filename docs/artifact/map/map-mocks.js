@@ -778,6 +778,171 @@
     return H;
   };
 
+  /* ---------- 7. search: the Hub's own search bar also finds messages; a result opens its chat at that message ---------- */
+  /* [canvas, collection (null: archived), [chat, when, [you, Claude, you, Claude, ...]] ...], newest first as in the Hub */
+  const CHATS = [
+    ["clerse", "Clerse",
+      ["Permission timeouts", "4 min ago", ["Permission requests hang forever if I walk away. Can we make them time out and deny after a while?",
+        "Yes. A pending request is a oneshot channel in a map keyed by request id, so a timer around the wait can deny it and clean up the entry.",
+        "Make the timeout a setting, and clamp bad values instead of rejecting them.",
+        "Two changes: a timeout field in PermissionSettings, clamped to a sane range, and the daemon denies the request when the timer fires.",
+        "What happens when my answer comes too late?",
+        "It is ignored. The entry is gone from the map by then, so the daemon logs the late answer and nothing runs.",
+        "Good. Show the time that is left on the card.",
+        "The card counts down now. It reads the deadline from the request, so two windows always show the same number."]],
+      ["Socket reconnect", "yesterday", ["The window stays empty after I restart the daemon.",
+        "The client never notices that the socket closed. It has to connect again and ask for the whole canvas.",
+        "How often should it try?",
+        "Right away, then with a growing pause up to two seconds. A short connect timeout keeps one bad try from blocking the next.",
+        "Do I lose what I was typing?",
+        "No. The draft lives in the window, and only the messages are loaded again."]]],
+    ["quickshell-bar", "Desktop",
+      ["Wifi widget", "12 min ago", ["The bar freezes for a few seconds when the wifi is gone.",
+        "The widget waits for nmcli, and that call has no timeout. I'll run it in the background and give up after one second.",
+        "What does it show in the meantime?",
+        "The last known network, dimmed. When the call fails it says offline.",
+        "Can a click open the list of networks?",
+        "Yes. The popup scans only while it is open, so the bar costs nothing the rest of the time."]],
+      ["Battery colors", "2 days ago", ["Make the battery red below 15 percent.",
+        "Done. It fades from the normal color to red, and it blinks once when it crosses the line.",
+        "No blinking please.",
+        "Removed. The color alone says it now."]]],
+    ["nvim-config", "Desktop",
+      ["Format on save", "1 h ago", ["Saving a big Rust file sometimes does nothing for a second, then the format is skipped.",
+        "The formatter hits its timeout of 500 ms. For Rust I'd raise it to two seconds and keep the rest as it is.",
+        "Can it format after the save instead?",
+        "Yes. The file is written at once and formatted in the background, then written again if something changed.",
+        "Do that for Rust only.",
+        "Done. All other files are still formatted before the save."]]],
+    ["dotfiles", "Desktop",
+      ["Lock the screen when idle", "3 h ago", ["Lock after five minutes, but not while a video plays.",
+        "The idle daemon has a timeout for each step: dim at four minutes, lock at five, screen off at six. A playing video holds all three.",
+        "And on battery?",
+        "Then each step comes at half the time. A small script swaps the config when the charger is pulled."]],
+      ["Same colors everywhere", "Nov 28", ["The terminal and the bar have different colors.",
+        "They come from two files. I'll keep one palette and write both files from it.",
+        "Does the lock screen use it too?",
+        "Now it does. One command rebuilds all three."]]],
+    ["qt-rust-bridge", "Learning",
+      ["Signals across threads", "yesterday", ["The app crashes when a Rust thread emits a Qt signal.",
+        "The signal must be queued to the thread that owns the object. A direct call from another thread is what crashes.",
+        "How do I test that?",
+        "Start a thread, emit the signal and wait for it in the event loop. Give the wait a timeout, or a lost signal hangs the test."]]],
+    ["gitoxide-worktrees", "Learning",
+      ["List all worktrees", "Nov 24", ["How do I list the worktrees of a repository?",
+        "Each one has a folder in .git/worktrees with a file that points to its path. The library reads them for you.",
+        "What if the folder was deleted by hand?",
+        "Then the entry is stale. Prune removes it, and nothing else is touched."]]],
+    ["advent-of-code", null,
+      ["Day 17 is too slow", "Oct 3", ["My search runs for a minute on the real input.",
+        "It visits the same state again and again. Remember the ones you have seen, with position and direction as the key.",
+        "Now it takes 80 ms!",
+        "That is the whole trick: fewer states, not faster code."]]],
+  ];
+  const escaped = t => t.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const wordsOf = q => q.toLowerCase().split(/\s+/).filter(Boolean);
+  const spots = (text, words) => {   /* where the words stand in the text, as [from, to] without overlaps; null: one of them is missing */
+    const low = text.toLowerCase(), all = [];
+    for (const w of words) { let i = low.indexOf(w); if (i < 0) return null; for (; i >= 0; i = low.indexOf(w, i + w.length)) all.push([i, i + w.length]); }
+    return all.sort((a, b) => a[0] - b[0]).reduce((out, s) => { const l = out[out.length - 1]; if (l && s[0] <= l[1]) l[1] = Math.max(l[1], s[1]); else out.push([...s]); return out; }, []);
+  };
+  const snippet = (text, at) => {   /* one line: it starts a few words before the first find, which are marked */
+    let from = at[0][0] > 34 ? text.indexOf(" ", at[0][0] - 28) + 1 : 0, html = from ? "\u2026 " : "";
+    for (const [a, b] of at) { html += escaped(text.slice(from, a)) + `<mark>${escaped(text.slice(a, b))}</mark>`; from = b; }
+    return html + escaped(text.slice(from));
+  };
+
+  const search = (win, K) => {
+    const doc = win.document, M = win.ClerseMenu, C = K.C, ws = doc.querySelector(".pcrumb .ws"), wsName = ws.textContent, opens = M.onOpenThread;
+    const off = new win.AbortController(), on = { signal: off.signal, capture: true };
+    let root = null, query = "", at = 0, back = null, turn = 0, shut = false, hits = [];
+    const field = () => root && root.querySelector(".mk-q"), rows = () => [...root.querySelectorAll(".cm-main .cm-tr")];
+
+    /* the chat on the canvas becomes this one; i: the message to stand at */
+    const show = async (canvas, chat, i, words) => {
+      const mine = ++turn, [title, when, list] = chat;
+      await K.lkScene(false, 1); if (mine !== turn || off.signal.aborted) return;
+      K.dMsgs.querySelectorAll(":scope > :is(.bubble, .prose)").forEach(e => e.remove());
+      const els = list.map((text, n) => { const el = doc.createElement(n % 2 ? "p" : "div"); el.className = n % 2 ? "prose" : "bubble"; el.textContent = text; if (n % 2 === 0) el.dataset.text = text; K.dMsgs.insertBefore(el, K.dBox); return el; });
+      C.setMeta(title, ""); C.status.textContent = when; ws.textContent = canvas;
+      C.tidy(true); fit(win.__demo, C.bbox());
+      const el = els[i]; if (!el) return;
+      const box = K.dMsgs.getBoundingClientRect(), zoom = box.height / K.dMsgs.offsetHeight || 1;
+      K.dMsgs.scrollTop += (el.getBoundingClientRect().top - box.top) / zoom - K.dMsgs.clientHeight * .3;
+      el.dataset.found = ""; setTimeout(() => { delete el.dataset.found; }, 2600);
+      if (win.CSS.highlights) win.CSS.highlights.set("mk-found", new win.Highlight(...(spots(list[i], words) || []).map(([a, b]) => { const r = doc.createRange(); r.setStart(el.firstChild, a); r.setEnd(el.firstChild, b); return r; })));
+    };
+    const open = async hit => { back = { query, at }; const words = wordsOf(query); await show(hit.canvas, hit.chat, hit.i, words); if (!off.signal.aborted) M.close(); };
+    /* a canvas opened by its name shows its newest chat; the others do what the page does */
+    M.onOpenThread = name => { const c = CHATS.find(x => x[0] === name); if (c) show(name, c[2], -1, []); else if (opens) opens(name); };
+
+    const paint = () => {
+      const list = rows(); at = Math.max(0, Math.min(at, list.length - 1));
+      list.forEach((r, i) => r.classList.toggle("cur", i === at));
+      root.querySelector(".cm-status .l span").textContent = `${list.length ? at + 1 : 0} of ${list.length}`;
+      const r = list[at], inner = root.querySelector(".cm-inner"); if (!r) return;
+      const a = r.getBoundingClientRect(), b = inner.getBoundingClientRect();
+      if (at === 0) inner.scrollTop = 0; else if (a.bottom > b.bottom) inner.scrollTop += a.bottom - b.bottom + 12; else if (a.top < b.top + 40) inner.scrollTop -= b.top + 40 - a.top;
+    };
+    /* the page draws the whole Hub again at each change: this adds the messages to what it drew */
+    const dress = () => {
+      const span = root.querySelector(".cm-search > span"); if (!span) return;   /* Waiting or Settings alone */
+      const where = root.querySelector(".cm-navs .cm-nav.cur")?.dataset.id || "recent", input = span.querySelector(".cm-sinput");
+      if (!input) { if (where === "recent") span.textContent = "Search all chats"; query = ""; return; }
+      /* A text area in the field's place: the page keeps the arrow keys and Enter of an input for itself. The class wt is what makes it let go. */
+      const q = make(doc, "textarea", "cm-sinput wt mk-q"); q.rows = 1; q.spellcheck = false; q.placeholder = "Search"; q.setAttribute("aria-label", "Search messages"); q.value = input.value;
+      const caret = input.selectionStart; input.replaceWith(q);
+      if (!root.querySelector(".cm-scrim, .cm-keys-wrap, .cm-fdlg-wrap")) { q.focus({ preventScroll: true }); q.setSelectionRange(caret, caret); }
+      if (q.value !== query) { query = q.value; at = 0; }
+      root.querySelectorAll(".cm-main .cm-agx").forEach(e => e.remove());
+      const words = wordsOf(query), inner = root.querySelector(".cm-inner"); hits = [];
+      if (words.length) {
+        const names = rows().length, head = inner.querySelector(".cm-tbl-head");
+        inner.querySelector(".cm-th").remove(); inner.querySelector(".cm-empty")?.remove();
+        if (names) head.querySelector("span").textContent = "Canvases"; else head.remove();
+        if (where === "recent") inner.querySelector(".cm-title").textContent = root.querySelector(".cm-status .l b").textContent = "All chats";
+        const groups = CHATS.filter(c => where === "recent" || (where === "archive" ? !c[1] : where === "c:" + c[1])).map(([canvas, coll, ...chats]) => {
+          const found = chats.flatMap(chat => chat[2].flatMap((text, i) => { const s = spots(text, words); return s ? [{ canvas, chat, i, text, s }] : []; }));
+          if (!found.length) return "";
+          return `<div class="cm-gh"><b>${canvas}</b><i>${found.length}</i>${coll ? "" : "<span>archived</span>"}</div>` + found.map(h => `<div class="cm-tr" data-mk-hit="${hits.push(h) - 1}"><div class="mk-who">${h.i % 2 ? "Claude" : "You"}</div><div class="mk-said"><span>${snippet(h.text, h.s)}</span></div><div class="mk-chat"><span>${h.chat[0]}</span></div><div class="mo">${h.chat[1]}</div></div>`).join("");
+        }).join("");
+        inner.append(make(doc, "div", "mk-found", `<div class="cm-tbl-head"><div class="cm-head"><span>Messages</span><span class="n">${hits.length}</span></div></div>`
+          + (groups || '<div class="cm-empty"><div class="m">No messages match</div><div class="s">This mockup has a few sample chats. Try \u201ctimeout\u201d or \u201ccolor\u201d.</div></div>')));
+      }
+      paint();
+    };
+    const type = text => { const f = root.querySelector(".cm-sinput"); f.value = text; f.dispatchEvent(new win.Event("input", { bubbles: true })); };
+    const drawn = new win.MutationObserver(dress), shown = new win.MutationObserver(list => {
+      const r = list.flatMap(m => [...m.addedNodes]).find(n => n.classList?.contains("cm-root")); if (!r) return;
+      root = r; drawn.disconnect(); drawn.observe(root, { childList: true }); dress();
+      if (!back || !root.querySelector(".cm-search")) return;
+      const b = back; back = null; root.querySelector(".cm-search").click(); type(b.query);   /* back from a result: the search stands as it was */
+      drawn.takeRecords(); dress(); at = b.at; paint();
+    });
+    shown.observe(doc.body, { childList: true });
+
+    const enter = () => {
+      const r = rows()[at]; if (!r) return;
+      if (r.dataset.mkHit) { open(hits[+r.dataset.mkHit]); return; }
+      shut = false; const i = at; r.click(); if (!shut) rows()[i]?.click();   /* the page's own row: the first click selects it, the next one opens it */
+    };
+    const leave = () => { for (let i = 0; i < 3 && root.querySelector(".cm-sinput"); i++) { doc.activeElement.blur(); doc.body.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); } };
+    const move = d => { at += d; paint(); };
+    win.addEventListener("clersemenu:close", () => { shut = true; }, on);
+    win.addEventListener("keydown", ev => {
+      if (!ev.target.classList?.contains("mk-q")) return;
+      ev.stopImmediatePropagation(); if (ev.isComposing || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      const f = { ArrowDown: () => move(1), ArrowUp: () => move(-1), Enter: enter, Escape: leave }[ev.key]; if (f) { ev.preventDefault(); f(); }
+    }, on);
+    win.addEventListener("mousedown", ev => { if (field() && ev.target.closest(".cm-main")) ev.preventDefault(); }, on);   /* the field keeps the keys */
+    win.addEventListener("click", ev => {
+      const r = field() && ev.target.closest?.(".cm-main .cm-tr"); if (!r) return;
+      at = rows().indexOf(r); if (r.dataset.mkHit) { paint(); open(hits[+r.dataset.mkHit]); }
+    }, on);
+    undo.push(() => { off.abort(); shown.disconnect(); drawn.disconnect(); M.onOpenThread = opens; M.close(); ws.textContent = wsName; win.CSS.highlights?.delete("mk-found"); });
+    return { type, bar: () => root.querySelector(".cm-search"), hits: () => [...root.querySelectorAll("[data-mk-hit]")], move };
+  };
+
   /* ---------- the scenes ---------- */
   const scenes = {
     "cv-terminal": { title: "A terminal beside the chat", async play(x) {
@@ -863,6 +1028,16 @@
       await x.click(C.el.querySelector("#demo-send"), 0);
       await x.until(() => H.key("r"), 20000); await x.wait(500);
       await x.point(H.key("r")); await x.wait(300);   /* the answer is the visitor's */
+    } },
+    "hub-search": { title: "Find a message in any chat", async play(x) {
+      const K = await x.chat(), H = search(x.win, K), hub = x.doc.querySelector("#rl-home");
+      await x.click(hub, 700);
+      await x.click(H.bar(), 350);
+      for (let i = 1; i <= 7; i++) { H.type("timeout".slice(0, i)); await x.wait(110); }
+      await x.wait(1000);
+      await x.click(H.hits().find(r => /Wifi widget/.test(r.textContent)), 0);
+      await x.until(() => !x.doc.querySelector(".cm-root")); await x.wait(2300);
+      await x.click(hub, 900);   /* back: the results are still there, for the visitor */
     } },
     "ag-flows": { title: "Run a recipe", async play(x) {
       const K = await x.chat({ w: 1028, h: 360 }), W = workflow(x.win, K);

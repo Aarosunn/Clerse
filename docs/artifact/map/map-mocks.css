@@ -128,6 +128,24 @@
 .play .mk-vote .mk-ag { align-self: center; margin: 0; color: #aca69f; }
 .play .mk-judge :is(.tperm-keys, .tperm-reply)[hidden] { display: none; }
 
+/* ---------- search in the Hub ---------- */
+.cm-root .mk-q { display: block; height: 20px; font: 400 14px/20px Geist, sans-serif; white-space: pre; overflow: hidden; resize: none; }
+.cm-root .mk-q::placeholder { color: var(--hint); }
+.cm-root .mk-found .cm-gh b { color: var(--text); font: 500 13.8px Geist, sans-serif; }
+.cm-root .mk-found .cm-gh span { margin-left: 4px; }
+.cm-root .mk-found .cm-empty { padding-top: 40px; }
+.cm-root .cm-tr > .mk-who { width: 46px; color: var(--hint); font-size: 12.5px; }
+.cm-root .cm-tr > .mk-said { flex: 1; }
+.cm-root .cm-tr > .mk-chat { width: 172px; padding-top: 1px; color: var(--hint); font-size: 13px; }
+.cm-root .mk-found .cm-tr > .mo { width: 82px; }
+.cm-root :is(.mk-said, .mk-chat) > span { overflow: hidden; text-overflow: ellipsis; }
+.cm-root .mk-said mark { margin: 0 -1px; padding: 0 1px; border-radius: 3px; background: rgba(224, 160, 140, .2); color: #f3d3c8; }
+.cm-root .cm-tr.cur .mk-said mark { background: rgba(0, 0, 0, .28); color: #fff; }
+::highlight(mk-found) { background-color: #6d3b30; color: #fff; }
+.play .cwin [data-found] { border-radius: 10px; animation: mkFound 2.6s ease-out; }
+.play .cwin .bubble[data-found] { border-radius: 18px; }
+@keyframes mkFound { 0%, 55% { background: #3a302c; box-shadow: 0 0 0 6px #3a302c; } }
+
 /* ---------- workflow ---------- */
 .play .mk-run { position: absolute; z-index: 1; padding: 12px 14px 14px; animation: tdFade .3s ease-out; font-family: var(--ui); }
 .play .mk-edge { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
