@@ -15,6 +15,11 @@ C7 (a btw's tick on the chat's task list) stays too, owner 2026-12-05; what the 
 changes is open in `docs/status/UNSETTLED.md`. A cut goes out of code, protocol and
 `PROTOCOL.md` together with one ADR, after a tag.
 
+Decided, not built (owner, 2026-12-21): when `claude` is not on `PATH` (app-menu launch), the daemon checks a few fixed
+folders (`~/.local/bin` first) for a `claude` file and spawns that path; if none, the chat says how to install Claude. A
+file-exists check only; `crates/clerse-daemon/src/main.rs:15`, `CLERSE_CLAUDE_BIN` and `global/claude_bin` still win.
+Test: with `PATH` lacking `claude`, a fake `claude` in the folder is found; none found gives the install message.
+
 Open items:
 - Driver seam: no `Driver` trait exists; `drivers/claude/` is the only driver. Add the trait now, or with the second
   agent (smaller diff now)? Spec §9 says with the second driver.
