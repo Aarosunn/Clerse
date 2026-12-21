@@ -2704,7 +2704,7 @@
     if (reduced) { end(); return; }
     Promise.all([...b.msgs.children].filter(e => e !== P.dBox && e !== P.mact).map(e => e.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-10px)" }], { duration: 260, easing: "cubic-bezier(.4,0,.2,1)", fill: "forwards" }).finished)).then(end); };
   const foldB = b => {   /* fold to the tab on a thin strip, like a chat; posBranches each frame keeps the lines on it while the height glides */
-    if (C.sect && !b.at && !b.loose) { dockStep(b); return; }   /* in a section a branch goes behind its message's counter instead */
+    if (C.sect && !b.at) { dockStep(b); return; }   /* in a section a branch goes behind its message's counter instead; one whose message was cleared has none, so it stays (its place in the section too) */
     const el = b.el, m = el.classList.toggle("min"), btn = el.querySelector(".bw-fold"); el.classList.add("anim");
     el.style.height = (m ? el.querySelector(".bw-head").offsetHeight + FOLD_STRIP : b.h) + "px"; btn.title = m ? "Unfold" : "Fold"; btn.setAttribute("aria-label", m ? "Unfold the branch" : "Fold the branch to its tab");
     const t0 = performance.now(), f = now => { posBranches(); if (now - t0 < 340) requestAnimationFrame(f); else { el.classList.remove("anim"); needRelax = true; } }; requestAnimationFrame(f);
@@ -4775,7 +4775,7 @@
   const useWin = W => { W = W || vwins.filter(winLive).sort((a, b) => b.used - a.used)[0] || mkWin(); W.used = ++useSeq; if (W.min) winMin(W, false); if (W.st) W.st.cur = W; return W; };   /* a new card goes to the window used last (minimised: it comes back); none: a new one */
   const tMinViews = () => vws.filter(v => !v.branch && !v.hid && v.min && !v.loose);
   const minOf = k => k.vp ? T_TILE_MIN : k === "chat" ? 300 : T_BR_MIN;   /* the chat: less than a branch, so the gutter under it moves without growing the section first */   /* a branch is a whole chat (composer row and all): it needs room for its messages */
-  const tOpenBranches = () => branches.filter(b => !b.at && !b.loose && !hidAll(b) && !b.el.classList.contains("min")).sort((a, b) => (a.ord ?? 1e6 + branches.indexOf(a)) - (b.ord ?? 1e6 + branches.indexOf(b)));   /* ord: where a header drag put the tile in the row; new tiles go last */
+  const tOpenBranches = () => branches.filter(b => !b.at && !hidAll(b) && !b.el.classList.contains("min")).sort((a, b) => (a.ord ?? 1e6 + branches.indexOf(a)) - (b.ord ?? 1e6 + branches.indexOf(b)));   /* ord: where a header drag put the tile in the row; new tiles go last */
   const tSig = () => vwins.map(W => winShown(W) ? "w" + openIn(W).map(v => vws.indexOf(v)).join(",") : winOpen(W) ? "t" + openIn(W).length : "").join(";") + "|" + tMinViews().map(v => vws.indexOf(v)).join(",") + "|" + tOpenBranches().map(b => branches.indexOf(b)).join(",") + "|" + tOpenAgents().map(w => w.id + "." + (w.P.br ? branches.indexOf(w.P.br) : "")).join(",");
   /* agG: the agents windows, one per chat or branch that started agents, open or not (agGroup): { ag: true, id, P: the pane of that chat or branch, tabs: its agents that have a tab, cur: the one it shows, strip: the row of tabs,
      on: open, fold: minimised into the chip, it remembers its tabs and its place, seq: when it opened, pos, el: what cur shows }. A tile like a branch, but never saved.
