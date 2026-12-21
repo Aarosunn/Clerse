@@ -1657,13 +1657,14 @@
               <li>CALL: the preview's Hub has archive (keys only), move to a collection, and collection delete and reorder (all undoable, with a short toast and a <kbd>u</kbd> hint in the key bar); there is no Organize, star, trash or rename in the preview. Redo is <kbd>Ctrl</kbd>+<kbd>r</kbd> there too.</li>
             </ol></details>
             <details id="dec-agents"><summary>Subagents</summary><ol>
-              <li>LOCKED (owner 2026-12-21, replaces the strip on the top edge of the chat): as drawn in the Preview screen, "Subagents". A chip in the window's header, a list on its left edge, a read-only window per clicked agent.</li>
+              <li>LOCKED (owner 2026-12-21, replaces the strip on the top edge of the chat): as drawn in the Preview screen, "Subagents". A chip in the window's header, a list on its left edge, clicked agents to read beside the chat.</li>
+              <li>LOCKED (owner 2026-12-21, replaces a window per agent): all agents one chat started share one window right of it, with a tab per opened agent. A branch is its own chat, so its agents get their own window. An agent that needs you is red on its tab too.</li>
               <li>LOCKED: no message box to an agent until it is known how a message reaches a running one. Where the drawing has the text box, the window shows only which chat the agent answers to ("via main") and its model.</li>
-              <li>CALL: the agent windows are tiles of the section, right of the chat that started them: the main chat stays at the top left, so they cannot stand left of it as drawn. As tall as the chat, 340 px wide; the section grows by that much and shrinks back.</li>
-              <li>CALL: two agent windows per section. A third takes the place of the oldest. They are not saved with the layout.</li>
-              <li>CALL: the list is the Views list's panel (same place, one left popup at a time, <kbd>Esc</kbd>). When it and the agent windows are closed again, the view goes back to where it was, unless you moved it meanwhile.</li>
+              <li>CALL: the agents window is a tile of the section, right of the chat that started them: the main chat stays at the top left, so it cannot stand left of it as drawn. As tall and as wide as the chat; the section grows by that much once and shrinks back.</li>
+              <li>CALL: a tab cannot be dragged out: dragging the header, tabs included, moves the whole window. The window is not saved with the layout. Closing a tab, the window, and minimising it are undo steps; opening is not.</li>
+              <li>CALL: the list is the Views list's panel (same place, one left popup at a time, <kbd>Esc</kbd>). When it and the agents window are closed again, the view goes back to where it was, unless you moved it meanwhile.</li>
               <li>CALL: in full screen the list opens over the chat; opening an agent leaves full screen first, because its window stands beside the chat.</li>
-              <li>CALL: each branch has its own agents, chip and list. A folded branch takes its agents' windows with it.</li>
+              <li>CALL: each branch has its own agents, chip and list. A folded branch takes its agents window with it.</li>
               <li>CALL: fake data: Prefilled chat A has three agents (one done, two running, which finish in about 45 s). Blank chats start with none.</li>
               <li>OPEN: how a real message reaches a running agent: a hook mailbox (SubagentStart announces a channel, PostToolUse hook adds the note: direct) or a relay through the main chat (SendMessage: works, but goes through the main model). Both work in claude -p; not decided.</li>
               <li>OPEN: real progress. The preview has steps on fake data; a real agent has no step list unless it reports one. Fallback is the mark plus the tool-call count.</li>
@@ -2038,7 +2039,7 @@
     viewer: ["View", "the pin on a file window keeps it as a View on the canvas: tabs stay until you close them, drag it by its tabs, resize it from the corner"],
     progress: ["Progress list", "send \u201cdemo plan\u201d: Claude\u2019s task list sits pinned at the top right of the chat and updates as it works, so you never scroll up to find it; click it to unfold; its pin puts a live copy in a View"],
     ctx: ["Context panel", "click the context bar in the text box: what fills the model\u2019s window, biggest first, one stacked bar with the auto-compact reserve hatched; amber near 80% (send \u201cdemo full\u201d to see it)"],
-    agents: ["Subagents", "a chip in the header of a chat or branch that has subagents: moving while they run, red when one is stuck or needs you; click it for their list on the left, click an agent for its own read-only window"],
+    agents: ["Subagents", "a chip in the header of a chat or branch that has subagents: moving while they run, red when one is stuck or needs you; click it for their list on the left, click an agent to read it: all agents of a chat share one window beside it, a tab each"],
     palette: ["Warm grays", "every neutral gray keeps its lightness but leans to the logo: darks toward the brick (cocoa), lights toward the cream; off = the flat grays"],
   };
   const nxOn = Object.fromEntries(Object.keys(NX).map(k => [k, true])); let nxAll = true;
@@ -2700,7 +2701,7 @@
     say(m ? `${b.name()} folded to its tab: the square unfolds it` : `${b.name()} unfolded`);
   };
   const markWarn = (b, text) => { const w = b.el.querySelector(".bw-warn"); w.hidden = false; w.title = text; w.setAttribute("aria-label", text); };
-  /* The window of a branch, and of an agent (agMake): the chat component with its own header. bwShell builds the element, bwWire gives it its pane of the turn engine and what every such window does.
+  /* The window of a branch, and what an agent shows in its chat's agents window (agMake): the chat component with its own header. bwShell builds the element, bwWire gives it its pane of the turn engine and what every such window does.
      line: the name on the text box's tab. o = { el, msgs, ... }, the branch or the agent's window; it gets o.pane and o.bars (its floating scrollbars) */
   const bwShell = line => {
     const el = document.createElement("div"); el.className = "bwin cwin";   /* UX: a branch is the chat component (cwin) with its own name and the branch-point chip */
@@ -3199,6 +3200,8 @@
     }
     tf.el.style.left = left + "px"; tf.el.style.top = top + "px";
   };
+  /* the wheel over a tab strip scrolls it sideways, so every tab can be reached when there are many */
+  const stripWheel = strip => strip.addEventListener("wheel", ev => { if (strip.scrollWidth <= strip.clientWidth || ev.ctrlKey) return; ev.preventDefault(); ev.stopPropagation(); strip.scrollLeft += ev.deltaY || ev.deltaX; }, { passive: false });
   const CURVE = '<svg class="tf-curve" viewBox="0 0 36 34" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0C8.4 0 11.2 7.3 14 17S20.8 34 30.4 34H36V34H0Z"/><path class="tf-cedge" d="M0 1C8.4 1 11.2 7.3 14 17S20.8 33 30.4 33H36"/></svg>';
   const drawTabs = fresh => {   // tabs are kept and only restyled, so a switch animates (the new one grows, its curve fades in)
     const strip = tf.el.querySelector(".tf-tabs");
@@ -3371,7 +3374,7 @@
     else vwOwn(it.kind === "$" ? { kind: "out", by, name: tabName(it), title: "out " + it.arg, lines: ["$ " + it.arg, ...it.lines] } : { kind: "file", by, name: tabName(it), title: it.arg, lines: it.lines.slice(), lang: langOf(it) });
     cardShow(vw); flashEl(vw.el, 900);
     if (vw.sec !== C) { say(`${vwName(vw)} is in the section of ${chatName(vw.sec)}`); vw = vws.at(-1) || null; return; }
-    if (by && by.ag) intoView(vw.el);   /* beside agents' windows the camera shows only part of the section */
+    if (by && by.ag) intoView(vw.el);   /* beside an agents window the camera may show only part of the section */
   };
   const intoView = el => { setTimeout(() => { const v = el.getBoundingClientRect(), q = play.getBoundingClientRect(); if (el.isConnected && (v.right > q.right || v.left < q.left)) { agKeep(); const c = view(); panTo(c.x + c.w / 2 + (v.right > q.right ? v.right - q.right + 40 : v.left - q.left - 90) / zoom, c.y + c.h / 2); } }, 450);   /* off screen to the side: the camera moves just far enough. Later, because a new tile still has to land */
   };
@@ -3445,9 +3448,7 @@
     drag(el.querySelector(".rs-b"), (r, dx, dy) => { vw.sized = true; el.style.height = Math.max(220, r.h + dy) + "px"; vwLink(); });
     el.querySelectorAll(".rs").forEach(h => { h.title = "Drag to resize, double-click for the default size";   /* a tiled View keeps its tile's size */
       h.addEventListener("dblclick", () => { const v = me(); if (!v || v.slot || v.min) return; v.sized = false; el.style.width = vwSize().w + "px"; el.style.height = vwSize().h + "px"; vwLink(); say("View back to a new View's size"); }); });
-    // Wheel over the tab strip scrolls it sideways, so every tab can be reached when there are many.
-    const strip = el.querySelector(".tf-tabs");
-    strip.addEventListener("wheel", ev => { if (strip.scrollWidth <= strip.clientWidth || ev.ctrlKey) return; ev.preventDefault(); ev.stopPropagation(); strip.scrollLeft += ev.deltaY || ev.deltaX; }, { passive: false });
+    stripWheel(el.querySelector(".tf-tabs"));
     el.querySelector(".vhead").addEventListener("dblclick", ev => { if (ev.target.closest("button, .vtab b")) return;   /* the title renames (editTitle), the rest of the head maximises */ const v = me(); if (v && v.slot) vwMaxToggle(v); });
     vwTearable(el);
     const line = document.createElementNS("http://www.w3.org/2000/svg", "path"); line.setAttribute("class", "vlink"); bLinks.appendChild(line);
@@ -4760,7 +4761,7 @@
     if (C.sect) { C.sect.x += dx; C.sect.y += dy; }   /* UX: the section rect rides with the chat */
     vws.forEach(v => { if (v.free && !v.loose) { v.el.style.left = parseFloat(v.el.style.left) + dx + "px"; v.el.style.top = parseFloat(v.el.style.top) + dy + "px"; } });
     branches.forEach(b => { if (b.at) b.at = { x: b.at.x + dx, y: b.at.y + dy }; if (b.pos) b.pos = { x: b.pos.x + dx, y: b.pos.y + dy }; });
-    agW.forEach(w => { if (w.pos) { w.pos = { ...w.pos, x: w.pos.x + dx, y: w.pos.y + dy }; agPut(w); } });
+    agG.forEach(g => { if (g.pos) { g.pos = { ...g.pos, x: g.pos.x + dx, y: g.pos.y + dy }; agPut(g); } });
     if (tf && tf.moved) { tf.el.style.left = parseFloat(tf.el.style.left) + dx + "px"; tf.el.style.top = parseFloat(tf.el.style.top) + dy + "px"; }
   };
   C.shift = (dx, dy) => { box.x += dx; box.y += dy; moveOwned(dx, dy); place(); };
@@ -4810,9 +4811,11 @@
   const minOf = k => k.vp ? T_TILE_MIN : k === "chat" ? 300 : T_BR_MIN;   /* the chat: less than a branch, so the gutter under it moves without growing the section first */   /* a branch is a whole chat (composer row and all): it needs room for its messages */
   const tOpenBranches = () => branches.filter(b => !b.at && !b.loose && !hidAll(b) && !b.el.classList.contains("min")).sort((a, b) => (a.ord ?? 1e6 + branches.indexOf(a)) - (b.ord ?? 1e6 + branches.indexOf(b)));   /* ord: where a header drag put the tile in the row; new tiles go last */
   const tSig = () => vwins.map(W => winShown(W) ? "w" + openIn(W).map(v => vws.indexOf(v)).join(",") : "").join(";") + "|" + tMinViews().map(v => vws.indexOf(v)).join(",") + "|" + tOpenBranches().map(b => branches.indexOf(b)).join(",") + "|" + tOpenAgents().map(w => w.id + "." + (w.P.br ? branches.indexOf(w.P.br) : "")).join(",");
-  /* the agents' windows, one per agent, open or not: { ag: true, id, a: the agent, P: the pane of the window that started it, on: open, fold: it went into the chip and remembers its place, seq: when it opened, pos, el, msgs, pane }. Any number can be open. Tiles like the branches, but never saved. */
-  const agW = [], tOpenAgents = () => { const bs = tOpenBranches(); return agW.filter(w => w.on && (!w.P.br || bs.includes(w.P.br))); };   /* a folded or deleted branch takes its agents' windows with it */
-  const agPut = w => Object.assign(w.el.style, { left: w.pos.x + "px", top: w.pos.y + "px", width: w.pos.w + "px", height: w.pos.h + "px" }) && tp && w.el.contains(tp.owner) && posPanel();   /* its list of files goes with it */
+  /* agG: the agents windows, one per chat or branch that started agents, open or not (agGroup): { ag: true, id, P: the pane of that chat or branch, tabs: its agents that have a tab, cur: the one it shows, strip: the row of tabs,
+     on: open, fold: minimised into the chip, it remembers its tabs and its place, seq: when it opened, pos, el: what cur shows }. A tile like a branch, but never saved.
+     agW: what each agent shows, with or without a tab (agMake): { ag: true, a: the agent, P, g: its window, tab, el, msgs, pane }. */
+  const agG = [], agW = [], tOpenAgents = () => { const bs = tOpenBranches(); return agG.filter(g => g.on && (!g.P.br || bs.includes(g.P.br))); };   /* a folded or deleted branch takes its agents window with it */
+  const agPut = g => g.el && Object.assign(g.el.style, { left: g.pos.x + "px", top: g.pos.y + "px", width: g.pos.w + "px", height: g.pos.h + "px" }) && tp && g.el.contains(tp.owner) && posPanel();   /* its list of files goes with it */
   const tWins = () => [...tOpenBranches(), ...tOpenAgents()];
   const VP_HTML = `<div class="ctab vptab"><svg class="ctab-bg" viewBox="0 0 300 42" preserveAspectRatio="none" aria-hidden="true"><path d="M0 42V11Q0 0 11 0H236C251 0 256 9 261 21S273 42 290 42H300Z"/></svg><span></span><button type="button" class="vpadd" title="Add a View" aria-label="Add a View" aria-expanded="false">+</button><button type="button" class="vpmin" title="Minimise to a symbol at the section's top right" aria-label="Minimise this Views window"><svg viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 6.5h9"/></svg></button><button type="button" class="vpx" title="Close this window (u undoes)" aria-label="Close this Views window"><svg viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l7 7M10 3l-7 7"/></svg></button></div>`;
   const mkWin = () => { const el = document.createElement("div"), W = { vp: true, n: 0, name: "", el, tree: null, mem: new Map(), saved: null, empty: false, min: false, used: ++useSeq }, tab = (el.innerHTML = VP_HTML, el.firstChild), q = s => tab.querySelector(s);
@@ -4887,7 +4890,7 @@
   /* ---- Split tree (2026-12-16): tiling as a tiling window manager does it (Hyprland's dwindle layout). A node is a leaf { k } (one tile) or a split
      { dir: "h" side by side | "v" stacked, r: the first child's share, a, b }. Dropping a tile on the left / right / top / bottom half of another splits that tile there.
      Three trees. S.col = the section's left column: the main chat is a fixed leaf of it, always the top one, with the tiles stacked below it (owner 2026-12-21: anchored top left, stacking only below).
-     S.tree = the tiles right of that column (open branches, agents' windows, Views windows); W.tree = the cards inside the Views window W. ---- */
+     S.tree = the tiles right of that column (open branches, agents windows, Views windows); W.tree = the cards inside the Views window W. ---- */
   const TL = k => ({ k, w: 0, h: 0 });
   const tLeaves = (n, out = []) => { if (!n) return out; if (n.k) out.push(n); else { tLeaves(n.a, out); tLeaves(n.b, out); } return out; };
   const tFind = (n, k, par = null) => !n ? null : n.k ? (n.k === k ? { n, par } : null) : tFind(n.a, k, n) || tFind(n.b, k, n);
@@ -4945,19 +4948,18 @@
     const out = new Map(), gs = []; tLay(W.tree, q.x, q.y, q.w, q.h, VM, out, gs); return { out, gs }; };
   const winNumbers = () => { const L = vwins.filter(winLive); vwins.forEach(W => { if (!L.includes(W)) W.n = 0; }); L.forEach(W => { if (W.n && !L.some(o => o !== W && o.n === W.n)) return; W.n = 0; let n = 1; while (L.some(o => o.n === n)) n++; W.n = n; }); };   /* the lowest free number, kept as long as the window lives: "Views", "Views 2" ... */
   const camSoon = () => { const S = C.sect;
-      if (C === cur && S.rel) { clearTimeout(S.fitT); S.fitT = setTimeout(() => { if (C !== cur || !C.sect || box.before || agBack()) return; const g = C.bbox(); const as = tOpenAgents(), now = as.map(w => w.id).join(), ag = now && now !== S.agFit; S.agFit = now;
+      if (C === cur && S.rel) { clearTimeout(S.fitT); S.fitT = setTimeout(() => { if (C !== cur || !C.sect || box.before || agBack()) return; const g = C.bbox(); const as = tOpenAgents(), now = as.map(o => o.id).join(), ag = now && now !== S.agFit; S.agFit = now;
         const zFor = q => (play.clientWidth - 64) / (q.R - q.L + 32);
-        if (ag && zFor(g) < 0.5) {   /* the whole section would be under 50%, too small to read. An agent you open or close shows the newest agent's window, the window that started it and the open list, and more agents' windows while the zoom stays at 50%; the rest is a pan away */
-          const box4 = e => { const x = parseFloat(e.style.left), y = parseFloat(e.style.top); return { L: x, T: y, R: x + e.offsetWidth, B: y + e.offsetHeight }; }, own = w => w.P.br ? w.P.br.el : win, L = [...as].sort((x, y) => y.seq - x.seq), q = box4(L[0].el);
-          const add = (e, min) => { const b = box4(e), u = { L: Math.min(q.L, b.L), T: Math.min(q.T, b.T), R: Math.max(q.R, b.R), B: Math.max(q.B, b.B) }; if (zFor(u) >= min) Object.assign(q, u); };
-          add(own(L[0]), 0.4); if (!lib.hidden) add(lib, 0.4); L.slice(1).forEach(w => { add(w.el, 0.5); add(own(w), 0.5); });
+        if (ag && zFor(g) < 0.5) {   /* the whole section would be under 50%, too small to read: the agents window opened last, the window that started its agents and the open list are shown; the rest is a pan away */
+          const box4 = e => { const x = parseFloat(e.style.left), y = parseFloat(e.style.top); return { L: x, T: y, R: x + e.offsetWidth, B: y + e.offsetHeight }; }, o = as.reduce((a, b) => b.seq > a.seq ? b : a), q = box4(o.el);
+          [o.P.br ? o.P.br.el : win, !lib.hidden && lib].filter(Boolean).forEach(e => { const b = box4(e), u = { L: Math.min(q.L, b.L), T: Math.min(q.T, b.T), R: Math.max(q.R, b.R), B: Math.max(q.B, b.B) }; if (zFor(u) >= 0.4) Object.assign(q, u); });
           Object.assign(g, q); }
         else if (!lib.hidden) g.L = Math.min(g.L, parseFloat(lib.style.left));   /* an open left popup stays on screen too */ camFit({ x: g.L - 16, y: g.T - 40, w: g.R - g.L + 32, h: g.B - g.T + 56 }); agHold(); }, 40); } };   /* the section changed its size: the camera follows, so the whole of it stays on screen (as Tidy fits it) */
   C.tileSection = () => { glStop(); tileNow(); };   /* direct: gutter and edge drags, Tidy, the first layout */
   const tileNow = () => {
     if (box.before || win.classList.contains("min")) return;
     vws.forEach(v => { if (!v.branch && !v.loose && !vwins.includes(v.w)) v.w = useWin(); });
-    const bs = tOpenBranches(), as = tOpenAgents(), head = THEAD, any = vwins.some(winShown);   /* tiles right of the main chat: open branches, agents' windows, Views windows */
+    const bs = tOpenBranches(), as = tOpenAgents(), head = THEAD, any = vwins.some(winShown);   /* tiles right of the main chat: open branches, agents windows, Views windows */
     let S = C.sect;
     if (!S) { const cw0 = any ? Math.round((box.w + TG + 620) * 0.52) : box.w;   /* the chat's width beside a Views window about as wide: the Views are not squeezed */
       S = C.sect = { x: box.x - TPAD, y: box.y - head, w: cw0 + 2 * TPAD, h: Math.max(box.h + head + TPAD, (any ? 300 : 0) + head + TPAD), fx: 1, cwpx: cw0, col: TL("chat"), tree: null, mem: new Map(), wt: new Map() };   /* fx: the left column's share of the width; cwpx: its width as last drawn */
@@ -4969,19 +4971,18 @@
     if (S.saved && keys.length) {   /* the saved splits come back once their tiles exist (branches open a moment after the chat) */
       const sv = S.saved, res = id => id === "chat" ? "chat" : id[0] === "p" ? vwins.find(W => (W.min || winShown(W)) && W === S.loaded[id === "panel" ? 0 : +id.slice(1)]) || null : bs.includes(branches[+id.slice(1)]) ? branches[+id.slice(1)] : null, t = tLoad(sv.tree, res), c0 = tLoad(sv.col, res), col = tTop(c0) ? c0 : TL("chat");   /* a layout saved before 2026-12-21 has no left column (and may have had the chat on the right): the chat goes back to the left, the rest as saved */
       if (keys.every(k => tFind(t, k) || tFind(col, k))) { S.tree = t; S.col = col; S.w = sv.w; S.fx = sv.fx; S.cwpx = Math.round((sv.w - 2 * TPAD) * sv.fx);
-        if (t) {   /* the section is as wide as the windows that came back need: an agent's window does not come back after a reload. A layout saved without the windows' own widths may be stretched: there no window is wider than its normal width */
+        if (t) {   /* the section is as wide as the windows that came back need: an agents window does not come back after a reload. A layout saved without the windows' own widths may be stretched: there no window is wider than its normal width */
           const ls = tLeaves(t); if (ls.some(l => !l.o)) { const R = layTiles({ col, tree: t, fx: sv.fx, w: sv.w }).R; ls.forEach(l => { l.o = Math.min(R.get(l.k).w, l.k.vp ? S.def.pw : S.def.cw); }); } tFit(S); }
         if (tLeaves(t).length + tLeaves(col).length === tCount(sv.tree) + (tCount(sv.col) || 1)) S.saved = null; } else S.saved = null; }
     tLeaves(S.col).forEach(l => { if (l.k !== "chat" && !keys.includes(l.k) && !as.includes(l.k)) tLeave(S, l.k, S.mem); });
     tLeaves(S.tree).forEach(l => { if (!keys.includes(l.k) && !as.includes(l.k) && tLeave(S, l.k, S.mem)) refit = true; });   /* a tile that goes takes the width it needed with it, beside its neighbour or stacked: the others keep their own widths */
     keys.forEach(k => { if (tJoin(S, k, S.mem)) refit = true; });
-    /* an agent's window stands right of the window that started it (a second one right of the first): the main chat stays top left */
-    as.forEach(w => { if (tFind(S.tree, w) || tFind(S.col, w)) { w.fold = false; return; }
-      const m = w.fold && S.mem.get(w), col = !!m && !!tFind(S.col, m.keys[0]), back = m && tRecall(col ? S.col : S.tree, w, S.mem); w.fold = false; S.mem.delete(w);   /* unfolded: back to its place, if that is still there */
+    /* an agents window stands right of the chat or branch that started its agents: the main chat stays top left */
+    as.forEach(g => { if (tFind(S.tree, g) || tFind(S.col, g)) { g.fold = false; return; }
+      const m = g.fold && S.mem.get(g), col = !!m && !!tFind(S.col, m.keys[0]), back = m && tRecall(col ? S.col : S.tree, g, S.mem); g.fold = false; S.mem.delete(g);   /* it was minimised: back to its place, if that is still there */
       if (back) { if (!col && (back.side === "l" || back.side === "r")) refit = true; return; } refit = true;
-      const by = as.filter(o => o !== w && o.P === w.P && tFind(S.tree, o)).sort((x, y) => y.seq - x.seq)[0] /* right of the one opened last */ || (w.P.br && tFind(S.tree, w.P.br) ? w.P.br : null);
-      if (by) tInsert(S.tree, w, by, "r"); else S.tree = S.tree ? { dir: "h", r: 0.5, a: TL(w), b: S.tree } : TL(w);
-      tFind(S.tree, w).n.w = S.cwpx; });
+      if (g.P.br && tFind(S.tree, g.P.br)) tInsert(S.tree, g, g.P.br, "r"); else S.tree = S.tree ? { dir: "h", r: 0.5, a: TL(g), b: S.tree } : TL(g);
+      tFind(S.tree, g).n.w = S.cwpx; });
     if (refit) {   /* a tile came or went: the section grows or shrinks by its width, so every other tile keeps its size */
       tFit(S);
       camSoon(); }  
@@ -4990,7 +4991,7 @@
     const ix = S.x + TPAD, iy = S.y + head, L = layTiles(S), R = L.R, gs = L.gs, cw = S.cwpx = L.cw, ih = L.h, cr0 = R.get("chat"); S.w = L.w + 2 * TPAD; S.h = L.h + head + TPAD;   /* cw: the left column */
     win.classList.add("insec"); box.x = cr0.x; box.y = cr0.y + T_CTAB; box.w = cr0.w; box.h = cr0.h - T_CTAB; place();
     bs.forEach(k => { const r = R.get(k); k.el.classList.add("insec"); k.path.classList.add("insec-line"); k.pos = { x: r.x, y: r.y }; k.el.style.width = r.w + "px"; k.el.style.height = r.h + "px"; k.h = r.h; fitTab(k.el.querySelector(":scope > .bw-head > .ctab")); });
-    agW.forEach(w => { const r = as.includes(w) && R.get(w); w.el.hidden = !r; w.el.classList.toggle("insec", !!r); w.pos = r ? { ...r } : null; if (r) { agPut(w); fitTab(w.el.querySelector(".bw-head > .ctab")); } });
+    agG.forEach(g => { const r = as.includes(g) && R.get(g); g.pos = r ? { ...r } : null; agSee(g); if (r) agPut(g); });
     const rel = { gh: [], panels: new Map() };
     wins.forEach(W => { const r = R.get(W), vs = openIn(W); S.hs.push(r.h); rel.panels.set(W, { x: r.x - S.x, y: r.y + T_CTAB - S.y, w: r.w, h: r.h - T_CTAB });   /* its tab above, its cards tiled inside (no tabs of their own) */
       if (!vs.length) return; W.empty = false; const cr = cardRects(W, vs, inner(r)); gs.push(...cr.gs);   /* it has a card: from here it lives and goes with its cards */
@@ -5053,7 +5054,7 @@
       L = { col: tCopy(S.col), tree: tCopy(S.tree) }; gone.forEach(w => { L.col = tRemove(L.col, w); L.tree = tRemove(L.tree, w); }); const iw = S.cwpx + (L.tree ? TG + tFixW(L.tree, TG) : 0); L.w = iw + 2 * TPAD; L.fx = S.cwpx / iw; }
     const away = live.filter(W => W.min).sort((a, b) => b.used - a.used); if (away.length) { const T = { col: tCopy(L.col), tree: tCopy(L.tree), cwpx: S.cwpx }, mem = new Map(S.mem); away.forEach(W => tJoin(T, W, mem)); tFit(T); L = { w: T.w, fx: T.fx, col: T.col, tree: T.tree }; }   /* a minimised window is saved at its place */
     try { const all = JSON.parse(localStorage.getItem(SKEY)) || {}; all[sectKey()] = { v: 3, w: L.w, h: S.h, fx: L.fx, col: tSave(L.col, id), tree: tSave(L.tree, id), wins: live.map(W => ({ name: W.name, empty: W.empty, min: W.min, used: W.used, cards: cardsOf(W).map(tId), tree: tSave(W.tree, tId) })) }; localStorage.setItem(SKEY, JSON.stringify(all)); } catch (e) {} };
-  /* ---- Dragging a window of the section (owner 2026-12-21), one way for all: branches, agents' windows, Views windows, View cards.
+  /* ---- Dragging a window of the section (owner 2026-12-21), one way for all: branches, agents windows, Views windows, View cards.
      Nothing else moves while you drag. ONE outlined box shows the place the window takes if you let go now: it starts at the window's own place, glides from place to place, and goes back home over nothing.
      The window shrinks round the pointer, so it does not hide the box; on a drop it glides into the box, and only then the box fades. Esc, a cancelled pointer or a page that loses focus: back home.
      All of it is in world units and read fresh every frame, so the camera may move and tiles may come and go meanwhile.
@@ -5287,13 +5288,13 @@
   cam.addEventListener("pointerdown", ev => {   /* a tiled branch does not float by its head (the old free-window drag): the head reorders it among the chat tiles. The main chat is not dragged: it is the section's anchor, top left */
     /* 2026-12-16: a Views window's tab drags too, and any tile can land beside or under any other, and (2026-12-21) under the main chat. */
     if (!(ev.button === 0 && ev.target.closest && !ev.target.closest("button, input, .sx-in"))) return; const hb = ev.target.closest(".bwin.insec > .bw-head"), hp = !hb && ev.target.closest(".vptab");
-    if (!hb && !hp) return; const o = hb ? [...branches, ...agW].find(b => b.el.contains(ev.target)) : vwins.find(W => W.el.contains(ev.target)); if (!o || !C.sect || !(tFind(C.sect.tree, o) || tFind(C.sect.col, o))) return; if (hb) ev.stopPropagation();
+    if (!hb && !hp) return; const o = hb ? [...branches, ...agG].find(b => b.el && b.el.contains(ev.target)) : vwins.find(W => W.el.contains(ev.target)); if (!o || !C.sect || !(tFind(C.sect.tree, o) || tFind(C.sect.col, o))) return; if (hb) ev.stopPropagation();
     const el = o.el, sig = t => tSigOf(t.col) + "|" + tSigOf(t.tree);
     winDrag(ev, { el, els: hb ? [el] : [el, ...openIn(o).map(v => v.el)], dy: hb ? 0 : T_CTAB,   /* a Views window takes its cards along; its own box starts under its tab */
       home: () => C.sect ? tileAt(C.sect, o) : null,
       find: p => { const S = C.sect, hit = dropSide([...layTiles(S).R].filter(([k]) => k !== o), p.x, p.y), sim = hit && tPlace(S, o, hit.k, hit.side); if (!sim || sig(sim) === sig(S)) return null;
         return { key: sig(sim), r: () => tileAt(sim, o), drop: () => { const L0 = layoutSnap(); glideTo(() => { Object.assign(C.sect, sim); tileNow(); }); needRelax = true; sectSave(); const L1 = layoutSnap();
-          undoStep("move a tile", () => layoutPut(L0), () => layoutPut(L1)); say(`${!hb ? winName(o) : o.ag ? o.a.name : brLabel(o)} moved (u undoes)`); } }; } });
+          undoStep("move a tile", () => layoutPut(L0), () => layoutPut(L1)); say(`${!hb ? winName(o) : o.ag ? "agents window" : brLabel(o)} moved (u undoes)`); } }; } });
   }, true);
   { const tab = sec.firstChild;   /* the section's tab is its handle: drag it to move the section with everything in it */
     tab.addEventListener("pointerdown", ev => { if (ev.button !== 0 || !C.sect) return; ev.preventDefault(); ev.stopPropagation(); tab.setPointerCapture(ev.pointerId); sec.classList.add("moving");
@@ -5388,7 +5389,7 @@
     await new Promise(r => setTimeout(r, 80)); C.setMeta && C.setMeta("Clock algorithm", "How a second-chance clock picks its victim page, and whether the daemon's resume cache needs one.");
   };
 
-  /* ---- Subagents (fake data). Every window (the chat, each branch) has its own list, P.ags; its chip, the left list and the agents' windows all draw from it.
+  /* ---- Subagents (fake data). Every window (the chat, each branch) has its own list, P.ags; its chip, the left list and its agents window all draw from it.
      An agent: { name, task, steps [what, what it is doing now], run, res, ans, s: run | stuck | perm | done, at: the step it is on, calls: tools used, mins, tk: seconds it has run, w: its window }.
      run = what it does, a list per step, played by agRun in the agent's own pane of the turn engine, so its messages ARE its run and grow also while the window is closed:
      ["say", text] | ["read", [[Read | Search, what, hits]], hit lines] | ["cmd", { cmd, secs, ok, meta, out }] | ["edit", path] ---- */
@@ -5454,51 +5455,79 @@
     agHtml(lib.querySelector(".cside-note"), L.length ? `${run ? run + " running" : "All finished"} \u00b7 ${Math.max(...L.map(agMins))}m` : "");
     if (!L.length) { if (!box.querySelector(".hl-none")) box.innerHTML = `<p class="hl-none">No agents ${P.br ? "in this branch" : "in this chat"} yet.</p>`; return; }
     if (box.querySelectorAll(".ag-r").length !== L.length) box.replaceChildren(...L.map(() => { const b = document.createElement("button"); b.type = "button"; b.innerHTML = "<b></b><span></span><small></small>"; b.addEventListener("click", () => agOpen(b._P, b._a)); return b; }));
-    L.forEach((a, i) => { const b = box.children[i], on = a.w.on, c = `ag-r ${a.s}${on ? " on" : ""}`; b._a = a; b._P = P; if (b.className !== c) b.className = c; b.setAttribute("aria-pressed", String(on));
+    L.forEach((a, i) => { const b = box.children[i], on = a.w.g.on && a.w.g.tabs.includes(a.w), c = `ag-r ${a.s}${on ? " on" : ""}`; b._a = a; b._P = P; if (b.className !== c) b.className = c; b.setAttribute("aria-pressed", String(on));
       agHtml(b.children[0], agMark(a) + spEsc(a.name)); agHtml(b.children[1], spEsc(agNow(a))); agHtml(b.children[2], `${a.s === "done" ? "" : `${agTools(a)} \u00b7 `}${agMins(a)}m`); }); };
   const agWinDraw = w => { const a = w.a, q = s => w.el.querySelector(s), ta = w.pane.dInput, note = a.s === "done" ? "This agent is finished" : "Can't message a running agent yet";
-    agHtml(q(".ctab b"), agMark(a) + spEsc(a.name)); agHtml(q(".ag-st"), agMark(a) + AG_ST[a.s]); q(".ag-st").className = "ag-st " + a.s; agHtml(q(".ag-why"), AG_WHY[a.s] || "");
+    agHtml(w.tab.children[1], agMark(a)); w.tab.classList.toggle("hot", !!AG_WHY[a.s]); w.tab.title = `${a.name}: ${AG_ST[a.s].toLowerCase()}`; agHtml(q(".ag-st"), agMark(a) + AG_ST[a.s]); q(".ag-st").className = "ag-st " + a.s; agHtml(q(".ag-why"), AG_WHY[a.s] || "");
     agHtml(q(".ag-nums"), `${agTools(a)} \u00b7 ${agMins(a)}m \u00b7 ${a.model} ${a.eff}`); agHtml(q(".ag-steps"), a.steps.map(([t], i) => `<li class="${i < a.at ? "done" : i === a.at ? "doing" : ""}">${spEsc(t)}</li>`).join(""));
     if (ta.placeholder !== note) { ta.placeholder = note; ta.setAttribute("aria-label", note); }
     const via = "via " + w.P.el.querySelector(".cbranch").firstChild.data.trim(), t = q(".cbranch").firstChild; if (t.data !== via) t.data = via; };
   const agDraw = P => { agChip(P); if (libOn(P.br || C, "agents")) agFill(); agW.forEach(w => { if (w.P === P) agWinDraw(w); }); };
-  const agClear = P => { P.ags.list = []; agW.filter(w => w.P === P).forEach(w => { agShut(w); agW.splice(agW.indexOf(w), 1); agDrop(w); }); agDraw(P); };
+  const agClear = P => { P.ags.list = []; if (P.ags.win) agTabs(P.ags.win, AG_SHUT); agW.filter(w => w.P === P).forEach(w => { agW.splice(agW.indexOf(w), 1); agDrop(w); }); agDraw(P); };
   const agDrop = w => { w.pane.destroy(); w.bars.forEach(b => b.off()); w.el.remove(); };
   /* the view: opening the list or an agent moves the camera; when both are closed again it glides back, unless you moved it in between */
   let agCam = null, agCamT = 0;   /* { z, x, y, at: where our own move ended (null = still moving) } */
   const agMoved = m => !!m && (Math.abs(m.z - zoom) > .001 || Math.hypot(m.x - panX, m.y - panY) > 2);
   const agKeep = () => { if (box.before) return; if (agCam && agMoved(agCam.at)) agCam = null;   /* you moved it: from here on, that is the view to go back to */ agCam ||= { z: zoom, x: panX, y: panY }; agHold(); };
   const agHold = () => { if (!agCam) return; agCam.at = null; clearTimeout(agCamT); agCamT = setTimeout(() => { if (agCam) agCam.at = { z: zoom, x: panX, y: panY }; }, 800); };   /* our own move starts now: where it ends is noted once it has ended (tileNow calls it again when the camera really starts) */
-  const agBack = () => { const c = agCam; if (!c || libOn(pBr() || C, "agents") || agW.some(w => w.on)) return false; agCam = null; clearTimeout(agCamT);
+  const agBack = () => { const c = agCam; if (!c || libOn(pBr() || C, "agents") || agG.some(g => g.on)) return false; agCam = null; clearTimeout(agCamT);
     if (box.before || agMoved(c.at)) return false;
     const g = C.bbox(), L = -c.x / c.z, W = play.clientWidth / c.z; if (Math.min(g.R, L + W) - Math.max(g.L, L) < Math.min(g.R - g.L, W) / 2) return false;   /* the view was set beside windows that are gone now and would be mostly empty: the whole section is shown instead (tileNow) */
     camGo(c.z, c.x, c.y); return true; };
-  /* an agent's window: a branch's window (bwShell, bwWire) with its facts on top and its text box off. Made with the agent, hidden until you open it; fitSection sees that the open windows changed and tiles them (tileNow).
-     What a branch has and an agent has not: a name to change, retry / edit / branch on its task, the mode pill, the hover buttons at its left edge, delete (x only closes the window), a place in the saved layout. */
+  /* ---- The agents window (owner 2026-12-21): all agents one chat or branch started share one window right of it, a tab per agent in its header. Each agent keeps an element of its own (agMake) with its own pane of the turn engine;
+     only the shown one is visible, at the window's place, and the row of tabs stands in its header. fitSection sees that an agents window opened or closed and tiles it (tileNow). ---- */
   let agSeq = 0;
-  const agMake = (P, a) => { const w = a.w = { ...bwShell("via"), ag: true, id: ++agSeq, a, P, on: false, fold: false, seq: 0, pos: null, name: () => a.name }, { el } = w, q = s => el.querySelector(s); a.P = P;
-    el.classList.add("agwin"); el.hidden = true; el.setAttribute("role", "region"); el.setAttribute("aria-label", "Agent " + a.name); q(".bw-pen").remove(); q(".bw-del").remove();
-    const fold = q(".bw-fold"); fold.title = "Fold into the agents chip"; fold.setAttribute("aria-label", "Fold " + a.name + " into the agents chip"); q(".bw-max").setAttribute("aria-label", "Expand " + a.name);
-    q(".bw-ctl").insertAdjacentHTML("beforeend", '<button type="button" class="ag-x" title="Close"><svg viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 3l7 7M10 3l-7 7"/></svg></button>'); q(".ag-x").setAttribute("aria-label", "Close " + a.name);
+  const AG_SHUT = { tabs: [], cur: null, on: false, fold: false };
+  const agGroup = P => { const strip = document.createElement("div"), g = { ag: true, id: ++agSeq, P, ...AG_SHUT, strip, seq: 0, pos: null, get el() { return this.cur && this.cur.el; } };
+    strip.className = "tf-tabs ag-tabs"; strip.setAttribute("role", "tablist"); strip.setAttribute("aria-label", "Agents"); stripWheel(strip); agG.push(g);
+    const at = e => g.tabs.find(w => w.tab.contains(e.target)), show = w => { agTabs(g, { cur: w }); selWin(w); };
+    strip.addEventListener("click", e => { const w = at(e); if (!w || g.el.classList.contains("held")) return;   /* held: that was a drag of the window (winDrag), not a click */ if (e.target.closest(".tf-tx")) agTabX(w); else show(w); });
+    strip.addEventListener("keydown", e => { const w = at(e); if (!w || e.target !== w.tab || e.key !== "Enter" && e.key !== " ") return; e.preventDefault(); e.stopPropagation(); show(w); w.tab.focus({ preventScroll: true }); });
+    return g; };
+  const agSee = g => g.tabs.forEach(w => { w.el.hidden = !g.pos || w !== g.cur; w.el.classList.toggle("insec", !!g.pos); });
+  /* the one place that changes a window's tabs, the agent it shows, or whether it is open; to: what changes. The selection stays with the window, or goes back to the chat when it closes */
+  const agTabs = (g, to) => { const s = { tabs: g.tabs, cur: g.cur, on: g.on, fold: g.fold, ...to }, mine = g.tabs.some(w => C.selB === w), x = g.strip.scrollLeft;
+    if (tp && g.el && g.el.contains(tp.owner) && !(s.on && s.cur === g.cur)) closePanel(true);
+    g.tabs.forEach(w => { if (!s.on || !s.tabs.includes(w)) w.el.hidden = true; }); if (!s.on) g.pos = null; Object.assign(g, s);
+    if (g.cur) { const h = g.cur.el.querySelector(".bw-head"); if (g.strip.parentNode !== h) h.prepend(g.strip);
+      if (g.tabs.some((w, i) => g.strip.children[i] !== w.tab) || g.strip.children.length !== g.tabs.length) g.strip.replaceChildren(...g.tabs.map(w => w.tab));
+      g.tabs.forEach(w => { w.tab.classList.toggle("on", w === g.cur); w.tab.setAttribute("aria-selected", String(w === g.cur)); });
+      if (g.on && g.pos) { const back = g.el.hidden; agSee(g); agPut(g);
+        if (back) g.el.getAnimations({ subtree: true }).forEach(a => { if (a.animationName && a.effect.getComputedTiming().endTime !== Infinity) a.finish(); }); }   /* shown again, its messages would play their opening once more */
+      g.strip.scrollLeft = x; agTabSeen(g); }
+    if (mine && C.selB !== (g.on ? g.cur : null)) selWin(g.on ? g.cur : g.P.br || null);
+    agDraw(g.P); };
+  const agTabSeen = g => { const t = g.cur.tab, st = g.strip, l = t.offsetLeft, r = l + t.offsetWidth + 30; if (r > st.scrollLeft + st.clientWidth) st.scrollLeft = r - st.clientWidth; if (l < st.scrollLeft) st.scrollLeft = l; };   /* 30: its tail */
+  /* close a tab, close or minimise the window, as one undo step. to(): what changes, from how it is then. u brings back the tabs that were there beside the ones opened since, and the layout if the window itself had gone */
+  const agStep = (g, title, to) => { const s0 = { tabs: g.tabs, cur: g.cur }, sel = C.selB === g.cur, L0 = to().on === false ? layoutSnap() : null, go = () => { if (!g.on) return false; if (L0) agKeep(); agTabs(g, to()); if (L0) setTimeout(agBack, 400); };   /* the re-tile's camera fit does this first; the timer is for a tile whose going changes no width */
+    go(); undoStep(title, () => { const old = s0.tabs.filter(w => agW.includes(w)); if (!old.length) return false; if (L0) { agKeep(); g.seq = ++agSeq; }
+      agTabs(g, { tabs: [...old, ...g.tabs.filter(w => !old.includes(w))], cur: old.includes(s0.cur) ? s0.cur : old[0], on: true, fold: false }); if (sel) selWin(g.cur); if (L0) layoutPut(L0); }, go); };
+  const agTabX = w => { const g = w.g, i = g.tabs.indexOf(w); if (g.tabs.length < 2) { agClose(g); return; }
+    agStep(g, `close ${w.a.name}'s tab`, () => { const tabs = g.tabs.filter(o => o !== w); return { tabs, cur: g.cur === w ? tabs[Math.min(i, tabs.length - 1)] : g.cur }; }); say(`${w.a.name}'s tab closed: the list opens it again (u undoes)`); };
+  const agClose = g => { agStep(g, "close the agents window", () => AG_SHUT); say("agents window closed: the list opens an agent again (u undoes)"); };
+  const agFold = g => { agStep(g, "minimise the agents window", () => ({ on: false, fold: true })); say("agents window minimised into the agents chip: its list opens it again where it was (u undoes)"); };   /* tileNow notes its place when it goes (S.mem) and puts it back there */
+  /* what one agent shows: a branch's window (bwShell, bwWire) with its facts on top and its text box off. Made with the agent, hidden until its tab is shown.
+     What a branch has and an agent has not: a name to change, retry / edit / branch on its task, the mode pill, the hover buttons at its left edge, delete, a place in the saved layout. */
+  const agMake = (P, a) => { const g = P.ags.win ||= agGroup(P), w = a.w = { ...bwShell("via"), ag: true, a, P, g, name: () => a.name }, { el } = w, q = s => el.querySelector(s), status = q(".bw-meta"), from = q(".bw-turn"); a.P = P;
+    el.classList.add("agwin"); el.hidden = true; el.setAttribute("role", "tabpanel"); el.setAttribute("aria-label", "Agent " + a.name); from.className = "ag-from"; from.textContent = "\u2196"; q(".bw-ctl").prepend(from); q(".ctab").remove(); q(".bw-del").remove();   /* status: the engine writes to it, nobody sees it: the tab has the agent's mark */
+    const tab = w.tab = document.createElement("div"); tab.className = "tf-t"; tab.tabIndex = 0; tab.setAttribute("role", "tab"); tab.innerHTML = `${CURVE}<em></em><span></span><button type="button" class="tf-tx" title="Close this tab">&times;</button>`; tab.children[2].textContent = a.name; tab.lastChild.setAttribute("aria-label", `Close ${a.name}'s tab`);
+    const fold = q(".bw-fold"); fold.title = "Minimise into the agents chip"; fold.setAttribute("aria-label", "Minimise the agents window into the agents chip"); q(".bw-max").setAttribute("aria-label", "Expand the agents window");
+    q(".bw-ctl").insertAdjacentHTML("beforeend", '<button type="button" class="ag-x" title="Close this window (u undoes)" aria-label="Close the agents window"><svg viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 3l7 7M10 3l-7 7"/></svg></button>');
     q(".bw-body").insertAdjacentHTML("afterbegin", '<div class="ag-facts"><div class="ag-task"></div><div class="ag-line"><span class="ag-st"></span><ol class="ag-steps"></ol><span class="ag-nums"></span></div><p class="ag-why"></p></div>'); q(".ag-task").textContent = q(".ag-task").title = a.task;
-    bwWire(w, { br: null, ag: w }); agW.push(w); q(".pmode").hidden = true; q("#demo-model-name").textContent = a.model; q("#demo-effort").textContent = a.eff;
+    bwWire(w, { br: null, ag: w, status }); agW.push(w); q(".pmode").hidden = true; q("#demo-model-name").textContent = a.model; q("#demo-effort").textContent = a.eff;
     const comp = q(".ccomposer"); comp.classList.add("off"); comp.setAttribute("aria-disabled", "true"); comp.querySelectorAll("textarea, button, input").forEach(e => { e.disabled = true; }); const ctx = q(".cctx"); ctx.removeAttribute("tabindex"); ctx.setAttribute("aria-disabled", "true");
-    const from = q(".bw-turn"), start = () => P.br ? P.br.el : win; from.title = "Show the chat that started it"; from.setAttribute("aria-label", from.title); from.addEventListener("click", () => { poke(start()); const c = worldOf(start()); panTo(c.x, c.y); flashEl(start()); });
-    fold.addEventListener("click", () => { agFold(w); undoStep("fold an agent's window", () => { if (!agW.includes(w)) return false; if (!w.on) agOpen(P, a); }, () => { if (!agW.includes(w)) return false; agFold(w); }); say(`${a.name} folded into the agents chip: its list opens it again where it was (u undoes)`); });
-    q(".ag-x").addEventListener("click", () => { agClose(w); say(`${a.name} closed: the list opens it again`); }); return w; };
-  const agShut = w => { if (!w.on) return; w.on = w.fold = false; w.el.hidden = true; if (C.selB === w) selWin(w.P.br || null); if (tp && w.el.contains(tp.owner)) closePanel(true); };
-  const agClose = w => { agKeep(); agShut(w); agDraw(w.P); setTimeout(agBack, 400); };   /* the re-tile's camera fit does this first; the timer is for a tile whose going changes no width */
-  const agFold = w => { agClose(w); w.fold = true; };   /* tileNow notes its place when it goes (S.mem) and puts it back there */
-  const agOpen = (P, a) => { const w = a.w;
+    const start = () => P.br ? P.br.el : win; from.title = "Show the chat that started it"; from.setAttribute("aria-label", from.title); from.addEventListener("click", () => { poke(start()); const c = worldOf(start()); panTo(c.x, c.y); flashEl(start()); });
+    fold.addEventListener("click", () => agFold(g)); q(".ag-x").addEventListener("click", () => agClose(g)); return w; };
+  const agOpen = (P, a) => { const w = a.w, g = w.g;   /* a click in the list: the window opens, or shows this agent's tab */
     if (box.before) { bMax.click(); agCam = null; openLib(P.br || C, "agents", true); }   /* its window stands beside the chat: leave full screen first; the list stays */
-    if (w.on) { selWin(w); intoView(w.el); flashEl(w.el); say(`${a.name} is open: x closes it`); return; }
-    agKeep(); w.on = true; w.seq = ++agSeq; agDraw(P); selWin(w); if (!C.sect) C.tileSection();
-    say(`${a.name}: what it does, as it does it. To tell it something, ask ${P.br ? "its branch" : "the main chat"}; x closes it`); };
+    const was = g.on; if (was && g.cur === w) { selWin(w); intoView(w.el); flashEl(w.el); say(`${a.name} is shown already`); return; }
+    if (!was) { agKeep(); g.seq = ++agSeq; } agTabs(g, { tabs: g.tabs.includes(w) ? g.tabs : [...g.tabs, w], cur: w, on: true }); selWin(w); if (was) intoView(w.el); else if (!C.sect) C.tileSection();
+    say(`${a.name}: what it does, as it does it. To tell it something, ask ${P.br ? "its branch" : "the main chat"}; the x on its tab closes it`); };
   every(() => panes().forEach(P => { const L = P.ags.list.filter(a => a.s !== "done"); if (!L.length) return; L.forEach(a => a.tk++); agDraw(P); }), 1000);
   C.agQuiet = back => {   /* full screen on or off: the list closes; before it goes on, the view it moved is put back first, so leaving full screen returns to that one */
-    if (lib.hidden || lMode !== "agents") return; lMode = "views"; closeLib(true); const c = agCam; if (agW.some(w => w.on)) return; agCam = null; if (back && c) { zoom = c.z; panX = c.x; panY = c.y; applyCam(); } };
+    if (lib.hidden || lMode !== "agents") return; lMode = "views"; closeLib(true); const c = agCam; if (agG.some(g => g.on)) return; agCam = null; if (back && c) { zoom = c.z; panX = c.x; panY = c.y; applyCam(); } };
   C.agSeed = () => { agClear(main); agAdd(main, "rev", { at: 1, mins: 2, rate: 20 }); agAdd(main, "test", { at: 1, mins: 4, rate: 22 }); agAdd(main, "exp", { s: "done", mins: 1 }); agDraw(main); };   /* Prefilled chat A: one finished, two running slowly, so the chip stays alive for a while */
-  /* Demo button "Subagents": the chip, the list, an agent that gets stuck, two agent windows, a third. */
+  /* Demo button "Subagents": the chip, the list, an agent that gets stuck, the agents window with a tab each. */
   C.agentDemo = async () => {
     const D = window.__demo, g = D.gen, live = () => g === D.gen && win.isConnected, wait = ms => new Promise((r, j) => setTimeout(() => live() ? r() : j(D.STOP), reduced ? Math.min(ms, 120) : ms));   /* a stale demo stops at its next wait (Reset, or another demo started) */
     const step = async (t, ms) => { say(t); await wait(ms); return live(); }, row = n => { const b = [...lib.querySelectorAll(".ag-r")].find(x => x._a.name === n); if (b) b.click(); };
@@ -5509,10 +5538,10 @@
     chip.click(); if (!await step("2/5 click the chip: their list opens on the chat's left edge, with what each one is doing", 2600)) return;
     for (let i = 0; i < 100 && !main.ags.list.some(a => a.s === "stuck"); i++) await wait(150);
     if (!await step("3/5 one is stuck: the chip turns red and says so, and the list puts it first", 2200)) return;
-    row("Test runner"); if (!await step("4/5 click an agent: its own window beside the chat, like a branch's, with what it did and what is wrong; its text box is off", 2800)) return;
-    row("Reviewer"); if (!await step("a second one opens beside it", 2000)) return;
-    row("Explorer"); if (!await step("a third takes the place of the oldest: two at most", 2200)) return;
-    say("5/5 the x closes a window; with the list closed too, the view goes back to where it was"); agW.forEach(w => { if (w.on) w.el.querySelector(".ag-x").click(); }); await wait(700); closeLib(); await wait(700);
+    row("Test runner"); if (!await step("4/5 click an agent: a window beside the chat, like a branch's, with what it did and what is wrong; its text box is off", 2800)) return;
+    row("Reviewer"); if (!await step("a second one opens as a tab in the same window", 2000)) return;
+    row("Explorer"); if (!await step("a third too: all agents of a chat share one window; a stuck one stays red on its tab", 2200)) return;
+    say("5/5 the x closes the window; with the list closed too, the view goes back to where it was"); if (main.ags.win.on) agClose(main.ags.win); await wait(700); closeLib(); await wait(700);
     say("Subagents demo done: the chip opens the list; to tell an agent something, ask the chat that started it");
   };
 
@@ -5521,9 +5550,9 @@
     mine.splice(0).forEach(f => f());
     vws.splice(0).forEach(v => { v.el.remove(); v.line.remove(); });
     branches.splice(0).forEach(b => { b.pane.destroy(); b.el.remove(); b.path.remove(); });
-    [tp && tp.el, tf && tf.el, sideQ, lib, sec, win, vmark, bmark].forEach(e => e && e.remove()); agW.splice(0).forEach(agDrop);   /* lib: the Views list, else an open one stays on the canvas after a rebuild */
+    [tp && tp.el, tf && tf.el, sideQ, lib, sec, win, vmark, bmark].forEach(e => e && e.remove()); agG.length = 0; agW.splice(0).forEach(agDrop);   /* lib: the Views list, else an open one stays on the canvas after a rebuild */
   };
-  Object.assign(C, { box, place, refill, home, step: dt => [...panes(), ...agW.filter(w => w.on).map(w => w.pane)].forEach(p => p.demoStep(dt)), reset: demoReset, prefill, prefill2, runDemo, closePops, vws, vwGone, vwins, branches, msgs: dMsgs, status: dMeta, titleEl: dTitle, input: dInput,
+  Object.assign(C, { box, place, refill, home, step: dt => [...panes(), ...agG.filter(g => g.on).map(g => g.cur.pane)].forEach(p => p.demoStep(dt)), reset: demoReset, prefill, prefill2, runDemo, closePops, vws, vwGone, vwins, branches, msgs: dMsgs, status: dMeta, titleEl: dTitle, input: dInput,
     quiet: () => { panes().forEach(p => { p.closePops(); p.ctxOpen(false); }); selMsg(null); C.closeTools(); },   /* what a chat leaves behind when you move to another */
     stop: main.stopTurn, send, btwList: () => side.saved, agList: () => agList(C), newNote: vwNewNote, flyToBranch: b => jumpToBranch(b), closeTools: () => { closeFloat(); if (tp) closePanel(true); } });
   /* busy: the chat's own turn. waiting, asks and state count its branches too: the section, the chat list and the rail badge show the whole chat */
@@ -6102,7 +6131,7 @@
   .play.focus-stage .cwin:not(.fo) { filter: opacity(.18); pointer-events: none; }
   .play .cwin { transition: transform .16s cubic-bezier(.2, .8, .3, 1), filter .25s; }
 
-  /* ---- Subagents (fake data), as drawn in the Preview screen's "Subagents": a chip in the window's header, their list on its left edge, and a window like a branch's per clicked agent ---- */
+  /* ---- Subagents (fake data), as drawn in the Preview screen's "Subagents": a chip in the window's header, their list on its left edge, and one window like a branch's with a tab per clicked agent ---- */
   .cwin-ctl button.agchip { display: inline-flex; align-items: center; gap: 6px; align-self: center; box-sizing: border-box; height: 22px; padding: 0 9px; border-radius: 11px; background: #262524; color: #A9A7A2; font: 500 12px var(--mono); white-space: nowrap; transition: background-color .15s; }
   .cwin-ctl button.agchip:hover, .cwin-ctl button.agchip[aria-pressed="true"] { background: #38322F; color: var(--text); }
   .cwin-ctl button.agchip i { flex: none; width: 7px; height: 7px; border-radius: 2px; background: #6F6C68; }
@@ -6113,7 +6142,7 @@
   /* an agent's mark: turning = working, ! stuck, ? needs you, a tick when done */
   .play .ag-mk { flex: none; width: 15px; height: 15px; border-radius: 50%; display: grid; place-items: center; background: none; font: normal 700 10.5px var(--ui); color: #8FB98A; }
   .play .ag-mk.run::before { content: ""; width: 8px; height: 8px; border-radius: 2.5px; background: var(--cream); animation: agEye 1.1s cubic-bezier(.5, .1, .5, .9) infinite; }
-  .play .ag-mk:is(.stuck, .perm) { background: var(--brick); color: var(--cream); } .play .agwin .ag-mk.done { color: #A9C9A4; }
+  .play .ag-mk:is(.stuck, .perm) { background: var(--brick); color: var(--cream); } .play .ag-tabs .on .ag-mk.done { color: #A9C9A4; }
   /* the list: the Views list's panel with other rows */
   .play .vlib[data-m="agents"] { gap: 10px; padding: 14px 16px; }
   .play .vlib .cside-note { font-family: var(--ui); } .play .vlib .cside-note:empty { display: none; }
@@ -6123,9 +6152,16 @@
   .play .ag-r b { display: flex; align-items: center; gap: 7px; font: 600 13.5px var(--ui); color: var(--text); }
   .play .ag-r span, .play .ag-r small { padding-left: 22px; } .play .ag-r span { font: 13px var(--ui); color: #A5A29D; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .play .ag-r small { font: 12px var(--ui); color: #8D8A85; }
   .play .ag-r:is(.stuck, .perm) span { color: #E8A48F; } .play .ag-r.done b { color: #A5A29D; }
-  /* an agent's window is a branch's window (.bwin); only what is its own is here: its name in the tab, its facts under the header, the text box that is off */
+  /* the agents window is a branch's window (.bwin); only what is its own is here: a tab per agent, the shown agent's facts under the header, the text box that is off */
   .play .bwin[hidden] { display: none; }
-  .play .bwin.agwin.insec .ctab > b { display: flex !important; align-items: center; gap: 8px; cursor: inherit; } .play .bwin.agwin.insec .ctab::after { display: none; }
+  /* its tabs: the file header's shape at the height of a window's tab. They shrink, then the row scrolls, so they never reach the buttons. Brick: the shown one while the window is selected */
+  .play .ag-tabs { position: relative; flex: 1 1 0; height: 26px; margin: 0; gap: 2px; padding: 0; align-self: flex-end; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior: contain; } .play .ag-tabs::-webkit-scrollbar { display: none; }
+  .play .ag-tabs .tf-t { flex: 0 1 auto; min-width: 88px; height: 23px; margin-bottom: 0; padding: 0 4px 0 9px; gap: 6px; font: 600 12.5px var(--ui); letter-spacing: -.005em; cursor: inherit; }
+  .play .ag-tabs .tf-t.on { flex-shrink: 0; height: 26px; max-width: 200px; margin-right: 30px; padding-left: 11px; font-weight: 700; } .play:not([data-sel="view"]) .agwin.sel:not(.dim) .ag-tabs .tf-t.on { --tb: var(--brick); background: var(--brick); color: var(--cream); } .play .agwin.dim .ag-tabs .tf-t.on { --tb: var(--mute); background: var(--mute); color: var(--mute-ink); }
+  .play .ag-tabs .tf-t.hot:not(.on) { color: #E8A48F; } .play .ag-tabs .tf-t > em { flex: none; display: flex; position: relative; } .play .ag-tabs .tf-t > span { flex: 1 1 auto; } .play .ag-tabs .tf-t:not(.on) .tf-tx { position: absolute; right: 0; top: 3px; background: var(--tb); } .play .ag-tabs .tf-t:not(.on):hover .tf-tx { opacity: 1; }   /* over the name's end, so a narrow tab keeps the room for its name */
+  .play .ag-tabs .tf-t:focus-visible { outline: 2px solid var(--cream); outline-offset: -2px; }
+  .play .bwin.agwin { animation: none; }   /* a tab switch is not a window that opens (the glide fades a new one in). It also lets the buttons rise over the next window's hover strip, which would take the clicks on the x */
+  .play .bwin.agwin .bw-ctl { flex: none; position: relative; z-index: 2; } .play .bw-ctl .ag-from { padding: 0 4px; font: 600 13px/19px var(--mono); }
   .play .ag-facts { flex: none; display: flex; flex-direction: column; gap: 7px; padding: 9px 20px 10px; border-bottom: 1px solid #3B302B; font: 12.5px/1.45 var(--ui); color: #A5A29D; }   /* starts where a branch's description stands */
   .play .ag-task { color: #8D8A85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .play .ag-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
