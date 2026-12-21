@@ -92,16 +92,6 @@ html.dk-on #deck .dk-st { width: calc((100% - 12px) / 5); }
   border-color: var(--brick);
 }
 
-/* One-line quote of the source reply. */
-.dm-on .play .bwin.dm-br .bw-from {
-  gap: 9px;
-  color: #9A9893;
-  font: 13.5px/1.4 var(--reply-font, var(--ui));
-}
-.dm-on .play .bwin.dm-br .bw-from span {
-  -webkit-line-clamp: 1;
-}
-
 /* Same text sizes as the main chat. */
 .dm-on .play .bwin.dm-br .bw-msgs {
   gap: 12px;

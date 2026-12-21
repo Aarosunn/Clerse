@@ -69,7 +69,7 @@
   };
 
   /* ---- reaching the page ---- */
-  const KIT = "({ demo, SCRIPTS, EDITS, FILE_TEXT, dMsgs, dBox, dInput, dChips, win, head, box, side, sideQ, sIn, sBody, sActs, branches, vws, bLinks, sec, afterPlace, sayLine, scriptWait, runScript, send, runGroup, pCard, planSet, planStep, planOpen, editOf, editItem, editLines, diffCount, countsHtml, finishTool, ticker, setStatus, toEnd, paintLogo, dm, openSide, closeSide, askSide, btwRefresh, makeBwin, posBranches, syncCtx, syncChips, setBS, selWin, selMsg, vwAdd, vwEdit, vwMake, vwShow, vwLink, WRENCH, SPIN, BR_ICON })";
+  const KIT = "({ demo, SCRIPTS, EDITS, FILE_TEXT, dMsgs, dBox, dInput, dChips, win, head, box, side, sideQ, sIn, sBody, sActs, branches, vws, bLinks, sec, afterPlace, sayLine, scriptWait, runScript, send, runGroup, pCard, planSet, planStep, planOpen, editOf, editItem, editLines, diffCount, countsHtml, finishTool, ticker, setStatus, toEnd, paintLogo, dm, openSide, closeSide, askSide, btwRefresh, makeBwin, posBranches, syncCtx, setBS, selWin, selMsg, vwAdd, vwEdit, vwMake, vwShow, vwLink, WRENCH, SPIN, BR_ICON })";
   const canvas = () => window.__demo.dk("({ camFit, snapFit: r => { cancelAnimationFrame(zoomAnim); const W = play.clientWidth, TOP = 50, H = play.clientHeight - 74 - TOP; zoom = clampN(Math.min(1, (W - 64) / r.w, (H - 48) / r.h), ZOOM_MIN, ZOOM_MAX); panX = W / 2 - (r.x + r.w / 2) * zoom; panY = TOP + H / 2 - (r.y + r.h / 2) * zoom; applyCam(); placeAll(); }, LOREM, BODY_D, PANE_D, at: () => ({ x: panX, y: panY, z: zoom }) })");
   let inSync = false;
 
@@ -283,7 +283,6 @@
       const ico = document.createElement("span"); ico.className = "dm-bico"; ico.setAttribute("aria-hidden", "true"); ico.innerHTML = CODEX;
       nameEl.before(ico);
     }
-    b.el.querySelector(".bw-from span").textContent = opts.quote;
     b.path.setAttribute("pathLength", "100");
     if (!x.fast) {
       b.path.classList.remove("dm-draw"); void b.path.getBoundingClientRect(); b.path.classList.add("dm-draw");
@@ -515,7 +514,7 @@
       const bs = [];
       for (let i = 0; i < TRIES.length; i++) {
         const b = k.makeBwin(from);
-        prepBranch(k, b, { name: TRIES[i].name, quote: Q7, kind: "fan" }, x);
+        prepBranch(k, b, { name: TRIES[i].name, kind: "fan" }, x);
         b.pos = s[i];
         addAsk(b, TRIES[i].ask);
         k.setBS(b, "thinking");
@@ -625,7 +624,7 @@
     async x => {
       const k = chat(), b = banner("Branches clear", x);
       await x.w(700);
-      if (fanState && fanState.bs) for (const br of fanState.bs) { br.hidden = true; k.posBranches(); k.syncChips(); syncLinks(k); await x.w(380); }
+      if (fanState && fanState.bs) for (const br of fanState.bs) { br.hidden = true; k.posBranches(); syncLinks(k); await x.w(380); }
       await fit([k.win], x);
       b.set("Cleared: ready for Codex"); await x.w(1100); b.done();
     },
@@ -649,7 +648,7 @@
 
       const cb = k.makeBwin(from);
       cb.el.style.width = codexW + "px"; cb.el.style.minHeight = "440px";   /* starts tall, so it does not sit as a thin strip next to the icon */
-      prepBranch(k, cb, { name: "App icon", quote: from ? from.textContent.trim() : Q10, codex: true, kind: "solo" }, x);
+      prepBranch(k, cb, { name: "App icon", codex: true, kind: "solo" }, x);
       cb.pos = { x: codexX, y: codexY };
       addAsk(cb, CODEX_ASK);
       k.setBS(cb, "thinking");
