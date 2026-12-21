@@ -46,7 +46,7 @@ Open items:
   Not tried: building `tree-sitter-bash` in this workspace. Skipped on purpose: shfmt (Go), bashlex (Python), ShellCheck
   (spawned Haskell binary), Oils.
 
-## Directory layout (proposed 2026-12-21, owner has not confirmed)
+## Directory layout (proposed 2026-12-21; owner deferred the decision, as with the subagent architecture pick)
 Repos stay clean; Clerse keeps its files under `~/.clerse/` (`clerse.db`, `CLAUDE.md`, `settings.json`,
 `projects/<proj>/{CLAUDE.md,settings.json,notes/}`, `meta/CLAUDE.md`; `CLERSE_DATA_DIR` already moves the DB). `claude` runs
 with the repo as cwd (layout B) and gets `--append-system-prompt-file` and `--settings` on every spawn. Tested with real
