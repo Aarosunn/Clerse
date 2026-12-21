@@ -1,6 +1,6 @@
 /* Draws the feature map and handles the mouse. The data is in map-data.js, the placing in map-layout.js, the demo scenes in
-   map-demos.js, the mockups of planned items in map-mocks.js (may be missing).
-   State: `open` (what is unfolded), `cam` (x, y, zoom), `filter` (the chosen version) and the demo in use.
+   map-demos.js, the mockups of planned items in map-mocks.js (may be missing), their pictures in pictures/.
+   State: `open` (what is unfolded), `cam` (x, y, zoom), `filter` (the chosen version) and `used` (the demo that is large).
    Every window has one fixed place. A change of `open` goes through refresh(): it decides what is visible; then a glide
    fades windows and lines in or out. Opening and closing never moves the camera. Only you and Fit do,
    and a version's match that is off screen. Some windows share a place, so opening one can close another (see unfold). */
@@ -21,16 +21,11 @@
   node[root.id] = { ...root, kind: "root" };
   DATA.areas.forEach(a => { node[a.id] = { ...a, kind: "area" }; parent[a.id] = root.id; });
   DATA.features.forEach(f => { node[f.id] = { ...f, kind: kindOf(f) }; parent[f.id] = f.parent; (kids[f.parent] ||= []).push(f.id); });
-  /* A feature with a scene gets a demo window as its first child. It is no feature: it counts nowhere and no version lights it.
-     A mockup is a scene that adds something planned to the same live page. */
-  const DEMOS = window.ClerseMapDemos, MOCKS = window.ClerseMapMocks, demoId = id => id + ":demo";
+  /* An item with a scene is its demo: the window shows a picture instead of a text, and a click plays the scene on the live page.
+     A mockup is a scene that adds something planned to that page. */
+  const DEMOS = window.ClerseMapDemos, MOCKS = window.ClerseMapMocks;
   const scenes = DEMOS ? { ...MOCKS?.scenes, ...DEMOS.scenes } : {};
-  Object.keys(scenes).filter(id => node[id]).forEach(id => {
-    const d = demoId(id);
-    node[d] = { id: d, kind: "demo", scene: id, mock: !!scenes[id].planned, name: scenes[id].title || node[id].name };
-    parent[d] = id; (kids[id] ||= []).unshift(d);
-  });
-  const isDemo = id => node[id].kind === "demo", plain = id => (kids[id] || []).filter(k => !isDemo(k));
+  Object.values(kids).forEach(list => list.sort((a, b) => !!scenes[b] - !!scenes[a]));   /* the demos stand nearest to their area */
   const tree = { root: root.id, areas: DATA.areas, kids };
   const inApp = f => f.in === "both" || f.in === "app";
   const versionOf = f => (inApp(f) ? "v0.1.0" : f.ver);
@@ -41,71 +36,63 @@
   const PLACE = { both: "In the artifact and the app", app: "In the app", artifact: "In the artifact" };
   const verText = v => (/^v/.test(v) ? `<span class="ver">${v}</span>` : v);
   const status = n => (n.in ? PLACE[n.in] + (n.ver ? ` · app: ${verText(n.ver)}` : "") : n.ver === "idea" ? "Idea, not decided" : `Planned · ${verText(n.ver)}`);
-  const areaCount = id => {
-    const all = under(id).filter(k => !isDemo(k)).map(k => node[k]), made = all.filter(n => n.in).length;
-    return `${made} made, ${all.length - made} planned`;
-  };
+  const count = list => { const made = list.filter(n => n.in).length; return `<span>${made} made, ${list.length - made} planned</span>`; };
   const CHEVRON = '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 1l4 4-4 4"/></svg>';
   const more = n => {
-    if (n.kind === "area") return "";
-    const list = plain(n.id), c = list.length, says = [];
-    const demo = node[demoId(n.id)];
-    if (demo) says.push(demo.mock ? "Mockup" : "Demo");
-    if (c) says.push(`${c} ${list.every(k => !node[k].in) ? (c > 1 ? "plans" : "plan") : "more"}`);
-    return says.length ? `<button type="button" class="more">${says.join(" · ")}${CHEVRON}</button>` : "";
+    const list = kids[n.id] || [], c = list.length;
+    return c ? `<button type="button" class="more">${c} ${list.every(k => !node[k].in) ? (c > 1 ? "plans" : "plan") : "more"}${CHEVRON}</button>` : "";
   };
   const foot = n => {
-    if (n.kind === "root") { const all = DATA.features; return `<span>${all.filter(f => f.in).length} made, ${all.filter(f => !f.in).length} planned</span>`; }
-    if (n.kind === "area") return `<span>${areaCount(n.id)}</span><button type="button" class="more" aria-label="Unfold ${esc(n.name)}">${CHEVRON}</button>`;
+    if (n.kind === "root") return count(DATA.features);
+    if (n.kind === "area") return `${count(under(n.id).map(k => node[k]))}<button type="button" class="more" aria-label="Unfold ${esc(n.name)}">${CHEVRON}</button>`;
     return `<i class="dot"></i><span>${status(n)}</span>${more(n)}`;
   };
-  /* A demo window is built at the real page's size, plus a normal border and tab, and scaled down to a window's width.
-     That tab is only readable when the window is large, so the small window has a second one (.name), as high as a feature's. */
-  const BORDER = 2, TAB = 26, NAME = 32, page = DEMOS?.size || { w: 1280, h: 800 };
-  const SCALE = L.W / (page.w + 2 * BORDER), HEAD = NAME - TAB * SCALE;   /* HEAD: how far .name stands out above the page */
-  const label = n => (n.mock ? '<span class="mock">Planned, mockup</span>' : "");
-  const demoHtml = n => `<div class="tab name"><svg aria-hidden="true"><path/></svg><b>${esc(n.name)}</b>${label(n)}</div>`
-    + `<div class="page" style="width:${page.w + 2 * BORDER}px;transform:scale(${SCALE})">`
-    + `<div class="tab"><svg aria-hidden="true"><path/></svg><b>${esc(n.name)}</b>${label(n)}<button type="button" class="replay">Replay</button><button type="button" class="close">Close</button></div>`
-    + `<div class="body" style="height:${page.h + 2 * BORDER}px"><button type="button" class="here">Show it here</button></div></div>`;
-  const winHtml = n => `<div class="tab"><svg aria-hidden="true"><path/></svg><b>${esc(n.name)}</b></div>`
-    + `<div class="body"><p>${esc(n.text)}</p><div class="foot">${foot(n)}</div></div>`;
+  const BORDER = 2, TAB = 26, page = DEMOS?.size || { w: 1280, h: 800 };   /* a normal window's border and tab, and the live page's size */
+  const MOCK = '<span class="mock">Planned, mockup</span>';
+  const PLAY = '<i class="play"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg></i>';
+  const picture = id => `pictures/${id}.webp`;   /* taken by pictures/capture.cjs */
+  const tabHtml = (name, extra = "") => `<div class="tab"><svg aria-hidden="true"><path/></svg><b>${esc(name)}</b>${extra}</div>`;
+  const winHtml = n => {
+    const s = scenes[n.id], show = s
+      ? `<button type="button" class="shot" aria-label="Play: ${esc(s.title || n.name)}"><img src="${picture(n.id)}" alt="" width="${page.w}" height="${page.h}" draggable="false">${PLAY}</button>`
+      : `<p>${esc(n.text)}</p>`;
+    return tabHtml(n.name, s?.planned ? MOCK : "") + `<div class="body">${show}<div class="foot">${foot(n)}</div></div>`;
+  };
   const el = {}, line = {};
   Object.values(node).forEach(n => {
     const e = document.createElement("section");
-    e.className = `win ${n.kind}${kids[n.id] || n.kind === "root" ? " kids" : ""}`;
+    e.className = `win ${n.kind}${kids[n.id] || n.kind === "root" ? " kids" : ""}${scenes[n.id] ? " demo" : ""}`;
     e.dataset.id = n.id;
-    e.style.width = (n.kind === "root" ? L.ROOT_W : L.W) + "px";
-    if (isDemo(n.id)) { e.style.height = HEAD + (page.h + 2 * BORDER + TAB) * SCALE + "px"; e.style.paddingTop = HEAD + "px"; }
-    e.innerHTML = isDemo(n.id) ? demoHtml(n) : winHtml(n);
+    e.style.width = (n.kind === "root" ? L.ROOT_W : scenes[n.id] ? L.DEMO_W : L.W) + "px";
+    e.innerHTML = winHtml(n);
     camEl.appendChild(e);
     el[n.id] = e;
     if (n.kind !== "root") line[n.id] = svg.appendChild(document.createElementNS("http://www.w3.org/2000/svg", "path"));
   });
 
-  /* Heights depend on how the text wraps, so they are measured, all windows at once; then every window and line gets its place.
-     The tab's outline is drawn for its real width (ux page: the same curve), larger for the higher tabs. */
-  let spot = {};
+  /* The tab's outline, drawn for its real width (ux page: the same curve), larger for the higher tabs. */
+  const drawTab = tab => {
+    const k = tab.offsetHeight / TAB, w = tab.offsetWidth / k, h = TAB + 1, p = tab.querySelector("path");
+    p.setAttribute("transform", `scale(${k})`);
+    p.setAttribute("d", `M0 ${h}V6Q0 0 6 0H${w - 64}C${w - 49} 0 ${w - 44} 5.5 ${w - 39} 13S${w - 27} 26 ${w - 10} 26`);
+  };
+  /* Heights depend on how the text wraps, so they are measured, all windows at once; then every window and line gets its place. */
+  let spot = {}, rivals = {};
   const measure = () => {
     const size = {};
     Object.values(el).forEach(e => e.classList.remove("gone"));
     Object.entries(el).forEach(([id, e]) => {
-      size[id] = e.offsetHeight;
-      e.querySelectorAll(".tab").forEach(tab => {
-        const k = tab.offsetHeight / TAB, w = tab.offsetWidth / k, h = TAB + 1, p = tab.querySelector("path");
-        p.setAttribute("transform", `scale(${k})`);
-        p.setAttribute("d", `M0 ${h}V6Q0 0 6 0H${w - 64}C${w - 49} 0 ${w - 44} 5.5 ${w - 39} 13S${w - 27} 26 ${w - 10} 26`);
-      });
+      size[id] = { w: e.offsetWidth, h: e.offsetHeight };
+      drawTab(e.querySelector(".tab"));
     });
     const placed = L.place(tree, id => size[id]);
-    spot = placed.win;
+    spot = placed.win; rivals = placed.rivals;
     Object.entries(el).forEach(([id, e]) => { e.style.transform = `translate(${spot[id].x}px, ${spot[id].y}px)`; });
-    placed.lines.forEach(l => line[l.to].setAttribute("d", L.path(l.pts)));
+    Object.entries(placed.line).forEach(([id, pts]) => line[id].setAttribute("d", L.path(pts)));
   };
 
   /* ---------- state ---------- */
   let open = new Set(), filter = null, before = null, hits = [], at = 0;
-  let auto = new Set();          /* features the filter unfolded: their demo window stays away */
   let cam = { x: 0, y: 0, z: 1 };
   let visible = new Set();       /* what should be on the page now */
   const alpha = {};              /* id -> 0..1, how far a window has faded in */
@@ -120,7 +107,7 @@
   };
   const drawFade = id => {
     const a = alpha[id] || 0;
-    [el[id], line[id], isDemo(id) && id === used ? frame : null].forEach(e => { if (e) e.style.opacity = a < 1 ? a : ""; });
+    [el[id], line[id]].forEach(e => { if (e) e.style.opacity = a < 1 ? a : ""; });
     el[id].classList.toggle("gone", !a);
     if (line[id]) line[id].style.display = a ? "" : "none";
   };
@@ -185,25 +172,28 @@
   const zoomBy = k => { const f = free(); glide(zoomAt(cam.z * k, f.x + f.w / 2, f.y + f.h / 2)); };
 
   /* ---------- the demos ---------- */
-  /* One live page for all demo windows, made when the first one opens. It is never re-parented (that would reload it): it stays
-     one element in #cam and is moved over the demo window in use. */
-  let frame = null, inner = null, ready = false;
-  let used = null, entered = false;   /* the demo window in use, and is it large */
-  let run = 0;                        /* number of the newest play */
+  /* The large window: one for all demos. It lies over the free part of the page, while the map behind it stays put. It holds the
+     only live page, made when the first demo opens and kept, so the next ones start at once. Until the scene plays, its picture
+     lies on top. */
+  const large = document.createElement("div");
+  large.id = "large";
+  large.innerHTML = tabHtml("", MOCK + '<button type="button" class="replay">Replay</button><button type="button" class="close">Close</button>')
+    + `<div class="body" style="width:${page.w + 2 * BORDER}px;height:${page.h + 2 * BORDER}px"><img alt=""><span class="wait">Loading</span></div>`;
+  view.appendChild(large);
+  let inner = null, ready = false;   /* the live page, and can scenes play on it */
+  let used = null;                   /* the item whose demo is large */
+  let run = 0;                       /* number of the newest play */
   const warn = err => console.warn("Feature map demo:", err);
   const makeFrame = () => {
-    frame = document.createElement("div");
-    frame.id = "frame";
-    frame.style.width = page.w + "px"; frame.style.height = page.h + "px";
-    frame.innerHTML = '<iframe tabindex="-1" title="Live demo"></iframe><div class="wait">Loading</div><div class="shield"></div>';
-    inner = frame.querySelector("iframe");
+    inner = document.createElement("iframe");
+    inner.title = "Live demo";
     inner.addEventListener("load", async () => {
-      try { await DEMOS.prepare(inner.contentWindow); } catch (err) { warn(err); frame.querySelector(".wait").textContent = "The demo did not load"; return; }
-      ready = true; frame.classList.add("ready");
+      try { await DEMOS.prepare(inner.contentWindow); } catch (err) { warn(err); large.querySelector(".wait").textContent = "The demo did not load"; return; }
+      ready = true;
       play();
     }, { once: true });
     inner.src = DEMOS.page;
-    camEl.appendChild(frame);
+    large.querySelector(".body").prepend(inner);
   };
   /* Ends the scene that runs and takes a mockup's additions off the page again. */
   const halt = async () => {
@@ -215,49 +205,46 @@
     if (!ready || !used) return;
     const mine = ++run, live = () => run === mine;
     await halt();
-    if (live()) try { await scenes[node[used].scene].play(inner.contentWindow, live); } catch (err) { warn(err); }
+    if (!live()) return;
+    const scene = scenes[used].play(inner.contentWindow, live);   /* it has set the page back to its start when this returns */
+    large.classList.add("live");
+    try { await scene; } catch (err) { warn(err); }
   };
-  /* Small: at its place on the map. Large (entered): over the free part of the page, while the map behind it stays put.
-     Both live in #cam, so the large size is worked out back through the camera. */
-  const placeFrame = () => {
+  const putLarge = (x, y, k) => { large.style.transform = `translate(${x}px, ${y}px) scale(${k})`; };
+  const placeLarge = () => {
+    const f = free(), w = page.w + 2 * BORDER, h = page.h + 2 * BORDER + TAB, k = Math.min(f.w / w, f.h / h);
+    putLarge(f.x + (f.w - w * k) / 2, f.y + (f.h - h * k) / 2, k);
+  };
+  const enter = id => {
+    jump(cam);
+    used = id;
+    large.querySelector("b").textContent = node[id].name;
+    large.querySelector(".mock").hidden = !scenes[id].planned;
+    large.querySelector("img").src = picture(id);
+    drawTab(large.querySelector(".tab"));
+    /* it grows out of the picture that was clicked */
+    const r = el[id].querySelector("img").getBoundingClientRect(), k = r.width / page.w;
+    large.classList.remove("moving");
+    putLarge(r.left - BORDER * k, r.top - (TAB + BORDER) * k, k);
+    void large.offsetWidth;
+    large.classList.add("on", "moving");
+    placeLarge();
+    if (inner) play(); else makeFrame();
+  };
+  const leave = () => {
     if (!used) return;
-    let { x, y, w, h } = spot[used], k = 1;
-    y += HEAD; h -= HEAD;   /* the page without the small window's tab */
-    if (entered) {
-      const f = free(), z = Math.min(f.w / w, f.h / h);
-      k = z / cam.z;
-      x = (f.x + (f.w - w * z) / 2 - cam.x) / cam.z; y = (f.y + (f.h - h * z) / 2 - cam.y) / cam.z;
-    }
-    el[used].style.transform = `translate(${x}px, ${y - HEAD * k}px) scale(${k})`;
-    frame.style.transform = `translate(${x + BORDER * SCALE * k}px, ${y + (TAB + BORDER) * SCALE * k}px) scale(${SCALE * k})`;
-  };
-  const use = id => {
-    if (!frame) makeFrame();
-    used = id; placeFrame();
-    frame.classList.remove("off");
-    drawFade(id);
-    play();
-  };
-  const unuse = () => { leave(); used = null; run++; halt(); frame.classList.add("off"); };
-  const markEntered = on => { entered = on; frame.classList.toggle("entered", on); el[used].classList.toggle("entered", on); placeFrame(); };
-  const enter = () => { jump(cam); markEntered(true); };
-  const leave = () => { if (entered) { markEntered(false); inner.blur(); } };   /* blur: the keys belong to the map's page again */
-  const clickDemo = (id, target) => {
-    if (id !== used) use(id);
-    else if (target.closest(".close")) leave();
-    else if (target.closest(".replay")) play();
-    else if (!entered) enter();
+    used = null; run++; halt();
+    large.classList.remove("on", "live");
+    inner.blur();   /* the keys belong to the map's page again */
   };
 
   /* ---------- unfolding ---------- */
-  /* The windows that opening `id` shows. */
-  const shown = id => (kids[id] || []).filter(k => !isDemo(k) || !auto.has(id));
   /* What is visible and how it is marked; the caller glides afterwards. */
   const refresh = () => {
     visible = new Set([root.id]);
     const add = id => {
       visible.add(id);
-      if (open.has(id)) shown(id).forEach(add);
+      if (open.has(id)) (kids[id] || []).forEach(add);
     };
     DATA.areas.forEach(a => add(a.id));
     Object.entries(el).forEach(([id, e]) => {
@@ -268,39 +255,33 @@
     });
     document.body.classList.toggle("filtering", !!filter);
     orderLines();
-    if (used && !visible.has(used)) unuse();
   };
-  /* What is open and shows a window where opening `id` would show one. */
-  const rivals = id => [...open].filter(o => o !== id && shown(o).some(a => shown(id).some(b => L.meet(spot[a], spot[b]))));
+  /* What is open and in the way of the children of `id` (map-layout.js). */
+  const inTheWay = id => [...open].filter(o => rivals[id].has(o));
   /* Whatever is unfolded below it closes too, so opening something only ever shows its own children. */
   const fold = id => [id, ...under(id)].forEach(k => open.delete(k));
-  const unfold = id => { rivals(id).forEach(fold); open.add(id); };
+  const unfold = id => { inTheWay(id).forEach(fold); open.add(id); };
   const toggle = id => {
-    if (id === root.id) { open.clear(); refresh(); return glide(); }
-    const opening = !open.has(id);
-    auto.delete(id);   /* first: its demo window needs room, too */
-    if (opening) unfold(id); else fold(id);
+    if (id === root.id) open.clear(); else if (open.has(id)) fold(id); else unfold(id);
     refresh();
     glide();   /* only fades: the camera stays where it is */
-    if (opening && kids[id]?.length && isDemo(kids[id][0])) use(kids[id][0]);
   };
 
   /* ---------- the version filter ---------- */
-  /* Unfold the way to match number `at`, then to as many of the next ones as fit beside it (see rivals). */
+  /* Unfold the way to match number `at`, then to as many of the next ones as fit beside it. */
   const openHits = () => {
-    open = new Set(); auto = new Set(Object.keys(kids));   /* no demo windows while it looks for room */
+    open = new Set();
     hits.forEach((_, i) => {
       const way = []; for (let p = parent[hits[(at + i) % hits.length]]; p !== root.id; p = parent[p]) way.push(p);
-      if (!way.some(p => rivals(p).length)) way.forEach(p => open.add(p));
+      if (!way.some(p => inTheWay(p).length)) way.forEach(p => open.add(p));
     });
-    auto = new Set(open);
   };
   const showHit = () => { openHits(); refresh(); showFilter(); glide(camShow(spot[hits[at]])); };
   const setFilter = v => {
     if (v && !filter) before = open;   /* comes back on clear */
     filter = v; at = 0; hits = v ? hitsOf(v) : [];
     if (v) return showHit();
-    open = before; before = null; auto = new Set();
+    open = before; before = null;
     refresh(); showFilter(); glide();
   };
   const step = d => { at = (at + d + hits.length) % hits.length; showHit(); };
@@ -342,11 +323,11 @@
   view.addEventListener("pointerup", release);
   view.addEventListener("pointercancel", release);
   view.addEventListener("click", e => {
-    const w = e.target.closest(".win.kids, .win.demo");
-    if (!moved && e.target.closest("#frame")) clickDemo(used, e.target);   /* the shield */
-    else if (!moved && entered && !w?.classList.contains("entered")) leave();   /* a click beside the large demo closes it */
-    else if (!moved && w) (isDemo(w.dataset.id) ? clickDemo(w.dataset.id, e.target) : toggle(w.dataset.id));
+    const on = s => e.target.closest(s), w = on(".win.kids, .win.demo"), drag = moved;
     moved = false;
+    if (drag) return;
+    if (used) { if (on(".replay")) play(); else if (on(".close") || !on("#large")) leave(); }   /* a click beside the large demo closes it */
+    else if (w) (w.matches(".demo") && !on(".more") ? enter : toggle)(w.dataset.id);
   });
   view.addEventListener("wheel", e => {
     e.preventDefault();
@@ -369,9 +350,9 @@
   const settle = () => {
     const w = view.clientWidth; if (!w) return;
     const fresh = !measured || w !== width; width = w;
-    if (!measured) { measure(); refresh(); placeFrame(); measured = true; }
-    jump(!entered && fresh && !open.size && !filter ? overview() : cam);
-    if (entered) placeFrame();
+    if (!measured) { measure(); refresh(); measured = true; }
+    jump(!used && fresh && !open.size && !filter ? overview() : cam);
+    if (used) placeLarge();
   };
   settle();
   document.fonts?.ready.then(() => { measured = false; settle(); });   /* the web fonts change how text wraps: measure once more */

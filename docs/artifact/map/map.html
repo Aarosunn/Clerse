@@ -52,9 +52,9 @@
   .win.kids:hover .more { color: var(--text); }
 
   /* Features are read at the opening view's zoom (about 45%), so their type is larger than in a real chat window. */
-  .win:not(.root, .area, .demo) .tab { height: 32px; font-size: 19px; }
-  .win:not(.root, .area, .demo) .body p { font-size: 19px; line-height: 1.32; }
-  .win:not(.root, .area, .demo) .foot, .win:not(.root, .area, .demo) .ver { font-size: 14px; line-height: 20px; }
+  .win:not(.root, .area) .tab { height: 32px; font-size: 19px; }
+  .win:not(.root, .area) .body p { font-size: 19px; line-height: 1.32; }
+  .win:not(.root, .area) .foot, .win:not(.root, .area) .ver { font-size: 15.5px; line-height: 20px; }
 
   .win.root .tab path, .win.area.open .tab path { fill: var(--brick); }
   /* The root and the areas are read from far away (the opening view is at about 45%), so their type is larger. */
@@ -72,41 +72,39 @@
   .win.plan .dot { background: none; border: 1.5px solid var(--hint); }
   .ver { color: var(--cream); font: 500 12px/18px var(--mono); }
 
-  /* A demo window: laid out at the real page's size and scaled down (map.js), so the body's text for the small state is huge. */
-  .win.demo { cursor: pointer; transform-origin: 0 0; }
-  .win.demo.entered { z-index: 1; }   /* large: over every other window */
-  .win.demo.entered, #frame.entered { transition: transform .25s cubic-bezier(.2, 0, 0, 1); }
-  .win.demo .page { transform-origin: 0 0; }
-  .win.demo .tab { display: flex; width: max-content; }
-  .win.demo .body { display: grid; place-items: center; padding: 0; }
-  .win.demo .tab button { position: relative; margin-left: 12px; padding: 1px 7px; border-radius: 5px; color: var(--secondary); font: 500 12px/18px var(--win-ui); }
-  .win.demo .tab :not(button) + button { margin-left: 22px; }
-  .win.demo .tab button:hover { background: #57504C; color: var(--text); }
-  /* Small, the window shows its own tab (.name) in the map's size; large, the one of the page. */
-  .win.demo .name { position: absolute; left: 0; top: 0; z-index: 1; height: 32px; padding-right: 58px; font-size: 16px; }
-  .win.demo .name b { overflow: hidden; text-overflow: ellipsis; }
-  .win.demo.entered .name, .win.demo:not(.entered) .page .tab { visibility: hidden; }
   .mock { position: relative; flex: none; margin-left: 10px; padding: 0 7px; border-radius: 5px; background: var(--cream); color: var(--clay); font: 600 12px/18px var(--win-ui); }
-  .win.demo .name .mock { font-size: 14.5px; line-height: 21px; }
-  .win.demo.entered { cursor: default; }
-  .win.demo.entered .tab path { fill: var(--brick); }
-  .win.demo.entered .tab button { color: var(--cream); }
-  .win.demo.entered .tab button:hover { background: #C9594B; }
-  .win.demo .here, #frame .wait { color: var(--hint); font: 400 54px var(--win-ui); }
-  .win.demo:hover .here { color: var(--text); }
-  /* The one live page. It stands over the demo window in use; the shield keeps the mouse for the map until you enter. */
-  #frame { position: absolute; left: 0; top: 0; transform-origin: 0 0; overflow: hidden; border-radius: 0 10px 10px 10px; background: var(--canvas); }
-  #frame.off { visibility: hidden; }
-  #frame iframe { display: block; width: 100%; height: 100%; border: 0; }
-  #frame .shield { position: absolute; inset: 0; display: grid; place-items: center; cursor: pointer; }
-  #frame.entered { z-index: 1; }
-  #frame.entered .shield { display: none; }
-  #frame .wait { position: absolute; inset: 0; display: grid; place-items: center; background: var(--canvas); pointer-events: none; }
-  #frame.ready .wait { display: none; }
+
+  /* An item with a scene: a picture instead of the text. A click plays the scene in #large. */
+  .win.demo { cursor: pointer; }
+  .win.demo .body { padding: 0; overflow: hidden; }
+  .win.demo .mock { font-size: 15px; line-height: 22px; }
+  .win.demo .foot { padding: 9px 14px 10px; }
+  .win.demo .foot .more { padding: 3px 9px; margin-block: -3px; border-radius: 7px; }
+  .win.demo .foot .more:hover { background: var(--clay-on); }
+  .shot { position: relative; display: block; width: 100%; }
+  .shot img { display: block; width: 100%; height: auto; }
+  .shot .play { position: absolute; right: 16px; bottom: 16px; display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; background: var(--clay-on); color: var(--cream); transition: background .2s; }
+  .shot .play svg { width: 28px; height: 28px; }
+  .win.demo:hover .body { border-color: #57534F; }
+  .win.demo:hover .shot .play { background: var(--brick); }
+
+  /* The large window with the one live page, laid out at the page's real size; map.js scales it. The picture covers the page
+     until the scene plays. */
+  #large { position: absolute; left: 0; top: 0; transform-origin: 0 0; visibility: hidden; cursor: default; }
+  #large.on { visibility: visible; }
+  #large.moving { transition: transform .25s cubic-bezier(.2, 0, 0, 1); }
+  #large .tab { display: flex; width: max-content; }
+  #large .tab path { fill: var(--brick); }
+  #large .tab button { position: relative; margin-left: 12px; padding: 1px 7px; border-radius: 5px; font: 500 12px/18px var(--win-ui); }
+  #large .tab .replay { margin-left: 22px; }
+  #large .tab button:hover { background: #C9594B; }
+  #large .body { position: relative; padding: 0; overflow: hidden; }
+  #large iframe, #large img { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+  #large .wait { position: absolute; right: 14px; bottom: 14px; padding: 4px 11px; border-radius: 8px; background: var(--clay-on); color: var(--cream); font: 500 13px/20px var(--win-ui); }
+  #large.live img, #large.live .wait { display: none; }
 
   /* A version is chosen: its items are lit, the rest steps back. */
   .filtering .win { filter: opacity(.24); }
-  .filtering .win.demo { filter: none; }   /* only there when you opened it yourself */
   .filtering .win.way { filter: opacity(.62); }
   .filtering .win.hit { filter: none; }
   .filtering .win.hit .body { border-color: var(--brick); }

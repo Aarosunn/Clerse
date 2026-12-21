@@ -1,110 +1,112 @@
 /* Where every window stands and how the lines run. Pure: sizes in, places out; it never touches the page.
 
-   An org chart: the root in the middle, one row of areas above it and one below. An area owns 1 or 2 columns of features that
-   grow away from the root, up from the top row and down from the bottom row. The children of a feature stand beside it, in the
-   next column of the row, and their children one column further.
-   Every window has ONE place, whatever is open. Children may stand where a neighbour area has its features, so map.js never
-   shows two windows that `meet`. All columns of a row stand on one grid and the lines run between them, so no line can cross
-   a window. */
+   An org chart: the root in the middle, one row of areas above it and one below, at even distances. An area's items grow away
+   from the root, up from the top row and down from the bottom row, in 1 or 2 columns beside the area's line. The children of
+   an item stand beside it, in one more column, and their children one column further.
+   Every window has ONE place, whatever is open. The columns are wider than the areas, so neighbours share space: `rivals` says
+   what cannot be open together, because windows would overlap or a line would cross a window. map.js keeps to it. */
 window.ClerseMapLayout = (() => {
-  const W = 340;         /* a window's width */
-  const ROOT_W = 460;    /* the root's width */
-  const GUTTER = 48;     /* free lane between the two columns of an area; the lines run in it */
-  const AREA_GAP = 64;   /* free space between two areas, for lines too */
-  const LANE = 20;       /* a line in such a space runs this close to the column it belongs to: two of them fit side by side */
-  const ROW = 20;        /* free space between stacked windows */
-  const START = 44;      /* area to its first features */
+  const W = 340;         /* an area's or a text window's width */
+  const DEMO_W = 560;    /* a window with a picture */
+  const ROOT_W = 460;
+  const AREA_GAP = 110;  /* free space between two areas */
+  const COL = 90;        /* free space between two columns; the lines run in its middle */
+  const LANE = COL / 2;
+  const ROW = 44;        /* free space between stacked windows */
+  const START = 80;      /* area to its first items; the line to the columns runs in its middle */
   const TRUNK = 130;     /* root to areas; the lines to the areas share a stretch halfway */
   const PORT = 52;       /* lines meet a window's side this far below its top, on the body under the tab */
   const BIG_TAB = 44;    /* the tab of the root and the areas is higher (map.html) */
-  const BIG_PORT = 72;
   const RADIUS = 14;     /* the app's connector radius */
 
-  const widthOf = a => a.cols * (W + GUTTER) - GUTTER;
+  /* tree = { root, areas: [{ id, row, cols }], kids: id -> [ids] }, size = id -> { w, h }.
+     Returns { win: id -> {x, y, w, h}, line: id -> the points of the line that leads to it, rivals: id -> Set of ids }. */
+  const place = (tree, size) => {
+    const win = {}, line = {}, kids = id => tree.kids[id] || [];
+    const root = win[tree.root] = { x: -ROOT_W / 2, y: 0, ...size(tree.root) };
+    const highOf = ids => ids.reduce((s, id) => s + size(id).h + ROW, -ROW);
+    const wideOf = ids => Math.max(0, ...ids.map(id => size(id).w));
 
-  /* tree = { root, areas: [{ id, row, cols }], kids: id -> [ids] }, height = id -> px.
-     Returns { win: { id: {x, y, w, h} }, lines: [{ from, to, pts }] }, for all windows. */
-  const place = (tree, height) => {
-    const win = {}, lines = [], kids = id => tree.kids[id] || [];
-    const root = win[tree.root] = { x: -ROOT_W / 2, y: 0, w: ROOT_W, h: height(tree.root) };
-    const stackOf = ids => ids.reduce((s, id) => s + height(id) + ROW, 0);
-
-    /* Two columns: the first features left, the rest right, cut where the higher column is lowest. The order stays readable. */
+    /* Two columns: items with children go to the inner one, because the children stand on the page's inner side, where they are
+       on screen. The others go wherever it is shorter. */
     const columnsOf = area => {
       const items = kids(area.id);
-      if (area.cols === 1) return [items];
-      const worst = k => Math.max(stackOf(items.slice(0, k)), stackOf(items.slice(k)));
-      let cut = 0;
-      items.forEach((_, k) => { if (worst(k) < worst(cut)) cut = k; });
-      return [items.slice(0, cut), items.slice(cut)];
+      if (area.cols === 1) return [items, []];
+      const inner = new Set(items.filter(id => kids(id).length)), of = isIn => items.filter(id => inner.has(id) === isIn);
+      const outer = [];
+      items.filter(id => !inner.has(id)).forEach(id => { if (highOf([...inner]) < highOf(outer)) inner.add(id); else outer.push(id); });
+      return [of(true), of(false)];
     };
 
-    ["top", "bottom"].forEach(row => {
-      const up = row === "top", out = up ? -1 : 1;
-      const areas = tree.areas.filter(a => a.row === row);
+    const rows = ["top", "bottom"].map(row => tree.areas.filter(a => a.row === row));
+    const rowWidth = areas => areas.length * (W + AREA_GAP) - AREA_GAP;
+    const limit = Math.max(...rows.map(rowWidth)) / 2;   /* the columns stay between -limit and limit: that is on screen in the opening view */
+
+    rows.forEach((areas, r) => {
+      const up = r === 0, out = up ? -1 : 1;
       const near = up ? root.y - TRUNK : root.y + root.h + TRUNK;   /* the areas' edge that faces the root */
       const bus = near - out * TRUNK / 2;
-      const first = near + out * (Math.max(...areas.map(a => height(a.id))) + START);
+      const first = near + out * (Math.max(...areas.map(a => size(a.id).h)) + START), strip = first - out * START / 2;
 
-      /* the grid: the x of every column of this row; it goes on past both ends, for the children there */
-      const grid = [];
-      let left = -(areas.reduce((s, a) => s + widthOf(a) + AREA_GAP, -AREA_GAP)) / 2;
-      areas.forEach(a => {
-        for (let c = 0; c < a.cols; c++) grid.push(left + c * (W + GUTTER));
-        left += widthOf(a) + AREA_GAP;
+      /* windows on top of each other, from `y` away from the root; they start at x and are as wide as they are to side `dir` */
+      const stack = (ids, x, dir, y) => ids.forEach(id => {
+        const s = size(id);
+        win[id] = { x: dir > 0 ? x : x - s.w, y: up ? y - s.h : y, ...s };
+        y += out * (s.h + ROW);
       });
-      const end = grid.length - 1;
-      const xAt = i => (i < 0 ? grid[0] + i * (W + AREA_GAP) : i > end ? grid[end] + (i - end) * (W + AREA_GAP) : grid[i]);
-
-      /* windows on top of each other in column i, from `edge` away from the root */
-      const stack = (ids, i, edge) => ids.forEach(id => {
-        const h = height(id);
-        win[id] = { x: xAt(i), y: up ? edge - h : edge, w: W, h };
-        edge += out * (h + ROW);
-      });
-      /* The children of a window in column i, in the next column on side `dir` (-1 left, 1 right): centred on it, but never
-         nearer to the root than the first features, because the areas stand there. */
-      const beside = (id, i, dir) => {
-        const p = win[id], own = kids(id), far = out * (p.y + p.h / 2) - (stackOf(own) - ROW) / 2;
-        stack(own, i + dir, out * Math.max(out * first, far));
-        const edge = dir < 0 ? p.x : p.x + W, lane = edge + dir * LANE;
+      /* The children of a window whose column ends at `edge`, on side `dir` (-1 left, 1 right): centred on it, but never nearer
+         to the root than the first items, because the areas stand there. */
+      const beside = (id, edge, dir) => {
+        const p = win[id], own = kids(id), far = out * (p.y + p.h / 2) - highOf(own) / 2;
+        const lane = edge + dir * LANE, x = edge + dir * COL;
+        stack(own, x, dir, out * Math.max(out * first, far));
         own.forEach(kid => {
-          const k = win[kid], y = k.y + PORT;
-          lines.push({ from: id, to: kid, pts: [[edge, p.y + PORT], [lane, p.y + PORT], [lane, y], [dir < 0 ? k.x + W : k.x, y]] });
-          beside(kid, i + dir, dir);
+          const y = win[kid].y + PORT;
+          line[kid] = [[dir < 0 ? p.x : p.x + p.w, p.y + PORT], [lane, p.y + PORT], [lane, y], [x, y]];
+          beside(kid, x + dir * wideOf(own), dir);
         });
       };
 
-      let i = 0;   /* the area's first column in the grid */
-      areas.forEach(area => {
-        const id = area.id, h = height(id), mid = grid[i] + widthOf(area) / 2;
-        const a = win[id] = { x: mid - W / 2, y: up ? near - h : near, w: W, h };
+      areas.forEach((area, i) => {
+        const id = area.id, s = size(id), mid = -rowWidth(areas) / 2 + i * (W + AREA_GAP) + W / 2;
+        const a = win[id] = { x: mid - W / 2, y: up ? near - s.h : near, ...s };
         /* A line that meets a window from above ends at the body: the tab does not reach over the whole width. */
-        lines.push({ from: tree.root, to: id, pts: [[0, up ? root.y + BIG_TAB : root.y + root.h], [0, bus], [mid, bus], [mid, up ? near : near + BIG_TAB]] });
+        line[id] = [[0, up ? root.y + BIG_TAB : root.y + root.h], [0, bus], [mid, bus], [mid, up ? near : near + BIG_TAB]];
 
-        columnsOf(area).forEach((ids, c) => {
-          /* Children stand on side `dir`, the area's line comes down on the other side. Two columns: the line runs between them,
-             so children go left of the left one and right of the right one. One column: children go away from the page's middle. */
-          const two = area.cols === 2, dir = (two ? c === 0 : mid < -1) ? -1 : 1;
-          const side = dir < 0 ? grid[i + c] + W : grid[i + c], lane = two ? mid : side - dir * LANE;
-          const start = two ? [[mid, up ? a.y + BIG_TAB : a.y + h]] : [[side, a.y + BIG_PORT], [lane, a.y + BIG_PORT]];
-          stack(ids, i + c, first);
-          ids.forEach(fid => {
-            const y = win[fid].y + PORT;
-            lines.push({ from: id, to: fid, pts: [...start, [lane, y], [side, y]] });
-            beside(fid, i + c, dir);
+        /* The area's line comes down at `lane`. On its side `dir` stands the main column and then the children; a second column
+           stands on its other side. One column: children go away from the page's middle. Two: towards it. */
+        const [main, second] = columnsOf(area), dir = (area.cols === 1) === (mid < -1) ? -1 : 1;
+        const mainW = wideOf(main), kidW = wideOf(main.flatMap(kids));
+        const ahead = LANE + mainW + (kidW && COL + kidW), behind = LANE + wideOf(second);   /* room needed on both sides */
+        const wish = area.cols === 1 ? mid - dir * (LANE + mainW / 2) : mid;   /* the columns centred under the area */
+        const lane = Math.max((dir > 0 ? behind : ahead) - limit, Math.min(limit - (dir > 0 ? ahead : behind), wish));
+        [[main, dir], [second, -dir]].forEach(([ids, side]) => {
+          const x = lane + side * LANE;
+          stack(ids, x, side, first);
+          ids.forEach(item => {
+            const y = win[item].y + PORT;
+            line[item] = [[mid, up ? a.y + BIG_TAB : a.y + s.h], [mid, strip], [lane, strip], [lane, y], [x, y]];
+            beside(item, x + side * wideOf(ids), side);
           });
         });
-        i += area.cols;
       });
     });
-    return { win, lines };
+    return { win, line, rivals: rivalsOf(win, line, kids) };
   };
 
-  /* Do two windows overlap, or stand so close that they look like it? */
-  const meet = (a, b) => {
-    const gap = ROW / 2;
-    return a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap;
+  const near = (a, b, gap) => a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap;
+  const pieces = pts => pts.slice(1).map((q, i) => bounds([{ x: q[0], y: q[1], w: 0, h: 0 }, { x: pts[i][0], y: pts[i][1], w: 0, h: 0 }]));
+  /* For everything that opens: what else shows a window too near to one of its windows, or in the way of a line? */
+  const rivalsOf = (win, line, kids) => {
+    const parts = Object.fromEntries(Object.keys(line).map(id => [id, pieces(line[id])]));
+    const clash = (a, b) => near(win[a], win[b], ROW / 2) || parts[a].some(p => near(p, win[b], LANE / 3)) || parts[b].some(p => near(p, win[a], LANE / 3));
+    const under = id => kids(id).flatMap(k => [k, ...under(k)]);
+    const ids = Object.keys(line).filter(id => kids(id).length), rivals = Object.fromEntries(ids.map(id => [id, new Set()]));
+    ids.forEach((a, i) => ids.slice(i + 1).forEach(b => {
+      if (under(a).includes(b) || under(b).includes(a)) return;   /* they need each other */
+      if (kids(a).some(k => kids(b).some(j => clash(k, j)))) { rivals[a].add(b); rivals[b].add(a); }
+    }));
+    return rivals;
   };
 
   const bounds = rects => {
@@ -124,5 +126,5 @@ window.ClerseMapLayout = (() => {
     return d + `L${p[p.length - 1]}`;
   };
 
-  return { W, ROOT_W, place, meet, bounds, path };
+  return { W, DEMO_W, ROOT_W, place, bounds, path };
 })();
