@@ -62,7 +62,7 @@
   .play .prose.msel, .play .cwin .bubble.msel { position: relative; }
   .play .cwin .bubble.msel::after { content: ""; position: absolute; left: -11px; top: 3px; bottom: 3px; width: 3px; border-radius: 2px; background: #77736E; }
   .play .cwin .bhandle.sel { background: #3A3836; color: var(--text); }
-  .play[data-sel="branch"] #win button.csend { background: #3A3836; color: #C9C7C2; }
+  .play:is([data-sel="branch"], [data-sel="view"]) #win button.csend, .play[data-sel="view"] .bwin.cwin.sel button.csend { background: #3A3836; color: #C9C7C2; }
   .play .bhandle { position: absolute; z-index: 2; display: none; align-items: center; gap: 4px; height: 22px; padding: 0 6px 0 5px; border-radius: 7px; background: #2B2A29; color: #A9A7A2; font: 600 11px var(--mono); opacity: 0; transition: opacity .12s, background-color .12s, color .12s; }
   .play .bhandle, .play[data-nx-branch] .bhandle.show { display: none; }   /* owner: no fork icon on replies for now; f still branches */
   .play .cwin .bhandle:hover { background: #3A3836; color: var(--text); }
@@ -75,7 +75,7 @@
   .play .bwin .ctab-bg { position: absolute; inset: 0; width: 100%; height: 100%; }
   .play .bwin .ctab-bg path { fill: #3A3533; transition: fill .2s; }
   .play .bwin.sel .ctab-bg path { fill: var(--brick); }
-  .play[data-sel="branch"] #win .ctab-bg path { fill: #3A3533; }
+  .play:is([data-sel="branch"], [data-sel="view"]) #win .ctab-bg path, .play[data-sel="view"] .bwin.sel .ctab-bg path { fill: #3A3533; }   /* one window has the colour: the chat, a branch or a Views window */
   .play #win .ctab-bg path { transition: fill .2s; }
   .play .bwin .bw-body { background: #201F1E; border: 2px solid var(--hairline); border-radius: 0 12px 12px 12px; box-shadow: 0 10px 28px rgba(0, 0, 0, .45); padding: 14px 14px 12px; display: flex; flex-direction: column; gap: 10px; }
   .play .bwin.sel .bw-body { border-color: #4A4744; }
@@ -1228,7 +1228,7 @@
   .play .psection .vpanel > .vptab { position: absolute; left: -2px; bottom: 100%; margin-bottom: 2px; width: calc(100% - 40px); height: 26px; display: flex; align-items: center; padding: 0 44px 0 12px; font: 700 13px var(--ui); letter-spacing: -.005em; color: var(--cream); }   /* the Views window's tab, stretched like the Chat tab */
   .play .psection .vpanel > .vptab { max-width: none; box-sizing: border-box; }
   .play .psection .vpanel > .vptab > span { top: 0; left: 0; height: auto; padding: 0; background: none; border-radius: 0; font: 700 13px var(--ui); color: var(--cream); letter-spacing: -.005em; } .play .psection .vpanel > .vptab > span::before { display: none; }
-  .play .psection .vpanel .vptab .ctab-bg path { fill: #3A3533; transition: fill .2s; } .play .psection.csel .vpanel .vptab .ctab-bg path { fill: var(--brick); } .play .psection .vpanel .vptab > span { position: relative; font: inherit; color: inherit; }
+  .play .psection .vpanel .vptab .ctab-bg path { fill: #3A3533; transition: fill .2s; } .play .psection .vpanel.sel .vptab .ctab-bg path { fill: var(--brick); } .play .psection .vpanel .vptab > span { position: relative; font: inherit; color: inherit; }
   .play .psection .sgut, .play .psection .shd { position: absolute; pointer-events: auto; z-index: 1; touch-action: none; }
   .play .psection .sgut.v { cursor: col-resize; } .play .psection .sgut.h { cursor: row-resize; }
   .play .psection .sgut::after { content: ""; position: absolute; inset: 0; margin: auto; background: #7A655B; border-radius: 3px; opacity: 0; transition: opacity .12s; }
@@ -2428,7 +2428,7 @@
   };
   ["focus", "blur"].forEach(k => sIn.addEventListener(k, () => (pBr() ? pAt.pane : main).setMode(k === "focus" ? "insert" : "normal")));
   sIn.addEventListener("input", () => { sIn.style.height = "auto"; sIn.style.height = Math.min(180, sIn.scrollHeight) + "px"; });   // 3 lines to start, grows as you type
-  $("side-view").addEventListener("click", () => { vwNewNote(`${side.q}\n\n${side.a}`); closeSide(); say("btw pinned as a note tab in a View"); });
+  $("side-view").addEventListener("click", () => { vwNewNote(`${side.q}\n\n${side.a}`, pBr() || undefined); closeSide(); say("btw pinned as a note tab in a View"); });
   sIn.addEventListener("keydown", ev => {
     if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); askSide(); }
     else if (ev.key === "Escape") { ev.preventDefault(); closeSide(); }
@@ -2470,7 +2470,7 @@
       w.querySelector("b").textContent = e.q; w.querySelector(".hl-e span").textContent = e.a; w.querySelector("small").textContent = ageText(e.at); w.querySelector(".hl-d p").textContent = e.a;
       const row = w.querySelector(".hl-e"); row.setAttribute("aria-expanded", String(hOpen === e)); row.addEventListener("click", () => { hOpen = hOpen === e ? null : e; btwRefresh(); });
       w.querySelector(".hl-a").addEventListener("click", ev => { const b = ev.target.closest("[data-a]"); if (!b) return; const k = b.dataset.a;
-        if (k === "del") delBtw(e); else if (k === "pin") { revealAll(); vwNewNote(`${e.q}\n\n${e.a}`); say("btw pinned as a note tab in a View"); } else hBranch(e); });
+        if (k === "del") delBtw(e); else if (k === "pin") { revealAll(); vwNewNote(`${e.q}\n\n${e.a}`, pBr() || undefined); say("btw pinned as a note tab in a View"); } else hBranch(e); });
       if (e.br && branches.includes(e.br)) { const g = document.createElement("button"); g.type = "button"; g.className = "hl-br"; g.textContent = "→ branch"; g.title = "Go to the branch made from this btw"; g.addEventListener("click", () => jumpToBranch(e.br)); w.querySelector(".hl-r").append(g); }
       body.append(w);
     });
@@ -2556,7 +2556,7 @@
   const ownerOf = m => { const w = m && m.closest(".bwin"); return w ? branches.find(o => o.el === w) || null : null; };   /* the branch a message lives in; null = this chat */
   const srcOf = m => ownerOf(m) || agW.find(w => w.el.contains(m)) || null;   /* the same, but an agent's window counts too */
   const selMsg = m => { if (mSel) mSel.classList.remove("msel"); mSel = m; if (m) { m.classList.add("msel"); m.scrollIntoView({ block: "nearest" }); if (m.matches(".prose") && !m.closest(".bwin")) showHandle(m); else { bHandle.classList.remove("show"); bFor = null; } } else hideHandle(); };
-  const selWin = b => { C.selB = b; if (C === cur) play.dataset.sel = b ? "branch" : "main"; branches.forEach(o => { o.el.classList.toggle("sel", o === b); o.path.classList.toggle("on", o === b); }); agW.forEach(w => w.el.classList.toggle("sel", w === b)); if (mSel && srcOf(mSel) !== b) selMsg(null); };   /* b: a branch or an agent's window; null = the chat */
+  const selWin = b => { C.selB = b; C.selW = null; if (C === cur) play.dataset.sel = b ? "branch" : "main"; branches.forEach(o => { o.el.classList.toggle("sel", o === b); o.path.classList.toggle("on", o === b); }); agW.forEach(w => w.el.classList.toggle("sel", w === b)); if (mSel && srcOf(mSel) !== b) selMsg(null); };   /* b: a branch or an agent's window; null = the chat */
   win.addEventListener("pointerdown", () => selWin(null), true);
   // Boxy line with rounded elbows (the app's connector: corner radius 14): across, down/up, across.
   const elbow = (xa, ya, mx, yb, xb) => {
@@ -3297,6 +3297,7 @@
     const strip = vw.el.querySelector(".tf-tabs");
     while (strip.children.length > vw.tabs.length) strip.lastChild.remove();
     vw.tabs.forEach((t, n) => {
+      if (!t.own) t.own = C;   /* the chat it was opened from; t.by: the branch or agent's window in it. Both stay when the card moves to another section */
       let d = strip.children[n];
       if (!d) { d = document.createElement("div"); d.className = "tf-t"; d.innerHTML = `${CURVE}<span></span><button type="button" class="tf-tx" aria-label="Close this tab">&times;</button>`; strip.appendChild(d); }
       d.dataset.n = n; d.title = t.title; d.querySelector("span").textContent = t.name; d.dataset.kind = t.kind;
@@ -3489,7 +3490,7 @@
   };
   let noteSeq = 0;
   const noteName = tx => (tx.trim().split("\n")[0] || "").slice(0, 28) || "note";
-  const vwNewNote = (text = "") => { const t = { kind: "note", name: noteName(text), title: "note " + ++noteSeq, text, focus: !text }; vwAdd(t); };
+  const vwNewNote = (text = "", by) => { const t = { kind: "note", by, name: noteName(text), title: "note " + ++noteSeq, text, focus: !text }; vwAdd(t); };
   const vwImage = (f, replace) => {   // replace >= 0: that tab gets the new picture (its old one is let go)
     const src = URL.createObjectURL(f);
     if (replace >= 0 && vw && vw.tabs[replace]) { const t = vw.tabs[replace]; if ((t.src || "").startsWith("blob:")) URL.revokeObjectURL(t.src); Object.assign(t, { kind: "image", src, name: f.name, title: "image " + f.name + " " + Date.now() }); vwShow(replace); say(`replaced the image: ${f.name}`); return; }
@@ -4809,7 +4810,7 @@
     el.className = "vpanel"; el.hidden = true; sec.append(el); vwins.push(W); tab.querySelectorAll("button").forEach(b => b.addEventListener("pointerdown", ev => ev.stopPropagation()));
     q(".vpadd").addEventListener("click", () => vpMenuOpen(vpmenu.hidden || vpFor !== W, W)); q(".vpx").addEventListener("click", () => winClose(W)); q(".vpmin").addEventListener("click", () => winMinStep(W, true));
     const sym = W.sym = document.createElement("button"); sym.type = "button"; sym.className = "vsym"; sym.hidden = true; sym.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8.6V7.4Q6 6 7.4 6H12c1.7 0 1.6 2.6 3.4 2.6H16.6Q18 8.6 18 10V16.6Q18 18 16.6 18H7.4Q6 18 6 16.6Z"/></svg><span class="tip"></span>'; syms.append(sym);
-    sym.addEventListener("click", () => winMinStep(W, false));
+    sym.addEventListener("click", () => { winMinStep(W, false); winSel(W); });
     tab.addEventListener("dblclick", ev => { if (ev.target.closest("button") || !C.sect) return; inlineEdit(tab, winName(W), "Views window name", (v, old) => { const n0 = W.name; nameWin(W, v); undoStep(`rename ${old} to ${v}`, () => nameWin(W, n0), () => nameWin(W, v)); say(`Views window renamed to ${v} (u undoes)`); }); });
     return W; };
   const gutV = document.createElement("i"); gutV.className = "sgut v"; gutV.hidden = true;
@@ -5001,6 +5002,15 @@
   const winMin = (W, on) => {   /* minimised it leaves the section, its cards stay in it and a symbol stands at the section's top right */
     if (W.min === on || on && !winLive(W)) return false; if (C.sect) layoutSnap(); W.min = on; if (!on) W.used = ++useSeq; if (!C.sect) return; glideTo(tileNow); winFly(W, on); needRelax = true; sectSave(); };
   const winMinStep = (W, on) => { const name = winName(W), n = cardsOf(W).length; if (winMin(W, on) === false) return; undoStep(`${on ? "minimise" : "bring back"} ${name}`, () => winMin(W, !on), () => winMin(W, on)); say(on ? `${name} minimised with its ${n} card${n === 1 ? "" : "s"}: the round symbol at the section's top right brings it back` : `${name} is back`); };
+  /* Selecting a chat, a branch or an agent's window lights the cards it owns, wherever they are; selecting a card lights the window it is in (C.selW). A card also names its owner, unless that is simply the chat of its section */
+  const winSel = W => { useWin(W); C.selW = W; if (C === cur) play.dataset.sel = "view"; };
+  const ownerName = t => { const b = t.by, T = t.own, n = !b ? "" : b.ag ? b.a.name : brLabel(b) + (T.branches.includes(b) ? "" : " (deleted)"); return T === C ? n : chatName(T) + (n ? " / " + n : ""); };
+  const showOwners = () => {   /* every frame, from fitSection: a few comparisons, and nothing that changes a selection, a name or an owner has to tell it */
+    if (C.selW && !winShown(C.selW)) { C.selW = null; if (C === cur) play.dataset.sel = C.selB ? "branch" : "main"; }
+    const lit = new Set(); vws.forEach(v => { const t = v.tabs[v.cur ?? 0]; if (!t || !t.own) return; const on = !!cur && !cur.selW && t.own === cur && (t.by || null) === (cur.selB || null); v.el.classList.toggle("own", on); if (on && !v.loose) lit.add(v.w);
+      const tab = v.el.querySelector(".tf-t.on"), n = ownerName(t); if (!tab) return; let e = tab.querySelector(".tf-own"); if (!e) { if (!n) return; e = document.createElement("em"); e.className = "tf-own"; tab.querySelector("span").after(e); } if (e.textContent !== n) { e.textContent = n; e.title = "Opened from " + n; } });
+    vwins.forEach(W => { W.el.classList.toggle("sel", C === cur && C.selW === W); W.sym.classList.toggle("own", lit.has(W)); }); };
+  cam.addEventListener("pointerdown", ev => { const e = ev.target.closest && ev.target.closest(".vpanel, .tview.insec"), v = e && vws.find(o => o.el === e), W = v ? v.w : e && vwins.find(o => o.el === e); if (W && !W.min) winSel(W); }, true);
   const winClose = W => {   /* the window and every card in it; the cards stay in the Views list, as closed */
     const name = winName(W), L0 = layoutSnap(), at = cardsOf(W).map(v => [v, vws.indexOf(v)]);
     const out = () => { if (!winLive(W)) return false; cardsOf(W).forEach(vwCloseRaw); W.empty = false; glideTo(tileNow); needRelax = true; sectSave(); };
@@ -5124,7 +5134,7 @@
       ghost.classList.toggle("show", dg.far); dg.m.classList.toggle("cdrag", dg.far); ghost.style.left = ev.clientX + 12 + "px"; ghost.style.top = ev.clientY + 12 + "px"; });
     const end = ev => { if (!dg) return; const d = dg; dg = null; ghost.classList.remove("show"); ghost.remove(); ghost.replaceChildren(); d.m.classList.remove("cdrag"); if (!d.far || ev.type !== "pointerup") return;
       if (d.home) { say("dropped in the window it came from: nothing changed"); return; }
-      if (d.mine) verOut(d.m); else { vwMake(); vwNewNote(replyText(d.m)); hideReply(d.m);   /* a View of its own */ say("reply moved into a note View; the line in the chat opens it again"); } };
+      if (d.mine) verOut(d.m); else { vwMake(); vwNewNote(replyText(d.m), P.br || P.ag || undefined); hideReply(d.m);   /* a View of its own */ say("reply moved into a note View; the line in the chat opens it again"); } };
     dMsgs.addEventListener("pointerup", end); dMsgs.addEventListener("pointercancel", end); }   /* capture: the row's own handler would read it as Retry */
   { let dg = null;   /* drag the n/N counter out */
     const ghost = document.createElement("div"); ghost.className = "vghost"; ghost.innerHTML = "<i></i><span></span>"; adopt(ghost);
@@ -5283,7 +5293,7 @@
     if (!box.before && !win.classList.contains("min") && tSig() !== S.sig) { if (S.rel) glideTo(tileNow); else tileNow(); }   /* a window opened, closed, folded or came back: tile again, gliding */
     const F = S.disp || S;   /* mid-glide the frame is drawn at its tweened size */
     const k = [F.x, F.y, F.w, F.h].join(); if (k !== sec._k) { sec._k = k; needRelax = true; Object.assign(sec.style, { left: F.x + "px", top: F.y + "px", width: F.w + "px", height: F.h + "px" }); }
-    sec.classList.add("spd"); sec.classList.toggle("csel", C === cur && play.dataset.sel !== "branch");   /* the chat that owns the Views is the selected one: its header lights up like the Chat tab */
+    sec.classList.add("spd"); showOwners();
     if (sec.dataset.st !== C.state) sec.dataset.st = C.state; const t = dTitle.textContent.trim() || "New chat"; if (sec.firstChild.textContent !== t) sec.firstChild.textContent = t;
     drawSect(F);
   };
@@ -5297,7 +5307,7 @@
   C.addView = k => {   /* the Add menu: a free View at the screen centre, not linked (owner 2026-12-07: from a chat = linked, from the menu = free) */
     if (k === "view") {   /* owner 2026-12-21: Add > View opens one more Views window in this chat's section, empty until its + , a drop or a clicked file puts a card in it */
       if (box.before) win.querySelector("#win-max").click();   /* it stands beside the chat: leave full screen first */ if (win.classList.contains("min")) win.classList.remove("min");
-      if (!C.sect) C.tileSection(); const W = mkWin(), set = on => { if (!on) { cardsOf(W).forEach(vwCloseRaw); } W.empty = on; glideTo(tileNow); needRelax = true; sectSave(); }; set(true); undoStep("add a Views window", () => set(false), () => set(true));
+      if (!C.sect) C.tileSection(); const W = mkWin(), set = on => { if (!on) { cardsOf(W).forEach(vwCloseRaw); } W.empty = on; glideTo(tileNow); needRelax = true; sectSave(); }; set(true); winSel(W); undoStep("add a Views window", () => set(false), () => set(true));
       say("a new Views window: its + adds a note, image or file, and a file you click opens in it"); return; }
     revealAll(); const r = play.getBoundingClientRect(), s = vwSize();
     const rs = [...chatsHere().flatMap(T => T.rects()), ...vws.filter(v => v.loose && v.el.isConnected).map(v => [v.el.offsetLeft, v.el.offsetTop, v.el.offsetWidth, v.el.offsetHeight])];   /* every window: chats, branches, Views */
@@ -5591,7 +5601,7 @@
     if (!C || C === cur) return; const prev = cur; cur = C; if (prev) { if (document.activeElement && prev.el.contains(document.activeElement)) document.activeElement.blur(); prev.quiet(); if (prev.box.before) prev.el.querySelector("#win-max").click(); }   /* an expanded chat goes back to its size, or it would follow the camera */
     chats.forEach(c => { if (c === C) c.el.id = "win"; else c.el.removeAttribute("id"); });
     play.querySelectorAll("[data-ch]").forEach(e => e.classList.toggle("dim", +e.dataset.ch !== C.id));
-    play.dataset.sel = C.selB ? "branch" : "main";
+    play.dataset.sel = C.selW ? "view" : C.selB ? "branch" : "main";
     window.dispatchEvent(new CustomEvent("chatselect", { detail: C }));
   };
   const addChat = () => {
@@ -6138,6 +6148,8 @@
   .play .tview:is(.insec, .vcard) .vbody { background: none; border: 0; }
   .play .tview:is(.insec, .vcard) .vbody .tf-head { background: none; padding: 0; margin-bottom: 0; position: relative; z-index: 2; }
   .play .tview:is(.insec, .vcard) .tf-t.on { height: 28px; box-shadow: none; top: -2px; background: #262422; --tb: #262422; color: #8D8A85; font-weight: 500; }   /* shorter and grey, like a chat or branch window's resting file header */
+  .play .tview:is(.insec, .vcard).own .tf-t.on { background: #5A3029; --tb: #5A3029; color: #F1E3C8; }   /* opened from the window that is selected now: a quiet brick */
+  .play .tview .tf-own { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-left: 5px; font: 400 11px var(--ui); color: #78766F; } .play .tview .tf-own:empty { display: none; } .play .tview.own .tf-own { color: #C9A79A; }
   .play .tview:is(.insec, .vcard) .tf-tabs { height: 30px; } .play .tview:is(.insec, .vcard) .vbody .tf-head { height: 28px; }   /* no dead strip above the file header: rows of cards sit 8px apart, like the columns */
   .play .tview:is(.insec, .vcard) .vhead { top: -1px; }
   .play .tview:is(.insec, .vcard) .tp-body { overscroll-behavior: contain; }
@@ -6158,6 +6170,7 @@
   .play .psection .vsyms { position: absolute; right: 14px; bottom: calc(100% + 5px); display: flex; gap: 7px; pointer-events: auto; z-index: 2; }
   .play .psection .vsym { all: unset; box-sizing: border-box; position: relative; width: 24px; height: 24px; border-radius: 50%; background: #D9CDB8; color: #2A201D; cursor: pointer; transition: background .15s, box-shadow .15s; } .play .psection .vsym[hidden] { display: none; }
   .play .psection .vsym svg { display: block; width: 24px; height: 24px; fill: currentColor; } .play .psection.dim .vsym:not(:hover):not(:focus-visible) { background: #8C8375; }
+  .play .psection .vsym.own { box-shadow: 0 0 0 2px #171514, 0 0 0 3.5px var(--brick); }   /* it holds cards of the selected window */
   .play .psection .vsym:hover, .play .psection .vsym:focus-visible { background: var(--cream); box-shadow: 0 0 0 2px #171514, 0 0 0 3.5px var(--cream); }
   .play .psection .vsym .tip { position: absolute; right: 0; bottom: calc(100% + 8px); left: auto; top: auto; height: auto; padding: 5px 10px; border-radius: 8px; background: #2B2A29; color: #ECEBE7; font: 500 12.5px/1.3 var(--ui); white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity .12s; } .play .psection .vsym .tip::before { display: none; }
   .play .psection .vsym:hover .tip, .play .psection .vsym:focus-visible .tip { opacity: 1; }
