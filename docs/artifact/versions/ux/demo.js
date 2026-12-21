@@ -146,10 +146,10 @@
       /* the side question grows upward from its top coordinate */
       const rs = els.map(e => [e.offsetLeft, e.offsetTop - (e === k.sideQ ? e.offsetHeight : 0), e.offsetWidth, e.offsetHeight]);
       const L = Math.min(...rs.map(r => r[0])), T = Math.min(...rs.map(r => r[1])), R = Math.max(...rs.map(r => r[0] + r[2])), B = Math.max(...rs.map(r => r[1] + r[3]));
-      const m = 28, ag = C.agTop || 0, sig = [L, T, R, B, ag].join();
+      const m = 28, sig = [L, T, R, B].join();
       if (sig !== k.sec._k) {
         k.sec._k = sig;
-        Object.assign(k.sec.style, { left: L - m + "px", top: T - m - 22 - ag + "px", width: R - L + 2 * m + "px", height: B - T + 2 * m + 22 + ag + "px" });
+        Object.assign(k.sec.style, { left: L - m + "px", top: T - m - 22 + "px", width: R - L + 2 * m + "px", height: B - T + 2 * m + 22 + "px" });
       }
       if (k.sec.dataset.st !== C.state) k.sec.dataset.st = C.state;
       const title = C.titleEl.textContent.trim() || "New chat";
