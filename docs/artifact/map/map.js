@@ -1,14 +1,14 @@
 /* Draws the feature map and handles the mouse. The data is in map-data.js, the placing in map-layout.js, the demo scenes in
    map-demos.js. State: `open` (what is unfolded), `cam` (x, y, zoom), `filter` (the chosen version) and the demo in use.
-   Every window has one fixed place. A change of `open` goes through refresh(): it decides what is visible; then one glide
-   fades windows and lines in or out and moves the camera. */
+   Every window has one fixed place. A change of `open` goes through refresh(): it decides what is visible; then a glide
+   fades windows and lines in or out. Opening and closing never moves the camera; only you, Fit and the version filter do. */
 (() => {
   const DATA = window.CLERSE_MAP, L = window.ClerseMapLayout;
   const $ = id => document.getElementById(id);
   const view = $("view"), camEl = $("cam"), svg = $("lines");
 
   const READ = 0.75;             /* the camera never picks a smaller zoom when it goes to something: text would get too small */
-  const MIN = 0.12, MAX = 6;     /* how far you can zoom yourself; a demo window needs about 4 to fill the page */
+  const MIN = 0.12, MAX = 2;     /* how far you can zoom yourself */
   const GLIDE = 320;             /* ms, as on the ux page */
   const DOT = 24;                /* the dot grid, as on the ux page */
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -164,20 +164,6 @@
   const centred = (r, z) => { const f = free(); return { z, x: f.x + f.w / 2 - (r.x + r.w / 2) * z, y: f.y + f.h / 2 - (r.y + r.h / 2) * z }; };
   const fitZoom = r => { const f = free(); return Math.min(1, f.w / r.w, f.h / r.h); };
   const boundsOf = ids => L.bounds(ids.filter(id => visible.has(id)).map(id => spot[id]));
-  /* Go to `r`. If it does not fit at a readable zoom, it starts at `first`: the window that was clicked, at the root's end of `r`. */
-  const camTo = (r, first = r) => {
-    const f = free(), z = Math.max(READ, fitZoom(r)), to = centred(r, z);
-    if (r.h * z > f.h + 1) to.y = first.y + first.h / 2 > r.y + r.h / 2 ? f.y + f.h - (r.y + r.h) * z : f.y - r.y * z;
-    if (r.w * z > f.w + 1) to.x = f.x - r.x * z;
-    return to;
-  };
-  /* Keep the zoom when it is readable and move only as far as needed: for small steps close to where you already look. */
-  const camNudge = (r, first) => {
-    const f = free();
-    if (cam.z < READ || r.w * cam.z > f.w || r.h * cam.z > f.h) return camTo(r, first);
-    const x0 = r.x * cam.z + cam.x, y0 = r.y * cam.z + cam.y;
-    return { z: cam.z, x: cam.x + Math.max(0, f.x - x0) - Math.max(0, x0 + r.w * cam.z - f.x - f.w), y: cam.y + Math.max(0, f.y - y0) - Math.max(0, y0 + r.h * cam.z - f.y - f.h) };
-  };
   const overview = () => { const r = boundsOf(Object.keys(el)); return centred(r, fitZoom(r)); };
   const zoomAt = (z, px, py) => {
     z = clamp(z, MIN, MAX);
@@ -190,8 +176,8 @@
   /* One live page for all demo windows, made when the first one opens. It is never re-parented (that would reload it): it stays
      one element in #cam and is moved over the demo window in use. */
   let frame = null, inner = null, ready = false;
-  let used = null, entered = false, back = null;   /* the demo window in use, are you in it, the camera before you went in */
-  let run = 0;                                     /* number of the newest play */
+  let used = null, entered = false;   /* the demo window in use, and is it large */
+  let run = 0;                        /* number of the newest play */
   const warn = err => console.warn("Feature map demo:", err);
   const makeFrame = () => {
     frame = document.createElement("div");
@@ -214,10 +200,18 @@
     await halt();
     if (live()) try { await DEMOS.scenes[node[used].scene].play(inner.contentWindow, live); } catch (err) { warn(err); }
   };
+  /* Small: at its place on the map. Large (entered): over the free part of the page, while the map behind it stays put.
+     Both live in #cam, so the large size is worked out back through the camera. */
   const placeFrame = () => {
     if (!used) return;
-    const s = spot[used];
-    frame.style.transform = `translate(${s.x + BORDER * SCALE}px, ${s.y + (TAB + BORDER) * SCALE}px) scale(${SCALE})`;
+    let { x, y, w, h } = spot[used], k = 1;
+    if (entered) {
+      const f = free(), z = Math.min(f.w / w, f.h / h);
+      k = z / cam.z;
+      x = (f.x + (f.w - w * z) / 2 - cam.x) / cam.z; y = (f.y + (f.h - h * z) / 2 - cam.y) / cam.z;
+    }
+    el[used].style.transform = `translate(${x}px, ${y}px) scale(${k})`;
+    frame.style.transform = `translate(${x + BORDER * SCALE * k}px, ${y + (TAB + BORDER) * SCALE * k}px) scale(${SCALE * k})`;
   };
   const use = id => {
     if (!frame) makeFrame();
@@ -227,13 +221,12 @@
     play();
   };
   const unuse = () => { leave(); used = null; run++; halt(); frame.classList.add("off"); };
-  const camDemo = () => { const r = spot[used], f = free(); return centred(r, Math.min(MAX, f.w / r.w, f.h / r.h)); };
-  const markEntered = on => { entered = on; frame.classList.toggle("entered", on); el[used].classList.toggle("entered", on); };
-  const enter = () => { const was = cam; glide(camDemo()); back = was; markEntered(true); };
+  const markEntered = on => { entered = on; frame.classList.toggle("entered", on); el[used].classList.toggle("entered", on); placeFrame(); };
+  const enter = () => { jump(cam); markEntered(true); };
   const leave = () => { if (entered) { markEntered(false); inner.blur(); } };   /* blur: the keys belong to the map's page again */
   const clickDemo = (id, target) => {
     if (id !== used) use(id);
-    else if (target.closest(".close")) glide(back);
+    else if (target.closest(".close")) leave();
     else if (target.closest(".replay")) play();
     else if (!entered) enter();
   };
@@ -258,14 +251,13 @@
     if (used && !visible.has(used)) unuse();
   };
   const toggle = id => {
-    if (id === root.id) { open.clear(); refresh(); return glide(overview()); }
-    const opening = !open.has(id), isArea = node[id].kind === "area";
+    if (id === root.id) { open.clear(); refresh(); return glide(); }
+    const opening = !open.has(id);
     if (opening) open.add(id); else open.delete(id);
     auto.delete(id);
     refresh();
-    if (isArea) return glide(opening ? camTo(boundsOf([id, ...under(id)]), spot[id]) : DATA.areas.some(a => open.has(a.id)) ? camNudge(spot[id]) : overview());
-    glide(camNudge(opening ? boundsOf([id, ...kids[id]]) : spot[id], spot[id]));
-    if (opening && isDemo(kids[id][0])) use(kids[id][0]);
+    glide();   /* only fades: the camera stays where it is */
+    if (opening && kids[id]?.length && isDemo(kids[id][0])) use(kids[id][0]);
   };
 
   /* ---------- the version filter ---------- */
@@ -330,6 +322,7 @@
   view.addEventListener("click", e => {
     const w = e.target.closest(".win.kids, .win.demo");
     if (!moved && e.target.closest("#frame")) clickDemo(used, e.target);   /* the shield */
+    else if (!moved && entered && !w?.classList.contains("entered")) leave();   /* a click beside the large demo closes it */
     else if (!moved && w) (isDemo(w.dataset.id) ? clickDemo(w.dataset.id, e.target) : toggle(w.dataset.id));
     moved = false;
   });
@@ -355,7 +348,8 @@
     const w = view.clientWidth; if (!w) return;
     const fresh = !measured || w !== width; width = w;
     if (!measured) { measure(); refresh(); placeFrame(); measured = true; }
-    jump(entered ? camDemo() : fresh && !open.size && !filter ? overview() : cam);
+    jump(!entered && fresh && !open.size && !filter ? overview() : cam);
+    if (entered) placeFrame();
   };
   settle();
   document.fonts?.ready.then(() => { measured = false; settle(); });   /* the web fonts change how text wraps: measure once more */

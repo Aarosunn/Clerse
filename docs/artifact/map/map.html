@@ -68,7 +68,9 @@
   .ver { color: var(--cream); font: 500 12px/18px var(--mono); }
 
   /* A demo window: laid out at the real page's size and scaled down (map.js), so its texts for the small state are huge. */
-  .win.demo { cursor: pointer; }
+  .win.demo { cursor: pointer; transform-origin: 0 0; }
+  .win.demo.entered { z-index: 1; }   /* large: over every other window */
+  .win.demo.entered, #frame.entered { transition: transform .25s cubic-bezier(.2, 0, 0, 1); }
   .win.demo .page { transform-origin: 0 0; }
   .win.demo .tab { display: flex; width: max-content; }
   .win.demo .body { display: grid; place-items: center; padding: 0; }
@@ -87,6 +89,7 @@
   #frame.off { visibility: hidden; }
   #frame iframe { display: block; width: 100%; height: 100%; border: 0; }
   #frame .shield { position: absolute; inset: 0; display: grid; place-items: center; cursor: pointer; }
+  #frame.entered { z-index: 1; }
   #frame.entered .shield { display: none; }
   #frame .wait { position: absolute; inset: 0; display: grid; place-items: center; background: var(--canvas); pointer-events: none; }
   #frame.ready .wait { display: none; }
