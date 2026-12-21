@@ -2,7 +2,7 @@
 
 Real `claude` stdout (stream-json, one JSON value per line), sanitized. Never hand-edited
 (CLAUDE.md): re-record instead. `clerse-fake-claude` replays them; parser and daemon tests read
-them (`crates/clerse-daemon/src/drivers/claude/tests.rs`, `tests/daemon.rs`).
+them (`crates/clerse-daemon/src/drivers/claude/tests.rs`, `tests/daemon/`).
 
 ## How a fixture is made
 
@@ -61,7 +61,7 @@ lines are kept as they are. Rules:
   `mcpInstructions` are emptied and any list entry with an MCP name is dropped.
 - **Built-in names (the rule)**: `slash_commands`, `terminal_slash_commands` and `skills` keep
   only the names in the committed built-in list for the capture's CLI version
-  (`crates/clerse-daemon/tests/real/builtin-<version>.txt`, else the newest list), and
+  (`crates/clerse-daemon/tests/real/claude-commands-<version>.txt`, else the newest list), and
   `agents` only that list's agents. A list is made from the recordings, never by hand: its
   `[commands]` are exactly the names and aliases that version's `commands_changed` lines mark
   `builtin: true`, which the free test `the_builtin_lists_are_the_recorded_marks` checks. A

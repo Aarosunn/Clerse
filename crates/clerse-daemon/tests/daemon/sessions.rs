@@ -1,0 +1,380 @@
+//! Persistent sessions (ADR 0009): live `claude` processes, reuse, idle limits; and the slash
+//! commands a process reports.
+
+use crate::harness::{Env, setting, sid_of, spawns, wire_code};
+use clerse_protocol::{ErrorCode, Event, NodeStatus, PermissionOutcome};
+use serde_json::{Value, json};
+use std::time::Duration;
+
+#[tokio::test]
+async fn continuing_from_the_tip_writes_to_the_live_process_without_a_spawn() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "one").await;
+    let a2 = c.turn(a1, "two").await;
+    let a3 = c.turn(a2, "three").await;
+    assert_eq!(spawns(&env), 1, "log:\n{}", env.log());
+    let user_lines = env
+        .log()
+        .lines()
+        .filter(|l| l.starts_with("stdin ") && l.contains(r#""type":"user""#))
+        .count();
+    assert_eq!(user_lines, 3);
+    // One session holds all three nodes.
+    let nodes = c.nodes(pid).await;
+    assert_eq!(sid_of(&nodes, a1), sid_of(&nodes, a3));
+    assert_eq!(sid_of(&nodes, a2), sid_of(&nodes, a3));
+}
+
+#[tokio::test]
+async fn a_fork_from_an_older_node_respawns_cut_at_that_nodes_message() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "one").await;
+    c.turn(a1, "two").await; // the live process now holds turn 2 as well
+    let a3 = c.turn(a1, "fork").await; // not the tip: a fork
+    assert_eq!(spawns(&env), 2, "log:\n{}", env.log());
+    let nodes = c.nodes(pid).await;
+    let sid = sid_of(&nodes, a1);
+    // Cut at turn 1's message, not turn 2's: the fork must not see "two".
+    assert!(
+        env.argv(1).ends_with(&format!(
+            "--resume {sid} --resume-session-at u-{sid}-1 --fork-session"
+        )),
+        "{}",
+        env.argv(1)
+    );
+    assert_ne!(sid_of(&nodes, a3), sid);
+}
+
+#[tokio::test]
+async fn a_different_model_effort_or_mode_spawns_instead_of_reusing() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "one").await;
+    let (_, a2) = c.turn_with(a1, "two", json!({"model": "opus"})).await;
+    assert_eq!(spawns(&env), 2, "model change: {}", env.log());
+    assert!(env.argv(1).contains("--model opus"));
+    let (_, a3) = c.turn_with(a2, "three", json!({"model": "opus"})).await;
+    assert_eq!(spawns(&env), 2, "same model reuses: {}", env.log());
+    let (_, a4) = c
+        .turn_with(a3, "four", json!({"model": "opus", "effort": "low"}))
+        .await;
+    assert_eq!(spawns(&env), 3, "effort change: {}", env.log());
+    c.turn_with(
+        a4,
+        "five",
+        json!({"model": "opus", "effort": "low", "permission_mode": "plan"}),
+    )
+    .await;
+    assert_eq!(spawns(&env), 4, "mode change: {}", env.log());
+}
+
+#[tokio::test]
+async fn the_least_recently_used_idle_process_is_killed_beyond_the_cap() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root1) = c.setup(&env.proj()).await;
+    setting(&mut c, "max_live_processes", json!(1)).await;
+    let root2 = c.call("branch.create", json!({"project_id": pid})).await["id"]
+        .as_i64()
+        .unwrap();
+    let a1 = c.turn(root1, "chat one").await;
+    let b1 = c.turn(root2, "chat two").await; // parks, evicting chat one's process
+    assert_eq!(spawns(&env), 2);
+    c.turn(b1, "chat two again").await;
+    assert_eq!(spawns(&env), 2, "the kept process is reused: {}", env.log());
+    c.turn(a1, "chat one again").await;
+    assert_eq!(spawns(&env), 3, "the evicted one respawns: {}", env.log());
+    assert!(env.argv(2).contains("--resume "));
+}
+
+#[tokio::test]
+async fn an_idle_process_is_killed_after_the_idle_timeout() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    setting(&mut c, "live_idle_secs", json!(1)).await;
+    let a1 = c.turn(root, "one").await;
+    tokio::time::sleep(Duration::from_millis(1600)).await;
+    c.turn(a1, "two").await;
+    assert_eq!(spawns(&env), 2, "log:\n{}", env.log());
+    assert!(env.argv(1).contains("--resume "));
+}
+
+#[tokio::test]
+async fn the_live_settings_are_checked() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    for (key, bad) in [
+        ("max_live_processes", json!(9)),
+        ("max_live_processes", json!("3")),
+        ("live_idle_secs", json!(0)),
+        ("live_idle_secs", json!(86_401)),
+    ] {
+        let e = c
+            .try_call(
+                "settings.set",
+                json!({"scope": "global", "key": key, "value": bad}),
+            )
+            .await;
+        assert_eq!(e.unwrap_err().0, "bad_request", "{key} {bad}");
+    }
+    setting(&mut c, "max_live_processes", json!(0)).await;
+    setting(&mut c, "live_idle_secs", Value::Null).await;
+}
+
+#[tokio::test]
+async fn lowering_the_cap_kills_the_extra_idle_processes_at_once() {
+    // The cap used to apply only on the next park.
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "one").await;
+    tokio::time::sleep(Duration::from_millis(500)).await; // parked (after the context answer)
+    setting(&mut c, "max_live_processes", json!(0)).await;
+    c.turn(a1, "two").await;
+    assert_eq!(spawns(&env), 2, "the parked one was killed: {}", env.log());
+}
+
+#[tokio::test]
+async fn cap_zero_keeps_nothing_alive_and_every_turn_forks() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    setting(&mut c, "max_live_processes", json!(0)).await;
+    let a1 = c.turn(root, "one").await;
+    c.turn(a1, "two").await;
+    assert_eq!(spawns(&env), 2, "log:\n{}", env.log());
+}
+
+/// `cargo test -p clerse-daemon --test daemon measure_turn_overhead -- --ignored --nocapture`
+/// Fake-claude timing only: wall time of 6 chained turns when every turn spawns (cap 0) and when
+/// they continue one live process. The fake replays instantly, so the difference is the daemon's
+/// plus the process's spawn cost; the real CLI's spawn and resume cost is on top.
+#[tokio::test]
+#[ignore]
+async fn measure_turn_overhead() {
+    for (label, cap) in [("spawn every turn", 0), ("continue live process", 3)] {
+        let env = Env::new("allow").await;
+        let mut c = env.client().await;
+        let (_, root) = c.setup(&env.proj()).await;
+        setting(&mut c, "max_live_processes", json!(cap)).await;
+        let mut at = root;
+        let t = std::time::Instant::now();
+        for i in 0..6 {
+            at = c.turn(at, &format!("turn {i}")).await;
+        }
+        eprintln!(
+            "{label}: {:?} per turn, {} spawns",
+            t.elapsed() / 6,
+            spawns(&env)
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_parked_process_that_starts_a_turn_on_its_own_is_killed_and_not_reused() {
+    // Review-7 #2, recorded trigger (`bg_idle.ndjson`, from `bg.ndjson`): a background shell ends
+    // while the process is parked, and the CLI starts an unsolicited turn (init, assistant, result).
+    let idle = format!(
+        "{}/../../dev/fixtures/claude/bg_idle.ndjson",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let env = Env::with_aside(
+        "allow",
+        "aside_A",
+        &format!("FAKE_CLAUDE_IDLE_FIXTURE='{idle}'"),
+    )
+    .await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "first").await;
+    tokio::time::sleep(Duration::from_millis(1200)).await; // the fake prints it 400 ms after parking
+    c.turn(a1, "second").await;
+    assert_eq!(spawns(&env), 2, "{}", env.log());
+    assert!(
+        env.argv(1).contains("--resume-session-at"),
+        "{}",
+        env.argv(1)
+    );
+}
+
+/// Pids of the fake `claude` processes this env started, in order.
+fn fake_pids(env: &Env) -> Vec<u32> {
+    env.log()
+        .lines()
+        .filter_map(|l| l.strip_prefix("pid ")?.parse().ok())
+        .collect()
+}
+
+/// The process is gone (or a zombie waiting to be reaped).
+fn is_dead(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |s| s.contains(") Z "))
+}
+
+#[tokio::test]
+async fn a_parked_process_that_died_is_replaced_by_a_fork_at_the_saved_cut() {
+    // The pool entry is stale (the CLI crashed or was killed while idle).
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "one").await;
+    tokio::time::sleep(Duration::from_millis(500)).await; // parked
+    let victim = fake_pids(&env)[0];
+    // SIGKILL by pid (the daemon only ever kills its own process groups).
+    let st = std::process::Command::new("kill")
+        .args(["-9", &victim.to_string()])
+        .status()
+        .unwrap();
+    assert!(st.success());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let a2 = c.turn(a1, "two").await;
+    assert_eq!(spawns(&env), 2, "{}", env.log());
+    assert!(
+        env.argv(1).contains("--resume-session-at"),
+        "{}",
+        env.argv(1)
+    );
+    let n = c.nodes(pid).await.into_iter().find(|n| n.id == a2).unwrap();
+    assert_eq!(n.status, NodeStatus::Done, "{n:?}");
+}
+
+#[tokio::test]
+async fn a_continued_process_still_asks_through_the_permission_bridge() {
+    // The second turn runs in the parked process; its tool request reaches the user,
+    // is tied to the second node, and the answer lands on that node's tool.
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let first = c
+        .call("turn.send", json!({"node_id": root, "prompt": "write"}))
+        .await;
+    let a1 = first["assistant_node"]["id"].as_i64().unwrap();
+    let req = c.control_request().await;
+    c.call(
+        "permission.respond",
+        json!({"request_id": req.request_id, "decision": "deny"}),
+    )
+    .await;
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a1))
+        .await;
+    tokio::time::sleep(Duration::from_millis(500)).await; // parked
+    let second = c
+        .call("turn.send", json!({"node_id": a1, "prompt": "again"}))
+        .await;
+    let a2 = second["assistant_node"]["id"].as_i64().unwrap();
+    let req2 = c.control_request().await;
+    assert_eq!(req2.node_id, a2, "asked for the second turn's node");
+    assert_ne!(req2.request_id, req.request_id);
+    c.call(
+        "permission.respond",
+        json!({"request_id": req2.request_id, "decision": "deny"}),
+    )
+    .await;
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a2))
+        .await;
+    assert_eq!(spawns(&env), 1, "continued, not respawned: {}", env.log());
+    let nodes = c.nodes(pid).await;
+    let n = nodes.iter().find(|n| n.id == a2).unwrap();
+    let outcome = n.content.tools[0].permission.as_ref().unwrap().outcome;
+    assert_eq!(outcome, PermissionOutcome::Denied);
+}
+
+#[tokio::test]
+async fn shutdown_kills_a_parked_process() {
+    let mut env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    c.turn(root, "one").await;
+    tokio::time::sleep(Duration::from_millis(500)).await; // parked
+    let victim = fake_pids(&env)[0];
+    assert!(!is_dead(victim));
+    env.daemon.take().unwrap().shutdown().await;
+    for _ in 0..50 {
+        if is_dead(victim) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    panic!("pid {victim} survived the shutdown");
+}
+
+/// C20a: `chat.commands` returns `[]` before a process runs, populates from `init` and
+/// `commands_changed` with `chat_commands_updated` events, resolves any node in the chat to its
+/// root, and survives client reconnect and daemon restart.
+#[tokio::test]
+async fn chat_commands_are_captured_from_init_and_survive_reconnect_and_restart() {
+    let mut env = Env::new("subagent").await;
+    let mut c = env.client().await;
+    let (_pid, root) = c.setup(&env.proj()).await;
+
+    // Unknown node is not_found.
+    let missing = c.try_call("chat.commands", json!({"node_id": 99999})).await;
+    assert_eq!(missing.unwrap_err().0, wire_code(ErrorCode::NotFound));
+
+    // Before any process has run for this chat, return an empty list.
+    let before: Vec<clerse_protocol::SlashCommand> =
+        serde_json::from_value(c.call("chat.commands", json!({"node_id": root})).await).unwrap();
+    assert!(before.is_empty());
+
+    let started = c
+        .call("turn.send", json!({"node_id": root, "prompt": "hi"}))
+        .await;
+    let asst_id = started["assistant_node"]["id"].as_i64().unwrap();
+
+    // `init` emits `chat_commands_updated` for the chat root, then `commands_changed` enriches it.
+    let mut saw_updated = Vec::new();
+    loop {
+        let ev = c
+            .wait_event(|e| matches!(e, Event::ChatCommandsUpdated { .. } | Event::Result { .. }))
+            .await;
+        match ev {
+            Event::ChatCommandsUpdated { node_id, commands } => {
+                assert_eq!(node_id, root);
+                saw_updated.push(commands);
+            }
+            Event::Result { .. } => break,
+            _ => unreachable!(),
+        }
+    }
+    assert!(
+        !saw_updated.is_empty(),
+        "expected at least one chat_commands_updated event"
+    );
+
+    // Querying by either the chat root or the assistant node returns the enriched list.
+    let cmds: Vec<clerse_protocol::SlashCommand> =
+        serde_json::from_value(c.call("chat.commands", json!({"node_id": asst_id})).await).unwrap();
+    assert_eq!(cmds, *saw_updated.last().unwrap());
+    let compact = cmds.iter().find(|c| c.name == "compact").expect("compact");
+    assert!(!compact.is_skill);
+    assert!(!compact.terminal_only);
+    assert!(compact.description.is_some());
+    assert!(compact.argument_hint.is_some());
+    let verify = cmds.iter().find(|c| c.name == "verify").expect("verify");
+    assert!(verify.is_skill);
+    assert_eq!(
+        verify.description.as_deref(),
+        Some("Try your change and report if it works")
+    );
+    let doctor = cmds.iter().find(|c| c.name == "doctor").expect("doctor");
+    assert!(doctor.terminal_only);
+
+    // Survives client reconnect and daemon restart.
+    drop(c);
+    let mut c2 = env.client().await;
+    let reconnected: Vec<clerse_protocol::SlashCommand> =
+        serde_json::from_value(c2.call("chat.commands", json!({"node_id": root})).await).unwrap();
+    assert_eq!(reconnected, cmds);
+    drop(c2);
+
+    env.restart().await;
+    let mut c3 = env.client().await;
+    let restarted: Vec<clerse_protocol::SlashCommand> =
+        serde_json::from_value(c3.call("chat.commands", json!({"node_id": root})).await).unwrap();
+    assert_eq!(restarted, cmds);
+}

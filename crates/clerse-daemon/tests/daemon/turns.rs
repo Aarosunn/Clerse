@@ -1,0 +1,1167 @@
+//! Turns: send, stream, errors, model and effort, context usage, concurrent turns, streaming
+//! writes.
+
+use crate::harness::{
+    Env, ask_line, assistant_text_line, delta_line, init_line, last_stdin, result_line, setting,
+    text_start_line, tool_result_line, tool_use_line, wire_code,
+};
+use clerse_protocol::{EndReason, ErrorCode, Event, Node, NodeStatus, Outcome, Response, Role};
+use serde_json::{Value, json};
+use std::time::Duration;
+
+#[tokio::test]
+async fn turn_streams_deltas_and_persists_done_node() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let started = c
+        .call(
+            "turn.send",
+            json!({"node_id": root, "prompt": "say clerse-ok"}),
+        )
+        .await;
+    assert_eq!(
+        started["user_node"]["id"], root,
+        "draft is filled, not duplicated"
+    );
+    let aid = started["assistant_node"]["id"].as_i64().unwrap();
+
+    let mut text = String::new();
+    let (mut ev_started, mut ev_finished) = (None, None);
+    loop {
+        match c.wait_event(|_| true).await {
+            Event::AssistantDelta { node_id, text: t } if node_id == aid => text.push_str(&t),
+            Event::ToolUse {
+                name, started_at, ..
+            } => {
+                assert_eq!(name, "Bash");
+                ev_started = started_at;
+            }
+            Event::ToolResult { finished_at, .. } => ev_finished = finished_at,
+            Event::Result { node_id, .. } if node_id == aid => break,
+            _ => {}
+        }
+    }
+    assert_eq!(text, "clerse-ok");
+
+    let nodes = c.nodes(pid).await;
+    assert_eq!(nodes.len(), 2);
+    let (u, a) = (&nodes[0], &nodes[1]);
+    assert_eq!(
+        (u.role, u.status, u.content.text.as_str()),
+        (Role::User, NodeStatus::Done, "say clerse-ok")
+    );
+    assert_eq!(
+        (a.role, a.status, a.parent_id),
+        (Role::Assistant, NodeStatus::Done, Some(root))
+    );
+    assert_eq!(a.content.text, "clerse-ok");
+    assert_eq!(a.content.end, Some(EndReason::Completed));
+    assert!(a.claude_session_id.as_deref().unwrap().starts_with("fake-"));
+    assert_eq!(a.content.model.as_deref(), Some("claude-haiku-5-5"));
+    assert!(a.content.cost_usd.unwrap() > 0.0);
+    assert_eq!(a.content.tools[0].result.as_deref(), Some("clerse-ok"));
+    // Timing comes from the daemon clock: tool started <= finished, turn ended after it began.
+    let t = &a.content.tools[0];
+    let (ts, tf) = (t.started_at.unwrap(), t.finished_at.unwrap());
+    let end = a.content.finished_at.unwrap();
+    assert!(a.created_at <= ts && ts <= tf && tf <= end, "{a:?}");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    assert!(end <= now);
+    assert_eq!(
+        (ev_started, ev_finished),
+        (Some(ts), Some(tf)),
+        "events carry the stored times"
+    );
+    let first_stdin = env
+        .log()
+        .lines()
+        .find(|l| l.starts_with("stdin "))
+        .unwrap()
+        .to_owned();
+    let msg: Value = serde_json::from_str(&first_stdin["stdin ".len()..]).unwrap();
+    assert_eq!(
+        msg,
+        json!({"type": "user", "message": {"role": "user", "content": "say clerse-ok"}})
+    );
+}
+
+#[tokio::test]
+async fn second_turn_while_running_is_busy() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "write"}))
+        .await;
+    let req = c.control_request().await;
+    // The same chat (the running reply): busy. Another chat is allowed (see the ADR 0008 tests).
+    let busy = c
+        .try_call("turn.send", json!({"node_id": req.node_id, "prompt": "hi"}))
+        .await;
+    assert_eq!(busy.unwrap_err().0, "busy");
+    c.call(
+        "permission.respond",
+        json!({"request_id": req.request_id, "decision": "deny"}),
+    )
+    .await;
+    c.wait_event(|e| matches!(e, Event::Result { .. })).await;
+}
+
+#[tokio::test]
+async fn bad_input_is_rejected() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let ws = c
+        .try_call("turn.send", json!({"node_id": root, "prompt": "  \n\t"}))
+        .await;
+    assert_eq!(ws.unwrap_err().0, "bad_request");
+    let missing = c
+        .try_call("turn.send", json!({"node_id": 999, "prompt": "hi"}))
+        .await;
+    assert_eq!(missing.unwrap_err().0, "not_found");
+    // Busy flag released after rejections: a real turn still works.
+    c.turn(root, "ok").await;
+
+    let junk = c.raw("this is not json\n").await;
+    assert!(
+        matches!(junk, Response { id: 0, outcome: Outcome::Error(e) } if e.code == ErrorCode::BadRequest)
+    );
+    let unknown = c.raw("{\"id\":42,\"method\":\"nope\"}\n").await;
+    assert!(matches!(
+        unknown,
+        Response {
+            id: 42,
+            outcome: Outcome::Error(_)
+        }
+    ));
+}
+
+#[tokio::test]
+async fn spawn_failure_errors_node_and_next_turn_replays_history() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let good = c.turn(root, "remember 42").await;
+
+    let bogus = env.dir.path().join("no-such-claude");
+    c.call(
+        "settings.set",
+        json!({"scope": "global", "key": "claude_bin", "value": bogus}),
+    )
+    .await;
+    let started = c
+        .call("turn.send", json!({"node_id": good, "prompt": "and then?"}))
+        .await;
+    let bad = started["assistant_node"]["id"].as_i64().unwrap();
+    let ev = c.wait_event(|e| matches!(e, Event::Error { .. })).await;
+    assert!(
+        matches!(&ev, Event::Error { node_id: Some(n), message, .. } if *n == bad && message.contains("failed to start")),
+        "{ev:?}"
+    );
+    let n = c
+        .nodes(pid)
+        .await
+        .into_iter()
+        .find(|n| n.id == bad)
+        .unwrap();
+    assert_eq!(n.status, NodeStatus::Error);
+    assert!(n.content.finished_at.unwrap() >= n.created_at);
+    assert_eq!(n.content.end, Some(EndReason::SpawnFailed));
+    assert!(matches!(
+        ev,
+        Event::Error {
+            reason: Some(EndReason::SpawnFailed),
+            ..
+        }
+    ));
+
+    // Continuing from the errored node: no session to resume, so the history is replayed as text.
+    c.call(
+        "settings.set",
+        json!({"scope": "global", "key": "claude_bin", "value": ""}),
+    )
+    .await;
+    c.turn(bad, "retry").await;
+    let log = env.log();
+    let argv = log.lines().rfind(|l| l.starts_with("argv ")).unwrap();
+    assert!(!argv.contains("--resume"), "{argv}");
+    let prompt = log
+        .lines()
+        .rfind(|l| l.starts_with("stdin ") && !l.contains("get_context_usage"))
+        .unwrap();
+    for part in [
+        "Earlier conversation",
+        "User: remember 42",
+        "Assistant: clerse-ok",
+        "User: and then?",
+        "retry",
+    ] {
+        assert!(prompt.contains(part), "missing {part:?} in {prompt}");
+    }
+}
+
+#[tokio::test]
+async fn send_from_a_non_draft_user_node_is_rejected() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.turn(root, "hi").await; // root is now a done user node
+    let err = c
+        .try_call("turn.send", json!({"node_id": root, "prompt": "again"}))
+        .await
+        .unwrap_err();
+    assert_eq!(err.0, "bad_request");
+    assert!(err.1.contains("assistant reply or a draft"), "{err:?}");
+    assert_eq!(c.nodes(pid).await.len(), 2); // nothing was created
+}
+
+#[tokio::test]
+async fn text_tool_text_is_joined_with_a_blank_line() {
+    let env = Env::synthetic(&[
+        init_line(),
+        text_start_line(),
+        delta_line("Hello"),
+        assistant_text_line("Hello"),
+        tool_use_line("t1"),
+        tool_result_line("t1"),
+        text_start_line(),
+        delta_line("Wor"),
+        delta_line("ld"),
+        assistant_text_line("World"),
+        result_line("World"),
+    ])
+    .await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let aid = c.turn(root, "go").await;
+    // `turn` discarded the events; replay from the stored node instead, and compare to the
+    // delta stream of a second turn.
+    let stored = c.nodes(pid).await.pop().unwrap().content;
+    assert_eq!(stored.text, "Hello\n\nWorld");
+    // The call is stored and sent with its place: after "Hello", before the rest.
+    assert_eq!(stored.tools[0].text_offset, Some(5));
+
+    let placed = std::cell::Cell::new(None);
+    let deltas = std::cell::RefCell::new(String::new());
+    let started = c
+        .call("turn.send", json!({"node_id": aid, "prompt": "again"}))
+        .await;
+    let a2 = started["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| {
+        if let Event::AssistantDelta { text, .. } = e {
+            deltas.borrow_mut().push_str(text);
+        }
+        if let Event::ToolUse { text_offset, .. } = e {
+            placed.set(*text_offset);
+        }
+        matches!(e, Event::Result { node_id, .. } if *node_id == a2)
+    })
+    .await;
+    assert_eq!(deltas.into_inner(), "Hello\n\nWorld");
+    assert_eq!(placed.get(), Some(5));
+}
+
+#[tokio::test]
+async fn crash_without_result_errors_the_node_with_stderr_tail() {
+    let env = Env::synthetic(&[init_line(), text_start_line(), delta_line("partial")]).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let started = c
+        .call("turn.send", json!({"node_id": root, "prompt": "go"}))
+        .await;
+    let aid = started["assistant_node"]["id"].as_i64().unwrap();
+    let ev = c.wait_event(|e| matches!(e, Event::Error { .. })).await;
+    let Event::Error {
+        node_id,
+        message,
+        reason,
+    } = ev
+    else {
+        unreachable!()
+    };
+    assert_eq!(node_id, Some(aid));
+    assert!(
+        message.contains("exited without a result") && message.contains("fixture ended"),
+        "{message}"
+    );
+    let a = c.nodes(pid).await.pop().unwrap();
+    assert_eq!(a.status, NodeStatus::Error);
+    assert_eq!(a.content.error.as_deref(), Some(message.as_str()));
+    assert_eq!(a.content.text, "partial");
+    assert!(a.content.finished_at.unwrap() >= a.created_at);
+    assert_eq!(a.content.end, Some(EndReason::Crashed));
+    assert_eq!(reason, Some(EndReason::Crashed));
+}
+
+/// `project_activity` reaches every connection, subscribed or not: a Hub that never loaded a
+/// workspace's nodes still sees its turn start (the reply's `created_at`) and end (`null`). It
+/// goes out when the value changes, not for every node event of the turn in between.
+#[tokio::test]
+async fn a_running_turn_is_announced_to_every_connection() {
+    let env = Env::synthetic(&[
+        init_line(),
+        text_start_line(),
+        delta_line("ok"),
+        result_line("ok"),
+    ])
+    .await;
+    let mut watcher = env.client().await; // never subscribes
+    let mut a = env.client().await;
+    let (pid, root) = a.setup(&env.proj()).await;
+    let aid = a.turn(root, "hi").await;
+    let started = a.nodes(pid).await.into_iter().find(|n| n.id == aid);
+    let activity = |e: &Event| matches!(e, Event::ProjectActivity { .. });
+    assert_eq!(
+        watcher.wait_event(activity).await,
+        Event::ProjectActivity {
+            project_id: pid,
+            running_since: Some(started.unwrap().created_at),
+        }
+    );
+    assert_eq!(
+        watcher.wait_event(activity).await,
+        Event::ProjectActivity {
+            project_id: pid,
+            running_since: None,
+        }
+    );
+}
+
+#[tokio::test]
+async fn error_result_with_api_status_is_typed() {
+    // Synthetic: no recorded fixture has an error result yet (shape UNVERIFIED against the real CLI).
+    let err = json!({"type":"result","is_error":true,"result":"Overloaded","session_id":"s",
+        "api_error_status":529})
+    .to_string();
+    let env = Env::synthetic(&[init_line(), err]).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "go"}))
+        .await;
+    let ev = c.wait_event(|e| matches!(e, Event::Result { .. })).await;
+    assert!(
+        matches!(
+            ev,
+            Event::Result {
+                is_error: true,
+                reason: Some(EndReason::Overloaded),
+                ..
+            }
+        ),
+        "{ev:?}"
+    );
+    let a = c.nodes(pid).await.pop().unwrap();
+    assert_eq!(a.status, NodeStatus::Error);
+    assert_eq!(a.content.end, Some(EndReason::Overloaded));
+    assert_eq!(a.content.api_status, Some(529));
+    assert_eq!(a.content.error.as_deref(), Some("Overloaded"));
+}
+
+#[tokio::test]
+async fn recorded_bad_model_result_is_an_api_error() {
+    // Real recording (`--model no-such-model`): result `subtype:"success"` yet `is_error:true`,
+    // `api_error_status` 404. Only the status, not the subtype, decides the end reason.
+    let env = Env::new("api_error").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "go"}))
+        .await;
+    let ev = c.wait_event(|e| matches!(e, Event::Result { .. })).await;
+    assert!(
+        matches!(
+            ev,
+            Event::Result {
+                is_error: true,
+                reason: Some(EndReason::ApiError),
+                ..
+            }
+        ),
+        "{ev:?}"
+    );
+    let a = c.nodes(pid).await.pop().unwrap();
+    assert_eq!(a.status, NodeStatus::Error);
+    assert_eq!(a.content.end, Some(EndReason::ApiError));
+    assert_eq!(a.content.api_status, Some(404));
+    assert!(a.content.error.unwrap().contains("no-such-model"));
+    assert_eq!(a.content.text, "", "the error is not also the reply text");
+}
+
+#[tokio::test]
+async fn model_and_effort_ride_the_turn_and_are_kept_on_the_user_node() {
+    let mut env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "first").await;
+    let (u2, a2) = c
+        .turn_with(a1, "second", json!({"model": "opus", "effort": "high"}))
+        .await;
+    // One argv line holds the fork and both choices.
+    let line = env.argv(1);
+    for want in [
+        "--resume",
+        "--fork-session",
+        "--model opus",
+        "--effort high",
+    ] {
+        assert!(line.contains(want), "{want} missing in {line}");
+    }
+    assert!(!env.argv(0).contains("--effort"), "no choice, no flag");
+    let check = |nodes: &[Node]| {
+        let u = nodes.iter().find(|n| n.id == u2).unwrap();
+        assert_eq!(u.content.model.as_deref(), Some("opus"));
+        assert_eq!(u.content.effort, Some(clerse_protocol::Effort::High));
+        let a = nodes.iter().find(|n| n.id == a2).unwrap();
+        assert_ne!(
+            a.content.model.as_deref(),
+            Some("opus"),
+            "assistant keeps what the CLI reported"
+        );
+        assert_eq!(a.content.effort, None);
+    };
+    check(&c.nodes(pid).await);
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    check(&c.nodes(pid).await);
+
+    // A retry asks again with the original's choices.
+    c.call("events.subscribe", json!({"project_id": pid})).await;
+    let started = c.call("turn.resend", json!({"node_id": u2})).await;
+    assert_eq!(started["user_node"]["content"]["model"], "opus");
+    assert_eq!(started["user_node"]["content"]["effort"], "high");
+    c.wait_event(|e| matches!(e, Event::Result { .. })).await;
+    let line = env.argv(2);
+    assert!(
+        line.contains("--model opus") && line.contains("--effort high"),
+        "{line}"
+    );
+}
+
+#[tokio::test]
+async fn the_turns_model_beats_the_global_setting_which_beats_the_cli_default() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "none").await; // no setting, no field
+    c.call(
+        "settings.set",
+        json!({"scope":"global","key":"model","value":"sonnet"}),
+    )
+    .await;
+    let (_, a2) = c.turn_with(a1, "setting", json!({})).await;
+    let _ = c.turn_with(a2, "field", json!({"model": "opus"})).await;
+    assert!(!env.argv(0).contains("--model"), "{}", env.argv(0));
+    assert!(env.argv(1).contains("--model sonnet"), "{}", env.argv(1));
+    let third = env.argv(2);
+    assert!(
+        third.contains("--model opus") && !third.contains("sonnet"),
+        "{third}"
+    );
+}
+
+#[tokio::test]
+async fn a_bad_model_is_refused_before_any_node_is_made() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    for bad in ["-p", "a b", ""] {
+        let r = c
+            .try_call(
+                "turn.send",
+                json!({"node_id": root, "prompt": "x", "model": bad}),
+            )
+            .await;
+        assert_eq!(r.unwrap_err().0, "bad_request", "{bad:?}");
+    }
+    // `global/model` reaches argv too: same check on the way in.
+    let r = c
+        .try_call(
+            "settings.set",
+            json!({"scope":"global","key":"model","value":"--help"}),
+        )
+        .await;
+    assert_eq!(r.unwrap_err().0, "bad_request");
+    assert_eq!(
+        c.call("settings.get", json!({"scope":"global","key":"model"}))
+            .await,
+        Value::Null
+    );
+    let nodes = c.nodes(pid).await;
+    assert_eq!(nodes.len(), 1, "only the draft: {nodes:?}");
+    assert_eq!(nodes[0].status, NodeStatus::Draft);
+    // Not busy afterwards, and the draft still works.
+    c.turn(root, "ok").await;
+    assert!(env.log().matches("argv ").count() == 1);
+}
+
+#[tokio::test]
+async fn the_global_model_can_be_cleared_with_null_or_an_empty_string() {
+    // The settings sheet clears the model by sending null.
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    for clear in [json!(null), json!("")] {
+        c.call(
+            "settings.set",
+            json!({"scope":"global","key":"model","value":"haiku"}),
+        )
+        .await;
+        c.call(
+            "settings.set",
+            json!({"scope":"global","key":"model","value":clear}),
+        )
+        .await;
+        let got = c
+            .call("settings.get", json!({"scope":"global","key":"model"}))
+            .await;
+        assert!(got.is_null() || got == json!(""), "{got}");
+    }
+    // A cleared model sends no --model.
+    let (_, root) = c.setup(&env.proj()).await;
+    c.turn(root, "hi").await;
+    assert!(!env.argv(0).contains("--model"), "{}", env.argv(0));
+}
+
+/// Real recording: a `get_context_usage` `control_response` sent after a turn's `result`.
+const CONTEXT_SAMPLE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../dev/fixtures/claude/context_usage.json"
+);
+
+#[tokio::test]
+async fn a_finished_turn_stores_its_context_usage_and_clients_are_told() {
+    let mut env = Env::with_context("allow", CONTEXT_SAMPLE).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let aid = c.turn(root, "hi").await;
+    let ev = c
+        .wait_event(|e| matches!(e, Event::ContextUsage { .. }))
+        .await;
+    assert_eq!(
+        ev,
+        Event::ContextUsage {
+            node_id: aid,
+            total_tokens: 19_538,
+            max_tokens: 1_000_000
+        }
+    );
+    let u: clerse_protocol::ContextUsage =
+        serde_json::from_value(c.call("context.usage", json!({"node_id": aid})).await).unwrap();
+    assert_eq!((u.node_id, u.model.as_str()), (aid, "claude-haiku-5-5"));
+    assert!(
+        u.categories
+            .iter()
+            .any(|c| c.id.as_deref() == Some("skills"))
+    );
+    // The request went to the same process, after the prompt, asking for the summary.
+    let log = env.log();
+    let (prompt, req) = (
+        log.find("stdin {\"message\"")
+            .or(log.find("\"role\":\"user\"")),
+        log.find("get_context_usage"),
+    );
+    assert!(prompt.unwrap() < req.unwrap(), "{log}");
+    assert!(log.contains(r#""detail":"summary""#), "{log}");
+    // The user node and an unknown node have none; unknown is not_found.
+    assert_eq!(
+        c.call("context.usage", json!({"node_id": root})).await,
+        Value::Null
+    );
+    let missing = c.try_call("context.usage", json!({"node_id": 9999})).await;
+    assert_eq!(missing.unwrap_err().0, "not_found");
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    let again = c.call("context.usage", json!({"node_id": aid})).await;
+    assert_eq!(again["total_tokens"], 19_538);
+    assert_eq!(c.nodes(pid).await.len(), 2);
+}
+
+#[tokio::test]
+async fn an_error_answer_means_no_snapshot_and_a_done_node() {
+    // Default fake answer is `subtype: "error"`.
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let aid = c.turn(root, "hi").await;
+    assert_eq!(
+        c.call("context.usage", json!({"node_id": aid})).await,
+        Value::Null
+    );
+    assert_eq!(c.nodes(pid).await.pop().unwrap().status, NodeStatus::Done);
+}
+
+#[tokio::test]
+async fn a_cli_that_never_answers_neither_blocks_the_next_turn_nor_hangs() {
+    let env = Env::with_context("allow", "silent").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "one").await;
+    // The old process is still waiting for its answer (3 s): the new turn is not `busy`, it waits
+    // for that process to settle (within the test's 10 s) and continues in it: no second spawn.
+    let t = std::time::Instant::now();
+    let a2 = c.turn(a1, "two").await;
+    assert_ne!(a1, a2);
+    assert!(
+        t.elapsed() >= Duration::from_secs(2),
+        "it waited for the settle"
+    );
+    assert_eq!(env.log().matches("argv ").count(), 1, "log:\n{}", env.log());
+    assert_eq!(
+        c.call("context.usage", json!({"node_id": a1})).await,
+        Value::Null
+    );
+}
+
+#[tokio::test]
+async fn a_failed_turn_asks_nothing() {
+    let env = Env::synthetic(&[
+        init_line(),
+        json!({"type":"result","is_error":true,"result":"x","session_id":"s"}).to_string(),
+    ])
+    .await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    c.turn(root, "go").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!env.log().contains("get_context_usage"), "{}", env.log());
+}
+
+#[tokio::test]
+async fn a_missing_resume_session_reruns_once_with_the_history_as_text() {
+    // Real recording `gone.ndjson`: `--resume` of a session the CLI no longer has.
+    let env = Env::with_resumed("allow", "gone").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    // A resume miss only happens to a spawned `--resume`; this test needs the second turn to spawn.
+    setting(&mut c, "max_live_processes", json!(0)).await;
+    let a1 = c.turn(root, "remember 42").await;
+    let a2 = c.turn(a1, "and then?").await;
+    let nodes = c.nodes(pid).await;
+    let n = nodes.iter().find(|n| n.id == a2).unwrap();
+    assert_eq!(n.status, NodeStatus::Done, "{n:?}");
+    assert!(n.content.resume_fallback, "marked on the node");
+    assert!(
+        !nodes
+            .iter()
+            .find(|n| n.id == a1)
+            .unwrap()
+            .content
+            .resume_fallback
+    );
+    assert_eq!(n.content.text, "clerse-ok");
+    assert_eq!(n.content.end, Some(EndReason::Completed));
+    // Cost is this turn's alone (base 0: no session was resumed).
+    assert_eq!(n.content.cost_usd, n.content.session_cost_usd);
+    // Spawn 0: first turn. Spawn 1: `--resume` (missed). Spawn 2: no `--resume`, history replayed.
+    assert!(env.argv(1).contains("--resume"), "{}", env.argv(1));
+    assert!(!env.argv(2).contains("--resume"), "{}", env.argv(2));
+    let prompt = last_stdin(&env);
+    assert!(
+        prompt.contains("Earlier conversation") && prompt.contains("remember 42"),
+        "{prompt}"
+    );
+    assert_eq!(env.log().matches("argv ").count(), 3);
+}
+
+#[tokio::test]
+async fn a_missing_resume_message_uuid_reruns_once_with_the_history_as_text() {
+    // `gone_uuid.ndjson`: NOT recorded. `gone` with the text the 2.1.332 binary prints for a
+    // `--resume-session-at` uuid that is not in the session (taken from its strings, review-7 #1).
+    let env = Env::with_resumed("allow", "gone_uuid").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    // A resume miss only happens to a spawned `--resume`; this test needs the second turn to spawn.
+    setting(&mut c, "max_live_processes", json!(0)).await;
+    let a1 = c.turn(root, "remember 42").await;
+    let a2 = c.turn(a1, "and then?").await;
+    let nodes = c.nodes(pid).await;
+    let n = nodes.iter().find(|n| n.id == a2).unwrap();
+    assert_eq!(n.status, NodeStatus::Done, "{n:?}");
+    assert!(n.content.resume_fallback, "marked on the node");
+    assert!(
+        !nodes
+            .iter()
+            .find(|n| n.id == a1)
+            .unwrap()
+            .content
+            .resume_fallback
+    );
+    assert_eq!(n.content.text, "clerse-ok");
+    assert_eq!(n.content.end, Some(EndReason::Completed));
+    // Cost is this turn's alone (base 0: no session was resumed).
+    assert_eq!(n.content.cost_usd, n.content.session_cost_usd);
+    // Spawn 0: first turn. Spawn 1: `--resume` (missed). Spawn 2: no `--resume`, history replayed.
+    assert!(env.argv(1).contains("--resume"), "{}", env.argv(1));
+    assert!(!env.argv(2).contains("--resume"), "{}", env.argv(2));
+    let prompt = last_stdin(&env);
+    assert!(
+        prompt.contains("Earlier conversation") && prompt.contains("remember 42"),
+        "{prompt}"
+    );
+    assert_eq!(env.log().matches("argv ").count(), 3);
+}
+
+#[tokio::test]
+async fn a_failed_result_without_resume_is_not_retried_and_keeps_its_reason() {
+    // The same recording as a FIRST turn: nothing to fall back from. The reason is in `errors[]`.
+    let env = Env::new("gone").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.turn(root, "go").await;
+    let a = c.nodes(pid).await.pop().unwrap();
+    assert_eq!(a.status, NodeStatus::Error);
+    assert_eq!(a.content.end, Some(EndReason::CliError));
+    assert!(a.content.error.unwrap().contains("No conversation found"));
+    assert!(!a.content.resume_fallback);
+    assert_eq!(env.log().matches("argv ").count(), 1);
+}
+
+#[tokio::test]
+async fn stop_during_the_settle_wait_is_honoured_at_once() {
+    // The previous turn's context request is never answered (3 s settle). Stop for the
+    // next turn took effect only after the wait, after the message had been written to the process.
+    let env = Env::with_context("allow", "silent").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "one").await;
+    let started = c
+        .call("turn.send", json!({"node_id": a1, "prompt": "two"}))
+        .await;
+    let a2 = started["assistant_node"]["id"].as_i64().unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let t = std::time::Instant::now();
+    c.call("turn.cancel", json!({})).await;
+    c.wait_event(|e| matches!(e, Event::Error { node_id: Some(n), .. } if *n == a2))
+        .await;
+    assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
+    let n = c.nodes(pid).await.into_iter().find(|n| n.id == a2).unwrap();
+    assert_eq!(n.content.end, Some(EndReason::Cancelled), "{n:?}");
+    assert!(!env.log().contains("two"), "never written:\n{}", env.log());
+    // Nothing is left busy: the chat takes the next turn.
+    c.turn(a1, "three").await;
+}
+
+/// C24a: replaying `dev/fixtures/claude/subagent.ndjson` emits `subagent_updated` events, exposes
+/// the tracked agent via `subagent.list` (reconnect-safe), keeps all 6 subagent tool calls out
+/// of top-level `node.content.tools`, and keeps the subagent's own TaskCreate/TaskUpdate steps
+/// on the subagent without polluting the main chat's `plan.get`.
+#[tokio::test]
+async fn subagent_fixture_emits_updates_lists_agent_and_isolates_subagent_tools() {
+    let env = Env::new("subagent").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+
+    let missing = c.try_call("subagent.list", json!({"node_id": 99999})).await;
+    assert_eq!(missing.unwrap_err().0, wire_code(ErrorCode::NotFound));
+
+    let empty: Vec<clerse_protocol::Subagent> =
+        serde_json::from_value(c.call("subagent.list", json!({"node_id": root})).await).unwrap();
+    assert!(empty.is_empty());
+
+    let started = c
+        .call(
+            "turn.send",
+            json!({"node_id": root, "prompt": "run subagent"}),
+        )
+        .await;
+    let asst_id = started["assistant_node"]["id"].as_i64().unwrap();
+
+    let mut subagent_events = Vec::new();
+    let mut top_tool_events = Vec::new();
+    loop {
+        let ev = c
+            .wait_event(|e| {
+                matches!(
+                    e,
+                    Event::SubagentUpdated { .. } | Event::ToolUse { .. } | Event::Result { .. }
+                )
+            })
+            .await;
+        match ev {
+            Event::SubagentUpdated {
+                chat_root,
+                node_id,
+                agent,
+            } => {
+                assert_eq!(chat_root, root);
+                assert_eq!(node_id, Some(asst_id));
+                subagent_events.push(agent);
+            }
+            Event::ToolUse { name, .. } => top_tool_events.push(name),
+            Event::Result { .. } => break,
+            _ => unreachable!(),
+        }
+    }
+
+    // Only the top-level Agent spawn appeared as a chat tool event or on the node.
+    assert_eq!(top_tool_events, ["Agent"]);
+    let nodes = c.nodes(pid).await;
+    let asst = nodes.iter().find(|n| n.id == asst_id).unwrap();
+    let node_tools: Vec<&str> = asst.content.tools.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(node_tools, ["Agent"]);
+
+    // Main chat's plan was NOT polluted by the subagent's TaskCreate / TaskUpdate.
+    let main_plan: Vec<clerse_protocol::PlanTask> =
+        serde_json::from_value(c.call("plan.get", json!({"node_id": asst_id})).await).unwrap();
+    assert!(main_plan.is_empty());
+
+    // Live updates transitioned from Running to Done.
+    assert!(
+        subagent_events
+            .iter()
+            .any(|a| a.status == clerse_protocol::SubagentStatus::Running)
+    );
+    assert_eq!(
+        subagent_events.last().unwrap().status,
+        clerse_protocol::SubagentStatus::Done
+    );
+
+    // Reconnecting client sees the tracked subagent via `subagent.list`.
+    drop(c);
+    let mut c2 = env.client().await;
+    let listed: Vec<clerse_protocol::Subagent> =
+        serde_json::from_value(c2.call("subagent.list", json!({"node_id": asst_id})).await)
+            .unwrap();
+    assert_eq!(listed.len(), 1);
+    let ag = &listed[0];
+    assert_eq!(ag.tool_use_id, "toolu_01NrppcXuouNDqJL7sAVrEyr");
+    assert_eq!(ag.task_id.as_deref(), Some("a9c28c11786a505ab"));
+    assert_eq!(ag.node_id, Some(asst_id));
+    assert_eq!(ag.description, "Read files and report first lines");
+    assert_eq!(ag.subagent_type.as_deref(), Some("general-purpose"));
+    assert_eq!(ag.model.as_deref(), Some("claude-haiku-5-5"));
+    assert_eq!(ag.status, clerse_protocol::SubagentStatus::Done);
+    assert_eq!(ag.tool_call_count, 6);
+    assert_eq!(ag.recent_tools.len(), 3);
+    assert_eq!(ag.recent_tools[0], "TaskUpdate #1 completed");
+    assert_eq!(ag.recent_tools[1], "TaskCreate read files");
+    assert!(ag.recent_tools[2].starts_with("Read ") && ag.recent_tools[2].ends_with("b.txt"));
+    assert_eq!(ag.steps.len(), 1);
+    assert_eq!(ag.steps[0].subject, "read files");
+    assert_eq!(ag.steps[0].status, clerse_protocol::TaskStatus::Completed);
+    assert!(ag.ended_at.is_some_and(|e| e >= ag.started_at));
+}
+
+/// Fallback when a turn only reports its answering model in `result.modelUsage` (no `assistant`
+/// line), and preservation of `init.model` when a local command emits `"<synthetic>"`.
+#[tokio::test]
+async fn result_model_usage_fallback_and_synthetic_model_ignored() {
+    let res_only = json!({
+        "type": "result",
+        "is_error": false,
+        "result": "ok",
+        "session_id": "s1",
+        "modelUsage": {"claude-sonnet-5-5": {"canonicalModel": "claude-sonnet-5-5", "outputTokens": 5}}
+    })
+    .to_string();
+    let env = Env::synthetic(&[init_line(), res_only]).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let aid = c.turn(root, "go").await;
+    let nodes = c.nodes(pid).await;
+    let asst = nodes.iter().find(|n| n.id == aid).unwrap();
+    assert_eq!(asst.content.model.as_deref(), Some("claude-sonnet-5-5"));
+
+    // Local command fixture (`model_haiku.ndjson`) has `<synthetic>` in assistant.message.model:
+    // must keep `init`'s `claude-haiku-5-5`.
+    let env2 = Env::new("model_haiku").await;
+    let mut c2 = env2.client().await;
+    let (pid2, root2) = c2.setup(&env2.proj()).await;
+    let aid2 = c2.turn(root2, "/model").await;
+    let nodes2 = c2.nodes(pid2).await;
+    let asst2 = nodes2.iter().find(|n| n.id == aid2).unwrap();
+    assert_eq!(asst2.content.model.as_deref(), Some("claude-haiku-5-5"));
+}
+
+// ---------- concurrent turns (ADR 0008) ----------
+
+#[tokio::test]
+async fn two_chats_stream_at_once_and_one_chat_twice_is_busy() {
+    let env = Env::with_aside("allow", "aside_A", "FAKE_CLAUDE_DELAY_MS='100'").await;
+    let mut c = env.client().await;
+    let (pid, a) = c.setup(&env.proj()).await;
+    let b = c.new_chat(pid).await;
+    let first = c.start(a, "one").await.expect("chat A starts");
+    let second = c
+        .start(b, "two")
+        .await
+        .expect("chat B starts at the same time");
+    // The same chat again (its draft root, then the running reply): busy.
+    let again = c.start(a, "more").await;
+    assert_eq!(again.unwrap_err().0, "busy");
+    let reply = first["assistant_node"]["id"].as_i64().unwrap();
+    let again = c.start(reply, "more").await;
+    assert_eq!(again.unwrap_err().0, "busy");
+    // Both finish with their own result, in either order (they run side by side, and `wait_event`
+    // discards what it skips); the slot comes back.
+    let mut left: Vec<i64> = [&first, &second]
+        .iter()
+        .map(|s| s["assistant_node"]["id"].as_i64().unwrap())
+        .collect();
+    while !left.is_empty() {
+        let ended = |e: &Event| match e {
+            Event::Result { node_id, .. }
+            | Event::Error {
+                node_id: Some(node_id),
+                ..
+            } => left.iter().position(|id| id == node_id),
+            _ => None,
+        };
+        let e = c.wait_event(|e| ended(e).is_some()).await;
+        assert!(matches!(e, Event::Result { .. }), "{e:?}");
+        let at = ended(&e).unwrap();
+        left.remove(at);
+    }
+    assert!(c.start(reply, "after").await.is_ok());
+}
+
+#[tokio::test]
+async fn cancelling_one_chat_leaves_the_other_running() {
+    let env = Env::with_aside("allow", "aside_A", "FAKE_CLAUDE_DELAY_MS='100'").await;
+    let mut c = env.client().await;
+    let (pid, a) = c.setup(&env.proj()).await;
+    let b = c.new_chat(pid).await;
+    let sa = c.start(a, "one").await.unwrap();
+    let sb = c.start(b, "two").await.unwrap();
+    let (aa, ab) = (
+        sa["assistant_node"]["id"].as_i64().unwrap(),
+        sb["assistant_node"]["id"].as_i64().unwrap(),
+    );
+    // Any node of the chat names it.
+    c.call("turn.cancel", json!({"node_id": aa})).await;
+    assert!(matches!(
+        c.finished(aa).await,
+        Event::Error {
+            reason: Some(clerse_protocol::EndReason::Cancelled),
+            ..
+        }
+    ));
+    assert!(matches!(c.finished(ab).await, Event::Result { .. }));
+}
+
+#[tokio::test]
+async fn turn_cancel_without_a_node_stops_every_turn() {
+    let env = Env::with_aside("allow", "aside_A", "FAKE_CLAUDE_DELAY_MS='100'").await;
+    let mut c = env.client().await;
+    let (pid, a) = c.setup(&env.proj()).await;
+    let b = c.new_chat(pid).await;
+    let ids: Vec<i64> = {
+        let sa = c.start(a, "one").await.unwrap();
+        let sb = c.start(b, "two").await.unwrap();
+        [sa, sb]
+            .iter()
+            .map(|s| s["assistant_node"]["id"].as_i64().unwrap())
+            .collect()
+    };
+    c.call("turn.cancel", json!({})).await;
+    let mut left = ids;
+    while !left.is_empty() {
+        let e = c
+            .wait_event(|e| {
+                matches!(
+                    e,
+                    Event::Error {
+                        reason: Some(clerse_protocol::EndReason::Cancelled),
+                        ..
+                    }
+                )
+            })
+            .await;
+        let Event::Error {
+            node_id: Some(n), ..
+        } = e
+        else {
+            unreachable!()
+        };
+        left.retain(|id| *id != n);
+    }
+    let unknown = c.try_call("turn.cancel", json!({"node_id": 9999})).await;
+    assert_eq!(unknown.unwrap_err().0, "not_found");
+}
+
+#[tokio::test]
+async fn the_concurrent_turn_cap_is_a_setting_defaulting_to_two() {
+    // `deny` parks every turn on a permission, so all of them stay running.
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, a) = c.setup(&env.proj()).await;
+    let (b, d) = (c.new_chat(pid).await, c.new_chat(pid).await);
+    c.start(a, "1").await.unwrap();
+    c.start(b, "2").await.unwrap();
+    let third = c.start(d, "3").await.unwrap_err();
+    assert_eq!(third.0, "busy");
+    assert!(third.1.contains("max_concurrent_turns"), "{third:?}");
+    // Out-of-range values are refused; raised to 3, the third chat fits and a fourth does not.
+    let bad = c
+        .try_call(
+            "settings.set",
+            json!({"scope": "global", "key": "max_concurrent_turns", "value": 0}),
+        )
+        .await;
+    assert_eq!(bad.unwrap_err().0, "bad_request");
+    c.call(
+        "settings.set",
+        json!({"scope": "global", "key": "max_concurrent_turns", "value": 3}),
+    )
+    .await;
+    c.start(d, "3").await.expect("the third chat fits");
+    let e = c.new_chat(pid).await;
+    assert_eq!(c.start(e, "4").await.unwrap_err().0, "busy");
+}
+
+#[tokio::test]
+async fn two_live_turns_each_park_their_own_permission_request() {
+    // The recorded `deny` stream asks to Write with the same CLI request id every time: two live
+    // processes send the same id, and the daemon must tell them apart (ADR 0008).
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, a) = c.setup(&env.proj()).await;
+    let b = c.new_chat(pid).await;
+    let sa = c.start(a, "one").await.unwrap();
+    let sb = c.start(b, "two").await.unwrap();
+    let (aa, ab) = (
+        sa["assistant_node"]["id"].as_i64().unwrap(),
+        sb["assistant_node"]["id"].as_i64().unwrap(),
+    );
+    let r1 = c.control_request().await;
+    let r2 = c.control_request().await;
+    assert_ne!(r1.request_id, r2.request_id, "ids collide across turns");
+    let mut nodes = [r1.node_id, r2.node_id];
+    nodes.sort();
+    assert_eq!(nodes, [aa.min(ab), aa.max(ab)]);
+    // Answering one resumes only its turn; the other stays parked on its own request.
+    c.call(
+        "permission.respond",
+        json!({"request_id": r1.request_id, "decision": "deny"}),
+    )
+    .await;
+    c.finished(r1.node_id).await;
+    let pending = c.call("events.subscribe", json!({"project_id": pid})).await;
+    let ids: Vec<_> = pending
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["request_id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(ids, std::slice::from_ref(&r2.request_id));
+    c.call(
+        "permission.respond",
+        json!({"request_id": r2.request_id, "decision": "deny"}),
+    )
+    .await;
+    c.finished(r2.node_id).await;
+}
+
+// ---------- streaming writes ----------
+
+#[tokio::test]
+async fn text_is_saved_at_block_end_while_a_permission_is_pending() {
+    let env = Env::synthetic(&[
+        init_line(),
+        text_start_line(),
+        delta_line("Hel"),
+        delta_line("lo"),
+        assistant_text_line("Hello"),
+        ask_line("r1"),
+        result_line("Hello"),
+    ])
+    .await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "go"}))
+        .await;
+    c.control_request().await;
+    let a = c.nodes(pid).await.pop().unwrap();
+    assert_eq!(a.status, NodeStatus::Streaming);
+    assert_eq!(a.content.text, "Hello");
+}
+
+/// Counts every UPDATE of a `nodes` row from now on (a trigger in the daemon's own DB file).
+fn count_node_writes(env: &Env) -> rusqlite::Connection {
+    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    db.execute_batch(
+        "CREATE TABLE node_writes(node_id INTEGER);
+         CREATE TRIGGER count_node_writes AFTER UPDATE ON nodes
+         BEGIN INSERT INTO node_writes VALUES (NEW.id); END;",
+    )
+    .unwrap();
+    db
+}
+
+#[tokio::test]
+async fn text_deltas_stream_to_clients_but_are_saved_per_block_not_per_delta() {
+    let env = Env::new("plan_tasks").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let db = count_node_writes(&env);
+    let started = c
+        .call("turn.send", json!({"node_id": root, "prompt": "plan it"}))
+        .await;
+    let aid = started["assistant_node"]["id"].as_i64().unwrap();
+    let streamed = std::cell::RefCell::new((0usize, String::new()));
+    c.wait_event(|e| {
+        if let Event::AssistantDelta { node_id, text } = e
+            && *node_id == aid
+        {
+            let mut s = streamed.borrow_mut();
+            s.0 += 1;
+            s.1.push_str(text);
+        }
+        matches!(e, Event::NodeUpdated { node } if node.id == aid && node.status == NodeStatus::Done)
+    })
+    .await;
+    let (deltas, text) = streamed.into_inner();
+    let writes: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM node_writes WHERE node_id = ?1",
+            [aid],
+            |r| r.get(0),
+        )
+        .unwrap();
+    // Every delta still reaches the client; the row is written at block, tool and turn ends
+    // (this fixture: 10 tool calls + results, 1 text block, the end: 23 writes; 55 when every
+    // delta was saved).
+    assert!(deltas >= 30, "fixture streams many deltas: {deltas}");
+    assert!(
+        (writes as usize) < deltas,
+        "{writes} node writes for {deltas} deltas: saved per delta?"
+    );
+    let stored = c
+        .nodes(pid)
+        .await
+        .into_iter()
+        .find(|n| n.id == aid)
+        .unwrap();
+    assert_eq!(
+        stored.content.text, text,
+        "what the client was shown is saved"
+    );
+}
+
+#[tokio::test]
+async fn a_daemon_shutdown_mid_block_keeps_the_streamed_text() {
+    let mut env = Env::synthetic(&[
+        init_line(),
+        text_start_line(),
+        delta_line("Hel"),
+        delta_line("lo"),
+        ask_line("r1"),
+    ])
+    .await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "hi"}))
+        .await;
+    c.control_request().await;
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    let a = c.nodes(pid).await.pop().unwrap();
+    assert_eq!(a.content.text, "Hello");
+    assert_eq!(a.content.end, Some(EndReason::DaemonRestarted));
+}

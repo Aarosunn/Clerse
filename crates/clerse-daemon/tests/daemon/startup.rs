@@ -1,0 +1,266 @@
+//! The daemon itself: socket, lock against a second daemon, restart, private files; and projects
+//! basics.
+
+use crate::harness::{Env, perm_of, wire_code};
+use clerse_daemon::{Config, start};
+use clerse_protocol::{EndReason, ErrorCode, Event, NodeStatus, PermissionOutcome};
+use serde_json::json;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixStream;
+
+#[tokio::test]
+async fn projects_start_empty_and_add_is_idempotent() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    assert_eq!(c.call("project.list", json!({})).await, json!([]));
+    let p = c.call("project.add", json!({"path": env.proj()})).await;
+    assert_eq!(p["name"], "proj");
+    // Same dir through a different spelling → same project.
+    let again = c
+        .call("project.add", json!({"path": env.proj().join("../proj")}))
+        .await;
+    assert_eq!(again, p);
+    assert_eq!(c.call("project.list", json!({})).await, json!([p]));
+    let missing = c
+        .try_call("project.add", json!({"path": env.proj().join("nope")}))
+        .await;
+    assert_eq!(missing.unwrap_err().0, "bad_request");
+}
+
+/// A new workspace is announced, also to a connection that has subscribed to none (a Hub with no
+/// canvas open); adding its folder again is not.
+#[tokio::test]
+async fn a_new_project_is_announced_to_every_connection_once() {
+    let env = Env::new("allow").await;
+    let mut hub = env.client().await;
+    hub.call("project.list", json!({})).await;
+    let mut other = env.client().await;
+    let first = other.call("project.add", json!({"path": env.proj()})).await;
+    let ev = hub
+        .wait_event(|e| matches!(e, Event::ProjectUpdated { .. }))
+        .await;
+    assert!(matches!(ev, Event::ProjectUpdated { project } if json!(project) == first));
+    // Again, then a second folder: the next announcement is the second folder's.
+    other.call("project.add", json!({"path": env.proj()})).await;
+    let second = other
+        .call("project.add", json!({"path": env.dir.path()}))
+        .await;
+    let ev = hub
+        .wait_event(|e| matches!(e, Event::ProjectUpdated { .. }))
+        .await;
+    assert!(matches!(ev, Event::ProjectUpdated { project } if json!(project) == second));
+}
+
+#[tokio::test]
+async fn restart_keeps_tree_and_content() {
+    let mut env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.turn(root, "hello").await;
+    let before = c.nodes(pid).await;
+    drop(c);
+
+    env.restart().await;
+    let mut c = env.client().await;
+    assert_eq!(c.nodes(pid).await, before);
+}
+
+#[tokio::test]
+async fn restart_mid_turn_marks_node_error() {
+    let mut env = Env::new("deny").await; // blocks on its control_request
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "write"}))
+        .await;
+    c.control_request().await;
+    drop(c);
+
+    env.restart().await;
+    let mut c = env.client().await;
+    let a = c.nodes(pid).await.pop().unwrap();
+    assert_eq!(a.status, NodeStatus::Error);
+    assert_eq!(
+        a.content.error.as_deref(),
+        Some("daemon restarted mid-turn")
+    );
+    assert_eq!(
+        a.content.finished_at, None,
+        "end time of a lost turn is unknown"
+    );
+    assert_eq!(a.content.end, Some(EndReason::DaemonRestarted));
+    assert_eq!(perm_of(&[a]).outcome, PermissionOutcome::Cancelled);
+}
+
+#[tokio::test]
+async fn second_daemon_on_live_socket_refuses_to_start() {
+    let env = Env::new("allow").await;
+    let d = env.dir.path();
+    let config = Config {
+        socket: d.join("run/clerse.sock"),
+        db_path: d.join("other.db"),
+        claude_bin: "x".into(),
+        transcripts_dir: d.join("transcripts"),
+    };
+    let err = start(config).await.err().expect("must refuse");
+    assert!(err.to_string().contains("already listening"), "{err}");
+    // Socket dir is private to the user.
+    let mode = std::fs::metadata(d.join("run"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o700);
+}
+
+#[tokio::test]
+async fn second_daemon_on_same_db_leaves_live_turn_streaming() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "write"}))
+        .await;
+    c.control_request().await;
+
+    let d = env.dir.path();
+    let config = Config {
+        socket: d.join("run/clerse.sock"),
+        db_path: d.join("data/clerse.db"),
+        claude_bin: "x".into(),
+        transcripts_dir: d.join("transcripts"),
+    };
+    let err = start(config).await.err().expect("must refuse");
+    assert!(err.to_string().contains("already listening"), "{err}");
+    assert_eq!(c.nodes(pid).await[1].status, NodeStatus::Streaming);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn racing_daemons_on_the_same_paths_elect_exactly_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = || Config {
+        socket: dir.path().join("run/clerse.sock"),
+        db_path: dir.path().join("data/clerse.db"),
+        claude_bin: "x".into(),
+        transcripts_dir: dir.path().join("transcripts"),
+    };
+    let tasks: Vec<_> = (0..4).map(|_| tokio::spawn(start(cfg()))).collect();
+    let mut winners = Vec::new();
+    for t in tasks {
+        if let Ok(h) = t.await.unwrap() {
+            winners.push(h);
+        }
+    }
+    assert_eq!(winners.len(), 1);
+    // The survivor serves.
+    UnixStream::connect(dir.path().join("run/clerse.sock"))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn non_socket_at_socket_path_is_not_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let sock = dir.path().join("clerse.sock");
+    std::fs::write(&sock, "precious").unwrap();
+    let config = Config {
+        socket: sock.clone(),
+        db_path: dir.path().join("clerse.db"),
+        claude_bin: "x".into(),
+        transcripts_dir: dir.path().join("transcripts"),
+    };
+    assert!(start(config).await.is_err());
+    assert_eq!(std::fs::read_to_string(&sock).unwrap(), "precious");
+}
+
+#[tokio::test]
+async fn files_and_dirs_are_private() {
+    let env = Env::new("allow").await;
+    let d = env.dir.path();
+    let mode = |p: PathBuf| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(d.join("run")), 0o700);
+    assert_eq!(mode(d.join("run/clerse.sock")), 0o600);
+    assert_eq!(mode(d.join("data")), 0o700);
+    assert_eq!(mode(d.join("data/clerse.db")), 0o600);
+}
+
+#[tokio::test]
+async fn pre_existing_dirs_are_not_chmodded() {
+    // CLERSE_SOCKET may point into a user's own dir (even $HOME); never tighten those.
+    let dir = tempfile::tempdir().unwrap();
+    let mine = dir.path().join("mine");
+    std::fs::create_dir(&mine).unwrap();
+    std::fs::set_permissions(&mine, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let config = Config {
+        socket: mine.join("clerse.sock"),
+        db_path: mine.join("clerse.db"),
+        claude_bin: "x".into(),
+        transcripts_dir: dir.path().join("transcripts"),
+    };
+    let handle = start(config).await.unwrap();
+    assert_eq!(
+        std::fs::metadata(&mine).unwrap().permissions().mode() & 0o777,
+        0o755
+    );
+    handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_request_line_over_32_mb_is_refused_and_the_connection_closed() {
+    // No newline for 33 MB used to be buffered whole.
+    let env = Env::new("allow").await;
+    let s = UnixStream::connect(env.dir.path().join("run/clerse.sock"))
+        .await
+        .unwrap();
+    let (rd, mut wr) = s.into_split();
+    let chunk = vec![b'x'; 1 << 20];
+    for _ in 0..33 {
+        if wr.write_all(&chunk).await.is_err() {
+            break; // the daemon already closed
+        }
+    }
+    let _ = wr.shutdown().await;
+    let mut lines = BufReader::new(rd).lines();
+    let answer = lines.next_line().await.unwrap().expect("an error line");
+    assert!(
+        answer.contains("bad_request") && answer.contains("32 MB"),
+        "{answer}"
+    );
+    assert!(
+        lines.next_line().await.unwrap().is_none(),
+        "connection closed"
+    );
+}
+
+#[tokio::test]
+async fn project_files_rpc_returns_matching_files_over_the_socket() {
+    let env = Env::new("allow").await;
+    let proj_dir = env.dir.path().join("proj");
+    std::fs::create_dir_all(proj_dir.join("src")).unwrap();
+    std::fs::write(proj_dir.join("README.md"), "# hi\n").unwrap();
+    std::fs::write(proj_dir.join("src/main.rs"), "fn main() {}\n").unwrap();
+
+    let mut c = env.client().await;
+    let (pid, _) = c.setup(&env.proj()).await;
+
+    let all = c.call("project.files", json!({"project_id": pid})).await;
+    assert_eq!(
+        all,
+        json!({"files": ["README.md", "src/main.rs"], "truncated": false})
+    );
+
+    let filtered = c
+        .call(
+            "project.files",
+            json!({"project_id": pid, "query": "main", "limit": 10}),
+        )
+        .await;
+    assert_eq!(
+        filtered,
+        json!({"files": ["src/main.rs"], "truncated": false})
+    );
+
+    let err = c
+        .try_call("project.files", json!({"project_id": 9999}))
+        .await;
+    assert_eq!(err.unwrap_err().0, wire_code(ErrorCode::NotFound));
+}

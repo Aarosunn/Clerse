@@ -230,7 +230,7 @@ fn the_builtin_lists_are_the_recorded_marks() {
         assert_eq!(
             lists.get(version),
             Some(recorded),
-            "CLI {version}: commit crates/clerse-daemon/tests/real/builtin-{version}.txt with \
+            "CLI {version}: commit crates/clerse-daemon/tests/real/claude-commands-{version}.txt with \
              exactly these [commands] and add it to fixture::BUILTIN_LISTS"
         );
     }
