@@ -16,4 +16,4 @@ https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G. Only the main chat publishes 
    known how a message reaches a running agent; and the port to the app, a later batch.
 8. **A subagent's window is a chat window** (owner, 2026-12-21; after item 6, same file). It opens right of the chat, and it looks
    and works like a branch window (same size, same rows for text, tool lines and diffs), with the agent's own facts on top:
-   status, task, steps, tool calls. Today it is a narrow summary window (`agwin` in `versions/ux/index.html`).
+   status, task, steps, tool calls. The text box shows but is turned off, with a short note why (owner). Today it is a narrow summary window (`agwin` in `versions/ux/index.html`).
