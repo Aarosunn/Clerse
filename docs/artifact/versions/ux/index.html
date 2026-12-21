@@ -1,7 +1,7 @@
 <!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style><style id="float-sb">/* every scroller: thumb invisible until the element scrolls (data-sc); also stops overlay bars popping up on hover in Firefox and newer Chrome */html,.play *{scrollbar-width:thin;scrollbar-color:transparent transparent}html[data-sc],.play [data-sc]{scrollbar-color:rgba(236,235,231,.3) transparent}/* floating scrollbar: transparent track, a rounded thumb inset from the right edge, wider on hover */html::-webkit-scrollbar{width:16px;height:16px}html::-webkit-scrollbar-track,html::-webkit-scrollbar-corner{background:transparent}html::-webkit-scrollbar-thumb{background:transparent;border:5px solid transparent;border-radius:999px;background-clip:padding-box;min-height:48px;transition:background .15s}html[data-sc]::-webkit-scrollbar-thumb{background:rgba(236,235,231,.24);background-clip:padding-box}html::-webkit-scrollbar-thumb:hover{border-width:4px}html::-webkit-scrollbar-thumb:active{background:rgba(241,227,200,.6);border-width:4px}</style><style>html:not(.tab-ready) body { visibility: hidden; }</style><script>setTimeout(() => document.documentElement.classList.add("tab-ready"), 5000);
 /* scroll-only bars: mark whatever scrolls for a moment (CSS shows its thumb only then) */
 { const t = new WeakMap(); document.addEventListener("scroll", e => { const el = e.target === document ? document.documentElement : e.target; if (!el || !el.setAttribute) return; el.setAttribute("data-sc", ""); clearTimeout(t.get(el)); t.set(el, setTimeout(() => el.removeAttribute("data-sc"), 900)); }, { capture: true, passive: true }); }</script></head><body>
-<title>Clerse Artifact</title>
+<title>Clerse UX</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&family=Newsreader:opsz,wght@6..72,400;6..72,500&family=Inter:wght@400;500;600&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700;9..40,800&display=swap">
 <style>
@@ -1403,7 +1403,6 @@
 </style>
 <link rel="stylesheet" href="menu.css?v=1797393113">
 <link rel="stylesheet" href="demo.css">
-<link rel="stylesheet" href="deck.css">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><linearGradient id="lgb" gradientUnits="userSpaceOnUse" x1="0" y1="45" x2="0" y2="466"/><linearGradient id="lge" x1="0" y1="0" x2="0" y2="1"/>
   <pattern id="lgagy" patternUnits="userSpaceOnUse" x="-256" y="-256" width="1024" height="1024"><image id="lgagyi" width="1024" height="1024"/></pattern>
 
@@ -1461,8 +1460,6 @@
   set(saved);
 })();
 </script>
-<script src="bench-data.js"></script>
-<script src="deck.js"></script>
 <script src="demo.js"></script>
 
 <div class="sheet">
@@ -1550,7 +1547,7 @@
           </div>
         </div>
       </div></div>
-      <div class="controls"><button id="demo-run" type="button">Run the demo</button><button id="demo-restart" type="button">Reset</button><div class="seg" id="ba-seg" role="group" aria-label="Before or after run 6"><button type="button" data-v="before" aria-pressed="false" style="font-family:var(--ui)">Before</button><button type="button" data-v="after" aria-pressed="true" style="font-family:var(--ui)">After</button></div>
+      <div class="controls"><button id="demo-run" type="button">Run the demo</button><button id="demo-restart" type="button">Reset</button>
         <span id="demo-status" style="color:var(--hint);font:12px var(--mono)" aria-live="polite"></span></div>
       <details class="guide"><summary>Guide</summary>
         <p class="g-note">Nothing here talks to Claude: answers are filler after a wait. Add <kbd>quick</kbd> (3 s), <kbd>medium</kbd> (7 s) or <kbd>long</kbd> (14 s) to a message to pick the wait.</p>
@@ -5565,7 +5562,7 @@
   };
   const lkHide = () => { if (!lkK) return; lkK = null; lkBar.hidden = true; lkUndo(); };
   lkBar.addEventListener("click", ev => { const a = ev.target.closest("button")?.dataset.a; if (a === "replay") lkRun(lkK); else if (a === "reset") lkRun(lkK, false); else if (a === "x") $("demo-restart").click(); });
-  document.addEventListener("click", ev => { if (ev.target.closest?.("#demo-restart, .g-demos button:not([data-lk]), #ba-seg button, #wsnav button, #demo-run")) lkHide(); }, true);   /* capture: before the page Reset stops the event */
+  document.addEventListener("click", ev => { if (ev.target.closest?.("#demo-restart, .g-demos button:not([data-lk]), #wsnav button, #demo-run")) lkHide(); }, true);   /* capture: before the page Reset stops the event */
   document.querySelectorAll("[data-lk]").forEach(b => b.addEventListener("click", () => lkRun(b.dataset.lk)));
   window.__looks = { run: lkRun, get cur() { return lkK; } };
   play.style.setProperty("--reply-font", '"Source Serif 4", Georgia, "Times New Roman", serif'); play.style.setProperty("--reply-size", "16.5px"); play.style.setProperty("--reply-track", "-0.003em");
@@ -5946,13 +5943,6 @@
   .cm-keyshost .cm-keys .kk { width: 104px; }   /* "y a n d" is 4 keys wide */
 </style>
 <script src="menu.js?v=1797393113"></script>
-<script>/* run 6: Before/After. Before = the preview as it was when run 6 started (Dsov v6), shown full-window in a frame. */
-(function(){var seg=document.getElementById('ba-seg'),fr=null,bar=null;
-function set(v){seg.querySelectorAll('button').forEach(function(b){b.setAttribute('aria-pressed',String(b.dataset.v===v));});
-if(v==='before'){if(!fr){fr=document.createElement('iframe');fr.src='before.html';fr.title='Clerse before (frozen)';fr.style.cssText='position:fixed;inset:0;width:100%;height:100%;border:0;z-index:2147483646;background:#151413';
-bar=document.createElement('button');bar.type='button';bar.textContent='Before run 6 \u00b7 back to After';bar.style.cssText='position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:2147483647;padding:7px 14px;border-radius:16px;background:#B4473A;color:#F1E3C8;border:0;font:600 13px var(--ui)';bar.onclick=function(){set('after');};document.body.append(fr);}
-fr.style.display='';bar.style.display='';}else if(fr){fr.style.display='none';bar.style.display='none';}}
-seg.addEventListener('click',function(e){var b=e.target.closest('button');if(b)set(b.dataset.v);});window.addEventListener('message',function(e){if(e.data&&e.data.clerseBA)set(e.data.clerseBA);});})();</script>
 
 <style>
   /* workspace toggle, launch splash, sample tag */

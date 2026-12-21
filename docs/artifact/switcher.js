@@ -1,26 +1,41 @@
-/* Bottom bar: Clerse (= the UX version), Workhub (opens to Animation, Tour, Preview), then Blank/Prefilled and v0/UX.
-   Deck and Before have no button (owner 2026-12-18); the deck still opens from a #slide-N link.
+/* The shell. Bottom bar: Clerse (= the default version), Workhub (opens to Animation, Tour, Preview), then Demo/Blank/Prefilled and the versions.
+   Every screen is its own page in a frame; the frame is kept, so its state survives a trip to another screen.
+   The deck has no button (owner 2026-12-18); it opens from a #slide-N link.
    Mouse for switching. Keyboard: the backtick key (`) shows or hides the bar, so the canvas can use the full height.
    Ignored while typing in a text field, and inside the frames too. The hidden state is kept across reloads.
-   UX is the default on every load; a #slide-N link opens the deck. */
+   DEFAULT opens on every load; a #slide-N link opens the deck. */
 (() => {
+  /* The versions, in bar order: [id, label, folder in versions/, tooltip]. A new iteration = copy a folder and add its line here.
+     "hub" = v0: the tour drives it through button[data-m="hub"] and its frame #sw-hub, so that id stays. */
+  const VERSIONS = [
+    ["before", "Before", "before", "The frozen snapshot from before v0"],
+    ["hub", "v0", "v0", "The v0 version"],
+    ["ux", "UX", "ux", "The UX version: the default"],
+  ];
+  const DEFAULT = "ux";
+  const WORKHUB = [["anim", "Animation", "Launch animation sheet"], ["tour", "Tour", "Walk through the deferred items"], ["preview", "Preview", "One-off design previews; they never change the Clerse screen"]];
+  /* screen -> [frame id, page]. Animation is a sheet inside v0's page, so the two share a frame and the hash picks. */
+  const FRAME = {
+    anim: ["sw-hub", "versions/v0/index.html#animation"],
+    tour: ["sw-tour", "tour/tour.html"],
+    preview: ["sw-preview", "preview/previews.html"],
+  };
+  VERSIONS.forEach(([m, , dir]) => { FRAME[m] = ["sw-" + m, `versions/${dir}/index.html#playground`]; });
+  const TITLE = Object.fromEntries([...VERSIONS, ...WORKHUB].map(([m, t]) => [m, t]));
+  const isVersion = m => VERSIONS.some(([k]) => k === m);
+  const SLIDE = /^#slide-\d+$/;
+
   const H = 34;
   const css = document.createElement("style");
   css.textContent = `
-    html:not([data-sw]) body { visibility: hidden; }   /* until the first screen is chosen, so the page behind never flashes */
-    html { --sw-h: ${H}px; --bar-h: ${H}px; }
+    html { --bar-h: ${H}px; }
     html[data-bar="off"] { --bar-h: 0px; }
     html[data-bar="off"] .sw-bar { display: none; }
-    .sw-bar { position: fixed; left: 0; right: 0; bottom: 0; height: ${H}px; z-index: 2147483647; display: flex; justify-content: center; align-items: center; gap: 4px;
+    .sw-bar { position: fixed; left: 0; right: 0; bottom: 0; height: ${H}px; box-sizing: border-box; z-index: 2; display: flex; justify-content: center; align-items: center; gap: 4px;
       background: #141313; border-top: 1px solid #393736; font: 12.5px Geist, system-ui, sans-serif; }
     .sw-bar button { padding: 4px 14px; border: 0; border-radius: 7px; background: none; color: #A9A7A2; font: inherit; cursor: pointer; }
     .sw-bar button:hover { background: #292827; color: #ECEBE7; }
     .sw-bar button[aria-pressed="true"] { background: #2F221E; color: #F1E3C8; }
-    body { padding-bottom: var(--bar-h) !important; }
-    #deck, .cm-root { bottom: var(--bar-h) !important; }
-    .navrow .tabs { display: none !important; }
-    iframe[src="before.html"] { height: calc(100% - var(--bar-h)) !important; }
-    html:not([data-sw="hub"]) iframe[src="before.html"] { display: none !important; }
     .sw-sep { width: 1px; height: 16px; margin: 0 8px; background: #393736; }
     .sw-slot { display: inline-grid; }   /* both groups share one cell, so opening Workhub swaps them and no button moves */
     .sw-slot > span { grid-area: 1 / 1; justify-self: start; display: flex; align-items: center; gap: 4px; }
@@ -28,32 +43,29 @@
     .sw-bar button:disabled { opacity: .35; cursor: default; background: none; }
     .sw-bar button[data-wh-btn] svg { width: 9px; height: 9px; margin-left: 6px; transition: transform .15s; }
     .sw-bar[data-wh="open"] button[data-wh-btn] svg { transform: rotate(90deg); }
-    #sw-pv, #sw-tour, #sw-ux { position: fixed; left: 0; right: 0; top: 0; bottom: var(--bar-h); width: 100%; height: calc(100% - var(--bar-h)); border: 0; z-index: 2147483646; background: #131211; }
-    html:not([data-sw="preview"]) #sw-pv, html:not([data-sw="tour"]) #sw-tour, html:not([data-sw="ux"]) #sw-ux { display: none; }
-    .sw-hint { position: fixed; right: 12px; bottom: 9px; z-index: 2147483647; font: 12px Geist, system-ui, sans-serif; color: #A9A7A2; opacity: 0; transition: opacity .4s; pointer-events: none; }
+    .sw-frame { position: fixed; left: 0; top: 0; width: 100%; height: calc(100% - var(--bar-h)); border: 0; background: #131211; }
+    .sw-frame:not(.on) { display: none; }
+    .sw-hint { position: fixed; right: 12px; bottom: 9px; z-index: 2; font: 12px Geist, system-ui, sans-serif; color: #A9A7A2; opacity: 0; transition: opacity .4s; pointer-events: none; }
     .sw-hint.on { opacity: .55; }`;
   document.head.appendChild(css);
 
   const bar = document.createElement("nav");
   bar.className = "sw-bar"; bar.setAttribute("aria-label", "Screens");
-  /* data-m = the screen: "ux" = ux.html, "hub" = v0 (this page). The tour drives v0 through button[data-m="hub"], so that name stays.
-     Demo/Blank/Prefilled mirrors #wsnav of the version on screen. */
-  const WORKHUB = [["anim", "Animation", "Launch animation sheet"], ["tour", "Tour", "Walk through the deferred items"], ["preview", "Preview", "One-off design previews; they never change the Clerse screen"]];
-  const btn = ([m, t, title]) => `<button type="button" data-m="${m}" title="${title}">${t}</button>`;
-  bar.innerHTML = `<button type="button" data-m="ux" data-clerse>Clerse</button>`
+  /* data-m = the screen. Demo/Blank/Prefilled mirrors #wsnav of the version on screen. */
+  const btn = ([m, t, , title]) => `<button type="button" data-m="${m}" title="${title}">${t}</button>`;
+  bar.innerHTML = `<button type="button" data-m="${DEFAULT}" data-clerse>Clerse</button>`
     + `<button type="button" data-wh-btn aria-expanded="false" title="Animation, Tour, Preview">Workhub<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 1l4 4-4 4"/></svg></button>`
-    + `<span class="sw-slot"><span class="sw-wh"><span class="sw-sep"></span>${WORKHUB.map(btn).join("")}</span>`
+    + `<span class="sw-slot"><span class="sw-wh"><span class="sw-sep"></span>${WORKHUB.map(([m, t, title]) => btn([m, t, , title])).join("")}</span>`
     + `<span class="sw-hub"><span class="sw-sep"></span><button type="button" data-ws="demo" title="UX only: one branch, three Views">Demo</button><button type="button" data-ws="blank">Blank</button><button type="button" data-ws="filled">Prefilled</button>`
-    + `<span class="sw-sep"></span>${btn(["hub", "v0", "The v0 version"])}${btn(["ux", "UX", "The UX version: the default"])}</span></span>`;
+    + `<span class="sw-sep"></span>${VERSIONS.map(btn).join("")}</span></span>`;
   const setWorkhub = open => { bar.dataset.wh = open ? "open" : ""; bar.querySelector("[data-wh-btn]").setAttribute("aria-expanded", open); };
-  const wsDoc = () => bar.dataset.m === "hub" ? document : document.getElementById("sw-ux")?.contentDocument;
-  const wsBtn = v => wsDoc()?.querySelector(`#wsnav [data-ws="${v}"]`);
+  const wsBtn = v => document.getElementById("sw-" + (isVersion(bar.dataset.m) ? bar.dataset.m : DEFAULT))?.contentDocument?.querySelector(`#wsnav [data-ws="${v}"]`);
   const syncMirror = () => bar.querySelectorAll("[data-ws]").forEach(b => {
     const o = wsBtn(b.dataset.ws);
-    if (b.dataset.ws === "demo") b.disabled = !o;   /* v0 has no Demo workspace; dimmed, not removed, so v0 and UX stay put */
+    if (b.dataset.ws === "demo") b.disabled = !o;   /* v0 and Before have no Demo workspace; dimmed, not removed, so the versions stay put */
     b.setAttribute("aria-pressed", !!o && (o.getAttribute("aria-pressed") === "true" || o.getAttribute("aria-selected") === "true")); });
 
-  /* Backtick toggles the bar. Keys typed into a field are left alone; a frame's keys are caught by its own window (see bindFrame) */
+  /* Backtick toggles the bar. Keys typed into a field are left alone; a frame's keys are caught by its own window (see open) */
   const BAR_KEY = "clerse.bar";
   const hint = document.createElement("div");
   hint.className = "sw-hint"; hint.textContent = "` shows the bar"; hint.setAttribute("aria-hidden", "true");
@@ -70,47 +82,48 @@
     e.preventDefault();
     setBar(document.documentElement.dataset.bar === "off", true);
   };
-  const bindFrame = f => {   /* the frame's own window takes the key while it has focus; re-bound after each load of the frame */
-    const attach = () => { try { f.contentWindow.addEventListener("keydown", onKey, true); } catch (e) {} };
-    f.addEventListener("load", attach); attach();
-  };
 
-  const tab = t => { const b = document.querySelector(`.tabs button[data-tab="${t}"]`); if (b) b.click(); };
-  const menu = (f, a) => { try { window.ClerseMenu && ClerseMenu[f](a); } catch (e) {} };
-  const deck = f => { try { window.DECK && DECK[f](); } catch (e) {} };
-  const FRAME = { ux: ["sw-ux", "ux.html", "UX concept"], preview: ["sw-pv", "previews.html", "Design previews"], tour: ["sw-tour", "tour.html", "Tour: deferred items"] };
-  addEventListener("message", e => { if (e.source === document.getElementById("sw-tour")?.contentWindow && e.data?.sw === "hub") go("ux"); });   /* the tour's "Open Clerse" */
+  /* show a screen's frame, made on its first visit */
+  const open = (id, src, title) => {
+    let f = document.getElementById(id);
+    if (!f) {
+      f = document.createElement("iframe"); f.id = id; f.className = "sw-frame"; f.title = title; f.allow = "fullscreen"; f.src = src;
+      f.addEventListener("load", () => {   /* bound on load only: Chrome drops keys for a listener that was already on the frame's empty first page */
+        try { f.contentWindow.addEventListener("keydown", onKey, true); } catch (e) {}
+        setTimeout(syncMirror, 50);
+      });
+      document.body.appendChild(f);
+    } else if (src.includes("#")) f.contentWindow.location.replace(new URL(src, location.href));   /* same page, so this only moves its hash */
+    document.querySelectorAll(".sw-frame").forEach(o => o.classList.toggle("on", o === f));
+    setTimeout(() => f.contentWindow.focus(), 50);
+    return f;
+  };
   const go = m => {
-    bar.dataset.m = m; document.documentElement.dataset.sw = m; bar.querySelectorAll("button[data-m]").forEach(b => b.setAttribute("aria-pressed", b.dataset.m === m || (m === "hub" && "clerse" in b.dataset)));
+    bar.dataset.m = m; document.documentElement.dataset.sw = m;
+    bar.querySelectorAll("button[data-m]").forEach(b => b.setAttribute("aria-pressed", "clerse" in b.dataset ? isVersion(m) : b.dataset.m === m));
     const inWh = WORKHUB.some(([k]) => k === m);
     setWorkhub(inWh); bar.querySelector("[data-wh-btn]").setAttribute("aria-pressed", inWh);
-    if (m === "deck") { menu("close"); deck("show"); return; }
-    deck("hide");
-    if (/^#slide-/.test(location.hash)) history.replaceState(null, "", location.pathname + location.search);
+    if (m === "deck") { open("sw-deck", "deck/demo/index.html" + location.search + location.hash, "Deck"); return; }
+    if (SLIDE.test(location.hash)) history.replaceState(null, "", location.pathname + location.search);
+    const f = open(...FRAME[m], TITLE[m]);
+    if (m === "hub") try { f.contentWindow.ClerseMenu?.open("home"); } catch (e) {}   /* v0 opens on Home on every visit */
     syncMirror();
-    if (m === "hub") { tab("play"); menu("open", "home"); }
-    else if (FRAME[m]) {   /* previews and the tour live in their own pages: own data, never the v0 screen; the frame is kept, so its state survives a trip to Clerse */
-      menu("close");
-      const [id, src, title] = FRAME[m];
-      if (!document.getElementById(id)) { const f = document.createElement("iframe"); f.id = id; f.src = src; f.title = title; document.body.appendChild(f); bindFrame(f); f.addEventListener("load", () => setTimeout(syncMirror, 50)); }
-      setTimeout(() => { const f = document.getElementById(id); try { f.contentWindow.focus(); } catch (e) {} }, 50);
-    }
-    else { menu("close"); tab("anim"); }
   };
   bar.addEventListener("click", e => {
     const b = e.target.closest("button"); if (!b) return;
     if (b.dataset.m) return go(b.dataset.m);
     if ("whBtn" in b.dataset) return setWorkhub(bar.dataset.wh !== "open");
-    if (b.dataset.ws) { if (bar.dataset.m !== "hub") go("ux"); wsBtn(b.dataset.ws)?.click(); setTimeout(syncMirror, 50); }
+    if (b.dataset.ws) { if (!isVersion(bar.dataset.m)) go(DEFAULT); wsBtn(b.dataset.ws)?.click(); setTimeout(syncMirror, 50); }
   });
-
+  /* the deck reports its slide, so the address bar always holds a link to it */
+  addEventListener("message", e => {
+    if (e.data?.sw === "slide" && bar.dataset.m === "deck" && e.source === document.getElementById("sw-deck").contentWindow) history.replaceState(null, "", "#slide-" + e.data.n);
+  });
+  addEventListener("hashchange", () => { if (SLIDE.test(location.hash)) go("deck"); });
   addEventListener("keydown", onKey, true);
-  /* after the page's own load handler has picked its tab */
-  addEventListener("load", () => {
-    let saved = null; try { saved = localStorage.getItem(BAR_KEY); } catch (e) {}
-    setBar(saved !== "off", false);
-    document.body.append(bar, hint);
-    document.querySelectorAll("iframe").forEach(bindFrame);   /* the Before frame, already in the page */
-    setTimeout(() => { go(/^#slide-\d+$/.test(location.hash) ? "deck" : "ux"); syncMirror(); }, 0);
-  });
+
+  let saved = null; try { saved = localStorage.getItem(BAR_KEY); } catch (e) {}
+  setBar(saved !== "off", false);
+  document.body.append(bar, hint);
+  go(SLIDE.test(location.hash) ? "deck" : DEFAULT);
 })();

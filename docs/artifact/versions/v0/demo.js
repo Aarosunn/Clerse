@@ -170,9 +170,6 @@
   const key = k => window.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
   /* glide the camera to a world rectangle (or to what a list of elements covers) */
   const look = async (r, x) => {
-    /* the deck's slide list covers the left of the canvas: fit the scene into what is left of it */
-    const dk = $("#deck.dk-sideon"), p = window.__frame.play, S = dk && !dk.hidden ? Math.max(0, (parseFloat(getComputedStyle(dk).getPropertyValue("--side")) || 0) - p.getBoundingClientRect().left) : 0;
-    if (S) { const z = Math.max(0.4, Math.min(1, (p.clientWidth - S - 64) / r.w, (p.clientHeight - 172) / r.h)); r = { x: r.x - S / z, y: r.y, w: r.w + S / z, h: r.h }; }
     lastCam = r; if (x.fast) { canvas().snapFit(r); return; } canvas().camFit(r); await x.w(460); };
   const span = els => {   /* what a list of elements covers, in world units (uses style coords on canvas windows so spawn scale never skews it) */
     const p = canvas().at(), pr = window.__frame.play.getBoundingClientRect(); let L = 1e9, T = 1e9, R = -1e9, B = -1e9;
@@ -720,7 +717,7 @@
   };
   const enable = async () => {   /* demo mode: the app alone (no preview controls), Playground tab, blank workspace, launch splash skipped */
     if (on) return; on = true;
-    const ls = window.localStorage, keep = ["clerse-tab", "clerse-ws"].map(n => [n, ls.getItem(n)]);
+    const ls = window.localStorage, keep = ["clerse-ws"].map(n => [n, ls.getItem(n)]);
     document.documentElement.classList.add("dm-on");
     if (document.body.dataset.tab !== "play") { $('.tabs button[data-tab="play"]').click(); await sleep(60); }
     const nb = $('#wsnav button[data-ws="blank"]'); if (nb && nb.getAttribute("aria-selected") !== "true") nb.click();

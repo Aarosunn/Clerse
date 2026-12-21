@@ -1,5 +1,5 @@
-<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style><style>html:not([data-sw]) body { visibility: hidden; }</style><script>setTimeout(() => { if (!document.documentElement.dataset.sw) document.documentElement.dataset.sw = "hub"; }, 4000);</script><style id="float-sb">/* floating scrollbar: transparent track, a rounded thumb inset from the right edge, wider on hover */html::-webkit-scrollbar{width:16px;height:16px}html::-webkit-scrollbar-track,html::-webkit-scrollbar-corner{background:transparent}html::-webkit-scrollbar-thumb{background:rgba(236,235,231,.24);border:5px solid transparent;border-radius:999px;background-clip:padding-box;min-height:48px;transition:background .15s}html::-webkit-scrollbar-thumb:hover{background:rgba(236,235,231,.46);border-width:4px}html::-webkit-scrollbar-thumb:active{background:rgba(241,227,200,.6);border-width:4px}</style></head><body>
-<title>Clerse Artifact</title>
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style><style>html:not(.tab-ready) body { visibility: hidden; }   /* until the first screen is chosen, so the Animation sheet never flashes */</style><style id="float-sb">/* floating scrollbar: transparent track, a rounded thumb inset from the right edge, wider on hover */html::-webkit-scrollbar{width:16px;height:16px}html::-webkit-scrollbar-track,html::-webkit-scrollbar-corner{background:transparent}html::-webkit-scrollbar-thumb{background:rgba(236,235,231,.24);border:5px solid transparent;border-radius:999px;background-clip:padding-box;min-height:48px;transition:background .15s}html::-webkit-scrollbar-thumb:hover{background:rgba(236,235,231,.46);border-width:4px}html::-webkit-scrollbar-thumb:active{background:rgba(241,227,200,.6);border-width:4px}</style></head><body>
+<title>Clerse v0</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&family=Newsreader:opsz,wght@6..72,400;6..72,500&family=Inter:wght@400;500;600&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700;9..40,800&display=swap">
 <style>
@@ -1192,6 +1192,7 @@
   .workmark svg { display: block; width: 100%; height: 100%; overflow: visible; }
   [hidden] { display: none !important; }
   .navrow { display: flex; flex-wrap: wrap; gap: 8px 12px; margin-top: 12px; align-items: flex-start; } .navrow[hidden], .wsnav[hidden] { display: none; }
+  .navrow .tabs { display: none; }   /* the shell picks the screen, by hash; the buttons stay in the DOM, fullscreen and the demos use them */
   .tabs, .wsnav { display: inline-flex; gap: 4px; align-self: flex-start; padding: 3px; border: 1px solid var(--hairline); border-radius: 10px; }
   .tabs button, .wsnav button { font: 500 13px var(--ui); color: var(--secondary); background: none; border: 0; border-radius: 7px; padding: 6px 12px; cursor: pointer; }
   .tabs button[aria-selected="true"], .wsnav button[aria-selected="true"] { background: var(--raised); color: var(--text); }
@@ -1232,7 +1233,7 @@
   body[data-tab="play"] .row[data-tabpane="play"] .guide { flex: 0 0 100%; position: relative; padding: 0; }
   body[data-tab="play"] .row[data-tabpane="play"] .guide[open] { padding: 4px 24px 40px; }
   body[data-tab="play"] .guide summary { position: absolute; right: 24px; top: -34px; z-index: 1; }
-  .clf { position: relative; height: calc(100vh - var(--bar-h, 34px)); min-height: 552px; background-color: var(--canvas); background-image: radial-gradient(var(--dot) 1.2px, transparent 1.3px); overflow: hidden; }   /* the canvas dots run on under the see-through frame (applyCam moves them) */
+  .clf { position: relative; height: 100vh; min-height: 552px; background-color: var(--canvas); background-image: radial-gradient(var(--dot) 1.2px, transparent 1.3px); overflow: hidden; }   /* the canvas dots run on under the see-through frame (applyCam moves them) */
   body[data-tab="play"] .clf > .play { position: absolute; left: 72px; top: 18px; right: 18px; bottom: 18px; height: auto; min-height: 0; border-radius: 0; overflow: visible; }   /* windows slide on under the frame; .clf clips */
   body.is-fs { overflow: hidden; } body.is-fs .clf { height: 100vh; }
   body.is-fs header, body.is-fs .navrow, body.is-fs .row[data-tabpane="play"] .panel > .controls, body.is-fs .row[data-tabpane="play"] .guide { display: none; }
@@ -1327,7 +1328,6 @@
 </style>
 <link rel="stylesheet" href="menu.css?v=1796679000">
 <link rel="stylesheet" href="demo.css">
-<link rel="stylesheet" href="deck.css">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><linearGradient id="lgb" gradientUnits="userSpaceOnUse" x1="0" y1="45" x2="0" y2="466"/><linearGradient id="lge" x1="0" y1="0" x2="0" y2="1"/>
   <pattern id="lgagy" patternUnits="userSpaceOnUse" x="-256" y="-256" width="1024" height="1024"><image id="lgagyi" width="1024" height="1024"/></pattern>
 
@@ -1383,10 +1383,9 @@
   addEventListener("click", e => { const b = e.target.closest("[data-lg]"); if (b) { e.stopPropagation(); set(b.dataset.lg); } }, true);   /* capture: the deck's own click (advance) never sees it */
   let saved = null; try { saved = localStorage.getItem("clerse-logo-theme"); } catch (e) {}   /* a sandboxed frame has no storage */
   set(saved);
+  addEventListener("storage", e => { if (e.key === "clerse-logo-theme") set(e.newValue); });   /* picked in another frame: v0 and the deck share the choice */
 })();
 </script>
-<script src="bench-data.js"></script>
-<script src="deck.js"></script>
 <script src="demo.js"></script>
 
 <div class="sheet">
@@ -1474,7 +1473,7 @@
           </div>
         </div>
       </div></div>
-      <div class="controls"><button id="demo-run" type="button">Run the demo</button><button id="demo-restart" type="button">Reset</button><div class="seg" id="ba-seg" role="group" aria-label="Before or after run 6"><button type="button" data-v="before" aria-pressed="false" style="font-family:var(--ui)">Before</button><button type="button" data-v="after" aria-pressed="true" style="font-family:var(--ui)">After</button></div>
+      <div class="controls"><button id="demo-run" type="button">Run the demo</button><button id="demo-restart" type="button">Reset</button>
         <span id="demo-status" style="color:var(--hint);font:12px var(--mono)" aria-live="polite"></span></div>
       <details class="guide"><summary>Guide</summary>
         <p class="g-note">Nothing here talks to Claude: answers are filler after a wait. Add <kbd>quick</kbd> (3 s), <kbd>medium</kbd> (7 s) or <kbd>long</kbd> (14 s) to a message to pick the wait.</p>
@@ -4941,7 +4940,7 @@
   };
   const lkHide = () => { if (!lkK) return; lkK = null; lkBar.hidden = true; lkUndo(); };
   lkBar.addEventListener("click", ev => { const a = ev.target.closest("button")?.dataset.a; if (a === "replay") lkRun(lkK); else if (a === "reset") lkRun(lkK, false); else if (a === "x") $("demo-restart").click(); });
-  document.addEventListener("click", ev => { if (ev.target.closest?.("#demo-restart, .g-demos button:not([data-lk]), #ba-seg button, #wsnav button, #demo-run")) lkHide(); }, true);   /* capture: before the page Reset stops the event */
+  document.addEventListener("click", ev => { if (ev.target.closest?.("#demo-restart, .g-demos button:not([data-lk]), #wsnav button, #demo-run")) lkHide(); }, true);   /* capture: before the page Reset stops the event */
   document.querySelectorAll("[data-lk]").forEach(b => b.addEventListener("click", () => lkRun(b.dataset.lk)));
   window.__looks = { run: lkRun, get cur() { return lkK; } };
   play.style.setProperty("--reply-font", '"Source Serif 4", Georgia, "Times New Roman", serif'); play.style.setProperty("--reply-size", "16.5px"); play.style.setProperty("--reply-track", "-0.003em");
@@ -4989,12 +4988,12 @@
   { const nv = document.querySelector(".navrow"), sh = document.querySelector(".sheet"); if (t === "play") { const c = document.getElementById("demo-run").closest(".controls"); c.after(nv); } else sh.appendChild(nv); } /* the toggle sits under the run/reset row, or at the page end */
   document.querySelectorAll("[data-tabpane]").forEach(e => e.hidden = e.dataset.tabpane !== t);
   document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === t));
-  try { localStorage.setItem("clerse-tab", t); } catch (e) {}
+  document.documentElement.classList.add("tab-ready");
   window.dispatchEvent(new Event("resize")); };
   document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => set(b.dataset.tab));
-  let t = "anim"; try { t = localStorage.getItem("clerse-tab") || t; } catch (e) {}
-  if (location.hash === "#playground") t = "play";
-  addEventListener("load", () => set(t)); })();
+  /* #animation opens the Animation sheet, anything else the canvas */
+  const fromHash = () => { const anim = location.hash === "#animation"; if (anim) ClerseMenu.close(); set(anim ? "anim" : "play"); };
+  addEventListener("load", fromHash); addEventListener("hashchange", fromHash); })();
 </script>
 <script>
 /* ===== App frame: rail, crumb, clay overlay (notches), minimap, fullscreen. Ports clerse-theme frame.rs / chrome.rs. ===== */
@@ -5307,14 +5306,6 @@
   .cm-keyshost .cm-keys .kk { width: 104px; }   /* "y a n d" is 4 keys wide */
 </style>
 <script src="menu.js?v=1796679100"></script>
-<script src="switcher.js"></script>
-<script>/* run 6: Before/After. Before = the preview as it was when run 6 started (Dsov v6), shown full-window in a frame. */
-(function(){var seg=document.getElementById('ba-seg'),fr=null,bar=null;
-function set(v){seg.querySelectorAll('button').forEach(function(b){b.setAttribute('aria-pressed',String(b.dataset.v===v));});
-if(v==='before'){if(!fr){fr=document.createElement('iframe');fr.src='before.html';fr.title='Clerse before (frozen)';fr.style.cssText='position:fixed;inset:0;width:100%;height:100%;border:0;z-index:2147483646;background:#151413';
-bar=document.createElement('button');bar.type='button';bar.textContent='Before run 6 \u00b7 back to After';bar.style.cssText='position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:2147483647;padding:7px 14px;border-radius:16px;background:#B4473A;color:#F1E3C8;border:0;font:600 13px var(--ui)';bar.onclick=function(){set('after');};document.body.append(fr);}
-fr.style.display='';bar.style.display='';}else if(fr){fr.style.display='none';bar.style.display='none';}}
-seg.addEventListener('click',function(e){var b=e.target.closest('button');if(b)set(b.dataset.v);});window.addEventListener('message',function(e){if(e.data&&e.data.clerseBA)set(e.data.clerseBA);});})();</script>
 
 <style>
   /* workspace toggle, launch splash, sample tag */
