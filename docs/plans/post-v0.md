@@ -14,7 +14,7 @@ Goal: run commands, dev servers and an editor without leaving Clerse. Each step 
 Open: focus switching between two modal apps; daemon running commands means revisiting socket trust (ADR 0003).
 SPEC currently says Clerse is not a terminal multiplexer.
 
-Project picker: real yazi via `--cwd-file` (decided 2026-11-30, see ../archive/V0.md); later inside the Clerse terminal.
+Project picker: real yazi via `--cwd-file` (decided 2026-11-30: `$TERMINAL -e yazi --cwd-file=<tmp>`, quit in the folder you want; no preview); later inside the Clerse terminal.
 
 ## Window edges
 - Left (hover radial): notes (editable, persistent: key info, progress lists) and side chats (list, organise, start).
@@ -49,8 +49,18 @@ Add as soon as real use runs into them.
   View tab).
 
 ## History control (2026-11-29, owner ideas; nothing decided, needs an ADR: it touches the claude driver)
-Clerse owns the history (SQLite), so it can clean, edit and rewind what Claude sees. Experiments and verified
-facts: [archive/plans/transcript-rewrite-experiment.md](../archive/plans/transcript-rewrite-experiment.md). Run them before building.
+Clerse owns the history (SQLite), so it can clean, edit and rewind what Claude sees. The experiments ran on
+2026-11-30 (run 6, claude 2.1.332, about $7); full text in git history before 2026-12-20 (tag
+`pre-cleanup-2026-12-20`, `docs/archive/plans/transcript-rewrite-experiment.md`). Results that matter here:
+- Continuing from a pasted, cleaned transcript was never better than a native `--resume --fork-session`, and cost more
+  (sonnet $0.115 vs $0.055 per continuation; `/compact` $0.141). A cleaner that pastes must keep about 4 KB of each
+  tool output's tail: with 300-char tails a value that lived only in a tool result was lost. So: official inputs only,
+  no session-file writer.
+- Branches sharing a cleaned prefix: a base session plus `--resume <base> --fork-session` per branch reads about 100%
+  of the shared part from cache; pasting it per branch reads 0%. A plain resume + fork already reads the full prefix.
+- Rewind (`CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=1`, `rewind_files` control request or `--rewind-files <uuid>`)
+  restores Edit and Write changes, not Bash. A `PreCompact` hook exiting 2 blocks compaction; stdout instructions reach
+  the summary.
 
 - **Cleaning at a cache miss.** Drop redundant tool calls, status lines, unused skills/MCP. Show the change in the
   UI at once; send the cleaned history only when a cache miss is due anyway (idle past the cache time, model
@@ -172,7 +182,7 @@ Measure first (ccusage, then Clerse's own cache meter); change one thing at a ti
   - Resume from another folder: does `claude -p --resume <id> --fork-session` find the session when run from a new
     worktree folder (sessions are stored per folder)? Decides whether a branch can move into a worktree mid-life.
 
-- Results (run 6, 2026-11-30; details `docs/archive/plans/transcript-rewrite-experiment.md` and `run6/exp/` (run-notes backup ~/Backups/clerse/run-notes-2026-12-07.tar.zst)):
+- Results (run 6, 2026-11-30; raw data `run6/exp/` in the run-notes backup ~/Backups/clerse/run-notes-2026-12-07.tar.zst):
   - Copy-on-write `target/`: reflink copy is instant and free (same btrfs; /tmp is tmpfs and fails). Build after: 530
     dependency crates fresh, all 5 own crates recompile (absolute paths in fingerprints), 44 s debug. Worth it.
   - Resume from another folder works (session found by id, any cwd, also from a git worktree); the fork's file lands
@@ -199,10 +209,10 @@ Measure first (ccusage, then Clerse's own cache meter); change one thing at a ti
   turn is running, so the order holds).
 - Builds on the run 4 queue tray (sends during a turn are held, sent on Done). Backend: none for idle queueing
   (UI-held); fast multi-send relies on the existing hold-until-Done, or on concurrent turns per chat
-  (`docs/archive/plans/backend-run5-ports.md` item 3) if sends should go to different chats at once.
+  (ADR 0008) if sends should go to different chats at once.
 
 ## Prefix and token savings (2026-11-30 discussion; nothing built, test after Clerse is in daily use)
-Measured (details: docs/archive/plans/transcript-rewrite-experiment.md):
+Measured (run 6, 2026-11-30):
 - Owner's real first-call prefix 39.4k tokens vs ≈20k stripped (`--setting-sources project --strict-mcp-config`; repo
   CLAUDE.md still loads). Extra = skills catalogue (~30k chars of names+descriptions), session-start hook output
   (~13k), MCP server text (~11k), deferred-tool names (~6k). Lazy loading is per item, but the catalogue is paid always.

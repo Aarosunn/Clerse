@@ -300,12 +300,12 @@ disagree, it wins.
 
 - Not in v0.1.0 either (`docs/spec/V010-SPEC.md`): subagent directory (a subagent is one Agent tool row); any terminal;
   a branch line that tracks a scrolled-away message; chat-to-chat messages, image-usage cutting, OpenCode Go models;
-  the Hub's Files and Columns views; the "Deferred from v0" list in `docs/archive/V0.md`
+  the Hub's Files and Columns views; the "Deferred from v0" items (fallback tool row, long output, plan approval card, plan auto-update)
 
 ## 7. GPUI UI Plan (v0)
 ### 7.1 Foundation: use a canvas library, not custom math
 
-Superseded: ADR 0002 chose plain GPUI. Original text: docs/archive/SPEC-v0-2026-11.md §7.1.
+Superseded: ADR 0002 chose plain GPUI. The original text is in git history before 2026-12-20 (tag `pre-cleanup-2026-12-20`, `docs/archive/SPEC-v0-2026-11.md` §7.1).
 
 ### 7.2 Layout
 
@@ -581,7 +581,7 @@ This project is also a learning vehicle. Explicit goals, separate from shipping:
 The learning path is: build v0 with heavy AI assistance → read the AI's Rust → identify one hot path → port it to C++ in a personal fork → compare → repeat. Each cycle deepens the Rust reading skill and the C++ porting skill without jeopardizing the released product.
 ## 13. Reference Directory
 
-Trimmed 2026-12-08: the reference list moved to docs/archive/SPEC-v0-2026-11.md §13.
+Trimmed 2026-12-08: the reference list is in git history before 2026-12-20 (tag `pre-cleanup-2026-12-20`, `docs/archive/SPEC-v0-2026-11.md` §13).
 
 ## 14. Closing Note
 

@@ -1,5 +1,4 @@
-//! Turning picked or pasted files into `turn.send` attachments
-//! (docs/archive/plans/backend-attach-btw.md).
+//! Turning picked or pasted files into `turn.send` attachments (`PROTOCOL.md` "Attachments").
 //! Pure apart from `read_file`: the daemon never opens a user path, so the client reads the bytes.
 
 use base64::Engine;

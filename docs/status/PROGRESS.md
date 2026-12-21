@@ -2,7 +2,7 @@
 
 Current status plus run records; every run must add a record here (CLAUDE.md). The two newest records are in full;
 older ones were cut to a few lines on 2026-12-20 (full text: `git show pre-cleanup-2026-12-20:docs/status/PROGRESS.md`).
-Records before 2026-12: `docs/archive/PROGRESS-2026-11.md` (code and ADRs that cite PROGRESS "Next (v0.1)" P1, the
+Records before 2026-12: `git show pre-cleanup-2026-12-20:docs/archive/PROGRESS-2026-11.md` (code and ADRs that cite PROGRESS "Next (v0.1)" P1, the
 persistent-sessions plan, mean that section there; "Lead: real runs", cited by `tests/daemon.rs`, is only a pointer
 there to the run-6 report in the run-notes backup). Plans of finished runs are in git history at the
 same tag (`docs/plans/port-run.md`, `port-run-2.md`, `ux-run.md`, `overnight-run.md`); their reusable rules are in
@@ -12,7 +12,7 @@ same tag (`docs/plans/port-run.md`, `port-run-2.md`, `ux-run.md`, `overnight-run
 - Overnight run 3 and the owner fix round after it are closed: `main` 03a0407, full suite green (1759 tests, doc
   tests, `dev/scripts/e2e-fake.sh`). The Rust app is ported to `docs/artifact/ux.html` row by row (`docs/plans/parity.md`).
 - Next step: the owner's hand test on a real display (`docs/status/hand-test.md`), the 12 decisions in
-  `docs/status/overnight-run-report.md`, the app-only text lists (`docs/status/app-only-text.md`, `-hub.md`).
+  `docs/status/HUMAN.md` (first section), the app-only text lists (`docs/status/app-only-text.md`, `-hub.md`).
 - Older open owner items: `docs/status/HUMAN.md`.
 - Local commits after `origin/main` (c24043b) are not pushed.
 - Paths under `target/run-notes/` in older records are in the backup `~/Backups/clerse/run-notes-2026-12-07.tar.zst`;

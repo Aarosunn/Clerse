@@ -1,17 +1,52 @@
 # Needs a human
 
 Things agents could not do or decide alone. Newest first: the hand test (`docs/status/hand-test.md`), the 12
-decisions in `docs/status/overnight-run-report.md`, and the app-only text lists (`docs/status/app-only-text.md`,
-`app-only-text-hub.md`). Everything below is older and still open. Trimmed 2026-12-20 (resolved items removed; full
+decisions and open items of overnight run 3 (first section below), and the app-only text lists
+(`docs/status/app-only-text.md`, `app-only-text-hub.md`). Everything after the first section is older and still open. Trimmed 2026-12-20 (resolved items removed; full
 old text: `git show pre-cleanup-2026-12-20:docs/status/HUMAN.md`).
+
+## Overnight run 3 and the owner fix round (2026-12-19/20)
+The run's report was deleted on 2026-12-20 after its open items were moved here (full text in git history at
+498868e6: `docs/status/overnight-run-report.md`). The 12 decisions, each with what the app does now and the other option:
+- [ ] 1. **Reply text font:** the page uses a serif at 16.5 px; app keeps Geist 14 (earlier call). Keep, or the page's serif.
+- [ ] 2. **Icon column beside replies:** the page has none; kept (one icon opens one View), costs a 59 px lane in narrow
+      windows. Keep, or remove.
+- [ ] 3. **Composer status line and the other app-only texts** (about 60: "turn done · $…", "streaming…"): all kept, list in
+      `docs/status/app-only-text.md`. Keep, or cut per list.
+- [ ] 4. **Hub size at display scale 1.5:** matches the page. Keep, or add a UI scale setting to go smaller.
+- [ ] 5. **Vendored gpui** (`crates/vendor/gpui`, 3 MB, for pinch zoom): kept. Keep, or drop the copy and lose pinch.
+- [ ] 6. **Working mark colour:** brick and cream as the page (was grey). Keep, or grey.
+- [ ] 7. **Question card:** countdown and a "decline" answer, which the page lacks; kept because requests really time out.
+      Keep, or remove.
+- [ ] 8. **Edit permission card** shows the full path (page: file name only). Keep, or file name.
+- [ ] 9. **Two-finger scroll on bare canvas pans** (page: nothing). Keep, or off.
+- [ ] 10. **Composer in unselected windows:** page shows a full composer in each, ADR 0004 has one live input; kept ADR 0004.
+      Keep, or follow the page.
+- [ ] 11. **Branch windows keep a delete button** (the page has none); kept. Keep, or remove.
+- [ ] 12. **Italic for code comments:** needs an italic mono font bundled; not bundled. Bundle one, or leave.
+
+Other open items from that report:
+- [ ] **`/pl` + Enter** picks a skill named `plugin...` over `/plan` when the real CLI lists one first (list order).
+- [ ] **Section dragged past the window edge** stops with 140 px reachable (row C18); the page lets it follow the pointer.
+- [ ] **Integrated GPU is the default** (`CLERSE_GPU` overrides: `any`, `nvidia`, `amd`, `intel`). In headless sway the
+      Intel-only path tore frames; a real display was not checked. Compare feel against RAM and start-up.
+- [ ] **Frame-time target missed:** render p50 per frame is about the same (0.19 ms). What remains is laying out every
+      visible window on each pan frame (about 35% of a 20-tile frame); worth a batch only if panning 20 tiles feels slow.
+- [ ] **Not checked:** 41 parity rows cannot be driven headless (animation timings, system file picker, OS drag and drop,
+      wheel scrolling); gpui 0.2.2 panics if the compositor sends key modifiers before a keymap (seen twice, only when the
+      test harness relaunched the app).
+- [ ] **Hand-test extras** (not in `hand-test.md`): drag a section tab, drag a branch tile onto the brick landing box, drag
+      a View card out of the Views window and back, drag the main chat tab past the section middle to flip sides; glide
+      timings (fold 260 ms, layout reset 360 ms, first-message composer glide 420 ms, Expand `⤢` 320 ms); `×` on a branch
+      tile then `u` restores it; click one of two chats and the other recedes to clay, **Focus** fades the rest to 0.18.
 
 ## Decisions to review
 - [ ] **ADR 0001**: pivot to daemon + GPUI, and 8 deviations from SPEC (AskUserQuestion via `can_use_tool` not a
       hook; resume always `--fork-session`; node `status` column; reject-when-busy instead of a queue; Linux/macOS
       only; allow-always held in daemon memory).
 - [ ] **ADR 0002**: plain upstream `gpui 0.2.2` instead of `bezel-canvas`. `Cargo.lock` pins `libc 0.2.189` /
-      `mio 1.2.0` for it. (Since 2026-12-20 gpui is vendored with pinch gestures: `crates/vendor/gpui/CLERSE.md`, report
-      decision "vendored gpui".)
+      `mio 1.2.0` for it. (Since 2026-12-20 gpui is vendored with pinch gestures: `crates/vendor/gpui/CLERSE.md`, decision 5
+      above.)
 - [ ] **ADR 0003**: socket trust model: any same-user process (incl. the agent's own Bash) could answer permission
       prompts over the socket. Accepted for v0; `CLERSE_*` is scrubbed from the child env.
 - [ ] **ADR 0004**: UI rebuild decisions (D1-D9) and **B1**: the daemon spawns claude with `--permission-mode manual`
@@ -52,7 +87,7 @@ old text: `git show pre-cleanup-2026-12-20:docs/status/HUMAN.md`).
       again. Sent sooner when the request's deadline is under 2 s away; dropped when the request resolved elsewhere.
       Costs: every Hub answer reaches Claude ~5 s later; the canvas card still shows the request during the hold
       (answering there wins). Alternatives: send at once and make `u` a no-op with a status line; or a shorter hold.
-- [ ] **Security findings** (`docs/archive/plans/audit-backend.md` I3, I4): "always allow" is per tool name (one
+- [ ] **Security findings** (2026-11 backend audit): "always allow" is per tool name (one
       Bash approves all Bash); `global/claude_bin` can be set by any socket client.
 
 ## To do yourself
