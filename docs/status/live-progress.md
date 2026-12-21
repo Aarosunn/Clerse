@@ -20,6 +20,8 @@ https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G. Only the main chat publishes 
 - Replying on a branch goes back to that branch
 - Agents of one chat in one window, with tabs
 - Clicking a Waiting entry selects the right chat
+
+Later, not in this session (owner, 2026-12-21):
 - Feature map: the new layout and pictures
 - Feature map: 12 demos of existing features
 - Feature map: six planned demos (Neovim, dev servers, Codex/Gemini, agents helping each other, search all chats, story mode)
