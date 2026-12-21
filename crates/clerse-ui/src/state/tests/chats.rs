@@ -79,7 +79,7 @@ fn side_questions_arm_ask_list_delete_and_branch() {
     assert!(m.asides.iter().all(|a| a.id != 8));
 }
 
-// ---------- run 7 plumbing (G0) ----------
+// ---------- Views, plans, branches, closed chats, btw ----------
 
 fn view(id: ViewId) -> clerse_protocol::View {
     clerse_protocol::View {

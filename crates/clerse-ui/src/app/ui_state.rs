@@ -526,7 +526,7 @@ mod tests {
 
     #[test]
     fn effort_says_default_until_one_is_chosen() {
-        // Review-4 #9: an untouched thread sends no --effort, so it must not show "High".
+        // An untouched thread sends no --effort, so it must not show "High".
         let mut c = Controls::default();
         c.apply(UiAction::Toggle(Menu::Model, 1, 0));
         let (_, rows, _) = c.menu(1, "").unwrap();

@@ -1,4 +1,4 @@
-//! Views window fixtures (run 3 L4b): a chat drawn by `derive` as the app draws it, with its
+//! Views window fixtures: a chat drawn by `derive` as the app draws it, with its
 //! Views window holding three cards, folded, or with one card loose on the canvas.
 
 use clerse_protocol::{

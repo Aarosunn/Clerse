@@ -236,7 +236,7 @@ pub struct Workbench {
     pub(crate) files_timer: Option<Task<()>>,
     /// The window of a new empty note: its editor takes the keyboard when it appears.
     pub(crate) focus_note: Option<WinId>,
-    /// run7 G3: the btw panel and history window (`btw`), the hover radials (`radial`).
+    /// The btw panel and history window (`btw`), the hover radials (`radial`).
     pub(crate) btw: crate::btw::Btw,
     /// The Views list's drawing state (its model flag is `Model::left_popup`).
     pub(crate) views: crate::popups::ViewsPopup,

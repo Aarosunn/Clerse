@@ -330,7 +330,7 @@ fn a_clear_holds_the_old_thread_until_its_fade_has_played() {
     assert!(t.hold.is_none());
 }
 
-/// LOOK-C extra: during a /clear the window still draws the old thread, so its clicks that name
+/// During a /clear the window still draws the old thread, so its clicks that name
 /// an item index are dropped (the workbench would read them against the new, empty thread);
 /// the hold ends on its timer from the state change alone, without any draw.
 #[gpui::test]

@@ -958,7 +958,7 @@ fn canvas_look_full() -> Scene {
     scene
 }
 
-/// Dev fixture: the main chat of canvas-1 holding the turn endings and the edit/plan lines of run 4.
+/// Dev fixture: the main chat of canvas-1 holding the turn endings and the edit/plan lines.
 fn canvas_turns() -> Scene {
     let mut scene = canvas_1();
     scene.links.clear();

@@ -967,7 +967,7 @@ fn sends_carry_the_composers_choices_and_forks_inherit_per_field() {
 
 #[test]
 fn a_refused_edit_stays_an_edit() {
-    // Review-3 #2: `busy` (or a dropped socket) must not turn the edit into a continuation.
+    // `busy` (or a dropped socket) must not turn the edit into a continuation.
     let mut m = model();
     armed_edit(&mut m, 1, "edited");
     let calls = m.submit("edited");
@@ -995,7 +995,7 @@ fn a_refused_edit_stays_an_edit() {
 
 #[test]
 fn an_armed_edit_does_not_follow_a_click_to_another_thread() {
-    // Review-3 #4: node 4 is on another branch than the edited message 3's chain? Use the
+    // Node 4 is on another branch than the edited message 3's chain? Use the
     // fixture tree: 1 -> 2 -> {3, 4}. Editing 3, then selecting 4 (a sibling) drops the edit;
     // selecting its own reply chain keeps it.
     let mut m = model();

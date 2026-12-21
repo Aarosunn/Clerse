@@ -53,12 +53,12 @@ use serde_json::{Map, Number, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-/// Where every capture's project dir points in a fixture (run 7's fixtures use it too).
+/// Where every capture's project dir points in a fixture (the earlier fixtures use it too).
 pub const PROJECT: &str = "/tmp/clerse-fixture-proj";
 /// [`PROJECT`]'s key under `~/.claude/projects/` (the CLI's rule: every character that is not
 /// ASCII alphanumeric becomes `-`).
 pub const PROJECT_KEY: &str = "-tmp-clerse-fixture-proj";
-/// `messaging_socket_path` in a fixture (run 7's value).
+/// `messaging_socket_path` in a fixture (the earlier fixtures' value).
 pub const SOCKET: &str = "/run/user/1000/cc-socks/0.sock";
 const HOME_PLACEHOLDER: &str = "/home/user";
 const CREDENTIAL_PREFIXES: &[&str] = &[

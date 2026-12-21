@@ -605,7 +605,7 @@ pub fn mono_font() -> gpui::SharedString {
     crate::fonts::MONO_FAMILY.into()
 }
 
-// run7 G1
+// ---- Window close slot, crumb caret, chat switcher ----
 /// Tab-row room the close / delete control of a chat or branch window takes (glyph + gap).
 pub const WIN_CLOSE_SLOT: f32 = 26.;
 /// The crumb's chat-switcher caret (design px).
@@ -633,7 +633,7 @@ pub const SWITCHER_SHADOW_A: u32 = 0x00000059;
 /// Where the list hangs: its top is this far below the canvas top (`.chsw { top: 46px }`).
 pub const SWITCHER_TOP: f32 = 46.;
 
-// run7 G3
+// ---- Side popouts: radials, btw panel, btw history ----
 /// Side popouts (btw panel, btw history, hover radials; V010-SPEC 5, 7): background (the
 /// preview's `--rad-bg`), the light grey hairline every popout has, the hairline while the
 /// panel's text box has the focus.
@@ -671,7 +671,7 @@ pub const HISTORY_ACTION_HOVER: u32 = 0x373230;
 pub const TYPE_BTW_ACTION: f32 = 12.5;
 pub const HISTORY_DELETE: u32 = 0xE0A08C;
 
-// run7 G2
+// ---- View windows, the Views list, left popups ----
 /// A View's window tab (V010 §4 look), and the selected View's.
 pub const VIEW_TAB: u32 = 0x3A3533;
 pub const VIEW_TAB_PICKED: u32 = 0x4A4542;
@@ -1140,7 +1140,7 @@ pub const SHEET_SIDE: u32 = 0x1A1615;
 pub const SHEET_BORDER: u32 = 0x312C2A;
 pub const SHEET_CARD_BORDER: u32 = 0x2F2A28;
 
-// Run 3 L4b: a section's Views window (UX page `.vpanel`, `.vpadd`, `.vpmin`, `.bmark`).
+// A section's Views window (UX page `.vpanel`, `.vpadd`, `.vpmin`, `.bmark`).
 /// The Views window's frame: 2 px outline, its fill under the cards.
 pub const VIEWS_WIN_BORDER: u32 = 0x3B3634;
 pub const VIEWS_WIN_BORDER_W: f32 = 2.;

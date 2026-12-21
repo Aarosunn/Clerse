@@ -234,8 +234,8 @@ impl MenuScene {
             | (Some(_), Some(_), Backdrop::Live) => {}
             _ => return Err("a scene is a screen, or an overlay over a backdrop".into()),
         }
-        // The sidebar's "New" button is solid brick on every screen by the owner's request (run 5,
-        // Q2): it is chrome, not a cursor, so `cursors()` does not count it. A list with no row
+        // The sidebar's "New" button is solid brick on every screen by the owner's request:
+        // it is chrome, not a cursor, so `cursors()` does not count it. A list with no row
         // (its empty state) and no sheet over it has nothing to point at, nor has an empty
         // Waiting (the list behind a sheet never has the cursor).
         let c = self.cursors();

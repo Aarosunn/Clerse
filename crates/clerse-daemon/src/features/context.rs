@@ -1,7 +1,7 @@
 //! Context usage: asking the turn's own `claude` process what fills its window, keeping the
 //! answer per assistant node, and normalising it for clients (ADR 0006).
 //!
-//! Recorded against the real CLI (`fixtures/claude/context_usage.json`, run 6): `claude -p` answers
+//! Recorded against the real CLI (`fixtures/claude/context_usage.json`): `claude -p` answers
 //! a host `get_context_usage` request sent after `result`. Real answers include
 //! `system_tools_deferred` (kind `deferred`, NOT part of `totalTokens`) and `autocompact_buffer`
 //! (kind `buffer`). Still UNVERIFIED: the shape of `mcpTools` / `agents` / `memoryFiles` rows when

@@ -1430,7 +1430,7 @@ mod tests {
 
     #[test]
     fn patch_node_edits_on_the_row_as_it_is_so_two_writers_keep_both_fields() {
-        // Review-6 #2: each writer used to save its own stale copy of the whole row.
+        // Each writer used to save its own stale copy of the whole row.
         let dir = tempfile::tempdir().unwrap();
         let s = std::sync::Arc::new(Store::open(&dir.path().join("t.db")).unwrap());
         let p = s.add_project("/x", "x").unwrap();

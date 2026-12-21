@@ -12,7 +12,7 @@ use gpui::{
 };
 
 /// The gallery view: `page` 0 is the canvas family, 1 the menu family, 2 the markdown samples,
-/// 3 the shared canvas pieces (port run 2, C0).
+/// 3 the shared canvas pieces (C0).
 pub struct Gallery {
     pub page: usize,
 }

@@ -1,4 +1,4 @@
-//! Gallery page 3: the shared canvas pieces added in port run 2 batch C0 (component map:
+//! Gallery page 3: the shared canvas pieces (C0; component map:
 //! `docs/plans/component-map.md`). Open with `clerse --fixture gallery-parts`.
 
 use super::*;

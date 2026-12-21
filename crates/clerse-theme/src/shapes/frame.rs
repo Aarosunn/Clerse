@@ -235,7 +235,7 @@ pub(super) fn bf(b: Bounds<Pixels>) -> Bounds<f32> {
 }
 
 // ---------------------------------------------------------------------------------------------
-// run7 G3: side popouts (the btw panel) and the hover half-ring.
+// Side popouts (the btw panel) and the hover half-ring.
 // ---------------------------------------------------------------------------------------------
 
 /// `o` mirrored about the vertical line x = `axis` (its arcs turn the other way).

@@ -389,7 +389,7 @@ fn the_views_panel_lists_a_closed_view_and_a_click_opens_it(cx: &mut TestAppCont
 
 /// C14: `g` is gone (Tidy tiles the Views now; the Tile action and its key went with the Tile
 /// button): in the Views panel it neither moves a View nor saves anything; Esc closes the panel.
-/// Replaces run 7's "g in the Views panel tiles the chat's Views beside it".
+/// Replaces the earlier "g in the Views panel tiles the chat's Views beside it".
 #[gpui::test]
 fn g_in_the_views_panel_does_nothing_and_esc_closes_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_view(cx);

@@ -1700,7 +1700,7 @@ mod tests {
 
     #[test]
     fn a_stop_that_lands_after_the_result_does_not_turn_a_done_turn_into_cancelled() {
-        // Review-4 #3: after `result` the loop keeps waiting for the context answer, so a
+        // After `result` the loop keeps waiting for the context answer, so a
         // `turn.cancel` that took the Notify just before `Busy` dropped is seen by the cancel arm.
         assert!(cancel_cancels(false), "a stop before the result cancels");
         assert!(

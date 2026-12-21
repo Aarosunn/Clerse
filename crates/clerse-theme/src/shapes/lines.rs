@@ -202,7 +202,7 @@ pub fn scroll_fade(edge: FadeEdge, height: Rems, color: Hsla) -> Div {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Dashed line (run7 G2).
+// Dashed line.
 // ---------------------------------------------------------------------------------------------
 
 /// At most this many dash pieces per line (a line longer than that at its zoom is cut short).

@@ -21,8 +21,8 @@
 //!   and Collection give way.
 //! - `hub-list-marks`: a cut row and a marked row, the cursor below them (`j x j space`).
 //!
-//! The marking keys (H4a), with the keys of the preview's reference shots
-//! (target-port-run/shots/H4a-preview-notes.md):
+//! The marking keys (H4a). Each lists the keys pressed for the preview's reference shot
+//! of the same state:
 //!
 //! - `hub-list-range`: `j space v j j`, a mark and a live range ("Range · 4 marked").
 //! - `hub-list-cut`: `j space v j j escape x`, four rows cut ("4 cut") and the cut's toast.
@@ -1070,7 +1070,7 @@ mod tests {
         }
     }
 
-    /// The H4a fixtures reach the preview's reference states (H4a-preview-notes.md): its
+    /// The H4a fixtures reach the preview states (`docs/archive/H4a-preview-notes.md`): its
     /// position, extras and toast, and the rows marked or cut. Where the preview's cursor keeps
     /// its row number after `d d` ("6 of 11"), ours stays on its canvas ("4 of 11").
     #[test]

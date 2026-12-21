@@ -49,7 +49,7 @@ fn enter_during_a_turn_holds_and_more_sends_append(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_description_and_a_side_question_are_not_held_while_the_turn_runs(cx: &mut TestAppContext) {
-    // Review-6 #3: both used to land in the held tray and go out later as a paid turn.
+    // Both used to land in the held tray and go out later as a paid turn.
     let (wb, cx) = busy_live(cx);
     wb.update(cx, |t, _| t.live_mut().unwrap().model.arm_description());
     cx.simulate_input("what this chat is");

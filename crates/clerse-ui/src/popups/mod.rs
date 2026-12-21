@@ -1,4 +1,4 @@
-//! Popups over the canvas: the hover radials and the Views list.
+//! Popups over the canvas: the hover radials, the Views list and the tool panel.
 
 mod fan;
 pub(crate) mod radial;

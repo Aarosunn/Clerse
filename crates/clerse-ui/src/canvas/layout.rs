@@ -75,8 +75,8 @@ pub fn default_chat_size(view_w: f32, view_h: f32, zoom_home: f32) -> (f32, f32)
 /// Pinned files (wide enough for a side-by-side diff).
 const VIEWER_H: f32 = 200.;
 /// A new View (preview `C.openView`): 460 wide, 720 when it shows a diff (two code columns),
-/// as tall as fits a chat (320..460 of the chat's 773). Root of run 7's clipped progress list
-/// (200 tall) and of the View running off the screen's right edge (720 wide for every tab).
+/// as tall as fits a chat (320..460 of the chat's 773). At 200 tall a progress list is clipped;
+/// at 720 wide for every tab a View runs off the screen's right edge.
 pub const VIEW_W: f32 = 460.;
 pub const VIEW_H: f32 = 460.;
 const VIEWER_GAP: f32 = 31.;

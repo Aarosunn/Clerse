@@ -33,7 +33,7 @@ mod tests {
 
     #[test]
     fn an_unknown_state_or_author_reads_instead_of_failing() {
-        // Review-6 #7: a newer daemon's value must not fail a whole list.
+        // A newer daemon's value must not fail a whole list.
         let s: ItemState = serde_json::from_value(json!("pinned")).unwrap();
         assert_eq!(s, ItemState::Unknown);
         assert!(s.is_active(), "listed like active");
