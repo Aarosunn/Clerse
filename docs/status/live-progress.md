@@ -26,3 +26,10 @@ https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G. Only the main chat publishes 
 6. **Better drop preview and fade animations.** Owner: the preview of where a dragged window or View will drop, and its fade
    in/out, need better animation. Exact look not given; ask the owner (or show two options) before building. Covers windows,
    branches and View cards.
+7. **Build the new subagents design into `ux`.** Approved by the owner 2026-12-21, as drawn in `docs/artifact/preview/previews.html:890`
+   ("Subagents": header chip, radial, side panel; Preview screen, `[data-id="agents"]`). A chip in the chat's header that turns red
+   when an agent is stuck or needs you, a list on the left, and a clicked agent opens as its own read-only window beside the chat
+   (closes with x). It replaces the slim top-edge strip (`index.html` `AGT`, `agDraw`, `agToggle`, `agClr`) and its demo
+   (`demo subagents`), and `dev/scripts/test/ux-check.js` / the Views demos that touch the strip are updated. 1-to-1 with the
+   preview, no shortcuts. The message box to an agent stays out until its own research is done (how a message reaches a running
+   agent is open); ask the owner if "as drawn" should include the box. The app port is a later batch.
