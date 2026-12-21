@@ -1,6 +1,6 @@
 # Clerse — agent rules
 
-Clerse is a canvas for Claude Code (full keyboard control is planned but deferred, SPEC §2): a local Rust daemon owns a branchable conversation DAG in SQLite and drives the official `claude -p` CLI; a GPUI client draws it. Spec: `docs/spec/SPEC.md` (key decisions §4, how the app works today §7; read only the section a task needs). Contract: `docs/spec/PROTOCOL.md`. Decisions/deviations: `docs/decisions/`. Blocked-on-human list: `docs/status/UNSETTLED.md`. Replaced specs and finished plans were deleted on 2026-12-20; they are in git history (tag `pre-cleanup-2026-12-20`, under `docs/archive/`).
+Clerse is a canvas for Claude Code (full keyboard control is planned but deferred, SPEC §2): a local Rust daemon owns a branchable conversation DAG in SQLite and drives the official `claude -p` CLI; a GPUI client draws it. Spec: `docs/spec/SPEC.md` (key decisions §4, how the app works today §7; read only the section a task needs). Contract: `docs/spec/PROTOCOL.md`. Decisions/deviations (ADRs): `docs/spec/decisions.md`. Blocked-on-human list: `docs/status/UNSETTLED.md`. Replaced specs and finished plans were deleted on 2026-12-20; they are in git history (tag `pre-cleanup-2026-12-20`, under `docs/archive/`).
 
 ## Layout
 - `docs/artifact/` — the published HTML prototype "Clerse Artifact" (every screen); the design source the Rust app is ported from. `before.html`, `before-menu.css`, `before-menu.js` are a frozen snapshot: never edit.
@@ -47,7 +47,7 @@ I'm building this to get productive with AI while understanding everything we bu
 - Never read, copy, log, or reuse provider auth tokens or credential files. Always spawn the official `claude` binary.
 - Scrub child env: remove ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CODE_USE_* so the user's own login is used.
 - Every tool approval goes through the permission bridge. The only exceptions are permission modes the user picks for a chat in the UI: Auto (the CLI's own classifier approves safe actions) and Bypass (`--permission-mode bypassPermissions`, no prompts). Never pass those modes, `--dangerously-skip-permissions`, or auto-allow tools otherwise.
-- Do not change a decision in SPEC §4 without writing an ADR in `docs/decisions/` and saying so.
+- Do not change a decision in SPEC §4 without adding an entry in `docs/spec/decisions.md` and saying so.
 - Real `claude` usage is allowed (owner, 2026-12-07), capped at $50 total. Two test tiers:
   - Free tier, on every commit: unit + proptest on pure state, `clerse-fake-claude` fixture replay, tape-driven UI, `dev/scripts/e2e-fake.sh` headless screenshots.
   - Real tier, opt-in per batch: `#[ignore]` + `CLERSE_REAL=1`, `dev/scripts/smoke-real.sh`. Haiku by default. Each real test logs `total_cost_usd` to a ledger; stop at $50. Real runs also record new fixtures.

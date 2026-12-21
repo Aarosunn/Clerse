@@ -4,12 +4,12 @@ Decisions also on https://claude.ai/artifact/5Gh9PVdxVgFitzH5Wjka7q are marked "
 
 ## Safety choices
 - Plan mode: the CLI writes `~/.claude/plans/` with no approval card. Accept, or drop Plan from the mode pill? `dev/fixtures/claude/plan.ndjson`
-- Side question (btw): read-only tools run unseen, only the CLI's deny stops writes. Sign off? `docs/decisions/0007-side-questions-btw.md`
+- Side question (btw): read-only tools run unseen, only the CLI's deny stops writes. Sign off? `docs/spec/decisions.md` (ADR 0007)
 - A btw can create or delete tasks on the chat's real list; the Plan card then disagrees. Accept, or change? `crates/clerse-daemon/src/features/plan.rs:94`
 - Any program running as you can set `global/claude_bin` over the socket. Accept or lock? `crates/clerse-daemon/src/comm/socket.rs:775`
 - Hub answers wait 5 s so `u` can undo; quitting inside it drops them. Keep, or send at once? `crates/clerse-ui/src/hub/live/mod.rs:376`
 - ADR 0004 B1 (always `--permission-mode manual`, so your global `auto` cannot skip the bridge): approve? `crates/clerse-daemon/src/drivers/claude/command.rs:85`
-- Background shells die when their parked `claude` is killed or idles out. Wanted? `docs/decisions/0009-persistent-sessions.md`
+- Background shells die when their parked `claude` is killed or idles out. Wanted? `docs/spec/decisions.md` (ADR 0009)
 
 ## Decisions
 (review page) Overnight run, what the app does now first:
@@ -45,13 +45,13 @@ Not on the page:
 - gpui can panic at start if modifier keys arrive before the keymap (seen twice). `crates/vendor/gpui/src/platform/linux/wayland/client.rs:1338`
 - (unchecked) Collapsed sidebar hover can pop back after `?`, Waiting or Settings closes. `crates/clerse-ui/src/hub/view/mod.rs:520`
 - (unchecked) A dragged section keeps 140 px reachable; does the page let it follow? `crates/clerse-ui/src/canvas/drag.rs:46`
-- (unchecked) A btw transcript resuming with `--fork-session` on the real CLI. `docs/decisions/0007-side-questions-btw.md`
+- (unchecked) A btw transcript resuming with `--fork-session` on the real CLI. `docs/spec/decisions.md` (ADR 0007)
 - (unchecked) Backtick does not toggle the switcher bar while Before has focus. `docs/artifact/switcher.js:69`
 - (unchecked) Logo picker: wordmark marks were blank for you; needs the console error.
 
 ## To build
 - Merge the theme gallery and menu fixture screens (you kept both). `crates/clerse-ui/theme/src/gallery`, `crates/clerse-ui/src/fixtures/menu`
-- Task list per branch (now per chat): first copy a sanitized `~/.claude/tasks/<list>/` into a fixture. `docs/decisions/0010-tools-allowlist-task-tools.md`
+- Task list per branch (now per chat): first copy a sanitized `~/.claude/tasks/<list>/` into a fixture. `docs/spec/decisions.md` (ADR 0010)
 - Composer image chips show an icon, not the page's thumbnail. `crates/clerse-ui/theme/src/components/composer.rs:317`
 - Hand test, not on the review page: drag a section tab, a branch tile onto the brick box, a View out and back; `×` on a branch then `u`; glide timings.
 - Folder picker by hand: yazi in your `$TERMINAL`, and the portal dialog. `crates/clerse-ui/src/hub/picker.rs`
