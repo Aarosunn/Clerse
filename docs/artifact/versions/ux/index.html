@@ -1467,7 +1467,7 @@
     <div>
       <h1>Clerse</h1>
       <div class="wsplash" id="wsplash" hidden><div class="splash"><div class="markbox" data-anim="190" role="img" aria-label="Clerse mark, launch animation"></div><span>Connecting to the daemon</span></div></div>
-      <div class="navrow"><nav class="tabs" role="tablist"><button type="button" role="tab" data-tab="anim" aria-selected="true">Animation planning</button><button type="button" role="tab" data-tab="play" aria-selected="false">Playground</button></nav><nav class="wsnav" id="wsnav" data-tabpane="play" role="group" aria-label="Workspace"><button type="button" data-ws="blank" aria-selected="false">Blank</button><button type="button" data-ws="demo" aria-selected="true">Demo</button><button type="button" data-ws="filled" aria-selected="false">Prefilled</button></nav></div>
+      <div class="navrow"><nav class="tabs" role="tablist"><button type="button" role="tab" data-tab="anim" aria-selected="true">Animation planning</button><button type="button" role="tab" data-tab="play" aria-selected="false">Playground</button></nav><nav class="wsnav" id="wsnav" data-tabpane="play" role="group" aria-label="Workspace"><button type="button" data-ws="blank" aria-selected="false">Blank</button><button type="button" data-ws="filled" aria-selected="true">Prefilled</button></nav></div>
     </div>
     <div class="controls" data-tabpane="anim">
       <div class="seg lgpick" id="lg-pick" role="group" aria-label="Logo colors"></div>
@@ -3526,7 +3526,7 @@
         return;
       }
       if (k === "hub") {
-        const M = window.ClerseMenu; if (!M) return; const go = await ready(false, 1); if (!live()) return; M.open("home"); if (!go) return;   /* the clean scene: Hub Home, cursor on clerse */
+        const M = window.ClerseMenu; if (!M) return; const go = await ready(false, 1); if (!live()) return; M.open("home", 1); if (!go) return;   /* the clean scene: Hub Home, cursor on clerse */
         const key = c => window.dispatchEvent(new KeyboardEvent("keydown", { key: c, bubbles: true, cancelable: true }));
         if (!await step("1/2 a canvas row shows only its main agent's mark", 1800)) return;
         say("2/2 the selected row pops out the other agents used in it, beside its name"); await wait(1600);
@@ -4646,7 +4646,7 @@
     win.classList.remove("min"); place(); demo.typing = 0; setMode("insert"); say("typing a question for you");
   };
   /* ws: a lived-in chat for the Prefilled workspace, built with the same row builders the demo commands use (waits are zero while demo.fast) */
-  const prefill = async (opt = {}) => {   /* opt.simple (the Demo workspace): one branch, no subagent strip */
+  const prefill = async (opt = {}) => {   /* opt.simple (the "demo" canvas): one branch, no subagent strip */
     demoReset(); demo.fast = true; demo.phase = "script";
     try {
       win.classList.remove("empty"); dHello.remove(); dInput.placeholder = "Reply, or press / for commands"; dTitle.textContent = "Permission timeouts";
@@ -4923,7 +4923,7 @@
     const t = S.sfold ? "Unfold the section" : "Fold the section to its tab"; smin.title = t; smin.setAttribute("aria-label", t);
     C.fitSection(); needRelax = true; if (quiet) return; sectSave(); say(S.sfold ? "Section folded to its tab: the dash unfolds it" : "Section unfolded"); };
   /* The section's layout survives a reload: size, gutter ratios and both fold states, per workspace and chat slot, in localStorage (a double-click on a gutter or edge puts the default back). */
-  const SKEY = "ux-clerse-sect", sectKey = () => ((document.querySelector(".clf") || {}).dataset?.ws || "demo") + ":" + chats.indexOf(C);
+  const SKEY = "ux-clerse-sect", sectKey = () => ((document.querySelector(".clf") || {}).dataset?.ws || "filled") + ":" + chats.indexOf(C);
   const sectLoad = () => { try { return (JSON.parse(localStorage.getItem(SKEY)) || {})[sectKey()] || null; } catch (e) { return null; } };
   const sectSave = () => { const S = C.sect; if (!S || !S.keys || !S.keys.length) return;
     try { const all = JSON.parse(localStorage.getItem(SKEY)) || {}; all[sectKey()] = { v: 2, w: S.w, h: S.sfold ? S.h0 || S.h : S.h, fx: S.fx, tree: tSave(S.tree, tId), vtree: tSave(S.vtree, tId), vfold: !!S.vfold, sfold: !!S.sfold, vname: S.vname || "", flip: !!S.flip }; localStorage.setItem(SKEY, JSON.stringify(all)); } catch (e) {} };
@@ -5479,7 +5479,7 @@
     A.tidy(true); B.tidy(true); relax(); select(A);
     fitChat(A);   /* two chats at once are unreadable: show the first, [ and ] move on */
   };
-  const prefillSimple = async () => {   /* the Demo workspace (default in UX): one chat, one branch, no subagents, the same three Views */
+  const prefillSimple = async () => {   /* the Hub's "demo" canvas: one chat, one branch, no subagents, the same three Views */
     resetAll(); const g = gen, A = chats[0]; await A.prefill({ simple: true }); if (g !== gen) return;
     A.tidy(true); relax(); select(A); { const g2 = A.bbox(); camFit({ x: g2.L - 16, y: g2.T - 40, w: g2.R - g2.L + 32, h: g2.B - g2.T + 56 }); }   /* fit the whole section, not just the chat */
   };
@@ -6079,17 +6079,19 @@
   .gparked { font: 12px var(--ui); color: #78766F; }
 </style>
 <script>
-/* ===== Workspace (Blank | Prefilled), reset flow (rebuild, launch splash, menu on Home) ===== */
+/* ===== Workspace (Blank | Prefilled), the "demo" canvas, reset flow (rebuild, launch splash, menu on Home) ===== */
 (() => {
   const F = window.__frame, D = window.__demo, M = () => window.ClerseMenu; if (!F || !D) return;
   const { clf } = F, nav = document.getElementById("wsnav"), sp = document.getElementById("wsplash"), reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  let mode = "demo"; try { const w = localStorage.getItem("ux-clerse-ws"); if (w === "blank" || w === "filled") mode = w; } catch (e) {}
+  /* mode: the Blank | Prefilled toggle. inDemo: the Hub's "demo" canvas is open, which shows its own content whatever the toggle says */
+  let mode = "filled", inDemo = false; try { if (localStorage.getItem("ux-clerse-ws") === "blank") mode = "blank"; } catch (e) {}   /* any other saved value (an old "demo") = Prefilled */
+  const shown = () => inDemo ? "demo" : mode;
   clf.appendChild(sp);
-  const paint = () => { clf.dataset.ws = mode; nav.querySelectorAll("button").forEach(b => b.setAttribute("aria-selected", String(b.dataset.ws === mode))); try { M() && M().setData(mode); } catch (e) {} };
+  const paint = () => { clf.dataset.ws = shown(); nav.querySelectorAll("button").forEach(b => b.setAttribute("aria-selected", String(b.dataset.ws === mode))); try { if (M() && M().data !== mode) M().setData(mode); } catch (e) {} };   /* same list: left alone, so the Hub's cursor stays on the row being opened */
   /* the sample tag shows only while the pointer is in the frame's top-right corner */
   clf.addEventListener("pointermove", e => { const r = clf.getBoundingClientRect(); clf.classList.toggle("near-tag", e.clientX > r.right - 200 && e.clientY < r.top + 60 && e.clientY >= r.top); });
   clf.addEventListener("pointerleave", () => clf.classList.remove("near-tag"));
-  const build = async () => { paint(); if (mode === "blank") D.reset(); else if (mode === "demo") await D.prefillSimple(); else await D.prefill(); F.drawClay(); };
+  const build = async () => { paint(); if (inDemo) await D.prefillSimple(); else if (mode === "blank") D.reset(); else await D.prefill(); F.drawClay(); };
   const splash = onDone => new Promise(res => {
     const L = window.__launch; sp.classList.remove("out"); sp.hidden = false; if (L && !reduced) L.replay();
     let done = false, timer; const fin = e => { if (done) return; done = true; if (e) { e.stopPropagation(); e.preventDefault(); } clearTimeout(timer); if (!e && L && L.rest) L.rest(); removeEventListener("pointerdown", fin, true); removeEventListener("keydown", fin, true); try { onDone && onDone(); } catch (er) {}   /* the menu opens under the still opaque splash, then the splash fades to reveal it: the canvas is never seen */
@@ -6106,13 +6108,16 @@
     await build(); if (my !== flow) return; await splash(() => { if (my === flow && M()) M().open("home"); });
   };
   document.getElementById("demo-restart").addEventListener("click", e => { e.stopImmediatePropagation(); resetFlow(); }, true);
-  nav.addEventListener("click", e => { const b = e.target.closest("button"); if (!b || b.dataset.ws === mode) return; mode = b.dataset.ws; try { localStorage.setItem("ux-clerse-ws", mode); } catch (er) {} ++flow; sp.hidden = true; build(); });
+  nav.addEventListener("click", e => { const b = e.target.closest("button"); if (!b || b.dataset.ws === shown()) return; inDemo = false;   /* the toggle also leaves the demo canvas */ mode = b.dataset.ws; try { localStorage.setItem("ux-clerse-ws", mode); } catch (er) {} ++flow; sp.hidden = true; build(); });
   /* first time the Playground is shown (the tab script's own Reset click is folded into this) */
   let seen = false; const first = () => { if (seen || document.body.dataset.tab !== "play") return; seen = true; resetFlow(); };
   new MutationObserver(first).observe(document.body, { attributes: true, attributeFilter: ["data-tab"] }); first();
   /* the menu opened a thread: bring it up on the canvas */
-  const open = (name) => {
-    if (mode === "blank" && !(window.__chats && window.__chats.has(name))) return; const nm = String(name || "").toLowerCase();
+  const open = async (name) => {
+    const toDemo = name === "demo";
+    if (name && toDemo !== inDemo) { inDemo = toDemo; const my = ++flow; await build(); if (toDemo) return;   /* into or out of the demo canvas: the other content is built first */
+      await new Promise(r => setTimeout(r, 360)); if (my !== flow) return; }   /* then its 320 ms camera glide lands: the fits below keep the current zoom, and mid-glide that is the wrong one */
+    if (shown() === "blank" && !(window.__chats && window.__chats.has(name))) return; const nm = String(name || "").toLowerCase();
     const br = (window.__wsBranches || []).find(b => b.el.isConnected && nm && nm.includes(b.el.querySelector("b").textContent.toLowerCase()));
     if (br) { br.el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); D.fitCur(); }
     else if (nm && !D.open(name)) D.fitCur();   /* CALL: a thread that is not on the canvas yet opens the chat that is selected (never a new empty chat of that name: Home > Enter made a duplicate) */  };

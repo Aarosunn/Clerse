@@ -712,14 +712,14 @@
     fanState = null; lastCam = null; undot(); document.querySelectorAll(".dm-banner").forEach(e => e.remove());
     M.close(); window.__demo.reset();
     document.activeElement && document.activeElement.blur();
-    M.setData("filled"); M.open("home");
+    M.setData("filled"); M.open("home", 1);   /* row 0 is the demo canvas */
   };
   const enable = async () => {   /* demo mode: the app alone (no preview controls), Playground tab, blank workspace, launch splash skipped */
     if (on) return; on = true;
     const ls = window.localStorage, keep = ["ux-clerse-view", "ux-clerse-ws"].map(n => [n, ls.getItem(n)]);
     document.documentElement.classList.add("dm-on");
     if (document.body.dataset.tab !== "play") { $('.tabs button[data-tab="play"]').click(); await sleep(60); }
-    const nb = $('#wsnav button[data-ws="blank"]'); if (nb && nb.getAttribute("aria-selected") !== "true") nb.click();
+    const nb = $('#wsnav button[data-ws="blank"]'); if (nb && $("#clf").dataset.ws !== "blank") nb.click();   /* what the canvas shows, not the toggle: the demo canvas may be open */
     const sp = $("#wsplash"); for (let i = 0; i < 100 && sp && !sp.hidden; i++) { window.dispatchEvent(new PointerEvent("pointerdown")); await sleep(100); }
     hubData = window.ClerseMenu.data; window.__setFs(true); await sleep(60);
     keep.forEach(([n, v]) => v == null ? ls.removeItem(n) : ls.setItem(n, v));

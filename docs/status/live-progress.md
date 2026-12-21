@@ -10,9 +10,6 @@ https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G. Only the main chat publishes 
 
 Artifact batches approved by the owner on 2026-12-21. One subagent each, in order; the main chat reviews and commits each.
 
-1. **Demo canvas, hide Before.** Demo stops being a bottom-bar toggle and becomes a "demo" canvas at the top of the Hub's
-   Recent, always showing its own content (one branch, three Views). The page starts on Prefilled. The Before button is
-   hidden; `versions/before/` stays untouched.
 2. **Tour = the one review list.** Sources: `UNSETTLED.md`, this file, the owner's "Clerse fix round review" artifact, and
    features built but not tested (for example the new subagent view). Merge duplicates, check each against the code, list
    what was dropped. Every item is labelled Artifact or App: a plain question, 2-3 options with a recommended pick, a link or

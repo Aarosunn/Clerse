@@ -124,7 +124,7 @@ const inPage = async (size) => {
 /* A4. the section layout survives a reload: gutter ratio, section size, both folds. Runs in Node: it reloads the page. */
 /* UX_TRACE=1 prints where the section is on screen while the page loads (for chasing a camera that ends up off after a reload). */
 const trace = async (page, tag) => { if (!process.env.UX_TRACE) return; console.log("   trace", tag, await page.evaluate(() => { const s = document.querySelector(".psection"), C = window.__chats && window.__chats.cur; if (!s || !C || !C.sect) return "no section"; const r = s.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right), "z", (C.el.getBoundingClientRect().width / C.el.offsetWidth).toFixed(3), "tab", document.body.dataset.tab, "nb", C.sect.nb, "branches", C.branches.length, "hover", [...document.querySelectorAll(":hover")].pop()?.className].join(" "); }).catch(e => "err " + e.message.split("\n")[0])); };
-const toCanvas = async page => { for (let i = 0; i < 6; i++) { await page.waitForTimeout(1000); await trace(page, "load+" + (i + 1) + "s"); } await page.getByText("Canvas", { exact: true }).first().click(); await trace(page, "clicked"); await page.waitForTimeout(750); await trace(page, "+750"); await page.waitForTimeout(750); await trace(page, "+1500"); };
+const toCanvas = async page => { for (let i = 0; i < 6; i++) { await page.waitForTimeout(1000); await trace(page, "load+" + (i + 1) + "s"); } await page.locator(".cm-tr.cur").click(); /* the "demo" row: the Hub's cursor starts on it */ await trace(page, "clicked"); await page.waitForTimeout(750); await trace(page, "+750"); await page.waitForTimeout(750); await trace(page, "+1500"); };
 const sect = page => page.evaluate(() => { const S = window.__chats.cur.sect; return { fx: +S.fx.toFixed(4), w: Math.round(S.w), h: Math.round(S.sfold ? S.h0 : S.h), vfold: !!S.vfold, sfold: !!S.sfold, hs: S.hs.map(Math.round).join() }; });
 const persist = async page => {
   const out = [], add = (name, ok, got) => out.push({ name, ok: !!ok, got: JSON.stringify(got) });
@@ -364,7 +364,7 @@ const renameUndo = async page => {
     page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
     page.on("pageerror", e => errors.push("pageerror: " + e.message));
     await page.goto(URL); await page.waitForTimeout(6000);   /* launch splash */
-    await page.getByText("Canvas", { exact: true }).first().click(); await page.waitForTimeout(1500);
+    await page.locator(".cm-tr.cur").click(); await page.waitForTimeout(1500);   /* the "demo" canvas */
     let res; try { res = await page.evaluate(inPage, `${w}x${h}`); } catch (e) { res = [{ name: "checks ran", ok: false, got: e.message.split("\n")[0] }]; }
     try { res.push(...await dnd(page)); } catch (e) { res.push({ name: "drag and drop checks ran", ok: false, got: e.message.split("\n")[0] }); }
     await page.evaluate(() => localStorage.removeItem("ux-clerse-sect")); await page.reload(); await toCanvas(page);   /* a fresh layout */

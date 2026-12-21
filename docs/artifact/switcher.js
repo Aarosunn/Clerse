@@ -1,14 +1,15 @@
-/* The shell. Bottom bar: Clerse (= the default version), Workhub (opens to Animation, Tour, Preview), then Demo/Blank/Prefilled and the versions.
+/* The shell. Bottom bar: Clerse (= the default version), Workhub (opens to Animation, Tour, Preview), then Blank/Prefilled and the versions.
    Every screen is its own page in a frame; the frame is kept, so its state survives a trip to another screen.
    The deck has no button (owner 2026-12-18); it opens from a #slide-N link.
    Mouse for switching. Keyboard: the backtick key (`) shows or hides the bar, so the canvas can use the full height.
    Ignored while typing in a text field, and inside the frames too. The hidden state is kept across reloads.
    DEFAULT opens on every load; a #slide-N link opens the deck. */
 (() => {
-  /* The versions, in bar order: [id, label, folder in versions/, tooltip]. A new iteration = copy a folder and add its line here.
+  /* The versions, in bar order: [id, label, folder in versions/, tooltip, hidden]. A new iteration = copy a folder and add its line here.
+     hidden = no button in the bar, the page is only kept for history; delete the word to bring the button back.
      "hub" = v0: the tour drives it through button[data-m="hub"] and its frame #sw-hub, so that id stays. */
   const VERSIONS = [
-    ["before", "Before", "before", "The frozen snapshot from before v0"],
+    ["before", "Before", "before", "The frozen snapshot from before v0", "hidden"],
     ["hub", "v0", "v0", "The v0 version"],
     ["ux", "UX", "ux", "The UX version: the default"],
   ];
@@ -40,7 +41,6 @@
     .sw-slot { display: inline-grid; }   /* both groups share one cell, so opening Workhub swaps them and no button moves */
     .sw-slot > span { grid-area: 1 / 1; justify-self: start; display: flex; align-items: center; gap: 4px; }
     .sw-bar:not([data-wh="open"]) .sw-wh, .sw-bar[data-wh="open"] .sw-hub { visibility: hidden; }
-    .sw-bar button:disabled { opacity: .35; cursor: default; background: none; }
     .sw-bar button[data-wh-btn] svg { width: 9px; height: 9px; margin-left: 6px; transition: transform .15s; }
     .sw-bar[data-wh="open"] button[data-wh-btn] svg { transform: rotate(90deg); }
     .sw-frame { position: fixed; left: 0; top: 0; width: 100%; height: calc(100% - var(--bar-h)); border: 0; background: #131211; }
@@ -51,18 +51,17 @@
 
   const bar = document.createElement("nav");
   bar.className = "sw-bar"; bar.setAttribute("aria-label", "Screens");
-  /* data-m = the screen. Demo/Blank/Prefilled mirrors #wsnav of the version on screen. */
+  /* data-m = the screen. Blank/Prefilled mirrors #wsnav of the version on screen. */
   const btn = ([m, t, , title]) => `<button type="button" data-m="${m}" title="${title}">${t}</button>`;
   bar.innerHTML = `<button type="button" data-m="${DEFAULT}" data-clerse>Clerse</button>`
     + `<button type="button" data-wh-btn aria-expanded="false" title="Animation, Tour, Preview">Workhub<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 1l4 4-4 4"/></svg></button>`
     + `<span class="sw-slot"><span class="sw-wh"><span class="sw-sep"></span>${WORKHUB.map(([m, t, title]) => btn([m, t, , title])).join("")}</span>`
-    + `<span class="sw-hub"><span class="sw-sep"></span><button type="button" data-ws="demo" title="UX only: one branch, three Views">Demo</button><button type="button" data-ws="blank">Blank</button><button type="button" data-ws="filled">Prefilled</button>`
-    + `<span class="sw-sep"></span>${VERSIONS.map(btn).join("")}</span></span>`;
+    + `<span class="sw-hub"><span class="sw-sep"></span><button type="button" data-ws="blank">Blank</button><button type="button" data-ws="filled">Prefilled</button>`
+    + `<span class="sw-sep"></span>${VERSIONS.filter(v => v[4] !== "hidden").map(btn).join("")}</span></span>`;
   const setWorkhub = open => { bar.dataset.wh = open ? "open" : ""; bar.querySelector("[data-wh-btn]").setAttribute("aria-expanded", open); };
   const wsBtn = v => document.getElementById("sw-" + (isVersion(bar.dataset.m) ? bar.dataset.m : DEFAULT))?.contentDocument?.querySelector(`#wsnav [data-ws="${v}"]`);
   const syncMirror = () => bar.querySelectorAll("[data-ws]").forEach(b => {
     const o = wsBtn(b.dataset.ws);
-    if (b.dataset.ws === "demo") b.disabled = !o;   /* v0 and Before have no Demo workspace; dimmed, not removed, so the versions stay put */
     b.setAttribute("aria-pressed", !!o && (o.getAttribute("aria-pressed") === "true" || o.getAttribute("aria-selected") === "true")); });
 
   /* Backtick toggles the bar. Keys typed into a field are left alone; a frame's keys are caught by its own window (see open) */

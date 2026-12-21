@@ -88,10 +88,11 @@
     { id: 'recent', g: 'clock', l: 'Recent' },
     { id: 'archive', g: 'archive', l: 'Archive', c: 4 }
   ];
-  var COLLECTIONS = [['Inbox', 3], ['Clerse', 3], ['Desktop', 3], ['School', 1], ['Career', 1], ['Learning', 2]];   /* Inbox: where canvases with no collection land; always first */
+  var COLLECTIONS = [['Inbox', 3], ['Clerse', 4], ['Desktop', 3], ['School', 1], ['Career', 1], ['Learning', 2]];   /* Inbox: where canvases with no collection land; always first */
   var CC = 'Claude Code', CX = 'Codex CLI';
   function W(name, coll, threads, agent, last, st) { return { name: name, coll: coll, threads: threads, agent: agent, last: last, st: st || null }; }
   var WORKSPACES = [
+    W('demo', 'Clerse', 1, CC, 'just now'),   /* index.html opens this name on its own content (prefillSimple), whatever the toggle says */
     W('clerse', 'Clerse', 2, CC, '4 min ago', ['waiting', 'waiting on you', 41]),
     W('quickshell-bar', 'Desktop', 5, CX, '12 min ago', ['running', 'writing', 52]),
     W('eecs482-p3-pager', 'School', 7, CC, '20 min ago', ['running', 'running tests', 48]),
@@ -108,7 +109,7 @@
   ];
   [['clerse', [CX]], ['quickshell-bar', [CC]], ['dotfiles', [CX]], ['qt-rust-bridge', [CC]]].forEach(function (o) { WORKSPACES.filter(function (w) { return w.name === o[0]; })[0].others = o[1]; });   /* other agents used in the workspace, besides its main one */
   var ARCHIVE = [W('old-experiments', 'Inbox', 2, CC, 'Oct 12'), W('advent-of-code', 'Learning', 6, CC, 'Oct 3'), W('resume-site', 'Career', 3, CX, 'Sep 28'), W('ocaml-playground', 'Learning', 1, CC, 'Sep 14')];
-  /* Blank starts with no canvases but keeps the ones you add there; Prefilled keeps its own. setData swaps the lists. */
+  /* Blank starts with no canvases (the first-run screen, so no demo row either) but keeps the ones you add there; Prefilled keeps its own. setData swaps the lists. */
   var FILLED_WS = WORKSPACES, FILLED_AR = ARCHIVE, BLANK_WS = [], BLANK_AR = [];
   function noCanvas() { return !WORKSPACES.length; }
   var TITLES = { recent: 'Recent', archive: 'Archive' };
@@ -264,7 +265,7 @@
   /* a key pressed twice in a row (d d, << >>): S[name] remembers the first press */
   function twice(name, k) { if (S[name] !== k) { S[name] = k; return false; } S[name] = null; return true; }
   function plural(n) { return n + ' canvas' + (n === 1 ? '' : 'es'); }
-  function counts() { return blank() ? plural(WORKSPACES.length) + ', 0 chats' : '13 canvases, 81 chats'; }   /* the daemon line and Settings > Daemon */
+  function counts() { return blank() ? plural(WORKSPACES.length) + ', 0 chats' : '14 canvases, 82 chats'; }   /* the daemon line and Settings > Daemon */
   function moveTo(objs, name) {
     var was = objs.map(function (o) { return o.coll; });
     function apply() { objs.forEach(function (o) { o.coll = name; }); }
@@ -579,8 +580,8 @@ echo "pushed"`;
     [1, 'gpt-5.6-sol', 0.86], [1, 'gpt-5.6-terra', 0.14], [2, 'gemini-4-hydrogen', 1]];   /* [harness, model, share of its harness's cost] */
   var CTOK = { cached: 190e3, uncached: 5.2e3, output: 620 };   /* tokens per API dollar (mock): cached input is cheap, so most of the volume */
   var CBY = [   /* Where it went: [name, details, share of the total], then the rest */
-    [[['clerse', '4 chats · 11 branches', 0.44], ['eecs482-p3-pager', '3 chats · 5 branches', 0.21], ['dotfiles', '2 chats', 0.11], ['quickshell-bar', '1 chat · 3 branches', 0.09], ['nvim-config', '2 chats', 0.05]], '8 more canvases'],
-    [[['Permission bridge', 'clerse · 4 branches', 0.17], ['Pager eviction bug', 'eecs482-p3-pager · 2 branches', 0.13], ['Stream-json parser', 'clerse', 0.09], ['Waybar to quickshell', 'quickshell-bar · 3 branches', 0.07], ['Resume after crash', 'clerse · 2 branches', 0.06]], '76 more chats']];
+    [[['clerse', '4 chats · 11 branches', 0.44], ['eecs482-p3-pager', '3 chats · 5 branches', 0.21], ['dotfiles', '2 chats', 0.11], ['quickshell-bar', '1 chat · 3 branches', 0.09], ['nvim-config', '2 chats', 0.05]], '9 more canvases'],
+    [[['Permission bridge', 'clerse · 4 branches', 0.17], ['Pager eviction bug', 'eecs482-p3-pager · 2 branches', 0.13], ['Stream-json parser', 'clerse', 0.09], ['Waybar to quickshell', 'quickshell-bar · 3 branches', 0.07], ['Resume after crash', 'clerse · 2 branches', 0.06]], '77 more chats']];
   function cSum(a) { return a.reduce(function (x, v) { return x + v; }, 0); }
   function cents(v) { return '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }   /* table cells: exact */
   function money(v) { return '$' + (v >= 1000 ? (v / 1000).toFixed(1) + 'k' : Math.round(v)); }   /* headlines: a rough number reads faster */
@@ -1174,7 +1175,7 @@ echo "pushed"`;
 
   /* ---------- public api ---------- */
   var lastFocus = null;
-  function open(screen, sec) {   /* sec: a settings section to land on (the canvas's /usage opens Usage) */
+  function open(screen, sec) {   /* sec: a settings section to land on (the canvas's /usage opens Usage); for home, the row the cursor starts on */
     if (screen === 'settings' && sec != null) { S.set.sec = sec; S.set.zone = 'nav'; }
     if (!(root && root.parentNode)) lastFocus = document.activeElement;
     if (!root) {
@@ -1221,7 +1222,7 @@ echo "pushed"`;
     S.only = screen === 'settings' || screen === 'inbox' ? screen : null;
     if (screen === 'settings') S.set.zone = 'nav';   /* settings reopens on the last section (Daemon the first time) */
     root.dataset.enter = '1'; setTimeout(function () { if (root) delete root.dataset.enter; }, 450);
-    S.cur = 0; S.icur = 0; S.search = null; S.list = 'recent'; S.addColl = null; S.fdlg = null; S.keys = false; S.kbd = true; S.zone = 'list'; S.sb = -1; S.marks = []; S.cutL = []; S.vis = null;
+    S.cur = screen === 'home' && sec || 0; S.icur = 0; S.search = null; S.list = 'recent'; S.addColl = null; S.fdlg = null; S.keys = false; S.kbd = true; S.zone = 'list'; S.sb = -1; S.marks = []; S.cutL = []; S.vis = null;
     if (fadeOut) { fadeOut.cancel(); fadeOut = null; }   /* reopened mid-fade: keep it */
     root.style.pointerEvents = '';
     var fresh = !root.parentNode;
