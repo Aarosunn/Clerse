@@ -7,7 +7,7 @@
             ver:  the version it is planned for: "v0.2.0" ... "v1.0" | "later" (wanted, no version) | "idea" (nothing decided).
                   Whatever is in the app counts as v0.1.0 by itself. Something drawn in the artifact may have a ver for the app.
             demo: null keeps an empty spot in the window for a later visual demo.
-   Sources of the versions: docs/plans/next.md (v0.2.0, the only decided list), docs/plans/roadmap-ideas.md (the sketch), docs/plans/ideas.md.
+   Sources of the versions: docs/plans/next.md (v0.2.0, the only decided list), docs/plans/ideas.md.
    This page can be public: roadmap rows marked "not public" and business plans stay out. */
 window.CLERSE_MAP = {
   root: { id: "clerse", name: "Clerse", text: "A canvas for Claude Code chats. Click an area to unfold it, click it again to fold it.", demo: null },
