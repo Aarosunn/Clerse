@@ -349,14 +349,15 @@
   $("fit").onclick = () => glide(overview());
 
   /* ---------- start ---------- */
-  measure(); refresh(); jump(overview());
-  /* The web fonts change how text wraps; measure again when they are in. The size may also have changed while the frame was hidden. */
-  const settle = fresh => jump(entered ? camDemo() : fresh && !open.size && !filter ? overview() : cam);
-  document.fonts?.ready.then(() => { measure(); refresh(); placeFrame(); settle(true); });
-  let width = view.clientWidth;
-  new ResizeObserver(() => {
-    const w = view.clientWidth; if (!w) return;   /* the shell hides the frame: keep everything as it is */
-    const wide = w !== width; width = w;
-    settle(wide);
-  }).observe(view);
+  /* The shell may hide this page. Nothing can be measured or fitted then, so it waits until the page has a size again. */
+  let measured = false, width = 0;
+  const settle = () => {
+    const w = view.clientWidth; if (!w) return;
+    const fresh = !measured || w !== width; width = w;
+    if (!measured) { measure(); refresh(); placeFrame(); measured = true; }
+    jump(entered ? camDemo() : fresh && !open.size && !filter ? overview() : cam);
+  };
+  settle();
+  document.fonts?.ready.then(() => { measured = false; settle(); });   /* the web fonts change how text wraps: measure once more */
+  new ResizeObserver(settle).observe(view);
 })();
