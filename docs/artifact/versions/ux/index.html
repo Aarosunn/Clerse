@@ -4891,7 +4891,7 @@
     if (tk !== "chat") { if (tFind(col, tk)) tInsert(col, k, tk, side); else tInsert(tree, k, tk, side); }
     else if (side === "b") tInsert(col, k, "chat", "b"); else tree = tree ? { dir: "h", r: 0.5, a: TL(k), b: tree } : TL(k);
     const was = tFind(S.tree, k) || tFind(S.col, k), mine = tFind(tree, k), T = { col, tree, cwpx: S.cwpx, w: S.w, fx };
-    if (mine) mine.n.w = mine.n.o = was.n.o ?? was.n.w;   /* it keeps its own width where it lands */
+    if (mine && was) mine.n.w = mine.n.o = was.n.o ?? was.n.w;   /* it keeps its own width where it lands */
     tFit(T);   /* the section goes back to the width its windows need: what a window leaves behind is gone, hand-set widths are in the windows' own widths */
     return { col, tree, fx: T.fx, w: T.w }; };
   const tTop = n => !!n && (n.k ? n.k === "chat" : n.dir === "v" && tTop(n.a));   /* the main chat is this column's top tile, full width */
