@@ -277,7 +277,7 @@ impl Tx {
 
 impl MenuView {
     /// A menu drawing a fixture scene (`--fixture`, the view tests). Shots hover a row with
-    /// `SHOT_POINTER` (dev/scripts/shot.sh).
+    /// `SHOT_POINTER` (dev/scripts/tools/shot.sh).
     pub fn new(scene: MenuScene) -> Self {
         Self::live(scene)
     }

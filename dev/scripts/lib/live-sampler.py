@@ -24,7 +24,7 @@ import sys
 import time
 
 CLK = os.sysconf("SC_CLK_TCK")
-CLAUDE_COMMS = {"claude", "clerse-fake-claude", "c2-claude", "real-claude", "node"}
+CLAUDE_COMMS = {"claude", "clerse-fake-claude", "c2-claude", "node"}
 
 
 def read_pid(path):

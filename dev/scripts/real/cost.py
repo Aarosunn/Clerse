@@ -1,102 +1,49 @@
 #!/usr/bin/env python3
 """
-Overnight run 3, batch COSTCHECK: end-to-end verification of Cost, Context, and Usage
-numbers from real Claude CLI stdout -> SQLite -> protocol -> Settings UI.
+Cost check: end-to-end verification of the Cost, Context and Usage numbers, from the real Claude CLI's
+stdout through SQLite and the protocol to the Settings UI.
 
-Drives `clerse-daemon` over its Unix socket against `/home/aaron/Dev/Projects/Clerse/.runs/bin/real-claude`
-(claude2 account through dev/scripts/claude-capped.sh, Haiku default, $0.50 cap/process).
+Spends real quota (a handful of Haiku turns, one on Sonnet), so the real turns run under lib/realrun.py:
+CLERSE_REAL=1 required; ledger lock, $50 check, provisional reserve row replaced by the real spend at exit;
+the daemon's `claude` is the capped wrapper ($0.50 per process, at most 6 processes). Drives `clerse-daemon`
+over its Unix socket, then (unless --no-ui) the app in a headless sway with the fake claude (no quota) and
+reads the Usage and Cost pages back by OCR (magick, tesseract). Outputs under <.runs>/real/cost/:
+work/ (daemon data, expected.json), shots/ (the UI screenshots), runs/<time>/ (the run's wrapper and each
+process's stdout).
 
 Usage:
-  python3 dev/scripts/real-cost.py                 # run real turns + assertions + headless UI check
-  python3 dev/scripts/real-cost.py --no-ui         # run real turns + protocol assertions only
-  python3 dev/scripts/real-cost.py --ui-only       # reuse existing tmp/COSTCHECK data dir for UI check
+  CLERSE_REAL=1 python3 dev/scripts/real/cost.py            # real turns + assertions + headless UI check
+  CLERSE_REAL=1 python3 dev/scripts/real/cost.py --no-ui    # real turns + protocol assertions only
+  python3 dev/scripts/real/cost.py --ui-only                # reuse work/ from an earlier run for the UI check (no quota)
 """
 
 from __future__ import annotations
 
 import argparse
-import csv
 import datetime
 import json
-import os
-import select
-import shutil
-import socket
 import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
-REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-CLERSE_ROOT = Path("/home/aaron/Dev/Projects/Clerse")
-REAL_CLAUDE_BIN = CLERSE_ROOT / ".runs/bin/real-claude"
-REAL_OUT_DIR = CLERSE_ROOT / ".runs/run3/real"
-SHOTS_DIR = CLERSE_ROOT / ".runs/run3/shots"
-TMP_DIR = CLERSE_ROOT / ".runs/tmp/COSTCHECK"
-LEDGER_CSV = REPO_ROOT / "docs/status/cost-ledger.csv"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+from daemon_client import DaemonClient, DaemonHarness, find_binaries  # noqa: E402
+from realrun import ensure_guarded, micros, run_spend, runs_dir  # noqa: E402
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+OUT_BASE = runs_dir() / "real/cost"
+SHOTS_DIR = OUT_BASE / "shots"
+TMP_DIR = OUT_BASE / "work"
 
 PROCESS_CAP_USD = 0.50
-MAX_NEW_PROCESSES = 6
-TURN_TIMEOUT_SECS = 120.0
+MAX_NEW_PROCESSES = 6  # also the guard's process limit: the run's `claude` cannot start a seventh
 
-
-def find_newest_binaries() -> tuple[Path, Path]:
-    """Pick the newest clerse-daemon among target-{1,2,3,4}/debug and the clerse beside it."""
-    candidates: list[tuple[float, Path, Path]] = []
-    for n in (1, 2, 3, 4):
-        d = CLERSE_ROOT / f".runs/target-{n}/debug"
-        daemon = d / "clerse-daemon"
-        app = d / "clerse"
-        if daemon.exists() and app.exists():
-            candidates.append((daemon.stat().st_mtime, daemon, app))
-    if not candidates:
-        raise FileNotFoundError("No clerse-daemon + clerse pair found in target-{1,2,3,4}/debug")
-    candidates.sort(key=lambda t: t[0], reverse=True)
-    _, daemon, app = candidates[0]
-    return daemon, app
-
-
-def process_cost_usd(path: Path) -> tuple[float, bool]:
-    """Mirror of dev/scripts/real-run3.py process_cost_usd."""
-    total: float | None = None
-    settled = False
-    banked_micros = 0
-    try:
-        text = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return (0.0, True)
-    if not text.strip():
-        return (0.0, True)
-    for line in text.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            m = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(m, dict):
-            continue
-        t = m.get("type")
-        if t == "result":
-            c = m.get("total_cost_usd")
-            if isinstance(c, (int, float)):
-                total = float(c)
-                settled = True
-            else:
-                settled = False
-        elif t == "conversation_reset":
-            banked_micros += round((total or 0.0) * 1_000_000)
-            total = None
-        elif (
-            t in ("stream_event", "assistant", "user") and m.get("parent_tool_use_id") is None
-        ) or (t == "system" and m.get("subtype") == "init"):
-            settled = False
-    if settled and total is not None:
-        return ((banked_micros + round(total * 1_000_000)) / 1_000_000.0, True)
-    fallback = max(PROCESS_CAP_USD, total or 0.0)
-    return ((banked_micros + round(fallback * 1_000_000)) / 1_000_000.0, False)
+# Set in main() from the guard (the real run's capture dir, wrapper and model).
+REAL_OUT_DIR = Path()
+REAL_CLAUDE_BIN = Path()
+REAL_MODEL = "haiku"
 
 
 def snapshot_ndjson_lines() -> dict[str, int]:
@@ -200,194 +147,15 @@ def cli_rate_limit_windows(msg: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return out
 
 
-class RpcError(Exception):
-    def __init__(self, method: str, code: str, message: str):
-        super().__init__(f"{method} failed: {code}: {message}")
-        self.method = method
-        self.code = code
-        self.message = message
-
-
-class DaemonClient:
-    def __init__(self, sock_path: Path):
-        self.sock_path = sock_path
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.connect(str(sock_path))
-        self.sock.setblocking(False)
-        self.buf = b""
-        self.next_id = 1
-        self.events: list[dict[str, Any]] = []
-
-    def close(self) -> None:
-        try:
-            self.sock.close()
-        except OSError:
-            pass
-
-    def _read_line(self, timeout: float) -> dict[str, Any] | None:
-        deadline = time.monotonic() + timeout
-        while True:
-            nl = self.buf.find(b"\n")
-            if nl != -1:
-                raw = self.buf[:nl]
-                self.buf = self.buf[nl + 1 :]
-                return json.loads(raw.decode("utf-8"))
-            rem = deadline - time.monotonic()
-            if rem <= 0:
-                return None
-            r, _, _ = select.select([self.sock], [], [], min(rem, 0.25))
-            if not r:
-                continue
-            chunk = self.sock.recv(65536)
-            if not chunk:
-                raise ConnectionError("daemon closed socket")
-            self.buf += chunk
-
-    def call(self, method: str, params: dict[str, Any] | None = None, timeout: float = 30.0) -> Any:
-        if method == "settings.set" and (params or {}).get("key") == "claude_bin":
-            raise RuntimeError("Refusing to override claude_bin")
-        req_id = self.next_id
-        self.next_id += 1
-        payload = json.dumps({"id": req_id, "method": method, "params": params or {}}) + "\n"
-        self.sock.setblocking(True)
-        try:
-            self.sock.sendall(payload.encode("utf-8"))
-        finally:
-            self.sock.setblocking(False)
-        deadline = time.monotonic() + timeout
-        while True:
-            rem = deadline - time.monotonic()
-            if rem <= 0:
-                raise TimeoutError(f"RPC {method} timed out after {timeout}s")
-            msg = self._read_line(rem)
-            if msg is None:
-                raise TimeoutError(f"RPC {method} timed out after {timeout}s")
-            if "event" in msg:
-                self.events.append(msg)
-                continue
-            if msg.get("id") == req_id:
-                if "error" in msg:
-                    err = msg["error"]
-                    raise RpcError(method, str(err.get("code")), str(err.get("message")))
-                return msg.get("result")
-            raise RuntimeError(f"Unexpected response id {msg.get('id')} waiting for {req_id}")
-
-    def next_event(self, timeout: float) -> dict[str, Any] | None:
-        if self.events:
-            return self.events.pop(0)
-        deadline = time.monotonic() + timeout
-        while True:
-            rem = deadline - time.monotonic()
-            if rem <= 0:
-                return None
-            msg = self._read_line(rem)
-            if msg is None:
-                return None
-            if "event" in msg:
-                return msg
-
-    def wait_turn(
-        self,
-        assistant_node_id: int,
-        timeout: float = TURN_TIMEOUT_SECS,
-        on_control_request: Callable[[dict[str, Any]], None] | None = None,
-        on_event: Callable[[dict[str, Any]], None] | None = None,
-    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-        seen: list[dict[str, Any]] = []
-        deadline = time.monotonic() + timeout
-        while True:
-            rem = deadline - time.monotonic()
-            if rem <= 0:
-                raise TimeoutError(f"Turn {assistant_node_id} timed out after {timeout}s")
-            ev = self.next_event(min(rem, 1.0))
-            if ev is None:
-                continue
-            seen.append(ev)
-            if on_event is not None:
-                on_event(ev)
-            etype = ev.get("event")
-            if etype == "control_request":
-                if on_control_request is not None:
-                    on_control_request(ev)
-                else:
-                    self.call(
-                        "permission.respond",
-                        {"request_id": ev["request_id"], "decision": "deny", "message": "default deny"},
-                    )
-            elif etype == "node_updated":
-                node = ev.get("node", {})
-                if node.get("id") == assistant_node_id and node.get("status") != "streaming":
-                    return node, seen
-
-
-class DaemonHarness:
+class CostHarness(DaemonHarness):
     def __init__(self, daemon_bin: Path, base_dir: Path):
-        self.daemon_bin = daemon_bin
-        self.base_dir = base_dir
-        self.sock_path = base_dir / "clerse.sock"
-        self.data_dir = base_dir / "data"
-        self.transcripts_dir = base_dir / "transcripts"
-        self.tasks_dir = base_dir / "tasks"
+        super().__init__(daemon_bin, base_dir, REAL_CLAUDE_BIN, REAL_MODEL,
+                         extra_dirs=(base_dir / "cost-proj", REAL_OUT_DIR, SHOTS_DIR))
         self.project_dir = base_dir / "cost-proj"
-        self.log_path = base_dir / "daemon.log"
-        self.proc: subprocess.Popen[bytes] | None = None
-        self.client: DaemonClient | None = None
-        self.log_fp: Any = None
 
     def prepare_fresh(self) -> None:
-        if self.base_dir.exists():
-            shutil.rmtree(self.base_dir)
-        for d in (self.base_dir, self.data_dir, self.transcripts_dir, self.tasks_dir, self.project_dir, REAL_OUT_DIR, SHOTS_DIR):
-            d.mkdir(parents=True, exist_ok=True)
+        self.prepare_dirs(fresh=True)
         (self.project_dir / "hello.txt").write_text("Hello from costcheck project\n", encoding="utf-8")
-
-    def start(self) -> DaemonClient:
-        if self.sock_path.exists():
-            self.sock_path.unlink()
-        env = os.environ.copy()
-        env["CLERSE_CLAUDE_BIN"] = str(REAL_CLAUDE_BIN)
-        env["CLERSE_SOCKET"] = str(self.sock_path)
-        env["CLERSE_DATA_DIR"] = str(self.data_dir)
-        env["CLERSE_TRANSCRIPTS_DIR"] = str(self.transcripts_dir)
-        env["CLERSE_TASKS_DIR"] = str(self.tasks_dir)
-        env["RUST_LOG"] = env.get("RUST_LOG", "clerse_daemon=info")
-        self.log_fp = open(self.log_path, "ab")
-        self.proc = subprocess.Popen(
-            [str(self.daemon_bin)],
-            env=env,
-            stdout=self.log_fp,
-            stderr=subprocess.STDOUT,
-        )
-        deadline = time.monotonic() + 15.0
-        while time.monotonic() < deadline:
-            if self.proc.poll() is not None:
-                raise RuntimeError(f"clerse-daemon exited early with code {self.proc.returncode}")
-            if self.sock_path.exists():
-                try:
-                    self.client = DaemonClient(self.sock_path)
-                    self.client.call("settings.set", {"scope": "global", "key": "model", "value": "haiku"})
-                    return self.client
-                except OSError:
-                    pass
-            time.sleep(0.1)
-        raise TimeoutError("Timed out waiting for clerse-daemon socket")
-
-    def stop(self) -> None:
-        if self.client is not None:
-            self.client.close()
-            self.client = None
-        if self.proc is not None:
-            if self.proc.poll() is None:
-                self.proc.terminate()
-                try:
-                    self.proc.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    self.proc.kill()
-                    self.proc.wait(timeout=5)
-            self.proc = None
-        if self.log_fp is not None:
-            self.log_fp.close()
-            self.log_fp = None
 
 
 def format_cents(v: float) -> str:
@@ -417,33 +185,6 @@ def format_tokens(v: int) -> str:
     return str(v)
 
 
-def append_ledger_rows(new_files: list[Path], label_prefix: str) -> float:
-    total = 0.0
-    now_iso = datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
-    with LEDGER_CSV.open("a", encoding="utf-8", newline="") as f:
-        w = csv.writer(f, lineterminator="\n")
-        for p in new_files:
-            usd, settled = process_cost_usd(p)
-            total += usd
-            # Detect model from first result or init line
-            model = "haiku"
-            try:
-                for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
-                    m = json.loads(line)
-                    if m.get("type") == "system" and m.get("subtype") == "init":
-                        mod = str(m.get("model") or "")
-                        if "sonnet" in mod.lower():
-                            model = "sonnet"
-                        elif "opus" in mod.lower():
-                            model = "opus"
-                        break
-            except Exception:
-                pass
-            tag = f"{label_prefix} ({p.name}{'' if settled else ', unsettled'})"
-            w.writerow([now_iso, tag, model, f"{usd:.6f}"])
-    return total
-
-
 def wait_context_settled(client: DaemonClient, node_id: int, timeout: float = 5.0) -> dict[str, Any] | None:
     """Wait briefly for context.usage to be populated after result (daemon waits up to 3s)."""
     deadline = time.monotonic() + timeout
@@ -456,7 +197,7 @@ def wait_context_settled(client: DaemonClient, node_id: int, timeout: float = 5.
 
 
 def run_protocol_checks(daemon_bin: Path) -> tuple[bool, dict[str, Any]]:
-    h = DaemonHarness(daemon_bin, TMP_DIR)
+    h = CostHarness(daemon_bin, TMP_DIR)
     h.prepare_fresh()
 
     before_all = snapshot_ndjson_lines()
@@ -819,9 +560,9 @@ def run_protocol_checks(daemon_bin: Path) -> tuple[bool, dict[str, Any]]:
             )
             record("(d) usage.claude", exp_summary, got_summary, ok_u, "; ".join(diffs))
 
-        # Append ledger rows
-        ledger_usd = append_ledger_rows(new_files, "real-cost")
-        print(f"Real spend appended to {LEDGER_CSV}: ${ledger_usd:.6f} across {len(new_files)} processes", flush=True)
+        # The ledger row is written by the guard (lib/realrun.py) when this run ends; this is the sum it will charge.
+        ledger_usd = run_spend(REAL_OUT_DIR, micros(PROCESS_CAP_USD)).usd / 1_000_000.0
+        print(f"Real spend charged to the ledger at exit: ${ledger_usd:.6f} across {len(new_files)} processes", flush=True)
 
         summary = {
             "project_name": proj_name,
@@ -888,7 +629,7 @@ def ocr_crop(png_path: Path, crop: str | None = None) -> str:
 
 
 def run_ui_checks(daemon_bin: Path, summary: dict[str, Any]) -> tuple[bool, list[dict[str, Any]]]:
-    """Start headless sway + daemon + app on TMP_DIR/data via dev/scripts/lib/live.sh,
+    """Start headless sway + daemon + app (fake claude) on TMP_DIR/data via dev/scripts/lib/live.sh,
     capture Usage and Cost (Canvas / Section / Model + today's bar tooltip), and OCR-verify."""
     target_dir = daemon_bin.parent.parent
     SHOTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -916,13 +657,13 @@ live_still || true
 keys -M ctrl h -m ctrl -s 250 j -s 250 j -s 400
 sleep 1.0
 live_still || true
-capture "{SHOTS_DIR}/COSTCHECK-usage.png"
+capture "{SHOTS_DIR}/usage.png"
 
 # Navigate to Cost (one more j)
 keys j -s 400
 sleep 1.2
 live_still || true
-capture "{SHOTS_DIR}/COSTCHECK-cost-canvas.png"
+capture "{SHOTS_DIR}/canvas.png"
 
 # Hover today's bar (rightmost column of the 30-day chart inside the settings sheet)
 # Do NOT call live_still here: live_still moves the pointer to (720,700), dismissing the tooltip.
@@ -930,7 +671,7 @@ pointer_hover 1292 560
 sleep 0.5
 pointer_move 1294 560
 sleep 0.8
-capture "{SHOTS_DIR}/COSTCHECK-cost-tooltip.png"
+capture "{SHOTS_DIR}/tooltip.png"
 
 # Move pointer off chart so tooltip hides
 pointer_move 900 750
@@ -945,7 +686,7 @@ pointer_wheel -120 12
 sleep 0.3
 pointer_move 902 750
 sleep 0.6
-capture "{SHOTS_DIR}/COSTCHECK-cost-section.png"
+capture "{SHOTS_DIR}/section.png"
 
 # Cycle Where it went -> Model, ensure scrolled down
 keys c -s 400
@@ -956,7 +697,7 @@ pointer_wheel -120 12
 sleep 0.3
 pointer_move 902 750
 sleep 0.6
-capture "{SHOTS_DIR}/COSTCHECK-cost-model.png"
+capture "{SHOTS_DIR}/model.png"
 """,
         encoding="utf-8",
     )
@@ -971,7 +712,7 @@ capture "{SHOTS_DIR}/COSTCHECK-cost-model.png"
         print(f"[{'PASS' if ok else 'FAIL'}] {name}: expected={expected} | ocr={actual[:180]}", flush=True)
 
     # 1. Usage page (isolate right-hand percentage column so horizontal bars don't confuse OCR)
-    usage_png = SHOTS_DIR / "COSTCHECK-usage.png"
+    usage_png = SHOTS_DIR / "usage.png"
     if ui_exp["usage_pcts"]:
         usage_pct_txt = ocr_crop(usage_png, "60x100+1255+210")
         for k, pct in ui_exp["usage_pcts"].items():
@@ -981,7 +722,7 @@ capture "{SHOTS_DIR}/COSTCHECK-cost-model.png"
         rec("UI Usage (empty)", "No report yet", usage_txt, "No report yet" in usage_txt)
 
     # 2. Cost page total & Canvas table
-    canvas_png = SHOTS_DIR / "COSTCHECK-cost-canvas.png"
+    canvas_png = SHOTS_DIR / "canvas.png"
     cost_top_txt = ocr_crop(canvas_png, "880x260+478+110")
     rec("UI Cost 30d total", ui_exp["total"], cost_top_txt, ui_exp["total"] in cost_top_txt)
 
@@ -992,13 +733,13 @@ capture "{SHOTS_DIR}/COSTCHECK-cost-model.png"
         rec(f"UI Cost Canvas ({row['name']})", " ".join(need), canvas_tbl_txt, ok)
 
     # 3. Today's bar tooltip
-    tip_png = SHOTS_DIR / "COSTCHECK-cost-tooltip.png"
+    tip_png = SHOTS_DIR / "tooltip.png"
     tip_txt = ocr_crop(tip_png, "270x130+1010+475")
     need_tip = [ui_exp["today_cents"], ui_exp["avg_cents"]]
     rec("UI Cost today tooltip", " ".join(need_tip), tip_txt, all(x in tip_txt for x in need_tip))
 
     # 4. Section table (scrolled into view)
-    sec_png = SHOTS_DIR / "COSTCHECK-cost-section.png"
+    sec_png = SHOTS_DIR / "section.png"
     sec_tbl_txt = ocr_crop(sec_png, "800x160+520+725")
     for row in ui_exp["by_chat"]:
         need = [row["name"], row["cost"], row["share"], row["tokens"]]
@@ -1006,7 +747,7 @@ capture "{SHOTS_DIR}/COSTCHECK-cost-model.png"
         rec(f"UI Cost Section ({row['name']})", " ".join(need), sec_tbl_txt, ok)
 
     # 5. Model table (scrolled into view)
-    mod_png = SHOTS_DIR / "COSTCHECK-cost-model.png"
+    mod_png = SHOTS_DIR / "model.png"
     mod_tbl_txt = ocr_crop(mod_png, "800x160+520+725")
     for row in ui_exp["by_model"]:
         need = [row["name"], row["cost"], row["share"], row["tokens"]]
@@ -1017,12 +758,23 @@ capture "{SHOTS_DIR}/COSTCHECK-cost-model.png"
 
 
 def main() -> int:
+    global REAL_OUT_DIR, REAL_CLAUDE_BIN, REAL_MODEL
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-ui", action="store_true", help="Skip headless UI screenshot/OCR checks")
-    ap.add_argument("--ui-only", action="store_true", help="Reuse tmp/COSTCHECK data dir and run UI checks only")
+    ap.add_argument("--ui-only", action="store_true", help="Reuse the work dir of an earlier run and run the UI checks only")
     args = ap.parse_args()
 
-    daemon_bin, app_bin = find_newest_binaries()
+    if not args.ui_only:
+        # Re-runs this script under lib/realrun.py unless it already is (this call then does not return).
+        guard = ensure_guarded(
+            "real/cost.py", PROCESS_CAP_USD, MAX_NEW_PROCESSES,
+            OUT_BASE / "runs" / time.strftime("%Y%m%d-%H%M%S"),
+        )
+        REAL_OUT_DIR = Path(guard["run_dir"])
+        REAL_CLAUDE_BIN = Path(guard["claude_bin"])
+        REAL_MODEL = guard["model"]
+
+    daemon_bin, app_bin = find_binaries(need_app=True)
     print(f"Using daemon: {daemon_bin}", flush=True)
     print(f"Using app:    {app_bin}", flush=True)
 

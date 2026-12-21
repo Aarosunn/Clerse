@@ -1,4 +1,4 @@
-# Batch B of the row-by-row pass (dev/scripts/live-rows.sh sources every dev/scripts/live-rows.d/*.sh): the P lane
+# Batch B of the row-by-row pass (dev/scripts/test/rows.sh sources every dev/scripts/test/rows.d/*.sh): the P lane
 # (projects, daemon contract, start-up, restart restore), the C lane (canvas) and the S lane (Hub, Settings,
 # splash, rail, popups). Functions row_<ID> take the place of the table's "not automated" line for that row.
 #
@@ -58,7 +58,7 @@ b_click_hub_row() {
 b_open_canvas() {
   pointer_start >/dev/null 2>&1 || true
   b_click_hub_row; b_click_hub_row
-  b_canvas_settled || echo "live-rows B: the canvas did not open from the Hub" >&2
+  b_canvas_settled || echo "rows B: the canvas did not open from the Hub" >&2
 }
 # b_canvas_settled: the chat's head stands at its fresh place and the dissolve from the Hub has ended.
 b_canvas_settled() { until_ok 8 live_canvas_ready && live_still; }

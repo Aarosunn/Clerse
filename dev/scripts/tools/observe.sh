@@ -2,9 +2,9 @@
 # Observe a live Clerse desktop session (Hyprland/Wayland) and turn "feels janky" into data.
 #
 # Usage:
-#   dev/scripts/observe.sh [out-dir] [--video] [--sandbox]   Start app, sampler, and optional video.
-#   dev/scripts/observe.sh mark [-d <out-dir>] "note"        Capture app window screenshot + mark.
-#   dev/scripts/observe.sh report <out-dir>                  Regenerate <out-dir>/report.md.
+#   dev/scripts/tools/observe.sh [out-dir] [--video] [--sandbox]   Start app, sampler, and optional video.
+#   dev/scripts/tools/observe.sh mark [-d <out-dir>] "note"        Capture app window screenshot + mark.
+#   dev/scripts/tools/observe.sh report <out-dir>                  Regenerate <out-dir>/report.md.
 #
 # Options:
 #   --video    Record app window region with wf-recorder (if installed).
@@ -13,7 +13,7 @@
 
 set -euo pipefail
 
-repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 state_file=${OBSERVE_STATE_FILE:-${XDG_RUNTIME_DIR:-/tmp}/clerse-observe.current}
 
 # Global session state read by the EXIT trap (cannot be local to cmd_run under set -u).
@@ -695,7 +695,7 @@ cmd_mark() {
 
   local note=${*:-"(no note)"}
   if [ -z "$out_dir" ]; then
-    [ -s "$state_file" ] || die "no active observe session (start one with 'dev/scripts/observe.sh' or pass '-d <out-dir>')"
+    [ -s "$state_file" ] || die "no active observe session (start one with 'dev/scripts/tools/observe.sh' or pass '-d <out-dir>')"
     out_dir=$(<"$state_file")
   fi
   [ -d "$out_dir" ] || die "session directory not found: $out_dir"
@@ -935,7 +935,7 @@ EOF
   fi
 
   echo "observe: session active ($mode) -> $out_dir"
-  echo "observe: app pid=$_obs_ui_pid; run 'dev/scripts/observe.sh mark \"note\"' in another terminal to mark issues."
+  echo "observe: app pid=$_obs_ui_pid; run 'dev/scripts/tools/observe.sh mark \"note\"' in another terminal to mark issues."
 
   wait "$_obs_ui_pid" || true
 }
@@ -951,7 +951,7 @@ case "${1:-}" in
     ;;
   report)
     shift
-    [ $# -eq 1 ] || die "usage: dev/scripts/observe.sh report <out-dir>"
+    [ $# -eq 1 ] || die "usage: dev/scripts/tools/observe.sh report <out-dir>"
     generate_report "$1"
     ;;
   *)

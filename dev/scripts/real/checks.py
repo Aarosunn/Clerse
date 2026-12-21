@@ -1,114 +1,71 @@
 #!/usr/bin/env python3
 """
-Overnight run 3, phase 5: real Claude end-to-end verification driver.
+Real-claude end-to-end checks: 26 scenarios that drive `clerse-daemon` over its Unix socket against the
+real `claude` (haiku by default) and assert on what the daemon stores and emits.
 
-Drives `clerse-daemon` over its Unix socket against the real `claude` wrapper
-(`/home/aaron/Dev/Projects/Clerse/.runs/bin/real-claude`, claude2
-through dev/scripts/claude-capped.sh).
+Spends real quota, so it runs under lib/realrun.py (CLERSE_REAL=1 required; ledger lock, $50 check,
+provisional reserve row replaced by the real spend at exit; the daemon's `claude` is the capped wrapper:
+$0.50 per process, at most LIVE_REAL_MAX processes, default 80). Outputs go under <.runs>/real/checks/:
+work/ (the daemon's data and the scenarios' projects), runs/<time>/ (the run: wrapper and each process's
+stdout), results.json.
 
 Usage:
-  python3 dev/scripts/real-run3.py              # run all 26 scenarios
-  python3 dev/scripts/real-run3.py 1 2 3        # run specific scenario numbers
-  python3 dev/scripts/real-run3.py --from 10    # run from scenario 10 onward
-  python3 dev/scripts/real-run3.py --fresh      # wipe tmp/real3 DB/projects first
+  CLERSE_REAL=1 python3 dev/scripts/real/checks.py              # run all 26 scenarios
+  CLERSE_REAL=1 python3 dev/scripts/real/checks.py 1 2 3        # run specific scenario numbers
+  CLERSE_REAL=1 python3 dev/scripts/real/checks.py --from 10    # run from scenario 10 onward
+  CLERSE_REAL=1 python3 dev/scripts/real/checks.py --fresh      # wipe the work dir (DB, projects) first
+Exit status: 0 all ran scenarios passed, 1 a scenario failed, 2 stopped at the usage limit.
 """
 
 from __future__ import annotations
 
 import argparse
 import base64
-import glob
 import json
 import os
-import select
-import shutil
 import signal
-import socket
 import struct
-import subprocess
 import sys
 import time
 import traceback
 import zlib
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-CLERSE_ROOT = Path("/home/aaron/Dev/Projects/Clerse")
-REAL_CLAUDE_BIN = CLERSE_ROOT / ".runs/bin/real-claude"
-REAL_OUT_DIR = CLERSE_ROOT / ".runs/run3/real"
-TMP_DIR = CLERSE_ROOT / ".runs/tmp/real3"
-RESULTS_JSON = REAL_OUT_DIR / "results.json"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+from daemon_client import (  # noqa: E402
+    DaemonHarness,
+    RpcError,
+    UsageLimitError,
+    check_usage_limit_text,
+    find_binaries,
+)
+from realrun import ensure_guarded, micros, process_cost, runs_dir  # noqa: E402
 
-MAX_PROCESS_BUDGET = 140
 PROCESS_CAP_USD = 0.50
-TURN_TIMEOUT_SECS = 120.0
+DEFAULT_MAX_PROCESSES = 80  # x $0.50 = $40 reserved: the guard refuses a run whose reserve could pass $50
+OUT_BASE = runs_dir() / "real/checks"
+TMP_DIR = OUT_BASE / "work"
+RESULTS_JSON = OUT_BASE / "results.json"
 
-
-def find_daemon_bin() -> Path:
-    target_dir = os.environ.get("CARGO_TARGET_DIR")
-    candidates = []
-    if target_dir:
-        candidates.append(Path(target_dir) / "debug/clerse-daemon")
-    candidates.append(CLERSE_ROOT / ".runs/target-3/debug/clerse-daemon")
-    candidates.append(REPO_ROOT / "target/debug/clerse-daemon")
-    for p in candidates:
-        if p.exists():
-            return p
-    raise FileNotFoundError(f"clerse-daemon not found in {candidates}")
+# Set in main() from the guard: this run's capture dir and process limit.
+RUN_DIR = Path()
+MAX_PROCESS_BUDGET = DEFAULT_MAX_PROCESSES
 
 
 def count_real_processes() -> int:
-    return len(glob.glob(str(REAL_OUT_DIR / "claude-*.ndjson")))
+    return len(list(RUN_DIR.glob("claude-*.ndjson")))
 
 
 def process_cost_usd(path: Path) -> tuple[float, bool]:
-    """Mirror of smoke-real.sh / run.rs process_cost:
-    Returns (usd, settled) from a claude-<n>.ndjson stdout capture."""
-    total: float | None = None
-    settled = False
-    banked_micros = 0
-    try:
-        text = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return (0.0, True)
-    if not text.strip():
-        return (0.0, True)
-    for line in text.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            m = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(m, dict):
-            continue
-        t = m.get("type")
-        if t == "result":
-            c = m.get("total_cost_usd")
-            if isinstance(c, (int, float)):
-                total = float(c)
-                settled = True
-            else:
-                settled = False
-        elif t == "conversation_reset":
-            banked_micros += round((total or 0.0) * 1_000_000)
-            total = None
-        elif (
-            t in ("stream_event", "assistant", "user") and m.get("parent_tool_use_id") is None
-        ) or (t == "system" and m.get("subtype") == "init"):
-            settled = False
-    if settled and total is not None:
-        return ((banked_micros + round(total * 1_000_000)) / 1_000_000.0, True)
-    fallback = max(PROCESS_CAP_USD, total or 0.0)
-    return ((banked_micros + round(fallback * 1_000_000)) / 1_000_000.0, False)
+    """(usd, settled) of one claude-<n>.ndjson capture: lib/realrun.py process_cost, the Rust reference."""
+    m, settled = process_cost(path.read_bytes().decode("utf-8", errors="replace"), micros(PROCESS_CAP_USD))
+    return m / 1_000_000.0, settled
 
 
 def snapshot_costs() -> dict[str, float]:
     out: dict[str, float] = {}
-    for p in sorted(REAL_OUT_DIR.glob("claude-*.ndjson")):
+    for p in sorted(RUN_DIR.glob("claude-*.ndjson")):
         usd, _ = process_cost_usd(p)
         out[p.name] = usd
     return out
@@ -122,7 +79,6 @@ def delta_cost(before: dict[str, float], after: dict[str, float]) -> float:
             total += diff
     return total
 
-
 def make_tiny_png() -> bytes:
     """Create a valid 1x1 red PNG using pure stdlib."""
     def chunk(tag: bytes, data: bytes) -> bytes:
@@ -135,279 +91,7 @@ def make_tiny_png() -> bytes:
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
 
 
-class RpcError(Exception):
-    def __init__(self, method: str, code: str, message: str):
-        super().__init__(f"{method} failed: {code}: {message}")
-        self.method = method
-        self.code = code
-        self.message = message
-
-
-class UsageLimitError(Exception):
-    pass
-
-
-def check_usage_limit_text(text: str | None) -> bool:
-    if not text:
-        return False
-    low = text.lower()
-    needles = (
-        "usage limit",
-        "hit your limit",
-        "rate_limited",
-        "rate limit reached",
-        "out of extra usage",
-        "5-hour limit",
-        "weekly limit",
-    )
-    return any(n in low for n in needles)
-
-
-class DaemonClient:
-    def __init__(self, sock_path: Path):
-        self.sock_path = sock_path
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.connect(str(sock_path))
-        self.sock.setblocking(False)
-        self.buf = b""
-        self.next_id = 1
-        self.events: list[dict[str, Any]] = []
-
-    def close(self) -> None:
-        try:
-            self.sock.close()
-        except OSError:
-            pass
-
-    def _read_line(self, timeout: float) -> dict[str, Any] | None:
-        deadline = time.monotonic() + timeout
-        while True:
-            nl = self.buf.find(b"\n")
-            if nl != -1:
-                raw = self.buf[:nl]
-                self.buf = self.buf[nl + 1 :]
-                return json.loads(raw.decode("utf-8"))
-            rem = deadline - time.monotonic()
-            if rem <= 0:
-                return None
-            r, _, _ = select.select([self.sock], [], [], min(rem, 0.25))
-            if not r:
-                continue
-            chunk = self.sock.recv(65536)
-            if not chunk:
-                raise ConnectionError("daemon closed socket")
-            self.buf += chunk
-
-    def call(self, method: str, params: dict[str, Any] | None = None, timeout: float = 30.0) -> Any:
-        if method == "settings.set" and (params or {}).get("key") == "claude_bin":
-            raise RuntimeError("Refusing to override claude_bin")
-        req_id = self.next_id
-        self.next_id += 1
-        payload = json.dumps({"id": req_id, "method": method, "params": params or {}}) + "\n"
-        self.sock.setblocking(True)
-        try:
-            self.sock.sendall(payload.encode("utf-8"))
-        finally:
-            self.sock.setblocking(False)
-        deadline = time.monotonic() + timeout
-        while True:
-            rem = deadline - time.monotonic()
-            if rem <= 0:
-                raise TimeoutError(f"RPC {method} timed out after {timeout}s")
-            msg = self._read_line(rem)
-            if msg is None:
-                raise TimeoutError(f"RPC {method} timed out after {timeout}s")
-            if "event" in msg:
-                self.events.append(msg)
-                continue
-            if msg.get("id") == req_id:
-                if "error" in msg:
-                    err = msg["error"]
-                    raise RpcError(method, str(err.get("code")), str(err.get("message")))
-                return msg.get("result")
-            raise RuntimeError(f"Unexpected response id {msg.get('id')} waiting for {req_id}")
-
-    def drain_events(self, timeout: float = 0.05) -> list[dict[str, Any]]:
-        out = list(self.events)
-        self.events.clear()
-        deadline = time.monotonic() + timeout
-        while True:
-            rem = deadline - time.monotonic()
-            if rem <= 0:
-                break
-            msg = self._read_line(rem)
-            if msg is None:
-                break
-            if "event" in msg:
-                out.append(msg)
-        return out
-
-    def next_event(self, timeout: float) -> dict[str, Any] | None:
-        if self.events:
-            return self.events.pop(0)
-        deadline = time.monotonic() + timeout
-        while True:
-            rem = deadline - time.monotonic()
-            if rem <= 0:
-                return None
-            msg = self._read_line(rem)
-            if msg is None:
-                return None
-            if "event" in msg:
-                return msg
-
-    def wait_turn(
-        self,
-        assistant_node_id: int,
-        timeout: float = TURN_TIMEOUT_SECS,
-        on_control_request: Callable[[dict[str, Any]], None] | None = None,
-        on_event: Callable[[dict[str, Any]], None] | None = None,
-    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-        """Wait until `assistant_node_id` leaves `streaming`. Returns (final_node, events_seen)."""
-        seen: list[dict[str, Any]] = []
-        deadline = time.monotonic() + timeout
-        while True:
-            rem = deadline - time.monotonic()
-            if rem <= 0:
-                raise TimeoutError(f"Turn {assistant_node_id} timed out after {timeout}s")
-            ev = self.next_event(min(rem, 1.0))
-            if ev is None:
-                continue
-            seen.append(ev)
-            if on_event is not None:
-                on_event(ev)
-            etype = ev.get("event")
-            if etype == "control_request":
-                if on_control_request is not None:
-                    on_control_request(ev)
-                else:
-                    # Default backstop: deny so nothing hangs or writes unexpectedly.
-                    self.call(
-                        "permission.respond",
-                        {"request_id": ev["request_id"], "decision": "deny", "message": "default deny"},
-                    )
-            elif etype == "node_updated":
-                node = ev.get("node", {})
-                if node.get("id") == assistant_node_id and node.get("status") != "streaming":
-                    content = node.get("content", {})
-                    if node.get("status") == "error" and (
-                        content.get("end") == "rate_limited"
-                        or content.get("api_status") == 429
-                        or check_usage_limit_text(content.get("error"))
-                    ):
-                        raise UsageLimitError(f"Rate/usage limit hit: {content.get('error')}")
-                    return node, seen
-
-    def wait_aside(
-        self,
-        aside_id: int,
-        timeout: float = TURN_TIMEOUT_SECS,
-    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-        seen: list[dict[str, Any]] = []
-        deadline = time.monotonic() + timeout
-        while True:
-            rem = deadline - time.monotonic()
-            if rem <= 0:
-                raise TimeoutError(f"Aside {aside_id} timed out after {timeout}s")
-            ev = self.next_event(min(rem, 1.0))
-            if ev is None:
-                continue
-            seen.append(ev)
-            if ev.get("event") == "aside_updated":
-                aside = ev.get("aside", {})
-                if aside.get("id") == aside_id and aside.get("status") != "streaming":
-                    content = aside.get("content", {})
-                    if aside.get("status") == "error" and (
-                        content.get("end") == "rate_limited"
-                        or check_usage_limit_text(content.get("error"))
-                    ):
-                        raise UsageLimitError(f"Aside rate/usage limit hit: {content.get('error')}")
-                    return aside, seen
-
-
-class DaemonHarness:
-    def __init__(self, daemon_bin: Path, base_dir: Path):
-        self.daemon_bin = daemon_bin
-        self.base_dir = base_dir
-        self.sock_path = base_dir / "clerse.sock"
-        self.data_dir = base_dir / "data"
-        self.transcripts_dir = base_dir / "transcripts"
-        self.tasks_dir = base_dir / "tasks"
-        self.log_path = base_dir / "daemon.log"
-        self.proc: subprocess.Popen[bytes] | None = None
-        self.client: DaemonClient | None = None
-        self.log_fp: Any = None
-        self.shared: dict[str, Any] = {}
-
-    def prepare_dirs(self, fresh: bool = False) -> None:
-        if fresh and self.base_dir.exists():
-            shutil.rmtree(self.base_dir)
-        for d in (self.base_dir, self.data_dir, self.transcripts_dir, self.tasks_dir, REAL_OUT_DIR):
-            d.mkdir(parents=True, exist_ok=True)
-
-    def make_project(self, name: str, files: dict[str, str]) -> Path:
-        p = self.base_dir / name
-        p.mkdir(parents=True, exist_ok=True)
-        for fname, body in files.items():
-            fp = p / fname
-            fp.parent.mkdir(parents=True, exist_ok=True)
-            fp.write_text(body, encoding="utf-8")
-        return p
-
-    def start(self) -> DaemonClient:
-        if self.sock_path.exists():
-            self.sock_path.unlink()
-        env = os.environ.copy()
-        env["CLERSE_CLAUDE_BIN"] = str(REAL_CLAUDE_BIN)
-        env["CLERSE_SOCKET"] = str(self.sock_path)
-        env["CLERSE_DATA_DIR"] = str(self.data_dir)
-        env["CLERSE_TRANSCRIPTS_DIR"] = str(self.transcripts_dir)
-        env["CLERSE_TASKS_DIR"] = str(self.tasks_dir)
-        env["RUST_LOG"] = env.get("RUST_LOG", "clerse_daemon=info")
-        self.log_fp = open(self.log_path, "ab")
-        self.proc = subprocess.Popen(
-            [str(self.daemon_bin)],
-            env=env,
-            stdout=self.log_fp,
-            stderr=subprocess.STDOUT,
-        )
-        deadline = time.monotonic() + 15.0
-        while time.monotonic() < deadline:
-            if self.proc.poll() is not None:
-                raise RuntimeError(f"clerse-daemon exited early with code {self.proc.returncode}")
-            if self.sock_path.exists():
-                try:
-                    self.client = DaemonClient(self.sock_path)
-                    # Verify it answers and set default model to haiku
-                    self.client.call("settings.set", {"scope": "global", "key": "model", "value": "haiku"})
-                    return self.client
-                except OSError:
-                    pass
-            time.sleep(0.1)
-        raise TimeoutError("Timed out waiting for clerse-daemon socket")
-
-    def stop(self) -> None:
-        if self.client is not None:
-            self.client.close()
-            self.client = None
-        if self.proc is not None:
-            if self.proc.poll() is None:
-                self.proc.terminate()
-                try:
-                    self.proc.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    self.proc.kill()
-                    self.proc.wait(timeout=5)
-            self.proc = None
-        if self.log_fp is not None:
-            self.log_fp.close()
-            self.log_fp = None
-
-    def restart(self) -> DaemonClient:
-        self.stop()
-        time.sleep(0.3)
-        return self.start()
-
+class ChecksHarness(DaemonHarness):
     def ensure_proj1(self) -> tuple[int, Path]:
         if "proj1_id" in self.shared:
             pid = self.shared["proj1_id"]
@@ -1536,11 +1220,23 @@ def save_results(data: dict[str, Any]) -> None:
 
 
 def main() -> int:
+    global RUN_DIR, MAX_PROCESS_BUDGET
     ap = argparse.ArgumentParser()
     ap.add_argument("scenarios", nargs="*", type=int, help="Scenario numbers to run (default: all)")
     ap.add_argument("--from", dest="from_num", type=int, default=None, help="Run from scenario N onward")
-    ap.add_argument("--fresh", action="store_true", help="Wipe tmp/real3 state before starting")
+    ap.add_argument("--fresh", action="store_true", help="Wipe the work dir (DB and projects) before starting")
     args = ap.parse_args()
+
+    # Re-runs this script under lib/realrun.py unless it already is (this call then does not return).
+    guard = ensure_guarded(
+        "real/checks.py",
+        PROCESS_CAP_USD,
+        int(os.environ.get("LIVE_REAL_MAX", DEFAULT_MAX_PROCESSES)),
+        OUT_BASE / "runs" / time.strftime("%Y%m%d-%H%M%S"),
+    )
+    RUN_DIR = Path(guard["run_dir"])
+    MAX_PROCESS_BUDGET = int(guard["max_processes"])
+    claude_bin = Path(guard["claude_bin"])
 
     selected = SCENARIOS
     if args.scenarios:
@@ -1549,12 +1245,12 @@ def main() -> int:
     elif args.from_num is not None:
         selected = [s for s in SCENARIOS if s[0] >= args.from_num]
 
-    daemon_bin = find_daemon_bin()
+    daemon_bin, _ = find_binaries()
     print(f"Using daemon: {daemon_bin}")
-    print(f"Using claude wrapper: {REAL_CLAUDE_BIN}")
+    print(f"Using claude wrapper: {claude_bin}")
     print(f"Processes used so far: {count_real_processes()}/{MAX_PROCESS_BUDGET}")
 
-    h = DaemonHarness(daemon_bin, TMP_DIR)
+    h = ChecksHarness(daemon_bin, TMP_DIR, claude_bin, model=guard["model"])
     h.prepare_dirs(fresh=args.fresh)
     saved = {} if (args.fresh and not args.scenarios and args.from_num is None) else load_saved_results()
     waited_usage_limit = False
@@ -1603,7 +1299,7 @@ def main() -> int:
                     print(f"[{num:02d}] {name}: USAGE LIMIT ({e})", flush=True)
                     if not waited_usage_limit:
                         waited_usage_limit = True
-                        print("Waiting 20 minutes once for claude2 usage limit reset...", flush=True)
+                        print("Waiting 20 minutes once for the usage limit to reset...", flush=True)
                         time.sleep(20 * 60)
                         continue
                     saved[str(num)] = {
@@ -1623,7 +1319,7 @@ def main() -> int:
                                 "name": r_name,
                                 "group": r_group,
                                 "status": "NOT RUN",
-                                "evidence": "stopped after claude2 usage limit",
+                                "evidence": "stopped after the usage limit",
                                 "cost_usd": 0.0,
                             }
                     save_results(saved)

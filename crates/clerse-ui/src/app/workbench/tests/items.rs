@@ -431,7 +431,7 @@ fn shown(
 
 /// Far-off items are culled to spacers (A6) by where they show, scroll included: read at the
 /// end of a long reply, the plan card under it is drawn, not left a blank spacer (found by
-/// `dev/scripts/e2e-fake.sh`: the plan turn's window showed an empty gap where its card was).
+/// `dev/scripts/test/e2e.sh`: the plan turn's window showed an empty gap where its card was).
 #[gpui::test]
 fn the_plan_card_under_a_long_reply_is_drawn_when_scrolled_to(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);

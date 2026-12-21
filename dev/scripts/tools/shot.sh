@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Headless screenshot of the Clerse window: dev/scripts/shot.sh <fixture> <out.png>
+# Headless screenshot of the Clerse window: dev/scripts/tools/shot.sh <fixture> <out.png>
 #
 # Xvfb is not installed here and needs root to add, so this runs a private headless
 # sway (wlroots headless backend) and captures with grim. Nothing touches the real desktop.
@@ -26,14 +26,14 @@
 # hover arrives with a motion (what gpui needs to show hover); glide moves in 12 steps with the
 # buttons as they are; drag = hover, down, glide, up. `shot PATH` captures mid-run, so a drag can be
 # shot held and released in one go:
-#   SHOT_POINTER="hover 700 400; down; glide 900 500; shot mid.png; up" dev/scripts/shot.sh canvas-1 after.png
+#   SHOT_POINTER="hover 700 400; down; glide 900 500; shot mid.png; up" dev/scripts/tools/shot.sh canvas-1 after.png
 # A bad step (unknown verb, bad coordinate or button) stops the run with exit 1 and no <out.png>.
 # The pointer is a virtual device added to the headless seat only when SHOT_POINTER is set
 # (dev/scripts/lib/virtual-pointer.py); grim leaves the cursor out of the shots.
 set -euo pipefail
 fixture=${1:?usage: shot.sh <fixture> <out.png>}
 out=${2:?usage: shot.sh <fixture> <out.png>}
-root=$(cd "$(dirname "$0")/../.." && pwd)
+root=$(cd "$(dirname "$0")/../../.." && pwd)
 bin=${SHOT_BIN:-${CARGO_TARGET_DIR:-$root/target}/debug/clerse}
 scale=${SHOT_SCALE:-1}
 win_w=${SHOT_W:-1600}
@@ -44,19 +44,10 @@ args=${SHOT_ARGS:---fixture $fixture}
 rm -f "$out" # a failed run leaves no stale shot behind
 
 work=$(mktemp -d)
-cat > "$work/sway.conf" <<CONF
-xwayland disable
-output HEADLESS-1 resolution $((win_w * scale))x$((win_h * scale)) scale $scale
-default_border none
-default_floating_border none
-CONF
-
-WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WAYLAND_DISPLAY= DISPLAY= \
-  sway -c "$work/sway.conf" >"$work/sway.log" 2>&1 &
-sway_pid=$!
+sway_pid=
 cleanup() {
-  kill "$sway_pid" 2>/dev/null || true
-  wait "$sway_pid" 2>/dev/null || true
+  [ -z "$sway_pid" ] || kill "$sway_pid" 2>/dev/null || true
+  [ -z "$sway_pid" ] || wait "$sway_pid" 2>/dev/null || true
   # The UI starts a detached daemon when none answers; stop the one bound to our private socket.
   for pid in $(pgrep -u "$(id -u)" -x clerse-daemon || true); do
     if { tr '\0' '\n' <"/proc/$pid/environ"; } 2>/dev/null | grep -qx "CLERSE_SOCKET=$work/clerse.sock"; then
@@ -67,10 +58,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-export SWAYSOCK="$XDG_RUNTIME_DIR/sway-ipc.$(id -u).$sway_pid.sock"
-for _ in $(seq 50); do [ -S "$SWAYSOCK" ] && break; sleep 0.1; done
-[ -S "$SWAYSOCK" ] || { echo "shot.sh: sway did not start" >&2; cat "$work/sway.log" >&2; exit 1; }
-source "$root/dev/scripts/lib/drive.sh" # capture, keys, the pointer verbs (shared with e2e-fake.sh)
+source "$root/dev/scripts/lib/sway.sh"
+sway_start "$work" $((win_w * scale)) $((win_h * scale)) "$scale" shot.sh || exit 1
+source "$root/dev/scripts/lib/drive.sh" # capture, keys, the pointer verbs (shared with test/e2e.sh)
 drive_init "$work"
 
 # Private socket and data dir so a shot never talks to (or starts) the user's daemon.

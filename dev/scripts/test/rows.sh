@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Row-by-row functional pass of the real app against dev/scripts/live-rows.d/rows.txt (the 204 behaviour rows,
+# Row-by-row functional pass of the real app against dev/scripts/test/rows.d/rows.txt (the 204 behaviour rows,
 # one `id<TAB>behaviour` per line).
 #
-#   dev/scripts/live-rows.sh <out-dir> [--real] [row-id ...]
+#   dev/scripts/test/rows.sh <out-dir> [--real] [row-id ...]
 #
 # One long session (dev/scripts/lib/live.sh: private sway, daemon, app, 10 s sampler). Every row with a step is
 # driven through the REAL WINDOW (wtype keys and the virtual pointer of dev/scripts/lib/drive.sh), then asserted
@@ -15,24 +15,26 @@
 # folds, Hub, Settings); with row ids given only those run, each preparing what it needs.
 #
 # Rows without a step are recorded NOT-AUTOMATED with the reason from the table at the bottom, never skipped.
-# --real: the app's daemon runs the real claude (haiku, second account, capped); rows that reach a model
-# reply accept any text, and the real spend is appended to docs/status/cost-ledger.csv. Fake (default): the
-# deny fixture replays on every turn (a Write card, then "denied" text), so a turn waits on the card.
-# Env: LIVE_REAL_MAX (processes allowed in --real, 100).
+# --real: the app's daemon runs the real claude (haiku, capped); rows that reach a model reply accept any
+# text. It spends quota, so it needs CLERSE_REAL=1 and runs under dev/scripts/lib/realrun.py (ledger lock,
+# $50 check, the spend recorded in docs/status/cost-ledger.csv at exit; `just rows` refuses --real).
+# Fake (default): the deny fixture replays on every turn (a Write card, then "denied" text), so a turn
+# waits on the card.
+# Env: LIVE_REAL_MAX (processes allowed in --real, $0.50 each, default 80).
 set -uo pipefail
-root=$(cd "$(dirname "$0")/../.." && pwd)
-out=${1:?usage: live-rows.sh <out-dir> [--real] [row-id ...]}
+root=$(cd "$(dirname "$0")/../../.." && pwd)
+out=${1:?usage: rows.sh <out-dir> [--real] [row-id ...]}
 shift
 real=
 ids=()
 for a in "$@"; do
   if [ "$a" = --real ]; then real=--real; else ids+=("$a"); fi
 done
-export LIVE_NO_MOTION=1 # deterministic shots; live-break.sh runs with motion on
-export LIVE_LEDGER_LABEL="live-rows"
+export LIVE_NO_MOTION=1 # deterministic shots; break.sh runs with motion on
 # shellcheck source=lib/live.sh
 source "$root/dev/scripts/lib/live.sh"
-for f in "$(dirname "$0")"/live-rows.d/*.sh; do [ -r "$f" ] && . "$f"; done
+[ -z "$real" ] || live_real_guard test/rows.sh "${LIVE_REAL_MAX:-80}" "$out" bash "$0" "$out" "$@"
+for f in "$(dirname "$0")"/rows.d/*.sh; do [ -r "$f" ] && . "$f"; done
 live_init "$out" $real || exit 1
 mkdir -p "$live_out/rows"
 printf 'id,status,detail,shot\n' >"$live_out/rows.csv"
@@ -52,7 +54,7 @@ record() { # id status detail shot
 }
 done_rows=" "
 fail() { row_msg=$*; return 1; }
-# row_take_shot <file>: the shot of a row. A step that ran in a session of its own (live-rows.d/A.sh) leaves the shot
+# row_take_shot <file>: the shot of a row. A step that ran in a session of its own (rows.d/A.sh) leaves the shot
 # it took in row_shot; any other step is shot here, now.
 row_shot=
 row_take_shot() {
@@ -63,8 +65,8 @@ row_take_shot() {
 row() {
   local id=$1 fn=$2 shot="rows/$1.png" h
   want "$id" || return 0
-  declare -F "row_$id" >/dev/null && fn=row_$id # a step in dev/scripts/live-rows.d/ wins over the one here
-  # rowgate_<name> <id> prints the reason when a step of dev/scripts/live-rows.d/ is not reliable headless
+  declare -F "row_$id" >/dev/null && fn=row_$id # a step in dev/scripts/test/rows.d/ wins over the one here
+  # rowgate_<name> <id> prints the reason when a step of dev/scripts/test/rows.d/ is not reliable headless
   local why
   for h in $(declare -F | awk '$3 ~ /^rowgate_/ {print $3}'); do
     if why=$("$h" "$id") && [ -z "${LIVE_INCLUDE_UNRELIABLE:-}" ]; then done_rows+="$id "; na "$id" "step row_$id exists but was not reliable in the proof runs: $why"; return 0; fi
@@ -93,7 +95,7 @@ row() {
 # run in the headless sway (a pointer press lost, a layout save that did not appear), so a FAIL from it
 # would say nothing about the app. Recorded NOT-AUTOMATED with the reason unless LIVE_INCLUDE_UNRELIABLE=1.
 unreliable() {
-  if declare -F "row_$1" >/dev/null; then row "$1" "$2"; return; fi # a step in live-rows.d/ replaces the unreliable one
+  if declare -F "row_$1" >/dev/null; then row "$1" "$2"; return; fi # a step in rows.d/ replaces the unreliable one
   if [ -n "${LIVE_INCLUDE_UNRELIABLE:-}" ]; then row "$1" "$2"; else na "$1" "step $2 exists but was not reliable in the proof runs: $3"; fi
 }
 # na <id> <reason>
@@ -589,7 +591,7 @@ reset_view() {
   live_launch_ui || return 1
   sleep 1
   b_click_hub_row; b_click_hub_row # the app starts on the Hub: select the canvas row, open it
-  until_ok 10 live_canvas_ready || echo "live-rows: the canvas did not come back after reset_view" >&2
+  until_ok 10 live_canvas_ready || echo "rows: the canvas did not come back after reset_view" >&2
   sleep 1
 }
 
@@ -649,8 +651,8 @@ row S31 s_S31
 reason_for() {
   case $1 in
     P1|P2|P3|P4|P5|P6|P7|P8|P9|P10|P11|P12|P13|P15|P17|P18|P19|P20|P21|P22|P24)
-      echo "protocol/daemon contract with no window gesture of its own; its socket behaviour is covered by the daemon tests and dev/scripts/real-run3.py" ;;
-    P14) echo "close/reopen of a chat is a window gesture; covered by e2e-fake.sh (chat.canvas) and gpui tests, no step here" ;;
+      echo "protocol/daemon contract with no window gesture of its own; its socket behaviour is covered by the daemon tests and dev/scripts/real/checks.py" ;;
+    P14) echo "close/reopen of a chat is a window gesture; covered by test/e2e.sh (chat.canvas) and gpui tests, no step here" ;;
     P23) echo "decided: Claude usage only in v0, nothing to drive" ;;
     C1|C3|C6|C7|C8|C9|C10|C13|C16|C22|C23|C24|C25|C26|C28|C29|C30|C31|C34|C35|C36|C38)
       echo "canvas geometry or animation judged from the shot (px, ms, colour): shot kept, no honest machine check in this pass; unit tests cover the values" ;;
@@ -664,7 +666,7 @@ reason_for() {
     *) echo "no step written in this pass" ;;
   esac
 }
-for id in $(cut -f1 "$root/dev/scripts/live-rows.d/rows.txt"); do
+for id in $(cut -f1 "$root/dev/scripts/test/rows.d/rows.txt"); do
   case "$done_rows" in
     *" $id "*) ;;
     *) if declare -F "row_$id" >/dev/null; then row "$id" "row_$id"; else na "$id" "$(reason_for "$id")"; fi ;;

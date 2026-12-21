@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Single-run executor for dev/scripts/perf.sh (invoked through cap-run).
+# Single-run executor for dev/scripts/tools/perf.sh (invoked through cap-run).
 # Usage: bash dev/scripts/lib/perf-run.sh <scenario> <bin_dir> <out_run_json>
 #
 # Runs one scenario in a private headless sway (1600x1000, scale 1) with private CLERSE_SOCKET,
@@ -18,7 +18,7 @@ fake_claude="$bin_dir/clerse-fake-claude"
 
 work=$(mktemp -d)
 mkdir -p "$work/project" "$work/data" "$work/transcripts"
-printf '# Perf Project\n\nSmall deterministic workspace for dev/scripts/perf.sh.\n' > "$work/project/README.md"
+printf '# Perf Project\n\nSmall deterministic workspace for dev/scripts/tools/perf.sh.\n' > "$work/project/README.md"
 
 export CLERSE_SOCKET="$work/clerse.sock"
 export CLERSE_DATA_DIR="$work/data"
@@ -48,20 +48,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-cat > "$work/sway.conf" <<CONF
-xwayland disable
-output HEADLESS-1 resolution 1600x1000 scale 1
-default_border none
-default_floating_border none
-CONF
-
-WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WAYLAND_DISPLAY= DISPLAY= \
-  sway -c "$work/sway.conf" >"$work/sway.log" 2>&1 &
-sway_pid=$!
-
-export SWAYSOCK="$XDG_RUNTIME_DIR/sway-ipc.$(id -u).$sway_pid.sock"
-for _ in $(seq 50); do [ -S "$SWAYSOCK" ] && break; sleep 0.1; done
-[ -S "$SWAYSOCK" ] || { echo "perf-run: sway did not start" >&2; cat "$work/sway.log" >&2; exit 1; }
+source "$root/dev/scripts/lib/sway.sh"
+sway_start "$work" 1600 1000 1 perf-run || exit 1
 
 # shellcheck source=dev/scripts/lib/drive.sh
 source "$root/dev/scripts/lib/drive.sh"

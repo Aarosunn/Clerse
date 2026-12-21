@@ -8,7 +8,7 @@ them (`crates/clerse-daemon/src/drivers/claude/tests.rs`, `tests/daemon/`).
 
 - **Recorder**: the real-tier capture tests in `crates/clerse-daemon/tests/real/captures.rs`
   (helpers in `record.rs`). Each capture is one `RealRun` (`run.rs`): gated by `CLERSE_REAL=1`,
-  every `claude` process capped at $1 through `dev/scripts/claude-capped.sh`, one row per run in
+  every `claude` process capped at $1 through `dev/scripts/real/claude-capped.sh`, one row per run in
   `docs/status/cost-ledger.csv`, refused if spent + reserve could pass $50.
 - **Two routes**: through the daemon (`client::run_daemon`: the daemon's own argv, env scrub and
   permission bridge), or `record::Direct` for a flag the daemon cannot pass yet: the daemon's chat
@@ -182,7 +182,7 @@ Git history note: commits before B4 of `api_error`, `aside_A`, `aside_deny`, `at
   message gets another init (same new id) and has no memory (NONE). `new_conversation_id` is
   not the new `session_id`.
 - The new session's totals start again from 0, so a process's spend is the sum of each
-  session's last total. The ledger's `process_cost` (and `dev/scripts/smoke-real.sh`) now add the
+  session's last total. The ledger's `process_cost` (and `dev/scripts/lib/realrun.py`) now add the
   total before each `conversation_reset`, so a process that clears is never undercounted.
 - Ledger note: this capture's own row (0.013517) was not short. Its second process,
   `session_resumed`, forked the first session after it exited and re-reported that session's

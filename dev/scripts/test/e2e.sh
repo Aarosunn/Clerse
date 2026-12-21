@@ -27,17 +27,18 @@
 # daemon on the default socket is never touched). Each step is verified against the daemon
 # (node.list / events.subscribe over the socket) and the fake claude's stdin log; any failed
 # check exits 1 with a message. Prints the screenshot paths.
-# Usage: dev/scripts/e2e-fake.sh [out-dir]   (runs `cargo build` first, under an 8 GB compile cap)
+# Usage: dev/scripts/test/e2e.sh [out-dir]   (runs `cargo build` first, under an 8 GB compile cap)
 # Env: E2E_SCALE (1), FAKE_CLAUDE_DELAY_MS (40).
-# E2E_REAL=1 (set by dev/scripts/live-e2e-real.sh, with E2E_CLAUDE_BIN = the capped real claude): the same flow
-# with the real claude. Steps that rest on the fake's fixed reply are adapted: the prompts say which tools to
+# E2E_REAL=1 (set by dev/scripts/real/e2e.sh, which runs this under dev/scripts/lib/realrun.py: CLERSE_REAL=1, ledger
+# lock and $50 check, capped claude; run directly it refuses): the same flow with the real claude (haiku).
+# Steps that rest on the fake's fixed reply are adapted: the prompts say which tools to
 # use (Write, so a card appears; the task tools, so a plan is made), each real turn is waited out, titles
 # derived from those longer prompts are replaced by the fake run's (the pointer spots depend on them), /plan
 # is typed whole, the fake's argv log check becomes a new-session-id check, and the stages whose pointer spots
 # or asserted text come from fixture replies (subagent strip, retry / attempts, hide a reply) are skipped and
 # named in <out>/skipped.txt. The default (E2E_REAL unset) is unchanged.
 set -euo pipefail
-root=$(cd "$(dirname "$0")/../.." && pwd)
+root=$(cd "$(dirname "$0")/../../.." && pwd)
 out=$(realpath -m "${1:-$root/target/e2e}")
 scale=${E2E_SCALE:-1}
 # Binaries come from cargo's target dir (a worktree lane sets CARGO_TARGET_DIR); E2E_JOBS lowers -j for it.
@@ -49,7 +50,7 @@ jobs=${E2E_JOBS:-8}
 systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 \
   cargo build --manifest-path "$root/Cargo.toml" -q -j "$jobs" -p clerse-ui -p clerse-daemon
 for b in clerse clerse-daemon clerse-fake-claude; do
-  [ -x "$bin_dir/$b" ] || { echo "e2e-fake.sh: $bin_dir/$b not built (cargo build)" >&2; exit 1; }
+  [ -x "$bin_dir/$b" ] || { echo "e2e.sh: $bin_dir/$b not built (cargo build)" >&2; exit 1; }
 done
 mkdir -p "$out"
 
@@ -58,9 +59,14 @@ mkdir -p "$work/project" "$work/data" "$work/transcripts"
 export CLERSE_SOCKET=$work/clerse.sock CLERSE_DATA_DIR=$work/data
 # `/clear` and the transcript sweep act under this root, never the owner's Claude projects.
 export CLERSE_TRANSCRIPTS_DIR=$work/transcripts
-export CLERSE_CLAUDE_BIN=${E2E_CLAUDE_BIN:-$bin_dir/clerse-fake-claude}
 real=${E2E_REAL:-}
-skipped() { echo "$*" >>"$out/skipped.txt"; echo "e2e-fake.sh: skipped with the real claude: $*" >&2; }
+if [ -n "$real" ]; then
+  [ -n "${CLERSE_REAL_CLAUDE_BIN:-}" ] || { echo "e2e.sh: E2E_REAL=1 spends quota; run dev/scripts/real/e2e.sh (it holds the ledger and the cap)" >&2; exit 1; }
+  export CLERSE_CLAUDE_BIN=$CLERSE_REAL_CLAUDE_BIN
+else
+  export CLERSE_CLAUDE_BIN=$bin_dir/clerse-fake-claude
+fi
+skipped() { echo "$*" >>"$out/skipped.txt"; echo "e2e.sh: skipped with the real claude: $*" >&2; }
 [ -z "$real" ] || : >"$out/skipped.txt"
 p_hello=hello p_second=second p_plan=plan p_third=third p_fourth=fourth
 slash_plan=pl # the real CLI lists skills that start with `pl`, above /plan (list order), so type it whole
@@ -80,7 +86,7 @@ export FAKE_CLAUDE_LOG=$work/fake.log
 # failed); with every driver loaded, as before that default, they are clean. Override with CLERSE_GPU.
 export CLERSE_GPU=${CLERSE_GPU:-any}
 
-# Defined before start_daemon, which sets the model through it for the real claude.
+# Defined before start_daemon, which checks claude_bin and sets the model through it for the real claude.
 q() {
   printf '{"id":1,"method":"%s","params":%s}\n' "$1" "$2" |
     socat -t2 - "UNIX-CONNECT:$CLERSE_SOCKET" | jq -c 'select(.id == 1) | .result' | head -1
@@ -94,21 +100,17 @@ start_daemon() {
   "$bin_dir/clerse-daemon" >>"$work/daemon.log" 2>&1 &
   daemon_pid=$!
   for _ in $(seq 50); do [ -S "$CLERSE_SOCKET" ] && break; sleep 0.1; done
-  [ -S "$CLERSE_SOCKET" ] || { echo "e2e-fake.sh: daemon did not start" >&2; cat "$work/daemon.log" >&2; exit 1; }
-  [ -z "$real" ] || q settings.set '{"scope":"global","key":"model","value":"haiku"}' >/dev/null
+  [ -S "$CLERSE_SOCKET" ] || { echo "e2e.sh: daemon did not start" >&2; cat "$work/daemon.log" >&2; exit 1; }
+  [ -z "$real" ] && return 0
+  # A global/claude_bin setting would run claude without the wrapper's cap.
+  [ "$(q settings.get '{"scope":"global","key":"claude_bin"}')" = null ] ||
+    { echo "e2e.sh: global/claude_bin is set: it would run claude without the run's cap" >&2; exit 1; }
+  q settings.set "{\"scope\":\"global\",\"key\":\"model\",\"value\":\"${CLERSE_REAL_MODEL:-haiku}\"}" >/dev/null
 }
 
-cat > "$work/sway.conf" <<CONF
-xwayland disable
-output HEADLESS-1 resolution $((1600 * scale))x$((1000 * scale)) scale $scale
-default_border none
-default_floating_border none
-CONF
-WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WAYLAND_DISPLAY= DISPLAY= \
-  sway -c "$work/sway.conf" >"$work/sway.log" 2>&1 &
-sway_pid=$!
+sway_pid=
 cleanup() {
-  kill "$sway_pid" 2>/dev/null || true
+  [ -n "$sway_pid" ] && kill "$sway_pid" 2>/dev/null || true
   [ -n "$daemon_pid" ] && kill "$daemon_pid" 2>/dev/null || true
   wait 2>/dev/null || true
   cp "$work"/*.log "$out"/ 2>/dev/null || true
@@ -116,16 +118,15 @@ cleanup() {
 }
 trap cleanup EXIT
 
-export SWAYSOCK="$XDG_RUNTIME_DIR/sway-ipc.$(id -u).$sway_pid.sock"
-for _ in $(seq 50); do [ -S "$SWAYSOCK" ] && break; sleep 0.1; done
-[ -S "$SWAYSOCK" ] || { echo "e2e-fake.sh: sway did not start" >&2; cat "$work/sway.log" >&2; exit 1; }
+source "$root/dev/scripts/lib/sway.sh"
+sway_start "$work" $((1600 * scale)) $((1000 * scale)) "$scale" e2e.sh || exit 1
 source "$root/dev/scripts/lib/drive.sh" # capture, keys, the pointer verbs (shared with shot.sh)
 drive_init "$work"
 
 start_daemon
 swaymsg -q exec "cd $work/project && env CLERSE_SOCKET=$CLERSE_SOCKET CLERSE_DATA_DIR=$CLERSE_DATA_DIR CLERSE_TRANSCRIPTS_DIR=$CLERSE_TRANSCRIPTS_DIR $bin_dir/clerse >$work/ui.log 2>&1"
 for _ in $(seq 100); do swaymsg -t get_tree | grep -q '"app_id": "clerse"' && break; sleep 0.1; done
-swaymsg -t get_tree | grep -q '"app_id": "clerse"' || { echo "e2e-fake.sh: no clerse window" >&2; cat "$work/ui.log" >&2; exit 1; }
+swaymsg -t get_tree | grep -q '"app_id": "clerse"' || { echo "e2e.sh: no clerse window" >&2; cat "$work/ui.log" >&2; exit 1; }
 # The launch splash plays (5.6 s), holds 0.5 s and fades (0.47 s); a key while it shows only skips
 # it (artifact `wsplash`). Skip it once it takes keys (after its first 50 ms), then wait out the
 # fade, rather than sleeping past it (a slow frame there turned the first real key into the skip).
@@ -142,7 +143,7 @@ shot() {
 }
 
 # q <method> <params-json>: one request on a fresh connection; prints its result.
-fail() { echo "e2e-fake.sh: FAIL: $*" >&2; shot failed >&2; exit 1; }
+fail() { echo "e2e.sh: FAIL: $*" >&2; shot failed >&2; exit 1; }
 # nodes_ok <jq filter over node.list of project 1 that must yield true>
 nodes_ok() { q node.list '{"project_id":1}' | jq -e "$1" >/dev/null; }
 nodes() { q node.list '{"project_id":1}' | jq -c '[.[] | {id, parent_id, role, text: .content.text[0:30]}]'; }
@@ -205,6 +206,9 @@ keys y                                            # allow once
 until_ok 10 pending_is 0 || fail "request still pending after y"
 [ -n "$real" ] || [ "$(allows)" = 1 ] || fail "claude did not receive an allow (allows: $(allows))"
 real_idle
+# Real claude: the allowed Write really ran.
+[ -z "$real" ] || [ "$(tr -d '\n ' <"$work/project/note.txt" 2>/dev/null)" = hello ] ||
+  fail "real claude: note.txt was not written by the allowed Write: $(ls "$work/project")"
 sleep 2
 shot allowed                                      # card gone, turn done; the replayed deny.ndjson still reads "denied"
 # The mode pill in the chat's head (C23u, ADR 0013): clicks cycle ask -> auto -> plan -> bypass and the
@@ -280,10 +284,17 @@ until_ok 5 mode_is "$chat0" ask || fail "fork isolation: the chat did not come b
 none_saved() { q canvas.get '{"project_id":1}' | jq -e '(.sections // []) | length == 0' >/dev/null; }
 none_saved || fail "branch placement: a new branch saved a section before any arrangement; layout: $(q canvas.get '{"project_id":1}')"
 sleep 1
-[ "$(q events.subscribe '{"project_id":1}' | jq length)" = 0 ] || keys y
-until_ok 10 pending_is 0 || fail "second request still pending after y"
+# Fake: y allows. Real claude: n denies in the real window: the request
+# is answered, the turn ends (done or error, never stuck) and the denied Write wrote nothing.
+answer=y
+[ -z "$real" ] || answer=n
+[ "$(q events.subscribe '{"project_id":1}' | jq length)" = 0 ] || keys "$answer"
+until_ok 10 pending_is 0 || fail "second request still pending after $answer"
 [ -n "$real" ] || [ "$(allows)" = 2 ] || fail "claude did not receive the second allow (allows: $(allows))"
 real_idle
+[ -z "$real" ] || [ ! -e "$work/project/second.txt" ] || fail "real claude: second.txt exists, the denied Write ran"
+[ -z "$real" ] || nodes_ok '[.[] | select(.role == "assistant" and (.status == "done" or .status == "error"))] | length == 2' ||
+  fail "real claude: the denied turn did not end; nodes: $(nodes)"
 retitle "$branch0" second
 sleep 2
 shot forked                                       # the chat and its branch: two tiles of one section
@@ -958,4 +969,4 @@ gesture_until chat3_views_open drawer_view || fail "drawer: the View row (122,19
 sleep 1
 shot drawer-view                                  # chat 3 with its empty Views window
 q node.list '{"project_id":1}' | jq -c '.[] | {id, parent_id, role, status, text: .content.text[0:60], tools: [.content.tools[]? | .name], off: .content.off_canvas}' > "$out/nodes.ndjson"
-echo "e2e-fake.sh: all checks passed" >&2
+echo "e2e.sh: all checks passed" >&2

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The break-it pass: rough handling of the real window, one long session with the sampler on.
 #
-#   dev/scripts/live-break.sh <out-dir> [--real] [minutes] [--cases=a,b,c] [--jobs=N]   (default 60 minutes, all cases)
+#   dev/scripts/test/break.sh <out-dir> [--real] [minutes] [--cases=a,b,c] [--jobs=N]   (default 60 minutes, all cases)
 #
 # --jobs=N deals the cases over N sessions run side by side (each has its own sway, daemon and data) into
 # <out>/job<i>/, then merges their rows into <out>/break.csv. A busy machine slows the app: read a
@@ -19,23 +19,26 @@
 # <out>/break.csv: case,round,status,detail,shot. <out>/summary.md, <out>/soak.md, <out>/samples.csv.
 # Fake claude (default): the deny fixture replays (a Write card per turn) for card cases, a 800-chunk
 # stream fixture for streaming cases, a text-only one for the 400-message thread. --real: the real claude
-# (haiku, second account, capped) answers short prompts; cases that need a card or a 400-turn thread run on
+# (haiku, capped) answers short prompts; cases that need a card or a 400-turn thread run on
 # the fake for that case only (the daemon restarts with it), never on the real one.
-# Env: LIVE_REAL_MAX (processes allowed in --real, 150).
+# --real spends quota: it needs CLERSE_REAL=1 and runs under dev/scripts/lib/realrun.py (ledger lock, $50
+# check, the spend recorded in docs/status/cost-ledger.csv at exit), one session at a time (no --jobs).
+# Env: LIVE_REAL_MAX (processes allowed in --real, $0.50 each, default 80).
 set -uo pipefail
-root=$(cd "$(dirname "$0")/../.." && pwd)
-out=${1:?usage: live-break.sh <out-dir> [--real] [minutes]}
+root=$(cd "$(dirname "$0")/../../.." && pwd)
+out=${1:?usage: break.sh <out-dir> [--real] [minutes]}
 shift
+orig_args=("$@")
 real=
 minutes=60
 jobs=1
 for a in "$@"; do
   case $a in
     --real) real=--real ;;
-    --jobs=*[!0-9]* | --jobs= | --jobs=0) echo "live-break.sh: --jobs takes a number of sessions" >&2; exit 2 ;;
+    --jobs=*[!0-9]* | --jobs= | --jobs=0) echo "break.sh: --jobs takes a number of sessions" >&2; exit 2 ;;
     --jobs=*) jobs=${a#--jobs=} ;;
     --cases=*) LIVE_CASES=${a#--cases=}; LIVE_CASES=${LIVE_CASES//,/ } ;;
-    *[!0-9]*) echo "live-break.sh: unknown argument $a" >&2; exit 2 ;;
+    *[!0-9]*) echo "break.sh: unknown argument $a" >&2; exit 2 ;;
     *) minutes=$a ;;
   esac
 done
@@ -44,6 +47,10 @@ quick_cases="fast_typing odd_keys send_while_running stop_midstream drag_esc dra
 # --cases=a,b,c (or LIVE_CASES="a b c") runs just those cases once (proof runs); LIVE_QUICK sets the repeated ones.
 [ -z "${LIVE_CASES:-}" ] || all_cases=$LIVE_CASES
 [ -z "${LIVE_QUICK:-}" ] || quick_cases=$LIVE_QUICK
+if [ -n "$real" ] && [ "$jobs" -gt 1 ]; then
+  echo "break.sh: --real runs one session at a time (real runs share one ledger lock); drop --jobs" >&2
+  exit 2
+fi
 if [ "$jobs" -gt 1 ]; then
   read -ra cases <<<"$all_cases"
   mkdir -p "$out"
@@ -71,10 +78,9 @@ if [ "$jobs" -gt 1 ]; then
   echo "$(grep -c ',PASS,' "$out/break.csv") PASS, $(grep -c ',FAIL,' "$out/break.csv") FAIL: $out/break.csv"
   exit 0
 fi
-export LIVE_LEDGER_LABEL="live-break"
-export LIVE_REAL_MAX=${LIVE_REAL_MAX:-150}
 # shellcheck source=lib/live.sh
 source "$root/dev/scripts/lib/live.sh"
+[ -z "$real" ] || live_real_guard test/break.sh "${LIVE_REAL_MAX:-80}" "$out" bash "$0" "$out" "${orig_args[@]}"
 live_init "$out" $real || exit 1
 mkdir -p "$live_out/break"
 printf 'case,round,status,detail,shot\n' >"$live_out/break.csv"
@@ -168,7 +174,7 @@ if left is not None and top is not None:
 PY
   )
 }
-# drag_slow X1 Y1 X2 Y2: hover, rest 0.3 s (a press straight after a hover is lost, see e2e-fake.sh `grab`), press, glide, release.
+# drag_slow X1 Y1 X2 Y2: hover, rest 0.3 s (a press straight after a hover is lost, see e2e.sh `grab`), press, glide, release.
 drag_slow() { pointer_hover "$1" "$2"; sleep 0.3; pointer_down; pointer_glide "$3" "$4"; pointer_up; }
 # tab_at X Y: the chat's folder tab is drawn at X,Y (to 2 px).
 tab_at() { look_for_tab; [ -n "$TX" ] && [ $((TX - $1)) -ge -2 ] && [ $((TX - $1)) -le 2 ] && [ $((TY - $2)) -ge -2 ] && [ $((TY - $2)) -le 2 ]; }

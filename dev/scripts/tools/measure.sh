@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Measured checks on a screenshot (1x or 2x of 1600x1000). Coordinates are given at 1x.
-#   dev/scripts/measure.sh <png> px <x> <y> <hex> [tolerance 0-255, default 6]   pixel colour at a point
-#   dev/scripts/measure.sh <png> regions <hex> [fuzz% default 3] [min area at 1x, default 30]
+#   dev/scripts/tools/measure.sh <png> px <x> <y> <hex> [tolerance 0-255, default 6]   pixel colour at a point
+#   dev/scripts/tools/measure.sh <png> regions <hex> [fuzz% default 3] [min area at 1x, default 30]
 #       prints the connected regions of that colour (count, then one "WxH+X+Y area" per line, 1x units)
-#   dev/scripts/measure.sh <png> run <x> <y> <h|v>     length in 1x px of the same-colour run through a point
+#   dev/scripts/tools/measure.sh <png> run <x> <y> <h|v>     length in 1x px of the same-colour run through a point
 # Exit 1 when a px check fails; regions and run only print.
 set -euo pipefail
 png=${1:?png}; cmd=${2:?check}; shift 2

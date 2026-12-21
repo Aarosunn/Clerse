@@ -2,7 +2,7 @@
 # Headless performance measurement harness for Clerse (release build, median of 3 runs).
 #
 # Usage:
-#   dev/scripts/perf.sh <out.json> [scenario...]
+#   dev/scripts/tools/perf.sh <out.json> [scenario...]
 #
 # Scenarios (default: all 5):
 #   idle       Live app + daemon on a small project, no input (~10 s).
@@ -32,7 +32,7 @@
 set -euo pipefail
 
 if [ $# -lt 1 ]; then
-  echo "usage: dev/scripts/perf.sh <out.json> [scenario...]" >&2
+  echo "usage: dev/scripts/tools/perf.sh <out.json> [scenario...]" >&2
   exit 2
 fi
 
@@ -54,7 +54,7 @@ for s in "${scenarios[@]}"; do
   esac
 done
 
-root=$(cd "$(dirname "$0")/../.." && pwd)
+root=$(cd "$(dirname "$0")/../../.." && pwd)
 runs=${PERF_RUNS:-3}
 bin_dir=${CARGO_TARGET_DIR:-$root/target}/release
 perf_run="$root/dev/scripts/lib/perf-run.sh"
