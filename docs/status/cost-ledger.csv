@@ -2,3 +2,6 @@ date,test,model,total_cost_usd
 2026-12-21,dirtest layout (cwd; add-dir; symlink; setting-sources; 2 runs x 5),haiku,0.0359
 2026-12-21,dirtest2 add-dir layout edge cases (31 runs),haiku,0.1446
 2026-12-21,dirtest3 layouts A/B/C/D edge cases (86 runs),haiku,0.4408
+2026-12-21T17:51:21,genui replies (haiku),haiku,0.020650
+2026-12-21T17:54:02,genui replies (haiku),haiku,0.019343
+2026-12-21T17:54:17,genui replies (haiku),haiku,0.017355

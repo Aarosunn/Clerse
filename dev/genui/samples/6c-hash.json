@@ -1,0 +1,248 @@
+{
+"prompt": "How does a hash table with chaining handle collisions? Use 7 buckets and keys 10, 17, 24, 5, 12.",
+"model": "claude-haiku-5-5",
+"output_tokens": 620,
+"cost_usd": 0.00129398,
+"deltas": [
+[
+2228,
+"Each"
+],
+[
+2245,
+" buc"
+],
+[
+2262,
+"ket hol"
+],
+[
+2282,
+"ds a"
+],
+[
+2302,
+" chain,"
+],
+[
+2326,
+" so keys"
+],
+[
+2349,
+" that hash"
+],
+[
+2371,
+" to the same"
+],
+[
+2395,
+" bucket"
+],
+[
+2418,
+" are stored"
+],
+[
+2440,
+" in a list"
+],
+[
+2464,
+" there. With"
+],
+[
+2483,
+" h(k) = k"
+],
+[
+2499,
+" mod 7, the"
+],
+[
+2521,
+" keys 10, 17"
+],
+[
+2543,
+" and 24 all land"
+],
+[
+2567,
+" in bucket 3,"
+],
+[
+2588,
+" and 5 and 12"
+],
+[
+2609,
+" share bucket 5"
+],
+[
+2632,
+".\n\n```ui\nroot"
+],
+[
+2655,
+" = Col([ht,"
+],
+[
+2677,
+" note])\nht = H"
+],
+[
+2698,
+"ashTable(\"Cha"
+],
+[
+2721,
+"ining, h(k) ="
+],
+[
+2742,
+" k mod 7\","
+],
+[
+2761,
+" [\"0:\", \""
+],
+[
+2782,
+"1:\", \"2:"
+],
+[
+2805,
+"\", \"3: 10"
+],
+[
+2821,
+", 17, 24"
+],
+[
+2843,
+"\", \"4:\", \""
+],
+[
+2861,
+"5: 5, "
+],
+[
+2882,
+"12\", \"6:\""
+],
+[
+2906,
+"])\nnote = Text(\""
+],
+[
+2930,
+"Lookup scans only"
+],
+[
+2955,
+" the chain in one buc"
+],
+[
+2978,
+"ket. Inserting at"
+],
+[
+2996,
+" the head is O"
+],
+[
+3018,
+"(1), but fin"
+],
+[
+3041,
+"ding 24 cost"
+],
+[
+3061,
+"s 3 com"
+],
+[
+3083,
+"parisons.\")"
+],
+[
+3105,
+"\n```\n\nCh"
+],
+[
+3127,
+"aining keeps"
+],
+[
+3150,
+" every key, so a"
+],
+[
+3170,
+" collision never overw"
+],
+[
+3192,
+"rites data. The"
+],
+[
+3215,
+" cost is that l"
+],
+[
+3236,
+"ookups in a cr"
+],
+[
+3256,
+"owded buc"
+],
+[
+3283,
+"ket take longer"
+],
+[
+3294,
+" as the chain"
+],
+[
+3328,
+" grows, which"
+],
+[
+3333,
+" is why tables"
+],
+[
+3353,
+" usually resize"
+],
+[
+3378,
+" once the load factor"
+],
+[
+3401,
+" (keys "
+],
+[
+3425,
+"÷ buckets"
+],
+[
+3449,
+", here 5/"
+],
+[
+3472,
+"7) gets high"
+],
+[
+3494,
+"."
+]
+]
+}

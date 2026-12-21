@@ -1,0 +1,240 @@
+{
+"prompt": "Explain how this app works: a GPUI desktop client talks to a Rust daemon over a unix socket, the daemon keeps the conversation tree in SQLite and starts the claude CLI, whose streamed JSON it parses and sends back to the client as events.",
+"model": "claude-haiku-5-5",
+"output_tokens": 542,
+"cost_usd": 0.00126318,
+"deltas": [
+[
+2128,
+"The"
+],
+[
+2143,
+" client and da"
+],
+[
+2164,
+"emon ex"
+],
+[
+2180,
+"change mess"
+],
+[
+2201,
+"ages over a"
+],
+[
+2219,
+" unix soc"
+],
+[
+2242,
+"ket, and the"
+],
+[
+2265,
+" daemon tur"
+],
+[
+2287,
+"ns the claude"
+],
+[
+2310,
+" CLI's"
+],
+[
+2333,
+" streamed J"
+],
+[
+2357,
+"SON into events"
+],
+[
+2380,
+" for the client."
+],
+[
+2399,
+" This is based on your"
+],
+[
+2416,
+" description; I haven"
+],
+[
+2436,
+"'t read the code."
+],
+[
+2455,
+"\n\n```ui"
+],
+[
+2477,
+"\nroot = Col([fl"
+],
+[
+2500,
+"ow, notes])"
+],
+[
+2523,
+"\nflow = Flow"
+],
+[
+2548,
+"(\"Message path\", "
+],
+[
+2569,
+"[\"ui[GP"
+],
+[
+2592,
+"UI client] ->"
+],
+[
+2619,
+" d[Rust da"
+],
+[
+2638,
+"emon]: unix"
+],
+[
+2658,
+" socket\", \"d -"
+],
+[
+2678,
+"> db[SQL"
+],
+[
+2698,
+"ite]: conversation"
+],
+[
+2719,
+" tree\", \"d -"
+],
+[
+2739,
+"> cli[claude"
+],
+[
+2759,
+" CLI]: sp"
+],
+[
+2779,
+"awn process\", \"c"
+],
+[
+2799,
+"li -> d: stre"
+],
+[
+2825,
+"amed JSON\", \""
+],
+[
+2850,
+"d -> ui: events"
+],
+[
+2873,
+"\"])\nnotes ="
+],
+[
+2896,
+" Card(\"Notes\", ["
+],
+[
+2918,
+"Text(\"The"
+],
+[
+2934,
+" daemon ow"
+],
+[
+2954,
+"ns state. The"
+],
+[
+2970,
+" client renders and"
+],
+[
+2994,
+" sends requests."
+],
+[
+3018,
+"\")])\n```"
+],
+[
+3040,
+"\n\nThe daemon is"
+],
+[
+3062,
+" the only component that tou"
+],
+[
+3085,
+"ches SQLite"
+],
+[
+3108,
+" and the CLI"
+],
+[
+3131,
+", so the client st"
+],
+[
+3155,
+"ays a thin view"
+],
+[
+3172,
+". Tell"
+],
+[
+3192,
+" me which files h"
+],
+[
+3211,
+"old the socket"
+],
+[
+3235,
+" protocol, the"
+],
+[
+3255,
+" SQLite sch"
+],
+[
+3280,
+"ema, and the C"
+],
+[
+3300,
+"LI parser,"
+],
+[
+3325,
+" and I can check the"
+],
+[
+3347,
+" details against the code."
+]
+]
+}
