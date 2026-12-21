@@ -3,7 +3,6 @@ html.dk-on, html.dk-on body { overflow: hidden; }
 #deck { --bg: #141313; --panel: #201F1E; --line: #393736; --ink: #ECEBE7; --dim: rgba(236, 235, 231, .62); --faint: rgba(236, 235, 231, .3); --brick: #B4473A; --sage: #8DB592;
   --sans: Geist, system-ui, sans-serif; --mono: "Geist Mono", ui-monospace, monospace;
   position: fixed; inset: 0; z-index: 2147483647; overflow: hidden; background: var(--bg); color: var(--ink); font: 400 36px/1.3 var(--sans); cursor: default; user-select: none; -webkit-user-select: none; transition: background-color .35s ease; }
-#deck[hidden] { display: none; }
 #deck.dk-live { background: transparent; }   /* demo slides: the preview shows through, the layer still takes the click */
 #deck, #deck * { box-sizing: border-box; }
 #deck .dk-stage { position: absolute; left: calc(var(--side, 0px) + (100% - var(--side, 0px)) / 2); top: 50%; width: 1920px; height: 1080px; }

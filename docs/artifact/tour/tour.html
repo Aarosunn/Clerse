@@ -57,56 +57,15 @@
 <main><div class="wrap" id="step"></div></main>
 <script>
 /* Owner tour: one deferred item per step. Mouse only. Answers stay in this browser (localStorage).
-   "Show me" drives the real v0 canvas / Hub in the parent page (same origin), with a drawn pointer and a caption,
+   "Show me" drives the real v0 canvas / Hub in the shell's v0 frame (same origin), with a drawn pointer and a caption,
    then rebuilds the workspace. A demo that does not reproduce its issue says so; it never fakes it. */
-const P = parent, PD = P.document;
+let P, PD;   /* v0's window and document, set by openV0 */
 const size = (a, b) => `<table><tr><th></th><th>size</th></tr><tr><td>preview</td><td>${a}</td></tr><tr><td>dev app</td><td>${b}</td></tr></table>`;
-const S = [
-  /* canvas scan 2026-12-07: canvas features not yet ruled for v0 (the Keep list, C1-C8 and Decided cover the rest) */
-];
-const DECIDED = [
-  ["Subagent directory (2026-12-07)", "keep, read only: the strip on the chat's top edge and one tab per agent with its model and effort, steps and last 3 tool calls. No message box: to tell an agent something, ask the main chat (it relays with SendMessage, delivered at the agent's next tool call; a finished agent cannot get it). Type demo subagents in any chat to start three. This reverses the 11-30 cut in docs/spec/V010-SPEC.md."],
-  ["Full screen, was Expand a chat (2026-12-07)", "done: full screen. From any zoom the arrows set the zoom to 80% and the chat fills the canvas between the top crumb and the bottom bar; nothing else moves (branches and other chats keep their spots), Views and the map hide, and the text column widens to 1000 px. The arrows again put the chat, the zoom and the view back where they were. Subagent tabs drop down over the chat in full screen, so nothing moves; closing them never leaves the view offset."],
-  ["Minimap (2026-12-07)", "done: the 250 × 148 map at the bottom right shows every window as a plain tile. Its − folds it to a small Map + tab; click the tab to open it. On a narrow window it narrows (down to 170 px), then folds to the tab instead of vanishing. No key chip."],
-  ["Focus stage (2026-12-07)", "done: bottom bar Focus hides every other chat so only the selected one shows; the lit Focus button leaves. No key chip."],
-  ["Antigravity task (2026-12-07)", "cut: other model agents are just different chat windows, not a separate task (Add menu row, Guide demo and code removed)."],
-  ["Read mode (2026-12-07)", "cut: no read mode in v0 (rail Canvas / Reader, r, Hub r, the Guide demo and the code removed)."],
-  ["Chat description (2026-12-07, changed)", "only you write it (click it to edit). Claude writes it only when you ask: \u201cLet Claude write it\u201d, a chat message or a btw that asks for the description. Never on its own."],
-  ["Retry and edit attempts (2026-12-07)", "keep as is: retry, edit, copy on hover; ‹ 2/2 › flips between attempts."],
-  ["Claude asks a question (2026-12-07)", "keep: a card shows its options; a click (or 1 2 3) answers and the window waits for you. Backend: check the question tool works under claude -p."],
-  ["Note and image Views (2026-12-07)", "keep: Views can hold a note you type or an image, beside diff, file, output and progress."],
-  ["What undo covers (2026-12-07)", "keep the preview's set: u undoes and ctrl+r redoes close chat / View / tab, delete btw / branch, move chat / View / branch, Tidy, hide / show children; 60 steps; layout only, never Claude's work. Tested each one and a 6-step chain both ways. Fixed: Tidy, and moves that pushed other chats or slid branches, now put everything back; a reopened View keeps its place in Tidy order. The Hub keeps its own undo."],
-  ["Rail buttons (2026-12-07)", "keep as is: logo, Add, Waiting on you, outlined Clerse logo, Settings. Search dropped (it only opened the Clerse list's name filter, which / also does); Canvas and Reader went with Read mode."],
-  ["“Also edited in” warning (2026-12-07)", "keep: main's edit row says “also edited in <branch>” (click jumps there), the branch tab gets a warning mark; never blocks."],
-  ["Preview helpers (2026-12-07)", "dev side only, not part of the app: the Guide, design chips, sample tag, Run the demo / Reset and demo messages stay in the preview; the Rust app never ships them."],
-  ["+ menu in the text box (2026-12-07)", "Upload a file, Add an image, New note, btw. Link open Views dropped: Views from a chat start linked, and each View's own chain links or unlinks it."],
-  ["Add menu (2026-12-07)", "Chat, Note, Image, File; Progress dropped (pinning Claude's plan from the chat stays). A View added from the menu starts free: not linked, at the screen centre, on the nearest spot clear of every window; its chain links it to the closest chat. A View added from a chat (text box +, pin, a reply) starts linked; its chain unlinks."],
-  ["Queued message (2026-12-07)", "keep: Enter while Claude works queues it in the tray; it sends when the answer ends; ↑ edits; stop puts it back in the box."],
-  ["Idle process and cache after a fork", "backend: a 4 GB RAM limit replaces the cap of 3 live processes; idle ones close after 1 h, least recently used first; no setting in v0; pin a chat comes after v0."],
-  ["Permission mode", "kept per window (backend work)."],
-  ["Plan mode writes ~/.claude/plans/", "backend: shown as an edit row that opens in a file View."],
-  ["C6 btw history, turn into branch, pin", "keep (history returns as a popup)."],
-  ["btw history buttons out of mouse reach", "replaced: history returns as a popup in the btw panel, so the unreachable buttons go away."],
-  ["C3 chain link", "approved (2026-12-07): Views start linked; hover previews the closest chat, click unlinks / links; unlinked Views leave the chat's section, Tidy and Views list; linking to another chat moves the View into that chat's tiles; each tab goes to a chat once, again only when it changes."],
-  ["C2 tile", "modify: the Tile button goes; Tidy tiles the Views compactly beside the chat."],
-  ["Inbox (\"Waiting\")", "keep as is."],
-  ["Hub rows", "keep as is: archive is d d, restore = send a turn; the dev app Hub is trimmed to the preview's set later."],
-  ["C5 settings page", "match the preview: Permissions, Daemon, Usage (dev app trimmed in the Rust port)."],
-  ["C7 btw TaskUpdate tick overlay", "keep."],
-  ["C8 dev-only tape, gallery, fixtures", "keep clerse-tape; keep the theme gallery and the menu fixtures, merged into one later (Rust port)."],
-  ["Tidy tiles the Views", "approved: Views in 240 px+ squares beside the chat, columns the chat's height, more Views make more columns; u undoes."],
-  ["Tidy glides", "approved: link lines ride with each View during the glide; dragged branches glide back."],
-  ["C1 hover radials (2026-12-07)", "approved: arc fan. A bump grows out of the chat's edge in its own fill and border, two round buttons fan out on an arc (left: btw history, Views; right: New branch with a split icon, hide / show children); no labels, no close button, moving away closes it; opens after 90 ms."],
-  ["Branches (2026-12-07)", "complete: branches are chats (same window, ring, slash menu); they open in the nearest free corner; nudging moves the fewest branches; each branch keeps its spot after a drag and a covered one slides clear; lines run like View lines (parent's side to the branch's near side); drag the right, bottom or corner edge to resize, double-click for the default size with the same glide as a chat."],
-  ["View title by kind", "approved: titled by kind, \"Views\" when mixed, back to the kind; double-click the title to rename (kept). Double-click the header to maximise and back: keep."],
-  ["Dot trail and Section button (2026-12-07)", "keep as is: the brick dot trail behind the pointer on the bare canvas, and the bottom bar's Section button (shows or hides the section frames; the frames stay for dragging)."],
-  ["Left popups (2026-12-07)", "done: btw history (a list in the btw panel: Pin as note, Turn into branch, Delete + u), Views list and Read popup all grow out of the chat's left edge, 300 px wide, to 80% of its height, then scroll; seamless curved joins; opening one closes the others; folding closes them; a toggles Views. A branch's half-ring opens its own lists on its edge (btw: the chat's from before the fork + its own; Views: opened from its replies). btw and Read keep their lighter outline. No terminal in v0.1."],
-];
-const FIXED = [
-];
-const KEY = "clerse-tour-answers";   /* answers keyed by step title, so a step leaving the list never shifts the others; carried over from deferred5 (index-keyed; dot trail, minimap, focus stage, section button sat at 4-7) */
-const OLD5 = [...S.slice(0, 4).map(s => s.t), "Dot trail behind the pointer", "Minimap", "Focus stage", "Section button", ...S.slice(4).map(s => s.t)];
-const A = JSON.parse(localStorage.getItem(KEY) || "null") || Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem("clerse-tour-deferred5") || "{}")).map(([k, v]) => [OLD5[k], v]).filter(([k]) => k));
+const S = [];         /* to review: { t: title, say, vis, facts, demo: a DEMOS key, opts, rec } */
+const DECIDED = [];   /* [title, text] */
+const FIXED = [];     /* changes: { t: title, say, demo } */
+const KEY = "clerse-tour-answers";   /* answers keyed by step title, so a step leaving the list never shifts the others */
+const A = JSON.parse(localStorage.getItem(KEY) || "{}");
 const save = () => localStorage.setItem(KEY, JSON.stringify(A));
 let cur = S.length ? 0 : "dec", sub = null;   /* nothing left to review: open on Decided */
 const esc = s => s.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
@@ -123,6 +82,7 @@ function nav() {
 }
 function show() {
   nav();
+  if (!S.length && !FIXED.length && !DECIDED.length) { step.innerHTML = `<h2>Nothing to review</h2><p>There are no open items, changes or decided notes.</p>`; return; }
   if (cur === "dec") {
     step.innerHTML = `<div class="kick">Notes, no choices</div><h2>Decided</h2>${DECIDED.map(([a, b], j) => `<div class="note dec"><b>${j + 1}. ${a}</b><p>${b}</p></div>`).join("")}`;
     return;
@@ -154,15 +114,15 @@ step.addEventListener("click", e => {
 });
 step.addEventListener("input", e => { if (e.target.id === "note") { const t = S[cur].t; A[t] = { ...A[t], note: e.target.value }; save(); } });
 
-/* ---------- Show me: drives the parent page ---------- */
+/* ---------- Show me: drives the v0 frame ---------- */
 const STOP = Symbol("stop");
 let run = null;   /* the demo on screen: { stopped, done, i, s, step, ff, keep, texts, fin } */
 let paused = false;   /* Pause: every wait holds until Resume */
 /* timeline: every say() is one step. A jump replays the demo from a fresh canvas with waits skipped (ff) up to the chosen step, then plays on (or stays paused) */
 const STEPS = JSON.parse(localStorage.getItem("clerse-tour-steps") || "{}");   /* demo key -> step captions of its last full run, for the bar's length and tooltips */
-const wait = ms => new Promise((ok, no) => { if (run && run.ff && !run.done) return run.stopped ? no(STOP) : ok(); const tick = () => run && run.stopped ? no(STOP) : paused ? P.setTimeout(tick, 100) : ok(); P.setTimeout(tick, ms); });   /* parent timers: this frame is hidden while a demo runs */
+const wait = ms => new Promise((ok, no) => { if (run && run.ff && !run.done) return run.stopped ? no(STOP) : ok(); const tick = () => run && run.stopped ? no(STOP) : paused ? P.setTimeout(tick, 100) : ok(); P.setTimeout(tick, ms); });   /* v0's timers: this frame is hidden while a demo runs */
 const rwait = ms => new Promise((ok, no) => P.setTimeout(() => run && run.stopped ? no(STOP) : ok(), ms));   /* a real wait even while jumping: the page's own animations need it */
-const bar = m => PD.querySelector(`.sw-bar button[data-m="${m}"]`).click();
+const bar = m => parent.document.querySelector(`.sw-bar button[data-m="${m}"]`).click();
 const R = el => el.getBoundingClientRect();
 const mid = el => { const r = R(el); return [r.left + r.width / 2, r.top + r.height / 2]; };
 const vis = el => !!el && el.offsetParent !== null && R(el).width > 0;
@@ -172,7 +132,7 @@ function overlay() {
   const st = PD.createElement("style"); st.id = "tour-ov-css";
   st.textContent = `#tour-ptr { position: fixed; z-index: 2147483647; width: 22px; height: 22px; left: 50%; top: 50%; pointer-events: none; transition: left .5s cubic-bezier(.3,.7,.3,1), top .5s cubic-bezier(.3,.7,.3,1); filter: drop-shadow(0 2px 4px rgba(0,0,0,.6)); }
     #tour-ptr.press { transform: scale(.82); }
-    #tour-cap { position: fixed; z-index: 2147483647; left: 50%; bottom: 52px; transform: translateX(-50%); max-width: 720px; padding: 12px 16px; border-radius: 12px; background: #2F221E; border: 1px solid #C2513F; color: #F1E3C8; font: 14px/1.5 Geist, system-ui, sans-serif; box-shadow: 0 12px 30px rgba(0,0,0,.5); display: flex; gap: 14px; align-items: center; }
+    #tour-cap { position: fixed; z-index: 2147483647; left: 50%; bottom: 18px; transform: translateX(-50%); max-width: 720px; padding: 12px 16px; border-radius: 12px; background: #2F221E; border: 1px solid #C2513F; color: #F1E3C8; font: 14px/1.5 Geist, system-ui, sans-serif; box-shadow: 0 12px 30px rgba(0,0,0,.5); display: flex; gap: 14px; align-items: center; }
     #tour-cap button { font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 8px; border: 1px solid #57554F; background: #1B1A19; color: #ECEBE7; cursor: pointer; white-space: nowrap; }
     #tour-cap .k { color: #C9B9A6; font-size: 12px; }
     #tour-cap > div:first-child { flex: 1; min-width: 300px; }
@@ -218,9 +178,17 @@ const unlinkedChain = async () => {   /* Views opened from a chat start linked: 
 };
 const press = async el => { ptr().classList.add("press"); await wait(140); ptr().classList.remove("press"); el.click(); };
 function back() { PD.getElementById("tour-ov")?.remove(); bar("tour"); }
+async function openV0() {   /* show v0 and wait until it is loaded and its launch splash is gone */
+  bar("hub");
+  for (;;) {
+    const w = parent.document.getElementById("sw-hub").contentWindow, d = w.document;
+    if (d.readyState === "complete" && d.body.dataset.tab === "play" && d.getElementById("wsplash").hidden) { P = w; PD = d; return; }
+    await new Promise(ok => parent.setTimeout(ok, 100));
+  }
+}
 async function toCanvas() {   /* fresh Prefilled canvas: the demos need its chats, branches and Views. Real waits: a timeline jump replays this part too */
-  if (PD.documentElement.dataset.sw !== "hub" || PD.querySelector(".cm-root")) {   /* already on the canvas (a jump): skip the Hub's open and fade */
-    bar("hub"); await rwait(300); P.ClerseMenu.close(); await rwait(1900);   /* the Hub's fade-out covers the canvas for a while */
+  if (PD.querySelector(".cm-root")) {   /* already on the canvas (a jump): skip the Hub's fade */
+    P.ClerseMenu.close(); await rwait(1900);   /* the Hub's fade-out covers the canvas for a while */
     if (PD.querySelector(".cm-root")) { P.ClerseMenu.close(); await rwait(400); }   /* on a fresh load the Hub opens again late and stayed over the canvas (first Show me failed) */
   }
   PD.body.dispatchEvent(new P.PointerEvent("pointerdown", { bubbles: true })); PD.body.dispatchEvent(new P.PointerEvent("pointerup", { bubbles: true }));   /* a menu a finished demo left open (demos no longer rebuild at the end) */
@@ -236,7 +204,7 @@ const sendTo = async (text, C = P.__chats.cur) => { C.input.value = text; C.inpu
 async function tell(text, el, ms = 2200) {   /* one timeline step: caption, settle, point, hold. el may be a function (found after the settle) */
   if (PD.querySelector(".cm-root")) P.ClerseMenu.close();   /* the Hub can reopen late after the first load and cover the canvas */
   say(text); await rwait(run && run.ff ? 0 : 250); const e = typeof el === "function" ? el() : el;
-  if (e && vis(e)) PD.getElementById("tour-cap").classList.toggle("top", R(e).bottom > P.innerHeight - 190);   /* the caption moves up when it would cover what it points at */
+  if (e && vis(e)) PD.getElementById("tour-cap").classList.toggle("top", R(e).bottom > P.innerHeight - 156);   /* the caption moves up when it would cover what it points at */
   if (e && vis(e)) await pointAt(e); await wait(ms);
 }
 const key = k => PD.dispatchEvent(new P.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
@@ -615,7 +583,7 @@ Object.assign(DEMOS, {
 });
 async function runDemo(i, s, ff = 0, keep = false) {
   if (run && !run.done) return;
-  overlay(); paused = false;
+  await openV0(); overlay(); paused = false;
   const r = run = { stopped: false, done: false, i, s, step: 0, ff, keep, texts: [] }; r.fin = new Promise(ok => { r.finish = ok; });
   PD.getElementById("tour-txt").textContent = ff ? `Jumping to step ${ff}…` : "Starting…"; PD.getElementById("tour-btn").textContent = "Stop";
   const pb = PD.getElementById("tour-pause"); pb.textContent = "Pause"; pb.hidden = false; PD.getElementById("tour-reset").hidden = true;

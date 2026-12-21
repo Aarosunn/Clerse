@@ -1,14 +1,14 @@
 #!/usr/bin/env node
-/* Regression check for docs/artifact/ux.html (the UX preview). Asserts the bugs fixed so far stay fixed,
+/* Regression check for docs/artifact/versions/ux/index.html (the UX preview). Asserts the bugs fixed so far stay fixed,
    at three window sizes, with a clean console.
 
    Run:  (cd docs/artifact && python3 -m http.server 8766 &)   then   node dev/scripts/test/ux-check.js
-   Env:  UX_URL (default http://localhost:8766/ux.html), PLAYWRIGHT_CORE, CHROME (paths; defaults below).
+   Env:  UX_URL (default http://localhost:8766/versions/ux/index.html), PLAYWRIGHT_CORE, CHROME (paths; defaults below).
    Exit code 0 = all pass. Add a check here whenever a UX bug is fixed. */
 const HOME = process.env.HOME;
 const { chromium } = require(process.env.PLAYWRIGHT_CORE || HOME + "/.npm/_npx/e41f203b7505f1fb/node_modules/playwright-core");
 const EXE = process.env.CHROME || HOME + "/.cache/ms-playwright/chromium_headless_shell-1259/chrome-headless-shell-linux64/chrome-headless-shell";
-const URL = process.env.UX_URL || "http://localhost:8766/ux.html";
+const URL = process.env.UX_URL || "http://localhost:8766/versions/ux/index.html";
 const SIZES = (process.env.UX_SIZES || "1600x1000,1366x768,1920x1080").split(",").map(s => s.split("x").map(Number));   /* UX_SIZES=1920x1080 runs one size */
 
 /* Runs in the page. Returns [{ name, ok, got }]. Lengths are world px (screen px / zoom). */

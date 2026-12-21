@@ -3,7 +3,10 @@
 Clerse is a canvas for Claude Code (full keyboard control is planned but deferred, SPEC §2): a local Rust daemon owns a branchable conversation DAG in SQLite and drives the official `claude -p` CLI; a GPUI client draws it. Spec: `docs/spec/SPEC.md` (key decisions §4, how the app works today §7; read only the section a task needs). Contract: `docs/spec/PROTOCOL.md`. Decisions/deviations (ADRs): `docs/spec/DECISIONS.md`. Blocked-on-human list: `docs/status/UNSETTLED.md`. Replaced specs and finished plans were deleted on 2026-12-20; they are in git history (tag `pre-cleanup-2026-12-20`, under `docs/archive/`).
 
 ## Layout
-- `docs/artifact/` — the published HTML prototype "Clerse Artifact" (every screen); the design source the Rust app is ported from. `before.html`, `before-menu.css`, `before-menu.js` are a frozen snapshot: never edit.
+- `docs/artifact/` — the published HTML prototype "Clerse Artifact" (every screen); the design source the Rust app is ported from. `index.html` + `switcher.js` are only the shell: the screen bar, one frame per screen.
+  - `versions/{before,v0,ux}/` — one self-contained page per design iteration (`index.html`, `menu.js`, `menu.css`; v0 and ux also `demo.*`, `icons/`). `versions/before/` is a frozen snapshot: never edit. New iteration: copy a version's folder, rename its localStorage keys, add one line to `VERSIONS` in `switcher.js`.
+  - `deck/` (slides; `deck/demo/` = the deck's page, its own copy of v0), `preview/` (one-off previews), `tour/` (items for the owner to decide; empty now). No folder loads files from another.
+  - Code comments that say `menu.js` / `menu.css` mean `versions/v0/` (named `ux-menu.*`: `versions/ux/`); `index.html` = `versions/v0/index.html`, `ux.html` = `versions/ux/index.html`.
 - `docs/status/live-progress.md` — side-chat queue, open items only: remove an item when it is done.
 - `crates/clerse-protocol` — records, messages, events, socket/data paths + `preorder` (`records.rs`, `messages.rs`, `events.rs`, `paths.rs`; `lib.rs` re-exports). No I/O.
 - `crates/clerse-daemon` — by core area: `data/store` (SQLite), `control/permissions`, `execution/pool`, `communication/socket`, `drivers/claude/{command,parser,turn}` (driver + stream-json parser), `features/{btw,chat,clear,collections,commands,context,files,mode,plan,subagents,usage,views}`. Bins: `clerse-daemon`, `clerse-fake-claude` (replay CLI for tests/dev).
@@ -13,7 +16,7 @@ Clerse is a canvas for Claude Code (full keyboard control is planned but deferre
 - `crates/vendor/gpui` — gpui 0.2.2 with our patches (list and reasons: its `CLERSE.md`), used through `[patch.crates-io]`.
 - `dev/fixtures/claude/` — sanitized real `claude` stream-json captures (2.1.332–2.1.339; what each is and how it was recorded: its `README.md`). Never hand-edit; re-record (recorder + sanitizer in `crates/clerse-daemon/tests/real/`).
 - `dev/fixtures/tapes/` — recorded daemon socket sessions for `clerse-tape` (its `README.md`). Never hand-edit; re-record.
-- `dev/scripts/` — each header says how to run it. `test/` (free): `e2e.sh`, `ux-check.js` (checks `docs/artifact/ux.html`), `rows.sh` (+ `rows.d/`) and `break.sh` (fake by default; `--real` spends quota). `tools/` (free): `shot.sh`, `measure.sh`, `perf.sh`, `observe.sh`. `real/` (real quota): `e2e.sh`, `checks.py`, `cost.py`; all go through `claude-capped.sh`. `runs/watchdog.sh`: overnight-run watchdog. `lib/`: shared helpers.
+- `dev/scripts/` — each header says how to run it. `test/` (free): `e2e.sh`, `ux-check.js` (checks `docs/artifact/versions/ux/index.html`), `rows.sh` (+ `rows.d/`) and `break.sh` (fake by default; `--real` spends quota). `tools/` (free): `shot.sh`, `measure.sh`, `perf.sh`, `observe.sh`. `real/` (real quota): `e2e.sh`, `checks.py`, `cost.py`; all go through `claude-capped.sh`. `runs/watchdog.sh`: overnight-run watchdog. `lib/`: shared helpers.
 - `dev/packaging/` — Arch package: `PKGBUILD`, desktop entry, install notes, icon.
 
 ## How to work with me

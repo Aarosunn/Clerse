@@ -1026,7 +1026,7 @@ fn canvas_image() -> Scene {
         w.body = Body::Image {
             name: "ref-t3code.png".into(),
             media_type: "image/png".into(),
-            bytes: include_bytes!("../../../../docs/artifact/ref-t3code.png")
+            bytes: include_bytes!("../../../../docs/artifact/preview/ref-t3code.png")
                 .as_slice()
                 .into(),
         };

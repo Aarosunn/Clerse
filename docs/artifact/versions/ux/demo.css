@@ -1,11 +1,7 @@
 /* The presentation flow (demo.js). Demo-scoped overrides and motion rules. */
 
-/* Demo mode: the app alone (the deck owns the screen, so hide the preview's fullscreen button). */
+/* Demo mode: the app alone, without the preview's fullscreen button. */
 .dm-on .pfs { display: none !important; }
-
-/* Deck slide list: 10 demo step buttons fit cleanly in two rows of 5 inside the 198 px sidebar. */
-html.dk-on #deck .dk-sts { flex-wrap: wrap; }
-html.dk-on #deck .dk-st { width: calc((100% - 12px) / 5); }
 
 /* Shared motion rule for card spawn, line draw, fade-back, and image reveal. */
 .dm-on {
@@ -90,16 +86,6 @@ html.dk-on #deck .dk-st { width: calc((100% - 12px) / 5); }
 }
 .dm-on .play .bwin.dm-br.waiting .bw-body {
   border-color: var(--brick);
-}
-
-/* One-line quote of the source reply. */
-.dm-on .play .bwin.dm-br .bw-from {
-  gap: 9px;
-  color: #9A9893;
-  font: 13.5px/1.4 var(--reply-font, var(--ui));
-}
-.dm-on .play .bwin.dm-br .bw-from span {
-  -webkit-line-clamp: 1;
 }
 
 /* Same text sizes as the main chat. */

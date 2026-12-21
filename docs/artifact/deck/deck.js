@@ -1,10 +1,11 @@
-/* Clerse presentation: a slide layer over the preview. Loaded before demo.js so its key handler runs first and owns the keys.
-   Keys: right arrow / space / PageDown / click = advance, left arrow / PageUp = back, d = deck off and on.
+/* Clerse presentation: a slide layer over its own copy of v0. The page is demo/index.html (a copy of versions/v0 plus this file, deck.css and bench-data.js),
+   so slide 5 runs without any version. Loaded before demo.js so its key handler runs first and owns the keys.
+   Keys: right arrow / space / PageDown / click = advance, left arrow / PageUp = back.
    Slide list on the left (s = hide and show, ?side=0 starts hidden): click a slide or a demo step to jump. Up / down = previous / next slide, Home / End = first / last.
-   #slide-N opens slide N. ?deck=0 or #deck-off starts with the deck off (the plain preview).
+   #slide-N opens slide N; the shell is told the current slide and keeps it in its own address.
    Slide 5 is the live demo: the layer turns transparent and each advance plays one DEMO step (demo.js).
    Every benchmark number comes from window.BENCH (bench-data.js); a missing one renders as "pending".
-   window.DECK = { go(n), advance(), back(), toggle(), current, step, on } */
+   window.DECK = { go(n), advance(), back(), current, step, pending } */
 (() => {
   const B = window.BENCH || {};
   const ok = v => typeof v === "number" && isFinite(v);
@@ -516,7 +517,7 @@
       ${FW.map((f, i) => `<div data-i="${i}"><div class="k">${i + 1}</div><div class="t">${f.t}</div></div>`).join("")}</div></div>
     ${FW.map((f, i) => `<div class="fw-sec" data-i="${i}"><div class="fw-k">${i + 1} / ${FW.length} · not built yet</div><div class="dk-h">${f.t}</div>
       <ul class="fw-l">${f.lines.map(l => `<li>${l}</li>`).join("")}</ul>${f.foot ? `<div class="fw-foot">${f.foot}</div>` : ""}</div>`).join("")}
-    <img class="fw-paper" src="harness2-page1.png" alt="First page of the Harness² paper" draggable="false">`;
+    <img class="fw-paper" src="../harness2-page1.png" alt="First page of the Harness² paper" draggable="false">`;
   /* the paper slaps down on the press that opens section 1, holds, fades; then the lines come in. Any other way in shows the lines at once */
   const futureInit = sec => (step, anim) => {
     sec.classList.remove("fw-play"); sec.dataset.lit = step % 2 ? "" : String(step / 2);
@@ -543,7 +544,7 @@
   const SIDE_W = 248;
 
   /* ---- the deck ---- */
-  let deck, stage, num, side, sideOn = /[?&]side=1\b/.test(location.search) || (!/[?&]side=0\b/.test(location.search) && innerWidth >= 900), secs_ = [], on = false, cur = 1, sub = 0, pending = false, seq = 0, q = Promise.resolve();
+  let deck, stage, num, side, sideOn = /[?&]side=1\b/.test(location.search) || (!/[?&]side=0\b/.test(location.search) && innerWidth >= 900), secs_ = [], cur = 1, sub = 0, pending = false, seq = 0, q = Promise.resolve();
   /* after every load handler has run: the preview picks its tab in one of them (demo.js waits the same way) */
   const loaded = new Promise(r => { const f = () => setTimeout(r, 0); if (document.readyState === "complete") f(); else window.addEventListener("load", f); });
   const D = () => window.DEMO, dsteps = () => D().steps.length;
@@ -563,23 +564,24 @@
   const show = (n, s) => {   /* s: a step number, or "last" when arriving from the slide after */
     cur = Math.min(N, Math.max(1, n)); const S = SLIDES[cur - 1], my = ++seq;
     secs_.forEach((el, i) => el.classList.toggle("on", i === cur - 1 && !S.demo)); deck.classList.remove("dk-live"); pending = !!S.demo;
-    if (S.demo) demoGo(s === "last" ? dsteps() + 1 : s > 0 ? s : 1).then(() => { if (my !== seq || !on) return; pending = false; deck.classList.add("dk-live"); label(); });
+    if (S.demo) demoGo(s === "last" ? dsteps() + 1 : s > 0 ? s : 1).then(() => { if (my !== seq) return; pending = false; deck.classList.add("dk-live"); label(); });
     else setStep(s === "last" ? stepsOf(cur) : s || 0, false);
     label(); if (location.hash !== "#slide-" + cur) location.hash = "slide-" + cur;
+    parent.postMessage({ sw: "slide", n: cur }, "*");
   };
   const advance = () => {
-    if (!on || pending) return; const S = SLIDES[cur - 1];
+    if (pending) return; const S = SLIDES[cur - 1];
     if (S.demo) { if (D().busy) return; if (D().current > dsteps()) show(cur + 1, 0); else D().next(); return; }
     if (sub < stepsOf(cur)) setStep(sub + 1, true); else if (cur < N) show(cur + 1, 0);
   };
   const back = () => {
-    if (!on || pending) return; const S = SLIDES[cur - 1];
+    if (pending) return; const S = SLIDES[cur - 1];
     if (S.demo) { if (!D().busy && D().current <= 1) show(cur - 1, "last"); else D().prev(); return; }
     if (sub > 0) setStep(sub - 1, false); else if (cur > 1) show(cur - 1, "last");
   };
   const fromHash = () => { const m = /^#slide-(\d+)$/.exec(location.hash); return m ? Math.min(N, Math.max(1, +m[1])) : 0; };
   const build = () => {
-    deck = document.createElement("div"); deck.id = "deck"; deck.hidden = true;
+    deck = document.createElement("div"); deck.id = "deck";
     deck.innerHTML = `<div class="dk-stage">${SLIDES.map((S, i) => `<div class="dk-s" data-n="${i + 1}" data-step="0">${S.html ? S.html() : ""}</div>`).join("")}</div><div class="dk-num"></div>`;
     document.body.appendChild(deck); stage = deck.firstChild; num = deck.lastChild; secs_ = [...stage.children];
     SLIDES.forEach((S, i) => { if (S.init) S.set = S.init(secs_[i]); });
@@ -593,27 +595,23 @@
     side.addEventListener("click", e => { e.stopPropagation(); const st = e.target.closest(".dk-st"), it = e.target.closest(".dk-it"); if (it) { show(+it.dataset.n, st ? +st.dataset.k : 0); if (innerWidth < 900 && sideOn) toggleSide(); } });   /* on a phone the list closes after a jump */
     loaded.then(() => { const box = side.querySelector(".dk-sts"); if (box && window.DEMO) { box.innerHTML = D().steps.map((t, k) => `<button class="dk-st" data-k="${k + 1}" title="${String(t.title || "").replace(/"/g, "&quot;")}">${k + 1}</button>`).join(""); sync(); } });
     deck.addEventListener("click", advance); window.addEventListener("resize", fit); fit();
-    window.addEventListener("demo:step", () => on && label());
-    window.addEventListener("hashchange", () => { const n = fromHash(); if (on && n && n !== cur) show(n, 0); });
+    window.addEventListener("demo:step", label);
+    window.addEventListener("hashchange", () => { const n = fromHash(); if (n && n !== cur) show(n, 0); });
   };
-  const turnOn = () => { if (!deck) build(); on = true; deck.hidden = false; document.documentElement.classList.add("dk-on"); const n = fromHash() || cur; show(n, n === cur ? sub : 0); if (!SLIDES[cur - 1].demo) demoGo(1); };
-  const turnOff = () => { on = false; seq++; pending = false; deck.hidden = true; document.documentElement.classList.remove("dk-on"); demo(() => D().off()); };
-  const toggle = () => on ? turnOff() : turnOn();
   const inField = t => t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
-  /* window capture, registered before demo.js and the app: while the deck is on, no key reaches either of them */
+  /* window capture, registered before demo.js and the app: no key reaches either of them */
   window.addEventListener("keydown", e => {
     if (!e.isTrusted || e.ctrlKey || e.metaKey || e.altKey || /^F\d+$/.test(e.key)) return;
-    const k = e.key, isD = k === "d" || k === "D";
-    if (!on) return;
+    const k = e.key;
     e.preventDefault(); e.stopImmediatePropagation(); if (e.repeat) return;
-    if (isD) return; else if (k === "s" || k === "S") toggleSide();
+    if (k === "s" || k === "S") toggleSide();
     else if (k === "ArrowUp") { if (cur > 1) show(cur - 1, 0); } else if (k === "ArrowDown") { if (cur < N) show(cur + 1, 0); }
     else if (k === "Home") show(1, 0); else if (k === "End") show(N, 0);
     else if (k === "ArrowRight" || k === " " || k === "PageDown") advance(); else if (k === "ArrowLeft" || k === "PageUp") back();
   }, true);
 
-  window.DECK = { go: n => on && show(n, 0), advance, back, toggle, show: turnOn, hide: turnOff, get current() { return cur; }, get step() { return sub; }, get on() { return on; }, get pending() { return pending; } };
-  const start = () => { if (fromHash()) turnOn(); };   /* the bottom switcher (switcher.js) opens the deck; a #slide-N link opens it directly */
+  window.DECK = { go: n => show(n, 0), advance, back, get current() { return cur; }, get step() { return sub; }, get pending() { return pending; } };
+  const start = () => { build(); document.documentElement.classList.add("dk-on"); show(fromHash() || 1, 0); if (!SLIDES[cur - 1].demo) demoGo(1); };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
 })();

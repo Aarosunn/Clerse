@@ -374,7 +374,7 @@ fn an_image_card_draws_its_picture_from_the_bytes_it_holds() {
 
 #[test]
 fn image_bar_label_formats_dimensions_and_canvas_image_fixture_has_no_diff_badge() {
-    let png = include_bytes!("../../../../docs/artifact/ref-t3code.png");
+    let png = include_bytes!("../../../../docs/artifact/preview/ref-t3code.png");
     let dims = image_dimensions(png).expect("PNG dimensions");
     assert!(dims.0 > 0 && dims.1 > 0);
     assert_eq!(
