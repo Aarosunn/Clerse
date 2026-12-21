@@ -635,6 +635,7 @@
 
     add(first); const hook = C => { if (!all.has(C)) add(C); };
     hooks.push(hook);
+    S.of = C => all.get(C);
     /* a chat gets this size and stands right of the last one */
     S.beside = (C, last) => {
       const A = last.sect; Object.assign(C.box, { w: A.w - 28, h: A.h - 50 }); C.place(); C.tidy(true);
@@ -653,6 +654,128 @@
       win.dispatchEvent(new win.Event("clerse:asks"));
     });
     return S;
+  };
+
+  /* ---------- 6. one chat gives work to another: a row and a line show it, two agents judge the result, you keep it or send it back ---------- */
+  const INTIME = ["+", "+#[tokio::test]", "+async fn a_timely_answer_counts() {", "+    let bridge = Bridge::with_timeout(secs(5));", "+    let id = bridge.ask(\"cargo test\").await;", "+    advance(secs(4)).await;", "+    assert_eq!(bridge.answer(id, Allow), Ok(()));", "+}"];
+  const FIRST = NEWTEST.hunks[0].lines, REMARK = "Also test a timely answer.";
+  /* a round: what the other chat says and edits, the change so far, what the two judges say of it (keep, or not) */
+  const ROUNDS = [
+    { say: "I'll put it in a file of its own, next to the other tests.", edit: NEWTEST, tests: 6, whole: NEWTEST, end: "The test is written, and it passes.",
+      judges: [["claude", true, "It fails without the timeout, as it should."], ["gemini", false, "A timely answer is not tested."]], kept: "The test for a late answer is in." },
+    { say: "I'll add it to the same file.", edit: { kind: "edit", hunks: [{ o: 5, n: 5, lines: [...FIRST.slice(4).map(l => " " + l.slice(1)), ...INTIME] }] }, tests: 7, end: "Both sides of the limit are tested now.",
+      whole: { kind: "new", hunks: [{ o: 0, n: 1, lines: [...FIRST, ...INTIME] }] },
+      judges: [["claude", true, "Both sides of the limit are tested."], ["gemini", true, "My remark is fixed."]], kept: "Both tests are in, and all 7 pass." },
+  ];
+  const helpers = (win, S, A, B) => {   /* A gives the work, B does it: two chats of agents() */
+    const doc = win.document, D = win.__demo, CHS = win.__chats, cam = D.dk("cam"), H = {}, off = new win.AbortController();
+    [A, B].forEach(K => Object.assign(K, K.C.dk("({ dBox, toEnd, setMode, setStatus, scriptWait, ticker, openFloat, editItem, diffCount, countsHtml, bLinks, afterPlace })")));
+    const line = doc.createElementNS("http://www.w3.org/2000/svg", "path"); line.setAttribute("class", "mk-give"); A.bLinks.append(line);
+    let from = null, to = null, card = null;   /* the row and the message the line joins; the open card's own keys */
+
+    const link = () => {
+      const a = A.C.sect, b = B.C.sect, on = from?.isConnected && to?.isConnected && a && b && a !== b && !CHS.closed.includes(A.C) && !CHS.closed.includes(B.C);
+      line.style.display = on ? "" : "none"; if (!on) return;
+      const z = D.dk("zoom"), top = cam.getBoundingClientRect().top;
+      const y = (el, K) => { const m = K.dMsgs.getBoundingClientRect(), r = el.getBoundingClientRect(); return (Math.max(m.top + 12 * z, Math.min(m.bottom - 12 * z, r.top + Math.min(r.height / 2, 14 * z))) - top) / z; };   /* scrolled away: the line waits at the window's edge */
+      const right = b.x >= a.x, xa = right ? a.x + a.w : a.x, xb = right ? b.x : b.x + b.w, mid = (xa + xb) / 2;
+      line.setAttribute("d", `M${xa} ${y(from, A)}H${mid}V${y(to, B)}H${xb}`);
+    };
+    const flow = way => { line.dataset.way = way; link(); };   /* there, back, or none: the line rests */
+    [A, B].forEach(K => { K.afterPlace.push(link); K.dMsgs.addEventListener("scroll", link, { passive: true, signal: off.signal }); });
+
+    /* B gets the task as a message that names its sender; what it had half written stays */
+    const give = (text, R, el) => {   /* el: its last edit, when it has nothing to add */
+      const job = { state: "", el }, draft = B.dInput.value;
+      const mark = () => {
+        const b = [...B.dMsgs.querySelectorAll(":scope > .bubble")].pop(); if (!b || b.dataset.text !== text || b.querySelector(".mk-from")) return;
+        const f = make(doc, "span", "mk-from"); f.textContent = "from " + A.C.titleEl.textContent.trim(); b.prepend(f); to = b; link();
+      };
+      B.turn = async () => {
+        try {
+          mark();
+          if (el) { await B.sayLine("In this mockup I have nothing more to add. The change stays as it is."); job.state = "done"; return; }
+          B.EDITS[LATE] = R.edit;
+          await B.sayLine(R.other || R.say);
+          await B.runOneEdit(LATE); job.el = [...B.dMsgs.querySelectorAll(".tedit")].pop();
+          await B.runCmd({ cmd: "cargo test", secs: 1.1, ok: true, meta: `${R.tests} passed`, out: [`running ${R.tests} tests`, `test result: ok. ${R.tests} passed; 0 failed`] });
+          await B.sayLine(R.end); job.state = "done";
+        } catch (e) { job.state = "stopped"; throw e; }
+      };
+      B.send(text); if (draft) { B.dInput.value = draft; B.dInput.dispatchEvent(new win.Event("input", { bubbles: true })); }
+      mark(); return job;
+    };
+
+    const visit = el => { if (CHS.closed.includes(B.C)) D.dk("reopenChat")(B.C); CHS.select(B.C); S.fit(A.C, B.C); if (el?.isConnected) { el.scrollIntoView({ block: "nearest" }); el.classList.remove("mk-flash"); void el.offsetWidth; el.classList.add("mk-flash"); } link(); };
+    /* the change so far, as a diff beside the chat that made it */
+    const show = (job, whole) => {
+      visit(); const was = job.el._items; job.el._items = [B.editItem(whole, "")]; B.openFloat(job.el, 0); job.el._items = was;
+      setTimeout(() => { if (line.isConnected) S.fit(A.C, B.C); }, 350);
+    };
+
+    /* one round in A: the row, then the card; true: kept */
+    const round = async (task, n) => {
+      const R = { ...ROUNDS[Math.min(n, ROUNDS.length - 1)] }, who = AGENTS[B.id].name, whole = { ...R.whole, path: LATE }, last = n >= ROUNDS.length;
+      if (n && task !== REMARK) R.other = "In this mockup I can add only one thing: a test for a timely answer.";
+      const el = make(doc, "div", "tcmd mk-gave", `<button class="trow" type="button" title="Go to that chat"><span class="ticon"><i class="mk-ag" data-ag="${B.id}"></i></span><span class="tk"></span><span class="ta"></span><span class="tm"></span><span class="tst"><i class="tspin"></i></span></button>`);
+      const [, tk, ta, tm, st] = el.firstChild.children, counts = A.countsHtml(A.diffCount(whole.hunks.flatMap(h => h.lines)));
+      const end = (cls, sign, text) => { st.className = "tst " + cls; st.textContent = sign; if (text) tm.textContent = text; };
+      tk.textContent = (n ? "Back to " : "Gave ") + who; ta.textContent = task; el._label = `${tk.textContent}: ${task}`; el._items = [A.editItem(whole, "")];
+      A.dMsgs.insertBefore(el, A.dBox); A.toEnd(); A.setStatus("waiting for " + who);
+      let mine = null; el.firstChild.addEventListener("click", () => visit(mine));
+      from = el.firstChild; const job = give(task, R, last ? H.job.el : null);
+      mine = to; H.job = job; flow("there");
+      const stop = A.ticker(tm, win.performance.now());
+      try { while (!job.state) await A.scriptWait(80); } catch (e) { flow("none"); throw e; } finally { stop(); }
+      if (job.state === "stopped") { flow("none"); end("off", "\u25a0", "stopped"); el.classList.add("tdone"); await A.sayLine(`${who} was stopped, so nothing changed here.`); return true; }
+      tm.innerHTML = counts; end("off", "\u2026"); flow("back");
+      const said = await judge(el, R, job, whole, counts, who);
+      end(...(said.keep ? ["ok", "\u2713"] : ["off", "\u21a9", "sent back"])); el.classList.add("tdone");
+      if (said.keep) { flow("none"); await A.sayLine("Kept. " + R.kept); return true; }
+      return round(said.text, n + 1);
+    };
+
+    const judge = async (el, R, job, whole, counts, who) => {
+      const box = make(doc, "div", "tperm mk-judge", `<div class="tperm-q"><span></span></div><button type="button" class="mk-file" title="Open the diff"><code>late_answer.rs</code><span>${counts}</span></button>
+        <div class="mk-votes">${R.judges.map(([id]) => `<div class="mk-vote" title="Reads only the change, not the chat"><i class="mk-ag" data-ag="${id}"></i><b>${AGENTS[id].name}</b>${PILL}<span></span></div>`).join("")}</div>
+        <div class="tperm-keys" hidden><button type="button" data-k="y"><kbd>y</kbd>keep</button><button type="button" data-k="r"><kbd>r</kbd>send back</button></div>
+        <div class="tperm-reply" hidden><textarea rows="1" aria-label="What ${who} should change" placeholder="What should ${who} change?"></textarea><div class="tperm-ra"><small>Enter sends it \u00b7 Esc backs out</small><button type="button" data-r="back">Back</button><button type="button" data-r="send" class="go">Send back</button></div></div>`);
+      const q = box.querySelector(".tperm-q span"), keys = box.querySelector(".tperm-keys"), reply = box.querySelector(".tperm-reply"), ta = reply.firstElementChild, votes = [...box.querySelectorAll(".mk-vote")];
+      let said = null;
+      q.textContent = "Two agents read the change"; votes.forEach(v => pill(v.querySelector(".mk-pill"), "live", "reading"));
+      box.querySelector(".mk-file").addEventListener("click", () => show(job, whole));
+      const send = () => { const t = ta.value.trim(); if (t) said = { keep: false, text: t }; else ta.focus(); };
+      const write = on => { keys.hidden = on; reply.hidden = !on; if (on) { ta.focus({ preventScroll: true }); ta.setSelectionRange(ta.value.length, ta.value.length); A.toEnd(); } else ta.blur(); A.setMode(on ? "insert" : "request"); };
+      const press = k => { if (k === "y") said = { keep: true }; else if (k === "r") write(true); else return false; return true; };
+      keys.addEventListener("click", ev => press(ev.target.closest("[data-k]")?.dataset.k));
+      reply.addEventListener("click", ev => { const r = ev.target.closest("[data-r]")?.dataset.r; if (r === "send") send(); else if (r) write(false); });
+      ta.addEventListener("keydown", ev => {
+        ev.stopPropagation();   /* the canvas has keys of its own */
+        if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); send(); } else if (ev.key === "Escape") { ev.preventDefault(); write(false); }
+      });
+      el.append(box); A.toEnd();
+      try {
+        for (const [i, [, keep, why]] of R.judges.entries()) {
+          await A.scriptWait(i ? 700 : 1000);
+          pill(votes[i].querySelector(".mk-pill"), keep ? "done" : "bad", keep ? "keep" : "send back"); votes[i].lastChild.textContent = why; A.toEnd();
+          if (!keep) ta.value = REMARK;
+        }
+        flow("none"); q.textContent = `Keep ${who}'s change?`; keys.hidden = false; A.toEnd();
+        if (!A.dInput.value) A.dInput.blur();
+        A.setMode("request"); A.setStatus("waiting for you"); card = { press, keys };
+        while (!said) await A.scriptWait(60);
+        return said;
+      } finally { card = null; box.remove(); A.setMode("normal"); flow("none"); }
+    };
+
+    win.addEventListener("keydown", ev => {   /* y and r, as on the page's own card */
+      if (!card || card.keys.hidden || ev.ctrlKey || ev.metaKey || ev.altKey || inField(ev.target) || ev.target.isContentEditable || doc.querySelector(".cm-root") || B.dMsgs.querySelector(".tperm")) return;
+      if (card.press(ev.key)) { ev.preventDefault(); ev.stopImmediatePropagation(); }
+    }, { capture: true, signal: off.signal });
+    undo.push(() => { off.abort(); line.remove(); [A, B].forEach(K => { const i = K.afterPlace.indexOf(link); if (i >= 0) K.afterPlace.splice(i, 1); }); });
+    H.start = task => round(task, 0);
+    H.key = k => A.dMsgs.querySelector(`.mk-judge .tperm-keys:not([hidden]) [data-k="${k}"]`);
+    return H;
   };
 
   /* ---------- the scenes ---------- */
@@ -725,6 +848,21 @@
       S.fit(A, G.C, N.C);
       await x.until(() => [G, N].every(K => K.dMsgs.querySelector(".tperm"))); await x.wait(400);
       await x.point(N.dMsgs.querySelector('.tperm [data-k="y"]')); await x.wait(300);   /* the answer is the visitor's */
+    } },
+    "ag-delegate": { title: "Give work to another chat", async play(x) {
+      const { C } = await x.chat({ w: 560, h: 680 }), S = agents(x.win, C), A = S.of(C);
+      /* a Codex chat is there already; it wrote the tests */
+      const B = S.beside(x.D.newChat(), C); B.choose("codex");
+      const demo = B.C.dk("demo"); demo.fast = true;
+      B.turn = () => B.sayLine("Five tests, in tests/timeouts.rs. They all pass.");
+      B.send("Write the tests for the timeout."); await x.until(() => demo.phase === "back"); demo.fast = false;
+      const H = helpers(x.win, S, A, B);
+      x.win.__chats.select(C); x.doc.activeElement.blur(); S.fit(C, B.C); await x.wait(900);
+      A.turn = async () => { await A.sayLine("The Codex chat wrote these tests, so it gets this one too."); await H.start("Test a late answer."); };
+      await x.type(A.dInput, "Let Codex test a late answer."); await x.wait(250);
+      await x.click(C.el.querySelector("#demo-send"), 0);
+      await x.until(() => H.key("r"), 20000); await x.wait(500);
+      await x.point(H.key("r")); await x.wait(300);   /* the answer is the visitor's */
     } },
     "ag-flows": { title: "Run a recipe", async play(x) {
       const K = await x.chat({ w: 1028, h: 360 }), W = workflow(x.win, K);
