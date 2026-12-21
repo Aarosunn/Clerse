@@ -206,7 +206,7 @@ keys y                                            # allow once
 until_ok 10 pending_is 0 || fail "request still pending after y"
 [ -n "$real" ] || [ "$(allows)" = 1 ] || fail "claude did not receive an allow (allows: $(allows))"
 real_idle
-# Real claude: the allowed Write really ran (smoke-real.sh used to check this).
+# Real claude: the allowed Write really ran.
 [ -z "$real" ] || [ "$(tr -d '\n ' <"$work/project/note.txt" 2>/dev/null)" = hello ] ||
   fail "real claude: note.txt was not written by the allowed Write: $(ls "$work/project")"
 sleep 2
@@ -284,7 +284,7 @@ until_ok 5 mode_is "$chat0" ask || fail "fork isolation: the chat did not come b
 none_saved() { q canvas.get '{"project_id":1}' | jq -e '(.sections // []) | length == 0' >/dev/null; }
 none_saved || fail "branch placement: a new branch saved a section before any arrangement; layout: $(q canvas.get '{"project_id":1}')"
 sleep 1
-# Fake: y allows. Real claude: n denies in the real window (smoke-real.sh used to check this): the request
+# Fake: y allows. Real claude: n denies in the real window: the request
 # is answered, the turn ends (done or error, never stuck) and the denied Write wrote nothing.
 answer=y
 [ -z "$real" ] || answer=n

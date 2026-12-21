@@ -10,7 +10,7 @@
 //! asserts on the saved fixture.
 //!
 //! Why Rust and not a script: the ledger's lock, budget check and spend rules exist once
-//! (`run.rs`); a script would be a third copy beside `dev/scripts/smoke-real.sh`'s.
+//! (`run.rs`); a script would be a third copy beside `dev/scripts/lib/realrun.py`'s.
 
 use crate::fixture::{Personal, findings, sanitize};
 use crate::run::RealRun;

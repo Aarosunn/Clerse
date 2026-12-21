@@ -182,7 +182,7 @@ Git history note: commits before B4 of `api_error`, `aside_A`, `aside_deny`, `at
   message gets another init (same new id) and has no memory (NONE). `new_conversation_id` is
   not the new `session_id`.
 - The new session's totals start again from 0, so a process's spend is the sum of each
-  session's last total. The ledger's `process_cost` (and `dev/scripts/smoke-real.sh`) now add the
+  session's last total. The ledger's `process_cost` (and `dev/scripts/lib/realrun.py`) now add the
   total before each `conversation_reset`, so a process that clears is never undercounted.
 - Ledger note: this capture's own row (0.013517) was not short. Its second process,
   `session_resumed`, forked the first session after it exited and re-reported that session's

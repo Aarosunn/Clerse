@@ -83,10 +83,6 @@ rows *args:
 # The recipes below run the real `claude` and spend real quota (ledger: docs/status/cost-ledger.csv,
 # $50 cap, CLAUDE.md "Hard rules"). Never run them unattended or as part of `check`.
 
-# REAL QUOTA: smoke run on the real CLI; refuses to start unless CLERSE_REAL=1 is set
-smoke-real *args:
-    dev/scripts/smoke-real.sh "$@"
-
-# REAL QUOTA: the e2e flow on the real CLI: `just e2e-real <out-dir>`
+# REAL QUOTA: the e2e flow on the real CLI, needs CLERSE_REAL=1: `CLERSE_REAL=1 just e2e-real <out-dir>`
 e2e-real *args:
     dev/scripts/real/e2e.sh "$@"

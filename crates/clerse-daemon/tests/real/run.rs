@@ -171,7 +171,7 @@ pub fn format_row(date: &str, test: &str, model: &str, cost: Usd) -> Result<Stri
 }
 
 /// A field that would need CSV quoting (comma, quote, line break), or an empty one, is refused
-/// rather than escaped: the ledger stays readable by `awk -F,` (`dev/scripts/smoke-real.sh`).
+/// rather than escaped: the ledger stays readable by `awk -F,` and by `dev/scripts/lib/realrun.py`.
 fn plain_field(name: &str, value: &str) -> Result<(), String> {
     if value.is_empty() || value.contains([',', '"', '\n', '\r']) {
         return Err(format!(
@@ -197,8 +197,8 @@ pub struct ProcessCost {
 /// other notices after a `result` are not a turn. A `conversation_reset` (`/clear`) starts a new
 /// session in the same process whose totals start again from 0
 /// (`dev/fixtures/claude/session_clear.ndjson`): the last total before it is banked and added. Lines
-/// that are not JSON (cut off by a kill) are skipped. `dev/scripts/smoke-real.sh` `process_cost`
-/// applies the same rules.
+/// that are not JSON (cut off by a kill) are skipped. `process_cost` in `dev/scripts/lib/realrun.py`
+/// applies the same rules (this one is the reference).
 pub fn process_cost(stdout: &str, cap: Usd) -> ProcessCost {
     // What the sessions this process cleared away spent.
     let mut banked = Usd(0);
@@ -270,7 +270,7 @@ fn run_spend(dir: &Path, cap: Usd) -> Result<RunSpend, String> {
 }
 
 /// Local wall-clock time, ISO 8601 without an offset (`2026-12-08T03:14:15`), as `date +%FT%T`
-/// prints it for `dev/scripts/smoke-real.sh`'s rows. std has no time zones; `libc` is already ours.
+/// prints it and `dev/scripts/lib/realrun.py` writes it. std has no time zones; `libc` is already ours.
 fn local_now() -> String {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -337,7 +337,7 @@ fn wrapper_script(capped: &str, claude: &str, cap: Usd, max_processes: u32, dir:
 }
 
 /// The ledger file, open for reading and appending, exclusively locked until dropped. The lock is
-/// `flock(2)`, the same one `dev/scripts/smoke-real.sh` takes with `flock(1)`.
+/// `flock(2)`, the same one `dev/scripts/lib/realrun.py` takes.
 struct Ledger {
     file: File,
 }

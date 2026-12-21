@@ -81,7 +81,8 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
 - `client.rs`: `run_daemon(&run)` refuses a `global/claude_bin` setting (it would bypass the
   wrapper); `Client::ended` / `aside_ended` wait without panicking (denying every permission
   request), so the run is recorded before any assert.
-  `dev/scripts/smoke-real.sh` follows the same rules.
+  `dev/scripts/lib/realrun.py` follows the same rules for the scripts that spend quota (`dev/scripts/real/`,
+  and `--real` on `test/rows.sh` and `test/break.sh`).
 - Fixtures: `captures.rs` records `dev/fixtures/claude/*.ndjson` (the recorder is `record.rs`: through
   the daemon, or `record::Direct` with the daemon's argv for a flag the daemon cannot pass yet);
   `fixture.rs` sanitizes them against the committed built-in name lists (`builtin-<version>.txt`;

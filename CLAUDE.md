@@ -13,7 +13,7 @@ Clerse is a canvas for Claude Code (full keyboard control is planned but deferre
 - `crates/vendor/gpui` — gpui 0.2.2 with our patches (list and reasons: its `CLERSE.md`), used through `[patch.crates-io]`.
 - `dev/fixtures/claude/` — sanitized real `claude` stream-json captures (2.1.332–2.1.339; what each is and how it was recorded: its `README.md`). Never hand-edit; re-record (recorder + sanitizer in `crates/clerse-daemon/tests/real/`).
 - `dev/fixtures/tapes/` — recorded daemon socket sessions for `clerse-tape` (its `README.md`). Never hand-edit; re-record.
-- `dev/scripts/` — each header says how to run it. Free: `e2e-fake.sh`, `shot.sh`, `measure.sh`, `perf.sh`, `observe.sh`, `ux-check.js` (checks `docs/artifact/ux.html`), `live-rows.sh` (+ `live-rows.d/`) and `live-break.sh` (fake by default; `--real` spends quota). Real quota: `smoke-real.sh`, `live-e2e-real.sh`, `real-run3.py`, `real-cost.py`; all go through `claude-capped.sh`. `run-watchdog.sh`: overnight-run watchdog. `lib/`: shared helpers.
+- `dev/scripts/` — each header says how to run it. `test/` (free): `e2e.sh`, `ux-check.js` (checks `docs/artifact/ux.html`), `rows.sh` (+ `rows.d/`) and `break.sh` (fake by default; `--real` spends quota). `tools/` (free): `shot.sh`, `measure.sh`, `perf.sh`, `observe.sh`. `real/` (real quota): `e2e.sh`, `checks.py`, `cost.py`; all go through `claude-capped.sh`. `runs/watchdog.sh`: overnight-run watchdog. `lib/`: shared helpers.
 - `dev/packaging/` — Arch package: `PKGBUILD`, desktop entry, install notes, icon.
 
 ## How to work with me
@@ -33,7 +33,7 @@ I'm building this to get productive with AI while understanding everything we bu
 - Dev without quota: `CLERSE_CLAUDE_BIN=target/debug/clerse-fake-claude cargo run -p clerse-daemon`
 - Poke the socket: `socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/clerse/clerse.sock` then `{"id":1,"method":"project.list","params":{}}`
 - Env overrides: `CLERSE_SOCKET`, `CLERSE_DATA_DIR`, `CLERSE_CLAUDE_BIN`, `CLERSE_TRANSCRIPTS_DIR`.
-- Shortcuts: the root `justfile` names these (`just` lists them): `just check` (the four checks), `test`, `build`, `run`, `daemon`, `fake`, `e2e`, `shot`, `measure`, `perf`, `observe`, `rows`, `replay`; `smoke-real` and `e2e-real` spend real quota (Hard rules apply).
+- Shortcuts: the root `justfile` names these (`just` lists them): `just check` (the four checks), `test`, `build`, `run`, `daemon`, `fake`, `e2e`, `shot`, `measure`, `perf`, `observe`, `rows`, `replay`; `e2e-real` spends real quota (Hard rules apply).
 
 ## Architecture guardrails (reasoning: SPEC §2, §5)
 - The daemon never depends on a UI crate. The UI reaches the daemon only through the socket protocol — no in-process shortcuts.
@@ -50,8 +50,8 @@ I'm building this to get productive with AI while understanding everything we bu
 - Do not change a decision in SPEC §4 without writing an ADR in `docs/decisions/` and saying so.
 - Real `claude` usage is allowed (owner, 2026-12-07), capped at $50 total. Two test tiers:
   - Free tier, on every commit: unit + proptest on pure state, `clerse-fake-claude` fixture replay, tape-driven UI, `dev/scripts/test/e2e.sh` headless screenshots.
-  - Real tier, opt-in per batch: `#[ignore]` + `CLERSE_REAL=1`, `dev/scripts/smoke-real.sh`. Haiku by default. Each real test logs `total_cost_usd` to a ledger; stop at $50. Real runs also record new fixtures.
-  - Ledger: `docs/status/cost-ledger.csv`. Real tests: the `crates/clerse-daemon/tests/real/` target (`run.rs`: gate, $50 check, reserve row, spend from kept stdout; `client.rs`: `run_daemon`); every real `claude` runs through `dev/scripts/real/claude-capped.sh` (per-process `--max-budget-usd`, process limit). `dev/scripts/smoke-real.sh` follows the same rules.
+  - Real tier, opt-in per batch: `#[ignore]` + `CLERSE_REAL=1`, `dev/scripts/real/`. Haiku by default. Each real test logs `total_cost_usd` to a ledger; stop at $50. Real runs also record new fixtures.
+  - Ledger: `docs/status/cost-ledger.csv`. Real tests: the `crates/clerse-daemon/tests/real/` target (`run.rs`: gate, $50 check, reserve row, spend from kept stdout; `client.rs`: `run_daemon`); every real `claude` runs through `dev/scripts/real/claude-capped.sh` (per-process `--max-budget-usd`, process limit). `dev/scripts/real/` follows the same rules (through `dev/scripts/lib/realrun.py`).
 
 ## When to loop vs. stay hands-on
 - Loop on your own until the check passes for mechanical work: lint/clippy fixes, fixture tests, boilerplate, compile-driven migrations. Show me the final diff, not each attempt.
