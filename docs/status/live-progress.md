@@ -21,4 +21,4 @@ https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G. Only the main chat publishes 
     the `/` list, help text). Ask is already absent. Leave the task Plan card and the progress ring alone: they are not the mode.
     The app side is a later port batch (ADR 0023 lists it). No other artifact-only work is waiting from the 2026-12-21 talks.
 
-The owner said go on 2026-12-21: 9 and 13 are being built in that order, then 15 (10 and 8 are done). 12 is deferred: start it only when the owner asks.
+The owner said go on 2026-12-21: 15 and 16 are being built (the rest of the batch is done). 12 is deferred: start it only when the owner asks.
