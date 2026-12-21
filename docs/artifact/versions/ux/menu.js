@@ -1101,6 +1101,7 @@ echo "pushed"`;
     if (name == null && blank()) return;
     openedArch = S.list === 'archive' && !S.overlay ? name : null;   /* opening does not restore; a send does (noteSend) */
     if (typeof onOpenThread === 'function') onOpenThread(name);
+    if (S.overlay === 'inbox') lastFocus = null;   /* a Waiting entry selected its chat: focus back in the text box you came from would select the old one again */
     close();
   }
   /* Usage: fold or open a provider in place (no redraw, so it animates); i < 0 only moves the highlight */
