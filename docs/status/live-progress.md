@@ -7,6 +7,3 @@ The Clerse Artifact (preview + deck) lives in `docs/artifact/` and at
 https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G. Only the main chat publishes it.
 
 ## Inbox
-
-- Publish `docs/artifact/` to the Clerse Artifact: the demo canvas, the new Tour (`tour/items.js` and four `.webp`) and the
-  feature map (`map/`) are committed but not live. The session of 2026-12-21 had no access to the artifact.
