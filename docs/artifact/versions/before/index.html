@@ -5431,7 +5431,7 @@
 <script>/* run 6: Before/After. Before = the preview as it was when run 6 started (Dsov v6), shown full-window in a frame. */
 (function(){var seg=document.getElementById('ba-seg'),fr=null,bar=null;
 function set(v){seg.querySelectorAll('button').forEach(function(b){b.setAttribute('aria-pressed',String(b.dataset.v===v));});document.body.classList.toggle('v0',v==='v0');
-if(v==='before'){if(!fr){fr=document.createElement('iframe');fr.src='before.html';fr.title='Preview before run 6';fr.style.cssText='position:fixed;inset:0;width:100%;height:100%;border:0;z-index:2147483646;background:#151413';
+if(v==='before'){if(!fr){fr=document.createElement('iframe');fr.src='index.html';fr.title='Preview before run 6';fr.style.cssText='position:fixed;inset:0;width:100%;height:100%;border:0;z-index:2147483646;background:#151413';
 bar=document.createElement('button');bar.type='button';bar.textContent='Before run 6 \u00b7 back to After';bar.style.cssText='position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:2147483647;padding:7px 14px;border-radius:16px;background:#B4473A;color:#F1E3C8;border:0;font:600 13px var(--ui)';bar.onclick=function(){set('after');};document.body.append(fr,bar);}
 fr.style.display='';bar.style.display='';}else if(fr){fr.style.display='none';bar.style.display='none';}}
 seg.addEventListener('click',function(e){var b=e.target.closest('button');if(b)set(b.dataset.v);});window.addEventListener('message',function(e){if(e.data&&e.data.clerseBA)set(e.data.clerseBA);});})();</script>
