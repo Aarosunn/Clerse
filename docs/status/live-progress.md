@@ -9,9 +9,6 @@ https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G. Only the main chat publishes 
 ## Inbox
 
 ## Queued batch (sent to the Clerse chat 2026-12-21; remove an item when it is done)
-6. **Better drop preview and fade animations.** Owner: the preview of where a dragged window or View will drop, and its fade
-   in/out, need better animation. Exact look not given; ask the owner (or show two options) before building. Covers windows,
-   branches and View cards.
 7. **Subagents design, what is left** (the design itself is in `ux` since 2026-12-21): the message box to an agent, once it is
    known how a message reaches a running agent; and the port to the app, a later batch.
 8. **A subagent's window is a chat window** (owner, 2026-12-21; after item 6, same file). It opens right of the chat, and it looks
@@ -24,9 +21,7 @@ https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G. Only the main chat publishes 
    it back. The section's own minimize button goes. Views open only when the user clicks something: a clicked file or diff goes to
    the Views window used last in that section (minimized: it comes back; none: a new one).
 10. **"Edited 3 files" does not list its files** when clicked, while "Read 3 files" does (owner, 2026-12-21, sample chat in `ux`).
-11. **Feature map popup shows the header twice:** hide the picture that was clicked and dim the map while its demo is large. An
-   unfinished edit is uncommitted in `docs/artifact/map/map.{js,html}`.
 12. **Six more planned features as clickable demos**, last, like Terminal and Workflows: Neovim, dev servers, Codex/Gemini, agents
    that help each other, search all chats, story mode.
 
-Items 8 to 12 wait for the owner's go. Item 6: B (outlined box) was picked and is being built.
+The owner said go on 2026-12-21: 8, 10 and 9 are being built in that order, then 12.
