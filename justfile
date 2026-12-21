@@ -74,7 +74,7 @@ perf *args:
 observe *args:
     dev/scripts/observe.sh "$@"
 
-# parity rows through the real window, fake Claude only: `just rows <out-dir> [row-id ...]`
+# behaviour rows (dev/scripts/live-rows.d/rows.txt) through the real window, fake Claude only: `just rows <out-dir> [row-id ...]`
 rows *args:
     @case " $* " in *" --real "*) echo "just rows: fake only; --real spends real Claude quota (run dev/scripts/live-rows.sh yourself)" >&2; exit 1 ;; esac
     dev/scripts/live-rows.sh "$@"

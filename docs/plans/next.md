@@ -1,0 +1,86 @@
+# Next
+
+What is left to build or decide, checked against the code on 2026-12-20. Owner questions are in `docs/status/UNSETTLED.md`
+and are not repeated here. Remove a line when it is done.
+
+## Before the v0.1.0 tag
+Clean-UI pass in the real app (headless screenshots), tag `v0.1.0`, push.
+
+Redo `README.md` and every image in `docs/media/` completely before any major release (owner, 2026-12-20). All six
+images date from 2026-12-04, before the redesign: the screenshot still shows the removed Section and Tidy buttons,
+the Parked and Context columns and Read mode.
+
+Undecided cuts (owner never ruled them; all three are built and work). A cut goes out of code, protocol and
+`PROTOCOL.md` together with one ADR, after a tag.
+- C1, hover radials: the right radial is gone, the left one (`crates/clerse-ui/src/popups/radial.rs`, `fan.rs`) stays.
+  Keep it or cut it?
+- C6, btw history: the list in the btw panel stays. Keep or cut turn-into-branch and pin as note?
+- C7, a btw's `TaskUpdate` tick on the chat's real task list (`crates/clerse-daemon/src/features/plan.rs`, `btw_tick`)?
+  Keep or cut?
+
+Open items:
+- Driver seam: no `Driver` trait exists; `drivers/claude/` is the only driver. Add the trait now, or with the second
+  agent (smaller diff now)? Spec §9 says with the second driver.
+- Do btw panels move with their chat? Unchecked.
+- Idle `claude -p` process lifetime (`global/live_idle_secs`, default 600) and the cache after a fork: unchecked.
+- `/compact` is pass-through. No fixture has a `compact_boundary`; record one first (real run, ledger row).
+- The cache cue ("Next message re-reads the chat") shows after a model or effort pick. Does an effort change really
+  lose the cache? Untested.
+- Owner's UI gripe about moving chat and Views windows: deferred.
+
+## Known gaps in the app
+- A written deny reason is shown live ("denied with a reply", `you: "text"`) but not stored with the tool call, so after
+  a restart it reads "denied" (`crates/clerse-ui/src/derive/items.rs` `rejection_stat`, reasons held in memory in
+  `state/daemon.rs`). Fix: store the reason in `ToolPermission` (protocol change).
+
+## v0.2.0
+Owner decisions of 2026-12-10, in this order. (e), the `clerse` entrypoint label, is done.
+
+**(a) Back up the database before a migration.** Not built. When `PRAGMA user_version` is below
+`MIGRATIONS.len()` (`crates/clerse-daemon/src/data/store.rs`), copy `clerse.db` first with the SQLite online backup (so
+`-wal` content is in it) to `clerse.db.v<old user_version>.bak`, then migrate. Nothing to migrate: no copy. A failed copy
+stops the start with a clear error.
+- Test: a DB made with `MIGRATIONS[..n]` opened by the full daemon leaves a backup with `user_version` n and the same
+  rows; an up-to-date DB makes no backup; an unwritable folder fails the start and leaves the DB at n.
+
+**(b) Refuse a database newer than the daemon.** Not built: `migrate` skips everything when `user_version` is larger
+than `MIGRATIONS.len()`, and the old daemon runs on an unknown schema. Instead refuse to open, exit, and have the app
+say "this data was upgraded by a newer Clerse (schema N, this version knows M); install that version or restore your
+copy". How the message reaches the app (an error on the socket, or the app reading the exit) is part of the design; a
+protocol change if needed.
+- Test: `user_version = MIGRATIONS.len() + 1` fails to open with that error and leaves the file unchanged; a fake-claude
+  end-to-end run with such a DB shows the message in a headless screenshot.
+
+**(c) A repo's own `.claude/settings.json`: owner still chooses.** Under `claude -p` its hooks run with no permission
+card (real test 2026-12-10). `--setting-sources user` stops them. Option 1: ask once per folder, "yes" remembered,
+"no" runs with `--setting-sources user`. Option 2: always pass `--setting-sources user`.
+Check first: does the project's `CLAUDE.md` still reach Claude under `user` alone? Never tested. It loads under
+`project`, `user,project`, `project,local` and the default (real runs 2026-11-30). If it does not, option 2 silently
+drops the project's instructions and needs another way in (e.g. `--append-system-prompt-file`).
+- Test: one real Haiku run per setting (ledger row) with a marker in a scratch repo's `CLAUDE.md` and a marker hook in
+  its `.claude/settings.json`; record which markers appear and keep the captures as fixtures. Then fake-claude driver
+  tests that the chosen flags are on the command line (option 1: the answer is stored per folder and asked once).
+
+**(d) The app does not notice an old daemon after an update.** Not built: no version call; the daemon stops only on
+SIGINT/SIGTERM, so after a package update the old one keeps running (`pkill -x clerse-daemon`). Add a version call (or
+the version in the first response); on a mismatch the app asks the old daemon to stop, or tells the user how, and starts
+the new one. Protocol change: type, test, `PROTOCOL.md`, owner review.
+- Test: a socket test that the call returns `CARGO_PKG_VERSION`; a UI client test with a fake daemon answering an
+  older version: the app shows the mismatch and does not keep working against it.
+
+**(e) Entrypoint label.** Done; the why is in the comment on `ENTRYPOINT` in
+`crates/clerse-daemon/src/drivers/claude/command.rs`, the README and SPEC §10. Open, not blocking: ask on claude-code
+issue #107106 whether a `clerse` label is fine.
+
+**Follow-up (from review).** `delete_transcript_in` in `crates/clerse-daemon/src/features/clear.rs` checks, then
+unlinks by path: a theoretical TOCTOU window if `<root>/<key>` is swapped in between. Replace with `unlinkat` relative to
+an opened dir fd (`O_NOFOLLOW | O_DIRECTORY`) once a safe wrapper (`rustix` or `nix`) is adopted.
+
+## Keyboard (deferred)
+Owner, 2026-12-20: full keyboard control is planned but deferred; features only need to work with the mouse, and a key
+gap is not a bug. When it starts:
+- Close a chat by key (only the button and `u` to reopen exist); a New chat key (see UNSETTLED).
+- Esc stops the turn (today only `ctrl-c` and the stop button do).
+- Focus a View window from the keyboard (`a` and `o` open lists only).
+- The `?` sheet lists only some keys; radials, drags and the rail have none.
+- Review the key remap and the help sheet as a whole.

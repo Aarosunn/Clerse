@@ -62,7 +62,7 @@ Known limits:
 - Linux and macOS only.
 - Claude Code is the only agent driven today.
 
-Ideas for later (more agents, quota scheduling, multiplayer, a recursive harness) are in [`docs/plans/post-v0.md`](docs/plans/post-v0.md). Nothing there is built. The benchmarks behind the design (kept processes, forks and trimming against the prompt cache) are in the presentation deck in [`docs/artifact/`](docs/artifact/).
+Ideas for later (more agents, quota scheduling, multiplayer, a recursive harness) are in [`docs/plans/ideas.md`](docs/plans/ideas.md). Nothing there is decided. The benchmarks behind the design (kept processes, forks and trimming against the prompt cache) are in the presentation deck in [`docs/artifact/`](docs/artifact/).
 
 ## Build and run
 

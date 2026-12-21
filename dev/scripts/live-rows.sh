@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Row-by-row functional pass of the real app against docs/plans/parity.md (the 204 behaviour rows).
+# Row-by-row functional pass of the real app against dev/scripts/live-rows.d/rows.txt (the 204 behaviour rows,
+# one `id<TAB>behaviour` per line).
 #
 #   dev/scripts/live-rows.sh <out-dir> [--real] [row-id ...]
 #
@@ -663,7 +664,7 @@ reason_for() {
     *) echo "no step written in this pass" ;;
   esac
 }
-for id in $(grep -oE '^\| [A-Z][0-9]+ ' "$root/docs/plans/parity.md" | tr -d '| '); do
+for id in $(cut -f1 "$root/dev/scripts/live-rows.d/rows.txt"); do
   case "$done_rows" in
     *" $id "*) ;;
     *) if declare -F "row_$id" >/dev/null; then row "$id" "row_$id"; else na "$id" "$(reason_for "$id")"; fi ;;

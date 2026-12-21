@@ -864,7 +864,7 @@ pub const WAIT_TOP: f32 = 72.;
 pub const WAIT_ROW_H: f32 = 48.;
 pub const WAIT_CODE_LINE: f32 = 20.;
 
-// C0: shared canvas pieces (docs/artifact/index.html; component map: docs/plans/component-map.md)
+// C0: shared canvas pieces (docs/artifact/index.html)
 /// Left popups (`.vlib`, `.cside`, `.tpanel`): fill (`#221E1D`), the dark their joins fade into
 /// (`--pbg: #201F1E`, which is [`POPOUT_BG`]), the drop shadow (`drop-shadow(-10px 12px 18px
 /// rgba(0,0,0,.35))`; .35 * 255 = 89 -> 0x59). The hairline is [`POPOUT_LINE`], or

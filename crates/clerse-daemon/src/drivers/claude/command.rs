@@ -14,7 +14,7 @@ const SCRUBBED_ENV: &[&str] = &[
 /// Also dropped by prefix. `CLERSE_*` keeps the agent (and its Bash) from finding our socket.
 const SCRUBBED_ENV_PREFIXES: &[&str] = &["CLAUDE_CODE_USE_", "CLERSE_"];
 
-/// The label `claude` reports to Anthropic as its entrypoint (v0.2.0 plan item (e)). Without it
+/// The label `claude` reports to Anthropic as its entrypoint. Without it
 /// `claude -p` says `sdk-cli`, which the probe of 2026-12-11 measured using the 5-hour limit about
 /// 2.5x faster than the interactive CLI for the same work. Our own honest name: never `cli`.
 const ENTRYPOINT_ENV: &str = "CLAUDE_CODE_ENTRYPOINT";
@@ -279,7 +279,7 @@ mod tests {
             .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
     }
 
-    /// v0.2.0 (e): every claude process (turn, btw, describe) is labelled `clerse`.
+    /// Every claude process (turn, btw, describe) is labelled `clerse`.
     #[test]
     fn every_claude_process_is_labelled_clerse() {
         let p = Path::new("/");

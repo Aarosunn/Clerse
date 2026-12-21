@@ -30,7 +30,7 @@ Not on the page:
 - Integrated GPU is the default (`CLERSE_GPU=any` undoes it). Keep, after a look on your real display? `crates/clerse-ui/src/app/gpu.rs`
 - Approve ADR 0001 and ADR 0002, and read `docs/spec/PROTOCOL.md` once (it grew without your review)?
 - Subagents preview "not approved": approve? Does an agent open as a tile or a View? `docs/artifact/previews.html:890`
-- May windows float outside sections? Decides whether the bottom bar's Section toggle goes. `docs/plans/parity.md`
+- May windows float outside sections? Decides whether the bottom bar's Section toggle goes.
 - Two permission cards at once: `y` answers only the oldest. Which one should it answer? `crates/clerse-ui/src/state/keys.rs:414`
 - Left fan stays shut in full screen (page opens it): keep? `crates/clerse-ui/src/popups/radial.rs:5`
 - A key for New chat? `ctrl-n` is add-project. `crates/clerse-ui/src/state/keys.rs:340`

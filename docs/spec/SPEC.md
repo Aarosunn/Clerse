@@ -45,7 +45,7 @@ A canvas control plane for Claude Code: a local Rust daemon owns a branchable co
 
 ## 7. How the app works today
 
-A workspace is a daemon project (a folder; the Hub calls it a canvas). A chat is a root chain; a window is a chat or a branch. `docs/plans/parity.md` lists behaviours with their tests.
+A workspace is a daemon project (a folder; the Hub calls it a canvas). A chat is a root chain; a window is a chat or a branch.
 
 **Canvas and sections.** Each workspace has its own canvas; the daemon stores camera and layout (`canvas.get/set`, geometry validated only, ADR 0018). Each chat is a section: the chat window beside tiles of its open branches and one Views window. Sections never overlap; drag the title to move, edges to resize, gutters to change shares, fold to a bar. Zoom 0.2-2 (ctrl-wheel); pan by wheel or middle, space or shift drag. Bottom bar: Focus (dims other chats), zoom; minimap; full screen per chat. Rail: logo and Clerse (Hub), Add (Chat, View), `?`, Waiting, Settings. Crumb: workspace (Hub) / chat title (chat switcher) / branch. The app opens on the Hub.
 

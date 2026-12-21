@@ -1,4 +1,4 @@
-# Batch ROWS-A of dev/scripts/live-rows.sh: the M lane (chat) and the V lane (Views) of docs/plans/parity.md.
+# Batch ROWS-A of dev/scripts/live-rows.sh: the M lane (chat) and the V lane (Views) of dev/scripts/live-rows.d/rows.txt.
 # Sourced by live-rows.sh (bash), never run. It defines row_<ID> functions in the convention of live-rows.sh: row()
 # runs the row_<ID> it finds for a row id, shoots and records it.
 #

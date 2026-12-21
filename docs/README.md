@@ -5,13 +5,9 @@
 - `decisions/` -> ADRs: why each decision or change
 - `status/` -> `UNSETTLED.md` (open questions for the owner), `live-progress.md` (side-chat inbox), `cost-ledger.csv` (real `claude`
   spend; the cap check reads it)
-- `plans/` -> what is next and how to build it:
-  - `v0.1.0-slim.md` -> what is still open before the v0.1.0 tag (cut table, open items)
-  - `v0.2.0.md` -> owner's decisions for the next version
-  - `post-v0.md` -> post-v0 idea bank, nothing decided
-  - `decision-change-test.md` -> test plan, not run: change an early decision, redo only what depended on it
-  - `parity.md` -> every UX-page behaviour as one row with its state in the app (`dev/scripts/live-rows.sh` reads it)
-  - `component-map.md` -> which `clerse-theme` piece draws each UX-page element
+- `plans/` -> what is next:
+  - `next.md` -> what is left: before the v0.1.0 tag, known gaps, v0.2.0, deferred keyboard work
+  - `ideas.md` -> idea bank (nothing decided) and the measurements behind it
   - `autonomous-runs.md` -> rules, runners and lessons for hands-off runs
   - `core-architecture.md`, `roadmap-ideas.md` -> owner's local drafts (untracked)
 - `feature-map.html` -> one-page map of every feature by state (prototype, app, planned); open in a browser

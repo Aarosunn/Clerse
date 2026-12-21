@@ -14,23 +14,34 @@ Then nothing waits for review. Architecture guardrails and Hard rules in `CLAUDE
   (`docs/status/overnight-run-state.md` is the path `dev/scripts/run-watchdog.sh` reads; with no file the watchdog
   does nothing) and ends it with a `status: DONE` line, which stops the watchdog.
 - Checks (below), lanes if any, deliverables for the owner (one-page report, pictures first).
-- A work list of rows, not prose: `docs/plans/parity.md` is the model (one behaviour per row, source, status, proof).
+- A work list of rows, not prose: one behaviour per row with its source, status and proof.
 
 ## Runners and helpers (`.runs/`, git-ignored, machine-local)
 | Helper | Use |
 |---|---|
 | `bin/run-c2 <name> <sonnet\|opus> <prompt> [worktree]` | builder or reviewer on the claude2 account |
-| `bin/run-agy <name> <model> <read\|edit> <prompt> [worktree]` | Gemini builder or reviewer (Gemini models only) |
-| `bin/run-codex <name> <read-only\|workspace-write> <prompt> [worktree]` | chores only; a run never depends on it |
+| `bin/run-agy <name> <model> <read\|edit> <prompt> [worktree]` | Gemini builder or reviewer |
+| `bin/run-codex <name> <read-only\|workspace-write> <prompt> [worktree]` | chores and reading only |
 | `bin/run-retry` | wraps a runner: waits out a usage limit and resumes |
 | `bin/cap-build cargo ...` | compile under an 8 GB cap with a slot limit (add `-j 8` yourself) |
 | `bin/cap-run` | run tests, the app or the daemon under a memory and time cap |
 | `bin/real-claude` | `CLERSE_CLAUDE_BIN` for real tests: claude2 through `dev/scripts/claude-capped.sh` |
-| `run3/gate <n> "<msg>"` | merge gate for lane n: merge main, build, test the crates in the diff, merge to main |
+| `run3/gate <n> "<msg>"` | merge gate for lane n: merge main, build, test the crates in the diff, merge to main (needs `.runs/wt-<n>`, see Lanes) |
 | `run3/launch <name> <cmd...>` | start a job in its own systemd user unit (survives a headless turn) |
 | `dev/scripts/run-watchdog.sh` | watchdog timer (below) |
 
 Runners never read credential files. Builders run in bypass mode with the runners' deny lists.
+
+## Accounts and quota
+Check at the start of a run which accounts still work (the owner said not all of these plans will last).
+- Main session (Claude Max): orchestrates. Its weekly limit matters most, so it runs few builders of its own.
+- claude2 (Claude Pro, second login, `run-c2`): builds and reviews first and may use up its weekly limit. Medium
+  effort; high only on a batch's third attempt.
+- agy (Gemini AI Pro, student plan, `run-agy`): Gemini models only, never its Claude models. The models offered change
+  per sign-in: run `agy models` and `agy usage` before planning.
+- codex (ChatGPT Plus, `run-codex`): small quota; chores and reading only. A run never depends on it.
+- At most 2 builders at once on this machine. Never stop a running builder to save quota: when a limit stops one, wait
+  for the reset and resume (`run-retry`). If an account is out, its next batch goes to another; do not idle a lane.
 
 ## Checks
 - Builder: build plus the tests of the crates it touched. Nothing else.
@@ -49,15 +60,15 @@ From a session where 15 minutes of edits took 3 hours because of test overhead.
 - Every command and every wait inside a test has a timeout. A run far past its expected time is stopped and read.
 - Before a step expected to take over 5 minutes, log the expected time; at twice the estimate, stop and find out why.
 - Say in the batch result what was not checked.
-- Reuse before writing: find the element in `docs/plans/component-map.md`; new shapes go in `clerse-theme` with a
-  gallery entry.
+- Reuse before writing: look in `crates/clerse-ui/theme/src/components/` and the gallery (`clerse --fixture gallery-parts`);
+  new shapes go in `clerse-theme` with a gallery entry.
 - Look before claiming a visual: close-up shot beside the reference, measure geometry. Compare colours against CSS
   values and `tokens.rs`, never preview pixels (Chrome screenshots render the dark backgrounds a few steps off).
 
 ## Lanes
 - Split by file area so lanes do not collide; name the shared files a batch may touch (additive edits only).
-- One worktree and one target dir per lane (`.runs/wt-<n>`, `target-<n>`, seeded with
-  `cp -a --reflink=auto target ...`). Always pass `CARGO_TARGET_DIR`; never `cargo clean` through a symlink.
+- One worktree and one target dir per lane (`git worktree add .runs/wt-<n> -b <branch>`, `target-<n>` seeded with
+  `cp -a --reflink=auto target ...`; none exist between runs). Always pass `CARGO_TARGET_DIR`; never `cargo clean` through a symlink.
 - Sync by merge, not rebase. A protocol change lands on `main` first. Reserve migration and ADR numbers in the plan.
 - One builder per tree. Builders commit in their own lane (no `--amend`, no red commits); only the orchestrator
   commits to `main`.
@@ -96,7 +107,6 @@ update the state file, touch the heartbeat, end the turn. The watchdog calls you
 - The shared Playwright MCP browser is often locked by another session: take preview shots with a script
   (`.runs/bin/preview-*.cjs`) against `python3 -m http.server` in `docs/artifact/`.
 - After each builder ends, read its log and cut redundant checking from the next brief.
-- When an account hits its limit, move its next batch to another account; do not idle a lane.
 - Port from a row list, not from the whole design page: builders get rows.
 - The release profile is fat LTO + 1 codegen unit: a measuring rebuild costs 10-35 min. Optimise lanes measure with
   `CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_INCREMENTAL=true`

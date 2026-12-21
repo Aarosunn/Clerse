@@ -1,5 +1,4 @@
-//! Gallery page 3: the shared canvas pieces (C0; component map:
-//! `docs/plans/component-map.md`). Open with `clerse --fixture gallery-parts`.
+//! Gallery page 3: the shared canvas pieces (C0). Open with `clerse --fixture gallery-parts`.
 
 use super::*;
 use crate::shapes::Side;
