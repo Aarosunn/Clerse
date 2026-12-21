@@ -3,7 +3,7 @@
 
 set positional-arguments
 
-fake_claude := justfile_directory() / "target/debug/clerse-fake-claude"
+fake_claude := justfile_directory() / ".target/debug/clerse-fake-claude"
 
 # list the recipes
 default:
@@ -30,14 +30,14 @@ test *args:
 build *args:
     cargo build "$@"
 
-# release build into target/release (args go to cargo build)
+# release build into .target/release (args go to cargo build)
 release *args:
     cargo build --release "$@"
 
 # build, then start the app (it starts the daemon beside it if none answers)
 run *args:
     cargo build
-    target/debug/clerse "$@"
+    .target/debug/clerse "$@"
 
 # play a recorded daemon session in the app: `just replay <tape> [--speed <f>]`
 replay *args:
@@ -66,7 +66,7 @@ shot *args:
 measure *args:
     dev/scripts/tools/measure.sh "$@"
 
-# performance numbers (builds target/release): `just perf <out.json> [scenario...]`
+# performance numbers (builds .target/release): `just perf <out.json> [scenario...]`
 perf *args:
     dev/scripts/tools/perf.sh "$@"
 

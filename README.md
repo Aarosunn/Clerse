@@ -69,7 +69,7 @@ Ideas for later (more agents, quota scheduling, multiplayer, a recursive harness
 Prerequisites: Rust stable. Linux needs Wayland or X11, Vulkan, and the xkbcommon and fontconfig development libraries (for GPUI). macOS needs the Xcode command line tools.
 
 ```sh
-cargo build && target/debug/clerse
+cargo build && .target/debug/clerse
 ```
 
 The UI starts `clerse-daemon` beside itself if none is running. With `claude` installed and logged in, that is all.
@@ -80,7 +80,7 @@ Without spending any quota, using the replay CLI:
 
 ```sh
 cargo build
-CLERSE_CLAUDE_BIN=$PWD/target/debug/clerse-fake-claude FAKE_CLAUDE_DELAY_MS=20 target/debug/clerse
+CLERSE_CLAUDE_BIN=$PWD/.target/debug/clerse-fake-claude FAKE_CLAUDE_DELAY_MS=20 .target/debug/clerse
 ```
 
 The environment variable only reaches a daemon that the UI starts. If a daemon is already running, stop it (`pkill -x clerse-daemon`) before switching between fake and real.

@@ -806,7 +806,7 @@ cmd_run() {
   out_dir=$(realpath -m "$out_dir")
   mkdir -p "$out_dir"
 
-  local bin_dir=${OBSERVE_BIN_DIR:-${CARGO_TARGET_DIR:-$repo_root/target}/release}
+  local bin_dir=${OBSERVE_BIN_DIR:-${CARGO_TARGET_DIR:-$repo_root/.target}/release}
   local app_bin="$bin_dir/clerse"
   [ -x "$app_bin" ] || die "release binary not found at $app_bin (build with: cargo build --release -p clerse-ui -p clerse-daemon)"
 

@@ -68,7 +68,7 @@ From a session where 15 minutes of edits took 3 hours because of test overhead.
 ## Lanes
 - Split by file area so lanes do not collide; name the shared files a batch may touch (additive edits only).
 - One worktree and one target dir per lane (`git worktree add .runs/wt-<n> -b <branch>`, `target-<n>` seeded with
-  `cp -a --reflink=auto target ...`; none exist between runs). Always pass `CARGO_TARGET_DIR`; never `cargo clean` through a symlink.
+  `cp -a --reflink=auto .target ...`; none exist between runs). Always pass `CARGO_TARGET_DIR`; never `cargo clean` through a symlink.
 - Sync by merge, not rebase. A protocol change lands on `main` first. Reserve migration and ADR numbers in the plan.
 - One builder per tree. Builders commit in their own lane (no `--amend`, no red commits); only the orchestrator
   commits to `main`.

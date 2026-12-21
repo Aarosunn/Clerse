@@ -25,7 +25,7 @@
 #   PERF_NO_BUILD   Set to 1 to skip `cargo build --release` when binaries already exist.
 #   PERF_BUILD      Set to 1 to force `cargo build --release` even if binaries exist.
 #   PERF_CAP_RUN    Path to cap-run wrapper (auto-detected under .runs/bin/cap-run).
-#   CARGO_TARGET_DIR Target directory for release binaries (default: <repo>/target).
+#   CARGO_TARGET_DIR Target directory for release binaries (default: <repo>/.target).
 #
 # Motion is kept ON (CLERSE_NO_MOTION is never set). Every scenario runs in a private headless
 # sway with private CLERSE_SOCKET / CLERSE_DATA_DIR / CLERSE_TRANSCRIPTS_DIR and fake claude only.
@@ -56,7 +56,7 @@ done
 
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 runs=${PERF_RUNS:-3}
-bin_dir=${CARGO_TARGET_DIR:-$root/target}/release
+bin_dir=${CARGO_TARGET_DIR:-$root/.target}/release
 perf_run="$root/dev/scripts/lib/perf-run.sh"
 perf_py="$root/dev/scripts/lib/perf.py"
 

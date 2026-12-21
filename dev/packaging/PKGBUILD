@@ -28,8 +28,8 @@ build() {
 }
 
 package() {
-  install -Dm755 "$_root/target/release/clerse" "$pkgdir/usr/bin/clerse"
-  install -Dm755 "$_root/target/release/clerse-daemon" "$pkgdir/usr/bin/clerse-daemon"
+  install -Dm755 "$_root/.target/release/clerse" "$pkgdir/usr/bin/clerse"
+  install -Dm755 "$_root/.target/release/clerse-daemon" "$pkgdir/usr/bin/clerse-daemon"
   install -Dm644 "$_root/dev/packaging/clerse.desktop" "$pkgdir/usr/share/applications/clerse.desktop"
   install -Dm644 "$_root/dev/packaging/clerse.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/clerse.svg"
 }

@@ -23,11 +23,11 @@ TURN_TIMEOUT_SECS = 120.0
 
 
 def find_binaries(need_app: bool = False) -> tuple[Path, Path | None]:
-    """clerse-daemon (and clerse, when need_app) in $CARGO_TARGET_DIR/debug, else <repo>/target/debug."""
+    """clerse-daemon (and clerse, when need_app) in $CARGO_TARGET_DIR/debug, else <repo>/.target/debug."""
     dirs = []
     if os.environ.get("CARGO_TARGET_DIR"):
         dirs.append(Path(os.environ["CARGO_TARGET_DIR"]) / "debug")
-    dirs.append(REPO_ROOT / "target/debug")
+    dirs.append(REPO_ROOT / ".target/debug")
     for d in dirs:
         if (d / "clerse-daemon").exists() and (not need_app or (d / "clerse").exists()):
             return d / "clerse-daemon", (d / "clerse") if need_app else None

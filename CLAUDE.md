@@ -32,8 +32,8 @@ I'm building this to get productive with AI while understanding everything we bu
 
 ## Commands (repo root)
 - Checks: `cargo nextest run --workspace` + `cargo test --workspace --doc` (same tests as `cargo test --workspace`, faster) · `cargo clippy --workspace --all-targets -- -D warnings` (+ `cargo clippy -p clerse-ui --all-targets --features replay -- -D warnings`) · `cargo fmt --check`
-- Daemon: `cargo run -p clerse-daemon` · UI: `cargo build && target/debug/clerse` (starts the daemon beside it if no socket answers; `cargo run -p clerse-ui` alone doesn't build the daemon)
-- Dev without quota: `CLERSE_CLAUDE_BIN=target/debug/clerse-fake-claude cargo run -p clerse-daemon`
+- Daemon: `cargo run -p clerse-daemon` · UI: `cargo build && .target/debug/clerse` (starts the daemon beside it if no socket answers; `cargo run -p clerse-ui` alone doesn't build the daemon)
+- Dev without quota: `CLERSE_CLAUDE_BIN=.target/debug/clerse-fake-claude cargo run -p clerse-daemon`
 - Poke the socket: `socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/clerse/clerse.sock` then `{"id":1,"method":"project.list","params":{}}`
 - Env overrides: `CLERSE_SOCKET`, `CLERSE_DATA_DIR`, `CLERSE_CLAUDE_BIN`, `CLERSE_TRANSCRIPTS_DIR`.
 - Shortcuts: the root `justfile` names these (`just` lists them): `just check` (the four checks), `test`, `build`, `run`, `daemon`, `fake`, `e2e`, `shot`, `measure`, `perf`, `observe`, `rows`, `replay`; `e2e-real` spends real quota (Hard rules apply).

@@ -20,7 +20,7 @@ directories = "6"
 pulldown-cmark = { version = "0.13", default-features = false }
 jiff = "0.2"
 
-# Dependencies (gpui and friends) without debug info: faster links, smaller target/.
+# Dependencies (gpui and friends) without debug info: faster links, smaller .target/.
 # Our own crates keep full debug info, so stepping through Clerse code is unchanged.
 [profile.dev.package."*"]
 debug = false

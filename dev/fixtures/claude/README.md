@@ -20,7 +20,7 @@ them (`crates/clerse-daemon/src/drivers/claude/tests.rs`, `tests/daemon/`).
   the project were never asked.
 - **Run one**: `CLERSE_REAL=1 cargo test -p clerse-daemon --test real real_capture_subagent --
   --ignored --nocapture`.
-- **Raw stdout** is kept in `target/tmp/fixture-raw/` (build dir, never committed; it holds the
+- **Raw stdout** is kept in `.target/tmp/fixture-raw/` (build dir, never committed; it holds the
   unsanitized text), with the run's project path beside it (`<name>.cwd`), so a fixture can be
   re-sanitized after a rule change without spending again. Run exactly:
   `CLERSE_SANITIZE=1 cargo test -p clerse-daemon --test real sanitize_committed_fixtures --

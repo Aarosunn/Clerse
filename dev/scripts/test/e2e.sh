@@ -39,10 +39,10 @@
 # named in <out>/skipped.txt. The default (E2E_REAL unset) is unchanged.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
-out=$(realpath -m "${1:-$root/target/e2e}")
+out=$(realpath -m "${1:-$root/.target/e2e}")
 scale=${E2E_SCALE:-1}
 # Binaries come from cargo's target dir (a worktree lane sets CARGO_TARGET_DIR); E2E_JOBS lowers -j for it.
-bin_dir=${CARGO_TARGET_DIR:-$root/target}/debug
+bin_dir=${CARGO_TARGET_DIR:-$root/.target}/debug
 jobs=${E2E_JOBS:-8}
 # The binaries under test are always the current code (`cargo test` does not build the app).
 # Compiling is not running: it gets its own scope (outside any run cap the caller put this

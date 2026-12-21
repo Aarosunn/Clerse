@@ -97,7 +97,7 @@ Facts that cost money or time. Run 6 was claude 2.1.332, about $7; its raw data 
   changes, a new file deleted and an overwritten one restored, not Bash.
 - Run 6: a `PreCompact` hook exiting 2 blocks auto compaction silently (no `compact_boundary`, context keeps growing);
   stdout on exit 0 reaches the summary. Forced with the undocumented `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=1`.
-- Run 6: a reflink copy of `target/` is instant on btrfs (`/tmp` is tmpfs and fails); then the 5 own crates rebuild
+- Run 6: a reflink copy of `.target/` is instant on btrfs (`/tmp` is tmpfs and fails); then the 5 own crates rebuild
   (absolute paths in fingerprints). First release build 565 s, first debug 41 s, a 1-line edit 4 s (daemon) or 12 s
   (protocol).
 - Run 6: `claude -p --resume <id> --fork-session` finds a session by id from any cwd, also a git worktree. After a
