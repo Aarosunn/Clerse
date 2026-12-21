@@ -8,7 +8,7 @@ Clerse is a keyboard-driven canvas for Claude Code: a local Rust daemon owns a b
 - `crates/clerse-protocol` — records, messages, events, socket/data paths + `preorder` (`records.rs`, `messages.rs`, `events.rs`, `paths.rs`; `lib.rs` re-exports). No I/O.
 - `crates/clerse-daemon` — by core area: `data/store` (SQLite), `control/permissions`, `execution/pool`, `comm/socket`, `drivers/claude/{command,parser,turn}` (driver + stream-json parser), `features/{btw,chat,clear,collections,commands,context,files,mode,plan,subagents,usage,views}`. Bins: `clerse-daemon`, `clerse-fake-claude` (replay CLI for tests/dev).
 - `crates/clerse-ui` — GPUI client, bin `clerse`. Feature folders: `app` (+ `workbench` core), `canvas`, `chat`, `views`, `btw`, `popups`, `hub` (`model`, `live`, `view`, `picker`), `fixtures`, `state`, `derive`, `markdown`, `viewer`. Pure state/keymap logic separate from rendering so it is unit-testable.
-- `crates/clerse-tape` — record/replay of the daemon socket (dev tool + lib; replay is a fake daemon, so the UI still only talks the protocol).
+- `dev/clerse-tape` — record/replay of the daemon socket (dev tool + lib, a workspace member; replay is a fake daemon, so the UI still only talks the protocol). The app only links it with `--features replay` (`just replay <tape>`).
 - `crates/clerse-ui/theme` — UI tokens, bundled Geist fonts, components, shape painters (gpui). Design rules (accent, type, avoid): `crates/clerse-ui/theme/src/lib.rs` doc.
 - `crates/vendor/gpui` — gpui 0.2.2 with our patches (list and reasons: its `CLERSE.md`), used through `[patch.crates-io]`.
 - `dev/fixtures/claude/` — sanitized real `claude` stream-json captures (2.1.332–2.1.339; what each is and how it was recorded: its `README.md`). Never hand-edit; re-record (recorder + sanitizer in `crates/clerse-daemon/tests/real/`).
@@ -28,12 +28,12 @@ I'm building this to get productive with AI while understanding everything we bu
 - When I ask for review practice, don't reveal your findings until I've given mine.
 
 ## Commands (repo root)
-- Checks: `cargo nextest run --workspace` + `cargo test --workspace --doc` (same tests as `cargo test --workspace`, faster) · `cargo clippy --workspace --all-targets -- -D warnings` · `cargo fmt --check`
+- Checks: `cargo nextest run --workspace` + `cargo test --workspace --doc` (same tests as `cargo test --workspace`, faster) · `cargo clippy --workspace --all-targets -- -D warnings` (+ `cargo clippy -p clerse-ui --all-targets --features replay -- -D warnings`) · `cargo fmt --check`
 - Daemon: `cargo run -p clerse-daemon` · UI: `cargo build && target/debug/clerse` (starts the daemon beside it if no socket answers; `cargo run -p clerse-ui` alone doesn't build the daemon)
 - Dev without quota: `CLERSE_CLAUDE_BIN=target/debug/clerse-fake-claude cargo run -p clerse-daemon`
 - Poke the socket: `socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/clerse/clerse.sock` then `{"id":1,"method":"project.list","params":{}}`
 - Env overrides: `CLERSE_SOCKET`, `CLERSE_DATA_DIR`, `CLERSE_CLAUDE_BIN`, `CLERSE_TRANSCRIPTS_DIR`.
-- Shortcuts: the root `justfile` names these (`just` lists them): `just check` (the four checks), `test`, `build`, `run`, `daemon`, `fake`, `e2e`, `shot`, `measure`, `perf`, `observe`, `rows`; `smoke-real` and `e2e-real` spend real quota (Hard rules apply).
+- Shortcuts: the root `justfile` names these (`just` lists them): `just check` (the four checks), `test`, `build`, `run`, `daemon`, `fake`, `e2e`, `shot`, `measure`, `perf`, `observe`, `rows`, `replay`; `smoke-real` and `e2e-real` spend real quota (Hard rules apply).
 
 ## Architecture guardrails (reasoning: SPEC §2, §5)
 - The daemon never depends on a UI crate. The UI reaches the daemon only through the socket protocol — no in-process shortcuts.

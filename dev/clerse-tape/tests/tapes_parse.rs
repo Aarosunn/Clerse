@@ -8,7 +8,7 @@ use std::path::Path;
 
 #[test]
 fn recorded_tapes_parse_as_protocol_messages() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dev/fixtures/tapes");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/tapes");
     let mut tapes = 0;
     for file in std::fs::read_dir(&dir).unwrap() {
         let path = file.unwrap().path();

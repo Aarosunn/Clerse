@@ -1,8 +1,10 @@
 //! Clerse GPUI client: argument parsing and app bootstrap. The window is a
 //! `clerse_ui::app::Workbench`: live against the daemon socket by default, or a fixture
-//! scene (`--fixture <name>`), or a recorded daemon session (`--replay <tape>`, served on a
-//! private socket). Everything else lives in the library: model (`state`), scene (`derive`,
-//! `canvas::layout`, `app::route`), views.
+//! scene (`--fixture <name>`), or, in a build with `--features replay`, a recorded daemon
+//! session (`--replay <tape>`, served on a private socket). The default build does not
+//! contain the replay code: `--replay` there prints how to build it and exits. Everything
+//! else lives in the library: model (`state`), scene (`derive`, `canvas::layout`,
+//! `app::route`), views.
 
 use gpui::{
     App, AppContext, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size,
@@ -10,7 +12,8 @@ use gpui::{
 
 /// `--replay <tape>`: serve a recorded daemon session on a private socket and point this
 /// process at it. The UI still talks NDJSON over a socket; only the peer is a tape.
-/// `--speed <f>` plays it faster (default 1.0).
+/// `--speed <f>` plays it faster (default 1.0). Only built with `--features replay`.
+#[cfg(feature = "replay")]
 fn start_replay(tape: &str, speed: f32) -> std::io::Result<()> {
     let tape = clerse_tape::Tape::load(std::path::Path::new(tape))?;
     let socket = std::env::temp_dir().join(format!("clerse-replay-{}.sock", std::process::id()));
@@ -128,6 +131,12 @@ fn main() {
             std::process::exit(2);
         }))
     });
+    #[cfg(not(feature = "replay"))]
+    if args.iter().any(|a| a == "--replay") {
+        eprintln!("clerse: --replay is not in this build; rebuild with `--features replay`");
+        std::process::exit(2);
+    }
+    #[cfg(feature = "replay")]
     if let Some(i) = args.iter().position(|a| a == "--replay") {
         let tape = args.get(i + 1).cloned().unwrap_or_default();
         let speed = match args.iter().position(|a| a == "--speed") {

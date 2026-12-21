@@ -14,10 +14,15 @@ autotests = false
 name = "clerse"
 path = "src/main.rs"
 
+[features]
+# Dev only: `--replay <tape>` serves a recorded daemon session (clerse-tape) instead of a live daemon.
+# Off by default so the shipped app carries no replay code. `just replay <tape>` turns it on.
+replay = ["dep:clerse-tape"]
+
 [dependencies]
 clerse-protocol.workspace = true
-clerse-tape.workspace = true
 clerse-theme.workspace = true
+clerse-tape = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 directories.workspace = true

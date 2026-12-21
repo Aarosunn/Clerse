@@ -109,7 +109,7 @@ paru -U dev/packaging/clerse-0.1.0-1-x86_64.pkg.tar.zst    # install or update
 | `crates/clerse-daemon` | SQLite store, permission bridge, session pool, socket server, `claude` driver and stream-json parser, features (btw, chat, plan, context, views, …). Also `clerse-fake-claude`. |
 | `crates/clerse-ui` | GPUI client (binary `clerse`), one folder per feature (canvas, chat, btw, views, hub, …). Pure state logic is kept apart from rendering so it can be unit tested. |
 | `crates/clerse-ui/theme` | Design tokens, bundled Geist fonts, components, shape painters. |
-| `crates/clerse-tape` | Record and replay of the daemon socket, for development. |
+| `dev/clerse-tape` | Record and replay of the daemon socket, for development. The app links it only with `--features replay` (`just replay <tape>`). |
 | `crates/vendor/gpui` | gpui 0.2.2 with a few patches (listed in `crates/vendor/gpui/CLERSE.md`). |
 | `docs/artifact/` | The clickable HTML prototype (every screen, the deck, the benchmark data). The design source the app is ported from. |
 | `dev/fixtures/` | `claude/`: sanitised recordings of the real `claude` CLI, used by tests. `tapes/`: recorded daemon socket sessions that `clerse-tape` replays. |

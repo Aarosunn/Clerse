@@ -11,10 +11,11 @@ default:
 
 # ---- Checks ----
 
-# the four checks: fmt, clippy (-D warnings), all tests, doc tests
+# the four checks: fmt, clippy (-D warnings, also with the replay feature), all tests, doc tests
 check:
     cargo fmt --check
     cargo clippy --workspace --all-targets -- -D warnings
+    cargo clippy -p clerse-ui --all-targets --features replay -- -D warnings
     cargo nextest run --workspace
     cargo test --workspace --doc
 
@@ -37,6 +38,10 @@ release *args:
 run *args:
     cargo build
     target/debug/clerse "$@"
+
+# play a recorded daemon session in the app: `just replay <tape> [--speed <f>]`
+replay *args:
+    cargo run -p clerse-ui --bin clerse --features replay -- --replay "$@"
 
 # the daemon alone, driving the real `claude` on your own login
 daemon *args:
