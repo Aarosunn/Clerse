@@ -2298,47 +2298,26 @@
   const C = { id: ++chatId, el: win }, mine = [];   /* mine: what to undo when the chat closes */
   let sideRoot = null;   /* the btw panel moves out to the canvas, so $ looks there too */
   const $ = id => win.querySelector("#" + id) || (sideRoot && sideRoot.querySelector("#" + id));
-  const head = $("win-head"), dMsgs = $("demo-msgs"), dInput = $("demo-input"), dMode = $("demo-mode"), dMeta = $("demo-meta");
+  const head = $("win-head"), dMsgs = $("demo-msgs"), dInput = $("demo-input"), dMeta = $("demo-meta");
   const say = text => { if (C === cur) sayG(text); };   /* the status line speaks for the selected chat only */
   const docOn = (t, f, c) => { const g = ev => { if (t !== "keydown" || C === cur) f(ev); }; document.addEventListener(t, g, c); const off = () => document.removeEventListener(t, g, c); mine.push(off); return off; };   /* keys act on the selected chat */
   const winOn = (t, f) => { window.addEventListener(t, f); mine.push(() => window.removeEventListener(t, f)); };
   const focusMine = el => { if (C === cur) el.focus(); };   /* async focus must not pull the selection to a background chat */
-  const every = (f, ms) => { const id = setInterval(f, ms); mine.push(() => clearInterval(id)); };
-  const hookNx = f => { nxHooks.push(f); mine.push(() => { const i = nxHooks.indexOf(f); if (i >= 0) nxHooks.splice(i, 1); }); };
+  const every = (f, ms) => { const id = setInterval(f, ms), off = () => clearInterval(id); mine.push(off); return off; };
+  const hookNx = f => { nxHooks.push(f); const off = () => { const i = nxHooks.indexOf(f); if (i >= 0) nxHooks.splice(i, 1); }; mine.push(off); return off; };
+  const chatOn = docOn, chatEvery = every, chatHookNx = hookNx;   /* a pane wraps these three under the same names (mkPane) */
   const adopt = el => { el.dataset.ch = C.id; el.classList.toggle("dim", C !== cur); return el; };   /* owned by this chat: pressing it selects the chat; dim while another is selected */
   // Permission mode (preview only; the app hardcodes manual and bypass needs an ADR). Click cycles auto -> plan -> bypass.
   const PMODES = { auto: "auto: safe actions are approved, risky ones ask", plan: "plan: read-only, Claude proposes before changing anything", bypass: "bypass: no permission prompts at all" };
-  let permMode = "auto";
-  const pBtn = $("perm-mode");
-  const setPerm = m => { permMode = m; pBtn.dataset.m = m; pBtn.textContent = m; pBtn.title = PMODES[m] + " \u00b7 click to change"; pBtn.setAttribute("aria-label", "Permission mode: " + PMODES[m]); pBtn.classList.remove("swap"); void pBtn.offsetWidth; pBtn.classList.add("swap"); };
-  pBtn.addEventListener("click", ev => { ev.stopPropagation(); const ks = Object.keys(PMODES); setPerm(ks[(ks.indexOf(permMode) + 1) % ks.length]); say(PMODES[permMode]); });
-  setPerm("auto");
   // The header status: the word picks the pill's look; "just now" then ages on its own (5 min ago, 3 h ago, yesterday, a date).
   const PILL = { thinking: "live", reading: "live", editing: "live", writing: "live", running: "live", "waiting for you": "ask", failed: "fail", stopped: "stop" };
-  let doneAt = 0;
-  const setStatus = (t, at) => {
-    doneAt = t === "just now" ? (at || Date.now()) : 0;
-    if (doneAt) t = ageText(doneAt);
-    if (dMeta.textContent === t) return;
-    dMeta.textContent = t; dMeta.dataset.s = t ? PILL[t] || "idle" : "";
-    win.classList.toggle("waiting", PILL[t] === "ask"); window.dispatchEvent(new Event("clerse:asks"));   // the whole window asks for attention while it waits
-    dMeta.classList.remove("swap"); void dMeta.offsetWidth; dMeta.classList.add("swap");
-  };
   const ageText = at => {
     const m = (Date.now() - at) / 60000, d = new Date(at), y = new Date(); y.setDate(y.getDate() - 1);
     if (m < 1) return "just now"; if (m < 60) return `${Math.floor(m)} min ago`; if (m < 24 * 60 && d.getDate() === new Date().getDate()) return `${Math.floor(m / 60)} h ago`;
     if (d.toDateString() === y.toDateString()) return "yesterday";
     return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
   };
-  every(() => { if (doneAt) { const t = ageText(doneAt); if (t !== dMeta.textContent) { dMeta.textContent = t; dMeta.classList.remove("swap"); void dMeta.offsetWidth; dMeta.classList.add("swap"); } } }, 15000);
-  // normal | insert | request (add-project shows insert too): one letter, full word on hover.
-  const setMode = m => { dMode.dataset.mode = m; dMode.title = m; dMode.textContent = m[0].toUpperCase(); };
-  const dBox = document.createElement("div");
-  dBox.className = "markbox"; dBox.style.width = dBox.style.height = "30px"; dBox.style.flex = "none"; dBox.setAttribute("role", "img"); dBox.setAttribute("aria-label", "Clerse mark");
-  dBox.innerHTML = `<div>${layer("", `<path fill="#B4473A" d="${BODY_D}"/>`)}</div>` + `<div class="weye">${layer("", `<path fill="#F1E3C8" d="${PANE_D}"/>`)}</div>`;
-  const dm = { body: dBox.querySelector("path"), eye: dBox.querySelector(".weye"), eyePath: dBox.querySelector(".weye path"), size: 30 };
-  const dHello = document.createElement("p"); dHello.className = "chello"; dHello.textContent = "What are we working on?";
-  const dTitle = $("demo-title"), comp = win.querySelector(".ccomposer");
+  const dTitle = $("demo-title");
   // The finished logo, still.
   const paintLogo = m => {
     m.body.setAttribute("d", BODY_D); lgTurn(m.body, 0); m.body.setAttribute("opacity", 1); m.body.setAttribute("transform", "");
@@ -2427,219 +2406,12 @@
     place(); play.classList.toggle("exp-on", !!play.querySelector(".cwin.maxed"));   /* Views hide while a chat is expanded */
   });
   winOn("resize", place);
-  // -- the composer --
-  const MODELS = ["Fable 5.2", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5"];
-  const popPlus = $("pop-plus"), popModel = $("pop-model"), bPlus = $("demo-plus"), bModel = $("demo-model"), modelName = $("demo-model-name");
-  const closePops = () => { hidePop(popPlus); hidePop(popModel); bPlus.setAttribute("aria-expanded", "false"); bModel.setAttribute("aria-expanded", "false"); };
-  const togglePop = (pop, btn) => { const open = isShut(pop); closePops(); if (open) showPop(pop); btn.setAttribute("aria-expanded", String(open)); };
-  const EFFORTS = ["Low", "Medium", "High", "Extra high", "Max"];
-  const effortName = $("demo-effort");
-  // One box, two columns side by side like yazi: models then Effort on the left, the levels always on the right
-  // (dim until you are on Effort or in them). Built once per open; hover and keys only move classes, so the box
-  // never changes size and nothing slides under the mouse. col 0 rows: models, then Effort (EFFORT_ROW); col 1: levels.
-  const pick = { col: 0, row: 0, sub: 0 };
-  const CHECK = `<svg class="chk" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.6l3.2 3.1L13 4.6"/></svg>`;
-  const MORE = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5l4.5 4.5L6 12.5"/></svg>`;
-  const EFFORT_ROW = MODELS.length;
-  const fillModels = () => {
-    popModel.innerHTML = `<div class="mcol">${MODELS.map((n, i) => `<div class="mrow" data-row="${i}" role="menuitemradio" aria-checked="${n === modelName.textContent}">${n}${n === modelName.textContent ? CHECK : ""}</div>`).join("")}`
-      + `<hr><div class="mrow" data-row="${EFFORT_ROW}" role="menuitem">Effort<span class="val"><span class="effv"></span>${MORE}</span></div></div>`
-      + `<div class="mcol mlev">${EFFORTS.map((e, i) => `<div class="mrow" data-sub="${i}" role="menuitemradio">${e}<span class="chkslot"></span></div>`).join("")}</div>`;
-    paintPick();
-  };
-  const paintPick = () => {
-    const inEff = pick.col === 1 || pick.row === EFFORT_ROW;
-    popModel.querySelectorAll("[data-row]").forEach(r => { const i = +r.dataset.row; r.classList.toggle("on", pick.col === 0 && pick.row === i); r.classList.toggle("open", i === EFFORT_ROW && pick.col === 1); });
-    popModel.querySelectorAll("[data-sub]").forEach(r => { const i = +r.dataset.sub; r.classList.toggle("on", pick.col === 1 && pick.sub === i); r.querySelector(".chkslot").innerHTML = EFFORTS[i] === effortName.textContent ? CHECK : ""; });
-    popModel.querySelector(".mlev").classList.toggle("act", inEff);
-    popModel.querySelector(".effv").textContent = effortName.textContent;
-  };
-  const setPick = (col, row, sub) => { if (col === pick.col && row === pick.row && sub === pick.sub) return; Object.assign(pick, { col, row, sub }); paintPick(); };
-  const openModels = () => {
-    Object.assign(pick, { col: 0, row: Math.max(0, MODELS.indexOf(modelName.textContent)), sub: Math.max(0, EFFORTS.indexOf(effortName.textContent)) });
-    fillModels(); togglePop(popModel, bModel);
-    // Left edge under the model name's left edge (it opens to the right of where the name starts).
-    const par = popModel.offsetParent.getBoundingClientRect(), b = bModel.getBoundingClientRect();
-    popModel.style.right = "auto"; popModel.style.left = (b.left - par.left) / zoom + "px";
-  };
-  const cacheCue = (old, now) => { if (old !== now && !win.classList.contains("empty")) $("demo-cue").hidden = false; };   /* a different model/effort on a chat with history: the next turn re-reads it all */
-  const chooseModel = i => { cacheCue(modelName.textContent, MODELS[i]); modelName.textContent = MODELS[i]; closePops(); say(`model for this chat: ${MODELS[i]}, ${effortName.textContent} effort`); };
-  const chooseEffort = i => { cacheCue(effortName.textContent, EFFORTS[i]); effortName.textContent = EFFORTS[i]; closePops(); say(`effort for this chat: ${EFFORTS[i]}`); };
-  bPlus.addEventListener("click", () => togglePop(popPlus, bPlus));
-  bModel.addEventListener("click", openModels);
-  popModel.addEventListener("pointerover", ev => {
-    const r = ev.target.closest("[data-row]"), l = ev.target.closest("[data-sub]");
-    if (r) setPick(0, +r.dataset.row, pick.sub); else if (l) setPick(1, EFFORT_ROW, +l.dataset.sub);
-  });
-  popModel.addEventListener("click", ev => {
-    const r = ev.target.closest("[data-row]"), l = ev.target.closest("[data-sub]");
-    if (l) chooseEffort(+l.dataset.sub); else if (r && +r.dataset.row < EFFORT_ROW) chooseModel(+r.dataset.row); else if (r) setPick(1, EFFORT_ROW, pick.sub);
-  });
-  // Keys, yazi-style: up/down (k/j) move, right (l) goes into the levels from Effort, left (h) comes back,
-  // Enter picks, Esc steps back a column, then closes. ctrl+m opens and closes the picker.
-  docOn("keydown", ev => {
-    if (ev.ctrlKey && ev.key.toLowerCase() === "m" && play.contains(document.activeElement) || ev.ctrlKey && ev.key.toLowerCase() === "m" && !popModel.hidden) { ev.preventDefault(); if (isShut(popModel)) openModels(); else closePops(); return; }
-    if (isShut(popModel) || ev.ctrlKey || ev.metaKey) return;
-    const k = ev.key, n = EFFORT_ROW + 1, m = EFFORTS.length, go = { ArrowDown: 1, j: 1, ArrowUp: -1, k: -1 }[k];
-    if (go) { if (pick.col === 0) setPick(0, (pick.row + go + n) % n, pick.sub); else setPick(1, EFFORT_ROW, (pick.sub + go + m) % m); }
-    else if ((k === "ArrowRight" || k === "l") && pick.col === 0 && pick.row === EFFORT_ROW) setPick(1, EFFORT_ROW, pick.sub);
-    else if ((k === "ArrowLeft" || k === "h") && pick.col === 1) setPick(0, EFFORT_ROW, pick.sub);
-    else if (k === "Enter") { if (pick.col === 1) chooseEffort(pick.sub); else if (pick.row < EFFORT_ROW) chooseModel(pick.row); else setPick(1, EFFORT_ROW, pick.sub); }
-    else if (k === "Escape") { if (pick.col === 1) setPick(0, EFFORT_ROW, pick.sub); else closePops(); }
-    else return;
-    ev.preventDefault(); ev.stopPropagation();
-  }, true);
-  docOn("pointerdown", ev => { if (!ev.target.closest(".cpop, #demo-plus, #demo-model")) closePops(); });
-  // Your messages: hovering one shows retry, edit and copy under it, as in Claude. Copy copies the
-  // text. Edit opens it in place (Enter saves, Esc cancels). Retry (or a saved edit) on the latest message
-  // starts a new attempt and keeps the old one (see attNew); for an older one, the app would branch from it.
   const ICON = {
     retry: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>',
     edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
     copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
     done: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>',
   };
-  const mact = document.createElement("div"); mact.className = "mact";
-  mact.innerHTML = `<button type="button" data-a="retry" title="Retry" aria-label="Retry">${ICON.retry}</button><button type="button" data-a="edit" title="Edit" aria-label="Edit">${ICON.edit}</button><button type="button" data-a="copy" title="Copy" aria-label="Copy">${ICON.copy}</button>`;
-  dMsgs.appendChild(mact);
-  let maFor = null, maHide = 0;
-  const showMa = b => {
-    clearTimeout(maHide); if (b === maFor || b.classList.contains("editing") || b.classList.contains("vclone")) return; maFor = b;   /* vclone: a docked branch's message shown in place has no retry or edit */
-    mact.querySelector('[data-a="copy"]').innerHTML = ICON.copy;
-    mact.style.top = b.offsetTop + b.offsetHeight + 2 + "px"; mact.style.left = b.offsetLeft + b.offsetWidth - 82 + "px"; mact.classList.add("show");
-  };
-  const hideMa = () => { clearTimeout(maHide); maHide = setTimeout(() => { mact.classList.remove("show"); maFor = null; }, 260); };
-  dMsgs.addEventListener("pointerover", ev => { if (ev.target.closest(".mact")) { clearTimeout(maHide); return; } const b = ev.target.closest(".bubble"); b ? showMa(b) : hideMa(); });
-  dMsgs.addEventListener("pointerleave", hideMa);
-  const isLastAsk = b => ![...dMsgs.querySelectorAll(".bubble:not(.vclone)")].some(o => b.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_FOLLOWING);
-  /* Retry and edit-and-resend keep both attempts (owner 2026-12-02): what came after your message is set aside as attempt n and the new one runs.
-     A small "< n/N >" under the message flips between them (older ones are not shown inline). An attempt that ran tools says "ran tools":
-     flipping shows another answer, it never undoes what those tools did. ponytail: a set-aside attempt is kept as detached DOM nodes; the app keeps it as a sibling node in the DAG. */
-  const attEnd = b => b.nextElementSibling && b.nextElementSibling.classList.contains("batt") ? b.nextElementSibling : b;
-  const attTail = b => { const out = []; for (let n = attEnd(b).nextSibling; n && n !== dBox; n = n.nextSibling) out.push(n); return out; };
-  const attTake = b => { const out = attTail(b); out.forEach(n => n.remove()); return out; };
-  const attTools = ns => ns.some(n => n.nodeType === 1 && (n.matches(".trow, .tgroup") || !!n.querySelector(".trow")));
-  const attText = (b, t) => { const f = b.querySelector(".bfiles"); b.replaceChildren(...(f ? [f] : []), document.createTextNode(t)); b.dataset.text = t; };
-  const ATT_TOOLS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></svg>';
-  /* Batch 2: ONE switcher for retry, edit AND branch, left of your message. An entry of b._att is an attempt ({ text, nodes, tools }) or a docked branch
-     ({ br, baseE, text }: the branch and the attempt it forks from). A docked branch shown in place = its attempt up to the forked message, then copies of
-     the branch's messages (E.shown); what the attempt had after that point waits in baseE.rest. Open tiles are not on the switcher: folding a branch docks it. */
-  const attTop = n => { while (n.parentNode && n.parentNode !== dMsgs) n = n.parentNode; return n; };
-  const brLabel = o => o.el.querySelector(":scope > .bw-head > .ctab").dataset.name || o.name();
-  const attLeave = b => { const A = b._att, E = A && A[b._ai]; if (!E || !E.br) return; (E.shown || []).forEach(n => n.remove()); E.shown = null; const T = E.baseE; (T.rest || []).forEach(n => dMsgs.insertBefore(n, dBox)); T.rest = null; b._ai = A.indexOf(T); if (E.alt) attText(b, T.text); };
-  const attEnter = (b, E) => { const T = E.baseE, chain = []; for (let o = E.br; o; o = o.parent) chain.unshift(o);
-    /* 2026-12-16: a branch is another version of one of YOUR messages. Flipping to it swaps the message's own text for the branch's first message and everything below for the rest of the branch (no note line).
-       Only a branch that still forks a reply further down keeps the old way: the chat stays up to that reply and the branch follows. */
-    const p = chain[0].from, old = p && p !== b && p.isConnected && dMsgs.contains(p) && !!(b.compareDocumentPosition(attTop(p)) & 4), after = old ? attTop(p) : attEnd(b);
-    const first = old ? null : chain[0].msgs.querySelector(":scope > .bb"); E.alt = !!first; if (first) attText(b, first.textContent); T.rest = []; for (let n = after.nextSibling; n && n !== dBox; n = n.nextSibling) T.rest.push(n); T.rest.forEach(n => n.remove());
-    E.shown = []; chain.forEach((o, k) => { const stop = chain[k + 1] ? chain[k + 1].from : null; let done = false;
-      [...o.msgs.children].forEach(n => { if (done || n === first || (n === o.msgs.lastElementChild && !n.matches(".bb, .bp"))) return; let c;
-        if (n.matches(".bb")) { c = document.createElement("div"); c.className = "bubble vclone"; c.textContent = n.textContent; } else if (n.matches(".bp")) { c = document.createElement("p"); c.className = "prose vclone"; c.innerHTML = n.innerHTML; } else { c = n.cloneNode(true); c.classList.add("vclone"); }
-        E.shown.push(c); if (n === stop) done = true; }); });
-    E.shown.forEach(n => dMsgs.insertBefore(n, dBox)); b._ai = b._att.indexOf(E); };
-  const attPos = b => { const s = attEnd(b); if (s === b) return; s.style.top = b.offsetTop + Math.round((Math.min(b.offsetHeight, 44) - 26) / 2) + "px"; s.style.left = Math.max(0, b.offsetLeft - s.offsetWidth - 6) + "px"; };
-  new ResizeObserver(() => dMsgs.querySelectorAll(":scope > .bubble").forEach(b => { if (b._att) attPos(b); })).observe(dMsgs);
-  const attDraw = b => {
-    let s = attEnd(b); if (s === b) { s = document.createElement("div"); s.className = "batt"; b.after(s); }
-    const A = b._att, i = b._ai, E = A[i], tools = E.br ? false : E.nodes ? E.tools : attTools(attTail(b));
-    queueMicrotask(() => attPos(b));
-    s.innerHTML = (E.br ? `<button type="button" class="ba-br" title="A branch, folded onto this message. Click (or drag the counter out) to open it as its own chat tile">${BR_ICON}<i></i></button>` : "") + (tools ? `<span class="ba-tools" title="This attempt ran tools. Switching to another attempt shows its answer; it does not undo what these tools did.">${ATT_TOOLS}ran tools</span>` : "")
-      + `<button type="button" class="ba-p" aria-label="Previous attempt" title="Previous attempt"${i ? "" : " disabled"}>&lsaquo;</button><span class="ba-n" aria-live="polite">${i + 1}/${A.length}</span><button type="button" class="ba-x" aria-label="Next attempt" title="Next attempt"${i < A.length - 1 ? "" : " disabled"}>&rsaquo;</button>`;
-    if (E.br) s.querySelector(".ba-br").setAttribute("aria-label", `Open the folded branch ${brLabel(E.br)} as its own chat`);
-    b.classList.add("hasatt"); s.querySelector(".ba-n").title = (E.br ? "A folded branch" : "An attempt (retry or edit)") + ". Drag this out to open the version as its own chat tile";
-  };
-  const attNew = (b, oldText, text) => {
-    if (!b._att) { b._att = [{ text: oldText, nodes: null }]; b._ai = 0; }
-    attLeave(b);   /* a retry or an edit starts from the attempt, not from a folded branch shown in its place */
-    const A = b._att, cur = A[b._ai]; cur.nodes = attTake(b); cur.tools = attTools(cur.nodes);
-    A.push({ text, nodes: null }); b._ai = A.length - 1; attText(b, text); attDraw(b); mact.classList.remove("show"); maFor = null;
-    say(`attempt ${A.length}: the earlier one is kept (\u2039 ${A.length}/${A.length} \u203a on your message flips back)`); send(text, b);
-  };
-  const attGo = (b, j) => {
-    const A = b._att; if (!A || j < 0 || j >= A.length || j === b._ai) return;
-    if (demo.phase !== "idle") { say("switch attempts once this answer finishes"); return; }
-    const E = A[j], T = E.br ? E.baseE : E; attLeave(b);   /* T: the attempt to show (a folded branch shows the attempt it forks, then itself) */
-    if (A.indexOf(T) !== b._ai) { const cur = A[b._ai]; cur.nodes = attTake(b); cur.tools = attTools(cur.nodes); T.nodes.forEach(n => dMsgs.insertBefore(n, dBox)); T.nodes = null; b._ai = A.indexOf(T); attText(b, T.text); }
-    if (E.br) attEnter(b, E);
-    attDraw(b); posBranches();
-    say(E.br ? `version ${j + 1} of ${A.length}: the folded branch “${brLabel(E.br)}”, shown in place (drag the counter out to open it as its own chat)` : `attempt ${j + 1} of ${A.length}` + (attTools(attTail(b)) ? ": it ran tools; switching away does not undo them" : ""));
-  };
-  dMsgs.addEventListener("click", ev => { const open = ev.target.closest(".ba-br, .brnote-open"); if (open) { const E = [...dMsgs.querySelectorAll(":scope > .bubble")].map(b => b._att && b._att[b._ai]).find(e => e && e.br && (open.matches(".ba-br") ? e === open.parentNode.previousElementSibling._att[open.parentNode.previousElementSibling._ai] : !!e.shown && e.shown.includes(open.parentNode))); if (E) undockB(E.br); return; }   /* the branch chip, or the note above a branch shown in place: open it as a tile */
-    const btn = ev.target.closest(".batt button"); if (!btn) return; const b = btn.parentNode.previousElementSibling; if (b && b._att) attGo(b, b._ai + (btn.classList.contains("ba-p") ? -1 : 1)); });
-  new MutationObserver(() => { const b = [...dMsgs.querySelectorAll(":scope > .bubble:not(.vclone)")].pop(); if (b && b._att) attDraw(b); }).observe(dMsgs, { childList: true });   /* the live attempt gets its ran tools mark as tool rows land */
-  /* blank = the branch button: no new window. The message gets its next version on the switcher right away (‹ N/N ›) and an empty box to type the new message in;
-     Send keeps the old version and everything under it one flip back. */
-  const editBubble = (b, blank) => {
-    if (blank && demo.phase !== "idle") { say("branch once this answer finishes"); return; }
-    if (blank) attLeave(b);   /* a folded branch shown in place goes back first, so the new version starts from the message's own line */
-    const old = b.dataset.text || b.textContent, files = b.querySelector(".bfiles");
-    b.classList.add("editing"); b.replaceChildren(...(files ? [files] : []));
-    const ta = document.createElement("textarea"); ta.className = "bedit"; ta.value = blank ? "" : old; ta.rows = 2; ta.setAttribute("aria-label", blank ? "New version of this message" : "Edit message"); if (blank) ta.placeholder = "New message: the current one is kept";
-    const acts = document.createElement("div"); acts.className = "bedit-acts";
-    acts.innerHTML = `<span>${blank ? "" : isLastAsk(b) ? "a new attempt; the old one is kept" : "the app would branch from here"}</span><button type="button">Cancel</button><button type="button" class="go">${blank ? "Send" : "Save"}</button>`;
-    b.append(ta, acts); mact.classList.remove("show"); maFor = null;
-    let pend = null; if (blank) { pend = attEnd(b); if (pend === b) { pend = document.createElement("div"); pend.className = "batt"; b.after(pend); } const n = (b._att ? b._att.length : 1) + 1;
-      pend.innerHTML = `<button type="button" class="ba-p" disabled>&lsaquo;</button><span class="ba-n">${n}/${n}</span><button type="button" class="ba-x" disabled>&rsaquo;</button>`; b.classList.add("hasatt"); queueMicrotask(() => attPos(b)); }
-    const fit = () => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + "px"; }; fit(); ta.addEventListener("input", fit);
-    const finish = keep => {
-      const t = blank ? (keep ? ta.value.trim() : "") || old : keep ? ta.value.trim() || old : old; b.classList.remove("editing"); b.replaceChildren(...(files ? [files] : []), document.createTextNode(blank ? old : t)); b.dataset.text = blank ? old : t;
-      if (blank) { if (t === old && !(keep && ta.value.trim())) { if (b._att) attDraw(b); else { pend.remove(); b.classList.remove("hasatt"); } say("branch cancelled"); return; } attNew(b, old, t); return; }
-      if (!keep || t === old) { say("edit cancelled"); return; }
-      if (isLastAsk(b) && demo.phase === "idle") attNew(b, old, t);
-      else say("edited: in the app this would branch from here, keeping the original");
-    };
-    ta.addEventListener("keydown", ev => {
-      if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); finish(true); }
-      else if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); finish(false); }
-    });
-    ta.addEventListener("focus", () => setMode("insert")); ta.addEventListener("blur", () => setMode("normal"));
-    acts.children[1].addEventListener("click", () => finish(false)); acts.children[2].addEventListener("click", () => finish(true));
-    ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
-  };
-  mact.addEventListener("click", ev => {
-    const btn = ev.target.closest("[data-a]"), b = maFor; if (!btn || !b) return;
-    const text = b.dataset.text || b.textContent;
-    if (btn.dataset.a === "copy") {
-      const ok = () => { btn.innerHTML = ICON.done; say("copied"); setTimeout(() => { if (btn.isConnected) btn.innerHTML = ICON.copy; }, 1200); };
-      try { navigator.clipboard.writeText(text).then(ok, () => say("this browser blocked copying")); } catch { say("this browser blocked copying"); }
-    } else if (btn.dataset.a === "edit") editBubble(b);
-    else if (demo.phase !== "idle") say("one turn at a time: retry once this answer finishes");
-    else if (!isLastAsk(b)) say("retry: in the app this would branch from this message, keeping what came after");
-    else attNew(b, text, text);
-  });
-
-  // Mock-up: attachments from anywhere. + > Upload a file / Add an image opens the system picker; an
-  // image can also be pasted into the text box, and files dropped on the window. They ride in the
-  // composer as chips (x removes one; images show a thumbnail) and go out with the next message.
-  // Only names and image previews are used: the daemon has no attach backend yet.
-  const FILE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>';
-  const dChips = $("demo-chips");
-  const attached = [];   // { name, url } (url: a preview for images)
-  const fileChip = (f, rm) => `<span class="${rm == null ? "bfile" : "cchip"}${f.url ? " img" : ""}" title="${esc(f.name).replace(/"/g, "&quot;")}">${f.url ? `<img src="${f.url}" alt="">` : FILE_SVG}<span>${esc(f.name).replace(/"/g, "&quot;")}</span>${rm == null ? "" : `<button type="button" data-rm="${rm}" aria-label="Remove ${esc(f.name).replace(/"/g, "&quot;")}">&times;</button>`}</span>`;
-  const drawChips = () => { dChips.hidden = !attached.length; dChips.innerHTML = attached.map((f, i) => fileChip(f, i)).join(""); };
-  const addFiles = (list, how) => {
-    const fresh = [...list].filter(f => !attached.some(a => a.name === f.name && a.size === f.size))
-      .map(f => ({ name: f.name || "pasted image.png", size: f.size, url: f.type.startsWith("image/") ? URL.createObjectURL(f) : null }));
-    attached.push(...fresh); drawChips();
-    say(fresh.length ? `${how} ${fresh.map(f => f.name).join(", ")} (preview only: nothing is uploaded)` : "already attached");
-  };
-  const clearAttached = () => { attached.forEach(f => f.url && setTimeout(() => URL.revokeObjectURL(f.url), 60000)); attached.length = 0; drawChips(); };
-  dChips.addEventListener("click", ev => { const b = ev.target.closest("[data-rm]"); if (!b) return; const [f] = attached.splice(+b.dataset.rm, 1); if (f.url) URL.revokeObjectURL(f.url); drawChips(); say(`removed ${f.name}`); });
-  const pickFile = $("pick-file"), pickImage = $("pick-image");
-  $("plus-file").addEventListener("click", () => { closePops(); pickFile.click(); });
-  $("plus-image").addEventListener("click", () => { closePops(); pickImage.click(); });
-  [pickFile, pickImage].forEach(inp => inp.addEventListener("change", () => { addFiles(inp.files, "attached"); inp.value = ""; dInput.focus(); }));
-  dInput.addEventListener("paste", ev => {
-    const imgs = [...(ev.clipboardData?.files || [])].filter(f => f.type.startsWith("image/"));
-    if (!imgs.length) return; ev.preventDefault(); addFiles(imgs, "pasted");
-  });
-  let dragDepth = 0;
-  const hasFiles = ev => [...(ev.dataTransfer?.types || [])].includes("Files");
-  win.addEventListener("dragenter", ev => { if (!hasFiles(ev)) return; ev.preventDefault(); dragDepth++; win.classList.add("dropping"); });
-  win.addEventListener("dragover", ev => { if (hasFiles(ev)) ev.preventDefault(); });
-  win.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; win.classList.remove("dropping"); } });
-  win.addEventListener("drop", ev => { if (!hasFiles(ev)) return; ev.preventDefault(); dragDepth = 0; win.classList.remove("dropping"); addFiles(ev.dataTransfer.files, "attached"); });
-
   // Mock-up: a side question. + > Side question opens a panel out of the window's left edge. Its answer
   // comes at once, even while a turn is running, and is not added to the chat. Every answer is saved
   // automatically; "Pin to viewer" turns it into an editable note tab.
@@ -2751,111 +2523,6 @@
     hMode(true); focusMine($("side-hist")); say(t ? `btw history: ${t.name()}'s btws (the chat's from before it forked, then its own), newest first` : "btw history: this chat's past btws, newest first (click one to open it)");
   };
   $("side-hist").addEventListener("click", () => { if (sideQ.dataset.hv) { hMode(false); (sIn.hidden ? sBody : sIn).focus?.(); } else hMode(true); });
-  $("plus-side").addEventListener("click", openSide);
-  $("plus-note").addEventListener("click", () => { closePops(); if (!nx("viewer")) { say("notes live in a View: switch its chip on"); return; } vwNewNote(); });
-  // A box not laid out yet (0 wide) would wrap the placeholder into a tall column, so leave it at one row.
-  const grow = () => { dInput.style.height = "auto"; if (!dInput.clientWidth) return; dInput.style.height = Math.min(dInput.scrollHeight, 110) + "px"; };
-  dInput.addEventListener("input", grow);
-  /* Composer suggestions: "@" lists workspace files, "/" at the start lists commands. Arrows move, Enter or Tab
-     picks, Esc closes (j/k type into the filter here). The list bulges up out of the composer's top edge on its
-     right side (the branch tab on the left stays clear); the typed letters are lit where they match.
-     "/" rule (owner 2026-12-05): Clerse handles the shortcuts below; everything else is sent to Claude as typed.
-     ponytail: fixture lists; the app fills skills from the CLI init slash_commands and files from the workspace. */
-  const SUG_FILES = ["crates/clerse-ui/src/views/input.rs", "crates/clerse-ui/src/queue.rs", "crates/clerse-ui/src/views/settings.rs", "crates/clerse-ui/tests/composer.rs",
-    "crates/clerse-daemon/src/store.rs", "crates/clerse-daemon/src/permissions.rs", "crates/clerse-daemon/tests/timeouts.rs", "crates/clerse-protocol/src/lib.rs", "docs/spec/SPEC.md"];
-  const SLASH_NATIVE = {
-    clear: ["clears this chat, fresh session", () => clearSoft()],
-    model: ["opens the model picker", () => openModels()],
-    effort: ["opens the effort picker", () => { openModels(); Object.assign(pick, { col: 1, row: EFFORT_ROW }); fillModels(); }],
-    plan: ["switches Plan mode", () => { setPerm(permMode === "plan" ? "auto" : "plan"); say(PMODES[permMode]); }],
-    context: ["opens context", () => ctxOpen(true)],
-    usage: ["opens Settings › Usage", () => window.ClerseMenu && window.ClerseMenu.open("settings", 2)],
-  };
-  const SLASH_PASS = ["compact", "simplify", "debug", "verify", "security-review", "deep-research", "batch", "loop", "recap", "dataviz"];   /* from the fixture init list; /cost too is sent as typed (no cost page yet) */
-  const SLASH_NA = ["login", "logout", "memory", "config", "doctor", "mcp", "permissions", "resume", "hooks", "ide", "terminal-setup", "vim", "exit"];   /* terminal-only */
-  const nat = n => ({ n, d: SLASH_NATIVE[n][0], k: "native" }), pass = n => ({ n, d: "sent to Claude", k: "pass" });
-  const SLASH_ROWS = [nat("clear"), pass("compact"), ...SLASH_PASS.slice(1).map(pass), ...["model", "effort", "plan", "context", "usage"].map(nat), ...SLASH_NA.map(n => ({ n, d: "not supported in Clerse", k: "na" }))];   /* owner's order */
-  const sugEl = document.createElement("div"); sugEl.className = "cpop csug"; sugEl.hidden = true; sugEl.setAttribute("role", "listbox"); dInput.parentNode.appendChild(sugEl);
-  const sug = { kind: null, from: 0, q: "", rows: [], i: 0 };
-  const sugClose = () => { sug.kind = null; hidePop(sugEl); };
-  const sugQuery = () => {   /* the "@word" or leading "/word" just before the caret, or null */
-    const before = dInput.value.slice(0, dInput.selectionStart);
-    let m = before.match(/^\/([\w:-]*)$/); if (m) return { kind: "/", from: 0, q: m[1] };
-    m = before.match(/(^|\s)@([^\s@]*)$/); if (m) return { kind: "@", from: before.length - m[2].length - 1, q: m[2] };
-    return null;
-  };
-  const sugHi = (el, text, q) => {   /* the typed letters, lit where they match (the same substring the filter matched) */
-    el.textContent = ""; const at = q ? text.toLowerCase().indexOf(q.toLowerCase(), text[0] === "/" ? 1 : 0) : -1;
-    if (at < 0) { el.textContent = text; return; }
-    const b = document.createElement("b"); b.textContent = text.slice(at, at + q.length); el.append(text.slice(0, at), b, text.slice(at + q.length));
-  };
-  const sugDraw = () => {
-    sugEl.innerHTML = `<div class="csug-list">${sug.rows.map((r, i) => `<button type="button" role="option" data-i="${i}" class="${i === sug.i ? "on" : ""} ${r.k || ""}"><span></span><small></small></button>`).join("")}</div>`;
-    sugEl.querySelectorAll("button").forEach((b, i) => { sugHi(b.firstChild, sug.rows[i].t, sug.q); b.lastChild.textContent = sug.rows[i].d || ""; });
-    sugEl.querySelector(".on")?.scrollIntoView({ block: "nearest" });
-  };
-  const sugUpdate = () => {
-    const q = sugQuery(); if (!q) { sugClose(); return; }
-    const lq = q.q.toLowerCase(), rank = s => s.toLowerCase().startsWith(lq) ? 0 : s.toLowerCase().includes(lq) ? 1 : 2;
-    const rows = (q.kind === "/" ? SLASH_ROWS.map(r => ({ ...r, key: r.n, t: "/" + r.n })) : SUG_FILES.map(f => ({ key: f, t: f, d: "", k: "" })))
-      .filter(r => rank(r.key) < 2).sort((a, b) => rank(a.key) - rank(b.key));   /* stable sort: prefix matches first, list order kept */
-    if (!rows.length) { sugClose(); return; }
-    const was = sug.kind; Object.assign(sug, { kind: q.kind, from: q.from, q: q.q, rows, i: was === q.kind ? Math.min(sug.i, rows.length - 1) : 0 }); sugDraw();
-    if (isShut(sugEl)) { closePops(); showPop(sugEl); }
-  };
-  const slashRun = text => {   /* a Clerse shortcut or terminal-only command typed in full; false = send it to Claude as typed */
-    const m = text.trim().match(/^\/([\w:-]+)$/); if (!m) return false;
-    if (SLASH_NATIVE[m[1]]) { dInput.value = ""; grow(); sugClose(); SLASH_NATIVE[m[1]][1](); return true; }
-    if (SLASH_NA.includes(m[1])) { const t = `/${m[1]} is not supported in Clerse (it only works in the terminal)`; sug.kind = null; sugEl.innerHTML = '<div class="csug-msg"></div>'; sugEl.firstChild.textContent = t; if (isShut(sugEl)) showPop(sugEl); say(t); return true; }   /* the message stays in the list box until you type or leave */
-    return false;
-  };
-  const sugPick = i => {
-    const r = sug.rows[i]; if (!r) return;
-    if (sug.kind === "@") { const v = dInput.value, end = dInput.selectionStart, ins = "@" + r.t + " "; dInput.value = v.slice(0, sug.from) + ins + v.slice(end); dInput.setSelectionRange(sug.from + ins.length, sug.from + ins.length); sugClose(); grow(); return; }
-    if (slashRun(r.t)) return;
-    dInput.value = r.t + " " + dInput.value.slice(dInput.selectionStart); dInput.setSelectionRange(r.t.length + 1, r.t.length + 1); sugClose(); grow();   /* sent to Claude: Enter sends it as typed */
-  };
-  sugEl.addEventListener("mousedown", ev => ev.preventDefault());   /* keep the caret in the box */
-  sugEl.addEventListener("click", ev => { const b = ev.target.closest("button"); if (b) sugPick(+b.dataset.i); });
-  dInput.addEventListener("input", sugUpdate);
-  dInput.addEventListener("click", sugUpdate);
-  dInput.addEventListener("blur", sugClose);
-  dInput.addEventListener("keydown", ev => {   /* before the box's own keys: while the list is open it owns arrows, Enter, Tab, Esc */
-    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing && isShut(sugEl) && slashRun(dInput.value)) { ev.preventDefault(); ev.stopImmediatePropagation(); return; }
-    if (isShut(sugEl) || !sug.kind) return;
-    const n = sug.rows.length;
-    if (ev.key === "ArrowDown" || ev.key === "ArrowUp") { sug.i = (sug.i + (ev.key === "ArrowDown" ? 1 : n - 1)) % n; sugDraw(); }
-    else if ((ev.key === "Enter" && !ev.shiftKey) || ev.key === "Tab") sugPick(sug.i);
-    else if (ev.key === "Escape") sugClose();
-    else return;
-    ev.preventDefault(); ev.stopImmediatePropagation();
-  });
-  dInput.addEventListener("focus", () => { setMode("insert"); });
-  dInput.addEventListener("blur", () => { setMode("normal"); });
-  dInput.addEventListener("keydown", ev => {
-    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); send(dInput.value); }
-    else if (ev.key === "Escape") { if (!isShut(popPlus) || !isShut(popModel)) closePops(); else dInput.blur(); }
-    else if (ev.key === "ArrowUp" && !ev.shiftKey && queued && !dInput.value) { ev.preventDefault(); queueBack("editing the queued message"); }
-    else if ((ev.key === "ArrowUp" || ev.key === "ArrowDown") && !ev.shiftKey && hist.length && isShut(popPlus) && isShut(popModel)) {
-      // Message history, as in a shell: Up on the first line steps back, Down on the last line steps forward
-      // and finally returns to what you were typing.
-      const v = dInput.value, atTop = !v.slice(0, dInput.selectionStart).includes("\n"), atEnd = !v.slice(dInput.selectionEnd).includes("\n");
-      if (ev.key === "ArrowUp" && atTop) { if (hist.at < 0) { hist.draft = v; hist.at = hist.length; } if (hist.at === 0) return; dInput.value = hist[--hist.at]; }
-      else if (ev.key === "ArrowDown" && atEnd && hist.at >= 0) { hist.at++; dInput.value = hist.at >= hist.length ? hist.draft : hist[hist.at]; if (hist.at >= hist.length) hist.at = -1; }
-      else return;
-      ev.preventDefault(); grow(); dInput.setSelectionRange(dInput.value.length, dInput.value.length);
-      dInput.classList.remove("recall"); void dInput.offsetWidth; dInput.classList.add("recall");
-      say(hist.at < 0 ? "back to your draft" : `history ${hist.at + 1} of ${hist.length}`);
-    }
-  });
-  const hist = Object.assign([], { at: -1, draft: "" });   // sent messages, oldest first
-  $("demo-send").addEventListener("click", () => { if (nx("stop") && ["thinking", "streaming", "script"].includes(demo.phase)) stopTurn(); else send(dInput.value); });
-  docOn("keydown", ev => {   // ctrl+c stops the running turn (the app's key), unless text is selected (then it copies)
-    const t = ev.target, inSel = t.matches?.("textarea, input") && t.selectionStart !== t.selectionEnd;
-    if (!(ev.ctrlKey && ev.key.toLowerCase() === "c") || !nx("stop") || String(getSelection()) || inSel) return;
-    if (["thinking", "streaming", "script"].includes(demo.phase)) { ev.preventDefault(); stopTurn(); }
-  });
-
 
   // Mock-up: tool rows, played by trigger phrases. A message containing "demo read", "demo run",
   // "demo fail", "demo ask" or "demo turn" plays a scripted turn: short sentences with tool rows
@@ -2882,63 +2549,6 @@
   // the tool's files on top, the selected one's lines below. j/k switch, Esc or the same line closes,
   // another line swaps what it shows. If the panel would leave the view, the camera slides left.
   const markSel = (o, on) => { o.classList.toggle("tsel", on); if (o._wr) o._wr.classList.toggle("on", on); };
-  let minPref = false;   // finished tools start the way the user last left one
-  const setMin = (el, on, instant) => {   // minimising collapses and fades the line; restoring grows it back
-    if (on === el.classList.contains("tmin") || el._anim) return;
-    minPref = on;
-    if (on && !instant && !reduced) {
-      el.style.overflow = "hidden";
-      el._anim = el.animate([{ height: el.offsetHeight + "px", opacity: 1 }, { height: "0px", opacity: 0 }], { duration: 220, easing: "cubic-bezier(.4, 0, .2, 1)" });
-      el._anim.onfinish = () => { el._anim = null; el.style.overflow = ""; minPref = !on; setMin(el, true, true); };
-      return;
-    }
-    if (on) {
-      // Its home: the sentence before it, skipping tools already folded into that sentence (or into a bare line).
-      let back = el.previousElementSibling; while (back && back.matches(".tdone.tmin:not(.tmin-bare)")) back = back.previousElementSibling;
-      const row = el.querySelector(".tsum, .trow"), host = back && (back.matches(".prose") || back.matches(".tdone.tmin-bare")) ? back : null;
-      const wr = document.createElement("button"); wr.type = "button"; wr.className = "twr"; wr.innerHTML = WRENCH; wr.title = el._label + " \u00b7 click to open";
-      wr.setAttribute("aria-label", `${el._label}: open`); wr.addEventListener("click", () => togglePanel(el));
-      const tail = document.createElement("span"); tail.className = "ttail";
-      tail.innerHTML = `<span class="tunfold" role="button" title="Show the full line">+</span><span class="tm"></span><span class="tst"></span>`;
-      const tm = row.querySelector(".tm"), st = row.querySelector(".tst");
-      tail.querySelector(".tm").textContent = (tm.textContent.match(/[\d.]+s$/) || [""])[0];   // just the seconds
-      tail.querySelector(".tst").className = st.className; tail.querySelector(".tst").textContent = st.textContent;
-      tail.querySelector(".tunfold").addEventListener("click", () => { setAllMin(false); say("tool lines shown"); });
-      const into = host || el; let pt = into.querySelector(":scope > .ptail");
-      if (!pt) { pt = document.createElement("span"); pt.className = "ptail"; into.appendChild(pt); }
-      // All wrenches of a run sit in one unbreakable group: it stays on the sentence's line if it all fits, else the whole group wraps.
-      let grp = into.querySelector(":scope > .twrs"); if (!grp) { grp = document.createElement("span"); grp.className = "twrs"; into.insertBefore(grp, pt); }
-      grp.appendChild(wr); if (host) { if (host.matches(".prose")) host.classList.add("hastail"); } else el.classList.add("tmin-bare");
-      tail.dataset.s = tail.querySelector(".tm").textContent; pt.appendChild(tail); ptSum(pt);
-      if (into.matches(".prose")) into.style.paddingRight = pt.offsetWidth + 14 + "px";
-      el._wr = wr; el._tail = tail; el.classList.add("tmin"); if (el.classList.contains("tsel")) wr.classList.add("on");
-    } else {
-      const pt = el._tail.parentNode, host = pt.parentNode, grp = el._wr.parentNode;
-      el._wr.remove(); el._tail.remove(); el._wr = el._tail = null;
-      if (grp.classList.contains("twrs") && !grp.children.length) grp.remove();
-      if (!pt.children.length) { pt.remove(); host.classList.remove("hastail"); host.style.paddingRight = ""; } else { ptSum(pt); if (host.matches(".prose")) host.style.paddingRight = pt.offsetWidth + 14 + "px"; }
-      el.classList.remove("tmin", "tmin-bare");
-      if (!instant && !reduced) { el.style.overflow = "hidden"; el._anim = el.animate([{ height: "0px", opacity: 0 }, { height: el.offsetHeight + "px", opacity: 1 }], { duration: 240, easing: "cubic-bezier(.2, .8, .3, 1)" }); el._anim.onfinish = () => { el._anim = null; el.style.overflow = ""; }; }
-    }
-    if (tf && tf.anchor === el) posFloat();
-  };
-  // Several wrenches on one line share one tail: the total time, and a cross if any failed.
-  const ptSum = pt => {
-    const ts = [...pt.querySelectorAll(".ttail")]; if (!ts.length) return;
-    const last = ts.at(-1), sum = ts.reduce((n, t) => n + (parseFloat(t.dataset.s) || 0), 0), bad = ts.find(t => t.querySelector(".tst.bad"));
-    ts.forEach(t => t.classList.toggle("tt-hide", t !== last));
-    last.querySelector(".tm").textContent = ts.length > 1 ? sum.toFixed(1) + "s" : last.dataset.s;
-    if (bad && bad !== last) { const st = last.querySelector(".tst"); st.className = "tst bad"; st.textContent = "\u2717"; }
-  };
-  // Minimising is global: one dash folds every finished tool, one + brings them all back, new ones follow.
-  const setAllMin = on => { dMsgs.querySelectorAll(".tdone").forEach(o => setMin(o, on)); minPref = on; };
-  const finishTool = (el, btn, label) => {
-    el.classList.add("tdone"); el._label = label; btn.title = "Open (the dash minimises it)"; btn.addEventListener("click", () => togglePanel(el));
-    const fold = document.createElement("span"); fold.className = "tfold"; fold.setAttribute("role", "button"); fold.title = "Minimise to a wrench"; fold.textContent = "\u2013";
-    fold.addEventListener("click", ev => { ev.stopPropagation(); setAllMin(true); say("tools minimised: a wrench opens one, + beside the time shows them all"); });
-    btn.insertBefore(fold, btn.querySelector(".tm"));
-    if (minPref) setMin(el, true, true);
-  };
   let tp = null;   // the open panel: { el, owner, sel }
   const PANEL_W = 300;
   const posPanel = () => {
@@ -4002,22 +3612,11 @@
     say("tool panel: click a file to open it; Esc or the same line closes");
   };
   docOn("keydown", ev => {
-    if ((!tp && !tf) || pendingAsk || ev.ctrlKey || ev.metaKey || ev.altKey || ev.target.matches?.("textarea, input")) return;
+    if ((!tp && !tf) || main.asking() || ev.ctrlKey || ev.metaKey || ev.altKey || ev.target.matches?.("textarea, input")) return;
     if (ev.key === "Escape") { if (tf) { closeFloat(); say("closed all tabs"); } else { closePanel(); say("tool panel closed"); } }
     else return;
     ev.preventDefault(); ev.stopPropagation(); if (tp) renderPanel();
   }, true);
-  // Scripted turns. Every wait checks the turn is still the one that started, so Reset stops it.
-  const scriptWait = ms => new Promise((res, rej) => { const tok = demo.tok; setTimeout(() => tok === demo.tok ? res() : rej("reset"), demo.fast ? 0 : reduced ? Math.min(ms, 60) : ms); });
-  const sayLine = async text => {
-    const p = document.createElement("p"); p.className = "prose"; dMsgs.insertBefore(p, dBox); setStatus("writing");
-    for (const word of text.split(" ")) { const w = document.createElement("span"); w.className = "w"; w.textContent = word + " "; p.appendChild(w); toEnd(); await scriptWait(38 + Math.random() * 40); }
-  };
-  const tickers = new Set();
-  const ticker = (el, from) => { const id = setInterval(() => { el.textContent = ((performance.now() - from) / 1000).toFixed(1) + "s"; }, 100); const stop = () => { clearInterval(id); tickers.delete(stop); }; tickers.add(stop); return stop; };
-  const runReads = () => runGroup(READ_STEPS, { status: "reading", verb: k => k === "Read" ? "Reading" : "Searching",
-    item: (kind, arg, meta) => ({ kind, arg, meta, lines: kind === "Read" ? FILE_TEXT[arg] : SEARCH_HITS, mark: kind === "Read" ? null : () => "hit" }),
-    sum: st => { const n = st.filter(x => x[0] === "Read").length; return [`Read ${n} files`, `\u00b7 ${st.length - n} search`]; } });
   // nx: edits. A file edit is a tool line like a read: "Edited 2 files +9 -4", and each file opens as a diff.
   // nx: edits. Each Edit/Write is a tool line ("Edited input.rs +5 \u22124"); several fold into "Edited 3 files". Each
   // file is a diff with real line numbers and hunks; editing the same file twice in a turn shows one combined diff.
@@ -4035,6 +3634,418 @@
   const editOf = (path, hunks) => ({ path, kind: EDITS[path].kind, hunks: hunks ? hunks.map(h => EDITS[path].hunks[h]) : EDITS[path].hunks });
   const countsHtml = ([a, d]) => `<span class="dv-add">+${a}</span> <span class="dv-del">\u2212${d}</span>`;
   const editItem = (e, meta, state = "done", err = "") => ({ kind: e.kind === "new" ? "Write" : "Edit", arg: e.path, meta, lines: editLines(e), mark: l => l[0] === "+" ? "add" : l[0] === "-" ? "del" : "", edit: e, state, err });
+  const CTX_MAX = 1e6, CTX_RESERVE = 33e3;
+  const fmtT = n => n >= 1e6 ? (n / 1e6).toFixed(n % 1e6 ? 1 : 0) + "M" : n >= 1000 ? (n / 1000).toFixed(n >= 1e5 ? 0 : 1).replace(/\.0$/, "") + "k" : String(Math.round(n));
+  const THINK = { quick: INTRO + 0.2, medium: 7, long: 14 };   // seconds of thinking when the message contains the word
+  /* ---- One conversation engine, many windows. mkPane runs everything a turn needs on ONE window W = { el, msgs, status, br }: the status pill, the text box with its
+     menus and queue, the messages with their buttons, tool rows, cards, plan, context meter, stop. The chat is one pane and each of its branches is another, so they
+     answer with the same functions; nothing in here may reach for "the chat's list" or "the chat's box". br = the branch a pane belongs to, null for the chat.
+     What the panes share (Views, layout, the btw panel, sample files) stays outside. (Its body is not indented, like mkChat's.) ---- */
+  const mkPane = W => {
+  const win = W.el, dMsgs = W.msgs, dMeta = W.status, $ = id => win.querySelector("#" + id), dInput = $("demo-input"), dMode = $("demo-mode"), comp = win.querySelector(".ccomposer");
+  const own = [], keep = f => (...a) => { const off = f(...a); own.push(off); return off; }, docOn = keep(chatOn), every = keep(chatEvery), hookNx = keep(chatHookNx);   /* listeners go with the pane, not only with the chat */
+  let permMode = "auto";
+  const pBtn = $("perm-mode");
+  const setPerm = m => { permMode = m; pBtn.dataset.m = m; pBtn.textContent = m; pBtn.title = PMODES[m] + " \u00b7 click to change"; pBtn.setAttribute("aria-label", "Permission mode: " + PMODES[m]); pBtn.classList.remove("swap"); void pBtn.offsetWidth; pBtn.classList.add("swap"); };
+  pBtn.addEventListener("click", ev => { ev.stopPropagation(); const ks = Object.keys(PMODES); setPerm(ks[(ks.indexOf(permMode) + 1) % ks.length]); say(PMODES[permMode]); });
+  setPerm("auto");
+  let doneAt = 0;
+  const setStatus = (t, at) => {
+    doneAt = t === "just now" ? (at || Date.now()) : 0;
+    if (doneAt) t = ageText(doneAt);
+    if (dMeta.textContent === t) return;
+    dMeta.textContent = t; dMeta.dataset.s = t ? PILL[t] || "idle" : "";
+    win.classList.toggle("waiting", PILL[t] === "ask"); window.dispatchEvent(new Event("clerse:asks"));   // the whole window asks for attention while it waits
+    dMeta.classList.remove("swap"); void dMeta.offsetWidth; dMeta.classList.add("swap");
+  };
+  every(() => { if (doneAt) { const t = ageText(doneAt); if (t !== dMeta.textContent) { dMeta.textContent = t; dMeta.classList.remove("swap"); void dMeta.offsetWidth; dMeta.classList.add("swap"); } } }, 15000);
+  // normal | insert | request (add-project shows insert too): one letter, full word on hover.
+  const setMode = m => { dMode.dataset.mode = m; dMode.title = m; dMode.textContent = m[0].toUpperCase(); };
+  const dBox = document.createElement("div");
+  dBox.className = "markbox"; dBox.style.width = dBox.style.height = "30px"; dBox.style.flex = "none"; dBox.setAttribute("role", "img"); dBox.setAttribute("aria-label", "Clerse mark");
+  dBox.innerHTML = `<div>${layer("", `<path fill="#B4473A" d="${BODY_D}"/>`)}</div>` + `<div class="weye">${layer("", `<path fill="#F1E3C8" d="${PANE_D}"/>`)}</div>`;
+  const dm = { body: dBox.querySelector("path"), eye: dBox.querySelector(".weye"), eyePath: dBox.querySelector(".weye path"), size: 30 };
+  const dHello = document.createElement("p"); dHello.className = "chello"; dHello.textContent = "What are we working on?";
+  // -- the composer --
+  const MODELS = ["Fable 5.2", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5"];
+  const popPlus = $("pop-plus"), popModel = $("pop-model"), bPlus = $("demo-plus"), bModel = $("demo-model"), modelName = $("demo-model-name");
+  const closePops = () => { hidePop(popPlus); hidePop(popModel); bPlus.setAttribute("aria-expanded", "false"); bModel.setAttribute("aria-expanded", "false"); };
+  const togglePop = (pop, btn) => { const open = isShut(pop); closePops(); if (open) showPop(pop); btn.setAttribute("aria-expanded", String(open)); };
+  const EFFORTS = ["Low", "Medium", "High", "Extra high", "Max"];
+  const effortName = $("demo-effort");
+  // One box, two columns side by side like yazi: models then Effort on the left, the levels always on the right
+  // (dim until you are on Effort or in them). Built once per open; hover and keys only move classes, so the box
+  // never changes size and nothing slides under the mouse. col 0 rows: models, then Effort (EFFORT_ROW); col 1: levels.
+  const pick = { col: 0, row: 0, sub: 0 };
+  const CHECK = `<svg class="chk" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.6l3.2 3.1L13 4.6"/></svg>`;
+  const MORE = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5l4.5 4.5L6 12.5"/></svg>`;
+  const EFFORT_ROW = MODELS.length;
+  const fillModels = () => {
+    popModel.innerHTML = `<div class="mcol">${MODELS.map((n, i) => `<div class="mrow" data-row="${i}" role="menuitemradio" aria-checked="${n === modelName.textContent}">${n}${n === modelName.textContent ? CHECK : ""}</div>`).join("")}`
+      + `<hr><div class="mrow" data-row="${EFFORT_ROW}" role="menuitem">Effort<span class="val"><span class="effv"></span>${MORE}</span></div></div>`
+      + `<div class="mcol mlev">${EFFORTS.map((e, i) => `<div class="mrow" data-sub="${i}" role="menuitemradio">${e}<span class="chkslot"></span></div>`).join("")}</div>`;
+    paintPick();
+  };
+  const paintPick = () => {
+    const inEff = pick.col === 1 || pick.row === EFFORT_ROW;
+    popModel.querySelectorAll("[data-row]").forEach(r => { const i = +r.dataset.row; r.classList.toggle("on", pick.col === 0 && pick.row === i); r.classList.toggle("open", i === EFFORT_ROW && pick.col === 1); });
+    popModel.querySelectorAll("[data-sub]").forEach(r => { const i = +r.dataset.sub; r.classList.toggle("on", pick.col === 1 && pick.sub === i); r.querySelector(".chkslot").innerHTML = EFFORTS[i] === effortName.textContent ? CHECK : ""; });
+    popModel.querySelector(".mlev").classList.toggle("act", inEff);
+    popModel.querySelector(".effv").textContent = effortName.textContent;
+  };
+  const setPick = (col, row, sub) => { if (col === pick.col && row === pick.row && sub === pick.sub) return; Object.assign(pick, { col, row, sub }); paintPick(); };
+  const openModels = () => {
+    Object.assign(pick, { col: 0, row: Math.max(0, MODELS.indexOf(modelName.textContent)), sub: Math.max(0, EFFORTS.indexOf(effortName.textContent)) });
+    fillModels(); togglePop(popModel, bModel);
+    // Left edge under the model name's left edge (it opens to the right of where the name starts).
+    const par = popModel.offsetParent.getBoundingClientRect(), b = bModel.getBoundingClientRect();
+    popModel.style.right = "auto"; popModel.style.left = (b.left - par.left) / zoom + "px";
+  };
+  const cacheCue = (old, now) => { if (old !== now && !win.classList.contains("empty")) $("demo-cue").hidden = false; };   /* a different model/effort on a chat with history: the next turn re-reads it all */
+  const chooseModel = i => { cacheCue(modelName.textContent, MODELS[i]); modelName.textContent = MODELS[i]; closePops(); say(`model for this chat: ${MODELS[i]}, ${effortName.textContent} effort`); };
+  const chooseEffort = i => { cacheCue(effortName.textContent, EFFORTS[i]); effortName.textContent = EFFORTS[i]; closePops(); say(`effort for this chat: ${EFFORTS[i]}`); };
+  bPlus.addEventListener("click", () => togglePop(popPlus, bPlus));
+  bModel.addEventListener("click", openModels);
+  popModel.addEventListener("pointerover", ev => {
+    const r = ev.target.closest("[data-row]"), l = ev.target.closest("[data-sub]");
+    if (r) setPick(0, +r.dataset.row, pick.sub); else if (l) setPick(1, EFFORT_ROW, +l.dataset.sub);
+  });
+  popModel.addEventListener("click", ev => {
+    const r = ev.target.closest("[data-row]"), l = ev.target.closest("[data-sub]");
+    if (l) chooseEffort(+l.dataset.sub); else if (r && +r.dataset.row < EFFORT_ROW) chooseModel(+r.dataset.row); else if (r) setPick(1, EFFORT_ROW, pick.sub);
+  });
+  // Keys, yazi-style: up/down (k/j) move, right (l) goes into the levels from Effort, left (h) comes back,
+  // Enter picks, Esc steps back a column, then closes. ctrl+m opens and closes the picker.
+  docOn("keydown", ev => {
+    if (ev.ctrlKey && ev.key.toLowerCase() === "m" && play.contains(document.activeElement) || ev.ctrlKey && ev.key.toLowerCase() === "m" && !popModel.hidden) { ev.preventDefault(); if (isShut(popModel)) openModels(); else closePops(); return; }
+    if (isShut(popModel) || ev.ctrlKey || ev.metaKey) return;
+    const k = ev.key, n = EFFORT_ROW + 1, m = EFFORTS.length, go = { ArrowDown: 1, j: 1, ArrowUp: -1, k: -1 }[k];
+    if (go) { if (pick.col === 0) setPick(0, (pick.row + go + n) % n, pick.sub); else setPick(1, EFFORT_ROW, (pick.sub + go + m) % m); }
+    else if ((k === "ArrowRight" || k === "l") && pick.col === 0 && pick.row === EFFORT_ROW) setPick(1, EFFORT_ROW, pick.sub);
+    else if ((k === "ArrowLeft" || k === "h") && pick.col === 1) setPick(0, EFFORT_ROW, pick.sub);
+    else if (k === "Enter") { if (pick.col === 1) chooseEffort(pick.sub); else if (pick.row < EFFORT_ROW) chooseModel(pick.row); else setPick(1, EFFORT_ROW, pick.sub); }
+    else if (k === "Escape") { if (pick.col === 1) setPick(0, EFFORT_ROW, pick.sub); else closePops(); }
+    else return;
+    ev.preventDefault(); ev.stopPropagation();
+  }, true);
+  docOn("pointerdown", ev => { if (!ev.target.closest(".cpop, #demo-plus, #demo-model")) closePops(); });
+  // Your messages: hovering one shows retry, edit and copy under it, as in Claude. Copy copies the
+  // text. Edit opens it in place (Enter saves, Esc cancels). Retry (or a saved edit) on the latest message
+  // starts a new attempt and keeps the old one (see attNew); for an older one, the app would branch from it.
+  const mact = document.createElement("div"); mact.className = "mact";
+  mact.innerHTML = `<button type="button" data-a="retry" title="Retry" aria-label="Retry">${ICON.retry}</button><button type="button" data-a="edit" title="Edit" aria-label="Edit">${ICON.edit}</button><button type="button" data-a="copy" title="Copy" aria-label="Copy">${ICON.copy}</button>`;
+  dMsgs.appendChild(mact);
+  let maFor = null, maHide = 0;
+  const showMa = b => {
+    clearTimeout(maHide); if (b === maFor || b.classList.contains("editing") || b.classList.contains("vclone")) return; maFor = b;   /* vclone: a docked branch's message shown in place has no retry or edit */
+    mact.querySelector('[data-a="copy"]').innerHTML = ICON.copy;
+    mact.style.top = b.offsetTop + b.offsetHeight + 2 + "px"; mact.style.left = b.offsetLeft + b.offsetWidth - 82 + "px"; mact.classList.add("show");
+  };
+  const hideMa = () => { clearTimeout(maHide); maHide = setTimeout(() => { mact.classList.remove("show"); maFor = null; }, 260); };
+  dMsgs.addEventListener("pointerover", ev => { if (ev.target.closest(".mact")) { clearTimeout(maHide); return; } const b = ev.target.closest(".bubble"); b ? showMa(b) : hideMa(); });
+  dMsgs.addEventListener("pointerleave", hideMa);
+  const isLastAsk = b => ![...dMsgs.querySelectorAll(".bubble:not(.vclone)")].some(o => b.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_FOLLOWING);
+  /* Retry and edit-and-resend keep both attempts (owner 2026-12-02): what came after your message is set aside as attempt n and the new one runs.
+     A small "< n/N >" under the message flips between them (older ones are not shown inline). An attempt that ran tools says "ran tools":
+     flipping shows another answer, it never undoes what those tools did. ponytail: a set-aside attempt is kept as detached DOM nodes; the app keeps it as a sibling node in the DAG. */
+  const attEnd = b => b.nextElementSibling && b.nextElementSibling.classList.contains("batt") ? b.nextElementSibling : b;
+  const attTail = b => { const out = []; for (let n = attEnd(b).nextSibling; n && n !== dBox; n = n.nextSibling) out.push(n); return out; };
+  const attTake = b => { const out = attTail(b); out.forEach(n => n.remove()); return out; };
+  const attTools = ns => ns.some(n => n.nodeType === 1 && (n.matches(".trow, .tgroup") || !!n.querySelector(".trow")));
+  const attText = (b, t) => { const f = b.querySelector(".bfiles"); b.replaceChildren(...(f ? [f] : []), document.createTextNode(t)); b.dataset.text = t; };
+  const ATT_TOOLS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></svg>';
+  /* Batch 2: ONE switcher for retry, edit AND branch, left of your message. An entry of b._att is an attempt ({ text, nodes, tools }) or a docked branch
+     ({ br, baseE, text }: the branch and the attempt it forks from). A docked branch shown in place = its attempt up to the forked message, then copies of
+     the branch's messages (E.shown); what the attempt had after that point waits in baseE.rest. Open tiles are not on the switcher: folding a branch docks it. */
+  const attTop = n => { while (n.parentNode && n.parentNode !== dMsgs) n = n.parentNode; return n; };
+  const brLabel = o => o.el.querySelector(":scope > .bw-head > .ctab").dataset.name || o.name();
+  const attLeave = b => { const A = b._att, E = A && A[b._ai]; if (!E || !E.br) return; (E.shown || []).forEach(n => n.remove()); E.shown = null; const T = E.baseE; (T.rest || []).forEach(n => dMsgs.insertBefore(n, dBox)); T.rest = null; b._ai = A.indexOf(T); if (E.alt) attText(b, T.text); };
+  const attEnter = (b, E) => { const T = E.baseE, chain = []; for (let o = E.br; o; o = o.parent) chain.unshift(o);
+    /* 2026-12-16: a branch is another version of one of YOUR messages. Flipping to it swaps the message's own text for the branch's first message and everything below for the rest of the branch (no note line).
+       Only a branch that still forks a reply further down keeps the old way: the chat stays up to that reply and the branch follows. */
+    const p = chain[0].from, old = p && p !== b && p.isConnected && dMsgs.contains(p) && !!(b.compareDocumentPosition(attTop(p)) & 4), after = old ? attTop(p) : attEnd(b);
+    const first = old ? null : chain[0].msgs.querySelector(":scope > .bb"); E.alt = !!first; if (first) attText(b, first.textContent); T.rest = []; for (let n = after.nextSibling; n && n !== dBox; n = n.nextSibling) T.rest.push(n); T.rest.forEach(n => n.remove());
+    E.shown = []; chain.forEach((o, k) => { const stop = chain[k + 1] ? chain[k + 1].from : null; let done = false;
+      [...o.msgs.children].forEach(n => { if (done || n === first || (n === o.msgs.lastElementChild && !n.matches(".bb, .bp"))) return; let c;
+        if (n.matches(".bb")) { c = document.createElement("div"); c.className = "bubble vclone"; c.textContent = n.textContent; } else if (n.matches(".bp")) { c = document.createElement("p"); c.className = "prose vclone"; c.innerHTML = n.innerHTML; } else { c = n.cloneNode(true); c.classList.add("vclone"); }
+        E.shown.push(c); if (n === stop) done = true; }); });
+    E.shown.forEach(n => dMsgs.insertBefore(n, dBox)); b._ai = b._att.indexOf(E); };
+  const attPos = b => { const s = attEnd(b); if (s === b) return; s.style.top = b.offsetTop + Math.round((Math.min(b.offsetHeight, 44) - 26) / 2) + "px"; s.style.left = Math.max(0, b.offsetLeft - s.offsetWidth - 6) + "px"; };
+  new ResizeObserver(() => dMsgs.querySelectorAll(":scope > .bubble").forEach(b => { if (b._att) attPos(b); })).observe(dMsgs);
+  const attDraw = b => {
+    let s = attEnd(b); if (s === b) { s = document.createElement("div"); s.className = "batt"; b.after(s); }
+    const A = b._att, i = b._ai, E = A[i], tools = E.br ? false : E.nodes ? E.tools : attTools(attTail(b));
+    queueMicrotask(() => attPos(b));
+    s.innerHTML = (E.br ? `<button type="button" class="ba-br" title="A branch, folded onto this message. Click (or drag the counter out) to open it as its own chat tile">${BR_ICON}<i></i></button>` : "") + (tools ? `<span class="ba-tools" title="This attempt ran tools. Switching to another attempt shows its answer; it does not undo what these tools did.">${ATT_TOOLS}ran tools</span>` : "")
+      + `<button type="button" class="ba-p" aria-label="Previous attempt" title="Previous attempt"${i ? "" : " disabled"}>&lsaquo;</button><span class="ba-n" aria-live="polite">${i + 1}/${A.length}</span><button type="button" class="ba-x" aria-label="Next attempt" title="Next attempt"${i < A.length - 1 ? "" : " disabled"}>&rsaquo;</button>`;
+    if (E.br) s.querySelector(".ba-br").setAttribute("aria-label", `Open the folded branch ${brLabel(E.br)} as its own chat`);
+    b.classList.add("hasatt"); s.querySelector(".ba-n").title = (E.br ? "A folded branch" : "An attempt (retry or edit)") + ". Drag this out to open the version as its own chat tile";
+  };
+  const attNew = (b, oldText, text) => {
+    if (!b._att) { b._att = [{ text: oldText, nodes: null }]; b._ai = 0; }
+    attLeave(b);   /* a retry or an edit starts from the attempt, not from a folded branch shown in its place */
+    const A = b._att, cur = A[b._ai]; cur.nodes = attTake(b); cur.tools = attTools(cur.nodes);
+    A.push({ text, nodes: null }); b._ai = A.length - 1; attText(b, text); attDraw(b); mact.classList.remove("show"); maFor = null;
+    say(`attempt ${A.length}: the earlier one is kept (\u2039 ${A.length}/${A.length} \u203a on your message flips back)`); send(text, b);
+  };
+  const attGo = (b, j) => {
+    const A = b._att; if (!A || j < 0 || j >= A.length || j === b._ai) return;
+    if (demo.phase !== "idle") { say("switch attempts once this answer finishes"); return; }
+    const E = A[j], T = E.br ? E.baseE : E; attLeave(b);   /* T: the attempt to show (a folded branch shows the attempt it forks, then itself) */
+    if (A.indexOf(T) !== b._ai) { const cur = A[b._ai]; cur.nodes = attTake(b); cur.tools = attTools(cur.nodes); T.nodes.forEach(n => dMsgs.insertBefore(n, dBox)); T.nodes = null; b._ai = A.indexOf(T); attText(b, T.text); }
+    if (E.br) attEnter(b, E);
+    attDraw(b); posBranches();
+    say(E.br ? `version ${j + 1} of ${A.length}: the folded branch “${brLabel(E.br)}”, shown in place (drag the counter out to open it as its own chat)` : `attempt ${j + 1} of ${A.length}` + (attTools(attTail(b)) ? ": it ran tools; switching away does not undo them" : ""));
+  };
+  dMsgs.addEventListener("click", ev => { const open = ev.target.closest(".ba-br, .brnote-open"); if (open) { const E = [...dMsgs.querySelectorAll(":scope > .bubble")].map(b => b._att && b._att[b._ai]).find(e => e && e.br && (open.matches(".ba-br") ? e === open.parentNode.previousElementSibling._att[open.parentNode.previousElementSibling._ai] : !!e.shown && e.shown.includes(open.parentNode))); if (E) undockB(E.br); return; }   /* the branch chip, or the note above a branch shown in place: open it as a tile */
+    const btn = ev.target.closest(".batt button"); if (!btn) return; const b = btn.parentNode.previousElementSibling; if (b && b._att) attGo(b, b._ai + (btn.classList.contains("ba-p") ? -1 : 1)); });
+  new MutationObserver(() => { const b = [...dMsgs.querySelectorAll(":scope > .bubble:not(.vclone)")].pop(); if (b && b._att) attDraw(b); }).observe(dMsgs, { childList: true });   /* the live attempt gets its ran tools mark as tool rows land */
+  /* blank = the branch button: no new window. The message gets its next version on the switcher right away (‹ N/N ›) and an empty box to type the new message in;
+     Send keeps the old version and everything under it one flip back. */
+  const editBubble = (b, blank) => {
+    if (blank && demo.phase !== "idle") { say("branch once this answer finishes"); return; }
+    if (blank) attLeave(b);   /* a folded branch shown in place goes back first, so the new version starts from the message's own line */
+    const old = b.dataset.text || b.textContent, files = b.querySelector(".bfiles");
+    b.classList.add("editing"); b.replaceChildren(...(files ? [files] : []));
+    const ta = document.createElement("textarea"); ta.className = "bedit"; ta.value = blank ? "" : old; ta.rows = 2; ta.setAttribute("aria-label", blank ? "New version of this message" : "Edit message"); if (blank) ta.placeholder = "New message: the current one is kept";
+    const acts = document.createElement("div"); acts.className = "bedit-acts";
+    acts.innerHTML = `<span>${blank ? "" : isLastAsk(b) ? "a new attempt; the old one is kept" : "the app would branch from here"}</span><button type="button">Cancel</button><button type="button" class="go">${blank ? "Send" : "Save"}</button>`;
+    b.append(ta, acts); mact.classList.remove("show"); maFor = null;
+    let pend = null; if (blank) { pend = attEnd(b); if (pend === b) { pend = document.createElement("div"); pend.className = "batt"; b.after(pend); } const n = (b._att ? b._att.length : 1) + 1;
+      pend.innerHTML = `<button type="button" class="ba-p" disabled>&lsaquo;</button><span class="ba-n">${n}/${n}</span><button type="button" class="ba-x" disabled>&rsaquo;</button>`; b.classList.add("hasatt"); queueMicrotask(() => attPos(b)); }
+    const fit = () => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + "px"; }; fit(); ta.addEventListener("input", fit);
+    const finish = keep => {
+      const t = blank ? (keep ? ta.value.trim() : "") || old : keep ? ta.value.trim() || old : old; b.classList.remove("editing"); b.replaceChildren(...(files ? [files] : []), document.createTextNode(blank ? old : t)); b.dataset.text = blank ? old : t;
+      if (blank) { if (t === old && !(keep && ta.value.trim())) { if (b._att) attDraw(b); else { pend.remove(); b.classList.remove("hasatt"); } say("branch cancelled"); return; } attNew(b, old, t); return; }
+      if (!keep || t === old) { say("edit cancelled"); return; }
+      if (isLastAsk(b) && demo.phase === "idle") attNew(b, old, t);
+      else say("edited: in the app this would branch from here, keeping the original");
+    };
+    ta.addEventListener("keydown", ev => {
+      if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); finish(true); }
+      else if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); finish(false); }
+    });
+    ta.addEventListener("focus", () => setMode("insert")); ta.addEventListener("blur", () => setMode("normal"));
+    acts.children[1].addEventListener("click", () => finish(false)); acts.children[2].addEventListener("click", () => finish(true));
+    ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+  };
+  mact.addEventListener("click", ev => {
+    const btn = ev.target.closest("[data-a]"), b = maFor; if (!btn || !b) return;
+    const text = b.dataset.text || b.textContent;
+    if (btn.dataset.a === "copy") {
+      const ok = () => { btn.innerHTML = ICON.done; say("copied"); setTimeout(() => { if (btn.isConnected) btn.innerHTML = ICON.copy; }, 1200); };
+      try { navigator.clipboard.writeText(text).then(ok, () => say("this browser blocked copying")); } catch { say("this browser blocked copying"); }
+    } else if (btn.dataset.a === "edit") editBubble(b);
+    else if (demo.phase !== "idle") say("one turn at a time: retry once this answer finishes");
+    else if (!isLastAsk(b)) say("retry: in the app this would branch from this message, keeping what came after");
+    else attNew(b, text, text);
+  });
+
+  // Mock-up: attachments from anywhere. + > Upload a file / Add an image opens the system picker; an
+  // image can also be pasted into the text box, and files dropped on the window. They ride in the
+  // composer as chips (x removes one; images show a thumbnail) and go out with the next message.
+  // Only names and image previews are used: the daemon has no attach backend yet.
+  const FILE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>';
+  const dChips = $("demo-chips");
+  const attached = [];   // { name, url } (url: a preview for images)
+  const fileChip = (f, rm) => `<span class="${rm == null ? "bfile" : "cchip"}${f.url ? " img" : ""}" title="${esc(f.name).replace(/"/g, "&quot;")}">${f.url ? `<img src="${f.url}" alt="">` : FILE_SVG}<span>${esc(f.name).replace(/"/g, "&quot;")}</span>${rm == null ? "" : `<button type="button" data-rm="${rm}" aria-label="Remove ${esc(f.name).replace(/"/g, "&quot;")}">&times;</button>`}</span>`;
+  const drawChips = () => { dChips.hidden = !attached.length; dChips.innerHTML = attached.map((f, i) => fileChip(f, i)).join(""); };
+  const addFiles = (list, how) => {
+    const fresh = [...list].filter(f => !attached.some(a => a.name === f.name && a.size === f.size))
+      .map(f => ({ name: f.name || "pasted image.png", size: f.size, url: f.type.startsWith("image/") ? URL.createObjectURL(f) : null }));
+    attached.push(...fresh); drawChips();
+    say(fresh.length ? `${how} ${fresh.map(f => f.name).join(", ")} (preview only: nothing is uploaded)` : "already attached");
+  };
+  const clearAttached = () => { attached.forEach(f => f.url && setTimeout(() => URL.revokeObjectURL(f.url), 60000)); attached.length = 0; drawChips(); };
+  dChips.addEventListener("click", ev => { const b = ev.target.closest("[data-rm]"); if (!b) return; const [f] = attached.splice(+b.dataset.rm, 1); if (f.url) URL.revokeObjectURL(f.url); drawChips(); say(`removed ${f.name}`); });
+  const pickFile = $("pick-file"), pickImage = $("pick-image");
+  $("plus-file").addEventListener("click", () => { closePops(); pickFile.click(); });
+  $("plus-image").addEventListener("click", () => { closePops(); pickImage.click(); });
+  [pickFile, pickImage].forEach(inp => inp.addEventListener("change", () => { addFiles(inp.files, "attached"); inp.value = ""; dInput.focus(); }));
+  dInput.addEventListener("paste", ev => {
+    const imgs = [...(ev.clipboardData?.files || [])].filter(f => f.type.startsWith("image/"));
+    if (!imgs.length) return; ev.preventDefault(); addFiles(imgs, "pasted");
+  });
+  let dragDepth = 0;
+  const hasFiles = ev => [...(ev.dataTransfer?.types || [])].includes("Files");
+  win.addEventListener("dragenter", ev => { if (!hasFiles(ev)) return; ev.preventDefault(); dragDepth++; win.classList.add("dropping"); });
+  win.addEventListener("dragover", ev => { if (hasFiles(ev)) ev.preventDefault(); });
+  win.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; win.classList.remove("dropping"); } });
+  win.addEventListener("drop", ev => { if (!hasFiles(ev)) return; ev.preventDefault(); dragDepth = 0; win.classList.remove("dropping"); addFiles(ev.dataTransfer.files, "attached"); });
+
+  $("plus-side").addEventListener("click", openSide);
+  $("plus-note").addEventListener("click", () => { closePops(); if (!nx("viewer")) { say("notes live in a View: switch its chip on"); return; } vwNewNote(); });
+  // A box not laid out yet (0 wide) would wrap the placeholder into a tall column, so leave it at one row.
+  const grow = () => { dInput.style.height = "auto"; if (!dInput.clientWidth) return; dInput.style.height = Math.min(dInput.scrollHeight, 110) + "px"; };
+  dInput.addEventListener("input", grow);
+  /* Composer suggestions: "@" lists workspace files, "/" at the start lists commands. Arrows move, Enter or Tab
+     picks, Esc closes (j/k type into the filter here). The list bulges up out of the composer's top edge on its
+     right side (the branch tab on the left stays clear); the typed letters are lit where they match.
+     "/" rule (owner 2026-12-05): Clerse handles the shortcuts below; everything else is sent to Claude as typed.
+     ponytail: fixture lists; the app fills skills from the CLI init slash_commands and files from the workspace. */
+  const SUG_FILES = ["crates/clerse-ui/src/views/input.rs", "crates/clerse-ui/src/queue.rs", "crates/clerse-ui/src/views/settings.rs", "crates/clerse-ui/tests/composer.rs",
+    "crates/clerse-daemon/src/store.rs", "crates/clerse-daemon/src/permissions.rs", "crates/clerse-daemon/tests/timeouts.rs", "crates/clerse-protocol/src/lib.rs", "docs/spec/SPEC.md"];
+  const SLASH_NATIVE = {
+    clear: ["clears this chat, fresh session", () => clearSoft()],
+    model: ["opens the model picker", () => openModels()],
+    effort: ["opens the effort picker", () => { openModels(); Object.assign(pick, { col: 1, row: EFFORT_ROW }); fillModels(); }],
+    plan: ["switches Plan mode", () => { setPerm(permMode === "plan" ? "auto" : "plan"); say(PMODES[permMode]); }],
+    context: ["opens context", () => ctxOpen(true)],
+    usage: ["opens Settings › Usage", () => window.ClerseMenu && window.ClerseMenu.open("settings", 2)],
+  };
+  const SLASH_PASS = ["compact", "simplify", "debug", "verify", "security-review", "deep-research", "batch", "loop", "recap", "dataviz"];   /* from the fixture init list; /cost too is sent as typed (no cost page yet) */
+  const SLASH_NA = ["login", "logout", "memory", "config", "doctor", "mcp", "permissions", "resume", "hooks", "ide", "terminal-setup", "vim", "exit"];   /* terminal-only */
+  const nat = n => ({ n, d: SLASH_NATIVE[n][0], k: "native" }), pass = n => ({ n, d: "sent to Claude", k: "pass" });
+  const SLASH_ROWS = [nat("clear"), pass("compact"), ...SLASH_PASS.slice(1).map(pass), ...["model", "effort", "plan", "context", "usage"].map(nat), ...SLASH_NA.map(n => ({ n, d: "not supported in Clerse", k: "na" }))];   /* owner's order */
+  const sugEl = document.createElement("div"); sugEl.className = "cpop csug"; sugEl.hidden = true; sugEl.setAttribute("role", "listbox"); dInput.parentNode.appendChild(sugEl);
+  const sug = { kind: null, from: 0, q: "", rows: [], i: 0 };
+  const sugClose = () => { sug.kind = null; hidePop(sugEl); };
+  const sugQuery = () => {   /* the "@word" or leading "/word" just before the caret, or null */
+    const before = dInput.value.slice(0, dInput.selectionStart);
+    let m = before.match(/^\/([\w:-]*)$/); if (m) return { kind: "/", from: 0, q: m[1] };
+    m = before.match(/(^|\s)@([^\s@]*)$/); if (m) return { kind: "@", from: before.length - m[2].length - 1, q: m[2] };
+    return null;
+  };
+  const sugHi = (el, text, q) => {   /* the typed letters, lit where they match (the same substring the filter matched) */
+    el.textContent = ""; const at = q ? text.toLowerCase().indexOf(q.toLowerCase(), text[0] === "/" ? 1 : 0) : -1;
+    if (at < 0) { el.textContent = text; return; }
+    const b = document.createElement("b"); b.textContent = text.slice(at, at + q.length); el.append(text.slice(0, at), b, text.slice(at + q.length));
+  };
+  const sugDraw = () => {
+    sugEl.innerHTML = `<div class="csug-list">${sug.rows.map((r, i) => `<button type="button" role="option" data-i="${i}" class="${i === sug.i ? "on" : ""} ${r.k || ""}"><span></span><small></small></button>`).join("")}</div>`;
+    sugEl.querySelectorAll("button").forEach((b, i) => { sugHi(b.firstChild, sug.rows[i].t, sug.q); b.lastChild.textContent = sug.rows[i].d || ""; });
+    sugEl.querySelector(".on")?.scrollIntoView({ block: "nearest" });
+  };
+  const sugUpdate = () => {
+    const q = sugQuery(); if (!q) { sugClose(); return; }
+    const lq = q.q.toLowerCase(), rank = s => s.toLowerCase().startsWith(lq) ? 0 : s.toLowerCase().includes(lq) ? 1 : 2;
+    const rows = (q.kind === "/" ? SLASH_ROWS.map(r => ({ ...r, key: r.n, t: "/" + r.n })) : SUG_FILES.map(f => ({ key: f, t: f, d: "", k: "" })))
+      .filter(r => rank(r.key) < 2).sort((a, b) => rank(a.key) - rank(b.key));   /* stable sort: prefix matches first, list order kept */
+    if (!rows.length) { sugClose(); return; }
+    const was = sug.kind; Object.assign(sug, { kind: q.kind, from: q.from, q: q.q, rows, i: was === q.kind ? Math.min(sug.i, rows.length - 1) : 0 }); sugDraw();
+    if (isShut(sugEl)) { closePops(); showPop(sugEl); }
+  };
+  const slashRun = text => {   /* a Clerse shortcut or terminal-only command typed in full; false = send it to Claude as typed */
+    const m = text.trim().match(/^\/([\w:-]+)$/); if (!m) return false;
+    if (SLASH_NATIVE[m[1]]) { dInput.value = ""; grow(); sugClose(); SLASH_NATIVE[m[1]][1](); return true; }
+    if (SLASH_NA.includes(m[1])) { const t = `/${m[1]} is not supported in Clerse (it only works in the terminal)`; sug.kind = null; sugEl.innerHTML = '<div class="csug-msg"></div>'; sugEl.firstChild.textContent = t; if (isShut(sugEl)) showPop(sugEl); say(t); return true; }   /* the message stays in the list box until you type or leave */
+    return false;
+  };
+  const sugPick = i => {
+    const r = sug.rows[i]; if (!r) return;
+    if (sug.kind === "@") { const v = dInput.value, end = dInput.selectionStart, ins = "@" + r.t + " "; dInput.value = v.slice(0, sug.from) + ins + v.slice(end); dInput.setSelectionRange(sug.from + ins.length, sug.from + ins.length); sugClose(); grow(); return; }
+    if (slashRun(r.t)) return;
+    dInput.value = r.t + " " + dInput.value.slice(dInput.selectionStart); dInput.setSelectionRange(r.t.length + 1, r.t.length + 1); sugClose(); grow();   /* sent to Claude: Enter sends it as typed */
+  };
+  sugEl.addEventListener("mousedown", ev => ev.preventDefault());   /* keep the caret in the box */
+  sugEl.addEventListener("click", ev => { const b = ev.target.closest("button"); if (b) sugPick(+b.dataset.i); });
+  dInput.addEventListener("input", sugUpdate);
+  dInput.addEventListener("click", sugUpdate);
+  dInput.addEventListener("blur", sugClose);
+  dInput.addEventListener("keydown", ev => {   /* before the box's own keys: while the list is open it owns arrows, Enter, Tab, Esc */
+    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing && isShut(sugEl) && slashRun(dInput.value)) { ev.preventDefault(); ev.stopImmediatePropagation(); return; }
+    if (isShut(sugEl) || !sug.kind) return;
+    const n = sug.rows.length;
+    if (ev.key === "ArrowDown" || ev.key === "ArrowUp") { sug.i = (sug.i + (ev.key === "ArrowDown" ? 1 : n - 1)) % n; sugDraw(); }
+    else if ((ev.key === "Enter" && !ev.shiftKey) || ev.key === "Tab") sugPick(sug.i);
+    else if (ev.key === "Escape") sugClose();
+    else return;
+    ev.preventDefault(); ev.stopImmediatePropagation();
+  });
+  dInput.addEventListener("focus", () => { setMode("insert"); });
+  dInput.addEventListener("blur", () => { setMode("normal"); });
+  dInput.addEventListener("keydown", ev => {
+    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); send(dInput.value); }
+    else if (ev.key === "Escape") { if (!isShut(popPlus) || !isShut(popModel)) closePops(); else dInput.blur(); }
+    else if (ev.key === "ArrowUp" && !ev.shiftKey && queued && !dInput.value) { ev.preventDefault(); queueBack("editing the queued message"); }
+    else if ((ev.key === "ArrowUp" || ev.key === "ArrowDown") && !ev.shiftKey && hist.length && isShut(popPlus) && isShut(popModel)) {
+      // Message history, as in a shell: Up on the first line steps back, Down on the last line steps forward
+      // and finally returns to what you were typing.
+      const v = dInput.value, atTop = !v.slice(0, dInput.selectionStart).includes("\n"), atEnd = !v.slice(dInput.selectionEnd).includes("\n");
+      if (ev.key === "ArrowUp" && atTop) { if (hist.at < 0) { hist.draft = v; hist.at = hist.length; } if (hist.at === 0) return; dInput.value = hist[--hist.at]; }
+      else if (ev.key === "ArrowDown" && atEnd && hist.at >= 0) { hist.at++; dInput.value = hist.at >= hist.length ? hist.draft : hist[hist.at]; if (hist.at >= hist.length) hist.at = -1; }
+      else return;
+      ev.preventDefault(); grow(); dInput.setSelectionRange(dInput.value.length, dInput.value.length);
+      dInput.classList.remove("recall"); void dInput.offsetWidth; dInput.classList.add("recall");
+      say(hist.at < 0 ? "back to your draft" : `history ${hist.at + 1} of ${hist.length}`);
+    }
+  });
+  const hist = Object.assign([], { at: -1, draft: "" });   // sent messages, oldest first
+  $("demo-send").addEventListener("click", () => { if (nx("stop") && ["thinking", "streaming", "script"].includes(demo.phase)) stopTurn(); else send(dInput.value); });
+  docOn("keydown", ev => {   // ctrl+c stops the running turn (the app's key), unless text is selected (then it copies)
+    const t = ev.target, inSel = t.matches?.("textarea, input") && t.selectionStart !== t.selectionEnd;
+    if (!(ev.ctrlKey && ev.key.toLowerCase() === "c") || !nx("stop") || String(getSelection()) || inSel) return;
+    if (["thinking", "streaming", "script"].includes(demo.phase)) { ev.preventDefault(); stopTurn(); }
+  });
+
+  let minPref = false;   // finished tools start the way the user last left one
+  const setMin = (el, on, instant) => {   // minimising collapses and fades the line; restoring grows it back
+    if (on === el.classList.contains("tmin") || el._anim) return;
+    minPref = on;
+    if (on && !instant && !reduced) {
+      el.style.overflow = "hidden";
+      el._anim = el.animate([{ height: el.offsetHeight + "px", opacity: 1 }, { height: "0px", opacity: 0 }], { duration: 220, easing: "cubic-bezier(.4, 0, .2, 1)" });
+      el._anim.onfinish = () => { el._anim = null; el.style.overflow = ""; minPref = !on; setMin(el, true, true); };
+      return;
+    }
+    if (on) {
+      // Its home: the sentence before it, skipping tools already folded into that sentence (or into a bare line).
+      let back = el.previousElementSibling; while (back && back.matches(".tdone.tmin:not(.tmin-bare)")) back = back.previousElementSibling;
+      const row = el.querySelector(".tsum, .trow"), host = back && (back.matches(".prose") || back.matches(".tdone.tmin-bare")) ? back : null;
+      const wr = document.createElement("button"); wr.type = "button"; wr.className = "twr"; wr.innerHTML = WRENCH; wr.title = el._label + " \u00b7 click to open";
+      wr.setAttribute("aria-label", `${el._label}: open`); wr.addEventListener("click", () => togglePanel(el));
+      const tail = document.createElement("span"); tail.className = "ttail";
+      tail.innerHTML = `<span class="tunfold" role="button" title="Show the full line">+</span><span class="tm"></span><span class="tst"></span>`;
+      const tm = row.querySelector(".tm"), st = row.querySelector(".tst");
+      tail.querySelector(".tm").textContent = (tm.textContent.match(/[\d.]+s$/) || [""])[0];   // just the seconds
+      tail.querySelector(".tst").className = st.className; tail.querySelector(".tst").textContent = st.textContent;
+      tail.querySelector(".tunfold").addEventListener("click", () => { setAllMin(false); say("tool lines shown"); });
+      const into = host || el; let pt = into.querySelector(":scope > .ptail");
+      if (!pt) { pt = document.createElement("span"); pt.className = "ptail"; into.appendChild(pt); }
+      // All wrenches of a run sit in one unbreakable group: it stays on the sentence's line if it all fits, else the whole group wraps.
+      let grp = into.querySelector(":scope > .twrs"); if (!grp) { grp = document.createElement("span"); grp.className = "twrs"; into.insertBefore(grp, pt); }
+      grp.appendChild(wr); if (host) { if (host.matches(".prose")) host.classList.add("hastail"); } else el.classList.add("tmin-bare");
+      tail.dataset.s = tail.querySelector(".tm").textContent; pt.appendChild(tail); ptSum(pt);
+      if (into.matches(".prose")) into.style.paddingRight = pt.offsetWidth + 14 + "px";
+      el._wr = wr; el._tail = tail; el.classList.add("tmin"); if (el.classList.contains("tsel")) wr.classList.add("on");
+    } else {
+      const pt = el._tail.parentNode, host = pt.parentNode, grp = el._wr.parentNode;
+      el._wr.remove(); el._tail.remove(); el._wr = el._tail = null;
+      if (grp.classList.contains("twrs") && !grp.children.length) grp.remove();
+      if (!pt.children.length) { pt.remove(); host.classList.remove("hastail"); host.style.paddingRight = ""; } else { ptSum(pt); if (host.matches(".prose")) host.style.paddingRight = pt.offsetWidth + 14 + "px"; }
+      el.classList.remove("tmin", "tmin-bare");
+      if (!instant && !reduced) { el.style.overflow = "hidden"; el._anim = el.animate([{ height: "0px", opacity: 0 }, { height: el.offsetHeight + "px", opacity: 1 }], { duration: 240, easing: "cubic-bezier(.2, .8, .3, 1)" }); el._anim.onfinish = () => { el._anim = null; el.style.overflow = ""; }; }
+    }
+    if (tf && tf.anchor === el) posFloat();
+  };
+  // Several wrenches on one line share one tail: the total time, and a cross if any failed.
+  const ptSum = pt => {
+    const ts = [...pt.querySelectorAll(".ttail")]; if (!ts.length) return;
+    const last = ts.at(-1), sum = ts.reduce((n, t) => n + (parseFloat(t.dataset.s) || 0), 0), bad = ts.find(t => t.querySelector(".tst.bad"));
+    ts.forEach(t => t.classList.toggle("tt-hide", t !== last));
+    last.querySelector(".tm").textContent = ts.length > 1 ? sum.toFixed(1) + "s" : last.dataset.s;
+    if (bad && bad !== last) { const st = last.querySelector(".tst"); st.className = "tst bad"; st.textContent = "\u2717"; }
+  };
+  // Minimising is global: one dash folds every finished tool, one + brings them all back, new ones follow.
+  const setAllMin = on => { dMsgs.querySelectorAll(".tdone").forEach(o => setMin(o, on)); minPref = on; };
+  const finishTool = (el, btn, label) => {
+    el.classList.add("tdone"); el._label = label; btn.title = "Open (the dash minimises it)"; btn.addEventListener("click", () => togglePanel(el));
+    const fold = document.createElement("span"); fold.className = "tfold"; fold.setAttribute("role", "button"); fold.title = "Minimise to a wrench"; fold.textContent = "\u2013";
+    fold.addEventListener("click", ev => { ev.stopPropagation(); setAllMin(true); say("tools minimised: a wrench opens one, + beside the time shows them all"); });
+    btn.insertBefore(fold, btn.querySelector(".tm"));
+    if (minPref) setMin(el, true, true);
+  };
+  // Scripted turns. Every wait checks the turn is still the one that started, so Reset stops it.
+  const scriptWait = ms => new Promise((res, rej) => { const tok = demo.tok; setTimeout(() => tok === demo.tok ? res() : rej("reset"), demo.fast ? 0 : reduced ? Math.min(ms, 60) : ms); });
+  const sayLine = async text => {
+    const p = document.createElement("p"); p.className = "prose"; dMsgs.insertBefore(p, dBox); setStatus("writing");
+    for (const word of text.split(" ")) { const w = document.createElement("span"); w.className = "w"; w.textContent = word + " "; p.appendChild(w); toEnd(); await scriptWait(38 + Math.random() * 40); }
+  };
+  const tickers = new Set();
+  const ticker = (el, from) => { const id = setInterval(() => { el.textContent = ((performance.now() - from) / 1000).toFixed(1) + "s"; }, 100); const stop = () => { clearInterval(id); tickers.delete(stop); }; tickers.add(stop); return stop; };
+  const runReads = () => runGroup(READ_STEPS, { status: "reading", verb: k => k === "Read" ? "Reading" : "Searching",
+    item: (kind, arg, meta) => ({ kind, arg, meta, lines: kind === "Read" ? FILE_TEXT[arg] : SEARCH_HITS, mark: kind === "Read" ? null : () => "hit" }),
+    sum: st => { const n = st.filter(x => x[0] === "Read").length; return [`Read ${n} files`, `\u00b7 ${st.length - n} search`]; } });
   const EDIT_STEPS = [["Edit", "crates/clerse-ui/src/views/input.rs", 0], ["Edit", "crates/clerse-ui/tests/composer.rs", 0], ["Edit", "crates/clerse-ui/src/views/input.rs", 1], ["Write", "crates/clerse-ui/src/queue.rs", 0]];
   const runEdits = async () => {
     const steps = EDIT_STEPS.map(([k, p, h], i) => [k, p, 520 + i * 160, (([a, d]) => `+${a} \u2212${d}`)(diffCount(EDITS[p].hunks[h].lines))]);
@@ -4241,7 +4252,6 @@
     agents: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/>',
     viewer: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
   };
-  const CTX_MAX = 1e6, CTX_RESERVE = 33e3;
   const ctxRows = () => {
     const full = demo.ctxFull, rows = [
       { k: "msg", name: "Messages", tok: full ? 765e3 : 73.5e3, c: "#D08A6E" },
@@ -4257,7 +4267,6 @@
   };
   const ctxBtn = $("demo-ctx"); ctxBtn.setAttribute("role", "button"); ctxBtn.tabIndex = 0;
   const cPop = document.createElement("div"); cPop.className = "ctxpop"; cPop.hidden = true; comp.appendChild(cPop);
-  const fmtT = n => n >= 1e6 ? (n / 1e6).toFixed(n % 1e6 ? 1 : 0) + "M" : n >= 1000 ? (n / 1000).toFixed(n >= 1e5 ? 0 : 1).replace(/\.0$/, "") + "k" : String(Math.round(n));
   const ctxMeter = () => {   // the meter in the text box shows the same numbers
     const used = ctxRows().reduce((n, r) => n + r.tok, 0), pct = used / CTX_MAX, on = nx("ctx");
     const num = ctxBtn.querySelector(".cnum"), txt = on ? fmtT(used) : "11.8k"; if (num.textContent !== txt) num.textContent = txt;   /* a write rebuilds the minimap, so only when it changed */
@@ -4455,7 +4464,6 @@
   };
   // -- a turn: the message, a random wait, the answer streamed, the logo back --
   const demo = { tok: 0, phase: "idle", t: 0, q: 0, typing: null, think: 0, words: 0, next: 0, prose: null, end: null };
-  const THINK = { quick: INTRO + 0.2, medium: 7, long: 14 };   // seconds of thinking when the message contains the word
   // Follow the bottom only while the reader is there: scrolling up stops it, scrolling back down (or sending)
   // resumes it. Growth without a scroll event leaves the flag as it was.
   let follow = true;
@@ -4606,13 +4614,26 @@
     const d = [...dMsgs.querySelectorAll(".tdur")].pop(); if (d) { d.textContent = "stopped \u00b7 " + d.textContent; d.classList.add("stopped"); }
     say("stopped: what was written stays; send again to carry on");
   };
-  const demoReset = keep => {   /* keep: /clear, the same window empties in place (no move, no resize); its Views stay */
-    C.agClear && C.agClear();
+  /* back to a fresh window: the running turn, its queue, plan and attachments go (the messages are the caller's) */
+  const halt = () => {
     plan.items = []; plan.dismissed = false; planRender(); planOpen(false);
     if (queued) { queued.el.remove(); queued = null; }
-    demo.tok++; clearInterval(turnClock.id); turnClock.id = 0; dTime.textContent = ""; if (pendingAsk) { pendingAsk.rej("reset"); pendingAsk = null; } closePanel(true);
+    demo.tok++; clearInterval(turnClock.id); turnClock.id = 0; dTime.textContent = ""; if (pendingAsk) { pendingAsk.rej("reset"); pendingAsk = null; }
     Object.assign(demo, { phase: "idle", t: 0, typing: null, words: 0, prose: null, end: null });
-    keep ? detachBranches() : clearBranches(); closeLib(); dMsgs.replaceChildren(dBox, dHello, mact); mact.classList.remove("show"); maFor = null; clearAttached(); sideQ.hidden = true; win.classList.add("empty"); dTitle.textContent = "New chat"; delete dTitle.closest(".ctab").dataset.name; dInput.placeholder = "How can I help you today?";
+    mact.classList.remove("show"); maFor = null; clearAttached();
+  };
+  const destroy = () => { demo.tok++; [...tickers].forEach(f => f()); clearInterval(turnClock.id); if (pendingAsk) { pendingAsk.rej("reset"); pendingAsk = null; } queued = null; own.splice(0).forEach(f => f()); };   /* the queue watcher ends itself once queued is null */
+  return { SCRIPTS, attDraw, attEnd, attLeave, attTail, attTake, attText, attTop, attached, brLabel, closePops, ctxOpen, ctxRows, dBox, dChips, dHello, demo, demoStep, destroy, dm, drawChips, editBubble, finishTool, grow, halt, isLastAsk,
+    mact, pCard, plan, planEnsure, planFill, planIcon, planOpen, planRender, planSet, planStep, runCmd, runEdits, runGroup, runOneEdit, runReads, runScript, sayLine, scriptWait, send, setMode, setStatus, stopTurn, ticker, toEnd,
+    asking: () => !!pendingAsk, hovered: () => maFor };
+  };
+  const main = mkPane({ el: win, msgs: dMsgs, status: dMeta, br: null });   /* the chat's own window; its parts keep their plain names here */
+  const { SCRIPTS, attDraw, attEnd, attLeave, attTail, attTake, attText, attTop, attached, brLabel, closePops, ctxOpen, ctxRows, dBox, dChips, dHello, demo, demoStep, dm, drawChips, editBubble, finishTool, grow, isLastAsk,
+    mact, pCard, plan, planEnsure, planFill, planIcon, planOpen, planRender, planSet, planStep, runCmd, runEdits, runGroup, runOneEdit, runReads, runScript, sayLine, scriptWait, send, setMode, setStatus, stopTurn, ticker, toEnd } = main;
+  const demoReset = keep => {   /* keep: /clear, the same window empties in place (no move, no resize); its Views stay */
+    C.agClear && C.agClear();
+    main.halt(); closePanel(true);
+    keep ? detachBranches() : clearBranches(); closeLib(); dMsgs.replaceChildren(dBox, dHello, mact); sideQ.hidden = true; win.classList.add("empty"); dTitle.textContent = "New chat"; delete dTitle.closest(".ctab").dataset.name; dInput.placeholder = "How can I help you today?";
     dInput.value = ""; grow(); closePops(); win.classList.remove("busy"); setMode("normal"); setStatus("");
     if (!keep) { vws.slice().forEach(vwDrop); vwGone.slice().forEach(vwDrop); vw = null; side.saved = []; }   // every View, closed ones too
     paintLogo(dm);
@@ -4992,7 +5013,7 @@
      the original until a compact or a new session, so the original is kept, the reply is marked "edited" and a toggle shows either. ---- */
   const HIDE_I = SV('<path d="M9.9 4.2A10.6 10.6 0 0 1 12 4c7 0 10 8 10 8a13.2 13.2 0 0 1-1.7 2.7"/><path d="M6.6 6.6A13.5 13.5 0 0 0 2 12s3 8 10 8a9.7 9.7 0 0 0 5.4-1.6"/><path d="m2 2 20 20"/><path d="M14.1 14.1a3 3 0 0 1-4.2-4.2"/>');
   mact.insertAdjacentHTML("beforeend", `<button type="button" data-a="branch" title="Branch from this message" aria-label="Branch from this message">${BR_ICON}</button>`);
-  mact.addEventListener("click", ev => { const btn = ev.target.closest('[data-a="branch"]'); if (!btn) return; ev.stopPropagation(); const b = maFor; if (b) editBubble(b, true); }, true);
+  mact.addEventListener("click", ev => { const btn = ev.target.closest('[data-a="branch"]'); if (!btn) return; ev.stopPropagation(); const b = main.hovered(); if (b) editBubble(b, true); }, true);
   /* Ctrl + drag a message. Yours: release = it opens as a branch in its own chat tile. A reply: release = it becomes a note View, and the reply folds to its line. */
   { let dg = null; const ghost = document.createElement("div"); ghost.className = "vghost"; adopt(ghost);
     dMsgs.addEventListener("pointerdown", ev => { if (ev.button !== 0 || !ev.ctrlKey || !ev.target.closest) return; const m = ev.target.closest(".bubble:not(.vclone):not(.editing), .prose:not(.vclone):not(.rediting)"); if (!m || m.parentNode !== dMsgs || ev.target.closest("button, textarea, a")) return;
@@ -5284,7 +5305,7 @@
   agTabs.addEventListener("click", ev => { const b = ev.target.closest(".ag-tab"); if (b) { ag.sel = +b.dataset.k; agDraw(); } });
   agClr.addEventListener("click", () => { ag.list = ag.list.filter(a => !a.done); ag.sel = 0; agDraw(); say("finished agents cleared"); });
   docOn("keydown", ev => {   /* normal mode: Esc closes the subagent directory */
-    if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.target.matches?.("textarea, input") || ev.target.closest?.(".tview") || tp || tf || pendingAsk || win.classList.contains("min") || !ag.list.length || !nx("agents") || document.querySelector(".cm-root")) return;
+    if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.target.matches?.("textarea, input") || ev.target.closest?.(".tview") || tp || tf || main.asking() || win.classList.contains("min") || !ag.list.length || !nx("agents") || document.querySelector(".cm-root")) return;
     if (ev.key === "Escape" && ag.open) agToggle(false); });
   C.agQuiet = back => { if (back && agPan) { panY -= agPan; applyCam(); } agPan = 0; if (ag.open) { ag.open = false; agDraw(); } };   /* expand / put back: the tabs close; on expand their pan is undone first, so the view put back later is the one from before they opened */
   C.agClear = () => { ag.list = []; ag.open = false; agPan = 0; agDraw(); };
@@ -5322,8 +5343,7 @@
   };
 
   C.destroy = () => {
-    demo.tok++; [...tickers].forEach(f => f()); clearInterval(turnClock.id); if (pendingAsk) { pendingAsk.rej("reset"); pendingAsk = null; }
-    queued = null; clearInterval(side.timer); clearTimeout(side.timer);   /* the queue watcher ends itself once queued is null */
+    main.destroy(); clearInterval(side.timer); clearTimeout(side.timer);
     mine.splice(0).forEach(f => f());
     vws.splice(0).forEach(v => { v.el.remove(); v.line.remove(); });
     branches.splice(0).forEach(b => { b.el.remove(); b.path.remove(); });
