@@ -2397,10 +2397,16 @@
   const pFollow = () => { if (!pAt || (sideQ.hidden && lib.hidden)) return; if (!pAt.el.isConnected) { closeSide(); closeLib(); return; } posSide(); libPos(); requestAnimationFrame(pFollow); };   /* ponytail: re-place every frame while a branch's popup is open (branches move without afterPlace) */
   afterPlace.push(posSide);
   new ResizeObserver(() => posSide()).observe(sideQ);   /* re-anchor as the history list grows */
+  /* the slide panSide makes is only for the popup: once every left popup is closed the view glides back, unless you moved it in between. The agents list has its own rule (agKeep, agBack) */
+  let slid = null;   /* { z, x, y: the view before, to: where the slide ends } */
+  const slidAt = (from, to) => { if (!lib.hidden && lMode === "agents") return; const on = !!slid; if (!on || Math.abs(slid.to - from) > 2 || slid.z !== zoom || slid.y !== panY) slid = { z: zoom, x: from, y: panY, to }; else slid.to = to; if (on) return;
+    const watch = () => { if (!lib.hidden && !lib.classList.contains("closing") || !sideQ.hidden && !sideQ.classList.contains("closing") || tp || tf) { requestAnimationFrame(watch); return; }
+      const c = slid; slid = null; if (!box.before && zoom === c.z && Math.abs(panY - c.y) < 2 && Math.abs(panX - c.to) < 2) camGo(c.z, c.x, c.y); };
+    requestAnimationFrame(watch); };
   const panSide = (el = sideQ) => {   /* any left popup: btw, Views list, Read panel and its file window */
   if (!box.before) {   // slide the camera right if the panel would be cut off on the left
     const v = view(), under = v.x + 24 - parseFloat(el.style.left);
-    if (under > 0) { const from = panX, to = panX + under * zoom, t0 = performance.now(); const step = now => { const k = Math.min(1, (now - t0) / 280), e = 1 - Math.pow(1 - k, 3); panX = from + (to - from) * e; applyCam(); if (k < 1) requestAnimationFrame(step); }; requestAnimationFrame(step); }
+    if (under > 0) { const from = panX, to = panX + under * zoom, t0 = performance.now(); const step = now => { const k = Math.min(1, (now - t0) / 280), e = 1 - Math.pow(1 - k, 3); panX = from + (to - from) * e; applyCam(); if (k < 1) requestAnimationFrame(step); }; requestAnimationFrame(step); slidAt(from, to); }
   }
   };
   const openSide = (o = null) => {   /* o: the branch it was asked from (its + menu); null = the chat */

@@ -83,14 +83,14 @@ const inPage = async (size) => {
   const live = () => snap() + [...document.querySelectorAll(".tview, .cwin, .vpanel")].map(e => e.style.clipPath + (e.classList.contains("anim") ? "a" : "")).join() + document.querySelector(".vpanel").hidden;
   const settle = async () => { await sleep(350); for (let i = 0, same = 0, last = ""; i < 40 && same < 3; i++) { const now = live(); same = now === last ? same + 1 : 0; last = now; await sleep(120); } };
   { const a = snap(), w0 = sec.offsetWidth; vpmin.click(); await settle(); const gone = cs(document.querySelector(".vpanel")).visibility === "hidden" && cards().length === 0, y = sym();
-    add("minimise hides the Views window and its cards, the section gives its width back", gone && sec.offsetWidth < w0 - 300, [gone, w0, sec.offsetWidth]);
+    add("minimise hides the Views window and its cards, the section keeps its width", gone && sec.offsetWidth === w0, [gone, w0, sec.offsetWidth]);
     add("one round symbol above the frame, top right", !!y && document.querySelectorAll(".psection .vsym:not([hidden])").length === 1 && R(y).bottom <= R(sec).top + 2 && R(sec).right - R(y).right < 40 * zoom && R(y).right <= R(sec).right, y && [(R(sec).top - R(y).bottom).toFixed(1), (R(sec).right - R(y).right).toFixed(1)]);
     y.click(); await settle(); add("a click on the symbol restores the layout exactly", snap() === a && !sym(), snap() === a ? "same" : "differs"); }
 
   /* A5. folds glide: between the click and the end state there are in-between frames (no snap), and nothing stays clipped afterwards */
-  { const el = sec, seen = async click => { const w0 = el.offsetWidth, ws = []; let on = true; const tick = () => { ws.push(el.offsetWidth); if (on) requestAnimationFrame(tick); }; click(); requestAnimationFrame(tick); await settle(); on = false; const w1 = el.offsetWidth; return { w0, w1, mid: ws.filter(w => w > Math.min(w0, w1) + 2 && w < Math.max(w0, w1) - 2).length }; };
+  { const el = document.querySelector("#win"), seen = async click => { const w0 = el.offsetWidth, ws = []; let on = true; const tick = () => { ws.push(el.offsetWidth); if (on) requestAnimationFrame(tick); }; click(); requestAnimationFrame(tick); await settle(); on = false; const w1 = el.offsetWidth; return { w0, w1, mid: ws.filter(w => w > Math.min(w0, w1) + 2 && w < Math.max(w0, w1) - 2).length }; };
     const a = await seen(() => vpmin.click()), b = await seen(() => sym().click());
-    add("minimise and bring back glide: the section narrows and widens (in-between frames)", a.mid >= 2 && b.mid >= 2 && a.w1 < a.w0 && b.w1 === a.w0, [a, b]);
+    add("minimise and bring back glide: the chat widens and narrows (in-between frames)", a.mid >= 2 && b.mid >= 2 && a.w1 > a.w0 && b.w1 === a.w0, [a, b]);
     const clipped = [...document.querySelectorAll(".tview, .cwin, .vpanel")].filter(e => e.style.clipPath).length;
     add("after a glide nothing stays clipped", clipped === 0, clipped); }
 
@@ -141,7 +141,7 @@ const persist = async page => {
   await page.reload(); await toCanvas(page);
   const s2 = await sect(page); add("reload keeps size and gutter ratios", s2.fx === s1.fx && s2.w === s1.w && s2.h === s1.h && s2.hs === s1.hs, [s1, s2]);
   await page.click(".vpanel .vpmin"); await page.waitForTimeout(1600); await page.reload(); await toCanvas(page);
-  const s3 = await sect(page); add("reload keeps the Views window minimised, the section without its width", s3.min && s3.w < s1.w - 300 && await page.locator(".vsym:not([hidden])").count() === 1, [s1, s3]);
+  const s3 = await sect(page); add("reload keeps the Views window minimised, the section with its width", s3.min && s3.w === s1.w && await page.locator(".vsym:not([hidden])").count() === 1, [s1, s3]);
   await page.click(".vsym:not([hidden])"); await page.waitForTimeout(1600);
   const s5 = await sect(page); add("bringing it back after the reload restores the saved layout", !s5.min && s5.fx === s1.fx && s5.w === s1.w && s5.h === s1.h && s5.hs === s1.hs, [s1, s5]);
   { const b = await page.locator(".psection .sgut.v:not(.st)").first().boundingBox(); await page.mouse.dblclick(b.x + b.width / 2, b.y + 30); await page.waitForTimeout(1600); }
@@ -267,7 +267,7 @@ const versions = async page => {
   await page.click(".bwin.insec .bw-fold"); await still(); let s = await st();
   add("folding a branch docks it: no tile, no chip, the message's switcher reads 1/2", s.tiles === s0.tiles - 1 && s.docked === 1 && s.chips === 0 && s.batt.length === 1 && s.batt[0].t === "1/2", s);
   add("the switcher sits left of the message, level with it, inside the chat", s.batt[0] && s.batt[0].left && s.batt[0].mid && s.batt[0].in, s.batt);
-  add("the chat and the Views window keep their widths when a tile leaves", Math.abs(s.chatW - s0.chatW) <= 2 && Math.abs(s.panelW - s0.panelW) <= 2 && s.panelIn, [s0.chatW, s.chatW, s0.panelW, s.panelW]);
+  add("the chat and the Views window take the room when a tile leaves", s.chatW > s0.chatW + 2 && s.panelW > s0.panelW + 2 && s.panelIn, [s0.chatW, s.chatW, s0.panelW, s.panelW]);
   const msg1 = s.batt[0] && s.batt[0].msg;
   await page.click(".batt .ba-x"); await still(); s = await st();
   add("flipping to the branch swaps the message itself and what is under it (2/2, another message text, no note line)", s.batt[0].t === "2/2" && s.batt[0].br && s.batt[0].msg !== msg1 && s.batt[0].msg.length > 3 && s.clones >= 1 && !s.note && s.prose < s0.prose, [msg1, s]);
