@@ -423,9 +423,9 @@
   /* An expanded window does not fold: its fold button goes away until it is put back. */
   .cwin.maxed #win-min { display: none; }
   .play .cwin.maxed { z-index: 4; box-shadow: 0 18px 60px rgba(0, 0, 0, .55); background: var(--canvas); }   /* expanded: over branches, other chats and Views; the canvas colour behind its header row so nothing shows through beside the tab */
-  .play.exp-on .tview, .play.exp-on .blinks path.vlink, .play.exp-on .pmap { visibility: hidden; }   /* hidden, not removed: they keep their spots. The map too: the camera layer is its own stacking context, so the chat cannot rise above it */
-  .play .cwin.maxed:not(.empty) .cwin-msgs { padding-left: max(30px, calc((100% - 1000px) / 2)); padding-right: max(30px, calc((100% - 1000px) / 2)); }   /* wider text when expanded */
-  .play .cwin.maxed:not(.empty) .ccomposer { width: min(calc(100% - 32px), 1032px); }
+  .play.exp-on :is(.tview, .bwin, .psection, .blinks, .pmap, .cwin:not(.maxed)) { visibility: hidden; }   /* full screen: nothing of the canvas shows round the chat */   /* hidden, not removed: they keep their spots. The map too: the camera layer is its own stacking context, so the chat cannot rise above it */
+  .play .cwin.maxed:not(.empty) .cwin-msgs { padding-left: max(30px, 10%); padding-right: max(30px, 10%); }   /* full screen: the text takes 80% of the window (a share, not px, so it fills the screen at any zoom) */
+  .play .cwin.maxed:not(.empty) .ccomposer { width: min(calc(100% - 32px), calc(80% + 32px)); }
   /* The canvas camera: the window lives on a layer that zooms out (ctrl or pinch on the wheel, or the
      buttons). The layer is always the playground's size divided by the zoom, so it fills it exactly. */
   .play .pcam { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
@@ -1555,7 +1555,7 @@
           <section><h3>Window</h3><ul>
             <li>Drag by the tab or bar; resize from the right, bottom or corner edge; double-click an edge for the default size.</li>
             <li>Rename: double-click a tab title (chat, branch or View), or <kbd>e</kbd> for the selected chat. <kbd>Enter</kbd> saves, <kbd>Esc</kbd> cancels.</li>
-            <li>Dash folds to the tab; arrows expand to the canvas.</li>
+            <li>Dash folds to the tab; arrows expand to full screen, where zoom changes the text size.</li>
             <li>Zoom: <kbd>Ctrl</kbd> + wheel, pinch or the buttons. Pan: middle drag.</li>
             <li>Undo: <kbd>u</kbd> undoes the last action on the canvas (btw, branch or note delete, chat close, window move), <kbd>Ctrl</kbd>+<kbd>r</kbd> redoes. In the Hub the same keys undo star and collection moves. A text field keeps its own <kbd>Ctrl</kbd>+<kbd>z</kbd>.</li>
           </ul></section>
@@ -2152,7 +2152,7 @@
     const fr = play.parentElement; fr.style.backgroundSize = `${g}px ${g}px`; fr.style.backgroundPosition = `${12 * zoom + panX + play.offsetLeft}px ${12 * zoom + panY + play.offsetTop}px`;   /* the same dots under the frame */
     glow.style.backgroundSize = `${g}px ${g}px`; glow.style.backgroundPosition = off;
     glow.style.setProperty("--gr", (190 * zoom).toFixed(1) + "px");   // same patch of dots at any zoom
-    zPct.textContent = Math.round(zoom * 100) + "%";
+    zPct.textContent = Math.round(zoom * 100) + "%"; refillAll();   /* a full-screen chat stays on the screen whatever moves the camera */
   };
   const clampN = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
   const FOLD_STRIP = 32, FOLD_GAP = 12;   /* FOLD_GAP: Tidy's gap under a folded branch or minimised View (owner 2026-12-07: stack them close) */
@@ -2373,7 +2373,12 @@
   // The canvas is open-ended: panning can take the window off screen. Dragging it keeps its tab
   // reachable (some of it on screen); an expanded window always fills what is on screen.
   const keepReachable = () => { const v = view(); box.x = clampN(box.x, v.x - box.w + 140, v.x + v.w - 140); box.y = clampN(box.y, v.y + 4, v.y + v.h - 48); };
-  const refill = () => {};   /* an expanded window stays where it opened (the camera went to it), so pan and zoom no longer refill it */
+  /* Full screen (2026-12-21): the window is pinned to the screen between the top crumb and the bottom bar (8 px sides), so a pan does nothing and a zoom only changes the size of what is
+     inside. Its box is that screen area in world units; its tab (26 units) stands above it, so the top moves with the zoom to keep the tab clear of the crumb. */
+  let fullFrom = 0;   /* while the camera glides to it the box waits at its end place */
+  const fullBox = (z, px, py) => { const top = 37 + 26 * z; return { x: (8 - px) / z, y: (top - py) / z, w: (play.clientWidth - 16) / z, h: (play.clientHeight - top - 62) / z }; };
+  const refill = () => { if (!box.before || performance.now() < fullFrom) return; const atEnd = dMsgs.scrollHeight - dMsgs.scrollTop - dMsgs.clientHeight < 40;
+    Object.assign(box, fullBox(zoom, panX, panY)); place(); if (atEnd) dMsgs.scrollTop = dMsgs.scrollHeight; };   /* bigger text needs more lines: a chat that was at its end stays there */
   const homeSize = () => { const W = play.clientWidth / ZOOM_HOME, H = play.clientHeight / ZOOM_HOME; return { w: Math.min(860, W - 140), h: Math.min(900, H - 200) }; };   /* a new chat's size, measured at the home zoom so it does not grow when zoomed out; also what a double-click on an edge puts back */
   const home = () => { const v = view(), s = homeSize(); box.w = s.w; box.h = s.h; /* the standard view: canvas margin round it, reaching down to just above the bottom bar */ box.x = v.x + (v.w - box.w) / 2; box.y = v.y + 122; box.before = null; win.classList.remove("min", "maxed");  place(); };
   // Dragging: by the tab row to move, by an edge to resize.
@@ -2416,10 +2421,10 @@
       zoomAnim = requestAnimationFrame(step); };
     if (box.before) { const c = cam0; cam0 = null; Object.assign(box, box.before, { before: null }); win.classList.remove("maxed"); if (c) camGo(c.z, c.x, c.y); say("back to its own size, and the view back where it was"); }
     else { box.before = { x: box.x, y: box.y, w: box.w, h: box.h }; cam0 = { z: zoom, x: panX, y: panY };
-      /* full screen at 80% zoom: the window fills the canvas between the top crumb and the bottom bar (8 px sides), in world units at zoom .8, round the chat's centre */
-      const Z = .8, W = play.clientWidth, H = play.clientHeight, TOP = 58, BAR = 62, w = (W - 16) / Z, h = (H - TOP - BAR) / Z, cx = box.x + box.w / 2, cy = box.y + box.h / 2;
-      Object.assign(box, { x: cx - w / 2, y: cy - h / 2, w, h }); win.classList.add("maxed"); camGo(Z, 8 - (cx - w / 2) * Z, TOP - (cy - h / 2) * Z);
-      say("full screen at 80%: nothing else moves and Views hide until the arrows put it back"); }
+      /* it opens at 80% zoom, round the chat's centre, so the camera has the shortest way to go */
+      const Z = .8, f = fullBox(Z, 0, 0), px = (f.x + f.w / 2 - box.x - box.w / 2) * Z, py = (f.y + f.h / 2 - box.y - box.h / 2) * Z;
+      Object.assign(box, fullBox(Z, px, py)); win.classList.add("maxed"); fullFrom = performance.now() + 380; setTimeout(refill, 400); camGo(Z, px, py);
+      say("full screen at 80%: zoom changes the text size; the arrows put it back"); }
     place(); play.classList.toggle("exp-on", !!play.querySelector(".cwin.maxed"));   /* Views hide while a chat is expanded */
   });
   winOn("resize", place);
@@ -5377,6 +5382,7 @@
   const titleOf = c => c.titleEl.textContent.trim() || "New chat";
   const makeHooks = [];   /* scripts below (title and description) attach their parts to every chat, present and future */
   const camFit = (r, keepZoom) => {
+    if (cur && cur.box.before) return;   /* full screen: there is nothing else to fit, and the zoom is the text size you chose */
     cancelAnimationFrame(zoomAnim);
     const W = play.clientWidth, TOP = 50, H = play.clientHeight - 74 - TOP;   // clear of the bottom bar and the crumb notch
     const z = keepZoom && zoom >= 0.7 ? zoom : clampN(Math.min(1, (W - 64) / r.w, (H - 48) / r.h), 0.4, ZOOM_MAX);   /* fitting stops at 40%; only the user zooms further out */
