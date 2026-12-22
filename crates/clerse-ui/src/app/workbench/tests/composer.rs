@@ -72,6 +72,20 @@ fn the_model_picker_opens_by_click_and_key_and_owns_the_keys(cx: &mut TestAppCon
     });
     // By mouse: the label opens it, a row picks.
     click_on(cx, "composer-model");
+    // `.cpop { bottom: 48px }`, once it has come in: clear of the send button.
+    draw(cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    draw(cx);
+    let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+    let panel = cx.debug_bounds("picker-panel").unwrap();
+    let foot = cx.debug_bounds("composer-box").unwrap().bottom() - panel.bottom();
+    assert!(
+        (f32::from(foot) / zoom - 48.).abs() < 1.5,
+        "{foot} at {zoom}"
+    );
+    let button = cx.debug_bounds("composer-stop").unwrap();
+    assert!(panel.bottom() < button.top());
     assert_eq!(
         wb.read_with(cx, |t, _| t.controls.open),
         Some((Menu::Model, 1))
