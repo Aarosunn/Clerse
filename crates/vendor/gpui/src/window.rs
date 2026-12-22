@@ -1880,7 +1880,8 @@ impl Window {
         result
     }
 
-    pub(crate) fn glyph_zoom(&self) -> f32 {
+    /// See [`Self::with_glyph_zoom`]; 1 outside of it.
+    pub fn glyph_zoom(&self) -> f32 {
         self.glyph_zoom
     }
 

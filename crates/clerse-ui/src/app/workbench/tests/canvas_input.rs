@@ -1180,3 +1180,41 @@ fn a_zoom_makes_glyph_pictures_once(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(glyphs(cx) > before, "sharp at rest");
 }
+
+/// Inside something drawn smaller on the canvas (a held tile) sizes go in whole percents of their
+/// own: its glyph pictures too stay the same over a wheel's steps within 10%.
+#[gpui::test]
+fn a_scope_inside_the_zoom_keeps_its_glyph_pictures(cx: &mut TestAppContext) {
+    struct Held(f32);
+    impl gpui::Render for Held {
+        fn render(
+            &mut self,
+            _: &mut Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            use crate::canvas::paint::{ZoomScope, picture_zoom};
+            let text = gpui::div().text_size(gpui::rems(0.875)).child("held");
+            ZoomScope {
+                scale: self.0,
+                glyphs: Some(picture_zoom(self.0, None, true)),
+                child: Some(gpui::IntoElement::into_any_element(ZoomScope {
+                    scale: 0.55,
+                    glyphs: None,
+                    child: Some(gpui::IntoElement::into_any_element(text)),
+                })),
+            }
+        }
+    }
+    let (held, cx) = cx.add_window_view(|_, _| Held(1.51));
+    cx.run_until_parked();
+    let first = glyphs(cx);
+    assert!(first > 0);
+    for pct in 152..160 {
+        held.update(cx, |h, cx| {
+            h.0 = pct as f32 / 100.;
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+    assert_eq!(glyphs(cx), first);
+}
