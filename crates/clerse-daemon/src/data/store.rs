@@ -391,6 +391,7 @@ impl Store {
     // ---------- nodes ----------
 
     /// A new node on its parent's account (a root: [`FIRST_ACCOUNT`]).
+    #[cfg(test)]
     pub fn insert_node(
         &self,
         project_id: ProjectId,
@@ -1080,11 +1081,40 @@ impl Store {
     }
 
     pub fn set_aside_branch(&self, id: AsideId, node: NodeId) -> DbResult<()> {
-        self.db().execute(
-            "UPDATE asides SET branch_node_id = ?2 WHERE id = ?1",
-            params![id, node],
+        set_aside_branch_on(&self.db(), id, node)
+    }
+
+    /// The branch made of btw `a`, in `mode` under `parent`: its question as `message`, and as the
+    /// answer `reply` with the btw's `session`. All of it or nothing, the btw's link to it too. A
+    /// deny note that was already taken is owed again: the same transcript, denials included, is
+    /// resumed afresh.
+    pub fn insert_aside_branch(
+        &self,
+        a: &Aside,
+        parent: NodeId,
+        message: NodeContent,
+        reply: NodeContent,
+        session: String,
+        mode: PermissionMode,
+    ) -> DbResult<(Node, Node)> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let insert = |parent, role, content| {
+            let done = NodeStatus::Done;
+            insert_node_on(&tx, None, a.project_id, Some(parent), role, done, content)
+        };
+        let message = insert(parent, Role::User, message)?;
+        mark_head_on(&tx, message.id, mode)?;
+        let mut reply = insert(message.id, Role::Assistant, reply)?;
+        reply.claude_session_id = Some(session);
+        save_node_on(&tx, &reply)?;
+        tx.execute(
+            "UPDATE asides SET deny_note = 1 WHERE id = ?1 AND deny_note = 2",
+            [a.id],
         )?;
-        Ok(())
+        set_aside_branch_on(&tx, a.id, message.id)?;
+        tx.commit()?;
+        Ok((message, reply))
     }
 
     /// The btw's own session (from its init), for `aside.branch`.
@@ -1102,16 +1132,6 @@ impl Store {
         self.db().execute(
             "UPDATE asides SET deny_note = ?2 WHERE id = ?1",
             params![id, i64::from(denied)],
-        )?;
-        Ok(())
-    }
-
-    /// A new branch resumed from a btw whose note was already taken owes it again: the same
-    /// transcript, denials included, is resumed afresh.
-    pub fn rearm_deny_note(&self, id: AsideId) -> DbResult<()> {
-        self.db().execute(
-            "UPDATE asides SET deny_note = 1 WHERE id = ?1 AND deny_note = 2",
-            [id],
         )?;
         Ok(())
     }
@@ -1779,6 +1799,14 @@ fn set_setting_on(db: &Connection, scope: &str, key: &str, value: &Value) -> DbR
 fn mark_head_on(db: &Connection, head: NodeId, mode: PermissionMode) -> DbResult<()> {
     let (scope, mode) = (format!("window:{head}"), serde_json::json!(mode));
     set_setting_on(db, &scope, "permission_mode", &mode)
+}
+
+fn set_aside_branch_on(db: &Connection, id: AsideId, node: NodeId) -> DbResult<()> {
+    db.execute(
+        "UPDATE asides SET branch_node_id = ?2 WHERE id = ?1",
+        params![id, node],
+    )?;
+    Ok(())
 }
 
 fn save_node_on(db: &Connection, node: &Node) -> DbResult<()> {
