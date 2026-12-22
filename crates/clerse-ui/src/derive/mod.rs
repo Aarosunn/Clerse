@@ -60,7 +60,7 @@ pub struct UiState {
     pub new_chat_boxes: HashMap<ProjectId, SectionLayout>,
     /// The section the pointer holds (moved, or resized), as it is now.
     pub section_hold: Option<SectionLayout>,
-    /// A branch tile or main chat held by its head or tab, and where it would land.
+    /// A branch tile or Views window held by its head or tab, and where it would land.
     pub section_drop: Option<section::SectionDrop>,
     /// Pinned file windows minimised to tab + base (a View's state is the daemon's).
     pub win_min: BTreeSet<WinId>,
@@ -76,6 +76,9 @@ pub struct UiState {
     /// page measures a chat when it is made), so resizing the app does not resize it. By root
     /// node. In memory: the next launch measures again.
     pub homes: HashMap<NodeId, Home>,
+    /// The section of each chat that has no stored one, as last drawn: what is open changes it
+    /// step by step, so a tile that opens joins the section as it stands. By root node.
+    pub laid: HashMap<NodeId, SectionLayout>,
     /// Decoded image tabs cached by `(ViewId, tab)` and content fingerprint across `derive()`s.
     pub image_cache: viewer::ImageCache,
     /// The attempt each message with several shows, when the user flipped its `‹ n/N ›` pill
@@ -111,11 +114,26 @@ impl UiState {
         }
     }
 
+    /// Remember the sections `d` drew that are not stored ([`UiState::laid`]).
+    pub fn keep_laid(&mut self, model: &Model, d: &Derived) {
+        let stored = |root| {
+            (model.layout.as_ref()).is_some_and(|l| l.sections.iter().any(|s| s.root == root))
+        };
+        for s in d.sections.iter().map(|s| &s.layout) {
+            if s.root == NO_CHAT || stored(s.root) {
+                self.laid.remove(&s.root);
+            } else {
+                self.laid.insert(s.root, s.clone());
+            }
+        }
+    }
+
     /// Drop per-node UI state for nodes that are no longer in the open project (deleted branches,
     /// switched workspaces).
     pub fn retain_nodes(&mut self, nodes: &[Node]) {
         let live: std::collections::HashSet<NodeId> = nodes.iter().map(|n| n.id).collect();
         self.homes.retain(|id, _| live.contains(id));
+        self.laid.retain(|id, _| live.contains(id));
         self.context_tokens.retain(|id, _| live.contains(id));
         self.parked.retain(|id| live.contains(id));
         self.plan_hidden.retain(|id| live.contains(id));
@@ -136,7 +154,7 @@ pub enum TitleKey {
     /// Not a title: the field of a progress or list card that adds one of your own steps.
     Step(clerse_protocol::ViewId),
     /// A chat's Views window (root node): its name is stored with the chat's section.
-    ViewsWindow(NodeId),
+    ViewsWindow(NodeId, clerse_protocol::ViewsWindowId),
     /// A View card: its name is its item's title (`view.update`).
     Card(clerse_protocol::ViewId),
 }
@@ -378,6 +396,14 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         })
         .collect();
 
+    // Their minimised and hidden cards: a Views window lives on with them.
+    let mut resting: HashMap<NodeId, Vec<clerse_protocol::ViewId>> = HashMap::new();
+    for v in model.views.iter().filter(|v| viewer::resting(v)) {
+        if let Some(chat) = v.node_id.and_then(|n| chat_of.get(&n)) {
+            resting.entry(*chat).or_default().push(v.id);
+        }
+    }
+
     let empty = threads.is_empty();
     let selected_win = model
         .selected
@@ -453,7 +479,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             layout::VIEW_W
         }
     };
-    // View rects by index into `views`; `None`: not drawn (inside a folded Views window).
+    // View rects by index into `views`; `None`: not drawn (under a card that fills its Views window).
     let mut view_rect: Vec<Option<(Rect, Option<SectionId>)>> = vec![None; views.len()];
     let mut top = layout::FLOW_Y;
     let mut widest = 0f32;
@@ -503,71 +529,84 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         let mut open_branches: Vec<NodeId> =
             branches.iter().map(|&(ti, _)| threads[ti].head).collect();
         open_branches.sort_unstable();
+        let ids: Vec<clerse_protocol::ViewId> = tiled.iter().map(|&i| views[i].0.id).collect();
         let open = Open {
             branches: open_branches,
-            views: !tiled.is_empty(),
+            agents: vec![],
+            views: ids,
+            resting: resting.remove(root).unwrap_or_default(),
             strip_h: f64::from(main.strip_h()),
         };
         let home = (ui.homes.get(root).copied())
-            .unwrap_or_else(|| Home::new(ui.new_chat_size(), open.views));
+            .unwrap_or_else(|| Home::new(ui.new_chat_size(), !open.views.is_empty()));
+        let at = (f64::from(flow.0), f64::from(flow.1));
         let base = stored_section(model, ui, *root)
-            .unwrap_or_else(|| home.layout(*root, (f64::from(flow.0), f64::from(flow.1))));
-        let mut settled = section::settle(&base, &home, &open);
-        let solved = section::solve(&settled, &open);
-        // The Views window and its cards (the cards' tree is kept in `settled`).
-        let ids: Vec<clerse_protocol::ViewId> = tiled.iter().map(|&i| views[i].0.id).collect();
-        let (mut views_win, laid) = match solved.tile(SectionTile::Views) {
-            Some(tile) => {
-                let flash = ui
-                    .views_flash
-                    .is_some_and(|(c, until)| c == *root && now_ms < until);
-                let (win, laid) = views_window::place(tile, *root, &mut settled, &ids, flash);
-                (Some(win), laid)
-            }
-            None => (None, Default::default()),
+            .or_else(|| {
+                let was = ui.laid.get(root)?.clone();
+                Some(SectionLayout {
+                    x: at.0,
+                    y: at.1,
+                    ..was
+                })
+            })
+            .unwrap_or_else(|| home.layout(*root, at));
+        let drawn = Drawn {
+            id,
+            layout: section::settle(&base, &home, &open),
+            home,
+            open,
+            views: own
+                .iter()
+                .map(|&i| viewer::view_win(views[i].0.id))
+                .collect(),
         };
-        // A card that fills the window covers its siblings: only it is drawn.
-        let max = (ui.card_max)
-            .filter(|m| ids.contains(m))
-            .zip(views_win.as_ref().filter(|w| !w.folded));
+        let solved = section::solve(&drawn.layout, &drawn.open);
+        let mut views_wins = views_window::drawn(&drawn.layout, &solved);
+        if let Some((_, until)) = ui.views_flash.filter(|f| f.0 == *root)
+            && now_ms < until
+        {
+            let lit = views_window::last_used(&drawn.layout, &drawn.open);
+            for w in views_wins.iter_mut().filter(|w| Some(w.id) == lit) {
+                w.flash = true;
+            }
+        }
+        // A card that fills its window covers its siblings: only it is drawn.
+        let max = (ui.card_max).and_then(|m| {
+            let (id, _) = solved.cards.iter().find(|(_, c)| c.rect(m).is_some())?;
+            let frame = views_wins.iter().find(|w| w.id == *id)?.frame;
+            Some((m, *id, viewer::panel::room(frame)))
+        });
         for &i in &tiled {
             let v = views[i].0.id;
-            view_rect[i] = match max {
-                Some((m, w)) if m == v => Some(viewer::panel::room(w.frame)),
-                Some(_) => None,
-                None => laid.rect(v),
+            let home = solved.cards.iter().find(|(_, c)| c.rect(v).is_some());
+            view_rect[i] = match (max, home) {
+                (Some((m, _, room)), _) if m == v => Some(room),
+                (Some((_, w, _)), Some((id, _))) if w == *id => None,
+                (_, home) => home.and_then(|(_, c)| c.rect(v)),
             }
             .map(|r| (r, Some(id)));
         }
+        let drop = (ui.section_drop.as_ref()).filter(|p| p.root == *root);
+        let mut mark = drop.and_then(|p| p.mark);
         // A card the pointer holds: where it would land.
         if let Some(g) = ui.card_grab
             && let Some(held) = own.iter().map(|&i| views[i].0).find(|v| v.id == g.view)
             && let Some(&(x, y)) = ui.win_pos.get(&viewer::view_win(g.view))
         {
             let at = (x + g.off.0, y + g.off.1);
-            let cards = (&settled, &laid, &ids[..]);
             let loose = held.place.is_some();
-            let drop = views_window::held(
-                views_win.as_mut(),
-                *root,
-                solved.frame,
-                cards,
-                &g,
-                loose,
-                at,
-            );
-            d.card_drop = Some(drop);
+            let (card_drop, rect) = views_window::held(&drawn, &mut views_wins, g.view, loose, at);
+            d.card_drop = Some(card_drop);
+            mark = rect;
         }
-        if views_win.is_some() {
-            let key = TitleKey::ViewsWindow(*root);
-            d.title_key.insert(views_window::window_id(*root), key);
+        for w in &mut views_wins {
+            let key = TitleKey::ViewsWindow(*root, w.id);
+            d.title_key
+                .insert(views_window::window_id(*root, w.id), key);
+            w.held = drop.is_some_and(|p| p.held == section::Held::Views(w.id));
         }
         top = layout::next_top(top + solved.frame.h);
         widest = widest.max(layout::right(&solved.frame));
-        let drop = (ui.section_drop.as_ref()).filter(|p| p.root == *root);
-        if let Some(win) = views_win.as_mut() {
-            win.held = drop.is_some_and(|p| p.held == section::Held::Views);
-        }
         d.scene.sections.push(Section {
             id,
             label: main.title.clone(),
@@ -580,9 +619,8 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
                 chat: *root,
                 state: section_state(&main, &bw),
                 gutters: solved.gutters.clone(),
-                views: views_win,
-                folded: settled.folded,
-                mark: drop.and_then(|p| p.mark),
+                views: views_wins,
+                mark,
             }),
         });
         for i in free {
@@ -595,32 +633,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             };
             view_rect[i] = Some((r, None));
         }
-        if settled.folded {
-            // Folded to its tab: the chat, its branches and every View of it hide, and no
-            // cursor or selection lands in them.
-            for i in own.iter().copied() {
-                view_rect[i] = None;
-            }
-            let gone: BTreeSet<WinId> = std::iter::once(main.id)
-                .chain(bw.iter().map(|w| w.id))
-                .collect();
-            d.node_of_item.retain(|(w, _), _| !gone.contains(w));
-            d.request_of_item.retain(|(w, _), _| !gone.contains(w));
-            d.win_of_node.retain(|_, w| !gone.contains(w));
-            d.sections.push(Drawn {
-                id,
-                layout: settled,
-                home,
-                open,
-                views: vec![],
-            });
-            continue;
-        }
         let held = drop.map(|p| p.held);
-        let main = Win {
-            dimmed: main.dimmed || held == Some(section::Held::Chat),
-            ..main
-        };
         d.scene.windows.push(placed(main, solved.chat));
         let mut lifted = None;
         for w in bw {
@@ -640,16 +653,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             }
         }
         d.scene.windows.extend(lifted);
-        d.sections.push(Drawn {
-            id,
-            layout: settled,
-            home,
-            open,
-            views: own
-                .iter()
-                .map(|&i| viewer::view_win(views[i].0.id))
-                .collect(),
-        });
+        d.sections.push(drawn);
     }
     let pinned = layout::pinned(ui.pinned_files.len(), widest);
     let pinned_rects = pinned.as_ref().map_or(vec![], |c| c.rects.clone());

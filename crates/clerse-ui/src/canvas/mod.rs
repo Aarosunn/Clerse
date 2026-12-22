@@ -7,6 +7,7 @@ pub mod camera;
 pub mod drag;
 pub mod expand;
 pub mod fit;
+pub mod landing;
 pub mod layout;
 pub mod motion;
 pub mod paint;

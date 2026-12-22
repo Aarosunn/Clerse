@@ -396,6 +396,17 @@ impl Model {
         self.set_layout(after, label)
     }
 
+    /// Those of sections `new` that are stored already are stored as they are now, with no undo
+    /// step: what is open in them changed.
+    pub fn restore_sections(&mut self, new: Vec<SectionLayout>) -> Vec<Call> {
+        let stored: Vec<SectionLayout> = (new.into_iter())
+            .filter(|n| {
+                (self.layout.as_ref()).is_some_and(|l| l.sections.iter().any(|s| s.root == n.root))
+            })
+            .collect();
+        self.arrange(&[], &stored, None)
+    }
+
     /// [`Model::act`] for a canvas move: `p` is what it changed, `set` its `canvas.set`.
     fn act_placements(&mut self, label: &str, p: Placements, set: Vec<Call>) -> Vec<Call> {
         if !self.connected {

@@ -184,29 +184,39 @@ fn merge_window(n: &WindowPlacement, f: &WindowPlacement, t: &WindowPlacement) -
     }
 }
 
-/// A section's sizes and split tree only make sense together, so they go as one.
+/// A section's place, and its sizes with all its trees and windows: those only make sense
+/// together, so they go as one. A name given meanwhile stays, and so does a window made meanwhile.
 fn merge_section(n: &SectionLayout, f: &SectionLayout, t: &SectionLayout) -> SectionLayout {
-    let tiling = |s: &SectionLayout| (s.w, s.h, s.chat_w, s.tree.clone(), s.away.clone());
-    let cards = |s: &SectionLayout| (s.views_tree.clone(), s.views_away.clone());
-    let (w, h, chat_w, tree, away) = pick(&tiling(n), &tiling(f), &tiling(t));
-    let (views_tree, views_away) = pick(&cards(n), &cards(f), &cards(t));
-    SectionLayout {
-        root: n.root,
-        x: pick(&n.x, &f.x, &t.x),
-        y: pick(&n.y, &f.y, &t.y),
-        w,
-        h,
-        chat_w,
-        tree,
-        away,
-        flipped: pick(&n.flipped, &f.flipped, &t.flipped),
-        folded: pick(&n.folded, &f.folded, &t.folded),
-        views_open: pick(&n.views_open, &f.views_open, &t.views_open),
-        views_folded: pick(&n.views_folded, &f.views_folded, &t.views_folded),
-        views_name: pick(&n.views_name, &f.views_name, &t.views_name),
-        views_tree,
-        views_away,
+    let name = |s: &SectionLayout, id| {
+        (s.windows.iter().find(|w| w.id == id)).map_or(String::new(), |w| w.name.clone())
+    };
+    // The layout without what is compared on its own.
+    let tiling = |s: &SectionLayout| {
+        let mut s = s.clone();
+        (s.x, s.y) = (0., 0.);
+        for w in &mut s.windows {
+            w.name.clear();
+        }
+        s
+    };
+    let (from, to) = (tiling(f), tiling(t));
+    let mut out = if from == to { n.clone() } else { t.clone() };
+    if from != to {
+        let known = |id| [f, t].iter().any(|s| s.windows.iter().any(|w| w.id == id));
+        out.windows
+            .extend(n.windows.iter().filter(|w| !known(w.id)).cloned());
+        for w in &mut out.windows {
+            if n.windows.iter().any(|o| o.id == w.id) {
+                w.name = name(n, w.id);
+            }
+        }
     }
+    for w in &mut out.windows {
+        w.name = pick(&w.name, &name(f, w.id), &name(t, w.id));
+    }
+    out.x = pick(&n.x, &f.x, &t.x);
+    out.y = pick(&n.y, &f.y, &t.y);
+    out
 }
 
 impl Placements {

@@ -123,8 +123,8 @@ impl Workbench {
                     let calls = crate::viewer::add_item(&l.model, v, &t);
                     l.send_all(calls);
                 }
-                crate::derive::TitleKey::ViewsWindow(root) => {
-                    crate::views::window::rename(l, root, t);
+                crate::derive::TitleKey::ViewsWindow(root, window) => {
+                    crate::views::window::rename(l, root, window, t);
                 }
                 crate::derive::TitleKey::Card(v) => {
                     let calls = crate::viewer::place::rename(&mut l.model, v, &t);

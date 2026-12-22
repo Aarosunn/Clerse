@@ -19,7 +19,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 43] = [
+pub const DEV: [&str; 42] = [
     "canvas-md",
     // The look of a chat beside the UX page: your bubble, a reply, tool lines running / done /
     // failed, stopped and failed turns, a question card.
@@ -75,12 +75,10 @@ pub const DEV: [&str; 43] = [
     "canvas-tiles",
     // C22: that section while a branch waits on a permission request: brick outline, amber dot.
     "canvas-tiles-waiting",
-    // C32: that section folded to its tab.
-    "canvas-tiles-folded",
+    // F3: that section with a branch put under the chat, in the left column.
+    "canvas-tiles-column",
     // C34: its last branch held by its head over the chat: the landing box first beside it.
     "canvas-tiles-drag",
-    // C35: its chat held by the tab past the middle: dimmed, its box at the right end.
-    "canvas-tiles-chat",
     // V12: its Views window held by the tab over the chat: dimmed, the landing box first beside
     // the chat (the blob at the pointer is the workbench's, so a shot does not show it).
     "canvas-tiles-views",
@@ -311,13 +309,12 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-push-after" => canvas_push(Some((40., 220.))),
         "canvas-branches" => canvas_branches(),
         "canvas-views-window" => views::views_window(views::Look::Three),
-        "canvas-views-folded" => views::views_window(views::Look::Folded),
+        "canvas-views-two" => views::views_window(views::Look::Two),
         "canvas-views-loose" => views::views_window(views::Look::Loose),
         "canvas-tiles" => canvas_tiles(Tiles::Plain),
         "canvas-tiles-waiting" => canvas_tiles(Tiles::Waiting),
-        "canvas-tiles-folded" => canvas_tiles(Tiles::Folded),
+        "canvas-tiles-column" => canvas_tiles(Tiles::Column),
         "canvas-tiles-drag" => canvas_tiles(Tiles::Drag),
-        "canvas-tiles-chat" => canvas_tiles(Tiles::Chat),
         "canvas-tiles-views" => canvas_tiles(Tiles::Views),
         "splash" => splash(),
         _ => perf::load(name)?,

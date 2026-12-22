@@ -42,8 +42,8 @@ for a in "$@"; do
     *) minutes=$a ;;
   esac
 done
-all_cases="drag_outside drag_esc drag_20x resize_during_drag fast_typing odd_keys send_while_running stop_midstream resize_during_stream zoom_limits_stream fold_streaming clear_during_turn permission_timeout oversize_attachment daemon_kill socket_removed long_thread 12_chats"
-quick_cases="fast_typing odd_keys send_while_running stop_midstream drag_esc drag_20x resize_during_stream zoom_limits_stream fold_streaming clear_during_turn"
+all_cases="drag_outside drag_esc drag_20x resize_during_drag fast_typing odd_keys send_while_running stop_midstream resize_during_stream zoom_limits_stream clear_during_turn permission_timeout oversize_attachment daemon_kill socket_removed long_thread 12_chats"
+quick_cases="fast_typing odd_keys send_while_running stop_midstream drag_esc drag_20x resize_during_stream zoom_limits_stream clear_during_turn"
 # --cases=a,b,c (or LIVE_CASES="a b c") runs just those cases once (proof runs); LIVE_QUICK sets the repeated ones.
 [ -z "${LIVE_CASES:-}" ] || all_cases=$LIVE_CASES
 [ -z "${LIVE_QUICK:-}" ] || quick_cases=$LIVE_QUICK
@@ -424,21 +424,6 @@ c_zoom_limits_stream() {
   awk -v a="$z0" -v b="$z1" 'BEGIN { exit !(a >= 0.199 && a <= 0.21 && b >= 1.99 && b <= 2.001) }' ||
     { fail "zoom limits were $z0 (want 0.2) and $z1 (want 2.0)"; return 1; }
   detail="zoom clamped at $z0 and $z1 with presses past each limit while a reply streamed (the app needed ${caught_up}s after the replies to work through the presses)"
-}
-c_fold_streaming() {
-  profile stream
-  local t
-  t=$(stream_prompt)
-  send_msg "$t"
-  until_ok 20 streaming_started || { fail "no stream started"; return 1; }
-  click_slow 1198 97 # the section's `-`
-  until_ok 10 window_gone || { fail "the section did not fold within 10 s: its chat is still on screen"; return 1; }
-  live_shot break/fold-while-streaming.png
-  streaming_started || { fail "the reply ended before the fold: this case proved nothing"; return 1; }
-  click_slow 1198 97
-  until_ok 10 window_seen || { fail "the section did not unfold"; return 1; }
-  quiesce 90 || { fail "the stream did not end while folded"; return 1; }
-  detail="section folded and unfolded during a stream; the turn ended"
 }
 c_clear_during_turn() {
   profile cards

@@ -379,11 +379,11 @@ a_V16() { # a minimised card leaves the window (the count drops); the Views wind
 }
 a_state_is() { [ "$(view_state "$1")" = "$2" ]; }
 sec_field() { q canvas.get '{"project_id":1}' | jq -r ".sections[0].$1"; }
-a_V5() { # the Views window folds to a bar (persisted: views_folded); u opens it again
-  gesture_until a_sec_is views_folded true -- a_pcs 1426 139 1.5 || { fail "views_folded is $(sec_field views_folded) after the fold click"; return 1; }
+a_V5() { # the Views window minimises (persisted); u brings it back
+  gesture_until a_sec_is "windows[0].minimised" true -- a_pcs 1426 139 1.5 || { fail "the - did not store the Views window minimised: $(sec_field "windows[0]")"; return 1; }
   keys -k Escape -s 300 u; sleep 1.5
-  a_sec_is views_folded false || { fail "u did not unfold the Views window (views_folded $(sec_field views_folded))"; return 1; }
-  row_msg="fold saved views_folded=true, u put it back"
+  a_sec_is "windows[0].minimised" false || { fail "u did not bring the Views window back: $(sec_field "windows[0]")"; return 1; }
+  row_msg="minimised was saved, u brought it back"
 }
 a_sec_is() { [ "$(sec_field "$1")" = "$2" ]; }
 

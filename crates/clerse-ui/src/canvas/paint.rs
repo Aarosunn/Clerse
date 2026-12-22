@@ -134,20 +134,16 @@ pub fn section_reach(s: &crate::canvas::scene::Section, rect: Rect) -> Rect {
         w: r.w + 40.,
         h: r.h + 80.,
     };
-    let views = (s.tiled.as_ref()).and_then(|t| t.views.as_ref());
-    match views {
-        // Placed from the section's own rect: it moves with a glide.
-        Some(v) => {
-            let r = union(v.frame, v.tab());
-            let moved = Rect {
-                x: r.x + rect.x - s.rect.x,
-                y: r.y + rect.y - s.rect.y,
-                ..r
-            };
-            union(pad(rect), pad(moved))
-        }
-        None => pad(rect),
-    }
+    // Placed from the section's own rect: they move with a glide.
+    let views = s.tiled.iter().flat_map(|t| &t.views).map(|v| {
+        let r = union(v.frame, v.tab());
+        pad(Rect {
+            x: r.x + rect.x - s.rect.x,
+            y: r.y + rect.y - s.rect.y,
+            ..r
+        })
+    });
+    views.fold(pad(rect), union)
 }
 
 // ---------------------------------------------------------------- ZoomScope
@@ -562,11 +558,10 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                                     None => f,
                                 }
                             })
-                            .folded(t.folded)
                             .on_down(move |hit, e, w, cx| on(id, hit, e, w, cx)),
                     )
                     .children(
-                        (t.views.as_ref())
+                        (t.views.iter())
                             .map(|v| crate::views::window::element(v, s.rect, accent, &mut views)),
                     )
                     .into_any_element()
@@ -610,7 +605,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                 )
             })
         });
-    // Where a held tile or chat would land, over every window.
+    // Where a held tile or card would land, over every window.
     let marks = (scene.sections.iter())
         .filter_map(|s| s.tiled.as_ref()?.mark)
         .map(|m| at(m).child(ui::landing_box()));

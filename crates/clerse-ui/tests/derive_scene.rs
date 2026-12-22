@@ -386,7 +386,15 @@ fn branch_tiles_follow_a_stored_chat_width() {
     for chat_w in [1200., 500.] {
         let base = home.layout(1, (40., 50.));
         m.layout = Some(clerse_protocol::CanvasLayout {
-            sections: vec![clerse_protocol::SectionLayout { chat_w, ..base }],
+            sections: vec![clerse_protocol::SectionLayout {
+                w: chat_w + 2. * section::PAD,
+                chat_w,
+                widths: vec![clerse_protocol::TileWidth {
+                    tile: clerse_protocol::SectionTile::Chat,
+                    w: chat_w,
+                }],
+                ..base
+            }],
             ..Default::default()
         });
         let d = run(&m, &UiState::default());

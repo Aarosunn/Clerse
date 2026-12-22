@@ -14,8 +14,8 @@ use std::rc::Rc;
 pub enum ViewsWinHit {
     /// The + : the menu of View types opens under it.
     Add,
-    /// The dash: fold (or unfold) the window to its tab.
-    Fold,
+    /// The dash: minimise the window.
+    Minimise,
     /// A double-click on the tab: rename the window.
     Rename,
     /// A press on the tab, at this screen point: the window is held, to be dragged to another
@@ -26,7 +26,7 @@ pub enum ViewsWinHit {
 type ViewsWinHandler = Rc<dyn Fn(ViewsWinHit, &mut Window, &mut App)>;
 
 /// A chat section's Views window (UX page `.vpanel`): the tab above with its label ("Views ·
-/// 2"), then + and the fold dash to its right; the frame below (2 px outline, square top-left,
+/// 2"), then + and the dash to its right; the frame below (2 px outline, square top-left,
 /// radius 12). It fills its parent, which is `size` design px: the tab's height ([`TILE_TAB`])
 /// and the frame under it. The cards are windows drawn over it. `field`: a rename field in
 /// place of the label. `drop`: a card is held over it (the outline turns brick). `flash`: lit
@@ -34,7 +34,6 @@ type ViewsWinHandler = Rc<dyn Fn(ViewsWinHit, &mut Window, &mut App)>;
 pub fn views_window(
     label: impl Into<SharedString>,
     size: (f32, f32),
-    folded: bool,
     look: (bool, bool, bool),
     field: Option<gpui::AnyElement>,
     menu: Option<gpui::AnyElement>,
@@ -115,11 +114,6 @@ pub fn views_window(
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(move |_, w, cx| on(hit, w, cx))
     };
-    let fold_tip = if folded {
-        "Unfold the Views window"
-    } else {
-        "Fold the Views window"
-    };
     let frame = div()
         .absolute()
         .left_0()
@@ -162,29 +156,27 @@ pub fn views_window(
         })
         .child(frame)
         .child(tab)
-        .when(!folded, |d| {
-            d.child(
-                button(
-                    "views-win-add",
-                    ViewsWinHit::Add,
-                    tab_w + 6.,
-                    Icon::Plus,
-                    14.,
-                    menu_open,
-                )
-                .tooltip(text_tip("Add a View")),
-            )
-        })
         .child(
             button(
-                "views-win-fold",
-                ViewsWinHit::Fold,
+                "views-win-add",
+                ViewsWinHit::Add,
+                tab_w + 6.,
+                Icon::Plus,
+                14.,
+                menu_open,
+            )
+            .tooltip(text_tip("Add a View")),
+        )
+        .child(
+            button(
+                "views-win-min",
+                ViewsWinHit::Minimise,
                 tab_w + 32.,
                 Icon::Minus,
                 12.,
                 false,
             )
-            .tooltip(text_tip(fold_tip)),
+            .tooltip(text_tip("Minimise this Views window")),
         )
         .children(menu.map(|m| {
             // Its right edge under the +'s.

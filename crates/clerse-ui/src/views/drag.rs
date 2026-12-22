@@ -79,12 +79,15 @@ impl Workbench {
         let (name, loose) = (v.item.title.clone(), v.place.is_some());
         let at = Rect { x, y, ..g.from };
         let calls = match drop {
-            CardDrop::Reorder { chat, cards } => {
+            CardDrop::Land { layout, tiled } => {
                 let label = format!("move View {name}");
-                crate::views::window::arrange(l, chat, |s| cards.store(s), Some(&label));
-                return;
-            }
-            CardDrop::Tile { chat } => {
+                let label = tiled.then_some(label.as_str());
+                // A loose card's step is the View's own (`place::put`); undone, its place in the
+                // window is only remembered.
+                crate::views::window::arrange(l, chat, |s| *s = *layout, label);
+                if tiled {
+                    return;
+                }
                 let label = format!("tile View {name}");
                 place::put(&mut l.model, g.view, None, chat, &label)
             }

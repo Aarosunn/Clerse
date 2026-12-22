@@ -122,8 +122,8 @@ fn an_arranged_section_comes_back_after_a_daemon_restart() {
         .unwrap(),
     );
     let root = root["id"].as_i64().unwrap();
-    // The owner arranges it: wider and taller, the chat narrower, the Views window opened
-    // beside it and renamed, the chat at the right end, the section folded.
+    // The owner arranges it: wider and taller, the chat narrower, a Views window opened
+    // beside it and renamed, a second one stacked on it, a third minimised.
     let mut m = c.model(pid);
     let drawn = section(&m);
     assert_eq!(drawn.layout.root, root);
@@ -131,10 +131,13 @@ fn an_arranged_section_comes_back_after_a_daemon_restart() {
     arranged.w += 300.;
     arranged.h += 120.;
     arranged.chat_w = 420.;
-    arranged.views_open = true;
-    arranged.views_name = "Notes".into();
-    arranged.flipped = true;
-    arranged.folded = true;
+    use crate::canvas::views_window as windows;
+    let first = windows::add(&mut arranged, &drawn.open);
+    arranged.windows[0].name = "Notes".into();
+    windows::add(&mut arranged, &drawn.open);
+    let third = windows::add(&mut arranged, &drawn.open);
+    windows::minimise(&mut arranged, third, true);
+    windows::show(&mut arranged, first);
     let arranged = crate::canvas::section::settle(&arranged, &drawn.home, &drawn.open);
     let calls = m.arrange(
         std::slice::from_ref(&drawn.layout),
@@ -149,13 +152,15 @@ fn an_arranged_section_comes_back_after_a_daemon_restart() {
         c.call(call);
     }
     let before = section(&m).layout;
-    assert!(before.folded && before.flipped && before.views_name == "Notes");
+    assert_eq!(before.windows[0].name, "Notes");
+    assert_eq!(windows::tabs(&before, &drawn.open, first), [1, 2]);
+    assert_eq!(windows::minimised(&before, &drawn.open), [(third, 0)]);
     let tiles = before
         .tree
         .as_ref()
         .expect("a tile beside the chat")
         .leaves();
-    assert_eq!(tiles, [&SectionTile::Views], "the Views window is the tile");
+    assert_eq!(tiles, [&SectionTile::Views(first)], "the stack is one tile");
 
     drop(c);
     rt.block_on(daemon.shutdown());

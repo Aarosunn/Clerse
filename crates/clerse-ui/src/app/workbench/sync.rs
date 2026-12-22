@@ -20,8 +20,8 @@ fn follow_target(l: &Live, win: WinId, rect: Rect, section: Option<Rect>) -> Tar
 }
 
 impl Live {
-    /// The first chat of a workspace whose "New chat" the user had arranged takes its box over
-    /// (unfolded), as on the page where both are one window. A chat with a stored place keeps it.
+    /// The first chat of a workspace whose "New chat" the user had arranged takes its box over,
+    /// as on the page where both are one window. A chat with a stored place keeps it.
     fn hand_over_new_chat_box(&mut self) {
         let (Some(project), Some(saved)) = (self.model.project, self.model.layout.as_ref()) else {
             return;
@@ -39,11 +39,7 @@ impl Live {
         if let Some(mine) = self.ui.new_chat_boxes.remove(&project)
             && !placed
         {
-            let mine = SectionLayout {
-                root,
-                folded: false,
-                ..mine
-            };
+            let mine = SectionLayout { root, ..mine };
             let calls = self.model.arrange(&[], &[mine], None);
             self.send_all(calls);
         }
@@ -135,6 +131,24 @@ impl Workbench {
             } else if let Some(f) = section::refitted(&l.sections, s) {
                 self.section_fit = Some((f, false));
             }
+        }
+        // What is open now is what the section is from here on: a stored one is stored again (no
+        // undo step), so the next launch finds it as it was left.
+        let held = l.ui.section_hold.is_some();
+        if l.canvas_shown && !held {
+            let changed: Vec<SectionLayout> = (d.sections.iter())
+                .filter(|s| {
+                    let was = l.sections.iter().find(|w| w.layout.root == s.layout.root);
+                    was.is_some_and(|w| w.open != s.open && w.layout != s.layout)
+                })
+                .map(|s| s.layout.clone())
+                .collect();
+            // (`send_all` with nothing to send would re-derive forever.)
+            let calls = l.model.restore_sections(changed);
+            if !calls.is_empty() {
+                l.send_all(calls);
+            }
+            l.ui.keep_laid(&l.model, &d);
         }
         l.canvas_shown = l.model.layout.is_some();
         // A section that changed by itself glides there (`canvas::motion`).

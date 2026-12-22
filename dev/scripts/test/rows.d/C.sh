@@ -278,6 +278,12 @@ c_sec_now() {
   cvs | jq -c --argjson r "$1" '[.sections[]? | select(.root == $r)][0]'
 }
 
+# c_sec_place <root_id>: that section's size and trees, the shares to 2 digits: the app stores them as fitted to
+# whole px, so a layout written by hand (0.66) comes back as 0.6597.
+c_sec_place() {
+  c_sec_now "$1" | jq -c '{w, h, chat_w, col, tree} | walk(if type == "number" then (. * 100 | round) / 100 else . end)'
+}
+
 # c_sec_leaves <root_id>: compact JSON array of leaves in that section's split tree.
 c_sec_leaves() {
   c_sec_now "$1" | jq -c '[.tree | .. | .leaf? // empty]'
@@ -323,7 +329,7 @@ c_sec_reset() {
   c_world_sec || return 1
   local lay
   lay=$(cat <<EOF
-{"camera":{"x":-60,"y":-120,"zoom":0.6},"windows":[],"sections":[{"root":$C_CHAT,"x":80,"y":120,"w":2400,"h":760,"chat_w":760,"tree":{"split":{"dir":"row","share":0.66,"a":{"split":{"dir":"row","share":0.5,"a":{"leaf":{"branch":$C_BR1}},"b":{"leaf":{"branch":$C_BR2}}}},"b":{"leaf":"views"}}},"flipped":false,"folded":false,"views_open":true,"views_folded":false,"views_name":"Views","views_tree":{"leaf":$C_VIEW}}]}
+{"camera":{"x":-60,"y":-120,"zoom":0.6},"windows":[],"sections":[{"root":$C_CHAT,"x":80,"y":120,"w":2400,"h":760,"chat_w":760,"tree":{"split":{"dir":"row","share":0.66,"a":{"split":{"dir":"row","share":0.5,"a":{"leaf":{"branch":$C_BR1}},"b":{"leaf":{"branch":$C_BR2}}}},"b":{"leaf":{"views":1}}}},"windows":[{"id":1,"empty":true,"tree":{"leaf":$C_VIEW}}]}]}
 EOF
   )
   q canvas.set "{\"project_id\":1,\"layout\":$lay}" >/dev/null
@@ -520,41 +526,42 @@ row_C34() { # Dragging a branch tile by its header reorders the split tree; u un
   read -r bx by < <(c_w2s 1512 145)
   read -r dx dy < <(c_w2s 898 450)
   c34_drag() { c_grab "$bx" "$by"; pointer_glide $(( (bx + dx) / 2 )) "$dy"; pointer_glide "$dx" "$dy"; sleep 0.4; pointer_up; c_settle; }
-  c34_moved() { [ "$(c_sec_leaves "$C_CHAT")" = "[{\"branch\":$C_BR2},{\"branch\":$C_BR1},\"views\"]" ]; }
+  c34_moved() { [ "$(c_sec_leaves "$C_CHAT")" = "[{\"branch\":$C_BR2},{\"branch\":$C_BR1},{\"views\":1}]" ]; }
   gesture_until c34_moved -- c34_drag || { fail "branch tile drag ($bx,$by)->($dx,$dy) did not reorder leaves (got $(c_sec_leaves "$C_CHAT"))"; return 1; }
   c34_restored() { [ "$(c_sec_leaves "$C_CHAT")" = "$l0" ]; }
   c_undo_until c34_restored || { fail "u did not undo branch tile reorder"; return 1; }
   row_msg="branch 2 dragged left of branch 1 ($l0 -> reordered -> u restored)"
 }
 
-row_C35() { # Dragging main chat's tab past section middle flips it to the other end; u undoes
+row_C35() { # The chat stays top left: dragging its tab moves the whole section; u undoes
   c_sec_reset || return 1
-  # Main chat's tab: world x = 80 + 14 + 60 = 154, y = 120 + 12 + 13 = 145
-  # Drag past section middle (world x = 1280) to x = 2000, y = 450
-  local cx cy dx dy
+  # Main chat's tab: world x = 80 + 14 + 60 = 154, y = 120 + 12 + 13 = 145; drag it to x = 400, y = 250
+  local cx cy dx dy s0 p0
+  s0=$(c_sec_now "$C_CHAT")
+  p0=$(c_sec_place "$C_CHAT")
   read -r cx cy < <(c_w2s 154 145)
-  read -r dx dy < <(c_w2s 2000 450)
-  c35_drag() { c_grab "$cx" "$cy"; pointer_glide $(( (cx + dx) / 2 )) "$dy"; pointer_glide "$dx" "$dy"; sleep 0.4; pointer_up; c_settle; }
-  c35_flipped() { [ "$(c_sec_now "$C_CHAT" | jq '.flipped')" = true ]; }
-  gesture_until c35_flipped -- c35_drag || { fail "chat tab drag ($cx,$cy)->($dx,$dy) did not flip section (flipped=$(c_sec_now "$C_CHAT" | jq '.flipped'))"; return 1; }
-  c35_unflipped() { [ "$(c_sec_now "$C_CHAT" | jq '.flipped')" != true ]; }
-  c_undo_until c35_unflipped || { fail "u did not undo chat flip"; return 1; }
-  row_msg="main chat tab dragged past middle: flipped=true, u restored flipped=false"
+  read -r dx dy < <(c_w2s 400 250)
+  c35_drag() { c_grab "$cx" "$cy"; pointer_glide "$dx" "$dy"; sleep 0.4; pointer_up; c_settle; }
+  c35_moved() { c_sec_now "$C_CHAT" | jq -e --argjson s "$s0" '.x > $s.x + 100' >/dev/null && [ "$(c_sec_place "$C_CHAT")" = "$p0" ]; }
+  gesture_until c35_moved -- c35_drag || { fail "chat tab drag ($cx,$cy)->($dx,$dy) did not move the section with its tiles as they were: $(c_sec_now "$C_CHAT")"; return 1; }
+  c35_back() { c_sec_now "$C_CHAT" | jq -e --argjson s "$s0" '.x == $s.x and .y == $s.y' >/dev/null; }
+  c_undo_until c35_back || { fail "u did not put the section back"; return 1; }
+  row_msg="the chat's tab moved the section, its tiles unchanged; u put it back"
 }
 
 row_C25() { # A tile that leaves (docked) and returns (u) gets its old place and share
   c_sec_reset || return 1
   local sec0
-  sec0=$(c_sec_now "$C_CHAT")
+  sec0=$(c_sec_place "$C_CHAT")
   # Dock branch 1 via socket (or branch header `-`), wait for UI to settle, then undock and check section matches
   q branch.dock "{\"node_id\":$C_BR1,\"docked\":true}" >/dev/null
   sleep 1.2; c_settle
   q branch.dock "{\"node_id\":$C_BR1,\"docked\":false}" >/dev/null
   sleep 1.2; c_settle
   local sec1
-  sec1=$(c_sec_now "$C_CHAT")
+  sec1=$(c_sec_place "$C_CHAT")
   b_eq "section after branch dock/undock" "$sec1" "$sec0" || return 1
-  row_msg="branch 1 docked and returned: section tree and shares preserved identically"
+  row_msg="branch 1 docked and returned: section tree and shares as before"
 }
 
 row_C24() { # Adding or removing a tile grows/shrinks section and refits camera
@@ -636,7 +643,7 @@ c_two_reset() {
   # Place chat 1 at (100, 100) 860x600 and chat 2 below it at (100, 820) 860x600 (gap 120), zoom 0.55 so both are visible
   local lay
   lay=$(cat <<EOF
-{"camera":{"x":-500,"y":0,"zoom":0.55},"windows":[],"sections":[{"root":$C_CH1,"x":100,"y":100,"w":888,"h":626,"chat_w":860,"flipped":false,"folded":false,"views_open":false,"views_folded":false,"views_name":"Views"},{"root":$C_CH2,"x":100,"y":846,"w":888,"h":626,"chat_w":860,"flipped":false,"folded":false,"views_open":false,"views_folded":false,"views_name":"Views"}]}
+{"camera":{"x":-500,"y":0,"zoom":0.55},"windows":[],"sections":[{"root":$C_CH1,"x":100,"y":100,"w":888,"h":626,"chat_w":860,"windows":[]},{"root":$C_CH2,"x":100,"y":846,"w":888,"h":626,"chat_w":860,"windows":[]}]}
 EOF
   )
   q canvas.set "{\"project_id\":1,\"layout\":$lay}" >/dev/null
@@ -670,7 +677,7 @@ row_C15() { # A new chat is placed 120 below the previous chat's whole tree
   # Save chat 1 only, leave chat 2 derived (not in sections), then drag chat 2's title +20px horizontally and undo ->
   # undo saves chat 2's derived spot, so we read its exact derived y - (chat1.y + chat1.h)!
   local lay
-  lay="{\"camera\":{\"x\":-500,\"y\":0,\"zoom\":0.55},\"windows\":[],\"sections\":[{\"root\":$C_CH1,\"x\":100,\"y\":100,\"w\":888,\"h\":626,\"chat_w\":860,\"flipped\":false,\"folded\":false,\"views_open\":false,\"views_folded\":false,\"views_name\":\"Views\"}]}"
+  lay="{\"camera\":{\"x\":-500,\"y\":0,\"zoom\":0.55},\"windows\":[],\"sections\":[{\"root\":$C_CH1,\"x\":100,\"y\":100,\"w\":888,\"h\":626,\"chat_w\":860,\"windows\":[]}]}"
   q canvas.set "{\"project_id\":1,\"layout\":$lay}" >/dev/null
   live_stop_ui; live_launch_ui || return 1; sleep 1
   c_open_canvas || return 1
@@ -891,7 +898,7 @@ c_views_reset() {
   local vt=${1:-null}
   local lay
   lay=$(cat <<EOF
-{"camera":{"x":-20,"y":-40,"zoom":0.85},"windows":[],"sections":[{"root":$CV_CHAT,"x":80,"y":100,"w":1500,"h":760,"chat_w":760,"tree":{"leaf":"views"},"flipped":false,"folded":false,"views_open":true,"views_folded":false,"views_name":"Views","views_tree":$vt}]}
+{"camera":{"x":-20,"y":-40,"zoom":0.85},"windows":[],"sections":[{"root":$CV_CHAT,"x":80,"y":100,"w":1500,"h":760,"chat_w":760,"tree":{"leaf":{"views":1}},"windows":[{"id":1,"empty":true,"tree":$vt}]}]}
 EOF
   )
   q canvas.set "{\"project_id\":1,\"layout\":$lay}" >/dev/null
@@ -979,21 +986,21 @@ row_V4() { # Views window + menu: Note, Image, File; picking Note creates a note
   row_msg="Views + menu showed Note/Image/File and Note created a note View"
 }
 
-row_V5() { # Fold the Views window (undoable, persisted)
+row_V5() { # Minimise the Views window (undoable, persisted)
   c_world_views || return 1
   c_views_clear
   local v1
   v1=$(q view.create "{\"project_id\":1,\"node_id\":$CV_REPLY,\"item\":{\"kind\":\"note\",\"title\":\"FoldMe\",\"text\":\"body\"}}" | jq .id)
   c_views_reset "{\"leaf\":$v1}" || return 1
-  # Views window `-` fold button: rightmost of Views tab (world x ~ 1552, y = 125)
+  # Views window `-` button: rightmost of Views tab (world x ~ 1552, y = 125)
   local fx fy
   read -r fx fy < <(c_w2s 1552 125)
   v5_click() { pc "$fx" "$fy" 0.9; c_settle; }
-  v5_folded() { [ "$(c_sec_now "$CV_CHAT" | jq '.views_folded')" = true ]; }
-  gesture_until v5_folded -- v5_click || { fail "Views fold '-' at ($fx,$fy) did not store views_folded=true"; return 1; }
-  v5_open() { [ "$(c_sec_now "$CV_CHAT" | jq '.views_folded')" != true ]; }
-  c_undo_until v5_open || { fail "u did not unfold Views window"; return 1; }
-  row_msg="Views window folded (views_folded=true saved) and u unfolded it"
+  v5_minimised() { [ "$(c_sec_now "$CV_CHAT" | jq '.windows[0].minimised')" = true ]; }
+  gesture_until v5_minimised -- v5_click || { fail "Views '-' at ($fx,$fy) did not store it minimised"; return 1; }
+  v5_open() { [ "$(c_sec_now "$CV_CHAT" | jq '.windows[0].minimised')" != true ]; }
+  c_undo_until v5_open || { fail "u did not bring the Views window back"; return 1; }
+  row_msg="Views window minimised (saved) and u brought it back"
 }
 
 row_V6() { # Views window name renames by double-click (undoable)
@@ -1006,8 +1013,8 @@ row_V6() { # Views window name renames by double-click (undoable)
   pointer_dblclick "$tx" "$ty"; sleep 0.6
   keys -M ctrl a -m ctrl -s 150 "DeckRenamed" -s 200 -k Return
   sleep 1.2; c_settle
-  b_eq "renamed Views window" "$(c_sec_now "$CV_CHAT" | jq -r '.views_name')" "DeckRenamed" || return 1
-  v6_restored() { [ "$(c_sec_now "$CV_CHAT" | jq -r '.views_name')" != "DeckRenamed" ]; }
+  b_eq "renamed Views window" "$(c_sec_now "$CV_CHAT" | jq -r '.windows[0].name')" "DeckRenamed" || return 1
+  v6_restored() { [ "$(c_sec_now "$CV_CHAT" | jq -r '.windows[0].name')" != "DeckRenamed" ]; }
   c_undo_until v6_restored || { fail "u did not undo Views window rename"; return 1; }
   row_msg="double-click renamed Views window to 'DeckRenamed' and u restored it"
 }
@@ -1020,17 +1027,17 @@ row_V8() { # Dragging a card by its header inside Views window reorders the tree
   v2=$(q view.create "{\"project_id\":1,\"node_id\":$CV_REPLY,\"item\":{\"kind\":\"note\",\"title\":\"BotCard\",\"text\":\"two\"}}" | jq .id)
   c_views_reset "{\"split\":{\"dir\":\"column\",\"share\":0.5,\"a\":{\"leaf\":$v1},\"b\":{\"leaf\":$v2}}}" || return 1
   local t0
-  t0=$(c_sec_now "$CV_CHAT" | jq -c '.views_tree')
+  t0=$(c_sec_now "$CV_CHAT" | jq -c '.windows[0].tree')
   # Card 2 header is at world (1200, 509); drag to top edge of Card 1 at world (1200, 180)
   local fx fy tx ty
   read -r fx fy < <(c_w2s 1200 509)
   read -r tx ty < <(c_w2s 1200 180)
   v8_drag() { c_grab "$fx" "$fy"; pointer_glide "$tx" "$ty"; sleep 0.4; pointer_up; c_settle; }
-  v8_changed() { [ "$(c_sec_now "$CV_CHAT" | jq -c '.views_tree')" != "$t0" ]; }
-  gesture_until v8_changed -- v8_drag || { fail "dragging card 2 header ($fx,$fy)->($tx,$ty) did not reorder views_tree ($t0)"; return 1; }
-  v8_restored() { [ "$(c_sec_now "$CV_CHAT" | jq -c '.views_tree')" = "$t0" ]; }
+  v8_changed() { [ "$(c_sec_now "$CV_CHAT" | jq -c '.windows[0].tree')" != "$t0" ]; }
+  gesture_until v8_changed -- v8_drag || { fail "dragging card 2 header ($fx,$fy)->($tx,$ty) did not reorder the cards ($t0)"; return 1; }
+  v8_restored() { [ "$(c_sec_now "$CV_CHAT" | jq -c '.windows[0].tree')" = "$t0" ]; }
   c_undo_until v8_restored || { fail "u did not undo card reorder"; return 1; }
-  row_msg="card 2 dragged onto card 1 reordered views_tree and u restored it"
+  row_msg="card 2 dragged onto card 1 reordered the cards and u restored it"
 }
 
 row_V9() { # Dropping a card outside the section makes it loose (min 420x300); u tiles it back
@@ -1060,7 +1067,7 @@ row_V10() { # Loose card dropped on Views window tiles again; elsewhere it just 
   q view.update "{\"view_id\":$v1,\"place\":{\"x\":1620,\"y\":160,\"w\":420,\"h\":300}}" >/dev/null
   # Zoom 0.65 so both section (80..1580) and loose card (1620..2040) fit on 1600px screen
   local lay
-  lay="{\"camera\":{\"x\":-20,\"y\":-40,\"zoom\":0.65},\"windows\":[],\"sections\":[{\"root\":$CV_CHAT,\"x\":80,\"y\":100,\"w\":1500,\"h\":760,\"chat_w\":760,\"tree\":{\"leaf\":\"views\"},\"flipped\":false,\"folded\":false,\"views_open\":true,\"views_folded\":false,\"views_name\":\"Views\"}]}"
+  lay="{\"camera\":{\"x\":-20,\"y\":-40,\"zoom\":0.65},\"windows\":[],\"sections\":[{\"root\":$CV_CHAT,\"x\":80,\"y\":100,\"w\":1500,\"h\":760,\"chat_w\":760,\"tree\":{\"leaf\":{\"views\":1}},\"windows\":[{\"id\":1,\"empty\":true}]}]}"
   q canvas.set "{\"project_id\":1,\"layout\":$lay}" >/dev/null
   live_stop_ui; live_launch_ui || return 1; sleep 1
   c_open_canvas || return 1
@@ -1091,7 +1098,7 @@ row_V11() { # Loose card has chain and close only (no minimise)
   v1=$(q view.create "{\"project_id\":1,\"node_id\":$CV_REPLY,\"item\":{\"kind\":\"note\",\"title\":\"LooseBtn\",\"text\":\"hi\"}}" | jq .id)
   q view.update "{\"view_id\":$v1,\"place\":{\"x\":1620,\"y\":160,\"w\":420,\"h\":300}}" >/dev/null
   local lay
-  lay="{\"camera\":{\"x\":-20,\"y\":-40,\"zoom\":0.65},\"windows\":[],\"sections\":[{\"root\":$CV_CHAT,\"x\":80,\"y\":100,\"w\":1500,\"h\":760,\"chat_w\":760,\"tree\":{\"leaf\":\"views\"},\"flipped\":false,\"folded\":false,\"views_open\":true,\"views_folded\":false,\"views_name\":\"Views\"}]}"
+  lay="{\"camera\":{\"x\":-20,\"y\":-40,\"zoom\":0.65},\"windows\":[],\"sections\":[{\"root\":$CV_CHAT,\"x\":80,\"y\":100,\"w\":1500,\"h\":760,\"chat_w\":760,\"tree\":{\"leaf\":{\"views\":1}},\"windows\":[{\"id\":1,\"empty\":true}]}]}"
   q canvas.set "{\"project_id\":1,\"layout\":$lay}" >/dev/null
   live_stop_ui; live_launch_ui || return 1; sleep 1
   c_open_canvas || return 1
@@ -1114,7 +1121,7 @@ row_V12() { # Views window tab drags to another side of the section like a branc
   read -r vx vy < <(c_w2s 2000 145)
   read -r dx dy < <(c_w2s 898 450)
   v12_drag() { c_grab "$vx" "$vy"; pointer_glide $(( (vx + dx) / 2 )) "$dy"; pointer_glide "$dx" "$dy"; sleep 0.4; pointer_up; c_settle; }
-  v12_moved() { [ "$(c_sec_leaves "$C_CHAT" | jq -r '.[0]')" = "views" ]; }
+  v12_moved() { [ "$(c_sec_leaves "$C_CHAT" | jq -c '.[0]')" = '{"views":1}' ]; }
   gesture_until v12_moved -- v12_drag || { fail "dragging Views tab ($vx,$vy)->($dx,$dy) did not move Views first (got $(c_sec_leaves "$C_CHAT"))"; return 1; }
   v12_restored() { [ "$(c_sec_leaves "$C_CHAT")" = "$l0" ]; }
   c_undo_until v12_restored || { fail "u did not undo Views window move"; return 1; }
@@ -1128,7 +1135,7 @@ row_V14() { # Free View corner resizes it (min 300x220)
   v1=$(q view.create "{\"project_id\":1,\"node_id\":$CV_REPLY,\"item\":{\"kind\":\"note\",\"title\":\"FreeResize\",\"text\":\"hi\"}}" | jq .id)
   q view.update "{\"view_id\":$v1,\"place\":{\"x\":1620,\"y\":160,\"w\":420,\"h\":300}}" >/dev/null
   local lay
-  lay="{\"camera\":{\"x\":-20,\"y\":-40,\"zoom\":0.65},\"windows\":[],\"sections\":[{\"root\":$CV_CHAT,\"x\":80,\"y\":100,\"w\":1500,\"h\":760,\"chat_w\":760,\"tree\":{\"leaf\":\"views\"},\"flipped\":false,\"folded\":false,\"views_open\":true,\"views_folded\":false,\"views_name\":\"Views\"}]}"
+  lay="{\"camera\":{\"x\":-20,\"y\":-40,\"zoom\":0.65},\"windows\":[],\"sections\":[{\"root\":$CV_CHAT,\"x\":80,\"y\":100,\"w\":1500,\"h\":760,\"chat_w\":760,\"tree\":{\"leaf\":{\"views\":1}},\"windows\":[{\"id\":1,\"empty\":true}]}]}"
   q canvas.set "{\"project_id\":1,\"layout\":$lay}" >/dev/null
   live_stop_ui; live_launch_ui || return 1; sleep 1
   c_open_canvas || return 1
