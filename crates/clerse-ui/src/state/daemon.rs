@@ -2,14 +2,20 @@
 
 use super::*;
 
+/// The connection is back, the workspace takes long.
+pub(super) const READING: &str = "reading the chats again…";
+
 impl Model {
     /// Called after (re)connecting: start from the project list. With the menu on screen the
-    /// list's answer also loads the other projects (see `on_response`).
+    /// list's answer also loads the other projects (see `on_response`). Back within the second
+    /// after [`Self::on_closed`], what was on screen stays there until the lists replace it.
     pub fn on_connected(&mut self) -> Vec<Call> {
         self.connected = true;
         self.unreachable = None;
         self.restart_daemon = false;
-        self.status = "connected".into();
+        if self.closed.is_none() {
+            self.status = "connected".into();
+        }
         let mut calls = vec![
             Call::ProjectList {},
             Call::SettingsGet {
@@ -19,6 +25,7 @@ impl Model {
             Call::AccountList {},
         ];
         calls.extend(self.start_call());
+        calls.extend(self.folder_asks_again());
         if self.view == View::Menu {
             calls.push(Call::CollectionList {});
             calls.push(Call::SettingsGet {
@@ -47,6 +54,9 @@ impl Model {
 
     /// There is no daemon to work with, told again at each try.
     pub fn on_unreachable(&mut self, mut no: NoDaemon) {
+        if self.closed.is_some() {
+            return;
+        }
         if self.restart_daemon {
             no.press(); // while this try was under way
         }
@@ -57,18 +67,15 @@ impl Model {
         self.unreachable = Some(no);
     }
 
-    pub fn on_disconnected(&mut self, why: &str) {
+    /// The connection is gone, maybe only to come back at once: the daemon closes one that missed
+    /// events. What was on its way is settled, and what an event may have changed meanwhile will be
+    /// read again; what is on screen stays, for a second ([`Self::on_late`]).
+    pub fn on_closed(&mut self, why: &str) {
         self.connected = false;
+        self.closed = Some(why.into());
         self.layout_old = self.layout.is_some();
-        self.status = format!("daemon disconnected ({why}); reconnecting…");
-        // Requests in flight died with the socket; the daemon re-sends pending
-        // permissions on the next events.subscribe.
-        self.permissions.clear();
         // A description Claude was writing is not coming (the daemon's answer died with the socket).
         self.describing.clear();
-        // What ran may have died with the daemon; the snapshots tell until the next change.
-        self.activity.clear();
-        self.leave_modal();
         self.menu_list_pending = false;
         // Modes may have changed while away: read them again (the stored ones show meanwhile).
         self.modes_asked.clear();
@@ -77,7 +84,6 @@ impl Model {
         // And their agents.
         self.agents.forget_asked();
         self.shells.forget_asked();
-        self.shell_ask = None;
         self.agent_chats.forget_asked();
         self.heard.clear();
         // The Hub's adds in flight died with the socket too, and so did any undo or redo step
@@ -87,11 +93,50 @@ impl Model {
         self.listed.clear();
         self.lists_again.clear();
         self.turns_out.clear();
-        self.drop_folder_asks();
+        if (self.surface()).is_some_and(|s| self.undo.unsettled(s)) {
+            self.shell_ask = None; // the step it asks about may not be the next one any more
+        }
         // A prompt waiting for its root node, or for its chat's mode, must not auto-send after
         // reconnect.
         self.first_message_back();
         self.modes_lost();
+    }
+
+    /// A second after [`Self::on_closed`]. Says so if there is no daemon yet, or if it has not sent
+    /// the open workspace.
+    pub fn on_late(&mut self) {
+        match self.closed.take() {
+            Some(why) if !self.connected => self.on_disconnected(&why),
+            Some(_) => self.status = READING.into(),
+            None => {}
+        }
+    }
+
+    /// There is no daemon, and what waits for one has to go.
+    pub fn on_disconnected(&mut self, why: &str) {
+        self.on_closed(why);
+        self.closed = None;
+        self.status = format!("daemon disconnected ({why}); reconnecting…");
+        // The daemon re-sends pending permissions on the next events.subscribe.
+        self.permissions.clear();
+        // What ran may have died with the daemon; the snapshots tell until the next change.
+        self.activity.clear();
+        self.leave_modal();
+        self.shell_ask = None;
+        self.drop_folder_asks();
+    }
+
+    /// There is no daemon, for so long that the user is told.
+    pub fn is_away(&self) -> bool {
+        !self.connected && self.closed.is_none()
+    }
+
+    /// The workspace on screen is as the daemon has it.
+    fn reloaded(&mut self) {
+        self.closed = None;
+        if self.status == READING {
+            self.status.clear();
+        }
     }
 
     /// The connection is about to write batch `calls`, in this order: the undo token of each
@@ -456,11 +501,16 @@ impl Model {
     /// These are the nodes of a project now: of the open one, or of another for the menu.
     fn list_nodes(&mut self, project_id: ProjectId, nodes: Vec<Node>) -> Vec<Call> {
         self.settle_lost_sends(&nodes);
+        if !self.listed.contains(&Call::NodeList { project_id }) {
+            // From before this connection. The nodes tell until the next change.
+            self.activity.remove(&project_id);
+        }
         if Some(project_id) != self.project {
             self.menu_nodes.insert(project_id, nodes);
             self.read_agents(project_id);
             return vec![];
         }
+        self.reloaded();
         self.nodes = nodes;
         self.nodes_of = Some(project_id);
         self.reorder();
@@ -652,7 +702,9 @@ impl Model {
                     .map(|p| p.id);
                 match keep.or(launch) {
                     Some(id) => {
-                        self.status = "ready — ? for keys".into();
+                        if self.closed.is_none() {
+                            self.status = "ready — ? for keys".into();
+                        }
                         let mut calls = self.open_project(id);
                         if for_menu || self.view == View::Menu {
                             // (Re)connected on the menu: it shows every project, not just this one.
@@ -661,6 +713,7 @@ impl Model {
                         calls
                     }
                     None => {
+                        self.reloaded();
                         self.status = "no projects yet — ctrl-n to add one".into();
                         // Started on the Hub: its New button is the mouse way to add the first
                         // workspace.
@@ -852,8 +905,20 @@ impl Model {
                 vec![]
             }
             Call::EventsSubscribe { .. } => {
-                for req in parse::<Vec<PermissionRequest>>(value).unwrap_or_default() {
-                    self.push_permission(req);
+                // All that wait: a card that is not among them was answered while nobody listened.
+                if let Some(waiting) = parse::<Vec<PermissionRequest>>(value) {
+                    let ids = |of: &[PermissionRequest]| -> Vec<String> {
+                        of.iter().map(|r| r.request_id.clone()).collect()
+                    };
+                    let there = ids(&waiting);
+                    for id in ids(&self.permissions) {
+                        if !there.contains(&id) {
+                            self.drop_permission(&id);
+                        }
+                    }
+                    for req in waiting {
+                        self.push_permission(req);
+                    }
                 }
                 vec![]
             }
@@ -1188,7 +1253,7 @@ impl Model {
                     n.status = NodeStatus::Streaming;
                     let c = &mut n.content;
                     let index = index as usize;
-                    if index == c.thinking.len() {
+                    if index == c.thinking.len() && offset.unwrap_or(0) == 0 {
                         c.thinking.push(Thinking {
                             text_offset: c.text.len() as u32,
                             tools_before: c.tools.len() as u32,
@@ -1423,9 +1488,13 @@ impl Model {
                 self.remember_window(node_id, node_id);
                 self.on_cleared(node_id, session_epoch);
             }
-            Event::AsideDelta { aside_id, text } => {
+            Event::AsideDelta {
+                aside_id,
+                text,
+                offset,
+            } => {
                 if let Some(a) = self.asides.iter_mut().find(|a| a.id == aside_id) {
-                    a.content.text.push_str(&text);
+                    push_new(&mut a.content.text, &text, offset);
                 }
             }
             Event::Error {
@@ -1469,8 +1538,12 @@ fn readable(call: &Call, result: Result<Value, RpcError>) -> Result<Value, RpcEr
 
 /// Appends a streamed `piece` that starts at byte `offset` of the whole text, without what `have`
 /// has of it already (`node.list` was read after the daemon wrote it). No offset: all of it is new.
-fn push_new(have: &mut String, piece: &str, offset: Option<u32>) {
-    let had = offset.map_or(0, |o| have.len().saturating_sub(o as usize));
+/// One that does not follow on `have` came after a gap: the list that is on its way has it.
+pub(super) fn push_new(have: &mut String, piece: &str, offset: Option<u32>) {
+    let offset = offset.map_or(have.len(), |o| o as usize);
+    let Some(had) = have.len().checked_sub(offset) else {
+        return;
+    };
     have.push_str(piece.get(had..).unwrap_or_default());
 }
 

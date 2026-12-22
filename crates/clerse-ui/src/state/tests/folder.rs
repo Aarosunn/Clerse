@@ -232,3 +232,17 @@ fn agents_that_wait_for_the_folder_ask_once() {
     assert_eq!(m.folder_request(0), None);
     assert_eq!(refuse(&mut m, &send(2, "go")), [GET]);
 }
+
+/// What waits for the answer was never sent, so it can go on waiting. Another client may have given
+/// the answer in the gap: the folder is read again.
+#[test]
+fn the_question_stays_while_a_lost_connection_is_made_again_at_once() {
+    let mut m = asked();
+    m.on_closed("socket closed");
+    assert!(m.folder_card(|n| n == 2).is_some() && m.returned.is_empty());
+    assert!(m.on_connected().contains(&GET));
+    assert!(m.folder_card(|n| n == 2).is_some());
+    let mut answered = record();
+    answered["claude"] = json!("yes");
+    assert_eq!(m.on_response(&GET, Ok(answered)), [send(2, "go")]);
+}

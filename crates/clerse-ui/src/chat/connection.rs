@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 use std::task::Poll;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use clerse_protocol::{Event, ServerMsg, socket_path};
 use futures::StreamExt;
@@ -86,9 +86,28 @@ pub(crate) async fn pump(
     }
 }
 
+/// How long to look for a daemon that was not there, and to stay quiet about a lost one.
+const SECOND: Duration = Duration::from_secs(1);
+
+/// A connection that held so long took the reload well.
+const HELD: Duration = Duration::from_secs(60);
+
+/// The longest wait before connecting again.
+const LONGEST: Duration = Duration::from_secs(30);
+
+/// How long to wait before connecting again, `last` being the wait before the connection that was
+/// just lost (`None`: the first), which held for `held`. At once; but an app too slow for the daemon
+/// is let go of, reads everything again and is let go of again, so it waits ever longer.
+fn pause(last: Option<Duration>, held: Duration) -> Duration {
+    match last {
+        Some(last) if held < HELD => (last * 2).clamp(SECOND, LONGEST),
+        _ => Duration::ZERO,
+    }
+}
+
 /// Connects (starting the daemon if none runs, replacing an older one: [`Finder`]), pumps messages
-/// into the model, and tries again every second after the daemon goes away. On reconnect the model
-/// reloads the tree.
+/// into the model, and connects again when the connection is lost ([`pause`]), trying every second
+/// while there is no daemon. On reconnect the model reloads the tree.
 pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
     let look = |executor: &BackgroundExecutor, mut finder: Finder, pressed| {
         executor.spawn(async move {
@@ -99,10 +118,14 @@ pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> 
     // The first look begins here, beside the window's first frame: neither waits for the other.
     let mut looking = look(cx.background_executor(), Finder::default(), false);
     cx.spawn_in(window, async move |this, cx| {
+        let mut paused = None;
+        // Tells the model when a lost connection is not made good within a second.
+        let mut _late = Task::ready(());
         loop {
             let (finder, result) = looking.await;
-            match result {
+            let wait = match result {
                 Ok((conn, rx)) => {
+                    let since = Instant::now();
                     let ok = this.update_in(cx, |v, window, cx| {
                         v.with_live(window, cx, |l| {
                             l.conn = Some(conn);
@@ -116,6 +139,15 @@ pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> 
                     if !pump(&this, cx, rx).await {
                         return;
                     }
+                    let this = this.clone();
+                    _late = cx.spawn(async move |cx| {
+                        cx.background_executor().timer(SECOND).await;
+                        let late = |v: &mut Workbench, window: &mut Window, cx: &mut Context<_>| {
+                            v.with_live(window, cx, |l| l.model.on_late());
+                        };
+                        this.update_in(cx, late).ok(); // no window, nobody to tell
+                    });
+                    *paused.insert(pause(paused, since.elapsed()))
                 }
                 Err(no) => {
                     let ok = this.update_in(cx, |v, window, cx| {
@@ -124,9 +156,12 @@ pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> 
                     if ok.is_err() {
                         return;
                     }
+                    SECOND
                 }
+            };
+            if !wait.is_zero() {
+                cx.background_executor().timer(wait).await;
             }
-            cx.background_executor().timer(Duration::from_secs(1)).await;
             let pressed = this.update(cx, |v, _| {
                 v.live_mut()
                     .is_some_and(|l| std::mem::take(&mut l.model.restart_daemon))
@@ -155,11 +190,14 @@ pub fn run_ticker(window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
                     if let Some(s) = &mut l.stats {
                         s.maybe_write();
                     }
-                    // Hub inbox answers whose undo window ended (hub::live::Held).
-                    let due =
-                        crate::hub::live::due(&mut l.model.menu, &l.model.permissions, unix_ms());
-                    if !due.is_empty() {
-                        l.send_all(due);
+                    // Hub inbox answers whose undo window ended (hub::live::Held). They keep while
+                    // a lost connection is made anew.
+                    if l.model.connected || l.model.is_away() {
+                        let pending = &l.model.permissions;
+                        let due = crate::hub::live::due(&mut l.model.menu, pending, unix_ms());
+                        if !due.is_empty() {
+                            l.send_all(due);
+                        }
                     }
                     let now = unix_ms();
                     if l.model.ticks(now, drawn) {
@@ -181,6 +219,20 @@ pub fn run_ticker(window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
 mod tests {
     use super::*;
 
+    /// One reload a minute at most, and none while it waits.
+    #[test]
+    fn an_app_that_keeps_losing_the_connection_waits_ever_longer() {
+        let secs = Duration::from_secs;
+        let mut last = None;
+        let mut waits = vec![];
+        for _ in 0..8 {
+            let wait = *last.insert(pause(last, secs(5)));
+            waits.push(wait.as_secs());
+        }
+        assert_eq!(waits, [0, 1, 2, 4, 8, 16, 30, 30]);
+        assert_eq!(pause(last, secs(60)), secs(0), "it kept up for a minute");
+    }
+
     #[test]
     fn only_streamed_text_is_gathered_into_one_batch() {
         let ev = |e: Event| Incoming::Msg(Box::new(ServerMsg::Event(Box::new(e))));
@@ -192,6 +244,7 @@ mod tests {
         let aside = ev(Event::AsideDelta {
             aside_id: 1,
             text: "b".into(),
+            offset: None,
         });
         assert!(is_delta(&delta) && is_delta(&aside));
         assert!(!is_delta(&ev(Event::NodeDeleted { node_id: 2 })));
