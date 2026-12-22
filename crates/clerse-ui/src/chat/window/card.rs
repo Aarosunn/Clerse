@@ -6,7 +6,7 @@ use crate::viewer::highlight;
 use std::sync::Arc;
 
 /// gpui's format for a View image's `image/*` type (the four the attachment rules allow).
-fn image_format(media_type: &str) -> Option<gpui::ImageFormat> {
+pub(super) fn image_format(media_type: &str) -> Option<gpui::ImageFormat> {
     use gpui::ImageFormat as F;
     match media_type {
         "image/png" => Some(F::Png),
@@ -135,22 +135,6 @@ impl ui::Lines for TextRows {
 }
 
 impl ThreadWindow {
-    /// The picture of an image tab, decoded once per `bytes`; `None` for a type gpui cannot draw.
-    fn picture(&self, media_type: &str, bytes: &Arc<[u8]>) -> Option<Arc<gpui::Image>> {
-        let mut cached = self.image.borrow_mut();
-        if let Some((b, img)) = cached.as_ref()
-            && Arc::ptr_eq(b, bytes)
-        {
-            return Some(img.clone());
-        }
-        let img = Arc::new(gpui::Image::from_bytes(
-            image_format(media_type)?,
-            bytes.to_vec(),
-        ));
-        *cached = Some((bytes.clone(), img.clone()));
-        Some(img)
-    }
-
     /// What a View card shows.
     pub(super) fn card_body(&self) -> AnyElement {
         match &self.win.body {
@@ -390,7 +374,7 @@ impl ThreadWindow {
                 let on = self.on_event.clone();
                 let label = crate::viewer::image_bar_label(name, &bytes.0);
                 let natural = crate::viewer::image_dimensions(&bytes.0);
-                let content = match self.picture(media_type, &bytes.0) {
+                let content = match self.picture() {
                     // Contain (gpui's default): the whole picture, aspect kept, inside the tab.
                     // A small picture stays its own size.
                     Some(p) => gpui::img(p)

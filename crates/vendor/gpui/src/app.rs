@@ -1996,8 +1996,17 @@ impl App {
 
     /// Remove an asset from GPUI's cache
     pub fn remove_asset<A: Asset>(&mut self, source: &A::Source) {
+        self.take_asset::<A>(source);
+    }
+
+    /// Removes an asset, loaded or not, and returns it.
+    pub(crate) fn take_asset<A: Asset>(
+        &mut self,
+        source: &A::Source,
+    ) -> Option<Shared<Task<A::Output>>> {
         let asset_id = (TypeId::of::<A>(), hash(source));
-        self.loading_assets.remove(&asset_id);
+        let task = self.loading_assets.remove(&asset_id)?;
+        Some(*task.downcast::<Shared<Task<A::Output>>>().unwrap())
     }
 
     /// Asynchronously load an asset, if the asset hasn't finished loading this will return None.
