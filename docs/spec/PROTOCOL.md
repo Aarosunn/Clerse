@@ -255,7 +255,7 @@ After a daemon crash mid-turn, `streaming` nodes become `error` (`daemon_restart
 
 ## Questions
 
-A question is a tool call of `kind` `question`; `input.questions` is `[{question, header?, options: [{label, description?}], multiSelect?}]`. While the CLI waits for the answer, it is also a `control_request` of that `kind`. Answer `allow` with `updated_input` = the original `input` plus `answers`, a map from question text to chosen option label (the texts of one request differ: a second "Which?" is "Which? (2)"):
+A question is a tool call of `kind` `question`; `input.questions` is `[{question, header?, options: [{label, description?}], multiSelect?, optional?}]`. While the CLI waits for the answer, it is also a `control_request` of that `kind`. Answer `allow` with `updated_input` = the original `input` plus `answers`, a map from question text to the chosen option's label; for a `multiSelect` one also a list of labels (`["A", "B"]`, never one text of several, since a label can hold a comma); for an `optional` one `null`, or no entry, leaves it without an answer (the texts of one request differ: a second "Which?" is "Which? (2)"):
 
     {"id": 9, "method": "permission.respond", "params": {"request_id": "r1", "decision": "allow",
       "updated_input": {"questions": [...], "answers": {"Which DB?": "SQLite"}}}}

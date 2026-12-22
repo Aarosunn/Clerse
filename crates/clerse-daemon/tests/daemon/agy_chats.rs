@@ -346,6 +346,41 @@ async fn a_yes_is_for_that_one_call() {
     assert_eq!(outcome, PermissionOutcome::Allowed);
 }
 
+/// A form with one of two needed: the other goes unsaid, and several picks are a list.
+#[tokio::test]
+async fn a_form_takes_a_list_and_leaves_out_what_was_left_empty() {
+    let of = |values: Value| json!({ "type": "string", "enum": values });
+    let schema = json!({ "type": "object", "required": ["db"], "properties": {
+        "db": { "type": "array", "description": "Which?", "items": of(json!(["a", "b", "a, b"])) },
+        "why": of(json!(["x"])), "name": { "type": "string" } } });
+    let ask = json!({ "sessionId": ONE, "mode": "form", "message": "", "requestedSchema": schema });
+    let mut script = start();
+    script.extend([
+        prompt(ONE, 3),
+        recv(json!({ "id": 90, "method": "elicitation/create", "params": ask })),
+        send(json!({ "id": 90, "result": { "action": "accept", "content": { "db": ["a, b", "a"] } } })),
+        ends(3, "end_turn"),
+    ]);
+    let mut chat = chat(&script).await;
+    let id = chat.start().await;
+    let card = chat.c.control_request().await;
+    assert_eq!((card.allow, card.kind), (Allow::Once, ToolKind::Question));
+    assert!(
+        card.details[0].contains("only be left empty"),
+        "{:?}",
+        card.details
+    );
+    let mut input = card.input.clone();
+    assert_eq!(input["questions"][0]["multiSelect"], true);
+    input["answers"] = json!({ "Which?": ["a, b", "a"], "why": null, "name": null });
+    let yes = json!({ "request_id": card.request_id, "decision": "allow", "updated_input": input });
+    chat.c.call("permission.respond", yes).await;
+    let node = chat.reply(id).await;
+    assert_eq!(node.status, NodeStatus::Done, "{:?}", node.content.error);
+    let said = chat.heard().into_iter().find(|m| m["id"] == 90).unwrap();
+    assert_eq!(said["result"]["content"], json!({ "db": ["a, b", "a"] }));
+}
+
 #[tokio::test]
 async fn a_no_with_words_is_heard_before_the_turn_goes_on() {
     let mut script = start();

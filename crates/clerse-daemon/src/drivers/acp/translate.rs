@@ -694,6 +694,7 @@ fn question(field: Field, message: Option<String>) -> InputQuestion {
         ),
         is_secret: false,
         multiple,
+        optional: !field.required,
         options,
         rest: Default::default(),
     }

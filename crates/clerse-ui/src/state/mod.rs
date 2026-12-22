@@ -152,7 +152,11 @@ pub struct Question {
     pub header: String,
     /// `(label, description)`
     pub options: Vec<(String, String)>,
+    /// It needs no answer: the last of `options` is [`LEAVE_EMPTY`], which gives none.
+    pub optional: bool,
 }
+
+const LEAVE_EMPTY: &str = "leave it empty";
 
 pub fn questions(req: &PermissionRequest) -> Vec<Question> {
     questions_in(&req.input)
@@ -165,18 +169,19 @@ fn questions_in(input: &Value) -> Vec<Question> {
     };
     let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     list.iter()
-        .map(|q| Question {
-            question: text(q, "question"),
-            header: text(q, "header"),
-            options: q
-                .get("options")
-                .and_then(Value::as_array)
-                .map(|opts| {
-                    opts.iter()
-                        .map(|o| (text(o, "label"), text(o, "description")))
-                        .collect()
-                })
-                .unwrap_or_default(),
+        .map(|q| {
+            let options = q.get("options").and_then(Value::as_array);
+            let mut options: Vec<_> = (options.into_iter().flatten())
+                .map(|o| (text(o, "label"), text(o, "description")))
+                .collect();
+            let optional = q.get("optional").and_then(Value::as_bool) == Some(true);
+            options.extend(optional.then(|| (LEAVE_EMPTY.into(), String::new())));
+            Question {
+                question: text(q, "question"),
+                header: text(q, "header"),
+                options,
+                optional,
+            }
         })
         .collect()
 }
