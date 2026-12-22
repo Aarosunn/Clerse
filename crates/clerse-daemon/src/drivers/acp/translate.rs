@@ -157,9 +157,13 @@ impl Translator {
                     out.extend(self.model.clone().map(Event::Model));
                 }
             }
-            // 0 comes when a session is opened, before anything was counted (recorded).
-            Update::Usage { used: 0, .. } => {}
-            Update::Usage { used, size } => out.push_back(Event::Context { used, max: size }),
+            Update::Usage { used, size, turn } => {
+                self.count(turn.filter(|_| self.running));
+                // 0 comes when a session is opened, before anything was counted (recorded).
+                if used > 0 {
+                    out.push_back(Event::Context { used, max: size });
+                }
+            }
             // Whatever it changed was not shown.
             Update::Unreadable => {
                 self.open.iter_mut().for_each(|tool| tool.unread = true);
@@ -178,6 +182,12 @@ impl Translator {
             Update::ToolChanged(change) => self.tool(change, out),
             Update::Plan(steps) => out.push_back(Event::Plan(steps)),
         }
+    }
+
+    /// Each report counts all of the turn so far, both replies of a steered one too: never the sum.
+    fn count(&mut self, tokens: Option<Tokens>) {
+        let more = |t: &Tokens| self.tokens.is_none_or(|now| now.total < t.total);
+        self.tokens = tokens.filter(more).or(self.tokens);
     }
 
     fn mode(&mut self, mode: Option<String>, out: &mut VecDeque<Event>) {
@@ -376,9 +386,7 @@ impl Translator {
         let end = match reply {
             Ok(reply) => {
                 let reply = PromptReply::parse(reply);
-                // Both replies of a steered turn can count all of it, so never the sum.
-                let more = |t: &Tokens| self.tokens.is_none_or(|now| now.total < t.total);
-                self.tokens = reply.tokens().filter(more).or(self.tokens);
+                self.count(reply.tokens());
                 turn_end(reply.stop_reason, stopped)
             }
             // An agent may also end a stopped prompt with an error.

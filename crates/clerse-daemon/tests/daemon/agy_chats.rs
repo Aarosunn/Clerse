@@ -1,10 +1,10 @@
 //! Antigravity chats end to end: real socket, real SQLite, `clerse-fake-acp` playing the recorded
-//! start of `agy acp` and turns made after the protocol (none could be recorded).
+//! start of `agy acp`, its one recorded turn, and turns made after the protocol.
 
 use crate::harness::*;
 use clerse_protocol::{
-    Account, Allow, Driver, EndReason, Event, Node, NodeStatus, PermissionMode, PermissionOutcome,
-    ToolKind,
+    Account, Allow, Driver, EndReason, Event, FileChange, Node, NodeStatus, PermissionMode,
+    PermissionOutcome, ToolKind,
 };
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
@@ -25,11 +25,12 @@ fn recv(msg: Value) -> Value {
 
 /// The start of the process and of session [`ONE`].
 fn start() -> Vec<Value> {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../dev/fixtures/agy/startup.jsonl"
-    );
-    let text = std::fs::read_to_string(path).unwrap();
+    recorded("startup")
+}
+
+fn recorded(name: &str) -> Vec<Value> {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../dev/fixtures/agy/");
+    let text = std::fs::read_to_string(format!("{path}{name}.jsonl")).unwrap();
     text.lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect()
@@ -68,8 +69,10 @@ fn prompt(session: &str, id: i64) -> Value {
     send(json!({ "id": id, "method": "session/prompt", "params": { "sessionId": session } }))
 }
 
+/// The reply to a prompt that a model has answered, with its tokens (recorded).
 fn ends(id: i64, reason: &str) -> Value {
-    recv(json!({ "id": id, "result": { "stopReason": reason } }))
+    let usage = json!({ "inputTokens": 9, "outputTokens": 1, "totalTokens": 10 });
+    recv(json!({ "id": id, "result": { "stopReason": reason, "usage": usage } }))
 }
 
 /// A whole turn that says `said`.
@@ -213,6 +216,156 @@ impl Chat {
         let project = json!({ "project_id": self.project });
         self.c.call("events.subscribe", project).await;
     }
+}
+
+impl Chat {
+    /// Sends as the recordings were made: with a model and an effort.
+    async fn says_as_recorded(&mut self, node: i64, prompt: &str) -> i64 {
+        let send = json!({ "node_id": node, "prompt": prompt, "account_id": self.account,
+            "model": "gemini-4-hydrogen", "effort": "low" });
+        let started = self.c.call("turn.send", send).await;
+        started["assistant_node"]["id"].as_i64().unwrap()
+    }
+}
+
+/// `turn.jsonl`: a file is written, a command runs, and one is held back by agy's own sandbox.
+#[tokio::test]
+async fn a_real_turn_is_stored_as_it_was() {
+    let mut chat = chat(&recorded("turn")).await;
+    let id = chat.says_as_recorded(chat.root, "Do these steps").await;
+    let node = chat.reply(id).await;
+    let c = &node.content;
+    assert_eq!(node.status, NodeStatus::Done, "{:?}", c.error);
+    assert!(
+        c.text.starts_with(
+            "Created [fruit.txt](file:///tmp/clerse-fixture/proj/fruit.txt), verified"
+        )
+    );
+    assert!(c.text.ends_with("read-only file system."));
+    assert_eq!(c.model.as_deref(), Some("gemini-4-hydrogen"));
+    let usage = c.usage.as_ref().unwrap();
+    assert_eq!(
+        (usage.output_tokens, usage.cache_read_input_tokens),
+        (432, 27398)
+    );
+
+    let [write, cat, touch] = &c.tools[..] else {
+        panic!("{:?}", c.tools);
+    };
+    let file = "/tmp/clerse-fixture/proj/fruit.txt";
+    assert_eq!(write.kind, ToolKind::Edit);
+    assert_eq!(
+        write.input["file_path"], file,
+        "not only agy's title: {}",
+        write.name
+    );
+    assert_eq!(
+        (&write.files[0].path[..], write.files[0].change),
+        (file, FileChange::Added)
+    );
+    assert_eq!(write.files[0].hunks[0].lines, ["+PINEAPPLE"]);
+    assert_eq!(
+        (cat.kind, &cat.input["command"]),
+        (ToolKind::Command, &json!("cat fruit.txt"))
+    );
+    assert!(cat.result.as_ref().unwrap().contains("PINEAPPLE"));
+    assert!(touch.result.as_ref().unwrap().starts_with("exit code 1\n"));
+    assert!(
+        [write, cat, touch]
+            .iter()
+            .all(|t| t.permission.is_none() && !t.is_error)
+    );
+    let set: Vec<_> = (chat.sent("session/set_config_option").iter())
+        .map(|p| p["configId"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        set,
+        ["mode", "model", "thought_level", "mode"],
+        "as recorded"
+    );
+}
+
+/// `quota.jsonl`: agy says in a message that the quota is used up, and ends the turn as if that were
+/// the answer.
+#[tokio::test]
+async fn a_turn_that_no_model_answered_failed_in_agys_words_and_can_be_retried() {
+    const TWO: &str = "00000000-0000-0000-0000-000000000002";
+    let mut chat = chat(&recorded("turn")).await;
+    let first = chat.says_as_recorded(chat.root, "Do these steps").await;
+    chat.reply(first).await;
+    let mut script = recorded("quota");
+    let mut reply = opened();
+    reply["sessionId"] = json!(TWO);
+    let mut new = send_new();
+    new["msg"]["id"] = json!(50);
+    script.extend([new, recv(json!({ "id": 50, "result": reply }))]);
+    script.extend(turn(TWO, 51, "PINEAPPLE"));
+    agy_bin(&chat.env, &script, "");
+    chat.restart().await;
+
+    let id = chat.says_as_recorded(first, "Which fruit?").await;
+    let node = chat.reply(id).await;
+    let c = &node.content;
+    assert_eq!(
+        (node.status, c.end),
+        (NodeStatus::Error, Some(EndReason::CliError))
+    );
+    let why = c.error.as_deref().unwrap();
+    assert!(
+        why.starts_with("\u{26a0} Individual quota reached."),
+        "{why:?}"
+    );
+    assert_eq!(c.text, "", "the words stand once, and are no answer");
+    assert_eq!(c.usage, None);
+
+    let again = json!({ "node_id": node.parent_id });
+    let again = chat.c.call("turn.resend", again).await;
+    let again = chat
+        .reply(again["assistant_node"]["id"].as_i64().unwrap())
+        .await;
+    assert_eq!(again.content.text, "PINEAPPLE", "{:?}", again.content.error);
+    assert!(
+        chat.prompts().last().unwrap().contains("Do these steps"),
+        "with the history"
+    );
+}
+
+/// What a turn without a model can be beside that: one of agy's own commands, which it answers itself.
+/// Nothing tells the two apart after a command, so what agy says there stays a reply.
+#[tokio::test]
+async fn an_end_without_tokens_is_an_error_unless_a_command_was_sent_or_something_was_done() {
+    let done = || recv(json!({ "id": 3, "result": { "stopReason": "end_turn" } }));
+    let says = || text(ONE, "Weekly limit: 1 % left");
+    let thought = json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "Hm" } });
+    let tokens = json!({ "inputTokens": 9, "outputTokens": 1, "totalTokens": 10 });
+    let counted = json!({ "sessionUpdate": "usage_update", "used": 10, "size": 100,
+        "_meta": { "antigravity": { "turnUsage": tokens } } });
+    let full = json!({ "sessionUpdate": "usage_update", "used": 10, "size": 100 });
+    for (sent, before, status) in [
+        ("hi", vec![], NodeStatus::Error),
+        ("hi", vec![update(ONE, full)], NodeStatus::Error),
+        ("hi", vec![update(ONE, thought)], NodeStatus::Done),
+        ("hi", vec![update(ONE, counted)], NodeStatus::Done),
+        ("/usage", vec![], NodeStatus::Done),
+    ] {
+        let script = [
+            start(),
+            vec![prompt(ONE, 3)],
+            before.clone(),
+            vec![says(), done()],
+        ]
+        .concat();
+        let mut chat = chat(&script).await;
+        let id = chat.says(chat.root, chat.account, sent).await;
+        let node = chat.reply(id).await;
+        assert_eq!(node.status, status, "{sent} {before:?}");
+        let shown = node.content.error.unwrap_or(node.content.text);
+        assert_eq!(shown, "Weekly limit: 1 % left");
+    }
+    let mut chat = chat(&[start(), vec![prompt(ONE, 3), done()]].concat()).await;
+    let id = chat.start().await;
+    let why = chat.reply(id).await.content.error.unwrap();
+    assert!(why.contains("did not say why"), "{why}");
 }
 
 #[tokio::test]
@@ -775,10 +928,49 @@ async fn what_it_cannot_do_is_refused_before_anything_is_stored() {
     assert!(message.contains("no images"), "{message}");
     assert_eq!(chat.c.nodes(chat.project).await.len(), before);
 
-    // It is not asked for limits, so nothing says that it failed to tell them.
+    // No session of its login was opened, so it is not asked for limits, and nothing says it failed.
     let account = json!({ "account_id": chat.account });
     let limits = chat.c.call("usage.refresh", account).await;
     assert_eq!(limits, json!([]));
+    assert!(!chat.log().contains("argv usage"));
+}
+
+/// `usage.json`: what the real `agy usage --json` said. A failed question keeps the last numbers.
+#[tokio::test]
+async fn limits_come_from_agy_once_its_login_has_opened_a_session() {
+    let answer = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../dev/fixtures/agy/usage.json"
+    );
+    let script = [start(), turn(ONE, 3, "Hello")].concat();
+    let mut chat = chat_with(&script, &format!("FAKE_ACP_USAGE='{answer}'")).await;
+    let id = chat.start().await;
+    chat.reply(id).await;
+    chat.c.call("usage.refresh", json!({})).await;
+    let usage = timeout(Duration::from_secs(10), async {
+        loop {
+            let all = chat.c.call("usage.limits", json!({})).await;
+            let of_agy = |u: &&Value| u["account_id"] == chat.account;
+            if let Some(usage) = all.as_array().unwrap().iter().find(of_agy) {
+                return usage.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    let usage = usage.await.expect("the limits of agy");
+    let week = &usage["windows"][0];
+    assert_eq!(
+        (&week["id"], &week["label"]),
+        (&json!("gemini-weekly"), &json!("This week"))
+    );
+    assert_eq!(week["group"], "Gemini Models");
+    assert_eq!(
+        week["resets_at"], 1_798_267_908_000_i64,
+        "2026-12-26T06:51:48Z"
+    );
+    assert!((week["used"].as_f64().unwrap() - 0.994).abs() < 0.001);
+    assert_eq!(usage["windows"].as_array().unwrap().len(), 4);
+    assert_eq!(chat.log().matches("argv usage --json").count(), 1);
 }
 
 #[tokio::test]

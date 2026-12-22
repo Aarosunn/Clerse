@@ -350,7 +350,7 @@ stopped() { # <what was used>: no turn streams; else cancel it so the next rows 
   return 1
 }
 s_M73() { # what one types never answers a card: neither right after a send, nor after an Enter pressed as the card appears
-  local text="yes and any day" tip
+  local text="yes and any day too" tip
   live_send card-one && until_ok 10 user_is card-one || { fail "the first message was not sent"; return 1; }
   wait_for perm-card && sleep 0.9 # past the 0.6 s in which the app drops keys
   keys "'$text'"
