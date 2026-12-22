@@ -52,6 +52,9 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `src/window.rs`, `src/elements/{div,text}.rs`: a focus change, a press, a release and a tooltip
   draw the view they are in again; in 0.2.2 each drew every view of the window again (`refresh`).
   So a cached view may only show the focus of its own elements.
+- `src/elements/{div,text}.rs`: a tooltip goes when its element moves or goes away, and a press or a
+  scroll also cancels one that has not come yet. In 0.2.2 it was checked against the place its
+  element had at the hover, so it could float over nothing until the pointer moved.
 - `src/window.rs`: `use_asset` draws every view again that asked for the asset while it loaded, not
   only the first; the others were drawn by chance in 0.2.2, whenever they moved.
 - `src/color.rs` and the three shader files: `pattern_dots`, a background of round dots, so that
