@@ -13,10 +13,10 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 | Row | Status | Lane / runs on | Notes |
 |---|---|---|---|
-| F1 protocol and schema | build | L1, session xhigh | |
+| F1 protocol and schema | built, waits for F1a | L1, session xhigh | all parts; the four `shell.*` calls are P6's (shapes in ADR 0026). Then: merge main, gate, xhigh review on claude2. Review hotspots: `insert_node_as`, `purge_deleted` (`data/store.rs`), `detach_branch_to_root` (`data/store/clear.rs`), `get_for_head` (`features/mode.rs`), `respond` (`control/permissions.rs`) |
 | F2 driver trait | todo | needs F1 (all) and P4a | `F2.design.md`, prompt ready; xhigh; review on the other account |
 | F3 section layout, pure | merged, reviewed | L3, claude2; review here | 11 findings (`.runs/briefs/RF3.findings.md`): 2, 4, 5, 8, 11 go into P1, the rest into P3a. 123,000 random layouts agree with the page but for finding 5. ADR 0028. `e2e.sh` needs its pointer spots after the `view` shot measured again (**before phase 1 ends**) |
-| P1 + P2 drags, box, stacking | merging | L4, session | done; 11 files conflict with P3a, its builder resolves them. `canvas.set` refuses more (contract). Not tried live: list in the report, for V |
+| P1 + P2 drags, box, stacking | gate | L4, session | `canvas.set` refuses more (contract). Not seen live, for V: dragging a tab, zoom while dragging, lost pointer and focus, loose card back in, cards' row gutter, Views back by its chip |
 | P3a Views windows, symbols, tabs, light | merged | L7, session | no dragging |
 | E2E finds windows by name, not pixels | build | L3, session (taken over 00:53) | app writes `CLERSE_UI_MAP` for tests; part 1 (map, helpers) merges alone |
 | D3a ACP below the trait | paused to 01:12 | L2, claude2 | shares `drivers/rpc` with Codex |
@@ -131,6 +131,15 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
   dash, unlike the artifact. **Both for the owner's report.**
 
 ## Facts that later rows need
+- After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
+  detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
+  background agents are marked over at their turn's end. P4: `turn.restore` exists, the UI has no undo of a retry; counter and docks go by tree
+  shape, not `branch_of`. P11b: "Restart now" sends `force`; `daemon.version` has no shell count. D6: no event when an agent's effective mode
+  changes with its parent's. UI: thinking and `turns_without_cost` are not drawn. `PillTone::Plan` goes in P7.
+- **Tapes to record again after F1** (no `allow`, no tool `kind`): `stream-allow`, `deny`, `fork`, `hub-allow-rules`, `ask`, `hub-archive`, `hub-collections`,
+  `hub-cost`, and `long-stream` with `clerse-tape synth`. How: fake CLI with `FAKE_CLAUDE_DELAY_MS=40`, `clerse-tape record`, then `drive`.
+- C: CLAUDE.md layout (`agents`, `accounts`) and its hard rule on modes must say what ADR 0023 decided (Auto is the default, Bypass only by the user's pick).
+- 01:05: sccache hung on requests and held compile slots; `cap-build` and `cap-run` switch it off (`RUSTC_WRAPPER=`). The owner's setting is untouched.
 - D4: account 1 has no settings folder of its own and inherits `CLAUDE_CONFIG_DIR` from the shell that starts the daemon, which can be the other login.
 - H: a turn Claude starts by itself within 3 s of a result is written onto the finished reply today; F2 step 4-5 closes it, H checks it.
 - "Edited 3 files" opens the left read panel in the artifact, it does not unfold inline (REF): check P8's part d against it.
