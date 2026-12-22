@@ -27,7 +27,10 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | Briefs P4, P5, P6, P7b, P10, P11b; design of F2 (read and approved) | done | session, no compiling | `.runs/briefs/V-<row>.md`, `F2.design.md` |
 | RD1b, RP3 reviews; CLEAN list for phase 5 | 01:11 | claude2, no compiling | started by `.runs/run3/at` |
 | PROBE five real Haiku questions (P4, P6, P11b) | running | session | `.runs/tmp/PROBE/FINDINGS.md`; at most $2 |
-| Briefs D1+D2, D4-D6, P3b+P9+P11c | running | session, no compiling | `.runs/briefs/V-<row>.md` |
+| P3b tab order, symbols, other section (5 commits of `V-P3b.md`) | todo | needs P1 merged, P5a | a View keeps its owner and is sent with the chat it stands in |
+| P9 /clear keeps places (4 commits of `V-P9.md`) | todo | needs P1, P4 part 5 | |
+| P11c idle budget, folder question (4 commits of `V-P11c.md`) | todo | needs F2, P11b | one real Haiku check |
+| Briefs D1+D2, D4-D6 | running | session, no compiling | `.runs/briefs/V-<row>.md` |
 | BENCH scripts for 23 Dec 02:00 | running | session, L8 for a dry run | `.runs/tmp/BENCH/`: one command, no improvising |
 | FEEL tools and checklist for phase 4 | running | session, no compiling | `.runs/tmp/FEEL/`: compare.py, 5 packages |
 | P4a branches, daemon half (commits 1-3 of `V-P4.md`) | todo | L6 after F1a, claude2 if back, else session | **before F2 starts**: both change the turn code. Prompt ready |
@@ -38,7 +41,6 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | P10 usage per account, marks | todo | needs F1a; logo part needs F5 | prompt ready (set the lane). Cost page marks need three new protocol fields |
 | P7b accounts and efforts in the picker | todo | needs F1a, P7a | prompt ready; its commit 1 is shared with P10 |
 | P11b newer data, backup, old daemon | todo | needs F1a (version call: all of F1) | prompt ready; idle budget after F2, folder question after D1's shape is known |
-| P3b tab drag, card to another section | todo | needs P1, P3a | |
 | F4 one window engine | merged | L4, claude2 | 50 of 50 canvas fixtures pixel-identical. P5/P6: set `pane`, fill `Body::Thread`, one `ThreadWindow` per agent or shell; `reply_rows` builds an agent's answer |
 | P8 names, full screen, small things | merged | L6, session (taken over 23:35) | all six parts done. Not checked: motion by eye, the waiting state against its recording, renaming a branch from its own tab in the live app |
 | F5 render base and counters | build | L5, session xhigh | |
@@ -118,6 +120,9 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
   (not 01:00). Done: `cap-build` (4 slots by memory, quick release profile unless `CAP_FULL=1`, 20 minute limit, tests run outside the slot),
   `gate` (rechecks only what both sides affect, `gate-hold`, says whether a failed test is flaky), V-COMMON's last section. F5's timings wait for
   23 Dec 02:00. Rows are merged part by part.
+
+- P11c: the owner decides where a folder answer can be changed later; until then only over the socket. P9: a branch detached by /clear has an x and no
+  dash, unlike the artifact. **Both for the owner's report.**
 
 ## Facts that later rows need
 - D4: account 1 has no settings folder of its own and inherits `CLAUDE_CONFIG_DIR` from the shell that starts the daemon, which can be the other login.
