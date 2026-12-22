@@ -67,6 +67,8 @@ by `dev/scripts/tools/perf-gate.sh`):
   the layer, drops them: a press, a scroll position or the focus was lost.
   A reply that grows laid out all of its paragraphs again for each word, a scroll all that show.
 - `src/bounds_tree.rs`: `insert_span` gives a layer as many draw orders as it has.
+- `src/text_system/font_features.rs`: the default is one shared empty list. 0.2.2 allocates a new one for every
+  `Window::text_style`, so for each text and each layer in every frame.
 - `src/window.rs`: element states live in the window, not in the frame, and go when a frame that
   could have used them did not; hit tests, mouse listeners and cursor styles go through
   the layers; `reuse_prepaint`, `reuse_paint` and their index types are gone. `src/element.rs`:
@@ -135,7 +137,8 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `Cargo.toml`: `image` is built with the six picture formats `ImageFormat` names, not with its default list (AVIF,
   EXR and more; 35 crates fewer). `crates/clerse-ui/tests/picture_formats.rs` loads one of each.
 - `src/draw_counters.rs` (new), `Window::draw_counters`: how many views were rendered or reused,
-  elements laid out, lines shaped and primitives painted since the window opened.
+  elements laid out, lines shaped and primitives painted since the window opened; in builds for tests also
+  the batches they are drawn in.
 - `src/app/test_context.rs`: `VisualTestContext::scene` (the painted primitives as text) and
   `next_frame` (a sixtieth of a second passes) and `frame_now` (none does), `simulate_scale` (the desktop's scale).
 - `src/motion_clock.rs` (new), `motion_now`: the time animations run on (`src/elements/animation.rs` and all of

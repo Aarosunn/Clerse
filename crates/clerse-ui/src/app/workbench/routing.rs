@@ -43,8 +43,10 @@ impl Workbench {
                 && l.model
                     .front()
                     .is_some_and(|r| !crate::state::is_question(r));
+            // With the keys sheet open a key only closes that.
             held && digit
                 || l.model.mode == Mode::Modal
+                    && !l.model.help
                     && key != "ctrl-c"
                     && !to_text
                     && (held || l.guard.blocks(l.now_ms()))

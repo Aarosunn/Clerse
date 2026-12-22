@@ -91,6 +91,29 @@ pub enum Block {
     },
 }
 
+/// The bytes of text `blocks` show: inline runs, code block text, table cells.
+pub fn text_bytes(blocks: &[Block]) -> usize {
+    blocks.iter().map(block_bytes).sum()
+}
+
+pub fn inlines_bytes(v: &[Inline]) -> usize {
+    v.iter().map(|i| i.text.len()).sum()
+}
+
+pub fn block_bytes(b: &Block) -> usize {
+    match b {
+        Block::Paragraph(v) | Block::Heading { inlines: v, .. } => inlines_bytes(v),
+        Block::List { items, .. } => items.iter().map(|i| text_bytes(&i.blocks)).sum(),
+        Block::CodeBlock { text, .. } => text.len(),
+        Block::Quote(inner) => text_bytes(inner),
+        Block::Rule => 0,
+        Block::Table { header, rows } => {
+            let cells = |r: &Vec<Vec<Inline>>| r.iter().map(|c| inlines_bytes(c)).sum::<usize>();
+            cells(header) + rows.iter().map(cells).sum::<usize>()
+        }
+    }
+}
+
 /// Heading sizes relative to the body size (h4 and deeper are bold body text).
 pub const MD_H1: f32 = 1.45;
 pub const MD_H2: f32 = 1.22;
@@ -361,7 +384,8 @@ fn spanned(
         }))
 }
 
-/// A column of blocks. `fade` goes to the last block.
+/// A column of blocks. `fade` goes to the last block; the ones before it are kept as drawn, so what
+/// still faded there is full when the next one begins.
 fn blocks(bs: &[Block], cx: Ctx, fade: Option<Fade>, path: &str) -> Div {
     blocks_gap(bs, cx, fade, path, MD_BLOCK_GAP, None, &|_, _, draw| draw())
 }
@@ -498,7 +522,6 @@ fn list(
     path: &str,
 ) -> Div {
     let lh = cx.size * cx.line;
-    let last = items.len().saturating_sub(1);
     let end = start.saturating_add(items.len() as u64);
     // Numbers are right-aligned in a box as wide as the widest one.
     let digits = end.to_string().len() as f32;
@@ -513,40 +536,46 @@ fn list(
         .flex_col()
         .gap(u(cx.size * MD_ITEM_GAP))
         .children(items.iter().enumerate().map(|(i, it)| {
-            let mark = div()
-                .flex_none()
-                .w(u(marker_w))
-                .h(u(lh))
-                .flex()
-                .items_center()
-                .justify_end();
+            // Each item's words fade on while the next ones come.
+            let after = || items[i + 1..].iter().map(|i| text_bytes(&i.blocks)).sum();
+            let fade = fade.and_then(|f| f.before(after()));
+            let mark = || {
+                div()
+                    .flex_none()
+                    .w(u(marker_w))
+                    .h(u(lh))
+                    .flex()
+                    .items_center()
+                    .justify_end()
+            };
             let mark = match (it.task, ordered) {
-                (Some(done), _) => mark.child(task_box(done, cx.size)),
-                (None, true) => mark
+                (Some(done), _) => mark().child(task_box(done, cx.size)),
+                (None, true) => mark()
                     .text_size(u(cx.size))
                     .text_color(color(TEXT_SECONDARY))
                     .child(SharedString::from(format!(
                         "{}.",
                         start.saturating_add(i as u64)
                     ))),
-                (None, false) => mark.justify_center().child(
+                // The dot alone, in the middle of that box: a long list is laid out often.
+                (None, false) => {
+                    let dot = cx.size * 0.3;
                     div()
-                        .size(u(cx.size * 0.3))
+                        .flex_none()
+                        .size(u(dot))
+                        .mx(u((marker_w - dot) / 2.))
+                        .mt(u((lh - dot) / 2.))
                         .rounded_full()
-                        .bg(color(TEXT_HINT)),
-                ),
+                        .bg(color(TEXT_HINT))
+                }
             };
+            let words = blocks(&it.blocks, cx, fade, &format!("{path}.{i}"));
             div()
                 .w_full()
                 .flex()
                 .gap(u(cx.size * 0.45))
                 .child(mark)
-                .child(div().flex_1().min_w_0().child(blocks(
-                    &it.blocks,
-                    cx,
-                    fade.filter(|_| i == last),
-                    &format!("{path}.{i}"),
-                )))
+                .child(words.flex_1())
         }))
 }
 

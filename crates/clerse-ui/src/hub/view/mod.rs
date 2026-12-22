@@ -671,7 +671,7 @@ fn card() -> gpui::Div {
         .flex()
         .flex_col()
         .rounded(u(20.))
-        .bg(color(MENU_CARD))
+        .bg(color_a(MENU_CARD_OVER_APP_A))
         .overflow_hidden()
 }
 
@@ -680,7 +680,8 @@ fn fit_of(s: &Screen, w: f32) -> MenuFit {
     fit::menu_with(w, sb.collapsed, sb.wide_anyway)
 }
 
-/// `s` in a window `w` px wide.
+/// `s` in a window `w` px wide. Its ground is the view's: one only, or the Hub would hide the canvas
+/// twice while the two cross-fade.
 fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
     let m: MenuFit = fit_of(s, w);
     let inner = m.main_w - fit::MAIN_PAD;
@@ -693,7 +694,6 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
         .size_full()
         .flex()
         .flex_col()
-        .bg(color(MENU_APP))
         .child(shell::top_bar(&s.shell.top, &m, tx.slide.map(|_| from), tx))
         .child(
             div()

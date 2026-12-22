@@ -68,6 +68,24 @@ fn request_keys_wait_for_the_grace_period(cx: &mut TestAppContext) {
     );
 }
 
+/// The grace period is for the card: Esc still closes the keys sheet that is open over it.
+#[gpui::test]
+fn a_card_that_just_came_does_not_hold_the_keys_sheet_open(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    // The guard's clock stands at 0.
+    let later = motion::now() + std::time::Duration::from_secs(3600);
+    wb.update(cx, |t, _| t.live_mut().unwrap().started = later);
+    cx.simulate_keystrokes("?");
+    let open =
+        |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.live_ref().unwrap().model.help);
+    assert!(open(cx));
+    incoming(&wb, cx, request("r1", 1));
+    cx.simulate_keystrokes("escape");
+    assert!(!open(cx));
+    cx.simulate_keystrokes("y");
+    assert!(responses(&sent(&wb, cx)).is_empty(), "the card still waits");
+}
+
 /// Row M70: a message is sent, its reply asks for something, and the next message is typed on
 /// without looking. All of it is text: `y` in it once allowed the request.
 #[gpui::test]

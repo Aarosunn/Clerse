@@ -1,0 +1,1212 @@
+//! Tests of a chat against a played `codex app-server`.
+
+use super::super::connection::Limits;
+use super::super::connection::tests::{Played, SOON, done, play, settings_of, turn};
+use super::super::wire::Granted;
+use super::super::wire::{Open, ThreadOptions};
+use super::*;
+use crate::control::permissions::No;
+use crate::data::store::Store;
+use crate::drivers::Origin;
+use clerse_protocol::{Allow, AttachmentInput, Driver};
+use clerse_protocol::{ShellStatus, TaskStatus, ToolKind};
+use serde_json::json;
+use tokio::time::timeout;
+
+fn setup(mode: PermissionMode) -> Setup {
+    Setup {
+        cli: Cli {
+            account: 2,
+            driver: Driver::Codex,
+            bin: "codex".into(),
+            config_dir: None,
+        },
+        cwd: "/p".into(),
+        model: None,
+        effort: None,
+        purpose: Purpose::Chat { mode },
+        chat_key: String::new(),
+        agent_tools: false,
+        own_settings: true,
+    }
+}
+
+/// A chat on thread "t" whose Codex is played by the test.
+struct Chat {
+    _dir: tempfile::TempDir,
+    codex: Played,
+    session: CodexSession,
+    setup: Setup,
+}
+
+async fn chat(limits: Limits) -> Chat {
+    chat_with_queue(limits, 8).await
+}
+
+/// `queue`: how many messages can wait for Codex to read them.
+async fn chat_with_queue(limits: Limits, queue: usize) -> Chat {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::for_test(Store::open(&dir.path().join("c.db")).unwrap());
+    let mut codex = play(limits, queue);
+    let granted = Granted {
+        access: Access::Auto,
+        cwd: json!("/p"),
+    };
+    let thread = Thread::new(codex.opens("t").await, granted);
+    let setup = setup(PermissionMode::Auto);
+    let connection = codex.connection.clone();
+    let model = Some("m".into());
+    let session = CodexSession::new(&app, &setup, connection, Some(thread), model);
+    Chat {
+        _dir: dir,
+        codex,
+        session,
+        setup,
+    }
+}
+
+impl Chat {
+    fn send(&mut self, text: &str) -> Result<(), NotSent> {
+        let prompt = Prompt {
+            text: text.into(),
+            attachments: vec![],
+        };
+        self.session.send(&prompt, &self.setup)
+    }
+
+    async fn next(&mut self) -> DriverEvent {
+        let event = timeout(SOON, self.session.next()).await;
+        event.expect("an event").unwrap()
+    }
+
+    /// Sends a message that Codex takes as turn `id`.
+    async fn runs(&mut self, id: &str) {
+        self.send("hi").unwrap();
+        let reply = json!({ "result": { "turn": { "id": id } } });
+        self.codex.serves("turn/start", reply).await;
+        self.codex.tells("turn/started", "t", turn(id, "")).await;
+        let session_id = "t".to_owned();
+        assert_eq!(self.next().await, DriverEvent::Opened { session_id });
+        assert_eq!(self.next().await, DriverEvent::Model("m".into()));
+    }
+
+    async fn ask(&mut self) -> crate::drivers::event::Ask {
+        match self.next().await {
+            DriverEvent::Ask(ask) => ask,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The user's yes to `asked` did not get there: was Codex told no?
+    async fn yes_not_said(&mut self, asked: AskId) -> &'static str {
+        match self.next().await {
+            DriverEvent::YesNotSaid { ask, told_no, why } => {
+                assert_eq!((ask, why.contains("it was told no")), (asked, told_no));
+                if told_no { "told no" } else { "gone" }
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn deny(&mut self, ask: AskId, no: No) {
+        self.session.answer(Verdict::for_test(ask, Say::Deny(no)));
+    }
+
+    /// Codex names the rights of `thread` anew.
+    async fn now_has(&self, thread: &str, settings: Value) {
+        let params = json!({ "threadSettings": settings });
+        let method = "thread/settings/updated";
+        self.codex.tells(method, thread, params).await;
+    }
+
+    /// The chat is over, and nobody can send in it.
+    async fn is_given_up(&mut self) {
+        let gone = timeout(SOON, self.session.next()).await.expect("an end");
+        let gone = gone.unwrap_err();
+        assert!(gone.message.contains("rights"), "{gone:?}");
+        assert!(self.send("more").is_err());
+    }
+
+    /// Codex asks two questions with the same text.
+    async fn asks_two(&mut self, id: i64) -> crate::drivers::event::Ask {
+        let options = json!([{ "label": "A", "description": "" }]);
+        let q = |id| json!({ "id": id, "question": "Which?", "header": "H", "options": options });
+        let params = json!({ "threadId": "t", "turnId": "x", "itemId": "i",
+            "isBlocking": true, "questions": [q("a"), q("b")] });
+        let method = "item/tool/requestUserInput";
+        let ask = json!({ "id": id, "method": method, "params": params });
+        self.codex.says(ask).await;
+        self.ask().await
+    }
+
+    fn allow(&mut self, ask: AskId) {
+        let say = Say::Allow { input: None };
+        self.session.answer(Verdict::for_test(ask, say));
+    }
+
+    async fn ends(&mut self) -> TurnEnd {
+        match self.next().await {
+            DriverEvent::TurnEnd(end) => end,
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+const LIST: &str = "thread/backgroundTerminals/list";
+const TERMINATE: &str = "thread/backgroundTerminals/terminate";
+
+impl Chat {
+    /// A turn that leaves the command `c` running; returns the file with what it writes.
+    async fn leaves_one(&mut self) -> std::path::PathBuf {
+        self.runs("x").await;
+        let item = json!({ "type": "commandExecution", "id": "c", "command": "make",
+            "processId": "7" });
+        let started = json!({ "item": item });
+        self.codex.tells("item/started", "t", started).await;
+        self.wrote("one\n").await;
+        let end = turn("x", "completed");
+        self.codex.tells("turn/completed", "t", end).await;
+        let mut file = None;
+        loop {
+            match self.next().await {
+                DriverEvent::Background(BackgroundLine::Started { task, shell }) => {
+                    assert_eq!(
+                        (task.as_str(), shell),
+                        ("c", Some(("c".into(), "make".into())))
+                    );
+                }
+                DriverEvent::Background(BackgroundLine::Output { path, ours, .. }) => {
+                    assert!(ours);
+                    file = Some(path);
+                }
+                DriverEvent::TurnEnd(_) => return file.expect("before the turn's end"),
+                _ => {}
+            }
+        }
+    }
+
+    async fn wrote(&self, text: &str) {
+        let delta = json!({ "itemId": "c", "turnId": "x", "delta": text });
+        let method = "item/commandExecution/outputDelta";
+        self.codex.tells(method, "t", delta).await;
+    }
+
+    async fn over(&self, code: i64) {
+        let item = json!({ "type": "commandExecution", "id": "c", "status": "failed",
+            "exitCode": code });
+        let ended = json!({ "item": item });
+        self.codex.tells("item/completed", "t", ended).await;
+    }
+
+    /// The next line about the background; Codex answers with `replies` meanwhile.
+    async fn hears(&mut self, replies: Vec<(&str, Value)>) -> BackgroundLine {
+        let codex = &mut self.codex;
+        let session = &mut self.session;
+        let answers = async {
+            for (method, reply) in replies {
+                codex.serves(method, reply).await;
+            }
+            std::future::pending::<()>().await;
+        };
+        let line = async {
+            loop {
+                if let DriverEvent::Background(line) = session.next().await.unwrap() {
+                    return line;
+                }
+            }
+        };
+        tokio::select! {
+            line = timeout(LOOK_EVERY * 8, line) => line.expect("a line"),
+            () = answers => unreachable!(),
+        }
+    }
+}
+
+fn ended(status: ShellStatus, exit_code: Option<i32>) -> BackgroundLine {
+    BackgroundLine::Ended {
+        task: "c".into(),
+        status,
+        exit_code,
+        output: None,
+    }
+}
+
+fn listed(ids: &[&str]) -> (&'static str, Value) {
+    let entries = ids
+        .iter()
+        .map(|id| json!({ "itemId": id, "processId": "7" }));
+    let data: Vec<_> = entries.collect();
+    (
+        LIST,
+        json!({ "result": { "data": data, "nextCursor": null } }),
+    )
+}
+
+#[tokio::test]
+async fn a_command_left_running_is_a_shell_through_the_next_turn() {
+    let mut chat = chat(Limits::default()).await;
+    let file = chat.leaves_one().await;
+    chat.wrote("two\n").await;
+    // Unread when the next message goes out: that must not lose its end.
+    chat.over(3).await;
+    chat.send("more").unwrap();
+    let line = chat.next().await;
+    let failed = ended(ShellStatus::Failed, Some(3));
+    assert_eq!(line, DriverEvent::Background(failed));
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "one\ntwo\n");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_ends_one_command_or_says_that_it_did_not() {
+    let asked = || (TERMINATE, json!({ "result": { "terminated": true } }));
+    let refusal = json!({ "error": { "code": -32601, "message": "?" } });
+    for (replies, says) in [
+        (vec![asked(), listed(&[])], None),
+        (vec![asked(), listed(&["c"])], Some("it still runs")),
+        (
+            vec![(TERMINATE, refusal.clone())],
+            Some("cannot end a single command"),
+        ),
+        (vec![asked(), (LIST, refusal)], Some("may still run")),
+    ] {
+        let mut chat = chat(Limits::default()).await;
+        chat.leaves_one().await;
+        chat.session.stop_task("c");
+        match (chat.hears(replies).await, says) {
+            (line, None) => assert_eq!(line, ended(ShellStatus::Stopped, None)),
+            (BackgroundLine::NotEnded { why, .. }, Some(says)) => {
+                assert!(why.contains(says), "{why}");
+                // It can be tried again.
+                chat.session.stop_task("c");
+                let sent = chat.hears(vec![asked(), listed(&[])]);
+                assert_eq!(sent.await, ended(ShellStatus::Stopped, None));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    // Codex says its end by itself (recorded: exit code 143).
+    let mut chat = chat(Limits::default()).await;
+    chat.leaves_one().await;
+    chat.session.stop_task("c");
+    chat.over(143).await;
+    let line = chat.hears(vec![asked()]).await;
+    assert_eq!(line, ended(ShellStatus::Stopped, None));
+}
+
+/// Codex lives on with its other chats: what one of them left running is over with it, or is still
+/// there to be stopped.
+#[tokio::test(start_paused = true)]
+async fn a_chat_nobody_goes_on_with_ends_what_it_left_running() {
+    let asked = (TERMINATE, json!({ "result": { "terminated": true } }));
+    let refused = (
+        TERMINATE,
+        json!({ "error": { "code": -32600, "message": "no" } }),
+    );
+    for (replies, ends) in [(vec![asked, listed(&[])], true), (vec![refused], false)] {
+        let mut chat = chat(Limits::default()).await;
+        assert!(!chat.session.leaves());
+        chat.leaves_one().await;
+        assert!(chat.session.leaves());
+        let (codex, session) = (&mut chat.codex, &mut chat.session);
+        let (lines, ()) = tokio::join!(session.end_left(), async {
+            for (method, reply) in replies {
+                codex.serves(method, reply).await;
+            }
+        });
+        match &lines[..] {
+            [line] if ends => assert_eq!(*line, ended(ShellStatus::Stopped, None)),
+            [BackgroundLine::NotEnded { why, .. }] if !ends => {
+                assert!(why.contains("may still run"), "{why}");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(session.leaves(), !ends);
+    }
+    // Codex does not answer: nobody waits for ever, and nothing is said to be over.
+    let mut chat = chat(Limits::default()).await;
+    chat.leaves_one().await;
+    assert_eq!(chat.session.end_left().await, []);
+    assert!(chat.session.leaves());
+}
+
+/// The Stop of a turn ends its commands. One that could not be ended was in no list so far.
+#[tokio::test]
+async fn a_command_that_a_stop_could_not_end_is_left_running() {
+    let mut chat = chat(Limits::default()).await;
+    chat.runs("x").await;
+    let item = json!({ "type": "commandExecution", "id": "c", "command": "make",
+        "processId": "7" });
+    let started = json!({ "item": item });
+    chat.codex.tells("item/started", "t", started).await;
+    chat.session.interrupt();
+    chat.codex.serves("turn/interrupt", done()).await;
+    let end = turn("x", "interrupted");
+    chat.codex.tells("turn/completed", "t", end).await;
+    while !matches!(chat.next().await, DriverEvent::TurnEnd(_)) {}
+    let (codex, session) = (&mut chat.codex, &mut chat.session);
+    let (lines, ()) = tokio::join!(session.end_left(), async {
+        for _ in 0..2 {
+            let no = json!({ "error": { "code": -32600, "message": "no" } });
+            codex.serves(TERMINATE, no).await;
+        }
+    });
+    let is = (lines.first(), lines.last());
+    assert!(
+        matches!(
+            is,
+            (
+                Some(BackgroundLine::Started { .. }),
+                Some(BackgroundLine::NotEnded { .. })
+            )
+        ),
+        "{lines:?}"
+    );
+    assert!(session.leaves());
+}
+
+/// `background-terminals`: a turn leaves three commands running. One ends by itself with exit 3,
+/// one is ended by a Stop, one goes on.
+#[tokio::test]
+async fn the_recorded_commands_end_as_they_did() {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../dev/fixtures/codex/background-terminals.jsonl");
+    let text = std::fs::read_to_string(file).unwrap();
+    let mut lines = text
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap());
+    let start = lines.next().unwrap()["msg"].take();
+    assert_eq!(start["method"], "turn/start");
+    let recorded = start["params"]["threadId"].as_str().unwrap().to_owned();
+    let mut chat = chat(Limits::default()).await;
+    chat.send("hi").unwrap();
+
+    let mut files = HashMap::new();
+    let mut names: HashMap<String, String> = HashMap::new();
+    let mut ends = HashMap::new();
+    // Until the thread is given up.
+    for mut line in lines.take_while(|l| l["msg"]["method"] != "thread/unsubscribe") {
+        let mut msg = line["msg"].take();
+        if line["dir"] == "send" {
+            if msg["method"] == TERMINATE {
+                let id = names["stop"].clone();
+                chat.session.stop_task(&id);
+            }
+            continue;
+        }
+        if msg["params"]["threadId"] == *recorded {
+            msg["params"]["threadId"] = json!("t");
+        }
+        if msg["result"]["turn"].is_object() {
+            chat.codex.serves("turn/start", msg).await;
+        } else if msg["result"]["terminated"].is_boolean() {
+            let next = chat.session.next();
+            let sent = tokio::select! {
+                event = next => panic!("{event:?}"),
+                sent = chat.codex.serves(TERMINATE, msg) => sent,
+            };
+            assert_eq!(sent["threadId"], "t");
+        } else if msg["method"].is_string() && msg["method"] != "thread/started" {
+            chat.codex.says(msg).await;
+        }
+        while let Ok(event) = timeout(Duration::from_millis(1), chat.session.next()).await {
+            match event.unwrap() {
+                DriverEvent::Background(BackgroundLine::Started { task, shell }) => {
+                    let name = shell.unwrap().1[2..6].to_owned();
+                    names.insert(name, task);
+                }
+                DriverEvent::Background(BackgroundLine::Output { task, path, .. }) => {
+                    files.insert(task, path);
+                }
+                DriverEvent::Background(BackgroundLine::Ended {
+                    task,
+                    status,
+                    exit_code,
+                    ..
+                }) => {
+                    ends.insert(task, (status, exit_code));
+                }
+                DriverEvent::Background(line) => panic!("{line:?}"),
+                _ => {}
+            }
+        }
+    }
+    let end = |name: &str| ends.get(&names[name]).copied();
+    assert_eq!(end("ends"), Some((ShellStatus::Failed, Some(3))));
+    assert_eq!(end("stop"), Some((ShellStatus::Stopped, None)));
+    assert_eq!(end("left"), None, "it still runs");
+    let wrote = |name: &str| std::fs::read_to_string(&files[&names[name]]).unwrap();
+    let lines = |name: &str, from: i32, to: i32| -> String {
+        (from..=to).map(|i| format!("{name} {i}\n")).collect()
+    };
+    // Codex sends no piece with the first line: it comes with the end.
+    assert_eq!(wrote("ends"), lines("ends", 1, 20));
+    assert_eq!(wrote("stop"), lines("stop", 1, 22));
+    assert!(wrote("left").starts_with("left 2\n"));
+}
+
+/// It was over before Codex got the Stop.
+#[tokio::test]
+async fn an_exit_code_of_its_own_stands_after_a_stop() {
+    for (code, end) in [
+        (3, ended(ShellStatus::Failed, Some(3))),
+        (0, ended(ShellStatus::Done, Some(0))),
+        (-1, ended(ShellStatus::Stopped, None)),
+    ] {
+        let mut chat = chat(Limits::default()).await;
+        chat.leaves_one().await;
+        chat.session.stop_task("c");
+        chat.over(code).await;
+        let asked = (TERMINATE, json!({ "result": { "terminated": false } }));
+        assert_eq!(chat.hears(vec![asked]).await, end, "{code}");
+    }
+    // Nobody here asked for it.
+    let mut chat = chat(Limits::default()).await;
+    chat.leaves_one().await;
+    chat.over(-1).await;
+    assert_eq!(chat.hears(vec![]).await, ended(ShellStatus::Failed, None));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_command_that_codex_lists_no_more_is_over() {
+    let mut chat = chat(Limits::default()).await;
+    chat.leaves_one().await;
+    let looks = vec![
+        listed(&["c"]),
+        listed(&[]),
+        listed(&["c"]),
+        listed(&[]),
+        listed(&[]),
+    ];
+    let line = chat.hears(looks).await;
+    assert_eq!(line, ended(ShellStatus::Unknown, None));
+    chat.codex.is_quiet().await;
+}
+
+#[tokio::test]
+async fn what_a_side_question_leaves_running_is_no_shell_and_ends_with_it() {
+    let mut chat = chat(Limits::default()).await;
+    chat.session.is_chat = false;
+    chat.runs("x").await;
+    let item = json!({ "type": "commandExecution", "id": "c", "processId": "7" });
+    let started = json!({ "item": item });
+    chat.codex.tells("item/started", "t", started).await;
+    let end = turn("x", "completed");
+    chat.codex.tells("turn/completed", "t", end).await;
+    loop {
+        match chat.next().await {
+            DriverEvent::Background(line) => panic!("{line:?}"),
+            DriverEvent::TurnEnd(_) => break,
+            _ => {}
+        }
+    }
+    drop(chat.session);
+    let ended = json!({ "result": { "terminated": true } });
+    let sent = chat.codex.serves(TERMINATE, ended).await;
+    assert_eq!(sent["processId"], "7");
+}
+
+fn decision(id: i64, says: &str) -> Value {
+    json!({ "id": id, "result": { "decision": says } })
+}
+
+fn failed_because(end: &TurnEnd) -> &str {
+    match &end.end {
+        End::Failed { message, .. } => message,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn only_the_mode_of_a_chat_gives_more_than_reading() {
+    let chat = |mode| access(&Purpose::Chat { mode });
+    assert_eq!(chat(PermissionMode::Auto), Access::Auto);
+    assert_eq!(chat(PermissionMode::Bypass), Access::Bypass);
+    assert_eq!(access(&Purpose::Aside), Access::Aside);
+    assert_eq!(access(&Purpose::Describe), Access::Aside);
+}
+
+#[test]
+fn a_thread_takes_only_turns_of_its_login_folder_and_mode() {
+    let auto = setup(PermissionMode::Auto);
+    let but = |change: fn(&mut Setup)| {
+        let mut wanted = auto.clone();
+        change(&mut wanted);
+        CodexSession::fits(&auto, &wanted)
+    };
+    assert!(but(|_| {}));
+    assert!(
+        but(|s| s.model = Some("n".into())),
+        "it goes with the message"
+    );
+    assert!(but(|s| s.effort = Some("low".into())));
+    assert!(!but(|s| s.purpose = setup(PermissionMode::Bypass).purpose));
+    assert!(!but(|s| s.purpose = Purpose::Aside));
+    assert!(!but(|s| s.cwd = "/q".into()));
+    assert!(!but(|s| s.cli.config_dir = Some("/other".into())));
+    assert!(!but(|s| s.cli.account = 3));
+    assert!(!but(|s| s.agent_tools = true));
+    let mut named = auto.clone();
+    named.model = Some("n".into());
+    assert!(!CodexSession::fits(&named, &auto), "Codex would keep it");
+}
+
+#[tokio::test]
+async fn an_unconfirmed_message_is_not_sent_twice() {
+    let limits = Limits {
+        request: Duration::from_millis(100),
+        ..Limits::default()
+    };
+    let mut chat = chat(limits).await;
+    chat.send("delete it").unwrap();
+    assert_eq!(chat.codex.sent().await["method"], "turn/start");
+    let end = chat.ends().await;
+    assert!(failed_because(&end).contains("it may still run it"));
+    assert_eq!(end.session_id, None);
+    assert!(chat.send("again").is_err(), "nothing goes there any more");
+    chat.codex.is_quiet().await;
+    // Given up, it is stopped when it starts after all.
+    drop(chat.session);
+    chat.codex.tells("turn/started", "t", turn("x", "")).await;
+    let stopped = chat.codex.serves("turn/interrupt", done()).await;
+    assert_eq!(stopped, json!({ "threadId": "t", "turnId": "x" }));
+}
+
+#[tokio::test]
+async fn a_refused_message_fails_its_turn_and_the_next_one_goes_out() {
+    let mut chat = chat(Limits::default()).await;
+    chat.send("hi").unwrap();
+    let no = json!({ "error": { "code": -32600, "message": "not now" } });
+    chat.codex.serves("turn/start", no).await;
+    let end = chat.ends().await;
+    assert!(failed_because(&end).contains("not now"), "{end:?}");
+    chat.runs("x").await;
+}
+
+#[tokio::test]
+async fn an_ask_is_answered_once_and_only_while_it_is_open() {
+    let mut chat = chat(Limits::default()).await;
+    chat.runs("x").await;
+    chat.codex.asks(5, "t").await;
+    let ask = chat.ask().await;
+    assert_eq!(
+        (ask.allow, &ask.input["command"]),
+        (Allow::Always, &json!("ls"))
+    );
+    chat.allow(ask.id);
+    chat.allow(ask.id); // the bridge gives no second one
+    chat.session.refuse(ask.id, "no");
+    let end = turn("x", "completed");
+    assert_eq!(chat.codex.sent().await, decision(5, "accept"));
+    assert_eq!(chat.yes_not_said(ask.id).await, "gone");
+    // Codex confirms it: the card is gone already.
+    let resolved = json!({ "requestId": 5 });
+    chat.codex
+        .tells("serverRequest/resolved", "t", resolved)
+        .await;
+    // One that Codex takes back.
+    chat.codex.asks(6, "t").await;
+    let resolved = json!({ "requestId": 6 });
+    chat.codex
+        .tells("serverRequest/resolved", "t", resolved)
+        .await;
+    let ask = chat.ask().await;
+    assert_eq!(chat.next().await, DriverEvent::AskGone(ask.id));
+    chat.allow(ask.id); // a late click
+    assert_eq!(chat.yes_not_said(ask.id).await, "gone");
+    chat.codex.tells("turn/completed", "t", end).await;
+    assert_eq!(chat.next().await, DriverEvent::ResumeAt("x".into()));
+    assert_eq!(chat.ends().await.end, End::Completed);
+    chat.codex.is_quiet().await;
+    // Nobody sent for what asks now, so there is nobody to show it to.
+    chat.codex.asks(7, "t").await;
+    chat.codex
+        .tells("warning", "t", json!({ "message": "m" }))
+        .await;
+    assert!(matches!(chat.next().await, DriverEvent::Warning(_)));
+    assert_eq!(chat.codex.sent().await, decision(7, "decline"));
+}
+
+/// Whatever the bridge says: the client could be another one, or have an old card.
+#[tokio::test]
+async fn an_edit_that_no_card_showed_in_full_is_told_no() {
+    let mut chat = chat(Limits::default()).await;
+    chat.runs("x").await;
+    let method = "item/fileChange/requestApproval";
+    let params = json!({ "threadId": "t", "itemId": "unknown", "grantRoot": "/q" });
+    let ask = json!({ "id": 5, "method": method, "params": params });
+    chat.codex.says(ask).await;
+    let ask = chat.ask().await;
+    assert_eq!((ask.kind, ask.allow), (ToolKind::Edit, Allow::No));
+    chat.allow(ask.id);
+    assert_eq!(chat.codex.sent().await, decision(5, "decline"));
+    assert_eq!(chat.yes_not_said(ask.id).await, "told no");
+    chat.codex.is_quiet().await;
+}
+
+/// Between the click and the moment the answer is written Codex sends the change again. The
+/// chat has not read that yet, but a yes would be for it. It is asked anew, with what it is now.
+#[tokio::test]
+async fn a_yes_that_waits_to_be_sent_is_only_for_what_was_shown() {
+    let changes = |line: &str| {
+        let diff = format!("@@ -1 +1 @@\n-a\n+{line}\n");
+        json!([{ "path": "/q/x", "kind": { "type": "update" }, "diff": diff }])
+    };
+    let updated = |line| {
+        let params = json!({ "itemId": "e", "changes": changes(line) });
+        ("item/fileChange/patchUpdated", params)
+    };
+    let item = json!({ "type": "fileChange", "id": "e", "changes": changes("b") });
+    let over = ("item/completed", json!({ "item": item }));
+    for (meanwhile, heard) in [
+        (updated("b"), Some("accept")),
+        (updated("evil"), None),
+        (over, Some("decline")),
+    ] {
+        let mut chat = chat_with_queue(Limits::default(), 1).await;
+        chat.runs("x").await;
+        let started = json!({ "item": item });
+        chat.codex.tells("item/started", "t", started).await;
+        let method = "item/fileChange/requestApproval";
+        let params = json!({ "threadId": "t", "itemId": "e" });
+        let ask = json!({ "id": 5, "method": method, "params": params });
+        chat.codex.says(ask).await;
+        assert!(matches!(chat.next().await, DriverEvent::ToolStart(_)));
+        let ask = chat.ask().await;
+        assert_eq!(ask.allow, Allow::Always);
+        // Codex does not read: this fills the queue, and the yes waits behind it.
+        let connection = chat.codex.connection.clone();
+        tokio::spawn(async move { connection.models().await });
+        tokio::task::yield_now().await;
+        chat.allow(ask.id);
+        tokio::task::yield_now().await;
+        let (method, params) = meanwhile;
+        chat.codex.tells(method, "t", params).await;
+        assert_eq!(chat.codex.sent().await["method"], "model/list");
+        if let Some(heard) = heard {
+            assert_eq!(chat.codex.sent().await, decision(5, heard));
+        }
+        chat.codex.is_quiet().await;
+        if heard == Some("accept") {
+            let more = timeout(Duration::from_millis(50), chat.session.next()).await;
+            assert!(more.is_err(), "{more:?}");
+            continue;
+        }
+        let told = if heard.is_some() { "told no" } else { "gone" };
+        assert_eq!(chat.yes_not_said(ask.id).await, told);
+        if heard.is_none() {
+            let again = chat.ask().await;
+            assert_eq!(again.files[0].hunks[0].lines, ["-a", "+evil"]);
+            assert_eq!((again.allow, again.tool_id), (ask.allow, ask.tool_id));
+            chat.allow(again.id);
+            assert_eq!(chat.codex.sent().await, decision(5, "accept"));
+        }
+    }
+}
+
+/// Codex changes an edit while its card is open: that card goes, and a new one shows the change.
+/// A yes to the old one says nothing to Codex.
+#[tokio::test]
+async fn an_edit_that_changes_is_asked_again() {
+    let mut chat = chat(Limits::default()).await;
+    chat.runs("x").await;
+    let changes = |line: &str| json!([{ "path": "/q/x", "kind": { "type": "add" }, "diff": format!("{line}\n") }]);
+    let item = json!({ "type": "fileChange", "id": "e", "changes": changes("a") });
+    let started = json!({ "item": item });
+    chat.codex.tells("item/started", "t", started).await;
+    let method = "item/fileChange/requestApproval";
+    let params = json!({ "threadId": "t", "itemId": "e" });
+    let ask = json!({ "id": 5, "method": method, "params": params });
+    chat.codex.says(ask).await;
+    assert!(matches!(chat.next().await, DriverEvent::ToolStart(_)));
+    let mut shown = chat.ask().await;
+    for line in ["b", "c"] {
+        let params = json!({ "itemId": "e", "changes": changes(line) });
+        chat.codex
+            .tells("item/fileChange/patchUpdated", "t", params)
+            .await;
+        assert_eq!(chat.next().await, DriverEvent::AskGone(shown.id));
+        // The answer to the card before crosses with the new one, and is told of first.
+        chat.allow(shown.id);
+        assert_eq!(chat.yes_not_said(shown.id).await, "gone");
+        shown = chat.ask().await;
+        assert_eq!(shown.files[0].hunks[0].lines, [format!("+{line}")]);
+    }
+    chat.codex.is_quiet().await;
+    chat.allow(shown.id);
+    assert_eq!(chat.codex.sent().await, decision(5, "accept"));
+    // It was answered: what still comes of it asks nobody.
+    let params = json!({ "itemId": "e", "changes": changes("d") });
+    chat.codex
+        .tells("item/fileChange/patchUpdated", "t", params)
+        .await;
+    chat.codex
+        .tells("warning", "t", json!({ "message": "m" }))
+        .await;
+    assert!(matches!(chat.next().await, DriverEvent::Warning(_)));
+    chat.codex.is_quiet().await;
+}
+
+#[tokio::test]
+async fn codex_is_not_told_to_do_something_else_than_it_asked() {
+    let mut chat = chat(Limits::default()).await;
+    chat.runs("x").await;
+    chat.codex.asks(5, "t").await;
+    let ask = chat.ask().await.id;
+    let input = Some(json!({ "command": "pwd" }));
+    chat.session
+        .answer(Verdict::for_test(ask, Say::Allow { input }));
+    assert_eq!(chat.codex.sent().await, decision(5, "decline"));
+    assert_eq!(chat.yes_not_said(ask).await, "told no");
+}
+
+#[tokio::test]
+async fn a_question_gets_what_the_user_picked_or_a_no() {
+    let mut chat = chat(Limits::default()).await;
+    chat.runs("x").await;
+    let none = json!({ "answers": {} });
+    let two = json!({ "a": { "answers": ["A"] }, "b": { "answers": ["A"] } });
+    let answers = |answers: Value| Say::Allow {
+        input: Some(json!({ "answers": answers })),
+    };
+    for (say, heard, warned) in [
+        (
+            answers(json!({ "Which?": "A", "Which? (2)": "A" })),
+            json!({ "answers": two }),
+            false,
+        ),
+        (answers(json!({ "Which?": "A" })), none.clone(), true),
+        // No text to send: an "allow" is no answer.
+        (Say::Allow { input: None }, none.clone(), true),
+        (Say::Deny(No::Unanswered), none.clone(), false),
+        (Say::Deny(No::TimedOut), none.clone(), false),
+    ] {
+        let ask = chat.asks_two(5).await;
+        assert_eq!(ask.allow, Allow::Once);
+        chat.session.answer(Verdict::for_test(ask.id, say));
+        if warned {
+            assert_eq!(chat.yes_not_said(ask.id).await, "told no");
+        }
+        let sent = chat.codex.sent().await;
+        assert_eq!(sent, json!({ "id": 5, "result": heard }));
+        // Nothing comes after it, and the ask is closed for Codex too.
+        chat.codex.is_quiet().await;
+        let resolved = json!({ "requestId": 5 });
+        let method = "serverRequest/resolved";
+        chat.codex.tells(method, "t", resolved).await;
+    }
+}
+
+#[tokio::test]
+async fn a_deny_with_words_steers_them_in() {
+    let mut chat = chat(Limits::default()).await;
+    chat.runs("x").await;
+    for (no, text) in [
+        (
+            No::Because("use pnpm".into()),
+            "The user said no to that: use pnpm",
+        ),
+        (
+            No::PutOff,
+            "The user put off that: go on without it for now",
+        ),
+    ] {
+        chat.codex.asks(5, "t").await;
+        let ask = chat.ask().await.id;
+        chat.deny(ask, no);
+        assert!(
+            timeout(Duration::from_millis(20), chat.session.next())
+                .await
+                .is_err()
+        );
+        assert_eq!(chat.codex.sent().await, decision(5, "decline"));
+        let reply = json!({ "result": { "turnId": "x" } });
+        let steer = chat.codex.serves("turn/steer", reply).await;
+        assert_eq!(
+            (&steer["threadId"], &steer["expectedTurnId"]),
+            (&json!("t"), &json!("x"))
+        );
+        assert_eq!(steer["input"][0]["text"], text);
+        assert_eq!(steer["input"].as_array().unwrap().len(), 1);
+    }
+    // The turn is over by then: said in the log, and nothing else happens.
+    chat.codex.asks(6, "t").await;
+    let ask = chat.ask().await.id;
+    chat.deny(ask, No::Because("no".into()));
+    assert!(
+        timeout(Duration::from_millis(20), chat.session.next())
+            .await
+            .is_err()
+    );
+    assert_eq!(chat.codex.sent().await, decision(6, "decline"));
+    let refused = json!({ "error": { "code": -32600, "message": "no active turn" } });
+    chat.codex.serves("turn/steer", refused).await;
+    assert!(matches!(chat.next().await, DriverEvent::Warning(_)));
+    chat.codex.is_quiet().await;
+}
+
+#[tokio::test]
+async fn a_plain_deny_sends_no_steer() {
+    let mut chat = chat(Limits::default()).await;
+    chat.runs("x").await;
+    for no in [No::Plain, No::TimedOut] {
+        chat.codex.asks(5, "t").await;
+        let ask = chat.ask().await.id;
+        chat.deny(ask, no);
+        assert!(
+            timeout(Duration::from_millis(20), chat.session.next())
+                .await
+                .is_err()
+        );
+        assert_eq!(chat.codex.sent().await, decision(5, "decline"));
+        chat.codex.is_quiet().await;
+    }
+}
+
+#[tokio::test]
+async fn compact_is_no_message() {
+    let mut chat = chat(Limits::default()).await;
+    chat.setup.model = Some("other".into());
+    chat.send(" /compact ").unwrap();
+    let params = chat.codex.serves("thread/compact/start", done()).await;
+    assert_eq!(params, json!({ "threadId": "t" }));
+    // A turn as any other, though its id comes only with its start.
+    chat.codex.tells("turn/started", "t", turn("c", "")).await;
+    let session_id = "t".to_owned();
+    assert_eq!(chat.next().await, DriverEvent::Opened { session_id });
+    // It was not told of the other model.
+    assert_eq!(chat.next().await, DriverEvent::Model("m".into()));
+    assert!(chat.send("too early").is_err());
+    let end = turn("c", "completed");
+    chat.codex.tells("turn/completed", "t", end).await;
+    let end = loop {
+        match chat.next().await {
+            DriverEvent::TurnEnd(end) => break end,
+            DriverEvent::ResumeAt(at) => assert_eq!(at, "c"),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(end.end, End::Completed);
+    // Words around it make it a message, and so does an attachment.
+    chat.send("/compact now").unwrap();
+    let params = chat.codex.serves("turn/start", done()).await;
+    assert_eq!(params["input"][0]["text"], "/compact now");
+}
+
+#[tokio::test]
+async fn a_compaction_that_is_refused_ends_its_turn() {
+    let mut chat = chat(Limits::default()).await;
+    chat.send("/compact").unwrap();
+    let refused = json!({ "error": { "code": -32600, "message": "nothing to compact" } });
+    assert!(
+        timeout(Duration::from_millis(20), chat.session.next())
+            .await
+            .is_err()
+    );
+    chat.codex.serves("thread/compact/start", refused).await;
+    let end = chat.ends().await;
+    assert!(failed_because(&end).contains("nothing to compact"));
+    chat.runs("x").await;
+}
+
+#[tokio::test]
+async fn the_whole_plan_comes_each_time() {
+    let mut chat = chat(Limits::default()).await;
+    chat.runs("x").await;
+    let step = |step, status| json!({ "step": step, "status": status });
+    let plan = json!({ "turnId": "x", "explanation": null, "plan": [
+        step("look", "completed"), step("write", "inProgress"),
+        step("test", "pending"), step("ship", "someday"),
+    ]});
+    chat.codex.tells("turn/plan/updated", "t", plan).await;
+    let DriverEvent::Plan(steps) = chat.next().await else {
+        panic!("no plan");
+    };
+    let steps: Vec<_> = steps.iter().map(|s| (&s.text[..], s.status)).collect();
+    use TaskStatus::*;
+    assert_eq!(
+        steps,
+        [
+            ("look", Completed),
+            ("write", InProgress),
+            ("test", Pending),
+            ("ship", Pending)
+        ]
+    );
+    let empty = json!({ "turnId": "x", "plan": [] });
+    chat.codex.tells("turn/plan/updated", "t", empty).await;
+    assert_eq!(chat.next().await, DriverEvent::Plan(vec![]));
+}
+
+#[tokio::test]
+async fn changed_rights_stop_the_turn() {
+    let with = |key: &str, value: Value| {
+        let mut settings = settings_of(Access::Auto);
+        settings[key] = value;
+        settings
+    };
+    for (settings, says) in [
+        (settings_of(Access::Bypass), "dangerFullAccess"),
+        // Less is something else too: the chat does not show it.
+        (settings_of(Access::Aside), "readOnly"),
+        (with("cwd", json!("/")), r#"it works in "/""#),
+        (Value::Null, "its sandbox is null"),
+        (json!("workspaceWrite"), "its sandbox is null"),
+    ] {
+        let mut chat = chat(Limits::default()).await;
+        chat.runs("x").await;
+        chat.codex.asks(5, "t").await;
+        let ask = chat.ask().await.id;
+        chat.now_has("t", settings).await;
+        let end = chat.ends().await;
+        let why = failed_because(&end);
+        assert!(
+            why.starts_with("Codex changed this chat's rights: "),
+            "{why}"
+        );
+        assert!(why.contains(says), "{why}");
+        chat.allow(ask);
+        assert_eq!(chat.yes_not_said(ask).await, "gone");
+        let stop = chat.codex.serves("turn/interrupt", done()).await;
+        assert_eq!(
+            (&stop["threadId"], &stop["turnId"]),
+            (&json!("t"), &json!("x"))
+        );
+        assert_eq!(chat.codex.refusals(), [5]);
+        chat.is_given_up().await;
+    }
+}
+
+/// Codex has the message but did not name its turn yet: that turn is stopped once it has a name.
+#[tokio::test]
+async fn changed_rights_stop_a_turn_that_only_starts() {
+    let mut chat = chat(Limits::default()).await;
+    chat.send("hi").unwrap();
+    assert_eq!(chat.codex.sent().await["method"], "turn/start");
+    chat.now_has("t", settings_of(Access::Bypass)).await;
+    assert!(failed_because(&chat.ends().await).contains("rights"));
+    chat.codex.tells("turn/started", "t", turn("x", "")).await;
+    let stop = chat.codex.serves("turn/interrupt", done()).await;
+    assert_eq!(stop["turnId"], "x");
+    chat.is_given_up().await;
+}
+
+#[tokio::test]
+async fn after_changed_rights_nothing_is_sent() {
+    let mut chat = chat(Limits::default()).await;
+    chat.now_has("t", settings_of(Access::Bypass)).await;
+    assert!(chat.send("hi").is_err());
+    chat.is_given_up().await;
+}
+
+#[tokio::test]
+async fn a_reviewer_that_is_not_the_user_stops_the_turn() {
+    let mut chat = chat(Limits::default()).await;
+    chat.runs("x").await;
+    let mut settings = settings_of(Access::Auto);
+    settings["approvalsReviewer"] = json!("auto_review");
+    chat.now_has("t", settings).await;
+    let end = chat.ends().await;
+    let why = failed_because(&end);
+    assert!(why.contains("the user does not decide its asks"), "{why}");
+}
+
+/// As Codex sent them: when a chat was put in plan mode, and when it was given another model.
+#[tokio::test]
+async fn the_same_rights_do_nothing() {
+    let mut chat = chat(Limits::default()).await;
+    chat.runs("x").await;
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../dev/fixtures/codex/");
+    for recording in ["subagent-question", "resume-badmodel"] {
+        let all = std::fs::read_to_string(format!("{folder}{recording}.jsonl")).unwrap();
+        let line = (all.lines()).find(|l| l.contains("thread/settings/updated"));
+        let line = line.unwrap().replace("/tmp/clerse-fixture/repo", "/p");
+        let mut line: Value = serde_json::from_str(&line).unwrap();
+        let settings = line["msg"]["params"]["threadSettings"].take();
+        assert!(settings.is_object(), "{recording}");
+        chat.now_has("t", settings).await;
+    }
+    let end = turn("x", "completed");
+    chat.codex.tells("turn/completed", "t", end).await;
+    while !matches!(chat.next().await, DriverEvent::TurnEnd(e) if e.end == End::Completed) {}
+    chat.runs("y").await;
+}
+
+/// A subagent may read only, but not do more than its chat.
+#[tokio::test]
+async fn a_subagents_rights_are_watched_too() {
+    let mut chat = chat(Limits::default()).await;
+    chat.runs("x").await;
+    let child = json!({ "item": { "type": "subAgentActivity", "id": "a",
+        "agentThreadId": "c", "kind": "started" } });
+    chat.codex.tells("item/started", "t", child).await;
+    for less in [Access::Auto, Access::Aside] {
+        chat.now_has("c", settings_of(less)).await;
+    }
+    let quiet = async { while !matches!(chat.next().await, DriverEvent::TurnEnd(_)) {} };
+    assert!(timeout(Duration::from_millis(50), quiet).await.is_err());
+    chat.now_has("c", settings_of(Access::Bypass)).await;
+    assert!(failed_because(&chat.ends().await).contains("dangerFullAccess"));
+}
+
+/// Codex could act on the answer before it hears of the Stop.
+#[tokio::test]
+async fn stop_with_an_open_ask_sends_no_answer() {
+    let mut chat = chat(Limits::default()).await;
+    chat.runs("x").await;
+    chat.codex.asks(5, "t").await;
+    let ask = chat.ask().await.id;
+    chat.session.interrupt();
+    chat.allow(ask);
+    chat.session.refuse(ask, "stopped");
+    chat.codex.asks(6, "t").await;
+    chat.codex.serves("turn/interrupt", done()).await;
+    chat.codex.is_quiet().await;
+    let end = turn("x", "interrupted");
+    chat.codex.tells("turn/completed", "t", end).await;
+    assert_eq!(chat.yes_not_said(ask).await, "gone");
+    assert_eq!(chat.next().await, DriverEvent::AskGone(ask));
+    while !matches!(chat.next().await, DriverEvent::TurnEnd(_)) {}
+    let mut refused = chat.codex.refusals();
+    refused.sort_by_key(Value::as_i64);
+    assert_eq!(refused, [5, 6]);
+    // The next turn asks as ever.
+    chat.runs("y").await;
+    chat.codex.asks(7, "t").await;
+    let ask = chat.ask().await.id;
+    chat.allow(ask);
+    assert_eq!(chat.codex.sent().await, decision(7, "accept"));
+}
+
+#[tokio::test]
+async fn a_stop_ends_the_turn_and_keeps_the_thread() {
+    let mut chat = chat(Limits::default()).await;
+    chat.runs("x").await;
+    assert!(matches!(chat.session.interrupt(), Stop::Asked(_)));
+    let stopped = chat.codex.serves("turn/interrupt", done()).await;
+    assert_eq!(stopped, json!({ "threadId": "t", "turnId": "x" }));
+    let end = turn("x", "interrupted");
+    chat.codex.tells("turn/completed", "t", end).await;
+    assert_eq!(chat.next().await, DriverEvent::ResumeAt("x".into()));
+    assert_eq!(chat.ends().await.end, End::Interrupted);
+    chat.runs("y").await;
+    chat.session.kill();
+    let gone = timeout(SOON, chat.session.next()).await.unwrap();
+    assert_eq!(gone.unwrap_err().reason, EndReason::Crashed);
+    assert!(chat.send("more").is_err());
+    assert_eq!(chat.codex.connection.ended(), None, "others live there");
+}
+
+#[tokio::test]
+async fn stop_before_the_turn_id_is_known() {
+    let mut chat = chat(Limits::default()).await;
+    chat.send("hi").unwrap();
+    let sent = chat.codex.sent().await;
+    assert!(matches!(chat.session.interrupt(), Stop::Asked(_)));
+    chat.codex.is_quiet().await;
+    let reply = json!({ "id": sent["id"], "result": { "turn": { "id": "x" } } });
+    chat.codex.says(reply).await;
+    assert!(matches!(chat.next().await, DriverEvent::Opened { .. }));
+    let stopped = chat.codex.serves("turn/interrupt", done()).await;
+    assert_eq!(stopped, json!({ "threadId": "t", "turnId": "x" }));
+    // Said once: the turn's own start does not stop it again.
+    chat.codex.tells("turn/started", "t", turn("x", "")).await;
+    let end = turn("x", "interrupted");
+    chat.codex.tells("turn/completed", "t", end).await;
+    loop {
+        if let DriverEvent::TurnEnd(end) = chat.next().await {
+            assert_eq!(end.end, End::Interrupted);
+            break;
+        }
+    }
+    chat.codex.is_quiet().await;
+    // And the next message is not stopped.
+    chat.runs("y").await;
+    chat.codex.is_quiet().await;
+}
+
+/// The Stop went out late, so Codex had no time to answer: that is no reason to end the others.
+#[tokio::test]
+async fn a_stop_that_is_still_on_its_way_arrives_and_ends_one_thread_only() {
+    let mut chat = chat(Limits::default()).await;
+    chat.runs("x").await;
+    chat.session.interrupt();
+    tokio::task::yield_now().await; // it is on its way
+    chat.session.kill();
+    // With the process killed, this would wait for its end.
+    let gone = timeout(SOON, chat.session.next()).await.expect("at once");
+    assert_eq!(gone.unwrap_err().reason, EndReason::Crashed);
+    drop(chat.session);
+    let stopped = chat.codex.serves("turn/interrupt", done()).await;
+    assert_eq!(stopped, json!({ "threadId": "t", "turnId": "x" }));
+}
+
+#[tokio::test]
+async fn a_thread_that_works_by_itself_takes_no_message() {
+    let mut chat = chat(Limits::default()).await;
+    chat.codex.tells("turn/started", "t", turn("x", "")).await;
+    assert!(chat.send("hi").is_err());
+    assert_eq!(chat.next().await, DriverEvent::SelfTurn);
+}
+
+#[test]
+fn a_message_is_its_images_and_one_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let attachment = |kind, name: &str, data: &str| AttachmentInput {
+        kind,
+        name: name.into(),
+        media_type: (kind == AttachmentKind::Image).then(|| "image/png".into()),
+        data: data.into(),
+    };
+    let prompt = Prompt {
+        text: "look".into(),
+        attachments: vec![
+            attachment(AttachmentKind::Note, "n", "note"),
+            attachment(AttachmentKind::Image, "i", "aGk="),
+        ],
+    };
+    let images = Images::write(dir.path(), &prompt.attachments).unwrap();
+    let path = images.paths()[0].clone();
+    let text = "<attachment kind=\"note\" name=\"n\">\nnote\n</attachment>\n\nlook";
+    let expected = [
+        Input::LocalImage { path },
+        Input::Text { text: text.into() },
+    ];
+    assert_eq!(input(&prompt, &images), expected);
+}
+
+#[tokio::test]
+async fn a_signed_out_codex_says_which_command_helps() {
+    let failure = Failure {
+        kind: FailureKind::SignedOut,
+        message: "401".into(),
+    };
+    let chat = chat(Limits::default()).await;
+    let said = failure_text(&chat.session.app, &chat.setup.cli, &failure);
+    let line = "Codex is signed out. Run `env -u CODEX_HOME codex login` in a terminal";
+    assert_eq!(said, line);
+}
+
+/// Else the budget sees a process with idle chats only, and takes them for nothing.
+#[tokio::test]
+async fn a_chat_that_is_being_opened_is_one_of_its_process() {
+    let mut chat = chat(Limits::default()).await;
+    let (app, connection) = (chat.session.app.clone(), chat.codex.connection.clone());
+    let options = ThreadOptions {
+        cwd: "/p".into(),
+        model: None,
+        effort: None,
+        access: Access::Auto,
+        config: Default::default(),
+    };
+    let users = connection.users.clone();
+    assert_eq!(users.sessions(1), 1);
+    let (origin, setup) = (Origin::New, chat.setup.clone());
+    let new = Open::New { ephemeral: false };
+    let opens = CodexSession::open_in(&app, &setup, &origin, connection, &new, &options);
+    let mut opens = pin!(opens);
+    tokio::select! {
+        _ = &mut opens => panic!("nobody has answered"),
+        _ = chat.codex.sent() => {}
+    }
+    assert_eq!(users.sessions(1), 2);
+}

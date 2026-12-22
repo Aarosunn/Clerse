@@ -171,10 +171,15 @@ impl Finder {
                 Some(link) => link,
                 None => continue,
             };
-            let age = link.age().map_err(Down)?;
+            let age = match link.age().map_err(Down)? {
+                // A window that worked with it goes on: they speak the same protocol.
+                Age::Replaced { .. } if self.connected => Age::Same,
+                Age::Replaced { work } => Age::Older { work },
+                age => age,
+            };
             self.put_aside = link.put_aside.take().or(self.put_aside.take());
             match age {
-                Age::Same => {
+                Age::Same | Age::Replaced { .. } => {
                     if let Some(kept) = &self.put_aside {
                         return Err(NoDaemon::PutAside(kept.clone()));
                     }
@@ -639,10 +644,10 @@ mod tests {
         calls: mpsc::Sender<Call>,
         then: impl FnOnce() + Send + 'static,
     ) {
-        fake_daemon_with(socket, protocol, turns, calls, then, None);
+        fake_daemon_with(socket, protocol, turns, calls, then, None, false);
     }
 
-    /// `aside`: what it put aside, for its first answer.
+    /// `aside`: what it put aside, for its first answer. `replaced`: its program was.
     fn fake_daemon_with(
         socket: &Path,
         protocol: Option<u32>,
@@ -650,6 +655,7 @@ mod tests {
         calls: mpsc::Sender<Call>,
         then: impl FnOnce() + Send + 'static,
         mut aside: Option<String>,
+        replaced: bool,
     ) {
         let listener = UnixListener::bind(socket).unwrap();
         let path = socket.to_owned();
@@ -672,6 +678,7 @@ mod tests {
                                 protocol,
                                 work: work(turns),
                                 put_aside: aside.take(),
+                                replaced,
                             };
                             Outcome::Result(serde_json::to_value(v).unwrap())
                         }
@@ -758,13 +765,45 @@ mod tests {
         let socket = dir.path().join("s.sock");
         let (calls, _got) = mpsc::channel();
         let kept = "/data/canvas.db.old".to_owned();
-        fake_daemon_with(&socket, Some(PROTOCOL), 0, calls, || {}, Some(kept.clone()));
+        fake_daemon_with(
+            &socket,
+            Some(PROTOCOL),
+            0,
+            calls,
+            || {},
+            Some(kept.clone()),
+            false,
+        );
         let mut finder = Finder::default();
         let mut find =
             |pressed| (finder.find_with(&socket, pressed, |_| panic!("one runs"))).map(|_| ());
         let told = Err(NoDaemon::PutAside(kept));
         assert_eq!((find(false), find(false)), (told.clone(), told));
         assert_eq!(find(true), Ok(()));
+    }
+
+    /// Two builds of one release: the new app does not go on with the old daemon. A window that
+    /// worked with it does, or a lost connection would end what runs.
+    #[test]
+    fn a_daemon_whose_program_was_replaced_is_stopped_by_an_app_that_starts() {
+        for connected in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let socket = dir.path().join("s.sock");
+            let (tx, calls) = mpsc::channel();
+            fake_daemon_with(&socket, Some(PROTOCOL), 0, tx.clone(), || {}, None, true);
+            let start = |socket: &Path| {
+                fake_daemon(socket, Some(PROTOCOL), 0, tx.clone());
+                Ok(script(dir.path(), "exit 0"))
+            };
+            let mut finder = Finder {
+                connected,
+                ..Finder::default()
+            };
+            assert!(finder.find_with(&socket, false, start).is_ok());
+            let stopped = [VERSION, stop(false), VERSION];
+            let asked: Vec<Call> = calls.try_iter().collect();
+            assert_eq!(asked, stopped[..if connected { 1 } else { 3 }]);
+        }
     }
 
     /// An installation whose daemon is older than its app: said, not restarted forever.

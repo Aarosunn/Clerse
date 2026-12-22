@@ -220,6 +220,26 @@ fn the_hub_and_the_canvas_cross_fade(cx: &mut TestAppContext) {
     wait(cx, 40);
     let some = cover(cx).unwrap();
     assert!(0. < some && some < 1., "{some}");
+    // One layer of the Hub hides the canvas. A second as strong would hide it before the Hub shows,
+    // and both would be dark.
+    let ground = |hex| {
+        let c = format!("{:?}", clerse_theme::tokens::color(hex));
+        c.split("a: ").next().unwrap().to_string()
+    };
+    let [app, card] = [
+        clerse_theme::tokens::MENU_APP,
+        clerse_theme::tokens::MENU_CARD,
+    ]
+    .map(ground);
+    let hiding = (cx.scene().iter())
+        .filter(|l| l.contains(&format!("Solid({app}")) || l.contains(&format!("Solid({card}")))
+        .filter(|l| {
+            let mut words = l.split([' ', 'x']).map(|v| v.parse::<f32>().ok());
+            let [_, _, w, h] = std::array::from_fn(|_| words.next().flatten().unwrap_or(0.));
+            w * h > 1_000_000.
+        })
+        .count();
+    assert_eq!(hiding, 1);
     wait(cx, 200);
     assert_eq!(cover(cx), None);
 }

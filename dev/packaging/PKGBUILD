@@ -6,13 +6,13 @@ _root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 pkgname=clerse
 pkgver=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$_root/Cargo.toml" | head -n1)
 pkgrel=1
-pkgdesc="Canvas for coding agents (Claude Code, Codex): local daemon and GPUI app"
+pkgdesc="Canvas for coding agents (Claude Code, Codex, Antigravity): local daemon and GPUI app"
 arch=('x86_64')
 license=('MIT')
 # Linked (ldd on the built binaries): glibc, libgcc (libgcc_s), libxcb, libxkbcommon, libxkbcommon-x11.
 # Loaded at run time by the app itself (/proc/<pid>/maps of a running window): vulkan-icd-loader
 # (libvulkan.so.1), wayland (libwayland-client.so.0). Fonts are bundled and read without libfontconfig.
-# The daemon links only glibc and libgcc. The `claude` and `codex` CLIs are your own installs, not dependencies.
+# The daemon links only glibc and libgcc. The `claude`, `codex` and `agy` CLIs are your own installs, not dependencies.
 depends=('glibc' 'libgcc' 'libxcb' 'libxkbcommon' 'libxkbcommon-x11' 'vulkan-icd-loader' 'wayland')
 optdepends=('vulkan-driver: Vulkan for your GPU (mesa or the vendor driver); the window needs one'
             'yazi: the folder picker for new workspaces (with $TERMINAL set)'

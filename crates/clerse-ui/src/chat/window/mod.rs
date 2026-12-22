@@ -757,15 +757,15 @@ impl ThreadWindow {
             self.revealed.clear();
             return false;
         }
+        let now = self.clock();
         let replies: Vec<_> = (items.iter().zip(self.rows.ids()))
             .filter_map(|(it, k)| match it {
                 Item::Assistant {
                     blocks, streaming, ..
-                } => Some((*k, crate::chat::reveal::text_bytes(blocks), *streaming)),
+                } => Some((*k, &blocks[..], *streaming)),
                 _ => None,
             })
             .collect();
-        let now = self.clock();
         self.revealed = self.reveals.step(&replies, now);
         self.reveals.moving()
     }
@@ -870,11 +870,7 @@ impl ThreadWindow {
 
     /// How reply `i`'s newest text fades in this frame, if it is being revealed.
     pub(super) fn fade_of(&self, i: usize) -> Option<ui::Fade> {
-        let s = self.revealed.get(self.rows.ids().get(i)?)?;
-        Some(ui::Fade {
-            len: s.shown - s.fade_from,
-            newest: s.newest,
-        })
+        Some(self.revealed.get(self.rows.ids().get(i)?)?.fade)
     }
 }
 

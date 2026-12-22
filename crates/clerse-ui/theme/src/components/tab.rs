@@ -622,18 +622,16 @@ pub const TAB_GROUP: &str = "clerse-tab";
 pub(super) fn clickable_tab(
     tab: Div,
     id: &Option<ElementId>,
-    on: &Option<ClickHandler>,
+    on: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
     drags: bool,
 ) -> AnyElement {
     match (id, on) {
-        (Some(_), Some(h)) => {
-            let h = h.clone();
-            tab.id("win-tab")
-                .group(TAB_GROUP)
-                .when(!drags, |t| t.cursor_pointer())
-                .on_click(move |e, w, cx| h(e, w, cx))
-                .into_any_element()
-        }
+        (Some(_), Some(h)) => tab
+            .id("win-tab")
+            .group(TAB_GROUP)
+            .when(!drags, |t| t.cursor_pointer())
+            .on_click(h)
+            .into_any_element(),
         _ => tab.into_any_element(),
     }
 }

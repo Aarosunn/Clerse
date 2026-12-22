@@ -1275,6 +1275,27 @@ fn open_new_chat(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTest
     (wb, cx)
 }
 
+/// An empty chat has no line over its box: what went wrong stands under it, and moves nothing.
+#[gpui::test]
+fn an_empty_chat_says_what_went_wrong_under_its_box(cx: &mut TestAppContext) {
+    let (wb, cx) = open_new_chat(cx);
+    wb.update(cx, |_, cx| cx.notify()); // at the camera it was given
+    cx.run_until_parked();
+    let at = cx.debug_bounds("composer-box").unwrap();
+    assert!(cx.debug_bounds("composer-status").is_none());
+    wb.update(cx, |t, cx| {
+        let l = t.live_mut().unwrap();
+        l.model
+            .on_unreachable(crate::state::NoDaemon::Newer { replaced: true });
+        l.dirty = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let said = cx.debug_bounds("composer-status").expect("it says so");
+    assert!(said.top() > at.bottom(), "{said:?} {at:?}");
+    assert_eq!(cx.debug_bounds("composer-box"), Some(at));
+}
+
 /// The crumb's title opens the list of chats in a workspace that has only its "New chat" too.
 #[gpui::test]
 fn the_crumbs_list_opens_on_an_empty_workspace(cx: &mut TestAppContext) {

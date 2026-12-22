@@ -4,6 +4,7 @@
 use super::composer::{chip_names, model_label};
 use super::tips::hover_shows;
 use super::*;
+use crate::chat::slash::SuggestBody;
 use clerse_protocol::{Account, Driver};
 
 /// The account of the page that runs on Antigravity, by its place and its id.
@@ -120,6 +121,49 @@ fn a_side_question_and_an_image_say_why_not_and_send_nothing(cx: &mut TestAppCon
     let described = wb.update_in(cx, |t, _, _| t.live_mut().unwrap().model.describe(1));
     assert_eq!(described, []);
     assert_eq!(status(&wb, cx), no);
+    assert_eq!(sent(&wb, cx), []);
+}
+
+/// `/compact` is not listed, and typed it says why. Clerse's own commands work.
+#[gpui::test]
+fn compact_is_not_offered_and_typed_it_says_why_and_sends_nothing(cx: &mut TestAppContext) {
+    let (wb, cx) = open_on_it(cx);
+    cx.update(|w, _| w.activate_window());
+    let list = |cx: &mut VisualTestContext| -> Vec<String> {
+        wb.read_with(cx, |t, cx| {
+            let w = t.windows.get(&1).expect("the chat's window").read(cx);
+            let s = w.composer_ui.as_ref().and_then(|c| c.suggest.clone());
+            match s.map(|s| s.body) {
+                Some(SuggestBody::Rows { rows, .. }) => {
+                    rows.iter().map(|r| r.label.to_string()).collect()
+                }
+                Some(SuggestBody::Message(m)) => vec![m.to_string()],
+                None => vec![],
+            }
+        })
+    };
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("/");
+    assert_eq!(
+        list(cx),
+        ["/clear", "/model", "/effort", "/context", "/usage"]
+    );
+    sent_all(&wb, cx);
+    cx.simulate_input("compact");
+    assert_eq!(list(cx), [""; 0]);
+    let why = ["/compact is not available with Antigravity"];
+    for more in ["", " keep the tests"] {
+        cx.simulate_input(more);
+        cx.simulate_keystrokes("enter");
+        assert_eq!(list(cx), why);
+    }
+    assert_eq!(
+        box_text(&wb, cx),
+        "/compact keep the tests",
+        "the text stays"
+    );
+    click_on_drawn(cx, "composer-send");
+    assert_eq!(list(cx), why, "the button too");
     assert_eq!(sent(&wb, cx), []);
 }
 
