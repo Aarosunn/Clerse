@@ -54,6 +54,9 @@ pub enum Event {
     /// that was asked for.
     #[allow(dead_code)] // The ACP driver uses it.
     Mode(String),
+    /// The agent may do something else from now on than was asked for; in words, what. The chat must
+    /// not go on.
+    OtherRights(Vec<String>),
     /// Always the whole list.
     #[allow(dead_code)] // The ACP driver uses it.
     Commands(Vec<SlashCommand>),

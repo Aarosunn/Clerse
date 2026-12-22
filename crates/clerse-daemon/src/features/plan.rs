@@ -91,7 +91,8 @@ pub(crate) fn on_result(app: &App, project_id: ProjectId, node: NodeId, tool: &T
 }
 
 /// A CLI told its list of steps in `node`'s turn: that is the plan now. A step has no id of the
-/// CLI's own, so it is known by its place.
+/// CLI's own, so it is known by its place. Only Codex, and no real one has sent a list yet:
+/// gpt-6-luna and gpt-6.1-terra say they have no plan tool. Tested with hand-written data.
 pub(crate) fn replace(app: &App, project_id: ProjectId, node: NodeId, steps: Vec<PlanStep>) {
     let steps = (1..).zip(steps).map(|(n, step)| PlanTask {
         id: n.to_string(),
