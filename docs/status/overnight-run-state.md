@@ -36,10 +36,10 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | P11c idle budget, folder question (4 commits of `V-P11c.md`) | todo | needs F2, P11b | one real Haiku check |
 | DA = D1 parts A, B, C; DB = D4-1, D5-1, D2-B, D2-F | todo | right after F1a, before F2; prompts ready (set the lane) | |
 | D4 second Claude account (5 parts), D5 move a chat (3), D6 agents on any model (7) | D4-1, D5-1 merged 01:58; D2 parts B and F (patch ready) after F1 | L11, session | `V-D4.md`, `V-D5.md`, `V-D6.md`. ADR 0029 = D6. Tell F2 that `execution/history.rs` exists |
-| BENCH scripts for 23 Dec 02:00 | running | session, L8 for a dry run | `.runs/tmp/BENCH/`: one command, no improvising |
+| BENCH scripts for the first benchmark | written, dry runs only | L8, `.runs/tmp/BENCH/README.md` | no real frame time yet. **22 Dec about 21:00: trial build, then `prepare.sh <main>`** (two full release builds, up to 90 min each; must end before 01:50). Night command in the README (sets the performance profile and puts the old one back). Two patches to look at: `tools-120hz.patch`, `wheel.patch` |
 | FEEL tools and checklist for phase 4 | running | session, no compiling | `.runs/tmp/FEEL/`: compare.py, 5 packages |
 | P4a branches, daemon half | gate | L9, folder target-L6 (link target-L9) | xhigh review on claude2 after 06:12; hotspots `end_with`, `begin_turn`, `restore_attempt` (turn.rs), `delete_branch`, `stop_turns`, `answer_or_spawn`. For P4b: the UI must use `Node::is_branch`, `is_chat`, `toward_chat`, else archiving a first-message branch answers `bad_request`. For F2: `claim_turn` gives a `TurnSlot` guard, end turns through `end_with`. Known: the cost report counts a first-message branch as its own chat |
-| P4b branches, UI half (4-9) | todo | needs P4a, P1 | one real run needed: can the CLI fork a chat while it runs |
+| P4b branches, UI half (4-9) | todo | needs P4a, P1 | one real run needed: can the CLI fork a chat while it runs; from P1: dragging the counter on the chat's own line opens the first folded branch, ctrl-dragging your message makes a new branch (artifact; main does neither) |
 | P5a tab row, tab state (commits 1-2 of `V-P5.md`) | build | L7, session | prompt ready |
 | P5b agent windows (3-7) | todo | needs P1, P7a, F1 | the row stores Claude agents' conversations (`--forward-subagent-text`) |
 | P6 shells | todo | daemon half needs F1, F2; UI half needs P5 | one real Haiku run first: interrupt of a self-started turn, a failing shell, a shell ending inside a turn |
@@ -152,6 +152,12 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - 01:40: DA's nine review fixes (`20d90fbd`) go to main with DB's parts 1 and 2 (merge both into L11, one gate). DA merges D3a's `59d4ce37` (`drivers/rpc`)
   into L10 and ports the fixes; D3a (L2, claude2) merges main afterwards (`.runs/tmp/D3a/NEWS.md`: tell it so when it is resumed).
+
+- Open for S: the plan's goal is 10 streams at once, the daemon allows 8 turns; the benchmark builds raise it to 16. F2 touches this code: decide there.
+
+- **02:08, the machine runs at 0.9 of 5.4 GHz**: `intel-rapl-mmio:0` caps the package at 15 W (25 W short), on mains, 52 C, no thermal throttling. No power profile
+  changes it (tried balanced and performance, 30 s each; power-saver restored). Lifting it needs root: only the owner can. Told them by a notification. The first
+  benchmark must note this cap: numbers at 15 W cannot be compared with v0.1.0's older ones; measure both versions in the same night (the scripts do).
 
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
