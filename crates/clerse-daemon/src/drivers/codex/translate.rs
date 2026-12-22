@@ -13,7 +13,7 @@ use super::diff::{FilePatch, asked_patches, file_patches};
 use super::wire::{
     AgentActivity, CommandAction, CommandAskKind, FileChange, InputOption, InputQuestion, Item,
     PlanStep, RateLimits, ServerRequest, Shown, Status, ThreadEvent, TokenUsage, Tokens, Turn,
-    TurnError,
+    TurnError, same_turn,
 };
 use crate::drivers::claude::truncate;
 use serde_json::{Value, json};
@@ -37,6 +37,11 @@ pub enum Event {
         text: String,
     },
     ToolEnd(ToolEnd),
+    /// Commands of a stopped turn that could not be ended: they were reported as stopped, and may
+    /// run on.
+    StillRunning {
+        ids: Vec<String>,
+    },
     Ask(Ask),
     /// The ask needs no answer any more. Also follows our own answer.
     AskGone(AskId),
@@ -262,6 +267,7 @@ impl Translator {
         match message {
             Message::Ask(ask, request) => thread.ask(ask, request, out),
             Message::AskGone(ask) => thread.ask_gone(ask, out),
+            Message::StillRunning(ids) => out.push_back(Event::StillRunning { ids }),
             Message::Event(event) => thread.event(event, out),
         }
         if thread_id != self.root {
@@ -274,6 +280,21 @@ impl Translator {
             }
         }
     }
+
+    /// May this ask be allowed? `None`: it is not open. Can turn to `false` after the ask was
+    /// shown, see [`Thread::changed`].
+    pub(super) fn can_allow(&self, ask: AskNumber) -> Option<bool> {
+        let mut asks = self.threads.values().flat_map(|t| &t.asks);
+        asks.find(|a| a.number == ask).map(|a| a.can_allow)
+    }
+}
+
+/// An unanswered ask.
+struct WaitingAsk {
+    number: AskNumber,
+    /// The tool call it is about.
+    tool_id: Option<String>,
+    can_allow: bool,
 }
 
 struct OpenTool {
@@ -294,8 +315,7 @@ struct Thread {
     streamed: Vec<String>,
     /// The thought being streamed: its item, whether it is the summary, its paragraph.
     thought: Option<(String, bool, i64)>,
-    /// Unanswered asks, with the tool call each is about.
-    asks: Vec<(AskNumber, Option<String>)>,
+    asks: Vec<WaitingAsk>,
     /// Token count of the thread when the turn began, and now.
     base: Option<Tokens>,
     total: Option<Tokens>,
@@ -304,11 +324,7 @@ struct Thread {
 impl Thread {
     fn event(&mut self, event: ThreadEvent, out: &mut VecDeque<Event>) {
         match event {
-            ThreadEvent::TurnStarted { turn_id } => {
-                self.base = self.total;
-                self.turn = Some(turn_id.clone());
-                out.push_back(Event::TurnStart { turn_id });
-            }
+            ThreadEvent::TurnStarted { turn_id } => self.turn_start(turn_id, out),
             ThreadEvent::TurnCompleted(turn) => self.turn_end(turn, out),
             ThreadEvent::ItemStarted(item) => self.item_started(item, out),
             ThreadEvent::ItemCompleted(item) => self.item_completed(item, out),
@@ -328,11 +344,7 @@ impl Thread {
                     });
                 }
             }
-            ThreadEvent::PatchUpdated { item_id, changes } => {
-                if let Some(tool) = self.open.iter_mut().find(|t| t.id == item_id) {
-                    tool.changes = changes;
-                }
-            }
+            ThreadEvent::PatchUpdated { item_id, changes } => self.changed(&item_id, &changes),
             ThreadEvent::Plan(steps) => out.push_back(Event::Plan(steps)),
             ThreadEvent::Usage { turn_id, usage } => self.usage(&turn_id, usage, out),
             // The last one comes again inside `turn/completed`.
@@ -348,34 +360,45 @@ impl Thread {
         }
     }
 
+    /// Kept in step with `State::note` of the connection: what it would end with this turn, and
+    /// nothing else, is reported as stopped with it.
+    fn turn_start(&mut self, turn_id: String, out: &mut VecDeque<Event>) {
+        match &self.turn {
+            Some(now) if same_turn(now, &turn_id) => {
+                if !turn_id.is_empty() {
+                    self.turn = Some(turn_id);
+                }
+                return;
+            }
+            // The end of the turn before was lost.
+            Some(_) => self.close(false, out),
+            // What came just before belongs to it.
+            None => {}
+        }
+        self.base = self.total;
+        self.turn = Some(turn_id.clone());
+        out.push_back(Event::TurnStart { turn_id });
+    }
+
+    /// The diff of an edit is now `changes`. The user saw the one before: what they were asked
+    /// about it can no longer be allowed.
+    fn changed(&mut self, item_id: &str, changes: &[FileChange]) {
+        let tool = self.open.iter_mut().find(|t| t.id == item_id);
+        if let Some(tool) = tool.filter(|t| t.changes != changes) {
+            tool.changes = changes.to_vec();
+            for ask in &mut self.asks {
+                ask.can_allow &= ask.tool_id.as_deref() != Some(item_id);
+            }
+        }
+    }
+
     fn turn_end(&mut self, turn: Turn, out: &mut VecDeque<Event>) {
         // The end of a turn that is not the running one says nothing about the running one.
         if self.turn.as_ref().is_some_and(|now| !turn.ends(now)) {
             return;
         }
         self.turn = None;
-        let interrupted = turn.status == Status::Interrupted;
-        for tool in std::mem::take(&mut self.open) {
-            // One that still waits for the user has not begun.
-            let waits = (self.asks.iter()).any(|(_, about)| about.as_ref() == Some(&tool.id));
-            let running = tool.command && !waits && !interrupted;
-            self.closed.push(tool.id.clone());
-            out.push_back(Event::ToolEnd(ToolEnd {
-                id: tool.id,
-                outcome: if running {
-                    ToolOutcome::Background
-                } else {
-                    ToolOutcome::Stopped
-                },
-                output: String::new(),
-                exit_code: None,
-                files: file_patches(&tool.changes),
-            }));
-        }
-        let gone = self.asks.drain(..);
-        out.extend(gone.map(|(ask, _)| Event::AskGone(AskId::Request(ask))));
-        self.streamed.clear();
-        self.thought = None;
+        self.close(turn.status == Status::Interrupted, out);
 
         let end = match (turn.status, turn.error) {
             (Status::Interrupted, _) => TurnEnd::Interrupted,
@@ -393,6 +416,31 @@ impl Thread {
             tokens: base.and_then(|b| Some(self.total?.since(b))),
             duration_ms: turn.duration_ms,
         });
+    }
+
+    /// The turn is over: so are its tools, its asks and its texts.
+    fn close(&mut self, interrupted: bool, out: &mut VecDeque<Event>) {
+        for tool in std::mem::take(&mut self.open) {
+            // One that still waits for the user has not begun.
+            let waits = (self.asks.iter()).any(|a| a.tool_id.as_ref() == Some(&tool.id));
+            let running = tool.command && !waits && !interrupted;
+            self.closed.push(tool.id.clone());
+            out.push_back(Event::ToolEnd(ToolEnd {
+                id: tool.id,
+                outcome: if running {
+                    ToolOutcome::Background
+                } else {
+                    ToolOutcome::Stopped
+                },
+                output: String::new(),
+                exit_code: None,
+                files: file_patches(&tool.changes),
+            }));
+        }
+        let gone = self.asks.drain(..);
+        out.extend(gone.map(|ask| Event::AskGone(AskId::Request(ask.number))));
+        self.streamed.clear();
+        self.thought = None;
     }
 
     fn usage(&mut self, turn_id: &str, usage: TokenUsage, out: &mut VecDeque<Event>) {
@@ -448,9 +496,12 @@ impl Thread {
     }
 
     fn item_started(&mut self, item: Item, out: &mut VecDeque<Event>) {
-        if let Some((start, open)) = tool_start(&item)
-            && !self.open.iter().any(|t| t.id == open.id)
-        {
+        let Some((start, open)) = tool_start(&item) else {
+            return;
+        };
+        if self.open.iter().any(|t| t.id == open.id) {
+            self.changed(&open.id, &open.changes);
+        } else {
             self.open.push(open);
             out.push_back(Event::ToolStart(start));
         }
@@ -531,7 +582,7 @@ impl Thread {
     }
 
     fn ask_gone(&mut self, ask: AskNumber, out: &mut VecDeque<Event>) {
-        self.asks.retain(|(a, _)| *a != ask);
+        self.asks.retain(|a| a.number != ask);
         out.push_back(Event::AskGone(AskId::Request(ask)));
     }
 
@@ -589,7 +640,11 @@ impl Thread {
             // Has no thread, so the connection has already refused it.
             ServerRequest::Unsupported { .. } => return,
         };
-        self.asks.push((ask, tool_id.clone()));
+        self.asks.push(WaitingAsk {
+            number: ask,
+            tool_id: tool_id.clone(),
+            can_allow,
+        });
         out.push_back(Event::Ask(Ask {
             id: AskId::Request(ask),
             tool_id,
