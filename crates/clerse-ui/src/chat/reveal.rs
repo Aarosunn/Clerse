@@ -13,7 +13,9 @@
 use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
 
-use clerse_theme::components::{Block, FADE_PIECES, Fade, Inline, ListItem};
+use clerse_theme::components::{
+    Block, FADE_PIECES, Fade, Inline, ListItem, block_bytes, inlines_bytes, text_bytes,
+};
 use clerse_theme::motion::WORD_IN;
 
 /// Steady pace, characters per second: the page streams one or two words every 40-110 ms
@@ -36,29 +38,6 @@ const LONG_WORD: f32 = 24.;
 const MAX_STEP: f32 = 0.1;
 /// How far the first step after a rest goes.
 const FIRST_STEP: f32 = 1. / 60.;
-
-/// The bytes of text `blocks` show: inline runs, code block text, table cells.
-pub fn text_bytes(blocks: &[Block]) -> usize {
-    blocks.iter().map(block_bytes).sum()
-}
-
-fn inlines_bytes(v: &[Inline]) -> usize {
-    v.iter().map(|i| i.text.len()).sum()
-}
-
-fn block_bytes(b: &Block) -> usize {
-    match b {
-        Block::Paragraph(v) | Block::Heading { inlines: v, .. } => inlines_bytes(v),
-        Block::List { items, .. } => items.iter().map(|i| text_bytes(&i.blocks)).sum(),
-        Block::CodeBlock { text, .. } => text.len(),
-        Block::Quote(inner) => text_bytes(inner),
-        Block::Rule => 0,
-        Block::Table { header, rows } => {
-            let cells = |r: &Vec<Vec<Inline>>| r.iter().map(|c| inlines_bytes(c)).sum::<usize>();
-            cells(header) + rows.iter().map(cells).sum::<usize>()
-        }
-    }
-}
 
 /// The largest char boundary of `s` at or below `n`.
 fn floor(s: &str, n: usize) -> usize {

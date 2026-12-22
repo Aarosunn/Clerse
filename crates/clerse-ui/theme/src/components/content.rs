@@ -278,6 +278,17 @@ impl Fade {
         f
     }
 
+    /// What fades of a text that ends `bytes` before the one this is for; `None`: nothing.
+    pub fn before(mut self, bytes: usize) -> Option<Self> {
+        let mut after = bytes;
+        for p in self.pieces.iter_mut().rev() {
+            let cut = after.min(p.0);
+            p.0 -= cut;
+            after -= cut;
+        }
+        self.pieces().next().is_some().then_some(self)
+    }
+
     /// (bytes, opacity) of what fades, the newest last.
     pub fn pieces(&self) -> impl Iterator<Item = (usize, f32)> {
         self.pieces.into_iter().filter(|p| p.0 > 0)
@@ -1016,6 +1027,11 @@ mod tests {
             .map(|r| (r.len, r.color.a))
             .collect();
         assert_eq!(out, [(20, 0.8), (5, 0.25)]);
+        // The text before one of 7 bytes.
+        let before = Fade::new([(5, 0.8), (5, 0.25)].into_iter()).before(7);
+        let left: Vec<_> = before.unwrap().pieces().collect();
+        assert_eq!(left, [(3, 0.8)]);
+        assert_eq!(before.unwrap().before(3), None);
         let none = fade_runs(whole, runs(), Fade::default());
         assert_eq!(none.len(), 2, "nothing fades: the runs as they were");
     }
