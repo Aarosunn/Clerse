@@ -790,6 +790,7 @@ mod daemon;
 mod keys;
 mod nav;
 mod send;
+pub mod side_windows;
 
 #[cfg(test)]
 pub(crate) mod tests;
