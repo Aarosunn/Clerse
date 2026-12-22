@@ -2,87 +2,74 @@
 //! always-allowed tools.
 
 use clerse_protocol::{
-    Aside, AsideId, Attachment, AttachmentId, AttachmentInput, AttachmentRef, CollectionId,
-    ItemState, Node, NodeContent, NodeId, NodeStatus, PermissionOutcome, PlanTask, Project,
-    ProjectId, ProjectPatch, Role, View, ViewId, ViewItem, ViewState,
+    AccountId, Aside, AsideId, Attachment, AttachmentId, AttachmentInput, AttachmentRef,
+    CollectionId, FIRST_ACCOUNT, ItemState, Node, NodeContent, NodeId, NodeStatus,
+    PermissionOutcome, PlanTask, Project, ProjectId, ProjectPatch, Role, Thinking, ToolCall, View,
+    ViewId, ViewItem, ViewState,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::collections::hash_map::Entry;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
+mod accounts;
+mod agents;
 mod allow_rules;
+mod attempts;
 mod clear;
 mod collections;
 mod cost;
+pub use accounts::AccountRow;
 pub use clear::ReplacedSession;
 pub use collections::{Outcome, Refusal};
 
-/// Applied in order; `PRAGMA user_version` records how many have run. Append only.
-const MIGRATIONS: &[&str] = &[
-    include_str!("../../migrations/0001_init.sql"),
-    include_str!("../../migrations/0002_finished_at.sql"),
-    include_str!("../../migrations/0003_end_reason.sql"),
-    include_str!("../../migrations/0004_attachments.sql"),
-    include_str!("../../migrations/0005_asides.sql"),
-    include_str!("../../migrations/0006_project_flags.sql"),
-    include_str!("../../migrations/0007_resume_point.sql"),
-    include_str!("../../migrations/0008_drop_plan_base.sql"),
-    include_str!("../../migrations/0009_plans.sql"),
-    include_str!("../../migrations/0010_aside_branch.sql"),
-    include_str!("../../migrations/0011_soft_delete.sql"),
-    include_str!("../../migrations/0012_aside_session.sql"),
-    include_str!("../../migrations/0013_views.sql"),
-    include_str!("../../migrations/0014_attachment_view.sql"),
-    include_str!("../../migrations/0015_events_by_kind.sql"),
-    include_str!("../../migrations/0016_aside_fork.sql"),
-    include_str!("../../migrations/0017_trash_to_archive.sql"),
-    include_str!("../../migrations/0018_collections.sql"),
-    include_str!("../../migrations/0019_allow_rules.sql"),
-    include_str!("../../migrations/0020_project_restored_at.sql"),
-    include_str!("../../migrations/0021_session_clear.sql"),
-    include_str!("../../migrations/0022_aside_deny_note.sql"),
-    include_str!("../../migrations/0023_old_window_heads.sql"),
-    include_str!("../../migrations/0024_deleted_seq.sql"),
-    MARK_FORKED_OFF_HEADS,
-    include_str!("../../migrations/0026_deny_note_node.sql"),
-    include_str!("../../migrations/0027_tree_walk_indexes.sql"),
-    include_str!("../../migrations/0028_view_items.sql"),
-];
+/// Applied in order; `PRAGMA user_version` records how many have run. Append only once released.
+const MIGRATIONS: &[&str] = &[include_str!("../../migrations/0001_v0.2.0.sql")];
 
-/// Marks every user child that the window rule's rule 4 classifies as forked off (an older
-/// candidate sibling existed when it was made) a window head in Ask; idempotent, never loosens a
-/// mode. Migration 0025 for old data; [`Store::purge_deleted`] runs it again before it removes
-/// the deleted siblings rule 4 reads.
-const MARK_FORKED_OFF_HEADS: &str = include_str!("../../migrations/0025_old_fork_heads.sql");
+/// `PRAGMA application_id` of a Clerse database since v0.2.0 (set by migration 0001).
+const APPLICATION_ID: i64 = 0x436C_7273;
+
+/// Marks every user child that the window rule's rule 3 classifies as forked off (an older
+/// candidate sibling existed when it was made) a window head of its own; idempotent, never changes
+/// a mode already set. [`Store::purge_deleted`] runs it before it removes the deleted siblings
+/// rule 3 reads: without them the fork would become its parent's continuation and inherit its
+/// mode and `/clear` epoch.
+///
+/// The SELECT reads `settings`, the table it inserts into: SQLite evaluates it in full before the
+/// first insert, so every fork is classified as the data stands now (marking one fork cannot turn
+/// a later sibling into a continuation). An unsent draft ranks after every sent sibling.
+const MARK_FORKED_OFF_HEADS: &str = r#"INSERT OR IGNORE INTO settings (scope, key, value_json)
+    SELECT 'window:' || n.id, 'permission_mode', '"auto"'
+    FROM nodes n
+    WHERE n.parent_id IS NOT NULL
+      AND n.role = 'user'
+      AND n.resend_of IS NULL
+      AND EXISTS (
+          -- An older candidate sibling that still existed when `n` was made.
+          SELECT 1 FROM nodes s
+          WHERE s.parent_id = n.parent_id
+            AND s.resend_of IS NULL
+            AND NOT EXISTS (
+                SELECT 1 FROM settings m
+                WHERE m.scope = 'window:' || s.id AND m.key = 'permission_mode'
+            )
+            AND CASE WHEN s.deleted_seq IS NULL
+                THEN (s.status = 'draft', s.id) < (n.status = 'draft', n.id)
+                ELSE s.status != 'draft' AND s.id < n.id AND s.deleted_seq >= n.id END
+      )"#;
 
 /// Btw `a` owes the turn continuing from reply `?1` the deny note: `?1` hangs off `a`'s branch,
 /// and the note is pending, or was taken by a user node that is deleted or gone.
 const DENY_NOTE_OWED: &str = "a.branch_node_id = (SELECT parent_id FROM nodes WHERE id = ?1)
     AND (a.deny_note = 1
-      OR (a.deny_note = 2 AND a.deny_note_node IS NOT NULL AND NOT EXISTS (
+      OR (a.deny_note = 2 AND NOT EXISTS (
             SELECT 1 FROM nodes t WHERE t.id = a.deny_note_node AND t.deleted_at IS NULL)))";
 
 /// [`Store::session_cost_base`]'s query, run on every turn: uses the `nodes(claude_session_id)`
-/// index (migration 0027).
-const SESSION_COST_BASE: &str =
-    "SELECT MAX(COALESCE(json_extract(content_json, '$.session_cost_usd'),
-                         json_extract(content_json, '$.cost_usd')))
+/// index.
+const SESSION_COST_BASE: &str = "SELECT MAX(json_extract(content_json, '$.session_cost_usd'))
      FROM nodes WHERE claude_session_id = ?1";
-
-/// [`Store::line_tip`]'s walk down `?1`'s first live, sent, non-btw children: one `nodes(parent_id)`
-/// index search per step (migration 0027).
-const LINE_TIP: &str = "WITH RECURSIVE line(id) AS (
-         SELECT ?1
-         UNION ALL
-         SELECT (SELECT MIN(c.id) FROM nodes c
-                 WHERE c.parent_id = line.id AND c.deleted_at IS NULL AND c.status != 'draft'
-                   AND c.id NOT IN (SELECT branch_node_id FROM asides
-                                    WHERE branch_node_id IS NOT NULL))
-         FROM line WHERE line.id IS NOT NULL)
-     SELECT MAX(n.id) FROM nodes n JOIN line ON n.id = line.id WHERE n.role = 'assistant'";
 
 pub type DbResult<T> = rusqlite::Result<T>;
 
@@ -94,7 +81,15 @@ pub struct Store {
     /// Text of streaming nodes newer than their row (deltas since the last save; backend item
     /// 11). Node reads overlay it, `save_node` drops it. Only touched while `conn` is held by
     /// readers and `save_node`, so a read never sees a row older than a dropped entry.
-    live_text: Mutex<HashMap<NodeId, String>>,
+    live_text: Mutex<HashMap<NodeId, LiveText>>,
+}
+
+/// What came since a streaming node's last save: each part whole, not only the new piece.
+#[derive(Default)]
+struct LiveText {
+    text: Option<String>,
+    /// The open stretch of thinking, and its index in `NodeContent::thinking`.
+    thinking: Option<(usize, Thinking)>,
 }
 
 pub fn now_ms() -> i64 {
@@ -107,6 +102,7 @@ pub fn now_ms() -> i64 {
 impl Store {
     pub fn open(path: &Path) -> DbResult<Store> {
         let conn = Connection::open(path)?;
+        refuse_foreign(&conn, path)?;
         // WAL lets a second reader (sqlite3 CLI while debugging) look while the daemon writes.
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?; // safe with WAL
@@ -124,7 +120,7 @@ impl Store {
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn live(&self) -> MutexGuard<'_, HashMap<NodeId, String>> {
+    fn live(&self) -> MutexGuard<'_, HashMap<NodeId, LiveText>> {
         self.live_text.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -133,11 +129,17 @@ impl Store {
     /// save loses it (a clean shutdown saves it, see [`Self::flush_live_text`]). Appends in place,
     /// so a long reply is not copied for every token.
     pub fn append_live_text(&self, id: NodeId, delta: &str, whole: &str) {
-        match self.live().entry(id) {
-            Entry::Occupied(mut e) => e.get_mut().push_str(delta),
-            Entry::Vacant(e) => {
-                e.insert(whole.to_owned());
-            }
+        match &mut self.live().entry(id).or_default().text {
+            Some(text) => text.push_str(delta),
+            none => *none = Some(whole.to_owned()),
+        }
+    }
+
+    /// [`Self::append_live_text`] for the node's `index`-th stretch of thinking, now `whole`.
+    pub fn append_live_thinking(&self, id: NodeId, index: usize, delta: &str, whole: &Thinking) {
+        match &mut self.live().entry(id).or_default().thinking {
+            Some((i, open)) if *i == index => open.text.push_str(delta),
+            other => *other = Some((index, whole.clone())),
         }
     }
 
@@ -154,8 +156,14 @@ impl Store {
 
     /// `n` with its in-memory text, if newer than the row. Call with `conn` held.
     fn overlay(&self, mut n: Node) -> Node {
-        if let Some(t) = self.live().get(&n.id) {
-            n.content.text.clone_from(t);
+        if let Some(live) = self.live().get(&n.id) {
+            if let Some(t) = &live.text {
+                n.content.text.clone_from(t);
+            }
+            if let Some((i, open)) = &live.thinking {
+                n.content.thinking.truncate(*i);
+                n.content.thinking.push(open.clone());
+            }
         }
         n
     }
@@ -260,6 +268,7 @@ impl Store {
 
     // ---------- nodes ----------
 
+    /// A new node on its parent's account (a root: [`FIRST_ACCOUNT`]).
     pub fn insert_node(
         &self,
         project_id: ProjectId,
@@ -268,11 +277,49 @@ impl Store {
         status: NodeStatus,
         content: NodeContent,
     ) -> DbResult<Node> {
+        self.insert_node_as(None, project_id, parent_id, role, status, content)
+    }
+
+    /// A new node on `account`; `None` = its parent's. With `content.resend_of` (any attempt at
+    /// the message) it is a new attempt, and stands in the message's place. What is added to an
+    /// agent's own chat (a message, an attempt, a branch, one beside its first message too)
+    /// belongs to that agent too.
+    pub fn insert_node_as(
+        &self,
+        account: Option<AccountId>,
+        project_id: ProjectId,
+        parent_id: Option<NodeId>,
+        role: Role,
+        status: NodeStatus,
+        mut content: NodeContent,
+    ) -> DbResult<Node> {
         let now = now_ms();
-        let db = self.db();
+        let mut db = self.db();
+        let db = db.transaction()?;
+        let account_id = match (account, parent_id) {
+            (Some(a), _) => a,
+            (None, Some(p)) => account_of(&db, p)?,
+            (None, None) => FIRST_ACCOUNT,
+        };
+        if let Some(of) = content.resend_of {
+            let first = attempts::first_attempt(&db, of)?;
+            attempts::replace_all(&db, first)?;
+            content.resend_of = Some(first);
+        }
+        if let (None, Some(beside)) = (
+            content.agent_id,
+            parent_id.or(content.resend_of).or(content.branch_of),
+        ) {
+            content.agent_id = db
+                .query_row("SELECT agent_id FROM nodes WHERE id = ?1", [beside], |r| {
+                    r.get(0)
+                })
+                .optional()?
+                .flatten();
+        }
         db.execute(
-            "INSERT INTO nodes (project_id, parent_id, role, status, content_json, created_at, updated_at, session_epoch)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7)",
+            "INSERT INTO nodes (project_id, parent_id, role, status, content_json, created_at, updated_at, session_epoch, account_id, resend_of, agent_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9, ?10)",
             params![
                 project_id,
                 parent_id,
@@ -280,16 +327,22 @@ impl Store {
                 enum_str(&status),
                 to_json(&content),
                 now,
-                content.session_epoch as i64
+                content.session_epoch as i64,
+                account_id,
+                content.resend_of,
+                content.agent_id
             ],
         )?;
+        let id = db.last_insert_rowid();
+        db.commit()?;
         Ok(Node {
-            id: db.last_insert_rowid(),
+            id,
             project_id,
             parent_id,
             role,
             status,
             content,
+            account_id,
             claude_session_id: None,
             x: 0.0,
             y: 0.0,
@@ -297,7 +350,7 @@ impl Store {
         })
     }
 
-    /// Writes the mutable fields (status, content, session id) of `node`.
+    /// Writes the mutable fields (status, content, account, session id) of `node`.
     pub fn save_node(&self, node: &Node) -> DbResult<()> {
         let db = self.db();
         save_node_on(&db, node)?;
@@ -343,21 +396,11 @@ impl Store {
         else {
             return Ok(None);
         };
-        let before = (
-            node.status,
-            node.content.clone(),
-            node.claude_session_id.clone(),
-        );
+        let before = node.clone();
         if let Err(e) = f(&mut node) {
             return Ok(Some(Err(e)));
         }
-        if before
-            != (
-                node.status,
-                node.content.clone(),
-                node.claude_session_id.clone(),
-            )
-        {
+        if before != node {
             save_node_on(&db, &node)?;
         }
         Ok(Some(Ok(node)))
@@ -473,11 +516,9 @@ impl Store {
     /// The largest cumulative `total_cost_usd` any node of session `sid` recorded. A session
     /// continued by a live process, or forked from one, carries the whole session's total (spike:
     /// even past a `--resume-session-at` cut), so a turn's own cost is its total minus this.
-    pub fn session_cost_base(&self, sid: &str) -> DbResult<f64> {
-        Ok(self
-            .db()
-            .query_row(SESSION_COST_BASE, [sid], |r| r.get::<_, Option<f64>>(0))?
-            .unwrap_or(0.0))
+    /// `None`: none recorded one.
+    pub fn session_cost_base(&self, sid: &str) -> DbResult<Option<f64>> {
+        self.db().query_row(SESSION_COST_BASE, [sid], |r| r.get(0))
     }
 
     pub fn get_node(&self, id: NodeId) -> DbResult<Option<Node>> {
@@ -488,7 +529,8 @@ impl Store {
         Ok(n.map(|n| self.overlay(n)))
     }
 
-    /// The project's nodes minus deleted branches (a stamped node and its whole subtree).
+    /// The project's nodes minus deleted branches (a stamped node and its whole subtree) and the
+    /// chats of its agents.
     /// Unordered; callers order with `clerse_protocol::preorder`.
     pub fn list_visible_nodes(&self, project_id: ProjectId) -> DbResult<Vec<Node>> {
         let db = self.db();
@@ -496,7 +538,7 @@ impl Store {
             "WITH RECURSIVE gone(id) AS (
                  SELECT id FROM nodes WHERE project_id = ?1 AND deleted_at IS NOT NULL
                  UNION SELECT n.id FROM nodes n JOIN gone g ON n.parent_id = g.id)
-             {NODE_SELECT} WHERE project_id = ?1 AND id NOT IN gone"
+             {NODE_SELECT} WHERE project_id = ?1 AND agent_id IS NULL AND id NOT IN gone"
         ))?;
         stmt.query_map([project_id], node_from_row)?
             .map(|n| n.map(|n| self.overlay(n)))
@@ -530,15 +572,15 @@ impl Store {
             .collect()
     }
 
-    /// The newest assistant node on `id`'s own line: from `id` down through each node's
-    /// lowest-id live child that is not a btw's branch (the chain its window draws), drafts and
-    /// deleted branches left out. Where a btw's plan tick shows (each branch its own plan, spec 10).
-    /// `None` when there is none.
-    /// ponytail: follows the first child; a retry (`resend_of`, drawn in its original's place)
-    /// or a `b` fork that happens to be the first child is followed like a continuation.
-    /// Upgrade: mirror the UI's `threads` (resends, `ui.fork_heads`) if ticks land on them.
+    /// The newest reply of the window `id` belongs to, on its line: where a btw's plan tick shows
+    /// (each branch its own plan, spec 10). `None` when there is none.
     pub fn line_tip(&self, id: NodeId) -> DbResult<Option<NodeId>> {
-        self.db().query_row(LINE_TIP, [id], |r| r.get(0))
+        let Some(head) = self.window_head(id)? else {
+            return Ok(None);
+        };
+        let line = self.window_line(head)?;
+        let tip = line.iter().rev().find(|n| n.role == Role::Assistant);
+        Ok(tip.map(|n| n.id))
     }
 
     /// True when `id` or one of its ancestors is deleted.
@@ -546,21 +588,24 @@ impl Store {
         is_hidden_db(&self.db(), id)
     }
 
-    /// Stamps `deleted_at`, and `deleted_seq` with the highest node id so far (the window rule
-    /// orders a deletion against node creation by it, migration 0024); false when it already was.
+    /// Deletes message `id`, every attempt at it: stamps `deleted_at`, and `deleted_seq` with the
+    /// highest node id so far (the window rule orders a deletion against node creation by it);
+    /// false when it already was.
     pub fn soft_delete_node(&self, id: NodeId) -> DbResult<bool> {
         Ok(self.db().execute(
             "UPDATE nodes SET deleted_at = ?2, deleted_seq = (SELECT MAX(id) FROM nodes)
-             WHERE id = ?1 AND deleted_at IS NULL",
+             WHERE COALESCE(resend_of, id) = (SELECT COALESCE(resend_of, id) FROM nodes WHERE id = ?1)
+               AND deleted_at IS NULL",
             params![id, now_ms()],
         )? > 0)
     }
 
-    /// Clears `deleted_at` and `deleted_seq`; false when it was not set.
+    /// Undoes [`Self::soft_delete_node`]; false when message `id` was not deleted.
     pub fn restore_node(&self, id: NodeId) -> DbResult<bool> {
         Ok(self.db().execute(
             "UPDATE nodes SET deleted_at = NULL, deleted_seq = NULL
-             WHERE id = ?1 AND deleted_at IS NOT NULL",
+             WHERE COALESCE(resend_of, id) = (SELECT COALESCE(resend_of, id) FROM nodes WHERE id = ?1)
+               AND deleted_at IS NOT NULL",
             [id],
         )? > 0)
     }
@@ -582,7 +627,9 @@ impl Store {
         tx.execute(
             "WITH RECURSIVE sub(id) AS (
                  SELECT id FROM nodes WHERE deleted_at < ?1
-                 UNION SELECT n.id FROM nodes n JOIN sub ON n.parent_id = sub.id)
+                 UNION SELECT n.id FROM nodes n JOIN sub ON n.parent_id = sub.id
+                 UNION SELECT n.id FROM sub JOIN agents a ON a.parent_node_id = sub.id
+                                        JOIN nodes n ON n.agent_id = a.id)
              INSERT INTO purge SELECT id FROM sub",
             [cutoff],
         )?;
@@ -598,7 +645,11 @@ impl Store {
              );
              UPDATE asides SET branch_node_id = NULL WHERE branch_node_id IN purge;
              UPDATE views SET node_id = NULL WHERE node_id IN purge;
-             UPDATE views SET linked_id = NULL WHERE linked_id IN purge;",
+             UPDATE views SET linked_id = NULL WHERE linked_id IN purge;
+             UPDATE nodes SET agent_id = NULL WHERE id IN purge;
+             DELETE FROM agents WHERE parent_node_id IN purge OR chat_id IN purge;
+             UPDATE agents SET child_node_id = NULL WHERE child_node_id IN purge;
+             DELETE FROM shells WHERE parent_node_id IN purge OR chat_id IN purge;",
         )?;
         tx.execute("DELETE FROM views WHERE deleted_at < ?1", [cutoff])?;
         let asides = tx.execute(
@@ -632,6 +683,13 @@ impl Store {
                 .collect::<DbResult<_>>()?
         };
         for mut n in stuck.iter().cloned() {
+            // It thought until the daemon died, some time after this: not until now.
+            let last_saved =
+                self.db()
+                    .query_row("SELECT updated_at FROM nodes WHERE id = ?1", [n.id], |r| {
+                        r.get(0)
+                    })?;
+            end_thinking(&mut n.content, last_saved);
             n.status = NodeStatus::Error;
             n.content.error = Some("daemon restarted mid-turn".into());
             n.content.end = Some(clerse_protocol::EndReason::DaemonRestarted);
@@ -708,6 +766,28 @@ impl Store {
         .collect()
     }
 
+    /// The first `chars` characters of the text attachments among `ids`, without those a linked
+    /// View added ([`Self::view_attachments`]) and without pictures.
+    pub fn attachment_texts(
+        &self,
+        ids: &[AttachmentId],
+        chars: usize,
+    ) -> DbResult<HashMap<AttachmentId, String>> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let db = self.db();
+        let mut stmt = db.prepare(
+            "SELECT id, substr(data, 1, ?2) FROM attachments
+             WHERE view_id IS NULL AND kind != 'image'
+               AND id IN (SELECT value FROM json_each(?1))",
+        )?;
+        stmt.query_map(params![to_json(&ids), chars as i64], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?
+        .collect()
+    }
+
     pub fn get_attachment(&self, id: AttachmentId) -> DbResult<Option<Attachment>> {
         self.db()
             .query_row(
@@ -751,14 +831,16 @@ impl Store {
     ) -> DbResult<AsideId> {
         let now = now_ms();
         let db = self.db();
+        let account_id = account_of(&db, fork_node_id.unwrap_or(node_id))?;
         db.execute(
-            "INSERT INTO asides (project_id, node_id, fork_node_id, status, question, content_json, created_at, updated_at)
-             VALUES (?1, ?2, ?3, 'internal', '', ?4, ?5, ?5)",
-            params![project_id, node_id, fork_node_id, to_json(content), now],
+            "INSERT INTO asides (project_id, node_id, fork_node_id, status, question, content_json, created_at, updated_at, account_id)
+             VALUES (?1, ?2, ?3, 'internal', '', ?4, ?5, ?5, ?6)",
+            params![project_id, node_id, fork_node_id, to_json(content), now, account_id],
         )?;
         Ok(db.last_insert_rowid())
     }
 
+    /// A new btw, on the account of the reply it forks (`fork_node_id`), else of `node_id`.
     pub fn insert_aside(
         &self,
         project_id: ProjectId,
@@ -769,16 +851,21 @@ impl Store {
         let now = now_ms();
         let content = NodeContent::default();
         let db = self.db();
+        let account_id = match fork_node_id.or(node_id) {
+            Some(n) => account_of(&db, n)?,
+            None => FIRST_ACCOUNT,
+        };
         db.execute(
-            "INSERT INTO asides (project_id, node_id, fork_node_id, status, question, content_json, created_at, updated_at)
-             VALUES (?1, ?2, ?3, 'streaming', ?4, ?5, ?6, ?6)",
-            params![project_id, node_id, fork_node_id, question, to_json(&content), now],
+            "INSERT INTO asides (project_id, node_id, fork_node_id, status, question, content_json, created_at, updated_at, account_id)
+             VALUES (?1, ?2, ?3, 'streaming', ?4, ?5, ?6, ?6, ?7)",
+            params![project_id, node_id, fork_node_id, question, to_json(&content), now, account_id],
         )?;
         Ok(Aside {
             id: db.last_insert_rowid(),
             project_id,
             node_id,
             question: question.into(),
+            account_id,
             status: NodeStatus::Streaming,
             content,
             created_at: now,
@@ -968,6 +1055,7 @@ impl Store {
             state,
             item,
             place: None,
+            call: None,
             created_at: now,
             updated_at: now,
         })
@@ -975,13 +1063,18 @@ impl Store {
 
     /// A View that is not deleted.
     pub fn get_view(&self, id: ViewId) -> DbResult<Option<View>> {
-        self.db()
+        let db = self.db();
+        let mut view = db
             .query_row(
                 &format!("{VIEW_SELECT} WHERE id = ?1 AND deleted_at IS NULL"),
                 [id],
                 view_from_row,
             )
-            .optional()
+            .optional()?;
+        if let Some(v) = &mut view {
+            v.call = hidden_call(&db, &v.item)?;
+        }
+        Ok(view)
     }
 
     /// Oldest first, deleted ones left out.
@@ -990,13 +1083,22 @@ impl Store {
         let mut stmt = db.prepare(&format!(
             "{VIEW_SELECT} WHERE project_id = ?1 AND deleted_at IS NULL ORDER BY id"
         ))?;
-        stmt.query_map([project_id], view_from_row)?.collect()
+        stmt.query_map([project_id], view_from_row)?
+            .map(|v| {
+                let mut v = v?;
+                v.call = hidden_call(&db, &v.item)?;
+                Ok(v)
+            })
+            .collect()
     }
 
-    /// Writes the mutable fields (link, state, item, place) and stamps `updated_at` on `v`.
+    /// Writes the mutable fields (link, state, item, place) and stamps `updated_at` on `v`, and
+    /// the `call` its item has now.
     pub fn save_view(&self, v: &mut View) -> DbResult<()> {
         v.updated_at = now_ms();
-        self.db().execute(
+        let db = self.db();
+        v.call = hidden_call(&db, &v.item)?;
+        db.execute(
             "UPDATE views SET linked_id = ?2, state = ?3, item_json = ?4, place_json = ?5,
                     updated_at = ?6 WHERE id = ?1",
             params![
@@ -1076,26 +1178,36 @@ impl Store {
         )?;
         Ok(())
     }
-
-    pub fn delete_setting(&self, scope: &str, key: &str) -> DbResult<()> {
-        self.db().execute(
-            "DELETE FROM settings WHERE scope = ?1 AND key = ?2",
-            params![scope, key],
-        )?;
-        Ok(())
-    }
 }
 
 const NODE_SELECT: &str = "SELECT id, project_id, parent_id, role, status, content_json,
     claude_session_id, x, y, created_at, session_epoch,
-    (SELECT we.session_epoch FROM window_epochs we WHERE we.window_head = nodes.id)
-    FROM nodes";
+    (SELECT we.session_epoch FROM window_epochs we WHERE we.window_head = nodes.id), account_id,
+    resend_of, replaced, agent_id FROM nodes";
 
 const ASIDE_SELECT: &str = "SELECT id, project_id, node_id, status, question, content_json,
-    created_at, branch_node_id FROM asides";
+    created_at, branch_node_id, account_id FROM asides";
 
 const VIEW_SELECT: &str = "SELECT id, project_id, node_id, linked_id, state, item_json,
     created_at, updated_at, place_json FROM views";
+
+/// [`View::call`]: the tool call `item` shows, when its reply is in a deleted branch.
+fn hidden_call(db: &Connection, item: &ViewItem) -> DbResult<Option<ToolCall>> {
+    let (Some(node), Some(call)) = (item.node_id, &item.tool_use_id) else {
+        return Ok(None);
+    };
+    if !is_hidden_db(db, node)? {
+        return Ok(None);
+    }
+    let node = db
+        .query_row(
+            &format!("{NODE_SELECT} WHERE id = ?1"),
+            [node],
+            node_from_row,
+        )
+        .optional()?;
+    Ok(node.and_then(|n| n.content.tools.into_iter().find(|t| t.id == *call)))
+}
 
 fn view_from_row(r: &Row) -> DbResult<View> {
     let bad = |i: usize, e: serde_json::Error| {
@@ -1114,6 +1226,7 @@ fn view_from_row(r: &Row) -> DbResult<View> {
         place: place
             .map(|p| serde_json::from_str(&p).map_err(|e| bad(8, e)))
             .transpose()?,
+        call: None, // the caller's (`hidden_call`)
         created_at: r.get(6)?,
         updated_at: r.get(7)?,
     })
@@ -1131,6 +1244,7 @@ fn aside_from_row(r: &Row) -> DbResult<Aside> {
         node_id: r.get(2)?,
         status: serde_json::from_value(Value::String(status)).map_err(|e| bad(3, e))?,
         question: r.get(4)?,
+        account_id: r.get(8)?,
         content: serde_json::from_str(&content).map_err(|e| bad(5, e))?,
         created_at: r.get(6)?,
         branch_node_id: r.get(7)?,
@@ -1177,11 +1291,50 @@ pub fn cancel_pending(c: &mut NodeContent) {
     }
 }
 
-/// Run the migrations `user_version` says are pending, each in its own transaction.
+/// The chat `node` is in, by its head ([`Node::toward_chat`]).
+fn chat_of(db: &Connection, node: NodeId) -> DbResult<NodeId> {
+    let mut stmt = db.prepare(&format!("{NODE_SELECT} WHERE id = ?1"))?;
+    let mut at = node;
+    while let Some(up) = stmt.query_row([at], node_from_row)?.toward_chat() {
+        at = up;
+    }
+    Ok(at)
+}
+
+/// The open stretch of thinking, if there is one, is over since `at`.
+pub fn end_thinking(c: &mut NodeContent, at: i64) {
+    if let Some(open) = (c.thinking.last_mut()).filter(|t| t.finished_at.is_none()) {
+        open.finished_at = Some(at.max(open.started_at));
+    }
+}
+
+/// Refuse, untouched, a file that holds a database Clerse v0.2.0 did not make: a v0.1.0 one (its
+/// data is not read, ADR 0027) or another program's. A new, empty file is fine.
+fn refuse_foreign(conn: &Connection, path: &Path) -> DbResult<()> {
+    let id: i64 = conn.pragma_query_value(None, "application_id", |r| r.get(0))?;
+    let empty: bool =
+        conn.query_row("SELECT NOT EXISTS (SELECT 1 FROM sqlite_schema)", [], |r| {
+            r.get(0)
+        })?;
+    if empty || id == APPLICATION_ID {
+        return Ok(());
+    }
+    Err(rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_NOTADB),
+        Some(format!(
+            "{} is not a Clerse v0.2.0 database (v0.1.0 data is not read); it was left as it is",
+            path.display()
+        )),
+    ))
+}
+
+/// Run the migrations `user_version` says are pending, each in its own transaction. The one place
+/// that sees the version before anything changes: a backup before a migration and a refusal of a
+/// newer version go here.
 ///
 /// Foreign keys are OFF while they run (the pragma is a no-op inside a transaction, so the caller
 /// turns them on again after the loop): SQLite refuses some schema changes while they are on, such
-/// as adding a `NOT NULL REFERENCES` column with a default (0018). So each migration checks the
+/// as adding a `NOT NULL REFERENCES` column with a default. So each migration checks the
 /// keys itself before it commits, and is refused if it left a dangling key that was not there
 /// before it ran (one already there, from before foreign keys were checked, is not its doing).
 /// "Not there" compares the dangling rows themselves (table, rowid, parent, key), not their
@@ -1223,14 +1376,16 @@ const PROJECT_COLS: &str = "id, path, name, created_at, collection_id, state, re
 
 fn save_node_on(db: &Connection, node: &Node) -> DbResult<()> {
     db.execute(
-        "UPDATE nodes SET status = ?2, content_json = ?3, claude_session_id = ?4, updated_at = ?5
+        "UPDATE nodes SET status = ?2, content_json = ?3, claude_session_id = ?4, updated_at = ?5,
+             account_id = ?6
          WHERE id = ?1",
         params![
             node.id,
             enum_str(&node.status),
             to_json(&node.content),
             node.claude_session_id,
-            now_ms()
+            now_ms(),
+            node.account_id
         ],
     )?;
     Ok(())
@@ -1249,6 +1404,16 @@ fn project_from_row(r: &Row) -> DbResult<Project> {
         })?,
         restored_at: r.get(6)?,
     })
+}
+
+/// The account of node `id`; [`FIRST_ACCOUNT`] when there is no such node.
+fn account_of(db: &Connection, id: NodeId) -> DbResult<AccountId> {
+    let a = db
+        .query_row("SELECT account_id FROM nodes WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    Ok(a.unwrap_or(FIRST_ACCOUNT))
 }
 
 /// True when `id` or one of its ancestors is soft-deleted.
@@ -1273,6 +1438,9 @@ fn node_from_row(r: &Row) -> DbResult<Node> {
     let mut content: NodeContent = serde_json::from_str(&content_str).map_err(|e| bad(5, e))?;
     content.session_epoch = r.get::<_, i64>(10)? as u32;
     content.window_session_epoch = r.get::<_, Option<i64>>(11)?.map(|v| v as u32);
+    content.resend_of = r.get(13)?;
+    content.replaced = r.get(14)?;
+    content.agent_id = r.get(15)?;
     Ok(Node {
         id: r.get(0)?,
         project_id: r.get(1)?,
@@ -1280,6 +1448,7 @@ fn node_from_row(r: &Row) -> DbResult<Node> {
         role: serde_json::from_value(Value::String(role)).map_err(|e| bad(3, e))?,
         status: serde_json::from_value(Value::String(status)).map_err(|e| bad(4, e))?,
         content,
+        account_id: r.get(12)?,
         claude_session_id: r.get(6)?,
         x: r.get(7)?,
         y: r.get(8)?,
@@ -1314,128 +1483,6 @@ mod tests {
             media_type: None,
             data: None,
         }
-    }
-
-    #[test]
-    fn migration_28_splits_a_tabbed_view_into_one_view_per_tab() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("tabs.db");
-        let conn = Connection::open(&path).unwrap();
-        migrate(&conn, &MIGRATIONS[..27]).unwrap();
-        conn.execute_batch(
-            r#"INSERT INTO projects (id, path, name, created_at) VALUES (1, '/x', 'x', 0);
-               INSERT INTO views (id, project_id, state, tabs_json, created_at, updated_at, deleted_at)
-               VALUES
-                 (3, 1, 'open', '[{"kind":"note","title":"a","text":"1"},{"kind":"note","title":"b","text":"2"}]', 1, 2, NULL),
-                 (4, 1, 'open', '[]', 1, 1, NULL),
-                 (5, 1, 'closed', '[{"kind":"note","title":"c"}]', 1, 1, 9);
-               INSERT INTO attachments (project_id, kind, name, media_type, size, data, created_at, view_id)
-               VALUES (1, 'note', 'a', NULL, 1, x'31', 0, 3), (1, 'note', 'b', NULL, 1, x'32', 0, 3);"#,
-        )
-        .unwrap();
-        drop(conn);
-        let s = Store::open(&path).unwrap();
-        let views = s.list_views(1).unwrap();
-        let got: Vec<_> = views
-            .iter()
-            .map(|v| (v.id, v.item.title.as_str()))
-            .collect();
-        assert_eq!(
-            got,
-            [(3, "a"), (6, "b")],
-            "the empty one goes, the deleted one stays deleted"
-        );
-        assert!(views.iter().all(|v| v.place.is_none()));
-        assert!(s.restore_view(5).unwrap());
-        assert_eq!(s.get_view(5).unwrap().unwrap().item.title, "c");
-        let sent: Vec<(i64, String)> = s
-            .db()
-            .prepare("SELECT view_id, name FROM attachments ORDER BY id")
-            .unwrap()
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-            .unwrap()
-            .collect::<DbResult<_>>()
-            .unwrap();
-        assert_eq!(sent, [(3, "a".into()), (6, "b".into())]);
-    }
-
-    #[test]
-    fn pre_overnight_run_database_upgrades_cleanly() {
-        // Build a v27 database (the exact schema at tag `pre-overnight-run`), seed it with
-        // pre-overnight-run nodes, a tabbed View with node_id/linked_id, and a legacy
-        // canvas_layout (no `sections`), then open it with the current Store.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("pre-overnight.db");
-        let conn = Connection::open(&path).unwrap();
-        migrate(&conn, &MIGRATIONS[..27]).unwrap();
-        conn.execute_batch(
-            r#"INSERT INTO projects (id, path, name, created_at) VALUES (1, '/repo', 'repo', 100);
-               INSERT INTO nodes (id, project_id, parent_id, role, status, content_json, claude_session_id, x, y, created_at, updated_at)
-               VALUES
-                 (10, 1, NULL, 'user', 'done', '{"text":"hello","title":"Chat 1","title_by":"owner"}', NULL, 0, 0, 101, 101),
-                 (11, 1, 10, 'assistant', 'done', '{"text":"world"}', 'sess-1', 0, 0, 102, 102),
-                 (12, 1, 11, 'user', 'done', '{"text":"side branch"}', NULL, 0, 0, 103, 103);
-               INSERT INTO views (id, project_id, node_id, linked_id, state, tabs_json, created_at, updated_at, deleted_at)
-               VALUES (
-                 20, 1, 11, 10, 'open',
-                 '[{"kind":"note","title":"scratch","text":"keep"},{"kind":"diff","title":"a.rs","node_id":11,"tool_use_id":"t1","path":"a.rs"}]',
-                 200, 201, NULL
-               );
-               INSERT INTO settings (scope, key, value_json)
-               VALUES (
-                 'project:1', 'canvas_layout',
-                 '{"camera":{"x":10,"y":20,"zoom":1.25},"windows":[{"kind":"chat","id":10,"x":0,"y":0,"w":400,"h":600}]}'
-               );"#,
-        )
-        .unwrap();
-        drop(conn);
-
-        let s = Store::open(&path).unwrap();
-        let ver: i64 = s
-            .db()
-            .pragma_query_value(None, "user_version", |r| r.get(0))
-            .unwrap();
-        assert_eq!(ver, MIGRATIONS.len() as i64);
-
-        // Pre-overnight-run nodes load with default values for the new NodeContent fields.
-        let nodes = s.list_visible_nodes(1).unwrap();
-        assert_eq!(nodes.len(), 3);
-        for n in &nodes {
-            assert!(!n.content.hidden);
-            assert!(n.content.display_text.is_none());
-            assert!(!n.content.docked);
-            assert!(!n.content.detached_from_clear);
-        }
-
-        // The tabbed View split into two one-item Views preserving node_id, linked_id, and state.
-        let views = s.list_views(1).unwrap();
-        assert_eq!(views.len(), 2);
-        assert_eq!(views[0].id, 20);
-        assert_eq!(views[0].item.kind, clerse_protocol::ViewKind::Note);
-        assert_eq!(views[0].item.title, "scratch");
-        assert_eq!(views[0].item.text.as_deref(), Some("keep"));
-        assert_eq!(views[0].node_id, Some(11));
-        assert_eq!(views[0].linked_id, Some(10));
-        assert_eq!(views[0].state, ViewState::Open);
-        assert!(views[0].place.is_none());
-
-        assert_eq!(views[1].item.kind, clerse_protocol::ViewKind::Diff);
-        assert_eq!(views[1].item.title, "a.rs");
-        assert_eq!(views[1].item.node_id, Some(11));
-        assert_eq!(views[1].item.tool_use_id.as_deref(), Some("t1"));
-        assert_eq!(views[1].node_id, Some(11));
-        assert_eq!(views[1].linked_id, Some(10));
-        assert!(views[1].place.is_none());
-
-        // Legacy canvas_layout without `sections` reads cleanly.
-        let raw = s
-            .get_setting("project:1", "canvas_layout")
-            .unwrap()
-            .unwrap();
-        let layout: clerse_protocol::CanvasLayout = serde_json::from_value(raw).unwrap();
-        assert!(layout.sections.is_empty());
-        assert_eq!(layout.windows.len(), 1);
-        assert_eq!(layout.camera.unwrap().zoom, 1.25);
     }
 
     #[test]
@@ -1632,21 +1679,28 @@ mod tests {
 
     #[test]
     fn every_migration_file_is_applied() {
-        // 0008 once sat in migrations/ without being listed, so it never ran.
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations");
         let files = std::fs::read_dir(dir).unwrap().count();
         assert_eq!(files, MIGRATIONS.len());
-        let tmp = tempfile::tempdir().unwrap();
-        let s = Store::open(&tmp.path().join("m.db")).unwrap();
-        let cols: Vec<String> = s
-            .db()
-            .prepare("SELECT name FROM pragma_table_info('asides')")
-            .unwrap()
-            .query_map([], |r| r.get(0))
-            .unwrap()
-            .collect::<DbResult<_>>()
-            .unwrap();
-        assert!(!cols.iter().any(|c| c == "plan_base"), "{cols:?}");
+    }
+
+    #[test]
+    fn a_v010_database_is_refused_and_left_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clerse.db");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE projects (id INTEGER PRIMARY KEY); INSERT INTO projects VALUES (7);
+             PRAGMA user_version = 28;",
+        )
+        .unwrap();
+        drop(conn);
+        let before = std::fs::read(&path).unwrap();
+        let Err(err) = Store::open(&path) else {
+            panic!("a v0.1.0 database must not open");
+        };
+        assert!(err.to_string().contains("v0.1.0 data is not read"), "{err}");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 
     /// The `EXPLAIN QUERY PLAN` detail lines of `sql`, with `arg` bound to `?1`.
@@ -1660,45 +1714,25 @@ mod tests {
     }
 
     #[test]
-    fn migration_27_indexes_the_tree_walks_and_the_session_lookup() {
-        // A version-26 database with one chat: question, reply in session "s", next question.
+    fn the_tree_walks_and_the_session_lookup_use_an_index() {
+        // One chat: question, reply in session "s", next question.
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("v26.db");
-        let conn = Connection::open(&path).unwrap();
-        migrate(&conn, &MIGRATIONS[..26]).unwrap();
-        conn.execute_batch(
-            r#"INSERT INTO projects (id, path, name, created_at) VALUES (1, '/x', 'x', 0);
+        let s = Store::open(&dir.path().join("walks.db")).unwrap();
+        s.db()
+            .execute_batch(
+                r#"INSERT INTO projects (id, path, name, created_at) VALUES (1, '/x', 'x', 0);
                INSERT INTO nodes (id, project_id, parent_id, role, status, content_json,
                                   claude_session_id, created_at, updated_at)
                VALUES (1, 1, NULL, 'user', 'done', '{"text":"q"}', NULL, 1, 1),
-                      (2, 1, 1, 'assistant', 'done', '{"cost_usd":0.5}', 's', 2, 2),
+                      (2, 1, 1, 'assistant', 'done', '{"session_cost_usd":0.5}', 's', 2, 2),
                       (3, 1, 2, 'user', 'done', '{"text":"u"}', NULL, 3, 3);"#,
-        )
-        .unwrap();
-        drop(conn);
-
-        // The migration keeps every row, and the walks read them as before.
-        let s = Store::open(&path).unwrap();
-        let rows: Vec<(NodeId, Option<NodeId>, Option<String>)> = s
-            .db()
-            .prepare("SELECT id, parent_id, claude_session_id FROM nodes ORDER BY id")
-            .unwrap()
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-            .unwrap()
-            .collect::<DbResult<_>>()
+            )
             .unwrap();
-        assert_eq!(
-            rows,
-            [
-                (1, None, None),
-                (2, Some(1), Some("s".into())),
-                (3, Some(2), None)
-            ]
-        );
         let line: Vec<NodeId> = s.window_line(1).unwrap().iter().map(|n| n.id).collect();
         assert_eq!(line, [1, 2, 3]);
-        assert_eq!(s.line_tip(1).unwrap(), Some(2));
-        assert_eq!(s.session_cost_base("s").unwrap(), 0.5);
+        assert_eq!(s.line_tip(3).unwrap(), Some(2));
+        assert_eq!(s.session_cost_base("s").unwrap(), Some(0.5));
+        assert_eq!(s.session_cost_base("other").unwrap(), None);
 
         // The SQL the store runs searches `nodes` by index; none of it scans the whole table.
         // Without the index each step of a walk is a full scan (BR1: 19 s for `window_head` on
@@ -1710,282 +1744,25 @@ mod tests {
                 &1 as &dyn rusqlite::ToSql,
                 "nodes_by_parent",
             ),
-            (LINE_TIP, &1, "nodes_by_parent"),
+            (attempts::ATTEMPTS, &1, "nodes_by_first_attempt"),
+            (attempts::STANDING, &1, "nodes_standing"),
             (SESSION_COST_BASE, &"s", "nodes_by_session"),
         ] {
             let plan = query_plan(&db, sql, arg);
             assert!(
-                plan.iter()
-                    .any(|l| l.contains(&format!("USING INDEX {index} "))),
+                plan.iter().any(|l| l.contains(&format!("INDEX {index} "))),
                 "{index} unused: {plan:?}\n{sql}"
             );
-            // Only the walk's own row, its CTE and `line_tip`'s once-per-query list of btw
-            // branches are scanned. (Unindexed, `line_tip` shows `SEARCH c`, a rowid walk, so
-            // the index check above is the one that catches it.)
-            let scans = ["SCAN CONSTANT ROW", "SCAN line", "SCAN asides"];
             assert!(
-                (plan.iter()).all(|l| !l.starts_with("SCAN ") || scans.contains(&l.as_str())),
+                plan.iter().all(|l| !l.starts_with("SCAN ")),
                 "unexpected scan: {plan:?}\n{sql}"
             );
         }
     }
 
     #[test]
-    fn migration_17_turns_trash_into_archive_and_drops_the_star() {
+    fn a_btw_branch_owes_the_deny_note_once() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("v16.db");
-        // A version-16 database, built by hand: migrations 0001-0016 have run.
-        let conn = Connection::open(&path).unwrap();
-        for sql in &MIGRATIONS[..16] {
-            conn.execute_batch(sql).unwrap();
-        }
-        conn.pragma_update(None, "user_version", 16).unwrap();
-        conn.execute_batch(
-            "INSERT INTO projects (id, path, name, created_at, starred, collection, state, trashed_at)
-             VALUES (1, '/a', 'a', 1, 1, 'Work', 'trashed', 50),
-                    (2, '/b', 'b', 2, 1, NULL, 'active', NULL),
-                    (3, '/c', 'c', 3, 0, NULL, 'archived', NULL);",
-        )
-        .unwrap();
-        let node = |id: i64, parent: Option<i64>, content: &str| {
-            conn.execute(
-                "INSERT INTO nodes (id, project_id, parent_id, role, status, content_json, created_at, updated_at)
-                 VALUES (?1, 1, ?2, 'user', 'done', ?3, 1, 1)",
-                params![id, parent, content],
-            )
-            .unwrap();
-        };
-        // Chat flags live in the root node's content_json.
-        node(
-            1,
-            None,
-            r#"{"text":"t","title":"T","starred":true,"state":"trashed","trashed_at":60,"collection":"Work"}"#,
-        );
-        node(2, None, r#"{"text":"s","starred":true}"#);
-        node(3, None, r#"{"text":"a","state":"archived"}"#);
-        node(4, Some(1), r#"{"text":"reply"}"#);
-        // A non-root node carrying a stale trashed state is rewritten too (no "trashed" survives),
-        // and a row that is not JSON at all is left alone instead of failing the migration.
-        node(
-            5,
-            Some(4),
-            r#"{"text":"odd","state":"trashed","starred":false}"#,
-        );
-        node(6, Some(4), "not json");
-
-        // Only 0017 runs: 0018 replaces the `collection` column checked here.
-        migrate(&conn, &MIGRATIONS[..17]).unwrap();
-        let db = &conn;
-        let projects: Vec<(i64, String, Option<String>)> = db
-            .prepare("SELECT id, state, collection FROM projects ORDER BY id")
-            .unwrap()
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-            .unwrap()
-            .collect::<DbResult<_>>()
-            .unwrap();
-        assert_eq!(
-            projects,
-            [
-                (1, "archived".into(), Some("Work".into())),
-                (2, "active".into(), None),
-                (3, "archived".into(), None),
-            ]
-        );
-        let cols: Vec<String> = db
-            .prepare("SELECT name FROM pragma_table_info('projects')")
-            .unwrap()
-            .query_map([], |r| r.get(0))
-            .unwrap()
-            .collect::<DbResult<_>>()
-            .unwrap();
-        assert_eq!(
-            cols,
-            ["id", "path", "name", "created_at", "collection", "state"]
-        );
-        let content = |id: i64| -> Value {
-            let raw: String = db
-                .query_row("SELECT content_json FROM nodes WHERE id = ?1", [id], |r| {
-                    r.get(0)
-                })
-                .unwrap();
-            serde_json::from_str(&raw).unwrap()
-        };
-        use serde_json::json;
-        assert_eq!(
-            content(1),
-            json!({"text": "t", "title": "T", "state": "archived", "collection": "Work"})
-        );
-        assert_eq!(content(2), json!({"text": "s"}));
-        assert_eq!(content(3), json!({"text": "a", "state": "archived"}));
-        assert_eq!(content(4), json!({"text": "reply"}));
-        assert_eq!(content(5), json!({"text": "odd", "state": "archived"}));
-        let raw: String = db
-            .query_row("SELECT content_json FROM nodes WHERE id = 6", [], |r| {
-                r.get(0)
-            })
-            .unwrap();
-        assert_eq!(raw, "not json");
-        let version: i64 = db
-            .pragma_query_value(None, "user_version", |r| r.get(0))
-            .unwrap();
-        assert_eq!(version, 17);
-    }
-
-    #[test]
-    fn migration_18_turns_free_text_collections_into_ordered_rows() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("v17.db");
-        // A version-17 database, built by hand: migrations 0001-0017 have run.
-        let conn = Connection::open(&path).unwrap();
-        for sql in &MIGRATIONS[..17] {
-            conn.execute_batch(sql).unwrap();
-        }
-        conn.pragma_update(None, "user_version", 17).unwrap();
-        // Mixed free text: repeats, empty and NULL, untrimmed, a case variant, the name "Inbox",
-        // and an archived workspace (it keeps its collection).
-        conn.execute_batch(
-            "INSERT INTO projects (id, path, name, created_at, collection, state)
-             VALUES (1, '/a', 'a', 1, 'Work', 'active'),
-                    (2, '/b', 'b', 2, NULL, 'active'),
-                    (3, '/c', 'c', 3, '', 'active'),
-                    (4, '/d', 'd', 4, 'School', 'archived'),
-                    (5, '/e', 'e', 5, 'Work', 'active'),
-                    (6, '/f', 'f', 6, 'Inbox', 'active'),
-                    (7, '/g', 'g', 7, '  Desk ', 'active'),
-                    (8, '/h', 'h', 8, 'Desk', 'active'),
-                    (9, '/i', 'i', 9, 'work', 'active');
-             INSERT INTO nodes (id, project_id, role, status, content_json, created_at, updated_at)
-             VALUES (1, 4, 'user', 'done', '{\"text\":\"t\"}', 1, 1);",
-        )
-        .unwrap();
-        drop(conn);
-
-        let s = Store::open(&path).unwrap();
-        let db = s.db();
-        // Inbox first, then each distinct name in the order its first workspace (by id) has it.
-        let rows: Vec<(i64, String, i64)> = db
-            .prepare("SELECT id, name, sort_order FROM collections ORDER BY sort_order")
-            .unwrap()
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-            .unwrap()
-            .collect::<DbResult<_>>()
-            .unwrap();
-        let want = [
-            (1, "Inbox", 0),
-            (2, "Work", 1),
-            (3, "School", 2),
-            (4, "Desk", 3),
-            (5, "work", 4),
-        ];
-        assert_eq!(rows, want.map(|(i, n, p)| (i, n.to_owned(), p)));
-        let projects: Vec<(i64, i64, String)> = db
-            .prepare("SELECT id, collection_id, state FROM projects ORDER BY id")
-            .unwrap()
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-            .unwrap()
-            .collect::<DbResult<_>>()
-            .unwrap();
-        let ids: Vec<(i64, i64)> = projects.iter().map(|p| (p.0, p.1)).collect();
-        assert_eq!(
-            ids,
-            [
-                (1, 2),
-                (2, 1),
-                (3, 1),
-                (4, 3),
-                (5, 2),
-                (6, 1),
-                (7, 4),
-                (8, 4),
-                (9, 5)
-            ]
-        );
-        assert_eq!(projects[3].2, "archived", "state untouched");
-        // The text column is gone; the node of project 4 is untouched.
-        let cols: Vec<String> = db
-            .prepare("SELECT name FROM pragma_table_info('projects')")
-            .unwrap()
-            .query_map([], |r| r.get(0))
-            .unwrap()
-            .collect::<DbResult<_>>()
-            .unwrap();
-        assert_eq!(
-            cols,
-            [
-                "id",
-                "path",
-                "name",
-                "created_at",
-                "state",
-                "collection_id",
-                "restored_at"
-            ]
-        );
-        let nodes: i64 = db
-            .query_row("SELECT COUNT(*) FROM nodes WHERE project_id = 4", [], |r| {
-                r.get(0)
-            })
-            .unwrap();
-        assert_eq!(nodes, 1);
-        // Every migration after 17 ran: 0019 (allow rules) and 0020 (`restored_at`) came after
-        // this test.
-        let version: i64 = db
-            .pragma_query_value(None, "user_version", |r| r.get(0))
-            .unwrap();
-        assert_eq!(version, MIGRATIONS.len() as i64);
-        // Foreign keys are on again after the migrations: a missing collection is refused, and
-        // a workspace added without one lands in the Inbox.
-        let fk: i64 = db
-            .pragma_query_value(None, "foreign_keys", |r| r.get(0))
-            .unwrap();
-        assert_eq!(fk, 1);
-        assert!(
-            db.execute(
-                "INSERT INTO projects (path, name, created_at, collection_id) VALUES ('/z', 'z', 1, 99)",
-                [],
-            )
-            .is_err()
-        );
-        drop(db);
-        assert_eq!(
-            s.add_project("/new", "new").unwrap().collection_id,
-            clerse_protocol::INBOX
-        );
-        // The next collection gets a fresh id, after the migrated ones.
-        assert_eq!(s.add_collection("Next").unwrap().unwrap().id, 6);
-    }
-
-    #[test]
-    fn migration_22_adds_the_deny_note_flag_off_and_it_is_taken_once() {
-        // An existing database (migrations 0001-0021) with a btw: the new column starts at 0.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("v21.db");
-        let conn = Connection::open(&path).unwrap();
-        migrate(&conn, &MIGRATIONS[..21]).unwrap();
-        conn.execute(
-            "INSERT INTO projects (id, path, name, created_at) VALUES (1, '/x', 'x', 0)",
-            [],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO asides (id, project_id, status, question, content_json, created_at, updated_at)
-             VALUES (1, 1, 'done', 'q', '{}', 1, 1)",
-            [],
-        )
-        .unwrap();
-        drop(conn);
-        let s = Store::open(&path).unwrap();
-        let flag = |id| -> i64 {
-            s.db()
-                .query_row("SELECT deny_note FROM asides WHERE id = ?1", [id], |r| {
-                    r.get(0)
-                })
-                .unwrap()
-        };
-        assert_eq!(flag(1), 0, "an old btw owes no note");
-        drop(s);
-        // On a fresh database (every migration from 0001): a btw branch owes the note once, to
-        // its first turn only.
         let s = Store::open(&dir.path().join("fresh.db")).unwrap();
         let p = s.add_project("/p", "p").unwrap();
         let node = |parent, role| {
@@ -2026,8 +1803,8 @@ mod tests {
         );
     }
 
-    /// R-F2d (migration 0026): the note is owed again while the user node that took it is
-    /// deleted, and taken again by a restore; one taken before 0026 (no taker) stays taken.
+    /// R-F2d: the note is owed again while the user node that took it is deleted, and taken again
+    /// by a restore.
     #[test]
     fn a_deny_note_whose_turn_is_deleted_is_owed_again() {
         let dir = tempfile::tempdir().unwrap();
@@ -2055,76 +1832,11 @@ mod tests {
         );
         s.restore_node(first).unwrap();
         assert!(!s.deny_note_owed(branch_reply).unwrap(), "restored: taken");
-        s.db()
-            .execute("UPDATE asides SET deny_note_node = NULL", [])
-            .unwrap();
-        assert!(
-            !s.deny_note_owed(branch_reply).unwrap(),
-            "taken before 0026"
-        );
-    }
-
-    #[test]
-    fn migration_23_marks_old_branches_window_heads_in_ask() {
-        // A database from before window marks (migrations 0001-0022): two projects, each a chat
-        // root 1/10 with a reply 2/11 and old branches under it.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("v22.db");
-        let conn = Connection::open(&path).unwrap();
-        migrate(&conn, &MIGRATIONS[..22]).unwrap();
-        conn.execute_batch(
-            "INSERT INTO projects (id, path, name, created_at) VALUES (1, '/a', 'a', 0), (2, '/b', 'b', 0);
-             INSERT INTO nodes (id, project_id, parent_id, role, status, content_json, created_at, updated_at) VALUES
-                 (1, 1, NULL, 'user', 'done', '{}', 1, 1),
-                 (2, 1, 1, 'assistant', 'done', '{}', 2, 2),
-                 (3, 1, 2, 'user', 'done', '{}', 3, 3),      -- sent branch in ui.fork_heads
-                 (4, 1, 2, 'user', 'draft', '{}', 4, 4),     -- unsent branch
-                 (5, 1, 2, 'user', 'done', '{}', 5, 5),      -- btw branch
-                 (6, 1, 2, 'user', 'done', '{}', 6, 6),      -- branch the user set to Bypass
-                 (7, 1, NULL, 'user', 'draft', '{}', 7, 7),  -- new chat: a root, no mark
-                 (8, 1, 1, 'assistant', 'done', '{}', 8, 8), -- named by the other project only
-                 (10, 2, NULL, 'user', 'done', '{}', 10, 10),
-                 (11, 2, 10, 'assistant', 'done', '{}', 11, 11),
-                 (12, 2, 11, 'user', 'done', '{}', 12, 12);  -- a continuation: no mark
-             INSERT INTO asides (id, project_id, status, question, content_json, created_at, updated_at, branch_node_id)
-                 VALUES (1, 1, 'done', 'q', '{}', 1, 1, 5);
-             INSERT INTO settings (scope, key, value_json) VALUES
-                 ('project:1', 'ui.fork_heads', '[3, 6]'),
-                 ('project:2', 'ui.fork_heads', '[8, \"x\"]'),
-                 ('project:3', 'ui.fork_heads', 'not json'),
-                 ('window:1', 'permission_mode', '\"bypass\"'),
-                 ('window:6', 'permission_mode', '\"bypass\"');",
-        )
-        .unwrap();
-        drop(conn);
-        let s = Store::open(&path).unwrap();
-        let mode = |id: NodeId| {
-            s.get_setting(&format!("window:{id}"), "permission_mode")
-                .unwrap()
-        };
-        for id in [3, 4, 5] {
-            assert_eq!(mode(id), Some(serde_json::json!("ask")), "node {id}");
-        }
-        assert_eq!(
-            mode(6),
-            Some(serde_json::json!("bypass")),
-            "a picked mode is kept"
-        );
-        assert_eq!(
-            mode(1),
-            Some(serde_json::json!("bypass")),
-            "the root keeps its own"
-        );
-        for id in [7, 8, 12] {
-            assert_eq!(mode(id), None, "node {id} is not an old branch head");
-        }
-        assert_eq!(s.window_head(3).unwrap(), Some(3));
-        assert_eq!(s.window_head(12).unwrap(), Some(10));
     }
 
     #[test]
     fn a_migration_that_leaves_a_dangling_key_is_refused_and_not_recorded() {
-        // Migrations run with foreign keys off (0018 needs it); each checks them before it commits.
+        // Migrations run with foreign keys off; each checks them before it commits.
         let dir = tempfile::tempdir().unwrap();
         let conn = Connection::open(dir.path().join("m.db")).unwrap();
         let bad =
@@ -2164,63 +1876,7 @@ mod tests {
     }
 
     #[test]
-    fn migration_2_backfills_finished_at_once() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("v1.db");
-        // A version-1 database, built by hand: only migration 0001 has run.
-        let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(MIGRATIONS[0]).unwrap();
-        conn.pragma_update(None, "user_version", 1).unwrap();
-        conn.execute("INSERT INTO projects VALUES (1, '/x', 'x', 0)", [])
-            .unwrap();
-        let row = |id: i64, status: &str, content: &str, updated: i64| {
-            conn.execute(
-                "INSERT INTO nodes (id, project_id, role, status, content_json, created_at, updated_at)
-                 VALUES (?1, 1, 'assistant', ?2, ?3, 1, ?4)",
-                params![id, status, content, updated],
-            )
-            .unwrap();
-        };
-        row(1, "done", r#"{"text":"a"}"#, 500);
-        row(2, "error", r#"{"error":"cancelled"}"#, 600);
-        row(3, "error", r#"{"error":"daemon restarted mid-turn"}"#, 700);
-        row(4, "streaming", r#"{}"#, 800);
-        row(5, "error", r#"{"error":"failed to start /x: nope"}"#, 900);
-        row(
-            6,
-            "error",
-            r#"{"error":"claude exited without a result (1)"}"#,
-            900,
-        );
-        row(7, "error", r#"{"error":"turn task failed: panic"}"#, 900);
-        row(8, "error", r#"{"error":"max turns reached"}"#, 900);
-        drop(conn);
-
-        let finished = |s: &Store, id| s.get_node(id).unwrap().unwrap().content.finished_at;
-        let s = Store::open(&path).unwrap();
-        assert_eq!(finished(&s, 1), Some(500));
-        assert_eq!(finished(&s, 2), Some(600));
-        assert_eq!(finished(&s, 3), None, "restart: end time unknown");
-        assert_eq!(finished(&s, 4), None, "still running");
-        // Migration 0003: old error text becomes a typed reason once.
-        let end = |id| s.get_node(id).unwrap().unwrap().content.end;
-        use clerse_protocol::EndReason::*;
-        let want = [Completed, Cancelled, DaemonRestarted];
-        for (i, w) in want.into_iter().enumerate() {
-            assert_eq!(end(i as i64 + 1), Some(w));
-        }
-        assert_eq!(end(4), None, "still running");
-        let want = [SpawnFailed, Crashed, Internal, CliError];
-        for (i, w) in want.into_iter().enumerate() {
-            assert_eq!(end(i as i64 + 5), Some(w));
-        }
-        drop(s);
-        let s = Store::open(&path).unwrap(); // a second open changes nothing
-        assert_eq!(finished(&s, 1), Some(500));
-    }
-
-    #[test]
-    fn migration_21_tracks_window_epochs_replaced_sessions_and_current_sessions() {
+    fn the_store_tracks_window_epochs_replaced_sessions_and_current_sessions() {
         let dir = tempfile::tempdir().unwrap();
         let s = Store::open(&dir.path().join("clear.db")).unwrap();
         let p = s.add_project("/tmp/demo", "demo").unwrap();
@@ -2284,7 +1940,7 @@ mod tests {
             r.id,
             1,
             "/tmp/demo",
-            &["11111111-1111-1111-1111-111111111111".into()],
+            &[(1, "11111111-1111-1111-1111-111111111111".into())],
             1_000,
         )
         .unwrap();
@@ -2325,7 +1981,7 @@ mod tests {
         s.set_setting(
             &format!("window:{}", b.id),
             "permission_mode",
-            &serde_json::json!("ask"),
+            &serde_json::json!("auto"),
         )
         .unwrap();
         assert!(
@@ -2387,15 +2043,25 @@ mod tests {
         assert!(s.remove_replaced_session(replaced[0].id).unwrap());
         assert!(s.list_replaced_sessions().unwrap().is_empty());
         let rid = s
-            .record_replaced_session("33333333-3333-3333-3333-333333333333", "/tmp/demo", 5_000)
+            .record_replaced_session(
+                1,
+                "33333333-3333-3333-3333-333333333333",
+                "/tmp/demo",
+                5_000,
+            )
             .unwrap();
         let rows: Vec<ReplacedSession> = s.list_replaced_sessions().unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, rid);
         assert_eq!(rows[0].replaced_at, 5_000);
         // Upserting with an older timestamp keeps the newer replaced_at (never shortens retention).
-        s.record_replaced_session("33333333-3333-3333-3333-333333333333", "/tmp/demo", 1_000)
-            .unwrap();
+        s.record_replaced_session(
+            1,
+            "33333333-3333-3333-3333-333333333333",
+            "/tmp/demo",
+            1_000,
+        )
+        .unwrap();
         assert_eq!(s.list_replaced_sessions().unwrap()[0].replaced_at, 5_000);
         assert!(s.remove_replaced_session(rid).unwrap());
     }
@@ -2422,7 +2088,7 @@ mod tests {
         let branch_win = format!("window:{}", branch.id);
         let branch_chat = format!("chat:{}", branch.id);
         let branch_node = format!("node:{}", branch.id);
-        s.set_setting(&root_win, "permission_mode", &serde_json::json!("plan"))
+        s.set_setting(&root_win, "permission_mode", &serde_json::json!("auto"))
             .unwrap();
         s.set_setting(&branch_win, "permission_mode", &serde_json::json!("bypass"))
             .unwrap();
@@ -2457,7 +2123,7 @@ mod tests {
         // Surviving node's settings stay intact.
         assert_eq!(
             s.get_setting(&root_win, "permission_mode").unwrap(),
-            Some(serde_json::json!("plan"))
+            Some(serde_json::json!("auto"))
         );
 
         let reused = s

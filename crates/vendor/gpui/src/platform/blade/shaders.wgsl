@@ -107,6 +107,7 @@ struct Background {
     // 0u is Solid
     // 1u is LinearGradient
     // 2u is PatternSlash
+    // 3u is PatternDots
     tag: u32,
     // 0u is sRGB linear color
     // 1u is Oklab color
@@ -377,7 +378,7 @@ fn prepare_gradient_color(tag: u32, color_space: u32,
     solid: Hsla, colors: array<LinearColorStop, 2>) -> GradientColor {
     var result = GradientColor();
 
-    if (tag == 0u || tag == 2u) {
+    if (tag == 0u || tag == 2u || tag == 3u) {
         result.solid = hsla_to_rgba(solid);
     } else if (tag == 1u) {
         // The hsla_to_rgba is returns a linear sRGB color
@@ -467,6 +468,19 @@ fn gradient_color(background: Background, position: vec2<f32>, bounds: Bounds,
             let distance = min(pattern, pattern_period - pattern) - pattern_period * (pattern_width / pattern_height) /  2.0f;
             background_color = solid_color;
             background_color.a *= saturate(0.5 - distance);
+        }
+        case 3u: {
+            // The same pixels as one round quad per dot would cover.
+            let spacing = background.gradient_angle_or_pattern_height;
+            let radius = background.colors[0].percentage / 2.0;
+            let from_corner = position - bounds.origin;
+            let from_dot = from_corner - spacing * round(from_corner / spacing);
+            background_color = solid_color;
+            if (any(from_dot < vec2<f32>(-radius)) || any(from_dot >= vec2<f32>(radius))) {
+                background_color.a = 0.0;
+            } else {
+                background_color.a *= saturate(0.5 - (length(from_dot) - radius));
+            }
         }
     }
 

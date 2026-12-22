@@ -19,8 +19,10 @@ Usage (scripts call it; see test/rows.sh, test/break.sh, real/e2e.sh, real/check
       CLERSE_REAL_CAP_USD and CLERSE_REAL_MAX_PROCESSES in its env, then records the spend.
   python3 realrun.py cost [--cap USD] FILE...    "<usd> <1 if settled, else 0>" per claude-<n>.ndjson
   python3 realrun.py spent [LEDGER]              dollars spent so far, or why the ledger is refused
+  python3 realrun.py login                       the `account.update` params that keep the daemon of a real run
+                                                 on this shell's login (CLAUDE_CONFIG_DIR); nothing if it is unset
 `run --ledger PATH` points at another ledger (for testing the guard only; no script passes it).
-Python scripts import this module: process_cost, runs_dir, ensure_guarded.
+Python scripts import this module: process_cost, runs_dir, ensure_guarded, own_login.
 """
 
 from __future__ import annotations
@@ -96,6 +98,14 @@ def find_claude(explicit: str | None) -> Path:
                 return p
             raise RefusedError(f"claude must be an absolute path to an executable file, got '{c}'")
     raise RefusedError("no claude: pass --claude, set CLERSE_REAL_CLAUDE, or put claude on PATH")
+
+
+def own_login() -> dict[str, object] | None:
+    """The `account.update` that keeps a real run on the login of the shell that started it (`own_login` in
+    client.rs). The daemon ignores an inherited CLAUDE_CONFIG_DIR (ADR 0025), so without this the run would
+    spend on the CLI's default login. Only the path is handed on; nothing in the folder is read."""
+    config_dir = os.environ.get("CLAUDE_CONFIG_DIR")
+    return {"account_id": 1, "config_dir": config_dir} if config_dir else None
 
 
 # ---- ledger text (the rules of `spent` in run.rs)
@@ -393,9 +403,14 @@ def main() -> int:
     c = sub.add_parser("cost")
     c.add_argument("--cap", type=float, default=DEFAULT_PROCESS_CAP)
     c.add_argument("files", nargs="+")
+    sub.add_parser("login")
     s = sub.add_parser("spent")
     s.add_argument("ledger", nargs="?")
     args = ap.parse_args()
+    if args.cmd_name == "login":
+        if login := own_login():
+            print(json.dumps(login))
+        return 0
     if args.cmd_name == "cost":
         for f in args.files:
             usd, ok = process_cost(Path(f).read_bytes().decode("utf-8", errors="replace"), micros(args.cap))

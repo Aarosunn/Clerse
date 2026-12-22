@@ -50,6 +50,84 @@ pub(super) fn failure_text(n: &Node) -> String {
     format!("{label} \u{b7} {detail}")
 }
 
+/// What the user calls the agent of a chat.
+pub(crate) fn agent_name(driver: Driver) -> &'static str {
+    match driver {
+        Driver::Claude => "Claude",
+        Driver::Codex => "Codex",
+        Driver::Unknown => "Agent",
+    }
+}
+
+/// Text of a request that a model or a server wrote, for a line the user decides by: characters
+/// that draw nothing or turn the line around (control, bidi, zero-width and tag ones, fillers) are
+/// made visible.
+pub(crate) fn plain_line(s: &str) -> String {
+    let hidden = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}'
+                | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}'
+                | '\u{feff}' | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
+    };
+    s.chars()
+        .map(|c| if hidden(c) { '\u{fffd}' } else { c })
+        .collect()
+}
+
+/// [`plain_line`] of a text with lines, which stay lines. A tab is drawn as four spaces.
+pub(crate) fn plain_text(s: &str) -> String {
+    let lines: Vec<_> = s
+        .split('\n')
+        .map(|l| plain_line(&l.replace('\t', "    ")))
+        .collect();
+    lines.join("\n")
+}
+
+/// All of a request that has no layout of its own: what asks, and the input as it came.
+pub(crate) fn other_ask(req: &PermissionRequest) -> String {
+    let input = serde_json::to_string_pretty(&req.input).unwrap_or_default();
+    plain_text(&format!("{}\n{input}", req.tool_name))
+}
+
+/// The files of an edit request: every one, and [`PREVIEW_ROWS`] rows of their changes in all.
+pub(crate) fn ask_files(files: &[FilePatch]) -> Vec<AskFile> {
+    let mut room = PREVIEW_ROWS;
+    files
+        .iter()
+        .map(|f| {
+            let count = |sign: char| {
+                let lines = f.hunks.iter().flat_map(|h| &h.lines);
+                lines.filter(|l| l.starts_with(sign)).count()
+            };
+            let mut rows = patch_rows(&f.hunks, &mut Some(1));
+            let more = rows.len().saturating_sub(room);
+            rows.truncate(room);
+            room -= rows.len();
+            for row in &mut rows {
+                row.text = plain_text(&row.text);
+            }
+            AskFile {
+                path: plain_line(&f.path),
+                change: match f.change {
+                    FileChange::Added => Some("new"),
+                    FileChange::Deleted => Some("deleted"),
+                    FileChange::Edited | FileChange::Unknown => None,
+                },
+                added: count('+'),
+                removed: count('-'),
+                rows,
+                more,
+            }
+        })
+        .collect()
+}
+
+/// "1 file", "3 files".
+pub(crate) fn file_count(n: usize) -> String {
+    format!("{n} {}", if n == 1 { "file" } else { "files" })
+}
+
 pub(super) fn card(
     model: &Model,
     req: &PermissionRequest,
@@ -82,64 +160,98 @@ pub(super) fn card(
         return PermissionCard {
             title: q.question.clone(),
             command: q.header.clone(),
+            whole: false,
             seconds_left,
             options,
             preview: vec![],
             preview_more: 0,
+            files: vec![],
+            details: req.details.iter().map(|d| plain_line(d)).collect(),
         };
     }
-    let (title, command) = match req.tool_name.as_str() {
-        "Bash" => ("Claude wants to run".into(), str_of(&req.input, "command")),
-        "Edit" | "Write" | "MultiEdit" => (
-            "Claude wants to edit".into(),
-            str_of(&req.input, "file_path"),
-        ),
-        t => (format!("Claude wants to use {t}"), String::new()),
+    let who = match req.driver {
+        Driver::Unknown => model.agent_of(req.node_id),
+        known => agent_name(known),
     };
-    let command = if command.is_empty() {
+    let files = ask_files(&req.files);
+    // What Claude asks is its input, one line beside the title. Another CLI's sandbox is what the
+    // answer opens, so all of that request is shown, on rows of its own.
+    let whole = req.driver != Driver::Claude && files.is_empty();
+    let (title, command) = match req.kind {
+        ToolKind::Command => (format!("{who} wants to run"), str_of(&req.input, "command")),
+        ToolKind::Edit if whole => (format!("{who} wants to edit"), target(&req.input)),
+        ToolKind::Web if whole => (format!("{who} wants to reach"), target(&req.input)),
+        _ if whole => (format!("{who} wants to use"), other_ask(req)),
+        // The files are named one by one below.
+        ToolKind::Edit if !files.is_empty() => {
+            (format!("{who} wants to edit"), file_count(files.len()))
+        }
+        ToolKind::Edit => (format!("{who} wants to edit"), target(&req.input)),
+        _ => (
+            format!("{who} wants to use {}", req.tool_name),
+            String::new(),
+        ),
+    };
+    let command = if command.is_empty() && whole && req.kind == ToolKind::Edit {
+        "files it did not name".into()
+    } else if command.is_empty() {
         serde_json::to_string(&req.input).unwrap_or_default()
     } else {
         command
     };
+    let command = if whole { plain_text(&command) } else { command };
     // An edit shows what it would change.
-    let mut preview = match req.tool_name.as_str() {
-        "Edit" | "Write" | "MultiEdit" => {
-            let (old, new) = edit_pair(&req.tool_name, &req.input);
-            unified(&old, &new)
-        }
-        _ => vec![],
+    let mut preview = if req.kind == ToolKind::Edit && files.is_empty() {
+        let (old, new) = edit_pair(&req.input);
+        unified(&old, &new)
+    } else {
+        vec![]
     };
     let preview_more = preview.len().saturating_sub(PREVIEW_ROWS);
     preview.truncate(PREVIEW_ROWS);
     // The page's lower-case wording (UX page `.tperm-keys`): an edit is "always allow edits"
     // and "reject", a command "always allow Bash", "deny" and "deny and tell Claude why".
-    let options = match req.tool_name.as_str() {
-        "Bash" => vec![
+    // Another CLI's rule is named by what it covers, edits too.
+    let always = match (req.driver, req.kind) {
+        (Driver::Claude, ToolKind::Edit) => "always allow edits".into(),
+        _ => format!("always allow {}", plain_line(&req.tool_name)),
+    };
+    let deny_why = format!("deny and tell {who} why");
+    let mut options = match req.kind {
+        ToolKind::Command => vec![
             opt("y", "allow once", true),
-            opt("a", "always allow Bash", false),
+            opt("a", &always, false),
             opt("n", "deny", false),
             opt("d", "defer", false),
-            opt("r", "deny and tell Claude why", false),
+            opt("r", &deny_why, false),
         ],
-        "Edit" | "Write" | "MultiEdit" => vec![
+        ToolKind::Edit => vec![
             opt("y", "allow once", true),
-            opt("a", "always allow edits", false),
+            opt("a", &always, false),
             opt("n", "reject", false),
             opt("d", "defer", false),
         ],
-        t => vec![
+        _ => vec![
             opt("y", "allow once", true),
-            opt("a", &format!("always allow {t}"), false),
+            opt("a", &always, false),
             opt("n", "deny", false),
             opt("d", "defer", false),
         ],
     };
+    options.retain(|o| match o.key.as_ref() {
+        "y" => req.allow.takes(clerse_protocol::Decision::Allow),
+        "a" => req.allow.takes(clerse_protocol::Decision::AllowAlways),
+        _ => true,
+    });
     PermissionCard {
         title,
         command,
+        whole,
         seconds_left,
         preview,
         preview_more,
+        files,
+        details: req.details.iter().map(|d| plain_line(d)).collect(),
         options,
     }
 }
@@ -194,14 +306,14 @@ pub(super) fn reply_items(
     plan: Option<&[PlanStep]>,
     plan_pinned: bool,
     pending: &[&PermissionRequest],
-    permission_reasons: &HashMap<String, String>,
     question_answers: &HashMap<String, String>,
+    left: &Left,
     now_ms: i64,
 ) -> Vec<Item> {
     // 1: reads and searches, 2: file edits.
-    let class = |name: &str| match name {
-        "Read" | "Grep" | "Glob" => 1,
-        "Edit" | "Write" | "MultiEdit" => 2,
+    let class = |kind: ToolKind| match kind {
+        ToolKind::Read | ToolKind::Search => 1,
+        ToolKind::Edit => 2,
         _ => 0,
     };
     let mut items = vec![];
@@ -216,6 +328,27 @@ pub(super) fn reply_items(
             items.push(Item::ToolGroup(g));
         }
     };
+    let show_plan = |steps: &[PlanStep], items: &mut Vec<Item>| {
+        if plan_pinned || ui.plan_hidden.contains(&n.id) {
+            let done = steps.iter().filter(|s| s.state == PlanState::Done).count();
+            plan_note(items, (done, steps.len()));
+        } else {
+            items.push(Item::Plan(steps.to_vec()));
+        }
+    };
+    let about_question = |i: usize, verb: &str, target: String| {
+        Item::Tool(ToolRow {
+            verb: verb.into(),
+            target,
+            stat: None,
+            time: None,
+            state: ToolState::Done,
+            index: i,
+            opens: false,
+            also: None,
+        })
+    };
+    let first_left = n.content.tools.iter().position(leaves_question);
     let last_task = n.content.tools.iter().rposition(|t| is_task_tool(&t.name));
     let mut said = said.into_iter().peekable();
     for (i, t) in n.content.tools.iter().enumerate() {
@@ -229,17 +362,12 @@ pub(super) fn reply_items(
                 && Some(i) == last_task
             {
                 flush(&mut run, &mut items);
-                if plan_pinned || ui.plan_hidden.contains(&n.id) {
-                    let done = steps.iter().filter(|s| s.state == PlanState::Done).count();
-                    plan_note(&mut items, (done, steps.len()));
-                } else {
-                    items.push(Item::Plan(steps.to_vec()));
-                }
+                show_plan(steps, &mut items);
             }
             continue;
         }
-        // M38: a pending AskUserQuestion is shown as its inline card; once answered it becomes "You chose: X".
-        if t.name == "AskUserQuestion" {
+        // M38: a pending question is shown as its inline card; once answered it becomes "You chose: X".
+        if t.kind == ToolKind::Question {
             let is_pending = pending
                 .iter()
                 .any(|r| r.tool_use_id.as_deref() == Some(t.id.as_str()));
@@ -252,29 +380,25 @@ pub(super) fn reply_items(
                 .or_else(|| answer_from_input(&t.input))
             {
                 flush(&mut run, &mut items);
-                items.push(Item::Tool(ToolRow {
-                    verb: "You chose:".into(),
-                    target: chosen,
-                    stat: None,
-                    time: None,
-                    state: ToolState::Done,
-                    index: i,
-                    opens: false,
-                    also: None,
-                }));
+                items.push(about_question(i, "You chose:", chosen));
+                continue;
+            }
+            // One nobody waits for: its card stands under the reply, then one row says what was
+            // picked, for all the reply left.
+            if leaves_question(t) && (*left != Left::Nothing || t.result.is_some()) {
+                let row = match left {
+                    Left::Chose(c) if Some(i) == first_left => ("You chose:", c.clone()),
+                    Left::Words | Left::Nothing => ("Asked:", first_question(&t.input)),
+                    _ => continue,
+                };
+                flush(&mut run, &mut items);
+                items.push(about_question(i, row.0, row.1));
                 continue;
             }
         }
-        let row = tool_row(
-            n,
-            i,
-            t,
-            pending,
-            permission_reasons.get(&t.id).map(String::as_str),
-            now_ms,
-        );
-        let c = class(&t.name);
-        if c == 0 || run.first().is_some_and(|(_, f)| class(&f.name) != c) {
+        let row = tool_row(n, i, t, pending, now_ms);
+        let c = class(t.kind);
+        if c == 0 || run.first().is_some_and(|(_, f)| class(f.kind) != c) {
             flush(&mut run, &mut items);
         }
         if c == 0 {
@@ -285,6 +409,9 @@ pub(super) fn reply_items(
     }
     flush(&mut run, &mut items);
     items.extend(said.map(|(_, it)| it));
+    if let Some(steps) = plan.filter(|_| last_task.is_none()) {
+        show_plan(steps, &mut items);
+    }
     if ui.tools_min { minimise(items) } else { items }
 }
 
@@ -327,6 +454,19 @@ pub(crate) fn minimise(items: Vec<Item>) -> Vec<Item> {
     out
 }
 
+/// The first question of a `question` call, on one line.
+fn first_question(input: &Value) -> String {
+    let q = input
+        .pointer("/questions/0/question")
+        .and_then(Value::as_str);
+    plain_line(
+        &q.unwrap_or_default()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
 /// Extract an answered AskUserQuestion choice from its `input.answers` object (M38 fallback).
 fn answer_from_input(input: &Value) -> Option<String> {
     let map = input.get("answers")?.as_object()?;
@@ -362,6 +502,10 @@ fn also_edited_by(
 /// The chip's tooltip on a branch window's tab (UX `.bw-turn` title).
 pub const BRANCH_POINT_TIP: &str = "Show the message this branch forks";
 
+/// The tooltip of the label that stands there once that message was cleared (UX `detachBranches`).
+pub const CUT_TIP: &str =
+    "The message this branch forked from was cleared. The branch keeps its own session.";
+
 /// The message a branch window forks, by the branch line drawn to it: (window, item) and the
 /// chip's tooltip. `None` for a window nothing branches from.
 pub fn branch_point(windows: &[Win], links: &[Link], win: WinId) -> Option<(WinId, usize, String)> {
@@ -377,7 +521,7 @@ pub fn branch_point(windows: &[Win], links: &[Link], win: WinId) -> Option<(WinI
 
 /// A row that edits the file it names.
 fn edits_file(r: &ToolRow) -> bool {
-    matches!(r.verb.as_str(), "Edit" | "Write" | "NotebookEdit")
+    matches!(r.verb.as_str(), "Edit" | "Write")
 }
 
 /// M55: mark every edit row whose file another thread window also edited with that window's name,
@@ -529,6 +673,79 @@ mod tests {
         assert_eq!(items[1], Item::PlanNote { done: 1, total: 3 });
     }
 
+    /// The user decides by these words, so none is left out and none of them hides.
+    #[test]
+    fn another_clis_request_is_shown_whole_with_what_would_hide() {
+        let ask = |driver, kind, input| PermissionRequest {
+            driver,
+            request_id: "r".into(),
+            project_id: 1,
+            node_id: 2,
+            agent_id: None,
+            allow: clerse_protocol::Allow::Always,
+            tool_name: "mail\u{202e}".into(),
+            kind,
+            input,
+            files: vec![],
+            details: vec!["a\u{200b}b".into()],
+            tool_use_id: None,
+            description: None,
+            decision_reason: None,
+            requested_at: None,
+            deadline_ms: 0,
+            mode: Default::default(),
+        };
+        let shown = |driver, kind, input| {
+            let card = card(&Model::new("/p"), &ask(driver, kind, input), true, 0);
+            (card.title, card.command, card.whole)
+        };
+        let hides = "ls\n\trm \u{202e}fr-\u{061c}\u{3164}";
+        let command = serde_json::json!({ "command": hides, "cwd": "/p" });
+        assert_eq!(
+            shown(Driver::Codex, ToolKind::Command, command.clone()),
+            (
+                "Codex wants to run".into(),
+                "ls\n    rm \u{fffd}fr-\u{fffd}\u{fffd}".into(),
+                true
+            )
+        );
+        assert_eq!(
+            shown(Driver::Claude, ToolKind::Command, command),
+            ("Claude wants to run".into(), hides.into(), false)
+        );
+        let host = serde_json::json!({ "url": "https://a.example" });
+        assert_eq!(
+            shown(Driver::Codex, ToolKind::Web, host),
+            (
+                "Codex wants to reach".into(),
+                "https://a.example".into(),
+                true
+            )
+        );
+        let other = serde_json::json!({ "message": "Send?" });
+        assert_eq!(
+            shown(Driver::Codex, ToolKind::Other, other),
+            (
+                "Codex wants to use".into(),
+                "mail\u{fffd}\n{\n  \"message\": \"Send?\"\n}".into(),
+                true
+            )
+        );
+        let unnamed = serde_json::json!({ "file_path": null });
+        let (_, files, _) = shown(Driver::Codex, ToolKind::Edit, unnamed);
+        assert_eq!(files, "files it did not name");
+        let line = "+\tx \u{202e}y".to_owned();
+        let patch = FilePatch {
+            hunks: vec![clerse_protocol::PatchHunk {
+                old_start: 1,
+                new_start: 1,
+                lines: vec![line],
+            }],
+            ..Default::default()
+        };
+        assert_eq!(ask_files(&[patch])[0].rows[0].text, "    x \u{fffd}y");
+    }
+
     #[test]
     fn preview_is_capped_at_nine_lines() {
         assert_eq!(PREVIEW_ROWS, 9);
@@ -571,7 +788,8 @@ mod tests {
     fn a_branch_points_at_the_message_it_forks_and_says_which_turn() {
         let user = || Item::User {
             blocks: Blocks::default(),
-            attempts: None,
+            attempts: vec![],
+            unsent: false,
         };
         let windows = vec![
             bare_thread(1, "main", vec![user(), Item::ToolsFolded(vec![]), user()]),
@@ -708,9 +926,10 @@ mod tests {
             status: NodeStatus::Done,
             content: clerse_protocol::NodeContent {
                 tools: vec![ToolCall {
-                    patch: vec![],
+                    files: vec![],
                     id: "q1".into(),
                     name: "AskUserQuestion".into(),
+                    kind: crate::fixtures::kind_of("AskUserQuestion"),
                     input: serde_json::json!({"questions": []}),
                     result: Some("ok".into()),
                     is_error: false,
@@ -721,6 +940,7 @@ mod tests {
                 }],
                 ..Default::default()
             },
+            account_id: 1,
             claude_session_id: None,
             x: 0.,
             y: 0.,
@@ -735,8 +955,8 @@ mod tests {
             None,
             false,
             &[],
-            &HashMap::new(),
             &answers,
+            &Left::Nothing,
             0,
         );
         assert_eq!(items.len(), 1);

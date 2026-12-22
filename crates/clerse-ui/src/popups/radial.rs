@@ -142,7 +142,7 @@ impl Workbench {
         {
             return vec![];
         }
-        let Some(chat) = l.model.selected.map(|s| root_of(&l.model.nodes, s)) else {
+        let Some(chat) = l.selected_section() else {
             return vec![];
         };
         crate::canvas::select::drawn_rects(&self.scene, &self.hidden)
@@ -152,13 +152,13 @@ impl Workbench {
                     .windows
                     .iter()
                     .any(|w| w.id == *id && w.kind == WinKind::Thread && !w.dimmed)
-                    && root_of(&l.model.nodes, *id as NodeId) == chat
+                    && l.section_of(*id as NodeId) == chat
             })
             .collect()
     }
 
     /// The window the open left popup (btw panel, tool panel or Views list) hangs from.
-    fn left_popup_owner(&self) -> Option<WinId> {
+    pub(crate) fn left_popup_owner(&self) -> Option<WinId> {
         if self.btw_mode().is_some() {
             return self.btw.panel.as_ref().map(|p| p.win);
         }
@@ -306,7 +306,7 @@ impl Workbench {
                     self.radial.kids.remove(&win);
                 }
             }
-            Local::Title { .. } | Local::ChatTab { .. } => {
+            Local::Title { .. } => {
                 if let Some(l) = self.live_mut() {
                     l.ui.apply_name(step);
                     l.dirty = true;
@@ -578,7 +578,7 @@ mod tests {
     // ---------------------------------------------------------------- through gpui
 
     use crate::state::Model;
-    use crate::state::tests::node;
+    use crate::state::tests::{heads_branch, node};
     use clerse_protocol::{Aside, Call, NodeContent, NodeStatus, Project, Role};
     use clerse_theme::motion::{FAN_LINGER_MS, FAN_OPEN_DELAY_MS, FAN_REMOVE_MS};
     use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
@@ -646,6 +646,7 @@ mod tests {
                 ..Default::default()
             },
             created_at: 0,
+            account_id: 1,
             branch_node_id: None,
         }
     }
@@ -679,6 +680,7 @@ mod tests {
                 data: None,
             },
             place: None,
+            call: None,
             created_at: 0,
             updated_at: 0,
         }
@@ -1400,9 +1402,11 @@ mod tests {
             let made = Call::BranchCreate {
                 project_id: 1,
                 parent_id: Some(2),
+                message_id: None,
+                options: Default::default(),
             };
             l.model
-                .on_response(&made, Ok(json!(node(3, Some(2), Role::User))));
+                .on_response(&made, Ok(json!(heads_branch(node(3, Some(2), Role::User)))));
             // Back on the chat (a new branch's keys go to its composer).
             l.model.select(Some(2));
             l.dirty = true;

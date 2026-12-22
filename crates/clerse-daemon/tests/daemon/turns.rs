@@ -2,8 +2,8 @@
 //! writes.
 
 use crate::harness::{
-    Env, ask_line, assistant_text_line, delta_line, init_line, last_stdin, result_line, setting,
-    text_start_line, tool_result_line, tool_use_line, wire_code,
+    Client, Env, ask_line, assistant_text_line, delta_line, init_line, last_stdin, result_line,
+    setting, text_start_line, tool_result_line, tool_use_line, wire_code,
 };
 use clerse_protocol::{EndReason, ErrorCode, Event, Node, NodeStatus, Outcome, Response, Role};
 use serde_json::{Value, json};
@@ -196,7 +196,8 @@ async fn spawn_failure_errors_node_and_next_turn_replays_history() {
     for part in [
         "Earlier conversation",
         "User: remember 42",
-        "Assistant: clerse-ok",
+        "Assistant:\\n[tool] ran: ",
+        "clerse-ok",
         "User: and then?",
         "retry",
     ] {
@@ -413,7 +414,7 @@ async fn model_and_effort_ride_the_turn_and_are_kept_on_the_user_node() {
     let check = |nodes: &[Node]| {
         let u = nodes.iter().find(|n| n.id == u2).unwrap();
         assert_eq!(u.content.model.as_deref(), Some("opus"));
-        assert_eq!(u.content.effort, Some(clerse_protocol::Effort::High));
+        assert_eq!(u.content.effort.as_deref(), Some("high"));
         let a = nodes.iter().find(|n| n.id == a2).unwrap();
         assert_ne!(
             a.content.model.as_deref(),
@@ -551,11 +552,7 @@ async fn a_finished_turn_stores_its_context_usage_and_clients_are_told() {
     let u: clerse_protocol::ContextUsage =
         serde_json::from_value(c.call("context.usage", json!({"node_id": aid})).await).unwrap();
     assert_eq!((u.node_id, u.model.as_str()), (aid, "claude-haiku-5-5"));
-    assert!(
-        u.categories
-            .iter()
-            .any(|c| c.id.as_deref() == Some("skills"))
-    );
+    assert!((u.categories.iter().flatten()).any(|c| c.id.as_deref() == Some("skills")));
     // The request went to the same process, after the prompt, asking for the summary.
     let log = env.log();
     let (prompt, req) = (
@@ -745,21 +742,21 @@ async fn stop_during_the_settle_wait_is_honoured_at_once() {
     c.turn(a1, "three").await;
 }
 
-/// C24a: replaying `dev/fixtures/claude/subagent.ndjson` emits `subagent_updated` events, exposes
-/// the tracked agent via `subagent.list` (reconnect-safe), keeps all 6 subagent tool calls out
+/// C24a: replaying `dev/fixtures/claude/subagent.ndjson` emits `agent_updated` events, exposes
+/// the tracked agent via `agent.list` (so a new client has it), keeps all 6 subagent tool calls out
 /// of top-level `node.content.tools`, and keeps the subagent's own TaskCreate/TaskUpdate steps
 /// on the subagent without polluting the main chat's `plan.get`.
 #[tokio::test]
-async fn subagent_fixture_emits_updates_lists_agent_and_isolates_subagent_tools() {
+async fn an_agents_updates_and_record_leave_the_replys_tools_and_plan_alone() {
     let env = Env::new("subagent").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
 
-    let missing = c.try_call("subagent.list", json!({"node_id": 99999})).await;
+    let missing = c.try_call("agent.list", json!({"node_id": 99999})).await;
     assert_eq!(missing.unwrap_err().0, wire_code(ErrorCode::NotFound));
 
-    let empty: Vec<clerse_protocol::Subagent> =
-        serde_json::from_value(c.call("subagent.list", json!({"node_id": root})).await).unwrap();
+    let empty: Vec<clerse_protocol::Agent> =
+        serde_json::from_value(c.call("agent.list", json!({"node_id": root})).await).unwrap();
     assert!(empty.is_empty());
 
     let started = c
@@ -770,26 +767,21 @@ async fn subagent_fixture_emits_updates_lists_agent_and_isolates_subagent_tools(
         .await;
     let asst_id = started["assistant_node"]["id"].as_i64().unwrap();
 
-    let mut subagent_events = Vec::new();
+    let mut agent_events = Vec::new();
     let mut top_tool_events = Vec::new();
     loop {
         let ev = c
             .wait_event(|e| {
                 matches!(
                     e,
-                    Event::SubagentUpdated { .. } | Event::ToolUse { .. } | Event::Result { .. }
+                    Event::AgentUpdated { .. } | Event::ToolUse { .. } | Event::Result { .. }
                 )
             })
             .await;
         match ev {
-            Event::SubagentUpdated {
-                chat_root,
-                node_id,
-                agent,
-            } => {
-                assert_eq!(chat_root, root);
-                assert_eq!(node_id, Some(asst_id));
-                subagent_events.push(agent);
+            Event::AgentUpdated { agent } => {
+                assert_eq!((agent.chat_id, agent.parent_node_id), (root, asst_id));
+                agent_events.push(agent);
             }
             Event::ToolUse { name, .. } => top_tool_events.push(name),
             Event::Result { .. } => break,
@@ -811,30 +803,29 @@ async fn subagent_fixture_emits_updates_lists_agent_and_isolates_subagent_tools(
 
     // Live updates transitioned from Running to Done.
     assert!(
-        subagent_events
+        agent_events
             .iter()
-            .any(|a| a.status == clerse_protocol::SubagentStatus::Running)
+            .any(|a| a.status == clerse_protocol::AgentStatus::Running)
     );
     assert_eq!(
-        subagent_events.last().unwrap().status,
-        clerse_protocol::SubagentStatus::Done
+        agent_events.last().unwrap().status,
+        clerse_protocol::AgentStatus::Done
     );
 
-    // Reconnecting client sees the tracked subagent via `subagent.list`.
+    // Reconnecting client sees the tracked subagent via `agent.list`.
     drop(c);
     let mut c2 = env.client().await;
-    let listed: Vec<clerse_protocol::Subagent> =
-        serde_json::from_value(c2.call("subagent.list", json!({"node_id": asst_id})).await)
-            .unwrap();
+    let listed: Vec<clerse_protocol::Agent> =
+        serde_json::from_value(c2.call("agent.list", json!({"node_id": asst_id})).await).unwrap();
     assert_eq!(listed.len(), 1);
     let ag = &listed[0];
-    assert_eq!(ag.tool_use_id, "toolu_01NrppcXuouNDqJL7sAVrEyr");
-    assert_eq!(ag.task_id.as_deref(), Some("a9c28c11786a505ab"));
-    assert_eq!(ag.node_id, Some(asst_id));
+    assert_eq!(ag.id, agent_events[0].id, "one record through all updates");
+    assert_eq!(ag.tool_call_id, "toolu_01NrppcXuouNDqJL7sAVrEyr");
+    assert_eq!((ag.parent_node_id, ag.child_node_id), (asst_id, None));
     assert_eq!(ag.description, "Read files and report first lines");
-    assert_eq!(ag.subagent_type.as_deref(), Some("general-purpose"));
+    assert_eq!(ag.agent_type.as_deref(), Some("general-purpose"));
     assert_eq!(ag.model.as_deref(), Some("claude-haiku-5-5"));
-    assert_eq!(ag.status, clerse_protocol::SubagentStatus::Done);
+    assert_eq!(ag.status, clerse_protocol::AgentStatus::Done);
     assert_eq!(ag.tool_call_count, 6);
     assert_eq!(ag.recent_tools.len(), 3);
     assert_eq!(ag.recent_tools[0], "TaskUpdate #1 completed");
@@ -996,21 +987,154 @@ async fn the_concurrent_turn_cap_is_a_setting_defaulting_to_two() {
     assert_eq!(third.0, "busy");
     assert!(third.1.contains("max_concurrent_turns"), "{third:?}");
     // Out-of-range values are refused; raised to 3, the third chat fits and a fourth does not.
-    let bad = c
-        .try_call(
-            "settings.set",
-            json!({"scope": "global", "key": "max_concurrent_turns", "value": 0}),
-        )
-        .await;
-    assert_eq!(bad.unwrap_err().0, "bad_request");
-    c.call(
-        "settings.set",
-        json!({"scope": "global", "key": "max_concurrent_turns", "value": 3}),
-    )
-    .await;
+    let set = |n| json!({"scope": "global", "key": "max_concurrent_turns", "value": n});
+    for (n, ok) in [(0, false), (13, false), (12, true)] {
+        let answer = c.try_call("settings.set", set(n)).await;
+        assert_eq!(
+            answer.map_err(|e| e.0),
+            if ok {
+                Ok(Value::Null)
+            } else {
+                Err("bad_request".into())
+            },
+            "{n}"
+        );
+    }
+    c.call("settings.set", set(3)).await;
     c.start(d, "3").await.expect("the third chat fits");
     let e = c.new_chat(pid).await;
     assert_eq!(c.start(e, "4").await.unwrap_err().0, "busy");
+}
+
+/// A chat whose first turn is done, and an empty branch made at its reply. Every turn waits for
+/// an answer to its permission request (`deny`): it runs until it gets one. (project, reply, branch)
+async fn chat_and_branch(env: &Env, c: &mut Client) -> (i64, i64, i64) {
+    let (pid, root) = c.setup(&env.proj()).await;
+    let started = c.start(root, "one").await.unwrap();
+    let a1 = started["assistant_node"]["id"].as_i64().unwrap();
+    deny_next(c, a1).await;
+    let b = c
+        .call("branch.create", json!({"project_id": pid, "parent_id": a1}))
+        .await;
+    (pid, a1, b["id"].as_i64().unwrap())
+}
+
+/// Answer the request of running reply `aid` and wait for its end.
+async fn deny_next(c: &mut Client, aid: i64) {
+    let [ask] = asks(c, [aid]).await;
+    deny(c, &ask, aid).await;
+}
+
+/// The permission requests of the running replies `aids`, in whichever order they come.
+async fn asks<const N: usize>(c: &mut Client, aids: [i64; N]) -> [String; N] {
+    let mut ids = [const { String::new() }; N];
+    while ids.iter().any(String::is_empty) {
+        let r = c.control_request().await;
+        let at = aids.iter().position(|&a| a == r.node_id);
+        ids[at.expect("one of these turns asks")] = r.request_id;
+    }
+    ids
+}
+
+async fn deny(c: &mut Client, request_id: &str, aid: i64) {
+    c.call(
+        "permission.respond",
+        json!({"request_id": request_id, "decision": "deny"}),
+    )
+    .await;
+    assert!(matches!(c.finished(aid).await, Event::Result { .. }));
+}
+
+#[tokio::test]
+async fn a_chat_and_its_branch_stream_at_once() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (_, a1, b) = chat_and_branch(&env, &mut c).await;
+    let main = c.start(a1, "two").await.expect("the chat goes on");
+    let main = main["assistant_node"]["id"].as_i64().unwrap();
+    let branch = c.start(b, "instead").await.expect("beside its branch");
+    let branch = branch["assistant_node"]["id"].as_i64().unwrap();
+    // A second message in either is refused.
+    for running in [main, branch] {
+        assert_eq!(c.start(running, "more").await.unwrap_err().0, "busy");
+    }
+    // The branch left the session at the reply it was made at, not in the middle of the turn that
+    // the chat runs in it (ADR 0008).
+    assert!(
+        env.argv(1).contains("--resume-session-at"),
+        "{}",
+        env.argv(1)
+    );
+    let [of_main, of_branch] = asks(&mut c, [main, branch]).await;
+    deny(&mut c, &of_main, main).await;
+    deny(&mut c, &of_branch, branch).await;
+}
+
+#[tokio::test]
+async fn stop_names_one_window() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (_, a1, b) = chat_and_branch(&env, &mut c).await;
+    let id = |started: Value| started["assistant_node"]["id"].as_i64().unwrap();
+    let main = id(c.start(a1, "two").await.unwrap());
+    let branch = id(c.start(b, "instead").await.unwrap());
+    let [of_main, _] = asks(&mut c, [main, branch]).await;
+    c.call("turn.cancel", json!({"node_id": branch})).await;
+    let ended = c.finished(branch).await;
+    assert!(
+        matches!(
+            ended,
+            Event::Error {
+                reason: Some(EndReason::Cancelled),
+                ..
+            }
+        ),
+        "{ended:?}"
+    );
+    deny(&mut c, &of_main, main).await;
+}
+
+/// `/clear` of the chat makes a chat of its branch while that runs a turn: Stop still finds it.
+#[tokio::test]
+async fn stop_finds_the_turn_of_a_branch_that_a_clear_detached() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, a1, b) = chat_and_branch(&env, &mut c).await;
+    let reply = c.start(b, "instead").await.unwrap()["assistant_node"]["id"]
+        .as_i64()
+        .unwrap();
+    c.call("chat.clear", json!({"node_id": a1})).await;
+    let nodes = c.nodes(pid).await;
+    assert!(nodes.iter().find(|n| n.id == b).unwrap().is_chat());
+    c.call("turn.cancel", json!({"node_id": b})).await;
+    let ended = c.finished(reply).await;
+    assert!(
+        matches!(
+            ended,
+            Event::Error {
+                reason: Some(EndReason::Cancelled),
+                ..
+            }
+        ),
+        "{ended:?}"
+    );
+}
+
+/// A send that makes a new window counts too (from an older reply, the daemon forks).
+#[tokio::test]
+async fn two_new_branches_count_against_the_cap() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, a1, _) = chat_and_branch(&env, &mut c).await;
+    let main = c.start(a1, "two").await.unwrap();
+    deny_next(&mut c, main["assistant_node"]["id"].as_i64().unwrap()).await;
+    c.start(a1, "fork one").await.expect("a first fork");
+    c.start(a1, "fork two").await.expect("a second beside it");
+    let before = c.nodes(pid).await.len();
+    let third = c.start(a1, "fork three").await.unwrap_err();
+    assert_eq!(third.0, "busy");
+    assert!(third.1.contains("max_concurrent_turns"), "{third:?}");
+    assert_eq!(c.nodes(pid).await.len(), before, "refused before any node");
 }
 
 #[tokio::test]
@@ -1164,4 +1288,88 @@ async fn a_daemon_shutdown_mid_block_keeps_the_streamed_text() {
     let a = c.nodes(pid).await.pop().unwrap();
     assert_eq!(a.content.text, "Hello");
     assert_eq!(a.content.end, Some(EndReason::DaemonRestarted));
+}
+
+#[tokio::test]
+async fn thinking_streams_in_its_place_and_survives_a_restart() {
+    let line = |event: Value| {
+        json!({"type":"stream_event","parent_tool_use_id":null,"event":event}).to_string()
+    };
+    let start = || line(json!({"type":"content_block_start","content_block":{"type":"thinking"}}));
+    let think = |t: &str| {
+        line(json!({"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":t}}))
+    };
+    let mut env = Env::synthetic(&[
+        init_line(),
+        start(),
+        think("Let me"),
+        think(" see."),
+        json!({"type":"assistant","parent_tool_use_id":null,
+            "message":{"content":[{"type":"thinking","thinking":"Let me see."}]}})
+        .to_string(),
+        text_start_line(),
+        delta_line("Hi."),
+        tool_use_line("t1"),
+        tool_result_line("t1"),
+        start(),
+        think("And"),
+        ask_line("r1"),
+    ])
+    .await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "hi"}))
+        .await;
+    let seen = std::cell::RefCell::new(vec![]);
+    c.wait_event(|e| {
+        if let Event::ThinkingDelta {
+            index,
+            text,
+            started_at,
+            ..
+        } = e
+        {
+            seen.borrow_mut()
+                .push((*index, text.clone(), started_at.is_some()));
+        }
+        matches!(e, Event::ControlRequest(_))
+    })
+    .await;
+    assert_eq!(
+        seen.into_inner(),
+        [
+            (0, "Let me".to_owned(), true),
+            (0, " see.".to_owned(), false),
+            (1, "And".to_owned(), true),
+        ],
+        "the whole block repeats nothing"
+    );
+    let shape = |n: &Node| -> Vec<(String, u32, u32, bool)> {
+        (n.content.thinking.iter())
+            .map(|t| {
+                let over = t.finished_at.is_some();
+                (t.text.clone(), t.text_offset, t.tools_before, over)
+            })
+            .collect()
+    };
+    let live = c.nodes(pid).await.pop().unwrap();
+    assert_eq!(
+        shape(&live),
+        [
+            ("Let me see.".to_owned(), 0, 0, true),
+            ("And".to_owned(), 3, 1, false),
+        ],
+        "a client that joins now sees what is not saved yet"
+    );
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    let kept = c.nodes(pid).await.pop().unwrap();
+    let texts: Vec<_> = kept.content.thinking.iter().map(|t| &t.text).collect();
+    assert_eq!(texts, ["Let me see.", "And"]);
+    let over = |t: &clerse_protocol::Thinking| t.finished_at.is_some_and(|at| at >= t.started_at);
+    assert!(
+        kept.content.thinking.iter().all(over),
+        "nothing thinks any more"
+    );
 }

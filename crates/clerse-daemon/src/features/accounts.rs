@@ -1,0 +1,308 @@
+//! Accounts (`account.*`, ADR 0025): one login of one CLI. Clerse stores where a login lives and
+//! hands that folder to the CLI; it never opens it and never handles a sign-in.
+
+use crate::App;
+use crate::data::store::AccountRow;
+use crate::drivers::{self, claude, codex};
+use crate::errors::{bad_request, internal, not_found};
+use crate::execution::start;
+use clerse_protocol::{Account, AccountId, Driver, ErrorCode, Event, RpcError};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+const MAX_NAME: usize = 40;
+const MAX_PATH: usize = 4096;
+
+/// How to start an account's CLI: part of what makes a parked process fit a turn.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Cli {
+    pub account: AccountId,
+    pub driver: Driver,
+    pub bin: PathBuf,
+    /// Its own settings folder; `None` = the CLI's default, whatever the daemon inherited.
+    pub config_dir: Option<PathBuf>,
+}
+
+/// How to start account `id`: its own `bin`, else the `global/claude_bin` setting, else the one
+/// the daemon was started with, else the installed one ([`claude::claude_bin`]).
+pub(crate) fn cli(app: &App, id: AccountId) -> Result<Cli, RpcError> {
+    let a = row(app, id)?;
+    let bin = match a.driver {
+        Driver::Claude => a.bin.map_or_else(|| claude::claude_bin(app), PathBuf::from),
+        Driver::Codex => codex_bin(app, &a),
+        Driver::Unknown => {
+            return Err(bad_request(format!(
+                "account {} needs a newer Clerse",
+                a.name
+            )));
+        }
+    };
+    Ok(Cli {
+        account: id,
+        driver: a.driver,
+        bin,
+        config_dir: a.config_dir.map(PathBuf::from),
+    })
+}
+
+fn row(app: &App, id: AccountId) -> Result<AccountRow, RpcError> {
+    (app.store.account(id).map_err(internal)?).ok_or_else(|| not_found(format!("no account {id}")))
+}
+
+/// The model of a turn that names none; `None`: the CLI picks. The `global/model` setting holds a
+/// Claude model, so no other CLI gets it.
+pub(crate) fn default_model(app: &App, id: AccountId) -> Result<Option<String>, RpcError> {
+    Ok(match row(app, id)?.driver {
+        Driver::Claude => start::setting_str(app, "model"),
+        Driver::Codex | Driver::Unknown => None,
+    })
+}
+
+/// The Codex of account `a`: its own, else the one found when the daemon started, else (there was
+/// none, or it was moved since) the installed one.
+fn codex_bin(app: &App, a: &AccountRow) -> PathBuf {
+    let found = || app.codex_bin.clone().filter(|bin| bin.is_file());
+    (a.bin.as_ref().map(PathBuf::from))
+        .or_else(found)
+        .unwrap_or_else(codex::command::installed)
+}
+
+fn full(app: &App, a: AccountRow) -> Account {
+    let (cli_version, models) = match a.driver {
+        Driver::Codex => {
+            let bin = codex_bin(app, &a);
+            let version = app.codex.version(&bin).map(|v| v.shown());
+            let folder = a.config_dir.as_deref().map(Path::new);
+            (version, app.codex.models(&bin, folder))
+        }
+        Driver::Claude | Driver::Unknown => (None, drivers::models(a.driver)),
+    };
+    Account {
+        id: a.id,
+        driver: a.driver,
+        name: a.name,
+        bin: a.bin,
+        config_dir: a.config_dir,
+        cli_version,
+        capabilities: drivers::capabilities(a.driver),
+        models,
+    }
+}
+
+/// `account.list`.
+pub(crate) fn list(app: &App) -> Result<Vec<Account>, RpcError> {
+    let rows = app.store.accounts().map_err(internal)?;
+    Ok(rows.into_iter().map(|a| full(app, a)).collect())
+}
+
+/// Checks what the user entered and puts it in stored form ("" = none).
+fn check(app: &App, mut a: AccountRow) -> Result<AccountRow, RpcError> {
+    if a.driver == Driver::Unknown {
+        return Err(bad_request("unknown driver"));
+    }
+    a.name = a.name.trim().to_owned();
+    let chars = a.name.chars().count();
+    if chars == 0 || chars > MAX_NAME || a.name.chars().any(char::is_control) {
+        return Err(bad_request(format!(
+            "an account's name needs 1 to {MAX_NAME} characters"
+        )));
+    }
+    let tidy = |v: Option<String>| v.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
+    (a.bin, a.config_dir) = (tidy(a.bin), tidy(a.config_dir));
+    for p in [&a.bin, &a.config_dir].into_iter().flatten() {
+        if p.len() > MAX_PATH || p.starts_with('-') || p.chars().any(char::is_control) {
+            return Err(bad_request(format!("not a path: {p:?}")));
+        }
+    }
+    // A bare name is looked up on PATH; `./x` would be looked up in each workspace's folder.
+    if let Some(bin) = &a.bin
+        && !Path::new(bin).is_absolute()
+        && Path::new(bin).components().count() != 1
+    {
+        return Err(bad_request(
+            "bin must be an absolute path or a name on PATH",
+        ));
+    }
+    if let Some(dir) = &a.config_dir {
+        if !Path::new(dir).is_absolute() {
+            return Err(bad_request("config_dir must be an absolute path"));
+        }
+        // Two accounts on one folder would be one login counted twice.
+        let taken = (app.store.accounts().map_err(internal)?.into_iter())
+            .find(|o| o.id != a.id && o.driver == a.driver && o.config_dir == a.config_dir);
+        if let Some(o) = taken {
+            return Err(RpcError::new(
+                ErrorCode::AlreadyExists,
+                format!("account {} already uses {dir}", o.name),
+            ));
+        }
+    }
+    Ok(a)
+}
+
+fn changed(app: &App) -> Result<(), RpcError> {
+    app.emit_to_all(Event::AccountsUpdated {
+        accounts: list(app)?,
+    });
+    Ok(())
+}
+
+/// Tells the clients when a Codex that was started has said its version or its models.
+pub(crate) fn tell_codex(app: &Arc<App>) {
+    let (mut versions, mut models) = (app.codex.versions(), app.codex.all_models());
+    let app_c = app.clone();
+    app.spawn(async move {
+        loop {
+            let change = tokio::select! {
+                v = versions.changed() => v,
+                m = models.changed() => m,
+            };
+            if change.is_err() {
+                return;
+            }
+            let _order = app_c.account_changes();
+            if let Err(e) = changed(&app_c) {
+                eprintln!("clerse-daemon: could not send the accounts: {}", e.message);
+            }
+        }
+    });
+}
+
+/// Gives the Codex found on this computer an account, unless one is there: its login, if the user
+/// has one, is the CLI's default. At the daemon's start.
+pub(crate) fn add_found_codex(app: &Arc<App>) {
+    if app.codex_bin.is_none() {
+        return;
+    }
+    let added = list(app).and_then(|all| {
+        if all.iter().any(|a| a.driver == Driver::Codex) {
+            return Ok(());
+        }
+        add(app, Driver::Codex, "Codex".into(), None, None).map(drop)
+    });
+    if let Err(e) = added {
+        eprintln!(
+            "clerse-daemon: could not add an account for Codex: {}",
+            e.message
+        );
+    }
+}
+
+/// `account.add`.
+pub(crate) fn add(
+    app: &Arc<App>,
+    driver: Driver,
+    name: String,
+    bin: Option<String>,
+    config_dir: Option<String>,
+) -> Result<Account, RpcError> {
+    let _order = app.account_changes();
+    let mut a = check(
+        app,
+        AccountRow {
+            id: 0,
+            driver,
+            name,
+            bin,
+            config_dir,
+        },
+    )?;
+    a.id = app.store.add_account(&a).map_err(internal)?;
+    changed(app)?;
+    Ok(full(app, a))
+}
+
+/// `account.update`: `None` leaves a field as it is, `""` clears it.
+pub(crate) fn update(
+    app: &Arc<App>,
+    id: AccountId,
+    name: Option<String>,
+    bin: Option<String>,
+    config_dir: Option<String>,
+) -> Result<Account, RpcError> {
+    let _order = app.account_changes();
+    let before = row(app, id)?;
+    let after = check(
+        app,
+        AccountRow {
+            id,
+            driver: before.driver,
+            name: name.unwrap_or_else(|| before.name.clone()),
+            bin: bin.or_else(|| before.bin.clone()),
+            config_dir: config_dir.or_else(|| before.config_dir.clone()),
+        },
+    )?;
+    if after != before {
+        app.store.save_account(&after).map_err(internal)?;
+        changed(app)?;
+    }
+    Ok(full(app, after))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::store::Store;
+    use crate::drivers::codex::command::Launch;
+    use crate::features::btw;
+    use clerse_protocol::{NodeContent, NodeStatus, Role};
+    use std::os::unix::fs::PermissionsExt;
+
+    fn app(dir: &Path) -> Arc<App> {
+        App::for_test(Store::open(&dir.join("accounts.db")).unwrap())
+    }
+
+    fn codex(app: &Arc<App>, bin: Option<String>) -> Account {
+        add(app, Driver::Codex, "Codex".into(), bin, None).unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_claude_model_setting_is_not_sent_to_codex() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(dir.path());
+        let opus = serde_json::json!("opus");
+        app.store.set_setting("global", "model", &opus).unwrap();
+        let codex = codex(&app, None).id;
+        assert_eq!(default_model(&app, 1).unwrap().as_deref(), Some("opus"));
+        assert_eq!(default_model(&app, codex).unwrap(), None);
+
+        // A side question takes the account of the chat it was asked from.
+        let p = app.store.add_project("/tmp/notes", "demo").unwrap();
+        for (account, model) in [(1, Some("opus")), (codex, None)] {
+            let (role, status) = (Role::User, NodeStatus::Done);
+            let content = NodeContent::default();
+            let node = (app.store)
+                .insert_node_as(Some(account), p.id, None, role, status, content)
+                .unwrap();
+            let fork = btw::resolve_fork(&app, &[node]).unwrap();
+            assert_eq!((fork.account, fork.model.as_deref()), (account, model));
+        }
+    }
+
+    #[tokio::test]
+    async fn clients_hear_the_version_of_a_codex_that_was_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("codex");
+        // Not an app-server: the version counts also when the start fails.
+        std::fs::write(&bin, "#!/bin/sh\necho codex-cli 0.181.0\n").unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let app = app(dir.path());
+        tell_codex(&app);
+        let account = codex(&app, Some(bin.to_string_lossy().into_owned()));
+        assert_eq!(account.cli_version, None, "not started yet");
+        assert!(account.capabilities.live_output && !account.capabilities.cost);
+
+        let mut events = app.events.subscribe();
+        let launch = Launch::new(&bin, dir.path());
+        assert!(app.codex.get(&launch, Default::default()).await.is_err());
+        let limit = std::time::Duration::from_secs(20);
+        let (_, event) = (tokio::time::timeout(limit, events.recv()).await)
+            .expect("an event")
+            .unwrap();
+        let Event::AccountsUpdated { accounts } = &*event else {
+            panic!("{event:?}");
+        };
+        let shown = accounts.last().unwrap().cli_version.as_deref();
+        assert_eq!(shown, Some("0.181.0, not tested with this Clerse"));
+    }
+}

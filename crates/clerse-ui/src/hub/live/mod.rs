@@ -13,11 +13,12 @@
 //! rows onto a sidebar collection moves them too ([`drag`], H4b); New picks a folder and adds a
 //! canvas in the viewed collection, or finds the one that folder has and opens it ([`added`],
 //! H8a);
-//! agent → "Claude Code" for every row; "N live" chip → hidden (0); settings sheet → Daemon
+//! a row's mark is its newest reply's agent, the others show on the cursor row (P10);
+//! "N live" chip → hidden (0); settings sheet → Daemon
 //! (status, counts, the real paths), Permissions (H7b: the timeout, what a timeout does, the
 //! model, and the always-allowed tools the daemon stores, removable with `d d` / `x` and `u`;
-//! misc-7's toggles and per-tool timeouts have no backend and are gone), Usage (H7c: Claude
-//! plan limits) and Cost (H7d: 30-day Claude spend);
+//! misc-7's toggles and per-tool timeouts have no backend and are gone), Usage (H7c: each
+//! account's plan limits) and Cost (H7d: 30-day Claude spend);
 //! `global/claude_bin` is never shown. Gone with the H1 port batch (menu.js has none of them):
 //! the command palette, Starred, Trash, the Suggested cards, the filter chips, the details card
 //! and its chat list, and the `m` collection field. Gone with H3: sorting by a column (menu.js
@@ -33,16 +34,20 @@
 //! for its undo window ([`Held`]) and said on the sheet's own line. Gone with it: misc-6's
 //! inbox screen and request pane, its kind chips and "Decided today".
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use clerse_protocol::{
-    AllowRule, Call, ClaudeUsage, Collection, CollectionId, CostReport, Decision, INBOX, ItemState,
-    Node, NodeId, NodeStatus, PermissionRequest, Project, ProjectId, Role,
+    Account, AccountId, AccountUsage, AllowRule, Call, Collection, CollectionId, CostReport,
+    Decision, Driver, FilePatch, INBOX, ItemState, Node, NodeId, NodeStatus, PermissionRequest,
+    Project, ProjectId, Role, ToolKind,
 };
 use serde_json::{Value, json};
 
-use crate::canvas::scene::Dot;
-use crate::derive::{str_of, target, threads, title_of};
+use crate::canvas::scene::{AskFile, Dot};
+use crate::derive::{
+    agent_name, ask_files, file_count, other_ask, plain_line, plain_text, str_of, target, threads,
+    title_of,
+};
 use crate::hub::model::*;
 use crate::state::questions;
 
@@ -63,6 +68,7 @@ pub use added::{
     Adding, OPEN_DELAY_MS, Opening, add_answered, added, begin_add, can_add, open_due, open_timer,
 };
 use ctx::*;
+pub use home::agents_of;
 use home::*;
 pub use keys::key;
 use keys::*;
@@ -77,7 +83,7 @@ pub use ui::*;
 use waiting::*;
 pub use waiting::{open_waiting, timed_out};
 
-/// Agent column and tag: the daemon has no provider field.
+/// The Cost page's agent tag: a `CostReport` does not say which account a cost is of.
 pub const AGENT: &str = "Claude Code";
 /// The daemon's default and clamp for `global/permission_timeout_secs` (`control/permissions.rs`).
 pub const TIMEOUT_DEFAULT: u64 = 60;
@@ -96,8 +102,6 @@ pub struct Live {
     /// The last `node.list` of each project (ADR 0004 "Known limits": other projects are a snapshot refreshed
     /// when the menu opens). A missing entry reads as a project with no nodes.
     pub nodes: HashMap<ProjectId, Vec<Node>>,
-    /// `settings.get project:<id> ui.fork_heads` per project (ADR 0004 D6).
-    pub fork_heads: HashMap<ProjectId, BTreeSet<NodeId>>,
     /// Pending requests across all projects.
     pub pending: Vec<PermissionRequest>,
     /// `global/permission_timeout_secs`; None = the daemon default.
@@ -125,8 +129,13 @@ pub struct Live {
     pub allow_rules: Vec<AllowRule>,
     /// `global/permission_on_timeout` ("continue" or "stop"); None = the daemon default.
     pub on_timeout: Option<String>,
-    /// `global/usage.claude`: latest Claude Code plan limits from `rate_limit_event`.
-    pub claude_usage: Option<ClaudeUsage>,
+    /// Every account, by id (`account.list`, kept current by `accounts_updated`).
+    pub accounts: Vec<Account>,
+    /// The limits of each account that has reported any, as its CLI last did.
+    pub usage: Vec<AccountUsage>,
+    /// Which agents each workspace's replies came from, the main one first ([`agents_of`]): as
+    /// fresh as its nodes were when the Hub opened. A missing or empty entry: no reply yet.
+    pub agents: HashMap<ProjectId, Vec<Driver>>,
     /// `usage.cost`: aggregated 30-day per-turn spend and recorded token counts.
     pub cost_report: Option<CostReport>,
 }

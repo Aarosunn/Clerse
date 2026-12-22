@@ -230,18 +230,20 @@ row_P9() { # a branch is docked or its own tile; the flag persists and undocks
   q_err branch.dock "{\"node_id\":$B_ROOT,\"docked\":true}" | jq -e '.code == "bad_request"' >/dev/null || { fail "docking a root chat was not refused"; return 1; }
   row_msg="branch $br docked, still docked after a daemon restart, undocked; a root refused; socket contract"
 }
-row_P10() { # an attempt is promoted to its own branch
+row_P10() { # a retry replaces the turn; turn.restore brings the old one back, then the new one
   b_pw || return 1
-  local r a2
-  r=$(q turn.resend "{\"node_id\":$B_USER}")
-  a2=$(jq -r .user_node.id <<<"$r")
+  local a2 replaced=".content.replaced // false"
+  a2=$(q turn.resend "{\"node_id\":$B_USER}" | jq -r .user_node.id)
   b_settle_turns >/dev/null || { fail "the retry did not settle"; return 1; }
   nj ".[] | select(.id == $a2) | .content.resend_of" | grep -qx "$B_USER" || { fail "the retry is no attempt of the message"; return 1; }
-  q branch.promote "{\"node_id\":$a2}" >/dev/null
-  b_eq "the promoted attempt has no resend_of" "$(nj ".[] | select(.id == $a2) | (.content.resend_of // null)")" null || return 1
-  nj ".[] | select(.id == $B_USER)" | jq -e '.content.resend_of == null' >/dev/null || { fail "the other attempt changed"; return 1; }
-  [ "$(nj "[.[] | select(.parent_id == $B_REPLY)] | length")" = 0 ] || true
-  row_msg="retry $a2 made, promoted: resend_of cleared, the original stays; socket contract"
+  b_eq "the first attempt is replaced" "$(nj ".[] | select(.id == $B_USER) | ($replaced)")" true || return 1
+  q turn.restore "{\"node_id\":$B_USER}" >/dev/null
+  b_eq "undo: the first attempt stands" "$(nj ".[] | select(.id == $B_USER) | ($replaced)")" false || return 1
+  b_eq "undo: the retry is replaced" "$(nj ".[] | select(.id == $a2) | ($replaced)")" true || return 1
+  q turn.restore "{\"node_id\":$a2}" >/dev/null
+  b_eq "redo: the retry stands" "$(nj ".[] | select(.id == $a2) | ($replaced)")" false || return 1
+  q turn.restore "{\"node_id\":$B_USER}" >/dev/null
+  row_msg="retry $a2 replaced message $B_USER, undone, redone and undone again; socket contract"
 }
 row_P11() { # editing as a new version with empty text keeps the current one and adds an attempt at the same parent
   b_pw || return 1
@@ -307,9 +309,9 @@ row_P15() { # /clear: branches detach as their own chats; Views stay; title rese
   br=$(b_branch) || { fail "no branch"; return 1; }
   n=$(q view.create '{"project_id":1,"node_id":'$B_REPLY',"item":{"kind":"note","title":"stays","text":"s"}}' | jq .id)
   q chat.clear "{\"node_id\":$B_ROOT}" | jq -e '.session_epoch >= 1' >/dev/null || { fail "chat.clear gave no new epoch"; return 1; }
-  nj ".[] | select(.id == $br) | .parent_id == null and .content.detached_from_clear == true" | grep -qx true || { fail "branch $br did not detach: $(nj ".[] | select(.id == $br) | {parent_id, d: .content.detached_from_clear}")"; return 1; }
+  nj ".[] | select(.id == $br) | .parent_id == null and .content.detached_from == $B_ROOT" | grep -qx true || { fail "branch $br did not detach: $(nj ".[] | select(.id == $br) | {parent_id, d: .content.detached_from}")"; return 1; }
   q view.list '{"project_id":1}' | jq -e "any(.[]; .id == $n)" >/dev/null || { fail "a View went with /clear"; return 1; }
-  row_msg="chat.clear: epoch up, branch $br is a root with detached_from_clear, the View stays; socket contract"
+  row_msg="chat.clear: epoch up, branch $br is a root with detached_from = $B_ROOT, the View stays; socket contract"
 }
 row_P17() { # btw: list, delete with restore, branch
   b_pw || return 1
@@ -497,7 +499,7 @@ b_launch_splash() {
 #!/usr/bin/env bash
 cd "$live_work/project"
 printf '%s\n' "\$\$" >"$live_work/ui.pid"
-export CLERSE_SOCKET="$CLERSE_SOCKET" CLERSE_DATA_DIR="$CLERSE_DATA_DIR" CLERSE_TRANSCRIPTS_DIR="$CLERSE_TRANSCRIPTS_DIR" CLERSE_TASKS_DIR="$CLERSE_TASKS_DIR" CLERSE_CLAUDE_BIN="$CLERSE_CLAUDE_BIN"
+export CLERSE_SOCKET="$CLERSE_SOCKET" CLERSE_DATA_DIR="$CLERSE_DATA_DIR" CLERSE_TRANSCRIPTS_DIR="$CLERSE_TRANSCRIPTS_DIR" CLERSE_TASKS_DIR="$CLERSE_TASKS_DIR" CLERSE_CLAUDE_BIN="$CLERSE_CLAUDE_BIN" CLERSE_CODEX_BIN=none
 exec "$live_bin/clerse"
 EOS
   swaymsg -q exec "bash $live_work/launch-splash.sh >>$live_work/ui.log 2>&1"

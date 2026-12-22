@@ -1,11 +1,8 @@
-//! C0: the retry / edit attempts pill `‹ n/N ›` (artifact `.batt`, index.html 1307-1314, drawn by
-//! `attDraw` 2419). It sits under your message, right-aligned, left of where retry / edit / copy
-//! show on hover (the CSS's `margin: -30px 86px -14px 0`). An attempt that
-//! ran tools carries a "ran tools" chip: flipping shows another answer, it never undoes what
-//! those tools did. Arrows are disabled at the ends. Used by C18.
+//! C0: the counter `‹ n/N ›` beside a message of yours that has docked branches (artifact `.batt`,
+//! `forkDraw`): the chat's own line is 1, the branches made at the message follow. Arrows are
+//! disabled at the ends; the number drags a branch out into a window of its own.
 
 use super::*;
-use crate::icons::{Icon, icon};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     App, ClickEvent, ElementId, InteractiveElement, ParentElement, Point, SharedString,
@@ -13,45 +10,48 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// The chip's tooltip, the artifact's `title`.
-pub const RAN_TOOLS_TIP: &str = "This attempt ran tools. Switching to another attempt shows its answer; it does not undo what these tools did.";
-
-/// The branch icon's tooltip (`.ba-br`).
-pub const OPEN_BRANCH_TIP: &str = "A branch, folded onto this message. Click (or drag the counter out) to open it as its own chat tile";
-
 /// Which arrow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AttemptsHit {
     Prev,
     Next,
-    /// The branch icon of a docked branch: open it as its own chat tile again.
-    Open,
 }
 
-impl AttemptsHit {
-    /// The arrow's tooltip, the artifact's `title`.
-    pub fn tip(self) -> &'static str {
-        match self {
-            AttemptsHit::Prev => "Previous attempt",
-            AttemptsHit::Next => "Next attempt",
-            AttemptsHit::Open => OPEN_BRANCH_TIP,
-        }
-    }
-}
-
-/// The attempts of one message: which is shown (0-based) of how many, and whether the shown one
-/// ran tools.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The versions of one message, the chat's own line first, then its docked branches: which is shown
+/// (0-based) of how many.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attempts {
     pub index: usize,
     pub count: usize,
-    pub ran_tools: bool,
-    /// The shown version is a docked branch: a green branch icon opens it as a tile again.
-    pub branch: bool,
+    /// The names of the docked branches, in order.
+    pub names: Vec<SharedString>,
 }
 
 impl Attempts {
-    /// A message with one attempt shows no pill.
+    /// Version `i` in words (`forkDraw`'s `name`).
+    fn name(&self, i: usize) -> String {
+        match i.checked_sub(1).and_then(|k| self.names.get(k)) {
+            Some(n) => format!("the branch \u{201c}{n}\u{201d}"),
+            None => "the chat's own line".into(),
+        }
+    }
+
+    /// The tooltip of `hit`, the artifact's `title`; empty for an arrow at its end.
+    pub fn tip(&self, hit: AttemptsHit) -> String {
+        (self.step(hit)).map_or_else(String::new, |i| format!("Show {}", self.name(i)))
+    }
+
+    /// The number's tooltip: what is shown, and what dragging it opens.
+    pub fn count_tip(&self) -> String {
+        let out = match self.index {
+            0 => self.name(1),
+            _ => "it".into(),
+        };
+        let shown = self.name(self.index);
+        format!("Shown: {shown}. Drag this out to open {out} in its own window")
+    }
+
+    /// A message with one version shows no counter.
     pub fn shown(&self) -> bool {
         self.count > 1
     }
@@ -69,12 +69,11 @@ impl Attempts {
         self.index + 1 < self.count
     }
 
-    /// The attempt an arrow goes to, or `None` when that arrow is disabled.
+    /// The version an arrow goes to, or `None` when that arrow is disabled.
     pub fn step(&self, hit: AttemptsHit) -> Option<usize> {
         match hit {
             AttemptsHit::Prev => self.can_prev().then(|| self.index - 1),
             AttemptsHit::Next => self.can_next().then_some(self.index + 1),
-            AttemptsHit::Open => None,
         }
     }
 
@@ -95,11 +94,11 @@ pub type AttemptsHandler = Rc<dyn Fn(AttemptsHit, &mut Window, &mut App)>;
 /// switcher may start.
 pub type CountGrab = Rc<dyn Fn(Point<gpui::Pixels>, &mut Window, &mut App)>;
 
-/// The pill: optional "ran tools" chip, `‹`, `n/N`, `›`. Right-align it in its row; the row is
+/// The counter: `‹`, `n/N`, `›`. Right-align it in its row; the row is
 /// `ATTEMPTS_H` tall. `id` makes its arrows' ids unique (one pill per message).
 pub fn attempts_pill(
     id: impl Into<SharedString>,
-    a: Attempts,
+    a: &Attempts,
     on_step: AttemptsHandler,
     on_grab: Option<CountGrab>,
 ) -> gpui::Div {
@@ -134,7 +133,7 @@ pub fn attempts_pill(
             .when(enabled, |d| {
                 d.cursor_pointer()
                     .hover(|st| st.bg(color(ATTEMPTS_HOVER)))
-                    .tooltip(text_tip(hit.tip()))
+                    .tooltip(text_tip(a.tip(hit)))
                     // Keeps its press: the chat or canvas under it would select or pan on it.
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |_: &ClickEvent, w, cx| {
@@ -143,53 +142,10 @@ pub fn attempts_pill(
                     })
             })
     };
-    let tools = a.ran_tools.then(|| {
-        div()
-            .id(ElementId::Name(format!("{id}-tools").into()))
-            .flex()
-            .items_center()
-            .mr(u(2.))
-            .px(u(5.))
-            .py(u(4.))
-            .rounded_full()
-            .bg(color(ATTEMPTS_TOOLS_BG))
-            .child(icon(Icon::Wrench, u(11.), color(ATTEMPTS_TOOLS_TEXT)))
-            .tooltip(text_tip(RAN_TOOLS_TIP))
-    });
-    let branch = a.branch.then(|| {
-        let on_step = on_step.clone();
-        let el_id = format!("{id}-open");
-        let sel = el_id.clone();
-        div()
-            .id(ElementId::Name(el_id.into()))
-            .debug_selector(move || sel.clone())
-            .size(u(ATTEMPTS_ARROW))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(u(6.))
-            .cursor_pointer()
-            .hover(|st| st.bg(color(ATTEMPTS_HOVER)))
-            .tooltip(text_tip(OPEN_BRANCH_TIP))
-            .child(icon(
-                Icon::GitBranch,
-                u(ATTEMPTS_BRANCH_ICON),
-                color(ATTEMPTS_BRANCH),
-            ))
-            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(move |_: &ClickEvent, w, cx| {
-                cx.stop_propagation();
-                on_step(AttemptsHit::Open, w, cx)
-            })
-    });
     let count_id = format!("{id}-count");
     let count_sel = count_id.clone();
-    // UX page `.batt .ba-n`: padded 3 px, its title says what the version is and that it drags.
-    let count_tip = if a.branch {
-        "A folded branch. Drag this out to open the version as its own chat tile"
-    } else {
-        "An attempt (retry or edit). Drag this out to open the version as its own chat tile"
-    };
+    // UX page `.batt .ba-n`: padded 3 px, its title says what the version is and if it drags.
+    let count_tip = a.count_tip();
     let count = mono(11.5, ATTEMPTS_TEXT)
         .id(ElementId::Name(count_id.into()))
         .debug_selector(move || count_sel.clone())
@@ -213,47 +169,9 @@ pub fn attempts_pill(
         .flex()
         .items_center()
         .gap(u(GAP))
-        .children(tools)
-        .children(branch)
         .child(arrow(AttemptsHit::Prev, "\u{2039}", a.can_prev()))
         .child(count)
         .child(arrow(AttemptsHit::Next, "\u{203a}", a.can_next()))
-}
-
-/// Disabled `‹ N/N ›` pill shown while the branch button's new-version box is open (artifact
-/// `editBubble(b, true)`).
-pub fn pending_attempts_pill(id: impl Into<SharedString>, next_n: usize) -> gpui::Div {
-    let id: SharedString = id.into();
-    let label = format!("{next_n}/{next_n}");
-    let cw = (label.chars().count() as f32 * 0.6 * 11.5).max(ATTEMPTS_COUNT_W);
-    let arrow = |stem: &'static str, glyph: &'static str| {
-        let el_id = format!("{id}-{stem}");
-        let sel = el_id.clone();
-        div()
-            .id(ElementId::Name(el_id.into()))
-            .debug_selector(move || sel.clone())
-            .size(u(ATTEMPTS_ARROW))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(u(6.))
-            .opacity(ATTEMPTS_DISABLED_OPACITY)
-            .child(text(15., ATTEMPTS_TEXT).line_height(u(15.)).child(glyph))
-    };
-    div()
-        .h(u(ATTEMPTS_H))
-        .flex()
-        .items_center()
-        .gap(u(GAP))
-        .child(arrow("prev", "\u{2039}"))
-        .child(
-            mono(11.5, ATTEMPTS_TEXT)
-                .min_w(u(cw))
-                .flex()
-                .justify_center()
-                .child(label),
-        )
-        .child(arrow("next", "\u{203a}"))
 }
 
 #[cfg(test)]
@@ -261,17 +179,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_arrows_name_their_step() {
-        assert_eq!(AttemptsHit::Prev.tip(), "Previous attempt");
-        assert_eq!(AttemptsHit::Next.tip(), "Next attempt");
+    fn the_tips_name_the_versions() {
+        let mut a = att(0, 3);
+        a.names = vec!["Table".into(), "Env".into()];
+        assert_eq!(a.tip(AttemptsHit::Prev), "");
+        assert_eq!(
+            a.tip(AttemptsHit::Next),
+            "Show the branch \u{201c}Table\u{201d}"
+        );
+        assert_eq!(
+            a.count_tip(),
+            "Shown: the chat's own line. Drag this out to open the branch \u{201c}Table\u{201d} in its own window"
+        );
+        a.index = 1;
+        assert_eq!(a.tip(AttemptsHit::Prev), "Show the chat's own line");
+        assert_eq!(
+            a.tip(AttemptsHit::Next),
+            "Show the branch \u{201c}Env\u{201d}"
+        );
+        assert_eq!(
+            a.count_tip(),
+            "Shown: the branch \u{201c}Table\u{201d}. Drag this out to open it in its own window"
+        );
     }
 
     fn att(index: usize, count: usize) -> Attempts {
         Attempts {
             index,
             count,
-            ran_tools: false,
-            branch: false,
+            names: vec![],
         }
     }
 
@@ -282,7 +218,7 @@ mod tests {
     }
 
     #[test]
-    fn one_attempt_shows_no_pill() {
+    fn one_version_shows_no_counter() {
         assert!(!att(0, 1).shown());
         assert!(att(0, 2).shown());
     }

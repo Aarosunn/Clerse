@@ -971,6 +971,60 @@ fn floating_scrollbar_sits_outside_window_edges_and_interacts(cx: &mut TestAppCo
     });
 }
 
+/// A pill stands where the list stands in the very frame that scrolls it, and while it is lit the
+/// chat is not rendered: only at the end of the hold, and then as long as the pill fades.
+#[gpui::test]
+fn a_lit_pill_is_in_step_and_draws_only_while_it_fades(cx: &mut TestAppContext) {
+    use clerse_theme::motion::{SCROLL_FADE_MS, SCROLLBAR_OUT};
+    use std::{thread::sleep, time::Duration};
+    let (wb, cx) = open(fixtures::load("perf-long-chat").unwrap(), cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    // Opening the chat lights the pill too. That light has to be over, however slow the machine:
+    // a frame it still wants would be counted below.
+    sleep(Duration::from_millis(SCROLL_FADE_MS) + SCROLLBAR_OUT.dur());
+    cx.next_frame();
+    cx.next_frame();
+    let views = |cx: &mut VisualTestContext| cx.update(|w, _| w.draw_counters().views);
+    let thumb = |cx: &mut VisualTestContext| cx.debug_bounds("cwsb-v-1-thumb").expect("a pill");
+    let before = thumb(cx);
+    // A few messages up: the list only knows its new offset once it is laid out.
+    wb.update(cx, |t, cx| {
+        t.windows[&1].update(cx, |w, cx| {
+            let Body::Thread { items, .. } = &w.win.body else {
+                panic!("a chat")
+            };
+            let up = items.len() - 20;
+            w.scroll_to_item(up);
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    let after = thumb(cx);
+    assert!(after.top() < before.top(), "{before:?} -> {after:?}");
+    let lit = views(cx);
+    for _ in 0..5 {
+        cx.next_frame();
+    }
+    assert_eq!(views(cx), lit, "nothing changes while it holds");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert_eq!(thumb(cx), after, "no second frame had to put it right");
+    // The pill goes by the wall clock, its timer by the test's.
+    let lit = views(cx);
+    let hold = Duration::from_millis(SCROLL_FADE_MS);
+    sleep(hold);
+    cx.executor().advance_clock(hold);
+    cx.run_until_parked();
+    assert!(views(cx) > lit, "the end of the hold starts the fade");
+    sleep(SCROLLBAR_OUT.dur());
+    cx.next_frame();
+    cx.next_frame();
+    let gone = views(cx);
+    cx.next_frame();
+    assert_eq!(views(cx), gone, "and then it rests");
+}
+
 /// C38: the pill beside a chat window: a scroll lights it, dragging its thumb scrolls the list
 /// with it, and a press on the lit track above the thumb pages up.
 #[gpui::test]

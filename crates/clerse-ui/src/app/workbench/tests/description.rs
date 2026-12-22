@@ -8,6 +8,7 @@ fn update(description: &str) -> Call {
     Call::ChatUpdate {
         node_id: 1,
         title: None,
+        tab_named: None,
         description: Some(description.into()),
         by: Author::Owner,
         collection: None,

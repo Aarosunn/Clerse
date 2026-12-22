@@ -166,8 +166,8 @@ pub enum Click {
     PageRow(usize),
     /// Click outside the sheet (or outside Waiting's keys sheet: that one closes).
     Dismiss,
-    /// Settings > Usage provider header: fold or open its card (menu.js `ufold`).
-    UsageFold,
+    /// An account's header on Settings > Usage: fold or open its card (menu.js `ufold`).
+    UsageFold(AccountId),
     /// Settings > Cost "Where it went" segmented control (menu.js `cby`).
     CostBy(CostBy),
     Ui(UiAction),
@@ -365,12 +365,13 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             }
             None
         }
-        Click::UsageFold => {
-            // menu.js 984: a click on the provider header puts the keys on the page and folds.
+        Click::UsageFold(id) => {
+            // menu.js 984: a click on an account's header puts the keys on it and folds.
+            let row = live.accounts.iter().position(|a| a.id == id)?;
             if st.layer == Layer::Settings && st.sheet.section == Section::Usage {
                 st.sheet.zone = SheetZone::Page;
-                st.row = 0;
-                st.sheet.usage_shut = !st.sheet.usage_shut;
+                st.row = row;
+                st.sheet.fold_usage(id);
             }
             None
         }

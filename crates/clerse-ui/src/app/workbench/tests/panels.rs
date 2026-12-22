@@ -13,6 +13,7 @@ fn ran(wb: &Entity<Workbench>, cx: &mut VisualTestContext, tools: &[(&str, serde
                 node_id: 2,
                 id: id.clone(),
                 name: (*name).into(),
+                kind: crate::fixtures::kind_of(name),
                 input: input.clone(),
                 started_at: None,
                 text_offset: None,
@@ -22,7 +23,7 @@ fn ran(wb: &Entity<Workbench>, cx: &mut VisualTestContext, tools: &[(&str, serde
             wb,
             cx,
             Incoming::msg(ServerMsg::event(Event::ToolResult {
-                patch: vec![],
+                files: vec![],
                 node_id: 2,
                 tool_use_id: id,
                 content: "ok".into(),
@@ -99,6 +100,36 @@ fn a_group_of_edits_lists_its_files_and_a_row_opens_its_diff(cx: &mut TestAppCon
     let x = cx.debug_bounds("tools-close").expect("the x");
     click(cx, point(x.center().x, x.bottom() - px(1.)));
     assert!(wb.read_with(cx, |t, _| t.tools.panel.is_none()), "closed");
+}
+
+/// A refused edit is in no count and no diff: its file's row opens the edits that applied.
+#[gpui::test]
+fn a_denied_edit_is_left_out_of_its_files_row(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    ran(&wb, cx, &edits());
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let n = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
+        n.content.tools[0].is_error = true;
+        n.content.tools[0].permission = Some(clerse_protocol::ToolPermission {
+            outcome: clerse_protocol::PermissionOutcome::Denied,
+            requested_at: 0,
+            resolved_at: None,
+            message: None,
+        });
+        l.dirty = true;
+    });
+    sent(&wb, cx);
+    let line = group_line(&wb, cx);
+    click_on(cx, line);
+    let rows = wb.read_with(cx, |t, _| t.tools.panel.as_ref().unwrap().rows.clone());
+    let a = &rows[0];
+    assert_eq!(
+        (rows.len(), a.counts, &a.uses[..]),
+        (2, Some((1, 1)), &[2][..])
+    );
+    click_on(cx, "tools-row-0");
+    assert_eq!(opened(&sent(&wb, cx)), [Some("t2")]);
 }
 
 /// Edits of one file have nothing to choose from: the line opens the diff at once.

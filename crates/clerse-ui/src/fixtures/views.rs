@@ -42,6 +42,7 @@ pub fn views_window(look: Look) -> Scene {
             text: text.into(),
             ..Default::default()
         },
+        account_id: 1,
         claude_session_id: None,
         x: 0.,
         y: 0.,
@@ -162,6 +163,7 @@ pub fn views_window(look: Look) -> Scene {
                     data: None,
                 },
                 place,
+                call: None,
                 created_at: 0,
                 updated_at: 0,
             },

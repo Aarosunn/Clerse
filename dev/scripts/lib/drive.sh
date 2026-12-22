@@ -5,8 +5,10 @@
 # marker file in the scratch dir says when they have finished. The pointer is a coprocess of the
 # script (python3 3.10+, given sway's WAYLAND_DISPLAY) that answers each command; it needs jq too.
 # Every helper returns non-zero with a message on stderr when it fails, with or without `set -e`.
+# To point at things by name, not by pixel (at, click_on, drag_to, wait_for ...): names.sh.
 
 drive_lib=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$drive_lib/names.sh"
 drive_dir=
 
 drive_init() { drive_dir=${1:?drive_init <scratch-dir>}; }

@@ -1,10 +1,11 @@
 //! Requests, responses and the envelope the daemon writes to a client.
 
+use crate::accounts::Driver;
 use crate::events::Event;
 use crate::records::{
-    AllowRuleId, AsideId, AttachmentId, AttachmentInput, Author, CanvasLayout, CollectionId,
-    Decision, ItemState, Node, NodeId, PermissionMode, ProjectId, TurnOptions, ViewId, ViewItem,
-    ViewPlace, ViewState,
+    AccountId, AllowRuleId, AsideId, AttachmentId, AttachmentInput, Author, CanvasLayout,
+    CollectionId, Decision, ItemState, Node, NodeId, PermissionMode, ProjectId, TurnOptions,
+    ViewId, ViewItem, ViewPlace, ViewState,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -81,14 +82,17 @@ pub enum Call {
     /// (`not_found`; `bad_request` when `node_id` is neither a root nor a branch head). `by` says
     /// who writes `title` / `description`: an `agent` write never replaces an `owner` one (it
     /// succeeds and changes nothing); an `owner` write replaces anything; `""` clears (a cleared
-    /// title falls back to the client's derived one). Only the owner may set `collection` (`""`
-    /// clears) or `state`, and both require the chat's root node. Emits `node_updated` when
-    /// something changed.
+    /// title falls back to the client's derived one). Only the owner may set `tab_named`,
+    /// `collection` (`""` clears) or `state`; the last two require the chat's root node. Emits
+    /// `node_updated` when something changed.
     #[serde(rename = "chat.update")]
     ChatUpdate {
         node_id: NodeId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
+        /// The tab shows the title (`content.tab_named`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tab_named: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         description: Option<String>,
         by: Author,
@@ -129,38 +133,45 @@ pub enum Call {
     #[serde(rename = "node.list")]
     NodeList { project_id: ProjectId },
     /// → `null`. Deletes the branch that starts at `node_id` (soft: it and everything under it
-    /// leave `node.list`; `node.restore` undoes). Emits `node_deleted`. `bad_request` for a root
-    /// (archive a chat with `chat.update`) or while a turn runs in it; `not_found` if unknown or hidden.
+    /// leave `node.list`; `node.restore` undoes). Turns running in it are stopped first, as by
+    /// `turn.cancel`; the answer comes when it is gone. Emits `view_updated` for the cards made in
+    /// it (`View::call`), then `node_deleted`. `bad_request` for a chat (archive it with
+    /// `chat.update`), `not_found` if unknown or hidden, `busy` if a turn does not stop.
     #[serde(rename = "node.delete")]
     NodeDelete { node_id: NodeId },
     /// → `Node[]`: what came back, in preorder (`[]` when `node_id` was not deleted). Emits
     /// `node_created` for each. `not_found` if unknown.
     #[serde(rename = "node.restore")]
     NodeRestore { node_id: NodeId },
-    /// → `Node`: a new empty draft user node under `parent_id` (or a new root).
+    /// → `Node`: a new empty draft user node, the head of a branch window: under the reply
+    /// `parent_id`, or beside the sent user message `message_id` (same context as it had; for a
+    /// chat's first message that is none, so the branch is a root node, but no chat:
+    /// [`Node::is_branch`](crate::Node::is_branch)). With neither, a new chat. Its
+    /// `content.branch_of` names the message it stands beside. The options are kept on the draft
+    /// (`account_id`, `content.model`, `content.effort`) for the client to send its first message
+    /// with; without `account_id` it is on the account of the message or reply. Errors:
+    /// `not_found` (an account too), `bad_request` for both ids, a `message_id` that is not a sent
+    /// user message, or a bad option.
     #[serde(rename = "branch.create")]
     BranchCreate {
         project_id: ProjectId,
         #[serde(default)]
         parent_id: Option<NodeId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message_id: Option<NodeId>,
+        #[serde(flatten)]
+        options: TurnOptions,
     },
     /// → the branch head `Node`. Docks (`true`) or undocks (`false`) the branch window `node_id`
     /// belongs to onto its parent message's version switcher. Persisted on the branch head's
-    /// `content.docked`; emits `node_updated` when changed. `bad_request` for a root chat or a
-    /// `resend_of` attempt; `not_found` for an unknown or deleted node.
+    /// `content.docked`; emits `node_updated` when changed. `bad_request` for a root chat;
+    /// `not_found` for an unknown or deleted node.
     #[serde(rename = "branch.dock")]
     BranchDock { node_id: NodeId, docked: bool },
-    /// → the promoted `Node`. Promotes a retried/edited attempt (`resend_of` group with 2+
-    /// attempts) into its own branch without copying its turns: clears `resend_of` (or swaps a
-    /// sibling into place if promoting the original), marks it as a branch window head, and
-    /// re-points any remaining sibling attempts. Emits `node_updated` for every changed node.
-    /// `bad_request` for a non-user node, draft, or sole attempt; `busy` while a turn streams in
-    /// it; `not_found` for an unknown or deleted node.
-    #[serde(rename = "branch.promote")]
-    BranchPromote { node_id: NodeId },
     /// → [`TurnStarted`]. Fills `node_id` if it is a draft, else adds a user child to it.
-    /// Progress arrives as events on `events.subscribe`. One turn per chat (root), at most
-    /// `global/max_concurrent_turns` (default 2) across chats; otherwise `busy` (ADR 0008).
+    /// Progress arrives as events on `events.subscribe`. One turn per window (a chat, or a branch
+    /// of it), at most `global/max_concurrent_turns` (default 2) in all; otherwise `busy`
+    /// (ADR 0008).
     #[serde(rename = "turn.send")]
     /// `model` / `effort` (all optional, see [`TurnOptions`]) ride beside `prompt`.
     TurnSend {
@@ -203,9 +214,8 @@ pub enum Call {
     CanvasGet { project_id: ProjectId },
     /// → `null`. Replaces the project's canvas layout. `not_found` for an unknown project;
     /// `bad_request` for a non-finite number, a zoom <= 0, a negative window size, an `unknown`
-    /// kind, more than 4096 windows or sections, duplicate section roots, non-positive section
-    /// size, duplicate tiles, shares outside (0, 1), more than 256 tiles, or an invalid
-    /// `views_name`.
+    /// kind, more than 4096 windows or sections, duplicate section roots, or a section that is
+    /// not well formed (ADR 0028; every check: PROTOCOL.md).
     #[serde(rename = "canvas.set")]
     CanvasSet {
         project_id: ProjectId,
@@ -258,17 +268,27 @@ pub enum Call {
     /// → [`Attachment`](crate::Attachment). `not_found` for an unknown id.
     #[serde(rename = "attachment.get")]
     AttachmentGet { id: AttachmentId },
-    /// → [`TurnStarted`]. Asks the sent user message `node_id` again as a NEW SIBLING turn: a new
-    /// user node under the same parent (a new root if `node_id` is a root) with
-    /// `content.resend_of = node_id` and the text `prompt` (default: the original text, i.e. a
-    /// retry; given, i.e. edit-and-resend). The original turn is never changed (ADR 0005).
-    /// Errors: `not_found`, `bad_request` (assistant node, draft, empty prompt), `busy`.
+    /// → [`TurnStarted`]. Asks the sent user message `node_id` again in its own window: a retry, or
+    /// an edit with `prompt`. A new user node, a sibling with `content.resend_of`, stands in the
+    /// message's place; the old attempt and everything after it leave the window's line
+    /// (`node_updated` with `content.replaced`) but stay stored: `turn.restore` brings them back
+    /// (ADR 0024). Same account, model, effort and attachments as the message, and the window's
+    /// permission mode. Errors: `not_found`, `bad_request` (not a sent user message, empty prompt,
+    /// a message from before the window's last `/clear`, or one after a replaced message), `busy`.
     #[serde(rename = "turn.resend")]
     TurnResend {
         node_id: NodeId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt: Option<String>,
     },
+    /// → `Node`: attempt `node_id`, now standing in its message's place: undo of a retry or an edit
+    /// with the old attempt, redo with the new one (ADR 0024). A turn running in that window is
+    /// stopped first, as by `turn.cancel`; the answer comes when it is done. Runs nothing. Emits
+    /// `node_updated` for the attempt it replaces and for itself; no-op when it already stands.
+    /// Errors: `not_found`, `bad_request` (not a sent user message, or one from before the window's
+    /// last `/clear`), `busy` (the turn does not stop).
+    #[serde(rename = "turn.restore")]
+    TurnRestore { node_id: NodeId },
     /// → [`ContextUsage`](crate::ContextUsage) snapshot taken when assistant node `node_id`'s turn ended, or `null` when
     /// it has none (turn failed or cancelled, the CLI did not answer, node older than the feature,
     /// or not an assistant node). `not_found` for an unknown node.
@@ -278,10 +298,11 @@ pub enum Call {
     /// ancestor-or-self that has one; `[]` when none). `not_found` for an unknown node.
     #[serde(rename = "plan.get")]
     PlanGet { node_id: NodeId },
-    /// → `null`. Stops the running turn of the chat `node_id` belongs to (kills the `claude`
-    /// process group); its assistant node ends as Error "cancelled". Without `node_id`: every
-    /// running turn (the old meaning, for clients that predate several chats). A chat with no
-    /// running turn is a no-op; `not_found` for an unknown node.
+    /// → `null`. Stops the running turn of the window `node_id` belongs to (kills the `claude`
+    /// process group); its assistant node ends as Error "cancelled". The chat's other windows (its
+    /// branches, or the chat of a branch) run on. Without `node_id`: every running turn (the old
+    /// meaning, for clients that predate several chats). A window with no running turn is a no-op;
+    /// `not_found` for an unknown node.
     #[serde(rename = "turn.cancel")]
     TurnCancel {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -331,6 +352,39 @@ pub enum Call {
         key: String,
         value: Value,
     },
+    /// → `Account[]`: every account by id; [`FIRST_ACCOUNT`](crate::FIRST_ACCOUNT) is always there.
+    #[serde(rename = "account.list")]
+    AccountList {},
+    /// → [`Account`](crate::Account): one more login of a CLI. `config_dir` (absolute) is the
+    /// CLI's own settings folder for it: the user signs in there with the CLI itself. `bin`: a
+    /// path or a name on `PATH`. `bad_request`: an unknown driver, an empty or too long name, a
+    /// relative folder; `already_exists`: another account of that driver has the folder.
+    #[serde(rename = "account.add")]
+    AccountAdd {
+        driver: Driver,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bin: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        config_dir: Option<String>,
+    },
+    /// → [`Account`](crate::Account). Sets what is given; `""` clears `bin` or `config_dir` (the
+    /// default again). A running turn is not touched; the next one starts a new process. Errors
+    /// as `account.add`, and `not_found`.
+    #[serde(rename = "account.update")]
+    AccountUpdate {
+        account_id: AccountId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bin: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        config_dir: Option<String>,
+    },
+    /// → `AccountUsage[]`: the last limits each account's CLI reported, by account id. An account
+    /// that reported none is not in it.
+    #[serde(rename = "usage.limits")]
+    UsageLimits {},
     /// → [`CostReport`](crate::CostReport): aggregated per-turn `cost_usd` and recorded tokens
     /// over the last `days` (1–365, default 30) local calendar days using `tz_offset_min`
     /// (-840..=840, default 0 UTC). Archived canvases are included.
@@ -346,10 +400,21 @@ pub enum Call {
     /// has run for that chat. `not_found` for an unknown node.
     #[serde(rename = "chat.commands")]
     ChatCommands { node_id: NodeId },
-    /// → `Subagent[]`: subagents spawned in `node_id`'s chat during this daemon's lifetime,
-    /// oldest first. Empty when none have run. `not_found` for an unknown node.
-    #[serde(rename = "subagent.list")]
-    SubagentList { node_id: NodeId },
+    /// → [`DaemonVersion`](crate::DaemonVersion). A client asks it first: a daemon older than the
+    /// call answers `bad_request` (unknown method), which says the same as another `protocol`.
+    #[serde(rename = "daemon.version")]
+    DaemonVersion {},
+    /// → `null`, then the daemon stops as on SIGTERM and its socket goes. `busy` while a turn or a
+    /// side question runs, unless `force`: then they end as when it is killed.
+    #[serde(rename = "daemon.stop")]
+    DaemonStop {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        force: bool,
+    },
+    /// → `Agent[]`: every agent started in `node_id`'s chat, oldest first. `not_found` for an
+    /// unknown node.
+    #[serde(rename = "agent.list")]
+    AgentList { node_id: NodeId },
     /// → [`ChatDescribed`]. Runs a one-shot no-tools aside turn over `node_id`'s chat session to
     /// write a one-sentence description (at most 200 characters), stores it on the chat's root
     /// node with `described_by = agent` and emits `node_updated` when changed (ADR 0014).
@@ -363,9 +428,9 @@ pub enum Call {
     #[serde(rename = "chat.describe")]
     ChatDescribe { node_id: NodeId },
     /// → [`ChatMode`]. Sets the permission mode for the chat or branch window `node_id` belongs
-    /// to (ADR 0013). This is the ONLY way `auto` or `bypass` can reach the CLI; every new chat,
-    /// branch, fork, retry, edit, and btw-branch starts in `ask`. Changing the mode evicts any
-    /// idle live process for that window so the next turn spawns with the new mode. Emits
+    /// to (ADR 0023). A new chat is in `auto`; a new branch keeps the mode of the chat window it
+    /// is made from. No setting or turn option sets a mode. Changing it evicts any idle live
+    /// process for that window so the next turn spawns with the new mode. Emits
     /// `chat_mode_updated` when changed. `not_found` for an unknown or hidden node.
     #[serde(rename = "chat.set_mode")]
     ChatSetMode {
@@ -373,15 +438,15 @@ pub enum Call {
         mode: PermissionMode,
     },
     /// → [`ChatMode`]. Returns the permission mode currently stored for the chat or branch window
-    /// `node_id` belongs to (`ask` when never explicitly set). `not_found` for an unknown or
+    /// `node_id` belongs to (`auto` when never set). `not_found` for an unknown or
     /// hidden node.
     #[serde(rename = "chat.get_mode")]
     ChatGetMode { node_id: NodeId },
     /// → [`ChatCleared`]. Clears the chat or branch window `node_id` belongs to (ADR 0015):
     /// evicts any idle live process for that window, increments its `session_epoch`, records
     /// replaced sessions for 7-day retention cleanup, detaches visible branches hanging off the
-    /// cleared epoch as standalone roots (`detached_from_clear = true`), resets the head's title
-    /// and description, and makes the window's next turn start a fresh CLI session without
+    /// cleared epoch as standalone roots (`detached_from` = this window's head; a docked one is
+    /// `off_canvas` from then on), resets the head's title and description, and makes the window's next turn start a fresh CLI session without
     /// `--resume`. Older messages stay in the DAG above the clear boundary and are never
     /// re-injected as context. Refused with `busy` while a turn runs in that window. Idempotent
     /// no-op (no event) when the current epoch has no messages yet. `not_found` for an unknown or
@@ -433,6 +498,7 @@ pub struct ChatDescribed {
 pub struct ChatMode {
     /// The window head node that owns this mode (the chat root, or the branch's head node).
     pub node_id: NodeId,
+    #[serde(deserialize_with = "crate::records::mode_or_auto")]
     pub mode: PermissionMode,
 }
 
@@ -493,7 +559,7 @@ pub enum ErrorCode {
     Internal,
     /// The Inbox stays first: it cannot be deleted or moved, and nothing moves before it.
     InboxLocked,
-    /// Another collection already has exactly that name.
+    /// Another collection already has that name, or another account that folder.
     AlreadyExists,
     /// A code this build does not know (a newer daemon): a failure; show `message`.
     #[serde(other)]
@@ -602,9 +668,7 @@ mod tests {
     #[test]
     fn chat_mode_rpc_and_event_round_trip() {
         for (wire, mode) in [
-            ("ask", PermissionMode::Ask),
             ("auto", PermissionMode::Auto),
-            ("plan", PermissionMode::Plan),
             ("bypass", PermissionMode::Bypass),
         ] {
             let req: Request = serde_json::from_value(json!({
@@ -642,7 +706,19 @@ mod tests {
         assert_eq!(v, json!({"node_id": 42, "mode": "bypass"}));
         assert_eq!(serde_json::from_value::<ChatMode>(v).unwrap(), resp);
 
-        for bad in ["bypassPermissions", "acceptEdits", "dontAsk", "manual"] {
+        // Read from a newer daemon, an unknown mode is `auto`, never `bypass`; sent, it is refused.
+        for unknown in ["ask", "bypassPermissions"] {
+            let said = json!({"node_id": 42, "mode": unknown});
+            let read: ChatMode = serde_json::from_value(said).unwrap();
+            assert_eq!(read.mode, PermissionMode::Auto);
+            let said = json!({"event": "chat_mode_updated", "node_id": 42, "mode": unknown});
+            let mode = PermissionMode::Auto;
+            assert_eq!(
+                serde_json::from_value::<Event>(said).unwrap(),
+                Event::ChatModeUpdated { node_id: 42, mode }
+            );
+        }
+        for bad in ["ask", "plan", "bypassPermissions", "acceptEdits", "dontAsk"] {
             let err: Result<Request, _> = serde_json::from_value(json!({
                 "id": 12,
                 "method": "chat.set_mode",
@@ -691,19 +767,20 @@ mod tests {
         let old: crate::NodeContent = serde_json::from_str(r#"{"text":"hi"}"#).unwrap();
         assert_eq!(old.session_epoch, 0);
         assert_eq!(old.window_session_epoch, None);
-        assert!(!old.detached_from_clear);
+        assert_eq!(old.detached_from, None);
+        assert!(ev_empty.get("detached_from").is_none());
 
         let cleared = crate::NodeContent {
             text: "hi".into(),
             session_epoch: 1,
             window_session_epoch: Some(2),
-            detached_from_clear: true,
+            detached_from: Some(7),
             ..Default::default()
         };
         let cv = serde_json::to_value(&cleared).unwrap();
         assert_eq!(cv["session_epoch"], 1);
         assert_eq!(cv["window_session_epoch"], 2);
-        assert_eq!(cv["detached_from_clear"], true);
+        assert_eq!(cv["detached_from"], 7);
         assert_eq!(
             serde_json::from_value::<crate::NodeContent>(cv).unwrap(),
             cleared
@@ -796,14 +873,35 @@ mod tests {
     }
 
     #[test]
-    fn branch_promote_round_trip() {
+    fn turn_restore_and_a_branch_beside_a_message_round_trip() {
         let req: Request = serde_json::from_value(json!({
             "id": 33,
-            "method": "branch.promote",
+            "method": "turn.restore",
             "params": {"node_id": 15}
         }))
         .unwrap();
-        assert_eq!(req.call, Call::BranchPromote { node_id: 15 });
+        assert_eq!(req.call, Call::TurnRestore { node_id: 15 });
+        assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
+        let req: Request = serde_json::from_value(json!({
+            "id": 34,
+            "method": "branch.create",
+            "params": {"project_id": 1, "message_id": 15, "account_id": 2, "model": "opus",
+                "effort": "high"}
+        }))
+        .unwrap();
+        assert_eq!(
+            req.call,
+            Call::BranchCreate {
+                project_id: 1,
+                parent_id: None,
+                message_id: Some(15),
+                options: crate::TurnOptions {
+                    account_id: Some(2),
+                    model: Some("opus".into()),
+                    effort: Some("high".into()),
+                },
+            }
+        );
         assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
     }
 }

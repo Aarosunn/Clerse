@@ -1,9 +1,10 @@
 //! The bounded queue from the reader of a connection to one chat.
 //!
 //! A chat that reads too slowly holds the reader back for a limited time in all, then loses its
-//! place ([`End::TooSlow`]), so one stuck chat cannot freeze the others.
+//! place ([`End::TooSlow`]), so one stuck chat cannot freeze the others. Nor can many together:
+//! [`Patience`].
 
-use super::link::Exit;
+use super::link::{Exit, Link};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -18,6 +19,37 @@ pub enum End {
     TooSlow,
     /// The same conversation was opened again, and the newer owner gets its messages.
     Replaced,
+}
+
+/// How long full queues may still hold the reader back, over all threads: several stuck chats, one
+/// after the other, must not freeze the others either. At most two `Limits::stall` at once; a
+/// quarter of the time that passes is won back. So of any `t` it takes at most `2 * stall + t / 4`,
+/// which leaves room for a reply within `Limits::stop`.
+pub struct Patience {
+    left: Duration,
+    at: Instant,
+}
+
+impl Patience {
+    pub fn new(stall: Duration) -> Self {
+        Self {
+            left: stall * 2,
+            at: Instant::now(),
+        }
+    }
+
+    pub fn left(&mut self, stall: Duration, now: Instant) -> Duration {
+        let passed = now.saturating_duration_since(self.at);
+        self.left = (self.left + passed / 4).min(stall * 2);
+        self.at = now;
+        self.left
+    }
+
+    /// The reader was held back for `waited`, until `now`.
+    pub fn spend(&mut self, waited: Duration, now: Instant) {
+        self.left = self.left.saturating_sub(waited);
+        self.at = now;
+    }
 }
 
 /// The reader's side.
@@ -85,25 +117,39 @@ impl<M> Slot<M> {
         let _ = self.first.send(message);
     }
 
-    /// Queues `message`, waiting for at most `stall` in all since the chat last caught up.
+    /// Queues `message` from beside the reader, so it may wait: for `limit`, and then it is lost.
+    pub async fn queue(&self, message: M, limit: Duration) {
+        let _ = self.queue.send_timeout(message, limit).await;
+    }
+
+    /// Queues `message` from the reader, waiting for at most `Limits::stall` in all since the chat
+    /// last caught up, and for no more than the link's [`Patience`].
     /// `false`: nobody gets it, and the slot should be forgotten.
-    pub async fn deliver(&self, message: M, stall: Duration, agent: &str) -> bool {
+    pub async fn deliver(&self, message: M, link: &Link) -> bool {
+        let stall = link.limits.stall;
         if self.queue.capacity() * 2 >= self.queue.max_capacity() {
             self.stalled.store(0, Ordering::Relaxed); // it has caught up
         }
         let stalled = Duration::from_micros(self.stalled.load(Ordering::Relaxed));
-        let left = stall.saturating_sub(stalled);
         let since = Instant::now();
-        match self.queue.send_timeout(message, left).await {
+        let in_all = link.patience().left(stall, since);
+        let left = stall.saturating_sub(stalled).min(in_all);
+        let sent = self.queue.send_timeout(message, left).await;
+        let waited = since.elapsed();
+        link.patience().spend(waited, since + waited);
+        match sent {
             Ok(()) => {
-                let stalled = (stalled + since.elapsed()).as_micros();
+                let stalled = (stalled + waited).as_micros();
                 let stalled = u64::try_from(stalled).unwrap_or(u64::MAX);
                 self.stalled.store(stalled, Ordering::Relaxed);
                 true
             }
             Err(mpsc::error::SendTimeoutError::Closed(_)) => false,
             Err(mpsc::error::SendTimeoutError::Timeout(_)) => {
-                eprintln!("clerse-daemon: warn: {agent}: a chat reads its messages too slowly");
+                eprintln!(
+                    "clerse-daemon: warn: {}: a chat reads its messages too slowly",
+                    link.agent
+                );
                 self.end(End::TooSlow);
                 false
             }

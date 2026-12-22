@@ -4,8 +4,11 @@
 //! Promises to the caller:
 //! - every [`Event::ToolStart`] gets exactly one [`Event::ToolEnd`], before the turn's
 //!   [`Event::TurnEnd`];
+//! - a call's `input` has what its kind promises (PROTOCOL.md, "ToolKind"), from its title if the
+//!   agent does not say it otherwise;
 //! - an ask is only ever an event; nothing here answers one;
-//! - an ask that does not show all it would allow says so ([`Ask::can_allow`]);
+//! - an ask that does not show all it would allow says so ([`Ask::can_allow`]), and one whose tool
+//!   call changed after it was shown can no longer be allowed ([`Translator::can_allow`]);
 //! - what the agent does while no turn is running is one [`Event::SelfTurn`] and nothing more.
 
 use super::connection::{AskNumber, Message, Said};
@@ -15,14 +18,16 @@ use super::wire::{
     RpcError, SIGNED_OUT, Settings, Shown, StopReason, ToolChange, ToolContent, Update, YES,
 };
 use crate::drivers::claude::truncate;
-use crate::drivers::rpc::event::MAX_OUTPUT_BYTES;
+use crate::drivers::rpc::event::{AskedPatch, ChangeKind, MAX_OUTPUT_BYTES};
+use clerse_protocol::{FileChange, FilePatch};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 
 pub use crate::drivers::rpc::event::{
-    Ask, AskId, AskKind, ChangeKind, Event, Failure, FailureKind, FilePatch, InputOption,
-    InputQuestion, Status, Tokens, ToolEnd, ToolKind, ToolOutcome, ToolStart, TurnEnd,
+    Ask, AskKind, Event, Failure, FailureKind, InputOption, InputQuestion, Status, Tokens, ToolEnd,
+    ToolOutcome, ToolStart, TurnEnd,
 };
+pub use clerse_protocol::ToolKind;
 
 /// Ended tool calls whose late updates are known as such.
 const ENDED_KEPT: usize = 64;
@@ -38,15 +43,30 @@ pub struct Translator {
     /// The message being streamed, by its id if it has one.
     text: Option<Option<String>>,
     thought: Option<Option<String>>,
+    /// What the last piece belonged to, until something else comes.
+    writing: Option<Block>,
     /// There was a thought in this turn.
     thought_before: bool,
     /// The last message of the turn that a fork can start after.
     message_id: Option<String>,
-    /// Unanswered asks, with the tool call each is about.
-    asks: Vec<(AskNumber, Option<String>)>,
+    asks: Vec<WaitingAsk>,
     tokens: Option<Tokens>,
     mode: Option<String>,
     model: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Block {
+    Text,
+    Thought,
+}
+
+/// An unanswered ask.
+struct WaitingAsk {
+    number: AskNumber,
+    /// The tool call it is about.
+    tool_id: Option<String>,
+    can_allow: bool,
 }
 
 /// A tool call, put together from all that was said about it.
@@ -81,6 +101,7 @@ impl Translator {
             ended: VecDeque::new(),
             text: None,
             thought: None,
+            writing: None,
             thought_before: false,
             message_id: None,
             asks: Vec::new(),
@@ -112,6 +133,12 @@ impl Translator {
         }
     }
 
+    /// May this ask be allowed? `None`: it is not open. Can turn to `false` after the ask was shown.
+    pub(super) fn can_allow(&self, ask: AskNumber) -> Option<bool> {
+        let ask = self.asks.iter().find(|a| a.number == ask);
+        ask.map(|a| a.can_allow)
+    }
+
     fn wake(&mut self, out: &mut VecDeque<Event>) {
         if !std::mem::replace(&mut self.woke, true) {
             out.push_back(Event::SelfTurn);
@@ -133,7 +160,12 @@ impl Translator {
             // 0 comes when a session is opened, before anything was counted (recorded).
             Update::Usage { used: 0, .. } => {}
             Update::Usage { used, size } => out.push_back(Event::Context { used, max: size }),
-            Update::ToolUpdate(change) if !self.running && self.ended.contains(&change.id) => {}
+            // Whatever it changed was not shown.
+            Update::Unreadable => {
+                self.open.iter_mut().for_each(|tool| tool.unread = true);
+                self.asks.iter_mut().for_each(|ask| ask.can_allow = false);
+            }
+            Update::ToolChanged(change) if !self.running && self.ended.contains(&change.id) => {}
             _ if !self.running => self.wake(out),
             Update::Text(chunk) => self.text(chunk, out),
             Update::Thought(chunk) => self.thought(chunk, out),
@@ -142,8 +174,8 @@ impl Translator {
                 self.tool(change, out);
             }
             // An update to a call we never heard of is taken for its start.
-            Update::ToolUpdate(change) if self.ended.contains(&change.id) => {}
-            Update::ToolUpdate(change) => self.tool(change, out),
+            Update::ToolChanged(change) if self.ended.contains(&change.id) => {}
+            Update::ToolChanged(change) => self.tool(change, out),
             Update::Plan(steps) => out.push_back(Event::Plan(steps)),
         }
     }
@@ -162,12 +194,24 @@ impl Translator {
         }
     }
 
+    /// The piece of text or thinking before this is whole, or at least a good moment to save.
+    fn block_end(&mut self, out: &mut VecDeque<Event>) {
+        if self.writing.take().is_some() {
+            out.push_back(Event::BlockEnd);
+        }
+    }
+
     fn text(&mut self, chunk: Chunk, out: &mut VecDeque<Event>) {
         if chunk.text.is_empty() {
             return;
         }
         Self::interrupts(&mut self.thought);
-        if self.text.as_ref() != Some(&chunk.message_id) {
+        let new = self.text.as_ref() != Some(&chunk.message_id);
+        if new || self.writing != Some(Block::Text) {
+            self.block_end(out);
+            self.writing = Some(Block::Text);
+        }
+        if new {
             self.text = Some(chunk.message_id.clone());
             out.push_back(Event::TextStart);
         }
@@ -180,7 +224,12 @@ impl Translator {
             return;
         }
         Self::interrupts(&mut self.text);
-        if self.thought.as_ref() != Some(&chunk.message_id) {
+        let new = self.thought.as_ref() != Some(&chunk.message_id);
+        if new || self.writing != Some(Block::Thought) {
+            self.block_end(out);
+            self.writing = Some(Block::Thought);
+        }
+        if new {
             self.thought = Some(chunk.message_id.clone());
             if std::mem::replace(&mut self.thought_before, true) {
                 out.push_back(Event::Thinking("\n\n".into()));
@@ -191,7 +240,8 @@ impl Translator {
     }
 
     /// The open call `id`, made if it is new.
-    fn open_tool(&mut self, id: &str) -> usize {
+    fn open_tool(&mut self, id: &str, out: &mut VecDeque<Event>) -> usize {
+        self.block_end(out);
         Self::interrupts(&mut self.text);
         Self::interrupts(&mut self.thought);
         (self.open.iter().position(|t| t.id == id)).unwrap_or_else(|| {
@@ -205,10 +255,19 @@ impl Translator {
     }
 
     fn tool(&mut self, change: ToolChange, out: &mut VecDeque<Event>) {
-        let at = self.open_tool(&change.id);
+        let at = self.open_tool(&change.id, out);
         let status = change.status.unwrap_or(Status::Pending);
         let tool = &mut self.open[at];
+        let id = tool.id.clone();
+        let about = |ask: &WaitingAsk| ask.tool_id.as_ref() == Some(&id);
+        let asked = self.asks.iter().any(about);
+        let shown = asked.then(|| tool.asked_about());
         tool.apply(change);
+        // The user saw what it was before: that can no longer be allowed.
+        if asked && (tool.unread || shown != Some(tool.asked_about())) {
+            let asks = self.asks.iter_mut().filter(|ask| about(ask));
+            asks.for_each(|ask| ask.can_allow = false);
+        }
         // A pending call is often announced before the model has written its input. A row cannot
         // change later, so it waits until there is something to show.
         if status != Status::Pending || tool.has_input() {
@@ -244,7 +303,7 @@ impl Translator {
         let mut can_allow = request.can_allow();
         let (tool_id, what, details) = match request {
             AgentRequest::Permission(a) => {
-                let at = self.open_tool(&a.tool_call.id);
+                let at = self.open_tool(&a.tool_call.id, out);
                 let allow = a.allow_name().map(str::to_owned);
                 let PermissionAsk {
                     tool_call, meta, ..
@@ -256,6 +315,7 @@ impl Translator {
                 can_allow &= whole && !tool.unread;
                 let details = json!({
                     "title": tool.title,
+                    "text": tool.text,
                     "input": tool.input,
                     "paths": tool.paths,
                     "allow": allow,
@@ -273,9 +333,13 @@ impl Translator {
             // Has no session, so the connection has already refused it.
             AgentRequest::Unsupported { .. } => return,
         };
-        self.asks.push((ask, tool_id.clone()));
+        self.asks.push(WaitingAsk {
+            number: ask,
+            tool_id: tool_id.clone(),
+            can_allow,
+        });
         out.push_back(Event::Ask(Ask {
-            id: AskId::Request(ask),
+            id: ask,
             tool_id,
             can_allow,
             what,
@@ -285,14 +349,14 @@ impl Translator {
 
     fn ask_gone(&mut self, ask: AskNumber, denied: bool, out: &mut VecDeque<Event>) {
         // Not there: its turn has ended, which said so already.
-        let Some(at) = self.asks.iter().position(|(a, _)| *a == ask) else {
+        let Some(at) = self.asks.iter().position(|a| a.number == ask) else {
             return;
         };
-        let (_, about) = self.asks.remove(at);
+        let about = self.asks.remove(at).tool_id;
         if let Some(tool) = self.open.iter_mut().find(|t| Some(&t.id) == about.as_ref()) {
             tool.declined |= denied;
         }
-        out.push_back(Event::AskGone(AskId::Request(ask)));
+        out.push_back(Event::AskGone(ask));
     }
 
     fn prompt_end(
@@ -322,11 +386,12 @@ impl Translator {
             return;
         }
         self.running = false;
+        self.block_end(out);
         for tool in std::mem::take(&mut self.open) {
             self.end_tool(tool, Status::Interrupted, out);
         }
         let gone = self.asks.drain(..);
-        out.extend(gone.map(|(ask, _)| Event::AskGone(AskId::Request(ask))));
+        out.extend(gone.map(|ask| Event::AskGone(ask.number)));
         (self.text, self.thought, self.thought_before) = (None, None, false);
         let resume_at = self.message_id.take();
         if !matches!(end, TurnEnd::Failed(_)) {
@@ -394,7 +459,6 @@ impl Tool {
             kind: self.tool_kind(),
             name: self.name(),
             input: self.shown_input(),
-            files: file_patches(&self.diffs),
         }));
     }
 
@@ -412,6 +476,10 @@ impl Tool {
     }
 
     fn end(self, outcome: ToolOutcome) -> ToolEnd {
+        let files = match outcome {
+            ToolOutcome::Done => self.changed_files(),
+            _ => Vec::new(),
+        };
         let code = |name: &str| self.output[name].as_i64();
         let exit_code = code("exitCode").or(code("exit_code"));
         let output = match &self.output {
@@ -425,8 +493,25 @@ impl Tool {
             outcome,
             output: truncate(output, MAX_OUTPUT_BYTES),
             exit_code,
-            files: file_patches(&self.diffs),
+            files,
         }
+    }
+
+    /// What the finished call did to files.
+    fn changed_files(&self) -> Vec<FilePatch> {
+        let change = match self.kind {
+            _ if !self.diffs.is_empty() => return file_patches(&self.diffs),
+            Kind::Delete => FileChange::Deleted,
+            Kind::Edit | Kind::Move => FileChange::Unknown,
+            _ => return Vec::new(),
+        };
+        let paths = self.paths.iter();
+        let file = |path: &String| FilePatch {
+            path: path.clone(),
+            change,
+            hunks: Vec::new(),
+        };
+        paths.map(file).collect()
     }
 
     fn tool_kind(&self) -> ToolKind {
@@ -449,38 +534,73 @@ impl Tool {
         }
     }
 
+    /// A text of its input, under the first of these names it has.
+    fn input_text(&self, names: &[&str]) -> Option<&str> {
+        (names.iter())
+            .find_map(|name| self.input[*name].as_str())
+            .filter(|text| !text.is_empty())
+    }
+
     /// Its command, if the input has one under a name we know, or else its title.
     fn command(&self) -> &str {
-        (["command", "CommandLine", "command_line", "cmd"].iter())
-            .find_map(|name| self.input[*name].as_str())
+        self.input_text(&["command", "CommandLine", "command_line", "cmd"])
             .unwrap_or(&self.title)
     }
 
     fn cwd(&self) -> Option<&str> {
-        ["cwd", "Cwd", "working_directory"]
-            .iter()
-            .find_map(|name| self.input[*name].as_str())
+        self.input_text(&["cwd", "Cwd", "working_directory"])
     }
 
-    /// The input with the keys the rows of every driver have.
+    /// The input, with what its kind promises.
     fn shown_input(&self) -> Value {
         let mut input = match &self.input {
             Value::Object(fields) => fields.clone(),
             Value::Null => Default::default(),
             other => [("input".to_owned(), other.clone())].into_iter().collect(),
         };
-        let paths = match self.diffs.is_empty() {
-            true => self.paths.clone(),
-            false => self.diffs.iter().map(|d| d.path.clone()).collect(),
+        let paths: Vec<&String> = match self.diffs.is_empty() {
+            true => self.paths.iter().collect(),
+            false => self.diffs.iter().map(|d| &d.path).collect(),
         };
-        let (key, value) = match self.tool_kind() {
-            ToolKind::Command => ("command", json!(self.command())),
-            ToolKind::Edit => ("files", json!(paths)),
-            ToolKind::Read if !paths.is_empty() => ("path", json!(paths[0])),
-            _ => return Value::Object(input),
+        let file = || match paths.first() {
+            Some(path) => path.as_str(),
+            None => (self.input_text(&["file_path", "path", "AbsolutePath", "TargetFile"]))
+                .unwrap_or(&self.title),
         };
-        input.entry(key).or_insert(value);
+        let mut set = |name: &str, value: Value| input.insert(name.to_owned(), value);
+        match self.tool_kind() {
+            ToolKind::Command => {
+                set("command", json!(self.command()));
+            }
+            ToolKind::Edit => {
+                set("file_path", json!(file()));
+                set("files", json!(paths));
+            }
+            ToolKind::Read => {
+                set("file_path", json!(file()));
+            }
+            ToolKind::Search => {
+                let pattern = self.input_text(&["pattern", "query", "Query", "Pattern"]);
+                set("pattern", json!(pattern.unwrap_or(&self.title)));
+            }
+            ToolKind::Web => {
+                if let Some(url) = self.input_text(&["url", "Url"]) {
+                    set("url", json!(url));
+                } else {
+                    let query = self.input_text(&["query", "Query"]);
+                    set("query", json!(query.unwrap_or(&self.title)));
+                }
+            }
+            _ => {}
+        }
         Value::Object(input)
+    }
+
+    /// All that an ask about it shows: when this changes, the user has not seen it.
+    fn asked_about(&self) -> (AskKind, String, String, Value, Vec<String>) {
+        let (what, _) = self.asked();
+        let (title, text) = (self.title.clone(), self.text.clone());
+        (what, title, text, self.input.clone(), self.paths.clone())
     }
 
     /// What the user is asked to allow, and whether that shows all of it.
@@ -502,7 +622,7 @@ impl Tool {
         if self.kind == Kind::Edit || !self.diffs.is_empty() {
             let files = asked_patches(&self.diffs);
             // An edit without a visible change would hide what it does.
-            let shown = |f: &FilePatch| {
+            let shown = |f: &AskedPatch| {
                 let changes = f.hunks.as_ref().is_some_and(|h| !h.is_empty());
                 !f.path.is_empty() && (changes || f.kind == ChangeKind::Add)
             };

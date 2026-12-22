@@ -12,9 +12,10 @@
 //!   stopped, the queue to the agent is full, or it cannot be read.
 //! - What the user is shown is what is approved, and only once: "always" options are never
 //!   chosen. Where we cannot show it, or there is not exactly one "allow once", "Allow" is not
-//!   offered (`Ask::can_allow`).
+//!   offered (`Ask::can_allow`) and not sent (`Session::answer`), nor after the tool call changed.
 //! - The mode is set on every session and read back; a session in a wider mode than asked is not
 //!   opened. There is no Bypass: no flag and no mode for it exists here.
+//! - A turn that nobody follows is stopped: its chat closed, or does not read.
 //! - Stop is the connection's, and does not depend on anybody reading events.
 //! - We announce neither a file system nor a terminal, so the agent uses its own.
 //!
@@ -42,11 +43,13 @@
 //!   it sends, so for a part they are too low;
 //! - whether both replies of a steered turn count the same tokens (we take the larger count).
 
-pub mod command;
-pub mod connection;
+mod command;
+mod connection;
 mod diff;
-pub mod session;
+#[cfg(test)]
+mod process_tests;
+mod session;
 #[cfg(test)]
 mod tests;
-pub mod translate;
-pub mod wire;
+mod translate;
+mod wire;

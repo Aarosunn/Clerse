@@ -7,8 +7,9 @@
 //! (one short line for each request of the agent): the reader must never wait to refuse, and no
 //! refusal may be lost.
 
+use super::inbox::Patience;
 use super::message::{Line, NOT_SERVED, REFUSED, RequestId, RpcError, unread};
-use crate::drivers::claude::{KillGroup, STDERR_TAIL_BYTES};
+use crate::drivers::process::{KillGroup, STDERR_TAIL_BYTES};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fmt;
@@ -16,8 +17,8 @@ use std::future::Future;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStderr, ChildStdin, Command};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
@@ -38,7 +39,8 @@ pub struct Limits {
     /// For stopping a turn or the process, before harder means.
     pub stop: Duration,
     /// How long a chat's full queue may hold back the others, in all, until its owner has caught
-    /// up by half a queue. Well below `stop`: a reply to an interrupt waits behind it.
+    /// up by half a queue. All chats together: see [`Patience`]. Well below `stop`: a reply to an
+    /// interrupt waits behind it.
     pub stall: Duration,
     /// Messages a chat may have waiting.
     pub queue: usize,
@@ -92,12 +94,24 @@ pub enum Error {
     NotOpen,
     /// The agent runs in a mode that allows more than was asked for.
     WrongMode(String),
+    /// The conversation has other rights than were asked for, in words. It was given up again.
+    OtherRights(Vec<String>),
 }
 
 impl Error {
-    /// Does the agent not know the method? Any other refusal is about this one call.
+    /// Does the agent not know the method? Any other refusal is about this one call. An agent that
+    /// reads the whole request into a list of the methods it knows calls a new one an "invalid
+    /// request" (serde's words, so an agent in Rust).
     pub fn not_served(&self) -> bool {
-        matches!(self, Self::Refused { error, .. } if error.code == NOT_SERVED)
+        let Self::Refused { method, error } = self else {
+            return false;
+        };
+        let unknown = || {
+            error
+                .message
+                .contains(&format!("unknown variant `{method}`"))
+        };
+        error.code == NOT_SERVED || (error.code == REFUSED && unknown())
     }
 
     /// The error in words, with the agent's name.
@@ -121,6 +135,10 @@ impl Error {
             Self::WrongAnswer => "this request cannot take that answer".into(),
             Self::NotOpen => "no chat has this conversation open".into(),
             Self::WrongMode(mode) => format!("{agent} runs in the mode {mode:?}, not as asked"),
+            Self::OtherRights(differs) => format!(
+                "{agent} opened this chat with other rights than asked for ({}); nothing was sent",
+                differs.join(", ")
+            ),
         }
     }
 }
@@ -139,6 +157,15 @@ pub trait Peer: Send + Sync + 'static {
 
     /// Everything the reader does with one line.
     fn receive(self: &Arc<Self>, line: &[u8]) -> impl Future<Output = ()> + Send;
+
+    /// The same with a line that is too long, of which only the `start` and the `end` were kept.
+    fn receive_cut(self: &Arc<Self>, start: &[u8], end: &[u8]) -> impl Future<Output = ()> + Send {
+        match unread(start, end) {
+            Line::UnreadRequest(id) => self.link().refuse_unread(id),
+            _ => self.link().skipped(),
+        }
+        async {}
+    }
 
     /// The process is gone; [`Link::exit`] is set. Tells everyone who waits.
     fn ended(&self, exit: &Exit);
@@ -160,10 +187,12 @@ struct Calls {
 
 pub struct Link {
     /// For the log.
-    agent: &'static str,
+    pub(super) agent: &'static str,
     /// Does this agent want `"jsonrpc": "2.0"` in every message?
     versioned: bool,
     pub limits: Limits,
+    /// Only the reader uses it.
+    patience: Mutex<Patience>,
     outgoing: mpsc::Sender<String>,
     refusals: mpsc::UnboundedSender<String>,
     next: AtomicI64,
@@ -217,6 +246,7 @@ impl Link {
         let link = Self {
             agent,
             versioned,
+            patience: Mutex::new(Patience::new(limits.stall)),
             limits,
             outgoing,
             refusals,
@@ -235,6 +265,10 @@ impl Link {
         self.calls.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    pub(super) fn patience(&self) -> MutexGuard<'_, Patience> {
+        self.patience.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn line(&self, mut message: Value) -> String {
         if self.versioned {
             message["jsonrpc"] = json!("2.0");
@@ -248,7 +282,7 @@ impl Link {
         self.calls().exit.clone()
     }
 
-    fn closed(&self) -> Error {
+    pub fn closed(&self) -> Error {
         Error::Closed(self.exit().unwrap_or_else(|| Exit {
             status: "its input closed".into(),
             stderr_tail: String::new(),
@@ -368,6 +402,11 @@ impl Link {
         self.refuse(id, REFUSED, "too long or too deep to read");
     }
 
+    /// Nothing in a line that was too long to read is needed.
+    pub fn skipped(&self) {
+        eprintln!("clerse-daemon: warn: {}: skipped a huge line", self.agent);
+    }
+
     fn finish(&self, exit: Exit) {
         // Dropping the rest wakes the waiting: `exit` must be there first, so under one lock.
         *self.calls() = Calls {
@@ -382,9 +421,15 @@ pub struct Running {
     /// Dropped: the supervisor ends the process.
     stop: oneshot::Sender<()>,
     supervisor: JoinHandle<()>,
+    pid: Option<u32>,
 }
 
 impl Running {
+    /// The process's id when it was started. It may have ended since: see [`Link::exit`].
+    pub fn pid(&self) -> Option<u32> {
+        self.pid
+    }
+
     /// Closes its stdin, then kills what is left after [`Limits::stop`].
     pub async fn close(self) {
         drop(self.stop);
@@ -397,6 +442,7 @@ impl Running {
         Self {
             stop: oneshot::channel().0,
             supervisor: tokio::spawn(async {}),
+            pid: None,
         }
     }
 }
@@ -413,7 +459,8 @@ pub fn start<P: Peer>(
         let bin = command.as_std().get_program().to_string_lossy();
         Error::Spawn(format!("{bin}: {e}"))
     })?;
-    let group = KillGroup(child.id());
+    let pid = child.id();
+    let group = KillGroup(pid);
     let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
     let (Some(stdin), Some(stdout), Some(stderr)) = (stdin, stdout, stderr) else {
         return Err(Error::Spawn("no pipes".into()));
@@ -426,13 +473,18 @@ pub fn start<P: Peer>(
             child,
             group,
             writer: tokio::spawn(write_lines(stdin, written)),
-            reader: tokio::spawn(read_lines(stdout, peer.clone())),
+            reader: tokio::spawn(read_lines(stdout, MAX_LINE_BYTES, peer.clone())),
             stderr: tokio::spawn(read_tail(stderr)),
         },
         peer.clone(),
         stopped,
     ));
-    Ok((peer, Running { stop, supervisor }))
+    let running = Running {
+        stop,
+        supervisor,
+        pid,
+    };
+    Ok((peer, running))
 }
 
 struct Process {
@@ -514,19 +566,17 @@ async fn write_lines(mut stdin: ChildStdin, mut written: Written) {
     }
 }
 
-async fn read_lines<P: Peer>(stdout: ChildStdout, peer: Arc<P>) {
+pub(in crate::drivers) async fn read_lines<P: Peer>(
+    stdout: impl AsyncRead + Unpin,
+    max: usize,
+    peer: Arc<P>,
+) {
     let mut stdout = BufReader::with_capacity(64 * 1024, stdout);
     let mut line = Vec::new();
     loop {
-        match read_line(&mut stdout, &mut line, MAX_LINE_BYTES).await {
+        match read_line(&mut stdout, &mut line, max).await {
             Ok(Read::Whole) => peer.receive(&line).await,
-            Ok(Read::TooLong { end }) => match unread(&line, &end) {
-                Line::UnreadRequest(id) => peer.link().refuse_unread(id),
-                _ => eprintln!(
-                    "clerse-daemon: warn: {}: skipped a huge line",
-                    peer.link().agent
-                ),
-            },
+            Ok(Read::TooLong { end }) => peer.receive_cut(&line, &end).await,
             Ok(Read::End) | Err(_) => return,
         }
         // One long line must not keep its memory for good.

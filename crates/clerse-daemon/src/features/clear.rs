@@ -1,7 +1,7 @@
 //! `/clear` transcript retention sweep and deletion safety (C21d, ADR 0015).
 //!
 //! When a chat or branch window is cleared, its replaced CLI session(s) are recorded in the
-//! `replaced_sessions` table (migration 0021) and kept on disk for a **7-day retention window**
+//! `replaced_sessions` table and kept on disk for a **7-day retention window**
 //! so branches or side questions from pre-clear nodes can still `--resume` the old session.
 //!
 //! At daemon startup and hourly thereafter, [`sweep_replaced_sessions`] unlinks transcripts whose
@@ -23,9 +23,10 @@
 
 use crate::App;
 use crate::data::store::{ReplacedSession, Store, now_ms};
-use crate::drivers::claude::{internal, not_found, not_hidden};
+use crate::errors::{internal, not_found};
+use crate::execution::start::not_hidden;
 use crate::features::mode;
-use clerse_protocol::{ChatCleared, ErrorCode, Event, Node, NodeId, NodeStatus, RpcError};
+use clerse_protocol::{ChatCleared, Driver, ErrorCode, Event, Node, NodeId, NodeStatus, RpcError};
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::io::ErrorKind;
@@ -313,8 +314,10 @@ pub(crate) struct SweepReport {
     pub refused: usize,
 }
 
-/// Run one retention sweep over `replaced_sessions` using `root` as the transcripts root and
-/// `now` (unix ms UTC) as the current time. Removes rows whose transcript was deleted or was
+/// Run one retention sweep over `replaced_sessions` at `now` (unix ms UTC). `root` is the
+/// transcripts root of the CLI's default folder; the session of an account with its own folder is in
+/// the `projects` of the one it had at the `/clear`. Sessions of other CLIs than Claude are left
+/// alone: their files are theirs, and elsewhere. Removes rows whose transcript was deleted or was
 /// already gone; keeps everything else.
 pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> SweepReport {
     let mut report = SweepReport::default();
@@ -336,6 +339,9 @@ pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> S
         }
     };
     for row in rows {
+        if row.driver != Driver::Claude {
+            continue;
+        }
         if row.replaced_at.saturating_add(RETENTION_MS) > now {
             report.skipped_retention += 1;
             continue;
@@ -349,7 +355,8 @@ pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> S
             continue;
         }
         let key = cwd_key(&row.cwd);
-        match delete_transcript_in(root, &key, &row.session_id) {
+        let own = (row.config_dir.as_ref()).map(|d| Path::new(d).join("projects"));
+        match delete_transcript_in(own.as_deref().unwrap_or(root), &key, &row.session_id) {
             DeleteOutcome::Deleted => {
                 if let Err(e) = store.remove_replaced_session(row.id) {
                     eprintln!(
@@ -392,12 +399,6 @@ pub(crate) fn epoch_suffix(chain: &[Node], epoch: u32) -> Vec<Node> {
     chain[start..].to_vec()
 }
 
-/// Walk down window `head`'s own continuation line (delegates to the single store-level
-/// window-boundary rule in [`Store::window_line`]).
-pub(crate) fn window_line(store: &Store, head: NodeId) -> Result<Vec<Node>, RpcError> {
-    store.window_line(head).map_err(internal)
-}
-
 /// `chat.clear` (ADR 0015): evict any idle live process for `node_id`'s window, bump its
 /// `session_epoch`, record replaced sessions for the 7-day retention sweep, and emit
 /// `Event::ChatCleared`. Refused with `busy` while a turn runs in that window. Idempotent no-op
@@ -423,8 +424,9 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
             "cannot clear while a turn is running in this window",
         ));
     }
-    let line = window_line(&app.store, head)?;
-    if line.iter().any(|n| n.status == NodeStatus::Streaming) {
+    // Replaced attempts too: they are cleared with the rest, and their sessions go.
+    let nodes = app.store.window_nodes(head).map_err(internal)?;
+    if nodes.iter().any(|n| n.status == NodeStatus::Streaming) {
         return Err(RpcError::new(
             ErrorCode::Busy,
             "cannot clear while a turn is running in this window",
@@ -433,14 +435,14 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
 
     // Evict any idle live process parked for this window (ADR 0009 / 0015). Snapshot first so the
     // pool mutex and store mutex are never nested.
-    for (id, tip, _) in app.live.idle_modes() {
+    for (id, tip, _) in app.live.list() {
         if mode::window_head(&app.store, tip).ok() == Some(head) {
             app.live.expire(id);
         }
     }
 
     let current_epoch = app.store.window_epoch(head).map_err(internal)?;
-    let epoch_nodes: Vec<&Node> = line
+    let epoch_nodes: Vec<&Node> = nodes
         .iter()
         .filter(|n| n.content.session_epoch == current_epoch && n.status != NodeStatus::Draft)
         .collect();
@@ -456,9 +458,9 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
     let mut replaced_sids = Vec::new();
     for n in &epoch_nodes {
         if let Some(sid) = n.claude_session_id.as_ref()
-            && seen.insert(sid.clone())
+            && seen.insert((n.account_id, sid.clone()))
         {
-            replaced_sids.push(sid.clone());
+            replaced_sids.push((n.account_id, sid.clone()));
         }
     }
     app.store
@@ -466,8 +468,9 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
         .map_err(internal)?;
 
     // P15: detach visible branches hanging off this window's cleared messages as their own root
-    // chats labelled `detached_from_clear = true` (sub-branches stay under their branch).
-    let line_ids: HashSet<NodeId> = line.iter().map(|n| n.id).collect();
+    // chats that name it in `detached_from` (sub-branches stay under their branch). One made
+    // at the first message of the chat, or after an earlier `/clear`, has no parent among them.
+    let window_ids: HashSet<NodeId> = nodes.iter().map(|n| n.id).collect();
     let epoch_ids: HashSet<NodeId> = epoch_nodes.iter().map(|n| n.id).collect();
     let visible = app
         .store
@@ -476,14 +479,15 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
     let branch_heads: Vec<NodeId> = visible
         .iter()
         .filter(|n| {
-            n.parent_id.is_some_and(|p| epoch_ids.contains(&p))
-                && !line_ids.contains(&n.id)
+            let made_at = n.content.branch_of.filter(|_| n.is_branch());
+            (n.parent_id.into_iter().chain(made_at)).any(|id| epoch_ids.contains(&id))
+                && !window_ids.contains(&n.id)
                 && n.content.resend_of.is_none()
         })
         .map(|n| n.id)
         .collect();
     for bid in branch_heads {
-        if let Some(detached) = app.store.detach_branch_to_root(bid).map_err(internal)? {
+        for detached in (app.store.detach_branch_to_root(bid, head)).map_err(internal)? {
             app.emit(node.project_id, Event::NodeUpdated { node: detached });
         }
     }
@@ -497,16 +501,19 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
             let before = (
                 n.content.title.clone(),
                 n.content.title_by,
+                n.content.tab_named,
                 n.content.description.clone(),
                 n.content.described_by,
             );
             n.content.title = None;
             n.content.title_by = None;
+            n.content.tab_named = false;
             n.content.description = None;
             n.content.described_by = None;
             head_meta_changed = (
                 n.content.title.clone(),
                 n.content.title_by,
+                n.content.tab_named,
                 n.content.description.clone(),
                 n.content.described_by,
             ) != before;
@@ -713,7 +720,7 @@ mod tests {
         let file = write_transcript(&root, cwd, UUID_A);
         let replaced_at = 1_000_000;
         store
-            .record_replaced_session(UUID_A, cwd, replaced_at)
+            .record_replaced_session(1, UUID_A, cwd, replaced_at)
             .unwrap();
 
         let report = sweep_replaced_sessions(&store, &root, replaced_at + RETENTION_MS);
@@ -858,7 +865,7 @@ mod tests {
         let file = write_transcript(&root, cwd, UUID_A);
         let replaced_at = 10_000_000;
         store
-            .record_replaced_session(UUID_A, cwd, replaced_at)
+            .record_replaced_session(1, UUID_A, cwd, replaced_at)
             .unwrap();
 
         // 1 millisecond before 7 days elapse -> must be kept.
@@ -902,7 +909,7 @@ mod tests {
         let file_a = write_transcript(&root, cwd, UUID_A);
         let replaced_at = 1_000;
         store
-            .record_replaced_session(UUID_A, cwd, replaced_at)
+            .record_replaced_session(1, UUID_A, cwd, replaced_at)
             .unwrap();
 
         // Even past 7 days, UUID_A is still the current session of R -> must NOT be deleted.
@@ -917,7 +924,7 @@ mod tests {
         // Now clear R, AND create an unsent draft branch from A1 -> UUID_A is STILL protected by
         // the draft branch; meanwhile another replaced session UUID_B (not current anywhere) IS deleted.
         store
-            .clear_window(r.id, 1, cwd, &[UUID_A.into()], replaced_at)
+            .clear_window(r.id, 1, cwd, &[(1, UUID_A.into())], replaced_at)
             .unwrap();
         let draft = store
             .insert_node(
@@ -932,12 +939,12 @@ mod tests {
             .set_setting(
                 &format!("window:{}", draft.id),
                 "permission_mode",
-                &serde_json::json!("ask"),
+                &serde_json::json!("auto"),
             )
             .unwrap();
         let file_b = write_transcript(&root, cwd, UUID_B);
         store
-            .record_replaced_session(UUID_B, cwd, replaced_at)
+            .record_replaced_session(1, UUID_B, cwd, replaced_at)
             .unwrap();
 
         let report2 = sweep_replaced_sessions(&store, &root, replaced_at + RETENTION_MS + 1000);
@@ -954,6 +961,69 @@ mod tests {
     }
 
     #[test]
+    fn sweep_looks_in_the_folder_the_account_had_when_the_session_was_replaced() {
+        let guard = TranscriptsEnvGuard::new();
+        let store = test_store(guard.temp_path());
+        let own = guard.temp_path().join("second");
+        let second = store
+            .add_account(&crate::data::store::AccountRow {
+                id: 0,
+                driver: clerse_protocol::Driver::Claude,
+                name: "Second".into(),
+                bin: None,
+                config_dir: Some(own.to_string_lossy().into_owned()),
+            })
+            .unwrap();
+        let cwd = "/tmp/proj";
+        let first_file = write_transcript(&guard.root(), cwd, UUID_A);
+        let second_file = write_transcript(&own.join("projects"), cwd, UUID_A);
+        store
+            .record_replaced_session(second, UUID_A, cwd, 1_000)
+            .unwrap();
+        // The account has another folder since then: the transcript is still in the first one.
+        let moved = guard.temp_path().join("moved");
+        std::fs::create_dir_all(moved.join("projects").join(cwd_key(cwd))).unwrap();
+        let mut account = store.account(second).unwrap().unwrap();
+        account.config_dir = Some(moved.to_string_lossy().into_owned());
+        store.save_account(&account).unwrap();
+        let report = sweep_replaced_sessions(&store, &guard.root(), 1_000 + RETENTION_MS);
+        assert_eq!(report.deleted, 1);
+        assert!(!second_file.exists(), "the second account's transcript");
+        assert!(first_file.exists(), "not the first account's");
+    }
+
+    #[test]
+    fn the_sweep_ignores_codex_sessions() {
+        let guard = TranscriptsEnvGuard::new();
+        let store = test_store(guard.temp_path());
+        let own = guard.temp_path().join("codex");
+        let add = |config_dir| {
+            let row = crate::data::store::AccountRow {
+                id: 0,
+                driver: Driver::Codex,
+                name: "Codex".into(),
+                bin: None,
+                config_dir,
+            };
+            store.add_account(&row).unwrap()
+        };
+        let cwd = "/tmp/proj";
+        // The same ids as files where a Claude session would be.
+        let files = [
+            write_transcript(&guard.root(), cwd, UUID_A),
+            write_transcript(&own.join("projects"), cwd, UUID_B),
+        ];
+        let with_folder = Some(own.to_string_lossy().into_owned());
+        for (account, id) in [(add(None), UUID_A), (add(with_folder), UUID_B)] {
+            (store.record_replaced_session(account, id, cwd, 1_000)).unwrap();
+        }
+        let report = sweep_replaced_sessions(&store, &guard.root(), 1_000 + RETENTION_MS);
+        assert_eq!((report.deleted, report.already_gone), (0, 0));
+        assert!(files.iter().all(|f| f.exists()));
+        assert_eq!(store.list_replaced_sessions().unwrap().len(), 2);
+    }
+
+    #[test]
     fn sweep_removes_row_without_error_when_file_already_gone() {
         let guard = TranscriptsEnvGuard::new();
         let root = guard.root();
@@ -963,11 +1033,11 @@ mod tests {
         // Case 1: project dir exists, file missing.
         std::fs::create_dir_all(root.join(cwd_key(cwd))).unwrap();
         store
-            .record_replaced_session(UUID_A, cwd, replaced_at)
+            .record_replaced_session(1, UUID_A, cwd, replaced_at)
             .unwrap();
         // Case 2: project dir itself missing.
         store
-            .record_replaced_session(UUID_B, "/tmp/never-created", replaced_at)
+            .record_replaced_session(1, UUID_B, "/tmp/never-created", replaced_at)
             .unwrap();
 
         let report = sweep_replaced_sessions(&store, &root, replaced_at + RETENTION_MS);
@@ -1015,6 +1085,7 @@ mod tests {
                 session_epoch: epoch,
                 ..Default::default()
             },
+            account_id: 1,
             claude_session_id: None,
             x: 0.0,
             y: 0.0,

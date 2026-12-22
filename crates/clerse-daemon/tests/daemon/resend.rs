@@ -1,4 +1,4 @@
-//! `turn.resend` (ADR 0005): retry, branches, forks.
+//! Branches, retries and edits (ADR 0005, 0024).
 
 use crate::harness::{Client, Env, last_stdin, sid_of, spawns, two_turns};
 use clerse_protocol::{EndReason, Event, NodeStatus};
@@ -87,9 +87,11 @@ async fn resend_makes_a_sibling_and_resumes_the_parent_session() {
         after.iter().find(|n| n.id == a3).unwrap().parent_id,
         Some(u3)
     );
-    // Nothing that existed changed.
+    // Nothing that existed changed, but that the retry stands in the first attempt's place.
     for old in &before {
-        assert_eq!(after.iter().find(|n| n.id == old.id), Some(old));
+        let mut old = old.clone();
+        old.content.replaced = old.id == u2;
+        assert_eq!(after.iter().find(|n| n.id == old.id), Some(&old));
     }
     // The new turn forked the PARENT's session, not the first attempt's.
     let parent_sid = sid_of(&after, a1);
@@ -294,12 +296,11 @@ async fn a_resent_first_message_stays_in_its_chats_slot_cancel_and_send_find_it(
 }
 
 #[tokio::test]
-async fn a_resent_first_message_keeps_the_chats_title_collection_and_state() {
+async fn a_resent_first_message_leaves_the_chat_its_name_and_state() {
     let env = Env::new("allow").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
-    let a1 = c.turn(root, "hi").await;
-    let _ = a1;
+    c.turn(root, "hi").await;
     c.call(
         "chat.update",
         json!({"node_id": root, "title": "Mine", "by": "owner",
@@ -307,94 +308,187 @@ async fn a_resent_first_message_keeps_the_chats_title_collection_and_state() {
     )
     .await;
     let started = c.call("turn.resend", json!({"node_id": root})).await;
-    let new_root = started["user_node"]["id"].as_i64().unwrap();
+    let retry = started["user_node"]["id"].as_i64().unwrap();
     let a2 = started["assistant_node"]["id"].as_i64().unwrap();
     c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a2))
         .await;
+    // The chat is still its first attempt; a change by the retry's id lands there.
+    c.call(
+        "chat.update",
+        json!({"node_id": retry, "description": "about it", "by": "owner"}),
+    )
+    .await;
     let nodes = c.nodes(pid).await;
-    let n = nodes.iter().find(|n| n.id == new_root).unwrap();
-    assert_eq!(n.content.title.as_deref(), Some("Mine"));
-    assert_eq!(n.content.title_by, Some(clerse_protocol::Author::Owner));
-    assert_eq!(n.content.collection.as_deref(), Some("Work"));
-    assert_eq!(n.content.state, clerse_protocol::ItemState::Archived);
+    let find = |id: i64| &nodes.iter().find(|n| n.id == id).unwrap().content;
+    assert_eq!(find(root).title.as_deref(), Some("Mine"));
+    assert_eq!(find(root).collection.as_deref(), Some("Work"));
+    assert_eq!(find(root).state, clerse_protocol::ItemState::Archived);
+    assert_eq!(find(root).description.as_deref(), Some("about it"));
+    assert_eq!(
+        (&find(retry).title, &find(retry).description),
+        (&None, &None)
+    );
 }
 
+/// ADR 0024: a retry replaces the turn in its window, `turn.restore` is its undo and its redo.
 #[tokio::test]
-async fn promoting_an_attempt_turns_it_into_a_branch_without_copying_turns() {
-    let mut env = Env::new("resume").await;
+async fn restore_brings_the_old_turn_back_and_then_the_new_one() {
+    let mut env = Env::new("allow").await;
     let mut c = env.client().await;
-    let (pid, root) = c.setup(&env.proj()).await;
-    let a1 = c.turn(root, "first").await;
-    let (u2, _a2) = c.turn_with(a1, "second v1", json!({})).await;
+    let (pid, a1, u2) = two_turns(&env, &mut c).await;
+    let a2 = c.nodes(pid).await.last().unwrap().id;
+    let started = c
+        .call("turn.resend", json!({"node_id": u2, "prompt": "other"}))
+        .await;
+    let (u3, a3) = (
+        started["user_node"]["id"].as_i64().unwrap(),
+        started["assistant_node"]["id"].as_i64().unwrap(),
+    );
+    // Clients hear that the first attempt left, then that the new one is there.
+    c.wait_event(
+        |e| matches!(e, Event::NodeUpdated { node } if node.id == u2 && node.content.replaced),
+    )
+    .await;
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a3))
+        .await;
+    let nobody = c
+        .try_call("turn.send", json!({"node_id": a2, "prompt": "go on"}))
+        .await;
+    assert_eq!(nobody.unwrap_err().0, "bad_request", "a2 left the line");
 
-    // Sole attempt cannot be promoted.
+    let undone = c.call("turn.restore", json!({"node_id": u2})).await;
+    assert_eq!(undone["id"], u2);
+    assert!(undone["content"].get("replaced").is_none(), "{undone}");
+    c.wait_event(
+        |e| matches!(e, Event::NodeUpdated { node } if node.id == u3 && node.content.replaced),
+    )
+    .await;
+    c.wait_event(
+        |e| matches!(e, Event::NodeUpdated { node } if node.id == u2 && !node.content.replaced),
+    )
+    .await;
+    // The chat goes on from the old answer, in its session.
+    let a4 = c.turn(a2, "go on").await;
+    let nodes = c.nodes(pid).await;
+    assert_eq!(sid_of(&nodes, a4), sid_of(&nodes, a2));
+    let head = c.call("chat.get_mode", json!({"node_id": a3})).await["node_id"].clone();
     assert_eq!(
-        c.try_call("branch.promote", json!({"node_id": u2}))
-            .await
-            .unwrap_err()
-            .0,
-        "bad_request"
+        head,
+        c.call("chat.get_mode", json!({"node_id": a4})).await["node_id"],
+        "every attempt is in one window"
     );
 
-    // Retry u2 -> attempt 2 (u2_r1), then retry attempt 2 -> attempt 3 (u2_r2).
-    let r1 = c
-        .call("turn.resend", json!({"node_id": u2, "prompt": "second v2"}))
-        .await;
-    let u2_r1 = r1["user_node"]["id"].as_i64().unwrap();
-    let a2_r1 = r1["assistant_node"]["id"].as_i64().unwrap();
-    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a2_r1))
-        .await;
-    // Add a follow-up turn under attempt 2 to verify turns are NOT copied.
-    let (u3_r1, a3_r1) = c.turn_with(a2_r1, "follow up on v2", json!({})).await;
-
-    let r2 = c
-        .call(
-            "turn.resend",
-            json!({"node_id": u2_r1, "prompt": "second v3"}),
-        )
-        .await;
-    let u2_r2 = r2["user_node"]["id"].as_i64().unwrap();
-    let a2_r2 = r2["assistant_node"]["id"].as_i64().unwrap();
-    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a2_r2))
-        .await;
-
-    let count_before = c.nodes(pid).await.len();
-
-    // Promote attempt 2 (u2_r1) to its own branch.
-    let promoted = c.call("branch.promote", json!({"node_id": u2_r1})).await;
-    assert_eq!(promoted["id"], u2_r1);
-    assert_eq!(promoted["parent_id"], a1);
-    assert!(promoted["content"].get("resend_of").is_none(), "{promoted}");
-
-    // Same node count: zero turns copied!
-    let nodes = c.nodes(pid).await;
-    assert_eq!(nodes.len(), count_before, "no turns may be copied");
-    let find = |id: i64| nodes.iter().find(|n| n.id == id).unwrap();
-    assert_eq!(find(u2_r1).content.resend_of, None);
-    assert_eq!(find(a2_r1).parent_id, Some(u2_r1));
-    assert_eq!(find(u3_r1).parent_id, Some(a2_r1));
-    assert_eq!(find(a3_r1).parent_id, Some(u3_r1));
-    // Attempt 1 stays, and attempt 3 (which pointed to u2_r1) now points to u2.
-    assert_eq!(find(u2).content.resend_of, None);
-    assert_eq!(find(u2_r2).content.resend_of, Some(u2));
-
-    // Promoted branch is its own window head (can be docked as a branch).
-    let docked = c
-        .call("branch.dock", json!({"node_id": u2_r1, "docked": true}))
-        .await;
-    assert_eq!(docked["id"], u2_r1);
-    assert_eq!(docked["content"]["docked"], true);
-
-    // Persists across daemon restart.
+    // Redo, after a restart; a second one changes nothing.
     drop(c);
     env.restart().await;
     let mut c = env.client().await;
+    c.call("events.subscribe", json!({"project_id": pid})).await;
+    for _ in 0..2 {
+        assert_eq!(
+            c.call("turn.restore", json!({"node_id": u3})).await["id"],
+            u3
+        );
+    }
+    c.turn(a3, "from the new answer").await;
     let nodes = c.nodes(pid).await;
-    let find = |id: i64| nodes.iter().find(|n| n.id == id).unwrap();
-    assert_eq!(find(u2_r1).content.resend_of, None);
-    assert_eq!(find(u2_r2).content.resend_of, Some(u2));
+    let find = |id: i64| &nodes.iter().find(|n| n.id == id).unwrap().content;
+    assert!(find(u2).replaced && !find(u3).replaced);
+
+    let code = |r: Result<Value, (String, String)>| r.unwrap_err().0;
+    for (node, want) in [(a1, "bad_request"), (9999, "not_found")] {
+        assert_eq!(
+            code(c.try_call("turn.restore", json!({"node_id": node})).await),
+            want
+        );
+    }
+}
+
+/// Undo while the retry still answers: the retry is stopped, then the old attempt stands.
+#[tokio::test]
+async fn restore_stops_the_running_turn_first() {
+    // Every turn waits for an answer to its permission request.
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let first = c.start(root, "hi").await.unwrap();
+    let a1 = first["assistant_node"]["id"].as_i64().unwrap();
+    c.call("turn.cancel", json!({"node_id": a1})).await;
+    c.finished(a1).await;
+    let retry = c.call("turn.resend", json!({"node_id": root})).await;
+    let u2 = retry["user_node"]["id"].as_i64().unwrap();
+    let a2 = retry["assistant_node"]["id"].as_i64().unwrap();
+    c.control_request().await;
+
+    // The one that stands already: nothing to do, so nothing is stopped.
+    c.call("turn.restore", json!({"node_id": u2})).await;
+    let end = |nodes: &[clerse_protocol::Node], id| {
+        let n = nodes.iter().find(|n| n.id == id).unwrap();
+        (n.status, n.content.end)
+    };
+    assert_eq!(end(&c.nodes(pid).await, a2).0, NodeStatus::Streaming);
+
+    let back = c.call("turn.restore", json!({"node_id": root})).await;
+    assert!(back["content"].get("replaced").is_none(), "{back}");
+    let nodes = c.nodes(pid).await;
     assert_eq!(
-        c.call("chat.get_mode", json!({"node_id": a3_r1})).await["node_id"],
-        u2_r1
+        end(&nodes, a2),
+        (NodeStatus::Error, Some(EndReason::Cancelled))
     );
+    assert!(nodes.iter().find(|n| n.id == u2).unwrap().content.replaced);
+    // The window is free: the chat goes on from the old answer.
+    c.start(a1, "go on").await.unwrap();
+}
+
+/// `branch.create` beside a message: its context, and one more version of it.
+#[tokio::test]
+async fn a_branch_beside_a_message_names_the_message_it_is_a_version_of() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, a1, u2) = two_turns(&env, &mut c).await;
+    let root = c.nodes(pid).await[0].id;
+    let a2 = c.nodes(pid).await.last().unwrap().id;
+    // The version is of the message, whichever attempt at it the branch was made from.
+    let retry = c.call("turn.resend", json!({"node_id": u2})).await;
+    let u3 = retry["user_node"]["id"].as_i64().unwrap();
+    let a3 = retry["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a3))
+        .await;
+    for (params, parent, of) in [
+        (json!({"message_id": u2}), json!(a1), json!(u2)),
+        (json!({"message_id": u3}), json!(a1), json!(u2)),
+        (json!({"parent_id": a1}), json!(a1), json!(u2)),
+        // Nothing follows a3 yet: a branch there is a version of no message.
+        (json!({"parent_id": a3}), json!(a3), json!(null)),
+        // A first message has no context: its branch is a root, but no chat.
+        (json!({"message_id": root}), json!(null), json!(root)),
+    ] {
+        let mut call = params.clone();
+        call["project_id"] = json!(pid);
+        let b = c.call("branch.create", call).await;
+        assert_eq!(b["parent_id"], parent, "{params}");
+        assert_eq!(b["content"]["branch_of"], of, "{params}");
+        assert_eq!(b["status"], "draft", "{params}");
+        assert_eq!(b["content"]["branch_head"], true, "{params}");
+    }
+    // A direct fork from an older reply is a version of what followed it too.
+    let (fork, _) = c.turn_with(a1, "instead", json!({})).await;
+    let nodes = c.nodes(pid).await;
+    let fork = nodes.iter().find(|n| n.id == fork).unwrap();
+    assert_eq!(fork.content.branch_of, Some(u2));
+    assert!(fork.is_branch());
+
+    let code = |r: Result<Value, (String, String)>| r.unwrap_err().0;
+    for (params, want) in [
+        (json!({"message_id": a2}), "bad_request"),
+        (json!({"message_id": u2, "parent_id": a1}), "bad_request"),
+        (json!({"message_id": 9999}), "not_found"),
+    ] {
+        let mut call = params.clone();
+        call["project_id"] = json!(pid);
+        assert_eq!(
+            code(c.try_call("branch.create", call).await),
+            want,
+            "{params}"
+        );
+    }
 }

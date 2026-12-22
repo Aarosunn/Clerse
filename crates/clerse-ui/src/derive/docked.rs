@@ -1,8 +1,9 @@
-//! Docked branches (M52, M20; UX `dockB`, `attEnter`): a branch folded onto the version switcher
-//! of the message it forks. The branch has no tile; its message counts it as one more version
-//! after its attempts. Shown in place, the window keeps its own chain up to the node the branch
-//! forks and carries on with the branch's messages, read only: sending still goes to the chat's
-//! own line.
+//! Docked branches (M52, M20; UX "Branches at a message"): a branch without a window of its own,
+//! behind the counter of the message it was made at. The counter counts the chat's own line, then
+//! those branches. The one picked stands in place, and it is live there: the window shows its own
+//! chain down to the fork and goes on with the branch's messages, and what is typed goes to the
+//! branch. A message of the branch can have a counter too, so what a window shows is a row of
+//! [`Stretch`]es, the last of which is the line the user is in.
 
 use super::*;
 use clerse_theme::components::Attempts;
@@ -12,94 +13,91 @@ use clerse_theme::components::Attempts;
 pub struct Dock {
     /// The branch's window id (its head's first attempt).
     pub head: NodeId,
-    /// The window whose message carries it.
+    /// The line whose message carries it: a window's own, or that of another docked branch.
     pub owner: NodeId,
-    /// Index in the owner's chain of the node the branch forks: what stays when it is shown.
-    pub at: usize,
-    /// The message (its first attempt) whose switcher counts the branch.
-    pub on: NodeId,
-    /// The message's shown attempt: an index into the node list.
-    pub msg: usize,
-    /// The message comes after `at`: showing the branch replaces it (a version of that message).
-    /// Otherwise it is the message `at` answers, and stays.
-    pub replaces: bool,
-    /// The owner's last node. A pick holds only while that is still the tip (sending goes to the
-    /// chat's own line, so the view returns to it).
-    pub tip: NodeId,
-}
-
-/// The branch picked on message `on`'s switcher, by its window id, and the owner's tip then.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DockPick {
-    pub head: NodeId,
-    pub tip: NodeId,
-}
-
-/// What a picked branch does to its owner's window: the first `cut` nodes of its chain stay, the
-/// branch's own chain (indices into the node list) follows as copies.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Swap {
+    /// How many nodes of the owner's chain stay when it is shown: those above the fork.
     pub cut: usize,
-    pub copies: Vec<usize>,
-    /// The message's shown attempt: where the version pill goes.
-    pub msg: usize,
+    /// The message (its first attempt) whose counter counts the branch.
+    pub on: NodeId,
+    /// The branch takes the message's place (it was made at it). Otherwise it goes on from the
+    /// reply under the message, which stays.
     pub replaces: bool,
 }
 
-/// The docked branches among `threads`. A branch is docked when its head node says so
-/// (`content.docked`) and the message it forks is drawn in some thread.
-pub(crate) fn docks(
-    nodes: &[Node],
-    index: &HashMap<NodeId, usize>,
-    threads: &[Thread],
-    groups: &AttemptGroups,
-    stand_in: &HashMap<NodeId, NodeId>,
-) -> Vec<Dock> {
-    let mut at_of: HashMap<NodeId, (usize, usize)> = HashMap::new();
+/// A part of what a window shows: messages of one line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Stretch {
+    /// The line they are of, by its window id.
+    pub head: NodeId,
+    /// Indices into the node list, top to bottom.
+    pub nodes: Vec<usize>,
+    /// The message this branch stands in the place of (its first attempt).
+    pub instead_of: Option<NodeId>,
+}
+
+/// Where every drawn node is: (thread, place in its chain).
+type Places = HashMap<NodeId, (usize, usize)>;
+
+fn places(nodes: &[Node], threads: &[Thread]) -> Places {
+    let mut out = HashMap::new();
     for (ti, t) in threads.iter().enumerate() {
-        for (p, &i) in t.nodes.iter().enumerate() {
-            at_of.insert(nodes[i].id, (ti, p));
-        }
+        out.extend((t.nodes.iter().enumerate()).map(|(p, &i)| (nodes[i].id, (ti, p))));
     }
-    let mut out: Vec<Dock> = threads
-        .iter()
-        .filter_map(|t| {
-            let head = &nodes[*index.get(&t.head)?];
-            if !head.content.docked {
-                return None;
-            }
-            let forked = head.parent_id?;
-            let forked = stand_in.get(&forked).copied().unwrap_or(forked);
-            let &(ti, at) = at_of.get(&forked)?;
-            let owner = &threads[ti];
-            if owner.head == t.head {
-                return None;
-            }
-            let user = |p: usize| {
-                owner
-                    .nodes
-                    .get(p)
-                    .copied()
-                    .filter(|&i| nodes[i].role == Role::User)
-            };
-            let (msg, replaces) = match (user(at + 1), user(at), at.checked_sub(1).and_then(user)) {
-                (Some(i), _, _) => (i, true),
-                (None, Some(i), _) | (None, None, Some(i)) => (i, false),
-                _ => return None,
-            };
-            Some(Dock {
-                head: t.head,
-                owner: owner.head,
-                at,
-                on: groups.origin(nodes[msg].id),
-                msg,
-                replaces,
-                tip: nodes[*owner.nodes.last()?].id,
-            })
+    out
+}
+
+/// Where branch `head` sits when it is docked. `None`: it is no branch, or the message it was made
+/// at is not drawn (a retry of a message above it replaced it).
+fn place(nodes: &[Node], map: &Threads, at_of: &Places, head: &Node) -> Option<Dock> {
+    let dock = |ti: usize, cut: usize, on: NodeId, replaces: bool| {
+        let owner = map.list[ti].head;
+        (owner != head.id).then_some(Dock {
+            head: head.id,
+            owner,
+            cut,
+            on,
+            replaces,
         })
+    };
+    if !head.is_branch() {
+        return None;
+    }
+    // Made at a message: at the attempt of it that stands.
+    let made_at = head.content.branch_of.and_then(|m| {
+        let shown = map.stand_in.get(&m).copied().unwrap_or(m);
+        let on = map.groups.origin(m);
+        let &(ti, at) = at_of.get(&shown)?;
+        (map.groups.origin(shown) == on).then_some((ti, at, on))
+    });
+    if let Some((ti, at, on)) = made_at {
+        return dock(ti, at, on, true);
+    }
+    // Made at a reply nothing followed: at the message above it.
+    let &(ti, at) = at_of.get(&head.parent_id?)?;
+    let above = &map.list[ti].nodes[..=at];
+    let msg = above.iter().rfind(|&&i| nodes[i].role == Role::User)?;
+    dock(ti, at + 1, map.groups.origin(nodes[*msg].id), false)
+}
+
+/// The docked branches (`content.docked`) that have a place, oldest first. One without a place
+/// keeps its window.
+pub(crate) fn docks(nodes: &[Node], index: &HashMap<NodeId, usize>, map: &Threads) -> Vec<Dock> {
+    let at_of = places(nodes, &map.list);
+    let mut out: Vec<Dock> = (map.list.iter())
+        .map(|t| &nodes[index[&t.head]])
+        .filter(|head| head.content.docked)
+        .filter_map(|head| place(nodes, map, &at_of, head))
         .collect();
     out.sort_by_key(|d| d.head);
     out
+}
+
+/// Branch `head` could be docked now: the message it was made at is there.
+pub fn can_dock(nodes: &[Node], head: NodeId) -> bool {
+    let map = thread_map(nodes);
+    let at_of = places(nodes, &map.list);
+    let head = nodes.iter().find(|n| n.id == head);
+    head.is_some_and(|h| place(nodes, &map, &at_of, h).is_some())
 }
 
 /// The docks of message `on`, oldest branch first.
@@ -107,89 +105,104 @@ pub(crate) fn docks_on(docks: &[Dock], on: NodeId) -> Vec<&Dock> {
     docks.iter().filter(|d| d.on == on).collect()
 }
 
-/// The pill of message `i` (its shown attempt): its attempts, then its docked branches. `pick`
-/// is the branch shown in place, if any. `None`: one version only.
-pub(crate) fn pill(
-    groups: &AttemptGroups,
-    nodes: &[Node],
-    i: usize,
-    ran_tools: bool,
-    on: &[&Dock],
-    pick: Option<NodeId>,
-) -> Option<Attempts> {
-    let own = groups.pill(nodes, i, ran_tools);
+/// The branch shown in place at message `on`, of those docked on it now.
+pub(crate) fn picked(
+    docks: &[Dock],
+    picks: &HashMap<NodeId, NodeId>,
+    on: NodeId,
+) -> Option<NodeId> {
+    let head = *picks.get(&on)?;
+    let there = docks.iter().any(|d| d.on == on && d.head == head);
+    there.then_some(head)
+}
+
+/// The counter of the message the branches `on` are docked on: the chat's own line, then those
+/// (ADR 0024: a retry is no version). `pick` is the branch shown in place, if any. `None`: one
+/// version only. The caller names the branches.
+pub(crate) fn pill(on: &[&Dock], pick: Option<NodeId>) -> Option<Attempts> {
     if on.is_empty() {
-        return own;
+        return None;
     }
-    let (attempts, at) = own.map_or((1, 0), |p| (p.count, p.index));
-    let docked = pick.and_then(|h| on.iter().position(|d| d.head == h));
+    let shown = pick.and_then(|h| on.iter().position(|d| d.head == h));
     Some(Attempts {
-        index: docked.map_or(at, |p| attempts + p),
-        count: attempts + on.len(),
-        ran_tools: ran_tools && docked.is_none(),
-        branch: docked.is_some(),
+        index: shown.map_or(0, |p| p + 1),
+        count: on.len() + 1,
+        names: vec![],
     })
 }
 
-/// What pulling a version out of message `user`'s switcher does (UX `attOut`, `verOut`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Pull {
-    /// The version shown is a docked branch: open it as a tile again.
-    Undock { head: NodeId, on: NodeId },
-    /// The version shown is an attempt of a message with others: it becomes a branch of its own.
-    Promote(NodeId),
-    /// The message has one version: it stays in the chat.
-    OnlyVersion,
+/// The branch that comes out when the counter of message `on` is dragged: the one it shows, on the
+/// chat's own line the first.
+pub fn pull_out(docks: &[Dock], picks: &HashMap<NodeId, NodeId>, on: NodeId) -> Option<NodeId> {
+    let first = || docks_on(docks, on).first().map(|d| d.head);
+    picked(docks, picks, on).or_else(first)
 }
 
-/// `user`: the node a version pill is on (its shown attempt). `picks`: the docked branches shown
-/// in place.
-pub fn pull_out(
-    nodes: &[Node],
-    fork_heads: &BTreeSet<NodeId>,
-    docks: &[Dock],
-    picks: &HashMap<NodeId, DockPick>,
-    user: NodeId,
-) -> Pull {
-    let index: HashMap<NodeId, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
-    let groups = AttemptGroups::new(nodes, &index, fork_heads);
-    let on = groups.origin(user);
-    if let Some(p) = picks.get(&on)
-        && docks
-            .iter()
-            .any(|d| d.on == on && d.head == p.head && d.tip == p.tip)
-    {
-        return Pull::Undock { head: p.head, on };
-    }
-    if groups.members(on).len() >= 2 {
-        Pull::Promote(user)
-    } else {
-        Pull::OnlyVersion
-    }
-}
-
-/// The picks that still hold: owner window to what its window shows.
-pub(crate) fn swaps(
+/// What the window of thread `head` shows: its own chain down to the first message a branch is
+/// picked on, then that branch's in the same way. `seen` says which nodes of a thread are drawn (a
+/// `/clear` hides the ones before it): nothing stands in place at a message that is not.
+pub(crate) fn line(
     docks: &[Dock],
     threads: &[Thread],
-    picks: &HashMap<NodeId, DockPick>,
-) -> HashMap<NodeId, Swap> {
-    let mut out = HashMap::new();
-    for d in docks {
-        let held = picks
-            .get(&d.on)
-            .is_some_and(|p| p.head == d.head && p.tip == d.tip);
-        let Some(t) = threads.iter().find(|t| t.head == d.head).filter(|_| held) else {
-            continue;
+    picks: &HashMap<NodeId, NodeId>,
+    head: NodeId,
+    seen: impl Fn(&Thread) -> Vec<usize>,
+) -> Vec<Stretch> {
+    let mut out = vec![];
+    let mut at = Some((head, None));
+    while let Some((head, instead_of)) = at.take() {
+        let Some(t) = threads.iter().find(|t| t.head == head) else {
+            break;
         };
-        out.entry(d.owner).or_insert(Swap {
-            cut: d.at + 1,
-            copies: t.nodes.clone(),
-            msg: d.msg,
-            replaces: d.replaces,
+        let mut nodes = seen(t);
+        // The topmost: what is below it is not on screen.
+        let next = (docks.iter())
+            .filter(|d| d.owner == head && picks.get(&d.on) == Some(&d.head))
+            .filter(|d| {
+                // The message itself, or the reply the branch goes on from.
+                let fork = if d.replaces { d.cut } else { d.cut - 1 };
+                t.nodes.get(fork).is_some_and(|i| nodes.contains(i))
+            })
+            .min_by_key(|d| (d.cut, d.replaces));
+        if let Some(d) = next {
+            let kept = &t.nodes[..d.cut];
+            nodes.retain(|i| kept.contains(i));
+            at = Some((d.head, d.replaces.then_some(d.on)));
+        }
+        out.push(Stretch {
+            head,
+            nodes,
+            instead_of,
         });
     }
     out
+}
+
+/// What branch `head` is called: its title, else its first message.
+pub(crate) fn branch_name(head: &Node) -> String {
+    (head.content.title.clone()).unwrap_or_else(|| match title_of(&head.content.text) {
+        t if t.is_empty() => "New branch".into(),
+        t => t,
+    })
+}
+
+impl UiState {
+    /// Flip the counters node `id` is behind, so that it is drawn (UX `reveal`): the branches it is
+    /// in stand in place, and nothing stands in the place of what is around it in its own line.
+    /// `line`: the line it is in, by its window id. True when something changed.
+    pub(crate) fn reveal(&mut self, docks: &[Dock], line: NodeId) -> bool {
+        let before = self.dock_pick.clone();
+        self.dock_pick
+            .retain(|on, _| !docks.iter().any(|d| d.owner == line && d.on == *on));
+        let mut at = line;
+        while let Some(d) = docks.iter().find(|d| d.head == at) {
+            self.dock_pick
+                .retain(|on, _| !docks.iter().any(|o| o.owner == d.owner && o.on == *on));
+            self.dock_pick.insert(d.on, d.head);
+            at = d.owner;
+        }
+        self.dock_pick != before
+    }
 }
 
 #[cfg(test)]
@@ -208,8 +221,10 @@ mod tests {
             content: NodeContent {
                 text: format!("text {id}"),
                 docked,
+                branch_head: [5, 7].contains(&id),
                 ..Default::default()
             },
+            account_id: 1,
             claude_session_id: None,
             x: 0.,
             y: 0.,
@@ -231,83 +246,104 @@ mod tests {
         ]
     }
 
-    fn map(nodes: &[Node]) -> (Threads, HashMap<NodeId, usize>) {
-        let forks: BTreeSet<NodeId> = [5, 7].into();
+    fn docked(nodes: &[Node]) -> (Threads, Vec<Dock>) {
         let index = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
-        (thread_map(nodes, &forks, &HashMap::new()), index)
+        let map = thread_map(nodes);
+        let d = docks(nodes, &index, &map);
+        (map, d)
+    }
+
+    fn dock_of(d: &[Dock], head: NodeId) -> Dock {
+        *d.iter().find(|d| d.head == head).expect("it is docked")
+    }
+
+    /// `nodes(true)` with branch 5 made at message 3, as the branch button makes it.
+    fn at_message() -> Vec<Node> {
+        let mut n = nodes(true);
+        n[4].content.branch_of = Some(3);
+        n
     }
 
     #[test]
     fn a_branch_that_is_not_docked_has_no_dock() {
-        let n = nodes(false);
-        let (t, index) = map(&n);
-        assert!(docks(&n, &index, &t.list, &t.groups, &t.stand_in).is_empty());
+        assert!(docked(&nodes(false)).1.is_empty());
     }
 
     #[test]
-    fn a_branch_forking_a_reply_with_a_message_after_it_is_a_version_of_that_message() {
-        let n = nodes(true);
-        let (t, index) = map(&n);
-        let d = docks(&n, &index, &t.list, &t.groups, &t.stand_in);
-        let five = d.iter().find(|d| d.head == 5).unwrap();
-        assert_eq!((five.owner, five.on, five.at), (1, 3, 1));
+    fn a_branch_made_at_a_message_is_a_version_of_it() {
+        let (_, d) = docked(&at_message());
+        let five = dock_of(&d, 5);
+        assert_eq!((five.owner, five.on, five.cut), (1, 3, 2));
         assert!(five.replaces);
-        assert_eq!(n[five.msg].id, 3);
     }
 
+    /// The daemon names no message for it: there was none after the reply.
     #[test]
-    fn a_branch_forking_the_last_reply_hangs_on_the_message_that_reply_answers() {
-        let n = nodes(true);
-        let (t, index) = map(&n);
-        let d = docks(&n, &index, &t.list, &t.groups, &t.stand_in);
-        let seven = d.iter().find(|d| d.head == 7).unwrap();
-        assert_eq!((seven.owner, seven.on, seven.at, seven.tip), (1, 3, 3, 4));
+    fn a_branch_made_at_a_reply_sits_at_the_message_above_and_goes_on_below() {
+        let (_, d) = docked(&nodes(true));
+        let seven = dock_of(&d, 7);
+        assert_eq!((seven.owner, seven.on, seven.cut), (1, 3, 4));
         assert!(!seven.replaces);
+        // Messages that came after it move nothing.
+        let five = dock_of(&d, 5);
+        assert_eq!((five.on, five.cut, five.replaces), (1, 2, false));
+    }
+
+    /// Such a branch is a root of its own: nothing of the chat stays above it.
+    #[test]
+    fn a_branch_at_the_chats_first_message_is_a_version_of_it() {
+        let mut n = nodes(true);
+        let mut nine = node(9, None, Role::User, true);
+        nine.content.branch_head = true;
+        nine.content.branch_of = Some(1);
+        n.push(nine);
+        let nine = dock_of(&docked(&n).1, 9);
+        assert_eq!((nine.owner, nine.on, nine.cut), (1, 1, 0));
+        assert!(nine.replaces);
+    }
+
+    /// A retry of message 1 replaced message 3 with all that followed: branch 5 has nowhere to be
+    /// docked, so it keeps its window. A retry of message 3 itself keeps its counter.
+    #[test]
+    fn a_branch_keeps_its_place_only_while_its_message_is_there() {
+        let again = |of: NodeId, parent| {
+            let mut n = at_message();
+            n.iter_mut().find(|n| n.id == of).unwrap().content.replaced = true;
+            let mut r = node(20, parent, Role::User, false);
+            r.content.resend_of = Some(of);
+            n.push(r);
+            n
+        };
+        let n = again(1, None);
+        assert!(docked(&n).1.is_empty() && !can_dock(&n, 5));
+        let n = again(3, Some(2));
+        let five = dock_of(&docked(&n).1, 5);
+        assert_eq!((five.on, five.cut), (3, 2));
+        assert!(can_dock(&n, 5) && !can_dock(&n, 1));
     }
 
     #[test]
-    fn the_pill_counts_docked_branches_after_the_attempts() {
-        let n = nodes(true);
-        let (t, index) = map(&n);
-        let d = docks(&n, &index, &t.list, &t.groups, &t.stand_in);
+    fn the_counter_counts_the_chats_line_then_its_docked_branches() {
+        let (_, d) = docked(&at_message());
         let on = docks_on(&d, 3);
-        assert_eq!(on.len(), 2);
-        let none = pill(&t.groups, &n, 2, false, &on, None).unwrap();
-        assert_eq!((none.index, none.count, none.branch), (0, 3, false));
-        let seven = pill(&t.groups, &n, 2, false, &on, Some(7)).unwrap();
-        assert_eq!((seven.index, seven.count, seven.branch), (2, 3, true));
-        assert!(pill(&t.groups, &n, 0, false, &docks_on(&d, 1), None).is_none());
+        let own = pill(&on, None).unwrap();
+        assert_eq!((own.index, own.count), (0, 3));
+        let seven = pill(&on, Some(7)).unwrap();
+        assert_eq!((seven.index, seven.count), (2, 3));
+        assert!(pill(&docks_on(&d, 1), None).is_none(), "no counter at 1/1");
     }
 
     #[test]
-    fn pulling_out_a_docked_version_opens_it_and_a_lone_version_stays() {
-        let n = nodes(true);
-        let (t, index) = map(&n);
-        let d = docks(&n, &index, &t.list, &t.groups, &t.stand_in);
-        let forks: BTreeSet<NodeId> = [5, 7].into();
+    fn the_counter_gives_the_branch_shown_and_on_the_own_line_the_first() {
+        let (_, d) = docked(&at_message());
         let mut picks = HashMap::new();
-        assert_eq!(pull_out(&n, &forks, &d, &picks, 3), Pull::OnlyVersion);
-        picks.insert(3, DockPick { head: 5, tip: 4 });
-        assert_eq!(
-            pull_out(&n, &forks, &d, &picks, 3),
-            Pull::Undock { head: 5, on: 3 }
-        );
+        assert_eq!(pull_out(&d, &picks, 3), Some(5));
+        picks.insert(3, 7);
+        assert_eq!(pull_out(&d, &picks, 3), Some(7));
+        assert_eq!(pull_out(&d, &picks, 1), None, "no counter there");
     }
 
-    #[test]
-    fn pulling_out_an_attempt_of_a_retried_message_promotes_it() {
-        let mut n = nodes(false);
-        let mut retry = node(9, Some(2), Role::User, false);
-        retry.content.resend_of = Some(3);
-        n.push(retry);
-        let forks: BTreeSet<NodeId> = [5, 7].into();
-        assert_eq!(
-            pull_out(&n, &forks, &[], &HashMap::new(), 9),
-            Pull::Promote(9)
-        );
-    }
-
-    /// Project 1 holding `nodes`, both branches (5, 7) window heads.
+    /// Project 1 holding `nodes`.
     fn live(nodes: &[Node]) -> Model {
         use clerse_protocol::Call;
         let mut m = Model::new("/home/me");
@@ -323,7 +359,6 @@ mod tests {
             &Call::NodeList { project_id: 1 },
             Ok(serde_json::json!(nodes)),
         );
-        m.fork_heads.extend([5, 7]);
         m
     }
 
@@ -335,68 +370,140 @@ mod tests {
         items
     }
 
+    fn counters(items: &[Item], i: usize) -> Vec<(usize, usize)> {
+        let Item::User { attempts, .. } = &items[i] else {
+            panic!("not a message of yours: {:?}", items[i])
+        };
+        attempts.iter().map(|a| (a.index + 1, a.count)).collect()
+    }
+
+    /// The node of each item of window 1, top to bottom.
+    fn shown(d: &Derived) -> Vec<NodeId> {
+        let n = thread_items(d, 1).len();
+        (0..n)
+            .filter_map(|i| d.node_of_item.get(&(1, i)).copied())
+            .collect()
+    }
+
     #[test]
     fn a_docked_branch_has_no_tile_and_its_message_counts_it() {
-        let n = nodes(true);
-        let m = live(&n);
-        let ui = UiState {
-            fork_heads: m.window_heads(),
-            ..Default::default()
-        };
-        let d = derive(&m, &ui, 0);
+        let n = at_message();
+        let d = derive(&live(&n), &UiState::default(), 0);
         let threads: Vec<WinId> = (d.scene.windows.iter())
             .filter(|w| w.kind == WinKind::Thread)
             .map(|w| w.id)
             .collect();
         assert_eq!(threads, [1], "no tile for a docked branch");
-        // Ask 3 is the third item of the chat: 1 attempt + 2 docked branches.
-        let Item::User { attempts, .. } = &thread_items(&d, 1)[2] else {
-            panic!("ask 3")
+        // Ask 3 is the third item of the chat: its own line + 2 docked branches.
+        let items = thread_items(&d, 1);
+        assert_eq!(counters(items, 2), [(1, 3)]);
+        let Item::User { attempts, .. } = &items[2] else {
+            unreachable!()
         };
-        let a = attempts.unwrap();
-        assert_eq!((a.index, a.count, a.branch), (0, 3, false));
+        let texts = [&n[4], &n[6]].map(|n| n.content.text.clone());
+        assert_eq!(attempts[0].names, texts, "named by their first messages");
         // A selection inside a docked branch belongs to the chat window.
         assert_eq!(d.win_of_node[&6], 1);
         assert!(d.hidden.contains(&6));
     }
 
+    /// The branch's own messages stand there, so every action names them, and the window goes on
+    /// from the branch's end.
     #[test]
-    fn a_picked_branch_shows_in_place_read_only_and_sending_stays_on_the_chats_line() {
-        let n = nodes(true);
-        let m = live(&n);
-        let mut ui = UiState {
-            fork_heads: m.window_heads(),
-            ..Default::default()
-        };
-        ui.dock_pick.insert(3, DockPick { head: 5, tip: 4 });
+    fn a_picked_branch_shows_in_place_and_is_live_there() {
+        let m = live(&at_message());
+        let mut ui = UiState::default();
+        ui.dock_pick.insert(3, 5);
         let d = derive(&m, &ui, 0);
-        let items = thread_items(&d, 1);
-        // Ask 1, reply 2, then the branch's ask 5 (in place of ask 3) and its reply 6.
-        assert_eq!(items.len(), 4);
-        let Item::User { attempts, .. } = &items[2] else {
-            panic!("the branch's ask")
-        };
-        let a = attempts.unwrap();
-        assert_eq!((a.index, a.count, a.branch), (1, 3, true));
-        // Only the chat's own nodes can be selected or sent from; the pill flips message 3.
-        let mapped: BTreeSet<NodeId> = d.node_of_item.values().copied().collect();
-        assert_eq!(mapped, [1, 2].into());
-        assert_eq!(d.attempt_node[&(1, 2)], 3);
-        assert_eq!(d.daemon_window[&1].tip, 4);
+        assert_eq!(shown(&d), [1, 2, 5, 6], "ask 5 in the place of ask 3");
+        assert_eq!(counters(thread_items(&d, 1), 2), [(2, 3)]);
+        assert_eq!(d.counters_of[&(1, 2)], [3], "the counter is message 3's");
+        let w = d.daemon_window[&1];
+        assert_eq!((w.tip, w.line, w.own_head), (6, 5, 1));
+        assert_eq!(d.in_place, [(1, 5)].into());
+        assert!(d.hidden.contains(&4) && !d.hidden.contains(&6));
+        // One made at the reply goes on below it: the message stays, with its counter.
+        ui.dock_pick.insert(3, 7);
+        let d = derive(&m, &ui, 0);
+        assert_eq!(shown(&d), [1, 2, 3, 4, 7, 8]);
+        assert_eq!(counters(thread_items(&d, 1), 2), [(3, 3)]);
+        assert_eq!(d.daemon_window[&1].tip, 8);
+        // Not docked any more: the window shows its own line, whatever was picked.
+        let mut n = at_message();
+        (n[4].content.docked, n[6].content.docked) = (false, false);
+        let d = derive(&live(&n), &ui, 0);
+        assert_eq!(shown(&d), [1, 2, 3, 4]);
+    }
+
+    /// `at_message` with branch 9 made at branch 5's first message.
+    fn nested() -> Vec<Node> {
+        let mut n = at_message();
+        let mut nine = node(9, Some(2), Role::User, true);
+        nine.content.branch_head = true;
+        nine.content.branch_of = Some(5);
+        n.push(nine);
+        n.push(node(10, Some(9), Role::Assistant, false));
+        n
     }
 
     #[test]
-    fn a_pick_holds_only_while_the_owner_is_at_the_same_tip() {
-        let n = nodes(true);
-        let (t, index) = map(&n);
-        let d = docks(&n, &index, &t.list, &t.groups, &t.stand_in);
-        let mut picks = HashMap::new();
-        picks.insert(3, DockPick { head: 5, tip: 4 });
-        let s = swaps(&d, &t.list, &picks);
-        let swap = &s[&1];
-        assert_eq!(swap.cut, 2);
-        assert_eq!(swap.copies, vec![4, 5]);
-        picks.insert(3, DockPick { head: 5, tip: 99 });
-        assert!(swaps(&d, &t.list, &picks).is_empty(), "stale after a send");
+    fn counters_nest_the_outer_one_first() {
+        let m = live(&nested());
+        let mut ui = UiState::default();
+        ui.dock_pick.insert(3, 5);
+        let d = derive(&m, &ui, 0);
+        assert_eq!(shown(&d), [1, 2, 5, 6]);
+        assert_eq!(counters(thread_items(&d, 1), 2), [(2, 3), (1, 2)]);
+        assert_eq!(d.counters_of[&(1, 2)], [3, 5]);
+        ui.dock_pick.insert(5, 9);
+        let d = derive(&m, &ui, 0);
+        assert_eq!(shown(&d), [1, 2, 9, 10]);
+        assert_eq!(counters(thread_items(&d, 1), 2), [(2, 3), (2, 2)]);
+        assert_eq!(d.daemon_window[&1].line, 9);
+        assert_eq!(d.win_of_node[&10], 1, "drawn in the chat's window");
+        // The outer one back on the own line: the inner one is not on screen.
+        ui.dock_pick.remove(&3);
+        let d = derive(&m, &ui, 0);
+        assert_eq!(shown(&d), [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn a_node_behind_counters_is_brought_on_screen() {
+        let (_, d) = docked(&nested());
+        let mut ui = UiState::default();
+        assert!(ui.reveal(&d, 9));
+        assert_eq!(ui.dock_pick, [(3, 5), (5, 9)].into());
+        assert!(!ui.reveal(&d, 9), "it is there");
+        assert!(ui.reveal(&d, 5));
+        assert_eq!(ui.dock_pick, [(3, 5)].into());
+        assert!(ui.reveal(&d, 1));
+        assert!(ui.dock_pick.is_empty());
+    }
+
+    /// Nothing sent there yet: its text stands where the message was, and is not Claude's to see.
+    #[test]
+    fn an_unsent_branch_shows_the_text_of_its_box() {
+        let mut n = at_message();
+        n.truncate(5);
+        n[4].status = NodeStatus::Draft;
+        n[4].content.text.clear();
+        let m = live(&n);
+        let mut ui = UiState::default();
+        ui.dock_pick.insert(3, 5);
+        let said = |ui: &UiState| {
+            let d = derive(&m, ui, 0);
+            assert_eq!(shown(&d), [1, 2, 5]);
+            let items = thread_items(&d, 1);
+            assert_eq!(counters(items, 2), [(2, 2)]);
+            let Item::User { blocks, unsent, .. } = &items[2] else {
+                panic!("a message")
+            };
+            assert!(*unsent);
+            blocks.clone()
+        };
+        let text = |t: &str| crate::canvas::scene::Blocks::from(crate::markdown::parse(t, false));
+        assert_eq!(said(&ui), text("text 3"), "the message it was made at");
+        ui.unsent.insert(5, "another way".into());
+        assert_eq!(said(&ui), text("another way"));
     }
 }

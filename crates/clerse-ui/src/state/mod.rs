@@ -10,10 +10,10 @@
 //! `"end"`; control chords are `"ctrl-n"` etc.
 
 use clerse_protocol::{
-    AllowRule, Aside, AsideId, AttachmentInput, Call, CanvasLayout, ClaudeUsage, Collection,
-    CostReport, Decision, EndReason, ErrorCode, Event, Inbox, Node, NodeId, NodeStatus,
-    PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, Role, RpcError, ToolCall,
-    ToolPermission, TurnStarted, USAGE_CLAUDE_KEY, ViewId, preorder,
+    Account, AccountUsage, AllowRule, Aside, AsideId, AttachmentInput, Call, CanvasLayout,
+    Collection, CostReport, Decision, Driver, EndReason, ErrorCode, Event, Inbox, Node, NodeId,
+    NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, Role, RpcError,
+    Thinking, ToolCall, ToolKind, ToolPermission, TurnOptions, TurnStarted, ViewId, preorder,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -138,7 +138,12 @@ pub struct Question {
 }
 
 pub fn questions(req: &PermissionRequest) -> Vec<Question> {
-    let Some(list) = req.input.get("questions").and_then(Value::as_array) else {
+    questions_in(&req.input)
+}
+
+/// The questions in a `question` call's input.
+fn questions_in(input: &Value) -> Vec<Question> {
+    let Some(list) = input.get("questions").and_then(Value::as_array) else {
         return vec![];
     };
     let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
@@ -162,7 +167,7 @@ pub fn questions(req: &PermissionRequest) -> Vec<Question> {
 /// An AskUserQuestion with at least one question; anything else (including a
 /// malformed one) gets the plain allow/deny modal.
 pub fn is_question(req: &PermissionRequest) -> bool {
-    req.tool_name == "AskUserQuestion" && !questions(req).is_empty()
+    req.kind == ToolKind::Question && !questions(req).is_empty()
 }
 
 /// `~` / `~/x` → home directory; anything else unchanged.
@@ -224,6 +229,12 @@ impl ModalGuard {
         }
     }
 
+    /// A key was dropped: the pause starts again, so a text typed on without looking never gets
+    /// to the card, however long it is.
+    pub fn restart(&mut self, now_ms: u64) {
+        self.since_ms = now_ms;
+    }
+
     pub fn blocks(&self, now_ms: u64) -> bool {
         self.front.is_some() && now_ms.saturating_sub(self.since_ms) < MODAL_GRACE_MS
     }
@@ -255,19 +266,19 @@ pub struct Model {
     pub path_input: Input,
     /// Pending permission requests, oldest first; the front one is on screen.
     pub permissions: Vec<PermissionRequest>,
-    /// Resolved denial/deferral reason text by `tool_use_id` (M37: carries custom reply text).
-    pub permission_reasons: HashMap<String, String>,
     /// Answered AskUserQuestion choice labels by `tool_use_id` (M38: "You chose: X").
     pub question_answers: HashMap<String, String>,
     /// AskUserQuestion: highlighted option, and answers so far (question → label).
     pub option_cursor: usize,
     answers: Map<String, Value>,
+    /// The options picked so far on the card of a question a reply left (`answer`).
+    picks: Option<(NodeId, Vec<usize>)>,
     pub status: String,
     /// The configured model (`settings.get global/model`), if any.
     pub model_name: Option<String>,
     /// The composer's model / effort / permission choices for the next send, set by the view from
     /// its per-thread controls just before it submits. Empty = send nothing, daemon defaults.
-    pub turn_options: clerse_protocol::TurnOptions,
+    pub turn_options: TurnOptions,
     /// Context snapshots by assistant node: the breakdown fetched with `context.usage` after the
     /// daemon's `context_usage` event. Absent = the daemon has none (header-only meter).
     pub context: std::collections::HashMap<NodeId, clerse_protocol::ContextUsage>,
@@ -290,7 +301,7 @@ pub struct Model {
     /// Bumped whenever `commands` changes (answer, event, or project switch), so the composer's
     /// `/` list only rebuilds and re-filters when the commands actually changed.
     commands_rev: u64,
-    /// Each chat's subagents (`subagent.list`, then `subagent_updated`) and its strip's state.
+    /// Each chat's subagents (`agent.list`, then `agent_updated`) and its strip's state.
     agents: crate::chat::agents::Book,
     /// Side questions of the open project, newest first (`aside.list`, then events). The daemon
     /// keeps them across restarts; they are not nodes.
@@ -326,6 +337,8 @@ pub struct Model {
     pub refused_ask: Option<(NodeId, String)>,
     /// The daemon refused a `chat.clear` because a turn is running, until the UI says so.
     pub clear_busy: bool,
+    /// Windows just cleared, by their heads, until the workbench closed what hung from them.
+    cleared: Vec<NodeId>,
     /// The files of the last `project.files` answer, with the letters it was asked for, until
     /// the composer's `@` list takes it.
     files_answer: Option<(String, Vec<String>)>,
@@ -350,9 +363,12 @@ pub struct Model {
     /// Editing a sent user message: the next send is `turn.resend` of it, not a continuation.
     /// Dropped when the editor closes (back to Normal).
     pub resend: Option<NodeId>,
-    /// The node each `turn.send` / `turn.resend` written to the daemon and not answered yet goes
-    /// from (its `node_id`): the turn has no node of its own to see until the answer comes.
-    turns_out: Vec<NodeId>,
+    /// Lines (by their window ids) that go on in a docked branch shown in place, and which: what is
+    /// typed at a message of theirs goes to its end (`Derived::in_place`, from the last derive).
+    pub in_place: HashMap<NodeId, NodeId>,
+    /// Each `turn.send` / `turn.resend` written to the daemon and not answered yet: the turn has no
+    /// node of its own to see until the answer comes.
+    turns_out: Vec<TurnOut>,
     cwd: String,
     /// For expanding `~` in the add-project path.
     pub home: Option<String>,
@@ -364,18 +380,17 @@ pub struct Model {
     error_status: Option<String>,
     /// The status text that belongs to one node's window (a turn's "streaming…"), with it.
     status_node: Option<(NodeId, String)>,
-    /// Nodes made with `f` (ADR 0004 D6): each starts its own thread window. Persisted per project
-    /// with `settings.set project:<id> ui.fork_heads`.
-    pub fork_heads: BTreeSet<NodeId>,
     /// The menu's cursor, screen and text fields (`hub::live`).
     pub menu: MenuState,
     /// UI prefs and the file they persist to; `None` until the real app calls `load_prefs`
     /// (tests never touch the data dir).
     prefs: Option<(std::path::PathBuf, crate::app::prefs::UiPrefs)>,
-    /// The last `node.list` of every other project and their fork heads, for the menu; refreshed
-    /// each time it opens (events arrive for the current project only).
+    /// The last `node.list` of every other project, for the menu; refreshed each time it opens
+    /// (events arrive for the current project only).
     pub menu_nodes: HashMap<ProjectId, Vec<Node>>,
-    menu_forks: HashMap<ProjectId, BTreeSet<NodeId>>,
+    /// Which agents each project's replies came from (`hub::live::Live::agents`): read when its
+    /// nodes or the accounts come in and when the menu opens, not when it is drawn.
+    menu_agents: HashMap<ProjectId, Vec<Driver>>,
     /// The selection each workspace had when it was left: put back on return, with its camera,
     /// so actions on "the selected message" never land on a chat off screen.
     left_selection: HashMap<ProjectId, NodeId>,
@@ -392,6 +407,12 @@ pub struct Model {
     /// `view.create` calls the daemon refused since the view last took this count: each one's
     /// View will never arrive, so the spot waiting for it is dropped (`views::PendingViews`).
     pub views_refused: usize,
+    /// The Views that answered `view.create` calls since the view last took them. The daemon may
+    /// have handed back one that stood already, out of sight (`views::window::reveal`).
+    pub views_made: Vec<clerse_protocol::ViewId>,
+    /// What the box of a branch just made starts with, by its head: the message it was made from,
+    /// ready to change and send. The workbench takes it.
+    pub first_texts: Vec<(NodeId, String)>,
     /// Replies moved into a note View whose `view.create` has not answered: the reply and the
     /// note's text. The answer gives the View its id, which the one undo step needs (M23).
     pub reply_notes: Vec<(NodeId, String)>,
@@ -412,8 +433,12 @@ pub struct Model {
     pub allow_rules: Vec<AllowRule>,
     /// `global/permission_on_timeout`, read when the Hub opens; None = the daemon default.
     pub on_timeout: Option<String>,
-    /// `global/usage.claude`, read when the Hub opens and updated live by `usage_updated`.
-    pub claude_usage: Option<ClaudeUsage>,
+    /// Every account, by id: `account.list`, asked on every connect, then `accounts_updated`.
+    /// Empty until the daemon first answers; kept while disconnected.
+    pub accounts: Vec<Account>,
+    /// The limits of each account that has reported any: `usage.limits`, read when the Hub opens,
+    /// each account's updated live by `usage_updated`.
+    pub usage: Vec<AccountUsage>,
     /// `usage.cost`, read when the Hub opens.
     pub cost_report: Option<CostReport>,
 }
@@ -443,10 +468,10 @@ impl Model {
             prompt: Input::default(),
             path_input: Input::default(),
             permissions: vec![],
-            permission_reasons: HashMap::new(),
             question_answers: HashMap::new(),
             option_cursor: 0,
             answers: Map::new(),
+            picks: None,
             status: "connecting to daemon…".into(),
             model_name: None,
             context: Default::default(),
@@ -470,6 +495,7 @@ impl Model {
             btw_armed: false,
             refused_ask: None,
             clear_busy: false,
+            cleared: vec![],
             files_answer: None,
             files_asked: None,
             desc_armed: None,
@@ -488,18 +514,20 @@ impl Model {
             daemon_paths,
             error_status: None,
             status_node: None,
-            fork_heads: BTreeSet::new(),
+            in_place: HashMap::new(),
             turns_out: Vec::new(),
             menu: MenuState::default(),
             prefs: None,
             menu_nodes: HashMap::new(),
-            menu_forks: HashMap::new(),
+            menu_agents: HashMap::new(),
             left_selection: HashMap::new(),
             timeout_secs: None,
             select_after_load: None,
             menu_list_pending: false,
             pick_folder: false,
             views_refused: 0,
+            views_made: vec![],
+            first_texts: vec![],
             reply_notes: Vec::new(),
             clipboard: None,
             tz: Default::default(),
@@ -507,7 +535,8 @@ impl Model {
             activity: HashMap::new(),
             allow_rules: vec![],
             on_timeout: None,
-            claude_usage: None,
+            accounts: vec![],
+            usage: vec![],
             cost_report: None,
         }
     }
@@ -556,16 +585,7 @@ impl Model {
         self.error_status.as_deref() == Some(self.status.as_str())
     }
 
-    /// Nodes that start a window of their own: the persisted fork heads plus every btw's branch
-    /// (a btw turned into a branch at the newest reply is that reply's only child, and must
-    /// still draw as a branch). UI-only: nothing is written back (review-p4).
-    pub fn window_heads(&self) -> BTreeSet<NodeId> {
-        let mut heads = self.fork_heads.clone();
-        heads.extend(self.asides.iter().filter_map(|a| a.branch_node_id));
-        heads
-    }
-
-    /// Window `head`'s stored permission mode (`ask` until the daemon says otherwise).
+    /// Window `head`'s stored permission mode (`auto` until the daemon says otherwise).
     pub fn permission_mode(&self, head: NodeId) -> clerse_protocol::PermissionMode {
         self.modes.get(&head).copied().unwrap_or_default()
     }
@@ -594,6 +614,7 @@ impl Model {
     /// epoch and says so; the other repeats it and says nothing (no-op clears say nothing).
     fn on_cleared(&mut self, head: NodeId, epoch: u32) {
         if self.remember_epoch(head, epoch) {
+            self.cleared.push(head);
             self.status = "chat cleared: your next message starts a fresh session".into();
             self.scope_status(head);
         }
@@ -615,6 +636,11 @@ impl Model {
     /// the daemon's order.
     pub fn take_files_answer(&mut self) -> Option<(String, Vec<String>)> {
         self.files_answer.take()
+    }
+
+    /// The windows cleared since the last call, each clear once.
+    pub fn take_cleared(&mut self) -> Vec<NodeId> {
+        std::mem::take(&mut self.cleared)
     }
 
     /// The refusal of a `chat.clear` (a turn is running), once, for the composer to show.
@@ -663,6 +689,25 @@ impl Model {
             return None;
         }
         Some(Call::ChatCommands { node_id: root })
+    }
+
+    /// The CLI the chat of `node` runs on. Until the accounts are known it is taken for Claude.
+    pub fn driver_of(&self, node: NodeId) -> Driver {
+        self.account_of(node).map_or(Driver::Claude, |a| a.driver)
+    }
+
+    /// What the user calls who answers in the chat of `node`: "Claude", "Codex", else the
+    /// account's own name.
+    pub fn agent_of(&self, node: NodeId) -> &str {
+        match (self.driver_of(node), self.account_of(node)) {
+            (Driver::Unknown, Some(a)) => &a.name,
+            (d, _) => crate::derive::agent_name(d),
+        }
+    }
+
+    fn account_of(&self, node: NodeId) -> Option<&Account> {
+        let id = self.nodes.get(self.index_of(node)?)?.account_id;
+        self.accounts.iter().find(|a| a.id == id)
     }
 
     /// Revision of `commands`: unchanged while no chat's command list changed.
@@ -746,17 +791,20 @@ impl Model {
     }
 }
 
-/// Claude's plan tools: the daemon builds the plan from them; the plan card stands
-/// in for their tool lines.
-pub fn is_task_tool(name: &str) -> bool {
-    matches!(name, "TaskCreate" | "TaskUpdate" | "TaskList" | "TaskGet")
+/// A turn call on its way ([`Model::batch_tokens`]).
+#[derive(Debug, Clone, Copy)]
+struct TurnOut {
+    /// The node it goes from (its `node_id`).
+    from: NodeId,
+    /// A `turn.resend`: the attempt that stood in the message's place when it was written.
+    stood: Option<NodeId>,
 }
 
-/// Settings key holding a project's fork heads (scope `project:<id>`).
-pub const FORK_HEADS_KEY: &str = "ui.fork_heads";
+pub use answer::{Left, leaves_question};
 
-/// Status when a branch is closed while a turn in it runs (`Model::delete_branch`).
-pub const BRANCH_STILL_RUNNING: &str = "Stop the branch's running turn first, then close it";
+/// Claude's plan tools: the daemon builds the plan from them; the plan card stands
+/// in for their tool lines.
+pub use clerse_protocol::is_task_tool;
 
 /// `text` on one line, at most `max` characters, "…" when cut.
 fn one_line(text: &str, max: usize) -> String {
@@ -785,6 +833,7 @@ fn method_name(call: &Call) -> String {
 
 mod about;
 mod agents;
+mod answer;
 pub use about::{DESCRIPTION_MAX, edited};
 mod chats;
 pub(crate) use chats::{ADD_VIEWS_WINDOW, chat_root};
@@ -792,6 +841,7 @@ mod daemon;
 mod keys;
 mod nav;
 mod send;
+pub mod side_windows;
 
 #[cfg(test)]
 pub(crate) mod tests;

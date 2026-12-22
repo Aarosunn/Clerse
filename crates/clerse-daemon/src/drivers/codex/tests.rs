@@ -1,10 +1,13 @@
 //! The pure layers on real recordings (`dev/fixtures/codex/`), on broken input, and against the
-//! pinned schema. The process side is in `tests/daemon/codex.rs`.
+//! pinned schema. The process side is in `process_tests.rs`.
 
 use super::connection::{AskNumber, Message, Routed};
-use super::translate::{Ask, AskId, AskKind, Event, FailureKind, ToolOutcome, Translator, TurnEnd};
+use super::translate::{
+    Ask, AskKind, Event, FailureKind, ToolEnd, ToolOutcome, ToolStart, Translator, TurnEnd, usage,
+};
 use super::wire::*;
 use crate::drivers::rpc::message;
+use clerse_protocol::{EndReason, ToolKind};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
@@ -71,6 +74,7 @@ fn translate(name: &str, thread: &str, child: &str) -> Vec<Event> {
         if let Some(routed) = router.route(parse(&message))
             && (routed.thread_id == root || routed.thread_id == child)
         {
+            translator.sent(true); // every turn of a recording was asked for
             translator.push(routed, &mut out);
         }
     }
@@ -94,22 +98,31 @@ fn show(events: &[Event]) -> Vec<String> {
             Event::ToolEnd(t) => format!("end {:?} {:?}", t.outcome, t.output),
             Event::Ask(_) => "ask".into(),
             Event::AskGone(_) => "ask gone".into(),
-            Event::ChildStart { name, .. } => format!("child {name}"),
-            Event::ChildEnd { interrupted, .. } => format!("child end {interrupted}"),
             Event::Child { event, .. } => match &**event {
-                Event::Text(_) | Event::Context { .. } | Event::ResumeAt(_) => continue,
+                Event::Text(_) | Event::BlockEnd | Event::Context { .. } | Event::ResumeAt(_) => {
+                    continue;
+                }
                 event => format!("  {}", show(std::slice::from_ref(event))[0]),
             },
             Event::TurnEnd { end, .. } => match end {
                 TurnEnd::Failed(f) => format!("failed {:?}", f.kind),
                 end => format!("{end:?}"),
             },
-            Event::Context { .. } | Event::ResumeAt(_) => continue,
+            Event::BlockEnd | Event::Context { .. } | Event::ResumeAt(_) => continue,
             other => format!("{other:?}"),
         };
         lines.push(line);
     }
     lines
+}
+
+fn starts(events: &[Event]) -> Vec<&ToolStart> {
+    (events.iter())
+        .filter_map(|e| match e {
+            Event::ToolStart(start) => Some(start),
+            _ => None,
+        })
+        .collect()
 }
 
 fn asks(events: &[Event]) -> Vec<&Ask> {
@@ -163,7 +176,7 @@ fn text_commands_asks_and_an_edit() {
     );
     let ask = asks(&events)[0];
     let gone = events.iter().find(|e| matches!(e, Event::AskGone(_)));
-    assert_eq!(gone, Some(&Event::AskGone(ask.id.clone())));
+    assert_eq!(gone, Some(&Event::AskGone(ask.id)));
     assert!(ask.can_allow);
     let AskKind::Command {
         command, reason, ..
@@ -183,8 +196,10 @@ fn text_commands_asks_and_an_edit() {
         })
         .unwrap();
     assert_eq!(edit[0].path, "/tmp/clerse-fixture/repo/notes.txt");
-    let hunks = edit[0].hunks.as_ref().unwrap();
-    assert_eq!(hunks[0].lines, [" alpha", "-beta", "+BETA", " gamma"]);
+    assert_eq!(
+        edit[0].hunks[0].lines,
+        [" alpha", "-beta", "+BETA", " gamma"]
+    );
 }
 
 #[test]
@@ -194,32 +209,74 @@ fn a_subagent_is_a_child_with_its_own_events() {
         show(&events),
         [
             "turn",
-            "child list_files",
+            "start Agent agent",
             "  turn",
-            "start Agent wait",
             "  start Search shell",
             "  end Done \"notes.txt\\n\"",
             "  text:",
             "  Completed",
-            "child end false",
-            "end Done \"\"",
+            "end Done \"The directory contains `notes.txt`.\"",
             "text:The directory contains `notes.txt`.",
             "Completed",
         ]
     );
 }
 
+/// Codex sends no call for it, but a `wait` of the parent that would look like a second agent, and
+/// says more than once that the same one works.
 #[test]
-fn a_question_in_a_message_is_an_ask_and_not_text() {
-    let events = translate("subagent-question", "041", "041");
-    assert_eq!(show(&events)[..3], ["turn", "ask", "Completed"]);
-    let ask = asks(&events)[0];
-    assert!(matches!(ask.id, AskId::Message(_)) && !ask.can_allow);
-    let AskKind::Question(questions) = &ask.what else {
-        panic!("{ask:?}");
+fn a_subagent_is_one_agent_call() {
+    let events = translate("subagent-question", "030", "034");
+    let calls = starts(&events);
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    let child = "00000000-0000-0000-0000-000000000034";
+    assert_eq!((calls[0].kind, &calls[0].id[..]), (ToolKind::Agent, child));
+    let model = "gpt-6-luna";
+    let input = json!({ "description": "list_files", "subagent_type": null, "model": model });
+    assert_eq!(calls[0].input, input);
+
+    let activity = |kind: &str| {
+        let item = json!({ "type": "subAgentActivity", "kind": kind,
+            "agentThreadId": "c", "agentPath": "/root/lister" });
+        ("item/completed", json!({ "item": item }))
     };
-    assert_eq!(questions[0].question, "What would you like help with?");
-    assert_eq!(questions[0].options.len(), 4);
+    let start = "start Agent agent";
+    let shown = |kinds: &[&str]| {
+        let mut messages: Vec<_> = kinds.iter().map(|kind| activity(kind)).collect();
+        let end = json!({ "turn": { "id": "x", "status": "interrupted" } });
+        messages.push(("turn/completed", end));
+        show(&feed(&mut Translator::new("t"), &messages))
+    };
+    let stopped = [start, "end Stopped \"\"", "Interrupted"];
+    assert_eq!(shown(&["started", "interacted"]), stopped);
+    assert_eq!(shown(&["started", "interrupted"]), stopped);
+    let done = [start, "end Done \"\"", "Interrupted"];
+    let again = ["started", "completed", "interacted", "completed"];
+    assert_eq!(shown(&again), done);
+    // Of a chat that was opened again.
+    assert_eq!(shown(&["completed"]), ["Interrupted"]);
+}
+
+#[test]
+fn a_question_in_a_message_is_a_finished_question_call() {
+    let events = translate("subagent-question", "041", "041");
+    assert_eq!(
+        show(&events)[..4],
+        [
+            "turn",
+            "start Question question",
+            "end Done \"\"",
+            "Completed"
+        ]
+    );
+    let questions = &starts(&events)[0].input["questions"];
+    assert_eq!(questions.as_array().unwrap().len(), 1);
+    assert_eq!(questions[0]["question"], "What would you like help with?");
+    let labels: Vec<_> = (questions[0]["options"].as_array().unwrap().iter())
+        .map(|o| o["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels.len(), 4);
+    assert_eq!(labels[0], "Writing or editing");
 }
 
 #[test]
@@ -296,6 +353,7 @@ fn feed(translator: &mut Translator, messages: &[(&str, Value)]) -> Vec<Event> {
         if method.contains("request") {
             message["id"] = json!(7);
         }
+        translator.sent(true);
         translator.push(router.route(parse(&message)).expect(method), &mut out);
     }
     out.into()
@@ -337,7 +395,32 @@ fn an_edit_ask_carries_the_diff_of_every_file() {
     assert_eq!(lines(1).unwrap(), ["+x", "+y"]);
     assert_eq!(lines(2), None);
     assert!(!ask.can_allow, "one file's change cannot be shown");
-    assert!(events.contains(&Event::AskGone(ask.id.clone())));
+    assert!(events.contains(&Event::AskGone(ask.id)));
+    // It was not made, so no file has changed.
+    assert!(events.iter().any(|e| matches!(e, Event::ToolEnd(end)
+        if end.outcome == ToolOutcome::Stopped && end.files.is_empty())));
+}
+
+/// The file would land somewhere the card does not name.
+#[test]
+fn a_move_whose_target_cannot_be_read_cannot_be_allowed() {
+    let can_allow = |target: Value| {
+        let item = json!({ "type": "fileChange", "id": "e", "status": "inProgress", "changes": [
+            { "path": "/a", "kind": { "type": "update", "move_path": target },
+              "diff": "@@ -1 +1 @@\n-a\n+b\n" },
+        ] });
+        let events = feed(
+            &mut Translator::new("t"),
+            &[
+                ("item/started", json!({ "item": item })),
+                ("item/fileChange/requestApproval", json!({ "itemId": "e" })),
+            ],
+        );
+        asks(&events)[0].can_allow
+    };
+    assert!(can_allow(json!(null)));
+    assert!(can_allow(json!("/b")));
+    assert!(!can_allow(json!({ "to": "/b" })));
 }
 
 #[test]
@@ -383,13 +466,14 @@ fn thinking_output_plan_and_retries() {
             ),
         ],
     );
-    let thought: String = (events.iter())
+    let thoughts: String = (events.iter())
         .filter_map(|e| match e {
             Event::Thinking(t) => Some(t.as_str()),
+            Event::BlockEnd => Some("|"),
             _ => None,
         })
         .collect();
-    assert_eq!(thought, "a\n\nb\n\nc");
+    assert_eq!(thoughts, "a\n\nb|c|", "each thought ends once");
     let rest = &events[events.len() - 5..];
     assert!(
         matches!(&rest[1], Event::ToolOutput { text, .. } if text == "n"),
@@ -399,6 +483,35 @@ fn thinking_output_plan_and_retries() {
         if t.outcome == ToolOutcome::Failed && t.exit_code == Some(2) && t.output == "no"));
     assert!(matches!(&rest[3], Event::Plan(p) if p[0].status == Status::InProgress));
     assert!(matches!(&rest[4], Event::Retrying(f) if f.kind == FailureKind::Connection));
+}
+
+#[test]
+fn a_message_ends_once_whether_or_not_it_was_streamed() {
+    let message = |id: &str, text: &str| {
+        let item = json!({ "type": "agentMessage", "id": id, "text": text });
+        ("item/completed", json!({ "item": item }))
+    };
+    let delta = json!({ "itemId": "a", "delta": "one" });
+    let events = feed(
+        &mut Translator::new("t"),
+        &[
+            ("item/agentMessage/delta", delta),
+            message("a", "one"),
+            message("b", "two"),
+            message("c", ""),
+        ],
+    );
+    let text = |t: &str| Event::Text(t.into());
+    let (start, end) = (Event::TextStart, Event::BlockEnd);
+    let expected = [
+        start.clone(),
+        text("one"),
+        end.clone(),
+        start,
+        text("two"),
+        end,
+    ];
+    assert_eq!(events, expected);
 }
 
 #[test]
@@ -423,12 +536,232 @@ fn a_command_that_outlives_a_finished_turn_is_in_the_background() {
     }
 }
 
+/// The same rules as the connection's, which ends the commands (its test
+/// `a_stop_finds_the_commands_of_its_turn_however_it_was_announced`).
 #[test]
-fn a_subagent_the_parent_writes_to_works_again() {
-    let activity = json!({ "item": { "type": "subAgentActivity", "kind": "interacted",
-        "agentThreadId": "c", "agentPath": "/root/lister" } });
-    let events = feed(&mut Translator::new("t"), &[("item/completed", activity)]);
-    assert_eq!(show(&events), ["child lister"]);
+fn a_command_belongs_to_the_turn_that_a_stop_would_end_it_with() {
+    let start = |id: Value| ("turn/started", json!({ "turn": { "id": id } }));
+    let command = json!({ "type": "commandExecution", "id": "c", "command": "make" });
+    let run = || ("item/started", json!({ "item": command }));
+    let stop = || {
+        let turn = json!({ "turn": { "id": "x", "status": "interrupted" } });
+        ("turn/completed", turn)
+    };
+    let row = "start Command shell";
+    for messages in [
+        vec![run(), start(json!("x")), stop()],
+        vec![start(json!("x")), run(), start(json!("x")), stop()],
+        vec![start(json!("x")), run(), start(json!(1)), stop()],
+    ] {
+        let mut shown = show(&feed(&mut Translator::new("t"), &messages));
+        shown.retain(|line| line != "turn");
+        assert_eq!(shown, [row, "end Stopped \"\"", "Interrupted"]);
+    }
+    // The end of the turn before was lost: its command is not stopped with this one.
+    let messages = [start(json!("w")), run(), start(json!("x")), stop()];
+    let shown = show(&feed(&mut Translator::new("t"), &messages));
+    let background = "end Background \"\"";
+    assert_eq!(shown, ["turn", row, background, "turn", "Interrupted"]);
+}
+
+/// PROTOCOL.md, "ToolKind": a client draws a call by its kind, from these fields.
+#[test]
+fn inputs_keep_the_kinds_promise() {
+    let raw = "/usr/bin/zsh -lc 'x'";
+    let run = |actions: Value| json!({ "type": "commandExecution", "command": raw, "cwd": "/p", "commandActions": actions });
+    let read =
+        |path: &str| json!({ "type": "read", "command": "cat a", "name": "a", "path": path });
+    let search = |query: Value, path: Value| json!({ "type": "search", "command": "rg x", "query": query, "path": path });
+    let list = json!({ "type": "listFiles", "command": "ls", "path": null });
+    let other = json!({ "type": "unknown", "command": "make" });
+    let web = |query: &str, action: Value| json!({ "type": "webSearch", "query": query, "action": action });
+    let changes = json!([{ "path": "/a", "kind": { "type": "add" }, "diff": "" },
+        { "path": "/b", "kind": { "type": "delete" }, "diff": "" }]);
+    let tool =
+        json!({ "type": "mcpToolCall", "server": "s", "tool": "t", "arguments": { "a": 1 } });
+    use ToolKind::*;
+    for (item, kind, promised) in [
+        (
+            run(json!([other])),
+            Command,
+            json!({ "command": "make", "raw": raw, "cwd": "/p" }),
+        ),
+        (
+            run(json!([])),
+            Command,
+            json!({ "command": raw, "raw": raw }),
+        ),
+        (
+            run(json!([other, list])),
+            Command,
+            json!({ "command": raw }),
+        ),
+        (
+            run(json!([read("/a")])),
+            Read,
+            json!({ "file_path": "/a", "raw": raw }),
+        ),
+        // Several files, or one we cannot name: no read.
+        (
+            run(json!([read("/a"), read("/b")])),
+            Command,
+            json!({ "command": raw }),
+        ),
+        (
+            run(json!([read("")])),
+            Command,
+            json!({ "command": "cat a" }),
+        ),
+        (
+            run(json!([search(json!("x"), json!("/a"))])),
+            Search,
+            json!({ "pattern": "x" }),
+        ),
+        (
+            run(json!([search(Value::Null, json!("/a"))])),
+            Search,
+            json!({ "pattern": "/a" }),
+        ),
+        (
+            run(json!([list])),
+            Search,
+            json!({ "pattern": "ls", "raw": raw }),
+        ),
+        (
+            run(json!([read("/a"), search(json!("x"), Value::Null)])),
+            Search,
+            json!({ "pattern": "x" }),
+        ),
+        (
+            json!({ "type": "fileChange", "changes": changes }),
+            Edit,
+            json!({ "file_path": "/a", "files": ["/a", "/b"] }),
+        ),
+        (
+            json!({ "type": "imageView", "path": "/i" }),
+            Read,
+            json!({ "file_path": "/i" }),
+        ),
+        (
+            web("rust", json!({ "type": "search" })),
+            Web,
+            json!({ "query": "rust" }),
+        ),
+        (
+            web("", json!({ "type": "openPage", "url": "u" })),
+            Web,
+            json!({ "url": "u" }),
+        ),
+        (tool, Other, json!({ "a": 1 })),
+    ] {
+        let mut item = item;
+        item["id"] = json!("i");
+        let started = [("item/started", json!({ "item": item }))];
+        let events = feed(&mut Translator::new("t"), &started);
+        let start = starts(&events)[0];
+        assert_eq!(start.kind, kind, "{item}");
+        for (field, value) in promised.as_object().unwrap() {
+            assert_eq!(&start.input[field], value, "{field} of {item}");
+        }
+    }
+}
+
+#[test]
+fn a_calls_end_in_words() {
+    use ToolOutcome::*;
+    for (outcome, exit_code, output, text, is_error) in [
+        (Done, Some(0), "out", "out", false),
+        (Done, Some(1), "out", "exit code 1\nout", false),
+        (Failed, Some(2), "", "exit code 2", true),
+        (Failed, None, "no", "no", true),
+        (Failed, None, "", "failed", true),
+        (Declined, None, "", "declined", true),
+        (Stopped, None, "so far", "stopped\nso far", true),
+        (
+            Background,
+            None,
+            "",
+            "still running in the background",
+            false,
+        ),
+    ] {
+        let end = ToolEnd {
+            id: "i".into(),
+            outcome,
+            output: output.into(),
+            exit_code,
+            files: Vec::new(),
+        };
+        assert_eq!(end.result(), (text.to_owned(), is_error));
+    }
+}
+
+#[test]
+fn an_unsent_turn_is_a_self_turn() {
+    let mut translator = Translator::new("t");
+    let mut turn = |id: &str, thread: &str, sent: bool| {
+        if sent {
+            translator.sent(true);
+        }
+        let mut out = VecDeque::new();
+        for event in [
+            ThreadEvent::TurnStarted { turn_id: id.into() },
+            ThreadEvent::TurnCompleted(Turn {
+                id: id.into(),
+                status: Status::Completed,
+                ..Turn::default()
+            }),
+        ] {
+            let message = Message::Event(event);
+            let thread_id = thread.to_owned();
+            translator.push(Routed { thread_id, message }, &mut out);
+        }
+        out.make_contiguous();
+        show(out.as_slices().0)[0].clone()
+    };
+    assert_eq!(turn("a", "t", true), "turn");
+    // It held for one turn only.
+    assert_eq!(turn("b", "t", false), "SelfTurn");
+    // A subagent's turn is its parent's doing, and does not use up what was sent.
+    assert_eq!(turn("c", "child", true), "  turn");
+    assert_eq!(turn("d", "t", false), "turn");
+    translator.sent(true);
+    translator.sent(false);
+    let started = ThreadEvent::TurnStarted {
+        turn_id: "e".into(),
+    };
+    let mut out = VecDeque::new();
+    let message = Message::Event(started);
+    let thread_id = "t".to_owned();
+    translator.push(Routed { thread_id, message }, &mut out);
+    assert_eq!(out, [Event::SelfTurn]);
+}
+
+#[test]
+fn cached_tokens_are_not_counted_twice() {
+    let tokens = |input, cached_input| Tokens {
+        total: input + 5,
+        input,
+        cached_input,
+        output: 5,
+        thinking: 2,
+    };
+    let claude = json!({ "input_tokens": 30, "cache_read_input_tokens": 70, "output_tokens": 5 });
+    assert_eq!(usage(tokens(100, 70)), claude);
+    assert_eq!(usage(tokens(1, 2))["input_tokens"], 0);
+}
+
+#[test]
+fn failures_have_a_reason_a_client_knows() {
+    for (kind, reason) in [
+        (FailureKind::UsageLimit, EndReason::RateLimited),
+        (FailureKind::Overloaded, EndReason::Overloaded),
+        (FailureKind::SignedOut, EndReason::Auth),
+        (FailureKind::Connection, EndReason::ApiError),
+        (FailureKind::ModelNotFound, EndReason::CliError),
+    ] {
+        assert_eq!(kind.end_reason(), reason);
+    }
 }
 
 #[test]
@@ -529,6 +862,17 @@ fn an_ask_that_hides_something_can_only_be_denied() {
         (
             command,
             true,
+            json!({ "command": "ls", "kind": null, "environmentId": "local" }),
+        ),
+        (
+            command,
+            false,
+            json!({ "command": "ls", "environmentId": "elsewhere" }),
+        ),
+        // Nothing in the ask says what the input is.
+        (
+            command,
+            false,
             json!({ "command": "y", "kind": "writeStdin" }),
         ),
         (command, true, json!({ "networkApprovalContext": host })),
@@ -571,6 +915,33 @@ fn an_ask_that_hides_something_can_only_be_denied() {
         (server, false, json!({ "mode": "form" })),
         (
             server,
+            true,
+            json!({ "mode": "form", "message": "m", "requestedSchema": { "type": "object",
+                "$schema": "s", "properties": {}, "required": [], "additionalProperties": false } }),
+        ),
+        (
+            server,
+            false,
+            json!({ "mode": "openai/form", "message": "m",
+                "requestedSchema": { "properties": {}, "fields": ["name"] } }),
+        ),
+        (
+            server,
+            false,
+            json!({ "mode": "form", "message": ["m"], "title": "t" }),
+        ),
+        (
+            server,
+            false,
+            json!({ "mode": "form", "message": "m", "description": 1 }),
+        ),
+        (
+            server,
+            false,
+            json!({ "mode": "form", "message": "m", "url": 1 }),
+        ),
+        (
+            server,
             false,
             json!({ "mode": "form", "message": "m",
             "requestedSchema": { "properties": ["name"] } }),
@@ -607,7 +978,7 @@ fn an_ask_shows_what_it_is_about() {
     };
     let command = "item/commandExecution/requestApproval";
     let input = json!({ "itemId": "i", "kind": "writeStdin", "command": "y" });
-    let (_, AskKind::Command { input, .. }) = what(command, input) else {
+    let (false, AskKind::Command { input, .. }) = what(command, input) else {
         panic!("not a command");
     };
     assert!(input);
@@ -670,6 +1041,29 @@ fn a_request_that_cannot_be_read_still_has_its_id() {
     let cut = &line(r#""id":7,"#)[..60];
     assert_eq!(unread_request(cut.as_bytes()), Some(seven()));
     assert_eq!(unread_request(br#"{"id":7,"result":{"x":"#), None);
+}
+
+/// Without it the chat would go on "working".
+#[test]
+fn the_end_of_a_turn_that_cannot_be_read_still_arrives() {
+    let deep = format!("{}{}", "[".repeat(300), "]".repeat(300));
+    let line = |method: &str| {
+        format!(r#"{{"method":"{method}","params":{{"threadId":"t","turn":{{"items":{deep}}}}}}}"#)
+    };
+    let end = Incoming::Event {
+        thread_id: "t".into(),
+        event: ThreadEvent::TurnCompleted(Turn::default()),
+    };
+    let whole = line("turn/completed");
+    assert_eq!(parse_line(whole.as_bytes()), end);
+    assert_eq!(parse_unread(&whole.as_bytes()[..80], b""), end);
+    // Cut before it says whose turn it is; or not a turn's end.
+    assert_eq!(
+        parse_unread(&whole.as_bytes()[..50], b""),
+        Incoming::Ignored
+    );
+    let other = line("item/completed");
+    assert_eq!(parse_line(other.as_bytes()), Incoming::Ignored);
 }
 
 /// Must a damaged copy of a message we route still be routed? Yes if what says where it belongs
@@ -851,6 +1245,7 @@ fn requests_match_the_pinned_schema() {
         config: Map::new(),
     };
     let thread_id = || "t".to_owned();
+    let new = Open::New { ephemeral: false };
     let resume = Open::Resume {
         thread_id: thread_id(),
     };
@@ -870,10 +1265,15 @@ fn requests_match_the_pinned_schema() {
         access: Some(Access::Bypass),
     };
     for (schema, params) in [
-        ("ThreadStartParams", Open::New.request(&options).1),
+        ("ThreadStartParams", new.request(&options).1),
+        (
+            "ThreadSettingsUpdateParams",
+            new.widen(Access::Auto, "t").unwrap(),
+        ),
         ("ThreadResumeParams", resume.request(&options).1),
         ("ThreadForkParams", fork.request(&options).1),
         ("TurnStartParams", turn.params()),
+        ("ConfigReadParams", json!({ "cwd": "/p" })),
     ] {
         let path = fixtures().join(format!("schema/{schema}.json"));
         let schema: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
@@ -890,8 +1290,10 @@ fn requests_match_the_pinned_schema() {
         }
     }
     // The values themselves, as recorded.
-    let start = Open::New.request(&options).1;
-    assert_eq!(start["sandbox"], "workspace-write");
+    let start = new.request(&options).1;
+    assert_eq!(start["sandbox"], "read-only");
+    let forked = fork.request(&options).1;
+    assert_eq!(forked["sandbox"], "workspace-write");
     assert_eq!(start["approvalPolicy"], "on-request");
     assert_eq!(start["approvalsReviewer"], "user");
     assert_eq!(
@@ -900,6 +1302,186 @@ fn requests_match_the_pinned_schema() {
     );
     assert_eq!(turn.params()["input"][1]["type"], "localImage");
     assert_eq!(turn.params()["sandboxPolicy"]["type"], "dangerFullAccess");
+}
+
+/// With a writable sandbox `thread/start` marks the folder as trusted; without the two settings the
+/// user's config can open the network or more folders.
+#[test]
+fn every_open_pins_network_and_roots() {
+    let thread_id = || "t".to_owned();
+    let opens = [
+        Open::New { ephemeral: false },
+        Open::New { ephemeral: true },
+        Open::Resume {
+            thread_id: thread_id(),
+        },
+        Open::Fork {
+            thread_id: thread_id(),
+            last_turn_id: None,
+            ephemeral: false,
+        },
+    ];
+    let pins = json!({ "network_access": false, "writable_roots": [] });
+    for open in &opens {
+        for (access, sandbox) in [
+            (Access::Auto, "workspace-write"),
+            (Access::Bypass, "danger-full-access"),
+            (Access::Aside, "read-only"),
+        ] {
+            // Not even our own caller can leave them out.
+            let wider = json!({ "network_access": true });
+            let config = Map::from_iter([("sandbox_workspace_write".to_owned(), wider)]);
+            let options = ThreadOptions {
+                cwd: "/p".into(),
+                model: None,
+                effort: None,
+                access,
+                config,
+            };
+            let (method, params) = open.request(&options);
+            assert_eq!(params["config"]["sandbox_workspace_write"], pins);
+            assert_eq!(params["approvalsReviewer"], "user");
+            let widen = open.widen(access, "t");
+            if method != "thread/start" {
+                assert_eq!(params["sandbox"], sandbox);
+                assert_eq!(widen, None);
+                continue;
+            }
+            assert_eq!(params["sandbox"], "read-only");
+            assert_eq!(widen.is_none(), access == Access::Aside);
+            if access == Access::Auto {
+                let policy = &widen.unwrap()["sandboxPolicy"];
+                assert_eq!(policy["networkAccess"], false);
+                assert_eq!(policy["writableRoots"], json!([]));
+            }
+        }
+    }
+}
+
+#[test]
+fn other_rights_are_named() {
+    // As 0.179.0-alpha.5.1 reports them after a change (seen on 2026-12-22), without what we do not
+    // read.
+    let good = json!({
+        "cwd": "/p",
+        "environments": [
+            { "environmentId": "local", "cwd": "/p", "runtimeWorkspaceRoots": ["/p"] }
+        ],
+        "approvalPolicy": "on-request",
+        "approvalsReviewer": "user",
+        "sandboxPolicy": { "type": "workspaceWrite", "writableRoots": [], "networkAccess": false },
+        "activePermissionProfile": null,
+    });
+    let differs = |access: Access, path: &str, value: Value| {
+        let mut changed = good.clone();
+        *changed.pointer_mut(path).expect(path) = value;
+        access.differs(&Rights::settings(&changed)).join("; ")
+    };
+    let profile = |id: &str, extends: Value| json!({ "id": id, "extends": extends });
+    for (path, value, says) in [
+        ("/cwd", json!("/p"), ""),
+        ("/sandboxPolicy/networkAccess", json!(true), "network"),
+        ("/sandboxPolicy/writableRoots", json!(["/x"]), r#"in "/x""#),
+        ("/sandboxPolicy/writableRoots", json!("/x"), "does not say"),
+        ("/sandboxPolicy/type", json!("dangerFullAccess"), "danger"),
+        ("/sandboxPolicy", Value::Null, "sandbox"),
+        (
+            "/environments/0/runtimeWorkspaceRoots",
+            json!(["/p", "/tmp/repo-root"]),
+            "/tmp/repo-root",
+        ),
+        ("/environments/0/cwd", json!("/other"), "/other"),
+        ("/environments", Value::Null, "does not say"),
+        ("/approvalPolicy", json!("never"), "never"),
+        ("/approvalPolicy", json!({ "granular": {} }), "granular"),
+        ("/approvalsReviewer", json!("auto_review"), "user does not"),
+        (
+            "/activePermissionProfile",
+            profile(":workspace", Value::Null),
+            "",
+        ),
+        (
+            "/activePermissionProfile",
+            profile(":workspace", json!("mine")),
+            "profile",
+        ),
+        (
+            "/activePermissionProfile",
+            profile("mine", Value::Null),
+            "mine",
+        ),
+        ("/activePermissionProfile", json!("mine"), "profile"),
+    ] {
+        let said = differs(Access::Auto, path, value.clone());
+        assert_eq!(said.is_empty(), says.is_empty(), "{path} {value}: {said}");
+        assert!(said.contains(says), "{path} {value}: {said}");
+    }
+    // Bypass has no sandbox to be wider than.
+    let all = differs(
+        Access::Bypass,
+        "/sandboxPolicy",
+        json!({ "type": "dangerFullAccess" }),
+    );
+    assert!(all.contains("on-request") && !all.contains(';'), "{all}");
+}
+
+/// The names we read in replies and notifications, where a missing one would only look like an
+/// empty value.
+#[test]
+fn what_we_read_is_in_the_pinned_schema() {
+    let rights = [
+        "approvalPolicy",
+        "approvalsReviewer",
+        "activePermissionProfile",
+        "cwd",
+    ];
+    let opened = [&rights[..], &["sandbox", "runtimeWorkspaceRoots", "thread"]].concat();
+    let settings = [&rights[..], &["sandboxPolicy", "environments"]].concat();
+    let environment = ["cwd", "runtimeWorkspaceRoots"];
+    for (schema, definition, fields) in [
+        ("ThreadStartResponse", "", &opened[..]),
+        ("ThreadForkResponse", "", &opened),
+        (
+            "ThreadSettingsUpdatedNotification",
+            "",
+            &["threadId", "threadSettings"],
+        ),
+        (
+            "ThreadSettingsUpdatedNotification",
+            "ThreadSettings",
+            &settings,
+        ),
+        (
+            "ThreadSettingsUpdatedNotification",
+            "ThreadEnvironment",
+            &environment,
+        ),
+        ("TurnStartResponse", "", &["turn"]),
+        ("TurnStartResponse", "Turn", &["id"]),
+        ("TurnStartedNotification", "", &["threadId", "turn"]),
+        ("ItemStartedNotification", "", &["threadId", "item"]),
+        (
+            "ThreadBackgroundTerminalsListParams",
+            "",
+            &["threadId", "cursor"],
+        ),
+        (
+            "ThreadBackgroundTerminalsListResponse",
+            "",
+            &["data", "nextCursor"],
+        ),
+    ] {
+        let path = fixtures().join(format!("schema/{schema}.json"));
+        let root: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let object = match definition {
+            "" => &root,
+            name => &root["definitions"][name],
+        };
+        for field in fields {
+            let known = !object["properties"][field].is_null();
+            assert!(known, "{schema} {definition}: no {field}");
+        }
+    }
 }
 
 #[test]

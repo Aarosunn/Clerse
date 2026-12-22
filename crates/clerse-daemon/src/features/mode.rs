@@ -1,20 +1,22 @@
-//! Per-window permission modes (`chat.set_mode`, `chat.get_mode`, `chat_mode_updated`; ADR 0013).
+//! Per-window permission modes (`chat.set_mode`, `chat.get_mode`, `chat_mode_updated`; ADR 0023).
 //!
-//! Each chat or branch window owns its permission mode, stored in the `settings` table under
-//! `window:<head>/permission_mode` (migrations 0023 and 0025 only backfill marks for branches and
-//! forks made before they existed). `settings.set` is blocked from touching
-//! `window:*` or `permission_mode`, and the daemon never reads any global setting or environment
-//! variable for permission mode, so `Auto` and `Bypass` reach the CLI ONLY from a user's explicit
-//! `chat.set_mode` pick for that window.
+//! Each chat or branch window owns its mode, stored in the `settings` table under
+//! `window:<head>/permission_mode`. `settings.set` is blocked from touching `window:*` or
+//! `permission_mode`, and the daemon reads no global setting, turn option or environment variable
+//! for it: `Bypass` reaches the CLI only from a user's `chat.set_mode` pick for that window, or
+//! for the window a branch was made from.
 //!
-//! Every newly created window (a new root chat, a `branch.create` branch, an `aside.branch`
-//! btw-branch, a direct fork via `turn.send` on a node that already has a continuation, or a
-//! `turn.resend` retry/edit sibling) starts in `Ask` whatever its parent's mode.
+//! A new chat is in `Auto`. A new branch (`branch.create`, `aside.branch`, a `turn.send` on a node
+//! that already has a continuation) keeps the mode of its chat's window; a retry or an edit stays
+//! in its window. An agent that gets a chat of its own never takes `Bypass` from its parent, no
+//! client can change that chat's mode, and it never reads wider than its parent's (ADR 0023).
 
 use crate::App;
 use crate::data::store::Store;
-use crate::drivers::claude::{internal, not_found, not_hidden};
-use clerse_protocol::{ChatMode, Event, NodeId, PermissionMode, RpcError};
+use crate::drivers::Purpose;
+use crate::errors::{bad_request, internal, not_found};
+use crate::execution::start::not_hidden;
+use clerse_protocol::{ChatMode, Event, Node, NodeId, PermissionMode, RpcError};
 use serde_json::json;
 use std::sync::Arc;
 
@@ -30,33 +32,46 @@ pub(crate) fn is_protected_setting(scope: &str, key: &str) -> bool {
     scope.starts_with("window:") || key == SETTING_KEY
 }
 
-/// Mark a newly created non-root branch/fork/resend node as the head of its own window in `Ask`.
-/// Roots (`parent_id == None`) are implicitly window heads and default to `Ask` without a row.
-pub(crate) fn mark_window_head(store: &Store, head: NodeId) -> Result<(), RpcError> {
+/// Marks a new branch's first node as the head of its own window, in `mode`.
+/// Roots (`parent_id == None`) are window heads without a row, and in `Auto` without one.
+pub(crate) fn mark_window_head(
+    store: &Store,
+    head: NodeId,
+    mode: PermissionMode,
+) -> Result<(), RpcError> {
     store
-        .set_setting(&scope(head), SETTING_KEY, &json!("ask"))
+        .set_setting(&scope(head), SETTING_KEY, &json!(mode))
         .map_err(internal)
 }
 
-/// Ensure a non-root node is marked as a window head without overwriting any mode already set.
-pub(crate) fn ensure_window_head(store: &Store, head: NodeId) -> Result<(), RpcError> {
+/// Marks a node as the head of its own window, in `mode`, unless it is marked already.
+pub(crate) fn ensure_window_head(
+    store: &Store,
+    head: NodeId,
+    mode: PermissionMode,
+) -> Result<(), RpcError> {
     if !store.is_marked_window_head(head).map_err(internal)? {
-        mark_window_head(store, head)?;
+        mark_window_head(store, head, mode)?;
     }
     Ok(())
 }
 
-/// Remove the explicit window-head mark from a non-root node (used when another attempt takes
-/// over the parent's continuation slot during `branch.promote`).
-pub(crate) fn unmark_window_head(store: &Store, head: NodeId) -> Result<(), RpcError> {
-    store
-        .delete_setting(&scope(head), SETTING_KEY)
-        .map_err(internal)
+/// Tells clients of a new branch that is not in the default mode, so none shows `Auto` for it
+/// until it asks. After the branch's `node_created`.
+pub(crate) fn announce(app: &App, head: &Node, mode: PermissionMode) {
+    if mode != PermissionMode::default() {
+        let node_id = head.id;
+        app.emit(head.project_id, Event::ChatModeUpdated { node_id, mode });
+    }
+}
+
+/// The mode of the window `node_id` belongs to.
+pub(crate) fn of_window(store: &Store, node_id: NodeId) -> Result<PermissionMode, RpcError> {
+    get_for_head(store, window_head(store, node_id)?)
 }
 
 /// True when a new child of `parent_id` would not continue `parent_id`'s own window: a visible
-/// child (not a `resend_of` sibling, not an explicitly marked branch/fork head) already continues
-/// it or forked off it ([`Store::child_left`]).
+/// child (not an explicitly marked branch/fork head) already continues it or forked off it ([`Store::child_left`]).
 pub(crate) fn has_continuation(store: &Store, parent_id: NodeId) -> Result<bool, RpcError> {
     store.child_left(parent_id).map_err(internal)
 }
@@ -71,14 +86,26 @@ pub(crate) fn window_head(store: &Store, node_id: NodeId) -> Result<NodeId, RpcE
 }
 
 /// Read the stored permission mode for window `head`. Missing or unrecognized values always fall
-/// back to `PermissionMode::Ask` — never `Auto` or `Bypass`.
+/// back to the default, `Auto`: never to `Bypass`. An agent's own chat is in `Bypass` only while
+/// the chat that started it is too.
 pub(crate) fn get_for_head(store: &Store, head: NodeId) -> Result<PermissionMode, RpcError> {
     let stored = store
         .get_setting(&scope(head), SETTING_KEY)
         .map_err(internal)?;
-    Ok(stored
+    let mode = stored
         .and_then(|v| serde_json::from_value::<PermissionMode>(v).ok())
-        .unwrap_or(PermissionMode::Ask))
+        .unwrap_or_default();
+    if mode == PermissionMode::default() {
+        return Ok(mode);
+    }
+    let node = store.get_node(head).map_err(internal)?;
+    let Some(agent) = node.and_then(|n| n.content.agent_id) else {
+        return Ok(mode);
+    };
+    match store.agent_parent(agent).map_err(internal)? {
+        Some(parent) => of_window(store, parent),
+        None => Ok(PermissionMode::default()),
+    }
 }
 
 /// `chat.get_mode`: current permission mode of the window `node_id` belongs to.
@@ -98,6 +125,7 @@ pub(crate) fn get_mode(app: &App, node_id: NodeId) -> Result<ChatMode, RpcError>
 
 /// `chat.set_mode`: set the permission mode for the window `node_id` belongs to, evict any idle
 /// live process for that window whose mode now differs, and emit `chat_mode_updated` on change.
+/// Refused for an agent's own chat: the user picks a mode for a chat they talk to.
 pub(crate) fn set_mode(
     app: &Arc<App>,
     node_id: NodeId,
@@ -109,6 +137,11 @@ pub(crate) fn set_mode(
         .map_err(internal)?
         .ok_or_else(|| not_found(format!("no node {node_id}")))?;
     not_hidden(app, node_id)?;
+    if node.content.agent_id.is_some() {
+        return Err(bad_request(
+            "this chat belongs to an agent: its permission mode cannot be changed",
+        ));
+    }
 
     let _order = app.mode_changes();
     let head = window_head(&app.store, node_id)?;
@@ -120,8 +153,8 @@ pub(crate) fn set_mode(
 
     // Evict any idle process parked for this window under a different mode (ADR 0009 / 0013).
     // Snapshot first so the pool mutex and store mutex are never nested.
-    for (id, tip, live_mode) in app.live.idle_modes() {
-        if live_mode != mode && window_head(&app.store, tip).ok() == Some(head) {
+    for (id, tip, purpose) in app.live.list() {
+        if purpose != (Purpose::Chat { mode }) && window_head(&app.store, tip).ok() == Some(head) {
             app.live.expire(id);
         }
     }
@@ -190,7 +223,7 @@ mod tests {
     }
 
     #[test]
-    fn window_head_isolates_branches_forks_and_resends_while_main_continues() {
+    fn a_window_keeps_its_own_mode_through_branches_forks_and_retries() {
         let (_dir, app, pid) = test_app();
         // Main chat: R -> A1
         let r = add_node(&app, pid, None, Role::User, NodeStatus::Done, None);
@@ -199,11 +232,11 @@ mod tests {
         assert_eq!(get_mode(&app, r).unwrap().mode, PermissionMode::Bypass);
         assert_eq!(get_mode(&app, a1).unwrap().mode, PermissionMode::Bypass);
 
-        // Branch created from tip A1 (A1 has no continuation yet): must NOT inherit Bypass.
+        // Branch created from tip A1 (A1 has no continuation yet): a window with a mode of its own.
         let b_tip = add_node(&app, pid, Some(a1), Role::User, NodeStatus::Draft, None);
-        mark_window_head(&app.store, b_tip).unwrap();
+        mark_window_head(&app.store, b_tip, PermissionMode::Auto).unwrap();
         assert_eq!(window_head(&app.store, b_tip).unwrap(), b_tip);
-        assert_eq!(get_mode(&app, b_tip).unwrap().mode, PermissionMode::Ask);
+        assert_eq!(get_mode(&app, b_tip).unwrap().mode, PermissionMode::Auto);
         // Continuing the main chat from A1 still sees no continuation yet, so U2 belongs to R!
         assert!(!has_continuation(&app.store, a1).unwrap());
         let u2 = add_node(&app, pid, Some(a1), Role::User, NodeStatus::Done, None);
@@ -212,15 +245,15 @@ mod tests {
         assert_eq!(window_head(&app.store, a2).unwrap(), r);
         assert_eq!(get_mode(&app, a2).unwrap().mode, PermissionMode::Bypass);
 
-        // Now A1 HAS continuation U2: another unmarked child F is a direct fork -> own window Ask.
+        // Now A1 HAS continuation U2: another unmarked child F is a direct fork, a window of its own.
         assert!(has_continuation(&app.store, a1).unwrap());
         let f = add_node(&app, pid, Some(a1), Role::User, NodeStatus::Done, None);
         let fa = add_node(&app, pid, Some(f), Role::Assistant, NodeStatus::Done, None);
         assert_eq!(window_head(&app.store, f).unwrap(), f);
         assert_eq!(window_head(&app.store, fa).unwrap(), f);
-        assert_eq!(get_mode(&app, fa).unwrap().mode, PermissionMode::Ask);
+        assert_eq!(get_mode(&app, fa).unwrap().mode, PermissionMode::Auto);
 
-        // Resend of U2 (sibling under A1 with resend_of = Some(U2)): own window in Ask.
+        // A retry of U2 stands in its place in the same window, in that window's mode.
         let retry = add_node(&app, pid, Some(a1), Role::User, NodeStatus::Done, Some(u2));
         let retry_a = add_node(
             &app,
@@ -230,38 +263,97 @@ mod tests {
             NodeStatus::Done,
             None,
         );
-        assert_eq!(window_head(&app.store, retry).unwrap(), retry);
-        assert_eq!(window_head(&app.store, retry_a).unwrap(), retry);
-        assert_eq!(get_mode(&app, retry_a).unwrap().mode, PermissionMode::Ask);
+        assert_eq!(window_head(&app.store, retry).unwrap(), r);
+        assert_eq!(window_head(&app.store, retry_a).unwrap(), r);
+        assert_eq!(
+            get_mode(&app, retry_a).unwrap().mode,
+            PermissionMode::Bypass
+        );
 
-        // Resend of root R: new root with resend_of = Some(R) -> own window in Ask, never R!
+        // Of the first message too: the window stays R's.
         let r_retry = add_node(&app, pid, None, Role::User, NodeStatus::Done, Some(r));
-        assert_eq!(window_head(&app.store, r_retry).unwrap(), r_retry);
-        assert_eq!(get_mode(&app, r_retry).unwrap().mode, PermissionMode::Ask);
+        assert_eq!(window_head(&app.store, r_retry).unwrap(), r);
+        assert_eq!(
+            get_mode(&app, r_retry).unwrap().mode,
+            PermissionMode::Bypass
+        );
 
-        // Setting mode on branch B_tip changes only B_tip, not R.
-        set_mode(&app, b_tip, PermissionMode::Auto).unwrap();
-        assert_eq!(get_mode(&app, b_tip).unwrap().mode, PermissionMode::Auto);
-        assert_eq!(get_mode(&app, r).unwrap().mode, PermissionMode::Bypass);
+        // Setting the mode of one changes only that one.
+        set_mode(&app, b_tip, PermissionMode::Bypass).unwrap();
+        set_mode(&app, r, PermissionMode::Auto).unwrap();
+        assert_eq!(get_mode(&app, b_tip).unwrap().mode, PermissionMode::Bypass);
+        assert_eq!(get_mode(&app, a2).unwrap().mode, PermissionMode::Auto);
+    }
+
+    /// Whatever is stored for an agent's own chat, it is in `Bypass` only while every chat above
+    /// it is.
+    #[test]
+    fn an_agents_chat_never_reads_wider_than_the_chat_that_started_it() {
+        use PermissionMode::{Auto, Bypass};
+        let (_dir, app, pid) = test_app();
+        let s = &app.store;
+        let chat = add_node(&app, pid, None, Role::User, NodeStatus::Done, None);
+        // An agent of `parent`, with a chat of its own; its first message.
+        let agent_chat = |parent: NodeId| {
+            let agent = clerse_protocol::Agent {
+                id: 0,
+                project_id: pid,
+                chat_id: chat,
+                parent_node_id: parent,
+                tool_call_id: "t".into(),
+                child_node_id: None,
+                description: String::new(),
+                agent_type: None,
+                model: None,
+                status: clerse_protocol::AgentStatus::Running,
+                stuck: None,
+                tool_call_count: 0,
+                recent_tools: vec![],
+                steps: vec![],
+                started_at: 1,
+                ended_at: None,
+            };
+            let content = NodeContent {
+                agent_id: Some(s.save_agent(&agent, None).unwrap().id),
+                ..Default::default()
+            };
+            (s.insert_node(pid, None, Role::User, NodeStatus::Done, content))
+                .unwrap()
+                .id
+        };
+        let child = agent_chat(chat);
+        let grandchild = agent_chat(child);
+        let read = || [child, grandchild].map(|id| get_mode(&app, id).unwrap().mode);
+
+        set_mode(&app, chat, Bypass).unwrap();
+        assert_eq!(read(), [Auto, Auto], "it takes no mode from its parent");
+        mark_window_head(s, grandchild, Bypass).unwrap();
+        assert_eq!(read(), [Auto, Auto], "capped by its own parent, an agent");
+        mark_window_head(s, child, Bypass).unwrap();
+        assert_eq!(read(), [Bypass, Bypass]);
+        set_mode(&app, chat, Auto).unwrap();
+        assert_eq!(read(), [Auto, Auto], "the user took it back");
     }
 
     #[test]
-    fn corrupt_or_global_settings_never_produce_auto_or_bypass() {
+    fn corrupt_or_global_settings_never_produce_bypass() {
         let (_dir, app, pid) = test_app();
         let r = add_node(&app, pid, None, Role::User, NodeStatus::Draft, None);
         app.store
             .set_setting("global", "permission_mode", &json!("bypass"))
             .unwrap();
         app.store
-            .set_setting("global", "default_permission_mode", &json!("auto"))
+            .set_setting("global", "default_permission_mode", &json!("bypass"))
             .unwrap();
-        assert_eq!(get_mode(&app, r).unwrap().mode, PermissionMode::Ask);
+        assert_eq!(get_mode(&app, r).unwrap().mode, PermissionMode::Auto);
 
-        // Even a bogus value in the window's own row falls back safely to Ask.
-        app.store
-            .set_setting(&scope(r), SETTING_KEY, &json!("bypassPermissions"))
-            .unwrap();
-        assert_eq!(get_for_head(&app.store, r).unwrap(), PermissionMode::Ask);
+        // Nor does a bogus value in the window's own row.
+        for bogus in ["bypassPermissions", "ask", "plan"] {
+            app.store
+                .set_setting(&scope(r), SETTING_KEY, &json!(bogus))
+                .unwrap();
+            assert_eq!(get_for_head(&app.store, r).unwrap(), PermissionMode::Auto);
+        }
 
         // Unknown and hidden nodes return not_found.
         assert_eq!(get_mode(&app, 9999).unwrap_err().code, ErrorCode::NotFound);

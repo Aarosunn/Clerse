@@ -6,7 +6,7 @@ use crate::chat::agents::{AgentHit, Agents};
 
 impl Model {
     /// The read of the subagents of the chat window `win` belongs to, once per chat and
-    /// connection (when the window is first shown); `subagent_updated` keeps the list fresh.
+    /// connection (when the window is first shown); `agent_updated` keeps the list fresh.
     pub fn agents_request(&mut self, win: NodeId) -> Option<Call> {
         let root = self.root_of(win)?;
         self.agents.request(root, self.connected)

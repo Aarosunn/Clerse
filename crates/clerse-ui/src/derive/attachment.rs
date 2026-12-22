@@ -22,13 +22,15 @@ pub(crate) fn unified(old: &str, new: &str) -> Vec<DiffLine> {
 }
 
 /// An edit's rows from the CLI's patch: each hunk's lines under their numbers in the file, with
-/// the unchanged stretch before it counted (UX page `renderDiff`).
-fn patch_rows(patch: &[clerse_protocol::PatchHunk]) -> Vec<DiffLine> {
+/// the unchanged stretch before it counted (UX page `renderDiff`). `next`: the first line of the
+/// file not yet shown or counted (`None`: not known), before this edit and then after it.
+pub(super) fn patch_rows(
+    patch: &[clerse_protocol::PatchHunk],
+    next: &mut Option<u32>,
+) -> Vec<DiffLine> {
     let mut rows = vec![];
-    // The first old line not yet shown or counted.
-    let mut next = 1;
-    for h in patch {
-        let gap = h.old_start.saturating_sub(next);
+    for (i, h) in patch.iter().enumerate() {
+        let gap = next.map_or(0, |n| h.old_start.saturating_sub(n));
         if gap > 0 {
             let s = if gap > 1 { "s" } else { "" };
             rows.push(DiffLine {
@@ -59,58 +61,75 @@ fn patch_rows(patch: &[clerse_protocol::PatchHunk]) -> Vec<DiffLine> {
                 kind,
             });
         }
-        next = old;
+        // The next hunk counts in the same old file; the next edit in the file this one made.
+        *next = Some(if i + 1 < patch.len() { old } else { new });
     }
     rows
 }
 
-pub(crate) fn attachment_window(id: WinId, t: &ToolCall, rect: Rect) -> Win {
-    let kind = attach_kind(&t.name).unwrap_or(WinKind::File);
+/// One file's `edits` as one diff, in the order they were made (artifact `editLines`). One that
+/// did not apply comes alone, under a banner that says why.
+fn diff_body(edits: &[&ToolCall]) -> Body {
+    let first = edits[0];
+    let mut next = Some(1);
+    let rows = |t: &&ToolCall| {
+        if patched(t) == 0 {
+            // Numbered from 1 in its own text: where it stands in the file is not known.
+            next = None;
+            let (old, new) = edit_strings(t);
+            return unified(&old, &new);
+        }
+        let mut rows = vec![];
+        for f in &t.files {
+            // An edit of several files comes alone: each is counted from its own first line.
+            if t.files.len() > 1 {
+                next = Some(1);
+            }
+            rows.extend(patch_rows(&f.hunks, &mut next));
+        }
+        rows
+    };
+    // The CLI's patch when it gave one, else what the call asked for.
+    let hunks = |t: &&ToolCall| match patched(t) {
+        0 => (t.input.get("edits").and_then(Value::as_array)).map_or(1, |e| e.len().max(1)),
+        n => n,
+    };
+    let banner = if rejected(first) {
+        Some(DiffBanner {
+            text: "You rejected this edit. Nothing changed.".to_string(),
+            failed: false,
+        })
+    } else if failed_edit(first) {
+        Some(DiffBanner {
+            text: format!(
+                "Edit did not apply: {}. Nothing changed.",
+                reason(first).trim_end_matches('.')
+            ),
+            failed: true,
+        })
+    } else {
+        None
+    };
+    Body::Unified {
+        path: edit_path(first),
+        rows: edits.iter().flat_map(rows).collect(),
+        new_file: patched(first) == 0 && writes_whole_file(first),
+        hunks: edits.iter().map(hunks).sum(),
+        banner,
+    }
+}
+
+/// What `uses` open as: one tool use, or the edits of one file that show as one diff
+/// (`NodeContent::diff_of`). Never empty.
+pub(crate) fn attachment_window(id: WinId, uses: &[&ToolCall], rect: Rect) -> Win {
+    let t = uses[0];
+    let kind = attach_kind(t.kind).unwrap_or(WinKind::File);
     let lines = |s: &str| s.lines().map(str::to_string).collect::<Vec<_>>();
     let (title, body) = match kind {
-        WinKind::Diff => {
-            let (old, new) = edit_strings(t);
-            let path = str_of(&t.input, "file_path");
-            let hunks = match t.name.as_str() {
-                _ if !t.patch.is_empty() => t.patch.len(),
-                "MultiEdit" => t
-                    .input
-                    .get("edits")
-                    .and_then(Value::as_array)
-                    .map_or(1, |e| e.len().max(1)),
-                _ => 1,
-            };
-            let banner = if rejected(t) {
-                Some(DiffBanner {
-                    text: "You rejected this edit. Nothing changed.".to_string(),
-                    failed: false,
-                })
-            } else if failed_edit(t) {
-                Some(DiffBanner {
-                    text: format!(
-                        "Edit did not apply: {}. Nothing changed.",
-                        reason(t).trim_end_matches('.')
-                    ),
-                    failed: true,
-                })
-            } else {
-                None
-            };
-            (
-                file_name(&path),
-                Body::Unified {
-                    rows: if t.patch.is_empty() {
-                        unified(&old, &new)
-                    } else {
-                        patch_rows(&t.patch)
-                    },
-                    new_file: t.name == "Write" && t.patch.is_empty(),
-                    hunks,
-                    path,
-                    banner,
-                },
-            )
-        }
+        WinKind::Diff => (
+            edit_target_of(&file_name(&edit_path(t)), t.files.len()),
+            diff_body(uses),
+        ),
         WinKind::Terminal => {
             let cmd = str_of(&t.input, "command");
             let mut out = vec![format!("$ {cmd}")];
@@ -140,7 +159,7 @@ pub(crate) fn attachment_window(id: WinId, t: &ToolCall, rect: Rect) -> Win {
         section: None,
         kind,
         title,
-        meta: stat(t),
+        meta: stat(uses),
         status: TabStatus::None,
         turn_time: None,
         mode: None,
@@ -191,11 +210,11 @@ fn read_lines(result: &str) -> (u32, Vec<String>) {
     }
 }
 
-pub(crate) fn attach_kind(tool: &str) -> Option<WinKind> {
+pub(crate) fn attach_kind(tool: ToolKind) -> Option<WinKind> {
     match tool {
-        "Edit" | "Write" | "MultiEdit" => Some(WinKind::Diff),
-        "Bash" => Some(WinKind::Terminal),
-        "Read" => Some(WinKind::File),
+        ToolKind::Edit => Some(WinKind::Diff),
+        ToolKind::Command => Some(WinKind::Terminal),
+        ToolKind::Read => Some(WinKind::File),
         _ => None,
     }
 }
@@ -204,29 +223,52 @@ pub(crate) fn str_of(v: &Value, key: &str) -> String {
     v.get(key).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
-/// (old, new) text of an edit tool: Edit's strings, Write's content (all new), MultiEdit's edits
-/// joined.
-pub(crate) fn edit_strings(t: &ToolCall) -> (String, String) {
-    edit_pair(&t.name, &t.input)
+/// How many hunks the CLI gave for edit `t`: 0 when it gave no patch.
+pub(super) fn patched(t: &ToolCall) -> usize {
+    t.files.iter().map(|f| f.hunks.len()).sum()
 }
 
-/// [`edit_strings`] for a tool's name and input (a permission request has no `ToolCall`).
-pub(crate) fn edit_pair(name: &str, input: &Value) -> (String, String) {
-    match name {
-        "Write" => (String::new(), str_of(input, "content")),
-        "MultiEdit" => {
-            let edits = input.get("edits").and_then(Value::as_array);
-            let join = |k: &str| {
-                edits
-                    .into_iter()
-                    .flatten()
-                    .map(|e| str_of(e, k))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            };
-            (join("old_string"), join("new_string"))
-        }
-        _ => (str_of(input, "old_string"), str_of(input, "new_string")),
+/// (old, new) text of an edit tool: see [`edit_pair`].
+pub(crate) fn edit_strings(t: &ToolCall) -> (String, String) {
+    edit_pair(&t.input)
+}
+
+/// What an edit's input says it changes, by the keys it has: a whole file's `content` (all new),
+/// a list of `edits` (joined), or one `old_string` and `new_string`.
+pub(crate) fn edit_pair(input: &Value) -> (String, String) {
+    if input.get("content").is_some() {
+        return (String::new(), str_of(input, "content"));
+    }
+    if let Some(edits) = input.get("edits").and_then(Value::as_array) {
+        let join = |k: &str| {
+            let parts: Vec<String> = edits.iter().map(|e| str_of(e, k)).collect();
+            parts.join("\n")
+        };
+        return (join("old_string"), join("new_string"));
+    }
+    (str_of(input, "old_string"), str_of(input, "new_string"))
+}
+
+/// The edit made a file, or replaced all of one.
+pub(super) fn writes_whole_file(t: &ToolCall) -> bool {
+    t.input.get("content").is_some()
+        || (t.files.first()).is_some_and(|f| f.change == FileChange::Added)
+}
+
+/// The first file an edit names: the one it changed, else the one it asked for.
+fn edit_path(t: &ToolCall) -> String {
+    (t.files.first()).map_or_else(|| target(&t.input), |f| f.path.clone())
+}
+
+pub(super) fn edit_target(t: &ToolCall) -> String {
+    edit_target_of(&edit_path(t), t.files.len())
+}
+
+/// "a.rs", or "a.rs +2" when the edit changed two more files.
+fn edit_target_of(first: &str, files: usize) -> String {
+    match files {
+        0 | 1 => first.to_string(),
+        n => format!("{first} +{}", n - 1),
     }
 }
 
@@ -241,14 +283,16 @@ mod tests {
             new_start,
             lines: lines.iter().map(|l| l.to_string()).collect(),
         };
-        let rows = patch_rows(&[
+        let mut next = Some(1);
+        let patch = [
             hunk(
                 2,
                 2,
                 &[" a", "-b", "+c", "+d", "\\ No newline at end of file"],
             ),
             hunk(20, 21, &["-e"]),
-        ]);
+        ];
+        let rows = patch_rows(&patch, &mut next);
         let got: Vec<_> = (rows.iter())
             .map(|r| (r.number, r.new_number, r.kind, r.text.as_str()))
             .collect();
@@ -265,5 +309,47 @@ mod tests {
                 (20, None, Removed, "e"),
             ]
         );
+        assert_eq!(next, Some(21), "the next edit counts in the new file");
+    }
+
+    /// A file edited twice is one diff: the second edit's unchanged stretch is counted from where
+    /// the first one ended, in the file the first one made.
+    #[test]
+    fn two_edits_of_a_file_are_one_diff() {
+        let edit = |old_start, new_start, lines: &[&str]| ToolCall {
+            name: "Edit".into(),
+            kind: ToolKind::Edit,
+            input: serde_json::json!({"file_path": "/w/a.rs"}),
+            result: Some("ok".into()),
+            files: vec![clerse_protocol::FilePatch {
+                path: "/w/a.rs".into(),
+                hunks: vec![clerse_protocol::PatchHunk {
+                    old_start,
+                    new_start,
+                    lines: lines.iter().map(|l| l.to_string()).collect(),
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let edits = [edit(1, 1, &["-a", "+b", "+c"]), edit(5, 5, &["-d", "+e"])];
+        let w = attachment_window(0, &edits.each_ref(), ZERO);
+        assert_eq!(w.meta.as_deref(), Some("+3 \u{2212}2"));
+        let Body::Unified { rows, hunks, .. } = w.body else {
+            panic!("a diff")
+        };
+        let text: Vec<_> = rows.iter().map(|r| (r.number, r.text.as_str())).collect();
+        assert_eq!(
+            text,
+            [
+                (1, "a"),
+                (1, "b"),
+                (2, "c"),
+                (0, "\u{22ef} 2 unchanged lines"),
+                (5, "d"),
+                (5, "e"),
+            ]
+        );
+        assert_eq!(hunks, 2);
     }
 }

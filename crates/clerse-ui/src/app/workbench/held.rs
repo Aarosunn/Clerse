@@ -3,12 +3,14 @@
 use super::*;
 
 impl Workbench {
-    /// The streaming reply of window `win`: its turn is running (live only).
+    /// The streaming reply in window `win` (or the one that shows line `win`): its turn is running
+    /// (live only). A docked branch that is not shown has a turn of its own.
     pub(crate) fn running_reply(&self, win: WinId) -> Option<clerse_protocol::NodeId> {
         let l = self.live_ref()?;
+        let win = l.win_of_line(win);
         (l.model.nodes.iter())
             .filter(|n| n.status == clerse_protocol::NodeStatus::Streaming)
-            .filter(|n| l.win_of_node.get(&n.id) == Some(&win))
+            .filter(|n| l.win_of_node.get(&n.id) == Some(&win) && !l.hidden.contains(&n.id))
             .map(|n| n.id)
             .max()
     }

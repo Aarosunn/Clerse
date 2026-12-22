@@ -5,6 +5,7 @@ use std::ops::RangeInclusive;
 
 use super::*;
 use crate::derive::relative_time;
+use clerse_protocol::UsageWindow;
 
 /// The timeout as the daemon applies it (it takes 1 s to 24 h).
 pub(super) fn timeout_of(live: &Live) -> u64 {
@@ -147,10 +148,20 @@ pub struct SheetState {
     /// collapsing in its place once the daemon's list no longer has it, until the next key or
     /// click (menu.js `.rule.out`).
     pub leaving: Option<(AllowRule, usize)>,
-    /// Usage page: Claude Code provider block folded (menu.js `S.set.ushut[0]`).
-    pub usage_shut: bool,
+    /// Usage page: the accounts whose card is folded (menu.js `S.set.ushut`). By id: an account
+    /// can appear while the page is open.
+    pub usage_shut: HashSet<AccountId>,
     /// Cost page: "Where it went" grouping (`Canvas`, `Section`, `Model`; menu.js `S.set.cby`).
     pub cost_by: CostBy,
+}
+
+impl SheetState {
+    /// Fold the account's card, or open it if it is folded.
+    pub(super) fn fold_usage(&mut self, id: AccountId) {
+        if !self.usage_shut.remove(&id) {
+            self.usage_shut.insert(id);
+        }
+    }
 }
 
 /// Open the sheet on `section`, or on the one it was last on. The keys start in the section list;
@@ -280,11 +291,11 @@ fn rule_rows(live: &Live, st: &MenuState, row: Option<usize>) -> Vec<AllowedRow>
         };
         AllowedRow {
             id: r.id,
-            glyph: match r.tool.as_str() {
-                "Bash" => Glyph::Terminal,
-                "Edit" | "Write" => Glyph::FileDiff,
-                "WebFetch" => Glyph::BookOpen,
-                "WebSearch" => Glyph::Search,
+            glyph: match r.kind {
+                ToolKind::Command => Glyph::Terminal,
+                ToolKind::Edit => Glyph::FileDiff,
+                ToolKind::Web => Glyph::BookOpen,
+                ToolKind::Search => Glyph::Search,
                 _ => Glyph::Wrench,
             },
             tool: r.tool.clone(),
@@ -311,57 +322,61 @@ fn rule_rows(live: &Live, st: &MenuState, row: Option<usize>) -> Vec<AllowedRow>
 /// Shown on a Usage row once its `resets_at` has passed with no newer CLI report.
 const RESET_STALE: &str = "Reset, no report since";
 
-/// The Usage page (menu.js 739-746, Claude only): `Current session` (`five_hour`) and `This week`
-/// (`seven_day`) when the CLI has reported them, else empty.
-fn usage(live: &Live, st: &MenuState) -> Usage {
-    let shut = st.sheet.usage_shut;
-    let focused = st.sheet.zone == SheetZone::Page;
-    let mut rows = Vec::new();
-    let mut updated = String::new();
-    if let Some(u) = &live.claude_usage {
-        if let Some(w) = u.windows.get("five_hour") {
-            let expired = w.resets_at <= live.now_ms;
-            rows.push(UsageRow {
-                label: s("Current session"),
-                resets: if expired {
-                    s(RESET_STALE)
-                } else {
-                    reset_in(w.resets_at, live.now_ms)
-                },
-                percent: if expired { 0 } else { pct_of(w.utilization) },
+/// The Usage page (menu.js 739-746): a block per account, in `account.list` order. Focus and folds
+/// are the sheet's.
+fn usage(live: &Live, st: &MenuState) -> Vec<Usage> {
+    let focused = (st.sheet.zone == SheetZone::Page)
+        .then(|| st.row.min(live.accounts.len().saturating_sub(1)));
+    live.accounts
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+            // A report without a window says no more than none.
+            let report = live
+                .usage
+                .iter()
+                .find(|u| u.account_id == a.id && !u.windows.is_empty());
+            let rows = report.map_or_else(Vec::new, |u| {
+                u.windows.iter().map(|w| usage_row(w, live)).collect()
             });
-        }
-        if let Some(w) = u.windows.get("seven_day") {
-            let expired = w.resets_at <= live.now_ms;
-            rows.push(UsageRow {
-                label: s("This week"),
-                resets: if expired {
-                    s(RESET_STALE)
-                } else {
-                    reset_at(w.resets_at, &live.tz.0)
-                },
-                percent: if expired { 0 } else { pct_of(w.utilization) },
-            });
-        }
-        if !rows.is_empty() {
-            updated = format!("updated {}", relative_time(u.received_at, live.now_ms));
-        }
-    }
-    let summary = if shut && !rows.is_empty() {
-        rows.iter()
-            .map(|r| format!("{}%", r.percent))
-            .collect::<Vec<_>>()
-            .join(" \u{00b7} ")
-    } else {
-        String::new()
-    };
-    Usage {
-        provider: s(AGENT),
-        updated,
-        summary,
-        shut,
-        focused,
-        rows,
+            let shut = st.sheet.usage_shut.contains(&a.id);
+            Usage {
+                account: a.id,
+                driver: a.driver,
+                name: a.name.clone(),
+                updated: report.map_or_else(String::new, |u| {
+                    format!("updated {}", relative_time(u.received_at, live.now_ms))
+                }),
+                summary: if shut { percents(&rows) } else { String::new() },
+                shut,
+                focused: focused == Some(i),
+                rows,
+            }
+        })
+        .collect()
+}
+
+/// A folded account's percentages, after its name (`34% · 21%`).
+fn percents(rows: &[UsageRow]) -> String {
+    let all: Vec<String> = rows.iter().map(|r| format!("{}%", r.percent)).collect();
+    all.join(" \u{00b7} ")
+}
+
+/// A window in its CLI's words, after the models it counts if those are not all. Past its reset
+/// the last report is stale: nothing is used of the new window until the CLI says so.
+fn usage_row(w: &UsageWindow, live: &Live) -> UsageRow {
+    let expired = w.resets_at.is_some_and(|at| at <= live.now_ms);
+    UsageRow {
+        label: match &w.group {
+            Some(models) => format!("{models} \u{00b7} {}", w.label),
+            None => w.label.clone(),
+        },
+        resets: match w.resets_at {
+            Some(_) if expired => s(RESET_STALE),
+            Some(at) => resets(at, live.now_ms, &live.tz.0),
+            None => String::new(),
+        },
+        percent: if expired { 0 } else { pct_of(w.used) },
     }
 }
 
@@ -373,26 +388,22 @@ fn pct_of(u: f64) -> u8 {
     }
 }
 
-/// Five-hour window reset text (`Resets in {h} h {m} min`, menu.js 557).
-fn reset_in(resets_at: i64, now_ms: i64) -> String {
-    let diff = resets_at - now_ms;
-    if diff <= 0 {
-        return s(RESET_STALE);
-    }
-    let mins = (diff / 60_000).max(1);
+/// When a window that has not reset yet will (menu.js 557): how long until then under a day
+/// (`Resets in 3 h 12 min`), else the day and time in the user's zone (`Resets Mon 9:00`).
+fn resets(at: i64, now_ms: i64, tz: &jiff::tz::TimeZone) -> String {
+    const DAY_MIN: i64 = 24 * 60;
+    let mins = ((at - now_ms) / 60_000).max(1);
     match (mins / 60, mins % 60) {
+        _ if mins >= DAY_MIN => {
+            let at = tz.to_datetime(
+                jiff::Timestamp::from_millisecond(at).unwrap_or(jiff::Timestamp::UNIX_EPOCH),
+            );
+            format!("Resets {}", at.strftime("%a %-H:%M"))
+        }
         (0, m) => format!("Resets in {m} min"),
         (h, 0) => format!("Resets in {h} h"),
-        (h, m) => format!("Resets in {h} h {m} min"),
+        (h, m) => format!("Resets in {h} h {m:02} min"),
     }
-}
-
-/// Seven-day window reset text (`Resets Mon 9:00` in the user's time zone, menu.js 557).
-fn reset_at(resets_at: i64, tz: &jiff::tz::TimeZone) -> String {
-    let at = tz.to_datetime(
-        jiff::Timestamp::from_millisecond(resets_at).unwrap_or(jiff::Timestamp::UNIX_EPOCH),
-    );
-    format!("Resets {}", at.strftime("%a %-H:%M"))
 }
 
 const EM_DASH: &str = "\u{2014}";
@@ -892,7 +903,7 @@ pub(super) fn settings_key(st: &mut MenuState, live: &Live, key: &str) -> Option
             None
         }
         SheetZone::Page => match st.sheet.section {
-            Section::Usage => usage_key(st, key),
+            Section::Usage => usage_key(st, live, key),
             Section::Permissions => permissions_key(st, live, key, armed),
             // Pages without rows never take the keys (`has_rows`).
             Section::Daemon | Section::Cost => None,
@@ -900,14 +911,22 @@ pub(super) fn settings_key(st: &mut MenuState, live: &Live, key: &str) -> Option
     }
 }
 
-/// A key on the Usage page (menu.js `setKey` 1136-1144): Claude-only has one provider, so
-/// j / k are no-ops; Enter or Space folds/opens, h folds, l opens.
-fn usage_key(st: &mut MenuState, key: &str) -> Option<Action> {
+/// A key on the Usage page (menu.js `setKey` 1136-1144): j / k pick an account and stop at the
+/// ends, Enter or Space folds or opens it, h folds, l opens.
+fn usage_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
+    let last = live.accounts.len().checked_sub(1)?;
+    st.row = st.row.min(last);
+    let id = live.accounts[st.row].id;
     match key {
-        "j" | "down" | "k" | "up" => {}
-        "enter" | " " | "space" => st.sheet.usage_shut = !st.sheet.usage_shut,
-        "h" | "left" => st.sheet.usage_shut = true,
-        "l" | "right" => st.sheet.usage_shut = false,
+        "j" | "down" => st.row = (st.row + 1).min(last),
+        "k" | "up" => st.row = st.row.saturating_sub(1),
+        "enter" | " " | "space" => st.sheet.fold_usage(id),
+        "h" | "left" => {
+            st.sheet.usage_shut.insert(id);
+        }
+        "l" | "right" => {
+            st.sheet.usage_shut.remove(&id);
+        }
         _ => {}
     }
     None

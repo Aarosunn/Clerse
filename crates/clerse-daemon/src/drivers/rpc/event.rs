@@ -5,9 +5,9 @@
 
 use super::AskNumber;
 use super::message::lenient;
-use clerse_protocol::PatchHunk;
+use clerse_protocol::{EndReason, FilePatch, PatchHunk, ToolKind};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 /// Tool output kept per call (the same limit as the Claude driver's).
@@ -24,15 +24,22 @@ pub enum Event {
     TextStart,
     Text(String),
     Thinking(String),
+    /// A message or a thought is whole.
+    BlockEnd,
     ToolStart(ToolStart),
     ToolOutput {
         id: String,
         text: String,
     },
     ToolEnd(ToolEnd),
+    /// Commands of a stopped turn that could not be ended: they were reported as stopped, and may
+    /// run on.
+    StillRunning {
+        ids: Vec<String>,
+    },
     Ask(Ask),
     /// The ask needs no answer any more. Also follows our own answer.
-    AskGone(AskId),
+    AskGone(AskNumber),
     /// Always the whole list.
     Plan(Vec<PlanStep>),
     Context {
@@ -43,28 +50,20 @@ pub enum Event {
     Compacted,
     /// The agent answers with this model from now on. Mostly nobody asked for it.
     Model(String),
-    /// The agent runs in this mode from now on, in its own word: we changed it, or it did by
-    /// itself. It can allow more than the mode that was asked for, so check it.
+    /// The agent runs in this mode from now on, in its own word. It can allow more than the mode
+    /// that was asked for.
     Mode(String),
     /// Always the whole list.
     Commands(Vec<SlashCommand>),
-    /// The agent works although nobody sent a message, e.g. because a background task ended. Said
-    /// once until the next turn; what it does and says then is not reported.
+    /// The agent works although nobody sent a message, e.g. because a background task ended. In place
+    /// of a [`Event::TurnStart`], once until the next turn. What it does and says then is reported
+    /// as in any turn, or not at all: the driver says which.
     SelfTurn,
     Warning(String),
     /// The turn goes on: the agent tries the request again by itself.
     Retrying(Failure),
-    /// A subagent works. Can come again for the same one: its parent wrote to it. After a chat was
-    /// reopened, a child's events can also come without it.
-    ChildStart {
-        child_id: String,
-        name: String,
-        model: Option<String>,
-    },
-    ChildEnd {
-        child_id: String,
-        interrupted: bool,
-    },
+    /// What a subagent does. `child_id` is the id of its `agent` call; after a chat was reopened
+    /// there may be no such call.
     Child {
         child_id: String,
         event: Box<Event>,
@@ -87,25 +86,13 @@ pub struct SlashCommand {
     pub description: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToolKind {
-    Command,
-    Edit,
-    Read,
-    Search,
-    Web,
-    Agent,
-    Other,
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolStart {
     pub id: String,
     pub kind: ToolKind,
     pub name: String,
+    /// Has what the kind promises (PROTOCOL.md, "ToolKind").
     pub input: Value,
-    /// An edit's files.
-    pub files: Vec<FilePatch>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -114,8 +101,32 @@ pub struct ToolEnd {
     pub outcome: ToolOutcome,
     pub output: String,
     pub exit_code: Option<i64>,
-    /// An edit's files, as they were in the end.
+    /// What an edit has changed. Empty if it was not made.
     pub files: Vec<FilePatch>,
+}
+
+impl ToolEnd {
+    /// The text a chat shows as the call's result, and whether that is an error.
+    pub fn result(&self) -> (String, bool) {
+        let code = self.exit_code.filter(|code| *code != 0);
+        let (says, is_error) = match self.outcome {
+            ToolOutcome::Done => (None, false),
+            ToolOutcome::Failed if code.is_none() && self.output.is_empty() => {
+                (Some("failed"), true)
+            }
+            ToolOutcome::Failed => (None, true),
+            ToolOutcome::Declined => (Some("declined"), true),
+            ToolOutcome::Stopped => (Some("stopped"), true),
+            ToolOutcome::Background => (Some("still running in the background"), false),
+        };
+        let parts = [
+            says.map(str::to_owned),
+            code.map(|code| format!("exit code {code}")),
+            Some(self.output.clone()).filter(|output| !output.is_empty()),
+        ];
+        let parts: Vec<_> = parts.into_iter().flatten().collect();
+        (parts.join("\n"), is_error)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,17 +141,10 @@ pub enum ToolOutcome {
     Background,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum AskId {
-    /// Answered through `Connection::answer`.
-    Request(AskNumber),
-    /// A question in a message: the user's next message is the answer.
-    Message(String),
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ask {
-    pub id: AskId,
+    /// For the session's `answer`.
+    pub id: AskNumber,
     /// The tool call it is about, if any. One call can ask more than once.
     pub tool_id: Option<String>,
     /// `false`: only "deny" may be offered (or, for a question, its answers). Also when we cannot
@@ -168,7 +172,7 @@ pub enum AskKind {
     },
     Edit {
         /// Empty: the agent did not say what it wants to change.
-        files: Vec<FilePatch>,
+        files: Vec<AskedPatch>,
         reason: Option<String>,
         /// Allowing also opens this folder for writing until the session ends.
         grant_root: Option<String>,
@@ -226,9 +230,27 @@ pub enum FailureKind {
     Other,
 }
 
-/// What one tool call does to one file.
+impl FailureKind {
+    /// The reason in the words a client knows.
+    pub fn end_reason(self) -> EndReason {
+        match self {
+            Self::UsageLimit => EndReason::RateLimited,
+            Self::Overloaded => EndReason::Overloaded,
+            Self::SignedOut => EndReason::Auth,
+            Self::Connection => EndReason::ApiError,
+            Self::ContextFull
+            | Self::ModelNotFound
+            | Self::Policy
+            | Self::Sandbox
+            | Self::Other => EndReason::CliError,
+        }
+    }
+}
+
+/// What an ask wants to do to one file. Not the protocol's [`FilePatch`]: that one cannot tell "no
+/// change" from a change we cannot show.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FilePatch {
+pub struct AskedPatch {
     pub path: String,
     pub kind: ChangeKind,
     /// `None`: the diff could not be read or is too large, so it must not be shown as "no change".
@@ -241,7 +263,8 @@ pub enum ChangeKind {
     Add,
     Delete,
     Update {
-        #[serde(default, deserialize_with = "lenient")]
+        /// Not lenient: with a target we cannot read, the change is [`ChangeKind::Unknown`].
+        #[serde(default)]
         move_path: Option<String>,
     },
     #[default]
@@ -306,6 +329,16 @@ impl Tokens {
     }
 }
 
+/// Token counts as `NodeContent.usage` has them, in Claude's words: there the input is
+/// without its cached part.
+pub fn usage(tokens: Tokens) -> Value {
+    json!({
+        "input_tokens": tokens.input.saturating_sub(tokens.cached_input),
+        "cache_read_input_tokens": tokens.cached_input,
+        "output_tokens": tokens.output,
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InputQuestion {
@@ -340,5 +373,6 @@ pub enum Answer {
     Allow,
     Deny,
     /// Question id → chosen labels or typed text.
+    #[allow(dead_code)] // Until Codex's questions can be answered.
     Choices(BTreeMap<String, Vec<String>>),
 }

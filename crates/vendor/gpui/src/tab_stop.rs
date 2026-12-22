@@ -192,10 +192,6 @@ impl TabStopMap {
         }
     }
 
-    pub fn paint_index(&self) -> usize {
-        self.insertion_history.len()
-    }
-
     fn focus_handle_for_order(&self, order: &TabStopNode) -> Option<FocusHandle> {
         let handle = self.insertion_history[order.node_insertion_index].focus_handle();
         debug_assert!(

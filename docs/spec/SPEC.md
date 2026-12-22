@@ -19,11 +19,11 @@ A canvas control plane for Claude Code: a local Rust daemon owns a branchable co
 
 **4.1 Drive `claude -p`, not the Agent SDK.** The SDKs wrap the same CLI; `--input-format stream-json --output-format stream-json` is the whole wire protocol. Consumer OAuth is restricted for SDK use in third-party products. We own the session graph; the CLI executes the turns it is sent. A finished turn's process may stay parked for the next turn from its node (ADR 0009); every spawn forks (`--fork-session`). AskUserQuestion needs no hook: it is an ordinary permission request (ADR 0001).
 
-**4.2 Own the message DAG in SQLite.** A fork is one new row with `parent_id`; the CLI's own fork copies the whole transcript. Sent nodes are never rewritten (ADR 0005); display edits, hide, dock and layout are stored beside them (ADR 0017-0020). Cost: prompt assembly and context trimming are ours; today that only happens when a session cannot be resumed and the chain is replayed as text, untrimmed.
+**4.2 Own the message DAG in SQLite.** A fork is one new row with `parent_id`; the CLI's own fork copies the whole transcript. Sent nodes are never rewritten (ADR 0005; a retry stands beside the old turn and takes its place, ADR 0024); display edits, hide, dock and layout are stored beside them (ADR 0017-0020). Cost: prompt assembly and context trimming are ours; today that only happens when a session cannot be resumed and the chain is replayed as text, untrimmed.
 
 **4.3 No worktrees.** Branching copies history, not files: branches and chats of a workspace share its directory. The edit row warns "also edited in <branch>". Per-node worktrees stay optional and need an ADR (§9).
 
-**4.4 The permission bridge is mandatory.** Headless `-p` auto-denies a tool needing approval unless `--permission-prompt-tool stdio` is used; without the bridge Clerse is a demo. Exceptions, each by ADR: a btw gets no approvals (ADR 0007); a window the user puts in Auto or Bypass reaches the CLI as such (ADR 0013); "always allow" rules persist until removed (ADR 0012).
+**4.4 The permission bridge is mandatory.** Headless `-p` auto-denies a tool needing approval unless `--permission-prompt-tool stdio` is used; without the bridge Clerse is a demo. Exceptions, each by ADR: a btw gets no approvals (ADR 0007); a window the user puts in Auto or Bypass reaches the CLI as such (ADR 0023; Auto is the default); "always allow" rules persist until removed (ADR 0012).
 
 **4.5 GPUI from day one.** gpui 0.2.2 with our small patches (`crates/vendor/gpui/CLERSE.md`) and our own canvas layer, no canvas library (ADR 0002); custom canvas maths stays in the pure `layout` and `route` modules and the zoom element.
 
@@ -41,7 +41,7 @@ A canvas control plane for Claude Code: a local Rust daemon owns a branchable co
 
 **Data flow.** A send makes the daemon store the user node, spawn or reuse a process and write the prompt to its stdin. The parser turns stream-json lines into typed events; the daemon updates the node (text is kept in memory and saved at block end, tool call and turn end), logs events except text deltas (ADR 0021) and broadcasts them. A `can_use_tool` request becomes a pending permission; the answer goes back to that process. The UI applies events; after a restart or a dropped queue it re-lists with `node.list`. A node left streaming by a crash becomes `error` at start.
 
-**Turns.** One turn per chat (a root chain), at most `global/max_concurrent_turns` (default 2) across chats; over either, `busy`, never queued (ADR 0008). Up to `global/max_live_processes` (default 3) idle processes are parked and killed after `global/live_idle_secs` (default 600).
+**Turns.** One turn per window (a chat, or a branch of it), at most `global/max_concurrent_turns` (default 2) in all, branches counted; over either, `busy`, never queued (ADR 0008). Up to `global/max_live_processes` (default 3) idle processes are parked and killed after `global/live_idle_secs` (default 600).
 
 ## 7. How the app works today
 
@@ -51,7 +51,7 @@ A workspace is a daemon project (a folder; the Hub calls it a canvas). A chat is
 
 **Chats.** A new chat goes below the previous chat's tree. Title: first message, then a short auto title; a rename wins. The description is written by the user, or by Claude on request (`chat.describe`, ADR 0014); only a new branch gets one by itself, from its first message. Closing a chat (only with 2+) takes it off the canvas, no confirm; it keeps running and reopens with `u` or from the Hub. `/clear` starts a fresh session in the window and detaches its branches as chats (ADR 0015). Your message has retry, edit, copy, branch; retry and edit make sibling attempts shown as one message with an `n/N` switcher (ADR 0005, 0016). Replies can be hidden or edited for display only (ADR 0019).
 
-**Branches.** Branching from a message (`b`) makes a draft under it, tiled in the chat's section. A branch is a full chat window; folding docks it onto its message's switcher, and an attempt can be promoted to a branch (ADR 0020). Branch and btw deletes are soft and undoable. Every new window starts in Ask.
+**Branches.** Branching from a message (`b`) makes a draft under it, tiled in the chat's section. A branch is a full chat window; folding docks it onto its message's switcher (ADR 0020). A retry or an edit is no branch: it replaces the turn, and undo brings the old one back (ADR 0024). Branch and btw deletes are soft and undoable. A new branch keeps its chat's permission mode.
 
 **Views.** A View is one card with one item: diff, file, output, note, image, progress or list (ADR 0017). Clicking a tool row opens its View; nothing opens by itself. Cards tile in the chat's Views windows or stand loose; closed ones stay in the Views list. Windows that share a place are tabs; a minimised one is a round symbol at its section's top right. One thing has the colour: the selected chat or branch (its cards then have a brick header) or the Views window of the card pressed last. The daemon stores them (ADR 0011). The chain button is inert, but the daemon still appends linked Views to a message when new or changed.
 
@@ -59,9 +59,9 @@ A workspace is a daemon project (a folder; the Hub calls it a canvas). A chat is
 
 **Plan and subagents.** The Plan card is built from `TaskCreate`/`TaskUpdate` (in the `--tools` allowlist; subagent tasks skipped; one plan per branch, ADR 0010) and pins to a progress View. A subagent strip on the chat's top edge opens one read-only tab per agent; there is no message box (`SendMessage` is not in `--tools`; a finished agent cannot be resumed, the driver always forks).
 
-**Permissions.** A request is a card in its chat window: `y` allow once, `a` always allow this tool in this workspace, `n` deny, `d` defer (= deny), `r` deny with a reason (Bash), `1-9` answer a question. Timeout 60 s by default (Settings: 10-120), then deny and continue, or deny and stop (ADR 0012). "Always" is a stored rule, never for questions or in plan turns. Each window has a mode, Ask (default), Auto, Plan or Bypass: pill click cycles, `ctrl-l` toggles Plan; only the user sets it (ADR 0013). Waiting lists pending requests of every workspace.
+**Permissions.** A request is a card in its chat window: `y` allow once, `a` always allow this tool in this workspace, `n` deny, `d` defer (= deny), `r` deny with a reason (Bash), `1-9` answer a question. Timeout 60 s by default (Settings: 10-120), then deny and continue, or deny and stop (ADR 0012). "Always" is a stored rule, never for questions. Each window has a mode, Auto (default) or Bypass: a click on the pill switches, only the user sets it, a new branch keeps its chat's (ADR 0023). Waiting lists pending requests of every workspace.
 
-**Composer.** Enter sends, Shift+Enter newline; Enter while busy queues; stop button or `ctrl-c` stops. Up/Down walk sent messages. `/` lists `/clear`, the chat's commands and Clerse's own (`/model`, `/effort`, `/plan`, `/context`, `/usage`); terminal-only ones say so; other text goes to Claude as typed. `@` lists files; `+` uploads, adds an image, new note, btw; paste and drop attach. `ctrl-m` model and effort per turn (ADR 0006); `ctrl-g` context meter.
+**Composer.** Enter sends, Shift+Enter newline; Enter while busy queues; stop button or `ctrl-c` stops. Up/Down walk sent messages. `/` lists `/clear`, the chat's commands and Clerse's own (`/model`, `/effort`, `/context`, `/usage`); terminal-only ones say so; other text goes to Claude as typed. `@` lists files; `+` uploads, adds an image, new note, btw; paste and drop attach. `ctrl-m` model and effort per turn (ADR 0006); `ctrl-g` context meter.
 
 **Hub.** `tab`, the logo or Clerse opens it; Esc never leaves it. Sidebar: New, Recent, Archive, collections (Inbox first, undeletable), Waiting, Canvas, daemon card. The list shows canvases newest first with a waiting/running pill; `/` filters names. Keys: `j k`, `↵`, `space` mark, `v` range, `x` cut, `p` paste into a collection, `d d` archive (running or waiting refuse), `[` sidebar, `ctrl-h`/`ctrl-l` sidebar/list; rows drag onto a collection. New picks a folder (yazi in `$TERMINAL`, else the system dialog; never our own) and `project.add`s it, one canvas per folder. Opening an archived canvas does not restore it; sending in it does. No palette, Trash or star; Claude only.
 
@@ -100,7 +100,6 @@ Not allowed:
 ## 11. Known limits
 
 - Chats and branches of a workspace edit one directory and can collide (§4.3); "always allow" is per workspace and tool, so it also covers its other chats.
-- Plan mode: the CLI writes its plan under `~/.claude/plans/` without a request.
 - Background shells die with their parked process; the task list is per chat, not per branch.
 - A crash loses streaming text since the last save; soft-deleted branches and btws are never purged.
 - A multi-select question takes one answer; Usage and Cost are Claude only.

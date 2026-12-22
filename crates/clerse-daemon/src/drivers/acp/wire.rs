@@ -9,7 +9,7 @@
 
 use crate::drivers::rpc::command::version_in;
 use crate::drivers::rpc::link::Error;
-use crate::drivers::rpc::message::{self, Line, lenient};
+use crate::drivers::rpc::message::{self, Line, lenient, text_at};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
@@ -57,15 +57,37 @@ pub fn parse_line(line: &[u8]) -> Incoming {
         },
         Line::Reply { id, result } => Incoming::Reply { id, result },
         // It can be the end of a turn, which must not get lost.
+        Line::Notification { method, params } if method == "session/update" => {
+            update(params).unwrap_or(Incoming::Ignored)
+        }
+        Line::Notification { .. } => Incoming::Ignored,
+        unread => unread_line(unread, line),
+    }
+}
+
+/// What a line was of which only the `start` and the `end` were kept.
+pub(super) fn parse_unread(start: &[u8], end: &[u8]) -> Incoming {
+    unread_line(message::unread(start, end), start)
+}
+
+/// What still counts of a message that cannot be read: the agent waits for an answer, a prompt has
+/// its reply (the turn would never end without it), or something changed in a session.
+fn unread_line(line: Line, start: &[u8]) -> Incoming {
+    match line {
+        Line::UnreadRequest(id) => Incoming::Unreadable(id),
         Line::UnreadReply(id) => Incoming::Reply {
             id,
             result: Ok(Value::Null),
         },
-        Line::Notification { method, params } if method == "session/update" => {
-            update(params).unwrap_or(Incoming::Ignored)
+        _ if text_at(start, &["method"]).as_deref() == Some("session/update") => {
+            text_at(start, &["params", "sessionId"]).map_or(Incoming::Ignored, |session_id| {
+                Incoming::Update {
+                    session_id,
+                    update: Update::Unreadable,
+                }
+            })
         }
-        Line::UnreadRequest(id) => Incoming::Unreadable(id),
-        Line::Notification { .. } | Line::Broken => Incoming::Ignored,
+        _ => Incoming::Ignored,
     }
 }
 
@@ -86,7 +108,7 @@ pub enum Update {
     Thought(Chunk),
     /// A new tool call.
     ToolCall(ToolChange),
-    ToolUpdate(ToolChange),
+    ToolChanged(ToolChange),
     Plan(Vec<PlanStep>),
     Commands(Vec<SlashCommand>),
     Mode(String),
@@ -96,6 +118,8 @@ pub enum Update {
         used: u64,
         size: Option<u64>,
     },
+    /// It can have changed what a tool call is about to do.
+    Unreadable,
 }
 
 /// A piece of a message.
@@ -107,17 +131,16 @@ pub struct Chunk {
 }
 
 fn update(mut params: Value) -> Option<Incoming> {
-    let Value::String(session_id) = params["sessionId"].take() else {
-        return None;
-    };
-    let mut u = params["update"].take();
+    // Not `params["update"].take()`, which panics if `params` is no object.
+    let session_id = params["sessionId"].as_str()?.to_owned();
+    let mut u = params.get_mut("update")?.take();
     let kind = u["sessionUpdate"].as_str()?;
     let read_tool = |u: Value| serde_json::from_value::<ToolChange>(u).ok();
     let update = match kind {
         "agent_message_chunk" => Update::Text(chunk(&u)),
         "agent_thought_chunk" => Update::Thought(chunk(&u)),
         "tool_call" => Update::ToolCall(read_tool(u)?),
-        "tool_call_update" => Update::ToolUpdate(read_tool(u)?),
+        "tool_call_update" => Update::ToolChanged(read_tool(u)?),
         "plan" => {
             #[derive(Deserialize)]
             struct Entry {

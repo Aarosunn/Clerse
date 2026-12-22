@@ -7,8 +7,10 @@ use clerse_protocol::{EndReason, ErrorCode, Event, NodeStatus, PermissionOutcome
 use serde_json::json;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
+use tokio::time::timeout;
 
 #[tokio::test]
 async fn projects_start_empty_and_add_is_idempotent() {
@@ -67,6 +69,61 @@ async fn restart_keeps_tree_and_content() {
     assert_eq!(c.nodes(pid).await, before);
 }
 
+/// An app after an update asks the daemon it finds which protocol it speaks, and may stop it: not
+/// under a running turn unless it insists.
+#[tokio::test]
+async fn a_client_reads_the_version_and_stops_the_daemon() {
+    let mut env = Env::new("deny").await; // blocks on its control_request
+    let mut c = env.client().await;
+    let v = c.call("daemon.version", json!({})).await;
+    assert_eq!(v["protocol"], clerse_protocol::PROTOCOL);
+    assert_eq!(v["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(v["turns"], 0);
+
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "write"}))
+        .await;
+    c.control_request().await;
+    let v = c.call("daemon.version", json!({})).await;
+    assert_eq!(v["turns"], 1);
+    let refused = c.try_call("daemon.stop", json!({})).await;
+    assert_eq!(refused.unwrap_err().0, wire_code(ErrorCode::Busy));
+    let daemon = env.daemon.take().unwrap();
+    let wait = Duration::from_millis(100);
+    assert!(timeout(wait, daemon.stop_asked()).await.is_err());
+
+    let gone = c.call("daemon.stop", json!({"force": true})).await;
+    assert_eq!(gone, json!(null), "answered before it goes");
+    timeout(Duration::from_secs(5), daemon.stop_asked())
+        .await
+        .expect("the daemon hears it");
+    daemon.shutdown().await;
+    assert!(!env.dir.path().join("run/clerse.sock").exists());
+    env.start().await;
+    let nodes = env.client().await.nodes(pid).await;
+    assert_eq!(nodes[1].content.end, Some(EndReason::DaemonRestarted));
+}
+
+/// A name given in the tab is kept with the chat, and goes with the title on `/clear`.
+#[tokio::test]
+async fn a_name_given_in_the_tab_survives_a_restart() {
+    let mut env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.turn(root, "hello").await;
+    let update = |by| json!({"node_id": root, "title": "Mine", "tab_named": true, "by": by});
+    let agent = c.try_call("chat.update", update("agent")).await;
+    assert_eq!(agent.unwrap_err().0, "bad_request");
+    c.call("chat.update", update("owner")).await;
+    drop(c);
+
+    env.restart().await;
+    let mut c = env.client().await;
+    assert!(c.nodes(pid).await[0].content.tab_named);
+    c.call("chat.clear", json!({"node_id": root})).await;
+    assert!(!c.nodes(pid).await[0].content.tab_named);
+}
+
 #[tokio::test]
 async fn restart_mid_turn_marks_node_error() {
     let mut env = Env::new("deny").await; // blocks on its control_request
@@ -101,6 +158,7 @@ async fn second_daemon_on_live_socket_refuses_to_start() {
         socket: d.join("run/clerse.sock"),
         db_path: d.join("other.db"),
         claude_bin: "x".into(),
+        codex_bin: None,
         transcripts_dir: d.join("transcripts"),
     };
     let err = start(config).await.err().expect("must refuse");
@@ -127,6 +185,7 @@ async fn second_daemon_on_same_db_leaves_live_turn_streaming() {
         socket: d.join("run/clerse.sock"),
         db_path: d.join("data/clerse.db"),
         claude_bin: "x".into(),
+        codex_bin: None,
         transcripts_dir: d.join("transcripts"),
     };
     let err = start(config).await.err().expect("must refuse");
@@ -141,6 +200,7 @@ async fn racing_daemons_on_the_same_paths_elect_exactly_one() {
         socket: dir.path().join("run/clerse.sock"),
         db_path: dir.path().join("data/clerse.db"),
         claude_bin: "x".into(),
+        codex_bin: None,
         transcripts_dir: dir.path().join("transcripts"),
     };
     let tasks: Vec<_> = (0..4).map(|_| tokio::spawn(start(cfg()))).collect();
@@ -166,6 +226,7 @@ async fn non_socket_at_socket_path_is_not_removed() {
         socket: sock.clone(),
         db_path: dir.path().join("clerse.db"),
         claude_bin: "x".into(),
+        codex_bin: None,
         transcripts_dir: dir.path().join("transcripts"),
     };
     assert!(start(config).await.is_err());
@@ -194,6 +255,7 @@ async fn pre_existing_dirs_are_not_chmodded() {
         socket: mine.join("clerse.sock"),
         db_path: mine.join("clerse.db"),
         claude_bin: "x".into(),
+        codex_bin: None,
         transcripts_dir: dir.path().join("transcripts"),
     };
     let handle = start(config).await.unwrap();

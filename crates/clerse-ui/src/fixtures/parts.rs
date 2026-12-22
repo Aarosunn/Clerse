@@ -183,6 +183,7 @@ pub(crate) fn perm_card() -> Item {
     Item::Permission(PermissionCard {
         title: "Claude wants to run".into(),
         command: "cargo clippy -p clerse-daemon -- -D warnings".into(),
+        whole: false,
         seconds_left: 41,
         // The mockups show keys 1/2/3; the product keys are y / a / n (spec wins).
         options: vec![
@@ -193,6 +194,8 @@ pub(crate) fn perm_card() -> Item {
         ],
         preview: vec![],
         preview_more: 0,
+        files: vec![],
+        details: vec![],
     })
 }
 
@@ -219,7 +222,7 @@ pub(crate) fn sample_context() -> clerse_theme::components::ContextData {
         total_tokens: 108_274,
         max_tokens: 1_000_000,
         auto_compact_threshold: None,
-        categories: vec![
+        categories: Some(vec![
             cat("messages", "Messages", 73_500, &[]),
             cat("system_tools", "System tools", 17_100, &[]),
             cat(
@@ -260,7 +263,7 @@ pub(crate) fn sample_context() -> clerse_theme::components::ContextData {
                 kind: ContextKind::Buffer,
                 items: vec![],
             },
-        ],
+        ]),
     };
     crate::derive::context_data(Some(&usage), Some(108_274), 0, 1_000_000, "Opus 5.5")
 }

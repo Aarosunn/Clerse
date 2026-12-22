@@ -2,16 +2,20 @@
 //!
 //! A chat is the tree under a root node, so its metadata lives in the root node's `content_json`
 //! (no migration); its `collection` is still free text. A workspace's lives in `projects`
-//! columns (migrations 0006, 0017, 0018: its collection is a row of `collections`). Archive is
+//! columns (its collection is a row of `collections`). Archive is
 //! soft: nothing here deletes a row.
 
-use crate::App;
-use crate::drivers::claude::{bad_request, claude_bin, describe_command, internal};
-use crate::features::{btw, collections};
+use crate::drivers::{Origin, Purpose, Setup};
+use crate::errors::{bad_request, internal};
+use crate::execution::history::Replay;
+use crate::execution::start::check_options;
+use crate::features::{accounts, btw, collections, mode, views};
+use crate::{App, STOP_WAIT};
 use clerse_protocol::{
-    Author, ChatDescribed, CollectionId, EndReason, ErrorCode, Event, ItemState, Node, NodeId,
-    NodeStatus, Project, ProjectId, ProjectPatch, Role, RpcError,
+    Author, ChatDescribed, CollectionId, EndReason, ErrorCode, Event, ItemState, Node, NodeContent,
+    NodeId, NodeStatus, Project, ProjectId, ProjectPatch, Role, RpcError, TurnOptions, preorder,
 };
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -34,6 +38,7 @@ describing what this chat is about. Reply with only that sentence — no quotes,
 
 pub struct ChatPatch {
     pub title: Option<String>,
+    pub tab_named: Option<bool>,
     pub description: Option<String>,
     pub by: Author,
     pub collection: Option<String>,
@@ -42,7 +47,7 @@ pub struct ChatPatch {
 }
 
 fn not_found(what: &str, id: i64) -> RpcError {
-    crate::drivers::claude::not_found(format!("no {what} {id}"))
+    crate::errors::not_found(format!("no {what} {id}"))
 }
 
 /// `chat.update`.
@@ -51,15 +56,17 @@ pub fn update_chat(
     node_id: clerse_protocol::NodeId,
     p: ChatPatch,
 ) -> Result<Node, RpcError> {
+    // The first attempt at a retried message keeps the chat's or branch's name.
+    let node_id = app.store.first_attempt(node_id).map_err(internal)?;
     let node = app
         .store
         .get_node(node_id)
         .map_err(internal)?
         .ok_or_else(|| not_found("node", node_id))?;
-    let is_branch_head = node.parent_id.is_some()
+    let is_branch_head = !node.is_chat()
         && node.role == Role::User
         && app.store.is_marked_window_head(node.id).map_err(internal)?;
-    if node.parent_id.is_some() && !is_branch_head {
+    if !node.is_chat() && !is_branch_head {
         return Err(bad_request(
             "chat.update takes a chat root or branch head node",
         ));
@@ -70,7 +77,10 @@ pub fn update_chat(
         ));
     }
     if p.by == Author::Agent
-        && (p.collection.is_some() || p.state.is_some() || p.off_canvas.is_some())
+        && (p.tab_named.is_some()
+            || p.collection.is_some()
+            || p.state.is_some()
+            || p.off_canvas.is_some())
     {
         return Err(bad_request(
             "the agent may only write title and description",
@@ -86,6 +96,9 @@ pub fn update_chat(
             let c = &mut node.content;
             if let Some(t) = p.title {
                 set_text(&mut c.title, &mut c.title_by, t, p.by, MAX_TITLE)?;
+            }
+            if let Some(named) = p.tab_named {
+                c.tab_named = named;
             }
             if let Some(d) = p.description {
                 set_text(
@@ -124,7 +137,7 @@ pub fn update_reply(
     hidden: Option<bool>,
     display_text: Option<String>,
 ) -> Result<Node, RpcError> {
-    crate::drivers::claude::not_hidden(app, node_id)?;
+    crate::execution::start::not_hidden(app, node_id)?;
     if let Some(ref dt) = display_text
         && dt.chars().count() > MAX_DISPLAY_TEXT
     {
@@ -167,19 +180,14 @@ pub fn update_reply(
 /// message's version switcher. Persisted in the branch head's `content.docked`; emits
 /// `node_updated` when changed.
 pub fn dock_branch(app: &Arc<App>, node_id: NodeId, docked: bool) -> Result<Node, RpcError> {
-    crate::drivers::claude::not_hidden(app, node_id)?;
+    crate::execution::start::not_hidden(app, node_id)?;
     let head = crate::features::mode::window_head(&app.store, node_id)?;
     let mut changed = false;
     let node = app
         .store
         .patch_visible_node(head, |node| {
-            if node.parent_id.is_none() {
+            if node.is_chat() {
                 return Err(bad_request("cannot dock a root chat"));
-            }
-            if node.content.resend_of.is_some() {
-                return Err(bad_request(
-                    "cannot dock an attempt; promote it to a branch first",
-                ));
             }
             if node.content.docked != docked {
                 node.content.docked = docked;
@@ -195,152 +203,163 @@ pub fn dock_branch(app: &Arc<App>, node_id: NodeId, docked: bool) -> Result<Node
     Ok(node)
 }
 
-/// `branch.promote` (P10): promote one attempt in a `resend_of` group (2+ attempts) to its own
-/// branch without copying any turns. Clears `resend_of` on the promoted attempt (or promotes the
-/// original by handing its slot to the next sibling attempt), marks it as a branch window head,
-/// and re-points any remaining sibling attempts.
-pub fn promote_attempt(app: &Arc<App>, node_id: NodeId) -> Result<Node, RpcError> {
-    let target = app
-        .store
-        .get_node(node_id)
-        .map_err(internal)?
-        .ok_or_else(|| not_found("node", node_id))?;
-    crate::drivers::claude::not_hidden(app, node_id)?;
-    if target.role != Role::User || target.status == NodeStatus::Draft {
-        return Err(bad_request("branch.promote takes a sent user message"));
-    }
-    let sub = app.store.subtree(node_id).map_err(internal)?;
-    if sub.iter().any(|n| n.status == NodeStatus::Streaming) {
-        return Err(RpcError::new(
-            ErrorCode::Busy,
-            "cannot promote an attempt while a turn is running in it",
+/// `node.delete`: the branch that starts at message `node_id`, every attempt at it, once the turns
+/// that run in it are stopped.
+pub async fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcError> {
+    let first = app.store.first_attempt(node_id).map_err(internal)?;
+    let node =
+        (app.store.get_node(first).map_err(internal)?).ok_or_else(|| not_found("node", node_id))?;
+    crate::execution::start::not_hidden(app, node_id)?;
+    if node.is_chat() {
+        return Err(bad_request(
+            "a chat goes to the archive: chat.update with state \"archived\"",
         ));
     }
-
-    // Collect all visible sibling user nodes with the same parent_id.
-    let visible = app
-        .store
-        .list_visible_nodes(target.project_id)
-        .map_err(internal)?;
-    let siblings: Vec<&Node> = visible
-        .iter()
-        .filter(|n| n.parent_id == target.parent_id && n.role == Role::User)
-        .collect();
-    let by_id: std::collections::HashMap<NodeId, &Node> =
-        siblings.iter().map(|n| (n.id, *n)).collect();
-
-    // Resolve the canonical root of `id`'s resend_of chain among visible siblings.
-    let canonical = |mut id: NodeId| -> NodeId {
-        for _ in 0..siblings.len() {
-            let Some(n) = by_id.get(&id) else { break };
-            match n.content.resend_of {
-                Some(prev) if by_id.contains_key(&prev) => id = prev,
-                _ => break,
+    let by = tokio::time::Instant::now() + STOP_WAIT;
+    loop {
+        let running = {
+            // No turn starts in the branch between the look and the delete.
+            let _order = app.clear_changes();
+            let attempts = app.store.attempts(node_id).map_err(internal)?;
+            let under = nodes_under(app, &attempts)?;
+            let ids: HashSet<NodeId> = under.iter().map(|n| n.id).collect();
+            // Its windows (a turn that has no node yet too), and, when `node_id` is a message in
+            // the middle of a window, that one if its reply is among them.
+            let mut running = app.busy_windows(&ids);
+            for n in under.iter().filter(|n| n.status == NodeStatus::Streaming) {
+                let head = mode::window_head(&app.store, n.id)?;
+                if app.is_window_busy(head) {
+                    running.push(head);
+                }
             }
-        }
-        id
-    };
+            if running.is_empty() {
+                app.store.soft_delete_node(node_id).map_err(internal)?;
+                // The cards get their content before the nodes that had it go.
+                views::announce_calls(app, node.project_id, &ids)?;
+                for node_id in attempts {
+                    app.emit(node.project_id, Event::NodeDeleted { node_id });
+                }
+                return Ok(());
+            }
+            running
+        };
+        app.stop_turns(&running, by).await?;
+    }
+}
 
-    let orig_id = canonical(node_id);
-    let mut group: Vec<NodeId> = siblings
-        .iter()
-        .filter(|n| canonical(n.id) == orig_id)
+/// The messages `attempts` and everything after them.
+fn nodes_under(app: &App, attempts: &[NodeId]) -> Result<Vec<Node>, RpcError> {
+    let mut under = vec![];
+    for &a in attempts {
+        under.extend(app.store.subtree(a).map_err(internal)?);
+    }
+    Ok(under)
+}
+
+/// `node.restore`: undoes [`delete_branch`]. What came back, in preorder: a deeper branch deleted
+/// on its own stays deleted.
+pub fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Node>, RpcError> {
+    let node = (app.store.get_node(node_id).map_err(internal)?)
+        .ok_or_else(|| not_found("node", node_id))?;
+    if !app.store.restore_node(node_id).map_err(internal)? {
+        return Ok(vec![]);
+    }
+    let attempts = app.store.attempts(node_id).map_err(internal)?;
+    let under: HashSet<NodeId> = (nodes_under(app, &attempts)?.iter())
         .map(|n| n.id)
         .collect();
-    group.sort_unstable();
-
-    if group.len() < 2 {
-        return Err(bad_request("this is the message's only attempt"));
+    let nodes = (app.store.list_visible_nodes(node.project_id)).map_err(internal)?;
+    let back: Vec<Node> = (preorder(&nodes).into_iter())
+        .map(|(i, _)| nodes[i].clone())
+        .filter(|n| under.contains(&n.id))
+        .collect();
+    for n in &back {
+        app.emit(node.project_id, Event::NodeCreated { node: n.clone() });
     }
+    views::announce_calls(app, node.project_id, &under)?;
+    Ok(back)
+}
 
-    let mut updated_nodes: Vec<Node> = Vec::new();
-    let promoted = if node_id != orig_id {
-        // Promoting a resend attempt (attempt 2+): re-point any sibling that referenced `node_id`
-        // to `orig_id`, clear `resend_of` on `node_id`, and ensure it is marked as a window head.
-        for &sid in &group {
-            if sid == node_id || sid == orig_id {
-                continue;
-            }
-            if by_id
-                .get(&sid)
-                .is_some_and(|n| n.content.resend_of == Some(node_id))
-                && let Some(n) = app
-                    .store
-                    .patch_visible_node(sid, |n| {
-                        n.content.resend_of = Some(orig_id);
-                        Ok::<(), RpcError>(())
-                    })
-                    .map_err(internal)?
-            {
-                updated_nodes.push(n?);
-            }
-        }
-        let promoted = app
-            .store
-            .patch_visible_node(node_id, |n| {
-                n.content.resend_of = None;
-                Ok::<(), RpcError>(())
-            })
-            .map_err(internal)?
-            .ok_or_else(|| not_found("node", node_id))??;
-        if promoted.parent_id.is_some() {
-            crate::features::mode::ensure_window_head(&app.store, promoted.id)?;
-        }
-        updated_nodes.push(promoted.clone());
-        promoted
-    } else {
-        // Promoting the original attempt (attempt 1): hand its continuation slot to the next
-        // attempt in the group, re-point any remaining attempts to that new original, and mark
-        // `node_id` as a branch window head.
-        let next_orig = *group
-            .iter()
-            .find(|&&id| id != node_id)
-            .expect("group has at least 2 attempts");
-        if target.parent_id.is_some() {
-            crate::features::mode::ensure_window_head(&app.store, node_id)?;
-            crate::features::mode::unmark_window_head(&app.store, next_orig)?;
-        }
-        if let Some(n) = app
-            .store
-            .patch_visible_node(next_orig, |n| {
-                n.content.resend_of = None;
-                Ok::<(), RpcError>(())
-            })
-            .map_err(internal)?
-        {
-            updated_nodes.push(n?);
-        }
-        for &sid in &group {
-            if sid == node_id || sid == next_orig {
-                continue;
-            }
-            if by_id
-                .get(&sid)
-                .is_some_and(|n| n.content.resend_of == Some(node_id))
-                && let Some(n) = app
-                    .store
-                    .patch_visible_node(sid, |n| {
-                        n.content.resend_of = Some(next_orig);
-                        Ok::<(), RpcError>(())
-                    })
-                    .map_err(internal)?
-            {
-                updated_nodes.push(n?);
-            }
-        }
-        let promoted = app
-            .store
-            .get_node(node_id)
-            .map_err(internal)?
-            .ok_or_else(|| not_found("node", node_id))?;
-        updated_nodes.push(promoted.clone());
-        promoted
+/// `branch.create`: an empty branch window (a draft user node) under the reply `parent_id`, beside
+/// the message `message_id` (with the context that has: none for a chat's first message, so that
+/// branch is a root), or, with neither, a new chat. `options` are kept on the draft.
+pub fn create_branch(
+    app: &App,
+    project_id: ProjectId,
+    parent_id: Option<NodeId>,
+    message_id: Option<NodeId>,
+    options: TurnOptions,
+) -> Result<Node, RpcError> {
+    check_options(app, &options)?;
+    let visible = |id: NodeId| {
+        let node = app.store.get_node(id).map_err(internal)?;
+        let node = node
+            .filter(|n| n.project_id == project_id)
+            .ok_or_else(|| not_found(&format!("node in project {project_id}:"), id))?;
+        crate::execution::start::not_hidden(app, id)?;
+        Ok::<Node, RpcError>(node)
     };
-
-    for n in updated_nodes {
-        app.emit(n.project_id, Event::NodeUpdated { node: n });
+    // A branch keeps the mode of the chat window it is made from (ADR 0023).
+    let mode = (parent_id.or(message_id))
+        .map(|id| mode::of_window(&app.store, id))
+        .transpose()?;
+    let (parent, account, branch_of, epoch) = match (parent_id, message_id) {
+        (Some(_), Some(_)) => {
+            return Err(bad_request("give parent_id or message_id, not both"));
+        }
+        (None, Some(id)) => {
+            let m = visible(id)?;
+            if m.role != Role::User || m.status == NodeStatus::Draft {
+                return Err(bad_request("message_id takes a sent user message"));
+            }
+            let parent = m.parent_id.map(visible).transpose()?;
+            (
+                parent,
+                Some(m.account_id),
+                Some(m.content.resend_of.unwrap_or(m.id)),
+                // Its own, not its parent's: the first message after a `/clear` has no context.
+                m.content.session_epoch,
+            )
+        }
+        (Some(id), None) => {
+            let p = visible(id)?;
+            let epoch = p.content.session_epoch;
+            (Some(p), None, next_message(app, id)?, epoch)
+        }
+        (None, None) => (None, None, None, 0),
+    };
+    let content = NodeContent {
+        session_epoch: epoch,
+        branch_head: parent_id.is_some() || message_id.is_some(),
+        branch_of,
+        model: options.model,
+        effort: options.effort,
+        ..Default::default()
+    };
+    let parent_id = parent.map(|p| p.id);
+    let node = app
+        .store
+        .insert_node_as(
+            options.account_id.or(account),
+            project_id,
+            parent_id,
+            Role::User,
+            NodeStatus::Draft,
+            content,
+        )
+        .map_err(internal)?;
+    if let Some(mode) = mode {
+        mode::mark_window_head(&app.store, node.id, mode)?;
     }
-    Ok(promoted)
+    app.emit(project_id, Event::NodeCreated { node: node.clone() });
+    mode::announce(app, &node, mode.unwrap_or_default());
+    Ok(node)
+}
+
+/// The message a new branch at reply `parent` stands beside (`content.branch_of`): the one that
+/// continues its window, if any does.
+pub(crate) fn next_message(app: &App, parent: NodeId) -> Result<Option<NodeId>, RpcError> {
+    app.store.window_continuation(parent).map_err(internal)
 }
 
 /// Owner beats agent; `""` clears. An agent's overlong text is cut, an owner's is refused.
@@ -433,7 +452,7 @@ pub fn add_project(
         }
     };
     // Adding an archived workspace again brings it back to the top of Recent (picking its folder
-    // restores it, menu.js; formerly trashed ones are archived since migration 0017).
+    // restores it, menu.js).
     if known.state == ItemState::Archived {
         return restore(app, known.id);
     }
@@ -513,9 +532,9 @@ impl Drop for DescribeSlot {
 /// `node_id` may be any node in the chat (resolved to its root, including resends). Not recorded
 /// in btw history (`aside.list`); costs are recorded like an aside's.
 pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, RpcError> {
-    crate::drivers::claude::not_hidden(app, node_id)?;
-    let chat_id = crate::drivers::claude::root_of(app, node_id)?;
-    crate::drivers::claude::not_hidden(app, chat_id)?;
+    crate::execution::start::not_hidden(app, node_id)?;
+    let chat_id = crate::execution::start::root_of(app, node_id)?;
+    crate::execution::start::not_hidden(app, chat_id)?;
     let root = app
         .store
         .get_node(chat_id)
@@ -555,21 +574,20 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
     }
     let _slot = DescribeSlot(app.clone(), chat_id);
 
-    let (text, fallback) = btw::compose_prompt(&chain, fork.fork_idx, DESCRIBE_PROMPT);
-    let bin = claude_bin(app);
-    let cmd_for = |resume: Option<&str>, at: Option<&str>| {
-        describe_command(
-            &bin,
-            Path::new(&project.path),
-            fork.model.as_deref(),
-            resume,
-            at,
-        )
+    let history = Replay::load(app, Path::new(&project.path), &chain, fork.account)?;
+    let (text, fallback) = btw::compose_prompt(&history, fork.fork_idx, DESCRIBE_PROMPT);
+    let cli = accounts::cli(app, fork.account)?;
+    let setup = Setup {
+        cli,
+        cwd: project.path.into(),
+        model: fork.model,
+        effort: None,
+        purpose: Purpose::Describe,
+        chat_key: String::new(),
     };
-    let cmd = cmd_for(fork.resume.as_deref(), fork.resume_at.as_deref());
-    let retry = Some((cmd_for(None, None), fallback));
+    let origin = Origin::from(fork.resume, fork.resume_at);
 
-    let out = btw::run_one_shot(app, &bin, cmd, text, retry, fork.cost_base).await;
+    let out = btw::run_one_shot(app, &setup, origin, text, Some(fallback), fork.cost_base).await;
 
     // Record spend like an aside's (even if the answer was empty or errored after billing),
     // invisible to btw history (`status = 'internal'`).
@@ -796,9 +814,9 @@ pub(crate) fn nice_title(prompt: &str) -> Option<String> {
 /// Apply initial auto-title (and for branches, auto-description) to a window head node when its
 /// first message is sent. Never overwrites an owner-written title or description.
 pub(crate) fn apply_initial_auto_meta(head: &mut Node, prompt: &str) {
-    let is_root = head.parent_id.is_none();
+    let is_chat = head.is_chat();
     if head.content.title.is_none() && head.content.title_by != Some(Author::Owner) {
-        let auto = if is_root {
+        let auto = if is_chat {
             auto_chat_initial_title(prompt)
         } else {
             auto_branch_title(prompt)
@@ -808,7 +826,7 @@ pub(crate) fn apply_initial_auto_meta(head: &mut Node, prompt: &str) {
             head.content.title_by = Some(Author::Agent);
         }
     }
-    if !is_root
+    if !is_chat
         && head.content.description.is_none()
         && head.content.described_by != Some(Author::Owner)
         && let Some(d) = auto_branch_description(prompt)
@@ -818,13 +836,13 @@ pub(crate) fn apply_initial_auto_meta(head: &mut Node, prompt: &str) {
     }
 }
 
-/// Called when a turn completes successfully on `window_head`: refines a root chat's auto-title
+/// Called when a turn completes successfully on `window_head`: refines a chat's auto-title
 /// using [`nice_title`] unless the owner has already renamed the chat (P12).
 pub(crate) fn on_turn_completed(app: &Arc<App>, window_head: NodeId) {
     let Ok(Some(head)) = app.store.get_node(window_head) else {
         return;
     };
-    if head.parent_id.is_some() || head.content.title_by == Some(Author::Owner) {
+    if !head.is_chat() || head.content.title_by == Some(Author::Owner) {
         return;
     }
     let Ok(epoch) = app.store.window_epoch(window_head) else {
@@ -1000,6 +1018,7 @@ mod tests {
             root.id,
             ChatPatch {
                 title: None,
+                tab_named: None,
                 description: Some("Typed by owner".into()),
                 by: Author::Owner,
                 collection: None,

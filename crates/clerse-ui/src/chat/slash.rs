@@ -6,7 +6,7 @@
 //!
 //! Owner's order (2026-12-05): `/clear`, `/compact`, the chat's skills and custom commands, the
 //! Clerse shortcuts (`/model`, `/effort`, `/plan`, `/context`, `/usage`), then terminal-only
-//! commands last, dimmed. Unknown `/...` text is sent to Claude as typed; `/cost` is never listed
+//! commands last, dimmed (Claude's; another CLI has none). Unknown `/...` text is sent as typed; `/cost` is never listed
 //! (it is sent as typed too).
 
 use std::collections::HashMap;
@@ -14,7 +14,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use super::mention;
-use clerse_protocol::SlashCommand;
+use clerse_protocol::{Driver, SlashCommand};
 use clerse_theme::components::{SuggestRow, suggest_geom, suggest_scroll};
 use clerse_theme::tokens::{SUGGEST_MAX_ROWS, SUGGEST_ROW_H};
 use gpui::{Bounds, SharedString};
@@ -22,7 +22,7 @@ use gpui::{Bounds, SharedString};
 /// Commands that only work in Claude's terminal UI (the artifact's `SLASH_NA`). The CLI's own
 /// `terminal_only` flags add to these; a name here is never a pass-through row even when the CLI
 /// lists it as an ordinary command (it lists `config` and `mcp`, which need its TUI).
-pub const TERMINAL_ONLY: [&str; 13] = [
+pub const TERMINAL_ONLY: [&str; 14] = [
     "login",
     "logout",
     "memory",
@@ -30,6 +30,7 @@ pub const TERMINAL_ONLY: [&str; 13] = [
     "doctor",
     "mcp",
     "permissions",
+    "plan",
     "resume",
     "hooks",
     "ide",
@@ -42,8 +43,6 @@ pub const TERMINAL_ONLY: [&str; 13] = [
 const UNLISTED: &str = "cost";
 /// Listed right after `/clear` whether or not the chat has reported its commands yet.
 const COMPACT: &str = "compact";
-/// The note of a pass-through command the CLI gave no description for.
-const SENT: &str = "sent to Claude";
 /// The note of a terminal-only row.
 const NOT_HERE: &str = "not supported in Clerse";
 
@@ -54,17 +53,15 @@ pub enum Native {
     Clear,
     Model,
     Effort,
-    Plan,
     Context,
     Usage,
 }
 
 impl Native {
     /// The shortcuts listed after the chat's own commands (`/clear` is listed first).
-    const AFTER: [Native; 5] = [
+    const AFTER: [Native; 4] = [
         Native::Model,
         Native::Effort,
-        Native::Plan,
         Native::Context,
         Native::Usage,
     ];
@@ -74,7 +71,6 @@ impl Native {
             Native::Clear => "clear",
             Native::Model => "model",
             Native::Effort => "effort",
-            Native::Plan => "plan",
             Native::Context => "context",
             Native::Usage => "usage",
         }
@@ -86,7 +82,6 @@ impl Native {
             Native::Clear => "clears this chat, fresh session",
             Native::Model => "opens the model picker",
             Native::Effort => "opens the effort picker",
-            Native::Plan => "switches Plan mode",
             Native::Context => "opens context",
             Native::Usage => "opens Settings › Usage",
         }
@@ -122,8 +117,9 @@ pub struct Row {
 }
 
 /// The `/` list for a chat whose CLI reported `commands` (empty before any process ran), in the
-/// owner's order; each name once.
-pub fn slash_rows(commands: &[SlashCommand]) -> Vec<Row> {
+/// owner's order; each name once. `who` is what the user calls the agent the chat runs on, by
+/// `driver`.
+pub fn slash_rows(commands: &[SlashCommand], driver: Driver, who: &str) -> Vec<Row> {
     let terminal = |c: &SlashCommand| c.terminal_only || TERMINAL_ONLY.contains(&c.name.as_str());
     let native = |n: Native| Row {
         name: n.name().into(),
@@ -132,7 +128,7 @@ pub fn slash_rows(commands: &[SlashCommand]) -> Vec<Row> {
     };
     let pass = |name: &str, description: Option<&String>| Row {
         name: name.into(),
-        note: description.cloned().unwrap_or_else(|| SENT.into()),
+        note: (description.cloned()).unwrap_or_else(|| format!("sent to {who}")),
         kind: RowKind::Pass,
     };
     let compact = commands.iter().find(|c| c.name == COMPACT);
@@ -152,7 +148,11 @@ pub fn slash_rows(commands: &[SlashCommand]) -> Vec<Row> {
         .iter()
         .filter(|c| c.terminal_only && Native::from_name(&c.name).is_none())
         .map(|c| c.name.as_str());
-    for name in reported.chain(TERMINAL_ONLY) {
+    let known = match driver {
+        Driver::Claude => &TERMINAL_ONLY[..],
+        Driver::Codex | Driver::Unknown => &[],
+    };
+    for name in reported.chain(known.iter().copied()) {
         if name != UNLISTED && !rows.iter().any(|r| r.name == name) {
             rows.push(Row {
                 name: name.into(),
@@ -254,8 +254,8 @@ pub fn not_supported(name: &str) -> String {
     format!("/{name} is not supported in Clerse (it only works in the terminal)")
 }
 
-/// What the list box says for `/clear`, `/plan` or ctrl-l on an empty project's "New chat": the
-/// chat (its window, mode and session) starts with its first message.
+/// What the list box says for `/clear` on an empty project's "New chat": the chat (its window and
+/// session) starts with its first message.
 pub const SEND_FIRST: &str = "send a message first: the chat starts with it";
 
 /// What the list box says when the daemon refused `/clear` because a turn is running.
@@ -719,6 +719,10 @@ fn suggest_row(s: &Shown) -> SuggestRow {
 mod tests {
     use super::*;
 
+    fn slash_rows(commands: &[SlashCommand]) -> Vec<Row> {
+        super::slash_rows(commands, Driver::Claude, "Claude")
+    }
+
     fn cmd(name: &str) -> SlashCommand {
         SlashCommand {
             name: name.into(),
@@ -737,7 +741,17 @@ mod tests {
         m.shown.iter().map(|s| s.row.name.as_str()).collect()
     }
 
-    const NATIVES: [&str; 5] = ["model", "effort", "plan", "context", "usage"];
+    /// Claude's terminal commands mean nothing to another CLI, and what is sent is not sent to it.
+    #[test]
+    fn a_codex_chat_lists_compact_and_clerses_own() {
+        let rows = super::slash_rows(&[], Driver::Codex, "Codex");
+        let mut want = vec!["clear", "compact"];
+        want.extend(NATIVES);
+        assert_eq!(names(&rows), want);
+        assert_eq!(rows[1].note, "sent to Codex");
+    }
+
+    const NATIVES: [&str; 4] = ["model", "effort", "context", "usage"];
 
     #[test]
     fn before_any_process_the_list_is_clear_compact_the_shortcuts_then_terminal_only() {
@@ -747,9 +761,9 @@ mod tests {
         want.extend(TERMINAL_ONLY);
         assert_eq!(names(&rows), want);
         assert_eq!(rows[1].note, "sent to Claude");
-        assert_eq!(rows[6].note, "opens Settings › Usage");
+        assert_eq!(rows[5].note, "opens Settings › Usage");
         assert!(
-            rows[7..]
+            rows[6..]
                 .iter()
                 .all(|r| r.kind == RowKind::TerminalOnly && r.note == "not supported in Clerse")
         );
@@ -871,7 +885,7 @@ mod tests {
     #[test]
     fn enter_on_a_whole_command_runs_natives_explains_terminal_only_and_sends_the_rest() {
         let rows = slash_rows(&[cmd("simplify")]);
-        assert_eq!(run("/plan", &rows), Run::Native(Native::Plan));
+        assert_eq!(run("/model", &rows), Run::Native(Native::Model));
         assert_eq!(run("  /usage ", &rows), Run::Native(Native::Usage));
         assert_eq!(
             run("/vim", &rows),
@@ -879,14 +893,14 @@ mod tests {
                 "/vim is not supported in Clerse (it only works in the terminal)".into()
             )
         );
-        for sent in ["/foo", "/simplify", "/cost", "/plan now", "plan", "/", ""] {
+        for sent in ["/foo", "/simplify", "/cost", "/model now", "model", "/", ""] {
             assert_eq!(run(sent, &rows), Run::Send, "{sent:?}");
         }
         // Through the menu: the list is shut, so Enter is `slashRun`'s.
         let mut m = SlashMenu::default();
         assert_eq!(
-            m.key("enter", "/plan", &rows),
-            Some(Outcome::Native(Native::Plan))
+            m.key("enter", "/model", &rows),
+            Some(Outcome::Native(Native::Model))
         );
         assert_eq!(m.key("enter", "/foo", &rows), None);
         // "/vim" typed opens the list on its row; Esc shuts it, then Enter explains.
@@ -962,8 +976,8 @@ mod tests {
         );
         assert!(!m.is_open());
         // A picked shortcut runs; a picked terminal-only row explains.
-        m.update("/pl", 3, &rows);
-        assert_eq!(m.pick(0, "/pl", &rows), Outcome::Native(Native::Plan));
+        m.update("/mo", 3, &rows);
+        assert_eq!(m.pick(0, "/mo", &rows), Outcome::Native(Native::Model));
         assert!(!m.shows());
         m.update("/vi", 3, &rows);
         assert_eq!(m.key("enter", "/vi", &rows), Some(Outcome::Handled));

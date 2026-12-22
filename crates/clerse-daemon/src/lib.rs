@@ -1,18 +1,19 @@
-//! Clerse daemon: owns the conversation DAG in SQLite, drives `claude -p` (one turn per chat, ADR 0008),
+//! Clerse daemon: owns the conversation DAG in SQLite, drives `claude -p` (one turn per window, ADR 0008),
 //! bridges permission prompts, and serves the `clerse_protocol` API on a Unix socket.
 //!
-//! Module map: `data` (SQLite store) · `control` (permission bridge) · `execution` (pool of persistent processes) ·
-//! `communication` (socket server, request dispatch) · `drivers` (`claude` command builder, line parser, turn runner) ·
-//! `features` (btw side questions, chat, plan, context snapshots, Views).
+//! Module map: `data` (SQLite store) · `control` (permission bridge) · `execution` (starting and running a turn, pool of
+//! persistent processes) · `communication` (socket server, request dispatch) · `drivers` (`claude`, `codex`: command,
+//! process, lines in and out) · `features` (btw side questions, chat, plan, context snapshots, Views) · `errors` (a request's refusals).
 
 mod communication;
 mod control;
 mod data;
 mod drivers;
+mod errors;
 mod execution;
 mod features;
 
-use clerse_protocol::{Event, ProjectId};
+use clerse_protocol::{AgentStatus, ErrorCode, Event, NodeId, ProjectId, RpcError};
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -20,16 +21,18 @@ use tokio::sync::{Notify, broadcast};
 use tokio::task::JoinSet;
 
 /// Removes from `cmd` the environment `claude` must never inherit (CLAUDE.md hard rule: the
-/// credential variables, `CLAUDE_CODE_USE_*`, and `CLERSE_*`, which would lead the agent to our
-/// socket). Every spawn of the daemon gets it. Public for the real tier's recorder
-/// (`tests/real/record.rs`), which spawns `claude` itself for flags the daemon cannot pass yet.
+/// variables that carry or pick a login, and `CLERSE_*`, which would lead the agent to our
+/// socket). Every spawn of the daemon gets it. Not `CLAUDE_CONFIG_DIR`: the daemon sets or removes
+/// that per account. Public for the real tier's recorder (`tests/real/record.rs`), which spawns
+/// `claude` itself for flags the daemon cannot pass yet and keeps the login it was started with.
 pub fn scrub_claude_env(cmd: &mut tokio::process::Command) {
-    drivers::claude::scrub_inherited_env(cmd);
+    drivers::process::scrub_inherited_env(cmd);
 }
 
-/// Public for their end-to-end tests (`tests/daemon/{acp,codex}.rs`): no part of the daemon uses them
-/// yet.
-pub use drivers::{acp, codex};
+/// The `codex` on this computer, for [`Config::codex_bin`].
+pub fn find_codex() -> Option<PathBuf> {
+    drivers::codex::command::found()
+}
 pub use features::clear::{TRANSCRIPTS_DIR_ENV, transcripts_dir};
 
 pub struct Config {
@@ -37,6 +40,9 @@ pub struct Config {
     pub db_path: PathBuf,
     /// Used unless the `global/claude_bin` setting overrides it.
     pub claude_bin: PathBuf,
+    /// The `codex` of accounts that name none. If there is one and no account is Codex's, one is
+    /// added. `None`: none was found; it is looked for again when an account needs it.
+    pub codex_bin: Option<PathBuf>,
     /// Root directory of Claude Code CLI session transcripts (`$CLERSE_TRANSCRIPTS_DIR`, else
     /// `<home>/.claude/projects`). Used by the 7-day `/clear` retention sweep (ADR 0015).
     pub transcripts_dir: PathBuf,
@@ -56,8 +62,8 @@ pub(crate) struct App {
     pub events: broadcast::Sender<(ProjectId, Arc<Event>)>,
     /// See [`App::workspace_changes`].
     workspace_changes: Mutex<()>,
-    /// See [`App::usage_changes`].
-    usage_changes: Mutex<()>,
+    /// See [`App::account_changes`].
+    account_changes: Mutex<()>,
     /// See [`App::commands_changes`].
     commands_changes: Mutex<()>,
     /// See [`App::mode_changes`].
@@ -67,31 +73,71 @@ pub(crate) struct App {
     /// The last `project_activity` value sent per workspace (absent: none sent, reads as
     /// `None`). Held while one is worked out and sent, so a workspace's go out in order.
     activity: Mutex<std::collections::HashMap<ProjectId, Option<i64>>>,
-    /// Running turns by chat root (ADR 0008): at most one per chat, at most `max_turns` in all.
-    /// Tracks the window head running the turn (`chat.clear` refuses while that window runs) and
-    /// the `Notify` that wakes the turn's reader on `turn.cancel`.
-    turns: Mutex<std::collections::HashMap<clerse_protocol::NodeId, ActiveTurn>>,
+    /// Running turns (ADR 0008): at most one per window (a chat, or a branch of it), at most
+    /// `max_turns` in all.
+    turns: Mutex<Vec<ActiveTurn>>,
+    /// Rings each time a turn slot is free again, for [`App::stop_turns`].
+    turn_ended: Notify,
     /// Running side questions (ADR 0007): wakes one to kill it. Independent of `turns`.
     pub(crate) asides: Mutex<std::collections::HashMap<clerse_protocol::AsideId, Arc<Notify>>>,
     /// Chats currently running a one-shot `chat.describe` aside (ADR 0014).
-    pub(crate) describing: Mutex<std::collections::HashSet<clerse_protocol::NodeId>>,
+    pub(crate) describing: Mutex<std::collections::HashSet<NodeId>>,
+    /// `daemon.stop`: wakes [`run`].
+    pub(crate) stop: Notify,
     /// Idle persistent `claude` processes (P1, ADR 0009); running turns hold theirs themselves.
     pub(crate) live: execution::pool::Pool,
-    /// Per-chat subagents tracked during this daemon's lifetime (`subagent.list`, `subagent_updated`).
-    pub(crate) subagents: features::subagents::Subagents,
     pub claude_bin: PathBuf,
+    /// See [`Config::codex_bin`].
+    pub codex_bin: Option<PathBuf>,
+    /// The running Codex processes, one per login.
+    pub(crate) codex: drivers::codex::shared::Connections,
     /// Root directory for the `/clear` replaced-transcript retention sweep (ADR 0015).
     pub transcripts_dir: PathBuf,
+    /// The daemon's own folder: the database's.
+    pub data_dir: PathBuf,
     /// Connections, turns and timers, so shutdown can stop them all (and kill `claude`).
     tasks: Mutex<JoinSet<()>>,
 }
 
 /// State tracked per running turn in [`App::turns`].
 struct ActiveTurn {
-    /// Window head running this turn (`None` briefly in `begin_turn` while a brand-new fork or
-    /// resend window is inserting its user node, before `NodeCreated` is emitted).
-    window_head: Option<clerse_protocol::NodeId>,
+    /// Head of the window it runs in (`None` briefly in `begin_turn` while a brand-new window is
+    /// inserting its user node, before `NodeCreated` is emitted: it counts against the cap).
+    window_head: Option<NodeId>,
+    /// Wakes the turn's reader on `turn.cancel`. The slot's identity too.
     cancel: Arc<Notify>,
+}
+
+/// How long `turn.restore` and `node.delete` wait for the turn they stop. A kill takes a moment;
+/// this also leaves room for a CLI that is first asked to end the turn by itself.
+pub(crate) const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// A running turn's place among [`App::turns`], from [`App::claim_turn`]: free again when dropped
+/// (turn finished, failed, or aborted).
+pub(crate) struct TurnSlot {
+    app: Arc<App>,
+    pub(crate) cancel: Arc<Notify>,
+}
+
+impl TurnSlot {
+    /// The new window this turn starts has its first node, `head`: from here on it can be named.
+    pub(crate) fn in_window(&self, head: NodeId) {
+        let mut turns = self.app.turns();
+        if let Some(t) = turns.iter_mut().find(|t| self.is(t)) {
+            t.window_head = Some(head);
+        }
+    }
+
+    fn is(&self, t: &ActiveTurn) -> bool {
+        Arc::ptr_eq(&t.cancel, &self.cancel)
+    }
+}
+
+impl Drop for TurnSlot {
+    fn drop(&mut self) {
+        self.app.turns().retain(|t| !self.is(t));
+        self.app.turn_ended.notify_waiters();
+    }
 }
 
 impl App {
@@ -101,7 +147,10 @@ impl App {
         // a row per token was one SQLite write per token.
         if !matches!(
             event,
-            Event::AssistantDelta { .. } | Event::AsideDelta { .. }
+            Event::AssistantDelta { .. }
+                | Event::ThinkingDelta { .. }
+                | Event::ToolOutput { .. }
+                | Event::AsideDelta { .. }
         ) {
             self.log_event(&event);
         }
@@ -129,6 +178,10 @@ impl App {
             .and_then(|t| t.as_object_mut())
         {
             item.remove("data");
+        }
+        // Nor the tool call of a deleted branch's card: its node has it.
+        if let Some(view) = v.get_mut("view").and_then(|w| w.as_object_mut()) {
+            view.remove("call");
         }
         let kind = v["event"].as_str().unwrap_or("unknown");
         if let Err(e) = self
@@ -177,8 +230,10 @@ impl App {
 
     /// Hold while merging and emitting Claude plan usage so concurrent turns/btws write and
     /// broadcast in one order. Taken before the store lock, never inside it.
-    pub(crate) fn usage_changes(&self) -> std::sync::MutexGuard<'_, ()> {
-        self.usage_changes.lock().unwrap_or_else(|e| e.into_inner())
+    pub(crate) fn account_changes(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.account_changes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     /// Hold while updating and emitting a chat's CLI slash commands so updates stay ordered.
@@ -195,88 +250,119 @@ impl App {
         self.mode_changes.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Hold while clearing a window or claiming a turn's epoch so `chat.clear` and `turn.send`
-    /// never race between `is_window_busy` and `window_epoch`. Taken before `turns` and store
+    /// Hold while claiming a turn, ending one, or changing what a window holds while none runs in
+    /// it (`chat.clear`, `turn.restore`, `node.delete`), so none of them acts on what another is
+    /// just changing. Taken before `turns` and store
     /// locks, never inside them.
     pub(crate) fn clear_changes(&self) -> std::sync::MutexGuard<'_, ()> {
         self.clear_changes.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Claim the turn slot of chat `root`: `busy` if that chat already runs a turn, or if `max`
-    /// turns run. The slot is released by [`Self::release_turn`] (the `Busy` guard).
+    /// Claim a turn slot for window `head` (`None`: a window whose first node does not exist yet,
+    /// see [`TurnSlot::in_window`]): `busy` if that window already runs a turn, or if `max` turns
+    /// run. The slot is free again once the returned guard drops.
     pub(crate) fn claim_turn(
-        &self,
-        root: clerse_protocol::NodeId,
-        window_head: Option<clerse_protocol::NodeId>,
+        self: &Arc<Self>,
+        head: Option<NodeId>,
         max: usize,
-    ) -> Result<Arc<Notify>, clerse_protocol::RpcError> {
-        let busy = |m: String| clerse_protocol::RpcError::new(clerse_protocol::ErrorCode::Busy, m);
-        let mut turns = self.turns.lock().unwrap_or_else(|e| e.into_inner());
-        if turns.contains_key(&root) {
-            return Err(busy("this chat already has a turn running".into()));
+    ) -> Result<TurnSlot, RpcError> {
+        let busy = |m: String| RpcError::new(ErrorCode::Busy, m);
+        let mut turns = self.turns();
+        if head.is_some() && turns.iter().any(|t| t.window_head == head) {
+            return Err(busy(
+                "this chat or branch already has a turn running".into(),
+            ));
         }
         if turns.len() >= max {
             return Err(busy(format!(
                 "{max} turns are already running (setting global/max_concurrent_turns)"
             )));
         }
-        let n = Arc::new(Notify::new());
-        turns.insert(
-            root,
-            ActiveTurn {
-                window_head,
-                cancel: n.clone(),
-            },
-        );
-        Ok(n)
+        let cancel = Arc::new(Notify::new());
+        turns.push(ActiveTurn {
+            window_head: head,
+            cancel: cancel.clone(),
+        });
+        Ok(TurnSlot {
+            app: self.clone(),
+            cancel,
+        })
     }
 
-    /// Record the window head for a newly-created fork/branch/resend turn once its user node id
-    /// exists (called before `NodeCreated` is emitted).
-    pub(crate) fn set_turn_window(
-        &self,
-        root: clerse_protocol::NodeId,
-        window_head: clerse_protocol::NodeId,
-    ) {
-        if let Some(t) = self
-            .turns
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get_mut(&root)
-        {
-            t.window_head = Some(window_head);
-        }
+    fn turns(&self) -> std::sync::MutexGuard<'_, Vec<ActiveTurn>> {
+        self.turns.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// True while a turn is currently running in window `head`.
-    pub(crate) fn is_window_busy(&self, head: clerse_protocol::NodeId) -> bool {
-        self.turns
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-            .any(|t| t.window_head == Some(head))
+    pub(crate) fn is_window_busy(&self, head: NodeId) -> bool {
+        self.turns().iter().any(|t| t.window_head == Some(head))
     }
 
-    pub(crate) fn release_turn(&self, root: clerse_protocol::NodeId) {
-        self.turns
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&root);
+    pub(crate) fn running_turns(&self) -> u32 {
+        self.turns().len() as u32
     }
 
-    /// Stop the turn of chat `root`, or every running turn when `None`. Returns `true` if at least
-    /// one turn slot was found and notified. Always succeeds; the turn task does the cleanup. The
-    /// slot stays taken until the turn's `Busy` guard drops.
-    pub(crate) fn cancel_turns(&self, root: Option<clerse_protocol::NodeId>) -> bool {
-        let turns = self.turns.lock().unwrap_or_else(|e| e.into_inner());
+    /// True while a turn, a side question or a description runs.
+    pub(crate) fn is_busy(&self) -> bool {
+        fn any<T>(m: &Mutex<T>, empty: impl Fn(&T) -> bool) -> bool {
+            !empty(&m.lock().unwrap_or_else(|e| e.into_inner()))
+        }
+        any(&self.turns, |t| t.is_empty())
+            || any(&self.asides, |a| a.is_empty())
+            || any(&self.describing, |d| d.is_empty())
+    }
+
+    /// Stop the turn of window `head`, or every running turn when `None`. Returns `true` if at
+    /// least one turn slot was found and notified. Always succeeds; the turn task does the cleanup.
+    /// The slot stays taken until the turn drops its [`TurnSlot`].
+    pub(crate) fn cancel_turns(&self, head: Option<NodeId>) -> bool {
         let mut notified = false;
-        for (r, t) in turns.iter() {
-            if root.is_none_or(|want| want == *r) {
+        for t in self.turns().iter() {
+            if head.is_none() || t.window_head == head {
                 t.cancel.notify_one(); // stores a permit, so it works even if the reader isn't waiting yet
                 notified = true;
             }
         }
         notified
+    }
+
+    /// Stop what runs in the windows `heads` and wait until nothing does: `busy` when that takes
+    /// until `by`. A message may be sent there right after, so a caller that needs them idle looks
+    /// again under [`App::clear_changes`].
+    pub(crate) async fn stop_turns(
+        &self,
+        heads: &[NodeId],
+        by: tokio::time::Instant,
+    ) -> Result<(), RpcError> {
+        let idle = async {
+            loop {
+                // Listening before the look: a turn that ends in between is not missed.
+                let mut ended = std::pin::pin!(self.turn_ended.notified());
+                ended.as_mut().enable();
+                let mut running = false;
+                for &h in heads {
+                    running |= self.cancel_turns(Some(h));
+                }
+                if !running {
+                    return;
+                }
+                ended.await;
+            }
+        };
+        tokio::time::timeout_at(by, idle).await.map_err(|_| {
+            RpcError::new(
+                ErrorCode::Busy,
+                "the running turn did not stop in time: try again",
+            )
+        })
+    }
+
+    /// The windows among `nodes` (their heads) that run a turn.
+    pub(crate) fn busy_windows(&self, nodes: &std::collections::HashSet<NodeId>) -> Vec<NodeId> {
+        let turns = self.turns();
+        (turns.iter().filter_map(|t| t.window_head))
+            .filter(|h| nodes.contains(h))
+            .collect()
     }
 
     pub fn spawn(&self, fut: impl Future<Output = ()> + Send + 'static) {
@@ -293,18 +379,22 @@ impl App {
             perms: control::permissions::Permissions::default(),
             events: broadcast::channel(64).0,
             workspace_changes: Mutex::new(()),
-            usage_changes: Mutex::new(()),
+            account_changes: Mutex::new(()),
             commands_changes: Mutex::new(()),
             mode_changes: Mutex::new(()),
             clear_changes: Mutex::new(()),
             activity: Mutex::new(Default::default()),
             turns: Mutex::new(Default::default()),
+            turn_ended: Notify::new(),
             asides: Mutex::new(Default::default()),
             describing: Mutex::new(Default::default()),
+            stop: Notify::new(),
             live: Default::default(),
-            subagents: Default::default(),
             claude_bin: PathBuf::new(),
+            codex_bin: None,
+            codex: Default::default(),
             transcripts_dir: PathBuf::new(),
+            data_dir: std::env::temp_dir(),
             tasks: Mutex::new(JoinSet::new()),
         })
     }
@@ -320,7 +410,13 @@ pub struct Handle {
 }
 
 impl Handle {
-    /// Stop accepting, drop every connection and turn (killing any `claude` child), remove the socket.
+    /// Waits until a client asks the daemon to stop (`daemon.stop`).
+    pub async fn stop_asked(&self) {
+        self.app.stop.notified().await;
+    }
+
+    /// Stop accepting, drop every connection, turn and parked session (which kills their processes),
+    /// remove the socket.
     pub async fn shutdown(self) {
         self.accept.abort();
         let _ = self.accept.await;
@@ -331,7 +427,6 @@ impl Handle {
         if let Err(e) = self.app.store.flush_live_text() {
             eprintln!("clerse-daemon: could not save streamed text: {e}");
         }
-        self.app.live.clear(); // idle processes belong to no task
         let _ = std::fs::remove_file(&self.socket);
     }
 }
@@ -341,6 +436,14 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     // Socket first: a second daemon must fail here, before it can touch (and "recover") the DB
     // of a running one.
     let (listener, lock) = communication::socket::bind(&config.socket).await?;
+    if std::env::var_os(drivers::claude::CONFIG_DIR_ENV).is_some_and(|v| !v.is_empty()) {
+        eprintln!(
+            "clerse-daemon: {} is set here but not used: account 1 has the CLI's default folder \
+             unless `account.update` gives it another",
+            drivers::claude::CONFIG_DIR_ENV
+        );
+    }
+    let data_dir = (config.db_path.parent()).map_or_else(PathBuf::new, PathBuf::from);
     match open_store(&config) {
         Ok(store) => {
             let app = Arc::new(App {
@@ -348,22 +451,29 @@ pub async fn start(config: Config) -> io::Result<Handle> {
                 perms: control::permissions::Permissions::default(),
                 events: broadcast::channel(4096).0,
                 workspace_changes: Mutex::new(()),
-                usage_changes: Mutex::new(()),
+                account_changes: Mutex::new(()),
                 commands_changes: Mutex::new(()),
                 mode_changes: Mutex::new(()),
                 clear_changes: Mutex::new(()),
                 activity: Mutex::new(Default::default()),
                 turns: Mutex::new(Default::default()),
+                turn_ended: Notify::new(),
                 asides: Mutex::new(Default::default()),
                 describing: Mutex::new(Default::default()),
+                stop: Notify::new(),
                 live: Default::default(),
-                subagents: Default::default(),
                 claude_bin: config.claude_bin,
+                codex_bin: config.codex_bin,
+                codex: Default::default(),
                 transcripts_dir: config.transcripts_dir,
+                data_dir,
                 tasks: Mutex::new(JoinSet::new()),
             });
             features::clear::sweep_now(&app);
             features::clear::spawn_hourly_sweep(&app);
+            drivers::codex::remove_old_images(&app);
+            features::accounts::add_found_codex(&app);
+            features::accounts::tell_codex(&app);
             let accept = tokio::spawn(communication::socket::accept_loop(app.clone(), listener));
             Ok(Handle {
                 app,
@@ -406,6 +516,8 @@ fn open_store(config: &Config) -> io::Result<data::store::Store> {
     if failed > 0 {
         eprintln!("clerse-daemon: marked {failed} interrupted turn(s) as error");
     }
+    let now = data::store::now_ms();
+    (store.end_agents(None, AgentStatus::Stopped, now)).map_err(io::Error::other)?;
     let failed = store.fail_streaming_asides().map_err(io::Error::other)?;
     if failed > 0 {
         eprintln!("clerse-daemon: marked {failed} interrupted side question(s) as error");
@@ -434,7 +546,7 @@ pub(crate) fn private(path: &std::path::Path, mode: u32) -> io::Result<()> {
     Ok(())
 }
 
-/// Run until SIGINT/SIGTERM.
+/// Run until SIGINT, SIGTERM or a client's `daemon.stop`.
 pub async fn run(config: Config) -> io::Result<()> {
     let socket = config.socket.clone();
     let handle = start(config).await?;
@@ -443,6 +555,7 @@ pub async fn run(config: Config) -> io::Result<()> {
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}
         _ = term.recv() => {}
+        _ = handle.stop_asked() => {}
     }
     eprintln!("clerse-daemon: shutting down");
     handle.shutdown().await;

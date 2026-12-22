@@ -49,7 +49,7 @@ impl Workbench {
             return;
         };
         let tools: Vec<usize> = (0..n.content.tools.len())
-            .filter(|&t| attach_kind(&n.content.tools[t].name).is_some())
+            .filter(|&t| attach_kind(n.content.tools[t].kind).is_some())
             .enumerate()
             .filter(|&(k, _)| icon.is_none_or(|icon| icon == k))
             .map(|(_, t)| t)
@@ -207,11 +207,16 @@ impl Workbench {
     /// Whether `p` is on a note editor that shows there (exempt from canvas Shift-pan): the
     /// window drawn on top at `p` must be an unfolded note. The editors' own bounds are from
     /// their last paint, so a folded, hidden or covered note still has them.
-    pub(crate) fn in_note_editor(&self, p: gpui::Point<gpui::Pixels>, cx: &gpui::App) -> bool {
+    pub(crate) fn in_note_editor(
+        &self,
+        p: gpui::Point<gpui::Pixels>,
+        window: &gpui::Window,
+        cx: &gpui::App,
+    ) -> bool {
         let (x, y) = self.drawn_camera().world(p);
         shown_at(&self.scene, &self.hidden, x, y)
             .and_then(|id| self.windows.get(&id))
-            .is_some_and(|w| w.read(cx).in_note_editor(p, cx))
+            .is_some_and(|w| w.read(cx).in_note_editor(p, window, cx))
     }
 
     /// The text in the editor of note window `win`.
@@ -258,13 +263,17 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Before a derive: a View made from a menu has arrived; a new empty note takes the keyboard
-    /// (artifact `vwNewNote`: focus when empty), on the frame it comes in, before its editor is
-    /// made (`note_made`).
+    /// Before a derive: the Views asked for have arrived. One the daemon had already (a later edit
+    /// of its file) comes to sight (artifact `cardShow`); a new empty note made from a menu takes
+    /// the keyboard (artifact `vwNewNote`: focus when empty), on the frame it comes in, before its
+    /// editor is made (`note_made`).
     pub(crate) fn place_new_view(&mut self) {
         let Source::Live(l) = &mut self.source else {
             return;
         };
+        for v in std::mem::take(&mut l.model.views_made) {
+            window::reveal(l, v);
+        }
         self.new_view_at
             .refused(std::mem::take(&mut l.model.views_refused));
         for id in self.new_view_at.arrived(l.model.views.iter().map(|v| v.id)) {

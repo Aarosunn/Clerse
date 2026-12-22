@@ -20,6 +20,8 @@ const WAIT: Duration = Duration::from_secs(10);
 pub struct Env {
     pub dir: tempfile::TempDir,
     pub daemon: Option<Handle>,
+    /// The Codex the daemon finds at its start; `None`: none.
+    pub codex_bin: Option<PathBuf>,
 }
 
 impl Env {
@@ -79,19 +81,6 @@ impl Env {
         Env::build(dir, path.to_str().unwrap(), "").await
     }
 
-    /// Same, on a database `seed` writes first (before the daemon opens it). `seed` gets the
-    /// env's directory: the database is `data/clerse.db` in it and the project dir `proj`.
-    pub async fn with_db(fixture: &str, seed: impl FnOnce(&Path)) -> Env {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join("data")).unwrap();
-        seed(dir.path());
-        let path = format!(
-            "{}/../../dev/fixtures/claude/{fixture}.ndjson",
-            env!("CARGO_MANIFEST_DIR")
-        );
-        Env::build(dir, &path, "").await
-    }
-
     pub async fn build(dir: tempfile::TempDir, fixture: &str, extra_env: &str) -> Env {
         let script = dir.path().join("claude.sh");
         std::fs::write(
@@ -106,7 +95,11 @@ impl Env {
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::create_dir(dir.path().join("proj")).unwrap();
-        let mut env = Env { dir, daemon: None };
+        let mut env = Env {
+            dir,
+            daemon: None,
+            codex_bin: None,
+        };
         env.start().await;
         env
     }
@@ -120,6 +113,7 @@ impl Env {
                 socket: d.join("run/clerse.sock"),
                 db_path: d.join("data/clerse.db"),
                 claude_bin: d.join("claude.sh"),
+                codex_bin: self.codex_bin.clone(),
                 transcripts_dir: d.join("transcripts"),
             };
             match start(config).await {

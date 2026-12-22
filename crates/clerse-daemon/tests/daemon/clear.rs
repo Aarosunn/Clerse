@@ -160,11 +160,10 @@ async fn chat_clear_refused_with_busy_while_turn_runs() {
     assert_eq!(ok, json!({"node_id": root, "session_epoch": 1}));
 }
 
-/// F1a (ADR 0013 / 0015 / 0016): a retry is a window of its own in the daemon. A client that shows
-/// the retry clears it through the shown chain's tip: refused while the retry's turn runs, then
-/// its next turn starts fresh while the first attempt's window keeps its epoch.
+/// `chat.clear` on a chat whose first message was retried clears that one window with every attempt
+/// in it: the next turn starts fresh, and what was cleared is neither asked again nor restored.
 #[tokio::test]
-async fn chat_clear_through_a_retrys_tip_clears_the_retrys_window() {
+async fn chat_clear_clears_the_replaced_attempts_too() {
     // `deny` raises a `control_request` and waits for the answer, keeping each turn running.
     let env = Env::new("deny").await;
     let mut c = env.client().await;
@@ -186,37 +185,36 @@ async fn chat_clear_through_a_retrys_tip_clears_the_retrys_window() {
     let started = c
         .call("turn.send", json!({"node_id": root, "prompt": "run"}))
         .await;
-    finish(&mut c, started["assistant_node"]["id"].as_i64().unwrap()).await;
-
-    // Retry the first message: a new root (`resend_of` = root), its own window.
+    let first = started["assistant_node"]["id"].as_i64().unwrap();
+    finish(&mut c, first).await;
     let resent = c.call("turn.resend", json!({"node_id": root})).await;
     let retry = resent["user_node"]["id"].as_i64().unwrap();
     let tip = resent["assistant_node"]["id"].as_i64().unwrap();
-    // While the retry's turn runs, a clear through its tip is refused.
-    let err = c.try_call("chat.clear", json!({"node_id": tip})).await;
-    assert_eq!(err.unwrap_err().0, "busy");
+    // One window: while the retry's turn runs, a clear by any of its nodes waits.
+    for node in [tip, first] {
+        let err = c.try_call("chat.clear", json!({"node_id": node})).await;
+        assert_eq!(err.unwrap_err().0, "busy", "{node}");
+    }
     finish(&mut c, tip).await;
 
-    // The clear names the retry's window, not the first attempt's.
     let cleared = c.call("chat.clear", json!({"node_id": tip})).await;
-    assert_eq!(cleared, json!({"node_id": retry, "session_epoch": 1}));
+    assert_eq!(cleared, json!({"node_id": root, "session_epoch": 1}));
     let nodes = c.nodes(pid).await;
-    let epoch_of = |id| {
-        (nodes.iter().find(|n| n.id == id))
-            .unwrap()
-            .content
-            .window_session_epoch
-    };
-    assert_eq!((epoch_of(retry), epoch_of(root)), (Some(1), None));
+    let head = nodes.iter().find(|n| n.id == root).unwrap();
+    assert_eq!(head.content.window_session_epoch, Some(1));
+    for (method, node) in [("turn.restore", root), ("turn.resend", retry)] {
+        let err = c.try_call(method, json!({"node_id": node})).await;
+        assert_eq!(err.unwrap_err().0, "bad_request", "{method} after /clear");
+    }
 
-    // The retry's next turn starts a fresh session.
+    // The next turn starts a fresh session.
     let next = c
         .call("turn.send", json!({"node_id": tip, "prompt": "again"}))
         .await;
     finish(&mut c, next["assistant_node"]["id"].as_i64().unwrap()).await;
     assert!(
         !env.argv(2).contains("--resume"),
-        "the cleared retry must not resume: {}",
+        "a cleared chat must not resume: {}",
         env.argv(2)
     );
 }
@@ -459,11 +457,12 @@ async fn daemon_startup_sweep_deletes_expired_replaced_transcript() {
     let tfile = tdir.join(format!("{sid}.jsonl"));
     std::fs::write(&tfile, "{}\n").unwrap();
 
-    // First daemon boot runs migrations (0021) cleanly.
+    // First daemon boot makes the database.
     let cfg = || Config {
         socket: dir.path().join("run/clerse.sock"),
         db_path: dir.path().join("data/clerse.db"),
         claude_bin: "x".into(),
+        codex_bin: None,
         transcripts_dir: root.clone(),
     };
     let h1 = start(cfg()).await.unwrap();
@@ -545,6 +544,13 @@ async fn chat_clear_detaches_branches_as_own_roots_resets_title_and_keeps_views(
         .as_i64()
         .unwrap();
     let _sub_b_a = c.turn(sub_b, "sub branch question").await;
+    // And one that stays open.
+    let open = c
+        .call("branch.create", json!({"project_id": pid, "parent_id": a1}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    c.turn(open, "open branch question").await;
 
     // Clear the main chat.
     let cleared = c.call("chat.clear", json!({"node_id": a1})).await;
@@ -553,7 +559,11 @@ async fn chat_clear_detaches_branches_as_own_roots_resets_title_and_keeps_views(
 
     // Wait for node_updated on the detached branch and on the reset root, then chat_cleared.
     c.wait_event(|e| {
-        matches!(e, Event::NodeUpdated { node } if node.id == b1 && node.parent_id.is_none() && node.content.detached_from_clear && !node.content.docked)
+        matches!(e, Event::NodeUpdated { node } if node.id == b1 && node.parent_id.is_none() && node.content.detached_from == Some(root) && !node.content.docked && node.content.off_canvas)
+    })
+    .await;
+    c.wait_event(|e| {
+        matches!(e, Event::NodeUpdated { node } if node.id == open && node.content.detached_from == Some(root) && !node.content.off_canvas)
     })
     .await;
     c.wait_event(|e| {
@@ -573,10 +583,14 @@ async fn chat_clear_detaches_branches_as_own_roots_resets_title_and_keeps_views(
     let nodes = c.nodes(pid).await;
     let find = |id: i64| nodes.iter().find(|n| n.id == id).unwrap();
     assert_eq!(find(b1).parent_id, None);
-    assert!(find(b1).content.detached_from_clear);
-    assert!(!find(b1).content.docked);
+    assert_eq!(find(b1).content.detached_from, Some(root));
+    // It had no window, so it gets none: a closed chat, not a new window on the canvas.
+    assert!(!find(b1).content.docked && find(b1).content.off_canvas);
+    assert_eq!(find(open).parent_id, None);
+    assert_eq!(find(open).content.detached_from, Some(root));
+    assert!(!find(open).content.off_canvas);
     assert_eq!(find(sub_b).parent_id, Some(b1_a));
-    assert!(!find(sub_b).content.detached_from_clear);
+    assert_eq!(find(sub_b).content.detached_from, None);
     assert_eq!(find(root).content.title, None);
     assert_eq!(find(root).content.title_by, None);
     assert_eq!(find(root).content.description, None);
@@ -586,6 +600,13 @@ async fn chat_clear_detaches_branches_as_own_roots_resets_title_and_keeps_views(
     let views = views.as_array().unwrap();
     assert_eq!(views.len(), 1);
     assert_eq!(views[0]["id"], view_id);
+
+    // Clearing a branch cuts its own branches loose, and they name that branch, not the chat.
+    c.call("chat.clear", json!({"node_id": b1_a})).await;
+    let nodes = c.nodes(pid).await;
+    let sub = nodes.iter().find(|n| n.id == sub_b).unwrap();
+    assert!(sub.is_chat() && !sub.content.off_canvas, "{sub:?}");
+    assert_eq!(sub.content.detached_from, Some(b1));
 }
 
 // ---------- a restore after /clear (ADR 0015 amendment) ----------
@@ -650,15 +671,15 @@ async fn a_restore_after_clear_resumes_the_newer_lines_post_clear_session() {
     check_modes(
         &mut c,
         "old restored",
-        &[(old_a, "bypass"), (cu, "ask"), (a2, "ask")],
+        &[(old_a, "bypass"), (cu, "auto"), (a2, "auto")],
     )
     .await;
     drop(c);
 
-    // Line c: resumes the post-clear session in Ask, and u3 is stored at epoch 1.
+    // Line c: resumes the post-clear session in Auto, and u3 is stored at epoch 1.
     let (mut c, u3, a3, argv, tasks) = send_spawned(&mut env, pid, a2, "u3").await;
     assert!(argv.contains("--resume"), "line c lost its context: {argv}");
-    assert!(argv.contains("--permission-mode manual"), "{argv}");
+    assert!(argv.contains("--permission-mode auto"), "{argv}");
     assert!(
         tasks.ends_with("-e1"),
         "line c keeps its post-clear task list: {tasks}"
@@ -673,7 +694,7 @@ async fn a_restore_after_clear_resumes_the_newer_lines_post_clear_session() {
             .session_epoch
     };
     assert_eq!((epoch(u3), epoch(a3)), (1, 1));
-    check_modes(&mut c, "u3 sent", &[(a3, "ask"), (old_a, "bypass")]).await;
+    check_modes(&mut c, "u3 sent", &[(a3, "auto"), (old_a, "bypass")]).await;
     drop(c);
 
     // The old line: the chat's Bypass (set by the user), starting fresh after the clear.
@@ -687,10 +708,46 @@ async fn a_restore_after_clear_resumes_the_newer_lines_post_clear_session() {
         "{argv}"
     );
     assert!(tasks.ends_with("-e1"), "{tasks}");
-    check_modes(&mut c, "old line sent", &[(old_b, "bypass"), (a3, "ask")]).await;
-    assert!(
-        !env.log().contains("--permission-mode auto"),
-        "no window got Auto: {}",
-        env.log()
-    );
+    check_modes(&mut c, "old line sent", &[(old_b, "bypass"), (a3, "auto")]).await;
+}
+
+/// What hung off the cleared messages is a chat from then on: also a branch made at the chat's
+/// first message, which has no parent among them. A branch beside the first message after the
+/// clear starts without context, as that message did.
+#[tokio::test]
+async fn a_branch_detached_by_clear_is_a_chat() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "first").await;
+    let mut heads = vec![];
+    for at in [json!({"message_id": root}), json!({"parent_id": a1})] {
+        let mut p = at;
+        p["project_id"] = json!(pid);
+        let b = c.call("branch.create", p).await["id"].as_i64().unwrap();
+        c.turn(b, "aside").await;
+        heads.push(b);
+    }
+    c.call("chat.clear", json!({"node_id": root})).await;
+    let nodes = c.nodes(pid).await;
+    for &b in &heads {
+        let n = nodes.iter().find(|n| n.id == b).unwrap();
+        assert!(n.is_chat(), "{n:?}");
+        assert_eq!(n.content.detached_from, Some(root));
+        // So it takes what only a chat has.
+        c.call(
+            "chat.update",
+            json!({"node_id": b, "state": "archived", "by": "owner"}),
+        )
+        .await;
+    }
+
+    let (fresh, _) = c.turn_with(a1, "after the clear", json!({})).await;
+    let beside = c
+        .call(
+            "branch.create",
+            json!({"project_id": pid, "message_id": fresh}),
+        )
+        .await;
+    assert_eq!(beside["content"]["session_epoch"], 1, "{beside}");
 }

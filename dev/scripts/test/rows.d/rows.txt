@@ -7,13 +7,13 @@ P6	An image or file View can be created empty and filled later (`view.update` se
 P7	A reply carries a `hidden` flag, set and cleared by a new call; history sent to Claude is unchanged.
 P8	A reply carries an owner display edit (text); the original stays and is what Claude has.
 P9	A branch can be stored as docked (shown only on its message's version switcher) or as its own tile; the flag persists and undoes.
-P10	A retried or edited attempt can be promoted to its own branch without copying its turns.
+P10	A retry replaces the turn and what follows; a restore brings the old turn back, and then the new one.
 P11	Editing your message as "new version" with empty text keeps the current one and adds an attempt at the same parent.
 P12	A branch is auto-named from its first message (32 chars or fewer); a chat title is its first message (80 or fewer), later a short auto title (46 or fewer); a user rename always wins.
 P13	Chat description (200 chars or fewer) is written only by the owner unless asked; a branch takes one from its first message.
 P14	A project holds several chats; a closed chat keeps running, is stored as closed and can be reopened.
 P15	`/clear` starts a fresh session in the same window; branches detach as own chats labelled "forked from a cleared chat"; Views stay; title "New chat".
-P16	Permission mode per chat/branch: the page cycles auto, plan, bypass; the app cycles ask, auto, plan, bypass.
+P16	Permission mode per chat/branch: a click switches auto and bypass.
 P17	btw history: list, delete with restore, pin as note, turn into branch; a branch lists its parent's up to the fork.
 P18	Deny with a written reason is sent back to Claude as the tool's denial message.
 P19	Collections: stored list with Inbox first, add, delete (canvases go to Inbox), reorder.
@@ -123,7 +123,7 @@ M60	Files dropped on a chat show an overlay and attach.
 M61	Context popup: meter button, warns at 75% "auto-compact soon", reserve 33k, rows biggest first and expandable, hover lights segment and row, Esc or outside closes.
 M62	Model picker (ctrl+m; 4 models, 5 efforts, two columns, j k h l Enter Esc).
 M63	After a model change show "Next message re-reads the chat (cache reset)" until the next send.
-M64	/ list: prefix then substring, matched letters lit, arrows, Enter, Tab, Esc; native clear, model, effort, plan, context, usage plus pass-through commands.
+M64	/ list: prefix then substring, matched letters lit, arrows, Enter, Tab, Esc; native clear, model, effort, context, usage plus pass-through commands.
 M65	Terminal-only commands answer "/x is not supported in Clerse (it only works in the terminal)".
 M66	@ list of project files.
 M67	Textarea max 110 px; Enter sends, Shift+Enter newline, Esc blurs or closes popups.

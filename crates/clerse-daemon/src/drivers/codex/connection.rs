@@ -9,23 +9,36 @@
 //! the thread, the turn is over, we cannot read it or do not serve the method) is answered with an
 //! error, which we expect Codex to take as a refusal.
 //!
+//! A turn that nobody follows is stopped here: its chat closed, or the turn of its parent is over.
+//! Then Codex may unload the thread. A thread that opens with other rights than asked for, or marks
+//! a folder as trusted in the user's Codex config, is given up before anything is sent to it. A Codex
+//! that does not serve `config/read` cannot be asked for the latter: its threads open without that
+//! check, and the log says so once per process.
+//!
+//! The sandbox holds Codex's commands, not the tools of MCP servers. So a side question gets a thread
+//! with every such server turned off, and none at all if Codex still names a tool of one.
+//!
 //! Codex stops a turn, not its commands. The reader keeps the commands of each running turn, and
-//! ends them when it sees that the turn was interrupted: nobody has to read events for that.
+//! ends them when it sees that the turn was interrupted: nobody has to read events for that. The
+//! chat is told which ones may run on ([`Message::StillRunning`]).
 
-use super::command::Launch;
+use super::command::{Launch, path_text};
 use super::translate::{DEFAULT_LIMIT, LimitWindow, limit_windows};
 use super::wire::{
-    Answer, Incoming, Input, Item, Model, Open, Opened, RateLimits, RequestId, ServerRequest,
-    Status, ThreadEvent, ThreadOptions, Turn, TurnStart, parse_line,
+    Access, Answer, Incoming, Input, Item, Model, Open, Opened, RateLimits, RequestId, Rights,
+    ServerRequest, Status, ThreadEvent, ThreadOptions, Turn, TurnStart, parse_line, parse_unread,
+    same_turn,
 };
 use crate::drivers::rpc::inbox::{Inbox, Slot, inbox};
 use crate::drivers::rpc::link::{Link, Peer, Running, start};
 use crate::drivers::rpc::message::REFUSED;
 use serde::Deserialize;
-use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Mutex, MutexGuard};
-use tokio::sync::watch;
+use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::{Arc, Mutex, MutexGuard, Once};
+use tokio::runtime::Handle;
+use tokio::sync::{oneshot, watch};
+use tokio::time::timeout;
 
 pub use crate::drivers::rpc::AskNumber;
 pub use crate::drivers::rpc::inbox::End as ThreadEnd;
@@ -50,6 +63,8 @@ pub enum Message {
     Ask(AskNumber, ServerRequest),
     /// The ask needs no answer any more. Also follows our own answer.
     AskGone(AskNumber),
+    /// The turn was stopped, but these commands of it (item ids) could not be ended.
+    StillRunning(Vec<String>),
 }
 
 /// A request of Codex that a chat was asked about.
@@ -64,9 +79,13 @@ struct OpenAsk {
     answered: bool,
 }
 
+#[derive(Default)]
 struct RunningTurn {
+    /// Empty: a command came before the turn's start.
     id: String,
     commands: Vec<RunningCommand>,
+    /// We asked Codex to stop it.
+    stopped: bool,
 }
 
 struct RunningCommand {
@@ -85,6 +104,14 @@ struct State {
     asks: HashMap<AskNumber, OpenAsk>,
     /// By thread, whether or not a chat has it open.
     turns: HashMap<String, RunningTurn>,
+    /// Commands (thread, item) of stopped turns that did not report their end yet.
+    stopping: HashSet<(String, String)>,
+    /// Threads whose turn we asked for and that did not start yet.
+    starting: HashSet<String>,
+    /// Threads whose chat gave them up. What still starts in them is stopped.
+    left: HashSet<String>,
+    /// Who waits for the new settings of a thread.
+    settings: HashMap<String, oneshot::Sender<Value>>,
     limits: BTreeMap<String, RateLimits>,
 }
 
@@ -122,31 +149,84 @@ impl State {
         }
     }
 
-    fn note_command(&mut self, thread_id: &str, event: &ThreadEvent) {
+    /// Keeps the turns and their commands. Returns the asks that a new turn leaves without an
+    /// answer. The translator goes by the same rules (`turn_start`).
+    fn note(&mut self, thread_id: &str, event: &ThreadEvent) -> Vec<RequestId> {
         match event {
             ThreadEvent::TurnStarted { turn_id } => {
-                let turn = RunningTurn {
-                    id: turn_id.clone(),
-                    commands: Vec::new(),
-                };
-                self.turns.insert(thread_id.to_owned(), turn);
-            }
-            ThreadEvent::ItemStarted(Item::CommandExecution { id, process_id, .. }) => {
-                if let Some(turn) = self.turns.get_mut(thread_id) {
-                    turn.commands.retain(|c| c.item_id != *id);
-                    turn.commands.push(RunningCommand {
-                        item_id: id.clone(),
-                        terminal: process_id.clone(),
-                    });
+                let turn = self.turns.entry(thread_id.to_owned()).or_default();
+                if !same_turn(&turn.id, turn_id) {
+                    // The end of the turn before was lost. Its commands are not this one's.
+                    *turn = RunningTurn {
+                        id: turn_id.clone(),
+                        ..RunningTurn::default()
+                    };
+                    return self.take_asks(|ask| ask.from == thread_id);
+                }
+                if !turn_id.is_empty() {
+                    turn.id = turn_id.clone();
                 }
             }
+            ThreadEvent::ItemStarted(Item::CommandExecution { id, process_id, .. }) => {
+                let turn = self.turns.entry(thread_id.to_owned()).or_default();
+                turn.commands.retain(|c| c.item_id != *id);
+                turn.commands.push(RunningCommand {
+                    item_id: id.clone(),
+                    terminal: process_id.clone(),
+                });
+            }
             ThreadEvent::ItemCompleted(Item::CommandExecution { id, .. }) => {
+                self.stopping.remove(&(thread_id.to_owned(), id.clone()));
                 if let Some(turn) = self.turns.get_mut(thread_id) {
                     turn.commands.retain(|c| c.item_id != *id);
                 }
             }
             _ => {}
         }
+        Vec::new()
+    }
+
+    /// The turns (thread, turn) that run in an opened thread and its subagents, to be stopped.
+    fn stop_all(&mut self, root: &str) -> Vec<(String, String)> {
+        let threads: Vec<_> = (self.turns.keys())
+            .filter(|thread| self.root(thread) == root)
+            .cloned()
+            .collect();
+        (threads.iter())
+            .filter_map(|thread| self.stop(thread))
+            .collect()
+    }
+
+    /// The turn that runs in `thread`, to be stopped. `None`: there is none, or it was stopped
+    /// before, or its start is still to come.
+    fn stop(&mut self, thread: &str) -> Option<(String, String)> {
+        let turn = self.turns.get_mut(thread)?;
+        if turn.stopped || turn.id.is_empty() {
+            return None;
+        }
+        turn.stopped = true;
+        Some((thread.to_owned(), turn.id.clone()))
+    }
+
+    /// Does nobody follow a turn that starts now in `thread`? Its chat gave it up, or it is a
+    /// subagent whose parent has no turn any more.
+    fn unfollowed(&self, thread: &str, root: &str) -> bool {
+        self.left.contains(root) || (thread != root && !self.turns.contains_key(root))
+    }
+
+    /// May Codex unload this thread? While something of it runs we still need its messages: they
+    /// end its commands.
+    fn done_with(&self, root: &str) -> bool {
+        self.left.contains(root)
+            && !self.starting.contains(root)
+            && !self.turns.keys().any(|thread| self.root(thread) == root)
+            && !(self.stopping.iter()).any(|(thread, _)| self.root(thread) == root)
+    }
+
+    /// Is `end` the end of the running turn, unreadable, after we asked for a stop?
+    fn was_stopped(&self, thread_id: &str, end: &Turn) -> bool {
+        let running = self.turns.get(thread_id);
+        end.status == Status::Unknown && running.is_some_and(|now| now.stopped && end.ends(&now.id))
     }
 
     /// The commands the turn leaves running, and its asks without an answer. `None`: it is not the
@@ -169,6 +249,10 @@ struct Shared {
     link: Link,
     state: Mutex<State>,
     windows: watch::Sender<Vec<LimitWindow>>,
+    /// Done when the log says that Codex does not tell which folders it trusts.
+    unchecked: Once,
+    /// A chat can be dropped where there is none.
+    runtime: Handle,
 }
 
 pub struct Connection {
@@ -193,6 +277,7 @@ impl Connection {
     }
 
     /// Ends the process: closes its stdin, then kills what is left after [`Limits::stop`].
+    #[allow(dead_code)] // The tests end a process in order with it.
     pub async fn close(self) {
         self.process.close().await;
     }
@@ -202,14 +287,35 @@ impl Connection {
         self.shared.link.kill();
     }
 
+    /// The id of the process, for a look at what it uses.
+    pub fn pid(&self) -> Option<u32> {
+        self.process.pid()
+    }
+
+    /// How the process ended; `None`: it runs.
+    pub fn ended(&self) -> Option<Exit> {
+        self.shared.link.exit()
+    }
+
     /// Opens a thread. Its messages, and those of its subagents, go to the returned
     /// [`ThreadEvents`] from the first one on.
+    ///
+    /// [`Error::OtherRights`] if Codex does not give exactly the access asked for, or if a new thread
+    /// marks a folder as trusted: that would let the folder's own settings change later chats.
     pub async fn open_thread(
         &self,
         open: &Open,
         options: &ThreadOptions,
     ) -> Result<(Opened, ThreadEvents), Error> {
-        let (method, params) = open.request(options);
+        let trusted = match open {
+            Open::New { .. } => self.trusted_folders(options).await?,
+            Open::Resume { .. } | Open::Fork { .. } => None, // these never mark one (recorded)
+        };
+        let mut asked = options.clone();
+        if options.access == Access::Aside {
+            self.turn_servers_off(&mut asked).await?;
+        }
+        let (method, params) = open.request(&asked);
         let limits = &self.shared.link.limits;
         let (slot, messages) = inbox(limits.queue);
         let mut events = ThreadEvents {
@@ -227,26 +333,124 @@ impl Connection {
         let reply = (self.shared.link)
             .call(method, params, Some(Box::new(opens)), limits.open)
             .await?;
-        let opened = Opened::parse(&reply).ok_or(Error::BadReply { method })?;
+        let mut opened = Opened::parse(&reply).ok_or(Error::BadReply { method })?;
         events.thread_id = opened.thread_id.clone();
+        // From here on an error drops `events`, which gives the thread up.
+        let settings;
+        let rights = match open.widen(options.access, &opened.thread_id) {
+            Some(params) => {
+                settings = self.shared.change(&opened.thread_id, params).await?;
+                Rights::settings(&settings)
+            }
+            None => Rights::opened(&reply),
+        };
+        let mut differs = options.access.differs(&rights);
+        if let Some(before) = trusted {
+            let now = self.trusted_folders(options).await?.unwrap_or_default();
+            let marked = now.difference(&before);
+            differs.extend(marked.map(|f| format!("it now trusts {f} in your Codex settings")));
+        }
+        if options.access == Access::Aside {
+            differs.extend(self.servers_on(&opened.thread_id).await?);
+        }
+        if !differs.is_empty() {
+            return Err(Error::OtherRights(differs));
+        }
+        opened.access = Some(options.access);
         Ok((opened, events))
     }
 
-    /// Lets Codex unload a thread nobody uses; it stays saved.
-    pub async fn unload_thread(&self, thread_id: &str) -> Result<(), Error> {
-        let params = json!({ "threadId": thread_id });
-        self.request("thread/unsubscribe", params).await.map(drop)
+    /// The user's Codex config as it holds in a folder. It can have keys of theirs: take what is
+    /// needed, never log or keep it.
+    async fn config(&self, options: &ThreadOptions) -> Result<Value, Error> {
+        let params = json!({ "cwd": path_text(&options.cwd) });
+        let mut reply = self.request("config/read", params).await?;
+        Ok(take(&mut reply, "config"))
+    }
+
+    /// Asks for a thread without the tools of MCP servers, the user's own and those of apps and
+    /// plugins. Whether that worked, [`Self::servers_on`] says.
+    async fn turn_servers_off(&self, options: &mut ThreadOptions) -> Result<(), Error> {
+        let config = match self.config(options).await {
+            Ok(config) => config,
+            Err(e) if e.not_served() => Value::Null,
+            Err(e) => return Err(e),
+        };
+        let servers = config["mcp_servers"].as_object().into_iter().flatten();
+        let off: Map<_, _> = servers
+            .map(|(name, _)| (name.clone(), json!({ "enabled": false })))
+            .collect();
+        let more = json!({ "apps": false, "plugins": false });
+        options.config.insert("mcp_servers".into(), off.into());
+        options.config.insert("features".into(), more);
+        Ok(())
+    }
+
+    /// What a thread has of MCP servers, in words. Empty: no tool, and none to come.
+    async fn servers_on(&self, thread: &str) -> Result<Vec<String>, Error> {
+        let params = json!({ "threadId": thread, "detail": "toolsAndAuthOnly" });
+        let servers = match self.shared.list("mcpServerStatus/list", params).await {
+            Ok(servers) => servers,
+            Err(e) if e.not_served() => {
+                return Ok(vec!["it does not say which MCP servers it uses".into()]);
+            }
+            Err(e) => return Err(e),
+        };
+        // With an error instead of tools it may be starting.
+        let off = |s: &Value| {
+            s["tools"].as_object().is_some_and(Map::is_empty) && s["toolsError"].is_null()
+        };
+        let on = servers.iter().filter(|s| !off(s));
+        Ok(on
+            .map(|s| format!("the MCP server {} is on", s["name"]))
+            .collect())
+    }
+
+    /// The folders the user's Codex config trusts. `None`: this Codex cannot say.
+    async fn trusted_folders(
+        &self,
+        options: &ThreadOptions,
+    ) -> Result<Option<BTreeSet<String>>, Error> {
+        let config = match self.config(options).await {
+            Ok(config) => config,
+            Err(e) if e.not_served() => {
+                let what = "cannot check that a new chat leaves its folder untrusted";
+                self.shared.unchecked.call_once(|| warn(what, &e));
+                return Ok(None);
+            }
+            Err(e) => return Err(e),
+        };
+        let folders = config["projects"].as_object().into_iter().flatten();
+        let trusted = folders.filter(|(_, folder)| folder["trust_level"] == "trusted");
+        Ok(Some(trusted.map(|(path, _)| path.clone()).collect()))
     }
 
     /// Sends a user message; returns the turn's id.
     pub async fn start_turn(&self, turn: &TurnStart) -> Result<String, Error> {
         let method = "turn/start";
-        let reply = self.request(method, turn.params()).await?;
+        let reply = self.begin(method, &turn.thread_id, turn.params()).await?;
         let id = reply["turn"]["id"].as_str();
         id.map(str::to_owned).ok_or(Error::BadReply { method })
     }
 
+    /// Sends a request that starts a turn. Without a clear no, the turn can still start later.
+    async fn begin(
+        &self,
+        method: &'static str,
+        thread: &str,
+        params: Value,
+    ) -> Result<Value, Error> {
+        self.shared.state().starting.insert(thread.to_owned());
+        let reply = self.request(method, params).await;
+        if matches!(reply, Err(Error::Refused { .. })) {
+            self.shared.state().starting.remove(thread);
+            self.shared.leave(thread);
+        }
+        reply
+    }
+
     /// Adds a message to the running turn. Refused if `turn_id` is not running any more.
+    #[allow(dead_code)] // Until a deny can say why.
     pub async fn steer(&self, thread: &str, turn_id: &str, input: &[Input]) -> Result<(), Error> {
         let params = json!({ "threadId": thread, "expectedTurnId": turn_id, "input": input });
         self.request("turn/steer", params).await.map(drop)
@@ -255,22 +459,30 @@ impl Connection {
     /// Stops a turn. It ends with its own `TurnCompleted`; the commands it started and that still
     /// run are ended after that, whether or not anybody reads the thread.
     pub async fn interrupt(&self, thread: &str, turn_id: &str) -> Result<(), Error> {
-        let params = json!({ "threadId": thread, "turnId": turn_id });
-        let link = &self.shared.link;
-        (link.call("turn/interrupt", params, None, link.limits.stop))
-            .await
-            .map(drop)
+        if let Some(turn) = self.shared.state().turns.get_mut(thread) {
+            turn.stopped |= same_turn(&turn.id, turn_id);
+        }
+        self.shared.interrupt(thread, turn_id).await
     }
 
     /// Compacts the conversation, as a turn of its own.
+    #[allow(dead_code)] // Until `/compact` works with Codex.
     pub async fn compact(&self, thread: &str) -> Result<(), Error> {
         let params = json!({ "threadId": thread });
-        self.request("thread/compact/start", params).await.map(drop)
+        let method = "thread/compact/start";
+        self.begin(method, thread, params).await.map(drop)
     }
 
     /// Answers an ask that came to the opened thread `thread`. After an error other than
     /// [`Error::AskGone`] and [`Error::Closed`] the ask is still open. Cancel safe.
-    pub async fn answer(&self, thread: &str, ask: AskNumber, answer: &Answer) -> Result<(), Error> {
+    ///
+    /// It cannot tell whether the user saw what an edit changes: call `Session::answer`.
+    pub(super) async fn answer(
+        &self,
+        thread: &str,
+        ask: AskNumber,
+        answer: &Answer,
+    ) -> Result<(), Error> {
         // The place in the queue first: from here on nothing can fail between taking the ask and
         // sending its answer.
         let link = &self.shared.link;
@@ -298,10 +510,11 @@ impl Connection {
     }
 
     /// Asks for the account's usage; the answer also arrives at [`Self::limits`].
+    #[allow(dead_code)] // Until Codex's usage is shown.
     pub async fn read_limits(&self) -> Result<Vec<LimitWindow>, Error> {
         let mut reply = self.request("account/rateLimits/read", Value::Null).await?;
-        let mut all = vec![reply["rateLimits"].take()];
-        if let Value::Object(by_id) = reply["rateLimitsByLimitId"].take() {
+        let mut all = vec![take(&mut reply, "rateLimits")];
+        if let Value::Object(by_id) = take(&mut reply, "rateLimitsByLimitId") {
             all.extend(by_id.into_iter().map(|(_, limits)| limits));
         }
         for limits in all {
@@ -313,6 +526,7 @@ impl Connection {
     }
 
     /// The account's usage windows, kept up to date by Codex during turns. Empty: not known yet.
+    #[allow(dead_code)] // Until Codex's usage is shown.
     pub fn limits(&self) -> watch::Receiver<Vec<LimitWindow>> {
         self.shared.windows.subscribe()
     }
@@ -323,7 +537,7 @@ impl Connection {
 }
 
 /// The messages of one opened thread. Dropping it gives the thread up: asks still open are
-/// refused, and later messages are thrown away.
+/// refused, its turn and those of its subagents are stopped, and later messages are thrown away.
 pub struct ThreadEvents {
     thread_id: String,
     messages: Inbox<Routed>,
@@ -354,19 +568,13 @@ impl Peer for Shared {
     }
 
     async fn receive(self: &Arc<Self>, line: &[u8]) {
-        match parse_line(line) {
-            Incoming::Reply { id, result } => self.link.replied(&id, result),
-            Incoming::Request { id, request } => match (request.thread_id(), &request) {
-                (Some(thread_id), _) => self.asked(id, thread_id.to_owned(), request).await,
-                (None, ServerRequest::Unsupported { method }) => {
-                    self.link.refuse_unserved(id, method);
-                }
-                (None, _) => self.link.refuse_unread(id),
-            },
-            Incoming::Event { thread_id, event } => self.happened(thread_id, event).await,
-            Incoming::RateLimits(limits) => self.merge_limits(limits),
-            Incoming::Unreadable(id) => self.link.refuse_unread(id),
-            Incoming::Ignored => {}
+        self.take_in(parse_line(line)).await;
+    }
+
+    async fn receive_cut(self: &Arc<Self>, start: &[u8], end: &[u8]) {
+        match parse_unread(start, end) {
+            Incoming::Ignored => self.link.skipped(),
+            incoming => self.take_in(incoming).await,
         }
     }
 
@@ -390,6 +598,8 @@ impl Shared {
             link,
             state: Mutex::default(),
             windows: watch::Sender::new(Vec::new()),
+            unchecked: Once::new(),
+            runtime: Handle::current(),
         }
     }
 
@@ -402,10 +612,10 @@ impl Shared {
         let mut all = Vec::new();
         for _ in 0..MAX_PAGES {
             let mut page = self.link.request(method, params.clone()).await?;
-            if let Value::Array(entries) = page["data"].take() {
+            if let Value::Array(entries) = take(&mut page, "data") {
                 all.extend(entries);
             }
-            params["cursor"] = page["nextCursor"].take();
+            params["cursor"] = take(&mut page, "nextCursor");
             if params["cursor"].is_null() {
                 break;
             }
@@ -413,61 +623,166 @@ impl Shared {
         Ok(all)
     }
 
-    /// Ends what an interrupted turn left running, and nothing else.
-    async fn end_commands(&self, thread: &str, commands: Vec<RunningCommand>) -> Result<(), Error> {
-        let mut terminals = Vec::new();
+    /// Changes the settings of a thread; returns all of them as Codex then reports them.
+    async fn change(&self, thread: &str, params: Value) -> Result<Value, Error> {
+        let method = "thread/settings/update";
+        let (tell, told) = oneshot::channel();
+        self.state().settings.insert(thread.to_owned(), tell);
+        self.link.request(method, params).await?;
+        // The reply is empty; the settings come as a notification.
+        match timeout(self.link.limits.request, told).await {
+            Ok(Ok(settings)) => Ok(settings),
+            Ok(Err(_)) => Err(self.link.closed()),
+            Err(_) => Err(Error::TimedOut { method }),
+        }
+    }
+
+    async fn interrupt(&self, thread: &str, turn_id: &str) -> Result<(), Error> {
+        let params = json!({ "threadId": thread, "turnId": turn_id });
+        let limit = self.link.limits.stop;
+        (self.link.call("turn/interrupt", params, None, limit))
+            .await
+            .map(drop)
+    }
+
+    /// Stops turns that nobody follows. Never waits. Their ends come as always, and end their
+    /// commands.
+    fn stop_turns(self: &Arc<Self>, turns: Vec<(String, String)>) {
+        for (thread, turn) in turns {
+            let shared = self.clone();
+            self.runtime.spawn(async move {
+                match shared.interrupt(&thread, &turn).await {
+                    Ok(()) | Err(Error::Closed(_)) => {}
+                    Err(e) => warn("a turn that nobody follows may go on", &e),
+                }
+            });
+        }
+    }
+
+    /// Lets Codex unload a thread that its chat gave up, if nothing of it runs; it stays saved.
+    fn leave(self: &Arc<Self>, root: &str) {
+        if !self.state().done_with(root) {
+            return;
+        }
+        let (shared, root) = (self.clone(), root.to_owned());
+        self.runtime.spawn(async move {
+            // It may have been opened again meanwhile.
+            if !shared.state().done_with(&root) {
+                return;
+            }
+            let params = json!({ "threadId": root });
+            match shared.link.request("thread/unsubscribe", params).await {
+                Ok(_) | Err(Error::Closed(_)) => {}
+                Err(e) => warn("unloading a thread", &e),
+            }
+        });
+    }
+
+    /// Ends what an interrupted turn left running, and nothing else. Tells the chat what may run
+    /// on: it has already heard that the turn is stopped.
+    async fn end_commands(&self, thread: String, commands: Vec<RunningCommand>) {
+        let ended = self.end_each(&thread, &commands).await;
+        let (left, slot) = {
+            let mut state = self.state();
+            let mut left = Vec::new();
+            for RunningCommand { item_id, .. } in commands {
+                // Gone from here: it reported its own end meanwhile, or the process is gone.
+                let open = state.stopping.remove(&(thread.clone(), item_id.clone()));
+                if open && !ended.contains(&item_id) {
+                    left.push(item_id);
+                }
+            }
+            (left, state.threads.get(&state.root(&thread)).cloned())
+        };
+        if left.is_empty() {
+            return;
+        }
+        eprintln!("clerse-daemon: warn: codex: stopped commands may run on: {left:?}");
+        if let Some(slot) = slot {
+            let routed = Routed {
+                thread_id: thread,
+                message: Message::StillRunning(left),
+            };
+            // Not the reader: this may wait, and holds nobody back. A chat that does not read for
+            // so long loses its place anyway.
+            slot.queue(routed, self.link.limits.request).await;
+        }
+    }
+
+    /// Returns the items of the commands that are over for sure. One failure does not keep the
+    /// others alive.
+    async fn end_each(&self, thread: &str, commands: &[RunningCommand]) -> Vec<String> {
+        let mut named = Vec::new();
         let mut unnamed = Vec::new();
-        for command in commands {
-            match command.terminal {
-                Some(terminal) => terminals.push(terminal),
-                None => unnamed.push(command.item_id),
+        for RunningCommand { item_id, terminal } in commands {
+            match terminal {
+                Some(terminal) => named.push((item_id.clone(), terminal.clone())),
+                None => unnamed.push(item_id),
             }
         }
-        // One failure must not keep the others alive.
-        let mut failed = None;
+        let failed = |e: Error| warn("ending a command", &e);
         if !unnamed.is_empty() {
             let method = "thread/backgroundTerminals/list";
             match self.list(method, json!({ "threadId": thread })).await {
-                Ok(listed) => terminals.extend(
-                    (listed.iter())
-                        .filter(|t| unnamed.iter().any(|id| t["itemId"] == **id))
-                        .filter_map(|t| t["processId"].as_str().map(str::to_owned)),
-                ),
-                Err(e) if e.not_served() => return self.end_all_commands(thread).await,
-                Err(e) => failed = Some(e),
+                Ok(listed) => named.extend(listed.iter().filter_map(|t| {
+                    let item = unnamed.iter().find(|id| t["itemId"] == ***id)?;
+                    Some((item.to_string(), t["processId"].as_str()?.to_owned()))
+                })),
+                Err(e) if e.not_served() => return self.end_all_commands(thread, commands).await,
+                Err(e) => failed(e),
             }
         }
-        for terminal in terminals {
+        let mut ended = Vec::new();
+        for (item, terminal) in named {
             let params = json!({ "threadId": thread, "processId": terminal });
-            match (self
-                .link
-                .request("thread/backgroundTerminals/terminate", params))
-            .await
-            {
-                // `terminated: false`: it has ended by itself.
+            let method = "thread/backgroundTerminals/terminate";
+            match self.link.request(method, params).await {
+                // `false`: it was not there. If it has ended by itself, it says so.
+                Ok(reply) if reply["terminated"] == true => ended.push(item),
                 Ok(_) => {}
-                Err(e) if e.not_served() => return self.end_all_commands(thread).await,
-                Err(e) => failed = Some(e),
+                Err(e) if e.not_served() => return self.end_all_commands(thread, commands).await,
+                Err(e) => failed(e),
             }
         }
-        failed.map_or(Ok(()), Err)
+        ended
     }
 
     /// Only for a Codex that cannot end single commands: a stopped turn must not go on working,
     /// even if the thread's older commands end with it.
-    async fn end_all_commands(&self, thread: &str) -> Result<(), Error> {
+    async fn end_all_commands(&self, thread: &str, commands: &[RunningCommand]) -> Vec<String> {
         let params = json!({ "threadId": thread });
-        (self
-            .link
-            .request("thread/backgroundTerminals/clean", params))
-        .await
-        .map(drop)
+        let method = "thread/backgroundTerminals/clean";
+        match self.link.request(method, params).await {
+            Ok(_) => commands.iter().map(|c| c.item_id.clone()).collect(),
+            Err(e) => {
+                warn("ending all commands", &e);
+                Vec::new()
+            }
+        }
+    }
+
+    async fn take_in(self: &Arc<Self>, incoming: Incoming) {
+        match incoming {
+            Incoming::Reply { id, result } => self.link.replied(&id, result),
+            Incoming::Request { id, request } => match (request.thread_id(), &request) {
+                (Some(thread_id), _) => self.asked(id, thread_id.to_owned(), request).await,
+                (None, ServerRequest::Unsupported { method }) => {
+                    self.link.refuse_unserved(id, method);
+                }
+                (None, _) => self.link.refuse_unread(id),
+            },
+            Incoming::Event { thread_id, event } => self.happened(thread_id, event).await,
+            Incoming::RateLimits(limits) => self.merge_limits(limits),
+            Incoming::Unreadable(id) => self.link.refuse_unread(id),
+            Incoming::Ignored => {}
+        }
     }
 
     /// Gives a thread to a chat; an earlier owner loses it.
     fn give_thread(&self, thread_id: &str, slot: Slot<Routed>) {
         let mut gone = Vec::new();
         let mut state = self.state();
+        state.left.remove(thread_id);
         if let Some(old) = state.threads.insert(thread_id.to_owned(), slot) {
             old.end(ThreadEnd::Replaced);
             gone = state.take_asks(|ask| ask.root == thread_id);
@@ -476,7 +791,7 @@ impl Shared {
         self.refuse_unowned(gone);
     }
 
-    async fn asked(&self, id: RequestId, from: String, request: ServerRequest) {
+    async fn asked(self: &Arc<Self>, id: RequestId, from: String, request: ServerRequest) {
         let ask = AskNumber::next();
         let slot = {
             let mut state = self.state();
@@ -500,27 +815,52 @@ impl Shared {
         }
     }
 
-    async fn happened(self: &Arc<Self>, thread_id: String, event: ThreadEvent) {
-        let mut asks = Vec::new();
-        let (slot, message) = {
+    async fn happened(self: &Arc<Self>, thread_id: String, mut event: ThreadEvent) {
+        if let ThreadEvent::Settings(settings) = event {
+            if let Some(tell) = self.state().settings.remove(&thread_id) {
+                let _ = tell.send(settings);
+            }
+            return;
+        }
+        let turn_over = matches!(event, ThreadEvent::TurnCompleted(_));
+        let mut asks;
+        let mut stop = Vec::new();
+        let (root, slot, message) = {
             let mut state = self.state();
             let root = state.root(&thread_id);
             state.note_child(&root, &event);
-            state.note_command(&thread_id, &event);
+            asks = state.note(&thread_id, &event);
+            if matches!(event, ThreadEvent::TurnStarted { .. }) {
+                state.starting.remove(&thread_id);
+                if state.unfollowed(&thread_id, &root) {
+                    // A subagent may start its turn just when its parent's ends.
+                    stop.extend(state.stop(&thread_id));
+                }
+            }
+            if let ThreadEvent::TurnCompleted(turn) = &mut event {
+                if turn.id.is_empty() {
+                    eprintln!("clerse-daemon: warn: codex: the end of a turn cannot be read");
+                }
+                if state.was_stopped(&thread_id, turn) {
+                    turn.status = Status::Interrupted;
+                }
+            }
             if let ThreadEvent::TurnCompleted(turn) = &event
                 && let Some((commands, unanswered)) = state.end_turn(&thread_id, turn)
             {
                 asks = unanswered;
+                if thread_id == root {
+                    // For the chat its subagents are over with this turn.
+                    stop = state.stop_all(&root);
+                }
                 if turn.status == Status::Interrupted && !commands.is_empty() {
-                    let (shared, thread_id) = (self.clone(), thread_id.clone());
+                    let items = commands.iter().map(|c| c.item_id.clone());
+                    (state.stopping).extend(items.map(|item| (thread_id.clone(), item)));
+                    let (shared, thread_id, root) = (self.clone(), thread_id.clone(), root.clone());
                     // Beside the reader, which must bring the replies.
                     tokio::spawn(async move {
-                        if let Err(e) = shared.end_commands(&thread_id, commands).await {
-                            eprintln!(
-                                "clerse-daemon: warn: codex: a stopped command may run on: {}",
-                                e.text(NAME)
-                            );
-                        }
+                        shared.end_commands(thread_id, commands).await;
+                        shared.leave(&root);
                     });
                 }
             }
@@ -531,10 +871,15 @@ impl Shared {
                     .next(),
                 event => Some(Message::Event(event)),
             };
-            (state.threads.get(&root).cloned(), message)
+            let slot = state.threads.get(&root).cloned();
+            (root, slot, message)
         };
         for id in asks {
             self.link.refuse(id, REFUSED, "the turn is over");
+        }
+        self.stop_turns(stop);
+        if turn_over {
+            self.leave(&root);
         }
         if let (Some(slot), Some(message)) = (slot, message) {
             self.deliver(slot, thread_id, message).await;
@@ -542,17 +887,18 @@ impl Shared {
     }
 
     /// Puts a message in the queue of its thread's owner.
-    async fn deliver(&self, slot: Slot<Routed>, thread_id: String, message: Message) {
+    async fn deliver(self: &Arc<Self>, slot: Slot<Routed>, thread_id: String, message: Message) {
         let routed = Routed { thread_id, message };
-        if !slot.deliver(routed, self.link.limits.stall, NAME).await {
+        if !slot.deliver(routed, &self.link).await {
             // An owner that is gone gave the thread up (`ThreadEvents::drop`), asks included;
             // unless this ask came in between.
             self.forget_thread(|s| s.same(&slot));
         }
     }
 
-    /// Takes a thread from its owner and refuses what still waits for them.
-    fn forget_thread(&self, owned: impl Fn(&Slot<Routed>) -> bool) {
+    /// Takes a thread from its owner: refuses what still waits for them, stops what still works for
+    /// them, and lets Codex unload the thread after that.
+    fn forget_thread(self: &Arc<Self>, owned: impl Fn(&Slot<Routed>) -> bool) {
         let mut state = self.state();
         let Some(thread_id) = (state.threads.iter())
             .find(|(_, slot)| owned(slot))
@@ -561,9 +907,14 @@ impl Shared {
             return;
         };
         state.threads.remove(&thread_id);
+        state.left.insert(thread_id.clone());
+        state.settings.remove(&thread_id);
         let gone = state.take_asks(|ask| ask.root == thread_id);
+        let turns = state.stop_all(&thread_id);
         drop(state);
         self.refuse_unowned(gone);
+        self.stop_turns(turns);
+        self.leave(&thread_id);
     }
 
     fn refuse_unowned(&self, asks: Vec<RequestId>) {
@@ -593,63 +944,109 @@ impl Shared {
     }
 }
 
+/// Takes a field out of a reply of any shape (`null`: it has none).
+fn take(reply: &mut Value, field: &str) -> Value {
+    reply.get_mut(field).map(Value::take).unwrap_or_default()
+}
+
+fn warn(what: &str, error: &Error) {
+    eprintln!("clerse-daemon: warn: codex: {what}: {}", error.text(NAME));
+}
+
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
+    use super::super::session::Session;
+    use super::super::translate::Event;
     use super::*;
+    use crate::drivers::rpc::inbox::Patience;
+    use crate::drivers::rpc::link;
     use crate::drivers::rpc::message::NOT_SERVED;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
+    use tokio::io::AsyncWriteExt;
     use tokio::sync::mpsc;
     use tokio::time::timeout;
 
+    /// What Codex waits for, and the end of a turn, count also when their line is too long.
+    #[tokio::test]
+    async fn a_huge_line_is_not_lost_when_it_matters() {
+        let mut codex = play(Limits::default(), 8);
+        let mut events = codex.opens("t").await;
+        codex.tells("turn/started", "t", turn("x", "")).await;
+        let long = "x".repeat(500);
+        let ask =
+            format!(r#"{{"method":"item/x/requestApproval","id":3,"params":{{"a":"{long}"}}}}"#);
+        let text =
+            format!(r#"{{"method":"item/completed","params":{{"threadId":"t","a":"{long}"}}}}"#);
+        let end = format!(
+            r#"{{"method":"turn/completed","params":{{"threadId":"t","turn":{{"id":"x","items":["{long}"]}}}}}}"#
+        );
+        let lines = [ask, text, end].join("\n");
+        // In small parts, as a pipe brings it.
+        let (mut stdin, stdout) = tokio::io::duplex(64);
+        let read = link::read_lines(stdout, 200, codex.connection.shared.clone());
+        let write = async move { stdin.write_all(lines.as_bytes()).await.unwrap() };
+        tokio::join!(read, write);
+        assert_eq!(codex.refusals(), [json!(3)]);
+        let started = timeout(SOON, events.next()).await.unwrap().unwrap();
+        assert!(matches!(
+            started.message,
+            Message::Event(ThreadEvent::TurnStarted { .. })
+        ));
+        let ended = timeout(SOON, events.next()).await.unwrap().unwrap();
+        let empty = ThreadEvent::TurnCompleted(Turn::default());
+        assert_eq!(ended.message, Message::Event(empty));
+        assert!(codex.connection.shared.state().turns.is_empty());
+    }
+
     /// A connection whose Codex is played by the test.
-    struct Played {
-        connection: Connection,
+    pub(in super::super) struct Played {
+        pub connection: Arc<Connection>,
         lines: mpsc::Receiver<String>,
         refused: mpsc::UnboundedReceiver<String>,
     }
 
-    const SOON: Duration = Duration::from_secs(10);
+    pub(in super::super) const SOON: Duration = Duration::from_secs(10);
 
-    fn play(limits: Limits, places: usize) -> Played {
+    pub(in super::super) fn play(limits: Limits, places: usize) -> Played {
         let (link, written) = Link::new(NAME, false, limits, places);
         let connection = Connection {
             shared: Arc::new(Shared::new(link)),
             process: Running::nothing(),
         };
         Played {
-            connection,
+            connection: Arc::new(connection),
             lines: written.lines,
             refused: written.refusals,
         }
     }
 
     impl Played {
-        async fn says(&self, message: Value) {
+        pub async fn says(&self, message: Value) {
             let line = message.to_string();
             self.connection.shared.receive(line.as_bytes()).await;
         }
 
         /// A notification or request of `thread`.
-        async fn tells(&self, method: &str, thread: &str, mut params: Value) {
+        pub async fn tells(&self, method: &str, thread: &str, mut params: Value) {
             params["threadId"] = json!(thread);
             self.says(json!({ "method": method, "params": params }))
                 .await;
         }
 
-        async fn asks(&self, id: i64, thread: &str) {
+        pub async fn asks(&self, id: i64, thread: &str) {
             let params = json!({ "threadId": thread, "itemId": "i", "command": "ls" });
             let method = "item/commandExecution/requestApproval";
             self.says(json!({ "id": id, "method": method, "params": params }))
                 .await;
         }
 
-        async fn sent(&mut self) -> Value {
+        pub async fn sent(&mut self) -> Value {
             let line = timeout(SOON, self.lines.recv()).await.expect("a line");
             serde_json::from_str(&line.unwrap()).unwrap()
         }
 
         /// Takes the next request, checks it and answers it.
-        async fn serves(&mut self, method: &str, reply: Value) -> Value {
+        pub async fn serves(&mut self, method: &str, reply: Value) -> Value {
             let sent = self.sent().await;
             assert_eq!(sent["method"], method, "{sent}");
             let mut reply = reply;
@@ -658,38 +1055,94 @@ mod tests {
             sent["params"].clone()
         }
 
-        async fn opens(&mut self, thread: &str) -> ThreadEvents {
+        pub async fn opens(&mut self, thread: &str) -> ThreadEvents {
+            let settings = settings(json!({ "type": "workspaceWrite" }));
+            self.opens_as(thread, Access::Auto, settings)
+                .await
+                .0
+                .unwrap()
+        }
+
+        /// Opens a new thread, and returns what was sent for it, but for the looks at the config
+        /// and the MCP servers. `settings`: what Codex reports after a change (`null`: nothing).
+        async fn opens_as(
+            &mut self,
+            thread: &str,
+            access: Access,
+            settings: Value,
+        ) -> (Result<ThreadEvents, Error>, Vec<Value>) {
             let options = ThreadOptions {
                 cwd: "/p".into(),
                 model: None,
                 effort: None,
-                access: super::super::wire::Access::Auto,
+                access,
                 config: Default::default(),
             };
-            let reply = json!({ "id": 1, "result": { "thread": { "id": thread } } });
-            // The first request of the connection, or a later one.
-            let shared = self.connection.shared.clone();
-            let lines = &mut self.lines;
-            let (opened, ()) = tokio::join!(
-                self.connection.open_thread(&Open::New, &options),
-                async move {
-                    let sent: Value = serde_json::from_str(&lines.recv().await.unwrap()).unwrap();
-                    let mut reply = reply;
-                    reply["id"] = sent["id"].clone();
-                    shared.receive(reply.to_string().as_bytes()).await;
+            let shared = &self.connection.shared;
+            let new = Open::New { ephemeral: false };
+            let open = self.connection.open_thread(&new, &options);
+            tokio::pin!(open);
+            let mut all = Vec::new();
+            loop {
+                let line = tokio::select! {
+                    biased;
+                    opened = &mut open => return (opened.map(|(_, events)| events), all),
+                    line = self.lines.recv() => line.unwrap(),
+                };
+                let sent: Value = serde_json::from_str(&line).unwrap();
+                let result = match sent["method"].as_str() {
+                    Some("thread/start") => json!({ "thread": { "id": thread } }),
+                    _ => json!({}),
+                };
+                let mut lines = vec![json!({ "id": sent["id"], "result": result })];
+                if sent["method"] == "thread/settings/update" && !settings.is_null() {
+                    let params = json!({ "threadId": thread, "threadSettings": settings });
+                    let method = "thread/settings/updated";
+                    lines.push(json!({ "method": method, "params": params }));
                 }
-            );
-            opened.unwrap().1
+                for line in lines {
+                    shared.receive(line.to_string().as_bytes()).await;
+                }
+                let looks = ["config/read", "mcpServerStatus/list"];
+                if !looks.iter().any(|m| sent["method"] == *m) {
+                    all.push(sent);
+                }
+            }
+        }
+
+        /// Nothing is sent for a while.
+        pub async fn is_quiet(&mut self) {
+            let line = timeout(Duration::from_millis(50), self.lines.recv()).await;
+            assert!(line.is_err(), "{line:?}");
         }
 
         /// The ids refused so far.
-        fn refusals(&mut self) -> Vec<Value> {
+        pub fn refusals(&mut self) -> Vec<Value> {
             std::iter::from_fn(|| self.refused.try_recv().ok())
                 .map(|l| serde_json::from_str::<Value>(&l).unwrap())
                 .inspect(|m| assert!(m["error"]["code"].is_number(), "{m}"))
                 .map(|mut m| m["id"].take())
                 .collect()
         }
+    }
+
+    pub(in super::super) fn done() -> Value {
+        json!({ "result": {} })
+    }
+
+    /// A thread's settings with the rights of `Access::Auto` and this sandbox.
+    fn settings(sandbox: Value) -> Value {
+        json!({
+            "cwd": "/p",
+            "environments": [{ "cwd": "/p", "runtimeWorkspaceRoots": ["/p"] }],
+            "approvalPolicy": "on-request",
+            "approvalsReviewer": "user",
+            "sandboxPolicy": sandbox,
+        })
+    }
+
+    fn activity(child: &str, kind: &str) -> Value {
+        json!({ "item": { "type": "subAgentActivity", "agentThreadId": child, "kind": kind } })
     }
 
     async fn ask_of(events: &mut ThreadEvents) -> AskNumber {
@@ -701,11 +1154,22 @@ mod tests {
         }
     }
 
+    /// Reads until a turn's end or a message about commands that run on.
+    async fn next_end(events: &mut ThreadEvents) -> Message {
+        loop {
+            let routed = timeout(SOON, events.next()).await.expect("a message");
+            match routed.unwrap().message {
+                Message::Event(event) if !matches!(event, ThreadEvent::TurnCompleted(_)) => {}
+                message => return message,
+            }
+        }
+    }
+
     fn command(id: &str, terminal: Option<&str>) -> Value {
         json!({ "item": { "type": "commandExecution", "id": id, "processId": terminal } })
     }
 
-    fn turn(id: &str, status: &str) -> Value {
+    pub(in super::super) fn turn(id: &str, status: &str) -> Value {
         json!({ "turn": { "id": id, "status": status } })
     }
 
@@ -721,6 +1185,8 @@ mod tests {
             .await;
         codex.tells("turn/started", "t", turn("y", "")).await;
         drop(events);
+        let stopped = codex.serves("turn/interrupt", done()).await;
+        assert_eq!(stopped, json!({ "threadId": "t", "turnId": "y" }));
         for (id, terminal) in [
             ("approved", None),
             ("named", Some("2")),
@@ -753,24 +1219,276 @@ mod tests {
         // The first is refused, which says nothing about the other.
         let refusal = json!({ "error": { "code": -32600, "message": "no such terminal" } });
         let first = codex.serves(terminate, refusal).await;
-        let done = json!({ "result": { "terminated": true } });
-        let second = codex.serves(terminate, done).await;
+        let ended_one = json!({ "result": { "terminated": true } });
+        let second = codex.serves(terminate, ended_one).await;
         let mut ended = [first, second].map(|p| p["processId"].as_str().unwrap().to_owned());
         ended.sort();
         assert_eq!(ended, ["2", "9"]);
+        // Now Codex may unload it.
+        codex.serves("thread/unsubscribe", done()).await;
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(codex.lines.try_recv().is_err(), "nothing else is ended");
     }
 
     #[tokio::test]
     async fn a_codex_that_cannot_end_one_command_ends_all() {
-        let mut codex = play(Limits::default(), 8);
-        stopped_turn(&mut codex).await;
-        let unknown = json!({ "error": { "code": NOT_SERVED, "message": "?" } });
         let list = "thread/backgroundTerminals/list";
-        codex.serves(list, unknown).await;
-        let clean = "thread/backgroundTerminals/clean";
-        codex.serves(clean, json!({ "result": {} })).await;
+        // As the real one words it: "Invalid request: unknown variant `...`, expected one of ...".
+        let variant = format!("Invalid request: unknown variant `{list}`, expected one of `x`");
+        for (code, message) in [(NOT_SERVED, "?"), (REFUSED, &variant)] {
+            let mut codex = play(Limits::default(), 8);
+            stopped_turn(&mut codex).await;
+            let unknown = json!({ "error": { "code": code, "message": message } });
+            codex.serves(list, unknown).await;
+            let clean = "thread/backgroundTerminals/clean";
+            codex.serves(clean, json!({ "result": {} })).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn the_chat_hears_of_commands_that_a_stop_did_not_end() {
+        let list = "thread/backgroundTerminals/list";
+        let terminate = "thread/backgroundTerminals/terminate";
+        let mut codex = play(Limits::default(), 8);
+        let mut events = codex.opens("t").await;
+        codex.tells("turn/started", "t", turn("x", "")).await;
+        for (id, terminal) in [
+            ("unlisted", None),
+            ("refused", Some("1")),
+            ("absent", Some("2")),
+            ("ended", Some("3")),
+            ("late", Some("4")),
+        ] {
+            let started = command(id, terminal);
+            codex.tells("item/started", "t", started).await;
+        }
+        let end = turn("x", "interrupted");
+        codex.tells("turn/completed", "t", end).await;
+        // A list of another shape.
+        codex.serves(list, json!({ "result": [] })).await;
+        let refusal = json!({ "error": { "code": REFUSED, "message": "no" } });
+        let done = |ended: bool| json!({ "result": { "terminated": ended } });
+        codex.serves(terminate, refusal.clone()).await;
+        codex.serves(terminate, done(false)).await;
+        codex.serves(terminate, done(true)).await;
+        // This one reports its own end before Codex refuses.
+        let over = command("late", Some("4"));
+        codex.tells("item/completed", "t", over).await;
+        codex.serves(terminate, refusal).await;
+        let ended = next_end(&mut events).await;
+        assert!(matches!(ended, Message::Event(_)), "{ended:?}");
+        let ids = ["unlisted", "refused", "absent"].map(str::to_owned);
+        let told = next_end(&mut events).await;
+        assert_eq!(told, Message::StillRunning(ids.to_vec()));
+        assert!(codex.connection.shared.state().stopping.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_reply_of_another_shape_is_an_empty_list() {
+        let mut codex = play(Limits::default(), 8);
+        let shared = codex.connection.shared.clone();
+        for reply in [json!([]), json!("x"), Value::Null] {
+            let result = json!({ "result": reply });
+            let (listed, _) = tokio::join!(
+                shared.list("model/list", json!({})),
+                codex.serves("model/list", result)
+            );
+            assert_eq!(listed, Ok(vec![]));
+        }
+    }
+
+    /// The commands that a stop of `x` ends, after `messages`.
+    async fn ended_by_a_stop(messages: &[(&str, Value)], end: Value) -> Vec<String> {
+        let mut codex = play(Limits::default(), 8);
+        let _events = codex.opens("t").await;
+        for (method, params) in messages {
+            codex.tells(method, "t", params.clone()).await;
+        }
+        let interrupt = codex.connection.shared.clone();
+        if let Some(turn) = interrupt.state().turns.get_mut("t") {
+            turn.stopped = true;
+        }
+        codex.tells("turn/completed", "t", end).await;
+        let mut ended = Vec::new();
+        while let Ok(line) = timeout(Duration::from_millis(100), codex.lines.recv()).await {
+            let sent: Value = serde_json::from_str(&line.unwrap()).unwrap();
+            ended.push(sent["params"]["processId"].as_str().unwrap().to_owned());
+            let reply = json!({ "id": sent["id"], "result": { "terminated": true } });
+            codex.says(reply).await;
+        }
+        ended
+    }
+
+    #[tokio::test]
+    async fn a_stop_finds_the_commands_of_its_turn_however_it_was_announced() {
+        let start = |id: Value| ("turn/started", json!({ "turn": { "id": id } }));
+        let run = || ("item/started", command("c", Some("1")));
+        let stopped = || turn("x", "interrupted");
+        let ended = ["1"];
+        // Before its turn's start; with the start told twice; with an id we cannot read.
+        let early = [run(), start(json!("x"))];
+        assert_eq!(ended_by_a_stop(&early, stopped()).await, ended);
+        let twice = [start(json!("x")), run(), start(json!("x"))];
+        assert_eq!(ended_by_a_stop(&twice, stopped()).await, ended);
+        let unread = [start(json!("x")), run(), start(json!(1))];
+        assert_eq!(ended_by_a_stop(&unread, stopped()).await, ended);
+        // An end we cannot read, after we asked for the stop.
+        let plain = [start(json!("x")), run()];
+        assert_eq!(ended_by_a_stop(&plain, json!({})).await, ended);
+        // One of an earlier turn, whose end was lost, is not this turn's.
+        let older = [start(json!("w")), run(), start(json!("x"))];
+        assert!(ended_by_a_stop(&older, stopped()).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_end_with_an_id_we_cannot_read_ends_the_running_turn() {
+        let mut codex = play(Limits::default(), 8);
+        let _events = codex.opens("t").await;
+        codex.tells("turn/started", "t", turn("x", "")).await;
+        codex.asks(1, "t").await;
+        let older = turn("w", "completed");
+        codex.tells("turn/completed", "t", older).await;
+        assert!(codex.refusals().is_empty(), "another turn's end");
+        let unreadable = json!({ "turn": { "id": {}, "status": "completed" } });
+        codex.tells("turn/completed", "t", unreadable).await;
+        assert_eq!(codex.refusals(), [json!(1)]);
+        assert!(codex.connection.shared.state().turns.is_empty());
+        // So does the start of the next turn, if the end was lost.
+        codex.tells("turn/started", "t", turn("y", "")).await;
+        codex.asks(2, "t").await;
+        codex.tells("turn/started", "t", turn("z", "")).await;
+        assert_eq!(codex.refusals(), [json!(2)]);
+    }
+
+    /// "Always allow", or anything else that answers without looking, must not get past this.
+    #[tokio::test]
+    async fn an_edit_that_was_not_shown_cannot_be_allowed() {
+        let edit = |diff: Value| {
+            let change = json!({ "path": "/x", "kind": { "type": "update" }, "diff": diff });
+            json!({ "item": { "type": "fileChange", "id": "e", "changes": [change] } })
+        };
+        let good = json!("@@ -1 +1 @@\n-a\n+b\n");
+        let other = json!("@@ -1 +1 @@\n-a\n+c\n");
+        let updated = json!({ "itemId": "e", "changes": edit(other)["item"]["changes"] });
+        for (diff, later, allowed) in [
+            (Some(good.clone()), None, true),
+            (None, None, false),
+            (Some(json!({})), None, false),
+            // It changed after the user had seen it.
+            (Some(good), Some(updated), false),
+        ] {
+            let mut codex = play(Limits::default(), 8);
+            let mut chat = Session::new(codex.opens("t").await);
+            if let Some(diff) = &diff {
+                codex.tells("item/started", "t", edit(diff.clone())).await;
+            }
+            let method = "item/fileChange/requestApproval";
+            let params = json!({ "threadId": "t", "itemId": "e" });
+            codex
+                .says(json!({ "id": 5, "method": method, "params": params }))
+                .await;
+            let ask = loop {
+                let event = timeout(SOON, chat.next()).await.expect("an event");
+                if let Event::Ask(ask) = event.unwrap() {
+                    break ask;
+                }
+            };
+            if let Some(later) = later {
+                assert!(ask.can_allow);
+                let method = "item/fileChange/patchUpdated";
+                codex.tells(method, "t", later).await;
+                let warning = json!({ "message": "m" });
+                codex.tells("warning", "t", warning).await;
+                timeout(SOON, chat.next()).await.unwrap().unwrap();
+            }
+            let ask = ask.id;
+            let connection = &codex.connection;
+            let answered = chat.answer(connection, ask, Answer::Allow).await;
+            if allowed {
+                assert_eq!(answered, Ok(()));
+                assert_eq!(codex.sent().await["result"]["decision"], "accept");
+                continue;
+            }
+            assert_eq!(answered, Err(Error::WrongAnswer), "{diff:?}");
+            assert!(codex.lines.try_recv().is_err(), "nothing was sent");
+            let connection = &codex.connection;
+            let denied = chat.answer(connection, ask, Answer::Deny).await;
+            assert_eq!(denied, Ok(()));
+            assert_eq!(codex.sent().await["result"]["decision"], "decline");
+        }
+    }
+
+    #[test]
+    fn stuck_chats_together_leave_time_for_a_stop() {
+        let limits = Limits::default();
+        let begin = Instant::now();
+        let mut patience = Patience::new(limits.stall);
+        // One chat after the other is stuck; between them the reader works for a moment.
+        let (mut now, mut held) = (begin, Duration::ZERO);
+        while now - begin < limits.stop {
+            let wait = patience.left(limits.stall, now).min(limits.stall);
+            now += wait;
+            held += wait;
+            patience.spend(wait, now);
+            now += Duration::from_millis(10);
+        }
+        assert!(held < limits.stop * 7 / 10, "{held:?}");
+        // After a quiet time all of it is back, and not more.
+        now += Duration::from_secs(3600);
+        assert_eq!(patience.left(limits.stall, now), limits.stall * 2);
+    }
+
+    #[tokio::test]
+    async fn many_stuck_chats_hold_the_reader_for_a_short_time_in_all() {
+        let limits = Limits {
+            stall: Duration::from_millis(200),
+            queue: 1,
+            ..Limits::default()
+        };
+        let mut codex = play(limits, 8);
+        let mut chats = Vec::new();
+        for n in 0..20 {
+            chats.push(codex.opens(&n.to_string()).await);
+        }
+        let since = Instant::now();
+        for _ in 0..2 {
+            for n in 0..20 {
+                let text = json!({ "message": "m" });
+                codex.tells("warning", &n.to_string(), text).await;
+            }
+        }
+        // One by one it would be 4 s.
+        assert!(since.elapsed() < Duration::from_secs(2));
+        for mut chat in chats {
+            assert!(chat.next().await.is_ok());
+            assert_eq!(chat.next().await, Err(ThreadEnd::TooSlow));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_chat_that_catches_up_gets_its_time_back() {
+        let limits = Limits {
+            stall: Duration::from_secs(1),
+            queue: 2,
+            ..Limits::default()
+        };
+        let mut codex = play(limits, 8);
+        let mut chat = codex.opens("t").await;
+        let text = json!({ "message": "m" });
+        // Three times 0.4 s: more than the limit in all, but it catches up each time.
+        for _ in 0..3 {
+            for _ in 0..2 {
+                codex.tells("warning", "t", text.clone()).await;
+            }
+            let ((), first) = tokio::join!(codex.tells("warning", "t", text.clone()), async {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                chat.next().await
+            });
+            assert!(first.is_ok(), "{first:?}");
+            for _ in 0..2 {
+                assert!(chat.next().await.is_ok());
+            }
+        }
     }
 
     #[tokio::test]
@@ -805,7 +1523,6 @@ mod tests {
     #[tokio::test]
     async fn a_reopened_chat_gets_the_asks_of_its_old_subagents() {
         let mut codex = play(Limits::default(), 8);
-        let activity = |child: &str, kind: &str| json!({ "item": { "type": "subAgentActivity", "agentThreadId": child, "kind": kind } });
         let events = codex.opens("t").await;
         let started = activity("c1", "started");
         codex.tells("item/started", "t", started).await;
@@ -822,6 +1539,170 @@ mod tests {
         codex.asks(3, "c2").await;
         ask_of(&mut events).await;
         assert!(codex.refusals().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_closed_chats_turn_is_interrupted() {
+        let mut codex = play(Limits::default(), 8);
+        let events = codex.opens("t").await;
+        codex.tells("turn/started", "t", turn("x", "")).await;
+        let started = activity("c", "started");
+        codex.tells("item/started", "t", started).await;
+        codex.tells("turn/started", "c", turn("y", "")).await;
+        codex.is_quiet().await;
+        drop(events);
+        let mut stopped = Vec::new();
+        for _ in 0..2 {
+            let sent = codex.serves("turn/interrupt", done()).await;
+            stopped.push((sent["threadId"].clone(), sent["turnId"].clone()));
+        }
+        stopped.sort_by_key(|(thread, _)| thread.to_string());
+        let expected = [("c", "y"), ("t", "x")].map(|(t, u)| (json!(t), json!(u)));
+        assert_eq!(stopped, expected);
+        // Its messages must still come until all of it is over: they end its commands.
+        let run = command("i", Some("1"));
+        codex.tells("item/started", "c", run).await;
+        let end = turn("x", "interrupted");
+        codex.tells("turn/completed", "t", end).await;
+        codex.is_quiet().await;
+        let end = turn("y", "interrupted");
+        codex.tells("turn/completed", "c", end).await;
+        let terminate = "thread/backgroundTerminals/terminate";
+        let ended = json!({ "result": { "terminated": true } });
+        codex.serves(terminate, ended).await;
+        let left = codex.serves("thread/unsubscribe", done()).await;
+        assert_eq!(left["threadId"], "t");
+        codex.is_quiet().await;
+    }
+
+    #[tokio::test]
+    async fn a_chat_that_reads_too_slowly_leaves_no_turn_behind() {
+        let limits = Limits {
+            stall: Duration::from_millis(20),
+            queue: 1,
+            ..Limits::default()
+        };
+        let mut codex = play(limits, 8);
+        let _events = codex.opens("t").await;
+        codex.tells("turn/started", "t", turn("x", "")).await;
+        let text = json!({ "message": "m" });
+        codex.tells("warning", "t", text).await;
+        let stopped = codex.serves("turn/interrupt", done()).await;
+        assert_eq!(stopped["turnId"], "x");
+    }
+
+    #[tokio::test]
+    async fn a_turn_that_starts_after_its_chat_closed_is_interrupted() {
+        let limits = Limits {
+            request: Duration::from_millis(50),
+            ..Limits::default()
+        };
+        let mut codex = play(limits, 8);
+        let events = codex.opens("t").await;
+        let message = TurnStart {
+            thread_id: "t".into(),
+            input: Vec::new(),
+            model: None,
+            effort: None,
+            access: None,
+        };
+        // Codex does not answer in time, but it can still do it.
+        let started = codex.connection.start_turn(&message).await;
+        assert!(
+            matches!(started, Err(Error::TimedOut { .. })),
+            "{started:?}"
+        );
+        assert_eq!(codex.sent().await["method"], "turn/start");
+        drop(events);
+        codex.is_quiet().await;
+        codex.tells("turn/started", "t", turn("x", "")).await;
+        let stopped = codex.serves("turn/interrupt", done()).await;
+        assert_eq!(stopped, json!({ "threadId": "t", "turnId": "x" }));
+        let end = turn("x", "interrupted");
+        codex.tells("turn/completed", "t", end).await;
+        codex.serves("thread/unsubscribe", done()).await;
+    }
+
+    #[tokio::test]
+    async fn children_stop_with_their_parent() {
+        for end in ["completed", "interrupted", "failed"] {
+            let mut codex = play(Limits::default(), 8);
+            let _events = codex.opens("t").await;
+            let _other = codex.opens("o").await;
+            for thread in ["t", "o"] {
+                codex.tells("turn/started", thread, turn("x", "")).await;
+            }
+            for child in ["over", "works", "late"] {
+                let started = activity(child, "started");
+                codex.tells("item/started", "t", started).await;
+            }
+            for child in ["over", "works"] {
+                codex.tells("turn/started", child, turn("y", "")).await;
+            }
+            let over = turn("y", "completed");
+            codex.tells("turn/completed", "over", over).await;
+            codex.is_quiet().await;
+            codex.tells("turn/completed", "t", turn("x", end)).await;
+            let stopped = codex.serves("turn/interrupt", done()).await;
+            assert_eq!(stopped, json!({ "threadId": "works", "turnId": "y" }));
+            // Asked for before the parent's end, and started after it.
+            codex.tells("turn/started", "late", turn("z", "")).await;
+            let stopped = codex.serves("turn/interrupt", done()).await;
+            assert_eq!(stopped, json!({ "threadId": "late", "turnId": "z" }));
+            // Nothing else is stopped, and the thread stays loaded for the next message.
+            codex.is_quiet().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_thread_gets_its_access_after_it_is_open() {
+        let write = json!({ "type": "workspaceWrite", "networkAccess": false });
+        for (access, sandbox) in [
+            (Access::Auto, write.clone()),
+            (Access::Bypass, json!({ "type": "dangerFullAccess" })),
+        ] {
+            let mut codex = play(Limits::default(), 8);
+            let mut settings = settings(sandbox.clone());
+            if access == Access::Bypass {
+                settings["approvalPolicy"] = json!("never");
+            }
+            let (opened, sent) = codex.opens_as("t", access, settings).await;
+            assert!(opened.is_ok());
+            let methods = [&sent[0]["method"], &sent[1]["method"]];
+            assert_eq!(methods, ["thread/start", "thread/settings/update"]);
+            assert_eq!(sent.len(), 2);
+            assert_eq!(sent[0]["params"]["sandbox"], "read-only");
+            assert_eq!(sent[1]["params"]["threadId"], "t");
+            let asked = &sent[1]["params"]["sandboxPolicy"];
+            assert_eq!(asked["type"], sandbox["type"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_thread_with_other_rights_is_given_up_before_anything_is_sent() {
+        let limits = Limits {
+            request: Duration::from_millis(100),
+            ..Limits::default()
+        };
+        let still_closed = settings(json!({ "type": "readOnly" }));
+        let open = settings(json!({ "type": "workspaceWrite", "networkAccess": true }));
+        for (settings, says) in [
+            (still_closed, "sandbox"),
+            (open, "network"),
+            (json!({}), "sandbox"),
+            // Codex says yes, and never which rights the thread has.
+            (Value::Null, "in time"),
+        ] {
+            let mut codex = play(limits.clone(), 8);
+            let (opened, sent) = codex.opens_as("t", Access::Auto, settings).await;
+            let error = opened.err().expect("it is given up").to_string();
+            assert!(error.contains(says), "{error}");
+            assert_eq!(sent.len(), 2);
+            codex.serves("thread/unsubscribe", done()).await;
+            codex.is_quiet().await;
+            let state = codex.connection.shared.state();
+            assert!(state.threads.is_empty() && state.settings.is_empty());
+        }
     }
 
     #[tokio::test]
@@ -890,5 +1771,31 @@ mod tests {
         }
         let end = timeout(SOON, reader).await.expect("it is dropped").unwrap();
         assert_eq!(end, ThreadEnd::TooSlow);
+    }
+
+    #[tokio::test]
+    async fn a_codex_that_cannot_say_which_folders_it_trusts_is_logged() {
+        let mut codex = play(Limits::default(), 8);
+        codex.opens("t").await;
+        assert!(!codex.connection.shared.unchecked.is_completed());
+        while codex.sent().await["method"] != "thread/unsubscribe" {}
+
+        let connection = codex.connection.clone();
+        let opening = tokio::spawn(async move {
+            let options = ThreadOptions {
+                cwd: "/p".into(),
+                model: None,
+                effort: None,
+                access: Access::Auto,
+                config: Default::default(),
+            };
+            let new = Open::New { ephemeral: false };
+            connection.open_thread(&new, &options).await.map(drop)
+        });
+        let unknown = json!({ "error": { "code": -32601, "message": "?" } });
+        codex.serves("config/read", unknown).await;
+        assert_eq!(codex.sent().await["method"], "thread/start", "it goes on");
+        assert!(codex.connection.shared.unchecked.is_completed());
+        opening.abort();
     }
 }

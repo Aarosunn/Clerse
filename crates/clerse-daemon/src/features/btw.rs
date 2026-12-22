@@ -1,30 +1,33 @@
-//! Side questions ("btw", ADR 0007): a second, short-lived `claude -p` that forks the chat's last
-//! finished session, is never given an approval (tools the CLI runs without asking still run, ADR 0007), and whose question and answer live in the
-//! `asides` table, not in the DAG. It never takes a turn slot (`App::claim_turn`), so it runs while a turn runs.
+//! Side questions ("btw", ADR 0007): a second, short-lived session of the chat's CLI that forks the
+//! chat's last finished one, is never given an approval (tools the CLI runs without asking still run,
+//! ADR 0007; with Codex those can only read), and whose question and answer live in the `asides`
+//! table, not in the DAG. It never takes a turn slot (`App::claim_turn`), so it runs while a turn runs.
 
 use crate::App;
-use crate::control::permissions;
 use crate::data::store::now_ms;
-use crate::drivers::claude::{
-    AbortOnDrop, CliEvent, KillGroup, STDERR_TAIL_BYTES, TASK_LIST_ENV, aside_command, bad_request,
-    check_model, check_prompt, classify, claude_bin, internal, not_found, parse_line,
-    per_turn_cost, replay_text, setting_str, spawn_error, task_list_id,
-};
+use crate::drivers::event::{DriverEvent, End, ToolEnd, ToolStart, TurnEnd};
+use crate::drivers::{AnySession, Gone, Origin, Prompt, Purpose, Setup};
+use crate::errors::{bad_request, internal, not_found};
+use crate::execution::history::Replay;
+use crate::execution::start::{check_model, check_prompt, task_list_id};
+use crate::execution::turn::per_turn_cost;
+use crate::features::{accounts, mode, usage};
 use clerse_protocol::{
-    Aside, AsideId, Effort, EndReason, ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus,
-    Role, RpcError, ToolCall, TurnOptions,
+    AccountId, Aside, AsideId, Driver, EndReason, ErrorCode, Event, FIRST_ACCOUNT, Node,
+    NodeContent, NodeId, NodeStatus, Role, RpcError, ToolCall, TurnOptions, TurnUsage,
 };
-use serde_json::json;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::Notify;
+use tokio::time::Instant;
 
 /// At most this many side questions run at once.
 const MAX_RUNNING: usize = 2;
 /// A btw that has not answered by then is killed and ends `error`.
 const TIMEOUT: Duration = Duration::from_secs(120);
+/// What the CLI is told when it asks for anything.
+const NO_TOOLS: &str = "side questions cannot use tools that need permission";
 
 const FRAMING: &str = "[Side question from the user while the main chat continues. \
 Answer briefly. Do not continue or change the main task.]";
@@ -37,7 +40,7 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
         .get_node(node_id)
         .map_err(internal)?
         .ok_or_else(|| not_found(format!("no node {node_id}")))?;
-    crate::drivers::claude::not_hidden(app, node_id)?;
+    crate::execution::start::not_hidden(app, node_id)?;
     let project = app
         .store
         .get_project(node.project_id)
@@ -51,11 +54,14 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
     let epoch = chain.last().expect("pushed").content.session_epoch;
     let epoch_chain = crate::features::clear::epoch_suffix(&chain, epoch);
     let fork = resolve_fork(app, &epoch_chain)?;
+    let cli = accounts::cli(app, fork.account)?;
     let mut ask_prompt = format!("{FRAMING}\n\n{prompt}");
-    if crate::features::plan::has_plan(app, node_id) {
+    // The hint names Claude's tool for it.
+    if cli.driver == Driver::Claude && crate::features::plan::has_plan(app, node_id) {
         ask_prompt.push_str(crate::features::plan::BTW_HINT);
     }
-    let (text, fallback) = compose_prompt(&epoch_chain, fork.fork_idx, &ask_prompt);
+    let history = Replay::load(app, Path::new(&project.path), &epoch_chain, fork.account)?;
+    let (text, fallback) = compose_prompt(&history, fork.fork_idx, &ask_prompt);
 
     // The parent chat's task list: a btw's TaskUpdate changes the real plan (ADR 0010). Before
     // the row and the slot: an error here must not leave a `streaming` btw holding a slot.
@@ -88,33 +94,24 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
         },
     );
 
-    let bin = claude_bin(app);
-    let cmd_for = |resume: Option<&str>, at: Option<&str>| {
-        let mut cmd = aside_command(
-            &bin,
-            Path::new(&project.path),
-            fork.model.as_deref(),
-            fork.effort,
-            resume,
-            at,
-        );
-        cmd.env(TASK_LIST_ENV, &task_list);
-        cmd
+    let setup = Setup {
+        cli,
+        cwd: project.path.into(),
+        model: fork.model,
+        effort: fork.effort,
+        purpose: Purpose::Aside,
+        chat_key: task_list,
     };
-    let cmd = cmd_for(fork.resume.as_deref(), fork.resume_at.as_deref());
-    // A forked session the CLI no longer has: run once more without it, history as text.
-    let retry = fork
-        .resume
-        .is_some()
-        .then(|| (cmd_for(None, None), fallback));
     let run = Run {
         app: app.clone(),
         aside: aside.clone(),
+        setup,
         cost_base: fork.cost_base,
         cancel,
-        retry,
+        // A forked session the CLI no longer has: run once more without it, history as text.
+        retry: fork.resume.is_some().then_some(fallback),
     };
-    app.spawn(run.run(cmd, bin, text));
+    app.spawn(run.run(Origin::from(fork.resume, fork.resume_at), text));
     Ok(aside)
 }
 
@@ -207,18 +204,26 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
     let fork = fork_point(&chain).ok_or_else(|| {
         bad_request("the btw was asked before the chat's first reply: nothing to branch from")
     })?;
-    crate::drivers::claude::not_hidden(app, chain[fork].id)?; // nodes under a deleted branch stay hidden
+    crate::execution::start::not_hidden(app, chain[fork].id)?; // nodes under a deleted branch stay hidden
     let fork_epoch = chain[fork].content.session_epoch;
     let options = fork
         .checked_sub(1)
         .map(|i| &chain[i].content)
         .map(|u| TurnOptions {
+            account_id: None, // the reply's
             model: u.model.clone(),
-            effort: u.effort,
-            // ADR 0013: a btw-branch always starts in Ask, never inheriting the parent's mode.
-            permission_mode: None,
+            effort: u.effort.clone(),
         })
         .unwrap_or_default();
+    // The mode of the window it was asked in: a branch without a reply of its own yet forks one of
+    // the chat it left. That window is gone for good: the default.
+    let asked_in = (a.node_id.map(|n| app.store.get_node(n)).transpose())
+        .map_err(internal)?
+        .flatten();
+    let kept = match asked_in {
+        Some(n) => mode::of_window(&app.store, n.id)?,
+        None => Default::default(),
+    };
     let session = match a.status {
         NodeStatus::Done => app.store.aside_session(id).map_err(internal)?,
         _ => None,
@@ -236,8 +241,9 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                         text: a.question.clone(),
                         model: options.model,
                         effort: options.effort,
-                        permission_mode: None,
                         session_epoch: fork_epoch,
+                        branch_head: true,
+                        branch_of: crate::features::chat::next_message(app, chain[fork].id)?,
                         title: crate::features::chat::auto_branch_title(&a.question),
                         title_by: crate::features::chat::auto_branch_title(&a.question)
                             .map(|_| clerse_protocol::Author::Agent),
@@ -248,16 +254,16 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                     },
                 )
                 .map_err(internal)?;
-            crate::features::mode::mark_window_head(&app.store, user.id)?;
+            mode::mark_window_head(&app.store, user.id, kept)?;
             app.emit(a.project_id, Event::NodeCreated { node: user.clone() });
-            // The btw's answer, tools and session. Its cost was the btw's: not counted twice.
-            // No `session_cost_usd` either: the btw's process is killed right after its result,
-            // so a resume of its transcript starts from its own total, not the btw's (P2 real
-            // smoke: next turn's total 0.00085 < the btw's 0.00716). As a base it would hide
-            // the branch's first turn cost (`session_cost_base`, `per_turn_cost` clamps at 0).
+            mode::announce(app, &user, kept);
+            // The btw's answer, tools and session. Its cost was the btw's: this copy cost nothing.
+            // Its session starts its total again: the btw's process is killed right after its
+            // result, so a resume of its transcript counts from 0 (P2 real smoke: next turn's
+            // total 0.00085 < the btw's 0.00716).
             let content = NodeContent {
-                cost_usd: None,
-                session_cost_usd: None,
+                cost_usd: Some(0.0),
+                session_cost_usd: Some(0.0),
                 session_epoch: fork_epoch,
                 ..a.content.clone()
             };
@@ -283,11 +289,12 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
         None => {
             // A plain turn under normal approval: the btw's denials are not in its context.
             app.store.set_aside_deny_note(id, false).map_err(internal)?;
-            let user = crate::drivers::claude::start_branch_turn(
+            let user = crate::execution::start::start_branch_turn(
                 app,
                 chain[fork].id,
                 a.question.clone(),
                 options,
+                kept,
             )?
             .user_node;
             app.store.set_aside_branch(id, user.id).map_err(internal)?;
@@ -313,26 +320,21 @@ pub(crate) fn fork_point(chain: &[Node]) -> Option<usize> {
 /// (shared by `aside.ask` and `chat.describe`).
 pub(crate) struct ForkContext {
     pub fork_idx: Option<usize>,
+    /// The account of the forked session, else of the newest message.
+    pub account: AccountId,
     pub resume: Option<String>,
     pub resume_node: Option<NodeId>,
     pub resume_at: Option<String>,
     pub model: Option<String>,
-    pub effort: Option<Effort>,
-    pub cost_base: f64,
+    pub effort: Option<String>,
+    pub cost_base: Option<f64>,
 }
 
 pub(crate) fn resolve_fork(app: &Arc<App>, chain: &[Node]) -> Result<ForkContext, RpcError> {
     let fork_idx = fork_point(chain);
-    let (resume, resume_node, mut cost_base) = match fork_idx {
-        Some(i) => {
-            let base = &chain[i].content;
-            (
-                chain[i].claude_session_id.clone(),
-                Some(chain[i].id),
-                base.session_cost_usd.or(base.cost_usd).unwrap_or(0.0),
-            )
-        }
-        None => (None, None, 0.0),
+    let (resume, resume_node) = match fork_idx {
+        Some(i) => (chain[i].claude_session_id.clone(), Some(chain[i].id)),
+        None => (None, None),
     };
     // The model and effort of the turn whose session is forked (the user node above that reply),
     // then the setting: another model than the session's would miss its prompt cache. With
@@ -349,25 +351,30 @@ pub(crate) fn resolve_fork(app: &Arc<App>, chain: &[Node]) -> Result<ForkContext
             .filter(|n| n.role == Role::User)
             .collect(),
     };
-    let model = asked
-        .iter()
-        .find_map(|n| n.content.model.clone())
-        .or_else(|| setting_str(app, "model"));
+    let account = (fork_idx.map(|i| &chain[i]))
+        .or(chain.last())
+        .map_or(FIRST_ACCOUNT, |n| n.account_id);
+    let model = match asked.iter().find_map(|n| n.content.model.clone()) {
+        Some(m) => Some(m),
+        None => accounts::default_model(app, account)?,
+    };
     if let Some(m) = &model {
         check_model(m)?;
     }
-    let effort = asked.iter().find_map(|n| n.content.effort);
+    let effort = asked.iter().find_map(|n| n.content.effort.clone());
     // A session a live process kept appending to holds later turns too: cut the fork at the node
     // it resumes (ADR 0009), and subtract the whole session's total (the fork inherits it).
     let resume_at = match resume_node {
         Some(n) => app.store.resume_point(n).map_err(internal)?,
         None => None,
     };
-    if let Some(sid) = &resume {
-        cost_base = cost_base.max(app.store.session_cost_base(sid).unwrap_or(0.0));
-    }
+    let cost_base = match &resume {
+        Some(sid) => app.store.session_cost_base(sid).map_err(internal)?,
+        None => Some(0.0),
+    };
     Ok(ForkContext {
         fork_idx,
+        account,
         resume,
         resume_node,
         resume_at,
@@ -377,44 +384,17 @@ pub(crate) fn resolve_fork(app: &Arc<App>, chain: &[Node]) -> Result<ForkContext
     })
 }
 
-/// Build `(stdin_text, fallback_replay_text)` for an aside process over `chain`: resumes at
-/// `fork_idx` with any later nodes appended as plain text, or replays the chain as text when
-/// there is nothing to resume (or when `--resume` misses). Never changes what main turns send.
+/// Build `(stdin_text, fallback_replay_text)` for an aside process: resumes at `fork_idx` with any
+/// later messages as text, or gets the whole chain as text when there is nothing to resume (or when
+/// `--resume` misses). Never changes what main turns send.
 pub(crate) fn compose_prompt(
-    chain: &[Node],
+    history: &Replay,
     fork_idx: Option<usize>,
     prompt: &str,
 ) -> (String, String) {
     match fork_idx {
-        Some(i) => {
-            let tail: String = chain[i + 1..]
-                .iter()
-                .filter(|n| !n.content.text.trim().is_empty())
-                .map(|n| {
-                    let who = if n.role == Role::User {
-                        "User"
-                    } else {
-                        "Assistant"
-                    };
-                    format!("{who}: {}\n\n", n.content.text)
-                })
-                .collect();
-            let fallback = replay_text(chain, prompt);
-            let text = if tail.is_empty() {
-                prompt.to_owned()
-            } else {
-                format!("[The main chat has continued since your last reply]\n\n{tail}{prompt}")
-            };
-            (text, fallback)
-        }
-        None => {
-            let text = if chain.iter().any(|n| !n.content.text.trim().is_empty()) {
-                replay_text(chain, prompt)
-            } else {
-                prompt.to_owned()
-            };
-            (text, String::new())
-        }
+        Some(i) => (history.since(i + 1, prompt), history.before(prompt)),
+        None => (history.before(prompt), String::new()),
     }
 }
 
@@ -426,61 +406,49 @@ pub(crate) struct OneShotResult {
     pub error: Option<String>,
 }
 
-/// Runs a one-shot aside process (with optional single retry without `--resume` on resume miss)
-/// without writing a visible `asides` row or emitting `aside_*` events.
+/// Asks once in a session that is not kept, and once more without `origin`'s session, with `retry`
+/// as the text, if that is gone. Writes no visible `asides` row and emits no `aside_*` event.
 pub(crate) async fn run_one_shot(
     app: &Arc<App>,
-    bin: &Path,
-    cmd: tokio::process::Command,
+    setup: &Setup,
+    origin: Origin,
     text: String,
-    mut retry: Option<(tokio::process::Command, String)>,
-    mut cost_base: f64,
+    mut retry: Option<String>,
+    cost_base: Option<f64>,
 ) -> OneShotResult {
     let mut sink = OneShotSink::default();
     let started = now_ms();
-    let mut outcome = run_aside_attempt(
-        AsideAttempt {
-            app,
-            cmd,
-            bin,
-            text,
-            cost_base,
-            cancel: None,
-            can_retry: retry.is_some(),
-        },
-        &mut sink,
-    )
-    .await;
+    let first = Attempt {
+        app,
+        setup,
+        origin,
+        text,
+        cost_base,
+        cancel: None,
+        can_retry: retry.is_some(),
+    };
+    let mut outcome = first.run(&mut sink).await;
     if matches!(outcome, AttemptOutcome::ResumeMiss)
-        && let Some((retry_cmd, retry_text)) = retry.take()
+        && let Some(text) = retry.take()
     {
         sink = OneShotSink::default();
-        cost_base = 0.0;
-        outcome = run_aside_attempt(
-            AsideAttempt {
-                app,
-                cmd: retry_cmd,
-                bin,
-                text: retry_text,
-                cost_base,
-                cancel: None,
-                can_retry: false,
-            },
-            &mut sink,
-        )
-        .await;
+        let again = Attempt {
+            app,
+            setup,
+            origin: Origin::New,
+            text,
+            cost_base: Some(0.0),
+            cancel: None,
+            can_retry: false,
+        };
+        outcome = again.run(&mut sink).await;
     }
     let data = match outcome {
         AttemptOutcome::Done(d) => d,
-        AttemptOutcome::ResumeMiss => AttemptData {
-            text: String::new(),
-            cost_usd: None,
-            session_cost_usd: None,
-            usage: None,
-            api_status: None,
-            end: EndReason::CliError,
-            error: Some("session not found".into()),
-        },
+        AttemptOutcome::ResumeMiss => AttemptData::failed(Gone {
+            reason: EndReason::CliError,
+            message: "session not found".into(),
+        }),
     };
     let content = NodeContent {
         model: sink.model,
@@ -501,17 +469,17 @@ pub(crate) async fn run_one_shot(
     }
 }
 
+/// Where the answer goes while it is written.
 trait AsideSink: Send {
-    fn on_init(&mut self, session_id: &str, model: Option<String>, tools: &[String]);
+    fn on_session(&mut self, _session_id: &str) {}
     fn on_model(&mut self, model: String);
-    fn on_delta(&mut self, text: String);
-    /// A text block ended (the CLI's `assistant` line for it).
-    fn on_block_end(&mut self);
-    fn on_tool_use(&mut self, id: String, name: String, input: serde_json::Value);
-    fn on_tool_result(&mut self, tool_use_id: &str, content: String, is_error: bool);
-    fn has_tools(&self) -> bool;
+    fn on_text(&mut self, _text: String) {}
+    /// A piece of text is whole.
+    fn on_block_end(&mut self) {}
+    fn on_tool_start(&mut self, _tool: ToolStart) {}
+    fn on_tool_end(&mut self, _tool: ToolEnd) {}
     /// How many tool calls the CLI denied in the finished run.
-    fn on_denials(&mut self, count: usize);
+    fn on_denials(&mut self, _count: usize) {}
 }
 
 #[derive(Default)]
@@ -520,30 +488,33 @@ struct OneShotSink {
 }
 
 impl AsideSink for OneShotSink {
-    fn on_init(&mut self, _session_id: &str, model: Option<String>, _tools: &[String]) {
-        self.model = model;
-    }
     fn on_model(&mut self, model: String) {
         self.model = Some(model);
     }
-    fn on_delta(&mut self, _text: String) {}
-    fn on_block_end(&mut self) {}
-    fn on_tool_use(&mut self, _id: String, _name: String, _input: serde_json::Value) {}
-    fn on_tool_result(&mut self, _tool_use_id: &str, _content: String, _is_error: bool) {}
-    fn has_tools(&self) -> bool {
-        false
-    }
-    fn on_denials(&mut self, _count: usize) {}
 }
 
 struct AttemptData {
     text: String,
     cost_usd: Option<f64>,
     session_cost_usd: Option<f64>,
-    usage: Option<clerse_protocol::TurnUsage>,
+    usage: Option<TurnUsage>,
     api_status: Option<u16>,
     end: EndReason,
     error: Option<String>,
+}
+
+impl AttemptData {
+    fn failed(why: Gone) -> Self {
+        AttemptData {
+            text: String::new(),
+            cost_usd: None,
+            session_cost_usd: None,
+            usage: None,
+            api_status: None,
+            end: why.reason,
+            error: Some(why.message),
+        }
+    }
 }
 
 enum AttemptOutcome {
@@ -559,246 +530,138 @@ async fn wait_cancel(cancel: Option<&Notify>) {
     }
 }
 
-struct AsideAttempt<'a> {
+/// One session that is asked one thing: `aside.ask` and `chat.describe`.
+struct Attempt<'a> {
     app: &'a Arc<App>,
-    cmd: tokio::process::Command,
-    bin: &'a Path,
+    setup: &'a Setup,
+    origin: Origin,
     text: String,
-    cost_base: f64,
+    cost_base: Option<f64>,
     cancel: Option<&'a Notify>,
+    /// Report a missing session as [`AttemptOutcome::ResumeMiss`], for another try.
     can_retry: bool,
 }
 
-/// Shared process runner for one-shot aside commands (`aside.ask` and `chat.describe`):
-/// spawns the CLI in its own process group, sends one user JSON line, streams stdout until
-/// `result`/timeout/cancel/EOF, denies every control request immediately, records rate limits,
-/// kills the process group, and returns either `ResumeMiss` (for a single text-replay retry)
-/// or the final `AttemptData`.
-async fn run_aside_attempt(
-    mut attempt: AsideAttempt<'_>,
-    sink: &mut impl AsideSink,
-) -> AttemptOutcome {
-    let app = attempt.app;
-    let bin = attempt.bin;
-    let text = attempt.text;
-    let cost_base = attempt.cost_base;
-    let cancel = attempt.cancel;
-    let can_retry = attempt.can_retry;
-    let mut child = match attempt.cmd.spawn() {
-        Ok(c) => c,
-        Err(e) => {
-            return AttemptOutcome::Done(AttemptData {
-                text: String::new(),
-                cost_usd: None,
-                session_cost_usd: None,
-                usage: None,
-                api_status: None,
-                end: EndReason::SpawnFailed,
-                error: Some(spawn_error(bin, &e)),
-            });
-        }
-    };
-    let group = KillGroup(child.id());
-    let stdin = child.stdin.take().expect("piped");
-    let stdout = child.stdout.take().expect("piped");
-    let mut stderr = child.stderr.take().expect("piped");
-    let tail = Arc::new(Mutex::new(Vec::<u8>::new()));
-    let tail_w = tail.clone();
-    let mut stderr_task = AbortOnDrop(tokio::spawn(async move {
-        let mut buf = [0u8; 1024];
-        while let Ok(n) = stderr.read(&mut buf).await {
-            if n == 0 {
-                break;
+impl Attempt<'_> {
+    /// Until its turn ends, it is cancelled, or [`TIMEOUT`] passes. Every ask is refused.
+    async fn run(self, sink: &mut impl AsideSink) -> AttemptOutcome {
+        let deadline = Instant::now() + TIMEOUT;
+        let given_up = async {
+            let (reason, message) = tokio::select! {
+                biased;
+                _ = wait_cancel(self.cancel) => (EndReason::Cancelled, "cancelled"),
+                _ = tokio::time::sleep_until(deadline) => (EndReason::CliError, "timed out"),
+            };
+            Gone {
+                reason,
+                message: message.into(),
             }
-            let mut t = tail_w.lock().unwrap_or_else(|e| e.into_inner());
-            t.extend_from_slice(&buf[..n]);
-            let excess = t.len().saturating_sub(STDERR_TAIL_BYTES);
-            t.drain(..excess);
-        }
-    }));
-    // Writes go through a task, so a process that does not read stdin cannot stall the loop
-    // below: cancel and the 120 s limit still fire (review-5 #6).
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
-    let _writer = AbortOnDrop(tokio::spawn(async move {
-        let mut stdin = stdin;
-        while let Some(line) = rx.recv().await {
-            if stdin.write_all(line.as_bytes()).await.is_err() {
-                break;
-            }
-        }
-    }));
-    let first = json!({"type": "user", "message": {"role": "user", "content": text}});
-    let _ = tx.send(format!("{first}\n"));
-
-    let deadline = tokio::time::Instant::now() + TIMEOUT;
-    let mut lines = BufReader::new(stdout).lines();
-    let mut streamed = String::new();
-    let mut result_text = String::new();
-    let mut result_cost_usd = None;
-    let mut result_session_cost_usd = None;
-    let mut result_usage = None;
-    let mut result_api_status = None;
-    // Why the loop ended: None = the process ended without a `result`.
-    let mut outcome: Option<(EndReason, Option<String>)> = None;
-    let mut resume_miss = false;
-    let mut reply_model_seen = false;
-    loop {
-        tokio::select! {
+        };
+        tokio::pin!(given_up);
+        let opened = tokio::select! {
             biased;
-            _ = wait_cancel(cancel) => {
-                outcome = Some((EndReason::Cancelled, Some("cancelled".into())));
-                break;
-            }
-            _ = tokio::time::sleep_until(deadline) => {
-                outcome = Some((EndReason::CliError, Some("timed out".into())));
-                break;
-            }
-            line = lines.next_line() => {
-                let Ok(Some(line)) = line else { break };
-                for ev in parse_line(&line) {
-                    match ev {
-                        CliEvent::Init {
-                            session_id,
-                            model,
-                            tools,
-                            ..
-                        } => sink.on_init(&session_id, model, &tools),
-                        CliEvent::TextStart => {
-                            if !streamed.is_empty() {
-                                streamed.push_str("\n\n");
-                                sink.on_delta("\n\n".into());
-                            }
-                        }
-                        CliEvent::TextDelta(t) => {
-                            streamed.push_str(&t);
-                            sink.on_delta(t);
-                        }
-                        CliEvent::ToolUse { id, name, input } => sink.on_tool_use(id, name, input),
-                        CliEvent::ToolResult {
-                            tool_use_id,
-                            content,
-                            is_error,
-                            patch: _,
-                        } => sink.on_tool_result(&tool_use_id, content, is_error),
-                        // No approval is ever given to an aside: nothing reaches the bridge.
-                        CliEvent::CanUseTool(a) => {
-                            let line = permissions::deny_line(
-                                &a.request_id,
-                                "side questions cannot use tools that need permission",
-                            );
-                            let _ = tx.send(line);
-                        }
-                        CliEvent::OtherControl { request_id } => {
-                            let _ = tx.send(permissions::unsupported_line(&request_id));
-                        }
-                        CliEvent::RateLimit(windows) => {
-                            crate::features::usage::record(app, windows);
-                        }
-                        CliEvent::AssistantModel(m) => {
-                            reply_model_seen = true;
-                            sink.on_model(m);
-                        }
-                        CliEvent::AssistantText(_) => sink.on_block_end(),
-                        CliEvent::MessageUuid(_)
-                        | CliEvent::CommandsChanged(_)
-                        | CliEvent::SubagentToolUse(_)
-                        | CliEvent::SubagentToolResult(_)
-                        | CliEvent::TaskStarted(_)
-                        | CliEvent::TaskProgress(_)
-                        | CliEvent::TaskUpdated { .. }
-                        | CliEvent::TaskNotification(_)
-                        | CliEvent::SubagentResult(_)
-                        | CliEvent::ControlResponse { .. } => {}
-                        CliEvent::Result {
-                            text,
-                            is_error,
-                            cost_usd,
-                            turn_cost_usd,
-                            usage,
-                            api_status,
-                            model,
-                            denials,
-                            ..
-                        } => {
-                            if !reply_model_seen
-                                && let Some(m) = model
-                            {
-                                sink.on_model(m);
-                            }
-                            // `--resume` of a session the CLI no longer has fails before any
-                            // output (review-5 #5): not the aside's end; the caller reruns.
-                            if is_error
-                                && can_retry
-                                && streamed.is_empty()
-                                && !sink.has_tools()
-                                && crate::drivers::claude::is_resume_miss(&text)
-                            {
-                                resume_miss = true;
-                                outcome = Some((EndReason::CliError, None));
-                                break;
-                            }
-                            // The result's text is authoritative; the deltas were only for display.
-                            result_text = if text.is_empty() {
-                                streamed.clone()
-                            } else {
-                                text.clone()
-                            };
-                            sink.on_denials(denials);
-                            result_session_cost_usd = cost_usd;
-                            result_cost_usd = per_turn_cost(turn_cost_usd, cost_usd, cost_base);
-                            result_usage = clerse_protocol::TurnUsage::from_cli_usage(&usage);
-                            result_api_status = api_status.filter(|_| is_error);
-                            outcome = Some((
-                                classify(is_error, api_status),
-                                is_error.then(|| {
-                                    if text.is_empty() {
-                                        "claude reported an error".into()
-                                    } else {
-                                        text
-                                    }
-                                }),
-                            ));
-                        }
+            why = &mut given_up => Err(why),
+            s = AnySession::open(self.app, self.setup, &self.origin) => s,
+        };
+        let mut session = match opened {
+            Ok(s) => s,
+            Err(why) => return AttemptOutcome::Done(AttemptData::failed(why)),
+        };
+        let prompt = Prompt {
+            text: self.text,
+            attachments: vec![],
+        };
+        let _ = session.send(&prompt, self.setup); // if it has ended already, `next` says so
+
+        let mut said = String::new();
+        let ended = loop {
+            let event = tokio::select! {
+                biased;
+                why = &mut given_up => break Err(why),
+                event = session.next() => match event {
+                    Ok(event) => event,
+                    Err(gone) => break Err(gone),
+                },
+            };
+            match event {
+                DriverEvent::Opened { session_id } => sink.on_session(&session_id),
+                DriverEvent::Model(m) => sink.on_model(m),
+                DriverEvent::TextStart => {
+                    if !said.is_empty() {
+                        said.push_str("\n\n");
+                        sink.on_text("\n\n".into());
                     }
                 }
-                if outcome.is_some() {
-                    break;
+                DriverEvent::Text(t) => {
+                    said.push_str(&t);
+                    sink.on_text(t);
                 }
+                DriverEvent::BlockEnd => sink.on_block_end(),
+                DriverEvent::ToolStart(tool) => sink.on_tool_start(tool),
+                DriverEvent::ToolEnd(tool) => sink.on_tool_end(tool),
+                // No approval is ever given to an aside: nothing reaches the bridge.
+                DriverEvent::Ask(ask) => session.refuse(ask.id, NO_TOOLS),
+                DriverEvent::Limits(windows) => {
+                    usage::record(self.app, self.setup.cli.account, windows);
+                }
+                DriverEvent::TurnEnd(end) => break Ok(end),
+                // A btw shows its answer only.
+                DriverEvent::Thinking(_)
+                | DriverEvent::Agent(_)
+                | DriverEvent::Commands(_)
+                | DriverEvent::Context(_)
+                | DriverEvent::ResumeAt(_)
+                | DriverEvent::ToolOutput { .. }
+                | DriverEvent::AskGone(_)
+                | DriverEvent::Warning(_)
+                | DriverEvent::SelfTurn => {}
             }
+        };
+        session.kill(); // the answer is in (or we gave up): nothing more is needed from it
+        session.ended().await;
+        match ended {
+            // Not the aside's end: the caller asks again (review-5 #5).
+            Ok(TurnEnd {
+                end: End::SessionGone,
+                ..
+            }) if self.can_retry => AttemptOutcome::ResumeMiss,
+            Ok(turn) => {
+                sink.on_denials(turn.denied);
+                AttemptOutcome::Done(answered(turn, said, self.cost_base))
+            }
+            Err(why) => AttemptOutcome::Done(AttemptData {
+                text: said,
+                ..AttemptData::failed(why)
+            }),
         }
     }
-    drop(tx);
-    group.kill(); // the answer is in (or we gave up): nothing more is needed from the process
-    let _ = tokio::time::timeout(Duration::from_secs(10), child.wait()).await;
-    let (end, error) = match outcome {
-        Some(o) => o,
-        None => {
-            let _ = tokio::time::timeout(Duration::from_secs(1), &mut stderr_task.0).await;
-            let t = tail.lock().unwrap_or_else(|e| e.into_inner());
-            (
-                EndReason::Crashed,
-                Some(format!(
-                    "claude exited without a result. stderr: {}",
-                    String::from_utf8_lossy(&t).trim()
-                )),
-            )
-        }
+}
+
+/// `said`: the text as it was shown; the CLI's final text is the one that counts.
+fn answered(turn: TurnEnd, said: String, cost_base: Option<f64>) -> AttemptData {
+    let (end, api_status, error) = match turn.end {
+        End::Completed => (EndReason::Completed, None, None),
+        End::Failed {
+            reason,
+            api_status,
+            message,
+        } => (reason, api_status, Some(message)),
+        End::Interrupted => (EndReason::Cancelled, None, Some("cancelled".into())), // not by us
+        End::SessionGone => (EndReason::CliError, None, Some(turn.text.clone())),
     };
-    if resume_miss {
-        return AttemptOutcome::ResumeMiss;
-    }
-    if result_text.is_empty() {
-        result_text = streamed;
-    }
-    AttemptOutcome::Done(AttemptData {
-        text: result_text,
-        cost_usd: result_cost_usd,
-        session_cost_usd: result_session_cost_usd,
-        usage: result_usage,
-        api_status: result_api_status,
+    AttemptData {
+        text: if turn.text.is_empty() {
+            said
+        } else {
+            turn.text
+        },
+        cost_usd: per_turn_cost(turn.cost_turn, turn.cost_session, cost_base),
+        session_cost_usd: turn.cost_session,
+        usage: TurnUsage::from_cli_usage(&turn.usage),
+        api_status,
         end,
         error,
-    })
+    }
 }
 
 /// Frees the running slot however the task ends.
@@ -816,10 +679,11 @@ impl Drop for Slot {
 struct Run {
     app: Arc<App>,
     aside: Aside,
-    cost_base: f64,
+    setup: Setup,
+    cost_base: Option<f64>,
     cancel: Arc<Notify>,
-    /// The command and text for one rerun without `--resume`; taken when the session is gone.
-    retry: Option<(tokio::process::Command, String)>,
+    /// The text for one more try without the session it forks; taken when that is gone.
+    retry: Option<String>,
 }
 
 /// A run stopped before `finish` (the daemon shut down and aborted its task): keep what its
@@ -852,15 +716,13 @@ fn save_running(app: &App, a: &Aside) {
 }
 
 impl AsideSink for BtwSink<'_> {
-    fn on_init(&mut self, session_id: &str, model: Option<String>, tools: &[String]) {
-        crate::drivers::claude::warn_unlisted(tools, &format!("aside {}", self.aside.id));
+    fn on_session(&mut self, session_id: &str) {
         if let Err(e) = self.app.store.set_aside_session(self.aside.id, session_id) {
             eprintln!(
                 "clerse-daemon: could not save aside {} session: {e}",
                 self.aside.id
             );
         }
-        self.aside.content.model = model;
     }
 
     fn on_model(&mut self, model: String) {
@@ -880,7 +742,7 @@ impl AsideSink for BtwSink<'_> {
 
     /// The text so far goes into the aside (saved at block end, on tool calls and on a clean
     /// shutdown, ADR 0021); the CLI's final answer replaces it when the run ends.
-    fn on_delta(&mut self, text: String) {
+    fn on_text(&mut self, text: String) {
         self.aside.content.text.push_str(&text);
         self.app.emit(
             self.aside.project_id,
@@ -895,11 +757,12 @@ impl AsideSink for BtwSink<'_> {
         self.save();
     }
 
-    fn on_tool_use(&mut self, id: String, name: String, input: serde_json::Value) {
+    fn on_tool_start(&mut self, tool: ToolStart) {
         self.aside.content.tools.push(ToolCall {
-            id,
-            name,
-            input,
+            id: tool.id,
+            name: tool.name,
+            kind: tool.kind,
+            input: tool.input,
             started_at: Some(now_ms()),
             // The answer kept is the CLI's final one, written after every call.
             text_offset: Some(0),
@@ -908,63 +771,55 @@ impl AsideSink for BtwSink<'_> {
         self.save();
     }
 
-    fn on_tool_result(&mut self, tool_use_id: &str, content: String, is_error: bool) {
+    /// Without the files it changed: a btw edits nothing.
+    fn on_tool_end(&mut self, tool: ToolEnd) {
         if let Some(t) = self
             .aside
             .content
             .tools
             .iter_mut()
-            .find(|t| t.id == tool_use_id)
+            .find(|t| t.id == tool.id)
         {
-            t.result = Some(content);
-            t.is_error = is_error;
+            t.result = Some(tool.output);
+            t.is_error = tool.is_error;
             t.finished_at = Some(now_ms());
             if let Some(node) = self.aside.node_id {
                 crate::features::plan::on_btw_result(self.app, self.aside.project_id, node, t);
             }
         }
     }
-
-    fn has_tools(&self) -> bool {
-        !self.aside.content.tools.is_empty()
-    }
 }
 
 impl Run {
-    async fn run(mut self, cmd: tokio::process::Command, bin: PathBuf, text: String) {
+    async fn run(mut self, origin: Origin, text: String) {
         let _slot = Slot(self.app.clone(), self.aside.id);
-        if self.attempt(cmd, &bin, text).await
-            && let Some((cmd, text)) = self.retry.take()
+        if self.attempt(origin, text).await
+            && let Some(text) = self.retry.take()
         {
             self.aside.content = Default::default();
-            self.cost_base = 0.0;
-            self.attempt(cmd, &bin, text).await;
+            self.cost_base = Some(0.0);
+            self.attempt(Origin::New, text).await;
         }
     }
 
-    /// One process. Returns true when `--resume` found no session and nothing was shown or saved:
-    /// the caller reruns; nothing was finished.
-    async fn attempt(&mut self, cmd: tokio::process::Command, bin: &Path, text: String) -> bool {
-        let can_retry = self.retry.is_some();
-        let outcome = {
-            let mut sink = BtwSink {
+    /// One session. Returns true when it was to go on from one that is gone, and nothing was shown
+    /// or saved: the caller asks again; nothing was finished.
+    async fn attempt(&mut self, origin: Origin, text: String) -> bool {
+        let attempt = Attempt {
+            app: &self.app,
+            setup: &self.setup,
+            origin,
+            text,
+            cost_base: self.cost_base,
+            cancel: Some(&self.cancel),
+            can_retry: self.retry.is_some(),
+        };
+        let outcome = attempt
+            .run(&mut BtwSink {
                 app: &self.app,
                 aside: &mut self.aside,
-            };
-            run_aside_attempt(
-                AsideAttempt {
-                    app: &self.app,
-                    cmd,
-                    bin,
-                    text,
-                    cost_base: self.cost_base,
-                    cancel: Some(&self.cancel),
-                    can_retry,
-                },
-                &mut sink,
-            )
-            .await
-        };
+            })
+            .await;
         match outcome {
             AttemptOutcome::ResumeMiss => true,
             AttemptOutcome::Done(data) => {

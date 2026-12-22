@@ -1,8 +1,8 @@
 //! Hunks from an old and a new text, which is how ACP sends an edit. Pure and deterministic.
 
 use super::wire::Diff;
-use crate::drivers::rpc::event::{ChangeKind, FilePatch, MAX_PATCH_BYTES};
-use clerse_protocol::PatchHunk;
+use crate::drivers::rpc::event::{AskedPatch, ChangeKind, MAX_PATCH_BYTES};
+use clerse_protocol::{FileChange, FilePatch, PatchHunk};
 use std::collections::HashMap;
 
 /// Unchanged lines around a change.
@@ -11,19 +11,28 @@ const CONTEXT: usize = 3;
 /// search for the shortest patch costs the square of it in memory.
 const MAX_CHANGES: usize = 500;
 
-/// One entry per file, in the order of the first diff of each: an edit in several places comes as
-/// several diffs. Hunks over the limit are left out (`None`).
+/// The files an edit has changed: one entry per file, in the order of the first diff of each, since
+/// an edit in several places comes as several diffs. Without hunks over the limit.
 pub(super) fn file_patches(diffs: &[Diff]) -> Vec<FilePatch> {
-    patches_within(MAX_PATCH_BYTES, diffs)
+    (patches_within(MAX_PATCH_BYTES, diffs).into_iter())
+        .map(|patch| FilePatch {
+            path: patch.path,
+            change: match patch.kind {
+                ChangeKind::Add => FileChange::Added,
+                _ => FileChange::Edited,
+            },
+            hunks: patch.hunks.unwrap_or_default(),
+        })
+        .collect()
 }
 
 /// Whatever their size: the user decides on them.
-pub(super) fn asked_patches(diffs: &[Diff]) -> Vec<FilePatch> {
+pub(super) fn asked_patches(diffs: &[Diff]) -> Vec<AskedPatch> {
     patches_within(usize::MAX, diffs)
 }
 
-fn patches_within(mut left: usize, diffs: &[Diff]) -> Vec<FilePatch> {
-    let mut patches: Vec<FilePatch> = Vec::new();
+fn patches_within(mut left: usize, diffs: &[Diff]) -> Vec<AskedPatch> {
+    let mut patches: Vec<AskedPatch> = Vec::new();
     for diff in diffs {
         let old = diff.old_text.as_deref();
         let found = hunks(old.unwrap_or_default(), &diff.new_text);
@@ -41,7 +50,7 @@ fn patches_within(mut left: usize, diffs: &[Diff]) -> Vec<FilePatch> {
                     all
                 });
             }
-            None => patches.push(FilePatch {
+            None => patches.push(AskedPatch {
                 path: diff.path.clone(),
                 kind: match old {
                     None => ChangeKind::Add,
@@ -297,8 +306,8 @@ mod tests {
     #[test]
     fn new_files_line_ends_and_no_change() {
         let add = file_patches(&[diff("/n", None, "a\nb\n")]);
-        assert_eq!(add[0].kind, ChangeKind::Add);
-        let added = add[0].hunks.as_ref().unwrap();
+        assert_eq!(add[0].change, FileChange::Added);
+        let added = &add[0].hunks;
         assert_eq!((added[0].old_start, added[0].new_start), (1, 1));
         assert_eq!(added[0].lines, ["+a", "+b"]);
         assert_eq!(hunks("a", "a\n")[0].lines, ["-a", "+a"]);
@@ -316,8 +325,8 @@ mod tests {
         ];
         let patches = file_patches(&diffs);
         assert_eq!(patches.len(), 2);
-        assert_eq!(patches[0].hunks.as_ref().unwrap().len(), 2);
-        assert_eq!(patches[1].hunks, None);
+        assert_eq!(patches[0].hunks.len(), 2);
+        assert_eq!(patches[1].hunks, []);
         let asked = asked_patches(&diffs);
         assert_eq!(
             asked[1].hunks.as_ref().unwrap()[0].lines.len(),

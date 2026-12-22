@@ -1,8 +1,10 @@
-//! Building the `claude -p` command: argv, the `--tools` allowlist, env scrubbing, process-group kill.
+//! Building the `claude -p` command: argv, the `--tools` allowlist, the account's folder.
 
-use super::turn::setting_str;
 use crate::App;
-use clerse_protocol::{Effort, PermissionMode};
+use crate::drivers::process::scrub_inherited_env;
+use crate::execution::start::setting_str;
+use crate::features::accounts::Cli;
+use clerse_protocol::PermissionMode;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -17,7 +19,7 @@ const NOT_INSTALLED: &str = "Claude Code was not found on PATH or in the usual f
 (~/.local/bin, /usr/local/bin). Install it with `curl -fsSL https://claude.ai/install.sh | bash`, \
 run `claude` once to log in, then send again.";
 
-/// The `claude` to spawn: the `global/claude_bin` setting, else the daemon's own
+/// The `claude` of an account that names none: the `global/claude_bin` setting, else the daemon's own
 /// (`CLERSE_CLAUDE_BIN`), else the installed one. Looked up for each process, so installing it
 /// needs no restart of the daemon.
 pub(crate) fn claude_bin(app: &App) -> PathBuf {
@@ -27,24 +29,34 @@ pub(crate) fn claude_bin(app: &App) -> PathBuf {
     if app.claude_bin != Path::new(CLAUDE) {
         return app.claude_bin.clone();
     }
+    installed(CLAUDE, &[])
+}
+
+/// The installed CLI called `name`: on `PATH`, else in the usual folders, else in `more`.
+pub(crate) fn installed(name: &str, more: &[&str]) -> PathBuf {
     let home = directories::BaseDirs::new().map(|d| d.home_dir().to_owned());
     let folders = (home.iter())
         .flat_map(|h| HOME_FOLDERS.map(|f| h.join(f)))
-        .chain(SYSTEM_FOLDERS.map(PathBuf::from));
-    find_claude(std::env::var_os("PATH").as_deref(), folders)
+        .chain(SYSTEM_FOLDERS.map(PathBuf::from))
+        .chain(more.iter().map(PathBuf::from));
+    find_cli(name, std::env::var_os("PATH").as_deref(), folders)
 }
 
-/// The first `claude` file on `path`, else in `folders` (a launch from the app menu often has a
+/// The first file called `name` on `path`, else in `folders` (a launch from the app menu often has a
 /// `PATH` without `~/.local/bin`). None: the bare name, which [`spawn_error`] explains.
-fn find_claude(path: Option<&OsStr>, folders: impl IntoIterator<Item = PathBuf>) -> PathBuf {
+fn find_cli(
+    name: &str,
+    path: Option<&OsStr>,
+    folders: impl IntoIterator<Item = PathBuf>,
+) -> PathBuf {
     path.into_iter()
         .flat_map(std::env::split_paths)
         // A relative entry would be read against another folder when spawned.
         .filter(|dir| dir.is_absolute())
         .chain(folders)
-        .map(|dir| dir.join(CLAUDE))
+        .map(|dir| dir.join(name))
         .find(|file| file.is_file())
-        .unwrap_or_else(|| CLAUDE.into())
+        .unwrap_or_else(|| name.into())
 }
 
 /// Why `bin` did not start, for the chat.
@@ -54,15 +66,6 @@ pub(crate) fn spawn_error(bin: &Path, e: &std::io::Error) -> String {
     }
     format!("failed to start {}: {e}", bin.display())
 }
-
-/// Credentials `claude` must find on its own (keychain / its config), never inherited from us.
-const SCRUBBED_ENV: &[&str] = &[
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "CLAUDE_CODE_OAUTH_TOKEN",
-];
-/// Also dropped by prefix. `CLERSE_*` keeps the agent (and its Bash) from finding our socket.
-const SCRUBBED_ENV_PREFIXES: &[&str] = &["CLAUDE_CODE_USE_", "CLERSE_"];
 
 /// The label `claude` reports to Anthropic as its entrypoint. Without it
 /// `claude -p` says `sdk-cli`, which the probe of 2026-12-11 measured using the 5-hour limit about
@@ -74,6 +77,19 @@ const ENTRYPOINT: &str = "clerse";
 /// Claude Code would otherwise pass on `cli` or `sdk-cli`. (`CLERSE_*` never reaches the child.)
 const ENTRYPOINT_OVERRIDE_ENV: &str = "CLERSE_CLAUDE_ENTRYPOINT";
 
+/// `--thinking-display`: without it the CLI prints thinking blocks with no words in them
+/// (recorded 2026-12-21, CLI 2.1.354).
+const THINKING_DISPLAY: &str = "summarized";
+
+/// The CLI's settings folder, which is its login (`accounts::Cli::config_dir`).
+pub(crate) const CONFIG_DIR_ENV: &str = "CLAUDE_CONFIG_DIR";
+
+/// The CLI keeps a task list per session id, and every spawn forks a new session (empty list).
+/// We name the list instead (recorded: `btw_tasks.ndjson` vs `btw_fork_notasks.ndjson`), so a
+/// chat's plan survives respawns and a btw's TaskUpdate reaches it. Not scrubbed.
+/// The daemon never reads `~/.claude/tasks`: the plan is built from the stream.
+pub(crate) const TASK_LIST_ENV: &str = "CLAUDE_CODE_TASK_LIST_ID";
+
 /// The entrypoint label for a child: a non-empty override, else [`ENTRYPOINT`].
 fn entrypoint_label(over: Option<std::ffi::OsString>) -> std::ffi::OsString {
     over.filter(|v| !v.is_empty())
@@ -84,10 +100,10 @@ fn entrypoint_label(over: Option<std::ffi::OsString>) -> std::ffi::OsString {
 /// any built-in tool not named here does not exist for Claude. The btw passes the same list so
 /// its prompt prefix (and cache) matches the chat's. `ToolSearch` must stay: the Task tools are
 /// deferred and loaded through it. `WebFetch` is kept although 2.1.333 does not expose it (harmless).
-/// `AskUserQuestion` / `ExitPlanMode` reach the user through the permission bridge (`ask.ndjson`,
-/// `control/permissions.rs` `is_interactive`); in a btw (`--permission-prompts none`) they are refused.
+/// `AskUserQuestion` reaches the user through the permission bridge (`ask.ndjson`); in a btw
+/// (`--permission-prompts none`) it is refused.
 const TOOLS: &str = "Task,Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,WebSearch,WebFetch,Skill,\
-ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList,AskUserQuestion,ExitPlanMode";
+ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList,AskUserQuestion";
 
 /// Tools in a `system:init` that are not in [`TOOLS`] (user MCP tools, tools a newer CLI adds).
 pub(crate) fn unlisted_tools(init: &[String]) -> Vec<&str> {
@@ -109,16 +125,38 @@ pub(crate) fn warn_unlisted(init: &[String], who: &str) {
     }
 }
 
-pub fn command(
-    bin: &Path,
+/// An account's CLI: its binary and its settings folder. Without a folder of its own the variable
+/// is removed, so the login never depends on the shell that started the daemon. (Not set to
+/// `~/.claude`: with the variable set the CLI may look for `.claude.json` in that folder instead of
+/// the home folder.)
+fn start(cli: &Cli) -> Command {
+    let mut cmd = Command::new(&cli.bin);
+    match &cli.config_dir {
+        Some(dir) => cmd.env(CONFIG_DIR_ENV, dir),
+        None => cmd.env_remove(CONFIG_DIR_ENV),
+    };
+    cmd
+}
+
+/// What `--permission-mode` takes for a window's mode (ADR 0023). In both, a request the CLI
+/// sends goes through our bridge: `auto` asks for risky actions, `bypassPermissions` hardly ever.
+fn mode_flag(mode: PermissionMode) -> &'static str {
+    match mode {
+        PermissionMode::Auto => "auto",
+        PermissionMode::Bypass => "bypassPermissions",
+    }
+}
+
+pub(crate) fn command(
+    cli: &Cli,
     cwd: &Path,
     model: Option<&str>,
-    effort: Option<Effort>,
+    effort: Option<&str>,
     mode: PermissionMode,
     resume: Option<&str>,
     resume_at: Option<&str>,
 ) -> Command {
-    let mut cmd = Command::new(bin);
+    let mut cmd = start(cli);
     cmd.args([
         "-p",
         "--input-format",
@@ -129,29 +167,20 @@ pub fn command(
         "--include-partial-messages",
         "--permission-prompt-tool",
         "stdio",
+        "--thinking-display",
+        THINKING_DISPLAY,
         "--tools",
         TOOLS,
     ]);
-    // Always pass `--permission-mode` explicitly so the user's own Claude settings (e.g.
-    // `defaultMode: auto` or `acceptEdits`) can never silently override Clerse's window mode.
-    // - `Ask` (`manual`): asks through our permission bridge for every tool not covered by the
-    //   user's own allow rules. Default for every new chat, branch, fork, retry, edit, and btw-branch.
-    // - `Plan` (`plan`): read-only planning; no project tools run, though (recorded, `plan.ndjson`)
-    //   the CLI writes its own plan file under `~/.claude/plans/` with no permission request.
-    // - `Auto` (`auto`): the CLI's own classifier approves safe actions without hitting the bridge;
-    //   unsafe actions still ask through our bridge. Reaches here ONLY from an explicit user pick
-    //   for that window (`chat.set_mode`, ADR 0013).
-    // - `Bypass` (`bypassPermissions`): the CLI skips permission prompts; any `control_request` it
-    //   still sends goes through our bridge normally. Reaches here ONLY from an explicit user pick
-    //   for that window (`chat.set_mode`, ADR 0013).
-    // Never passed: `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`,
-    // `acceptEdits`, or `dontAsk`.
-    cmd.args(["--permission-mode", mode.cli_flag()]);
+    // Always passed, so the user's own Claude settings (`defaultMode`) can never silently override
+    // the window's mode. Never passed: `--dangerously-skip-permissions`,
+    // `--allow-dangerously-skip-permissions`, `acceptEdits` or `dontAsk`.
+    cmd.args(["--permission-mode", mode_flag(mode)]);
     if let Some(m) = model {
         cmd.args(["--model", m]);
     }
     if let Some(e) = effort {
-        cmd.args(["--effort", e.as_str()]);
+        cmd.args(["--effort", e]);
     }
     resume_args(&mut cmd, resume, resume_at);
     finish_command(cmd, cwd)
@@ -178,15 +207,15 @@ fn resume_args(cmd: &mut Command, resume: Option<&str>, resume_at: Option<&str>)
 /// deliberately the chat's own: the same `--tools` (ADR 0010); any other tool flag changes the
 /// prompt prefix and loses the cache (recorded: cache_read 25k -> 0).
 pub(crate) fn aside_command(
-    bin: &Path,
+    cli: &Cli,
     cwd: &Path,
     model: Option<&str>,
-    effort: Option<Effort>,
+    effort: Option<&str>,
     resume: Option<&str>,
     resume_at: Option<&str>,
 ) -> Command {
     build_aside_command(AsideCommandSpec {
-        bin,
+        cli,
         cwd,
         tools: TOOLS,
         persist_session: true,
@@ -202,14 +231,14 @@ pub(crate) fn aside_command(
 /// (`--tools ""`), does not persist a throwaway transcript (`--no-session-persistence`), and uses
 /// the chat's model over a forked resume of its session.
 pub(crate) fn describe_command(
-    bin: &Path,
+    cli: &Cli,
     cwd: &Path,
     model: Option<&str>,
     resume: Option<&str>,
     resume_at: Option<&str>,
 ) -> Command {
     build_aside_command(AsideCommandSpec {
-        bin,
+        cli,
         cwd,
         tools: "",
         persist_session: false,
@@ -221,18 +250,18 @@ pub(crate) fn describe_command(
 }
 
 struct AsideCommandSpec<'a> {
-    bin: &'a Path,
+    cli: &'a Cli,
     cwd: &'a Path,
     tools: &'a str,
     persist_session: bool,
     model: Option<&'a str>,
-    effort: Option<Effort>,
+    effort: Option<&'a str>,
     resume: Option<&'a str>,
     resume_at: Option<&'a str>,
 }
 
 fn build_aside_command(spec: AsideCommandSpec<'_>) -> Command {
-    let mut cmd = Command::new(spec.bin);
+    let mut cmd = start(spec.cli);
     cmd.args([
         "-p",
         "--input-format",
@@ -255,7 +284,7 @@ fn build_aside_command(spec: AsideCommandSpec<'_>) -> Command {
         cmd.args(["--model", m]);
     }
     if let Some(e) = spec.effort {
-        cmd.args(["--effort", e.as_str()]);
+        cmd.args(["--effort", e]);
     }
     resume_args(&mut cmd, spec.resume, spec.resume_at);
     finish_command(cmd, spec.cwd)
@@ -279,48 +308,10 @@ fn finish_command(mut cmd: Command, cwd: &Path) -> Command {
     cmd
 }
 
-/// Removes from `cmd` what `claude` must never inherit from this process: [`SCRUBBED_ENV`] and
-/// every variable starting with one of [`SCRUBBED_ENV_PREFIXES`].
-pub(crate) fn scrub_inherited_env(cmd: &mut Command) {
-    scrub_env(cmd, std::env::vars_os().map(|(k, _)| k));
-}
-
-fn scrub_env(cmd: &mut Command, inherited: impl Iterator<Item = std::ffi::OsString>) {
-    for k in SCRUBBED_ENV {
-        cmd.env_remove(k);
-    }
-    for k in inherited {
-        let name = k.to_string_lossy();
-        if SCRUBBED_ENV_PREFIXES.iter().any(|p| name.starts_with(p)) {
-            cmd.env_remove(&k);
-        }
-    }
-}
-
-/// SIGKILLs the child's whole process group when dropped (turn end, cancel, panic, shutdown), so
-/// grandchildren (tool subprocesses) never outlive their turn. The child is its own group leader
-/// (`process_group(0)`), so pgid == pid.
-// ponytail: after the child is reaped its pid could in theory be reused by an unrelated group
-// before this drop; the window is microseconds. Upgrade path: pidfd, or kill before reaping.
-pub(crate) struct KillGroup(pub(crate) Option<u32>);
-impl KillGroup {
-    pub(crate) fn kill(&self) {
-        #[cfg(unix)]
-        if let Some(pid) = self.0 {
-            // SAFETY: plain syscall; a stale/missing group just returns ESRCH.
-            unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
-        }
-    }
-}
-impl Drop for KillGroup {
-    fn drop(&mut self) {
-        self.kill();
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::drivers::process::SCRUBBED_ENV;
 
     /// Launched from the app menu, `PATH` may lack the folder `claude` is in.
     #[tokio::test]
@@ -329,7 +320,7 @@ mod tests {
         let (on_path, usual) = (dir.path().join("bin"), dir.path().join(".local/bin"));
         std::fs::create_dir_all(&on_path).unwrap();
         std::fs::create_dir_all(&usual).unwrap();
-        let find = || find_claude(Some(on_path.as_os_str()), [usual.clone()]);
+        let find = || find_cli(CLAUDE, Some(on_path.as_os_str()), [usual.clone()]);
 
         // None anywhere: spawning the bare name fails, and the chat says how to install it.
         let bin = find();
@@ -348,6 +339,38 @@ mod tests {
         assert_eq!(find(), on_path.join("claude"), "PATH wins");
     }
 
+    #[test]
+    fn a_cli_is_looked_for_by_its_own_name_and_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let [on_path, usual, last] = ["path", "usual", "last"].map(|f| dir.path().join(f));
+        let find = || {
+            find_cli(
+                "codex",
+                Some(on_path.as_os_str()),
+                [usual.clone(), last.clone()],
+            )
+        };
+        for folder in [&on_path, &usual, &last] {
+            std::fs::create_dir_all(folder).unwrap();
+            std::fs::write(folder.join("claude"), "").unwrap();
+        }
+        assert_eq!(find(), Path::new("codex"), "another CLI is not taken");
+        for folder in [&last, &usual, &on_path] {
+            std::fs::write(folder.join("codex"), "").unwrap();
+            assert_eq!(find(), folder.join("codex"));
+        }
+    }
+
+    /// The first account's CLI.
+    fn claude() -> Cli {
+        Cli {
+            account: 1,
+            driver: Default::default(),
+            bin: "claude".into(),
+            config_dir: None,
+        }
+    }
+
     /// The value `cmd` sets for `key` (`None`: not set by us, so inherited or absent).
     fn env_of(cmd: &Command, key: &str) -> Option<String> {
         (cmd.as_std().get_envs())
@@ -355,24 +378,45 @@ mod tests {
             .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
     }
 
+    /// The finished command of a turn, a btw and a description.
+    fn every_command(cli: &Cli) -> [Command; 3] {
+        let p = Path::new("/");
+        [
+            command(cli, p, None, None, PermissionMode::Auto, None, None),
+            aside_command(cli, p, None, None, None, None),
+            describe_command(cli, p, None, None, None),
+        ]
+    }
+
+    /// Account 1 is the CLI's default folder, also when the daemon was started from a shell with
+    /// another one: the variable is removed, not left to be inherited.
+    #[test]
+    fn an_account_without_a_folder_gets_none() {
+        for cmd in every_command(&claude()) {
+            let removed = |(k, v): (&OsStr, Option<&OsStr>)| k == CONFIG_DIR_ENV && v.is_none();
+            assert!(cmd.as_std().get_envs().any(removed), "{cmd:?}");
+        }
+    }
+
+    /// Checked on the finished command: the scrub must not take the account's folder away again.
+    #[test]
+    fn an_account_with_a_folder_gets_it() {
+        let second = Cli {
+            config_dir: Some("/x/.claude-2".into()),
+            ..claude()
+        };
+        for cmd in every_command(&second) {
+            assert_eq!(
+                env_of(&cmd, CONFIG_DIR_ENV).as_deref(),
+                Some("/x/.claude-2")
+            );
+        }
+    }
+
     /// Every claude process (turn, btw, describe) is labelled `clerse`.
     #[test]
     fn every_claude_process_is_labelled_clerse() {
-        let p = Path::new("/");
-        let cmds = [
-            command(
-                Path::new("claude"),
-                p,
-                None,
-                None,
-                PermissionMode::Ask,
-                None,
-                None,
-            ),
-            aside_command(Path::new("claude"), p, None, None, None, None),
-            describe_command(Path::new("claude"), p, None, None, None),
-        ];
-        for cmd in &cmds {
+        for cmd in &every_command(&claude()) {
             assert_eq!(
                 env_of(cmd, "CLAUDE_CODE_ENTRYPOINT").as_deref(),
                 Some("clerse")
@@ -408,22 +452,18 @@ mod tests {
 
     #[test]
     fn allowlist_keeps_the_tools_the_permission_bridge_answers() {
-        // ask.ndjson: Claude asks the user through `AskUserQuestion`; a plan-mode turn ends with
-        // an `ExitPlanMode` approval (control/permissions.rs `is_interactive`). Unlisted = gone.
-        let listed: Vec<&str> = TOOLS.split(',').collect();
-        for t in ["AskUserQuestion", "ExitPlanMode"] {
-            assert!(listed.contains(&t), "{t} missing from TOOLS");
-        }
+        // ask.ndjson: Claude asks the user through `AskUserQuestion`. Unlisted = gone.
+        assert!(TOOLS.split(',').any(|t| t == "AskUserQuestion"));
     }
 
     #[test]
     fn command_scrubs_credentials_and_forks_on_resume() {
         let cmd = command(
-            Path::new("claude"),
+            &claude(),
             Path::new("/"),
             Some("haiku"),
             None,
-            PermissionMode::Ask,
+            PermissionMode::Auto,
             Some("S"),
             Some("U"),
         );
@@ -445,9 +485,8 @@ mod tests {
                 .any(|w| w == ["--permission-prompt-tool", "stdio"])
         );
         assert!(
-            args.windows(2)
-                .any(|w| w == ["--permission-mode", "manual"]),
-            "the user's default permission mode must not bypass the bridge"
+            args.windows(2).any(|w| w == ["--permission-mode", "auto"]),
+            "the window's mode is said, so the user's own default never applies"
         );
         assert!(args.windows(2).any(|w| w == ["--model", "haiku"]));
         assert!(
@@ -462,38 +501,17 @@ mod tests {
         for k in SCRUBBED_ENV {
             assert!(removed.contains(&k.to_string()), "{k} not scrubbed");
         }
-
-        // Prefix rules, checked on synthetic names (mutating our own env would race other tests).
-        let mut cmd = Command::new("claude");
-        let names = [
-            "CLAUDE_CODE_USE_BEDROCK",
-            "CLERSE_SOCKET",
-            "CLERSE_DATA_DIR",
-            "CLERSE_TRANSCRIPTS_DIR",
-            "PATH",
-        ];
-        scrub_env(&mut cmd, names.iter().map(Into::into));
-        let removed: Vec<_> = cmd
-            .as_std()
-            .get_envs()
-            .filter(|(_, v)| v.is_none())
-            .map(|(k, _)| k.to_string_lossy().into_owned())
-            .collect();
-        for k in &names[..4] {
-            assert!(removed.contains(&k.to_string()), "{k} not scrubbed");
-        }
-        assert!(!removed.contains(&"PATH".to_string()));
     }
 
     #[test]
     fn effort_and_model_are_separate_argv_elements() {
         let args = |model: Option<&str>, effort| -> Vec<String> {
             command(
-                Path::new("claude"),
+                &claude(),
                 Path::new("/"),
                 model,
                 effort,
-                PermissionMode::Ask,
+                PermissionMode::Auto,
                 None,
                 None,
             )
@@ -502,7 +520,7 @@ mod tests {
             .map(|a| a.to_string_lossy().into_owned())
             .collect()
         };
-        let a = args(Some("opus"), Some(Effort::Xhigh));
+        let a = args(Some("opus"), Some("xhigh"));
         assert!(a.windows(2).any(|w| w == ["--model", "opus"]));
         assert!(a.windows(2).any(|w| w == ["--effort", "xhigh"]));
         let a = args(None, None);
@@ -521,15 +539,15 @@ mod tests {
                 .collect()
         };
         let aside = argv(aside_command(
-            Path::new("claude"),
+            &claude(),
             Path::new("/"),
             Some("haiku"),
-            Some(Effort::Low),
+            Some("low"),
             Some("S"),
             Some("U"),
         ));
         let describe = argv(describe_command(
-            Path::new("claude"),
+            &claude(),
             Path::new("/"),
             Some("haiku"),
             Some("S"),
@@ -583,18 +601,16 @@ mod tests {
     #[test]
     fn no_command_builder_ever_emits_banned_permission_flags() {
         let all_modes = [
-            (PermissionMode::Ask, "manual"),
             (PermissionMode::Auto, "auto"),
-            (PermissionMode::Plan, "plan"),
             (PermissionMode::Bypass, "bypassPermissions"),
         ];
         let mut built: Vec<(&'static str, &'static str, Vec<String>)> = Vec::new();
         for (mode, expected) in all_modes {
             let args = command(
-                Path::new("claude"),
+                &claude(),
                 Path::new("/"),
                 Some("haiku"),
-                Some(Effort::High),
+                Some("high"),
                 mode,
                 Some("S"),
                 Some("U"),
@@ -609,10 +625,10 @@ mod tests {
             "aside_command",
             "manual",
             aside_command(
-                Path::new("claude"),
+                &claude(),
                 Path::new("/"),
                 Some("haiku"),
-                Some(Effort::High),
+                Some("high"),
                 Some("S"),
                 Some("U"),
             )
@@ -625,7 +641,7 @@ mod tests {
             "describe_command",
             "manual",
             describe_command(
-                Path::new("claude"),
+                &claude(),
                 Path::new("/"),
                 Some("haiku"),
                 Some("S"),
@@ -666,19 +682,18 @@ mod tests {
         // ADR 0010 & ADR 0014: no describe tool is added to the chat or btw `--tools` allowlist,
         // keeping the prompt-cache prefix byte-for-byte unchanged.
         const EXPECTED_TOOLS: &str = "Task,Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,WebSearch,\
-WebFetch,Skill,ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList,AskUserQuestion,\
-ExitPlanMode";
+WebFetch,Skill,ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList,AskUserQuestion";
         for cmd in [
             command(
-                Path::new("claude"),
+                &claude(),
                 Path::new("/"),
                 None,
                 None,
-                PermissionMode::Ask,
+                PermissionMode::Auto,
                 None,
                 None,
             ),
-            aside_command(Path::new("claude"), Path::new("/"), None, None, None, None),
+            aside_command(&claude(), Path::new("/"), None, None, None, None),
         ] {
             let args: Vec<String> = cmd
                 .as_std()
@@ -693,7 +708,7 @@ ExitPlanMode";
     #[test]
     fn describe_command_has_no_tools_uses_chat_model_and_never_prompts() {
         let cmd = describe_command(
-            Path::new("claude"),
+            &claude(),
             Path::new("/"),
             Some("sonnet"),
             Some("S"),
@@ -755,12 +770,11 @@ ExitPlanMode";
             assert!(removed.contains(&k.to_string()), "{k} not scrubbed");
         }
 
-        let no_model: Vec<String> =
-            describe_command(Path::new("claude"), Path::new("/"), None, None, None)
-                .as_std()
-                .get_args()
-                .map(|a| a.to_string_lossy().into_owned())
-                .collect();
+        let no_model: Vec<String> = describe_command(&claude(), Path::new("/"), None, None, None)
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
         assert!(!no_model.iter().any(|a| a == "--model"));
     }
 }

@@ -575,7 +575,7 @@ async fn archiving_a_chat_is_soft_and_a_stale_trashed_reads_as_archived() {
         .call("chat.update", chat(root, json!({"state": "active"})))
         .await;
     assert!(n["content"].get("state").is_none(), "{n}");
-    // An old client's "trashed" (Trash went in migration 0017) archives.
+    // An old client's "trashed" archives.
     let n = c
         .call("chat.update", chat(root, json!({"state": "trashed"})))
         .await;
@@ -1255,6 +1255,33 @@ async fn canvas_layout_is_kept_per_project_across_restarts() {
             sections(1, json!({"tree": {"leaf": "chat"}})),
             "bad_request",
         ),
+        // A tile that shows has no place to come back to.
+        (
+            sections(
+                1,
+                json!({"tree": {"leaf": {"branch": 5}},
+                    "away": [{"tile": {"branch": 5}, "beside": [], "side": "right", "share": 0.5}]}),
+            ),
+            "bad_request",
+        ),
+        // A window's id is 1 to 65535, wherever it is named.
+        (
+            sections(1, json!({"windows": [{"id": i64::MAX}]})),
+            "bad_request",
+        ),
+        (
+            sections(1, json!({"windows": [{"id": 65536}]})),
+            "bad_request",
+        ),
+        (sections(1, json!({"windows": [{"id": 0}]})), "bad_request"),
+        (
+            sections(1, json!({"tree": {"leaf": {"views": -1}}})),
+            "bad_request",
+        ),
+        (
+            sections(1, json!({"stacks": [{"tabs": [1, 65536], "shown": 1}]})),
+            "bad_request",
+        ),
         // A window, a View and a tab are there once; a stack shows one of its tabs.
         (
             sections(1, json!({"windows": [{"id": 1}, {"id": 1}]})),
@@ -1434,23 +1461,44 @@ async fn a_deleted_branch_hides_until_restored() {
     assert_eq!(none, json!([]), "not deleted: nothing to restore");
 }
 
+/// Its turn is stopped first, whether the branch is a window of its own or a message in one.
 #[tokio::test]
-async fn a_running_branch_cannot_be_deleted() {
-    let env = Env::with_aside("allow", "aside_A", "FAKE_CLAUDE_DELAY_MS='400'").await;
+async fn deleting_a_working_branch_stops_it() {
+    // Every turn waits for an answer to its permission request.
+    let env = Env::new("deny").await;
     let mut c = env.client().await;
-    let (_, root) = c.setup(&env.proj()).await;
-    let a1 = c.turn(root, "hi").await;
-    let started = c
-        .call("turn.send", json!({"node_id": a1, "prompt": "slow"}))
-        .await;
-    let err = c
-        .try_call(
-            "node.delete",
-            json!({"node_id": started["user_node"]["id"]}),
+    let (pid, root) = c.setup(&env.proj()).await;
+    let started = c.start(root, "hi").await.unwrap();
+    let a1 = started["assistant_node"]["id"].as_i64().unwrap();
+    c.call("turn.cancel", json!({"node_id": a1})).await;
+    c.finished(a1).await;
+    let branch = c
+        .call(
+            "branch.create",
+            json!({"project_id": pid, "message_id": root}),
         )
-        .await
-        .unwrap_err();
-    assert_eq!(err.0, "bad_request", "{err:?}");
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    for from in [branch, a1] {
+        let turn = c.start(from, "go").await.unwrap();
+        let user = turn["user_node"]["id"].as_i64().unwrap();
+        let reply = turn["assistant_node"]["id"].as_i64().unwrap();
+        c.control_request().await;
+        c.call("node.delete", json!({"node_id": user})).await;
+        // The turn's last word came before its nodes went.
+        c.finished(reply).await;
+        c.wait_event(|e| matches!(e, Event::NodeUpdated { node } if node.id == reply))
+            .await;
+        c.wait_event(|e| matches!(e, Event::NodeDeleted { node_id } if *node_id == user))
+            .await;
+        let left = c.nodes(pid).await;
+        assert_eq!(left.iter().map(|n| n.id).collect::<Vec<_>>(), [root, a1]);
+        let back = c.call("node.restore", json!({"node_id": user})).await;
+        assert_eq!(back[1]["id"], reply, "{back}");
+        assert_eq!(back[1]["content"]["end"], "cancelled", "{back}");
+        c.call("node.delete", json!({"node_id": user})).await;
+    }
 }
 
 #[tokio::test]
@@ -1556,4 +1604,96 @@ async fn closing_a_chat_persists_across_daemon_restart_and_restores() {
             .content
             .off_canvas
     );
+}
+
+// ---------- branches as chats of their own right (ADR 0024) ----------
+
+/// Nothing stands above a chat's first message, so a branch made there is a root node. It is
+/// still a branch like any other: named like one, docked, deleted, and part of its chat.
+#[tokio::test]
+async fn a_branch_at_the_first_message_docks_and_deletes() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.turn(root, "first").await;
+    let b = c
+        .call(
+            "branch.create",
+            json!({"project_id": pid, "message_id": root}),
+        )
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    c.turn(
+        b,
+        "Explore a separate timeout strategy for Bash versus Edit",
+    )
+    .await;
+    // One chat, one task list (ADR 0010).
+    assert_eq!(env.task_list(1), env.task_list(0));
+    let node = c.nodes(pid).await.into_iter().find(|n| n.id == b).unwrap();
+    assert!(node.is_branch() && node.parent_id.is_none(), "{node:?}");
+    let title = node.content.title.unwrap();
+    assert!(title.chars().count() <= 32, "a branch's title: {title}");
+    assert!(node.content.description.is_some());
+
+    // What only a chat has is refused.
+    for extra in [json!({"state": "archived"}), json!({"collection": "Work"})] {
+        let err = c.try_call("chat.update", chat(b, extra)).await;
+        assert_eq!(err.unwrap_err().0, "bad_request");
+    }
+    c.call("chat.update", chat(b, json!({"title": "Mine"})))
+        .await;
+    let docked = c
+        .call("branch.dock", json!({"node_id": b, "docked": true}))
+        .await;
+    assert_eq!(docked["content"]["docked"], true);
+
+    c.call("node.delete", json!({"node_id": b})).await;
+    let ids = |ns: Vec<Node>| ns.iter().map(|n| n.id).collect::<Vec<_>>();
+    assert_eq!(ids(c.nodes(pid).await), [root, root + 1]);
+    let back = c.call("node.restore", json!({"node_id": b})).await;
+    assert_eq!(back.as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_branch_keeps_the_given_model_effort_and_account() {
+    let mut env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.turn(root, "first").await;
+    let second = c
+        .call(
+            "account.add",
+            json!({"driver": "claude", "name": "Second", "config_dir": env.dir.path().join("second")}),
+        )
+        .await["id"]
+        .clone();
+    let at = |extra: Value| {
+        let mut p = json!({"project_id": pid, "message_id": root});
+        (p.as_object_mut().unwrap()).extend(extra.as_object().unwrap().clone());
+        p
+    };
+    for (extra, code) in [
+        (json!({"model": "-p"}), "bad_request"),
+        (json!({"effort": "very high"}), "bad_request"),
+        (json!({"account_id": 99}), "not_found"),
+    ] {
+        let err = c.try_call("branch.create", at(extra)).await;
+        assert_eq!(err.unwrap_err().0, code);
+    }
+    assert_eq!(c.nodes(pid).await.len(), 2, "refused before any node");
+    let picks = json!({"account_id": second, "model": "opus", "effort": "high"});
+    let given = c.call("branch.create", at(picks)).await["id"].clone();
+    // None given: the message's account, and no picks of its own.
+    let bare = c.call("branch.create", at(json!({}))).await["id"].clone();
+    drop(c);
+    env.restart().await;
+    let nodes = env.client().await.nodes(pid).await;
+    let picks = |id: &Value| {
+        let n = nodes.iter().find(|n| json!(n.id) == *id).unwrap();
+        json!([n.account_id, n.content.model, n.content.effort])
+    };
+    assert_eq!(picks(&given), json!([second, "opus", "high"]));
+    assert_eq!(picks(&bare), json!([1, null, null]));
 }

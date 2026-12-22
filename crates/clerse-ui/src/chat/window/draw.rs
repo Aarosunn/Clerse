@@ -137,10 +137,7 @@ impl ThreadWindow {
         if self.holding() {
             window.request_animation_frame();
         }
-        // The mark at the thread's end works for as long as the turn runs.
-        if self.step_mark() {
-            window.request_animation_frame();
-        }
+        self.step_mark();
 
         // Follow the tail: applied during this frame's layout, so no frame lags behind.
         if self.follow_tail {
@@ -286,7 +283,7 @@ impl ThreadWindow {
             .expanded(self.expanded.is_some())
             .tile(self.tile)
             .clay(w.clay)
-            .fixed(id == crate::derive::EMPTY_WIN)
+            .fixed(id == crate::derive::EMPTY_WIN || look.is_some_and(|l| !l.minimises))
             .on_minimize(self.emit_click(WinEvent::Park(id)))
             .on_maximize(self.emit_click(arrows))
             // A double click on the tab = z (the first click already selected the window); a
@@ -307,10 +304,11 @@ impl ThreadWindow {
             });
         // Any but the empty project's "New chat" can go; a chat only when 2+ are open (M7).
         if let Some(l) = look
+            && let Some(glyph) = l.close
             && id != crate::derive::EMPTY_WIN
             && (!l.close_needs_another || self.can_close_chat)
         {
-            frame = frame.on_close(l.close, self.emit_click(WinEvent::Close(id)));
+            frame = frame.on_close(glyph, self.emit_click(WinEvent::Close(id)));
         }
         if crate::app::rename::can_rename(w) && look.is_none_or(|l| l.renames) {
             let on = self.on_event.clone();
@@ -375,6 +373,9 @@ impl ThreadWindow {
         if let Some(m) = tab_meta(w).filter(|_| tile.is_none()) {
             frame = frame.meta(m);
         }
+        if let Some(m) = w.meta.clone().filter(|_| tile.is_some()) {
+            frame = frame.cut_from(m, crate::derive::CUT_TIP);
+        }
         match pill(&w.status) {
             Some(Pill::Waiting) if tile.is_some() => frame = frame.waiting(true),
             Some(p) if tile.is_none() => frame = frame.pill(p),
@@ -425,21 +426,9 @@ impl ThreadWindow {
             .into_iter()
             .map(move |(z, h)| h.debug_selector(move || format!("resize-{id}-{z:?}")))
         });
-        let (bar, follow) = self
-            .pill_bar(rect.h / win_scale, zoom * win_scale, window, cx)
-            .unzip();
-        if let Some(bar) = bar {
-            frame = frame.floating_scroll_v(bar);
-        }
-        let (bar_h, follow_h) = self
-            .pill_bar_h(rect.w / win_scale, zoom * win_scale, window, cx)
-            .unzip();
-        if let Some(bar_h) = bar_h {
-            frame = frame.floating_scroll_h(bar_h);
-        }
+        let size = (rect.w / win_scale, rect.h / win_scale);
+        frame = frame.floating_scroll_v(self.pill_bars(size, zoom * win_scale, window, cx));
         outer
-            .children(follow)
-            .children(follow_h)
             .child(scaled(frame.child(body).into_any_element()))
             .children(handles.into_iter().flatten())
             .children(self.agents())

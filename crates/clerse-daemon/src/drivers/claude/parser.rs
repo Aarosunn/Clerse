@@ -1,6 +1,10 @@
 //! Parsing `claude`'s stream-json stdout into `CliEvent`s. Defensive: unknown types are ignored.
 
-use clerse_protocol::{PatchHunk, UsageWindow};
+use crate::drivers::event::{
+    CommandMeta, SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine,
+    TaskNotificationLine, TaskProgressLine, TaskStartedLine,
+};
+use clerse_protocol::{EndReason, FileChange, FilePatch, PatchHunk, ToolKind, UsageWindow};
 use serde::{Deserialize, de::IgnoredAny};
 use serde_json::Value;
 use std::borrow::Cow;
@@ -9,7 +13,7 @@ const MAX_TOOL_RESULT_BYTES: usize = 4096;
 const MAX_PATCH_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, PartialEq)]
-pub enum CliEvent {
+pub(crate) enum CliEvent {
     Init {
         session_id: String,
         model: Option<String>,
@@ -29,6 +33,12 @@ pub enum CliEvent {
     TextDelta(String),
     /// Full text block from an `assistant` message; usually already seen as deltas.
     AssistantText(String),
+    /// A new thinking block starts.
+    ThinkingStart,
+    /// Never empty: the CLI prints empty ones when it is not asked for the text.
+    ThinkingDelta(String),
+    /// Full thinking block from an `assistant` message; usually already seen as deltas.
+    AssistantThinking(String),
     /// The model that actually answered (top-level `message_start` or `assistant.message.model`,
     /// ignoring `"<synthetic>"`). May differ from `Init.model` (e.g. Plan mode answering on Sonnet
     /// when `--model haiku` was requested; ADR 0013, `dev/fixtures/claude/mode_plan.ndjson`).
@@ -39,14 +49,15 @@ pub enum CliEvent {
     ToolUse {
         id: String,
         name: String,
+        kind: ToolKind,
         input: Value,
     },
     ToolResult {
         tool_use_id: String,
         content: String,
         is_error: bool,
-        /// The line's `tool_use_result.structuredPatch` (Edit, Write).
-        patch: Vec<PatchHunk>,
+        /// The file an Edit or Write changed (the line's `tool_use_result`).
+        files: Vec<FilePatch>,
     },
     CanUseTool(AskLine),
     /// The CLI's answer to a control request WE sent (`response` is `None` for `subtype: "error"`).
@@ -60,7 +71,7 @@ pub enum CliEvent {
         request_id: String,
     },
     /// Plan rate-limit windows from a `rate_limit_event` line (`unifiedWindows`).
-    RateLimit(Vec<(String, UsageWindow)>),
+    RateLimit(Vec<UsageWindow>),
     /// A subagent's own tool call (`assistant` line with a non-null `parent_tool_use_id`).
     /// Never turned into a top-level chat `ToolCall`.
     SubagentToolUse(Box<SubagentToolUseLine>),
@@ -85,6 +96,8 @@ pub enum CliEvent {
     Result {
         text: String,
         is_error: bool,
+        /// Our `interrupt` ended it (`terminal_reason` `aborted_streaming` or `aborted_tools`).
+        aborted: bool,
         session_id: Option<String>,
         cost_usd: Option<f64>,
         usage: Value,
@@ -101,85 +114,37 @@ pub enum CliEvent {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CommandMeta {
-    pub name: String,
-    pub description: Option<String>,
-    pub argument_hint: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct SubagentToolUseLine {
-    pub parent_tool_use_id: String,
-    pub tool_use_id: String,
-    pub name: String,
-    pub input: Value,
-    pub model: Option<String>,
-    pub agent_id: Option<String>,
-    pub subagent_type: Option<String>,
-    pub task_description: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SubagentToolResultLine {
-    pub parent_tool_use_id: String,
-    pub tool_use_id: String,
-    pub content: String,
-    pub is_error: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaskStartedLine {
-    pub task_id: Option<String>,
-    pub tool_use_id: Option<String>,
-    pub description: Option<String>,
-    pub subagent_type: Option<String>,
-    pub task_type: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaskProgressLine {
-    pub task_id: Option<String>,
-    pub tool_use_id: Option<String>,
-    pub description: Option<String>,
-    pub subagent_type: Option<String>,
-    pub tool_uses: Option<u32>,
-    pub last_tool_name: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaskNotificationLine {
-    pub task_id: Option<String>,
-    pub tool_use_id: Option<String>,
-    pub status: Option<String>,
-    pub tool_uses: Option<u32>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SubagentResultLine {
-    pub tool_use_id: String,
-    pub agent_id: Option<String>,
-    pub agent_type: Option<String>,
-    pub status: Option<String>,
-    pub resolved_model: Option<String>,
-    pub total_tool_use_count: Option<u32>,
-}
-
 #[derive(Debug, PartialEq)]
-pub struct AskLine {
+pub(crate) struct AskLine {
     pub request_id: String,
     pub tool_use_id: Option<String>,
     pub tool_name: String,
+    pub kind: ToolKind,
     pub input: Value,
     pub description: Option<String>,
     pub decision_reason: Option<String>,
     pub requires_user_interaction: bool,
+    /// The CLI's id of the agent that asks; `None` for the reply itself.
+    pub agent_id: Option<String>,
 }
 
 /// The CLI's texts for a `--resume` / `--resume-session-at` it cannot satisfy: the session is gone,
-/// or the uuid is not in it (the second is from the 2.1.332 binary's strings, not recorded).
+/// or the uuid is not in it (recorded: `gone.ndjson`, `gone_uuid.ndjson`).
 pub(crate) fn is_resume_miss(text: &str) -> bool {
     text.contains("No conversation found") || text.contains("No message found with message.uuid")
+}
+
+/// Why a `result` line ended the turn. Shape verified for a 404 (`api_error.ndjson`); an overload
+/// that arrives some other way is `CliError` and its text is still shown.
+pub(crate) fn classify(is_error: bool, api_status: Option<u16>) -> EndReason {
+    match (is_error, api_status) {
+        (false, _) => EndReason::Completed,
+        (true, Some(529)) => EndReason::Overloaded,
+        (true, Some(429)) => EndReason::RateLimited,
+        (true, Some(401 | 403)) => EndReason::Auth,
+        (true, Some(_)) => EndReason::ApiError,
+        (true, None) => EndReason::CliError,
+    }
 }
 
 /// The line the CLI prints for every few tokens, read as just the fields used: no JSON tree per
@@ -206,6 +171,7 @@ fn parse_block_delta(line: &str) -> Option<Vec<CliEvent>> {
         #[serde(borrow, rename = "type")]
         ty: Option<Cow<'a, str>>,
         text: Option<String>,
+        thinking: Option<String>,
     }
     if !line.starts_with(r#"{"type":"stream_event""#) {
         return None;
@@ -214,17 +180,19 @@ fn parse_block_delta(line: &str) -> Option<Vec<CliEvent>> {
     if l.ty != "stream_event" || l.event.ty != "content_block_delta" {
         return None;
     }
-    let text = match l.event.delta {
-        Some(d) if l.parent_tool_use_id.is_none() && d.ty.as_deref() == Some("text_delta") => {
-            d.text
-        }
+    let Some(d) = (l.event.delta).filter(|_| l.parent_tool_use_id.is_none()) else {
+        return Some(vec![]);
+    };
+    let ev = match d.ty.as_deref() {
+        Some("text_delta") => d.text.map(CliEvent::TextDelta),
+        Some("thinking_delta") => said(d.thinking).map(CliEvent::ThinkingDelta),
         _ => None,
     };
-    Some(text.map(CliEvent::TextDelta).into_iter().collect())
+    Some(ev.into_iter().collect())
 }
 
 /// One stdout line → the events we care about. Unknown types/fields are ignored, never fatal.
-pub fn parse_line(line: &str) -> Vec<CliEvent> {
+pub(crate) fn parse_line(line: &str) -> Vec<CliEvent> {
     parse_block_delta(line).unwrap_or_else(|| parse_tree(line))
 }
 
@@ -376,10 +344,16 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
                 Some("content_block_start") if ev["content_block"]["type"] == "text" => {
                     out.push(CliEvent::TextStart)
                 }
+                Some("content_block_start") if ev["content_block"]["type"] == "thinking" => {
+                    out.push(CliEvent::ThinkingStart)
+                }
                 Some("content_block_delta") if ev["delta"]["type"] == "text_delta" => {
                     if let Some(t) = s(&ev["delta"]["text"]) {
                         out.push(CliEvent::TextDelta(t));
                     }
+                }
+                Some("content_block_delta") if ev["delta"]["type"] == "thinking_delta" => {
+                    out.extend(said(s(&ev["delta"]["thinking"])).map(CliEvent::ThinkingDelta));
                 }
                 _ => {}
             }
@@ -395,11 +369,18 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
                             out.push(CliEvent::AssistantText(t));
                         }
                     }
-                    Some("tool_use") => out.push(CliEvent::ToolUse {
-                        id: s(&block["id"]).unwrap_or_default(),
-                        name: s(&block["name"]).unwrap_or_default(),
-                        input: block["input"].clone(),
-                    }),
+                    Some("thinking") => {
+                        out.extend(said(s(&block["thinking"])).map(CliEvent::AssistantThinking))
+                    }
+                    Some("tool_use") => {
+                        let name = s(&block["name"]).unwrap_or_default();
+                        out.push(CliEvent::ToolUse {
+                            id: s(&block["id"]).unwrap_or_default(),
+                            kind: tool_kind(&name),
+                            name,
+                            input: block["input"].clone(),
+                        })
+                    }
                     _ => {}
                 }
             }
@@ -419,7 +400,7 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
                         tool_use_id,
                         content: tool_result_text(&block["content"]),
                         is_error: block["is_error"].as_bool().unwrap_or(false),
-                        patch: patch_hunks(&v["tool_use_result"]["structuredPatch"]),
+                        files: file_patch(&v["tool_use_result"]).into_iter().collect(),
                     });
                 }
             }
@@ -434,6 +415,7 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
                 out.push(CliEvent::CanUseTool(AskLine {
                     request_id,
                     tool_use_id: s(&r["tool_use_id"]),
+                    kind: tool_kind(r["tool_name"].as_str().unwrap_or_default()),
                     tool_name: s(&r["tool_name"]).unwrap_or_default(),
                     input: r["input"].clone(),
                     description: s(&r["description"]),
@@ -441,6 +423,7 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
                     requires_user_interaction: r["requires_user_interaction"]
                         .as_bool()
                         .unwrap_or(false),
+                    agent_id: s(&r["agent_id"]).filter(|a| !a.is_empty()),
                 }));
             } else {
                 out.push(CliEvent::OtherControl { request_id });
@@ -471,6 +454,7 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
                     .join("; ")
             }),
             is_error: v["is_error"].as_bool().unwrap_or(false),
+            aborted: (v["terminal_reason"].as_str()).is_some_and(|r| r.starts_with("aborted_")),
             session_id: s(&v["session_id"]),
             cost_usd: v["total_cost_usd"].as_f64(),
             turn_cost_usd: turn_cost(&v),
@@ -598,10 +582,20 @@ fn shorten_chars(s: &str, max_chars: usize) -> String {
     }
 }
 
+/// What a client shows for one of Claude's limits; a name we do not know is shown as words.
+fn limit_label(name: &str) -> String {
+    match name {
+        "five_hour" => "Current session".into(),
+        "seven_day" => "This week".into(),
+        "seven_day_overage_included" => "This week, extra usage included".into(),
+        other => other.replace('_', " "),
+    }
+}
+
 /// Parse every valid window in `rate_limit_info.unifiedWindows` (falling back to top-level
 /// `rateLimitType` when `unifiedWindows` is absent). Unknown or malformed fields are ignored.
-fn parse_rate_limit(info: &Value) -> Vec<(String, UsageWindow)> {
-    let parse_entry = |entry: &Value| -> Option<UsageWindow> {
+fn parse_rate_limit(info: &Value) -> Vec<UsageWindow> {
+    let parse_entry = |name: &str, entry: &Value| -> Option<UsageWindow> {
         let utilization = entry["utilization"].as_f64().filter(|u| u.is_finite())?;
         let resets_secs = entry["resetsAt"].as_i64().or_else(|| {
             entry["resetsAt"]
@@ -610,33 +604,67 @@ fn parse_rate_limit(info: &Value) -> Vec<(String, UsageWindow)> {
                 .map(|n| n as i64)
         })?;
         Some(UsageWindow {
-            utilization,
-            resets_at: resets_secs.saturating_mul(1000),
-            status: entry["status"].as_str().unwrap_or_default().to_owned(),
+            id: name.to_owned(),
+            label: limit_label(name),
+            group: None,
+            used: utilization,
+            resets_at: Some(resets_secs.saturating_mul(1000)),
         })
     };
     let mut out = Vec::new();
     if let Some(windows) = info["unifiedWindows"].as_object() {
         for (name, entry) in windows {
-            if let Some(w) = parse_entry(entry) {
-                out.push((name.clone(), w));
+            if let Some(w) = parse_entry(name, entry) {
+                out.push(w);
             }
         }
     }
     if out.is_empty()
         && let Some(name) = info["rateLimitType"].as_str()
-        && let Some(w) = parse_entry(info)
+        && let Some(w) = parse_entry(name, info)
     {
-        out.push((name.to_owned(), w));
+        out.push(w);
     }
     out
 }
 
-/// `tool_result.content` is a string or an array of blocks; keep the text, note anything else.
-fn patch_hunks(patch: &Value) -> Vec<PatchHunk> {
+/// What each of Claude's own tools does; a user's MCP tool is `Other`.
+pub(crate) fn tool_kind(name: &str) -> ToolKind {
+    match name {
+        "Bash" => ToolKind::Command,
+        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => ToolKind::Edit,
+        "Read" => ToolKind::Read,
+        "Grep" | "Glob" => ToolKind::Search,
+        "WebFetch" | "WebSearch" => ToolKind::Web,
+        "Agent" | "Task" => ToolKind::Agent,
+        "AskUserQuestion" => ToolKind::Question,
+        _ => ToolKind::Other,
+    }
+}
+
+/// `text` unless it is missing or empty.
+fn said(text: Option<String>) -> Option<String> {
+    text.filter(|t| !t.is_empty())
+}
+
+/// The file an Edit or Write changed: their `tool_use_result` names it beside its patch.
+fn file_patch(result: &Value) -> Option<FilePatch> {
+    let hunks = result["structuredPatch"].as_array()?;
+    Some(FilePatch {
+        path: result["filePath"].as_str()?.to_owned(),
+        change: match result["type"].as_str() {
+            Some("create") => FileChange::Added,
+            _ => FileChange::Edited,
+        },
+        hunks: patch_hunks(hunks),
+    })
+}
+
+/// A patch's hunks; empty when the shape is not the one we know, or they are too large to keep.
+fn patch_hunks(patch: &[Value]) -> Vec<PatchHunk> {
     let number = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok());
     let mut bytes = 0;
-    let hunks: Option<Vec<PatchHunk>> = (patch.as_array().into_iter().flatten())
+    let hunks: Option<Vec<PatchHunk>> = (patch.iter())
         .map(|h| {
             let lines = h["lines"]
                 .as_array()?
@@ -657,6 +685,7 @@ fn patch_hunks(patch: &Value) -> Vec<PatchHunk> {
         .unwrap_or_default()
 }
 
+/// `tool_result.content` is a string or an array of blocks; keep the text, note anything else.
 fn tool_result_text(content: &Value) -> String {
     let full = match content {
         Value::String(s) => s.clone(),
@@ -771,15 +800,20 @@ mod tests {
     /// empty patch of a new file).
     #[test]
     fn an_edits_structured_patch_rides_its_tool_result() {
-        let line = |patch: Value| {
+        let file = |patch: Value| {
             let v = json!({"type":"user","parent_tool_use_id":null,
                 "message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"ok"}]},
                 "tool_use_result":{"filePath":"a.rs","structuredPatch":patch}});
             match parse_line(&v.to_string()).pop() {
-                Some(CliEvent::ToolResult { patch, .. }) => patch,
+                Some(CliEvent::ToolResult { files, .. }) => {
+                    assert_eq!(files.len(), 1);
+                    assert_eq!(files[0].path, "a.rs");
+                    files[0].clone()
+                }
                 other => panic!("{other:?}"),
             }
         };
+        let line = |patch: Value| file(patch).hunks;
         let hunk =
             json!({"oldStart":41,"oldLines":2,"newStart":43,"newLines":2,"lines":[" a","-b","+c"]});
         assert_eq!(
@@ -791,12 +825,53 @@ mod tests {
             }]
         );
         assert!(line(json!([])).is_empty());
+        assert_eq!(file(json!([])).change, FileChange::Edited);
         assert!(
             line(json!([{"oldStart":1}])).is_empty(),
             "a shape we do not know"
         );
         let huge = json!([{"oldStart":1,"newStart":1,"lines":["+".repeat(MAX_PATCH_BYTES + 1)]}]);
         assert!(line(huge).is_empty());
+    }
+
+    /// The recorded shapes of `--thinking-display summarized` (CLI 2.1.354): the words come as
+    /// deltas, then whole; without the flag both are empty and say nothing.
+    #[test]
+    fn thinking_is_read_from_deltas_and_whole_blocks_and_never_empty() {
+        let delta = |t: &str, parent: Value| {
+            json!({"type":"stream_event","parent_tool_use_id":parent,"event":{
+                "type":"content_block_delta","index":0,
+                "delta":{"type":"thinking_delta","thinking":t}}})
+            .to_string()
+        };
+        let words = vec![CliEvent::ThinkingDelta("Let me".into())];
+        let line = delta("Let me", Value::Null);
+        assert_eq!(parse_line(&line), words);
+        assert_eq!(parse_tree(&line), words, "the slow path reads it the same");
+        assert_eq!(parse_line(&delta("", Value::Null)), vec![]);
+        assert_eq!(parse_tree(&delta("", Value::Null)), vec![]);
+        assert_eq!(
+            parse_line(&delta("hidden", json!("t1"))),
+            vec![],
+            "an agent's"
+        );
+        let start = json!({"type":"stream_event","parent_tool_use_id":null,"event":{
+            "type":"content_block_start","index":0,
+            "content_block":{"type":"thinking","thinking":"","signature":""}}});
+        assert_eq!(
+            parse_line(&start.to_string()),
+            vec![CliEvent::ThinkingStart]
+        );
+        let whole = |t: &str| {
+            let v = json!({"type":"assistant","parent_tool_use_id":null,"message":{
+                "content":[{"type":"thinking","thinking":t,"signature":"x"}]}});
+            parse_line(&v.to_string())
+        };
+        assert_eq!(
+            whole("Let me see."),
+            vec![CliEvent::AssistantThinking("Let me see.".into())]
+        );
+        assert_eq!(whole(""), vec![]);
     }
 
     #[test]
@@ -807,7 +882,7 @@ mod tests {
         assert!(long.len() < MAX_TOOL_RESULT_BYTES + 40 && long.ends_with("[truncated by clerse]"));
         // review-p4: the cut text, marker included, stays within the limit (a linked View item
         // over 256 KiB must not fail every send's attachment check).
-        let max = crate::drivers::claude::MAX_TEXT_BYTES as usize;
+        let max = crate::features::attachments::MAX_TEXT_BYTES as usize;
         for s in ["a".repeat(max + 1), "é".repeat(max)] {
             let cut = truncate(s, max);
             assert!(cut.len() <= max && cut.ends_with("[truncated by clerse]"));
@@ -924,7 +999,7 @@ mod tests {
                     tool_use_id: "toolu_1".into(),
                     content: "done".into(),
                     is_error: false,
-                    patch: vec![],
+                    files: vec![],
                 },
                 CliEvent::SubagentResult(SubagentResultLine {
                     tool_use_id: "toolu_1".into(),
@@ -953,7 +1028,7 @@ mod tests {
     }
 
     #[test]
-    fn can_use_tool_carries_requires_user_interaction() {
+    fn can_use_tool_says_if_it_needs_the_user_and_which_agent_asks() {
         let l = |flag: &str| {
             format!(
                 r#"{{"type":"control_request","request_id":"r","request":{{"subtype":"can_use_tool","tool_name":"X","input":{{}}{flag}}}}}"#
@@ -965,6 +1040,12 @@ mod tests {
         };
         assert!(flag(l(r#","requires_user_interaction":true"#)));
         assert!(!flag(l("")));
+        let agent = |l: String| match parse_line(&l).pop() {
+            Some(CliEvent::CanUseTool(a)) => a.agent_id,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(agent(l(r#","agent_id":"a9c""#)).as_deref(), Some("a9c"));
+        assert_eq!(agent(l("")), None);
     }
 
     #[test]
@@ -973,36 +1054,33 @@ mod tests {
         assert_eq!(
             parse_line(line),
             vec![CliEvent::RateLimit(vec![
-                (
-                    "five_hour".into(),
-                    UsageWindow {
-                        utilization: 0.95,
-                        resets_at: 1_800_000_000_000,
-                        status: "allowed_warning".into(),
-                    }
-                ),
-                (
-                    "seven_day".into(),
-                    UsageWindow {
-                        utilization: 0.5,
-                        resets_at: 1_800_604_800_000,
-                        status: "allowed".into(),
-                    }
-                ),
+                UsageWindow {
+                    id: "five_hour".into(),
+                    label: "Current session".into(),
+                    group: None,
+                    used: 0.95,
+                    resets_at: Some(1_800_000_000_000),
+                },
+                UsageWindow {
+                    id: "seven_day".into(),
+                    label: "This week".into(),
+                    group: None,
+                    used: 0.5,
+                    resets_at: Some(1_800_604_800_000),
+                },
             ])]
         );
         // Fallback when unifiedWindows is absent, and never fatal on empty/missing info.
         let top = r#"{"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"five_hour","resetsAt":1800000000,"status":"allowed","utilization":0.4}}"#;
         assert_eq!(
             parse_line(top),
-            vec![CliEvent::RateLimit(vec![(
-                "five_hour".into(),
-                UsageWindow {
-                    utilization: 0.4,
-                    resets_at: 1_800_000_000_000,
-                    status: "allowed".into(),
-                }
-            )])]
+            vec![CliEvent::RateLimit(vec![UsageWindow {
+                id: "five_hour".into(),
+                label: "Current session".into(),
+                group: None,
+                used: 0.4,
+                resets_at: Some(1_800_000_000_000),
+            }])]
         );
         assert_eq!(parse_line(r#"{"type":"rate_limit_event"}"#), vec![]);
         assert_eq!(

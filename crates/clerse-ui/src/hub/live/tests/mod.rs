@@ -36,6 +36,7 @@ fn node(id: NodeId, parent: Option<NodeId>, role: Role, text: &str, at: i64) -> 
             text: text.into(),
             ..Default::default()
         },
+        account_id: 1,
         claude_session_id: None,
         x: 0.,
         y: 0.,
@@ -53,13 +54,19 @@ fn reply(id: NodeId, parent: NodeId, text: &str, at: i64) -> Node {
 
 fn req(id: &str, project: ProjectId, node: NodeId, tool: &str, input: Value) -> PermissionRequest {
     PermissionRequest {
+        driver: clerse_protocol::Driver::Claude,
         request_id: id.into(),
         project_id: project,
         node_id: node,
+        agent_id: None,
+        allow: clerse_protocol::Allow::Always,
         tool_name: tool.into(),
+        kind: crate::fixtures::kind_of(tool),
         input,
         description: None,
         decision_reason: None,
+        files: vec![],
+        details: vec![],
         // Asked 19 s ago with the default 60 s timeout: 41 s left.
         requested_at: Some(NOW - 19_000),
         deadline_ms: NOW + 41_000,
@@ -73,6 +80,7 @@ fn live(ps: Vec<(Project, Vec<Node>)>) -> Live {
     let mut l = Live {
         connected: true,
         now_ms: NOW,
+        accounts: vec![crate::fixtures::account(1, "Claude Code")],
         collections: vec![Collection {
             id: INBOX,
             name: "Inbox".into(),

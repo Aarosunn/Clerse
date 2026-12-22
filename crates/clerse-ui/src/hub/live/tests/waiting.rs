@@ -294,24 +294,17 @@ fn enter_opens_the_requests_thread() {
 }
 
 #[test]
-fn questions_and_plans_are_only_denied_or_opened_here() {
+fn questions_are_only_denied_or_opened_here() {
     let q = json!({"questions": [{"question": "Which DB?", "header": "DB",
         "options": [{"label": "SQLite", "description": ""}]}]});
-    let plan = json!({"plan": "# Port Waiting\n\n1. model\n2. view"});
-    let mut p = req("p", 1, 2, "ExitPlanMode", plan);
-    p.deadline_ms += 1;
     let l = Live {
-        pending: vec![req("q", 1, 2, "AskUserQuestion", q), p],
+        pending: vec![req("q", 1, 2, "AskUserQuestion", q)],
         ..live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))])
     };
     let mut st = opened(&l);
     let w = waiting_of(&l, &st);
     assert_eq!(w.rows[0].text, "Which DB?");
     assert_eq!(w.rows[0].glyph, Glyph::Message);
-    assert_eq!(
-        (w.rows[1].text.as_str(), w.rows[1].glyph),
-        ("Port Waiting", Glyph::List)
-    );
     let labels: Vec<_> = open_row(&w)
         .1
         .buttons
@@ -319,18 +312,17 @@ fn questions_and_plans_are_only_denied_or_opened_here() {
         .map(|b| b.key.clone())
         .collect();
     assert_eq!(labels, ["n", "N", "↵"]);
-    // y and a (keys or buttons) answer nothing; n denies.
+    // c copies the question; y and a (keys or buttons) answer nothing; n denies.
+    assert_eq!(
+        key(&mut st, &l, "c"),
+        Some(Action::Copy("Which DB?".into()))
+    );
     assert_eq!(keys(&mut st, &l, &["y", "a"]), []);
     click(&mut st, &l, Click::Key(KeyBtn::Allow));
     assert!(st.held.is_empty());
     keys(&mut st, &l, &["n", "y"]);
     assert_eq!(st.held.len(), 1);
     assert_eq!(sent(&mut st, &l), [respond("q", Decision::Deny, None)]);
-    // c copies the plan as written.
-    assert_eq!(
-        key(&mut st, &l, "c"),
-        Some(Action::Copy("# Port Waiting\n\n1. model\n2. view".into()))
-    );
 }
 
 #[test]
@@ -598,12 +590,10 @@ fn the_reply_box_leaves_with_its_request() {
 }
 
 #[test]
-fn a_plan_or_question_with_no_text_shows_and_copies_its_input() {
-    let input = json!({"allowedPrompts": [{"tool": "Bash", "prompt": "run tests"}]});
-    let mut q = req("q", 1, 2, "AskUserQuestion", json!({"questions": []}));
-    q.deadline_ms += 1;
+fn a_question_with_no_text_shows_and_copies_its_input() {
+    let input = json!({"questions": []});
     let l = Live {
-        pending: vec![req("p", 1, 2, "ExitPlanMode", input.clone()), q],
+        pending: vec![req("q", 1, 2, "AskUserQuestion", input.clone())],
         ..live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))])
     };
     let mut st = opened(&l);
@@ -617,12 +607,6 @@ fn a_plan_or_question_with_no_text_shows_and_copies_its_input() {
         .collect();
     assert_eq!(code, json.lines().collect::<Vec<_>>());
     assert_eq!(key(&mut st, &l, "c"), Some(Action::Copy(json)));
-    keys(&mut st, &l, &["j"]);
-    assert!(!open_row(&waiting_of(&l, &st)).1.code.lines.is_empty());
-    assert_eq!(
-        key(&mut st, &l, "c"),
-        Some(Action::Copy("{\n  \"questions\": []\n}".into()))
-    );
 }
 
 #[test]
@@ -634,4 +618,70 @@ fn a_request_with_only_its_tool_is_named_once() {
     let mut st = opened(&l);
     key(&mut st, &l, "n");
     assert_eq!(st.toast_text(), Some("Denied: Bash · u undoes"));
+}
+
+#[test]
+fn another_clis_request_says_what_it_is_and_hides_nothing() {
+    let shown = |tool: &str, kind, input| {
+        let mut l = asks();
+        let mut r = req("f", 1, 2, tool, input);
+        r.deadline_ms = NOW + 1_000;
+        r.driver = clerse_protocol::Driver::Codex;
+        r.kind = kind;
+        l.pending = vec![r];
+        let (_, o) = open_row(&waiting_of(&l, &opened(&l)));
+        let lines = o.code.lines.iter();
+        let lines: Vec<String> = lines
+            .map(|l| l.iter().map(|t| t.text.as_str()).collect())
+            .collect();
+        (lines, o.buttons[1].label.clone())
+    };
+    let any = "any command outside the sandbox";
+    let hides = json!({ "command": "ls \u{202e}x" });
+    let (lines, always) = shown(any, ToolKind::Command, hides);
+    assert_eq!(lines, ["ls \u{fffd}x"]);
+    assert_eq!(always, format!("always allow {any} here"));
+    let host = json!({ "url": "https://a.example" });
+    let (lines, _) = shown("network access", ToolKind::Web, host);
+    assert_eq!(lines, ["Reach https://a.example"]);
+    let (lines, always) = shown(
+        "ma\u{200b}il",
+        ToolKind::Other,
+        json!({ "message": "Send?" }),
+    );
+    assert_eq!(
+        lines,
+        ["ma\u{fffd}il", "{", "  \"message\": \"Send?\"", "}"]
+    );
+    assert_eq!(always, "always allow ma\u{fffd}il here");
+}
+
+#[test]
+fn an_ask_of_several_files_names_each_and_what_else_it_covers() {
+    let mut l = asks();
+    let mut r = req("f", 1, 2, "Edit", json!({}));
+    r.deadline_ms = NOW + 1_000;
+    r.driver = clerse_protocol::Driver::Codex;
+    r.files = ["/w/a.rs", "/w/b.rs"]
+        .map(|path| FilePatch {
+            path: path.into(),
+            ..Default::default()
+        })
+        .to_vec();
+    r.details = vec!["opens /srv for writing".into()];
+    r.allow = clerse_protocol::Allow::Once;
+    l.pending = vec![r];
+    let st = opened(&l);
+    let w = waiting_of(&l, &st);
+    assert_eq!(w.rows[0].text, "2 files: /w/a.rs, /w/b.rs");
+    let (_, o) = open_row(&w);
+    let lines: Vec<String> = (o.code.lines.iter())
+        .map(|l| l.iter().map(|t| t.text.as_str()).collect())
+        .collect();
+    assert_eq!(lines, ["/w/a.rs", "/w/b.rs"]);
+    assert_eq!(o.details, ["opens /srv for writing"]);
+    assert_eq!(o.agent, "Codex");
+    // No "always" where the request takes none.
+    let keys: String = o.buttons.iter().map(|b| b.key.as_str()).collect();
+    assert_eq!(keys, "ynN↵");
 }

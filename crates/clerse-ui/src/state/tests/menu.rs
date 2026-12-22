@@ -24,10 +24,7 @@ fn menu_model() -> Model {
                 key: "permission_on_timeout".into()
             },
             // H7c: latest Claude plan limits.
-            Call::SettingsGet {
-                scope: "global".into(),
-                key: "usage.claude".into()
-            },
+            Call::UsageLimits {},
             // H7d: 30-day aggregated API-equivalent cost.
             Call::UsageCost {
                 days: 30,
@@ -40,16 +37,7 @@ fn menu_model() -> Model {
         &Call::ProjectList {},
         Ok(json!([project(1, "a"), project(2, "b")])),
     );
-    assert_eq!(
-        calls,
-        vec![
-            Call::NodeList { project_id: 2 },
-            Call::SettingsGet {
-                scope: "project:2".into(),
-                key: FORK_HEADS_KEY.into()
-            },
-        ]
-    );
+    assert_eq!(calls, vec![Call::NodeList { project_id: 2 }]);
     let mut b = vec![
         node(10, None, Role::User),
         node(11, Some(10), Role::Assistant),
@@ -552,9 +540,11 @@ fn the_hub_loads_the_always_allowed_tools_and_the_timeout_choice() {
         assert!(calls.contains(&Call::AllowRuleList {}) && calls.contains(&get));
     }
     let rule = AllowRule {
+        driver: clerse_protocol::Driver::Claude,
         id: 4,
         project_id: 1,
         tool: "Bash".into(),
+        kind: crate::fixtures::kind_of("Bash"),
         created_at: 1_700,
     };
     m.on_response(&Call::AllowRuleList {}, Ok(json!([rule.clone()])));
@@ -594,9 +584,11 @@ fn allow_rule_undo_redo_not_found_is_a_quiet_no_op() {
     use clerse_protocol::{AllowRule, ErrorCode, RpcError};
     let mut m = menu_model();
     m.allow_rules = vec![AllowRule {
+        driver: clerse_protocol::Driver::Claude,
         id: 6,
         project_id: 1,
         tool: "Bash".into(),
+        kind: crate::fixtures::kind_of("Bash"),
         created_at: 1_700,
     }];
     let del = Call::AllowRuleDelete { rule_id: 6 };
@@ -651,44 +643,43 @@ fn allow_rule_undo_redo_not_found_is_a_quiet_no_op() {
     assert!(m.error_status.is_some());
 }
 
-/// H7c: Settings > Usage loads `global/usage.claude` when the Hub opens (or connects on it) and
-/// replaces it from `usage_updated`; null or unreadable values show empty safely.
+/// H7c, P10: Settings > Usage loads `usage.limits` when the Hub opens (or connects on it), every
+/// account's; `usage_updated` replaces one account's limits and leaves the others; no report or
+/// an unreadable answer shows empty.
 #[test]
-fn the_hub_loads_and_updates_claude_usage() {
-    use clerse_protocol::{ClaudeUsage, UsageWindow};
-    let get = Call::SettingsGet {
-        scope: "global".into(),
-        key: USAGE_CLAUDE_KEY.into(),
-    };
+fn the_hub_loads_every_accounts_usage_and_an_update_changes_only_its_own() {
+    use clerse_protocol::{AccountUsage, UsageWindow};
+    let get = Call::UsageLimits {};
     let mut m = Model::new("/");
     assert!(!m.on_connected().contains(&get));
     m.view = View::Menu;
     for calls in [m.on_connected(), m.menu_refresh()] {
         assert!(calls.contains(&get));
     }
-    let mut windows = std::collections::BTreeMap::new();
-    windows.insert(
-        "five_hour".into(),
-        UsageWindow {
-            utilization: 0.34,
-            resets_at: 1_800_000_000_000,
-            status: "allowed".into(),
-        },
-    );
-    let report = ClaudeUsage {
-        windows,
-        received_at: 1_764_000_000_000,
+    let report = |account_id, received_at| AccountUsage {
+        account_id,
+        windows: vec![UsageWindow {
+            id: "five_hour".into(),
+            label: "Current session".into(),
+            group: None,
+            used: 0.34,
+            resets_at: Some(1_800_000_000_000),
+        }],
+        received_at,
     };
-    m.on_response(&get, Ok(json!(report)));
-    assert_eq!(m.menu_live(0).claude_usage.as_ref(), Some(&report));
-    m.on_response(&get, Ok(Value::Null));
-    assert_eq!(m.menu_live(0).claude_usage, None);
-    let mut next = report.clone();
-    next.received_at += 60_000;
-    m.apply(Event::UsageUpdated {
-        usage: next.clone(),
-    });
-    assert_eq!(m.menu_live(0).claude_usage.as_ref(), Some(&next));
+    m.on_response(&get, Ok(json!([report(1, 10)])));
+    assert_eq!(m.menu_live(0).usage, [report(1, 10)]);
+    // An account's first report joins the others; its next one replaces it alone.
+    for at in [20, 30] {
+        m.apply(Event::UsageUpdated {
+            usage: report(2, at),
+        });
+        assert_eq!(m.menu_live(0).usage, [report(1, 10), report(2, at)]);
+    }
+    for nothing in [json!([]), Value::Null] {
+        m.on_response(&get, Ok(nothing));
+        assert!(m.menu_live(0).usage.is_empty());
+    }
 }
 
 /// H7d: Settings > Cost requests `usage.cost` with the model's local UTC offset when the Hub
@@ -708,6 +699,7 @@ fn the_hub_loads_cost_report_with_local_tz_offset() {
         assert!(calls.contains(&call));
     }
     let report = CostReport {
+        turns_without_cost: 0,
         total_usd: 42.5,
         days: vec![CostDay {
             day: "2026-12-08".into(),
@@ -732,6 +724,7 @@ fn the_menu_sends_project_and_owner_chat_updates_and_keeps_archived_ones() {
     let chat = |by| Call::ChatUpdate {
         node_id: 1,
         title: None,
+        tab_named: None,
         description: None,
         by,
         collection: Some("Work".into()),
@@ -826,6 +819,7 @@ fn waiting_c_leaves_text_for_the_clipboard_and_a_timeout_is_said() {
         reason: "timed out".into(),
         outcome: Some(clerse_protocol::PermissionOutcome::TimedOut),
         resolved_at: None,
+        message: None,
         tool_use_id: None,
     });
     assert_eq!(
@@ -924,13 +918,14 @@ fn a_menu_open_brings_the_new_projects_card_on_screen() {
 
 #[test]
 fn sends_carry_the_composers_choices_and_forks_inherit_per_field() {
-    use clerse_protocol::{Effort, PermissionMode, TurnOptions};
+    use clerse_protocol::TurnOptions;
     let mut m = model();
+    m.upsert(node(5, Some(3), Role::Assistant));
     m.select(Some(2));
     m.turn_options = TurnOptions {
+        account_id: None,
         model: Some("opus".into()),
-        effort: Some(Effort::High),
-        permission_mode: Some(PermissionMode::Plan),
+        effort: Some("high".into()),
     };
     let want = m.turn_options.clone();
     match m.submit("hi").as_slice() {
@@ -942,25 +937,20 @@ fn sends_carry_the_composers_choices_and_forks_inherit_per_field() {
         other => panic!("{other:?}"),
     }
     // Nearest user node wins per field: root 1 asked for opus + high, its grandchild 4 for
-    // haiku + plan.
+    // haiku.
     let mut m = model();
     for n in &mut m.nodes {
         if n.id == 1 {
             n.content.model = Some("opus".into());
-            n.content.effort = Some(Effort::High);
+            n.content.effort = Some("high".into());
         }
         if n.id == 4 {
             n.content.model = Some("haiku".into());
-            n.content.permission_mode = Some(PermissionMode::Plan);
         }
     }
     let got = m.inherited_options(4);
     assert_eq!(got.model.as_deref(), Some("haiku"));
-    assert_eq!(got.effort, Some(Effort::High));
-    assert_eq!(
-        got.permission_mode, None,
-        "a mode is the chat's (chat.get_mode), never inherited from a turn"
-    );
+    assert_eq!(got.effort.as_deref(), Some("high"));
     assert_eq!(m.inherited_options(3).model.as_deref(), Some("opus"));
     assert_eq!(m.inherited_options(999), TurnOptions::default());
 }
@@ -1428,4 +1418,37 @@ fn a_project_added_elsewhere_appears_in_the_open_hub() {
         project: project(3, "elsewhere"),
     });
     assert!(listed(&m));
+}
+
+/// P10: the Hub reads a workspace's agents when its nodes come in, when the accounts change and,
+/// for the one on the canvas, when it opens.
+#[test]
+fn the_hub_reads_each_workspaces_agents_from_its_replies() {
+    let mut m = menu_model();
+    let agents = |m: &Model, p: ProjectId| m.menu_live(0).agents.get(&p).cloned();
+    // The nodes came before the accounts.
+    assert_eq!(agents(&m, 2), Some(vec![]));
+    let mut other = crate::fixtures::account(2, "Another CLI");
+    other.driver = Driver::Unknown;
+    let accounts = vec![crate::fixtures::account(1, "Claude Code"), other];
+    m.on_response(&Call::AccountList {}, Ok(json!(accounts)));
+    assert_eq!(agents(&m, 1), Some(vec![Driver::Claude]));
+    assert_eq!(agents(&m, 2), Some(vec![Driver::Claude]));
+    let by_other = |id, project_id| Node {
+        project_id,
+        account_id: 2,
+        created_at: 10,
+        ..node(id, None, Role::Assistant)
+    };
+    m.on_response(
+        &Call::NodeList { project_id: 2 },
+        Ok(json!([by_other(12, 2)])),
+    );
+    assert_eq!(agents(&m, 2), Some(vec![Driver::Unknown]));
+    // A turn on the canvas shows the next time the Hub opens.
+    m.apply(Event::NodeCreated {
+        node: by_other(20, 1),
+    });
+    m.menu_refresh();
+    assert_eq!(agents(&m, 1), Some(vec![Driver::Unknown, Driver::Claude]));
 }

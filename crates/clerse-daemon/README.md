@@ -11,17 +11,19 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
 | `execution/pool.rs` | persistent `claude` processes (ADR 0009): `Live` (child + stdin/stdout tasks), `Pool` (idle, LRU cap, idle timer, settle wait) |
 | `drivers/claude/` | `command.rs` (command builder + env scrub), `parser.rs` (`parse_line`: stdout → `CliEvent`), `turn.rs` (`start_turn`, `Turn` runner) |
 | `control/permissions.rs` | pending approvals, deadline timer (and what a timeout does: deny, or deny and stop the turn), always-allowed tools (stored, ADR 0012), control_response lines |
+| `execution/history.rs` | a chat as text, for a CLI that cannot resume its session (another account, a lost session, after an error) |
 | `data/store.rs` | rusqlite: migrations (`migrations/*.sql`, `PRAGMA user_version`; run with foreign keys off, each checks them before it commits), projects, nodes, events, settings; `store/collections.rs`: the ordered collections (Inbox first, soft delete); `store/allow_rules.rs`: the always-allowed tools (soft delete, restore by id); `store/cost.rs`: `usage.cost` SQL aggregation over per-turn `cost_usd` and recorded `usage`; `store/clear.rs`: `/clear` window epochs, replaced sessions, and active window session cross-check (migration 0021) |
 | `features/` | `btw.rs` (side questions), `chat.rs`, `clear.rs` (`chat.clear` epoch clear, deletion safety checks, startup + hourly 7-day transcript retention sweep under `CLERSE_TRANSCRIPTS_DIR`), `collections.rs`, `commands.rs` (per-chat CLI slash commands from `init` / `commands_changed`), `files.rs` (`project.files` workspace file walker and matcher for `@file` completion), `mode.rs` (per-window permission modes), `plan.rs`, `subagents.rs` (in-memory per-chat subagent tracking from `Agent` spawns, `task_*`, and `parent_tool_use_id` lines), `context.rs`, `usage.rs` (Claude plan limits from `rate_limit_event`), `views.rs`: request handlers per feature |
 | `bin/clerse-fake-claude.rs` | replays `dev/fixtures/claude/*.ndjson` in place of `claude`; tests + dev |
 
 ## Turn data flow
 1. `turn.send` → `claude::start_turn`: validate prompt, claim the chat's turn slot (`App::claim_turn`), reject a
-   non-draft user node, run `plan_resume` (before any DB write), fill the draft user node (or add a
+   non-draft user node, run `Replay::plan_resume` (`execution/history.rs`, before any DB write), fill the draft user node (or add a
    user child), insert the assistant node (`streaming`), return `TurnStarted`.
 2. `plan_resume`: parent assistant `done` with a session id → `--resume SID [--resume-session-at UUID] --fork-session`,
    unless an idle process that produced the parent exists with the same model/effort/mode (ADR 0009): then the prompt is written to it, no spawn;
-   no assistant ancestor → fresh; otherwise fresh with the ancestor chain replayed as text.
+   no assistant ancestor → fresh; otherwise fresh with the ancestor chain replayed as text (`Replay::before`: one line per tool call, at most
+   300,000 bytes, the first user message and the newest ones stay).
 3. `Turn::run` (background task, supervised so a panic marks the node `error`): spawn `claude` in its
    own process group (`KillGroup` SIGKILLs the whole group on turn end/cancel/shutdown/panic), write the prompt line, keep stdin open via an mpsc channel.
    Each stdout line → `parse_line` → `Turn::handle` → `App::emit` (row in `events` + broadcast).
@@ -46,8 +48,8 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
 - **Daemon killed mid-turn**: child dies with us (`kill_on_drop`); on next start every `streaming`
   node becomes `error` "daemon restarted mid-turn" — `Store::fail_streaming_nodes`.
 - **Nobody answers a permission**: denied after `global/permission_timeout_secs` (default 60, clamped to 1..86400 s).
-- **`busy`**: one turn per chat, at most `global/max_concurrent_turns` (1-8, default 2) in all
-  (ADR 0008) - `App::claim_turn`. The slot is released at `result`.
+- **`busy`**: one turn per window (a chat, or a branch of it), at most `global/max_concurrent_turns`
+  (1-12, default 2) in all (ADR 0008) - `App::claim_turn`. The slot is released at `result`.
 - **"another clerse daemon is already listening"**: something answers on the socket. A dead
   socket file is removed automatically. "path must be shorter than SUN_LEN": socket path > 108 bytes.
 - **Slow client**: falls >4096 events behind and silently skips some (stderr logs "slow client").
@@ -55,7 +57,7 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
   Compare raw output to `parse_line` tests in `drivers/claude/parser.rs`.
 
 ## Debugging
-- Daemon logs go to stderr. The DB is plain SQLite: `sqlite3 <data_dir>/clerse.db 'select kind,
+- Daemon logs go to stderr. The DB is plain SQLite: `sqlite3 <data_dir>/canvas.db 'select kind,
   payload_json from events order by id desc limit 20'`.
 - Drive it by hand: `CLERSE_SOCKET=/tmp/c.sock CLERSE_DATA_DIR=/tmp/cd
   CLERSE_CLAUDE_BIN=.target/debug/clerse-fake-claude cargo run -p clerse-daemon`, then

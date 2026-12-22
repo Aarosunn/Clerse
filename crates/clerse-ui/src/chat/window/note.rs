@@ -40,12 +40,17 @@ impl ThreadWindow {
     }
 
     /// Whether `p` is inside this window's note editor (exempt from canvas Shift-pan).
-    pub fn in_note_editor(&self, p: gpui::Point<gpui::Pixels>, cx: &gpui::App) -> bool {
+    pub fn in_note_editor(
+        &self,
+        p: gpui::Point<gpui::Pixels>,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> bool {
         matches!(self.win.body, Body::Note { .. })
             && self
                 .note
                 .as_ref()
-                .is_some_and(|s| s.editor.read(cx).bounds.contains(&p))
+                .is_some_and(|s| s.editor.read(cx).on_screen(window).contains(&p))
     }
 
     /// Make the note's editor on first sight, and keep it showing the stored text

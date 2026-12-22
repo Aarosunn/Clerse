@@ -205,7 +205,7 @@ fn new_button(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
             .child(s.new_label.clone())
     };
     let b = if s.focus == Some(SideItem::New) {
-        b.shadow(focus_ring())
+        b.relative().children(focus_ring(1., 10.))
     } else {
         b
     };

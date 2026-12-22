@@ -4,6 +4,7 @@ use serde_json::json;
 
 mod about;
 mod agents;
+mod answer;
 mod attempts;
 mod chats;
 mod daemon;
@@ -19,11 +20,18 @@ pub(crate) fn node(id: NodeId, parent: Option<NodeId>, role: Role) -> Node {
         role,
         status: NodeStatus::Done,
         content: NodeContent::default(),
+        account_id: 1,
         claude_session_id: None,
         x: 0.0,
         y: 0.0,
         created_at: 0,
     }
+}
+
+/// `n` made as the head of a branch.
+pub(crate) fn heads_branch(mut n: Node) -> Node {
+    n.content.branch_head = true;
+    n
 }
 
 fn project(id: ProjectId, name: &str) -> Project {
@@ -48,10 +56,6 @@ fn model() -> Model {
             Call::EventsSubscribe { project_id: 1 },
             Call::NodeList { project_id: 1 },
             Call::AsideList { project_id: 1 },
-            Call::SettingsGet {
-                scope: "project:1".into(),
-                key: FORK_HEADS_KEY.into()
-            },
             Call::ViewList { project_id: 1 },
             Call::CanvasGet { project_id: 1 },
         ]
@@ -75,6 +79,7 @@ fn aside(id: i64, node: Option<NodeId>, status: NodeStatus) -> Aside {
         status,
         content: Default::default(),
         created_at: id,
+        account_id: 1,
         branch_node_id: None,
     }
 }
@@ -98,13 +103,19 @@ fn press(m: &mut Model, keys: &[&str]) -> Vec<Call> {
 
 fn permission(id: &str, tool: &str, input: Value) -> PermissionRequest {
     PermissionRequest {
+        driver: clerse_protocol::Driver::Claude,
         request_id: id.into(),
         project_id: 1,
         node_id: 2,
+        agent_id: None,
+        allow: clerse_protocol::Allow::Always,
         tool_name: tool.into(),
+        kind: crate::fixtures::kind_of(tool),
         input,
         description: None,
         decision_reason: None,
+        files: vec![],
+        details: vec![],
         requested_at: None,
         deadline_ms: 0,
         tool_use_id: None,

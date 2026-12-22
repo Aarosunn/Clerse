@@ -4,6 +4,10 @@
 use clerse_daemon::{Config, run};
 use std::path::PathBuf;
 
+/// The database in the data folder. Not v0.1.0's `clerse.db`: that file is neither read nor
+/// removed (ADR 0027).
+const DB_FILE: &str = "canvas.db";
+
 // Two workers, not one per core: the daemon serves one user and its store is one connection, so
 // more threads only cost stacks and allocator arenas. Two keeps the socket answering while one
 // is inside a slow store call.
@@ -11,11 +15,12 @@ use std::path::PathBuf;
 async fn main() {
     let config = Config {
         socket: clerse_protocol::socket_path(),
-        db_path: clerse_protocol::data_dir().join("clerse.db"),
+        db_path: clerse_protocol::data_dir().join(DB_FILE),
         // The bare name is looked up on PATH, then in the usual folders, for each spawn.
         claude_bin: std::env::var_os("CLERSE_CLAUDE_BIN")
             .map(PathBuf::from)
             .unwrap_or_else(|| "claude".into()),
+        codex_bin: clerse_daemon::find_codex(),
         transcripts_dir: clerse_daemon::transcripts_dir(),
     };
     if let Err(e) = run(config).await {

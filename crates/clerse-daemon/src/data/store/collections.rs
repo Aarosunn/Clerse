@@ -1,4 +1,4 @@
-//! Collections (migration 0018): the Hub's named, ordered groups of workspaces.
+//! Collections: the Hub's named, ordered groups of workspaces.
 //!
 //! The Inbox ([`INBOX`]) is row 1: always first, never deleted or moved. `sort_order` orders
 //! every row, deleted ones too, as 0, 1, 2 ... with no gaps; a collection's `position` (its list
@@ -516,7 +516,7 @@ mod tests {
         assert_eq!(s.add_project_in("/p", "p", 99).unwrap(), Ok(p));
     }
 
-    /// H5: what a send in an archived canvas does to it (`turn::begin_turn`): back to active in
+    /// H5: what a send in an archived canvas does to it (`start::begin_turn`): back to active in
     /// the collection it had; an active one does not change (so no `project_updated`).
     #[test]
     fn restoring_an_archived_workspace_keeps_its_collection() {

@@ -6,8 +6,8 @@ impl Model {
     /// The model and effort the nearest user turn at or above `from` asked for, per field: what a
     /// thread (a fork head especially) shows and resends (ADR 0006). Never the permission mode:
     /// that is the chat's own (`chat.get_mode`), and a new branch starts at ask.
-    pub fn inherited_options(&self, from: NodeId) -> clerse_protocol::TurnOptions {
-        let mut out = clerse_protocol::TurnOptions::default();
+    pub fn inherited_options(&self, from: NodeId) -> TurnOptions {
+        let mut out = TurnOptions::default();
         let mut cur = Some(from);
         while let Some(id) = cur {
             let Some(n) = self.nodes.iter().find(|n| n.id == id) else {
@@ -16,7 +16,7 @@ impl Model {
             if n.role == Role::User {
                 let c = &n.content;
                 out.model = out.model.or_else(|| c.model.clone());
-                out.effort = out.effort.or(c.effort);
+                out.effort = out.effort.or_else(|| c.effort.clone());
             }
             cur = n.parent_id;
         }
@@ -87,6 +87,7 @@ impl Model {
             return vec![Call::ChatUpdate {
                 node_id,
                 title: None,
+                tab_named: None,
                 description: Some(text.trim().to_owned()),
                 by: clerse_protocol::Author::Owner,
                 collection: None,
@@ -107,20 +108,20 @@ impl Model {
             self.enter_mode(Mode::Normal);
             return vec![Call::AsideAsk { node_id, prompt }];
         }
-        // Editing a sent message: the text goes as a new sibling turn of it (ADR 0005).
+        // Editing a sent message: the text goes in its place (ADR 0024).
         if let Some(node_id) = self.resend.take() {
             let prompt = Some(self.prompt.take());
             self.enter_mode(Mode::Normal);
             return vec![Call::TurnResend { node_id, prompt }];
         }
-        // The daemon only continues from an assistant node or fills a draft.
         let target = self.live_selected().map(|id| self.send_target(id));
         if let Some(None) = target {
-            self.status = "this prompt has no reply yet — select its reply, or b to branch".into();
+            self.status = "the last message has no reply yet: retry it first".into();
             return vec![];
         }
         let prompt = self.prompt.take();
-        self.enter_mode(Mode::Normal);
+        // The text box keeps the keys, as in the artifact: what is typed next is text. On the
+        // canvas its letters would be keys, and `y` allows what a request card asks for.
         match target.flatten() {
             Some(node_id) => vec![Call::TurnSend {
                 node_id,
@@ -140,26 +141,67 @@ impl Model {
                 vec![Call::BranchCreate {
                     project_id,
                     parent_id: None,
+                    message_id: None,
+                    options: Default::default(),
                 }]
             }
         }
     }
 
-    /// Where a prompt typed on `id` goes: drafts and assistant nodes take it
-    /// directly; an answered user node continues from its newest reply, if any.
+    /// Where a prompt typed while `id` is selected goes: the end of its window's line, whichever
+    /// message of it that is. Sent from an older reply it would make a branch, and only the
+    /// user's own branch actions do that. The daemon goes on from a reply or fills a draft.
     pub(super) fn send_target(&self, id: NodeId) -> Option<NodeId> {
-        let node = self.nodes.iter().find(|n| n.id == id)?;
-        if node.role == Role::Assistant || node.status == NodeStatus::Draft {
-            return Some(id);
-        }
-        self.nodes
-            .iter()
-            .filter(|n| n.parent_id == Some(id) && n.role == Role::Assistant)
-            .map(|n| n.id)
-            .max()
+        let tip = self.line_of(id)?.tip;
+        let node = &self.nodes[self.index_of(tip)?];
+        (node.role == Role::Assistant || node.status == NodeStatus::Draft).then_some(tip)
     }
 
-    /// Retry: ask the sent user message `user_node` again, unchanged, as a new sibling turn.
+    /// The attempt that stands in the place of sent message `id`; `id` when none is loaded.
+    pub(super) fn standing(&self, id: NodeId) -> NodeId {
+        self.attempts(id)
+            .filter(|n| !n.content.replaced)
+            .map(|n| n.id)
+            .max()
+            .unwrap_or(id)
+    }
+
+    /// Every attempt at the message `id` is an attempt at.
+    fn attempts(&self, id: NodeId) -> impl Iterator<Item = &Node> {
+        let first = self.first_attempt(id);
+        (self.nodes.iter()).filter(move |n| n.content.resend_of.unwrap_or(n.id) == first)
+    }
+
+    fn first_attempt(&self, id: NodeId) -> NodeId {
+        let n = self.index_of(id).map(|i| &self.nodes[i]);
+        n.and_then(|n| n.content.resend_of).unwrap_or(id)
+    }
+
+    /// Attempt `id` stands in its message's place now, the others do not.
+    pub(super) fn set_standing(&mut self, id: NodeId) {
+        let first = self.first_attempt(id);
+        for n in &mut self.nodes {
+            if n.content.resend_of.unwrap_or(n.id) == first {
+                n.content.replaced = n.id != id;
+            }
+        }
+    }
+
+    /// The daemon put `new` in the place of attempt `old`: one undo step of `new`'s canvas,
+    /// wherever the user is by now. Undo and redo choose which one stands; nothing runs again.
+    pub(super) fn replaced_turn(&mut self, new: &Node, old: NodeId, edited: bool) {
+        let label = if edited {
+            "edit a message"
+        } else {
+            "retry a message"
+        };
+        let stand = |node_id| vec![Call::TurnRestore { node_id }];
+        let entry = Entry::new(label, stand(old), stand(new.id));
+        // It is done already: nothing goes out for it.
+        (self.undo).push_doing(Surface::Canvas(new.project_id), entry, &[]);
+    }
+
+    /// Retry: ask the sent user message `user_node` again, unchanged; the new turn takes its place.
     pub fn retry(&mut self, user_node: NodeId) -> Vec<Call> {
         if !self.connected {
             self.status = "not connected".into();
@@ -172,26 +214,59 @@ impl Model {
         }]
     }
 
-    /// Edit-and-resend from the bubble's own editor (C18): `text` goes as a new attempt of the
-    /// sent user message `id` (ADR 0005, 0016). Nothing for a node that is not a sent user message.
+    /// Edit-and-resend from the bubble's own editor (C18): `text` goes in the place of the
+    /// sent user message `id` (ADR 0024). Nothing for a node that is not a sent user message.
     /// Refused by the daemon (`busy`), the text comes back in the box as an armed edit (`resend`).
     pub fn resend_edited(&mut self, id: NodeId, text: &str) -> Vec<Call> {
         if !self.connected {
             self.status = "not connected".into();
             return vec![];
         }
-        let sent = self
-            .nodes
-            .iter()
-            .any(|n| n.id == id && n.role == Role::User && n.status != NodeStatus::Draft);
-        if !sent {
+        if !self.is_sent_message(id) {
             return vec![];
         }
-        self.status = "sending the edit as a new attempt…".into();
+        self.status = "sending the edit in place of the message…".into();
         vec![Call::TurnResend {
             node_id: id,
             prompt: Some(text.into()),
         }]
+    }
+
+    pub(crate) fn is_sent_message(&self, id: NodeId) -> bool {
+        (self.nodes.iter())
+            .any(|n| n.id == id && n.role == Role::User && n.status != NodeStatus::Draft)
+    }
+
+    /// The branch button: a new branch beside the sent user message `id`, which starts with
+    /// `options` and with that message's text in its box (`branch_made`). Nothing for a node that
+    /// is not a sent user message.
+    pub fn branch_beside(&mut self, id: NodeId, options: TurnOptions) -> Vec<Call> {
+        if !self.connected {
+            self.status = "not connected".into();
+            return vec![];
+        }
+        let Some(project_id) = self.project.filter(|_| self.is_sent_message(id)) else {
+            return vec![];
+        };
+        self.status = "opening a branch…".into();
+        vec![Call::BranchCreate {
+            project_id,
+            parent_id: None,
+            message_id: Some(id),
+            options,
+        }]
+    }
+
+    /// The daemon made branch `head`: one undo step of its canvas, wherever the user is by now.
+    pub(super) fn branch_made(&mut self, head: &Node) {
+        let node_id = head.id;
+        let entry = Entry::new(
+            "branch from a message",
+            vec![Call::NodeDelete { node_id }],
+            vec![Call::NodeRestore { node_id }],
+        );
+        // It is done already: nothing goes out for it.
+        (self.undo).push_doing(Surface::Canvas(head.project_id), entry, &[]);
     }
 
     /// A new root chat in this project (the bar's "New chat"): a root draft, then Insert mode.
@@ -203,6 +278,8 @@ impl Model {
         vec![Call::BranchCreate {
             project_id,
             parent_id: None,
+            message_id: None,
+            options: Default::default(),
         }]
     }
 
@@ -229,6 +306,8 @@ impl Model {
         vec![Call::BranchCreate {
             project_id,
             parent_id: sel,
+            message_id: None,
+            options: sel.map(|_| self.turn_options.clone()).unwrap_or_default(),
         }]
     }
 }

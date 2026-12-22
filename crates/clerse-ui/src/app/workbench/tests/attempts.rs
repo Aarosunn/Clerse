@@ -1,8 +1,7 @@
-//! Under a message of yours (C18, ADR 0016): hover shows retry / edit / copy; retry and a saved
-//! edit reach the daemon as `turn.resend`; the `‹ n/N ›` pill flips the attempt drawn.
+//! Under a message of yours (C18, ADR 0024): hover shows retry / edit / copy / branch; retry and a
+//! saved edit reach the daemon as `turn.resend`, whose turn takes the old one's place.
 
 use super::*;
-use crate::derive::FLIP_REFUSED;
 
 /// A live canvas whose message 1 says something (an empty message draws no bubble), in a
 /// 1600 x 1000 active window.
@@ -57,7 +56,7 @@ fn pill(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<String> {
         let w = t.scene.windows.iter().find(|w| w.id == 1)?;
         match &w.body {
             Body::Thread { items, .. } => match items.first() {
-                Some(Item::User { attempts, .. }) => attempts.map(|a| a.label()),
+                Some(Item::User { attempts, .. }) => attempts.first().map(|a| a.label()),
                 _ => None,
             },
             _ => None,
@@ -73,6 +72,24 @@ fn drawn(wb: &Entity<Workbench>, cx: &mut VisualTestContext, n: NodeId) -> bool 
             .iter()
             .any(|(k, v)| k.0 == 1 && *v == n)
     })
+}
+
+/// The daemon's events that put attempt `to` in the place of `from`, both attempts at message 1.
+fn stands(wb: &Entity<Workbench>, cx: &mut VisualTestContext, from: NodeId, to: NodeId) {
+    for (id, replaced) in [(from, true), (to, false)] {
+        let mut n = wb.read_with(cx, |t, _| {
+            let m = &t.live_ref().unwrap().model;
+            m.nodes.iter().find(|n| n.id == id).unwrap().clone()
+        });
+        n.content.replaced = replaced;
+        incoming(
+            wb,
+            cx,
+            Incoming::msg(ServerMsg::event(Event::NodeUpdated { node: n })),
+        );
+    }
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
 }
 
 /// The daemon's answer to the retry of node 1: attempt 3 (a root, `resend_of` 1) and its reply 4.
@@ -95,10 +112,11 @@ fn retried(wb: &Entity<Workbench>, cx: &mut VisualTestContext, reply: clerse_pro
         })
     });
     cx.run_until_parked();
+    stands(wb, cx, 1, 3);
 }
 
 #[gpui::test]
-fn hover_shows_retry_and_the_new_attempt_flips_back_with_its_pill(cx: &mut TestAppContext) {
+fn hover_shows_retry_and_the_new_turn_takes_the_old_ones_place(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
     let (w, i) = at(&wb, cx, 1);
     assert!(
@@ -121,9 +139,10 @@ fn hover_shows_retry_and_the_new_attempt_flips_back_with_its_pill(cx: &mut TestA
             prompt: None
         }]
     );
-    // The new attempt is shown in the old one's place, in the same window: 2/2.
+    // The new attempt is shown in the old one's place, in the same window. No pill: a retry is
+    // no version of the message.
     retried(&wb, cx, clerse_protocol::NodeStatus::Done);
-    assert_eq!(pill(&wb, cx).as_deref(), Some("2/2"));
+    assert_eq!(pill(&wb, cx), None);
     assert!(drawn(&wb, cx, 4) && !drawn(&wb, cx, 2));
     let threads = wb.read_with(cx, |t, _| {
         (t.scene.windows.iter())
@@ -131,37 +150,102 @@ fn hover_shows_retry_and_the_new_attempt_flips_back_with_its_pill(cx: &mut TestA
             .count()
     });
     assert_eq!(threads, 1, "no extra window for the old attempt");
-    // ‹ shows the first attempt and its answer.
-    let (w, i) = at(&wb, cx, 3);
-    click_on(cx, sel(format!("att-{w}-{i}-prev")));
-    assert_eq!(pill(&wb, cx).as_deref(), Some("1/2"));
+    // `turn.restore` (undo): the first attempt and its answer are back.
+    stands(&wb, cx, 3, 1);
     assert!(drawn(&wb, cx, 2) && !drawn(&wb, cx, 4));
-    assert_eq!(
-        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone()),
-        "attempt 1 of 2"
-    );
-    assert!(sent(&wb, cx).is_empty(), "flipping is the UI's own");
+    assert!(sent(&wb, cx).is_empty());
 }
 
+/// The branch button opens an empty window with the message's text in its box, also while the
+/// chat's turn runs. Nothing is sent until the user does, and undo takes the window back.
 #[gpui::test]
-fn a_flip_waits_for_the_running_answer(cx: &mut TestAppContext) {
+fn the_branch_button_makes_a_branch_beside_the_message(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
-    retried(&wb, cx, clerse_protocol::NodeStatus::Streaming);
-    let (w, i) = at(&wb, cx, 3);
-    click_on(cx, sel(format!("att-{w}-{i}-prev")));
-    assert_eq!(
-        pill(&wb, cx).as_deref(),
-        Some("2/2"),
-        "still the running one"
-    );
-    assert_eq!(
-        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone()),
-        FLIP_REFUSED
-    );
+    wb.update(cx, |t, cx| {
+        t.live_mut().unwrap().model.nodes[1].status = clerse_protocol::NodeStatus::Streaming;
+        t.input.update(cx, |i, _| i.fill("half a thought".into()));
+    });
+    let options = wb.update(cx, |t, _| {
+        // The window's own pick, not what its messages asked for.
+        t.controls.seed(
+            1,
+            &clerse_protocol::TurnOptions {
+                model: Some("opus".into()),
+                effort: Some("low".into()),
+                ..Default::default()
+            },
+        );
+        t.controls.options(1)
+    });
+    assert_eq!(options.model.as_deref(), Some("opus"));
+    let (w, i) = hover(&wb, cx, 1);
+    click_on(cx, sel(format!("branch-{w}-{i}")));
+    assert!(!editing(&wb, cx));
+    let made = Call::BranchCreate {
+        project_id: 1,
+        parent_id: None,
+        message_id: Some(1),
+        options,
+    };
+    assert_eq!(sent(&wb, cx), std::slice::from_ref(&made));
+    let mut head = heads_branch(node(5, None, Role::User));
+    head.status = clerse_protocol::NodeStatus::Draft;
+    head.content.branch_of = Some(1);
+    let answer = |cx: &mut VisualTestContext, call: &Call, value: serde_json::Value| {
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                assert_eq!(l.model.on_response(call, Ok(value)), []);
+                l.dirty = true;
+            })
+        });
+        draw(cx);
+    };
+    let boxed = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, cx| {
+            let e = t.input.read(cx);
+            (t.composer_win, e.text().to_string(), e.caret())
+        })
+    };
+    let text = "Make the timeout configurable";
+    answer(cx, &made, json!(head));
+    assert_eq!(boxed(cx), (Some(5), text.into(), text.len()));
+    assert_eq!(sent(&wb, cx), []);
+    // The box has the keys: what is typed changes the message.
+    cx.simulate_input(" now");
+    assert_eq!(boxed(cx).1, format!("{text} now"));
+
+    // Undo: the window goes, and the chat's own unsent text is in its box.
+    let step = |cx: &mut VisualTestContext, back: bool| {
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                let calls = if back { l.model.undo() } else { l.model.redo() };
+                l.send_all(calls);
+            })
+        });
+        sent(&wb, cx)
+    };
+    assert_eq!(step(cx, true), [Call::NodeDelete { node_id: 5 }]);
+    let gone = Event::NodeDeleted { node_id: 5 };
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(gone)));
+    draw(cx);
+    assert_eq!(boxed(cx).0, Some(1));
+    assert_eq!(boxed(cx).1, "half a thought");
+    // Redo: back, with what was typed.
+    let back = Call::NodeRestore { node_id: 5 };
+    assert_eq!(step(cx, false), std::slice::from_ref(&back));
+    answer(cx, &back, json!([head]));
+    wb.update(cx, |t, cx| {
+        let l = t.live_mut().unwrap();
+        l.model.select(Some(5));
+        l.dirty = true;
+        cx.notify();
+    });
+    draw(cx);
+    assert_eq!(boxed(cx).1, format!("{text} now"));
 }
 
 #[gpui::test]
-fn edit_opens_the_bubble_and_enter_sends_the_new_text_as_an_attempt(cx: &mut TestAppContext) {
+fn edit_opens_the_bubble_and_enter_sends_the_new_text_in_its_place(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
     let (w, i) = hover(&wb, cx, 1);
     click_on(cx, sel(format!("edit-{w}-{i}")));
@@ -210,15 +294,60 @@ fn the_edit_forms_buttons_cancel_and_save(cx: &mut TestAppContext) {
     );
 }
 
+/// One turn per window: while its answer runs nothing replaces a message of it. A changed text
+/// stays in its editor to be saved later; an unchanged one just closes.
 #[gpui::test]
-fn flipping_away_from_an_edited_attempt_closes_its_editor(cx: &mut TestAppContext) {
+fn while_the_window_answers_retry_and_save_wait_and_the_editor_stays(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    let set = |cx: &mut VisualTestContext, status| {
+        wb.update(cx, |t, cx| {
+            let l = t.live_mut().unwrap();
+            l.model.nodes[1].status = status;
+            l.dirty = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    let said = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone())
+    };
+    set(cx, clerse_protocol::NodeStatus::Streaming);
+    let (w, i) = hover(&wb, cx, 1);
+    click_on(cx, sel(format!("retry-{w}-{i}")));
+    assert_eq!(
+        said(cx),
+        "one turn at a time: retry once this answer finishes"
+    );
+    hover(&wb, cx, 1);
+    click_on(cx, sel(format!("edit-{w}-{i}")));
+    cx.simulate_input(" now");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        said(cx),
+        "one turn at a time: save once this answer finishes"
+    );
+    assert!(editing(&wb, cx));
+    assert!(sent(&wb, cx).is_empty());
+    set(cx, clerse_protocol::NodeStatus::Done);
+    cx.simulate_keystrokes("enter");
+    assert!(!editing(&wb, cx));
+    assert_eq!(
+        sent(&wb, cx),
+        [Call::TurnResend {
+            node_id: 1,
+            prompt: Some("Make the timeout configurable now".into())
+        }]
+    );
+}
+
+#[gpui::test]
+fn an_attempt_that_is_replaced_while_it_is_edited_closes_its_editor(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
     retried(&wb, cx, clerse_protocol::NodeStatus::Done);
     let (w, i) = hover(&wb, cx, 3);
     click_on(cx, sel(format!("edit-{w}-{i}")));
     assert!(editing(&wb, cx));
-    click_on(cx, sel(format!("att-{w}-{i}-prev")));
-    assert_eq!(pill(&wb, cx).as_deref(), Some("1/2"));
+    stands(&wb, cx, 3, 1);
     assert!(
         !editing(&wb, cx),
         "attempt 3 is no longer drawn: nothing to edit"
@@ -284,19 +413,19 @@ fn the_bubble_editor_keeps_its_keys_survives_a_blur_and_saves_only_a_change(
     assert!(!editing(&wb, cx));
 }
 
-/// R-A7 minor: flipping the selected window's attempt moves the selection to the shown chain's
+/// R-A7 minor: an undone retry in the selected window moves the selection to the shown chain's
 /// tip, so the next prompt continues the attempt on screen.
 #[gpui::test]
-fn a_flip_moves_the_selection_and_the_next_prompt_to_the_shown_attempt(cx: &mut TestAppContext) {
+fn an_undone_retry_moves_the_selection_and_the_next_prompt_to_the_old_turn(
+    cx: &mut TestAppContext,
+) {
     let (wb, cx) = open_said(cx);
     retried(&wb, cx, clerse_protocol::NodeStatus::Done);
     let selected = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| t.live_ref().unwrap().model.selected)
     };
     assert_eq!(selected(&wb, cx), Some(4));
-    let (w, i) = at(&wb, cx, 3);
-    click_on(cx, sel(format!("att-{w}-{i}-prev")));
-    assert_eq!(pill(&wb, cx).as_deref(), Some("1/2"));
+    stands(&wb, cx, 3, 1);
     assert_eq!(selected(&wb, cx), Some(2));
     cx.simulate_keystrokes("enter");
     cx.simulate_input("go on");
@@ -413,11 +542,11 @@ fn a_selection_left_in_a_hidden_attempt_moves_to_the_shown_chain(cx: &mut TestAp
     );
 }
 
-/// F1a (ADR 0013 / 0015): a retry is a window of its own in the daemon. The mode read, the pill's
-/// pick and `/clear` name the shown attempt's chain by its tip (the retry's reply, 4), which the
-/// daemon resolves to the retry's window; flipped back, the first attempt's tip (2).
+/// F1a (ADR 0013 / 0015): the mode read, the pill's pick and `/clear` name the chain on screen by
+/// its tip (the retry's reply, 4), which the daemon resolves to the window; after an undo, the
+/// first attempt's tip (2).
 #[gpui::test]
-fn mode_and_clear_name_the_shown_attempts_daemon_window(cx: &mut TestAppContext) {
+fn mode_and_clear_name_the_shown_chains_tip(cx: &mut TestAppContext) {
     use clerse_protocol::PermissionMode as P;
     let (wb, cx) = open_said(cx);
     let window_calls = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
@@ -433,7 +562,7 @@ fn mode_and_clear_name_the_shown_attempts_daemon_window(cx: &mut TestAppContext)
     retried(&wb, cx, clerse_protocol::NodeStatus::Done);
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    // The retry's window is read once it shows.
+    // The window is asked for by its new tip.
     assert_eq!(
         window_calls(&wb, cx),
         vec![Call::ChatGetMode { node_id: 4 }]
@@ -443,29 +572,27 @@ fn mode_and_clear_name_the_shown_attempts_daemon_window(cx: &mut TestAppContext)
         window_calls(&wb, cx),
         vec![Call::ChatSetMode {
             node_id: 4,
-            mode: P::Auto
+            mode: P::Bypass
         }]
     );
     cx.simulate_keystrokes("enter");
     cx.simulate_input("/clear");
     cx.simulate_keystrokes("enter");
     assert_eq!(window_calls(&wb, cx), vec![Call::ChatClear { node_id: 4 }]);
-    // Flipped to 1/2: the chat's own window (read when the window first showed).
+    // Undone: the old tip.
     cx.simulate_keystrokes("escape");
-    let (w, i) = at(&wb, cx, 3);
-    click_on(cx, sel(format!("att-{w}-{i}-prev")));
-    assert_eq!(pill(&wb, cx).as_deref(), Some("1/2"));
+    stands(&wb, cx, 3, 1);
     click_on(cx, "win-mode-frame-1");
     assert_eq!(
         window_calls(&wb, cx),
         vec![Call::ChatSetMode {
             node_id: 2,
-            mode: P::Auto
+            mode: P::Bypass
         }]
     );
 }
 
-/// C28 (ADR 0016): after an edit of a chat's first message, its title still comes from the
+/// C28 (ADR 0024): after an edit of a chat's first message, its title still comes from the
 /// window's first attempt (where a rename is stored): on its window, in the crumb's switcher, and
 /// in the crumb of a branch made inside the new attempt.
 #[gpui::test]
@@ -482,9 +609,11 @@ fn an_edited_first_message_keeps_the_chats_title_in_the_switcher_and_crumb(
             let made = Call::BranchCreate {
                 project_id: 1,
                 parent_id: Some(4),
+                message_id: None,
+                options: Default::default(),
             };
             l.model
-                .on_response(&made, Ok(json!(node(5, Some(4), Role::User))));
+                .on_response(&made, Ok(json!(heads_branch(node(5, Some(4), Role::User)))));
             l.model.select(Some(5));
             l.dirty = true;
         })
@@ -508,4 +637,47 @@ fn an_edited_first_message_keeps_the_chats_title_in_the_switcher_and_crumb(
     assert_eq!(title.as_deref(), Some("Named"));
     assert_eq!(rows, ["Named"]);
     assert_eq!(crumb.get(1).map(String::as_str), Some("Named"), "{crumb:?}");
+}
+
+/// A hidden reply is one line across the text column, in full screen too, and a click on it opens
+/// the reply again.
+#[gpui::test]
+fn a_hidden_reply_leaves_a_line_to_click(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    for full in [false, true] {
+        if full {
+            wb.update_in(cx, |t, w, cx| t.toggle_expand(1, w, cx));
+            std::thread::sleep(clerse_theme::motion::dur(1000));
+        }
+        let (win, item) = at(&wb, cx, 2);
+        let row: &'static str = Box::leak(format!("reply-{win}-{item}").into_boxed_str());
+        let line: &'static str = Box::leak(format!("hidden-reply-{item}").into_boxed_str());
+        let wide = cx.debug_bounds(row).unwrap().size.width;
+        let mut reply = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.nodes[1].clone());
+        for hidden in [true, false] {
+            reply.content.hidden = hidden;
+            let node = reply.clone();
+            let updated = Event::NodeUpdated { node };
+            incoming(&wb, cx, Incoming::msg(ServerMsg::event(updated)));
+            draw(cx);
+            if hidden {
+                let b = cx.debug_bounds(line).expect("the line is drawn");
+                let off = f32::from(b.size.width - wide).abs();
+                assert!(
+                    off < 1.,
+                    "full screen {full}: {b:?}, the reply was {wide:?} wide"
+                );
+                sent(&wb, cx);
+                click_on(cx, line);
+                assert_eq!(
+                    sent(&wb, cx),
+                    vec![Call::ReplyUpdate {
+                        node_id: 2,
+                        hidden: Some(false),
+                        display_text: None,
+                    }]
+                );
+            }
+        }
+    }
 }

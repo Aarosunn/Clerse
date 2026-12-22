@@ -9,20 +9,25 @@
 //! the session, no turn is running, we cannot read it or do not serve the method) is answered with
 //! an error; what a stopped turn still asks, with the protocol's "cancelled".
 //!
+//! A turn that nobody follows is stopped here, and its session then closed in the agent, which also
+//! ends what it does in the background. It stays saved.
+//!
 //! The reply to a prompt is the end of its turn, so it goes to the session's queue like every other
 //! message, after all that the agent said before it.
 
 use super::command::Launch;
 use super::wire::{
     ASK_MODE, Access, Agent, AgentRequest, Answer, Incoming, Input, Open, Opened, RequestId,
-    RpcError, SessionOptions, Setting, Settings, Update, VERSION, parse_line, prompt,
+    RpcError, SessionOptions, Setting, Settings, Update, VERSION, parse_line, parse_unread, prompt,
 };
 use crate::drivers::rpc::inbox::{Inbox, Slot, inbox};
 use crate::drivers::rpc::link::{Link, Peer, Running, start};
 use crate::drivers::rpc::message::REFUSED;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use tokio::runtime::Handle;
 use tokio::sync::Notify;
 use tokio::time::timeout;
 
@@ -104,6 +109,10 @@ struct Shared {
     state: Mutex<State>,
     /// A prompt got its reply, or the process ended.
     prompt_ended: Notify,
+    /// The agent serves `session/close`.
+    closes: AtomicBool,
+    /// A chat can be dropped where there is none.
+    runtime: Handle,
 }
 
 pub struct Connection {
@@ -125,6 +134,7 @@ impl Connection {
         let method = "initialize";
         let reply = shared.link.request(method, client).await?;
         let agent = Agent::parse(&reply).ok_or(Error::BadReply { method })?;
+        shared.closes.store(agent.close, Ordering::Relaxed);
         Ok(Self {
             shared,
             process,
@@ -150,7 +160,7 @@ impl Connection {
     /// [`SessionEvents`] from the first one on.
     ///
     /// Fails with [`Error::WrongMode`] if the agent then runs in a mode that allows more than
-    /// asked. A stricter one is reported in [`Opened`].
+    /// asked, or does not say in which. A stricter one is reported in [`Opened`].
     pub async fn open_session(
         &self,
         open: &Open,
@@ -191,23 +201,14 @@ impl Connection {
             .await?;
         let session_id = open.opened(&reply).ok_or(Error::BadReply { method })?;
         events.session_id = session_id.clone();
+        // An error drops `events`, which gives the session up.
         let settings = Settings::parse(&reply);
-        match self.configure(&session_id, settings, options).await {
-            Ok(settings) => {
-                let opened = Opened {
-                    session_id,
-                    settings,
-                };
-                Ok((opened, events))
-            }
-            Err(e) => {
-                // Nobody will use it. It has had no prompt, so it can also just stay.
-                if self.agent.close {
-                    let _ = self.close_session(&session_id).await;
-                }
-                Err(e)
-            }
-        }
+        let settings = self.configure(&session_id, settings, options).await?;
+        let opened = Opened {
+            session_id,
+            settings,
+        };
+        Ok((opened, events))
     }
 
     /// Changes what differs from `options` in a session with the settings `now`; also for one that
@@ -231,10 +232,6 @@ impl Connection {
         {
             now = self.set(session, Setting::Effort, effort, now).await?;
         }
-        // An agent without modes has nothing to set or to compare.
-        if now.mode.is_none() {
-            return Ok(now);
-        }
         let access = options.access;
         let covered = |now: &Settings| now.mode.as_deref().is_some_and(|m| access.covers(m));
         // Always, although it may say so already: the user's own settings for agy are not ours.
@@ -252,7 +249,7 @@ impl Connection {
         }
         match covered(&now) {
             true => Ok(now),
-            false => Err(Error::WrongMode(now.mode.unwrap_or_default())),
+            false => Err(Error::WrongMode(now.mode.unwrap_or("unknown".into()))),
         }
     }
 
@@ -271,14 +268,6 @@ impl Connection {
             models: before.models,
             ..Settings::parse(&reply)
         })
-    }
-
-    /// Ends a session in the agent, with all it still does in the background. It stays saved.
-    pub async fn close_session(&self, session: &str) -> Result<(), Error> {
-        let params = json!({ "sessionId": session });
-        (self.shared.link.request("session/close", params))
-            .await
-            .map(drop)
     }
 
     /// Sends a user message. It starts a turn, or steers the running one. After `Ok` the turn has
@@ -307,19 +296,8 @@ impl Connection {
     /// Stops the turn and waits for its end, whether or not anybody reads the session. The agent
     /// stops the session's background work with it. Its open asks are answered with "cancelled".
     pub async fn interrupt(&self, session: &str) -> Result<(), Error> {
+        self.shared.cancel(session).await?;
         let link = &self.shared.link;
-        let stop = link.limits.stop;
-        let place = link.place(stop).await?;
-        {
-            let mut state = self.shared.state();
-            for prompt in state.prompts.values_mut() {
-                prompt.stopped |= prompt.session == session;
-            }
-            let params = json!({ "sessionId": session });
-            let cancel = json!({ "method": "session/cancel", "params": params });
-            let asks = state.take_asks(session).into_iter().map(cancelled);
-            place.send_all(std::iter::once(cancel).chain(asks));
-        }
         let ended = async {
             loop {
                 let mut change = std::pin::pin!(self.shared.prompt_ended.notified());
@@ -331,13 +309,15 @@ impl Connection {
             }
         };
         let method = "session/cancel";
-        (timeout(stop, ended).await).map_err(|_| Error::TimedOut { method })?;
+        (timeout(link.limits.stop, ended).await).map_err(|_| Error::TimedOut { method })?;
         link.exit().map_or(Ok(()), |exit| Err(Error::Closed(exit)))
     }
 
     /// Answers an ask that came to the session `session`. After an error other than
     /// [`Error::AskGone`] and [`Error::Closed`] the ask is still open. Cancel safe.
-    pub async fn answer(
+    ///
+    /// It cannot tell whether the user saw all that the tool call does: call `Session::answer`.
+    pub(super) async fn answer(
         &self,
         session: &str,
         ask: AskNumber,
@@ -374,7 +354,7 @@ fn cancelled(ask: OpenAsk) -> Value {
 }
 
 /// The messages of one opened session. Dropping it gives the session up: asks still open are
-/// refused, and later messages are thrown away. A running turn goes on: interrupt it.
+/// refused, a running turn is stopped, and later messages are thrown away.
 pub struct SessionEvents {
     session_id: String,
     messages: Inbox<Said>,
@@ -405,7 +385,90 @@ impl Peer for Shared {
     }
 
     async fn receive(self: &Arc<Self>, line: &[u8]) {
-        match parse_line(line) {
+        self.take_in(parse_line(line)).await;
+    }
+
+    async fn receive_cut(self: &Arc<Self>, start: &[u8], end: &[u8]) {
+        match parse_unread(start, end) {
+            Incoming::Ignored => self.link.skipped(),
+            incoming => self.take_in(incoming).await,
+        }
+    }
+
+    fn ended(&self, exit: &Exit) {
+        let mut state = self.state();
+        for slot in state.sessions.values() {
+            slot.end(SessionEnd::Closed(exit.clone()));
+        }
+        // Dropping the slots wakes the chats.
+        *state = State::default();
+        drop(state);
+        self.prompt_ended.notify_waiters();
+    }
+}
+
+impl Shared {
+    fn new(link: Link) -> Self {
+        Self {
+            link,
+            state: Mutex::default(),
+            prompt_ended: Notify::new(),
+            closes: AtomicBool::new(false),
+            runtime: Handle::current(),
+        }
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Tells the agent to stop the turn, and that nobody decides about its open asks any more.
+    async fn cancel(&self, session: &str) -> Result<(), Error> {
+        let place = self.link.place(self.link.limits.stop).await?;
+        let mut state = self.state();
+        for prompt in state.prompts.values_mut() {
+            prompt.stopped |= prompt.session == session;
+        }
+        let params = json!({ "sessionId": session });
+        let cancel = json!({ "method": "session/cancel", "params": params });
+        let asks = state.take_asks(session).into_iter().map(cancelled);
+        place.send_all(std::iter::once(cancel).chain(asks));
+        Ok(())
+    }
+
+    /// Ends what a session without an owner still does: first its turn, and when that is over, the
+    /// session in the agent. Never waits.
+    fn leave(self: &Arc<Self>, session: String) {
+        let shared = self.clone();
+        self.runtime.spawn(async move {
+            let (owned, in_turn) = {
+                let state = shared.state();
+                let owned = state.sessions.contains_key(&session);
+                (owned, state.in_turn(&session))
+            };
+            let (what, done) = match (owned, in_turn) {
+                // It was opened again meanwhile.
+                (true, _) => return,
+                // The end of its turn leads here again.
+                (_, true) => ("a turn that nobody follows may go on", {
+                    shared.cancel(&session).await
+                }),
+                _ if !shared.closes.load(Ordering::Relaxed) => return,
+                _ => {
+                    let params = json!({ "sessionId": session });
+                    let closed = shared.link.request("session/close", params).await;
+                    ("closing a session", closed.map(drop))
+                }
+            };
+            match done {
+                Ok(()) | Err(Error::Closed(_)) => {}
+                Err(e) => eprintln!("clerse-daemon: warn: {NAME}: {what}: {}", e.text(NAME)),
+            }
+        });
+    }
+
+    async fn take_in(self: &Arc<Self>, incoming: Incoming) {
+        match incoming {
             Incoming::Reply { id, result } => self.replied(id, result).await,
             Incoming::Request { id, request } => match (request.session_id(), &request) {
                 (Some(session), _) => self.asked(id, session.to_owned(), request).await,
@@ -428,31 +491,6 @@ impl Peer for Shared {
         }
     }
 
-    fn ended(&self, exit: &Exit) {
-        let mut state = self.state();
-        for slot in state.sessions.values() {
-            slot.end(SessionEnd::Closed(exit.clone()));
-        }
-        // Dropping the slots wakes the chats.
-        *state = State::default();
-        drop(state);
-        self.prompt_ended.notify_waiters();
-    }
-}
-
-impl Shared {
-    fn new(link: Link) -> Self {
-        Self {
-            link,
-            state: Mutex::default(),
-            prompt_ended: Notify::new(),
-        }
-    }
-
-    fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
     /// Gives a session to a chat; an earlier owner loses it.
     fn give_session(&self, session: String, slot: Slot<Said>) {
         let mut state = self.state();
@@ -467,7 +505,7 @@ impl Shared {
         self.refuse_all(gone, NOBODY);
     }
 
-    async fn replied(&self, id: RequestId, result: Result<Value, RpcError>) {
+    async fn replied(self: &Arc<Self>, id: RequestId, result: Result<Value, RpcError>) {
         let ended = {
             let mut state = self.state();
             let prompt = match &id {
@@ -481,14 +519,17 @@ impl Shared {
                     false => Vec::new(),
                 };
                 let slot = state.sessions.get(&session).cloned();
-                (slot, stopped, last, asks)
+                (session, slot, stopped, last, asks)
             })
         };
-        let Some((slot, stopped, last, asks)) = ended else {
+        let Some((session, slot, stopped, last, asks)) = ended else {
             return self.link.replied(&id, result);
         };
         self.prompt_ended.notify_waiters();
         self.refuse_all(asks, "the turn is over");
+        if last && slot.is_none() {
+            self.leave(session);
+        }
         let message = Message::PromptEnd {
             reply: result,
             stopped,
@@ -498,7 +539,7 @@ impl Shared {
         self.deliver(slot, Said { in_turn, message }).await;
     }
 
-    async fn asked(&self, id: RequestId, session: String, request: AgentRequest) {
+    async fn asked(self: &Arc<Self>, id: RequestId, session: String, request: AgentRequest) {
         let ask = AskNumber::next();
         let open = OpenAsk {
             id,
@@ -529,17 +570,18 @@ impl Shared {
     }
 
     /// Puts a message in the queue of its session's owner, if there is one.
-    async fn deliver(&self, slot: Option<Slot<Said>>, said: Said) {
+    async fn deliver(self: &Arc<Self>, slot: Option<Slot<Said>>, said: Said) {
         let Some(slot) = slot else { return };
-        if !slot.deliver(said, self.link.limits.stall, NAME).await {
+        if !slot.deliver(said, &self.link).await {
             // An owner that is gone gave the session up (`SessionEvents::drop`), asks included;
             // unless this ask came in between.
             self.forget_session(|s| s.same(&slot));
         }
     }
 
-    /// Takes a session from its owner and refuses what still waits for them.
-    fn forget_session(&self, owned: impl Fn(&Slot<Said>) -> bool) {
+    /// Takes a session from its owner: refuses what still waits for them, and stops what still works
+    /// for them.
+    fn forget_session(self: &Arc<Self>, owned: impl Fn(&Slot<Said>) -> bool) {
         let mut state = self.state();
         let Some(session) = (state.sessions.iter())
             .find(|(_, slot)| owned(slot))
@@ -551,6 +593,7 @@ impl Shared {
         let gone = state.take_asks(&session);
         drop(state);
         self.refuse_all(gone, NOBODY);
+        self.leave(session);
     }
 
     fn refuse_all(&self, asks: Vec<OpenAsk>, why: &str) {
@@ -562,3 +605,504 @@ impl Shared {
 
 /// Why an ask without an owner is refused.
 const NOBODY: &str = "no chat has this session open";
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::super::session::Session;
+    use super::super::translate::{Event, TurnEnd};
+    use super::*;
+    use crate::drivers::rpc::link;
+    use std::collections::VecDeque;
+    use std::time::Duration;
+    use tokio::io::AsyncWriteExt;
+    use tokio::sync::mpsc;
+
+    /// A connection whose agent is played by the test.
+    struct Played {
+        connection: Arc<Connection>,
+        lines: mpsc::Receiver<String>,
+        /// Lines that were queued together with one that was read.
+        rest: VecDeque<String>,
+        refused: mpsc::UnboundedReceiver<String>,
+    }
+
+    const SOON: Duration = Duration::from_secs(10);
+
+    fn play(limits: Limits) -> Played {
+        let (link, written) = Link::new(NAME, true, limits, 8);
+        let shared = Arc::new(Shared::new(link));
+        shared.closes.store(true, Ordering::Relaxed);
+        let agent = json!({
+            "protocolVersion": VERSION,
+            "agentInfo": { "name": "Antigravity ACP Server", "version": "1.6.0" },
+            "agentCapabilities": { "sessionCapabilities": { "fork": {} } },
+        });
+        let connection = Connection {
+            shared,
+            process: Running::nothing(),
+            agent: Agent::parse(&agent).unwrap(),
+        };
+        Played {
+            connection: Arc::new(connection),
+            lines: written.lines,
+            rest: VecDeque::new(),
+            refused: written.refusals,
+        }
+    }
+
+    fn quick() -> Limits {
+        Limits {
+            stop: Duration::from_millis(200),
+            stall: Duration::from_millis(50),
+            queue: 2,
+            ..Limits::default()
+        }
+    }
+
+    fn options(access: Access) -> SessionOptions {
+        SessionOptions {
+            cwd: "/p".into(),
+            model: None,
+            effort: None,
+            access,
+            mcp_servers: Vec::new(),
+        }
+    }
+
+    /// The settings of a session in `mode` (`"?"`: it does not say).
+    fn in_mode(mode: &str) -> Value {
+        if mode == "?" {
+            return json!({});
+        }
+        json!({ "configOptions": [{ "id": "mode", "category": "mode", "currentValue": mode }] })
+    }
+
+    fn permission(session: &str, tool: &str) -> Value {
+        json!({
+            "sessionId": session,
+            "toolCall": {
+                "toolCallId": tool, "title": "ls", "kind": "execute", "rawInput": { "command": "ls" },
+            },
+            "options": [
+                { "optionId": "yes", "name": "Allow once", "kind": "allow_once" },
+                { "optionId": "ever", "name": "Allow always", "kind": "allow_always" },
+                { "optionId": "no", "name": "Reject", "kind": "reject_once" },
+            ],
+        })
+    }
+
+    impl Played {
+        async fn says(&self, message: Value) {
+            let line = message.to_string();
+            self.connection.shared.receive(line.as_bytes()).await;
+        }
+
+        async fn updates(&self, session: &str, update: Value) {
+            let params = json!({ "sessionId": session, "update": update });
+            self.says(json!({ "method": "session/update", "params": params }))
+                .await;
+        }
+
+        async fn text(&self, session: &str, text: &str) {
+            let content = json!({ "type": "text", "text": text });
+            let update = json!({ "sessionUpdate": "agent_message_chunk", "content": content });
+            self.updates(session, update).await;
+        }
+
+        async fn asks(&self, id: i64, session: &str) {
+            let params = permission(session, "i");
+            self.says(
+                json!({ "method": "session/request_permission", "params": params, "id": id }),
+            )
+            .await;
+        }
+
+        async fn sent(&mut self) -> Value {
+            if self.rest.is_empty() {
+                let lines = timeout(SOON, self.lines.recv()).await.expect("a line");
+                self.rest.extend(lines.unwrap().lines().map(str::to_owned));
+            }
+            serde_json::from_str(&self.rest.pop_front().unwrap()).unwrap()
+        }
+
+        /// Takes the next request, checks it and answers it.
+        async fn serves(&mut self, method: &str, mut reply: Value) -> Value {
+            let sent = self.sent().await;
+            assert_eq!(sent["method"], method, "{sent}");
+            reply["id"] = sent["id"].clone();
+            self.says(reply).await;
+            sent["params"].clone()
+        }
+
+        /// Opens `session`. `modes`: what the agent reports after each change (`null`: it refuses).
+        async fn opens_as(
+            &mut self,
+            session: &str,
+            access: Access,
+            modes: &[Value],
+        ) -> (Result<(Opened, Session), Error>, Vec<Value>) {
+            let connection = self.connection.clone();
+            let options = options(access);
+            let opening =
+                tokio::spawn(async move { Session::open(&connection, &Open::New, &options).await });
+            let mut reply = in_mode("accept-edits"); // the user's own settings for agy
+            reply["sessionId"] = json!(session);
+            (self.serves("session/new", json!({ "result": reply }))).await;
+            let mut asked = Vec::new();
+            for mode in modes {
+                let reply = match mode.as_str() {
+                    Some(mode) => json!({ "result": in_mode(mode) }),
+                    None => json!({ "error": { "code": -32602, "message": "no" } }),
+                };
+                let mut params = self.serves("session/set_config_option", reply).await;
+                assert_eq!(params["configId"], "mode");
+                asked.push(params["value"].take());
+            }
+            let opened = timeout(SOON, opening).await.expect("opened").unwrap();
+            (opened, asked)
+        }
+
+        async fn opens(&mut self, session: &str) -> Session {
+            let modes = [json!("default")];
+            let (opened, _) = self.opens_as(session, Access::Ask, &modes).await;
+            opened.unwrap().1
+        }
+
+        /// Sends a prompt; returns the id of its request.
+        async fn prompted(&mut self, session: &str) -> Value {
+            let hi = [Input::Text("hi".into())];
+            self.connection.prompt(session, &hi).await.unwrap();
+            let sent = self.sent().await;
+            assert_eq!(sent["method"], "session/prompt");
+            sent["id"].clone()
+        }
+
+        async fn ends(&self, prompt: &Value, reason: &str) {
+            self.says(json!({ "result": { "stopReason": reason }, "id": prompt }))
+                .await;
+        }
+
+        /// The ids refused so far.
+        fn refusals(&mut self) -> Vec<Value> {
+            std::iter::from_fn(|| self.refused.try_recv().ok())
+                .map(|l| serde_json::from_str::<Value>(&l).unwrap())
+                .inspect(|m| assert!(m["error"]["code"].is_number(), "{m}"))
+                .map(|mut m| m["id"].take())
+                .collect()
+        }
+
+        fn is_quiet(&mut self) {
+            assert!(self.rest.is_empty() && self.lines.try_recv().is_err());
+        }
+    }
+
+    async fn next(session: &mut Session) -> Event {
+        timeout(SOON, session.next())
+            .await
+            .expect("an event")
+            .unwrap()
+    }
+
+    async fn ask_of(session: &mut Session) -> AskNumber {
+        loop {
+            if let Event::Ask(ask) = next(session).await {
+                return ask.id;
+            }
+        }
+    }
+
+    async fn end_of(session: &mut Session) -> TurnEnd {
+        loop {
+            if let Event::TurnEnd { end, .. } = next(session).await {
+                return end;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_goes_to_its_own_ask_once() {
+        let mut agy = play(Limits::default());
+        let connection = agy.connection.clone();
+        let (mut a, mut b) = (agy.opens("a").await, agy.opens("b").await);
+        agy.prompted("a").await;
+        agy.prompted("b").await;
+        // The agent's own ids can come again.
+        agy.asks(1, "a").await;
+        let old = ask_of(&mut a).await;
+        a.answer(&connection, old, Answer::Allow).await.unwrap();
+        let yes = json!({ "outcome": { "outcome": "selected", "optionId": "yes" } });
+        let sent = agy.sent().await;
+        assert_eq!((&sent["id"], &sent["result"]), (&json!(1), &yes));
+        assert_eq!(sent["jsonrpc"], "2.0");
+        agy.asks(1, "a").await;
+        let new = ask_of(&mut a).await;
+        agy.asks(2, "b").await;
+        let others = ask_of(&mut b).await;
+        for (ask, answer) in [
+            (old, Answer::Allow),
+            (old, Answer::Deny),
+            (others, Answer::Allow),
+            (others, Answer::Deny),
+        ] {
+            let said = a.answer(&connection, ask, answer).await;
+            assert_eq!(said, Err(Error::AskGone));
+        }
+        agy.is_quiet();
+        a.answer(&connection, new, Answer::Deny).await.unwrap();
+        assert_eq!(agy.sent().await["result"]["outcome"]["optionId"], "no");
+    }
+
+    #[tokio::test]
+    async fn no_ask_is_lost() {
+        let mut agy = play(Limits::default());
+        // Nobody has the session open.
+        agy.asks(1, "x").await;
+        let mut session = agy.opens("s").await;
+        // No turn runs: the chat only hears that the agent works.
+        agy.asks(2, "s").await;
+        agy.asks(3, "s").await;
+        assert_eq!(next(&mut session).await, Event::SelfTurn);
+        // What we do not serve, and what we cannot read.
+        let params = json!({ "sessionId": "s", "path": "/etc/passwd" });
+        agy.says(json!({ "method": "fs/read_text_file", "params": params, "id": 4 }))
+            .await;
+        let deep = format!("{}{}", "[".repeat(300), "]".repeat(300));
+        let line = format!(r#"{{"method":"session/request_permission","params":{deep},"id":5}}"#);
+        agy.connection.shared.receive(line.as_bytes()).await;
+        assert_eq!(agy.refusals(), [1, 2, 3, 4, 5]);
+        // Its turn ends.
+        let prompt = agy.prompted("s").await;
+        agy.asks(6, "s").await;
+        let ask = ask_of(&mut session).await;
+        agy.ends(&prompt, "end_turn").await;
+        assert_eq!(agy.refusals(), [6]);
+        let late = session.answer(&agy.connection, ask, Answer::Allow).await;
+        assert_eq!(late, Err(Error::AskGone));
+        // Its chat closes.
+        agy.prompted("s").await;
+        agy.asks(7, "s").await;
+        drop(session);
+        assert_eq!(agy.refusals(), [7]);
+    }
+
+    /// The queue is full, and nobody reads: Stop works all the same.
+    #[tokio::test]
+    async fn stop_does_not_depend_on_a_reader() {
+        let mut agy = play(Limits {
+            stop: SOON,
+            queue: 64,
+            ..quick()
+        });
+        let mut session = agy.opens("s").await;
+        let prompt = agy.prompted("s").await;
+        agy.asks(1, "s").await;
+        let connection = agy.connection.clone();
+        let stop = tokio::spawn(async move { connection.interrupt("s").await });
+        let cancel = agy.sent().await;
+        assert_eq!(cancel["method"], "session/cancel");
+        assert_eq!(cancel["params"], json!({ "sessionId": "s" }));
+        let cancelled = json!({ "outcome": { "outcome": "cancelled" } });
+        let answer = agy.sent().await;
+        assert_eq!((&answer["id"], &answer["result"]), (&json!(1), &cancelled));
+        // It asks once more before it has heard of the stop: no new card.
+        agy.asks(2, "s").await;
+        let answer = agy.refused.try_recv().unwrap();
+        let answer: Value = serde_json::from_str(&answer).unwrap();
+        assert_eq!((&answer["id"], &answer["result"]), (&json!(2), &cancelled));
+        assert!(!stop.is_finished());
+        agy.ends(&prompt, "cancelled").await;
+        timeout(SOON, stop).await.unwrap().unwrap().unwrap();
+        // The card is taken back, and cannot be answered.
+        let ask = ask_of(&mut session).await;
+        assert_eq!(end_of(&mut session).await, TurnEnd::Interrupted);
+        let late = session.answer(&agy.connection, ask, Answer::Allow).await;
+        assert_eq!(late, Err(Error::AskGone));
+        agy.is_quiet();
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_ignores_a_stop_is_reported() {
+        let mut agy = play(quick());
+        let _session = agy.opens("s").await;
+        agy.prompted("s").await;
+        let method = "session/cancel";
+        let stopped = agy.connection.interrupt("s").await;
+        assert_eq!(stopped, Err(Error::TimedOut { method }));
+    }
+
+    #[tokio::test]
+    async fn a_turn_that_nobody_follows_is_stopped_and_its_session_closed() {
+        let mut agy = play(Limits::default());
+        let session = agy.opens("s").await;
+        let prompt = agy.prompted("s").await;
+        drop(session);
+        assert_eq!(agy.sent().await["method"], "session/cancel");
+        agy.ends(&prompt, "cancelled").await;
+        let closed = agy.serves("session/close", json!({ "result": {} })).await;
+        assert_eq!(closed, json!({ "sessionId": "s" }));
+        // Another chat of the process is left alone.
+        let other = agy.opens("o").await;
+        agy.prompted("o").await;
+        agy.is_quiet();
+        drop(other);
+    }
+
+    #[tokio::test]
+    async fn a_chat_that_does_not_read_holds_up_nobody() {
+        let mut agy = play(quick());
+        let mut slow = agy.opens("slow").await;
+        let mut other = agy.opens("other").await;
+        agy.prompted("slow").await;
+        let prompt = agy.prompted("other").await;
+        for _ in 0..3 {
+            agy.text("slow", "x").await;
+        }
+        assert_eq!(agy.sent().await["method"], "session/cancel");
+        agy.ends(&prompt, "end_turn").await;
+        assert_eq!(end_of(&mut other).await, TurnEnd::Completed);
+        let ended = loop {
+            if let Err(end) = timeout(SOON, slow.next()).await.unwrap() {
+                break end;
+            }
+        };
+        assert_eq!(ended, SessionEnd::TooSlow);
+    }
+
+    /// The mode is what the agent says, not what we asked for.
+    #[tokio::test]
+    async fn the_mode_is_read_back() {
+        let refused = Value::Null;
+        for (access, says, asked, mode) in [
+            (
+                Access::Ask,
+                vec!["default"],
+                vec!["default"],
+                Some("default"),
+            ),
+            (Access::Auto, vec!["auto"], vec!["auto"], Some("auto")),
+            // It stays stricter.
+            (Access::Auto, vec!["default"], vec!["auto"], Some("default")),
+            // It does something else, and then what we ask.
+            (
+                Access::Auto,
+                vec!["accept-edits", "default"],
+                vec!["auto", "default"],
+                Some("default"),
+            ),
+            (
+                Access::Auto,
+                vec!["", "default"],
+                vec!["auto", "default"],
+                Some("default"),
+            ),
+            // It never does.
+            (
+                Access::Ask,
+                vec!["accept-edits", "accept-edits"],
+                vec!["default", "default"],
+                None,
+            ),
+            (
+                Access::Auto,
+                vec!["yolo", "yolo"],
+                vec!["auto", "default"],
+                None,
+            ),
+            (
+                Access::Ask,
+                vec!["?", "?"],
+                vec!["default", "default"],
+                None,
+            ),
+        ] {
+            let mut agy = play(Limits::default());
+            let says: Vec<Value> = (says.into_iter())
+                .map(|mode| match mode {
+                    "" => refused.clone(),
+                    mode => json!(mode),
+                })
+                .collect();
+            let (opened, sent) = agy.opens_as("s", access, &says).await;
+            assert_eq!(sent, asked);
+            match (opened, mode) {
+                (Ok((opened, _)), Some(mode)) => {
+                    assert_eq!(opened.settings.mode.as_deref(), Some(mode));
+                }
+                (Err(Error::WrongMode(_)), None) => {
+                    // Given up again.
+                    agy.serves("session/close", json!({ "result": {} })).await;
+                }
+                (opened, _) => panic!("{:?}, not {mode:?}", opened.map(|(o, _)| o)),
+            }
+        }
+    }
+
+    /// A second message steers the turn, which then ends with the last reply.
+    #[tokio::test]
+    async fn a_steered_turn_has_one_end() {
+        let mut agy = play(Limits::default());
+        let mut session = agy.opens("s").await;
+        let first = agy.prompted("s").await;
+        let second = agy.prompted("s").await;
+        agy.ends(&first, "end_turn").await;
+        agy.text("s", "more").await;
+        agy.ends(&second, "end_turn").await;
+        let mut seen = Vec::new();
+        while !matches!(seen.last(), Some(Event::TurnEnd { .. })) {
+            seen.push(next(&mut session).await);
+        }
+        let starts = seen.iter().filter(|e| matches!(e, Event::TurnStart { .. }));
+        assert_eq!(starts.count(), 1);
+        assert!(seen.contains(&Event::Text("more".into())));
+    }
+
+    /// What the agent waits for, and the end of a turn, count also when their line is too long.
+    #[tokio::test]
+    async fn a_huge_line_is_not_lost_when_it_matters() {
+        let mut agy = play(Limits::default());
+        let mut session = agy.opens("s").await;
+        let prompt = agy.prompted("s").await;
+        agy.asks(1, "s").await;
+        let ask = ask_of(&mut session).await;
+        let long = "x".repeat(500);
+        let update =
+            format!(r#"{{"method":"session/update","params":{{"sessionId":"s","u":"{long}"}}}}"#);
+        let request = format!(r#"{{"method":"x","params":{{"a":"{long}"}},"id":3}}"#);
+        let end = format!(r#"{{"result":{{"a":"{long}"}},"id":{prompt}}}"#);
+        let connection = agy.connection.clone();
+        let feed = async |text: String| {
+            let (mut stdin, stdout) = tokio::io::duplex(64);
+            let read = link::read_lines(stdout, 200, connection.shared.clone());
+            let write = async move { stdin.write_all(text.as_bytes()).await.unwrap() };
+            tokio::join!(read, write);
+        };
+        // It may have changed what the user was asked about.
+        feed(format!("{update}\n{request}\n")).await;
+        assert_eq!(agy.refusals(), [3]);
+        assert!(
+            timeout(Duration::from_millis(20), session.next())
+                .await
+                .is_err()
+        );
+        let allow = session.answer(&connection, ask, Answer::Allow).await;
+        assert_eq!(allow, Err(Error::WrongAnswer));
+        feed(format!("{end}\n")).await;
+        assert_eq!(end_of(&mut session).await, TurnEnd::Completed);
+    }
+
+    /// A fork that would silently copy the whole conversation is not asked for.
+    #[tokio::test]
+    async fn an_old_agent_is_not_asked_to_fork_at_a_message() {
+        let mut agy = play(Limits::default());
+        let connection = Arc::get_mut(&mut agy.connection).unwrap();
+        connection.agent.version = "1.5.27".into();
+        let open = Open::Fork {
+            session_id: "s".into(),
+            message_id: Some("m".into()),
+        };
+        let options = options(Access::Ask);
+        let forked = agy.connection.open_session(&open, &options).await;
+        assert!(matches!(forked, Err(Error::Refused { .. })));
+        agy.is_quiet();
+    }
+}

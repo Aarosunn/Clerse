@@ -1,6 +1,6 @@
 //! The mark at the end of a thread (ux.html `dBox`): still between turns, the working
 //! animation for as long as a turn runs, and the way back once it ends. Pure: the window steps
-//! it each frame with whether its chat is busy and its own clock.
+//! it when it is rendered, with whether its chat is busy and its own clock.
 
 use clerse_theme::mark::{self, MarkPose, WorkEnd};
 
@@ -22,9 +22,7 @@ impl Work {
             (Work::Working(since), true) => Work::Working(since),
             (_, true) => Work::Working(now),
             (Work::Working(since), false) => Work::Back(now, mark::work_end((now - since) as f32)),
-            (Work::Back(since, end), false) if now - since < f64::from(mark::BACK_SECS) => {
-                Work::Back(since, end)
-            }
+            (Work::Back(since, end), false) if self.moves_at(now) => Work::Back(since, end),
             _ => Work::Still,
         }
     }
@@ -38,9 +36,17 @@ impl Work {
         }
     }
 
-    /// The mark moves: the window wants the next frame.
     pub fn moving(&self) -> bool {
         *self != Work::Still
+    }
+
+    /// The mark still moves at `now` if no turn starts or ends before.
+    pub fn moves_at(&self, now: f64) -> bool {
+        match *self {
+            Work::Still => false,
+            Work::Working(_) => true,
+            Work::Back(since, _) => now - since < f64::from(mark::BACK_SECS),
+        }
     }
 }
 

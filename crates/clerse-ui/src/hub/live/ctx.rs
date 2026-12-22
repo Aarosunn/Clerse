@@ -8,13 +8,8 @@ pub(super) struct Th<'a> {
     pub(super) nodes: Vec<&'a Node>,
     pub(super) title: String,
     pub(super) last: i64,
-}
-
-impl Th<'_> {
-    /// A chat is a thread that starts at a root; a branch (starts at a fork) is not one.
-    pub(super) fn is_chat(&self) -> bool {
-        self.nodes.first().is_some_and(|n| n.parent_id.is_none())
-    }
+    /// Not a branch.
+    pub(super) is_chat: bool,
 }
 
 /// What a canvas is busy with, for its status pill. A canvas that both runs and waits shows
@@ -37,24 +32,22 @@ pub(super) struct Ws<'a> {
 impl Ws<'_> {
     /// Its chats (branches not counted): every "Chats" number in the Hub.
     pub(super) fn chat_count(&self) -> usize {
-        self.threads.iter().filter(|t| t.is_chat()).count()
+        self.threads.iter().filter(|t| t.is_chat).count()
     }
 }
 
 pub(super) fn ws_of<'a>(live: &'a Live, p: &'a Project) -> Ws<'a> {
     let nodes = live.nodes.get(&p.id).map_or(&[][..], Vec::as_slice);
-    let none = BTreeSet::new();
-    let forks = live.fork_heads.get(&p.id).unwrap_or(&none);
     let mut out: Vec<Th> = vec![];
-    for t in threads(nodes, forks) {
+    for t in threads(nodes) {
         let chain: Vec<&Node> = t.nodes.iter().map(|&i| &nodes[i]).collect();
         // A chat's stored title beats the first message. It is on the window's head (the first
-        // attempt of its first message, ADR 0016), as the canvas reads it, not on the shown
+        // attempt of its first message, ADR 0024), as the canvas reads it, not on the shown
         // attempt's root (a resend of a root message is a root of its own).
         let root = nodes
             .iter()
             .find(|n| n.id == t.head)
-            .filter(|n| n.parent_id.is_none());
+            .filter(|n| n.is_chat());
         let title = root
             .and_then(|n| n.content.title.clone())
             .or_else(|| {
@@ -66,6 +59,7 @@ pub(super) fn ws_of<'a>(live: &'a Live, p: &'a Project) -> Ws<'a> {
             .unwrap_or_else(|| "New chat".into());
         out.push(Th {
             title,
+            is_chat: root.is_some(),
             last: chain
                 .iter()
                 .map(|n| n.created_at)

@@ -1,6 +1,6 @@
 //! One line of a JSON-RPC agent. Pure: bytes in, values out.
 
-use serde::de::{DeserializeOwned, IgnoredAny, MapAccess, Visitor};
+use serde::de::{DeserializeOwned, DeserializeSeed, IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::fmt;
@@ -165,6 +165,52 @@ pub fn unread(start: &[u8], end: &[u8]) -> Line {
         Some(id) => Line::UnreadReply(id),
         None => Line::Broken,
     }
+}
+
+/// The text at `path`, if it stands before the part of `line` that cannot be read. Skips any depth.
+pub fn text_at(line: &[u8], path: &[&str]) -> Option<String> {
+    struct Find<'a> {
+        path: &'a [&'a str],
+        found: &'a mut Option<String>,
+    }
+    impl<'de> DeserializeSeed<'de> for Find<'_> {
+        type Value = ();
+
+        fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+            d.deserialize_map(self)
+        }
+    }
+    impl<'de> Visitor<'de> for Find<'_> {
+        type Value = ();
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("an object")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut fields: A) -> Result<(), A::Error> {
+            while let Some(name) = fields.next_key::<String>()? {
+                match self.path {
+                    [last] if name == *last => *self.found = Some(fields.next_value()?),
+                    [first, rest @ ..] if name == *first => {
+                        let found = &mut *self.found;
+                        fields.next_value_seed(Find { path: rest, found })?;
+                    }
+                    _ => {
+                        fields.next_value::<IgnoredAny>()?;
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+    let mut found = None;
+    let find = Find {
+        path,
+        found: &mut found,
+    };
+    // An error only says where the readable part ends; what came before it counts.
+    let _ = find.deserialize(&mut serde_json::Deserializer::from_slice(line));
+    found
 }
 
 /// The id at the very end of a message: `…,"id":7}`. Only the message itself can close there.
