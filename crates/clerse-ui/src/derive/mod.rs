@@ -4,16 +4,17 @@
 //! with `f`), and any child that is neither a fork head nor its parent's continuation.
 //! A chain continues through the lowest-id child that is not a fork head (an unsent draft only
 //! when no sent message is there to continue with). The retries and
-//! edit-and-resends of a message (`content.resend_of`) are attempts of that one message (ADR 0016):
-//! the chain continues through the shown attempt (the newest unless flipped) and the others are
+//! edit-and-resends of a message (`content.resend_of`) are attempts of that one message (ADR 0024):
+//! the chain continues through the one that stands and the replaced ones (`content.replaced`) are
 //! not drawn. One window per thread, keyed by its head id (a message's first attempt), so window
 //! ids survive re-derivation.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use clerse_protocol::{
-    Author, EndReason, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest, PlanTask,
-    ProjectId, Role, SectionLayout, SectionTile, TaskStatus, ToolCall, WindowKind,
+    Author, EndReason, FileChange, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest,
+    PlanTask, ProjectId, Role, SectionLayout, SectionTile, TaskStatus, ToolCall, ToolKind,
+    WindowKind,
 };
 use serde_json::Value;
 
@@ -84,9 +85,6 @@ pub struct UiState {
     pub laid: HashMap<NodeId, SectionLayout>,
     /// Decoded image tabs cached by `(ViewId, tab)` and content fingerprint across `derive()`s.
     pub image_cache: viewer::ImageCache,
-    /// The attempt each message with several shows, when the user flipped its `‹ n/N ›` pill
-    /// (ADR 0016), by the message's first attempt. In memory only; default: the newest.
-    pub attempt_pick: HashMap<NodeId, AttemptPick>,
     /// Edited assistant replies currently toggled to show their original text (M26).
     pub reply_show_orig: BTreeSet<NodeId>,
     /// The reply whose display text is being edited: drawn whole, under one editor.
@@ -172,7 +170,6 @@ impl UiState {
         self.context_tokens.retain(|id, _| live.contains(id));
         self.parked.retain(|id| live.contains(id));
         self.plan_hidden.retain(|id| live.contains(id));
-        self.attempt_pick.retain(|id, _| live.contains(id));
         self.dock_pick.retain(|id, _| live.contains(id));
         self.reply_show_orig.retain(|id| live.contains(id));
     }
@@ -234,8 +231,8 @@ pub struct DaemonWindow {
     /// The shown chain's last node: what the calls name.
     pub tip: NodeId,
     /// The head the daemon's answer for `tip` named (`Model::daemon_window`); until one came, the
-    /// head named for the nearest node before it, else the chain's nearest retry / edit attempt,
-    /// else its first node (`known_or_guessed_head`).
+    /// head named for the nearest node before it, else the first attempt of its first message
+    /// (`known_or_guessed_head`).
     pub head: NodeId,
 }
 
@@ -252,11 +249,11 @@ pub struct Derived {
     pub request_of_item: HashMap<(WinId, usize), String>,
     /// Renamable windows (chats, branches, pinned files) and the key their title is stored by.
     pub title_key: HashMap<WinId, TitleKey>,
-    /// Each thread window's daemon window (ADR 0013 / 0015, [`DaemonWindow`]). The window id stays
-    /// its first attempt (ADR 0016); a retry or edit on the shown chain is a window of its own in
-    /// the daemon, and so may be an older branch or fork inside the chain.
+    /// Each thread window's daemon window (ADR 0013 / 0015, [`DaemonWindow`]). The window id is
+    /// its first message's first attempt; an older branch or fork inside the chain may be a window
+    /// of its own in the daemon.
     pub daemon_window: HashMap<WinId, DaemonWindow>,
-    /// Nodes inside an attempt that is not shown, and under it (ADR 0016): drawn nowhere, though
+    /// Nodes inside a replaced attempt, and under it (ADR 0024): drawn nowhere, though
     /// `win_of_node` still names the window that shows their message.
     pub hidden: std::collections::HashSet<NodeId>,
     /// Every chat's section as drawn, top chat first.
@@ -323,7 +320,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     };
     d.scene.crumb = vec![crumb(&project.name, false, false)];
 
-    let map = thread_map(&model.nodes, &ui.fork_heads, &ui.attempt_pick);
+    let map = thread_map(&model.nodes, &ui.fork_heads);
     d.hidden = map.stand_in.keys().copied().collect();
     let mut threads = map.list;
     let shown_as = |id: NodeId| map.stand_in.get(&id).copied().unwrap_or(id);
@@ -766,7 +763,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         {
             let slot = n.content.tools[..tool]
                 .iter()
-                .filter(|t| attach_kind(&t.name).is_some())
+                .filter(|t| attach_kind(t.kind).is_some())
                 .count();
             if let Some(src) = d.scene.windows.iter_mut().find(|w| w.id == chat)
                 && let Body::Thread { items, .. } = &mut src.body
@@ -916,7 +913,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     if let Some(w) = d.scene.windows.iter().find(|w| Some(w.id) == selected_win) {
         // workspace / chat / branch: a branch's middle segment is its chat's (root window's)
         // title, not its own. A thread's WinId is its head node: a root reached through a newer
-        // attempt of the chat's first message goes by that message's first attempt (ADR 0016).
+        // attempt of the chat's first message goes by that message's first attempt.
         let root = map.groups.origin(viewer::root(model, w.id as NodeId)) as WinId;
         let chat = (d.scene.windows.iter())
             .find(|c| w.kind == WinKind::Thread && c.kind == WinKind::Thread && c.id == root)
@@ -1023,16 +1020,11 @@ fn last_item(d: &Derived, win: WinId) -> Option<usize> {
         .max()
 }
 
-/// Every attempt of the message whose first attempt is `first` (ADR 0016), oldest first: `first`
-/// and its retries / edits (`resend_of` siblings), grouped as the canvas draws them. Just
+/// Every attempt of the message whose first attempt is `first` (ADR 0024), oldest first. Just
 /// `[first]` when it was never retried.
-pub(crate) fn attempts_of(
-    nodes: &[Node],
-    fork_heads: &BTreeSet<NodeId>,
-    first: NodeId,
-) -> Vec<NodeId> {
+pub(crate) fn attempts_of(nodes: &[Node], first: NodeId) -> Vec<NodeId> {
     let index: HashMap<NodeId, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
-    let groups = AttemptGroups::new(nodes, &index, fork_heads);
+    let groups = AttemptGroups::new(nodes, &index);
     match groups.members(first) {
         [] => vec![first],
         m => m.iter().map(|&i| nodes[i].id).collect(),
@@ -1069,7 +1061,7 @@ mod tool_rows;
 mod windows;
 pub(crate) use attachment::*;
 use attempts::AttemptGroups;
-pub use attempts::{AttemptPick, FLIP_REFUSED};
+pub use attempts::FLIP_REFUSED;
 pub use context::{LINKED_ROW, context_data};
 pub(crate) use docked::Swap;
 pub use docked::{Dock, DockPick, Pull, pull_out};

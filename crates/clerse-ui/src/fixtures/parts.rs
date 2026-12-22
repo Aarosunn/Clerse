@@ -219,7 +219,7 @@ pub(crate) fn sample_context() -> clerse_theme::components::ContextData {
         total_tokens: 108_274,
         max_tokens: 1_000_000,
         auto_compact_threshold: None,
-        categories: vec![
+        categories: Some(vec![
             cat("messages", "Messages", 73_500, &[]),
             cat("system_tools", "System tools", 17_100, &[]),
             cat(
@@ -260,7 +260,7 @@ pub(crate) fn sample_context() -> clerse_theme::components::ContextData {
                 kind: ContextKind::Buffer,
                 items: vec![],
             },
-        ],
+        ]),
     };
     crate::derive::context_data(Some(&usage), Some(108_274), 0, 1_000_000, "Opus 5.5")
 }

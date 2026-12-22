@@ -65,9 +65,7 @@ pub(crate) struct Pulled {
 pub(crate) enum Pull {
     /// A docked branch: it gets its window back. `on`: the message it is docked on.
     Undock { head: NodeId, on: NodeId },
-    /// An attempt becomes a branch of its own.
-    Promote(NodeId),
-    /// It cannot leave now; the reason is said when it is let go.
+    /// It cannot leave; the reason is said when it is let go.
     Stays(&'static str),
     /// A reply becomes a note View.
     Reply { node: NodeId, text: String },
@@ -138,8 +136,6 @@ enum Goes {
 enum Comes {
     /// A folded branch, unfolded.
     Branch(NodeId),
-    /// A version that becomes a branch: there once it is a window's head.
-    Promoted(NodeId),
     /// The note View of a reply, newer than View `after`.
     Note { reply: NodeId, after: ViewId },
 }
@@ -244,9 +240,7 @@ impl Carrying {
     fn real(&self) -> Held {
         match (self.held, self.pulled.as_ref().map(|p| &p.what)) {
             (Held::Tab(w), _) => Held::Tile(SectionTile::Views(w)),
-            (_, Some(Pull::Undock { head: n, .. } | Pull::Promote(n))) => {
-                Held::Tile(SectionTile::Branch(*n))
-            }
+            (_, Some(Pull::Undock { head: n, .. })) => Held::Tile(SectionTile::Branch(*n)),
             (h, _) => h,
         }
     }
@@ -363,7 +357,7 @@ impl Workbench {
             return;
         };
         let held = match &pulled.what {
-            Pull::Undock { head: n, .. } | Pull::Promote(n) => Held::Tile(SectionTile::Branch(*n)),
+            Pull::Undock { head: n, .. } => Held::Tile(SectionTile::Branch(*n)),
             // Nothing takes it: the tile is never asked for.
             Pull::Stays(_) => Held::Tile(SectionTile::Branch(0)),
             Pull::Reply { .. } => Held::Card(landing::NEW_CARD),
@@ -728,10 +722,9 @@ impl Workbench {
             return;
         };
         let (held, made_by) = match a.what {
-            Comes::Branch(n) | Comes::Promoted(n) => {
-                let known = matches!(a.what, Comes::Branch(_)) || l.model.fork_heads.contains(&n);
+            Comes::Branch(n) => {
                 let open = |m: &clerse_protocol::Node| m.id == n && !m.content.docked;
-                if !known || !l.model.nodes.iter().any(open) {
+                if !l.model.nodes.iter().any(open) {
                     return;
                 }
                 let by = Call::BranchDock {
@@ -880,7 +873,6 @@ fn pull_out(l: &mut Live, what: &Pull) -> Option<Comes> {
             l.ui.dock_pick.remove(on);
             (l.model.dock_branch(*head, false), Comes::Branch(*head))
         }
-        Pull::Promote(node) => (l.model.promote_attempt(*node), Comes::Promoted(*node)),
         Pull::Reply { node, text } => {
             let after = l.model.views.iter().map(|v| v.id).max().unwrap_or(0);
             let comes = Comes::Note {

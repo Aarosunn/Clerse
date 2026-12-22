@@ -1,6 +1,7 @@
-//! C18: retry / edit / copy under a message of yours, and its `‹ n/N ›` pill (ADR 0016). Retry and
-//! a saved edit are `turn.resend` of the message (a new attempt; the daemon keeps the old one);
-//! the pill flips which attempt the window shows (UI state, `UiState::flip_attempt`).
+//! C18: retry / edit / branch / copy under a message of yours, and its `‹ n/N ›` pill (ADR 0024).
+//! Retry and a saved edit are `turn.resend` of the message, which replaces the turn (the daemon
+//! keeps the old one); branch is `branch.create` beside it; the pill flips between the chat's own
+//! line and the branches folded onto the message (UI state, `UiState::flip_version`).
 
 use super::*;
 use crate::chat::note_editor::{NoteEditor, NoteEvent};
@@ -49,8 +50,7 @@ impl Workbench {
     }
 
     /// The edit button under message `item` of `win`: its bubble becomes an editor holding what
-    /// was sent, the caret at the end. Live threads only; one editor at a time. On the last ask
-    /// the note says a new attempt is made; on an older one it says "the app would branch from here".
+    /// was sent, the caret at the end. Live threads only; one editor at a time.
     pub(crate) fn start_msg_edit(
         &mut self,
         win: WinId,
@@ -61,25 +61,6 @@ impl Workbench {
         if self.msg_edit.is_some() {
             return;
         }
-        let is_last_ask = self
-            .scene
-            .windows
-            .iter()
-            .find(|w| w.id == win)
-            .and_then(|w| match &w.body {
-                Body::Thread { items, .. } => Some(items),
-                _ => None,
-            })
-            .is_none_or(|items| {
-                !items[item + 1..]
-                    .iter()
-                    .any(|it| matches!(it, Item::User { .. }))
-            });
-        let mode = if is_last_ask {
-            EditMode::LastAsk
-        } else {
-            EditMode::OlderAsk
-        };
         let Source::Live(l) = &self.source else {
             return;
         };
@@ -105,7 +86,7 @@ impl Workbench {
             win,
             node,
             old,
-            mode,
+            mode: EditMode::Ask,
             editor,
             _sub,
         });
@@ -170,8 +151,8 @@ impl Workbench {
         self.sync(cx);
     }
 
-    /// Close the message editor. Save/Send of changed text sends it as a new attempt of the
-    /// message; Cancel, or Save/Send of unchanged or empty text, sends nothing.
+    /// Close the message editor. Save of changed text sends it in the message's place, Send of a
+    /// branch's text in a branch beside it; Cancel, or Save/Send of unchanged or empty text, sends nothing.
     pub(crate) fn finish_msg_edit(
         &mut self,
         end: EditEnd,
@@ -186,13 +167,13 @@ impl Workbench {
             match edit.mode {
                 EditMode::BranchNew => {
                     if end == EditEnd::Save && !typed.is_empty() {
-                        let calls = l.model.resend_edited(edit.node, &typed);
+                        let calls = l.model.branch_beside(edit.node, &typed);
                         l.send_all(calls);
                     } else {
                         l.model.status = "branch cancelled".into();
                     }
                 }
-                EditMode::LastAsk | EditMode::OlderAsk => {
+                EditMode::Ask => {
                     if end == EditEnd::Save && !typed.is_empty() && typed != edit.old.trim() {
                         let calls = l.model.resend_edited(edit.node, &typed);
                         l.send_all(calls);
@@ -333,11 +314,11 @@ impl Workbench {
             .is_some_and(|e| e.editor.read(cx).focus.is_focused(window))
     }
 
-    /// An arrow of the pill under message `item` of `win`: show the attempt beside the shown one,
+    /// An arrow of the pill under message `item` of `win`: show the version beside the shown one,
     /// unless that window's turn runs (then the status line says to wait). When the window is the
     /// selected one, its selection moves to the newly shown chain's tip, so the next prompt
-    /// continues the attempt on screen.
-    pub(crate) fn step_attempt(
+    /// continues the version on screen.
+    pub(crate) fn step_version(
         &mut self,
         win: WinId,
         item: usize,
@@ -364,7 +345,7 @@ impl Workbench {
         let docks = l.docks.clone();
         let flipped = match l
             .ui
-            .flip_attempt(&l.model.nodes, user, hit, running, &docks)
+            .flip_version(&l.model.nodes, user, hit, running, &docks)
         {
             Ok(None) => return,
             Ok(Some(said)) => {

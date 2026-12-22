@@ -13,40 +13,42 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 | Row | Status | Lane / runs on | Notes |
 |---|---|---|---|
-| F1 protocol and schema | built, waits for F1a | L1, session xhigh | all parts; the four `shell.*` calls are P6's (shapes in ADR 0026). Then: merge main, gate, xhigh review on claude2. Review hotspots: `insert_node_as`, `purge_deleted` (`data/store.rs`), `detach_branch_to_root` (`data/store/clear.rs`), `get_for_head` (`features/mode.rs`), `respond` (`control/permissions.rs`) |
+| F1 protocol and schema | review fixes, then merge main and gate | L1, session xhigh | all parts; the four `shell.*` calls are P6's (shapes in ADR 0026). Then: merge main, gate, xhigh review on claude2. Review hotspots: `insert_node_as`, `purge_deleted` (`data/store.rs`), `detach_branch_to_root` (`data/store/clear.rs`), `get_for_head` (`features/mode.rs`), `respond` (`control/permissions.rs`) RF1: 8 findings, 1 medium, in work. |
 | F2 driver trait | todo | needs F1 (all) and P4a | `F2.design.md`, prompt ready; xhigh; review on the other account |
 | F3 section layout, pure | merged, reviewed | L3, claude2; review here | 11 findings (`.runs/briefs/RF3.findings.md`): 2, 4, 5, 8, 11 go into P1, the rest into P3a. 123,000 random layouts agree with the page but for finding 5. ADR 0028. `e2e.sh` needs its pointer spots after the `view` shot measured again (**before phase 1 ends**) |
-| P1 + P2 drags, box, stacking | gate | L4, session | `canvas.set` refuses more (contract). Not seen live, for V: dragging a tab, zoom while dragging, lost pointer and focus, loose card back in, cards' row gutter, Views back by its chip |
+| P1 + P2 drags, box, stacking | one test, then gate with L7 | L4, session | `canvas.set` refuses more (contract). Not seen live, for V: dragging a tab, zoom while dragging, lost pointer and focus, loose card back in, cards' row gutter, Views back by its chip RP1: 6 findings, after the merge. |
 | P3a Views windows, symbols, tabs, light | merged | L7, session | no dragging |
 | E2E finds windows by name, not pixels | build | L3, session (taken over 00:53) | app writes `CLERSE_UI_MAP` for tests; part 1 (map, helpers) merges alone |
 | D3a ACP below the trait | paused to 01:12 | L2, claude2 | shares `drivers/rpc` with Codex |
 | RD1a review of the Codex lower half | done | claude2, xhigh | 11 findings: `.runs/briefs/RD1a.findings.md` |
 | D1b fixes of those findings | merged | L8, session | all 11 were real. The "not proven" list in `drivers/codex/mod.rs` needs one real Codex run with D1/D2; the second security review (H) reads `connection.rs` `answer`, `deliver`, `end_commands` and `wire.rs` `can_allow` |
 | P7a picker, thumbnails, right radial | merged | L7, session | the app never had the cut-off picker. Merging the two galleries into one (1,860 lines to move) goes to C; thumbnails in sent messages to P7b |
-| F1a F1's six finished commits, early | build | L6, session | merged up to fc4f5b84 so that P4 and P10 can start; F1 goes on in L1 and must not merge main before that |
+| F1a F1's six finished commits, early | merged 01:32 | L6, session | merged up to fc4f5b84 so that P4 and P10 can start; F1 goes on in L1 and must not merge main before that Holds RF1 finding 1 until F1 lands. |
 | Briefs P4, P5, P6, P7b, P10, P11b; design of F2 (read and approved) | done | session, no compiling | `.runs/briefs/V-<row>.md`, `F2.design.md` |
-| RD1b, RP3 reviews; CLEAN list for phase 5 | 01:11 | claude2, no compiling | started by `.runs/run3/at` |
-| PROBE five real Haiku questions (P4, P6, P11b) | running | session | `.runs/tmp/PROBE/FINDINGS.md`; at most $2 |
-| D1 Codex above the trait (parts A-G of `V-D1.md`) | todo | A, B, C before F2, once F1a is on main; E-G after F2 | B not beside D3a's move to `drivers/rpc`. Part D dropped: a read-only start, then widening, never marks the folder as trusted (`.runs/tmp/CDX/FINDINGS.md`, no turn spent). P11c builds the folder question for Claude only |
+| RD1b, RP3, RP78 reviews | done | claude2 | `.runs/briefs/<name>.findings.md`. RD1b (9, none lets anything approve itself) goes into DA |
+| RF1 (xhigh), RF5 (xhigh), RP1 reviews; CLEAN list | done | claude2 | started 01:22 CLEAN list: `.runs/briefs/CLEAN.findings.md`, for phase C. |
+| PROBE five real Haiku questions | done | session, $0.07 | `.runs/tmp/PROBE/FINDINGS.md`; added to the briefs of P4, P6, P11c. Fork during a turn works; the self-started turn can be stopped for almost nothing |
+| FX fixes from the reviews RP3 and RP78 | writing | L13, session | 17 findings, 2 medium; two tests that depend on the machine's load. Prompt ready |
+| D1 Codex above the trait (parts A-G of `V-D1.md`) | A-C writing (row DA) | L10, session | B not beside D3a's move to `drivers/rpc`. Part D dropped: a read-only start, then widening, never marks the folder as trusted (`.runs/tmp/CDX/FINDINGS.md`, no turn spent). P11c builds the folder question for Claude only |
 | D2 Codex permissions, questions, limits (A-F of `V-D2.md`) | todo | B, F before F2; A after D1-C; rest after F2 | about 13 short real Codex turns for D1 + D2, through `.runs/bin/real-codex` (40 turns at most) |
 | P3b tab order, symbols, other section (5 commits of `V-P3b.md`) | todo | needs P1 merged, P5a | a View keeps its owner and is sent with the chat it stands in |
 | P9 /clear keeps places (4 commits of `V-P9.md`) | todo | needs P1, P4 part 5 | |
 | P11c idle budget, folder question (4 commits of `V-P11c.md`) | todo | needs F2, P11b | one real Haiku check |
 | DA = D1 parts A, B, C; DB = D4-1, D5-1, D2-B, D2-F | todo | right after F1a, before F2; prompts ready (set the lane) | |
-| D4 second Claude account (5 parts), D5 move a chat (3), D6 agents on any model (7) | todo | D4-1, D5-1 in DB; rest after F2; D6-4 needs P4a | `V-D4.md`, `V-D5.md`, `V-D6.md`. ADR 0029 = D6. Tell F2 that `execution/history.rs` exists |
+| D4 second Claude account (5 parts), D5 move a chat (3), D6 agents on any model (7) | D4-1, D5-1 building (row DB) | L11, session | `V-D4.md`, `V-D5.md`, `V-D6.md`. ADR 0029 = D6. Tell F2 that `execution/history.rs` exists |
 | BENCH scripts for 23 Dec 02:00 | running | session, L8 for a dry run | `.runs/tmp/BENCH/`: one command, no improvising |
 | FEEL tools and checklist for phase 4 | running | session, no compiling | `.runs/tmp/FEEL/`: compare.py, 5 packages |
-| P4a branches, daemon half (commits 1-3 of `V-P4.md`) | todo | L6 after F1a, claude2 if back, else session | **before F2 starts**: both change the turn code. Prompt ready |
+| P4a branches, daemon half (commits 1-3 of `V-P4.md`) | building | L9, folder target-L6, session | **before F2 starts**: both change the turn code. Prompt ready |
 | P4b branches, UI half (4-9) | todo | needs P4a, P1 | one real run needed: can the CLI fork a chat while it runs |
 | P5a tab row, tab state (commits 1-2 of `V-P5.md`) | build | L7, session | prompt ready |
 | P5b agent windows (3-7) | todo | needs P1, P7a, F1 | the row stores Claude agents' conversations (`--forward-subagent-text`) |
 | P6 shells | todo | daemon half needs F1, F2; UI half needs P5 | one real Haiku run first: interrupt of a self-started turn, a failing shell, a shell ending inside a turn |
-| P10 usage per account, marks | todo | needs F1a; logo part needs F5 | prompt ready (set the lane). Cost page marks need three new protocol fields |
+| P10 usage per account, marks | written, compiling | L12, session | prompt ready (set the lane). Cost page marks need three new protocol fields |
 | P7b accounts and efforts in the picker | todo | needs F1a, P7a | prompt ready; its commit 1 is shared with P10 |
-| P11b newer data, backup, old daemon | todo | needs F1a (version call: all of F1) | prompt ready; idle budget after F2, folder question after D1's shape is known |
+| P11b newer data, backup, old daemon | writing | L14, claude2, resumes 06:12 | prompt ready; idle budget after F2, folder question after D1's shape is known |
 | F4 one window engine | merged | L4, claude2 | 50 of 50 canvas fixtures pixel-identical. P5/P6: set `pane`, fill `Body::Thread`, one `ThreadWindow` per agent or shell; `reply_rows` builds an agent's answer |
 | P8 names, full screen, small things | merged | L6, session (taken over 23:35) | all six parts done. Not checked: motion by eye, the waiting state against its recording, renaming a branch from its own tab in the live app |
-| F5 render base and counters | build | L5, session xhigh | |
+| F5 render base and counters | review fixes | L5, session xhigh | RF5: 5 findings, 1 high (a layer leaked per render of the focused field), before the gate. |
 | F6 motion base | merged | L6, claude2 | not watched in motion yet: phase V. `app/` and `chat/window/` still use `motion/old.rs` |
 | CAP recordings for the drivers | done | session, Sonnet | `.runs/tmp/CAP/FINDINGS.md` + recordings; F2, D1, D2, P6 read it, it wins over DRIVERS.md |
 | RES speed research | done | session, Sonnet | `.runs/tmp/RES/speed.md`; input for F5 and phase 4. gpui 0.3.0 exists: backport pieces, no upgrade in this run |
@@ -129,6 +131,27 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - D2: "Always allow" for a Codex command means any command outside the sandbox; the button says so. **Owner confirms in the report.**
 - P11c: the owner decides where a folder answer can be changed later; until then only over the socket. P9: a branch detached by /clear has an x and no
   dash, unlike the artifact. **Both for the owner's report.**
+
+- 2026-12-22 01:25, owner, going to sleep: three times the speed for work that does not compile, but only where it helps and never at the cost of
+  quality; claude2 used up as far as possible before 03:00 and after it; most of this session's week may be used. So P4a (L9), DA (L10), DB (L11) and
+  P10 (L12) **write first without a build folder**; each gets the folder of a lane whose gate has passed (tell the agent `target-L<n>`).
+  Tonight nothing is measured, so nothing has to stop. On 23 and 24 Dec builders, gates and tests stop from 01:50 until the measuring is done.
+- Owner said yes: both caches (`~/.cache/sccache`, `.target/debug/incremental`) were cleared at 01:24, once; 15 GB came free.
+- 01:28, owner: "most of the subagents are always waiting on something". Cause: the four compile slots are the limit and the CPU is full. A benchmark
+  trial build held a slot (stopped; not again before the measurements), and two bare cargo calls built outside the queue (`nextest list`,
+  `nextest show-config`: these compile too). FX (L13) and P11b (L14, claude2) write first without a build folder.
+
+- Hourly speed review (owner's request, 01:30; aim 3x): cron job of the session, table in `docs/status/speed-log.md`. After a restart of the session
+  create it again. It does nothing in the measuring windows.
+- RF1 (review of F1): 8 findings, 1 medium (a side question's branch takes the mode of the wrong window): F1's builder fixes them before gate L1. F1a may
+  merge first. RP1: 6 findings, fixed by P1's builder after the merge. L7 (`b7350407`) contains L4: one gate for both, once the counter test is fixed.
+
+- 01:35: claude2's 5-hour window is full until 06:10 (week 83%, renews 03:00). P11b (L14), P7b (L15) and the review RP5a resume by themselves at 06:12.
+  The session's own window stood at 41% (renews 05:20) and rose about 0.7% a minute: **the windows are the second limit beside the compile slots**. Until
+  05:20 start nothing that no other row waits for; first F1, F5, L4 + L7, P4a, DA, DB. After 06:12 big writing jobs go to claude2, xhigh reviews one at a time.
+
+- 01:40: DA's nine review fixes (`20d90fbd`) go to main with DB's parts 1 and 2 (merge both into L11, one gate). DA merges D3a's `59d4ce37` (`drivers/rpc`)
+  into L10 and ports the fixes; D3a (L2, claude2) merges main afterwards (`.runs/tmp/D3a/NEWS.md`: tell it so when it is resumed).
 
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear

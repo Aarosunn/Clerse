@@ -1,9 +1,10 @@
 //! Server-pushed events (they never carry an `id`).
 
+use crate::accounts::{Account, AccountUsage};
 use crate::records::{
-    AllowRule, Aside, AsideId, ClaudeUsage, Collection, EndReason, Node, NodeId, PermissionMode,
+    AllowRule, Aside, AsideId, Collection, EndReason, FilePatch, Node, NodeId, PermissionMode,
     PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, SlashCommand, Subagent,
-    View, ViewId,
+    ToolKind, View, ViewId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -26,10 +27,23 @@ pub enum Event {
         node_id: NodeId,
         text: String,
     },
+    /// A piece of what the model thinks (append to `content.thinking[index].text`; an `index` one
+    /// past the end starts a new stretch, after the text and tool calls the reply has so far).
+    /// The stretch ends when anything else of the reply arrives; `node_updated` has its times.
+    ThinkingDelta {
+        node_id: NodeId,
+        index: u32,
+        text: String,
+        /// The stretch's `started_at`, with its first piece.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        started_at: Option<i64>,
+    },
     ToolUse {
         node_id: NodeId,
         id: String,
         name: String,
+        #[serde(default)]
+        kind: ToolKind,
         input: Value,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         started_at: Option<i64>,
@@ -44,9 +58,17 @@ pub enum Event {
         is_error: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         finished_at: Option<i64>,
-        /// The call's [`ToolCall::patch`](crate::ToolCall).
+        /// The call's [`ToolCall::files`](crate::ToolCall).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        patch: Vec<crate::PatchHunk>,
+        files: Vec<FilePatch>,
+    },
+    /// A piece of a running call's output (append): only from a CLI with
+    /// `capabilities.live_output`. Not stored: the call's `result` has the output once it ended.
+    ToolOutput {
+        node_id: NodeId,
+        /// The [`ToolCall::id`](crate::ToolCall).
+        id: String,
+        text: String,
     },
     ControlRequest(PermissionRequest),
     /// A pending request was answered (by any client) or timed out.
@@ -61,6 +83,9 @@ pub enum Event {
         outcome: Option<PermissionOutcome>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resolved_at: Option<i64>,
+        /// Same as the tool's `permission.message`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
     },
     Result {
         node_id: NodeId,
@@ -109,11 +134,15 @@ pub enum Event {
     AllowRulesUpdated {
         rules: Vec<AllowRule>,
     },
-    /// Claude Code's plan limits updated (the CLI sent a `rate_limit_event`). Carries the latest
-    /// report (same value stored under `settings` `global/usage.claude`). Sent to every
-    /// connection, subscribed or not, like `allow_rules_updated`.
+    /// An account was added or changed: every account, by id, as `account.list` answers. Sent to
+    /// every connection, like `allow_rules_updated`.
+    AccountsUpdated {
+        accounts: Vec<Account>,
+    },
+    /// An account's CLI reported its limits: the whole record of that account, as `usage.limits`
+    /// holds it. Sent to every connection, like `allow_rules_updated`.
     UsageUpdated {
-        usage: ClaudeUsage,
+        usage: AccountUsage,
     },
     /// `aside.delete` hid this aside; every connection drops it (not only the caller).
     AsideDeleted {
@@ -146,10 +175,12 @@ pub enum Event {
         node_id: NodeId,
         commands: Vec<SlashCommand>,
     },
-    /// A chat or branch window's permission mode changed (`chat.set_mode`, ADR 0013). `node_id`
-    /// is the window's head node (chat root or branch head).
+    /// A chat or branch window's permission mode changed (`chat.set_mode`), or a new branch
+    /// started in another mode than `auto`. `node_id` is the window's head node (chat root or
+    /// branch head).
     ChatModeUpdated {
         node_id: NodeId,
+        #[serde(deserialize_with = "crate::records::mode_or_auto")]
         mode: PermissionMode,
     },
     /// A chat or branch window was cleared (`chat.clear`, ADR 0015). `node_id` is the window's

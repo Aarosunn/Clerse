@@ -1059,7 +1059,8 @@ mod tests {
         let main_u = f.node(Some(a1.id), Role::User, NodeContent::default());
         let main_a = f.node(Some(main_u.id), Role::Assistant, NodeContent::default());
         let draft = f.node(Some(a1.id), Role::User, NodeContent::default());
-        crate::features::mode::mark_window_head(&f.app.store, draft.id).unwrap();
+        crate::features::mode::mark_window_head(&f.app.store, draft.id, Default::default())
+            .unwrap();
         f.app
             .store
             .update_plan(main_a.id, |tasks, _| {

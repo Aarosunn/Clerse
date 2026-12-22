@@ -2,6 +2,7 @@
 //! (`codex` tests its driver alone, with `clerse-fake-codex`: the daemon does not use it yet.)
 //! One test target, so the harness compiles once; a new test goes in the file of its topic.
 
+mod accounts;
 mod attachments;
 mod btw;
 mod chats;

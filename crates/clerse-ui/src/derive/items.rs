@@ -88,13 +88,13 @@ pub(super) fn card(
             preview_more: 0,
         };
     }
-    let (title, command) = match req.tool_name.as_str() {
-        "Bash" => ("Claude wants to run".into(), str_of(&req.input, "command")),
-        "Edit" | "Write" | "MultiEdit" => (
-            "Claude wants to edit".into(),
-            str_of(&req.input, "file_path"),
+    let (title, command) = match req.kind {
+        ToolKind::Command => ("Claude wants to run".into(), str_of(&req.input, "command")),
+        ToolKind::Edit => ("Claude wants to edit".into(), target(&req.input)),
+        _ => (
+            format!("Claude wants to use {}", req.tool_name),
+            String::new(),
         ),
-        t => (format!("Claude wants to use {t}"), String::new()),
     };
     let command = if command.is_empty() {
         serde_json::to_string(&req.input).unwrap_or_default()
@@ -102,34 +102,34 @@ pub(super) fn card(
         command
     };
     // An edit shows what it would change.
-    let mut preview = match req.tool_name.as_str() {
-        "Edit" | "Write" | "MultiEdit" => {
-            let (old, new) = edit_pair(&req.tool_name, &req.input);
-            unified(&old, &new)
-        }
-        _ => vec![],
+    let mut preview = if req.kind == ToolKind::Edit {
+        let (old, new) = edit_pair(&req.input);
+        unified(&old, &new)
+    } else {
+        vec![]
     };
     let preview_more = preview.len().saturating_sub(PREVIEW_ROWS);
     preview.truncate(PREVIEW_ROWS);
     // The page's lower-case wording (UX page `.tperm-keys`): an edit is "always allow edits"
     // and "reject", a command "always allow Bash", "deny" and "deny and tell Claude why".
-    let options = match req.tool_name.as_str() {
-        "Bash" => vec![
+    let always = format!("always allow {}", req.tool_name);
+    let options = match req.kind {
+        ToolKind::Command => vec![
             opt("y", "allow once", true),
-            opt("a", "always allow Bash", false),
+            opt("a", &always, false),
             opt("n", "deny", false),
             opt("d", "defer", false),
             opt("r", "deny and tell Claude why", false),
         ],
-        "Edit" | "Write" | "MultiEdit" => vec![
+        ToolKind::Edit => vec![
             opt("y", "allow once", true),
             opt("a", "always allow edits", false),
             opt("n", "reject", false),
             opt("d", "defer", false),
         ],
-        t => vec![
+        _ => vec![
             opt("y", "allow once", true),
-            opt("a", &format!("always allow {t}"), false),
+            opt("a", &always, false),
             opt("n", "deny", false),
             opt("d", "defer", false),
         ],
@@ -194,14 +194,13 @@ pub(super) fn reply_items(
     plan: Option<&[PlanStep]>,
     plan_pinned: bool,
     pending: &[&PermissionRequest],
-    permission_reasons: &HashMap<String, String>,
     question_answers: &HashMap<String, String>,
     now_ms: i64,
 ) -> Vec<Item> {
     // 1: reads and searches, 2: file edits.
-    let class = |name: &str| match name {
-        "Read" | "Grep" | "Glob" => 1,
-        "Edit" | "Write" | "MultiEdit" => 2,
+    let class = |kind: ToolKind| match kind {
+        ToolKind::Read | ToolKind::Search => 1,
+        ToolKind::Edit => 2,
         _ => 0,
     };
     let mut items = vec![];
@@ -238,8 +237,8 @@ pub(super) fn reply_items(
             }
             continue;
         }
-        // M38: a pending AskUserQuestion is shown as its inline card; once answered it becomes "You chose: X".
-        if t.name == "AskUserQuestion" {
+        // M38: a pending question is shown as its inline card; once answered it becomes "You chose: X".
+        if t.kind == ToolKind::Question {
             let is_pending = pending
                 .iter()
                 .any(|r| r.tool_use_id.as_deref() == Some(t.id.as_str()));
@@ -265,16 +264,9 @@ pub(super) fn reply_items(
                 continue;
             }
         }
-        let row = tool_row(
-            n,
-            i,
-            t,
-            pending,
-            permission_reasons.get(&t.id).map(String::as_str),
-            now_ms,
-        );
-        let c = class(&t.name);
-        if c == 0 || run.first().is_some_and(|(_, f)| class(&f.name) != c) {
+        let row = tool_row(n, i, t, pending, now_ms);
+        let c = class(t.kind);
+        if c == 0 || run.first().is_some_and(|(_, f)| class(f.kind) != c) {
             flush(&mut run, &mut items);
         }
         if c == 0 {
@@ -377,7 +369,7 @@ pub fn branch_point(windows: &[Win], links: &[Link], win: WinId) -> Option<(WinI
 
 /// A row that edits the file it names.
 fn edits_file(r: &ToolRow) -> bool {
-    matches!(r.verb.as_str(), "Edit" | "Write" | "NotebookEdit")
+    matches!(r.verb.as_str(), "Edit" | "Write")
 }
 
 /// M55: mark every edit row whose file another thread window also edited with that window's name,
@@ -708,9 +700,10 @@ mod tests {
             status: NodeStatus::Done,
             content: clerse_protocol::NodeContent {
                 tools: vec![ToolCall {
-                    patch: vec![],
+                    files: vec![],
                     id: "q1".into(),
                     name: "AskUserQuestion".into(),
+                    kind: crate::fixtures::kind_of("AskUserQuestion"),
                     input: serde_json::json!({"questions": []}),
                     result: Some("ok".into()),
                     is_error: false,
@@ -721,6 +714,7 @@ mod tests {
                 }],
                 ..Default::default()
             },
+            account_id: 1,
             claude_session_id: None,
             x: 0.,
             y: 0.,
@@ -735,7 +729,6 @@ mod tests {
             None,
             false,
             &[],
-            &HashMap::new(),
             &answers,
             0,
         );

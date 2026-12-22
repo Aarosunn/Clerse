@@ -133,7 +133,7 @@ impl Client {
         self.send_with(node_id, prompt, json!({})).await
     }
 
-    /// `turn.send` with turn options (`model`, `effort`, `permission_mode`) beside the prompt.
+    /// `turn.send` with turn options (`model`, `effort`) beside the prompt.
     pub async fn send_with(&mut self, node_id: i64, prompt: &str, options: Value) -> i64 {
         let mut params = json!({"node_id": node_id, "prompt": prompt});
         params

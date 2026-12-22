@@ -64,12 +64,8 @@ pub fn normalise(stored: &Value, node_id: NodeId) -> Option<ContextUsage> {
     let raw = &stored["raw"];
     let total_tokens = raw["totalTokens"].as_u64()?;
     let max_tokens = raw["maxTokens"].as_u64().filter(|&m| m > 0)?;
-    let categories = raw["categories"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|c| category(c, raw))
-        .collect();
+    let categories = (raw["categories"].as_array())
+        .map(|list| list.iter().filter_map(|c| category(c, raw)).collect());
     Some(ContextUsage {
         node_id,
         captured_at: stored["captured_at"].as_i64().unwrap_or(0),
@@ -149,7 +145,8 @@ mod tests {
         assert_eq!((u.node_id, u.captured_at), (3, 5));
         assert_eq!((u.total_tokens, u.max_tokens), (19_538, 1_000_000));
         assert_eq!(u.auto_compact_threshold, Some(967_000));
-        let by = |id: &str| u.categories.iter().find(|c| c.id.as_deref() == Some(id));
+        let categories = u.categories.as_deref().unwrap();
+        let by = |id: &str| categories.iter().find(|c| c.id.as_deref() == Some(id));
         assert_eq!(by("skills").unwrap().items.len(), 15);
         assert_eq!(by("skills").unwrap().items[0].name, "dataviz");
         // The recorded `messageBreakdown` is not parts of the Messages row: no items.
@@ -162,8 +159,7 @@ mod tests {
         assert_eq!(by("autocompact_buffer").unwrap().kind, ContextKind::Buffer);
         assert!(by("system_prompt").unwrap().items.is_empty());
         // Deferred tools are listed but not counted in the total.
-        let used: u64 = u
-            .categories
+        let used: u64 = categories
             .iter()
             .filter(|c| c.kind == ContextKind::Used)
             .map(|c| c.tokens)
@@ -175,10 +171,11 @@ mod tests {
     fn an_unknown_kind_is_other_not_an_error() {
         let v = json!({"raw": {"totalTokens": 5, "maxTokens": 9, "categories": [
             {"id": "x", "name": "New", "tokens": 1, "kind": "someday"}]}});
-        assert_eq!(
-            normalise(&v, 1).unwrap().categories[0].kind,
-            ContextKind::Other
-        );
+        let categories = normalise(&v, 1).unwrap().categories.unwrap();
+        assert_eq!(categories[0].kind, ContextKind::Other);
+        // Totals and nothing about what fills them: said, not an empty list.
+        let v = json!({"raw": {"totalTokens": 5, "maxTokens": 9}});
+        assert_eq!(normalise(&v, 1).unwrap().categories, None);
     }
 
     #[test]
@@ -196,7 +193,7 @@ mod tests {
         assert!(stored["raw"].get("skills").is_none());
         let u = normalise(&stored, 1).unwrap();
         assert_eq!(u.total_tokens, 19_538);
-        assert!(u.categories.iter().all(|c| c.items.is_empty()));
+        assert!(u.categories.unwrap().iter().all(|c| c.items.is_empty()));
     }
 
     #[test]
@@ -210,8 +207,8 @@ mod tests {
         // A row missing its tokens is skipped, the rest stay.
         let v = json!({"raw": {"totalTokens": 5, "maxTokens": 9, "categories": [
             {"name": "a", "kind": "used"}, {"name": "b", "tokens": 2, "kind": "used"}]}});
-        let u = normalise(&v, 1).unwrap();
-        assert_eq!(u.categories.len(), 1);
-        assert_eq!(u.categories[0].name, "b");
+        let categories = normalise(&v, 1).unwrap().categories.unwrap();
+        assert_eq!(categories.len(), 1);
+        assert_eq!(categories[0].name, "b");
     }
 }

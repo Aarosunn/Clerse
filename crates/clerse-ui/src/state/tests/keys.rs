@@ -44,7 +44,8 @@ fn b_branches_from_the_selected_node_and_enters_insert() {
         calls,
         vec![Call::BranchCreate {
             project_id: 1,
-            parent_id: Some(3)
+            parent_id: Some(3),
+            message_id: None,
         }]
     );
     let mut draft = node(9, Some(3), Role::User);
@@ -196,7 +197,8 @@ fn prompt_in_empty_project_creates_a_root_then_sends() {
         calls,
         vec![Call::BranchCreate {
             project_id: 1,
-            parent_id: None
+            parent_id: None,
+            message_id: None,
         }]
     );
     let next = m.on_response(&calls[0], Ok(json!(node(1, None, Role::User))));
@@ -280,6 +282,7 @@ fn permission_keys_map_to_decisions() {
             reason: String::new(),
             outcome: None,
             resolved_at: None,
+            message: None,
             tool_use_id: None,
         });
         assert_eq!(m.mode, Mode::Normal);
@@ -303,6 +306,7 @@ fn modal_returns_to_insert_and_keeps_the_draft() {
         reason: "timed out".into(),
         outcome: None,
         resolved_at: None,
+        message: None,
         tool_use_id: None,
     });
     assert_eq!(m.mode, Mode::Insert);
@@ -480,12 +484,13 @@ fn tool_events_attach_to_the_node() {
         node_id: 2,
         id: "t1".into(),
         name: "Write".into(),
+        kind: crate::fixtures::kind_of("Write"),
         input: json!({}),
         started_at: None,
         text_offset: None,
     });
     m.apply(Event::ToolResult {
-        patch: vec![],
+        files: vec![],
         node_id: 2,
         tool_use_id: "t1".into(),
         content: "ok".into(),
@@ -493,6 +498,33 @@ fn tool_events_attach_to_the_node() {
         finished_at: None,
     });
     assert_eq!(m.nodes[1].content.tools[0].result.as_deref(), Some("ok"));
+}
+
+#[test]
+fn thinking_joins_the_reply_where_it_stands() {
+    let mut m = model();
+    let think = |index, text: &str, started_at| Event::ThinkingDelta {
+        node_id: 2,
+        index,
+        text: text.into(),
+        started_at,
+    };
+    m.apply(think(0, "Let me", Some(5)));
+    m.apply(think(0, " see.", None));
+    let text = m.nodes[1].content.text.len() as u32;
+    m.apply(Event::AssistantDelta {
+        node_id: 2,
+        text: "Hi.".into(),
+    });
+    m.apply(think(1, "And", Some(9)));
+    m.apply(think(7, "lost", None)); // a stretch we never saw start: nothing to add it to
+    let got = &m.nodes[1].content.thinking;
+    assert_eq!(got.len(), 2);
+    assert_eq!(
+        (got[0].text.as_str(), got[0].started_at),
+        ("Let me see.", 5)
+    );
+    assert_eq!((got[0].text_offset, got[1].text_offset), (text, text + 3));
 }
 
 #[test]

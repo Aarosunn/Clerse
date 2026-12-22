@@ -402,7 +402,7 @@ const ZERO: Rect = Rect {
 /// The item for tool `t` of `n` (an edit, a command, a read), referenced, not copied.
 pub fn item_for_tool(n: &Node, t: usize) -> Option<ViewItem> {
     let tc = n.content.tools.get(t)?;
-    let kind = match attach_kind(&tc.name)? {
+    let kind = match attach_kind(tc.kind)? {
         WinKind::Diff => ViewKind::Diff,
         WinKind::Terminal => ViewKind::Output,
         _ => ViewKind::File,

@@ -362,7 +362,9 @@ impl Workbench {
             && self.on_canvas()
             && self.live_ref().is_some_and(|l| {
                 l.model.mode == Mode::Modal
-                    && l.model.front().is_some_and(|p| p.tool_name == "Bash")
+                    && l.model
+                        .front()
+                        .is_some_and(|p| p.kind == clerse_protocol::ToolKind::Command)
             })
         {
             cx.stop_propagation();
