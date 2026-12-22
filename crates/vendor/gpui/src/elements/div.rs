@@ -1373,7 +1373,7 @@ impl Element for Div {
                 child_min = child_min.min(&child_bounds.origin);
                 child_max = child_max.max(&child_bounds.bottom_right());
                 state.child_bounds.push(child_bounds);
-                (state.child_heights).push(window.exact_layout_size(*child_layout_id).height);
+                (state.child_heights).push(window.exact_layout_room(*child_layout_id));
             }
             (child_max - child_min).into()
         } else {
@@ -1406,7 +1406,11 @@ impl Element for Div {
                     return hitbox;
                 }
 
-                window.with_element_offset(scroll_offset, |window| {
+                // By whole device pixels: between two, edges are soft, and what snaps to pixels by
+                // itself (text, kept layers) moves against what does not.
+                let scale = window.scale_factor();
+                let scrolled = scroll_offset.map(|v| (v * scale).round() / scale);
+                window.with_element_offset(scrolled, |window| {
                     for child in &mut self.children {
                         child.prepaint(window, cx);
                     }
@@ -3166,8 +3170,8 @@ impl ScrollHandle {
         self.0.borrow().bounds
     }
 
-    /// How tall a specific child is before it is rounded to device pixels: a blank of this height
-    /// in its place leaves those below it where they are, to the fraction.
+    /// How tall a specific child is, with its margins, before it is rounded to device pixels: a blank
+    /// of this height in its place leaves those below it where they are, to the fraction.
     pub fn exact_height_of_item(&self, ix: usize) -> Option<Pixels> {
         self.0.borrow().child_heights.get(ix).copied()
     }

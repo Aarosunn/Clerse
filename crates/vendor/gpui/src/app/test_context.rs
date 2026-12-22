@@ -805,6 +805,11 @@ impl VisualTestContext {
         self.simulate_window_resize(self.window, size)
     }
 
+    /// Simulates a desktop scale of `scale_factor`; a test window begins with 2.
+    pub fn simulate_scale(&self, scale_factor: f32) {
+        self.test_window(self.window).simulate_scale(scale_factor)
+    }
+
     /// What the platform does once per screen refresh: a sixtieth of a second later it runs what
     /// waits for the next frame, and draws if that changed something.
     pub fn next_frame(&mut self) {

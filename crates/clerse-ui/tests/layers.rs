@@ -1190,3 +1190,42 @@ fn a_kept_element_reacts_to_the_pointer(cx: &mut TestAppContext) {
     assert_eq!(cx.scene().len(), quads + 1, "and shows its ground");
     checked_scene(cx);
 }
+
+/// What is painted in `color`: left, top, width and height in device pixels.
+fn painted(cx: &mut VisualTestContext, color: gpui::Hsla) -> Vec<[f32; 4]> {
+    let color = format!("{:?}", gpui::Background::from(color));
+    let place = |line: &String| -> Option<[f32; 4]> {
+        let (place, _) = line.split_once(" seen ")?;
+        let numbers = place.split([' ', 'x']).map(|n| n.parse().unwrap());
+        numbers.collect::<Vec<_>>().try_into().ok()
+    };
+    let scene = cx.scene();
+    let painted = scene.iter().filter(|line| line.contains(&color));
+    let mut places: Vec<_> = painted.filter_map(place).collect();
+    places.sort_by(|a, b| a[1].total_cmp(&b[1]));
+    places
+}
+
+/// Boxes that touch share their edge on screen, wherever between two pixels they stand: none lies
+/// on its neighbour and nothing shows between them. Each ends on whole pixels.
+#[gpui::test]
+fn boxes_that_touch_neither_overlap_nor_leave_a_gap(cx: &mut TestAppContext) {
+    let (page, cx) = open_page(cx);
+    for scale in [1., 1.25, 1.5, 2.] {
+        cx.simulate_scale(scale);
+        for step in 0..40 {
+            edit(&page, cx, |page| {
+                page.top = step as f32 * 0.35;
+                page.lead = step as f32 * 0.85;
+            });
+            let upper = painted(cx, gpui::blue());
+            let lower = painted(cx, gpui::green());
+            assert_eq!((upper.len(), lower.len()), (4, 4));
+            for (up, low) in upper.iter().zip(&lower) {
+                let of = format!("scale {scale}, step {step}: {up:?} {low:?}");
+                assert_eq!(up[1] + up[3], low[1], "{of}");
+                assert!((up.iter().chain(low)).all(|v| v.fract() == 0.), "{of}");
+            }
+        }
+    }
+}

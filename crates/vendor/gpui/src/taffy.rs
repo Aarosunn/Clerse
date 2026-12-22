@@ -29,8 +29,22 @@ struct NodeContext {
 }
 pub struct TaffyLayoutEngine {
     taffy: TaffyTree<NodeContext>,
-    absolute_layout_bounds: FxHashMap<LayoutId, Bounds<Pixels>>,
+    absolute_layout_bounds: FxHashMap<LayoutId, Placed>,
     computed_layouts: FxHashSet<LayoutId>,
+}
+
+/// Where a node stands in its tree.
+#[derive(Clone, Copy)]
+struct Placed {
+    /// Before it is rounded, in device pixels: exact enough to be the same however it is added up.
+    exact: Point<f64>,
+    bounds: Bounds<Pixels>,
+}
+
+/// To whole device pixels. An edge that two nodes share is added up on two ways, which differ in the
+/// last bits; so the limit is a little under the half, where many edges lie.
+fn round(edge: f64) -> f64 {
+    (edge + 0.5 + 1. / 64.).floor()
 }
 
 const EXPECT_MESSAGE: &str = "we should avoid taffy layout errors by construction if possible";
@@ -38,7 +52,8 @@ const EXPECT_MESSAGE: &str = "we should avoid taffy layout errors by constructio
 impl TaffyLayoutEngine {
     pub fn new() -> Self {
         let mut taffy = TaffyTree::new();
-        taffy.enable_rounding();
+        // `layout_bounds` rounds.
+        taffy.disable_rounding();
         TaffyLayoutEngine {
             taffy,
             absolute_layout_bounds: FxHashMap::default(),
@@ -231,42 +246,43 @@ impl TaffyLayoutEngine {
             .expect(EXPECT_MESSAGE);
     }
 
+    /// Every edge is rounded by where it stands in the tree, so that neighbours neither overlap nor
+    /// leave a gap wherever their parent stands.
     pub fn layout_bounds(&mut self, id: LayoutId, scale_factor: f32) -> Bounds<Pixels> {
-        if let Some(layout) = self.absolute_layout_bounds.get(&id).cloned() {
-            return layout;
-        }
+        self.placed(id, scale_factor).bounds
+    }
 
+    fn placed(&mut self, id: LayoutId, scale_factor: f32) -> Placed {
+        if let Some(placed) = self.absolute_layout_bounds.get(&id) {
+            return *placed;
+        }
         let layout = self.taffy.layout(id.into()).expect(EXPECT_MESSAGE);
-        let mut bounds = Bounds {
-            origin: point(
-                Pixels(layout.location.x / scale_factor),
-                Pixels(layout.location.y / scale_factor),
-            ),
-            size: size(
-                Pixels(layout.size.width / scale_factor),
-                Pixels(layout.size.height / scale_factor),
-            ),
-        };
-
-        if let Some(parent_id) = self.taffy.parent(id.0) {
-            let parent_bounds = self.layout_bounds(parent_id.into(), scale_factor);
-            bounds.origin += parent_bounds.origin;
+        let (location, extent) = (layout.location, layout.size);
+        let mut exact = point(location.x as f64, location.y as f64);
+        if let Some(parent) = self.taffy.parent(id.0) {
+            exact = exact + self.placed(parent.into(), scale_factor).exact;
         }
-        self.absolute_layout_bounds.insert(id, bounds);
-
-        bounds
+        let far = exact + point(extent.width as f64, extent.height as f64);
+        let [near, far] = [exact, far].map(|corner| corner.map(round));
+        let pixels = |v: f64| Pixels(v as f32 / scale_factor);
+        let bounds = Bounds {
+            origin: near.map(pixels),
+            size: size(pixels(far.x - near.x), pixels(far.y - near.y)),
+        };
+        let placed = Placed { exact, bounds };
+        self.absolute_layout_bounds.insert(id, placed);
+        placed
     }
 
     /// See [`Window::layout_fraction`]; in device pixels.
-    pub fn layout_fraction(&self, id: LayoutId) -> Point<f32> {
-        let mut at = point(0., 0.);
-        let mut node = Some(id.into());
-        while let Some(id) = node {
-            let location = self.taffy.unrounded_layout(id).location;
-            at = at + point(location.x, location.y);
-            node = self.taffy.parent(id);
-        }
-        at.map(|v| v - v.floor())
+    pub fn layout_fraction(&mut self, id: LayoutId, scale_factor: f32) -> Point<f32> {
+        (self.placed(id, scale_factor).exact).map(|v| (v - v.floor()) as f32)
+    }
+
+    /// See [`Window::exact_layout_room`]; in device pixels.
+    pub fn exact_room(&self, id: LayoutId) -> f32 {
+        let layout = self.taffy.unrounded_layout(id.into());
+        layout.size.height + layout.margin.top + layout.margin.bottom
     }
 
     /// See [`Window::exact_layout_size`]; in device pixels.
