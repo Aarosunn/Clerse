@@ -560,6 +560,23 @@ pub(super) fn parts_page() -> impl IntoElement {
             .to_vec(),
             1,
         )))
+        .child(at((40., 1000., 480., 16.)).child(caption("composer of a window nobody types in")))
+        .child(at((40., 1026., 480., 130.)).child(
+            Composer::full(
+                text(TYPE_BODY, TEXT_PLACEHOLDER).child("Agents are read only for now"),
+                FullComposer {
+                    busy: false,
+                    status: None,
+                    branch: "agent".into(),
+                    mode: "normal".into(),
+                    context_filled: 1,
+                    context_label: "9.2k".into(),
+                    model: "Haiku 5.5".into(),
+                    effort: "".into(),
+                },
+            )
+            .off(),
+        ))
         .child(at((40., 640., 300., 16.)).child(caption("section: tab, tile, handles")))
         .child(section_demo((40., 704., 300., 170.)))
         .child(at((1430., 730., 160., 16.)).child(caption("Views window, folded")))

@@ -345,6 +345,8 @@ pub const SCRIM_ONLY_A: u32 = 0x0F0B_0AA3;
 pub const SWATCH_LABEL_A: u32 = 0xFFFFFFC0;
 /// Opacity of windows that recede in the focus stage: lands the mockup's titles on #8A8885.
 pub const DIM_OPACITY: f32 = 0.55;
+/// The words and controls of a composer nobody can type in (UX page `.ccomposer.off`).
+pub const COMPOSER_OFF_OPACITY: f32 = 0.5;
 /// A window of a chat that is not the selected one is recoloured to clay (UX page `.dim`): its tab
 /// fill is `FRAME` (`--mute`), its words `CLAY_INK` (`--mute-ink`), its body border
 /// `CLAY_HAIRLINE` and its controls `CLAY_CONTROL`.
@@ -1225,6 +1227,9 @@ pub const MONO_ADVANCE: f32 = 0.6;
 /// An output card's padding (`.tp-body` + `.sp-pre`).
 pub const OUTPUT_PAD_X: f32 = 14.;
 pub const OUTPUT_PAD_Y: f32 = 16.;
+/// Around a background shell's output, which fills its window.
+pub const SHELL_PAD_X: f32 = 20.;
+pub const SHELL_PAD_Y: f32 = 12.;
 /// A file card's padding above and below its lines.
 pub const CODE_PAD_Y: f32 = 12.;
 /// A step not yet started (`.cp-list li`), and an empty card with a file held over it.
