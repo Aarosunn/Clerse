@@ -348,6 +348,7 @@ fn drop_counter(cx: &mut TestAppContext, own: bool) {
     let ask = item_of(&wb, cx, 3);
     click_on(cx, sel(format!("att-1-{ask}-next")));
     sent(&wb, cx);
+    land_rows(&wb, cx);
     let count = cx
         .debug_bounds(sel(format!("att-1-{ask}-count")))
         .expect("the counter")
