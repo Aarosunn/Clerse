@@ -250,6 +250,8 @@ impl Workbench {
         self.motion.finish();
         if zone != HitZone::Head {
             self.start_resize(id, zone, at);
+        } else if let Some(key) = self.side_key(id) {
+            self.carry_side(key, at, cx);
         } else if self.expanded_win() != Some(id) {
             let Some(l) = self.live_ref() else {
                 return;

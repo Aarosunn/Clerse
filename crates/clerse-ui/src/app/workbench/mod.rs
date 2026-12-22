@@ -264,6 +264,8 @@ pub struct Workbench {
     pub(crate) btw: crate::btw::Btw,
     /// The Views list's drawing state (its model flag is `Model::left_popup`).
     pub(crate) views: crate::popups::ViewsPopup,
+    /// The same of the list of a chat's agents or shells.
+    pub(crate) side_list: crate::popups::SideList,
     /// The tool panel's drawing state (its model flag is `Model::left_popup`).
     pub(crate) tools: crate::popups::ToolsPopup,
     /// A jump's flash waiting for its window (`jump`).
@@ -557,6 +559,7 @@ impl Workbench {
             focus_note: None,
             btw: Default::default(),
             views: Default::default(),
+            side_list: Default::default(),
             tools: Default::default(),
             pending_flash: None,
             radial: Default::default(),
@@ -629,6 +632,7 @@ mod overlays;
 mod release;
 mod rename;
 mod routing;
+mod side;
 mod sync;
 mod versions;
 
@@ -646,6 +650,7 @@ impl Render for Workbench {
         self.measure_new_chat(window);
         self.refresh(cx);
         self.sync_views_popup(cx);
+        self.sync_side_list(cx);
         self.sync_btw_panel(cx);
         self.sync_tools_panel();
         self.sync_left_slide();

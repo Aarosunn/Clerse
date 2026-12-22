@@ -60,6 +60,12 @@ impl Workbench {
             self.close_views_list(cx);
             return true;
         }
+        // The list of a chat's agents or shells is open: Esc closes it.
+        if key == "escape" && !menu && l.model.mode == Mode::Normal && l.model.side_list().is_some()
+        {
+            self.close_side_list(cx);
+            return true;
+        }
         // The tool panel is open: Esc closes it.
         if key == "escape" && !menu && l.model.mode == Mode::Normal && l.model.tools_open() {
             self.close_tools_panel(cx);

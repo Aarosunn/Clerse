@@ -87,19 +87,26 @@ impl ThreadWindow {
         let typable = self.look().is_some_and(Look::typable);
         let slot: AnyElement = match self.input.as_ref().filter(|_| typable) {
             Some(i) => i.clone().into_any_element(),
-            None => ui::text(TYPE_BODY, TEXT_PLACEHOLDER)
-                .child(SharedString::from(placeholder.clone()))
-                .into_any_element(),
+            None => ui::text(
+                TYPE_BODY,
+                if typable {
+                    TEXT_PLACEHOLDER
+                } else {
+                    SEND_QUIET_INK
+                },
+            )
+            .child(SharedString::from(placeholder.clone()))
+            .into_any_element(),
         };
         let state = FullComposer {
-            busy: self.win.status.live() || self.win.status == TabStatus::Waiting,
+            busy: typable && (self.win.status.live() || self.win.status == TabStatus::Waiting),
             branch: branch.clone().into(),
             mode: mode.clone().into(),
             context_filled: (context_fill.clamp(0., 1.) * 10.).round() as usize,
             context_label: context_tokens.clone().into(),
             model: model.clone().into(),
             effort: "".into(),
-            quiet: self.muted,
+            quiet: self.muted || !typable,
             status: self.status.clone().map(|(s, e)| (s.into(), e)),
         };
         let on = self.on_event.clone();
@@ -253,6 +260,7 @@ impl ThreadWindow {
             .flex_col()
             .pb(u(below))
             .children(self.held_about())
+            .children(self.side_facts())
             .child(
                 div()
                     .relative()

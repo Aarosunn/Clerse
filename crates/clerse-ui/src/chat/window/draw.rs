@@ -277,7 +277,9 @@ impl ThreadWindow {
             Some(l) => l.tile_name.into(),
             None => w.title.clone().into(),
         };
-        let mut frame = ui::window_frame(self.selected && !self.muted, title)
+        let side = w.side.head.as_deref();
+        let has_colour = (self.selected && !self.muted) || side.is_some_and(|h| h.lit);
+        let mut frame = ui::window_frame(has_colour, title)
             .lit(self.lit_strength(clerse_theme::components::now_ms()))
             .id(("frame", id as usize))
             .expanded(self.expanded.is_some())
@@ -366,6 +368,13 @@ impl ThreadWindow {
                 crate::chat::mode::pill(mode),
                 self.emit_ring(WinEvent::Mode(id)),
             );
+        }
+        if !w.side.chips.is_empty() {
+            let chips = w.side.chips.iter().map(|c| self.side_chip(c)).collect();
+            frame = frame.side_chips(chips);
+        }
+        if let Some(h) = side {
+            frame = self.side_head(frame, h);
         }
         if let Some(tip) = &self.branch_from {
             frame = frame.branch_point(tip.clone(), self.emit_click(WinEvent::BranchPoint(id)));

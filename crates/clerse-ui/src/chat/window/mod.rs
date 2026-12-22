@@ -142,6 +142,8 @@ pub enum WinEvent {
     AboutHand(WinId),
     /// A click on a chat's subagent strip: its bar, a tab, or "clear finished" (read only).
     Agents(WinId, crate::chat::agents::AgentHit),
+    /// A press on a chip in this window's head, or on the head of this agents or shells window.
+    Side(WinId, SideHit),
     /// A chat's arrows control: full screen, or back from it (C12, artifact `#win-max`).
     Expand(WinId),
     /// Margin attachment icon `k` of message `item`: that one tool's View.
@@ -231,6 +233,22 @@ pub enum WinEvent {
     PermReplyBack(WinId),
     /// "Send and deny" button in the permission card's deny-reason box (M36).
     PermReplySend(WinId),
+}
+
+/// What a press on an agents or shells window's head, or a chip, landed on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SideHit {
+    /// A chat's or branch's chip: its list opens or closes.
+    List(crate::state::side_windows::SideKind),
+    Tab(clerse_theme::components::TabRowHit),
+    /// The dash: the shown tab goes back to the list, the last one folds the window.
+    Dash,
+    /// The x: every tab closes.
+    Close,
+    /// The arrow to the chat or branch it belongs to.
+    Owner,
+    /// The arrows: the camera shows this window whole.
+    Fit,
 }
 
 /// An image tab's bytes and the gpui image made from them.
@@ -972,6 +990,7 @@ mod list;
 mod message;
 mod note;
 mod rows;
+mod side;
 mod strip;
 use rows::RowId;
 
