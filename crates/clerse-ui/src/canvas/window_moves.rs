@@ -1,5 +1,5 @@
-//! Windows the pointer moves off their place (a card, a parked chat's branch, a pinned file)
-//! and a card's `-`. Impls on the workbench.
+//! Windows that stand free of every section and just follow the pointer (a parked chat's branch,
+//! a pinned file), and a card's `-`. Impls on the workbench.
 
 use gpui::{Context, Pixels, Point};
 
@@ -31,7 +31,7 @@ impl Workbench {
         }
     }
 
-    /// Drag the grabbed window (a View, a pinned file, a branch of a parked chat) to the pointer: the override is its rect's top-left plus the
+    /// Drag the grabbed window (a pinned file, a branch of a parked chat) to the pointer: the override is its rect's top-left plus the
     /// pointer's move in canvas px (screen px / zoom).
     pub(crate) fn drag_window(&mut self, to: Point<Pixels>, cx: &mut Context<Self>) {
         let Some((id, from)) = self.win_drag else {

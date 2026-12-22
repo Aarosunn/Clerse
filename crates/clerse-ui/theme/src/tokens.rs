@@ -768,6 +768,22 @@ pub const USAGE_BAR_W: f32 = 160.;
 pub const USAGE_BAR_H: f32 = 6.;
 pub const USAGE_BAR_RADIUS: f32 = 3.;
 pub const USAGE_PCT_W: f32 = 36.;
+/// The limit bars' own colours by agent (UX menu.css `.u-codex`, `.u-agy`; Claude's is
+/// [`ACCENT_OUTLINE`]): Codex's two ends, Antigravity's four.
+pub const CODEX_FROM: u32 = 0x5B8CFF;
+pub const CODEX_TO: u32 = 0xA57BFF;
+pub const ANTIGRAVITY_BLUE: u32 = 0x4285F4;
+pub const ANTIGRAVITY_GREEN: u32 = 0x34A853;
+pub const ANTIGRAVITY_YELLOW: u32 = 0xFBBC05;
+pub const ANTIGRAVITY_RED: u32 = 0xEA4335;
+
+/// The pill of a workspace's other agents (UX menu.css `.cm-agx`): 13 px marks 7 apart, padded 8
+/// and 3, 10 right of the name, on [`PILL_DARK_A`].
+pub const AGENTS_PILL_MARK: f32 = 13.;
+pub const AGENTS_PILL_GAP: f32 = 7.;
+pub const AGENTS_PILL_PAD_X: f32 = 8.;
+pub const AGENTS_PILL_PAD_Y: f32 = 3.;
+pub const AGENTS_PILL_LEFT: f32 = 10.;
 
 // H7d: Settings > Cost (docs/artifact/menu.js 562-648, docs/artifact/menu.css 438-501; Claude only)
 /// Faint horizontal gridlines at quarters behind the daily columns
@@ -937,17 +953,6 @@ pub const ATTEMPTS_TEXT: u32 = 0x908983;
 pub const ATTEMPTS_HOVER: u32 = 0x2E2927;
 pub const ATTEMPTS_TOOLS_BG: u32 = 0x282322;
 pub const ATTEMPTS_TOOLS_TEXT: u32 = 0xACA69F;
-/// The blob that follows the pointer while a version or a reply is pulled out of its window
-/// (`.vghost`): frame, fill, the bubble and composer bar inside, text, a note's tab and text,
-/// and the opacity over the window it came from.
-pub const GHOST_BORDER: u32 = 0x3B3634;
-pub const GHOST_TAB: u32 = 0xB4473A;
-pub const GHOST_FILL: u32 = 0x221E1D;
-pub const GHOST_BUBBLE: u32 = 0x2B2A29;
-pub const GHOST_TEXT: u32 = 0xDAD9D5;
-pub const GHOST_NOTE_TAB: u32 = 0x262422;
-pub const GHOST_NOTE_TEXT: u32 = 0xC9C7C2;
-pub const GHOST_DIM: f32 = 0.45;
 /// The branch icon on a version that is a docked branch (`.ba-br`, `#9DB08C`), 13 px.
 pub const ATTEMPTS_BRANCH: u32 = 0x9DB08C;
 pub const ATTEMPTS_BRANCH_ICON: f32 = 13.;
@@ -1121,8 +1126,6 @@ pub const VIEWS_WIN_BORDER_W: f32 = 2.;
 pub const VIEWS_WIN_BG: u32 = 0x131110;
 /// Its corners: square top-left (where the tab stands), 12 elsewhere.
 pub const VIEWS_WIN_RADIUS: f32 = 12.;
-/// The frame's outline while a card is held over it (`.vpanel.vdrop`).
-pub const VIEWS_WIN_DROP: u32 = 0x8A4A3B;
 /// The + and fold buttons on the tab's right: 22 px, radius 6, glyph and hover.
 pub const VIEWS_WIN_BTN: f32 = 22.;
 pub const VIEWS_WIN_BTN_FG: u32 = 0xA9A7A2;
@@ -1156,6 +1159,17 @@ pub const STACK_ROW_FREE: f32 = 22.;
 /// A tab's x (`.tf-x`).
 pub const STACK_X: f32 = 18.;
 pub const STACK_X_HOVER_BG: u32 = 0x45403D;
+/// The mark of an agent or a shell (`.ag-mk`): its disc, the turning square of a running one, and
+/// the colours of a finished one (on the shown tab, elsewhere) and of a stopped one.
+pub const SIDE_MARK: f32 = 15.;
+pub const SIDE_MARK_EYE: f32 = 8.;
+pub const SIDE_MARK_EYE_RADIUS: f32 = 2.5;
+pub const TYPE_SIDE_MARK: f32 = 10.5;
+pub const SIDE_DONE_SHOWN: u32 = 0xA9C9A4;
+pub const SIDE_DONE: u32 = 0x8FB98A;
+pub const SIDE_STOPPED: u32 = 0x8D8A85;
+/// What is stuck, asks or failed, as text (`.hot`).
+pub const SIDE_HOT_TEXT: u32 = 0xE8A48F;
 /// A minimised window's round symbol (`.vsym`): from the section's right edge and above its top,
 /// the gap between two, its fill in a selected section and in another.
 pub const SYMBOL: f32 = 24.;
@@ -1188,8 +1202,16 @@ pub const FLASH_FILL: u32 = 0xB4473A29;
 pub const FLASH_RING: u32 = 0xB4473A4D;
 pub const FLASH_BODY_RING: u32 = 0xB4473A80;
 pub const FLASH_CARD: u32 = 0xB4473A1F;
-/// The window's opacity while its tab is dragged to another side of the section (`.vpanel.pdrag`).
-pub const VIEWS_WIN_HELD_OPACITY: f32 = 0.5;
+/// What the pointer carries (`winDrag`: `DSMALL`, `.held`): its size and opacity in the hand.
+pub const HELD_SCALE: f32 = 0.55;
+pub const HELD_OPACITY: f32 = 0.9;
+/// A miniature's opacity as it leaves the message it grows out of (`grow`), and that message's
+/// meanwhile (`.cdrag`).
+pub const PULL_OPACITY: f32 = 0.25;
+pub const PULLED_OPACITY: f32 = 0.45;
+/// Where a miniature is held, from its corner: by its tab (`o.grab`); a Views window's too.
+pub const PULL_GRAB: (f32, f32) = (90., 14.);
+pub const TAB_GRAB: (f32, f32) = (70., TILE_TAB - 12.);
 /// Floating pill scrollbars outside a window's right and bottom edges (C38, `docs/artifact/ux.html`
 /// `.cwsb`): rgba(236, 235, 231, .40) resting (0.40 * 255 = 102 = 0x66), .65 hovered/dragged
 /// (0.65 * 255 = 166 = 0xA6).

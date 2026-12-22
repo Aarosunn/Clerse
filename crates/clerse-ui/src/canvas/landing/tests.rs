@@ -113,7 +113,10 @@ fn a_window_stacks_on_another_and_leaves_by_its_tab() {
     let w2 = SectionTile::Views(2);
     let r = rect(&d, W1);
     for at in [on(&d, W1, (0.5, 0.5)), (r.x + 4., r.y + TAB as f32 / 2.)] {
-        assert_eq!(target(&d, Held::Tile(w2), at), Some(Target::Stack(1)));
+        assert_eq!(
+            target(&d, &solve(&d.layout, &d.open), Held::Tile(w2), at),
+            Some(Target::Stack(1))
+        );
     }
     let (s, mark) = preview(&d, Held::Tile(w2), Target::Stack(1)).unwrap();
     let d = drawn(&s, &d.open);
@@ -160,4 +163,25 @@ fn a_loose_card_makes_a_window_where_there_is_none() {
     assert_eq!(s.windows[0].cards, [7]);
     let after = drawn(&s, &open(&[2], &[7]));
     assert_eq!(mark, solve(&after.layout, &after.open).card(7));
+}
+
+/// The only tab of its stack that shows, pulled onto another window: its tile goes with it (once
+/// only, or the daemon refuses the layout), and the minimised tab stays behind alone.
+#[test]
+fn the_last_open_tab_of_a_stack_takes_its_tile_along() {
+    let mut s = two_windows().layout;
+    let o = open(&[], &[7, 8]);
+    let third = windows::make(&mut s);
+    s.windows[2].empty = true;
+    let d = drawn(&s, &o);
+    let (s, _) = preview(&d, Held::Tile(SectionTile::Views(third)), Target::Stack(2)).unwrap();
+    let mut s = drawn(&s, &d.open).layout;
+    windows::minimise(&mut s, 2, true);
+    let d = drawn(&s, &d.open);
+    assert_eq!(windows::tabs(&d.layout, &d.open, third), [third]);
+    let (s, mark) = preview(&d, Held::Tab(third), Target::Stack(1)).unwrap();
+    let tiles: Vec<_> = solve(&s, &d.open).tiles.iter().map(|(t, _)| *t).collect();
+    assert_eq!(tiles, [SectionTile::Views(third)]);
+    assert_eq!(windows::tabs(&s, &d.open, third), [1, third]);
+    assert!(mark.is_some());
 }

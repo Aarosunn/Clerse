@@ -10,8 +10,8 @@
 //! `"end"`; control chords are `"ctrl-n"` etc.
 
 use clerse_protocol::{
-    AccountUsage, AllowRule, Aside, AsideId, AttachmentInput, Call, CanvasLayout, Collection,
-    CostReport, Decision, EndReason, ErrorCode, Event, FIRST_ACCOUNT, Inbox, Node, NodeId,
+    Account, AccountUsage, AllowRule, Aside, AsideId, AttachmentInput, Call, CanvasLayout,
+    Collection, CostReport, Decision, Driver, EndReason, ErrorCode, Event, Inbox, Node, NodeId,
     NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, Role, RpcError,
     Thinking, ToolCall, ToolKind, ToolPermission, TurnStarted, ViewId, preorder,
 };
@@ -374,6 +374,9 @@ pub struct Model {
     /// each time it opens (events arrive for the current project only).
     pub menu_nodes: HashMap<ProjectId, Vec<Node>>,
     menu_forks: HashMap<ProjectId, BTreeSet<NodeId>>,
+    /// Which agents each project's replies came from (`hub::live::Live::agents`): read when its
+    /// nodes or the accounts come in and when the menu opens, not when it is drawn.
+    menu_agents: HashMap<ProjectId, Vec<Driver>>,
     /// The selection each workspace had when it was left: put back on return, with its camera,
     /// so actions on "the selected message" never land on a chat off screen.
     left_selection: HashMap<ProjectId, NodeId>,
@@ -410,9 +413,12 @@ pub struct Model {
     pub allow_rules: Vec<AllowRule>,
     /// `global/permission_on_timeout`, read when the Hub opens; None = the daemon default.
     pub on_timeout: Option<String>,
-    /// The first account's limits: `usage.limits`, read when the Hub opens and updated live by
-    /// `usage_updated`.
-    pub claude_usage: Option<AccountUsage>,
+    /// Every account, by id: `account.list`, asked on every connect, then `accounts_updated`.
+    /// Empty until the daemon first answers; kept while disconnected.
+    pub accounts: Vec<Account>,
+    /// The limits of each account that has reported any: `usage.limits`, read when the Hub opens,
+    /// each account's updated live by `usage_updated`.
+    pub usage: Vec<AccountUsage>,
     /// `usage.cost`, read when the Hub opens.
     pub cost_report: Option<CostReport>,
 }
@@ -492,6 +498,7 @@ impl Model {
             prefs: None,
             menu_nodes: HashMap::new(),
             menu_forks: HashMap::new(),
+            menu_agents: HashMap::new(),
             left_selection: HashMap::new(),
             timeout_secs: None,
             select_after_load: None,
@@ -505,7 +512,8 @@ impl Model {
             activity: HashMap::new(),
             allow_rules: vec![],
             on_timeout: None,
-            claude_usage: None,
+            accounts: vec![],
+            usage: vec![],
             cost_report: None,
         }
     }
@@ -790,6 +798,7 @@ mod daemon;
 mod keys;
 mod nav;
 mod send;
+pub mod side_windows;
 
 #[cfg(test)]
 pub(crate) mod tests;

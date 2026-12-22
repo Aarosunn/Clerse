@@ -184,11 +184,11 @@ pub fn attempts_pill(
     });
     let count_id = format!("{id}-count");
     let count_sel = count_id.clone();
-    // UX page `.batt .ba-n`: padded 3 px, its title says what the version is and that it drags.
+    // UX page `.batt .ba-n`: padded 3 px, its title says what the version is and if it drags.
     let count_tip = if a.branch {
         "A folded branch. Drag this out to open the version as its own chat tile"
     } else {
-        "An attempt (retry or edit). Drag this out to open the version as its own chat tile"
+        "The chat's own line, which stays here. Flip to a folded branch to drag that out as its own chat tile"
     };
     let count = mono(11.5, ATTEMPTS_TEXT)
         .id(ElementId::Name(count_id.into()))

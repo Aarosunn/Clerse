@@ -2,7 +2,7 @@
 
 use crate::canvas::scene::*;
 use crate::markdown::{self, paragraph};
-use clerse_protocol::ToolKind;
+use clerse_protocol::{Account, AccountId, Driver, ToolKind};
 
 pub fn names() -> &'static [&'static str] {
     &["canvas-1", "canvas-2", "canvas-3", "canvas-4", "canvas-5"]
@@ -19,6 +19,20 @@ pub fn kind_of(name: &str) -> ToolKind {
         "Agent" => ToolKind::Agent,
         "AskUserQuestion" => ToolKind::Question,
         _ => ToolKind::Other,
+    }
+}
+
+/// A Claude account with no models and no abilities given, for scenes and tests.
+pub fn account(id: AccountId, name: &str) -> Account {
+    Account {
+        id,
+        driver: Driver::Claude,
+        name: name.into(),
+        bin: None,
+        config_dir: None,
+        cli_version: None,
+        capabilities: Default::default(),
+        models: vec![],
     }
 }
 
@@ -94,8 +108,7 @@ pub const DEV: [&str; 43] = [
     "canvas-tiles-column",
     // C34: its last branch held by its head over the chat: the landing box first beside it.
     "canvas-tiles-drag",
-    // V12: its Views window held by the tab over the chat: dimmed, the landing box first beside
-    // the chat (the blob at the pointer is the workbench's, so a shot does not show it).
+    // V12: its Views window held by the tab over the chat, the landing box first beside the chat.
     "canvas-tiles-views",
     // C19u: canvas-1 whose chats show the description row: the main chat's empty and being
     // written (main.rs opens its field), one chat has the owner's text, one Claude's.
@@ -120,7 +133,7 @@ pub const DEV: [&str; 43] = [
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
-pub const MENU: [&str; 40] = [
+pub const MENU: [&str; 42] = [
     "menu-1",
     "misc-7",
     // The live Hub's sidebar (H2b): `menu::hub`.
@@ -148,6 +161,8 @@ pub const MENU: [&str; 40] = [
     "hub-list-archived",
     // An archive taken back with `u` (H8b).
     "hub-list-undone",
+    // The marks of more than one agent (P10): `menu::hub`.
+    "hub-list-agents",
     // Dragging rows onto a collection (H4b): `menu::hub`.
     "hub-list-drag",
     "hub-list-dropped",
@@ -168,10 +183,11 @@ pub const MENU: [&str; 40] = [
     // Permissions (H7b): its choice open, and no always-allowed tool.
     "hub-settings-dropdown",
     "hub-settings-norules",
-    // Usage (H7c): both bars, folded header, and empty state.
+    // Usage (H7c): both bars, folded header, and empty state; several accounts (P10).
     "hub-settings-usage",
     "hub-settings-usage-folded",
     "hub-settings-usage-empty",
+    "hub-settings-usage-accounts",
     // Cost (H7d): 30-day Claude spend and empty state.
     "hub-settings-cost",
     "hub-settings-cost-empty",
@@ -263,6 +279,15 @@ pub fn btw_rows() -> Vec<crate::btw::HistoryRow> {
     ]
 }
 
+/// What fixture `name` shows in the hand (`Workbench::show_carried`).
+pub fn carried(name: &str) -> Option<sections::Posed> {
+    match name {
+        "canvas-tiles-drag" => canvas_tiles(Tiles::Drag).1,
+        "canvas-tiles-views" => canvas_tiles(Tiles::Views).1,
+        _ => None,
+    }
+}
+
 pub fn load(name: &str) -> Option<Scene> {
     let mut scene = match name {
         "canvas-1" => canvas_1(),
@@ -334,11 +359,11 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-views-stack" => views::views_window(views::Look::Stack),
         "canvas-views-lit" => views::views_window(views::Look::Lit),
         "canvas-views-loose" => views::views_window(views::Look::Loose),
-        "canvas-tiles" => canvas_tiles(Tiles::Plain),
-        "canvas-tiles-waiting" => canvas_tiles(Tiles::Waiting),
-        "canvas-tiles-column" => canvas_tiles(Tiles::Column),
-        "canvas-tiles-drag" => canvas_tiles(Tiles::Drag),
-        "canvas-tiles-views" => canvas_tiles(Tiles::Views),
+        "canvas-tiles" => canvas_tiles(Tiles::Plain).0,
+        "canvas-tiles-waiting" => canvas_tiles(Tiles::Waiting).0,
+        "canvas-tiles-column" => canvas_tiles(Tiles::Column).0,
+        "canvas-tiles-drag" => canvas_tiles(Tiles::Drag).0,
+        "canvas-tiles-views" => canvas_tiles(Tiles::Views).0,
         "splash" => splash(),
         _ => perf::load(name)?,
     };
@@ -1258,7 +1283,7 @@ pub mod menu;
 mod parts;
 pub(crate) use parts::*;
 mod perf;
-mod sections;
+pub mod sections;
 use sections::*;
 mod views;
 

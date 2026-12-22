@@ -352,13 +352,27 @@ pub(super) fn menu_page() -> impl IntoElement {
         ),
     );
 
+    let agents = spaced(
+        "agents: mark, coloured mark, limit bar at 55 and 100; the others' pill",
+        420.,
+        10.,
+    )
+    .children(AgentLook::ALL.map(|a| {
+        row()
+            .gap(u(14.))
+            .child(crate::icon(a.icon(), u(14.), color(TEXT_SECONDARY)))
+            .child(a.colour_icon())
+            .children([55, 100].map(|p| usage_bar(a, p)))
+    }))
+    .child(row().child(agents_pill(vec![AgentLook::Codex, AgentLook::Antigravity])));
     let left = div()
         .flex()
         .flex_col()
         .gap(u(26.))
         .child(buttons)
         .child(chips)
-        .child(segs);
+        .child(segs)
+        .child(agents);
     let panel = group("context panel: used rows, hatched reserve, free", 340.)
         .child(context_panel("gallery-context-panel", context_sample()));
     let mid = div()
