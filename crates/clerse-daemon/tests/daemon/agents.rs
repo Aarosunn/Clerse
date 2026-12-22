@@ -8,6 +8,7 @@ use clerse_protocol::{
     ToolKind,
 };
 use serde_json::{Value, json};
+use std::time::Duration;
 
 fn assistant(parent: Option<&str>, block: Value) -> String {
     json!({"type": "assistant", "parent_tool_use_id": parent,
@@ -346,12 +347,18 @@ async fn in_background(after: &[String]) -> (Env, Client, i64) {
 async fn in_background_then(after: &[String], later: Option<&str>) -> (Env, Client, i64) {
     let lines = recorded("agent_background");
     let over = lines.iter().position(|l| l.contains(r#""type":"result""#));
+    plays(&lines[..=over.unwrap()], after, later).await
+}
+
+/// A daemon that plays a turn of the lines `turn`; then as [`in_background_then`].
+async fn plays(turn: &[String], after: &[String], later: Option<&str>) -> (Env, Client, i64) {
+    let said = turn.join("\n");
     let dir = tempfile::tempdir().unwrap();
     let (turn, idle) = (
         dir.path().join("turn.ndjson"),
         dir.path().join("idle.ndjson"),
     );
-    std::fs::write(&turn, lines[..=over.unwrap()].join("\n")).unwrap();
+    std::fs::write(&turn, said).unwrap();
     std::fs::write(&idle, after.join("\n")).unwrap();
     let mut extra = format!("FAKE_CLAUDE_IDLE_FIXTURE='{}'", idle.display());
     if let Some(later) = later {
@@ -459,6 +466,45 @@ async fn an_agent_that_asks_after_its_turn_reaches_the_user_and_gets_the_answer(
     let said: Vec<_> = said.collect();
     assert_eq!(said.len(), 1, "{log}");
     assert!(said[0].contains(r#""behavior":"allow""#));
+}
+
+/// Recorded: an agent in the background waits for one it started itself, and that one asks after the
+/// reply is over. The request names the inner one, and so does the card.
+#[tokio::test]
+async fn an_agent_of_a_background_agent_asks_in_its_own_name_after_the_turn() {
+    let lines = recorded("agent_nested_ask");
+    let at = |what: &str| lines.iter().position(|l| l.contains(what)).unwrap();
+    let (over, ask) = (at(r#""type":"result""#), at(r#""type":"control_request""#));
+    assert!(over < ask);
+    let (env, mut c, reply) = plays(&lines[..=over], &lines[over + 1..=ask], None).await;
+    let card = c.control_request().await;
+    let [outer, inner]: [Agent; 2] = agents(&mut c, reply).await.try_into().unwrap();
+    assert_eq!(inner.description, "Touch c.txt and report");
+    assert_eq!(inner.parent_agent_id, Some(outer.id));
+    assert_eq!((card.agent_id, card.node_id), (Some(inner.id), reply));
+    let [_, run] = chat_of(&mut c, &inner).await;
+    let outcome = |run: &Node| run.content.tools[0].permission.as_ref().unwrap().outcome;
+    assert_eq!(outcome(&run), PermissionOutcome::Pending);
+
+    let answer = json!({"request_id": card.request_id, "decision": "allow"});
+    c.call("permission.respond", answer).await;
+    let id = format!(r#""request_id":"{}""#, request_id(&lines[ask]));
+    let mut said = String::new();
+    for _ in 0..250 {
+        said = (env.log().lines().filter(|l| l.contains(&id))).collect();
+        if !said.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(said.contains(r#""behavior":"allow""#), "{said}");
+    let [_, run] = chat_of(&mut c, &inner).await;
+    assert_eq!(outcome(&run), PermissionOutcome::Allowed);
+}
+
+fn request_id(line: &str) -> String {
+    let line: Value = serde_json::from_str(line).unwrap();
+    line["request_id"].as_str().unwrap().to_owned()
 }
 
 /// Stopping a later reply ends the agent that waits for an answer (`interrupt_agent_ask`): its request
