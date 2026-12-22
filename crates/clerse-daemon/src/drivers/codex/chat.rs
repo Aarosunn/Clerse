@@ -110,23 +110,18 @@ pub(crate) struct CodexSession {
 
 impl CodexSession {
     pub(crate) async fn open(app: &Arc<App>, setup: &Setup, origin: &Origin) -> Result<Self, Gone> {
-        if !matches!(setup.purpose, Purpose::Chat { .. }) {
-            // Its sandbox does not hold the tools of the user's own MCP servers.
-            return Err(Gone {
-                reason: EndReason::CliError,
-                message: "side questions and descriptions do not work with Codex yet".into(),
-            });
-        }
         let cli = &setup.cli;
         // A neutral folder: Codex would read the settings of a project there.
         let mut launch = Launch::new(&cli.bin, &app.data_dir);
         launch.home = cli.config_dir.clone();
+        // Codex does not save the thread of a side question: no list of its own shows it.
+        let ephemeral = !matches!(setup.purpose, Purpose::Chat { .. });
         let open = match origin {
-            Origin::New => Open::New { ephemeral: false },
+            Origin::New => Open::New { ephemeral },
             Origin::Fork { session_id, at } => Open::Fork {
                 thread_id: session_id.clone(),
                 last_turn_id: at.clone(),
-                ephemeral: false,
+                ephemeral,
             },
         };
         let options = ThreadOptions {

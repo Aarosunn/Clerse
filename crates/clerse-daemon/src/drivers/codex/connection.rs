@@ -15,6 +15,9 @@
 //! that does not serve `config/read` cannot be asked for the latter: its threads open without that
 //! check, and the log says so once per process.
 //!
+//! The sandbox holds Codex's commands, not the tools of MCP servers. So a side question gets a thread
+//! with every such server turned off, and none at all if Codex still names a tool of one.
+//!
 //! Codex stops a turn, not its commands. The reader keeps the commands of each running turn, and
 //! ends them when it sees that the turn was interrupted: nobody has to read events for that. The
 //! chat is told which ones may run on ([`Message::StillRunning`]).
@@ -22,7 +25,7 @@
 use super::command::{Launch, path_text};
 use super::translate::{DEFAULT_LIMIT, LimitWindow, limit_windows};
 use super::wire::{
-    Answer, Incoming, Input, Item, Model, Open, Opened, RateLimits, RequestId, Rights,
+    Access, Answer, Incoming, Input, Item, Model, Open, Opened, RateLimits, RequestId, Rights,
     ServerRequest, Status, ThreadEvent, ThreadOptions, Turn, TurnStart, parse_line, parse_unread,
     same_turn,
 };
@@ -30,7 +33,7 @@ use crate::drivers::rpc::inbox::{Inbox, Slot, inbox};
 use crate::drivers::rpc::link::{Link, Peer, Running, start};
 use crate::drivers::rpc::message::REFUSED;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, Once};
 use tokio::runtime::Handle;
@@ -307,7 +310,11 @@ impl Connection {
             Open::New { .. } => self.trusted_folders(options).await?,
             Open::Resume { .. } | Open::Fork { .. } => None, // these never mark one (recorded)
         };
-        let (method, params) = open.request(options);
+        let mut asked = options.clone();
+        if options.access == Access::Aside {
+            self.turn_servers_off(&mut asked).await?;
+        }
+        let (method, params) = open.request(&asked);
         let limits = &self.shared.link.limits;
         let (slot, messages) = inbox(limits.queue);
         let mut events = ThreadEvents {
@@ -342,6 +349,9 @@ impl Connection {
             let marked = now.difference(&before);
             differs.extend(marked.map(|f| format!("it now trusts {f} in your Codex settings")));
         }
+        if options.access == Access::Aside {
+            differs.extend(self.servers_on(&opened.thread_id).await?);
+        }
         if !differs.is_empty() {
             return Err(Error::OtherRights(differs));
         }
@@ -349,15 +359,59 @@ impl Connection {
         Ok((opened, events))
     }
 
-    /// The folders the user's Codex config trusts. `None`: this Codex cannot say. The rest of the
-    /// config is none of our business, and dropped here.
+    /// The user's Codex config as it holds in a folder. It can have keys of theirs: take what is
+    /// needed, never log or keep it.
+    async fn config(&self, options: &ThreadOptions) -> Result<Value, Error> {
+        let params = json!({ "cwd": path_text(&options.cwd) });
+        let mut reply = self.request("config/read", params).await?;
+        Ok(take(&mut reply, "config"))
+    }
+
+    /// Asks for a thread without the tools of MCP servers, the user's own and those of apps and
+    /// plugins. Whether that worked, [`Self::servers_on`] says.
+    async fn turn_servers_off(&self, options: &mut ThreadOptions) -> Result<(), Error> {
+        let config = match self.config(options).await {
+            Ok(config) => config,
+            Err(e) if e.not_served() => Value::Null,
+            Err(e) => return Err(e),
+        };
+        let servers = config["mcp_servers"].as_object().into_iter().flatten();
+        let off: Map<_, _> = servers
+            .map(|(name, _)| (name.clone(), json!({ "enabled": false })))
+            .collect();
+        let more = json!({ "apps": false, "plugins": false });
+        options.config.insert("mcp_servers".into(), off.into());
+        options.config.insert("features".into(), more);
+        Ok(())
+    }
+
+    /// What a thread has of MCP servers, in words. Empty: no tool, and none to come.
+    async fn servers_on(&self, thread: &str) -> Result<Vec<String>, Error> {
+        let params = json!({ "threadId": thread, "detail": "toolsAndAuthOnly" });
+        let servers = match self.shared.list("mcpServerStatus/list", params).await {
+            Ok(servers) => servers,
+            Err(e) if e.not_served() => {
+                return Ok(vec!["it does not say which MCP servers it uses".into()]);
+            }
+            Err(e) => return Err(e),
+        };
+        // With an error instead of tools it may be starting.
+        let off = |s: &Value| {
+            s["tools"].as_object().is_some_and(Map::is_empty) && s["toolsError"].is_null()
+        };
+        let on = servers.iter().filter(|s| !off(s));
+        Ok(on
+            .map(|s| format!("the MCP server {} is on", s["name"]))
+            .collect())
+    }
+
+    /// The folders the user's Codex config trusts. `None`: this Codex cannot say.
     async fn trusted_folders(
         &self,
         options: &ThreadOptions,
     ) -> Result<Option<BTreeSet<String>>, Error> {
-        let params = json!({ "cwd": path_text(&options.cwd) });
-        let config = match self.request("config/read", params).await {
-            Ok(mut reply) => take(&mut reply, "config"),
+        let config = match self.config(options).await {
+            Ok(config) => config,
             Err(e) if e.not_served() => {
                 let what = "cannot check that a new chat leaves its folder untrusted";
                 self.shared.unchecked.call_once(|| warn(what, &e));
@@ -898,7 +952,6 @@ fn warn(what: &str, error: &Error) {
 pub(super) mod tests {
     use super::super::session::Session;
     use super::super::translate::Event;
-    use super::super::wire::Access;
     use super::*;
     use crate::drivers::rpc::inbox::Patience;
     use crate::drivers::rpc::link;
@@ -1005,8 +1058,8 @@ pub(super) mod tests {
                 .unwrap()
         }
 
-        /// Opens a new thread, and returns what was sent for it, but for the looks at the config.
-        /// `settings`: what Codex reports after a change (`null`: nothing).
+        /// Opens a new thread, and returns what was sent for it, but for the looks at the config
+        /// and the MCP servers. `settings`: what Codex reports after a change (`null`: nothing).
         async fn opens_as(
             &mut self,
             thread: &str,
@@ -1045,7 +1098,8 @@ pub(super) mod tests {
                 for line in lines {
                     shared.receive(line.to_string().as_bytes()).await;
                 }
-                if sent["method"] != "config/read" {
+                let looks = ["config/read", "mcpServerStatus/list"];
+                if !looks.iter().any(|m| sent["method"] == *m) {
                     all.push(sent);
                 }
             }

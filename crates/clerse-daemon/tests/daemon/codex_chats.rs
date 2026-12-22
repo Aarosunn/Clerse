@@ -337,18 +337,153 @@ async fn a_codex_ask_cannot_be_allowed_yet() {
     assert!(log.contains("\"decision\":\"decline\"") && !log.contains("\"accept"));
 }
 
+/// The recorded side question: a fork of the first turn that is not saved and can only read.
+fn aside() -> Vec<Value> {
+    recorded("fork", 3..=33)
+}
+
+/// What every fork for a side question must ask for.
+fn reads_only(fork: &Value) {
+    assert_eq!(fork["ephemeral"], true);
+    assert_eq!(fork["lastTurnId"], "00000000-0000-0000-0000-000000000002");
+    assert_eq!(fork["sandbox"], "read-only");
+    assert_eq!(fork["approvalPolicy"], "never");
+    let off = json!({ "apps": false, "plugins": false });
+    assert_eq!(fork["config"]["features"], off);
+}
+
+impl Chat {
+    /// Asks a side question about the reply `node` and waits for its end.
+    async fn ask_aside(&mut self, node: i64) -> Value {
+        let ask = json!({ "node_id": node, "prompt": "which word?" });
+        let id = self.c.call("aside.ask", ask).await["id"].as_i64().unwrap();
+        self.c.aside_done(id).await
+    }
+}
+
 #[tokio::test]
-async fn a_side_question_does_not_reach_codex_yet() {
-    let mut chat = chat(&script(&[START, SAYS_PINEAPPLE])).await;
-    let reply = chat.start().await;
-    chat.c.finished(reply).await;
-    let ask = json!({ "node_id": reply, "prompt": "why?" });
-    let id = chat.c.call("aside.ask", ask).await["id"].as_i64().unwrap();
-    let aside = chat.c.aside_done(id).await;
+async fn a_side_question_reads_only_and_leaves_the_chat_alone() {
+    let mut all = script(&[START, SAYS_PINEAPPLE, LISTS_FILES]);
+    all.extend(aside());
+    let mut chat = chat(&all).await;
+    let first = chat.start().await;
+    chat.c.finished(first).await;
+    let aside = chat.ask_aside(first).await;
+    assert_eq!(aside["status"], "done", "{aside}");
+    let answer = aside["content"]["text"].as_str().unwrap();
+    assert!(answer.starts_with("PINEAPPLE"), "{answer}");
+    let forks = chat.sent("thread/fork");
+    assert_eq!(forks.len(), 1);
+    reads_only(&forks[0]);
+    // The chat goes on in its own thread, and the fork is let go.
+    let second = chat.c.turn(first, "list them").await;
+    assert_eq!(chat.node(second).await.content.text, "notes.txt");
+    let turns = chat.sent("turn/start");
+    assert_eq!(turns[2]["threadId"], turns[0]["threadId"]);
+    assert_ne!(turns[1]["threadId"], turns[0]["threadId"]);
+    assert_eq!(
+        chat.sent("thread/unsubscribe")[0]["threadId"],
+        turns[1]["threadId"]
+    );
+    assert_eq!(chat.processes(), 1);
+}
+
+#[tokio::test]
+async fn a_description_reads_only() {
+    let mut all = script(&[START, SAYS_PINEAPPLE]);
+    all.extend(aside());
+    let mut chat = chat(&all).await;
+    let first = chat.start().await;
+    chat.c.finished(first).await;
+    let described = chat
+        .c
+        .call("chat.describe", json!({ "node_id": first }))
+        .await;
+    let text = described["description"].as_str().unwrap();
+    assert!(text.starts_with("PINEAPPLE"), "{text}");
+    let forks = chat.sent("thread/fork");
+    assert_eq!(forks.len(), 1);
+    reads_only(&forks[0]);
+}
+
+/// Codex should not ask in such a thread. If it does, nobody sees a card and the answer is no.
+#[tokio::test]
+async fn an_ask_in_a_side_question_is_refused() {
+    let mut all = script(&[START, SAYS_PINEAPPLE]);
+    all.extend(recorded("fork", 3..=4));
+    let asks = Value::Array(script(&[ASKS_AND_IS_DENIED])).to_string();
+    let asks = asks.replace("000000000001", "000000000069");
+    all.extend(serde_json::from_str::<Vec<Value>>(&asks).unwrap());
+    let mut chat = chat(&all).await;
+    let first = chat.start().await;
+    chat.c.finished(first).await;
+    let aside = chat.ask_aside(first).await;
+    assert_eq!(aside["content"]["text"], "Refused.", "{aside}");
+    let log = chat.log();
+    assert!(log.contains("\"decision\":\"decline\"") && !log.contains("\"accept"));
+    let inbox = chat.c.call("inbox.list", json!({})).await;
+    assert_eq!(inbox, json!({ "decided": [], "pending": [] }));
+}
+
+/// The sandbox does not hold what an MCP server does, so its tools must be off.
+#[tokio::test]
+async fn a_side_question_never_runs_beside_an_mcp_server() {
+    let mut all = script(&[START, SAYS_PINEAPPLE]);
+    // Read before and after the chat's own thread was opened, then for the side question.
+    let mail = json!({ "command": "mail", "env": { "KEY": "secret" } });
+    let config = json!({ "config": { "mcp_servers": { "mail": mail } } });
+    let on = json!([{ "name": "mail", "tools": { "send": {} } }, { "name": "off", "tools": {} }]);
+    let on = json!({ "data": on, "nextCursor": null });
+    for (id, method, result) in [
+        (90, "config/read", &config),
+        (91, "config/read", &config),
+        (92, "config/read", &config),
+        (93, "mcpServerStatus/list", &on),
+    ] {
+        all.push(json!({ "dir": "send", "msg": { "id": id, "method": method } }));
+        all.push(json!({ "dir": "recv", "msg": { "id": id, "result": result } }));
+    }
+    all.extend(aside());
+    let mut chat = chat(&all).await;
+    let first = chat.start().await;
+    chat.c.finished(first).await;
+    let aside = chat.ask_aside(first).await;
     assert_eq!(aside["status"], "error");
     let why = aside["content"]["error"].as_str().unwrap();
-    assert!(why.contains("do not work with Codex yet"), "{why}");
-    assert_eq!(chat.sent("turn/start").len(), 1);
+    assert!(why.contains("the MCP server \"mail\" is on"), "{why}");
+    assert!(!why.contains("off") && !why.contains("secret"), "{why}");
+    assert_eq!(chat.sent("turn/start").len(), 1, "nothing was asked");
+    // It had been told to turn it off, and nothing else of the user's config went back.
+    let servers = &chat.sent("thread/fork")[0]["config"]["mcp_servers"];
+    assert_eq!(*servers, json!({ "mail": { "enabled": false } }));
+    // The user's own chat keeps its tools.
+    let own = &chat.sent("thread/start")[0]["config"];
+    assert_eq!(own.get("mcp_servers"), None);
+}
+
+/// Codex has not saved the side question's thread, so the branch gets the words of it.
+#[tokio::test]
+async fn a_branch_of_a_side_question_goes_on_with_its_text() {
+    let mut all = script(&[START, SAYS_PINEAPPLE]);
+    all.extend(aside());
+    all.extend(script(&[3..=4, SAYS_PINEAPPLE]));
+    let mut chat = chat(&all).await;
+    let first = chat.start().await;
+    chat.c.finished(first).await;
+    let aside = chat.ask_aside(first).await;
+    let branch = json!({ "aside_id": aside["id"] });
+    let head = chat.c.call("aside.branch", branch).await["branch_node_id"].as_i64();
+    let nodes = chat.c.nodes(chat.project).await;
+    let reply = nodes.iter().find(|n| n.parent_id == head).unwrap().id;
+    let next = chat.c.turn(reply, "and now?").await;
+    let node = chat.node(next).await;
+    assert_eq!(node.status, NodeStatus::Done, "{:?}", node.content.error);
+    assert!(node.content.resume_fallback);
+    let turns = chat.sent("turn/start");
+    let text = turns[2]["input"][0]["text"].as_str().unwrap();
+    for part in ["which word?", "and now?"] {
+        assert!(text.contains(part), "{text}");
+    }
 }
 
 /// Runs itself again with keys in the environment, which a test cannot set for itself.
