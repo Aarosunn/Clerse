@@ -272,6 +272,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - Owner asked at 13:20, no answer yet: B-10 "12 passed" on a finished command (default: time only).
 - xhigh review on claude2 also: `5a34aa7e` (gpui `Window::draw_live`, `Frame::still`), P11d.
 
+- 13:30: P11d finished (`7edba69e`, in the check): the folder question for agents, changed files, parents of a subfolder. **Real run, first of all after 16:12:** `CLERSE_REAL=1 python3 .runs/tmp/P11d/real.py .runs/target-L12/debug` ($0.03; keep `target-L12` until then). For its review and the report: a folder with only skills, commands or agent files is not asked about, though skills can bring hooks; Codex's `.codex` folder is not covered; what a script calls itself is not seen; in the home folder "no" does not leave out its own `settings.json`; an agent that waits in a workspace that is not open does not show in the Hub.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
