@@ -116,7 +116,9 @@ fn item_window_with(
         ViewKind::Diff | ViewKind::File | ViewKind::Output if tab.tool_use_id.is_some() => {
             match tool_of(model, tab) {
                 Some((n, t)) => {
-                    let w = attachment_window(0, &n.content.tools[t], ZERO);
+                    let uses = n.content.diff_of(t);
+                    let uses: Vec<_> = uses.iter().map(|&i| &n.content.tools[i]).collect();
+                    let w = attachment_window(0, &uses, ZERO);
                     (w.kind, w.meta, w.body)
                 }
                 None => (
@@ -437,16 +439,22 @@ pub fn root(model: &Model, mut id: NodeId) -> NodeId {
     id
 }
 
-/// The View holding tool `t` of node `node`, if one does (the newest).
+/// The View showing tool `t` of node `node`, if one does: made from it, or from another edit of
+/// the same diff.
 pub fn find_tool(model: &Model, node: NodeId, t: usize) -> Option<ViewId> {
     let n = &model.nodes[model.index_of(node)?];
-    let id = &n.content.tools.get(t)?.id;
-    model
-        .views
-        .iter()
-        .rev()
-        .find(|v| v.item.node_id == Some(node) && v.item.tool_use_id.as_ref() == Some(id))
-        .map(|v| v.id)
+    n.content.tools.get(t)?;
+    holder(model, n, &n.content.diff_of(t)).map(|v| v.id)
+}
+
+/// The View made from one of tool uses `uses` of node `n` (the newest).
+pub fn holder<'a>(model: &'a Model, n: &Node, uses: &[usize]) -> Option<&'a View> {
+    let made_from = |v: &View| {
+        let id = v.item.tool_use_id.as_ref();
+        let mut ids = uses.iter().filter_map(|&t| n.content.tools.get(t));
+        v.item.node_id == Some(n.id) && ids.any(|t| Some(&t.id) == id)
+    };
+    model.views.iter().rev().find(|v| made_from(v))
 }
 
 /// A click on a tool line: its content opens as a card. The View that holds it

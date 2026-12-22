@@ -56,7 +56,7 @@ fn pill(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<String> {
         let w = t.scene.windows.iter().find(|w| w.id == 1)?;
         match &w.body {
             Body::Thread { items, .. } => match items.first() {
-                Some(Item::User { attempts, .. }) => attempts.map(|a| a.label()),
+                Some(Item::User { attempts, .. }) => attempts.as_ref().map(|a| a.label()),
                 _ => None,
             },
             _ => None,

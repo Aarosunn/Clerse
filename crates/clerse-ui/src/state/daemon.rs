@@ -199,6 +199,7 @@ impl Model {
             self.nodes.clear();
             self.asides.clear();
             self.views.clear();
+            self.views_made.clear();
             self.plans.clear();
             self.context.clear();
             self.modes.clear();
@@ -299,7 +300,11 @@ impl Model {
         // An undo or redo the daemon refused left the stack (no half state); one whose target
         // is already gone (`not_found`) says so (UX page `UNDO.run`).
         // A refused action left it too: it did not happen, so `u` must not take it back.
-        let step = carried.is_some_and(|k| k.kind == crate::undo::Kind::Step);
+        let step = (carried.as_ref()).is_some_and(|k| k.kind == crate::undo::Kind::Step);
+        if result.is_ok() {
+            self.local_steps
+                .extend(carried.as_ref().and_then(|k| k.local.clone()));
+        }
         let refused = self.undo.take_refused();
         if step && matches!(&result, Err(e) if e.code == ErrorCode::NotFound) {
             if let Some(what) = refused {
@@ -554,6 +559,7 @@ impl Model {
                 if let Some(v) = parse::<clerse_protocol::View>(value) {
                     if matches!(call, Call::ViewCreate { .. }) {
                         self.reply_note_made(&v);
+                        self.views_made.push(v.id);
                     }
                     self.upsert_view(v);
                 }

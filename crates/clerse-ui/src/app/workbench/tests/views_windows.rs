@@ -5,11 +5,6 @@ use crate::canvas::views_window::{Symbol, ViewsWin};
 use crate::viewer::view_win;
 use clerse_protocol::{SectionLayout, ViewState};
 
-fn draw(cx: &mut VisualTestContext) {
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-}
-
 /// The chat with Views 1 and 2 in one place as two windows: card 1 in the hidden one, card 2 in
 /// the shown one.
 fn open_stacked(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
@@ -60,6 +55,46 @@ fn has_card(wb: &Entity<Workbench>, cx: &mut VisualTestContext, view: i64) -> bo
     wb.read_with(cx, |t, _| {
         t.scene.windows.iter().any(|w| w.id == view_win(view))
     })
+}
+
+/// A tab's miniature is small, its window's cards are not: they stay scrolled where they were,
+/// whether the tab goes home or becomes a window of its own.
+#[gpui::test]
+fn a_tab_drag_keeps_its_cards_scrolled_where_they_were(cx: &mut TestAppContext) {
+    use super::sections::{screen, settle};
+    let (wb, cx) = open_stacked(cx);
+    let item = clerse_protocol::ViewItem {
+        kind: clerse_protocol::ViewKind::Note,
+        text: Some("a line\n\n".repeat(300)),
+        ..tool_item(&wb, cx, 1)
+    };
+    view_answer(&wb, cx, a_view(2, item));
+    let scroll = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        draw(cx);
+        wb.read_with(cx, |t, cx| t.windows[&view_win(2)].read(cx).scroll.clone())
+    };
+    let y =
+        |wb: &Entity<Workbench>, cx: &mut VisualTestContext| f32::from(scroll(wb, cx).offset().y);
+    scroll(&wb, cx).set_offset(point(px(0.), px(-200.)));
+    assert_eq!(y(&wb, cx), -200., "the card is longer than its tile");
+    let tab = cx.debug_bounds("views-tab-2").unwrap().center();
+    let chat = rect_of(&wb, cx, 1);
+    let out = screen(&wb, cx, (chat.x + 30., chat.y + chat.h / 2.));
+    let (m, left) = (Modifiers::default(), Some(MouseButton::Left));
+    for (to, esc) in [(tab + point(px(6.), px(0.)), true), (out, false)] {
+        cx.simulate_mouse_move(tab, None, m);
+        cx.simulate_mouse_down(tab, MouseButton::Left, m);
+        cx.simulate_mouse_move(to, left, m);
+        settle(&wb, cx);
+        assert!(wb.read_with(cx, |t, _| t.in_hand()));
+        if esc {
+            cx.simulate_keystrokes("escape");
+        }
+        cx.simulate_mouse_up(to, MouseButton::Left, m);
+        settle(&wb, cx);
+        assert_eq!(y(&wb, cx), -200., "esc: {esc}");
+    }
+    assert_eq!(shown(&wb, cx).0.len(), 2, "the drop made it a window");
 }
 
 /// A click on a tab shows its window in the same place, without an undo step.
@@ -223,6 +258,50 @@ fn a_card_that_cannot_be_seen_is_brought_to_sight(cx: &mut TestAppContext) {
     assert!(has_card(&wb, cx, 1), "its window is back");
 }
 
+/// A later edit of a file whose View cannot be seen: the daemon hands back that View, showing the
+/// edit, and its window comes back.
+#[gpui::test]
+fn a_later_edit_brings_the_files_view_to_sight(cx: &mut TestAppContext) {
+    let (wb, cx) = open_stacked(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let edit = |id: &str, at| clerse_protocol::ToolCall {
+            id: id.into(),
+            name: "Edit".into(),
+            kind: clerse_protocol::ToolKind::Edit,
+            input: json!({"file_path": "/w/a.rs", "old_string": "a", "new_string": "b"}),
+            result: Some("ok".into()),
+            text_offset: Some(at),
+            ..Default::default()
+        };
+        let n = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
+        n.content.text = "First. Then.".into();
+        n.content.tools = vec![edit("first", 6), edit("later", 12)];
+    });
+    let item = tool_item(&wb, cx, 0);
+    view_answer(&wb, cx, a_view(1, item));
+    for hide in [None, Some("views-win-min")] {
+        if let Some(dash) = hide {
+            click_on(cx, dash);
+        }
+        assert!(!has_card(&wb, cx, 1), "out of sight: {hide:?}");
+        sent(&wb, cx);
+        let t = if hide.is_some() { 0 } else { 1 };
+        wb.update(cx, |w, cx| w.open_tool(2, t, cx));
+        let calls = sent(&wb, cx);
+        let [create @ Call::ViewCreate { item, .. }] = &calls[..] else {
+            panic!("{calls:?}")
+        };
+        let view = a_view(1, item.clone());
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            l.model.on_response(create, Ok(json!(view)));
+            l.dirty = true;
+        });
+        assert!(has_card(&wb, cx, 1), "in sight: {hide:?}");
+    }
+}
+
 /// A closed card opened from the Views list brings its minimised window back with it.
 #[gpui::test]
 fn a_closed_card_of_a_minimised_window_opens_to_sight(cx: &mut TestAppContext) {
@@ -278,9 +357,9 @@ fn a_card_lights_its_window_and_the_chat_lights_its_cards(cx: &mut TestAppContex
     assert_eq!(look(cx), (false, 2, false));
 }
 
-/// A card opened from a branch says so, and still does once the branch is deleted.
-#[gpui::test]
-fn a_card_names_its_branch_after_the_branch_went(cx: &mut TestAppContext) {
+/// [`open_with_views`] with View 1 made in branch 31 of the chat (31 asks, 32 answers), its reply
+/// selected.
+fn open_with_branch_card(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_with_views(cx);
     let branch = |id, parent, role| {
         wb.read_with(cx, |t, _| {
@@ -303,29 +382,100 @@ fn a_card_names_its_branch_after_the_branch_went(cx: &mut TestAppContext) {
         l.model.select(Some(32));
         l.dirty = true;
     });
-    let card = |cx: &mut VisualTestContext| {
-        draw(cx);
-        wb.read_with(cx, |t, _| {
-            let w = t.scene.windows.iter().find(|w| w.id == view_win(1));
-            w.map(|w| (w.meta.clone(), w.own))
-        })
-    };
-    let name = wb.update(cx, |t, cx| {
-        t.refresh(cx);
-        t.scene
-            .windows
-            .iter()
-            .find(|w| w.id == 31)
-            .unwrap()
-            .branch
-            .clone()
-            .unwrap()
-    });
-    assert_eq!(card(cx), Some((Some(name.clone()), true)));
+    (wb, cx)
+}
+
+/// The branch that View 1's card names, and whether the card is lit.
+fn owner_of_card(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+) -> Option<(Option<String>, bool)> {
+    draw(cx);
+    wb.read_with(cx, |t, _| {
+        let w = t.scene.windows.iter().find(|w| w.id == view_win(1));
+        w.map(|w| (w.meta.clone(), w.own))
+    })
+}
+
+/// The name of branch 31.
+fn branch_name(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
+    draw(cx);
+    wb.read_with(cx, |t, _| {
+        let w = t.scene.windows.iter().find(|w| w.id == 31).unwrap();
+        w.branch.clone().unwrap()
+    })
+}
+
+fn delete_branch(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
         l.model.apply(Event::NodeDeleted { node_id: 31 });
         l.dirty = true;
     });
-    assert_eq!(card(cx), Some((Some(format!("{name} (deleted)")), false)));
+}
+
+/// A card opened from a branch says so, and still does once the branch is deleted.
+#[gpui::test]
+fn a_card_names_its_branch_after_the_branch_went(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_branch_card(cx);
+    let name = branch_name(&wb, cx);
+    assert_eq!(owner_of_card(&wb, cx), Some((Some(name.clone()), true)));
+    delete_branch(&wb, cx);
+    let gone = format!("{name} (deleted)");
+    assert_eq!(owner_of_card(&wb, cx), Some((Some(gone), false)));
+}
+
+/// A branch folded onto its message keeps its cards: they name it and are not lit as the chat's
+/// own, and still name it when it is deleted from there.
+#[gpui::test]
+fn a_folded_branch_keeps_its_cards(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_branch_card(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let ask = l.model.nodes.iter_mut().find(|n| n.id == 31).unwrap();
+        ask.content.text = "Try the parser".into();
+        l.dirty = true;
+    });
+    let name = branch_name(&wb, cx);
+    assert_eq!(name, "try-the-parser");
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let head = l.model.nodes.iter_mut().find(|n| n.id == 31).unwrap();
+        head.content.docked = true;
+        l.model.select(Some(2));
+        // A restart remembers no owner.
+        l.ui.view_owners.clear();
+        l.dirty = true;
+    });
+    assert_eq!(owner_of_card(&wb, cx), Some((Some(name.clone()), false)));
+    delete_branch(&wb, cx);
+    let gone = format!("{name} (deleted)");
+    assert_eq!(owner_of_card(&wb, cx), Some((Some(gone), false)));
+}
+
+/// The branch of a card is deleted in a chat whose section was never stored: it is stored then,
+/// so the card is still there after a restart, when only the section knows whose it is.
+#[gpui::test]
+fn a_card_outlives_its_branch_and_a_restart(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_branch_card(cx);
+    let stored = |cx: &mut VisualTestContext| {
+        draw(cx);
+        wb.read_with(cx, |t, _| {
+            let layout = t.live_ref().unwrap().model.layout.clone().unwrap();
+            layout.sections.iter().any(|s| s.root == 1)
+        })
+    };
+    assert!(!stored(cx), "the only chat, never arranged");
+    delete_branch(&wb, cx);
+    assert!(stored(cx));
+    let set = |c: &Call| matches!(c, Call::CanvasSet { .. });
+    assert!(sent(&wb, cx).iter().any(set), "and the daemon has it");
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.ui.view_owners.clear();
+        l.ui.laid.clear();
+        l.dirty = true;
+    });
+    let owner = Some("Branch (deleted)".to_string());
+    assert_eq!(owner_of_card(&wb, cx), Some((owner, false)));
 }

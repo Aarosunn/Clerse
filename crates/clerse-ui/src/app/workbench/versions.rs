@@ -167,8 +167,9 @@ impl Workbench {
         self.carry_pulled(pulled, chat, at, size, from, cx);
     }
 
-    /// The part of message `item` of `win` that is on screen (canvas px).
-    fn message_rect(&self, win: WinId, item: usize, cx: &Context<Self>) -> Option<Rect> {
+    /// The part of message `item` of `win` that is on screen (canvas px), from where its window was
+    /// last rendered: right after a press in it, which renders a window that was only moved.
+    pub(super) fn message_rect(&self, win: WinId, item: usize, cx: &Context<Self>) -> Option<Rect> {
         let b = self.windows.get(&win)?.read(cx).message_bounds(item)?;
         let cam = self.drawn_camera();
         let (x, y) = cam.world(b.origin);

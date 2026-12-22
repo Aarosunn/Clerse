@@ -39,8 +39,8 @@ impl Model {
     }
 
     /// Name chat `root` (the one name its section, the crumb and the chat list show) in one undo
-    /// step `label`, `tab` being what the Chat tab shows from then on. Returns the calls to send:
-    /// none offline, and then nothing changed.
+    /// step `label`, `tab` being what the Chat tab shows once the daemon has the name. Returns the
+    /// calls to send: none offline, and then nothing changed.
     pub fn name_chat(
         &mut self,
         label: &str,
@@ -122,10 +122,6 @@ impl Model {
             return vec![];
         };
         let e = e.clone();
-        if let Some(l) = &e.local {
-            self.local_steps
-                .push(if back { l.reversed() } else { l.clone() });
-        }
         let (word, calls) = if let Some(p) = &e.placements {
             let mut calls = self.placements_step(p, back);
             let (word, mut views) = if back {
@@ -140,7 +136,7 @@ impl Model {
             } else if !back {
                 views.extend(self.closed_with.remove(&e.id()).unwrap_or_default());
             }
-            self.show_view_states(&views);
+            self.show_views(&views);
             calls.extend(views);
             (word, calls)
         } else if back {
@@ -153,8 +149,13 @@ impl Model {
             (true, false) => format!("Redid: {}", e.label),
             (false, _) => format!("{word} {}", e.label),
         };
-        // A refusal of what goes out now drops the entry (`on_response`).
-        self.undo.sent(e.id(), &calls);
+        let local = (e.local.as_ref()).map(|l| if back { l.reversed() } else { l.clone() });
+        if calls.is_empty() {
+            self.local_steps.extend(local);
+        } else {
+            // A refusal of what goes out now drops the entry, and with it `local` (`respond`).
+            self.undo.sent(e.id(), local, &calls);
+        }
         // `canvas.set` has no event: the layout it puts back shows at once.
         for c in &calls {
             if let Call::CanvasSet { project_id, layout } = c
@@ -389,11 +390,15 @@ impl Model {
     /// Save the canvas layout (the caller debounces: after a move, not per frame). It shows at
     /// once. With `label` it is undoable: `u` puts back the placements and sections it changed,
     /// and only those ([`Placements`]). Nothing before the saved layout has loaded: a save then
-    /// would hold only the caller's windows and wipe every stored placement and the camera.
+    /// would hold only the caller's windows and wipe every stored placement and the camera. A
+    /// labelled change offline changes nothing: it could be neither stored nor undone.
     pub fn set_layout(&mut self, layout: CanvasLayout, label: Option<&str>) -> Vec<Call> {
         let Some(project_id) = self.project else {
             return vec![];
         };
+        if label.is_some() && self.offline() {
+            return vec![];
+        }
         let Some(before) = self.layout.replace(layout.clone()) else {
             self.layout = None;
             return vec![];
@@ -418,8 +423,19 @@ impl Model {
         let Some((before, after)) = self.arranged(drawn, new) else {
             return vec![];
         };
+        if label.is_some() && self.offline() {
+            return vec![];
+        }
         self.layout = Some(before);
         self.set_layout(after, label)
+    }
+
+    /// The daemon is away: the status says so.
+    fn offline(&mut self) -> bool {
+        if !self.connected {
+            self.status = "not connected".into();
+        }
+        !self.connected
     }
 
     /// The saved layout with `drawn`'s places of the sections that change, and with sections
@@ -441,7 +457,7 @@ impl Model {
     }
 
     /// [`Model::arrange`] in one undo step with calls `redo`, which `undo` takes back. What they make
-    /// of the Views' states shows at once, not as the daemon answers each: the section would be
+    /// of the Views shows at once, not as the daemon answers each: the section would be
     /// laid out anew for every card on its way.
     pub fn arrange_with(
         &mut self,
@@ -455,13 +471,12 @@ impl Model {
         else {
             return self.act(label, undo, redo);
         };
-        if !self.connected {
-            self.status = "not connected".into();
+        if self.offline() {
             return vec![];
         }
         let moved = Placements::between(project_id, &before, &after);
         let entry = Entry::new(label, undo, redo.clone()).moving(moved);
-        self.show_view_states(&redo);
+        self.show_views(&redo);
         self.layout = Some(after.clone());
         let mut calls = vec![Call::CanvasSet {
             project_id,
@@ -510,21 +525,28 @@ impl Model {
             .unzip()
     }
 
-    /// What `calls` (`view.update`s) make of the Views' states and links, before the answers.
-    fn show_view_states(&mut self, calls: &[Call]) {
+    /// What `calls` (`view.update`s) make of the Views' states, places and links, before the
+    /// answers.
+    fn show_views(&mut self, calls: &[Call]) {
         for c in calls {
             let Call::ViewUpdate {
                 view_id,
-                state: Some(state),
+                state,
                 linked_id,
                 unlink,
+                place,
+                tile,
                 ..
             } = c
             else {
                 continue;
             };
             if let Some(v) = self.views.iter_mut().find(|v| v.id == *view_id) {
-                v.state = *state;
+                v.state = state.unwrap_or(v.state);
+                v.place = match tile {
+                    true => None,
+                    false => place.or(v.place),
+                };
                 v.linked_id = match unlink {
                     true => None,
                     false => linked_id.or(v.linked_id),
@@ -545,12 +567,39 @@ impl Model {
         self.arrange(&[], &stored, None)
     }
 
-    /// [`Model::act`] for a canvas move: `p` is what it changed, `set` its `canvas.set`.
-    fn act_placements(&mut self, label: &str, p: Placements, set: Vec<Call>) -> Vec<Call> {
-        if !self.connected {
-            self.status = "not connected".into();
+    /// A View whose message was deleted belongs to a chat only by the stored section that has its
+    /// card: those of sections `drawn` with such a card that are not stored yet are stored as they
+    /// stand, with no undo step, so the next launch still has it. `owners`: the Views whose message
+    /// is there.
+    pub fn keep_orphans(
+        &mut self,
+        drawn: &[section::Drawn],
+        owners: &HashMap<clerse_protocol::ViewId, crate::derive::ViewOwner>,
+    ) -> Vec<Call> {
+        let Some(saved) = &self.layout else {
+            return vec![];
+        };
+        let orphans: Vec<_> = (self.views.iter())
+            .filter(|v| v.node_id.is_some() && !owners.contains_key(&v.id))
+            .map(|v| v.id)
+            .collect();
+        if orphans.is_empty() {
             return vec![];
         }
+        let new: Vec<SectionLayout> = (drawn.iter().map(|s| &s.layout))
+            .filter(|s| {
+                s.windows
+                    .iter()
+                    .any(|w| w.cards.iter().any(|c| orphans.contains(c)))
+            })
+            .filter(|s| saved.sections.iter().all(|o| o.root != s.root))
+            .cloned()
+            .collect();
+        self.arrange(&[], &new, None)
+    }
+
+    /// [`Model::act`] for a canvas move: `p` is what it changed, `set` its `canvas.set`.
+    fn act_placements(&mut self, label: &str, p: Placements, set: Vec<Call>) -> Vec<Call> {
         if let Some(s) = self.surface() {
             self.undo.push_doing(s, Entry::placements(label, p), &set);
         }

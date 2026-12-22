@@ -81,7 +81,7 @@ pub(crate) fn ask_files(files: &[FilePatch]) -> Vec<AskFile> {
                 let lines = f.hunks.iter().flat_map(|h| &h.lines);
                 lines.filter(|l| l.starts_with(sign)).count()
             };
-            let mut rows = patch_rows(&f.hunks);
+            let mut rows = patch_rows(&f.hunks, &mut Some(1));
             let more = rows.len().saturating_sub(room);
             rows.truncate(room);
             room -= rows.len();

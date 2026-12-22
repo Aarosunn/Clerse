@@ -5,8 +5,10 @@ use smallvec::SmallVec;
 use std::{
     borrow::Borrow,
     hash::{Hash, Hasher},
-    ops::Range,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use super::LineWrapper;
@@ -393,20 +395,36 @@ pub(crate) struct LineLayoutCache {
     previous_frame: Mutex<FrameCache>,
     current_frame: RwLock<FrameCache>,
     platform_text_system: Arc<dyn PlatformTextSystem>,
+    /// Lines shaped so far (`DrawCounters::shapes`).
+    shaped: AtomicU64,
 }
 
 #[derive(Default)]
 struct FrameCache {
     lines: FxHashMap<Arc<CacheKey>, Arc<LineLayout>>,
     wrapped_lines: FxHashMap<Arc<CacheKey>, Arc<WrappedLineLayout>>,
-    used_lines: Vec<Arc<CacheKey>>,
-    used_wrapped_lines: Vec<Arc<CacheKey>>,
 }
 
-#[derive(Clone, Default)]
-pub(crate) struct LineLayoutIndex {
-    lines_index: usize,
-    wrapped_lines_index: usize,
+/// The lines of one part of a window that is rendered on its own: those of its last render, to
+/// take over from, and those of the render under way.
+#[derive(Default)]
+pub(crate) struct LineLayouts {
+    previous: FrameCache,
+    current: FrameCache,
+}
+
+impl LineLayouts {
+    pub fn for_next_render(self) -> Self {
+        Self {
+            previous: self.current,
+            current: FrameCache::default(),
+        }
+    }
+
+    /// Drops the lines the last render did not use again.
+    pub fn finish_render(&mut self) {
+        self.previous = FrameCache::default();
+    }
 }
 
 impl LineLayoutCache {
@@ -415,44 +433,18 @@ impl LineLayoutCache {
             previous_frame: Mutex::default(),
             current_frame: RwLock::default(),
             platform_text_system,
+            shaped: AtomicU64::new(0),
         }
     }
 
-    pub fn layout_index(&self) -> LineLayoutIndex {
-        let frame = self.current_frame.read();
-        LineLayoutIndex {
-            lines_index: frame.used_lines.len(),
-            wrapped_lines_index: frame.used_wrapped_lines.len(),
-        }
+    pub fn lines_shaped(&self) -> u64 {
+        self.shaped.load(Ordering::Relaxed)
     }
 
-    pub fn reuse_layouts(&self, range: Range<LineLayoutIndex>) {
-        let mut previous_frame = &mut *self.previous_frame.lock();
-        let mut current_frame = &mut *self.current_frame.write();
-
-        for key in &previous_frame.used_lines[range.start.lines_index..range.end.lines_index] {
-            if let Some((key, line)) = previous_frame.lines.remove_entry(key) {
-                current_frame.lines.insert(key, line);
-            }
-            current_frame.used_lines.push(key.clone());
-        }
-
-        for key in &previous_frame.used_wrapped_lines
-            [range.start.wrapped_lines_index..range.end.wrapped_lines_index]
-        {
-            if let Some((key, line)) = previous_frame.wrapped_lines.remove_entry(key) {
-                current_frame.wrapped_lines.insert(key, line);
-            }
-            current_frame.used_wrapped_lines.push(key.clone());
-        }
-    }
-
-    pub fn truncate_layouts(&self, index: LineLayoutIndex) {
-        let mut current_frame = &mut *self.current_frame.write();
-        current_frame.used_lines.truncate(index.lines_index);
-        current_frame
-            .used_wrapped_lines
-            .truncate(index.wrapped_lines_index);
+    /// Exchanges the lines in use with `layouts`.
+    pub fn swap(&self, layouts: &mut LineLayouts) {
+        std::mem::swap(&mut *self.previous_frame.lock(), &mut layouts.previous);
+        std::mem::swap(&mut *self.current_frame.write(), &mut layouts.current);
     }
 
     pub fn finish_frame(&self) {
@@ -461,8 +453,6 @@ impl LineLayoutCache {
         std::mem::swap(&mut *prev_frame, &mut *curr_frame);
         curr_frame.lines.clear();
         curr_frame.wrapped_lines.clear();
-        curr_frame.used_lines.clear();
-        curr_frame.used_wrapped_lines.clear();
     }
 
     pub fn layout_wrapped_line<Text>(
@@ -493,10 +483,7 @@ impl LineLayoutCache {
         let previous_frame_entry = self.previous_frame.lock().wrapped_lines.remove_entry(key);
         if let Some((key, layout)) = previous_frame_entry {
             let mut current_frame = RwLockUpgradableReadGuard::upgrade(current_frame);
-            current_frame
-                .wrapped_lines
-                .insert(key.clone(), layout.clone());
-            current_frame.used_wrapped_lines.push(key);
+            current_frame.wrapped_lines.insert(key, layout.clone());
             layout
         } else {
             drop(current_frame);
@@ -521,10 +508,7 @@ impl LineLayoutCache {
             });
 
             let mut current_frame = self.current_frame.write();
-            current_frame
-                .wrapped_lines
-                .insert(key.clone(), layout.clone());
-            current_frame.used_wrapped_lines.push(key);
+            current_frame.wrapped_lines.insert(key, layout.clone());
 
             layout
         }
@@ -556,11 +540,11 @@ impl LineLayoutCache {
 
         let mut current_frame = RwLockUpgradableReadGuard::upgrade(current_frame);
         if let Some((key, layout)) = self.previous_frame.lock().lines.remove_entry(key) {
-            current_frame.lines.insert(key.clone(), layout.clone());
-            current_frame.used_lines.push(key);
+            current_frame.lines.insert(key, layout.clone());
             layout
         } else {
             let text = SharedString::from(text);
+            self.shaped.fetch_add(1, Ordering::Relaxed);
             let mut layout = self
                 .platform_text_system
                 .layout_line(&text, font_size, runs);
@@ -585,8 +569,7 @@ impl LineLayoutCache {
                 force_width,
             });
             let layout = Arc::new(layout);
-            current_frame.lines.insert(key.clone(), layout.clone());
-            current_frame.used_lines.push(key);
+            current_frame.lines.insert(key, layout.clone());
             layout
         }
     }

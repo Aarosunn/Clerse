@@ -663,16 +663,17 @@ pub fn menu_toast(msg: &str) -> Div {
 }
 
 /// The keyboard focus ring (menu.css `.cm-new.kfoc`): a 2 px gap in the app's dark, then 2 px of
-/// the text colour, outside the element.
-pub fn focus_ring() -> Vec<gpui::BoxShadow> {
-    // `BoxShadow` takes `Pixels` only (no rems, so not `u()`); the Hub is never zoomed.
-    let ring = |c, spread| gpui::BoxShadow {
-        color: c,
-        offset: point(px(0.), px(0.)),
-        blur_radius: px(0.),
-        spread_radius: px(spread),
-    };
-    vec![ring(color(TEXT), 4.), ring(color(FOCUS_RING_GAP), 2.)]
+/// the text colour, outside the positioned element it is put in: one with a `border` (design px)
+/// and corners of `radius`.
+pub fn focus_ring(border: f32, radius: f32) -> [Div; 2] {
+    // What an element holds is placed from the inside of its border.
+    let ring = |gap| ring(border + gap, 2., radius - border);
+    [
+        ring(0.).border_color(color(FOCUS_RING_GAP)),
+        ring(2.)
+            .debug_selector(|| "focus-ring".into())
+            .border_color(color(TEXT)),
+    ]
 }
 
 /// Bulge body height and fillet radius (design px).

@@ -36,7 +36,8 @@ pub struct Entry {
     pub label: String,
     pub undo: Vec<Call>,
     pub redo: Vec<Call>,
-    /// What the step does in the UI alone (no daemon call): the redo direction.
+    /// What the step does in the UI: the redo direction. In a step with daemon calls it is done
+    /// when the daemon has answered ([`Carried::local`]), so a refused call leaves no half of it.
     pub local: Option<Local>,
     /// A canvas move: the placements it changed. Its `canvas.set` is made when the step is taken
     /// ([`Placements::applied`] onto the layout of that moment), not stored in `undo` / `redo`;
@@ -94,8 +95,8 @@ impl Entry {
     }
 }
 
-/// A canvas step that lives in the UI only; the workbench applies it ([`Entry::local`]).
-#[derive(Debug, Clone, PartialEq)]
+/// What a canvas step does in the UI; the workbench applies it ([`Entry::local`]).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Local {
     /// Hide / show all children (`X`, artifact `setKids`): window `win`'s children `ids`
     /// hidden (`hide`), or shown again.
@@ -226,6 +227,7 @@ fn merge_window(n: &WindowPlacement, f: &WindowPlacement, t: &WindowPlacement) -
 
 /// A section's place, and its sizes with all its trees and windows: those only make sense
 /// together, so they go as one. What came meanwhile stays: a name, a window, a View in its window.
+/// So do the tab that shows in a stack and the window used last, unless the step changed them.
 fn merge_section(n: &SectionLayout, f: &SectionLayout, t: &SectionLayout) -> SectionLayout {
     let name = |s: &SectionLayout, id| {
         (s.windows.iter().find(|w| w.id == id)).map_or(String::new(), |w| w.name.clone())
@@ -254,8 +256,21 @@ fn merge_section(n: &SectionLayout, f: &SectionLayout, t: &SectionLayout) -> Sec
                 w.cards.retain(|c| !placed.contains(c));
             } else if let Some(o) = n.windows.iter().find(|o| o.id == w.id) {
                 w.name = name(n, w.id);
+                let used =
+                    |s: &SectionLayout| (s.windows.iter().find(|o| o.id == w.id)).map(|o| o.used);
+                if used(f) == used(t) {
+                    w.used = o.used;
+                }
                 let new = |c: &&ViewId| !placed.contains(c) && !had.contains(c);
                 w.cards.extend(o.cards.iter().filter(new));
+            }
+        }
+    }
+    if from != to {
+        for k in &mut out.stacks {
+            let now = n.stacks.iter().find(|o| k.tabs.contains(&o.shown));
+            if let Some(now) = now.filter(|_| f.stacks.contains(k)) {
+                k.shown = now.shown;
             }
         }
     }
@@ -324,10 +339,12 @@ pub enum Kind {
 pub struct Token(u64);
 
 /// The entry a call belongs to, and what the call does for it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Carried {
     pub entry: u64,
     pub kind: Kind,
+    /// What the UI does once the daemon has done the call.
+    pub local: Option<Local>,
 }
 
 #[derive(Debug, Default)]
@@ -370,7 +387,7 @@ impl Undo {
     pub fn push_doing(&mut self, s: Surface, mut e: Entry, action: &[Call]) {
         self.ids += 1;
         e.id = self.ids;
-        self.hand_out(e.id, Kind::Action, action);
+        self.hand_out(e.id, Kind::Action, e.local.clone(), action);
         let st = self.stacks.entry(s).or_default();
         st.undone.clear();
         st.done.push(e);
@@ -390,17 +407,17 @@ impl Undo {
     }
 
     /// `calls` go out as the undo or redo of entry `id` (as sent: the caller may have
-    /// rewritten the entry's calls).
-    pub fn sent(&mut self, id: u64, calls: &[Call]) {
-        self.hand_out(id, Kind::Step, calls);
+    /// rewritten the entry's calls), `local` being that step's part in the UI.
+    pub fn sent(&mut self, id: u64, local: Option<Local>, calls: &[Call]) {
+        self.hand_out(id, Kind::Step, local, calls);
     }
 
-    fn hand_out(&mut self, entry: u64, kind: Kind, calls: &[Call]) {
-        let carried = Carried { entry, kind };
+    fn hand_out(&mut self, entry: u64, kind: Kind, local: Option<Local>, calls: &[Call]) {
+        let carried = Carried { entry, kind, local };
         for c in calls {
             self.tokens += 1;
             self.unsent
-                .push_back((Token(self.tokens), c.clone(), carried));
+                .push_back((Token(self.tokens), c.clone(), carried.clone()));
         }
     }
 
@@ -434,7 +451,7 @@ impl Undo {
     /// call).
     fn remove_unsent(&mut self, i: usize) -> Option<(Carried, bool)> {
         let (_, _, k) = self.unsent.remove(i)?;
-        let partly = if self.waits(k) {
+        let partly = if self.waits(&k) {
             self.partly_written.contains(&k)
         } else {
             self.partly_written.remove(&k)
@@ -443,17 +460,17 @@ impl Undo {
     }
 
     /// Some call of `k` still waits to be written.
-    fn waits(&self, k: Carried) -> bool {
-        self.unsent.iter().any(|(_, _, c)| *c == k)
+    fn waits(&self, k: &Carried) -> bool {
+        self.unsent.iter().any(|(_, _, c)| c == k)
     }
 
     /// The connection wrote the call of `token` as request `req`: its answer is paired by that id.
     pub fn wrote(&mut self, req: u64, token: Token) {
         if let Some((k, _)) = self.take_unsent(token) {
-            self.in_flight.insert(req, k);
-            if self.waits(k) {
-                self.partly_written.insert(k);
+            if self.waits(&k) {
+                self.partly_written.insert(k.clone());
             }
+            self.in_flight.insert(req, k);
         }
     }
 
@@ -762,21 +779,22 @@ mod tests {
         u.push(h, del(1));
         u.push(h, del(2));
         let id = u.undo(h).unwrap().id();
-        u.sent(id, &[Call::NodeRestore { node_id: 2 }]);
+        u.sent(id, None, &[Call::NodeRestore { node_id: 2 }]);
         write(&mut u, 10, &Call::NodeRestore { node_id: 2 });
         assert!(u.answered(11, true).is_none());
         assert_eq!(
             u.answered(10, true),
             Some(Carried {
                 entry: id,
-                kind: Kind::Step
+                kind: Kind::Step,
+                local: None,
             })
         );
         assert!(!u.can_redo(h), "the refused undo is gone");
         assert_eq!(u.undo(h).unwrap().redo, [Call::NodeDelete { node_id: 1 }]);
         // A redo answered: the entry stays, and its request is no longer in flight.
         let id = u.redo(h).unwrap().id();
-        u.sent(id, &[Call::NodeDelete { node_id: 1 }]);
+        u.sent(id, None, &[Call::NodeDelete { node_id: 1 }]);
         write(&mut u, 12, &Call::NodeDelete { node_id: 1 });
         assert!(u.answered(12, false).is_some());
         assert!(u.answered(12, true).is_none());
@@ -795,10 +813,10 @@ mod tests {
         u.push(c, e(1));
         u.push(c, e(2));
         let e2 = u.undo(c).unwrap().id();
-        u.sent(e2, std::slice::from_ref(&restore));
+        u.sent(e2, None, std::slice::from_ref(&restore));
         write(&mut u, 7, &restore);
         let e1 = u.undo(c).unwrap().id();
-        u.sent(e1, std::slice::from_ref(&restore));
+        u.sent(e1, None, std::slice::from_ref(&restore));
         write(&mut u, 8, &restore);
         assert_eq!(u.answered(8, true).map(|k| k.entry), Some(e1));
         assert_eq!(u.answered(7, false).map(|k| k.entry), Some(e2));
@@ -843,13 +861,13 @@ mod tests {
             "the unwritten action left, the lost one stays"
         );
         let id = e.id();
-        u.sent(id, &[Call::NodeRestore { node_id: 1 }]);
+        u.sent(id, None, &[Call::NodeRestore { node_id: 1 }]);
         fail(&mut u, &Call::NodeRestore { node_id: 1 });
         assert!(!u.can_redo(c), "the unwritten undo is dropped");
         u.push(c, del(2));
         write(&mut u, 2, &Call::NodeDelete { node_id: 2 });
         let id = u.undo(c).unwrap().id();
-        u.sent(id, &[Call::NodeRestore { node_id: 2 }]);
+        u.sent(id, None, &[Call::NodeRestore { node_id: 2 }]);
         write(&mut u, 3, &Call::NodeRestore { node_id: 2 });
         u.lost(3);
         assert!(!u.can_redo(c) && !u.can_undo(c), "the lost undo is dropped");
@@ -857,7 +875,7 @@ mod tests {
         u.push(c, del(3));
         write(&mut u, 4, &Call::NodeDelete { node_id: 3 });
         let id = u.undo(c).unwrap().id();
-        u.sent(id, &[Call::NodeRestore { node_id: 3 }]);
+        u.sent(id, None, &[Call::NodeRestore { node_id: 3 }]);
         u.drop_in_flight();
         assert!(!u.can_redo(c));
         assert!(
@@ -955,7 +973,7 @@ mod tests {
         };
         u.push(c, Entry::new("move", vec![set.clone()], vec![]));
         let id = u.undo(c).unwrap().id();
-        u.sent(id, std::slice::from_ref(&set));
+        u.sent(id, None, std::slice::from_ref(&set));
         let (tokens, left) = u.tokens_for(std::slice::from_ref(&set));
         assert!(left.is_empty());
         let step = tokens[0].unwrap();
@@ -1038,5 +1056,38 @@ mod tests {
             cards(&p.applied(&now, true)),
             [(1, vec![1]), (2, vec![2]), (3, vec![4])]
         );
+    }
+
+    /// Undoing a step that touched no tab leaves the tab that shows now, and the window used
+    /// last; a step that changed them puts them back.
+    #[test]
+    fn an_unrelated_step_leaves_the_tab_that_shows() {
+        use clerse_protocol::{SectionLayout, ViewsStack, ViewsWindow};
+        let canvas = |chat_w: f64, shown: i64| {
+            let home = crate::canvas::section::Home::new((860., 900.), false);
+            let window = |id| ViewsWindow {
+                id,
+                used: 1 + u64::from(id == shown),
+                ..Default::default()
+            };
+            CanvasLayout {
+                sections: vec![SectionLayout {
+                    chat_w,
+                    windows: vec![window(1), window(2)],
+                    stacks: vec![ViewsStack {
+                        tabs: vec![1, 2],
+                        shown,
+                    }],
+                    ..home.layout(1, (0., 0.))
+                }],
+                ..Default::default()
+            }
+        };
+        let gutter = Placements::between(1, &canvas(400., 1), &canvas(500., 1));
+        let now = canvas(500., 2);
+        assert_eq!(gutter.applied(&now, true), canvas(400., 2));
+        assert_eq!(gutter.applied(&canvas(400., 2), false), now);
+        let tab = Placements::between(1, &canvas(400., 1), &canvas(500., 2));
+        assert_eq!(tab.applied(&now, true), canvas(400., 1));
     }
 }
