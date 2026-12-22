@@ -10,7 +10,8 @@
 //!   `selected`, `expanded`, and `mark`, its name among the marks.
 //! - `sections`: each chat's section: `chat`, `title`, `mark`; `size`: the window; `cam`
 //!   `[x, y]`, where the canvas' origin is in the window, and `zoom`: both as drawn; `view`:
-//!   `Canvas` or `Menu`; `moving`: a glide, an eased pan or a fade still runs; `typing`:
+//!   `Canvas` or `Menu`; `moving`: a glide, an eased pan or a fade still
+//!   runs, or a window plays out a `/clear` or a fold; `typing`:
 //!   the window whose composer has the keyboard (none: null).
 //!
 //! Unset, nothing here runs: no name is made ([`gpui::marks_on`]) and nothing is written.

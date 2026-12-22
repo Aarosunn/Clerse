@@ -273,7 +273,7 @@ mod tests {
                     "params": {"name": SPAWN, "arguments": {"task": "a\nb"}}}),
                 result(
                     json!(2),
-                    json!({"content": text(r#"{"task":"a\nb","tool":"spawn_agent"}"#)}),
+                    json!({"content": text(&json!({"tool": SPAWN, "task": "a\nb"}).to_string())}),
                 ),
             ),
             (
