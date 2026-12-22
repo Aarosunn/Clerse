@@ -309,8 +309,10 @@ fn the_views_list_slides_a_cut_off_canvas_into_view(cx: &mut TestAppContext) {
         let to = t.target_camera().snapped(t.last_canvas.unwrap());
         (to.pan.x, to.zoom)
     });
-    let popup_left = pan + r.x * zoom - 300. + 4.;
-    assert!(popup_left >= rail + 24. - 0.01, "{popup_left}");
+    // The list zooms with its chat, and so does the gap (the page works in canvas px).
+    let popup_left = pan + (r.x - 300. + 4.) * zoom;
+    let gap = popup_left - rail;
+    assert!((gap - 24. * zoom).abs() < 0.01, "{gap} at {zoom}");
 }
 
 /// One left popup at a time: the Views list closes the btw history, and the history closes it.

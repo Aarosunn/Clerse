@@ -11,7 +11,7 @@ use crate::canvas::camera::Ease;
 use crate::canvas::paint::Camera;
 use crate::canvas::scene::WinId;
 
-/// Screen px the canvas's left edge keeps clear of a left popup it slides into view
+/// Canvas px the canvas's left edge keeps clear of a left popup it slides into view
 /// (`panSide`: `view.x + 24`).
 const PAN_SLACK: f32 = 24.;
 
@@ -45,6 +45,13 @@ impl Slide {
     }
 }
 
+/// How far (screen px) the view slides right so that the left popup of a chat whose left edge is
+/// at `chat` on the screen, drawn at `zoom`, clears the canvas's left edge `canvas`; not above 0:
+/// it stands clear. The popup zooms with the chat.
+fn room(chat: f32, zoom: f32, canvas: f32) -> f32 {
+    canvas - chat + (PAN_SLACK + LEFT_POPUP_W - LEFT_POPUP_OVERLAP) * zoom
+}
+
 pub(crate) fn cam_of(c: Camera) -> Cam {
     ((c.pan.x, c.pan.y), c.zoom)
 }
@@ -64,8 +71,7 @@ impl Workbench {
         let from = self.target_camera();
         let shown = self.last_canvas.map_or(from, |c| from.snapped(c));
         let chat = shown.pan.x + r.rect.x * shown.zoom;
-        let left = chat - LEFT_POPUP_W + LEFT_POPUP_OVERLAP;
-        let under = crate::canvas::fit::canvas_rect(0., 0.).x + PAN_SLACK - left;
+        let under = room(chat, shown.zoom, crate::canvas::fit::canvas_rect(0., 0.).x);
         if under <= 0. {
             return;
         }
@@ -99,6 +105,15 @@ mod tests {
 
     const HOME: Cam = ((10., 20.), 0.8);
     const SLID: Cam = ((110., 20.), 0.8);
+
+    #[test]
+    fn the_view_slides_by_what_the_zoomed_popup_lacks() {
+        // The page's recording P8-left-popup-open: chat at 591.1, 76% zoom, pan -392.5 to -205.1.
+        let z = 0.7565;
+        let slid = room(64. - 392.5 + 591.1 * z, z, 64.);
+        assert!((slid - (392.5 - 205.1)).abs() < 0.2, "{slid}");
+        assert!(room(64. + 330., 1., 64.) < 0., "clear of the edge");
+    }
 
     #[test]
     fn the_view_goes_back_only_from_where_the_slide_left_it() {
