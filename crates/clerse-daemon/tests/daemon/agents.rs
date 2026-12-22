@@ -246,3 +246,144 @@ async fn a_daemon_restart_ends_a_running_agents_chat_and_keeps_it() {
     assert_eq!(run.content.text, "Let me see.");
     assert!(run.content.error.is_some());
 }
+
+/// The recording `name` of `dev/fixtures/claude`, by lines.
+fn recorded(name: &str) -> Vec<String> {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../dev/fixtures/claude");
+    let text = std::fs::read_to_string(format!("{dir}/{name}.ndjson")).unwrap();
+    text.lines().map(str::to_owned).collect()
+}
+
+#[tokio::test]
+async fn a_recorded_agent_of_an_agent_has_its_own_chat() {
+    let env = Env::new("agent_nested").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "go").await;
+    let list = agents(&mut c, reply).await;
+    let [outer, inner] = &list[..] else {
+        panic!("{list:?}")
+    };
+    assert_eq!([outer.status, inner.status], [AgentStatus::Done; 2]);
+    let [_, run] = chat_of(&mut c, outer).await;
+    assert_eq!((inner.parent_node_id, inner.chat_id), (run.id, root));
+    // What it handed back is what it says, and no tool call.
+    let report = "156\n\nAnswered by the haiku subagent";
+    assert!(run.content.text.starts_with(report), "{run:?}");
+    let tools: Vec<_> = run.content.tools.iter().map(|t| t.kind).collect();
+    assert_eq!(tools, [ToolKind::Agent]);
+    assert_eq!(run.content.thinking.len(), 2);
+    let [task, run] = chat_of(&mut c, inner).await;
+    assert_eq!(task.content.text, "What is 12*13? Answer with the number.");
+    assert_eq!(
+        (run.content.text.as_str(), run.status),
+        ("156", NodeStatus::Done)
+    );
+    assert!(run.content.tools.is_empty());
+}
+
+/// A daemon that plays the turn of `agent_background`, and then `after` in the idle process.
+async fn in_background(after: &[String]) -> (Env, Client, i64) {
+    let lines = recorded("agent_background");
+    let over = lines.iter().position(|l| l.contains(r#""type":"result""#));
+    let dir = tempfile::tempdir().unwrap();
+    let (turn, idle) = (
+        dir.path().join("turn.ndjson"),
+        dir.path().join("idle.ndjson"),
+    );
+    std::fs::write(&turn, lines[..=over.unwrap()].join("\n")).unwrap();
+    std::fs::write(&idle, after.join("\n")).unwrap();
+    let extra = format!("FAKE_CLAUDE_IDLE_FIXTURE='{}'", idle.display());
+    let env = Env::build(dir, turn.to_str().unwrap(), &extra).await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "go").await;
+    (env, c, reply)
+}
+
+#[tokio::test]
+async fn an_agent_in_the_background_goes_on_after_its_turn_and_ends_with_its_answer() {
+    let lines = recorded("agent_background");
+    let over = lines.iter().position(|l| l.contains(r#""type":"result""#));
+    let (_env, mut c, reply) = in_background(&lines[over.unwrap() + 1..]).await;
+    let agent = agents(&mut c, reply).await.remove(0);
+    assert_eq!((agent.status, agent.ended_at), (AgentStatus::Running, None));
+    let [_, run] = chat_of(&mut c, &agent).await;
+    assert_eq!(run.status, NodeStatus::Streaming);
+
+    c.wait_event(|e| matches!(e, Event::AgentUpdated { agent } if agent.ended_at.is_some()))
+        .await;
+    let agent = agents(&mut c, reply).await.remove(0);
+    assert_eq!(agent.status, AgentStatus::Done);
+    let [_, run] = chat_of(&mut c, &agent).await;
+    assert_eq!(
+        (run.content.text.as_str(), run.status),
+        ("DONE", NodeStatus::Done)
+    );
+    let [tool] = &run.content.tools[..] else {
+        panic!("{run:?}")
+    };
+    let slept = Some("(Bash completed with no output)");
+    assert_eq!(
+        (tool.name.as_str(), tool.result.as_deref()),
+        ("Bash", slept)
+    );
+}
+
+#[tokio::test]
+async fn an_agent_in_the_background_keeps_its_process_and_is_stopped_with_it() {
+    let (env, mut c, reply) = in_background(&[]).await;
+    let agent = agents(&mut c, reply).await.remove(0);
+    assert_eq!(agent.status, AgentStatus::Running);
+    // It is not idle: no limit ends it.
+    setting(&mut c, "max_live_processes", json!(0)).await;
+    let refused = c.try_call("daemon.stop", json!({})).await;
+    assert_eq!(refused.unwrap_err().0, "busy");
+    let agent = agents(&mut c, reply).await.remove(0);
+    assert_eq!(agent.status, AgentStatus::Running);
+
+    let log = env.log();
+    let pid = log.lines().find_map(|l| l.strip_prefix("pid ")).unwrap();
+    let killed = std::process::Command::new("kill")
+        .args(["-9", pid])
+        .status();
+    assert!(killed.unwrap().success());
+    c.wait_event(|e| matches!(e, Event::AgentUpdated { agent } if agent.ended_at.is_some()))
+        .await;
+    let agent = agents(&mut c, reply).await.remove(0);
+    assert_eq!(agent.status, AgentStatus::Stopped);
+    let [_, run] = chat_of(&mut c, &agent).await;
+    assert_eq!(run.content.end, Some(EndReason::Cancelled));
+}
+
+/// The CLI's id of the agent in `agent_background`.
+fn background_agent() -> String {
+    let started = recorded("agent_background")
+        .into_iter()
+        .find(|l| l.contains(r#""subtype":"task_started""#));
+    let line: Value = serde_json::from_str(&started.unwrap()).unwrap();
+    line["task_id"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn an_agent_that_asks_after_its_turn_reaches_the_user_and_gets_the_answer() {
+    let ask = json!({"type": "control_request", "request_id": "late", "request": {
+        "subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": "toolu_late",
+        "agent_id": background_agent(), "input": {"command": "ls"}}});
+    let (env, mut c, reply) = in_background(&[ask.to_string()]).await;
+    let card = c.control_request().await;
+    let agent = agents(&mut c, reply).await.remove(0);
+    assert_eq!((card.agent_id, card.node_id), (Some(agent.id), reply));
+    let answer = json!({"request_id": card.request_id, "decision": "allow"});
+    c.call("permission.respond", answer).await;
+    // The process goes on, and the next message goes there, after the answer.
+    c.start(reply, "next").await.unwrap();
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id != reply))
+        .await;
+    let log = env.log();
+    assert_eq!(log.matches("argv ").count(), 1, "{log}");
+    let said = log.lines().filter(|l| l.contains(r#""request_id":"late""#));
+    let said: Vec<_> = said.collect();
+    assert_eq!(said.len(), 1, "{log}");
+    assert!(said[0].contains(r#""behavior":"allow""#));
+}

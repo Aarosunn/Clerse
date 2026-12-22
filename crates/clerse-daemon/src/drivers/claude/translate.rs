@@ -34,6 +34,11 @@ pub(crate) struct Out {
     pub interrupt: bool,
 }
 
+struct Task {
+    /// An agent started it: its end gives no turn.
+    by_agent: bool,
+}
+
 /// A background task that ended, and that the model was not told of.
 struct Owed {
     task: String,
@@ -63,13 +68,15 @@ pub(crate) struct Translator {
     tools_checked: bool,
     /// Ask after each completed turn what fills the context window.
     ask_context: bool,
-    /// The asks of this turn that wait for an answer.
+    /// The asks that wait for an answer: this turn's, and those of agents in the background.
     asks: HashMap<AskId, OpenAsk>,
     /// How many times we asked, and the open one's id.
     asked_context: u64,
+    /// The calls agents made: when a task one of these started ends, the CLI stays asleep.
+    agent_calls: HashSet<String>,
     context_request: Option<String>,
     /// What goes on in the background, by the CLI's ids.
-    background: HashSet<String>,
+    background: HashMap<String, Task>,
     owed: Vec<Owed>,
     /// A turn the CLI started by itself runs.
     own: bool,
@@ -84,6 +91,8 @@ pub(crate) struct OpenAsk {
     pub request_id: String,
     /// The tool's input: an allow has to repeat it.
     pub input: Value,
+    /// The agent whose tool it is.
+    agent: Option<String>,
 }
 
 impl Translator {
@@ -104,6 +113,8 @@ impl Translator {
             asked_context: self.asked_context,
             background: std::mem::take(&mut self.background),
             owed: std::mem::take(&mut self.owed),
+            agent_calls: std::mem::take(&mut self.agent_calls),
+            asks: std::mem::take(&mut self.asks),
             ..Default::default()
         };
         self.owed.iter_mut().for_each(|o| o.in_turn = false);
@@ -138,16 +149,12 @@ impl Translator {
     /// `ev` if it is about a turn of ours or about none; what belongs to a turn of the CLI's own ends
     /// here.
     fn whose(&mut self, ev: CliEvent, out: &mut Out) -> Option<CliEvent> {
-        if let Some(mut kept) = self.unsure.take() {
+        let of_a_turn = starts_a_turn(&ev) || ev == CliEvent::Requesting;
+        if of_a_turn && let Some(mut kept) = self.unsure.take() {
             match &ev {
                 CliEvent::Result {
                     origin: Some(_), ..
-                } => {
-                    self.own_turn_over(&ev, out);
-                    kept.retain(|e| !starts_a_turn(e) && *e != CliEvent::Requesting);
-                    kept.into_iter().for_each(|e| self.push(e, out));
-                    return None;
-                }
+                } => {} // the CLI's: what was kept is dropped
                 // Ours ends, or waits for an answer: it cannot be kept back any longer.
                 CliEvent::Result { .. }
                 | CliEvent::CanUseTool(_)
@@ -182,11 +189,6 @@ impl Translator {
         }
         match ev {
             CliEvent::Result { .. } => self.own_turn_over(&ev, out),
-            // An agent that works on after its reply: there is no turn left in which the user could
-            // be asked.
-            CliEvent::CanUseTool(ask) if ask.agent_id.is_some() => {
-                out.lines.push(lines::deny_line(&ask.request_id, TOO_LATE));
-            }
             _ if self.own => {}
             _ => (self.own, out.interrupt) = (true, true),
         }
@@ -318,6 +320,7 @@ impl Translator {
                 let open = OpenAsk {
                     request_id: a.request_id,
                     input: a.input.clone(),
+                    agent: a.agent_id.clone(),
                 };
                 self.asks.insert(id, open);
                 out.events.push_back(DriverEvent::Ask(Ask {
@@ -353,7 +356,10 @@ impl Translator {
                 }
             }
             CliEvent::RateLimit(windows) => out.events.push_back(DriverEvent::Limits(windows)),
-            CliEvent::SubagentToolUse(l) => agent(AgentLine::ToolUse(l), out),
+            CliEvent::SubagentToolUse(l) => {
+                self.agent_calls.insert(l.tool_use_id.clone());
+                agent(AgentLine::ToolUse(l), out);
+            }
             CliEvent::SubagentToolResult(l) => agent(AgentLine::ToolResult(l), out),
             CliEvent::SubagentSaid { call, said } => agent(AgentLine::Said { call, said }, out),
             CliEvent::TaskStarted(l) => agent(AgentLine::Started(l), out),
@@ -369,12 +375,13 @@ impl Translator {
                 title,
                 shell,
             } => {
-                self.background.insert(task.clone());
+                let by_agent = call.as_ref().is_some_and(|c| self.agent_calls.contains(c));
+                self.background.insert(task.clone(), Task { by_agent });
                 let shell = call.filter(|_| shell).map(|call| (call, title));
                 background(BackgroundLine::Started { task, shell }, out);
             }
             CliEvent::BackgroundOutput { task, path } => {
-                if self.background.contains(&task) {
+                if self.background.contains_key(&task) {
                     background(BackgroundLine::Output { task, path }, out);
                 }
             }
@@ -385,11 +392,11 @@ impl Translator {
                 exit_code,
                 output,
             } => {
-                if !self.background.remove(&task) {
+                let Some(was) = self.background.remove(&task) else {
                     return; // it ran in the foreground
-                }
+                };
                 // Recorded: a stopped one gives no turn.
-                if status != ShellStatus::Stopped {
+                if status != ShellStatus::Stopped && !was.by_agent {
                     self.owed.push(Owed {
                         task: task.clone(),
                         run,
@@ -425,7 +432,10 @@ impl Translator {
                 origin: _,
             } => {
                 self.in_turn = false;
-                self.asks.clear();
+                let works_on = |o: &OpenAsk| {
+                    (o.agent.as_ref()).is_some_and(|a| self.background.contains_key(a))
+                };
+                self.asks.retain(|_, o| works_on(o));
                 let end = if aborted {
                     End::Interrupted
                 } else if !is_error {
@@ -499,12 +509,8 @@ fn background(line: BackgroundLine, out: &mut Out) {
     out.events.push_back(DriverEvent::Background(line));
 }
 
-/// What an agent reads that asks for something when its reply is over.
-const TOO_LATE: &str = "The user can't be asked any more: the reply that started you is over. Go on \
-                        without it.";
-
-/// Something only a turn prints: outside of one, the CLI woke up by itself. A late context answer, usage windows and the CLI's
-/// bookkeeping of tasks are not.
+/// Something only a turn prints: outside of one, the CLI woke up by itself. A late context answer,
+/// usage windows, the CLI's bookkeeping of tasks and what an agent asks are not.
 fn starts_a_turn(ev: &CliEvent) -> bool {
     match ev {
         CliEvent::Init { .. }
@@ -518,9 +524,9 @@ fn starts_a_turn(ev: &CliEvent) -> bool {
         | CliEvent::AssistantText(_)
         | CliEvent::ToolUse { .. }
         | CliEvent::ToolResult { .. }
-        | CliEvent::CanUseTool(_)
         | CliEvent::OtherControl { .. }
         | CliEvent::Result { .. } => true,
+        CliEvent::CanUseTool(ask) => ask.agent_id.is_none(),
         CliEvent::CommandsChanged(_)
         | CliEvent::ControlResponse { .. }
         | CliEvent::RateLimit(_)

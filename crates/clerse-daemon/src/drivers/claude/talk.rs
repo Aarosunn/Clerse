@@ -428,16 +428,37 @@ mod tests {
         assert_eq!(own_turns(&c.told()), 2);
     }
 
+    /// The user is asked whenever an agent asks, and the answer still finds its request in the next
+    /// turn, or after it.
     #[test]
-    fn an_agent_that_asks_after_its_turn_is_told_no() {
-        let mut c = Chat::new(&["a"]);
-        c.says(
-            json!({"type": "control_request", "request_id": "q", "request": {
-            "subtype": "can_use_tool", "tool_name": "Bash", "agent_id": "a",
-            "input": {"command": "ls"}}}),
-        );
-        assert_eq!(c.wrote(), ["deny"]);
-        assert!(c.told().is_empty() && !c.talk.translator.own_turn());
+    fn what_a_background_agent_asks_is_asked_at_any_time() {
+        let asks = |c: &mut Chat| {
+            c.told();
+            c.says(
+                json!({"type": "control_request", "request_id": "q", "request": {
+                "subtype": "can_use_tool", "tool_name": "Bash", "agent_id": "a",
+                "input": {"command": "ls"}}}),
+            );
+            match &c.told()[..] {
+                [DriverEvent::Ask(ask)] => ask.id,
+                other => panic!("{other:?}"),
+            }
+        };
+        let mut c = Chat::new(&["a", "b"]);
+        let idle = asks(&mut c);
+        assert!(c.wrote().is_empty() && !c.talk.translator.own_turn());
+        c.ends("b");
+        c.says(init());
+        let in_own_turn = asks(&mut c);
+        c.says(own_result("b"));
+        c.send("two");
+        c.says(init());
+        let in_turn = asks(&mut c);
+        c.says(result(None));
+        for ask in [idle, in_own_turn, in_turn] {
+            let open = c.talk.close_ask(ask).expect("still open");
+            assert_eq!(open.request_id, "q");
+        }
     }
 
     #[test]

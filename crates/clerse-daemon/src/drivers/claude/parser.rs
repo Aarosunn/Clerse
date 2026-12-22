@@ -177,6 +177,9 @@ pub(crate) fn is_resume_miss(text: &str) -> bool {
     text.contains("No conversation found") || text.contains("No message found with message.uuid")
 }
 
+/// The tool with which an agent sends its report to whoever started it (CLI 2.1.355).
+const HAND_BACK: &str = "SubagentHandback";
+
 /// Why a `result` line ended the turn. Shape verified for a 404 (`api_error.ndjson`); an overload
 /// that arrives some other way is `CliError` and its text is still shown.
 pub(crate) fn classify(is_error: bool, api_status: Option<u16>) -> EndReason {
@@ -279,6 +282,15 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
                                 out.extend([Said::Thinking(t), Said::BlockEnd].map(say));
                             }
                         }
+                        // Its report, which the CLI has it send with a tool (recorded:
+                        // `agent_nested`): there is no other text.
+                        Some("tool_use") if block["name"] == HAND_BACK => {
+                            if let Some(t) = said(s(&block["input"]["message"])) {
+                                out.extend(
+                                    [Said::TextStart, Said::Text(t), Said::BlockEnd].map(say),
+                                );
+                            }
+                        }
                         Some("tool_use") => {
                             let name = s(&block["name"]).unwrap_or_default();
                             out.push(CliEvent::SubagentToolUse(Box::new(SubagentToolUseLine {
@@ -358,6 +370,7 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
                     description: s(&v["description"]),
                     subagent_type: s(&v["subagent_type"]),
                     task_type: s(&v["task_type"]),
+                    background: v["is_backgrounded"] == true,
                 }));
             }
             if v["is_backgrounded"] == true
@@ -1087,6 +1100,7 @@ mod tests {
                 description: Some("Read files".into()),
                 subagent_type: Some("general-purpose".into()),
                 task_type: Some("local_agent".into()),
+                background: false,
             })]
         );
 

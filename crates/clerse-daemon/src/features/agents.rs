@@ -27,7 +27,8 @@ use std::path::Path;
 const MAX_RECENT_TOOLS: usize = 3;
 const MAX_TOOL_LABEL_CHARS: usize = 120;
 
-/// The agents one turn started.
+/// The agents a turn started, and those in the background that earlier turns of its session did.
+/// It goes with the session: while that is parked, the pool has it.
 pub(crate) struct TurnAgents {
     project_id: ProjectId,
     /// The reply being written.
@@ -36,8 +37,8 @@ pub(crate) struct TurnAgents {
     by_call: HashMap<String, Entry>,
     /// The CLI's id for an agent -> its tool call.
     by_native: HashMap<String, String>,
-    /// The turn is over and its agents are settled: later lines change nothing.
-    settled: bool,
+    /// The calls whose agents are over with their turn: later lines about them change nothing.
+    over: HashSet<String>,
 }
 
 struct Entry {
@@ -46,6 +47,8 @@ struct Entry {
     seen_tools: HashSet<String>,
     pending_task_tools: HashMap<String, ToolCall>,
     model_resolved: bool,
+    /// It works on after its call was answered and after its turn.
+    background: bool,
     /// What it was told to do, word for word.
     prompt: Option<String>,
     /// What its failed call says.
@@ -57,8 +60,7 @@ struct Entry {
 }
 
 impl Entry {
-    /// It does something: if it was over, it is not. A background agent's call is answered as soon
-    /// as it has started.
+    /// It does something: if it was over, it is not.
     fn revive(&mut self) -> bool {
         let over = self.agent.status != AgentStatus::Running;
         if over {
@@ -313,7 +315,7 @@ impl TurnAgents {
             node_id,
             by_call: HashMap::new(),
             by_native: HashMap::new(),
-            settled: false,
+            over: HashSet::new(),
         }
     }
 
@@ -348,7 +350,7 @@ impl TurnAgents {
     }
 
     fn ensure_entry(&mut self, tool_use_id: &str, now_ms: i64) -> bool {
-        if self.by_call.contains_key(tool_use_id) {
+        if self.by_call.contains_key(tool_use_id) || self.over.contains(tool_use_id) {
             return false;
         }
         self.by_call.insert(
@@ -376,6 +378,7 @@ impl TurnAgents {
                 seen_tools: HashSet::new(),
                 pending_task_tools: HashMap::new(),
                 model_resolved: false,
+                background: false,
                 prompt: None,
                 error: None,
                 filed_under: self.node_id,
@@ -451,9 +454,6 @@ impl TurnAgents {
         project_root: &Path,
         asked: Option<ToolPermission>,
     ) {
-        if self.settled {
-            return;
-        }
         let now = now_ms();
         let changed = self.on_line(&line, project_root, now);
         self.publish(app, changed);
@@ -462,7 +462,9 @@ impl TurnAgents {
             AgentLine::ToolResult(l) => {
                 let why = l.is_error.then(|| l.content.clone());
                 let call = l.tool_use_id.clone();
-                if let Some(chat) = self.chat(&l.parent_tool_use_id) {
+                if let Some(chat) = self.chat(&l.parent_tool_use_id)
+                    && (chat.reply.content.tools.iter()).any(|t| t.id == l.tool_use_id)
+                {
                     let end = ToolEnd {
                         id: l.tool_use_id,
                         output: l.content,
@@ -599,6 +601,7 @@ impl TurnAgents {
         let mut changed = self.ensure_entry(key, now_ms);
         changed |= self.link_native(key, line.task_id.as_deref());
         let e = self.by_call.get_mut(key)?;
+        e.background |= line.background;
         if e.agent.description.is_empty()
             && let Some(d) = line.description.as_deref().filter(|s| !s.trim().is_empty())
         {
@@ -774,7 +777,7 @@ impl TurnAgents {
         let e = self.by_call.get_mut(tool_use_id)?;
         let next = if is_error {
             AgentStatus::Failed
-        } else if e.agent.status == AgentStatus::Running {
+        } else if e.agent.status == AgentStatus::Running && !e.background {
             AgentStatus::Done
         } else {
             return None;
@@ -816,11 +819,11 @@ impl TurnAgents {
         &self,
         tool_use_id: Option<&str>,
         native_id: Option<&str>,
-    ) -> Option<AgentId> {
+    ) -> Option<(AgentId, bool)> {
         let by_tool =
             tool_use_id.and_then(|t| (self.by_call.values()).find(|e| e.seen_tools.contains(t)));
         let e = by_tool.or_else(|| self.by_call.get(self.by_native.get(native_id?)?))?;
-        (e.agent.id != 0).then_some(e.agent.id)
+        (e.agent.id != 0).then(|| (e.agent.id, self.works_on(e)))
     }
 
     /// `true`: the tool call `tool_use_id` is an agent's, not the reply's own.
@@ -848,7 +851,7 @@ impl TurnAgents {
 
     /// Stores and announces an agent a line changed, and brings its own chat in line.
     pub(crate) fn publish(&mut self, app: &App, changed: Option<Agent>) {
-        let Some(agent) = changed.filter(|_| !self.settled) else {
+        let Some(agent) = changed else {
             return;
         };
         let Some(e) = self.by_call.get_mut(&agent.tool_call_id) else {
@@ -863,14 +866,53 @@ impl TurnAgents {
         }
     }
 
-    /// The turn ended: an agent it left running is over with it.
+    /// The session goes on with the reply `node_id`.
+    pub(crate) fn go_on(&mut self, node_id: NodeId) {
+        self.node_id = node_id;
+    }
+
+    /// The turn ended, and its session goes on: an agent it left running is over with it, but for
+    /// those in the background and what they started.
+    pub(crate) fn turn_over(&mut self, app: &App, status: AgentStatus) {
+        let stay = (self.by_call.iter())
+            .filter(|(_, e)| self.works_on(e))
+            .map(|(call, _)| call.clone())
+            .collect();
+        self.end(app, status, &stay);
+    }
+
+    /// The session is over, and with it every agent.
     pub(crate) fn settle(&mut self, app: &App, status: AgentStatus) {
-        self.settled = true;
-        settle(app, self.node_id, status);
+        self.end(app, status, &HashSet::new());
+    }
+
+    fn works_on(&self, e: &Entry) -> bool {
+        let started_it = |o: &&Entry| {
+            (o.chat.as_ref()).is_some_and(|chat| chat.reply.id == e.agent.parent_node_id)
+        };
+        e.agent.status == AgentStatus::Running
+            && (e.background
+                || (self.by_call.values().find(started_it)).is_some_and(|o| self.works_on(o)))
+    }
+
+    fn end(&mut self, app: &App, status: AgentStatus, stay: &HashSet<String>) {
+        let calls = self.by_call.keys().filter(|call| !stay.contains(*call));
+        for call in calls.cloned().collect::<Vec<_>>() {
+            let ended = (self.by_call.get_mut(&call))
+                .filter(|e| e.agent.status == AgentStatus::Running)
+                .map(|e| {
+                    finish_entry(e, status, now_ms());
+                    e.agent.clone()
+                });
+            self.publish(app, ended);
+            self.by_call.remove(&call);
+            self.over.insert(call);
+        }
     }
 }
 
-/// Ends the agents of `node_id`'s turn that still run, and says so.
+/// Ends the agents of `node_id`'s turn that still run, and says so: its task died, and what it knew
+/// of them.
 pub(crate) fn settle(app: &App, node_id: NodeId, status: AgentStatus) {
     match app.store.end_agents(Some(node_id), status, now_ms()) {
         Ok(ended) => {
@@ -954,6 +996,7 @@ mod tests {
                     description: Some("Read files and report first lines".into()),
                     subagent_type: Some("general-purpose".into()),
                     task_type: Some("local_agent".into()),
+                    background: false,
                 },
                 1010,
             )
@@ -1054,8 +1097,8 @@ mod tests {
         // An ask names its agent by the tool call or by the CLI's id, once it is stored.
         assert_eq!(c.asking(Some("t2"), None), None, "not stored yet");
         c.by_call.get_mut("toolu_1").unwrap().agent.id = 7;
-        assert_eq!(c.asking(Some("t2"), None), Some(7));
-        assert_eq!(c.asking(Some("new"), Some("a9c")), Some(7));
+        assert_eq!(c.asking(Some("t2"), None), Some((7, false)));
+        assert_eq!(c.asking(Some("new"), Some("a9c")), Some((7, false)));
         assert_eq!(c.asking(Some("toolu_1"), None), None, "the reply's own");
         assert!(c.made("t2") && !c.made("toolu_1"));
     }
@@ -1072,6 +1115,7 @@ mod tests {
                     description: Some("sleep 8".into()),
                     subagent_type: None,
                     task_type: Some("local_bash".into()),
+                    background: false,
                 },
                 1000,
             )
@@ -1156,7 +1200,7 @@ mod tests {
         assert_eq!(got(next.agents(chat).unwrap()), want);
     }
 
-    /// A background agent's call is answered at once; what it does then is no longer over. And a
+    /// Codex and older CLIs do not say that an agent goes on after its call was answered. And a
     /// call that turns out to be an agent's moves the one it started there.
     #[test]
     fn an_agent_that_goes_on_after_its_end_runs_again_until_the_next() {
@@ -1201,6 +1245,7 @@ mod tests {
             description: Some("deeper".into()),
             subagent_type: None,
             task_type: Some("local_agent".into()),
+            background: false,
         });
         c.on_event(&app, b, root, None);
         assert_eq!(list(&app, reply).unwrap()[1].parent_node_id, reply);
@@ -1225,10 +1270,67 @@ mod tests {
         assert_eq!(now.status, NodeStatus::Error);
         assert_eq!(now.content.error.as_deref(), Some("it broke"));
         assert_eq!(now.content.text, "still here");
+        let a_id = c.by_call["a"].agent.id;
         c.settle(&app, AgentStatus::Stopped);
         let own = nodes(&app, b.id).unwrap().remove(1);
         assert_eq!(own.content.end, Some(EndReason::Cancelled), "it still ran");
-        assert_eq!(run(&c).content.error.as_deref(), Some("it broke"));
+        let own = nodes(&app, a_id).unwrap().remove(1);
+        assert_eq!(own.content.error.as_deref(), Some("it broke"));
+    }
+
+    /// The next turn of the session has its own agents, and that one's lines still find it.
+    #[test]
+    fn an_agent_in_the_background_works_on_through_the_next_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::for_test(Store::open(&dir.path().join("clerse.db")).unwrap());
+        let p = app.store.add_project("/tmp/background", "demo").unwrap().id;
+        let reply = || {
+            let (role, status) = (Role::Assistant, NodeStatus::Done);
+            let node = (app.store).insert_node(p, None, role, status, Default::default());
+            node.unwrap().id
+        };
+        let (one, two) = (reply(), reply());
+        let root = Path::new("/tmp/background");
+        let says = |call: &str, text: &str| AgentLine::Said {
+            call: call.into(),
+            said: Said::Text(text.into()),
+        };
+        let mut c = TurnAgents::new(p, one);
+        let start = |c: &mut TurnAgents, call: &str, background| {
+            let agent = c.on_spawn(call, &json!({ "description": call }), 1000);
+            c.publish(&app, agent);
+            let line = AgentLine::Started(TaskStartedLine {
+                task_id: Some(format!("t-{call}")),
+                tool_use_id: Some(call.into()),
+                description: None,
+                subagent_type: None,
+                task_type: Some("local_agent".into()),
+                background,
+            });
+            c.on_event(&app, line, root, None);
+        };
+        start(&mut c, "back", true);
+        start(&mut c, "front", false);
+        c.on_result(&app, "back", None); // it was launched
+        c.turn_over(&app, AgentStatus::Done);
+        c.on_event(&app, says("front", "too late"), root, None);
+        c.go_on(two);
+        start(&mut c, "next", false);
+        c.on_event(&app, says("back", "still here"), root, None);
+        c.turn_over(&app, AgentStatus::Done);
+
+        let got = |reply| -> Vec<_> {
+            let agents = list(&app, reply).unwrap().into_iter();
+            let text = |id| nodes(&app, id).unwrap()[1].content.text.clone();
+            (agents.map(|a| (a.tool_call_id.clone(), a.status, text(a.id)))).collect()
+        };
+        let (done, runs) = (AgentStatus::Done, AgentStatus::Running);
+        let back = |status| ("back".to_owned(), status, "still here".to_owned());
+        let front = ("front".to_owned(), done, String::new());
+        assert_eq!(got(one), [back(runs), front.clone()]);
+        assert_eq!(got(two), [("next".to_owned(), done, String::new())]);
+        c.settle(&app, AgentStatus::Stopped);
+        assert_eq!(got(one), [back(AgentStatus::Stopped), front]);
     }
 
     /// `/clear` on a chat makes the branch this turn runs in a chat of its own.

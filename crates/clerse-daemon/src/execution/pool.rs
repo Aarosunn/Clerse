@@ -16,12 +16,14 @@
 //! the last of it ends, and only its own end, "Stop" on a shell or the daemon's end stops that.
 
 use crate::App;
+use crate::control::permissions::{self, Asks};
 use crate::drivers::event::DriverEvent;
 use crate::drivers::{self, AnySession, Purpose, Setup};
 use crate::execution::turn::add_own_turn;
+use crate::features::agents::TurnAgents;
 use crate::features::shells::{Busy, Running};
 use crate::features::{commands, usage};
-use clerse_protocol::{NodeId, ProjectId};
+use clerse_protocol::{AgentStatus, NodeId, ProjectId};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -33,11 +35,13 @@ const DEFAULT_MAX_LIVE: usize = 3;
 /// `global/live_idle_secs`: an idle process is killed after this (1-86400, default 10 minutes).
 const DEFAULT_IDLE_SECS: u64 = 600;
 
-/// A session and what it runs in the background. In this order: the process dies before its shells
-/// are said to be over.
-pub(crate) struct Working {
+/// A session and all that goes on in its process beside a turn. In this order: the process dies
+/// before anything of it is said to be over.
+pub(crate) struct Live {
     pub session: AnySession,
     pub running: Running,
+    pub agents: TurnAgents,
+    pub asks: Asks,
 }
 
 /// A parked session, as its [`watch`] task knows it.
@@ -52,7 +56,7 @@ struct Idle {
     /// No turn goes on in it: it ends once nothing runs in it any more.
     retired: bool,
     /// Asks the task for the session. Dropped unasked, the session is dropped too.
-    give_back: oneshot::Sender<oneshot::Sender<Working>>,
+    give_back: oneshot::Sender<oneshot::Sender<Live>>,
 }
 
 /// Idle sessions, least recently used first.
@@ -95,7 +99,7 @@ impl Pool {
     }
 
     /// [`Self::take`], first waiting for a turn that is just finishing with that session.
-    pub(crate) async fn take_wait(&self, tip: NodeId, wanted: &Setup) -> Option<Working> {
+    pub(crate) async fn take_wait(&self, tip: NodeId, wanted: &Setup) -> Option<Live> {
         loop {
             let changed = self.changed.notified();
             tokio::pin!(changed);
@@ -117,7 +121,7 @@ impl Pool {
     }
 
     /// The idle session that last produced `tip`, if it can run a turn as `wanted` and still lives.
-    async fn take(&self, tip: NodeId, wanted: &Setup) -> Option<Working> {
+    async fn take(&self, tip: NodeId, wanted: &Setup) -> Option<Live> {
         let entry = {
             let mut idle = self.idle();
             let i = (idle.iter())
@@ -220,7 +224,7 @@ pub(crate) struct Parked {
 
 /// Keep a finished turn's session for the next turn from its node; ends the least recently used
 /// beyond the cap. Returns its id here.
-pub(crate) fn park(app: &Arc<App>, whose: Parked, working: Working) -> u64 {
+pub(crate) fn park(app: &Arc<App>, whose: Parked, live: Live) -> u64 {
     // Read before the pool is locked: its lock and the store's are never nested.
     let (cap, limit) = (max_live(app), idle_for(app));
     let id = app.live.next_id.fetch_add(1, Ordering::Relaxed);
@@ -231,47 +235,62 @@ pub(crate) fn park(app: &Arc<App>, whose: Parked, working: Working) -> u64 {
             id,
             tip: whose.tip,
             setup: whose.setup.clone(),
-            pid: working.session.pid(),
-            busy: working.running.busy().clone(),
+            pid: live.session.pid(),
+            busy: live.running.busy().clone(),
             retired: false,
             give_back,
         });
         // Under the lock: a session that ends at once has to find its entry, to remove it.
-        app.spawn(watch(app.clone(), id, whose, working, asked, limit));
+        app.spawn(watch(app.clone(), id, whose, live, asked, limit));
         over(&mut idle, cap)
     };
     drop(evicted);
     id
 }
 
-/// Owns a parked session until it is asked for, evicted, idle for `limit`, or over.
+/// Owns a parked session until it is asked for, evicted, idle for `limit`, or over. What its agents
+/// do meanwhile goes into their own chats; they are over with it. What its agents
+/// do meanwhile goes into their own chats; they are over with it.
 async fn watch(
     app: Arc<App>,
     id: u64,
     whose: Parked,
-    mut working: Working,
-    mut asked: oneshot::Receiver<oneshot::Sender<Working>>,
+    mut live: Live,
+    mut asked: oneshot::Receiver<oneshot::Sender<Live>>,
     limit: Duration,
 ) {
     let timer = tokio::time::sleep(limit);
     tokio::pin!(timer);
-    let busy = working.running.busy().clone();
+    let busy = live.running.busy().clone();
     loop {
-        let Working { session, running } = &mut working;
+        let Live {
+            session,
+            running,
+            agents,
+            asks,
+        } = &mut live;
         tokio::select! {
             biased;
             back = &mut asked => {
                 // Err: evicted, so the session ends here.
-                if let Ok(back) = back
-                    && let Err(working) = back.send(working)
-                {
+                let Ok(back) = back else { break };
+                if let Err(live) = back.send(live) {
                     // The turn that asked was stopped meanwhile: it stays for the next one.
-                    park(&app, whose, working);
+                    park(&app, whose, live);
                 }
                 return;
             }
             _ = &mut timer, if !busy.is() => break,
             Some(task) = running.stop_asked() => session.stop_task(&task),
+            // Before the CLI, as in a turn.
+            Some(decided) = asks.decided() => {
+                if let Some(update) = decided.update {
+                    agents.answer_tool(&app, &update);
+                }
+                if let Some(verdict) = decided.verdict {
+                    session.answer(verdict);
+                }
+            }
             said = session.next() => match said {
                 Ok(DriverEvent::SelfTurn) => {
                     self_turn(session);
@@ -290,6 +309,27 @@ async fn watch(
                         app.live.trim(max_live(&app));
                     }
                 }
+                Ok(DriverEvent::Agent(line)) => {
+                    agents.on_event(&app, line, &whose.setup.cwd, None);
+                }
+                // Only an agent asks now. The request is of the last reply's window.
+                Ok(DriverEvent::Ask(ask)) => {
+                    if let Some(tool) = &ask.tool_id {
+                        agents.ask_tool(&app, tool);
+                    }
+                    let agent = agents.asking(ask.tool_id.as_deref(), ask.agent.as_deref());
+                    let mode = match whose.setup.purpose {
+                        Purpose::Chat { mode } => mode,
+                        Purpose::Aside | Purpose::Describe => Default::default(),
+                    };
+                    let driver = whose.setup.cli.driver;
+                    let ask = permissions::Ask {
+                        outlives: true,
+                        ..permissions::Ask::new(ask, driver, mode, agent)
+                    };
+                    asks.ask(whose.project_id, whose.tip, ask);
+                }
+                Ok(DriverEvent::AskGone(ask)) => permissions::withdraw(&app, ask),
                 Ok(DriverEvent::Limits(windows)) => {
                     usage::record(&app, whose.setup.cli.account, windows);
                 }
@@ -301,7 +341,8 @@ async fn watch(
             }
         }
     }
-    drop(working);
+    drop(live.session);
+    live.agents.settle(&app, AgentStatus::Stopped);
     app.live.remove(id);
 }
 
@@ -350,6 +391,15 @@ mod tests {
         (dir, App::for_test(store))
     }
 
+    fn live(app: &Arc<App>, session: script::ScriptSession) -> Live {
+        Live {
+            session: AnySession::Script(session),
+            running: Running::new(app, 1),
+            agents: TurnAgents::new(1, 1),
+            asks: Asks::new(app),
+        }
+    }
+
     /// A session of process `pid`, parked under `tip`.
     fn parked(app: &Arc<App>, tip: NodeId, pid: u32) -> Script {
         let (session, script) = script::session(pid);
@@ -359,11 +409,7 @@ mod tests {
             chat_root: 1,
             setup: setup(PermissionMode::Auto),
         };
-        let working = Working {
-            session: AnySession::Script(session),
-            running: Running::new(app, 1),
-        };
-        park(app, whose, working);
+        park(app, whose, live(app, session));
         script
     }
 
@@ -391,10 +437,10 @@ mod tests {
         assert!(app.live.take(7, &bypass).await.is_none());
         assert_eq!(tips(&app), [7], "asking for something else leaves it there");
 
-        let working = app.live.take(7, &auto).await.expect("it is there");
+        let live = app.live.take(7, &auto).await.expect("it is there");
         assert!(tips(&app).is_empty() && script.open());
         assert!(app.live.take(7, &auto).await.is_none(), "only once");
-        drop(working);
+        drop(live);
         assert!(!script.open());
     }
 
@@ -548,8 +594,11 @@ mod tests {
             chat_root: 1,
             setup: setup(PermissionMode::Auto),
         };
-        let session = AnySession::Script(session);
-        park(&app, whose, Working { session, running });
+        let live = Live {
+            running,
+            ..live(&app, session)
+        };
+        park(&app, whose, live);
         script.says.send(over("a")).unwrap();
         tokio::time::sleep(Duration::from_secs(1)).await;
         assert!(script.open());

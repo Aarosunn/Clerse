@@ -1,7 +1,7 @@
 //! Starting a turn (`turn.send`, `turn.resend`, `turn.restore`): check the request, claim the
 //! window's slot, plan what the CLI is told, store the nodes, and launch the [`Turn`].
 
-use crate::control::permissions;
+use crate::control::permissions::Asks;
 use crate::data::store::{cancel_pending, end_thinking, now_ms};
 use crate::drivers::process::AbortOnDrop;
 use crate::drivers::{self, Origin, Prompt, Purpose, Setup};
@@ -11,6 +11,7 @@ use crate::execution::turn::{Reuse, Turn, has_begun};
 use crate::features::agents::{self, TurnAgents};
 use crate::features::attachments::{base64_len, check_attachments};
 use crate::features::plan::PlanNote;
+use crate::features::shells::Running;
 use crate::features::{accounts, clear, mode};
 use crate::{App, STOP_WAIT, TurnSlot};
 use clerse_protocol::{
@@ -21,7 +22,6 @@ use clerse_protocol::{
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tokio::sync::mpsc;
 
 const MAX_PROMPT_CHARS: usize = 1_000_000;
 /// The note the first turn on a btw branch gets when the btw had tool calls denied (one-time, like
@@ -888,7 +888,6 @@ fn launch(app: &Arc<App>, place: Place, plan: Plan, stored: Stored, slot: TurnSl
         user, assistant, ..
     } = stored;
     let project = place.project.id;
-    let (perm_tx, perm_rx) = mpsc::unbounded_channel();
     let turn = Turn {
         cost_base: plan.cost_base,
         plan_note: stored.plan_note,
@@ -898,8 +897,8 @@ fn launch(app: &Arc<App>, place: Place, plan: Plan, stored: Stored, slot: TurnSl
         own_cost: 0.0,
         settling: None,
         resume_at: None,
-        perm_tx,
-        perm_rx,
+        asks: Asks::new(app),
+        running: Running::new(app, project),
         ctx_deadline: None,
         retry: plan.retry,
         resume_miss: false,
@@ -926,11 +925,11 @@ fn launch(app: &Arc<App>, place: Place, plan: Plan, stored: Stored, slot: TurnSl
 }
 
 /// Waits for the turn task. If it panicked, the node must not stay `streaming` forever
-/// (`Turn`'s drop already freed its slot and killed the process group while unwinding).
+/// (`Turn`'s drop already freed its slot, killed the process group, and ended what earlier turns had
+/// left in it, while unwinding).
 async fn supervise(app: Arc<App>, project_id: ProjectId, node_id: NodeId, mut run: AbortOnDrop) {
     let Err(e) = (&mut run.0).await else { return };
     eprintln!("clerse-daemon: turn task for node {node_id} died: {e}");
-    permissions::cancel_node(&app, node_id, "turn ended");
     agents::settle(&app, node_id, AgentStatus::Failed);
     let Ok(Some(mut n)) = app.store.get_node(node_id) else {
         return;

@@ -10,10 +10,10 @@ use crate::data::store::{ShellEnd, now_ms};
 use crate::drivers::event::BackgroundLine;
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::start::{root_of, start_shell_turn};
-use crate::features::mode;
+use crate::features::{agents, mode};
 use clerse_protocol::{
-    ErrorCode, Event, NodeId, NodeStatus, ProjectId, Role, RpcError, Shell, ShellId, ShellOutput,
-    ShellStatus, ToolCall, TurnOptions, TurnStarted,
+    AgentStatus, ErrorCode, Event, NodeId, NodeStatus, ProjectId, Role, RpcError, Shell, ShellId,
+    ShellOutput, ShellStatus, ToolCall, TurnOptions, TurnStarted,
 };
 use std::collections::HashMap;
 use std::fs::File;
@@ -231,6 +231,10 @@ impl Drop for Running {
     fn drop(&mut self) {
         for t in self.tasks.values_mut().filter(|t| !t.over) {
             t.end(&self.app, ShellStatus::Stopped, None, false);
+            // The turn's task died, and with it what it knew of the agents (`TurnAgents`).
+            if std::thread::panicking() {
+                agents::settle(&self.app, t.parent, AgentStatus::Stopped);
+            }
         }
     }
 }
@@ -566,6 +570,25 @@ mod tests {
         let refused = tell(&app, shells[0].id).unwrap_err();
         assert_eq!(refused.code, ErrorCode::BadRequest, "nothing to tell");
         assert_eq!(stop(&app, shells[0].id), Ok(()), "nothing happens");
+    }
+
+    /// Only its task knew of the agents earlier turns had left in the session.
+    #[test]
+    fn a_turn_that_panics_ends_the_agents_in_its_process() {
+        let (_dir, app, _root, reply) = chat();
+        let mut known = agents::TurnAgents::new(1, reply);
+        let agent = known.on_spawn("toolu_a", &serde_json::json!({"description": "x"}), 1);
+        known.publish(&app, agent);
+        let mut running = Running::new(&app, 1);
+        let (task, shell) = ("a1".to_owned(), None);
+        running.on_line(BackgroundLine::Started { task, shell }, reply, &[], true);
+        let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _in_the_turn = running;
+            panic!("on purpose");
+        }));
+        assert!(died.is_err());
+        let agents = agents::list(&app, reply).unwrap();
+        assert_eq!(agents[0].status, AgentStatus::Stopped);
     }
 
     /// A daemon that was killed could say nothing.
