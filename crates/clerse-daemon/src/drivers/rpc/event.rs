@@ -37,6 +37,26 @@ pub enum Event {
     StillRunning {
         ids: Vec<String>,
     },
+    /// The command of this call goes on after its turn. Comes after the call's [`Event::ToolEnd`].
+    LeftRunning {
+        id: String,
+        command: String,
+        /// The end of what it wrote so far.
+        output: String,
+    },
+    /// More that a command left running wrote.
+    LeftOutput {
+        id: String,
+        text: String,
+    },
+    /// A command left running is over.
+    LeftEnded {
+        id: String,
+        outcome: ToolOutcome,
+        exit_code: Option<i64>,
+        /// All it wrote, if the agent says that at the end.
+        output: String,
+    },
     Ask(Ask),
     /// The ask needs no answer any more. Also follows our own answer.
     AskGone(AskNumber),

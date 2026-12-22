@@ -222,7 +222,11 @@ fn main() {
                                 .as_deref()
                                 .is_some_and(|n| n.starts_with("canvas-shell-"))
                             {
-                                let model = fixtures::shells::model();
+                                let rights = sides.as_deref() == Some("canvas-shell-rights");
+                                let model = match rights {
+                                    true => fixtures::shells::old_rights(),
+                                    false => fixtures::shells::model(),
+                                };
                                 let mut wb = Workbench::with_model(model, window, cx);
                                 wb.show_shells(sides.as_deref() == Some("canvas-shell-ask"), cx);
                                 return wb;
