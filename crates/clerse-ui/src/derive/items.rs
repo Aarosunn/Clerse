@@ -87,6 +87,14 @@ pub(crate) fn other_ask(req: &PermissionRequest) -> String {
     plain_text(&format!("{}\n{input}", req.tool_name))
 }
 
+/// An option of a question with what picking it means, if that is said.
+pub(crate) fn option_text((label, means): &(String, String)) -> String {
+    match means.trim() {
+        "" => plain_line(label),
+        means => plain_line(&format!("{label}: {means}")),
+    }
+}
+
 /// "1 file", "3 files".
 pub(crate) fn file_count(n: usize) -> String {
     format!("{n} {}", if n == 1 { "file" } else { "files" })
@@ -110,7 +118,11 @@ pub(super) fn card(
         Driver::Unknown => model.agent_of(req.node_id),
         known => agent_name(known),
     };
-    let details = ask_details(req);
+    let mut details = ask_details(req);
+    if (req.driver, req.kind) == (Driver::Claude, ToolKind::Command) {
+        let words = str_of(&req.input, "description");
+        details.extend((!words.is_empty()).then(|| plain_line(&format!("{who} says: {words}"))));
+    }
     if is_question(req) {
         // The model answers one question at a time; only the front request has a cursor.
         let qs = questions(req);
@@ -134,10 +146,10 @@ pub(super) fn card(
             .options
             .iter()
             .enumerate()
-            .map(|(i, (label, _))| {
+            .map(|(i, option)| {
                 opt(
                     &(i + 1).to_string(),
-                    &plain_line(label),
+                    &option_text(option),
                     front && i == model.option_cursor,
                 )
             })
@@ -686,6 +698,20 @@ mod tests {
                 false
             )
         );
+        let said = serde_json::json!({ "command": "ls", "description": "List \u{202e}all" });
+        let request = ask(Driver::Claude, ToolKind::Command, said);
+        assert_eq!(
+            card(&Model::new("/p"), &request, true, false, 0).details,
+            ["a\u{fffd}b", "Claude says: List \u{fffd}all"]
+        );
+        let options = serde_json::json!([
+            { "label": "A", "description": "keeps\u{202e} it" }, { "label": "B" }]);
+        let question = serde_json::json!({ "questions": [
+            { "question": "Which?", "header": "H", "options": options }] });
+        let request = ask(Driver::Claude, ToolKind::Question, question);
+        let options = card(&Model::new("/p"), &request, true, false, 0).options;
+        let labels: Vec<_> = options.iter().map(|o| o.label.as_str()).collect();
+        assert_eq!(labels, ["A: keeps\u{fffd} it", "B", "decline"]);
         let host = serde_json::json!({ "url": "https://a.example" });
         assert_eq!(
             shown(Driver::Codex, ToolKind::Web, host),

@@ -412,6 +412,35 @@ fn e_shows_what_an_edit_changes() {
     assert_eq!(open.details, ["does not say what it changes"]);
 }
 
+/// The code box lays a request out by the parts it knows; the others are said under it.
+#[test]
+fn a_request_of_claudes_says_all_of_its_input() {
+    let mut l = asks();
+    let mut open = |tool: &str, input: Value| {
+        l.pending = vec![req("a", 2, 4, tool, input)];
+        let o = open_row(&waiting_of(&l, &opened(&l))).1;
+        let text = |line: &Vec<Tok>| line.iter().map(|t| t.text.as_str()).collect::<String>();
+        let code: Vec<_> = o.code.lines.iter().map(text).collect();
+        (code.join("\n"), o.details, o.reason)
+    };
+    let fetch = json!({"url": "https://a.example/x", "prompt": "Read it"});
+    let (code, details, _) = open("WebFetch", fetch);
+    assert_eq!(code, "Fetch https://a.example/x");
+    assert_eq!(details, ["prompt = \"Read it\""]);
+    let search = json!({"query": "q", "allowed_domains": ["a.example"]});
+    let (_, details, _) = open("WebSearch", search);
+    assert_eq!(details, ["allowed_domains = [\"a.example\"]"]);
+    let run = json!({"command": "ls", "description": "List", "dangerouslyDisableSandbox": true});
+    let (_, details, reason) = open("Bash", run);
+    assert_eq!(details, ["runs outside the sandbox"]);
+    assert_eq!(reason.as_deref(), Some("List"));
+    // In a shape we do not know: as it came.
+    for tool in ["Bash", "WebFetch"] {
+        let (code, ..) = open(tool, json!({"command": ["ls"], "url": 5}));
+        assert!(code.contains("\"ls\"") && code.contains("5"), "{code}");
+    }
+}
+
 #[test]
 fn the_keys_sheet_is_modal() {
     let l = asks();
