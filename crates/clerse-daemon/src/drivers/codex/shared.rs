@@ -113,6 +113,12 @@ impl Connections {
     /// `error` in words, for the chat. With a version we have not tested it says so: that is then
     /// the likely reason.
     pub fn explain(&self, bin: &Path, error: &Error) -> String {
+        if let Error::Closed(exit) = error
+            && exit.asked
+        {
+            // While a chat holds the process, nothing else ends it.
+            return "stopped, because Codex did not react to Stop in another chat".into();
+        }
         let text = error.text("Codex");
         match self.version(bin).and_then(|v| v.doubt()) {
             Some(doubt) => format!("{text}. {doubt}"),

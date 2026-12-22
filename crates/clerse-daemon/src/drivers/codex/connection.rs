@@ -11,7 +11,9 @@
 //!
 //! A turn that nobody follows is stopped here: its chat closed, or the turn of its parent is over.
 //! Then Codex may unload the thread. A thread that opens with other rights than asked for, or marks
-//! a folder as trusted in the user's Codex config, is given up before anything is sent to it.
+//! a folder as trusted in the user's Codex config, is given up before anything is sent to it. A Codex
+//! that does not serve `config/read` cannot be asked for the latter: its threads open without that
+//! check, and the log says so once per process.
 //!
 //! Codex stops a turn, not its commands. The reader keeps the commands of each running turn, and
 //! ends them when it sees that the turn was interrupted: nobody has to read events for that. The
@@ -30,7 +32,7 @@ use crate::drivers::rpc::message::REFUSED;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Once};
 use tokio::runtime::Handle;
 use tokio::sync::{oneshot, watch};
 use tokio::time::timeout;
@@ -244,6 +246,8 @@ struct Shared {
     link: Link,
     state: Mutex<State>,
     windows: watch::Sender<Vec<LimitWindow>>,
+    /// Done when the log says that Codex does not tell which folders it trusts.
+    unchecked: Once,
     /// A chat can be dropped where there is none.
     runtime: Handle,
 }
@@ -354,7 +358,11 @@ impl Connection {
         let params = json!({ "cwd": path_text(&options.cwd) });
         let config = match self.request("config/read", params).await {
             Ok(mut reply) => take(&mut reply, "config"),
-            Err(e) if e.not_served() => return Ok(None),
+            Err(e) if e.not_served() => {
+                let what = "cannot check that a new chat leaves its folder untrusted";
+                self.shared.unchecked.call_once(|| warn(what, &e));
+                return Ok(None);
+            }
             Err(e) => return Err(e),
         };
         let folders = config["projects"].as_object().into_iter().flatten();
@@ -531,6 +539,7 @@ impl Shared {
             link,
             state: Mutex::default(),
             windows: watch::Sender::new(Vec::new()),
+            unchecked: Once::new(),
             runtime: Handle::current(),
         }
     }
@@ -996,8 +1005,8 @@ pub(super) mod tests {
                 .unwrap()
         }
 
-        /// Opens a new thread, and returns what was sent for it, but for the looks at the config. `settings`: what Codex reports
-        /// after a change (`null`: nothing).
+        /// Opens a new thread, and returns what was sent for it, but for the looks at the config.
+        /// `settings`: what Codex reports after a change (`null`: nothing).
         async fn opens_as(
             &mut self,
             thread: &str,
@@ -1703,5 +1712,31 @@ pub(super) mod tests {
         }
         let end = timeout(SOON, reader).await.expect("it is dropped").unwrap();
         assert_eq!(end, ThreadEnd::TooSlow);
+    }
+
+    #[tokio::test]
+    async fn a_codex_that_cannot_say_which_folders_it_trusts_is_logged() {
+        let mut codex = play(Limits::default(), 8);
+        codex.opens("t").await;
+        assert!(!codex.connection.shared.unchecked.is_completed());
+        while codex.sent().await["method"] != "thread/unsubscribe" {}
+
+        let connection = codex.connection.clone();
+        let opening = tokio::spawn(async move {
+            let options = ThreadOptions {
+                cwd: "/p".into(),
+                model: None,
+                effort: None,
+                access: Access::Auto,
+                config: Default::default(),
+            };
+            let new = Open::New { ephemeral: false };
+            connection.open_thread(&new, &options).await.map(drop)
+        });
+        let unknown = json!({ "error": { "code": -32601, "message": "?" } });
+        codex.serves("config/read", unknown).await;
+        assert_eq!(codex.sent().await["method"], "thread/start", "it goes on");
+        assert!(codex.connection.shared.unchecked.is_completed());
+        opening.abort();
     }
 }

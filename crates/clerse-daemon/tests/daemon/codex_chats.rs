@@ -34,6 +34,15 @@ fn script(parts: &[RangeInclusive<usize>]) -> Vec<Value> {
         .collect()
 }
 
+/// A fork of the first turn of `approvals-edit` and a turn in it, opened with these rights.
+fn fork(sandbox: &str, approval: &str) -> Vec<Value> {
+    let mut fork = recorded("fork", 3..=33);
+    let rights = &mut fork[1]["msg"]["result"];
+    rights["sandbox"] = json!({ "type": sandbox });
+    rights["approvalPolicy"] = json!(approval);
+    fork
+}
+
 /// A daemon with a Codex account whose CLI plays a script.
 struct Chat {
     env: Env,
@@ -44,14 +53,14 @@ struct Chat {
     root: i64,
 }
 
-/// A `codex` in the folder of `env` that plays `script`.
-fn codex_bin(env: &Env, script: &[Value]) -> PathBuf {
+/// A `codex` in the folder of `env` that plays `script`; `extra`: more of the fake's variables.
+fn codex_bin(env: &Env, script: &[Value], extra: &str) -> PathBuf {
     let dir = env.dir.path();
     let lines: String = script.iter().map(|e| format!("{e}\n")).collect();
     std::fs::write(dir.join("codex.jsonl"), lines).unwrap();
     let bin = dir.join("codex.sh");
     let text = format!(
-        "#!/bin/sh\nFAKE_CODEX_LOG='{0}/codex.log' FAKE_CODEX_FIXTURE='{0}/codex.jsonl' exec '{1}' \"$@\"\n",
+        "#!/bin/sh\nFAKE_CODEX_LOG='{0}/codex.log' FAKE_CODEX_FIXTURE='{0}/codex.jsonl' {extra} exec '{1}' \"$@\"\n",
         dir.display(),
         env!("CARGO_BIN_EXE_clerse-fake-codex"),
     );
@@ -61,8 +70,12 @@ fn codex_bin(env: &Env, script: &[Value]) -> PathBuf {
 }
 
 async fn chat(script: &[Value]) -> Chat {
+    chat_with(script, "").await
+}
+
+async fn chat_with(script: &[Value], extra: &str) -> Chat {
     let env = Env::new("allow").await;
-    let bin = codex_bin(&env, script);
+    let bin = codex_bin(&env, script, extra);
     let mut c = env.client().await;
     let account = json!({ "driver": "codex", "name": "Codex", "bin": bin });
     let account = c.call("account.add", account).await["id"].as_i64().unwrap();
@@ -92,9 +105,53 @@ impl Chat {
 
     /// Sends the first message on the Codex account; returns the reply's id.
     async fn start(&mut self) -> i64 {
-        let send = json!({ "node_id": self.root, "prompt": "hi", "account_id": self.account });
+        self.start_in(self.root).await
+    }
+
+    /// The same in one more chat.
+    async fn start_another(&mut self) -> i64 {
+        let root = self.c.new_chat(self.project).await;
+        self.start_in(root).await
+    }
+
+    async fn start_in(&mut self, root: i64) -> i64 {
+        let send = json!({ "node_id": root, "prompt": "hi", "account_id": self.account });
         let started = self.c.call("turn.send", send).await;
         started["assistant_node"]["id"].as_i64().unwrap()
+    }
+
+    /// Waits until the reply `id` calls a tool.
+    async fn works(&mut self, id: i64) {
+        let works = |e: &Event| matches!(e, Event::ToolUse { node_id, .. } if *node_id == id);
+        self.c.wait_event(works).await;
+    }
+
+    /// Waits until both replies ended, in any order.
+    async fn both_finished(&mut self, ids: [i64; 2]) {
+        for _ in ids {
+            let ended = |e: &Event| match e {
+                Event::Result { node_id, .. } => ids.contains(node_id),
+                Event::Error { node_id, .. } => node_id.is_some_and(|id| ids.contains(&id)),
+                _ => false,
+            };
+            self.c.wait_event(ended).await;
+        }
+    }
+
+    async fn deny(&mut self, request_id: String) {
+        let answer = json!({ "request_id": request_id, "decision": "deny" });
+        self.c.call("permission.respond", answer).await;
+    }
+
+    async fn restart(&mut self) {
+        self.env.restart().await;
+        self.c = self.env.client().await;
+        let project = json!({ "project_id": self.project });
+        self.c.call("events.subscribe", project).await;
+    }
+
+    fn processes(&self) -> usize {
+        self.log().matches("argv app-server").count()
     }
 
     async fn node(&mut self, id: i64) -> Node {
@@ -213,11 +270,7 @@ async fn a_mode_change_opens_a_new_thread_in_the_same_process() {
         .replace("000000000002", "0000000000a2");
     let mut all: Vec<Value> = serde_json::from_str(&other).unwrap();
     all.extend(script(&[3..=4, SAYS_PINEAPPLE]));
-    let mut fork = recorded("fork", 3..=33);
-    let rights = &mut fork[1]["msg"]["result"];
-    rights["sandbox"] = json!({ "type": "dangerFullAccess" });
-    rights["approvalPolicy"] = json!("never");
-    all.extend(fork);
+    all.extend(fork("dangerFullAccess", "never"));
     let mut chat = chat(&all).await;
     let folder = chat.env.dir.path().join("other");
     std::fs::create_dir(&folder).unwrap();
@@ -237,7 +290,7 @@ async fn a_mode_change_opens_a_new_thread_in_the_same_process() {
     assert!(second.content.text.starts_with("PINEAPPLE"));
     assert_ne!(second.claude_session_id, first.claude_session_id);
 
-    assert_eq!(chat.log().matches("argv app-server").count(), 1);
+    assert_eq!(chat.processes(), 1);
     assert_eq!(chat.sent("thread/start").len(), 2);
     let forks = chat.sent("thread/fork");
     assert_eq!(forks.len(), 1);
@@ -334,7 +387,7 @@ async fn keys_in_the_daemons_environment_do_not_reach_a_codex_chat() {
 #[tokio::test]
 async fn a_codex_on_this_computer_gets_one_account_by_itself() {
     let mut env = Env::new("allow").await;
-    let bin = codex_bin(&env, &script(&[START, SAYS_PINEAPPLE]));
+    let bin = codex_bin(&env, &script(&[START, SAYS_PINEAPPLE]), "");
     env.codex_bin = Some(bin);
     for _ in 0..2 {
         env.restart().await;
@@ -379,4 +432,155 @@ async fn an_image_is_there_while_its_turn_runs() {
     let ended = chat.c.finished(reply).await;
     assert!(matches!(ended, Event::Result { .. }), "{ended:?}");
     assert!(!path.exists());
+}
+
+/// Two chats in one process: the first runs a command until it is stopped, the second waits for the
+/// user. Returns the replies, and the second one's request.
+async fn two_running(extra: &str) -> (Chat, i64, i64, String) {
+    let mut all = recorded("interrupt-steer", 0..=22);
+    all.extend(script(&[3..=4, ASKS_AND_IS_DENIED]));
+    let mut chat = chat_with(&all, extra).await;
+    let first = chat.start().await;
+    chat.works(first).await;
+    let second = chat.start_another().await;
+    let asked = chat.c.control_request().await;
+    assert_eq!(chat.processes(), 1);
+    (chat, first, second, asked.request_id)
+}
+
+#[tokio::test]
+async fn stop_ends_one_chat_only() {
+    let (mut chat, first, second, asked) = two_running("").await;
+    chat.c
+        .call("turn.cancel", json!({ "node_id": first }))
+        .await;
+    chat.c.finished(first).await;
+    let stopped = chat.node(first).await.content;
+    assert_eq!(stopped.end, Some(EndReason::Cancelled));
+    assert_eq!(chat.node(second).await.status, NodeStatus::Streaming);
+    chat.deny(asked).await;
+    chat.c.finished(second).await;
+    assert_eq!(chat.node(second).await.content.text, "Refused.");
+    assert_eq!(chat.sent("turn/interrupt").len(), 1);
+    assert_eq!(chat.processes(), 1);
+}
+
+#[tokio::test]
+async fn an_unanswered_stop_ends_the_process_and_says_so_in_the_other_chat() {
+    let (mut chat, first, second, _) = two_running("FAKE_CODEX_SILENT=turn/interrupt").await;
+    chat.c
+        .call("turn.cancel", json!({ "node_id": first }))
+        .await;
+    chat.both_finished([first, second]).await;
+    let stopped = chat.node(first).await.content;
+    assert_eq!(stopped.end, Some(EndReason::Cancelled));
+    let other = chat.node(second).await.content;
+    assert_eq!(other.end, Some(EndReason::Crashed));
+    let why = "stopped, because Codex did not react to Stop in another chat";
+    assert_eq!(other.error.as_deref(), Some(why));
+    let permission = other.tools[0].permission.as_ref().unwrap();
+    assert_eq!(permission.outcome, PermissionOutcome::Cancelled);
+}
+
+#[tokio::test]
+async fn a_dead_process_ends_every_chat_of_it() {
+    // The recording has a yes to this ask: the fake exits when it hears a no.
+    let mut all = script(&[START, 39..=60]);
+    all.extend(recorded("interrupt-steer", 3..=12));
+    let mut chat = chat(&all).await;
+    let first = chat.start().await;
+    let asked = chat.c.control_request().await;
+    let second = chat.start_another().await;
+    chat.works(second).await;
+    chat.deny(asked.request_id).await;
+    chat.both_finished([first, second]).await;
+    for id in [first, second] {
+        let content = chat.node(id).await.content;
+        assert_eq!(content.end, Some(EndReason::Crashed));
+        let why = content.error.unwrap();
+        assert!(why.contains("Codex ended (exit status: 3)"), "{why}");
+        assert!(why.contains("another answer"), "what it said last: {why}");
+    }
+}
+
+#[tokio::test]
+async fn after_a_restart_the_chat_goes_on_by_a_fork() {
+    let mut all = script(&[START, SAYS_PINEAPPLE]);
+    all.extend(fork("workspaceWrite", "on-request"));
+    let mut chat = chat(&all).await;
+    let first = chat.start().await;
+    chat.c.finished(first).await;
+    chat.restart().await;
+    let second = chat.c.turn(first, "again").await;
+    let node = chat.node(second).await;
+    assert_eq!(node.status, NodeStatus::Done, "{:?}", node.content.error);
+    assert!(!node.content.resume_fallback);
+    let forks = chat.sent("thread/fork");
+    assert_eq!((forks.len(), chat.sent("thread/start").len()), (1, 1));
+    let first = chat.node(first).await;
+    assert_eq!(json!(first.claude_session_id), forks[0]["threadId"]);
+    assert_eq!(
+        forks[0]["lastTurnId"],
+        "00000000-0000-0000-0000-000000000002"
+    );
+    assert_eq!(forks[0]["sandbox"], "workspace-write");
+    let turns = chat.sent("turn/start");
+    assert_eq!(
+        turns[1]["input"],
+        json!([{ "type": "text", "text": "again" }])
+    );
+    assert!(chat.sent("thread/resume").is_empty());
+}
+
+#[tokio::test]
+async fn a_retry_forks_at_the_turn_before() {
+    let mut all = script(&[START, SAYS_PINEAPPLE, LISTS_FILES]);
+    all.extend(fork("workspaceWrite", "on-request"));
+    let mut chat = chat(&all).await;
+    let first = chat.start().await;
+    chat.c.finished(first).await;
+    let second = chat.c.turn(first, "list them").await;
+    let message = chat.node(second).await.parent_id;
+    let retry = chat
+        .c
+        .call("turn.resend", json!({ "node_id": message }))
+        .await;
+    let retry = retry["assistant_node"]["id"].as_i64().unwrap();
+    chat.c.finished(retry).await;
+    let node = chat.node(retry).await;
+    assert_eq!(node.status, NodeStatus::Done, "{:?}", node.content.error);
+    let forks = chat.sent("thread/fork");
+    assert_eq!(forks.len(), 1);
+    // Not the second turn, which this one replaces.
+    assert_eq!(
+        forks[0]["lastTurnId"],
+        "00000000-0000-0000-0000-000000000002"
+    );
+    let turns = chat.sent("turn/start");
+    assert_eq!(turns[2]["input"][0]["text"], "list them");
+    assert_ne!(turns[2]["threadId"], turns[1]["threadId"]);
+}
+
+#[tokio::test]
+async fn a_lost_thread_is_replayed_once() {
+    let mut all = script(&[START, SAYS_PINEAPPLE]);
+    let gone = json!({ "code": -32600, "message": "no rollout found for thread id x" });
+    all.push(json!({ "dir": "send", "msg": { "id": 90, "method": "thread/fork" } }));
+    all.push(json!({ "dir": "recv", "msg": { "id": 90, "error": gone } }));
+    let mut chat = chat(&all).await;
+    let first = chat.start().await;
+    chat.c.finished(first).await;
+    chat.restart().await;
+    let second = chat.c.turn(first, "again").await;
+    let node = chat.node(second).await;
+    assert_eq!(node.status, NodeStatus::Done, "{:?}", node.content.error);
+    assert!(node.content.resume_fallback);
+    assert_eq!(chat.sent("thread/fork").len(), 1);
+    assert_eq!(chat.sent("thread/start").len(), 2);
+    let turns = chat.sent("turn/start");
+    assert_eq!(turns.len(), 2);
+    let text = turns[1]["input"][0]["text"].as_str().unwrap();
+    for part in ["hi", "PINEAPPLE", "again"] {
+        assert!(text.contains(part), "{text}");
+    }
 }
