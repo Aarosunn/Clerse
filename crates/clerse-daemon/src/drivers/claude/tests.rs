@@ -737,6 +737,7 @@ fn in_short(evs: &[DriverEvent]) -> String {
                 DriverEvent::SelfTurn => "self-turn",
                 DriverEvent::ToolOutput { .. } => "output",
                 DriverEvent::AskGone(_) => "ask gone",
+                DriverEvent::YesNotSaid { .. } => "yes not said",
                 DriverEvent::Warning(_) => "warning",
                 DriverEvent::Plan(_) => "plan",
                 DriverEvent::Commands(_) | DriverEvent::Limits(_) | DriverEvent::ResumeAt(_) => {
@@ -1053,6 +1054,7 @@ fn an_ask_says_what_may_be_answered() {
             decision_reason: None,
             requires_user_interaction,
             agent_id: Some("a9c".into()),
+            unknown: vec![("later".into(), "x".into())],
         });
         match told(&mut t, vec![ask]).events.pop_front() {
             Some(DriverEvent::Ask(a)) => {
@@ -1060,6 +1062,7 @@ fn an_ask_says_what_may_be_answered() {
                     (a.tool_id.as_deref(), a.agent.as_deref()),
                     (Some("t"), Some("a9c"))
                 );
+                assert_eq!(a.details, ["Clerse does not know this part: later = \"x\""]);
                 a.allow
             }
             other => panic!("{other:?}"),

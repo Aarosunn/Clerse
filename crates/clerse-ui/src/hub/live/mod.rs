@@ -43,10 +43,10 @@ use clerse_protocol::{
 };
 use serde_json::{Value, json};
 
-use crate::canvas::scene::{AskFile, Dot};
+use crate::canvas::scene::{CodeLang, DiffKind, DiffLine, Dot};
 use crate::derive::{
-    agent_name, ask_files, file_count, other_ask, plain_line, plain_text, str_of, target, threads,
-    title_of,
+    agent_name, ask_details, ask_files, file_count, input_beside, option_text, other_ask,
+    plain_line, plain_text, str_of, target, threads, title_of,
 };
 use crate::hub::model::*;
 use crate::state::questions;
@@ -454,7 +454,8 @@ pub enum Action {
     /// The folder picker for a new workspace (the view's `ctrl-o`); the Hub stays open, as it
     /// does for `ctrl-o` pressed there.
     PickFolder,
-    /// Stop the old daemon with what it runs, and start this version's.
+    /// The button beside the reason there is no daemon: stop the old one with what it runs, or try
+    /// to start ours again.
     RestartDaemon,
     /// Waiting's `c`: put this text on the clipboard (the request as asked, not as laid out).
     Copy(String),

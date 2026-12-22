@@ -32,7 +32,7 @@ use smallvec::SmallVec;
 use stacksafe::{StackSafe, stacksafe};
 use std::{
     any::{Any, TypeId},
-    cell::RefCell,
+    cell::{Cell, RefCell},
     cmp::Ordering,
     fmt::Debug,
     marker::PhantomData,
@@ -1654,7 +1654,9 @@ impl Interactivity {
                     }
                     if let Some(active_tooltip) = element_state.active_tooltip.as_ref() {
                         if self.tooltip_builder.is_some() {
-                            self.tooltip_id = set_tooltip_on_window(active_tooltip, window);
+                            let source = element_state.tooltip_source.get_or_insert_default();
+                            self.tooltip_id =
+                                set_tooltip_on_window(active_tooltip, source, bounds, window);
                         } else {
                             // If there is no longer a tooltip builder, remove the active tooltip.
                             element_state.active_tooltip.take();
@@ -2291,10 +2293,14 @@ impl Interactivity {
                 // Use bounds instead of testing hitbox since this is called during prepaint.
                 let check_is_hovered_during_prepaint = Rc::new({
                     let pending_mouse_down = pending_mouse_down.clone();
-                    let source_bounds = hitbox.bounds;
+                    let source = element_state
+                        .tooltip_source
+                        .get_or_insert_default()
+                        .clone();
+                    source.set(hitbox.bounds);
                     move |window: &Window| {
                         pending_mouse_down.borrow().is_none()
-                            && source_bounds.contains(&window.mouse_position())
+                            && source.get().contains(&window.mouse_position())
                     }
                 });
                 let check_is_hovered = Rc::new({
@@ -2570,6 +2576,8 @@ pub struct InteractiveElementState {
     pub(crate) pending_mouse_down: Option<Rc<RefCell<Option<MouseDownEvent>>>>,
     pub(crate) scroll_offset: Option<Rc<RefCell<Point<Pixels>>>>,
     pub(crate) active_tooltip: Option<Rc<RefCell<Option<ActiveTooltip>>>>,
+    /// Where the element with the tooltip is in the frame drawn last.
+    pub(crate) tooltip_source: Option<Rc<Cell<Bounds<Pixels>>>>,
 }
 
 /// Whether or not the element or a group that contains it is clicked by the mouse.
@@ -2624,7 +2632,8 @@ fn clear_active_tooltip_if_not_hoverable(
 ) {
     let should_clear = match active_tooltip.borrow().as_ref() {
         None => false,
-        Some(ActiveTooltip::WaitingForShow { .. }) => false,
+        // Clerse: a press or a scroll is no wish for a tip, also when it has not come yet.
+        Some(ActiveTooltip::WaitingForShow { .. }) => true,
         Some(ActiveTooltip::Visible { is_hoverable, .. }) => !is_hoverable,
         Some(ActiveTooltip::WaitingForHide { .. }) => false,
     };
@@ -2634,10 +2643,22 @@ fn clear_active_tooltip_if_not_hoverable(
     }
 }
 
+/// Clerse: the element is at `bounds` now, and `source` keeps that. A tooltip that shows goes when
+/// its element moved; it stands where the pointer was, so it would point at nothing.
 pub(crate) fn set_tooltip_on_window(
     active_tooltip: &Rc<RefCell<Option<ActiveTooltip>>>,
+    source: &Cell<Bounds<Pixels>>,
+    bounds: Bounds<Pixels>,
     window: &mut Window,
 ) -> Option<TooltipId> {
+    let moved = source.replace(bounds).origin != bounds.origin;
+    let shows = !matches!(
+        *active_tooltip.borrow(),
+        None | Some(ActiveTooltip::WaitingForShow { .. })
+    );
+    if moved && shows {
+        active_tooltip.borrow_mut().take();
+    }
     let tooltip = match active_tooltip.borrow().as_ref() {
         None => return None,
         Some(ActiveTooltip::WaitingForShow { .. }) => return None,
@@ -2759,6 +2780,11 @@ fn handle_tooltip_mouse_move(
                 async move |cx| {
                     cx.background_executor().timer(TOOLTIP_SHOW_DELAY).await;
                     cx.update(|window, cx| {
+                        // Clerse: the element may have moved or gone while the tooltip waited.
+                        if !check_is_hovered_during_prepaint(window) {
+                            active_tooltip.borrow_mut().take();
+                            return;
+                        }
                         let new_tooltip =
                             build_tooltip(window, cx).map(|(content, tooltip_is_hoverable)| {
                                 let active_tooltip = active_tooltip.clone();

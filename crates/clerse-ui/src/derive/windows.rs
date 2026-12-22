@@ -402,7 +402,13 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         d.request_of_item
             .insert((id, items.len()), req.request_id.clone());
         let front = model.front_request() == Some(req.request_id.as_str());
-        items.push(Item::Permission(card(model, req, front, ctx.now_ms)));
+        items.push(Item::Permission(card(
+            model,
+            req,
+            front,
+            ctx.ui.asks_open.contains(&req.request_id),
+            ctx.now_ms,
+        )));
     }
 
     if let Some(h) = head.filter(|_| is_branch) {
@@ -650,18 +656,24 @@ fn about(
     nodes: &[&Node],
     empty: bool,
 ) -> Option<About> {
+    let said: Vec<&str> = (nodes.iter())
+        .filter(|n| n.role == Role::User)
+        .map(|n| n.content.text.as_str())
+        .collect();
     if let Some(root) = chat_root.filter(|_| !empty) {
+        let stored = root.content.description.clone().unwrap_or_default();
+        let by_agent = root.content.described_by == Some(Author::Agent);
+        // `/clear` cut this branch loose: its line stays what it was until someone writes one.
+        let unwritten = kind == pane::WindowKind::Detached
+            && by_agent
+            && is_first_message(&stored, &root.content.text);
         Some(About {
-            text: root.content.description.clone().unwrap_or_default(),
+            text: (unwritten.then(|| working_on(&said)).flatten()).unwrap_or(stored),
             agent: model.agent_of(root.id).into(),
-            by_agent: root.content.described_by == Some(Author::Agent),
+            by_agent,
             rewriting: model.rewriting(root.id),
         })
     } else if kind == pane::WindowKind::Branch {
-        let said: Vec<&str> = (nodes.iter())
-            .filter(|n| n.role == Role::User)
-            .map(|n| n.content.text.as_str())
-            .collect();
         working_on(&said).map(|text| About {
             text,
             agent: nodes.first().map_or("", |n| model.agent_of(n.id)).into(),

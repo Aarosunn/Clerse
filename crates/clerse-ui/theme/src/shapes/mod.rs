@@ -327,6 +327,7 @@ pub fn paint_square(
 mod bumps;
 mod cost;
 mod frame;
+pub(crate) mod kept;
 mod lines;
 mod section;
 mod tab;

@@ -180,6 +180,11 @@ impl PlatformTextSystem for CosmicTextSystem {
         self.0.write().rasterize_glyph(params, raster_bounds)
     }
 
+    /// cosmic-text shapes in em and multiplies by the font size at the end.
+    fn scales_with_font_size(&self) -> bool {
+        true
+    }
+
     fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
         self.0.write().layout_line(text, font_size, runs)
     }

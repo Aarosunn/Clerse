@@ -24,13 +24,16 @@ pub(super) enum Kind {
     Other,
 }
 
+/// A command or an address in a shape we do not know is `Other`: that shows the input as it is.
 pub(super) fn kind(r: &PermissionRequest) -> Kind {
+    let said = |key| r.input.get(key).is_some_and(Value::is_string);
+    let lines = || str_of(&r.input, "command").contains('\n');
     match r.kind {
-        ToolKind::Command if str_of(&r.input, "command").contains('\n') => Kind::Script,
-        ToolKind::Command => Kind::Cmd,
+        ToolKind::Command if said("command") && lines() => Kind::Script,
+        ToolKind::Command if said("command") => Kind::Cmd,
         ToolKind::Edit => Kind::Path,
-        ToolKind::Web if r.input.get("url").is_some() => Kind::Url,
-        ToolKind::Web => Kind::Search,
+        ToolKind::Web if said("url") => Kind::Url,
+        ToolKind::Web if said("query") => Kind::Search,
         ToolKind::Question => Kind::Question,
         _ => Kind::Other,
     }
@@ -64,9 +67,10 @@ fn command(r: &PermissionRequest) -> String {
     plain_text(&str_of(&r.input, "command"))
 }
 
+/// The path as asked: `c` copies it.
 fn path_of(r: &PermissionRequest) -> String {
     if let [one] = &r.files[..] {
-        return plain_line(&one.path);
+        return one.path.clone();
     }
     let p = str_of(&r.input, "file_path");
     if p.is_empty() {
@@ -80,9 +84,9 @@ fn pretty(v: &Value) -> String {
     serde_json::to_string_pretty(v).unwrap_or_default()
 }
 
-/// Every path an edit whose input names no file would change.
+/// Every path an edit whose input names no file would change, as asked.
 fn paths(r: &PermissionRequest, home: Option<&str>) -> Vec<String> {
-    let path = |f: &FilePatch| crate::state::tildify(&plain_line(&f.path), home);
+    let path = |f: &FilePatch| crate::state::tildify(&f.path, home);
     r.files.iter().map(path).collect()
 }
 
@@ -213,34 +217,7 @@ pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) ->
                 .collect(),
             true,
         ),
-        Kind::Path if !r.files.is_empty() => {
-            let line = |f: &AskFile| {
-                let p = crate::state::tildify(&f.path, home);
-                let cut = p.rfind('/').map_or(0, |i| i + 1);
-                let mut end = f.change.map_or(String::new(), |c| format!(" {c}"));
-                if f.added + f.removed > 0 {
-                    end += &format!(" +{} \u{2212}{}", f.added, f.removed);
-                }
-                vec![
-                    tok(&p[..cut], Tone::Dim),
-                    tok(&p[cut..], Tone::Lit),
-                    tok(end, Tone::Dim),
-                ]
-            };
-            (ask_files(&r.files).iter().map(line).collect(), false)
-        }
-        Kind::Path => {
-            let p = crate::state::tildify(&path_of(r), home);
-            let cut = p.rfind('/').map_or(0, |i| i + 1);
-            (
-                vec![vec![
-                    tok(format!("{} ", what(r)), Tone::Dim),
-                    tok(&p[..cut], Tone::Dim),
-                    tok(&p[cut..], Tone::Lit),
-                ]],
-                false,
-            )
-        }
+        Kind::Path => (edit_lines(r, home, expanded), false),
         Kind::Url => {
             let url = plain_line(&str_of(&r.input, "url"));
             // Another CLI asks for the whole host, not for one page.
@@ -266,7 +243,7 @@ pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) ->
         Kind::Search => (
             vec![vec![
                 tok("Search ", Tone::Dim),
-                tok(str_of(&r.input, "query"), Tone::Lit),
+                tok(plain_line(&str_of(&r.input, "query")), Tone::Lit),
             ]],
             false,
         ),
@@ -274,8 +251,8 @@ pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) ->
             questions(r)
                 .iter()
                 .flat_map(|q| {
-                    let option = |label: &str| tok(format!("  {}", plain_line(label)), Tone::Dim);
-                    let options = q.options.iter().map(|(label, _)| vec![option(label)]);
+                    let option = |o| tok(format!("  {}", option_text(o)), Tone::Dim);
+                    let options = q.options.iter().map(|o| vec![option(o)]);
                     plain(&plain_text(&q.question))
                         .into_iter()
                         .chain(options.collect::<Vec<_>>())
@@ -284,10 +261,10 @@ pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) ->
             false,
         ),
         Kind::Other if r.driver != Driver::Claude => (plain(&other_ask(r)), false),
-        Kind::Other => (plain(&pretty(&r.input)), false),
+        Kind::Other => (plain(&plain_text(&pretty(&r.input))), false),
     };
     let lines = if lines.is_empty() && limited(r) {
-        plain(&pretty(&r.input))
+        plain(&plain_text(&pretty(&r.input)))
     } else {
         lines
     };
@@ -295,7 +272,79 @@ pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) ->
         lines,
         numbered,
         expanded,
+        change: ask_files(r).iter().any(|f| !f.rows.is_empty()),
     }
+}
+
+/// What else an answer covers. The code box has one line of a web request of Claude's: the rest of its
+/// input is here.
+fn details(r: &PermissionRequest) -> Vec<String> {
+    let mut lines = ask_details(r);
+    match kind(r) {
+        Kind::Url if r.driver == Driver::Claude => lines.extend(input_beside(&r.input, &["url"])),
+        Kind::Search if r.driver == Driver::Claude => {
+            lines.extend(input_beside(&r.input, &["query"]));
+        }
+        _ => {}
+    }
+    lines
+}
+
+/// An edit's files, each a line with its path (its name lit) and how much it gains and loses; with
+/// `change` its rows under it, signed and in the colours of the file's language as on the card.
+fn edit_lines(r: &PermissionRequest, home: Option<&str>, change: bool) -> Vec<Vec<Tok>> {
+    let path = |path: &str, end: String| {
+        let p = crate::state::tildify(path, home);
+        let cut = p.rfind('/').map_or(0, |i| i + 1);
+        let mut line = vec![tok(&p[..cut], Tone::Dim), tok(&p[cut..], Tone::Lit)];
+        if !end.is_empty() {
+            line.push(tok(end, Tone::Dim));
+        }
+        if r.files.is_empty() {
+            line.insert(0, tok(format!("{} ", what(r)), Tone::Dim));
+        }
+        line
+    };
+    let files = ask_files(r);
+    if files.is_empty() {
+        return vec![path(&plain_line(&path_of(r)), String::new())];
+    }
+    let mut lines = vec![];
+    for f in files.iter() {
+        let mut end = f.change.map_or(String::new(), |c| format!(" {c}"));
+        if f.added + f.removed > 0 {
+            end += &format!(" +{} \u{2212}{}", f.added, f.removed);
+        }
+        lines.push(path(&f.path, end));
+        if change {
+            let lang = CodeLang::of_path(&f.path);
+            lines.extend(f.rows.iter().map(|row| diff_line(row, lang)));
+        }
+    }
+    lines
+}
+
+fn diff_line(row: &DiffLine, lang: CodeLang) -> Vec<Tok> {
+    use crate::viewer::highlight::{self, highlight};
+    let sign = match row.kind {
+        DiffKind::Gap => return vec![tok(row.text.clone(), Tone::Dim)],
+        DiffKind::Added => tok("+ ", Tone::Added),
+        DiffKind::Removed => tok("\u{2212} ", Tone::Removed),
+        DiffKind::Context => tok("  ", Tone::Plain),
+    };
+    let tone = |t| match t {
+        highlight::Tok::Comment => Tone::Comment,
+        highlight::Tok::Str => Tone::Str,
+        highlight::Tok::Keyword => Tone::Keyword,
+        highlight::Tok::Type | highlight::Tok::Macro | highlight::Tok::Attr => Tone::Flag,
+        highlight::Tok::Number => Tone::Var,
+        highlight::Tok::Heading => Tone::Command,
+        highlight::Tok::Plain | highlight::Tok::Prompt | highlight::Tok::Ok => Tone::Plain,
+    };
+    let text = highlight(&row.text, lang).into_iter();
+    std::iter::once(sign)
+        .chain(text.map(|(t, said)| tok(said, tone(t))))
+        .collect()
 }
 
 /// A one-line command, one step per line: split at a space before `&&`, `||`, `|` or `;`
@@ -392,7 +441,7 @@ pub(super) fn waiting_keys() -> KeysSheet {
         ("a", "Always allow that tool in this canvas"),
         ("n", "Deny"),
         ("N", "Deny and say why"),
-        ("e", "Show all of a long request"),
+        ("e", "Show a change, or all of a long request"),
         ("c", "Copy the request"),
         ("↵", "Open the thread"),
         ("u", "Take the last answer back"),
@@ -421,8 +470,14 @@ pub(super) fn waiting_sheet(cx: &Ctx) -> Waiting {
             let open = (Some(&r.request_id) == sel.as_ref()).then(|| WaitOpen {
                 bar: countdown(r, live.now_ms),
                 agent: agent_name(r.driver),
-                details: r.details.iter().map(|d| plain_line(d)).collect(),
-                reason: r.description.clone().filter(|d| !d.trim().is_empty()),
+                details: details(r),
+                reason: (r.description.clone())
+                    .or_else(|| {
+                        let command = matches!(kind(r), Kind::Cmd | Kind::Script);
+                        command.then(|| str_of(&r.input, "description"))
+                    })
+                    .filter(|d| !d.trim().is_empty())
+                    .map(|d| plain_text(&d)),
                 code: code(r, home, st.expanded.contains(&r.request_id)),
                 copied: st
                     .copied
