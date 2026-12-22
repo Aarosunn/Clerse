@@ -383,8 +383,8 @@ impl Turn {
                     };
                     if stopping {
                         match &mut ev {
-                            // Nobody is asked about a turn that is being stopped.
-                            DriverEvent::Ask(_) => break Left::Stopped,
+                            // It crossed with the Stop: the CLI takes it back, and nobody is asked.
+                            DriverEvent::Ask(_) => continue,
                             // It failed before it heard of the Stop, or because of it.
                             DriverEvent::TurnEnd(t)
                                 if !matches!(t.end, End::Completed | End::Interrupted) =>
@@ -1756,11 +1756,13 @@ mod tests {
         let (session, script) = script::session(1);
         let mut script = stopped(&mut turn, session, script, async |cli| {
             cli.says.send(bash_ask()).unwrap();
+            cli.says.send(ended(End::Interrupted)).unwrap();
         })
         .await;
         assert_eq!(turn.node.content.end, Some(EndReason::Cancelled));
-        assert!(app.perms.pending().is_empty() && !script.open());
-        assert_eq!(script.stdin.recv().await, None, "no answer was written");
+        assert!(app.perms.pending().is_empty());
+        assert!(script.open(), "what it runs in the background goes on");
+        assert!(script.stdin.try_recv().is_err(), "no answer was written");
     }
 
     #[tokio::test]
