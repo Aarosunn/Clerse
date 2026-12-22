@@ -1269,7 +1269,7 @@ pub enum FolderItemKind {
     Server,
     Allow,
     Env,
-    /// A skill, command or agent file that runs or allows something by itself, or a file of a plugin
+    /// A skill, command, agent or workflow file that runs or allows something by itself, or one of a plugin
     /// that lies among the skills. Name: which (`Command t`). Text: the front matter if it gives a
     /// right, then the commands that run when the file is opened, as they stand; a plugin's file whole.
     Skill,

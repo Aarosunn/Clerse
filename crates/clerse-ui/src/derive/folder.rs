@@ -90,7 +90,7 @@ fn question(hooks: usize, servers: usize, rules: usize, skills: usize, unread: b
         some(hooks, "hook"),
         some(servers, "MCP server"),
         some(rules, "allow rule"),
-        some(skills, "skill, command or agent file").map(|s| format!("{s} with rights")),
+        some(skills, "skill, command, agent or workflow file").map(|s| format!("{s} with rights")),
     ];
     let all: Vec<_> = all.into_iter().flatten().collect();
     let runs = match (hooks + servers, skills) {
@@ -190,7 +190,7 @@ mod tests {
         assert_eq!(c.parts[0].text.as_ref().unwrap().as_ref(), text);
         assert_eq!(
             c.question.as_ref(),
-            "Use them? 1 skill, command or agent file with rights. \
+            "Use them? 1 skill, command, agent or workflow file with rights. \
              What such a file runs or allows gets no card."
         );
     }

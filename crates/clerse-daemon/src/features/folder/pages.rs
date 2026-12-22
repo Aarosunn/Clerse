@@ -1,5 +1,5 @@
-//! The skills, commands and agent files a folder brings, and the plugins that lie among its skills. Most
-//! are words for the model; some bring hooks, servers and allowed tools of their own, or commands that
+//! The skills, commands, agent files and workflows a folder brings, and the plugins that lie among its
+//! skills. A workflow is a script, and counts whole. Most others are words for the model; some bring hooks, servers and allowed tools of their own, or commands that
 //! run when they are opened. Only these count, and of each only what does that ([`acts`]).
 
 use std::collections::{HashSet, VecDeque};
@@ -46,6 +46,8 @@ const HARMLESS: [&str; 29] = [
     "paths",
 ];
 
+/// The folder of scripts that start agents, in `.claude` and in a plugin.
+const WORKFLOWS: &str = "workflows";
 /// Says what a plugin is, and names the files that say the rest.
 pub(super) const MANIFEST: &str = ".claude-plugin/plugin.json";
 
@@ -62,8 +64,8 @@ pub(super) struct Shelf {
 pub(super) fn shelf(folder: &Path) -> Shelf {
     let mut shelf = Shelf::default();
     for up in claude_folders(folder) {
-        for of in ["skills", "commands", "agents"] {
-            shelf.fill(folder, &up, &up.join(".claude").join(of), of == "skills");
+        for of in ["skills", "commands", "agents", WORKFLOWS] {
+            shelf.fill(folder, &up, &up.join(".claude").join(of), of);
         }
     }
     shelf
@@ -88,7 +90,8 @@ fn claude_folders(folder: &Path) -> Vec<PathBuf> {
 
 impl Shelf {
     /// Level by level, so that what lies deep never keeps out what lies in front.
-    fn fill(&mut self, folder: &Path, up: &Path, top: &Path, skills: bool) {
+    fn fill(&mut self, folder: &Path, up: &Path, top: &Path, of: &str) {
+        let skills = of == "skills";
         let mut left = MAX_LOOKED_AT;
         // A link can lead back. The same folder counts again where its files mean something else.
         let mut seen = HashSet::new();
@@ -124,6 +127,7 @@ impl Shelf {
                 }
                 let kind = match &plugin {
                     Some(plugin) => kind_in_plugin(plugin, &path),
+                    None if of == WORKFLOWS => workflow(&path),
                     None => is_page(&path, skills).then_some(Kind::Page),
                 };
                 if let Some(kind) = kind {
@@ -146,6 +150,11 @@ fn is_page(path: &Path, skills: bool) -> bool {
     }
 }
 
+/// Any file there, but for one of plain words: which endings the CLI takes is not documented.
+fn workflow(path: &Path) -> Option<Kind> {
+    (!is_page(path, false)).then_some(Kind::Workflow)
+}
+
 /// The first name in `path` below the plugin's folder: with it goes what a file there means.
 fn part_of(plugin: &Path, path: &Path) -> Option<OsString> {
     let inside = path.strip_prefix(plugin).ok()?;
@@ -158,6 +167,9 @@ fn kind_in_plugin(plugin: &Path, path: &Path) -> Option<Kind> {
         return Some(Kind::Page);
     }
     let part = part_of(plugin, path)?;
+    if part == WORKFLOWS {
+        return workflow(path);
+    }
     let says = [
         ".claude-plugin",
         "hooks",

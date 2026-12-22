@@ -312,7 +312,8 @@ fn show(file: &files::Found, record: &mut FolderSettings) {
         Ok(content) => content,
         Err(why) => return found.problem(why.clone()),
     };
-    if matches!(file.kind, files::Kind::Page | files::Kind::Plugin) {
+    use files::Kind::{Page, Plugin, Workflow};
+    if matches!(file.kind, Page | Plugin | Workflow) {
         let text = String::from_utf8_lossy(content);
         return found.item(FolderItemKind::Skill, skill_name(&file.name), text);
     }
@@ -333,9 +334,9 @@ fn show(file: &files::Found, record: &mut FolderSettings) {
 
 /// What a person calls the file at `path` in a `.claude` folder: `Command t`.
 fn skill_name(path: &str) -> String {
-    let inside = path
-        .rsplit_once(".claude/")
-        .map_or(path, |(_, inside)| inside);
+    let Some((_, inside)) = path.rsplit_once(".claude/") else {
+        return "Plugin file".into(); // one that a manifest names, elsewhere
+    };
     let (of, file) = inside.split_once('/').unwrap_or(("", inside));
     let is_skill = file.to_ascii_lowercase().ends_with("/skill.md");
     let name = match file.rsplit_once(['/', '.']) {
@@ -345,6 +346,7 @@ fn skill_name(path: &str) -> String {
     match of {
         "commands" => format!("Command {name}"),
         "agents" => format!("Agent {name}"),
+        "workflows" => format!("Workflow {name}"),
         _ if is_skill => format!("Skill {}", &file[..file.len() - "/skill.md".len()]),
         _ => format!("Plugin {}", file.split('/').next().unwrap_or(file)),
     }
@@ -660,6 +662,8 @@ mod tests {
             (".claude/agents/x/b.md", "Agent x/b"),
             (".claude/skills/p/.claude-plugin/plugin.json", "Plugin p"),
             (".claude/skills/p/skills/s/SKILL.md", "Skill p/skills/s"),
+            ("/r/.claude/workflows/ship.js", "Workflow ship"),
+            ("/r/shared/hooks.json", "Plugin file"),
         ] {
             assert_eq!(skill_name(path), name);
         }

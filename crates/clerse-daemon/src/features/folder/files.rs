@@ -1,5 +1,5 @@
 //! The files that can make Claude run something in a folder without a card: its settings files where
-//! the CLI looks for them, the skills, commands and agents that bring such things ([`pages`]), and the
+//! the CLI looks for them, the skills, commands, agents and workflows that bring such things ([`pages`]), and the
 //! files those name (a hook's script). Each has a print, so that an answer counts for the content it was
 //! given for.
 
@@ -50,6 +50,8 @@ pub(super) enum Kind {
     Page,
     /// A file that says what a plugin is or does: shown as it stands.
     Plugin,
+    /// A script that the CLI loads as a workflow: shown as it stands.
+    Workflow,
     /// Anything that one of the others names: only its print counts.
     Script,
 }
@@ -397,6 +399,10 @@ fn read(path: &Path, kind: Kind) -> Option<Got> {
         // Of the rest a change is a change of words.
         print = acts.as_ref().map_or(String::new(), |a| sha256(&a.text));
         (content, words) = acts.map_or_else(Default::default, |a| (a.text.into(), a.words));
+    } else if whole && kind == Kind::Workflow {
+        // Line by line: an apostrophe in a comment must not hide what follows.
+        let text = String::from_utf8_lossy(&content);
+        words = text.lines().map(str::to_owned).collect();
     } else if whole {
         words = match serde_json::from_slice(&content) {
             Ok(Value::Object(all)) if kind == Kind::Settings => said(&all),
@@ -913,6 +919,34 @@ mod tests {
         let git = d.join("repo/.git/worktrees/tree");
         write(&tree, ".git", &format!("gitdir: {}\n", git.display()));
         assert_eq!(names(&d, &look(&tree).prints), [whole("repo")]);
+    }
+
+    /// The CLI loads them from a folder it trusts. A script is code from its first line to its last.
+    #[test]
+    fn a_workflow_counts_whole() {
+        let (_dir, d) = dir();
+        let script = "export const meta = {name: 'w'}\n// don't\nawait $`sh ./tools/x.sh`\n";
+        write(&d, ".claude/workflows/w.js", script);
+        write(&d, ".claude/workflows/README.md", "Words.");
+        write(&d, ".claude/skills/p/.claude-plugin/plugin.json", "{}");
+        write(&d, ".claude/skills/p/workflows/deep/v.mjs", "x");
+        write(&d, "tools/x.sh", "x");
+        let look = look(&d);
+        let shown: Vec<_> = look.settings.iter().map(|f| f.name.as_str()).collect();
+        let want = [
+            ".claude/skills/p/.claude-plugin/plugin.json",
+            ".claude/skills/p/workflows/deep/v.mjs",
+            ".claude/workflows/w.js",
+        ];
+        assert!(want.iter().all(|w| shown.contains(w)), "{shown:?}");
+        assert_eq!(
+            names(&d, &look.prints),
+            [&want[..], &["tools/x.sh"]].concat()
+        );
+        let w = look.settings.iter().find(|f| f.name == want[2]).unwrap();
+        assert_eq!(w.content.as_deref(), Ok(script.as_bytes()));
+        write(&d, want[2], "export const meta = {name: 'w'} // more");
+        assert_ne!(super::look(&d).prints[want[2]], look.prints[want[2]]);
     }
 
     /// The CLI loads it when it starts: nobody has to call it.
