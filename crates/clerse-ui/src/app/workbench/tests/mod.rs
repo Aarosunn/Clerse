@@ -14,6 +14,7 @@ use serde_json::json;
 mod agents;
 mod attempts;
 mod canvas_input;
+mod clear;
 mod composer;
 mod description;
 mod drawer;

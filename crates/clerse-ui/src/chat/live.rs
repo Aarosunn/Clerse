@@ -80,6 +80,25 @@ impl Live {
         self.daemon_window.get(&win).map_or(win, |w| w.line)
     }
 
+    /// The chat in whose section window `win` stands (its first message): its own chat, except for
+    /// a branch `/clear` cut loose, which stays where it was. For anything but the place, ask
+    /// `Model::root_of`.
+    pub fn section_of(&self, win: NodeId) -> NodeId {
+        let tiled =
+            (self.sections.iter()).find(|d| d.layout.root == win || d.open.branches.contains(&win));
+        tiled.map_or_else(
+            || crate::btw::root_of(&self.model.nodes, win),
+            |d| d.layout.root,
+        )
+    }
+
+    /// The chat of the section the selection is in.
+    pub fn selected_section(&self) -> Option<NodeId> {
+        let node = self.model.live_selected()?;
+        let win = self.win_of_node.get(&node).map_or(node, |&w| w as NodeId);
+        Some(self.section_of(win))
+    }
+
     /// The window that shows line `line`.
     pub fn win_of_line(&self, line: crate::canvas::scene::WinId) -> crate::canvas::scene::WinId {
         (self.win_of_node.get(&(line as NodeId))).map_or(line, |&w| w)

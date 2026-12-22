@@ -257,6 +257,11 @@ impl Win {
         self.pane == Some(crate::chat::pane::WindowKind::Chat)
     }
 
+    /// A chat of its own, in its section or where `/clear` cut it loose as a branch: it closes.
+    pub fn is_own_chat(&self) -> bool {
+        self.is_chat() || self.pane == Some(crate::chat::pane::WindowKind::Detached)
+    }
+
     /// How far the window's box reaches above its rect: a chat's subagent strip stands above its
     /// head (artifact `C.agTop`, which `bbox(true)` adds to the box).
     pub fn strip_h(&self) -> f32 {

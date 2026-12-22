@@ -104,7 +104,7 @@ impl Model {
     }
 
     /// The line message `id` itself is on, shown or behind a counter.
-    pub(super) fn own_line(&self, id: NodeId) -> Option<Line> {
+    pub(crate) fn own_line(&self, id: NodeId) -> Option<Line> {
         self.line(id, false)
     }
 

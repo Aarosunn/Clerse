@@ -784,7 +784,16 @@ impl Model {
                         && node.status == NodeStatus::Streaming
                         && self.index_of(id).is_none()
                         && self.mode == Mode::Normal;
+                    let cut_from = node.content.detached_from;
                     self.upsert(node);
+                    // `/clear` closed the branch the selection was in (it stood in place at a
+                    // counter): the cleared window has it, as nothing in a closed chat can.
+                    if let Some(tip) = cut_from.and_then(|w| self.own_line(w)).map(|l| l.tip)
+                        && self.selected.and_then(|s| self.root_of(s)) == Some(id)
+                        && self.is_off_canvas(id)
+                    {
+                        self.select(Some(tip));
+                    }
                     if starts {
                         self.turn_started(id);
                     } else if self.selected.is_none() {

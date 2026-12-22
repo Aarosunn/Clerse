@@ -2197,6 +2197,102 @@ fn the_chat_cleared_event_empties_the_window_until_the_next_message() {
     assert!(matches!(&it[1], Item::Assistant { .. }));
 }
 
+/// Chat 1 to 4 with branch 5 -> 6 at reply 2, and branch 7 -> 8 made in that one.
+fn family() -> Vec<Node> {
+    let mut v = chain();
+    v.extend([b(5, Some(2)), a(6, 5), b(7, Some(6)), a(8, 7)]);
+    v
+}
+
+/// [`family`] after `/clear` of the chat: branch 5 is a chat of its own.
+fn family_cut() -> Vec<Node> {
+    let mut v = family();
+    v[4].parent_id = None;
+    v[4].content.detached_from = Some(1);
+    v
+}
+
+/// A note (id 1) made at reply `at`.
+fn note_at(m: &mut Model, at: NodeId) {
+    let view = json!({"id": 1, "project_id": 1, "node_id": at, "state": "open",
+        "item": {"kind": "note", "title": "note", "text": "n"}, "created_at": 0, "updated_at": 0});
+    let view = serde_json::from_value(view).unwrap();
+    m.apply(Event::ViewUpdated { view });
+}
+
+/// The section of each window, by its chat.
+fn section_chat_of(d: &Derived, win: WinId) -> Option<NodeId> {
+    let id = d.scene.windows.iter().find(|w| w.id == win)?.section?;
+    (d.sections.iter().find(|s| s.id == id)).map(|s| s.layout.root)
+}
+
+/// ADR 0015 amendment: with its own branch and Views, a branch `/clear` cut loose stands where it
+/// stood. It is a chat for everything else.
+#[test]
+fn a_branch_cut_loose_by_clear_stays_a_tile_with_its_branch_and_views() {
+    use clerse_ui::chat::pane::WindowKind;
+    let (mut was, mut now) = (model(family()), model(family_cut()));
+    note_at(&mut was, 6);
+    note_at(&mut now, 6);
+    let (was, d) = (
+        run(&was, &UiState::default()),
+        run(&now, &UiState::default()),
+    );
+    assert_eq!(d.sections.len(), 1);
+    assert_eq!(d.sections[0].layout, was.sections[0].layout);
+    assert_eq!(d.sections[0].open.branches, [5, 7]);
+    for id in [1, 5, 7, view1()] {
+        assert_eq!(section_chat_of(&d, id), Some(1), "window {id}");
+        assert_eq!(win(&d, id).rect, win(&was, id).rect, "window {id}");
+    }
+    let kinds = [1, 5, 7].map(|id| win(&d, id).pane.unwrap());
+    let want = [WindowKind::Chat, WindowKind::Detached, WindowKind::Branch];
+    assert_eq!(kinds, want);
+    // The card still says which branch it came from, and only the inner branch has a line.
+    assert_eq!(win(&d, view1()).meta, win(&was, view1()).meta);
+    let lines: Vec<_> = (d.scene.links.iter())
+        .filter(|l| l.kind == LinkKind::Branch)
+        .map(|l| (l.from_win, l.to_win))
+        .collect();
+    assert_eq!(lines, [(5, 7)]);
+    // The chat's Views list has all of its section.
+    let views =
+        |owner| clerse_ui::viewer::collection(&now, &d.win_of_node, &d.sections, owner).len();
+    assert_eq!((views(1), views(5), views(7)), (1, 1, 0));
+}
+
+#[test]
+fn a_branch_cut_loose_says_what_was_cleared() {
+    let meta = |nodes, id| {
+        win(&run(&model(nodes), &UiState::default()), id)
+            .meta
+            .clone()
+    };
+    let chat = Some("forked from a cleared chat".to_string());
+    assert_eq!(meta(family_cut(), 5), chat);
+    // Its own branch, after it was cleared itself: that one was a branch, and it stays in the
+    // same section, over two clears.
+    let mut twice = family_cut();
+    twice[6].parent_id = None;
+    twice[6].content.detached_from = Some(5);
+    let d = run(&model(twice.clone()), &UiState::default());
+    assert_eq!(section_chat_of(&d, 7), Some(1));
+    let branch = Some("forked from a cleared branch".to_string());
+    assert_eq!(meta(twice, 7), branch);
+}
+
+#[test]
+fn a_branch_cut_loose_has_its_own_section_while_the_old_chat_is_closed() {
+    use clerse_ui::chat::pane::WindowKind;
+    let mut nodes = family_cut();
+    nodes[0].content.off_canvas = true;
+    let d = run(&model(nodes), &UiState::default());
+    assert_eq!(threads(&d), [5, 7]);
+    let at = [5, 7].map(|id| section_chat_of(&d, id));
+    assert_eq!(at, [Some(5), Some(5)]);
+    assert_eq!(win(&d, 5).pane, Some(WindowKind::Chat));
+}
+
 /// The subagent strip stands inside the section, above the chat (UX page `head = THEAD +
 /// C.agTop`): the section keeps its box, the chat starts under the strip.
 #[test]
