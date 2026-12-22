@@ -100,6 +100,8 @@ by `dev/scripts/tools/perf-gate.sh`):
   frame with it was on the GPU could hang the GPU, and with it the app. `Window::drop_image` (`src/window.rs`)
   also asks for a draw, because a window that is not dirty presents its last scene again after input, and
   that scene may name the texture. Cached views are kept: whoever drops an image a view shows notifies the view.
+  The place of an image dropped from a texture that others keep is used again; 0.2.2 never did, so one emoji could
+  hold 4 MB in which nothing else was left.
 - `src/platform.rs` (`Image::free`), `src/elements/img.rs`, `src/app.rs` (`take_asset`): lets go of an image given
   as bytes. 0.2.2 keeps every one decoded, in memory and in the atlas, until the app ends; `remove_asset` forgets
   the first and leaks the second.
@@ -130,9 +132,8 @@ Memory (`dev/scripts/tools/perf.sh`, `ui_rss_kb`):
 
 These have no upstream counterpart to wait for (Zed's gpui, looked at 2026-12-21, still keys a
 cached view on its position). gpui is not a member of the workspace, so its own tests do not run
-with ours: copy this directory to `<somewhere>/vendor/gpui`, link `<somewhere>/clerse-ui` to
-`crates/clerse-ui` (a test reads a font there), add an empty `[workspace]` table to its
-`Cargo.toml` and run `cargo test --lib`. What the app relies on is tested in `crates/clerse-ui/tests/layers.rs`.
+with ours: `dev/scripts/test/gpui.sh` (part of `just check`) runs them in a copy inside the build
+folder, with an empty `[workspace]` table in its `Cargo.toml`. What the app relies on is tested in `crates/clerse-ui/tests/layers.rs`.
 
 Why (pinch): gpui 0.2.2 ignores Wayland pointer gestures, so a two-finger touchpad pinch reached the
 app as nothing (Hyprland does not turn pinches into ctrl + wheel). Drop the patch once a gpui
