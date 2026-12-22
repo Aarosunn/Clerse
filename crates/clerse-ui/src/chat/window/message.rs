@@ -264,6 +264,27 @@ impl ThreadWindow {
                 CODE_TEXT,
             ))
             .into_any_element(),
+            Item::Question { question, options } => {
+                let rows = (options.iter().enumerate())
+                    .map(|(k, label)| {
+                        let n = k + 1;
+                        // The keys go to 9; what is past them is clicked.
+                        let key = if n < 10 { n.to_string() } else { String::new() };
+                        let click = self.emit_click(WinEvent::Answer(id, i, k));
+                        div()
+                            .debug_selector(move || format!("answer-{id}-{i}-{n}"))
+                            .child(ui::question_option(
+                                ("answer", k),
+                                key,
+                                label.clone(),
+                                k == 0,
+                                click,
+                            ))
+                            .into_any_element()
+                    })
+                    .collect();
+                ui::question_card(question, "", false, rows).into_any_element()
+            }
             Item::Permission(p) if p.is_question() => {
                 // Claude asks (UX page `.tq`): the answers stacked, a click is the answer's key.
                 let rows = p

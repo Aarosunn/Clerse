@@ -361,7 +361,8 @@ impl Model {
         previous: Option<String>,
         new_text: String,
     ) -> Vec<Call> {
-        self.status = "reply edited for display only: Claude still has the original".into();
+        let who = self.agent_of(node_id);
+        self.status = format!("reply edited for display only: {who} still has the original");
         self.act(
             "edit reply",
             vec![Call::ReplyUpdate {
@@ -721,14 +722,21 @@ impl Model {
         }
     }
 
-    /// After a load: `plan.get` for every thread tip (a node with no children) at or below a
-    /// Task tool call. Answers are stored at the tip, so `plan_at` finds them.
+    /// After a load: `plan.get` for every thread tip (a node with no children) that may have a
+    /// plan: at or below a Task tool call, or of a CLI that keeps one without such calls. Answers are stored at the tip, so `plan_at` finds them.
     pub(super) fn plan_calls(&self) -> Vec<Call> {
         let parents: BTreeSet<NodeId> = self.nodes.iter().filter_map(|n| n.parent_id).collect();
+        let silent: Vec<_> = (self.accounts.iter())
+            .filter(|a| a.driver != Driver::Claude && a.capabilities.plan)
+            .map(|a| a.id)
+            .collect();
         self.nodes
             .iter()
             .filter(|n| !parents.contains(&n.id))
             .filter(|n| {
+                if silent.contains(&n.account_id) {
+                    return true;
+                }
                 let mut cur = Some(n.id);
                 while let Some(id) = cur {
                     let Some(node) = self.nodes.iter().find(|x| x.id == id) else {

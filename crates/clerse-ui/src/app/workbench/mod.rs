@@ -112,7 +112,7 @@ pub(crate) struct PermReply {
 
 /// Cached base `/` rows for a `(composer_win, commands_rev)` pair.
 pub(crate) struct SlashRowsCache {
-    pub(crate) key: (Option<u64>, u64),
+    pub(crate) key: (Option<u64>, u64, clerse_protocol::Driver),
     pub(crate) rev: u64,
     pub(crate) rows: std::sync::Arc<[crate::chat::slash::Row]>,
 }

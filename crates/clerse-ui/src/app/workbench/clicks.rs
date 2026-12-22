@@ -491,6 +491,7 @@ impl Workbench {
             WinEvent::Composer(h) => self.composer_hit(h, window, cx),
             WinEvent::Mode(id) => self.step_mode(id, window, cx),
             WinEvent::Decide(id, i, key) => self.click_decision(id, i, key, window, cx),
+            WinEvent::Answer(id, i, k) => self.click_answer(id, i, k, window, cx),
             WinEvent::Copy(id, i) => self.copy_message(id, i, cx),
             WinEvent::Edit(id, i) => self.start_msg_edit(id, i, window, cx),
             WinEvent::Retry(id, i) => self.retry_message(id, i, cx),
@@ -715,6 +716,31 @@ impl Workbench {
             return;
         }
         self.model_key(key, false, window, cx);
+    }
+
+    /// A click on answer `k` of the question the reply at (`win`, `item`) left. The message goes
+    /// out with the model and effort that window has picked, as one typed there would.
+    fn click_answer(
+        &mut self,
+        win: WinId,
+        item: usize,
+        k: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = self
+            .live_ref()
+            .and_then(|l| l.node_of_item.get(&(win, item)));
+        let Some(node) = at.copied() else {
+            return;
+        };
+        let options = self.controls.options(win);
+        self.with_live(window, cx, |l| {
+            l.model.turn_options = options;
+            let calls = l.model.answer_question(node, k);
+            l.send_all(calls);
+            l.dirty = true;
+        });
     }
 
     /// Open the inline deny-reason box inside the front Bash permission card (M36).

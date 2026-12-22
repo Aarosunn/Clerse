@@ -231,11 +231,13 @@ impl Win {
 }
 
 /// What a chat's description row says (artifact `.cdesc`, only the owner
-/// writes it, unless the owner asks Claude to).
+/// writes it, unless the owner asks the chat's agent to).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct About {
     /// The stored description; empty: no row.
     pub text: String,
+    /// Who writes one when asked: "Claude".
+    pub agent: String,
     /// Claude wrote it (the owner pressed "Let Claude write it").
     pub by_agent: bool,
     /// A `chat.describe` is out: nothing shown changes until it answers.
@@ -584,6 +586,12 @@ pub enum Item {
     Failed(String),
     /// An inline approval card.
     Permission(PermissionCard),
+    /// A question a finished reply left (`state::Left`): no CLI waits, an option is the next
+    /// message.
+    Question {
+        question: String,
+        options: Vec<String>,
+    },
     /// One line of a background command's output.
     Output(String),
 }
@@ -934,6 +942,7 @@ mod tests {
     fn the_description_row_is_the_description_alone_and_absent_without_one() {
         let about = |text: &str, by_agent, rewriting| About {
             text: text.into(),
+            agent: "Claude".into(),
             by_agent,
             rewriting,
         };

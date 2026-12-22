@@ -158,6 +158,7 @@ fn a_chat_shows_the_root_nodes_title_and_description_and_is_renamable() {
     assert_eq!(
         win(&d, 1).about,
         Some(About {
+            agent: "Claude".into(),
             text: "Why the tape replay drops lines".into(),
             by_agent: true,
             rewriting: false,
@@ -168,6 +169,7 @@ fn a_chat_shows_the_root_nodes_title_and_description_and_is_renamable() {
     assert_eq!(
         win(&d, 5).about,
         Some(About {
+            agent: "Claude".into(),
             text: "Working on: prompt 5".into(),
             by_agent: false,
             rewriting: false,
@@ -182,7 +184,13 @@ fn a_chat_shows_the_root_nodes_title_and_description_and_is_renamable() {
     let d = run(&model(chain()), &UiState::default());
     assert_eq!(win(&d, 1).title, "prompt 1");
     assert_eq!(items(&d, 1).len(), 4);
-    assert_eq!(win(&d, 1).about, Some(About::default()));
+    assert_eq!(
+        win(&d, 1).about,
+        Some(About {
+            agent: "Claude".into(),
+            ..Default::default()
+        })
+    );
 }
 
 #[test]
@@ -2539,4 +2547,108 @@ fn a_claude_card_is_unchanged() {
         labels,
         ["allow once", "always allow edits", "reject", "defer"]
     );
+}
+
+/// [`chain`] in a chat of a Codex account that keeps plans.
+fn codex_model(mut nodes: Vec<Node>) -> Model {
+    for n in &mut nodes {
+        n.account_id = 2;
+    }
+    let mut m = model(nodes);
+    let mut codex = clerse_ui::fixtures::account(2, "Work");
+    codex.driver = clerse_protocol::Driver::Codex;
+    codex.capabilities.plan = true;
+    let claude = clerse_ui::fixtures::account(1, "Claude Code");
+    let asks = m.on_response(&Call::AccountList {}, Ok(json!([claude, codex])));
+    // The nodes came first: only now is it known that this chat may have a plan.
+    assert_eq!(asks, [Call::PlanGet { node_id: 4 }]);
+    m
+}
+
+fn one_task(node_id: NodeId) -> Event {
+    Event::PlanUpdated {
+        node_id,
+        tasks: vec![clerse_protocol::PlanTask {
+            id: "1".into(),
+            subject: "step".into(),
+            description: String::new(),
+            active_form: None,
+            status: clerse_protocol::TaskStatus::Pending,
+        }],
+    }
+}
+
+#[test]
+fn a_plan_without_task_lines_is_shown() {
+    let mut m = codex_model(chain());
+    m.apply(one_task(2));
+    let d = run(&m, &UiState::default());
+    // After the words of the reply whose turn made it.
+    let at = items(&d, 1).iter().position(|i| matches!(i, Item::Plan(_)));
+    assert_eq!(at.map(|i| d.node_of_item[&(1, i)]), Some(2));
+    assert_eq!(at, Some(2));
+}
+
+#[test]
+fn claudes_plan_card_stays_where_it_was() {
+    // A plan in a window without Task lines is one from before a `/clear` or a fork.
+    let mut m = model(chain());
+    m.apply(one_task(4));
+    let d = run(&m, &UiState::default());
+    assert!(!items(&d, 1).iter().any(|i| matches!(i, Item::Plan(_))));
+}
+
+#[test]
+fn an_answered_question_shows_the_choice() {
+    let ask = ToolCall {
+        id: "q".into(),
+        name: "question".into(),
+        kind: clerse_protocol::ToolKind::Question,
+        input: json!({"questions": [{"question": "Which DB?", "options":
+            [{"label": "SQLite"}, {"label": "Post\u{200b}gres"}]}]}),
+        result: Some(String::new()),
+        ..Default::default()
+    };
+    // The newest reply asks: the card is the last item, its call draws no line.
+    let mut nodes = chain();
+    nodes[3].content.tools = vec![ask.clone()];
+    let d = run(&codex_model(nodes), &UiState::default());
+    assert_eq!(items(&d, 1).len(), 5);
+    let card = Item::Question {
+        question: "Which DB?".into(),
+        options: vec!["SQLite".into(), "Post\u{fffd}gres".into()],
+    };
+    assert_eq!(items(&d, 1).last(), Some(&card));
+    // A message after it: what it picked, or what was asked when it says something else.
+    for (said, verb, target) in [
+        ("SQLite", "You chose:", "SQLite"),
+        ("neither", "Asked:", "Which DB?"),
+    ] {
+        let mut nodes = chain();
+        nodes[1].content.tools = vec![ask.clone()];
+        nodes[2].content.text = said.into();
+        let d = run(&codex_model(nodes), &UiState::default());
+        assert!(!items(&d, 1).contains(&card));
+        let row = items(&d, 1).iter().find_map(|i| match i {
+            Item::Tool(r) => Some((r.verb.as_str(), r.target.as_str())),
+            _ => None,
+        });
+        assert_eq!(row, Some((verb, target)));
+    }
+}
+
+#[test]
+fn codex_chats_do_not_name_claude() {
+    let mut m = codex_model(chain());
+    let agent = |m: &Model| {
+        let d = run(m, &UiState::default());
+        win(&d, 1).about.as_ref().unwrap().agent.clone()
+    };
+    assert_eq!(agent(&m), "Codex");
+    m.edit_reply_display(4, None, "mine".into());
+    assert!(!m.status.contains("Claude"), "{}", m.status);
+    // One this build does not know goes by its account's name.
+    m.accounts[1].driver = clerse_protocol::Driver::Unknown;
+    assert_eq!(agent(&m), "Work");
+    assert_eq!(agent(&model(chain())), "Claude");
 }

@@ -150,6 +150,8 @@ pub enum WinEvent {
     Composer(ComposerHit),
     /// An option of the request card at message `item`: its decision key (y / a / n / d).
     Decide(WinId, usize, &'static str),
+    /// Answer `k` of the question message `item` shows: the chat's next message.
+    Answer(WinId, usize, usize),
     /// The copy button under the user's message `item`.
     Copy(WinId, usize),
     /// The edit button under the user's message `item`: the bubble becomes an editor whose
@@ -403,6 +405,7 @@ impl WinEvent {
             E::Message(_, i)
             | E::Attachment(_, i, _)
             | E::Decide(_, i, _)
+            | E::Answer(_, i, _)
             | E::Copy(_, i)
             | E::Edit(_, i)
             | E::Retry(_, i)
@@ -800,12 +803,12 @@ fn sent(old: &Body, new: &Body) -> bool {
     }
 }
 
-/// How many permission cards the thread shows (they sit at its end).
+/// How many cards wait for the user in the thread (they sit at its end).
 fn cards(b: &Body) -> usize {
     match b {
         Body::Thread { items, .. } => items
             .iter()
-            .filter(|i| matches!(i, Item::Permission(_)))
+            .filter(|i| matches!(i, Item::Permission(_) | Item::Question { .. }))
             .count(),
         _ => 0,
     }
@@ -923,6 +926,7 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
         | Item::Failed(_) => 1,
         Item::Plan(p) => p.len() + 2,
         Item::Permission(_) => 4,
+        Item::Question { options, .. } => options.len() + 2,
         Item::Output(l) => l.chars().count() / chars_per_line + 1,
     }
 }
