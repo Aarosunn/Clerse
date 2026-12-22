@@ -709,6 +709,7 @@ fn in_short(evs: &[DriverEvent]) -> String {
                 DriverEvent::ToolOutput { .. } => "output",
                 DriverEvent::AskGone(_) => "ask gone",
                 DriverEvent::Warning(_) => "warning",
+                DriverEvent::Plan(_) => "plan",
                 DriverEvent::Commands(_) | DriverEvent::Limits(_) | DriverEvent::ResumeAt(_) => {
                     return None;
                 }

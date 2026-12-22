@@ -712,6 +712,10 @@ impl ServerRequest {
         };
         Some(match self {
             Self::Command(_) | Self::FileChange(_) => {
+                // A command's ask lists `accept`, `cancel` and an `accept` with a rule of Codex's
+                // own (`availableDecisions`), not `decline`. Codex takes `decline` all the same and
+                // the turn goes on without the command (recorded: `approvals-edit.jsonl`); `cancel`
+                // would end the turn, which only a Stop may do.
                 json!({ "decision": if allow { "accept" } else { "decline" } })
             }
             Self::Permissions(ask) => {
