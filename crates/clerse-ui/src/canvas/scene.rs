@@ -306,6 +306,8 @@ pub struct About {
     pub text: String,
     /// Who writes one when asked: "Claude".
     pub agent: String,
+    /// It can be asked to.
+    pub describes: bool,
     /// Claude wrote it (the owner pressed "Let Claude write it").
     pub by_agent: bool,
     /// A `chat.describe` is out: nothing shown changes until it answers.
@@ -892,9 +894,11 @@ pub struct Attachment {
     pub active: bool,
 }
 
-/// The card that asks about a folder's own Claude settings: all they hold, then the question.
+/// The card that asks about what a folder brings along for a CLI: all that holds, then the question.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FolderCard {
+    /// Claude or Antigravity: each has its own answers.
+    pub driver: clerse_protocol::Driver,
     pub parts: Vec<FolderPart>,
     /// "Use them? 2 hooks, 1 MCP server. …"
     pub question: gpui::SharedString,
@@ -1130,6 +1134,7 @@ mod tests {
         let about = |text: &str, by_agent, rewriting| About {
             text: text.into(),
             agent: "Claude".into(),
+            describes: true,
             by_agent,
             rewriting,
         };

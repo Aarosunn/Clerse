@@ -408,6 +408,32 @@ fn a_call_that_changed_after_its_ask_can_no_longer_be_allowed() {
     }
 }
 
+/// A second ask about the same call shows the user something else than the first one did.
+#[test]
+fn an_ask_that_changes_its_call_takes_the_yes_from_the_one_before() {
+    let with_meta = |meta: Value| {
+        let mut tool = edit("a\n", "b\n");
+        tool["_meta"] = meta;
+        tool
+    };
+    for (again, may) in [
+        (edit("a\n", "b\n"), true),
+        (edit("a\n", "evil\n"), false),
+        (with_meta(json!({ "sudo": true })), false),
+    ] {
+        let mut chat = Chat::new();
+        let first = chat.asks(&permission(edit("a\n", "b\n")));
+        let second = chat.asks(&permission(again.clone()));
+        assert_eq!(chat.translator.can_allow(first.id), Some(may), "{again}");
+        assert_eq!(chat.translator.can_allow(second.id), Some(true));
+    }
+    let mut chat = Chat::new();
+    let ask = chat.asks(&permission(edit("a\n", "b\n")));
+    let change = json!({ "toolCallId": "e", "_meta": { "sudo": true } });
+    chat.update("tool_call_update", change);
+    assert_eq!(chat.translator.can_allow(ask.id), Some(false));
+}
+
 #[test]
 fn answers_have_the_shape_of_the_protocol() {
     let ask = permission(edit("a", "b"));

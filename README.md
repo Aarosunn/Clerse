@@ -86,7 +86,7 @@ Known limits:
 - You can read along with an agent, not write to it; the Stop of its chat ends it.
 - Background commands end when the daemon stops.
 - Not everything works from the keyboard yet.
-- Antigravity (Gemini) is not connected yet.
+- Antigravity (Gemini) runs chats, basics only: no agents, side questions, images, `/compact` or limits. No real turn has been checked yet.
 
 Ideas for later (quota scheduling, multiplayer, a recursive harness) are in [`docs/plans/ideas.md`](docs/plans/ideas.md). Nothing there is decided. The benchmarks behind the design (kept processes, forks and trimming against the prompt cache) are in the presentation deck in [`docs/artifact/`](docs/artifact/).
 

@@ -22,42 +22,42 @@
   "large-ask": {
     "draws": 120,
     "views": 120,
-    "reused_views": 972,
-    "layouts": 24528,
-    "shapes": 348,
+    "reused_views": 1212,
+    "layouts": 22848,
+    "shapes": 356,
     "glyphs": 0,
     "primitives": 6071,
-    "allocs": 436621
+    "allocs": 411742
   },
   "large-views": {
     "draws": 120,
     "views": 120,
-    "reused_views": 1080,
-    "layouts": 17567,
+    "reused_views": 1320,
+    "layouts": 16487,
     "shapes": 576,
     "glyphs": 0,
     "primitives": 7755,
-    "allocs": 280225
+    "allocs": 264505
   },
   "long-chat": {
     "draws": 120,
     "views": 120,
-    "reused_views": 1716,
-    "layouts": 21003,
+    "reused_views": 1956,
+    "layouts": 19683,
     "shapes": 103,
     "glyphs": 0,
     "primitives": 5522,
-    "allocs": 322485
+    "allocs": 301702
   },
   "stream": {
     "draws": 120,
     "views": 120,
-    "reused_views": 2121,
-    "layouts": 12460,
+    "reused_views": 2360,
+    "layouts": 9953,
     "shapes": 26,
     "glyphs": 11,
     "primitives": 5847,
-    "allocs": 206234
+    "allocs": 168986
   },
   "tiles-20": {
     "draws": 120,

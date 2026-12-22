@@ -4,8 +4,7 @@ Research and proposal of 2026-12-21: what must change so that a chat can run on 
 
 **Where it stands (2026-12-22).** The table says what Claude and Codex do now. Sections 1 to 5 are the proposal as it was written: "Today" there means 2026-12-21, before the run. Where the proposal and the code differ, the code and its ADR win.
 
-- Built: the driver interface (`Session` in `crates/clerse-daemon/src/drivers/mod.rs`, which also says how to add a CLI), accounts (ADR 0025), Codex chats (ADR 0029), agents and background shells as records (ADR 0026), `spawn_agent` (ADR 0031), usage per account (ADR 0033).
-- Built below the interface, tested against a fake agent only, not connected to chats: Antigravity (`drivers/acp`).
+- Built: the driver interface (`Session` in `crates/clerse-daemon/src/drivers/mod.rs`, which also says how to add a CLI), accounts (ADR 0025), Codex chats (ADR 0029), Antigravity chats, basics only (ADR 0035; against a fake agent, no real turn has run yet), agents and background shells as records (ADR 0026), `spawn_agent` (ADR 0031), usage per account (ADR 0033).
 - Recorded with the real CLIs: Codex in `dev/fixtures/codex/` (its `README.md` says what each file shows and what is missing), Claude's interrupt, own turns and forwarded agents in `dev/fixtures/claude/`, agy's start without a prompt in `dev/fixtures/agy/`.
 - What the recordings showed differently from the text below: Codex saves a folder it opens as trusted in the user's config; it asks questions in normal mode as an `agentMessage` with `questions`, and the turn then ends; `gpt-6-luna` keeps no plan list; its interrupt leaves a running command alive in the background; an ephemeral fork needs `excludeTurns: true`. A running Claude takes an interrupt, another mode and another model without a restart, sends its thinking as text only with `--thinking-display summarized`, and starts a paid turn by itself when a background shell ends.
 
@@ -272,6 +271,8 @@ Use the **MCP server for all three**: one piece of code, and no experimental fea
 **Background shells.** *Today:* the driver tells them (`DriverEvent::Background`), a process with one is not idle, and the Claude driver interrupts a turn the CLI starts by itself, but while an agent works in the background it tells it as a reply (`DriverEvent::Woken`, ADR 0009). *Codex:* `thread/backgroundTerminals/list` and `terminate`, experimental. *agy:* the turn stays open until ordinary background tasks finish, and later output can arrive after the turn.
 
 ### 4.8 Model, usage, cost, titles, resume, pool
+
+**Claude's models (since 2026-12-22).** The CLI lists them with their effort levels when asked with the control request `initialize` (ADR 0025).
 
 **Model and effort picker.** *Today:* the model is a free string (`check_model`, `execution/start.rs`); effort is a fixed list (`crates/clerse-protocol/src/records.rs`). *Codex:* `model/list` gives models with their effort levels. *agy:* session options `model` and `thought_level`. *Change:* an entry = driver + account + model + its efforts, as the artifact draws it. Effort becomes a string chosen from the model's list: the Codex catalogue already has `ultra` and `persistent` [V: `codex debug models --bundled`]. The artifact's four levels for Codex and agy are sample data. If the list cannot be read, show the last saved one.
 

@@ -382,6 +382,9 @@ pub struct InputQuestion {
     /// More than one option can be chosen.
     #[serde(default, deserialize_with = "lenient")]
     pub multiple: bool,
+    /// It can be left without an answer. Only Antigravity's forms say so.
+    #[serde(skip)]
+    pub optional: bool,
     #[serde(default, deserialize_with = "lenient")]
     pub options: Vec<InputOption>,
     #[serde(flatten)]

@@ -381,9 +381,9 @@ impl Link {
         }
     }
 
-    /// Hands a reply to whoever waits for it.
-    pub fn replied(&self, id: &RequestId, result: Result<Value, RpcError>) {
-        self.answered(id, Some(result));
+    /// Hands a reply to whoever waits for it. False: nobody does any more.
+    pub fn replied(&self, id: &RequestId, result: Result<Value, RpcError>) -> bool {
+        self.answered(id, Some(result))
     }
 
     /// The reply to this request cannot be read: its caller hears so now, not after its time limit.
@@ -391,18 +391,21 @@ impl Link {
         self.answered(id, None);
     }
 
-    fn answered(&self, id: &RequestId, result: Option<Result<Value, RpcError>>) {
-        let RequestId::Number(id) = id else { return };
+    fn answered(&self, id: &RequestId, result: Option<Result<Value, RpcError>>) -> bool {
+        let RequestId::Number(id) = id else {
+            return false;
+        };
         let mut calls = self.calls();
         // Unknown: its caller gave up.
         let Some(pending) = calls.pending.remove(id) else {
-            return;
+            return false;
         };
         if let (Some(on_reply), Some(Ok(result))) = (pending.on_reply, &result) {
             on_reply(result);
         }
         drop(calls);
         let _ = pending.reply.send(result);
+        true
     }
 
     /// Answers with an error: the agent goes on without what it asked for. Never waits.

@@ -210,7 +210,9 @@ impl RenderOnce for TabStack {
                     tips: fold_expand_tips(false, false),
                 },
             )
-            .top(u(step * front as f32)),
+            .absolute()
+            .top(u(step * front as f32))
+            .right_0(),
         )
         .into_any_element()
     }

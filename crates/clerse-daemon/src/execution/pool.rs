@@ -1283,7 +1283,7 @@ mod tests {
             script.says.send(started("a")).unwrap();
             script.says.send(started("b")).unwrap();
             until(|| app.live.any_busy()).await;
-            folder::answer(&app, 1, choice, None).unwrap();
+            folder::answer(&app, 1, clerse_protocol::Driver::Claude, choice, None).unwrap();
             script.says.send(over("a")).unwrap();
             script.says.send(DriverEvent::Woken(Woke::Unknown)).unwrap();
             tokio::time::sleep(Duration::from_millis(20)).await;

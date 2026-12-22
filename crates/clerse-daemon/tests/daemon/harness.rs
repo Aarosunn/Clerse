@@ -22,6 +22,8 @@ pub struct Env {
     pub daemon: Option<Handle>,
     /// The Codex the daemon finds at its start; `None`: none.
     pub codex_bin: Option<PathBuf>,
+    /// The same for Antigravity.
+    pub agy_bin: Option<PathBuf>,
 }
 
 impl Env {
@@ -99,6 +101,7 @@ impl Env {
             dir,
             daemon: None,
             codex_bin: None,
+            agy_bin: None,
         };
         env.start().await;
         env
@@ -114,6 +117,7 @@ impl Env {
                 db_path: d.join("data/clerse.db"),
                 claude_bin: d.join("claude.sh"),
                 codex_bin: self.codex_bin.clone(),
+                agy_bin: self.agy_bin.clone(),
                 transcripts_dir: d.join("transcripts"),
                 agent_tools: Some(env!("CARGO_BIN_EXE_clerse-daemon").into()),
             };

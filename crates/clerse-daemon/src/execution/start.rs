@@ -368,6 +368,13 @@ fn begin_turn(app: &Arc<App>, asked: Request) -> Result<TurnStarted, RpcError> {
     let (mut place, wrong) = find(app, &asked)?;
     let (slot, epoch) = claim(app, &mut place, wrong)?; // any early return frees it
     let mut plan = plan(app, &place, epoch, &asked)?;
+    if let (Origin::Fork { .. }, Some(last)) = (&plan.origin, plan.last)
+        && !drivers::copies_sessions(plan.setup.cli.driver)
+        && !app.store.take_resume_point(last).map_err(internal)?
+    {
+        // Another branch from the same reply was faster and has the session: the history as text.
+        plan = self::plan(app, &place, epoch, &asked)?;
+    }
     if let Some(head) = place.head {
         mode::moves_to(app, place.project.id, head, plan.setup.cli.driver)?;
     }
@@ -593,7 +600,15 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
     let tip = (last.map(|id| app.store.get_node(id)).transpose())
         .map_err(internal)?
         .flatten();
-    let resume = history.session(tip.as_ref());
+    let resume = match (history.session(tip.as_ref()), last) {
+        (Some(sid), Some(last)) if !drivers::copies_sessions(cli.driver) => {
+            // Used up by the first message that went on from there, also one that failed
+            // (`begin_turn`): the session may hold that one.
+            let point = app.store.resume_point(last).map_err(internal)?;
+            (!place.resend && point.is_some()).then_some(sid)
+        }
+        (resume, _) => resume,
+    };
     let retry = resume.is_some().then(|| history.again(&prompt)).flatten();
     // Where in that session the parent's turn ended (None for rows from before ADR 0009).
     let resume_at = match (&resume, last) {
@@ -652,6 +667,16 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
         })?;
     }
 
+    let can = drivers::capabilities(cli.driver);
+    let kinds = (asked.attachments.iter().map(|(a, _)| a.kind))
+        .chain(linked.iter().map(|(_, a)| a.kind))
+        .chain((target.content.attachments.iter().filter(|_| place.resend)).map(|a| a.kind));
+    if !can.images && kinds.into_iter().any(|k| k == AttachmentKind::Image) {
+        return Err(bad_request(
+            "this account's CLI takes no images: remove them, or pick another account",
+        ));
+    }
+
     let told = if resume.is_some() {
         Told::just(&prompt)
     } else {
@@ -669,7 +694,7 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
         effort: options.effort.clone(),
         purpose: Purpose::Chat { mode },
         chat_key: task_list,
-        agent_tools: agent_tools::offered(app),
+        agent_tools: can.agents && agent_tools::offered(app),
         own_settings,
     };
     Ok(Plan {

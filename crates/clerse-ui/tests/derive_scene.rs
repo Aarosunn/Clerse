@@ -167,6 +167,7 @@ fn a_chat_shows_the_root_nodes_title_and_description_and_is_renamable() {
         Some(About {
             agent: "Claude".into(),
             text: "Why the tape replay drops lines".into(),
+            describes: true,
             by_agent: true,
             rewriting: false,
         })
@@ -178,6 +179,7 @@ fn a_chat_shows_the_root_nodes_title_and_description_and_is_renamable() {
         Some(About {
             agent: "Claude".into(),
             text: "Working on: prompt 5".into(),
+            describes: true,
             by_agent: false,
             rewriting: false,
         })
@@ -195,6 +197,7 @@ fn a_chat_shows_the_root_nodes_title_and_description_and_is_renamable() {
         win(&d, 1).about,
         Some(About {
             agent: "Claude".into(),
+            describes: true,
             ..Default::default()
         })
     );
