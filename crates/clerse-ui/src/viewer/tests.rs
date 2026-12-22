@@ -753,11 +753,9 @@ fn the_plus_menus_note_is_an_empty_view_linked_to_its_chat() {
     assert!(linked_note_view(&m, None, Some(1)).is_err());
 }
 
-#[test]
-fn a_progress_card_merges_plan_and_own_items_and_names_itself_done_of_total() {
-    use clerse_protocol::{PlanTask, TaskStatus};
-    let mut m = model();
-    let tab = ViewItem {
+/// An empty Progress card.
+fn progress_item() -> ViewItem {
+    ViewItem {
         kind: ViewKind::Progress,
         title: "progress".into(),
         node_id: None,
@@ -766,7 +764,14 @@ fn a_progress_card_merges_plan_and_own_items_and_names_itself_done_of_total() {
         text: Some(String::new()),
         media_type: None,
         data: None,
-    };
+    }
+}
+
+#[test]
+fn a_progress_card_merges_plan_and_own_items_and_names_itself_done_of_total() {
+    use clerse_protocol::{PlanTask, TaskStatus};
+    let mut m = model();
+    let tab = progress_item();
     let v = view(7, ViewState::Open, tab.clone());
     m.apply(Event::ViewUpdated { view: v.clone() });
     // Empty: plain "progress" and empty lists.
@@ -844,16 +849,7 @@ fn a_progress_card_merges_plan_and_own_items_and_names_itself_done_of_total() {
 #[test]
 fn add_item_trims_drops_control_chars_and_ignores_blank() {
     let mut m = model();
-    let tab = ViewItem {
-        kind: ViewKind::Progress,
-        title: "progress".into(),
-        node_id: None,
-        tool_use_id: None,
-        path: None,
-        text: Some(String::new()),
-        media_type: None,
-        data: None,
-    };
+    let tab = progress_item();
     m.apply(Event::ViewUpdated {
         view: view(7, ViewState::Open, tab),
     });
@@ -927,16 +923,7 @@ fn plan_card_hides_to_note_while_the_progress_card_is_pinned_and_returns_when_cl
     };
     assert!(!plan_pinned(&m, 2));
     assert!(has_card(&m));
-    let tab = ViewItem {
-        kind: ViewKind::Progress,
-        title: "progress".into(),
-        node_id: None,
-        tool_use_id: None,
-        path: None,
-        text: Some(String::new()),
-        media_type: None,
-        data: None,
-    };
+    let tab = progress_item();
     // Pinning (Open or Minimised) hides the card and leaves the quiet note.
     m.apply(Event::ViewUpdated {
         view: view(7, ViewState::Open, tab.clone()),

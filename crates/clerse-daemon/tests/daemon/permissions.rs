@@ -648,7 +648,7 @@ async fn the_inbox_lists_pending_requests_and_keeps_decisions_across_restarts() 
     let mut env = Env::new("deny").await;
     let mut c = env.client().await;
     let (_, root) = c.setup(&env.proj()).await;
-    let t0 = wall_ms();
+    let t0 = clerse_now();
     let started = c
         .call("turn.send", json!({"node_id": root, "prompt": "write it"}))
         .await;
@@ -681,13 +681,6 @@ async fn the_inbox_lists_pending_requests_and_keeps_decisions_across_restarts() 
     // "Decided today": nothing after a later cutoff.
     let later = c.call("inbox.list", json!({"since": i64::MAX})).await;
     assert_eq!(later["decided"], json!([]));
-}
-
-fn wall_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as i64
 }
 
 // ---------- permission modes: Auto, Bypass (ADR 0023) ----------

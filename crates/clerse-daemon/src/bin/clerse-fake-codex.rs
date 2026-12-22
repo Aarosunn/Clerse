@@ -33,10 +33,9 @@ use std::time::Duration;
 #[path = "fake/damage.rs"]
 mod damage;
 
-struct Step {
-    sent: Value,
-    received: Vec<Value>,
-}
+#[path = "fake/recording.rs"]
+mod recording;
+use recording::{Step, steps};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -211,23 +210,6 @@ fn note_terminals(message: &Value, running: &mut BTreeMap<String, Value>) {
             }
         }
     }
-}
-
-fn steps(recording: &str) -> Vec<Step> {
-    let mut steps: Vec<Step> = Vec::new();
-    for line in recording.lines().filter(|l| !l.trim().is_empty()) {
-        let mut entry: Value = serde_json::from_str(line).expect("recordings are JSON lines");
-        let message = entry["msg"].take();
-        match (entry["dir"].as_str(), steps.last_mut()) {
-            (Some("send"), _) => steps.push(Step {
-                sent: message,
-                received: Vec::new(),
-            }),
-            (Some("recv"), Some(step)) => step.received.push(message),
-            _ => fail(2, "a recording starts with a `send` line"),
-        }
-    }
-    steps
 }
 
 fn find(steps: &[Step], message: &Value) -> Option<usize> {
