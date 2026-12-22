@@ -84,8 +84,13 @@ pub fn write_fixture(name: &str, raw: &str, project: &Path) -> Result<String, St
     Ok(text)
 }
 
-/// What keeps the CLI from reading a folder's settings again while it runs (ADR 0032).
-const HELD_SETTINGS: &str = r#"{"hooks":{"ConfigChange":[{"matcher":"project_settings|local_settings","hooks":[{"type":"command","command":"exit 2"}]}]}}"#;
+/// What keeps the CLI from reading a folder's settings again while it runs (ADR 0032). Built as the
+/// daemon builds it: the order of the keys depends on the features serde_json was compiled with.
+fn held_settings() -> String {
+    let no = json!({"type": "command", "command": "exit 2"});
+    let hook = json!({"matcher": "project_settings|local_settings", "hooks": [no]});
+    json!({"hooks": {"ConfigChange": [hook]}}).to_string()
+}
 
 /// The daemon's argv for a chat process (`drivers/claude/command.rs` `command`, fresh, with a
 /// model and no effort), with `mode` as `--permission-mode`: what [`Direct`] runs, also for a
@@ -112,7 +117,7 @@ pub fn chat_args(mode: &str, model: &str) -> Vec<String> {
         "--model",
         model,
         "--settings",
-        HELD_SETTINGS,
+        &held_settings(),
     ]
     .map(str::to_owned)
     .to_vec()
