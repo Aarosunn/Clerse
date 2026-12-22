@@ -16,6 +16,7 @@ fn asked(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext)
     };
     let record = json!({
         "project_id": 1,
+        "seen": "ab",
         "files": [".claude/settings.json"],
         "found": [{"kind": "hook", "file": ".claude/settings.json", "name": "Stop",
                    "text": "make lint ".repeat(60)}],
@@ -59,6 +60,7 @@ fn the_card_shows_the_hook_whole_and_only_a_click_answers(cx: &mut TestAppContex
     let no = Call::FolderAnswer {
         project_id: 1,
         claude: FolderChoice::No,
+        seen: Some("ab".into()),
     };
     assert_eq!(sent(&wb, cx), [no]);
 }

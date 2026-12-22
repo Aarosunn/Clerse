@@ -1183,8 +1183,8 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
     agents::refuse_agents_chat(&parent)?; // an agent starts none
     let project = (app.store.get_project(parent.project_id).map_err(internal)?)
         .ok_or_else(|| not_found("the workspace is gone"))?;
-    // No window of its own could show the question.
-    let own_settings = folder::for_side_run(app, &project, cli.driver)?;
+    // `None`: the question is asked at the reply that starts it, and only its CLI waits for that.
+    let own_settings = folder::for_agent(app, &project, cli.driver)?;
     let slot = app.claim_agent(parent.id, max_agents(app))?; // any early return frees it
 
     let agent = Agent {
@@ -1201,7 +1201,8 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
         account_id: Some(asked.account),
         effort: asked.effort.clone(),
         status: AgentStatus::Running,
-        stuck: None,
+        stuck: own_settings.is_none().then(|| spawned::ASKS_FOLDER.into()),
+        asks_folder: own_settings.is_none(),
         tool_call_count: 0,
         recent_tools: vec![],
         steps: vec![],
@@ -1238,7 +1239,7 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
         purpose: Purpose::Chat { mode: AGENT_MODE },
         chat_key: task_list_of(task.id, task.created_at, 0),
         agent_tools: false,
-        own_settings,
+        own_settings: own_settings == Some(true),
     };
     let turn = Turn {
         spawned: Some(Spawned::new(agent.clone(), other_cli)),

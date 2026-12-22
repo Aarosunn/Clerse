@@ -1322,6 +1322,7 @@ mod tests {
                 Call::FolderAnswer {
                     project_id: 2,
                     claude: FolderChoice::No,
+                    seen: None,
                 },
             ),
             (
@@ -1334,7 +1335,10 @@ mod tests {
             assert_eq!(r.call, call);
             assert_eq!(serde_json::to_value(&r).unwrap(), v);
         }
-        let v = json!({"project_id": 2, "claude": "yes", "files": [".mcp.json"],
+        let answer = json!({"id": 1, "method": "folder.answer",
+            "params": {"project_id": 2, "claude": "yes", "seen": "ab"}});
+        assert_eq!(serde_json::to_value(parse(answer.clone())).unwrap(), answer);
+        let v = json!({"project_id": 2, "claude": "yes", "seen": "ab", "files": [".mcp.json"],
             "found": [{"kind": "server", "file": ".mcp.json", "name": "db", "text": "npx db"}],
             "problems": []});
         let record: FolderSettings = serde_json::from_value(v.clone()).unwrap();
@@ -1705,6 +1709,7 @@ mod tests {
             effort: None,
             status: AgentStatus::Running,
             stuck: None,
+            asks_folder: false,
             tool_call_count: 0,
             recent_tools: vec![],
             steps: vec![],
@@ -1725,6 +1730,7 @@ mod tests {
         assert_eq!(status("paused"), AgentStatus::Unknown);
         let stuck = Agent {
             stuck: Some("asked twice, no answer".into()),
+            asks_folder: true,
             ..running.clone()
         };
         let v = serde_json::to_value(&stuck).unwrap();

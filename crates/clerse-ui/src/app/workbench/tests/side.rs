@@ -28,6 +28,7 @@ fn agent(id: i64, parent: i64, name: &str) -> Agent {
         effort: None,
         status: AgentStatus::Running,
         stuck: None,
+        asks_folder: false,
         tool_call_count: 3,
         recent_tools: vec!["Read a.txt".into()],
         steps: vec![],
