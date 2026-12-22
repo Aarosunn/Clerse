@@ -1,7 +1,7 @@
 //! A session that says what a test tells it to, for the turn runner and the pool.
 
 use super::event::AskId;
-use super::{DriverEvent, Gone, NotSent, Prompt, Session, Setup, Stop};
+use super::{DriverEvent, Gone, NotSent, Prompt, Session, Setup, Stop, Users};
 use crate::control::permissions::Verdict;
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,6 +13,8 @@ pub(crate) struct ScriptSession {
     stdin: UnboundedSender<String>,
     /// Asks that wait for an answer.
     asks: usize,
+    /// For a process with several sessions.
+    pub users: Option<Users>,
     /// Alive as long as the session: see [`Script::open`].
     _alive: Arc<()>,
 }
@@ -38,6 +40,7 @@ pub(crate) fn session(pid: u32) -> (ScriptSession, Script) {
         pid: Some(pid),
         stdin: tx,
         asks: 0,
+        users: None,
         _alive: alive,
     };
     (session, test)
@@ -97,5 +100,9 @@ impl Session for ScriptSession {
 
     fn pid(&self) -> Option<u32> {
         self.pid
+    }
+
+    fn users(&self) -> Option<Users> {
+        self.users.clone()
     }
 }

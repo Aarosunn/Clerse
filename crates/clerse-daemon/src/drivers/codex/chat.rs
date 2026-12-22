@@ -25,7 +25,7 @@ use crate::drivers::event::{
     AgentLine, AskId, BackgroundLine, ContextNow, DriverEvent, End, PlanStep, Said,
     SubagentToolResultLine, SubagentToolUseLine, TaskStartedLine, ToolEnd, ToolStart, TurnEnd,
 };
-use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Session, Setup, Stop};
+use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Session, Setup, Stop, Users};
 use crate::features::accounts::Cli;
 use crate::features::agent_tools::{self, Given};
 use crate::features::attachments::text_block;
@@ -168,6 +168,8 @@ pub(crate) struct CodexSession {
     work: JoinSet<Done>,
     /// The chats hold the process: it ends with the last one of them.
     connection: Arc<Connection>,
+    /// This chat is one of the process's.
+    user: Users,
     /// Kept as long as the thread: with it goes its key.
     agent_tools: Option<Given>,
 }
@@ -275,6 +277,7 @@ impl CodexSession {
             ready: VecDeque::new(),
             gone: None,
             work: JoinSet::new(),
+            user: connection.users.clone(),
             connection,
             agent_tools: None,
         }
@@ -1094,6 +1097,10 @@ impl Session for CodexSession {
 
     fn pid(&self) -> Option<u32> {
         self.connection.pid()
+    }
+
+    fn users(&self) -> Option<Users> {
+        Some(self.user.clone())
     }
 
     fn agent_calls(&self) -> Option<&Arc<Calls>> {

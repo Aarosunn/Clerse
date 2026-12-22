@@ -32,6 +32,7 @@ use super::wire::{
     Rights, ServerRequest, Status, ThreadEvent, ThreadOptions, Turn, TurnStart, parse_line,
     parse_unread, same_turn,
 };
+use crate::drivers::Users;
 use crate::drivers::rpc::inbox::{Inbox, Slot, inbox};
 use crate::drivers::rpc::link::{Link, Peer, Running, start};
 use crate::drivers::rpc::message::REFUSED;
@@ -371,13 +372,18 @@ struct Shared {
 pub struct Connection {
     shared: Arc<Shared>,
     process: Running,
+    pub(crate) users: Users,
 }
 
 impl Connection {
     /// Starts the process and shakes hands.
     pub async fn open(launch: &Launch, limits: Limits) -> Result<Self, Error> {
         let (shared, process) = start(launch.app_server(), NAME, false, limits, Shared::new)?;
-        let connection = Self { shared, process };
+        let connection = Self {
+            shared,
+            process,
+            users: Users::default(),
+        };
         // `experimentalApi`: background terminals and `excludeTurns` are only there with it.
         let client = json!({
             "clientInfo": { "name": "clerse", "title": "Clerse", "version": env!("CARGO_PKG_VERSION") },
@@ -1297,6 +1303,7 @@ pub(super) mod tests {
         let connection = Connection {
             shared: Arc::new(Shared::new(link)),
             process: Running::nothing(),
+            users: Users::default(),
         };
         Played {
             connection: Arc::new(connection),
