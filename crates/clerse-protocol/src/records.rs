@@ -13,6 +13,23 @@ pub type ViewId = i64;
 pub type AccountId = i64;
 pub type AgentId = i64;
 
+/// Raised with every change of the protocol that a client or daemon of the other side of it would
+/// get wrong (a renamed field, a call that means something else); not for an addition.
+/// 1 was v0.1.0, which had no `daemon.version`.
+pub const PROTOCOL: u32 = 2;
+
+/// Answer to `daemon.version`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct DaemonVersion {
+    /// The daemon's release, `"0.2.0"`: for display.
+    pub version: String,
+    /// Its [`PROTOCOL`]: another number than the client's own = do not go on with this daemon.
+    pub protocol: u32,
+    /// How many turns run now, in every workspace: what a stop would cut off.
+    #[serde(default)]
+    pub turns: u32,
+}
+
 /// Who wrote a title or description. The owner's text is never replaced by the agent's.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

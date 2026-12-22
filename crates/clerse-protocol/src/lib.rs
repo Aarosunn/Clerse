@@ -1446,6 +1446,22 @@ mod tests {
     }
 
     #[test]
+    fn daemon_version_and_stop_round_trip() {
+        let req = parse(json!({"id": 1, "method": "daemon.version", "params": {}}));
+        assert_eq!(req.call, Call::DaemonVersion {});
+        assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
+        for (params, force) in [(json!({}), false), (json!({"force": true}), true)] {
+            let req = parse(json!({"id": 2, "method": "daemon.stop", "params": params}));
+            assert_eq!(req.call, Call::DaemonStop { force });
+            assert_eq!(serde_json::to_value(&req).unwrap()["params"], params);
+        }
+        // A newer daemon may say more.
+        let v = json!({"version": "0.3.0", "protocol": 3, "since": "later"});
+        let v: DaemonVersion = serde_json::from_value(v).unwrap();
+        assert_eq!((v.version.as_str(), v.protocol, v.turns), ("0.3.0", 3, 0));
+    }
+
+    #[test]
     fn agent_call_event_and_record_round_trip() {
         let req = parse(json!({"id": 1, "method": "agent.list", "params": {"node_id": 10}}));
         assert_eq!(req.call, Call::AgentList { node_id: 10 });

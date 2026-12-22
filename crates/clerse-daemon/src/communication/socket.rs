@@ -5,8 +5,8 @@ use crate::drivers::claude::{self, bad_request, internal, not_found};
 use crate::features::{accounts, agents, chat, clear, collections, commands, context, files, mode};
 use crate::{App, NO_PROJECT, execution};
 use clerse_protocol::{
-    AwayTile, Call, CanvasLayout, Event, Outcome, ProjectId, Request, Response, RpcError,
-    SectionLayout, TileTree, encode, preorder,
+    AwayTile, Call, CanvasLayout, DaemonVersion, ErrorCode, Event, Outcome, PROTOCOL, ProjectId,
+    Request, Response, RpcError, SectionLayout, TileTree, encode, preorder,
 };
 use serde_json::{Value, json};
 use std::fs::{File, TryLockError};
@@ -94,6 +94,7 @@ async fn serve(app: Arc<App>, stream: UnixStream) {
     let mut buf = Vec::new();
     let mut sub = Sub {
         project: None,
+        stop: false,
         rx: Some(app.events.subscribe()),
     };
     let (resp_tx, mut resp_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
@@ -133,7 +134,11 @@ async fn serve(app: Arc<App>, stream: UnixStream) {
                 Line::Eof => break, // EOF or read error: client gone
             },
         };
-        if wr.write_all(out.as_bytes()).await.is_err() {
+        let written = wr.write_all(out.as_bytes()).await;
+        if sub.stop {
+            app.stop.notify_one();
+        }
+        if written.is_err() {
             break;
         }
     }
@@ -178,6 +183,8 @@ async fn read_line(rd: &mut BufReader<tokio::net::unix::OwnedReadHalf>, buf: &mu
 /// `project_updated`, `collections_updated`); `events.subscribe` adds a workspace (see [`forwards`]).
 struct Sub {
     project: Option<ProjectId>,
+    /// `daemon.stop` was accepted: the daemon goes once the answer is written.
+    stop: bool,
     /// `None` once the channel closed (the daemon is going away).
     rx: Option<broadcast::Receiver<(ProjectId, Arc<Event>)>>,
 }
@@ -198,7 +205,7 @@ fn forwards(want: Option<ProjectId>, pid: ProjectId, ev: &Event) -> bool {
 
 /// Next event this connection gets; pends forever once the channel closed.
 async fn next_event(sub: &mut Sub) -> Option<Arc<Event>> {
-    let Sub { project, rx } = sub;
+    let Sub { project, rx, .. } = sub;
     let Some(rx) = rx else {
         return std::future::pending().await;
     };
@@ -771,6 +778,21 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
         Call::ChatSetMode { node_id, mode } => to_value(mode::set_mode(app, node_id, mode)?),
         Call::ChatGetMode { node_id } => to_value(mode::get_mode(app, node_id)?),
         Call::ChatClear { node_id } => to_value(clear::clear_window(app, node_id)?),
+        Call::DaemonVersion {} => to_value(DaemonVersion {
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            protocol: PROTOCOL,
+            turns: app.running_turns(),
+        }),
+        Call::DaemonStop { force } => {
+            if !force && app.is_busy() {
+                return Err(RpcError::new(
+                    ErrorCode::Busy,
+                    "a reply is still being written",
+                ));
+            }
+            sub.stop = true;
+            Ok(Value::Null)
+        }
         Call::AgentList { node_id } => to_value(agents::list(app, node_id)?),
         Call::ChatDescribe { .. } | Call::ProjectFiles { .. } => {
             unreachable!("handled asynchronously in handle_line")

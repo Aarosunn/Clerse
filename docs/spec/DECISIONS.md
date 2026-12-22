@@ -230,6 +230,7 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 - **Live tool output is an optional event**, not stored: no CLI we drive is known to need it. Codex may send none.
 - **An unknown cost is null, never 0.** A CLI may give no price (agy), a turn may end before it says, and a session's total may be unknown or start again; `usage.cost` counts such turns (`turns_without_cost`) instead of pricing them at 0. Context categories are optional for the same reason: some CLIs give totals only.
 - **Limits** are a list of named windows per account, stored on the account; an account that reported none has no record, so nothing can show 0 % for "unknown".
+- **A daemon says which protocol it speaks** (`daemon.version`) and stops when asked (`daemon.stop`): the daemon outlives the app, so after an update an old one may still answer. The number is raised for changes that are not plain additions; a release number alone would not tell two builds of one release apart.
 
 ## ADR 0026: Agents and background shells are stored records
 2026-12-22 · accepted (v0.2.0 run). Both were known only while a process lived: agents in daemon memory, shells not at all.
@@ -243,4 +244,4 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 
 - The database is `canvas.db` in the data dir, with one migration (`migrations/0001_v0.2.0.sql`) instead of the 28 of v0.1.0. v0.1.0's `clerse.db` is neither opened nor deleted: a v0.1.0 daemon still finds its data.
 - The file is marked (`application_id` = "Clrs"). A database that has tables but not the mark (someone pointed the daemon at a v0.1.0 file, or at another program's) is refused with a message and left as it is.
-- `migrate` (`data/store.rs`) is the one place that sees the old version before anything changes: backup-before-migrate and refuse-newer go there (row P11). Until then `rusqlite_migration` refuses a newer `user_version` with its own error.
+- `migrate` (`data/store.rs`) is the one place that sees the old version before anything changes: backup-before-migrate and refuse-newer go there (row P11). Until then a database from a newer Clerse is opened as it is, without a check.

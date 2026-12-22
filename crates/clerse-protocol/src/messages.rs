@@ -387,6 +387,17 @@ pub enum Call {
     /// has run for that chat. `not_found` for an unknown node.
     #[serde(rename = "chat.commands")]
     ChatCommands { node_id: NodeId },
+    /// → [`DaemonVersion`](crate::DaemonVersion). A client asks it first: a daemon older than the
+    /// call answers `bad_request` (unknown method), which says the same as another `protocol`.
+    #[serde(rename = "daemon.version")]
+    DaemonVersion {},
+    /// → `null`, then the daemon stops as on SIGTERM and its socket goes. `busy` while a turn or a
+    /// side question runs, unless `force`: then they end as when it is killed.
+    #[serde(rename = "daemon.stop")]
+    DaemonStop {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        force: bool,
+    },
     /// → `Agent[]`: every agent started in `node_id`'s chat, oldest first. `not_found` for an
     /// unknown node.
     #[serde(rename = "agent.list")]

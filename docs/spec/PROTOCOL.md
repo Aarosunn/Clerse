@@ -45,6 +45,13 @@ An unparseable line, or one with no readable `id` (a `u64`), is answered `bad_re
 
 ## Methods
 
+### The daemon
+
+| Method | Params | Result and rules |
+|---|---|---|
+| `daemon.version` | `{}` | `DaemonVersion {version, protocol, turns}`. The first call of a client: `turns` is how many run now; `version` is the daemon's release, for display; `protocol` is `clerse_protocol::PROTOCOL` (now 2), raised with every change that is not a plain addition. Another number than the client's own, or `bad_request` (a daemon older than this call), means: do not go on with this daemon |
+| `daemon.stop` | `{force?}` | `null`, then the daemon stops as on SIGTERM and removes its socket. `busy` while a turn, a btw or a description runs, unless `force`: then they end as when the daemon is killed (`content.end = "daemon_restarted"`) |
+
 ### Workspaces and collections
 
 | Method | Params | Result and rules |

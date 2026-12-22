@@ -72,6 +72,8 @@ pub(crate) struct App {
     pub(crate) asides: Mutex<std::collections::HashMap<clerse_protocol::AsideId, Arc<Notify>>>,
     /// Chats currently running a one-shot `chat.describe` aside (ADR 0014).
     pub(crate) describing: Mutex<std::collections::HashSet<clerse_protocol::NodeId>>,
+    /// `daemon.stop`: wakes [`run`].
+    pub(crate) stop: Notify,
     /// Idle persistent `claude` processes (P1, ADR 0009); running turns hold theirs themselves.
     pub(crate) live: execution::pool::Pool,
     pub claude_bin: PathBuf,
@@ -257,6 +259,20 @@ impl App {
             .any(|t| t.window_head == Some(head))
     }
 
+    pub(crate) fn running_turns(&self) -> u32 {
+        self.turns.lock().unwrap_or_else(|e| e.into_inner()).len() as u32
+    }
+
+    /// True while a turn, a side question or a description runs.
+    pub(crate) fn is_busy(&self) -> bool {
+        fn any<T>(m: &Mutex<T>, empty: impl Fn(&T) -> bool) -> bool {
+            !empty(&m.lock().unwrap_or_else(|e| e.into_inner()))
+        }
+        any(&self.turns, |t| t.is_empty())
+            || any(&self.asides, |a| a.is_empty())
+            || any(&self.describing, |d| d.is_empty())
+    }
+
     pub(crate) fn release_turn(&self, root: clerse_protocol::NodeId) {
         self.turns
             .lock()
@@ -301,6 +317,7 @@ impl App {
             turns: Mutex::new(Default::default()),
             asides: Mutex::new(Default::default()),
             describing: Mutex::new(Default::default()),
+            stop: Notify::new(),
             live: Default::default(),
             claude_bin: PathBuf::new(),
             transcripts_dir: PathBuf::new(),
@@ -319,6 +336,11 @@ pub struct Handle {
 }
 
 impl Handle {
+    /// Waits until a client asks the daemon to stop (`daemon.stop`).
+    pub async fn stop_asked(&self) {
+        self.app.stop.notified().await;
+    }
+
     /// Stop accepting, drop every connection and turn (killing any `claude` child), remove the socket.
     pub async fn shutdown(self) {
         self.accept.abort();
@@ -355,6 +377,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
                 turns: Mutex::new(Default::default()),
                 asides: Mutex::new(Default::default()),
                 describing: Mutex::new(Default::default()),
+                stop: Notify::new(),
                 live: Default::default(),
                 claude_bin: config.claude_bin,
                 transcripts_dir: config.transcripts_dir,
@@ -434,7 +457,7 @@ pub(crate) fn private(path: &std::path::Path, mode: u32) -> io::Result<()> {
     Ok(())
 }
 
-/// Run until SIGINT/SIGTERM.
+/// Run until SIGINT, SIGTERM or a client's `daemon.stop`.
 pub async fn run(config: Config) -> io::Result<()> {
     let socket = config.socket.clone();
     let handle = start(config).await?;
@@ -443,6 +466,7 @@ pub async fn run(config: Config) -> io::Result<()> {
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}
         _ = term.recv() => {}
+        _ = handle.stop_asked() => {}
     }
     eprintln!("clerse-daemon: shutting down");
     handle.shutdown().await;
