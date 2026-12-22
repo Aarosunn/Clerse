@@ -136,6 +136,17 @@ impl Workbench {
         cx.notify();
     }
 
+    /// The agent that tool use `t` of the reply `node` started, a chat's reply or an agent's, and
+    /// the list it is in: its window is the one of whoever shows the reply.
+    pub(crate) fn agent_of_tool(&self, node: NodeId, t: usize) -> Option<(SideKey, SideId)> {
+        let l = self.live_ref()?;
+        let call = l.model.message(node)?.content.tools.get(t)?;
+        let id = l.model.agent_of_call(node, &call.id)?.id;
+        let mut lists = l.sides.iter().filter(|(k, _)| k.kind == SideKind::Agents);
+        let (key, _) = lists.find(|(_, list)| list.iter().any(|e| e.id == id))?;
+        Some((*key, id))
+    }
+
     /// Row `tab` of list `key`: it has a tab at the end of its owner's window, shown and selected;
     /// one that is there already is lit. Full screen ends first; the list stays.
     pub(crate) fn open_side(&mut self, key: SideKey, tab: SideId, cx: &mut Context<Self>) {

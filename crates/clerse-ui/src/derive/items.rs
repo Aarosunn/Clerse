@@ -324,6 +324,7 @@ pub(super) fn reply_items(
     plan_pinned: bool,
     pending: &[&PermissionRequest],
     question_answers: &HashMap<String, String>,
+    started: impl Fn(&ToolCall) -> bool,
     left: &Left,
     now_ms: i64,
 ) -> Vec<Item> {
@@ -413,7 +414,8 @@ pub(super) fn reply_items(
                 continue;
             }
         }
-        let row = tool_row(n, i, t, pending, now_ms);
+        let mut row = tool_row(n, i, t, pending, now_ms);
+        row.opens |= started(t);
         let c = class(t.kind);
         if c == 0 || run.first().is_some_and(|(_, f)| class(f.kind) != c) {
             flush(&mut run, &mut items);
@@ -973,6 +975,7 @@ mod tests {
             false,
             &[],
             &answers,
+            |_| false,
             &Left::Nothing,
             0,
         );

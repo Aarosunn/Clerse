@@ -89,6 +89,8 @@ pub fn side_chip(c: SideChip, on_click: RingHandler) -> AnyElement {
 /// One row of the list.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SideRow {
+    /// How many steps it is set in: it was started by the last row above it with one less.
+    pub depth: usize,
     pub mark: SideMark,
     pub name: SharedString,
     /// Whose it is, and what its tooltip says.
@@ -209,7 +211,8 @@ pub fn side_list(
         ))
 }
 
-/// How far a row's lines under its name are set in: under the name, past the mark.
+/// How far a row's lines under its name are set in: under the name, past the mark. Also one step
+/// of [`SideRow::depth`]: its mark stands under the name of the one that started it.
 const ROW_INSET: f32 = SIDE_MARK + ROW_GAP;
 const ROW_GAP: f32 = 7.;
 
@@ -235,7 +238,8 @@ fn list_row(i: usize, r: SideRow, open: impl Fn(&mut Window, &mut App) + 'static
         .flex_none()
         .flex_col()
         .gap(u(2.))
-        .px(u(8.))
+        .pl(u(8. + r.depth as f32 * ROW_INSET))
+        .pr(u(8.))
         .py(u(7.))
         .rounded(u(8.))
         .cursor_pointer()

@@ -1,4 +1,4 @@
-//! `canvas-agent-tabs`: a chat with four agents and a branch with one, live but without a daemon
+//! `canvas-agent-tabs`: a chat with four agents, one of which started another, and a branch with one, live but without a daemon
 //! (`Workbench::with_model`), its list and its agents window open (`Workbench::show_sides`).
 
 use clerse_protocol::{
@@ -110,12 +110,18 @@ pub fn model() -> Model {
     };
     let mut stuck = agent(3, "c", "Trace the restart path", AgentStatus::Running, 12);
     stuck.stuck = Some("No answer for 5 minutes".into());
+    let nested = Agent {
+        parent_node_id: 90,
+        parent_agent_id: Some(2),
+        ..agent(6, "f", "Count the sleeps", AgentStatus::Running, 1)
+    };
     let agents = vec![
         agent(1, "a", "Survey permission call sites", AgentStatus::Done, 4),
         agent(2, "b", "Draft timeout tests", AgentStatus::Running, 3),
         stuck,
         agent(4, "d", "Read the notes", AgentStatus::Failed, 1),
         agent(5, "e", "Design one timer", AgentStatus::Running, 2),
+        nested,
     ];
     let mut m = Model::new("/w");
     m.on_connected();

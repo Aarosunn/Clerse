@@ -39,6 +39,11 @@ impl Book {
         self.chats.values().flatten().find(|a| a.id == id)
     }
 
+    /// The agent that the call `call` of the reply `node` started.
+    pub fn of_call(&self, node: NodeId, call: &str) -> Option<&Agent> {
+        (self.chats.values().flatten()).find(|a| a.parent_node_id == node && a.tool_call_id == call)
+    }
+
     /// A lost socket: every shown chat is read again.
     pub fn forget_asked(&mut self) {
         self.asked.clear();
