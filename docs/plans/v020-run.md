@@ -57,7 +57,7 @@ One builder per row. "Needs" is what must be merged first. Files are the main on
 | P8 | Rename inside the header and in the chat's own tab; true full screen at any zoom; "Edited 3 files" unfolds; Waiting keeps its selection; view glides back after a left popup | `5654f539` `3064c138` `3293a513` `f823207d` `eb612550` `631eef7a` | F4 |
 | P9 | `/clear` keeps every window in place | `36a66998` | P2 P4 |
 | P10 | Hub and Settings: agent marks, usage per account, the logo that is missing in the app | `174f0323`, `UNSETTLED.md` | F1 |
-| P11 | Decided earlier, not built: find `claude` outside `PATH`; back up before a migration; refuse newer data; notice an old daemon; 4 GB / 1 hour idle process budget; the six known bugs in `UNSETTLED.md` | `next.md` | F1 |
+| P11 | Decided earlier, not built: find `claude` outside `PATH`; back up before a migration; refuse newer data; notice an old daemon; 4 GB / 1 hour idle process budget; the six known bugs in `UNSETTLED.md`; a repo's own `.claude/settings.json`: ask once per folder, remember it, "no" still loads its `CLAUDE.md` (`next.md` v0.2.0 c) | `next.md` | F1 |
 
 ### D: drivers (`DRIVERS.md`; its §7 recommendations are the defaults)
 | Row | What | Needs |
