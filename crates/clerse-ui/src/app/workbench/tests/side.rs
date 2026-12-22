@@ -4,7 +4,8 @@ use super::*;
 use crate::chat::side::side_win;
 use crate::chat::window::SideHit;
 use crate::state::side_windows::{SideKey, SideKind};
-use clerse_protocol::{Agent, AgentStatus, SectionTile};
+use clerse_protocol::{Agent, AgentStatus, NodeStatus, SectionTile};
+use clerse_theme::components::SideMark;
 
 const CHAT: SideKey = SideKey {
     kind: SideKind::Agents,
@@ -582,4 +583,65 @@ fn a_new_branch_is_shown_with_its_chat(cx: &mut TestAppContext) {
         assert!(of(3).is_some() && of(3) == of(1), "in the chat's section");
     });
     fits_section(&wb, cx, 1);
+}
+
+/// An agent in the background outlives its turn: the chip, the list and the open tab say so until
+/// it ends. What its call returned at once ("launched") is never shown as its answer.
+#[gpui::test]
+fn an_agent_in_the_background_runs_on_after_its_turn(cx: &mut TestAppContext) {
+    let reader = Agent {
+        child_node_id: Some(50),
+        ..agent(10, 2, "Reader")
+    };
+    let (wb, cx) = open_with(vec![reader.clone()], cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let reply = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
+        reply.content.tools = serde_json::from_value(json!([{
+            "id": "t10", "name": "Agent", "input": {}, "result": "Async agent launched",
+        }]))
+        .unwrap();
+        assert_eq!(reply.status, NodeStatus::Done, "the turn is over");
+        l.dirty = true;
+    });
+    wb.update(cx, |t, cx| t.open_side(CHAT, 10, cx));
+    settle(&wb, cx);
+    let shows = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let of = |id| t.scene.windows.iter().find(|w| w.id == id).unwrap();
+            let chip = of(1).side.chips[0].clone();
+            let tab = of(side_win(SideKind::Agents, 10));
+            let row = &t.live_ref().unwrap().sides[&CHAT][0];
+            let mark = tab.side.head.as_ref().unwrap().tabs[0].mark;
+            (chip.text.to_string(), mark, row.mark, row.now.clone())
+        })
+    };
+    let running = SideMark::Running;
+    let is = ("1 agent".into(), running, running, "Read a.txt".into());
+    assert_eq!(shows(cx), is);
+    let ended = Agent {
+        status: AgentStatus::Done,
+        ended_at: Some(60_000),
+        ..reader
+    };
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.apply(Event::AgentUpdated { agent: ended });
+        l.dirty = true;
+    });
+    settle(&wb, cx);
+    let done = SideMark::Done;
+    assert_eq!(shows(cx), ("1 done".into(), done, done, "Done".into()));
+    // Its answer is what it said last in its own chat, once that is read.
+    let mut said = node(51, Some(50), Role::Assistant);
+    said.content.text = "Three call sites".into();
+    said.content.agent_id = Some(10);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let ask = Call::AgentNodes { agent_id: 10 };
+        l.model.on_response(&ask, Ok(json!([said])));
+        l.dirty = true;
+    });
+    settle(&wb, cx);
+    assert_eq!(shows(cx).3, "Three call sites");
 }
