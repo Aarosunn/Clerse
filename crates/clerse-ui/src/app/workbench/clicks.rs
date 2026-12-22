@@ -599,6 +599,9 @@ impl Workbench {
                 crate::views::window::reveal(l, v);
             }
             l.dirty = true;
+            if let Some(v) = view {
+                self.show_abroad(v, win, cx);
+            }
             return cx.notify();
         }
         if c == ToolClick::Plan {
@@ -610,6 +613,9 @@ impl Workbench {
                     crate::views::window::reveal(l, v);
                 }
                 l.dirty = true;
+                if let Some(v) = view {
+                    self.show_abroad(v, win, cx);
+                }
                 return cx.notify();
             }
             let restored = l.ui.plan_hidden.remove(&node);

@@ -250,8 +250,9 @@ impl Workbench {
     }
 
     /// A row of the list: that View opens (undoable when it was closed or hidden) and is the
-    /// selected View.
+    /// selected View. The camera goes to one in another chat's section.
     pub(crate) fn open_view(&mut self, v: ViewId, cx: &mut Context<Self>) {
+        let from = self.views.shown.map(|s| s.win).or(self.scene.selected);
         let Some(l) = self.live_mut() else {
             return;
         };
@@ -260,7 +261,9 @@ impl Workbench {
         crate::views::window::reveal(l, v);
         l.ui.view_sel = Some(v);
         l.dirty = true;
-        self.flash_window(FlashAt::Window(viewer::view_win(v)), FLASH_MS, cx);
+        if from.is_none_or(|from| !self.show_abroad(v, from, cx)) {
+            self.flash_window(FlashAt::Window(viewer::view_win(v)), FLASH_MS, cx);
+        }
     }
 }
 

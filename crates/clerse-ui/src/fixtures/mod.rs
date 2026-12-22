@@ -48,7 +48,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 46] = [
+pub const DEV: [&str; 47] = [
     "canvas-md",
     // The look of a chat beside the UX page: your bubble, a reply, tool lines running / done /
     // failed, stopped and failed turns, a question card.
@@ -84,6 +84,9 @@ pub const DEV: [&str; 46] = [
     // C10: two derived chats, before and after dropping the top chat onto the bottom one.
     "canvas-push",
     "canvas-push-after",
+    // P3b: two chats; the Views window of the second holds a card of a branch of the first and one
+    // of a closed chat.
+    "canvas-card-abroad",
     // C16: canvas-1 with its chat's btw history open, one row expanded.
     "canvas-btw",
     // C23u: canvas-1 with a chat per permission mode (the head pills).
@@ -227,7 +230,7 @@ pub fn views_rows() -> Vec<crate::viewer::CollectionRow> {
         view,
         name: name.into(),
         state,
-        window: None,
+        place: None,
         asleep: false,
     })
     .collect()
@@ -363,6 +366,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-branches" => canvas_branches(),
         "canvas-views-window" => views::views_window(views::Look::Three),
         "canvas-views-two" => views::views_window(views::Look::Two),
+        "canvas-card-abroad" => canvas_card_abroad(),
         "canvas-views-stack" => views::views_window(views::Look::Stack),
         "canvas-views-lit" => views::views_window(views::Look::Lit),
         "canvas-views-loose" => views::views_window(views::Look::Loose),
