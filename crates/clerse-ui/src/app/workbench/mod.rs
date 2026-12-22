@@ -197,6 +197,8 @@ pub struct Workbench {
     pub(crate) cam_pending: Option<(f32, f32, f32)>,
     /// The crumb's chat switcher is open, its cursor on this row (`canvas::chats`).
     pub(crate) switcher: Option<usize>,
+    /// The keys moved in that list: only then is their row filled (page: `:focus-visible`).
+    pub(crate) switcher_keyed: bool,
     /// When it opened (`now_ms`): a dismiss right after is the second click of a double click.
     pub(crate) switcher_at: f64,
     /// What the pointer carries: a branch, a Views window, a card, a message (`canvas::carrying`).
@@ -549,6 +551,7 @@ impl Workbench {
             from_hub: false,
             cam_pending: None,
             switcher: None,
+            switcher_keyed: false,
             switcher_at: 0.,
             carrying: None,
             tab_places: Default::default(),
