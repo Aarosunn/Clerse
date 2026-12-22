@@ -273,13 +273,21 @@ fn agent_mark(model: &Model, a: &Agent) -> SideMark {
     }
 }
 
-/// The model that `a` runs on, with its account if it has one of its own ("Opus 5.5 \u{b7} Claude 2").
+/// The model that `a` runs on, with its account ("Opus 5.5 \u{b7} Claude 2"): always if that is not the
+/// one of the chat that started it, also while the model is not known, else as a chat names it.
 fn model_of(model: &Model, a: &Agent) -> Option<String> {
-    let name = model_display(&model.accounts, a.model.as_deref()?);
-    Some(match a.account_id {
-        Some(account) => with_account(&model.accounts, account, name),
-        None => name,
-    })
+    let name = (a.model.as_deref()).map(|m| model_display(&model.accounts, m));
+    let Some(account) = a.account_id else {
+        return name; // its chat's
+    };
+    let chat = model.message(a.parent_node_id).map(|n| n.account_id);
+    if chat == Some(account) {
+        return name.map(|name| with_account(&model.accounts, account, name));
+    }
+    let own = model.accounts.iter().find(|own| own.id == account);
+    let whose = own.map_or_else(|| format!("account {account}"), |own| own.name.clone());
+    let both = name.into_iter().chain([whose]);
+    Some(both.collect::<Vec<_>>().join(" \u{b7} "))
 }
 
 /// The same with its effort, if that is known ("Opus 5.5 \u{b7} Claude 2 Medium").
@@ -538,10 +546,38 @@ mod tests {
         let whose = |id: SideId| (rows[&id].0, &rows[&id].1[..]);
         let two = "Opus 5.5 \u{b7} Claude 2 Medium";
         assert_eq!(whose(1), (Icon::AgentClaude, two));
-        assert_eq!(whose(4), (Icon::AgentCodex, "GPT-5.6 Sol Extra high"));
+        let codex = "GPT-5.6 Sol \u{b7} Codex Extra high";
+        assert_eq!(whose(4), (Icon::AgentCodex, codex));
         assert_eq!(whose(3), (Icon::AgentClaude, "Haiku 5.5"), "its chat's");
         // What an agent starts in its own CLI runs there too.
         assert_eq!(whose(6), (Icon::AgentCodex, "GPT-5.6 Terra"));
+    }
+
+    /// Whose quota an agent uses shows in both directions, and before its first answer names a model.
+    #[test]
+    fn an_agent_on_another_account_than_its_chat_always_names_it() {
+        let named = |chat: i64, agent: i64, with: Option<&str>| {
+            let mut model = crate::fixtures::sides::any_model();
+            let mut a = model.agents_of(1)[0].clone();
+            let mut node = model.message(a.parent_node_id).unwrap().clone();
+            node.account_id = chat;
+            model.apply(Event::NodeUpdated { node });
+            a.account_id = Some(agent);
+            a.model = with.map(Into::into);
+            model_of(&model, &a)
+        };
+        let opus = Some("claude-opus-5-5");
+        for (chat, agent, with, says) in [
+            (2, 1, opus, Some("Opus 5.5 \u{b7} Claude")),
+            (2, 1, None, Some("Claude")),
+            (1, 2, None, Some("Claude 2")),
+            (1, 99, None, Some("account 99")),
+            (1, 1, opus, Some("Opus 5.5")),
+            (2, 2, opus, Some("Opus 5.5 \u{b7} Claude 2")),
+            (2, 2, None, None),
+        ] {
+            assert_eq!(named(chat, agent, with).as_deref(), says, "{chat} {agent}");
+        }
     }
 
     /// The call returned at once: what it says is for the model, whatever became of the agent.

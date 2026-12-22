@@ -584,7 +584,8 @@ impl Store {
     pub fn get_node(&self, id: NodeId) -> DbResult<Option<Node>> {
         let db = self.db();
         let n = db
-            .query_row(&format!("{NODE_SELECT} WHERE id = ?1"), [id], node_from_row)
+            .prepare_cached(&format!("{NODE_SELECT} WHERE id = ?1"))?
+            .query_row([id], node_from_row)
             .optional()?;
         Ok(n.map(|n| self.overlay(n)))
     }
@@ -646,9 +647,12 @@ impl Store {
         let Some(head) = self.window_head(id)? else {
             return Ok(None);
         };
-        let line = self.window_line(head)?;
-        let tip = line.iter().rev().find(|n| n.role == Role::Assistant);
-        Ok(tip.map(|n| n.id))
+        for id in self.window_line_ids(head)?.into_iter().rev() {
+            if (self.get_node(id)?).is_some_and(|n| n.role == Role::Assistant) {
+                return Ok(Some(id));
+            }
+        }
+        Ok(None)
     }
 
     /// True when `id` or one of its ancestors is deleted.
@@ -727,6 +731,11 @@ impl Store {
         let nodes = tx.execute("DELETE FROM nodes WHERE id IN purge", [])?;
         tx.commit()?;
         Ok(nodes + asides)
+    }
+
+    /// The head of the chat `id` is in ([`Node::toward_chat`]); `None` when there is no such node.
+    pub fn chat_head(&self, id: NodeId) -> DbResult<Option<NodeId>> {
+        Ok(chat_head(&self.db(), id).optional()?.map(|n| n.id))
     }
 
     /// Ancestors of `id`, root first, excluding `id` itself.
@@ -1249,13 +1258,23 @@ impl Store {
     pub fn get_setting(&self, scope: &str, key: &str) -> DbResult<Option<Value>> {
         let raw: Option<String> = self
             .db()
-            .query_row(
-                "SELECT value_json FROM settings WHERE scope = ?1 AND key = ?2",
-                [scope, key],
-                |r| r.get(0),
-            )
+            .prepare_cached("SELECT value_json FROM settings WHERE scope = ?1 AND key = ?2")?
+            .query_row([scope, key], |r| r.get(0))
             .optional()?;
         Ok(raw.and_then(|s| serde_json::from_str(&s).ok()))
+    }
+
+    /// `key` in every scope that has it: `(scope, value)`.
+    pub fn settings_named(&self, key: &str) -> DbResult<Vec<(String, Value)>> {
+        let db = self.db();
+        let mut q = db.prepare("SELECT scope, value_json FROM settings WHERE key = ?1")?;
+        let rows = q.query_map([key], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))?;
+        let read = |(scope, raw): (String, String)| Some((scope, serde_json::from_str(&raw).ok()?));
+        Ok(rows
+            .collect::<DbResult<Vec<_>>>()?
+            .into_iter()
+            .filter_map(read)
+            .collect())
     }
 
     pub fn set_setting(&self, scope: &str, key: &str, value: &Value) -> DbResult<()> {
@@ -1382,19 +1401,37 @@ pub fn cancel_pending(c: &mut NodeContent) {
 /// The chat of the project `node` is in, by its head ([`Node::toward_chat`]). In an agent's own chat:
 /// the one that agent was started in, however many agents that goes through.
 fn chat_of(db: &Connection, node: NodeId) -> DbResult<NodeId> {
-    let mut stmt = db.prepare(&format!("{NODE_SELECT} WHERE id = ?1"))?;
     let mut at = node;
     loop {
-        let n = stmt.query_row([at], node_from_row)?;
-        at = match (n.toward_chat(), n.content.agent_id) {
-            (Some(up), _) => up,
-            (None, Some(agent)) => db.query_row(
+        let head = chat_head(db, at)?;
+        at = match head.content.agent_id {
+            Some(agent) => db.query_row(
                 "SELECT parent_node_id FROM agents WHERE id = ?1",
                 [agent],
                 |r| r.get(0),
             )?,
-            (None, None) => return Ok(at),
+            None => return Ok(head.id),
         };
+    }
+}
+
+/// The head of the chat `node` is in, by [`Node::toward_chat`]. Only a node with neither a parent
+/// nor a first attempt is read whole: just that one's content can say where to go on.
+fn chat_head(db: &Connection, node: NodeId) -> DbResult<Node> {
+    let mut up =
+        db.prepare_cached("SELECT COALESCE(parent_id, resend_of) FROM nodes WHERE id = ?1")?;
+    let mut whole = db.prepare_cached(&format!("{NODE_SELECT} WHERE id = ?1"))?;
+    let mut at = node;
+    loop {
+        if let Some(next) = up.query_row([at], |r| r.get(0))? {
+            at = next;
+            continue;
+        }
+        let n = whole.query_row([at], node_from_row)?;
+        match n.toward_chat() {
+            Some(next) => at = next,
+            None => return Ok(n),
+        }
     }
 }
 
@@ -1896,6 +1933,39 @@ mod tests {
         assert_eq!((v.node_id, v.linked_id), (None, None));
         assert!(!s.restore_view(old_view.id).unwrap());
         assert!(s.get_view(old_view.id).unwrap().is_none());
+    }
+
+    /// A turn asks these of its chat several times. They go by columns: reading every message whole
+    /// each time made each send slower than the one before.
+    #[test]
+    fn a_turns_walks_do_not_read_the_messages_on_the_way() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("t.db")).unwrap();
+        let p = s.add_project("/x", "x").unwrap();
+        let mut ids: Vec<NodeId> = vec![];
+        for role in [Role::User, Role::Assistant].repeat(3) {
+            let content = NodeContent::default();
+            let n = s.insert_node(p.id, ids.last().copied(), role, NodeStatus::Done, content);
+            ids.push(n.unwrap().id);
+        }
+        let (head, middle, tip) = (ids[0], ids[2], ids[5]);
+        (s.db())
+            .execute(
+                "UPDATE nodes SET content_json = '1' WHERE id = ?1",
+                [middle],
+            )
+            .unwrap();
+        assert!(s.get_node(middle).is_err(), "cannot be read");
+
+        assert_eq!(s.chat_head(tip).unwrap(), Some(head));
+        assert_eq!(s.agents_chat(tip).unwrap(), head);
+        assert_eq!(s.window_head(tip).unwrap(), Some(head));
+        assert!(s.window_path(tip).unwrap().unwrap().stands);
+        assert_eq!(s.window_line_ids(head).unwrap(), ids);
+        assert_eq!(s.window_epoch(head).unwrap(), 0);
+        assert_eq!(s.line_tip(head).unwrap(), Some(tip));
+        assert_eq!(s.chat_head(99).unwrap(), None);
+        assert_eq!(s.window_head(99).unwrap(), None);
     }
 
     #[test]

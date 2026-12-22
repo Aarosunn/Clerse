@@ -63,10 +63,11 @@ async fn env(own: &[String], later: &[String]) -> Env {
         path.to_str().unwrap().to_owned()
     };
     let (first, own) = (write("first.ndjson", &lines), write("own.ndjson", own));
+    let later = write("later.ndjson", later);
     let extra = format!(
-        "FAKE_CLAUDE_SHELLS='{}' FAKE_CLAUDE_OWN_FIXTURE='{own}' FAKE_CLAUDE_LATER_FIXTURE='{}'",
+        "FAKE_CLAUDE_SHELLS='{}' FAKE_CLAUDE_OWN_FIXTURE='{own}' FAKE_CLAUDE_LATER_FIXTURE='{later}' \
+         FAKE_CLAUDE_RESUMED_FIXTURE='{later}'",
         dir.path().display(),
-        write("later.ndjson", later),
     );
     Env::build(dir, &first, &extra).await
 }
@@ -291,7 +292,7 @@ async fn a_turn_that_may_not_go_on_is_interrupted() {
 
 /// A turn that fails is no click on Stop.
 #[tokio::test]
-async fn an_error_leaves_what_runs_in_the_background() {
+async fn an_error_leaves_the_agents_in_the_background() {
     let mut failed: Value = serde_json::from_str(&result_line("API Error: 529")).unwrap();
     failed["is_error"] = true.into();
     failed["api_error_status"] = 529.into();

@@ -45,14 +45,15 @@ impl Store {
     /// Every attempt at message `id`, oldest first (`[id]` for one asked once).
     pub fn attempts(&self, id: NodeId) -> DbResult<Vec<NodeId>> {
         let db = self.db();
-        let mut stmt = db.prepare(ATTEMPTS)?;
+        let mut stmt = db.prepare_cached(ATTEMPTS)?;
         stmt.query_map([id], |r| r.get(0))?.collect()
     }
 
     /// The attempt that stands in message `id`'s place: `id` itself for one asked once.
     pub fn standing(&self, id: NodeId) -> DbResult<NodeId> {
         let standing = (self.db())
-            .query_row(STANDING, [id], |r| r.get(0))
+            .prepare_cached(STANDING)?
+            .query_row([id], |r| r.get(0))
             .optional()?;
         Ok(standing.unwrap_or(id))
     }
@@ -129,7 +130,7 @@ mod tests {
         assert_eq!(s.standing(u).unwrap(), e.id);
         assert_eq!(line(&s, r), [r, a, e.id]);
         assert_eq!(s.window_head(va).unwrap(), Some(r), "still in its window");
-        assert!(!s.window_path(va).unwrap().unwrap().stands());
+        assert!(!s.window_path(va).unwrap().unwrap().stands);
 
         // Undo twice, redo once; the nodes that changed come back, the one that left first.
         let ids = |ns: Vec<Node>| -> Vec<(NodeId, bool)> {

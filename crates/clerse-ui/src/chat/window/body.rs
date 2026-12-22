@@ -10,8 +10,6 @@ const FIRST_PROMPT_GAP: f32 = 16.;
 const FIRST_PROMPT_BELOW: f32 = 26.;
 /// How far the question rises as it comes in after `/clear` (page `translateY(6px)`).
 const HELLO_RISE: f32 = 6.;
-/// From the full composer to the window's bottom edge.
-const COMPOSER_BELOW: f32 = 16.;
 
 /// An empty thread's middle: the idling mark (the page's brick and cream) and the question,
 /// centred in the space the messages will fill. `since_clear`: the question comes in ([`HELLO_RISE`]
@@ -48,7 +46,7 @@ impl ThreadWindow {
     /// What stands between the list and the window's edge, and how far from the edge it stands.
     fn foot(&self, composer: &Composer, new_chat: bool, big: bool) -> (Option<AnyElement>, f32) {
         match composer {
-            Composer::Full { .. } => (self.full_foot(composer, new_chat), COMPOSER_BELOW),
+            Composer::Full { .. } => (self.full_foot(composer, new_chat), ui::COMPOSER_BELOW),
             Composer::Compact { placeholder } => {
                 let (inset, size) = if big {
                     (15., TYPE_BODY)
@@ -104,7 +102,7 @@ impl ThreadWindow {
         };
         let state = FullComposer {
             fill: self.look().map_or(WINDOW, |l| l.fill),
-            busy: typable && (self.win.status.live() || self.win.status == TabStatus::Waiting),
+            busy: typable && turn_runs(&self.win),
             agents: *agents,
             branch: branch.clone().into(),
             mode: mode.clone().into(),
@@ -348,7 +346,7 @@ impl gpui::Element for FromFoot {
         cx: &mut App,
     ) {
         let px = window.rem_size() / 16.;
-        let foot = self.body.get().bottom() - px * COMPOSER_BELOW;
+        let foot = self.body.get().bottom() - px * ui::COMPOSER_BELOW;
         // The body centres the box and what is above it, so what the box still has to grow puts
         // half of that below where it stands now: the way ends there.
         let end = bounds.bottom() + px * (self.growth * self.left / 2.);

@@ -3,7 +3,6 @@
 use super::name_field::NAME_FIELD_PAD;
 use super::*;
 use crate::icons::{Icon, icon};
-use crate::shapes::{self, FadeEdge};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, MouseButton,
@@ -84,10 +83,11 @@ impl HeadLook {
     /// A chat's or branch's head (UX page `.play .ctab`, `.cwin-ctl`): a 50 px tab selected or
     /// not, title 20 px in, 11 px gaps; 13 px glyphs in 4 px hover boxes, 14 apart, 12 px from
     /// the right edge and 11 px above the body. Tiled (`.insec`): the 26 px tab, controls 12
-    /// apart, 8 px in and 4 px up.
+    /// apart, 8 px in and 4 px up. The tile's tab ends 20 px before them (`.cwin-head` gap 12,
+    /// `.cwin-ctl` padding 8).
     pub(super) fn thread(tile: bool) -> Self {
         let (tab, pad_left, gap, right, bottom, keep) = if tile {
-            (TILE_TAB, 14., 12., 8., 4., 44.)
+            (TILE_TAB, 14., 12., 8., 4., 82.)
         } else {
             (TAB_SELECTED, 20., 14., 12., 11., 84.)
         };
@@ -305,6 +305,7 @@ pub struct WindowFrame {
     viewer: bool,
     picked: bool,
     tile: bool,
+    small_title: bool,
     /// The body's fill, when it is not a chat's.
     fill: Option<u32>,
     /// Folded to its head and a strip of its body.
@@ -363,6 +364,7 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         viewer: false,
         picked: false,
         tile: false,
+        small_title: false,
         fill: None,
         folded: false,
         expanded: false,
@@ -415,6 +417,11 @@ impl WindowFrame {
     /// A window tiled in a section: a low tab stretched up to the controls.
     pub fn tile(mut self, on: bool) -> Self {
         self.tile = on;
+        self
+    }
+    /// The title in a tile's size on the high tab.
+    pub fn small_title(mut self, on: bool) -> Self {
+        self.small_title = on;
         self
     }
     /// The body's fill instead of a chat's [`WINDOW`] (a token colour).
@@ -688,28 +695,24 @@ pub fn expanded_shadow() -> Vec<gpui::BoxShadow> {
 /// Lay it over the list, at the list's top.
 pub fn list_fade(fill: u32) -> Div {
     let c = color(fill);
+    let height = LIST_BAND + LIST_FADE;
     div()
         .absolute()
         .top_0()
         .left_0()
         .right_0()
-        .h(u(LIST_BAND + LIST_FADE))
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .h(u(LIST_BAND))
-                .bg(c),
-        )
-        .child(shapes::scroll_fade(FadeEdge::Top, u(LIST_FADE), c).top(u(LIST_BAND)))
+        .h(u(height))
+        .bg(gpui::linear_gradient(
+            180.,
+            gpui::linear_color_stop(c, LIST_BAND / height),
+            gpui::linear_color_stop(c.alpha(0.), 1.),
+        ))
 }
 
 /// A window body at canvas zoom `k` (design px per px, the rem size / 16). Its 2 px border is in
 /// design px, so it thins with the zoom like the artifact's (`.cwin-body { border: 2px }` inside
 /// the zoomed world): at 60% it is 1.2 px, not a fixed 2 px.
-pub(super) fn window_body(selected: bool, fill: u32, k: f32) -> Div {
+pub(super) fn window_body(fill: u32, k: f32) -> Div {
     let mut d = div();
     d.style().border_widths = gpui::EdgesRefinement {
         top: Some(u(WINDOW_BORDER).into()),
@@ -721,11 +724,7 @@ pub(super) fn window_body(selected: bool, fill: u32, k: f32) -> Div {
         .shadow(body_shadow(k))
         .flex_1()
         .bg(color(fill))
-        .border_color(color(if selected {
-            SELECTED_BODY_BORDER
-        } else {
-            WINDOW_HAIRLINE
-        }))
+        .border_color(color(WINDOW_HAIRLINE))
         .rounded_tr(u(WINDOW_RADIUS))
         .rounded_br(u(WINDOW_RADIUS))
         .rounded_bl(u(WINDOW_RADIUS))
@@ -745,16 +744,22 @@ impl WindowFrame {
             .viewer(self.viewer)
             .picked(self.picked)
             .tile(full_tab)
+            .window(!full_tab && !card)
             .clay(self.clay)
             .card(card)
             .own(self.own)
             .pad_left(look.pad_left)
+            .when(!full_tab && !card, |t| t.pad_right(WINDOW_TAB_TAIL))
             .gap(match (self.viewer, big) {
                 (false, true) => 11.,
                 (_, true) => 9.,
                 _ => 7.,
             });
-        let tsize = if big { TYPE_WINDOW_TITLE } else { TYPE_LABEL };
+        let tsize = if big && !self.small_title {
+            TYPE_WINDOW_TITLE
+        } else {
+            TYPE_LABEL
+        };
         let mut label = if card {
             // A card's head is its file name alone, quiet mono.
             let ink = if self.own {
@@ -950,9 +955,7 @@ impl RenderOnce for WindowFrame {
         // No fades over the whole body: a chat's message list fades under its own top band
         // ([`list_fade`]), and View cards have none (UX page `.cwin-msgs` mask only).
         let fill = (self.fill).unwrap_or(if card { VIEWER_SURFACE } else { WINDOW });
-        let body = window_body(self.selected, fill, k)
-            // Cards share one border colour, selected or not.
-            .when(card, |d| d.border_color(color(WINDOW_HAIRLINE)))
+        let body = window_body(fill, k)
             .when(self.clay && !card, |d| d.border_color(color(CLAY_HAIRLINE)))
             .when(self.body_in < 1., |d| d.opacity(self.body_in))
             .when(self.folded, |d| {
@@ -1153,7 +1156,8 @@ impl RenderOnce for WindowFrame {
                 clickable_tab(tab, &self.id, &self.on_tab, drags),
                 controls_keep,
                 full_tab || card,
-            );
+            )
+            .when(card, |d| d.min_w(u(VIEW_CARD_TAB_MIN)));
             // The slot spans from the left edge to the controls: the whole free head is the drag zone.
             match self.on_head_down.clone().filter(|_| drags) {
                 Some(down) => head
@@ -1187,7 +1191,7 @@ impl RenderOnce for WindowFrame {
             .children(flash_layers(self.lit, card, th))
             // The tab before the body, as on the UX page (`.cwin-head` comes before `.cwin-body`):
             // the body's top border runs along the tab's foot, and its shadow darkens the tab's
-            // lower part (painted by the tab itself, `shapes::paint_tab_shade`: gpui orders a
+            // lower part (part of the tab's own fill, `TabStyle::shade`: gpui orders a
             // shadow by its box, so the body's own would stay under the tab).
             .child(head)
             .child(body)
@@ -1315,7 +1319,7 @@ mod tests {
     #[test]
     fn window_body_geometry_zooms_like_the_artifact() {
         use gpui::{AbsoluteLength, Styled};
-        let mut body = window_body(false, WINDOW, 0.6);
+        let mut body = window_body(WINDOW, 0.6);
         let w = body.style().border_widths.clone();
         for side in [w.top, w.right, w.bottom, w.left] {
             assert_eq!(

@@ -129,6 +129,9 @@ pub struct WinView<'a> {
     pub expanded: Option<Rect>,
     /// A chat or branch tiled in its section: drawn with the tile's stretched tab.
     pub tile: bool,
+    /// A chat alone in its section: its title is small, and its tab does not say that
+    /// it works, nor how long.
+    pub quiet: bool,
     /// The canvas is in the focus stage (`Scene::focus`): a dimmed window all but vanishes.
     pub staged: bool,
 }
@@ -173,6 +176,7 @@ pub fn window_views<'a>(scene: &'a Scene, hidden: &HashSet<WinId>) -> Vec<WinVie
                 closed,
                 expanded: scene.expanded.filter(|e| e.win == w.id).map(|e| e.rect),
                 tile: scene.tiled(w),
+                quiet: scene.alone(w),
                 staged: scene.focus,
             }
         })

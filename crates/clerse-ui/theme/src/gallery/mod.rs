@@ -147,6 +147,19 @@ fn selected_body() -> Div {
                 .into_any_element(),
             ),
         ))
+        // A folder's own Claude settings: used or left out?
+        .child(folder_card(
+            [
+                ("Hook Stop \u{b7} .claude/settings.json".into(), Some("make lint".into())),
+                ("Sets variables: RUST_LOG \u{b7} .claude/settings.json".into(), None),
+            ]
+            .into_iter(),
+            "Use them? 1 hook. Hooks and servers run by themselves, without a card.".into(),
+            [
+                perm_button("Yes, use them", true).into_any_element(),
+                perm_button("No, leave them out", false).into_any_element(),
+            ],
+        ))
         // An edit of several files that covers more than its files.
         .child(permission_card(
             "Codex wants to edit",

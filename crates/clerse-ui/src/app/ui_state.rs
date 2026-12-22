@@ -102,7 +102,7 @@ pub struct ComposerView {
     /// The effort level this thread sends with, if one was chosen or inherited ("High").
     pub effort: Option<String>,
     /// The list open on it: which one, its rows, the cursor row.
-    pub menu: Option<(Menu, Vec<Row>, usize)>,
+    pub menu: Option<(Menu, Vec<Row>, Option<usize>)>,
     /// The model picker open on it.
     pub picker: Option<PickerView>,
     /// The attachments the next message carries (mirrors `Model::attachments`).
@@ -128,7 +128,8 @@ pub struct Row {
 pub struct Controls {
     /// The open popover and the thread whose composer it belongs to.
     pub open: Option<(Menu, WinId)>,
-    pub cursor: usize,
+    /// The row the keys are on: none in a list the pointer opened, until an arrow key.
+    pub cursor: Option<usize>,
     /// While `open` is the model picker.
     picker: Option<Picker>,
     /// Every account with its models, as the daemon lists them ([`Controls::set_accounts`]).
@@ -155,7 +156,7 @@ impl Controls {
             UiAction::Toggle(m, w) => {
                 self.close();
                 self.open = Some((m, w));
-                self.cursor = 0;
+                self.cursor = None;
             }
             UiAction::TogglePicker { win, own, levels } => {
                 let again = self.open == Some((Menu::Model, win));
@@ -172,7 +173,13 @@ impl Controls {
                 Some((m, _)) => match a {
                     UiAction::Move(d) => {
                         let last = len(m) as i32 - 1;
-                        self.cursor = (self.cursor as i32 + d).clamp(0, last) as usize;
+                        // From outside the list a step down is onto its first row.
+                        let at = match self.cursor {
+                            Some(i) => i as i32 + d,
+                            None if d < 0 => last,
+                            None => d - 1,
+                        };
+                        self.cursor = Some(at.clamp(0, last) as usize);
                     }
                     UiAction::Back => self.close(),
                     // Attach rows are run by the workbench (`attach_pick`), not here.
@@ -236,7 +243,7 @@ impl Controls {
         };
         let i = match a {
             UiAction::Pick(i) => *i,
-            UiAction::Choose => self.cursor,
+            UiAction::Choose => self.cursor?,
             _ => return None,
         };
         ATTACH_ROWS.get(i).copied()
@@ -335,7 +342,7 @@ impl Controls {
     }
 
     /// The list open on `win`, if any: which one, its rows and the cursor row.
-    pub fn menu(&self, win: WinId) -> Option<(Menu, Vec<Row>, usize)> {
+    pub fn menu(&self, win: WinId) -> Option<(Menu, Vec<Row>, Option<usize>)> {
         let (m, w) = self.open?;
         if w != win {
             return None;
@@ -695,6 +702,14 @@ mod tests {
         c.apply(UiAction::Toggle(Menu::Attach, 1));
         let (m, rows, _) = c.menu(1).unwrap();
         assert_eq!(m, Menu::Attach);
+        // Opened by a click: no row is lit, and Enter picks none, until an arrow key.
+        assert_eq!((c.cursor, c.attach_pick(&UiAction::Choose)), (None, None));
+        let mut up = c.clone();
+        up.apply(UiAction::Move(-1));
+        assert_eq!(up.cursor, Some(3));
+        c.apply(UiAction::Move(1));
+        assert_eq!(c.cursor, Some(0));
+        assert_eq!(c.attach_pick(&UiAction::Choose), Some(AttachRow::File));
         let shown: Vec<_> = rows.iter().map(|r| (r.label, r.hint.unwrap())).collect();
         assert_eq!(
             shown,

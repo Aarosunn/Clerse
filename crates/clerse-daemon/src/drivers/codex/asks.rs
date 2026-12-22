@@ -12,6 +12,7 @@ use super::translate::{Ask, AskKind, InputQuestion};
 use super::wire::{Answer, ChangeKind};
 use crate::control::permissions::No;
 use crate::drivers::event::{self, ALWAYS_COVERS, AskId};
+use crate::features::agent_tools;
 use clerse_protocol::{Allow, ToolKind};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -30,6 +31,25 @@ const SECRET: &str = "asks for a secret: Clerse would store the answer; use Code
 const UNCLEAR: &str = "Clerse cannot show all of this question, so it can only be declined";
 const APPROVES: &str = "a yes here runs a tool of an MCP server, and Codex does not say with what \
 input, so it can only be declined";
+
+const WHICH: &str = "Codex does not say which call of the agent tools this is about, so it can only \
+be denied";
+
+/// What Codex says of an MCP tool's call in the `_meta` of its ask, and the card of one of ours has
+/// already, or needs not: the tool and its input, its description (our words), and which lasting
+/// answers Codex would take (never sent). The names are from the binary of 0.179.0-alpha.5.1, but for
+/// the last two of them, which are a guess. None was seen on the wire: one that is called otherwise
+/// is on the card as it is.
+const OF_THE_CALL: [&str; 6] = [
+    "tool_name",
+    "tool_params",
+    "tool_params_display",
+    "tool_description",
+    "tool_title",
+    "persist",
+];
+/// It says what the ask is about. The one we know:
+const KIND: (&str, &str) = ("codex_approval_kind", "mcp_tool_call");
 
 /// Codex can ask for the approval of an MCP tool in the form of a question. Its id starts with
 /// this, and among its options are a yes for the session and one for good. Read in the binary of
@@ -50,6 +70,62 @@ fn always(kind: ToolKind) -> String {
         "{ALWAYS_COVERS}{what}: in every chat, for every agent and Codex account of this \
          project, until you remove the rule in the Hub"
     )
+}
+
+/// A call of one of the daemon's own tools, as Codex announced it (ADR 0031).
+pub(super) struct OurCall {
+    pub id: String,
+    pub tool: String,
+    pub input: Value,
+    /// The user was asked about it.
+    pub asked: bool,
+}
+
+/// An ask of our own server, which is always Codex's about one of `calls`: its card is that of the
+/// call, with all of its input. Codex names the call by its input and not by its id; if that fits
+/// none, the only one that is open is meant. `ask`: as [`present`] made it.
+pub(super) fn about_ours(mut ask: event::Ask, calls: &mut [OurCall]) -> event::Ask {
+    let meta = ask.input["meta"].clone();
+    let (tool, params) = (meta["tool_name"].as_str(), &meta["tool_params"]);
+    let mut open: Vec<_> = (calls.iter_mut())
+        .filter(|c| !c.asked && tool.is_none_or(|name| name == c.tool))
+        .collect();
+    let same = open.iter().position(|c| c.input == *params);
+    let Some(at) = same.or((open.len() == 1).then_some(0)) else {
+        ask.allow = Allow::No;
+        ask.details.insert(0, WHICH.into());
+        return ask;
+    };
+    let call = open.swap_remove(at);
+    call.asked = true;
+    let said = std::mem::take(&mut ask.input);
+    ask.tool_id = Some(call.id.clone());
+    ask.tool = agent_tools::full_name(&call.tool);
+    // As Codex says it: what starts must be the same (`features/spawned.rs`).
+    ask.input = match params {
+        Value::Null => call.input.clone(),
+        params => params.clone(),
+    };
+    let says = said["message"].as_str().unwrap_or_default();
+    ask.details.push(format!("Codex asks: {says}"));
+    let url = said.get("url").map(|url| ("url", url));
+    let rest = meta.as_object().into_iter().flatten();
+    let rest = rest.map(|(key, value)| (key.as_str(), value)).chain(url);
+    let known =
+        |key: &str, value: &Value| OF_THE_CALL.contains(&key) || key == KIND.0 && value == KIND.1;
+    let new = rest.filter(|(key, value)| !value.is_null() && !known(key, value));
+    (ask.details).extend(new.map(|(key, value)| format!("Codex also says: {key} = {value}")));
+    ask
+}
+
+/// The one of `calls` that is to be approved by these questions, whose id ends in that of the call.
+pub(super) fn questioned<'a>(
+    questions: &[InputQuestion],
+    calls: &'a [OurCall],
+) -> Option<&'a OurCall> {
+    let approves = |q: &&InputQuestion| q.id.starts_with(APPROVAL_ID);
+    let q = questions.iter().find(approves)?;
+    calls.iter().find(|c| q.id.ends_with(&c.id))
 }
 
 /// `ask` for the permission bridge, under the number `id`; `agent`: the subagent that asks;
@@ -461,6 +537,95 @@ mod tests {
     /// As Codex sends them.
     fn asked(questions: Value) -> Vec<InputQuestion> {
         serde_json::from_value(questions).unwrap()
+    }
+
+    fn start_on(account: i64) -> Value {
+        json!({ "name": "n", "task": "t", "account": account })
+    }
+
+    fn our_call(id: &str, account: i64) -> OurCall {
+        OurCall {
+            id: id.into(),
+            tool: "spawn_agent".into(),
+            input: start_on(account),
+            asked: false,
+        }
+    }
+
+    /// Codex names the call by its input only.
+    #[test]
+    fn an_ask_of_our_own_server_has_the_card_of_its_call() {
+        let about = |calls: &mut [OurCall], meta: Value| {
+            let mut ask = shown(
+                AskKind::Server {
+                    server: "clerse".into(),
+                    message: "Allow it?".into(),
+                    url: None,
+                    meta,
+                },
+                true,
+            );
+            ask.tool_id = None;
+            about_ours(ask, calls)
+        };
+        let named = |account| {
+            json!({ "codex_approval_kind": "mcp_tool_call", "tool_name": "spawn_agent",
+                "tool_params": start_on(account), "persist": ["session"] })
+        };
+        let mut calls = [our_call("a", 1), our_call("b", 2)];
+        let ask = about(&mut calls, named(2));
+        assert_eq!(
+            (ask.tool_id.as_deref(), ask.allow),
+            (Some("b"), Allow::Once)
+        );
+        assert_eq!(
+            (&ask.tool[..], &ask.input),
+            ("mcp__clerse__spawn_agent", &start_on(2))
+        );
+        assert_eq!(ask.details, ["Codex asks: Allow it?"]);
+        // The other one is left. The card has what Codex says, and all that is new in it.
+        let mut other = named(3);
+        other["codex_approval_kind"] = "x".into();
+        other["new"] = 1.into();
+        let ask = about(&mut calls, other);
+        assert_eq!(
+            (ask.tool_id.as_deref(), &ask.input),
+            (Some("a"), &start_on(3))
+        );
+        let details = ask.details.join("; ");
+        for said in ["codex_approval_kind = \"x\"", "new = 1"] {
+            assert!(details.contains(said), "{details}");
+        }
+        let ask = about(&mut [our_call("c", 1)], Value::Null);
+        assert_eq!(
+            (ask.tool_id.as_deref(), &ask.input),
+            (Some("c"), &start_on(1))
+        );
+        // None is open; one of two, and not said which; another tool.
+        for (calls, meta) in [
+            (&mut calls[..], named(1)),
+            (&mut [our_call("d", 1), our_call("e", 2)][..], Value::Null),
+            (&mut [our_call("f", 1)][..], json!({ "tool_name": "other" })),
+        ] {
+            let ask = about(calls, meta);
+            assert_eq!((ask.tool_id, ask.allow), (None, Allow::No));
+            assert_eq!(ask.details[0], WHICH);
+        }
+    }
+
+    #[test]
+    fn a_question_that_approves_one_of_our_calls_is_about_it() {
+        let calls = [our_call("call-1", 1), our_call("call-2", 1)];
+        let of = |id: &str| {
+            let questions = asked(json!([{ "id": id, "question": "Allow it?" }]));
+            questioned(&questions, &calls).map(|c| c.id.clone())
+        };
+        assert_eq!(
+            of("mcp_tool_call_approval_call-2").as_deref(),
+            Some("call-2")
+        );
+        assert_eq!(of("mcp_tool_call_approval_call-9"), None);
+        assert_eq!(of("call-1"), None, "a question like any other");
     }
 
     #[test]

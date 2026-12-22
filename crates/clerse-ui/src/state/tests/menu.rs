@@ -19,6 +19,7 @@ fn menu_model() -> Model {
             Call::InboxList { since: 0 },
             // H7b: the always-allowed tools and what a timeout does.
             Call::AllowRuleList {},
+            Call::FolderList {},
             // P6: every command that runs in the background.
             Call::ShellRunning {},
             Call::SettingsGet {

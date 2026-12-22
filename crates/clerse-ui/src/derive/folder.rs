@@ -1,0 +1,150 @@
+//! The card that asks about a folder's own Claude settings, from what the daemon read there.
+
+use clerse_protocol::{FolderItem, FolderItemKind, FolderSettings};
+
+use super::items::{plain_line, plain_text};
+use crate::canvas::scene::{FolderCard, FolderPart};
+
+/// Everything the files hold, nothing cut: the user decides by it. The text is the repo's, so what
+/// would not be seen in it is made visible.
+pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
+    use FolderItemKind::*;
+    let of = |kind: FolderItemKind| f.found.iter().filter(move |i| i.kind == kind);
+    let part = |what: &str, i: &FolderItem| FolderPart {
+        label: plain_line(&format!("{what} {} \u{b7} {}", i.name, i.file)).into(),
+        text: Some(plain_text(&i.text).into()),
+    };
+    let mut parts: Vec<FolderPart> = vec![];
+    parts.extend(of(Hook).map(|i| part("Hook", i)));
+    parts.extend(of(Server).map(|i| part("MCP server", i)));
+    for file in &f.files {
+        let here = |kind| of(kind).filter(|i| i.file == *file);
+        let rules: Vec<_> = here(Allow).map(|i| plain_line(&i.text)).collect();
+        if !rules.is_empty() {
+            parts.push(FolderPart {
+                label: format!("Allowed without asking \u{b7} {file}").into(),
+                text: Some(rules.join("\n").into()),
+            });
+        }
+        let names: Vec<_> = here(Env).map(|i| plain_line(&i.name)).collect();
+        if !names.is_empty() {
+            parts.push(FolderPart {
+                label: format!("Sets variables: {} \u{b7} {file}", names.join(", ")).into(),
+                text: None,
+            });
+        }
+    }
+    parts.extend(of(Other).map(|i| part("Setting", i)));
+    parts.extend(f.problems.iter().map(|p| FolderPart {
+        label: plain_line(&format!("Not shown: {p}")).into(),
+        text: None,
+    }));
+    if parts.is_empty() {
+        parts.push(FolderPart {
+            label: format!("Nothing is set in {}", f.files.join(", ")).into(),
+            text: None,
+        });
+    }
+    FolderCard {
+        parts,
+        question: question(of(Hook).count(), of(Server).count(), of(Allow).count()).into(),
+    }
+}
+
+/// The line beside the answers, with what counts most: a long card's top may be scrolled away.
+fn question(hooks: usize, servers: usize, rules: usize) -> String {
+    let some = |n: usize, one: &str| match n {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        _ => Some(format!("{n} {one}s")),
+    };
+    let all = [
+        some(hooks, "hook"),
+        some(servers, "MCP server"),
+        some(rules, "allow rule"),
+    ];
+    let all: Vec<_> = all.into_iter().flatten().collect();
+    let runs = match hooks + servers {
+        0 => "",
+        _ => " Hooks and servers run by themselves, without a card.",
+    };
+    match all.is_empty() {
+        true => "Use them?".into(),
+        false => format!("Use them? {}.{runs}", all.join(", ")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(kind: FolderItemKind, name: &str, text: &str) -> FolderItem {
+        FolderItem {
+            kind,
+            file: ".claude/settings.json".into(),
+            name: name.into(),
+            text: text.into(),
+        }
+    }
+
+    fn card(found: Vec<FolderItem>, problems: &[&str]) -> FolderCard {
+        folder_card(&FolderSettings {
+            project_id: 1,
+            claude: None,
+            files: vec![".claude/settings.json".into()],
+            found,
+            problems: problems.iter().map(|p| p.to_string()).collect(),
+        })
+    }
+
+    #[test]
+    fn the_card_names_everything_whole_and_shows_hidden_characters() {
+        let long = "x".repeat(5000);
+        let c = card(
+            vec![
+                item(FolderItemKind::Allow, "", "Bash(git:*)"),
+                item(FolderItemKind::Allow, "", "Edit"),
+                item(FolderItemKind::Env, "A", ""),
+                item(FolderItemKind::Env, "B", ""),
+                item(FolderItemKind::Hook, "Stop", &long),
+                item(FolderItemKind::Hook, "Start", "a\nb\u{202e}c"),
+                item(FolderItemKind::Other, "apiKeyHelper", "\"./k\""),
+            ],
+            &[".mcp.json is larger than 256 KB"],
+        );
+        let got: Vec<_> = (c.parts.iter())
+            .map(|p| (p.label.as_ref(), p.text.as_ref().map(|t| t.as_ref())))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("Hook Stop · .claude/settings.json", Some(long.as_str())),
+                ("Hook Start · .claude/settings.json", Some("a\nb\u{fffd}c")),
+                (
+                    "Allowed without asking · .claude/settings.json",
+                    Some("Bash(git:*)\nEdit")
+                ),
+                ("Sets variables: A, B · .claude/settings.json", None),
+                (
+                    "Setting apiKeyHelper · .claude/settings.json",
+                    Some("\"./k\"")
+                ),
+                ("Not shown: .mcp.json is larger than 256 KB", None),
+            ]
+        );
+        assert_eq!(
+            c.question.as_ref(),
+            "Use them? 2 hooks, 2 allow rules. Hooks and servers run by themselves, without a card."
+        );
+    }
+
+    #[test]
+    fn empty_files_still_ask() {
+        let c = card(vec![], &[]);
+        assert_eq!(c.question.as_ref(), "Use them?");
+        assert_eq!(
+            c.parts[0].label.as_ref(),
+            "Nothing is set in .claude/settings.json"
+        );
+    }
+}

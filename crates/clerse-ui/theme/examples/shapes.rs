@@ -241,7 +241,7 @@ impl Render for Demo {
             },
         );
 
-        // Selected window body: a real div with scroll fades at both ends.
+        // Selected window body: a real div.
         let bars = (0..14).map(|i| {
             div()
                 .mx(px(20.))
@@ -264,9 +264,7 @@ impl Render for Demo {
             .rounded_br(px(14.))
             .rounded_bl(px(14.))
             .overflow_hidden()
-            .child(div().flex().flex_col().children(bars))
-            .child(scroll_fade(FadeEdge::Top, u(40.), color(WINDOW)))
-            .child(scroll_fade(FadeEdge::Bottom, u(40.), color(WINDOW)));
+            .child(div().flex().flex_col().children(bars));
 
         let text = |x: f32, y: f32, s: &str, size: f32, c: u32| {
             div()
