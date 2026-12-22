@@ -16,11 +16,7 @@ https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G. Only the main chat publishes 
 22. **Branches share the project's files**: two branches that both edit code can collide (noted with the owner, 2026-12-21; later).
 
 ## Owner's review of `ux` and the Feature map (remove a line when the owner has checked it)
-- Branches: only the Branch button or Ctrl + drag makes one, empty with your message in its box; `<1/2>` flips or drags one out; you
-  continue what you see; retry and edit replace, `u` brings back; the arrow lights the message
-- Accounts in the model picker, agents on any model (side chat)
-- `/clear` with a branch open: every window stays in its place
-- To decide: the delete button of a branch (hidden now) back or not; a new branch keeps its chat's model and account or not
+- Background shells: the mockup in the Preview screen (item 19), and A or B
 
 Later, not in this session (owner, 2026-12-21):
 - Feature map: the new layout and pictures
