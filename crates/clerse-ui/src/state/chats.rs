@@ -968,16 +968,37 @@ impl Model {
     /// The plan of the branch at `id`: the plan stored there or at its nearest ancestor (what
     /// `plan.get` answers). `None` = no plan.
     pub fn plan_at(&self, mut id: NodeId) -> Option<&[PlanTask]> {
+        let epoch = self.nodes[self.index_of(id)?].content.session_epoch;
         loop {
+            let n = &self.nodes[self.index_of(id)?];
+            if n.content.session_epoch != epoch {
+                return None; // before a `/clear`
+            }
             if let Some(p) = self.plans.get(&id) {
                 return Some(p);
             }
-            id = self.nodes.iter().find(|n| n.id == id)?.parent_id?;
+            // Of a chat's first message, the first attempt has what [`Self::keep_plan`] kept.
+            id = n.parent_id.or(n.content.resend_of)?;
+        }
+    }
+
+    /// `node` is about to take the place of the one we have. If a `/clear` cut its branch loose, the
+    /// plan it goes on with is above it no more: it is kept at the branch's head.
+    pub(super) fn keep_plan(&mut self, node: &Node) {
+        let cut = node.parent_id.is_none() && node.content.detached_from.is_some();
+        let had = (self.index_of(node.id)).and_then(|i| self.nodes[i].parent_id);
+        if cut
+            && had.is_some()
+            && let Some(plan) = self.plan_at(node.id).map(<[_]>::to_vec)
+        {
+            self.plans.insert(node.id, plan);
         }
     }
 
     /// After a load: `plan.get` for every thread tip (a node with no children) that may have a
-    /// plan: at or below a Task tool call, or of a CLI that keeps one without such calls. Answers are stored at the tip, so `plan_at` finds them.
+    /// plan: at or below a Task tool call, or of a CLI that keeps one without such calls. Answers
+    /// are stored at the tip, so `plan_at` finds them. And for each branch that a `/clear` cut loose:
+    /// only the daemon knows what it was made from.
     pub(super) fn plan_calls(&self) -> Vec<Call> {
         let parents: BTreeSet<NodeId> = self.nodes.iter().filter_map(|n| n.parent_id).collect();
         let silent: Vec<_> = (self.accounts.iter())
@@ -986,9 +1007,9 @@ impl Model {
             .collect();
         self.nodes
             .iter()
-            .filter(|n| !parents.contains(&n.id))
+            .filter(|n| !parents.contains(&n.id) || n.content.detached_from.is_some())
             .filter(|n| {
-                if silent.contains(&n.account_id) {
+                if n.content.detached_from.is_some() || silent.contains(&n.account_id) {
                     return true;
                 }
                 let mut cur = Some(n.id);

@@ -1295,6 +1295,7 @@ impl Model {
                     if node.status != NodeStatus::Draft || made && self.index_of(id).is_none() {
                         self.mode_not_due(id);
                     }
+                    self.keep_plan(&node);
                     self.upsert(node);
                     self.first_mode_moves();
                     // `/clear` closed the branch the selection was in (it stood in place at a

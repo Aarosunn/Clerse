@@ -570,8 +570,11 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
 /// carried over, so nothing is said. `next`: what follows `n` on screen.
 fn now_on(ctx: &Ctx, n: &Node, next: Option<&Node>) -> Option<String> {
     let (model, sent) = (ctx.model, n.status != NodeStatus::Draft);
-    let before = &model.nodes[*ctx.index.get(&n.parent_id?)?];
-    let goes_on = before.content.session_epoch == n.content.session_epoch;
+    // None before a chat's first message. A branch that a `/clear` cut loose has one too, and what it
+    // was made from was told: how much of it is said all the same.
+    let before = n.parent_id.and_then(|p| ctx.index.get(&p));
+    let before = before.map(|&i| &model.nodes[i]);
+    let goes_on = before.is_none_or(|b| b.content.session_epoch == n.content.session_epoch);
     if n.role != Role::User || !sent || !goes_on {
         return None;
     }
@@ -581,7 +584,8 @@ fn now_on(ctx: &Ctx, n: &Node, next: Option<&Node>) -> Option<String> {
     let left_out = reply
         .and_then(|r| r.content.replayed)
         .map_or(0, |r| r.left_out);
-    let moved = (before.account_id != n.account_id).then(|| format!("now on {name}"));
+    let moved = before.is_some_and(|b| b.account_id != n.account_id);
+    let moved = moved.then(|| format!("now on {name}"));
     let cut = match left_out {
         0 => None,
         1 => Some("1 older message left out".to_string()),

@@ -1612,7 +1612,8 @@ fn aside_from_row(r: &Row) -> DbResult<Aside> {
     })
 }
 
-/// (row's node, tasks, note) of the nearest ancestor-or-self of `node` with a plan row.
+/// (row's node, tasks, note) of the nearest ancestor-or-self of `node` with a plan row. Above a chat
+/// that `/clear` made of a branch it goes on, as [`Store::context`]: the CLI has that task list still.
 type PlanRow = (NodeId, Vec<PlanTask>, Option<String>);
 
 fn plan_at(db: &Connection, node: NodeId, account: Option<AccountId>) -> DbResult<Option<PlanRow>> {
@@ -1622,7 +1623,8 @@ fn plan_at(db: &Connection, node: NodeId, account: Option<AccountId>) -> DbResul
              WHERE id = ?1 AND (?2 IS NULL OR role = 'user' OR account_id = ?2)
              UNION ALL SELECT p.id, p.session_epoch, up.depth + 1
              FROM nodes c JOIN up ON c.id = up.id
-             JOIN nodes p ON p.id = c.parent_id
+             JOIN nodes p ON p.id = COALESCE(c.parent_id,
+                 (SELECT made_from FROM nodes WHERE id = COALESCE(c.resend_of, c.id)))
              WHERE p.session_epoch = up.epoch
                AND (?2 IS NULL OR p.role = 'user' OR p.account_id = ?2))
          SELECT pl.node_id, pl.tasks_json, pl.note FROM plans pl JOIN up ON pl.node_id = up.id

@@ -203,6 +203,38 @@ fn plans_load_per_task_tip_and_follow_plan_updated() {
     assert_eq!(m.plan_at(3).unwrap()[0].status, InProgress, "its own copy");
 }
 
+/// `/clear` makes a chat of the branch: the plan it goes on with is above it no more. It is kept, at
+/// every attempt at its first message, and asked for after a load.
+#[test]
+fn a_branch_cut_loose_by_clear_keeps_its_plan() {
+    use clerse_protocol::TaskStatus::*;
+    let mut m = model(); // 1 -> 2 -> {3, 4}
+    m.plans.insert(2, vec![task("1", InProgress)]);
+    let mut cut = m.nodes.iter().find(|n| n.id == 4).unwrap().clone();
+    cut.parent_id = None;
+    cut.content.detached_from = Some(1);
+    m.apply(Event::NodeUpdated { node: cut });
+    let mut retry = node(5, None, Role::User);
+    retry.content.resend_of = Some(4);
+    m.apply(Event::NodeCreated { node: retry });
+    let mut afresh = node(6, Some(5), Role::User);
+    afresh.content.session_epoch = 1;
+    m.apply(Event::NodeCreated { node: afresh });
+    let has = |m: &Model, id| m.plan_at(id).map(|p| p[0].status);
+    assert_eq!([4, 5].map(|n| has(&m, n)), [Some(InProgress); 2]);
+    assert_eq!(has(&m, 6), None, "after its own `/clear`");
+    // The two are apart from now on.
+    m.apply(Event::PlanUpdated {
+        node_id: 2,
+        tasks: vec![task("1", Completed)],
+    });
+    assert_eq!(has(&m, 4), Some(InProgress));
+
+    let nodes = m.nodes.clone();
+    let calls = m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    assert_eq!(calls, [Call::PlanGet { node_id: 4 }], "no Task tool in it");
+}
+
 /// C28: one chat closed from the canvas and from the Hub at once (two equal `chat.canvas`
 /// calls in flight): the daemon's answers pair by request id, so the refused one leaves its own
 /// surface's stack and the one that went through stays undoable.
