@@ -102,6 +102,7 @@ impl ThreadWindow {
             .into_any_element(),
         };
         let state = FullComposer {
+            fill: self.look().map_or(WINDOW, |l| l.fill),
             busy: typable && (self.win.status.live() || self.win.status == TabStatus::Waiting),
             branch: branch.clone().into(),
             mode: mode.clone().into(),
@@ -282,7 +283,17 @@ impl ThreadWindow {
                     .children(self.to_end())
                     .children(full.then(|| self.plan_overlay(items)).flatten()),
             )
-            .children(foot)
+            // The messages run on under the box's branch tab, up to the box itself.
+            .children(foot.map(|f| {
+                match full {
+                    true => div()
+                        .relative()
+                        .mt(u(-COMPOSER_TAB_H))
+                        .child(f)
+                        .into_any_element(),
+                    false => f,
+                }
+            }))
             .into_any_element()
     }
 }

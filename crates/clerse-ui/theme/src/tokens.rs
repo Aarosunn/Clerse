@@ -331,6 +331,9 @@ pub const SCRIM_ONLY_A: u32 = 0x0F0B_0AA3;
 pub const SWATCH_LABEL_A: u32 = 0xFFFFFFC0;
 /// Opacity of windows that recede in the focus stage: lands the mockup's titles on #8A8885.
 pub const DIM_OPACITY: f32 = 0.55;
+/// The composer's branch tab, which stands over the end of the messages (UX page `.cbranch`:
+/// `top: -24px`).
+pub const COMPOSER_TAB_H: f32 = 24.;
 /// The words and controls of a composer nobody can type in (UX page `.ccomposer.off`).
 pub const COMPOSER_OFF_OPACITY: f32 = 0.5;
 /// A window of a chat that is not the selected one is recoloured to clay (UX page `.dim`): its tab

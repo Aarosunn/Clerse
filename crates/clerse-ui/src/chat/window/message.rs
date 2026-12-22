@@ -244,6 +244,11 @@ impl ThreadWindow {
                         on(WinEvent::ReplyUnhide(id, i), w, cx)
                     })
                     .when_some(column, |d, c| d.w(u(c)))
+                    // Its time keeps the room it has under a reply that shows.
+                    .when(self.turn_times.iter().any(|t| t.item == i), |d| {
+                        let [_, below] = ui::hidden_reply_margins(after_bubble);
+                        d.mb(u(below + turn_time_room(big).0))
+                    })
                     .into_any_element();
                 }
                 if let Some(ed) = self.msg_editor(i, size) {

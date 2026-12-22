@@ -467,6 +467,7 @@ impl ThreadWindow {
                 // Its own height holds the room under it: a scroll container leaves its bottom
                 // padding and its last child's bottom margin out of what it scrolls.
                 .h(u(pads.mark + pads.bottom))
+                .debug_selector(|| "tail-mark".into())
                 .children(
                     (pads.mark > 0.).then(|| div().size(u(TAIL_MARK)).child(self.tail_mark())),
                 )

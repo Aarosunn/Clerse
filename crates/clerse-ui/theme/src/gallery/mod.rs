@@ -214,6 +214,7 @@ fn selected_body() -> Div {
         .child(div().mx(u(-5.)).child(Composer::full(
             text(TYPE_BODY, TEXT_PLACEHOLDER).child("Reply, or press / for commands"),
             FullComposer {
+                fill: WINDOW,
                 quiet: false,
                 busy: false,
                 status: None,

@@ -352,6 +352,8 @@ pub fn hidden_reply_line(
         .id(("hidden-reply", id))
         .debug_selector(move || format!("hidden-reply-{id}"))
         .w_full()
+        // In a list that scrolls it would give up its height.
+        .flex_none()
         .h(u(16.))
         .mt(u(top))
         .mb(u(bottom))

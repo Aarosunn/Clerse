@@ -681,3 +681,51 @@ fn a_hidden_reply_leaves_a_line_to_click(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// The line of a hidden reply stands 6 px under the message above it and keeps the room of the
+/// turn's time below, in a chat longer than its window too (UX page `.rfold`, `.tdur`).
+#[gpui::test]
+fn a_hidden_replys_line_has_the_pages_room(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.nodes[0].content.text = "a line\n\n".repeat(80);
+        let reply = &mut l.model.nodes[1];
+        reply.status = clerse_protocol::NodeStatus::Done;
+        reply.content.hidden = true;
+        reply.content.finished_at = Some(reply.created_at + 5000);
+        l.dirty = true;
+    });
+    draw(cx);
+    let (win, item) = at(&wb, cx, 2);
+    draw(cx);
+    let mut drawn = |s: String| cx.debug_bounds(sel(s)).unwrap();
+    let msg = drawn(format!("msg-{win}-{}", item - 1));
+    let line = drawn(format!("hidden-reply-{item}"));
+    let mark = drawn("tail-mark".into());
+    let k = wb.read_with(cx, |t, _| t.camera.zoom);
+    let above = f32::from(line.center().y - msg.bottom()) / k;
+    let below = f32::from(mark.top() - line.center().y) / k;
+    assert!((above - 7.).abs() < 1.5, "{above} px under the message");
+    assert!((below - 45.).abs() < 1.5, "{below} px over the mark");
+}
+
+/// The messages run on under the box's branch tab, as far as the box: the mark at the end stands
+/// 32 px over the tab (UX page: 26 + 30 px over the box, less the tab's 24).
+#[gpui::test]
+fn the_end_mark_stands_right_over_the_composer(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.nodes[0].content.text = "a line\n\n".repeat(80);
+        l.dirty = true;
+    });
+    draw(cx);
+    draw(cx);
+    let mark = cx.debug_bounds("tail-mark").unwrap();
+    let boxed = cx.debug_bounds("composer-box").unwrap();
+    let k = wb.read_with(cx, |t, _| t.camera.zoom);
+    // Its row ends with the list.
+    let gap = f32::from(boxed.top() - mark.bottom()) / k;
+    assert!(gap.abs() < 1.5, "{gap}");
+}

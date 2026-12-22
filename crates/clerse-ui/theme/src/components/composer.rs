@@ -110,6 +110,8 @@ pub type HitHandler = Rc<dyn Fn(ComposerHit, &mut Window, &mut App)>;
 /// Everything the full composer shows besides its text area. All fields are required: no sample
 /// data lives in the component.
 pub struct FullComposer {
+    /// The window's fill, behind the status words: the messages scroll under them.
+    pub fill: u32,
     /// Branch named on the tab.
     pub branch: SharedString,
     /// Input mode ("normal", "insert", "request", "add-project"): drawn as one letter, see
@@ -629,7 +631,7 @@ impl RenderOnce for Composer {
                 .child(send_button(send.0, send.1, send.2))
                 .into_any_element();
         };
-        let tab = folder_tab(24., false)
+        let tab = folder_tab(COMPOSER_TAB_H, false)
             .plain()
             .pad_left(10.)
             .pad_right(28.)
@@ -806,6 +808,7 @@ impl RenderOnce for Composer {
                     div()
                         .flex()
                         .items_center()
+                        .when(status.is_some(), |d| d.bg(color(st.fill)))
                         .child(tab)
                         // The open suggestion list bulges over this edge: its status would poke
                         // out past the bulge's right join, so it hides until the list shuts.
