@@ -13,6 +13,7 @@ use gpui::{
     Styled, Window, canvas, div, fill, point, px, size,
 };
 use std::rc::Rc;
+use std::time::Duration;
 
 /// Axis of a floating scrollbar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,6 +119,19 @@ impl ScrollbarState {
         1. - motion::SCROLLBAR_OUT.at((now_ms - t) as f32 - SCROLL_FADE_MS as f32)
     }
 
+    /// How long until the pill looks different by itself: the rest of its hold after a scroll,
+    /// zero while it fades. `None` while the pointer holds it or it is gone.
+    pub fn next_draw(&self, now_ms: f64) -> Option<Duration> {
+        if self.dragging || self.hovered {
+            return None;
+        }
+        let hold = self.shown_at_ms? + SCROLL_FADE_MS as f64 - now_ms;
+        if hold > 0. {
+            return Some(Duration::from_secs_f64(hold / 1000.));
+        }
+        (self.opacity(now_ms) > 0.).then_some(Duration::ZERO)
+    }
+
     pub fn set_hovered(&mut self, hovered: bool, now_ms: f64) {
         if self.hovered && !hovered {
             self.wake(now_ms);
@@ -154,6 +168,7 @@ pub use crate::motion::now_ms;
 struct SeenThumb {
     at: Option<(f32, f32)>,
     state: ScrollbarState,
+    redraw: motion::Redraw,
 }
 
 impl SeenThumb {
@@ -173,7 +188,7 @@ impl SeenThumb {
 
 /// Opacity of a window's pill: the thumb moving wakes it, and it fades 1.1 s after the last move
 /// (`docs/artifact/ux.html` `floatBar`). The first frame only records where the thumb is, so a window
-/// that is merely drawn shows no pill. Asks for frames while the pill is lit or fading.
+/// that is merely drawn shows no pill. Asks for frames while the pill fades.
 pub fn scroll_pill_opacity(
     id: &ElementId,
     thumb: (f32, f32),
@@ -184,9 +199,12 @@ pub fn scroll_pill_opacity(
         SeenThumb::default()
     });
     let now = now_ms();
-    let opacity = seen.update(cx, |s, _| s.observe(thumb, now));
-    if opacity > 0. {
-        window.request_animation_frame();
+    let (opacity, next, redraw) = seen.update(cx, |s, _| {
+        let opacity = s.observe(thumb, now);
+        (opacity, s.state.next_draw(now), s.redraw.clone())
+    });
+    if let Some(left) = next {
+        redraw.after(left, window, cx);
     }
     opacity
 }
@@ -219,6 +237,7 @@ struct ListState {
     scroll: ScrollHandle,
     offset: f32,
     scrolled_at: Option<f64>,
+    redraw: motion::Redraw,
 }
 
 impl ListState {
@@ -229,6 +248,12 @@ impl ListState {
             self.scrolled_at = Some(now_ms);
         }
         self.scrolled_at.is_some_and(|t| now_ms - t < LIST_HOLD_MS)
+    }
+
+    /// How much longer the thumb shows.
+    fn left(&self, now_ms: f64) -> Duration {
+        let end = self.scrolled_at.map_or(0., |t| t + LIST_HOLD_MS);
+        Duration::from_secs_f64((end - now_ms).max(0.) / 1000.)
     }
 }
 
@@ -249,6 +274,7 @@ impl RenderOnce for ScrollList {
         let state = window.use_keyed_state(self.key, cx, |_, _| ListState::default());
         let scroll = state.read(cx).scroll.clone();
         let (seen, handle) = (state.clone(), scroll.clone());
+        let view = window.current_view();
         // Painted after the list, so it reads this frame's offset.
         let thumb = canvas(
             |_, _, _| {},
@@ -259,8 +285,8 @@ impl RenderOnce for ScrollList {
                 if !seen.update(cx, |s, _| s.observe(offset, now)) {
                     return;
                 }
-                // Frames until the hold runs out, so the thumb leaves on time.
-                window.request_animation_frame();
+                let (left, redraw) = seen.read_with(cx, |s, _| (s.left(now), s.redraw.clone()));
+                redraw.after(left, window, cx);
                 let k = f32::from(window.rem_size()) / 16.;
                 let visible = f32::from(bounds.size.height) / k;
                 let Some((top, len)) = list_thumb(visible, over / k, offset / k) else {
@@ -290,9 +316,9 @@ impl RenderOnce for ScrollList {
             .flex()
             .flex_col()
             .min_h_0()
-            .on_scroll_wheel(move |_, window, cx| {
+            .on_scroll_wheel(move |_, _, cx| {
                 // The list has its new offset already (bubble phase): draw the thumb.
-                window.refresh();
+                cx.notify(view);
                 if contain.max_offset().height > px(0.) {
                     cx.stop_propagation();
                 }
@@ -505,6 +531,25 @@ impl RenderOnce for FloatingScrollbar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pill_asks_for_frames_only_while_it_fades() {
+        let ms = |d: Option<Duration>| d.map(|d| d.as_millis());
+        let mut s = ScrollbarState::default();
+        assert_eq!(s.next_draw(0.), None, "never lit");
+        s.wake(1000.);
+        assert_eq!(ms(s.next_draw(1000.)), Some(SCROLL_FADE_MS as u128));
+        assert_eq!(ms(s.next_draw(2000.)), Some(100));
+        let fading = 1000. + SCROLL_FADE_MS as f64;
+        assert_eq!(ms(s.next_draw(fading)), Some(0));
+        assert_eq!(s.next_draw(fading + 1000.), None, "gone");
+        s.set_hovered(true, 1500.);
+        assert_eq!(s.next_draw(1500.), None, "lit for as long as it takes");
+        s.set_hovered(false, 1500.);
+        assert_eq!(ms(s.next_draw(1500.)), Some(SCROLL_FADE_MS as u128));
+        s.begin_drag(0., 0.);
+        assert_eq!(s.next_draw(1500.), None);
+    }
 
     #[test]
     fn a_list_thumb_shows_while_scrolling_and_sits_by_the_offset() {

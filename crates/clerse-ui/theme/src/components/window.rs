@@ -284,8 +284,8 @@ pub struct WindowFrame {
     on_from: Option<(SharedString, ClickHandler)>,
     title_field: Option<NameField>,
     scroll: Option<(f32, f32)>,
-    floating_scroll_v: Option<FloatingScrollbar>,
-    floating_scroll_h: Option<FloatingScrollbar>,
+    floating_scroll_v: Option<AnyElement>,
+    floating_scroll_h: Option<AnyElement>,
     viewer: bool,
     picked: bool,
     tile: bool,
@@ -531,9 +531,10 @@ impl WindowFrame {
         self.scroll = Some((top, height));
         self
     }
-    /// Attach an interactive vertical floating pill scrollbar outside the window's right edge (C38).
-    pub fn floating_scroll_v(mut self, bar: FloatingScrollbar) -> Self {
-        self.floating_scroll_v = Some(bar);
+    /// Attach an interactive vertical floating pill scrollbar outside the window's right edge
+    /// (C38): a [`FloatingScrollbar`], or what puts one there. It is drawn after the content.
+    pub fn floating_scroll_v(mut self, bar: impl IntoElement) -> Self {
+        self.floating_scroll_v = Some(bar.into_any_element());
         self
     }
     /// Light the window at `strength` (0..1) after a jump to it: a View card's soft patch with
@@ -544,8 +545,8 @@ impl WindowFrame {
     }
 
     /// Attach an interactive horizontal floating pill scrollbar outside the window's bottom edge (C38).
-    pub fn floating_scroll_h(mut self, bar: FloatingScrollbar) -> Self {
-        self.floating_scroll_h = Some(bar);
+    pub fn floating_scroll_h(mut self, bar: impl IntoElement) -> Self {
+        self.floating_scroll_h = Some(bar.into_any_element());
         self
     }
 }
@@ -981,7 +982,9 @@ impl RenderOnce for WindowFrame {
                     format!("cwsb-v-{}", self.id.clone().unwrap_or("win".into())).into(),
                 );
                 let opacity = scroll_pill_opacity(&id, (t, h), window, cx);
-                floating_scrollbar_frac(id, ScrollAxis::Vertical, t, h).opacity(opacity)
+                floating_scrollbar_frac(id, ScrollAxis::Vertical, t, h)
+                    .opacity(opacity)
+                    .into_any_element()
             })
         });
         let content = div()

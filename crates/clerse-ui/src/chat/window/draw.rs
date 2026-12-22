@@ -422,21 +422,23 @@ impl ThreadWindow {
             .into_iter()
             .map(move |(z, h)| h.debug_selector(move || format!("resize-{id}-{z:?}")))
         });
-        let (bar, follow) = self
-            .pill_bar(rect.h / win_scale, zoom * win_scale, window, cx)
-            .unzip();
-        if let Some(bar) = bar {
-            frame = frame.floating_scroll_v(bar);
-        }
-        let (bar_h, follow_h) = self
-            .pill_bar_h(rect.w / win_scale, zoom * win_scale, window, cx)
-            .unzip();
-        if let Some(bar_h) = bar_h {
-            frame = frame.floating_scroll_h(bar_h);
-        }
+        let k = zoom * win_scale;
+        frame = frame
+            .floating_scroll_v(self.pill_bar(
+                ui::ScrollAxis::Vertical,
+                rect.h / win_scale,
+                k,
+                window,
+                cx,
+            ))
+            .floating_scroll_h(self.pill_bar(
+                ui::ScrollAxis::Horizontal,
+                rect.w / win_scale,
+                k,
+                window,
+                cx,
+            ));
         outer
-            .children(follow)
-            .children(follow_h)
             .child(scaled(frame.child(body).into_any_element()))
             .children(handles.into_iter().flatten())
             .children(self.agents())
