@@ -597,9 +597,10 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
     let wins = rects
         .iter()
         .filter(|(_, r)| intersects(*r, visible))
-        // Cached views: a window nobody notified, at the same bounds, reuses last frame's layout
-        // and paint (only the streaming window rebuilds per delta). Its probes do not run then;
-        // its lines use the offsets measured when it last rendered (`LastOffsets`).
+        // Cached views: a window nobody notified, of the same size, is not rendered again, only
+        // moved to its rect (gpui `layer.rs`): a pan or a drag costs none of them, and a streamed
+        // word only its own. Its probes do not run then; its lines use the offsets measured when
+        // it last rendered (`LastOffsets`).
         .filter_map(|(id, r)| {
             windows.get(id).map(|e| {
                 let view = AnyView::from(e.clone()).cached(StyleRefinement::default().size_full());

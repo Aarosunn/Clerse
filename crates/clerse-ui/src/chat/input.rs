@@ -46,6 +46,8 @@ pub struct TextInput {
     pub focus: FocusHandle,
     /// Where it was last painted (window space), for hit tests that must skip text fields.
     pub bounds: Bounds<Pixels>,
+    /// The view it was painted in, which may have moved since.
+    view: Option<gpui::EntityId>,
     pub content: SharedString,
     pub placeholder: SharedString,
     cursor: usize,
@@ -71,6 +73,7 @@ impl TextInput {
         Self {
             focus,
             bounds: Bounds::default(),
+            view: None,
             content: SharedString::default(),
             placeholder: placeholder.to_string().into(),
             cursor: 0,
@@ -141,6 +144,11 @@ impl TextInput {
     }
     fn range8(&self, r: &Range<usize>) -> Range<usize> {
         range8(&self.content, r)
+    }
+    /// Where the field is in the window now.
+    pub fn on_screen(&self, window: &Window) -> Bounds<Pixels> {
+        let moved = self.view.map(|view| window.cached_view_offset(view));
+        self.bounds + moved.unwrap_or_default()
     }
     /// Replace the whole text (per-window drafts), cursor at the end.
     pub fn set_text(&mut self, text: String) {
@@ -348,7 +356,11 @@ impl Element for TextLine {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.0.update(cx, |i, _| i.bounds = bounds);
+        let view = window.current_view();
+        self.0.update(cx, |i, _| {
+            i.bounds = bounds;
+            i.view = Some(view);
+        });
         let focus = self.0.read(cx).focus.clone();
         window.handle_input(&focus, ElementInputHandler::new(bounds, self.0.clone()), cx);
         if let Some(q) = selection.take() {

@@ -85,10 +85,11 @@ impl Workbench {
         &self,
         input: &Entity<TextInput>,
         at: Point<Pixels>,
+        window: &Window,
         cx: &App,
     ) -> bool {
         let pad = px(8. * self.drawn_camera().zoom);
-        input.read(cx).bounds.dilate(pad).contains(&at)
+        input.read(cx).on_screen(window).dilate(pad).contains(&at)
     }
 
     /// Close the open field with what is typed in it (a click away, a lost focus).

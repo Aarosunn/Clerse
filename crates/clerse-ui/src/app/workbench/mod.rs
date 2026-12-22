@@ -827,7 +827,7 @@ impl Render for Workbench {
                 }
                 if t.renaming
                     .as_ref()
-                    .is_some_and(|f| !t.in_rename_box(&f.input, e.position, cx))
+                    .is_some_and(|f| !t.in_rename_box(&f.input, e.position, w, cx))
                 {
                     t.save_rename(w, cx);
                 }
@@ -837,7 +837,7 @@ impl Render for Workbench {
                 // the blur arrives, so it still drops what was typed.
                 if t.about_edit
                     .as_ref()
-                    .is_some_and(|f| !f.editor.read(cx).bounds.contains(&e.position))
+                    .is_some_and(|f| !f.editor.read(cx).on_screen(w).contains(&e.position))
                 {
                     w.focus(&t.focus);
                 }
@@ -850,17 +850,17 @@ impl Render for Workbench {
                     && (e.modifiers.shift || t.space_held)
                     && t.on_canvas()
                     && t.pan_zone(e.position, w)
-                    && !t.input.read(cx).bounds.contains(&e.position)
-                    && !t.path_input.read(cx).bounds.contains(&e.position)
+                    && !t.input.read(cx).on_screen(w).contains(&e.position)
+                    && !t.path_input.read(cx).on_screen(w).contains(&e.position)
                     && !t
                         .renaming
                         .as_ref()
-                        .is_some_and(|f| t.in_rename_box(&f.input, e.position, cx))
-                    && !t.in_note_editor(e.position, cx)
+                        .is_some_and(|f| t.in_rename_box(&f.input, e.position, w, cx))
+                    && !t.in_note_editor(e.position, w, cx)
                     && !t
                         .about_edit
                         .as_ref()
-                        .is_some_and(|f| f.editor.read(cx).bounds.contains(&e.position))
+                        .is_some_and(|f| f.editor.read(cx).on_screen(w).contains(&e.position))
                 {
                     t.key_pan.cancel();
                     t.drag = Some(e.position);

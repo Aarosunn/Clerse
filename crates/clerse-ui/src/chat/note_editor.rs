@@ -150,7 +150,10 @@ pub fn btw_box() -> Field {
 
 pub struct NoteEditor {
     pub focus: FocusHandle,
+    /// Where it was last painted.
     pub bounds: Bounds<Pixels>,
+    /// The view it was painted in, which may have moved since.
+    view: Option<gpui::EntityId>,
     buf: NoteBuffer,
     /// A mouse drag that started in the text is selecting.
     selecting: bool,
@@ -263,6 +266,7 @@ impl NoteEditor {
         Self {
             focus,
             bounds: Bounds::default(),
+            view: None,
             buf: NoteBuffer::new(text),
             selecting: false,
             wanted_x: None,
@@ -275,6 +279,12 @@ impl NoteEditor {
             placeholder: "Write a note".into(),
             _focus_watch,
         }
+    }
+
+    /// Where the text is in the window now.
+    pub fn on_screen(&self, window: &Window) -> Bounds<Pixels> {
+        let moved = self.view.map(|view| window.cached_view_offset(view));
+        self.bounds + moved.unwrap_or_default()
     }
 
     /// A [`Field`] holding `text` (cut to its cap), the caret at the end.
@@ -846,7 +856,9 @@ impl Element for NoteText {
                 placeholder: false,
             },
         );
+        let view = window.current_view();
         self.0.update(cx, |e, _| {
+            e.view = Some(view);
             // A field that scrolls itself is only where its box shows (a press below the box, on
             // its bar, is not in the field).
             e.bounds = match (&e.scroll, e.field.and_then(|f| f.max_h)) {
@@ -860,8 +872,9 @@ impl Element for NoteText {
         });
         if moved_scroll {
             // The scroll container read its offset before this paint: the new one shows on the
-            // next frame. A refresh asked for mid-paint is ignored, so ask once the frame is done.
-            window.defer(cx, |window, _| window.refresh());
+            // next frame. Asking for one mid-paint is ignored, so ask once this one is done.
+            let editor = self.0.clone();
+            window.defer(cx, move |_, cx| editor.update(cx, |_, cx| cx.notify()));
         }
     }
 }

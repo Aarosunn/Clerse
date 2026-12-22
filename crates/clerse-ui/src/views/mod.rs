@@ -191,11 +191,16 @@ impl Workbench {
     /// Whether `p` is on a note editor that shows there (exempt from canvas Shift-pan): the
     /// window drawn on top at `p` must be an unfolded note. The editors' own bounds are from
     /// their last paint, so a folded, hidden or covered note still has them.
-    pub(crate) fn in_note_editor(&self, p: gpui::Point<gpui::Pixels>, cx: &gpui::App) -> bool {
+    pub(crate) fn in_note_editor(
+        &self,
+        p: gpui::Point<gpui::Pixels>,
+        window: &gpui::Window,
+        cx: &gpui::App,
+    ) -> bool {
         let (x, y) = self.drawn_camera().world(p);
         shown_at(&self.scene, &self.hidden, x, y)
             .and_then(|id| self.windows.get(&id))
-            .is_some_and(|w| w.read(cx).in_note_editor(p, cx))
+            .is_some_and(|w| w.read(cx).in_note_editor(p, window, cx))
     }
 
     /// The text in the editor of note window `win`.
