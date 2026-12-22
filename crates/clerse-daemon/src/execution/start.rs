@@ -3,20 +3,20 @@
 
 use crate::control::permissions;
 use crate::data::store::{cancel_pending, end_thinking, now_ms};
-use crate::drivers::claude::{self, AbortOnDrop, TASK_LIST_ENV, user_content};
+use crate::drivers::process::AbortOnDrop;
+use crate::drivers::{self, Origin, Prompt, Purpose, Setup};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::history::Replay;
-use crate::execution::pool::Key;
 use crate::execution::turn::Turn;
 use crate::features::agents::{self, TurnAgents};
 use crate::features::attachments::{base64_len, check_attachments};
 use crate::features::plan::PlanNote;
 use crate::features::{accounts, clear, mode};
-use crate::{App, STOP_WAIT};
+use crate::{App, STOP_WAIT, TurnSlot};
 use clerse_protocol::{
-    AgentStatus, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef, EndReason,
-    ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus, PermissionMode, ProjectId, Role,
-    RpcError, TurnOptions, TurnStarted,
+    AccountId, AgentStatus, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef, Driver,
+    EndReason, ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus, PermissionMode, Project,
+    ProjectId, Role, RpcError, TurnOptions, TurnStarted, ViewId,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -119,15 +119,15 @@ pub fn start_turn(
         check_model(m)?;
     }
     let sizes = check_attachments(&attachments)?;
-    begin_turn(
-        app,
+    let asked = Request {
         node_id,
-        Some(prompt),
-        false,
-        None,
+        prompt: Some(prompt),
+        resend: false,
+        new_window: None,
         options,
-        attachments.into_iter().zip(sizes).collect(),
-    )
+        attachments: attachments.into_iter().zip(sizes).collect(),
+    };
+    begin_turn(app, asked)
 }
 
 /// Start a turn as a brand-new branch window in `mode` under `parent_id` (used by `aside.branch`'s
@@ -143,15 +143,15 @@ pub(crate) fn start_branch_turn(
     if let Some(m) = &options.model {
         check_model(m)?;
     }
-    begin_turn(
-        app,
-        parent_id,
-        Some(prompt),
-        false,
-        Some(mode),
+    let asked = Request {
+        node_id: parent_id,
+        prompt: Some(prompt),
+        resend: false,
+        new_window: Some(mode),
         options,
-        vec![],
-    )
+        attachments: vec![],
+    };
+    begin_turn(app, asked)
 }
 
 /// `effort` as `--effort` takes it: one word (the CLI itself knows which ones a model has).
@@ -165,6 +165,16 @@ fn check_effort(effort: &str) -> Result<(), RpcError> {
         return Err(bad_request(format!("not an effort level: {effort:?}")));
     }
     Ok(())
+}
+
+/// A CLI is never started in a mode it does not have: what it would do instead is not known.
+fn check_mode(driver: Driver, mode: PermissionMode) -> Result<(), RpcError> {
+    if drivers::capabilities(driver).modes.contains(&mode) {
+        return Ok(());
+    }
+    Err(bad_request(format!(
+        "this account's CLI has no {mode:?} mode: pick another mode for the chat"
+    )))
 }
 
 /// Options a client gives ahead of a turn: what `turn.send` would refuse is refused here.
@@ -191,16 +201,16 @@ pub fn resend_turn(
     if let Some(p) = &prompt {
         check_prompt(p)?;
     }
-    // A retry or edit asks again with what the original asked with (model/effort in `begin_turn`).
-    begin_turn(
-        app,
+    // A retry or edit asks again with what the original asked with (`plan` reads it there).
+    let asked = Request {
         node_id,
         prompt,
-        true,
-        None,
-        TurnOptions::default(),
-        vec![],
-    )
+        resend: true,
+        new_window: None,
+        options: TurnOptions::default(),
+        attachments: vec![],
+    };
+    begin_turn(app, asked)
 }
 
 /// `turn.restore`: put attempt `node_id` back in its message's place (ADR 0024), once the turn
@@ -250,19 +260,62 @@ fn wrong_target(target: &Node, resend: bool) -> Option<RpcError> {
     }
 }
 
-/// Shared by send and resend. `resend`: `node_id` is a sent user node and `prompt` defaults to its
-/// text; otherwise `node_id` is a draft user node or an assistant node and `prompt` is set.
-/// `new_window`: the turn starts a branch of its own in this mode, whatever follows `node_id`.
-fn begin_turn(
-    app: &Arc<App>,
+/// What a client asked for, checked as far as that goes without looking at the chat.
+struct Request {
+    /// The assistant reply to go on from, or a draft; `resend`: the sent message to ask again.
     node_id: NodeId,
+    /// Missing only in a resend: then it is the original's text.
     prompt: Option<String>,
     resend: bool,
+    /// The turn starts a branch of its own in this mode, whatever follows `node_id`.
     new_window: Option<PermissionMode>,
-    mut options: TurnOptions,
-    // New attachments with their decoded sizes; a resend ignores them and reuses the original's.
-    new_atts: Vec<(AttachmentInput, u64)>,
-) -> Result<TurnStarted, RpcError> {
+    options: TurnOptions,
+    /// New ones, with their decoded sizes. A resend has the original's.
+    attachments: Vec<(AttachmentInput, u64)>,
+}
+
+/// Every turn starts here. No node exists before all that can be refused has been: an error after
+/// that would leave one `streaming`.
+fn begin_turn(app: &Arc<App>, asked: Request) -> Result<TurnStarted, RpcError> {
+    let (place, wrong) = find(app, &asked)?;
+    let (slot, epoch) = claim(app, &place, wrong)?; // any early return frees it
+    let mut plan = plan(app, &place, epoch, &asked)?;
+    let stored = store(app, &place, &mut plan, asked.attachments, &slot)?;
+    Ok(launch(app, place, plan, stored, slot))
+}
+
+/// Where in the tree a turn goes.
+struct Place {
+    /// The node the client named.
+    target: Node,
+    project: Project,
+    /// Root of its chat.
+    root: NodeId,
+    /// The messages before the new one, from the root.
+    chain: Vec<Node>,
+    /// The window it goes on in, by its head; `None`: it starts one.
+    head: Option<NodeId>,
+    /// The new message takes `target`'s place.
+    resend: bool,
+    /// `target` is the message itself, not sent until now.
+    is_draft: bool,
+}
+
+impl Place {
+    /// The node the new message comes after (a draft is there already).
+    fn after(&self) -> Option<NodeId> {
+        if self.resend {
+            self.target.parent_id
+        } else {
+            Some(self.target.id)
+        }
+    }
+}
+
+/// Also says why nothing can be sent there: [`claim`] refuses it, since "busy" is the answer that
+/// wins.
+fn find(app: &Arc<App>, asked: &Request) -> Result<(Place, Option<RpcError>), RpcError> {
+    let (node_id, resend) = (asked.node_id, asked.resend);
     let target = app
         .store
         .get_node(node_id)
@@ -274,75 +327,123 @@ fn begin_turn(
         .get_project(target.project_id)
         .map_err(internal)?
         .ok_or_else(|| internal("node's project is missing"))?;
-    // A send in an archived canvas restores it, even one refused as busy below;
-    // one from a node nothing can be sent from does not. Busy is still the answer that wins.
+    // A send in an archived canvas restores it, even one refused as busy; one from a node nothing
+    // can be sent from does not.
     let wrong = wrong_target(&target, resend);
     if wrong.is_none() {
         crate::features::chat::restore_on_send(app, &project)?;
     }
-    // One turn per window, a few windows at once (ADR 0008).
-    // Serialize claim + window_epoch read with `chat.clear` so a concurrent clear either finishes
-    // before we read the epoch or observes this window as busy and refuses.
+    let is_draft = !resend && target.role == Role::User && target.status == NodeStatus::Draft;
     let mut chain = app.store.ancestors(target.id).map_err(internal)?;
+    if !resend && !is_draft {
+        chain.push(target.clone());
+    }
     let root = root_of(app, target.id)?;
-    let is_draft_prelim = target.role == Role::User && target.status == NodeStatus::Draft;
-    let creates_new_window = new_window.is_some()
+    let starts_window = asked.new_window.is_some()
         || (wrong.is_none()
             && !resend
-            && !is_draft_prelim
+            && !is_draft
             && mode::has_continuation(&app.store, target.id)?);
-    let existing_head = if creates_new_window {
+    let head = if starts_window {
         None
     } else {
         Some(mode::window_head(&app.store, target.id)?)
     };
+    let place = Place {
+        target,
+        project,
+        root,
+        chain,
+        head,
+        resend,
+        is_draft,
+    };
+    Ok((place, wrong))
+}
+
+/// One turn per window, a few windows at once (ADR 0008). Also the window's epoch, and what can
+/// only be refused once nothing else can change the window.
+fn claim(
+    app: &Arc<App>,
+    place: &Place,
+    wrong: Option<RpcError>,
+) -> Result<(TurnSlot, u32), RpcError> {
+    let target = &place.target;
     let (slot, epoch) = {
+        // With `chat.clear`: a clear either finishes before the epoch is read, or finds this window
+        // busy and refuses.
         let _clear_order = app.clear_changes();
-        let slot = app.claim_turn(existing_head, max_turns(app))?; // any early return frees it
-        not_hidden(app, node_id)?; // `node.delete` finds the slot, or was first
-        let epoch = if let Some(head) = existing_head {
-            app.store.window_epoch(head).map_err(internal)?
-        } else {
-            target.content.session_epoch
+        let slot = app.claim_turn(place.head, max_turns(app))?;
+        not_hidden(app, target.id)?; // `node.delete` finds the slot, or was first
+        let epoch = match place.head {
+            Some(head) => app.store.window_epoch(head).map_err(internal)?,
+            None => target.content.session_epoch,
         };
         (slot, epoch)
     };
     if let Some(e) = wrong {
         return Err(e);
     }
-    if existing_head.is_some() {
+    if place.head.is_some() {
         // The turn goes on its window's line. (Read after the claim: `turn.restore` cannot move
         // the line now.) A replaced attempt itself can be asked again.
-        let on_line = if resend {
-            target.parent_id
-        } else {
-            Some(target.id)
-        };
-        let path = on_line.map(|id| app.store.window_path(id)).transpose();
+        let path = (place.after())
+            .map(|id| app.store.window_path(id))
+            .transpose();
         let path = path.map_err(internal)?.flatten();
-        if path.is_some_and(|p| Some(p.head) == existing_head && !p.stands()) {
+        if path.is_some_and(|p| Some(p.head) == place.head && !p.stands()) {
             return Err(bad_request(
                 "a retry or an edit replaced that part of the chat: turn.restore it first",
             ));
         }
     }
-    if resend && target.content.session_epoch != epoch {
+    if place.resend && target.content.session_epoch != epoch {
         return Err(bad_request(BEFORE_CLEAR));
     }
-    // Read before any node is inserted (an error after that would leave one `streaming`).
-    let task_list = task_list_id(app, root, epoch)?;
+    Ok((slot, epoch))
+}
 
-    // `resend` = the user message is re-asked: the new user node takes the original's place under
-    // its parent, so the chain it continues is the original's ancestors (empty for a root).
-    let (prompt, parent, resend_of, is_draft) = if resend {
-        let prompt = prompt.unwrap_or_else(|| target.content.text.clone());
+/// What the CLI is told, and by which settings.
+struct Plan {
+    epoch: u32,
+    /// The window's; a branch made by this turn keeps the mode of the window it leaves.
+    mode: PermissionMode,
+    /// What the user wrote and chose, as their message keeps it.
+    prompt: String,
+    options: TurnOptions,
+    /// Who runs it: this turn's choice, else the account the chat last used.
+    account: AccountId,
+    /// The message before this one since the last `/clear`.
+    last: Option<NodeId>,
+    /// Linked Views the CLI does not know as they are now.
+    linked: Vec<(ViewId, AttachmentInput)>,
+    setup: Setup,
+    origin: Origin,
+    /// `prompt`, with the history as text when there is no session to go on from.
+    text: String,
+    /// The same with the history, for when that session is gone.
+    retry: Option<String>,
+    /// The resumed session's total so far.
+    cost_base: Option<f64>,
+    /// See [`Turn`].
+    reuse_tip: Option<NodeId>,
+}
+
+fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, RpcError> {
+    let Place {
+        target, project, ..
+    } = place;
+    let task_list = task_list_id(app, place.root, epoch)?;
+
+    let (prompt, options) = if place.resend {
+        let prompt = (asked.prompt.clone()).unwrap_or_else(|| target.content.text.clone());
         check_prompt(&prompt)?;
-        options = TurnOptions {
+        let options = TurnOptions {
             account_id: Some(target.account_id),
             model: target.content.model.clone(),
             effort: target.content.effort.clone(),
         };
-        (prompt, target.parent_id, Some(target.id), false)
+        (prompt, options)
     } else {
         // A reply still being written has nothing to continue from (and its chat is busy).
         if target.status == NodeStatus::Streaming {
@@ -351,12 +452,10 @@ fn begin_turn(
                 "that reply is still being written",
             ));
         }
-        let is_draft = target.role == Role::User; // (non-draft users: `wrong_target`)
-        let prompt = prompt.expect("send always has a prompt");
-        (prompt, Some(target.id), None, is_draft)
+        let prompt = asked.prompt.clone().expect("send always has a prompt");
+        (prompt, asked.options.clone())
     };
-    // The window's mode; a branch made by this turn keeps the mode of the window it leaves.
-    let mode = match new_window {
+    let mode = match asked.new_window {
         Some(mode) => mode,
         None => mode::of_window(&app.store, target.id)?,
     };
@@ -364,18 +463,12 @@ fn begin_turn(
     if let Some(e) = &options.effort {
         check_effort(e)?;
     }
-    // Who runs it: this turn's choice, else the account the chat last used. (Read before any node
-    // exists, like the plan below.)
     let account = options.account_id.unwrap_or(target.account_id);
     let cli = accounts::cli(app, account)?;
-
-    // Plan before touching the DB, so a failure here can't leave a node stuck `streaming`.
-    if !resend && !is_draft {
-        chain.push(target.clone());
-    }
+    check_mode(cli.driver, mode)?;
     // Precedence: this turn's choice, then the account's default (for Claude the `global/model`
     // setting), then the CLI's own.
-    // The setting is checked here too (before any node exists): it was stored before `settings.set` validated it.
+    // The setting is checked here too: it was stored before `settings.set` validated it.
     let model = match &options.model {
         Some(m) => Some(m.clone()),
         None => accounts::default_model(app, account)?,
@@ -389,44 +482,46 @@ fn begin_turn(
         };
         check_model(m).map_err(|e| bad_request(format!("{from}{}", e.message)))?;
     }
+
     // Restrict session/history context to the current `/clear` epoch (ADR 0015): after `chat.clear`,
     // `epoch_chain` is empty so the next turn starts fresh with no `--resume` and no replayed
     // pre-clear messages.
-    let epoch_chain = clear::epoch_suffix(&chain, epoch);
+    let epoch_chain = clear::epoch_suffix(&place.chain, epoch);
+    let last = epoch_chain.last().map(|n| n.id);
     let history = Replay::load(app, Path::new(&project.path), &epoch_chain, account)?;
-    let (resume, prompt_to_send) = history.plan_resume(&prompt);
+    let (resume, text) = history.plan_resume(&prompt);
+    let retry = resume.is_some().then(|| history.before(&prompt));
     // Where in that session the parent's turn ended (None for rows from before ADR 0009).
-    let resume_at = match (&resume, epoch_chain.last()) {
-        (Some(_), Some(p)) => app.store.resume_point(p.id).map_err(internal)?,
+    let resume_at = match (&resume, last) {
+        (Some(_), Some(id)) => app.store.resume_point(id).map_err(internal)?,
         _ => None,
     };
-    // The resumed session's cumulative total.
     let cost_base = match resume.as_deref() {
         Some(sid) => app.store.session_cost_base(sid).map_err(internal)?,
         None => Some(0.0),
     };
+    // The process that produced the parent, if still idle with the same settings, is written to
+    // instead of spawning (ADR 0009; the turn task looks, so it can wait out a finishing turn).
+    // Never for a resend (always a fork), never across a `/clear` boundary (`last` is None), nor
+    // without a resume point (a later fork from this node could not cut the session there).
+    let reuse_tip = last.filter(|_| resume_at.is_some() && !place.resend);
 
-    // Linked Views missing from this epoch's context or changed since it last got them
-    // (found before anything is stored): with the client's own attachments they
-    // must fit one message's limits. `windows` keeps the full chain so a View linked to the chat
-    // root stays linked after `/clear`, while `epoch_chain` makes the fresh session receive it.
-    let linked = if resend {
+    // Linked Views missing from this epoch's context or changed since it last got them: with the
+    // client's own attachments they must fit one message's limits. `windows` keeps the full chain so
+    // a View linked to the chat root stays linked after `/clear`, while `epoch_chain` makes the
+    // fresh session receive it.
+    let linked = if place.resend {
         vec![]
     } else {
         // By first attempts: what is linked to a message stays linked to its retry.
         let first = |n: &Node| n.content.resend_of.unwrap_or(n.id);
-        let mut windows: Vec<NodeId> = chain.iter().map(first).collect();
-        windows.push(first(&target));
+        let mut windows: Vec<NodeId> = place.chain.iter().map(first).collect();
+        windows.push(first(target));
         crate::features::views::linked_context(app, project.id, &windows, &epoch_chain)?
     };
     if !linked.is_empty() {
-        check_attachments(
-            new_atts
-                .iter()
-                .map(|(a, _)| a)
-                .chain(linked.iter().map(|(_, a)| a)),
-        )
-        .map_err(|e| {
+        let own = asked.attachments.iter().map(|(a, _)| a);
+        check_attachments(own.chain(linked.iter().map(|(_, a)| a))).map_err(|e| {
             bad_request(format!(
                 "with the linked Views added: {} (unlink or trim a linked View)",
                 e.message
@@ -434,47 +529,168 @@ fn begin_turn(
         })?;
     }
 
-    // Attachments: a resend re-sends the original's (same rows, new node); otherwise store the new ones.
-    let (mut atts, mut refs): (Vec<AttachmentInput>, Vec<AttachmentRef>) = if resend {
-        let mut pairs = vec![];
-        for r in &target.content.attachments {
-            if let Some(a) = app.store.get_attachment(r.id).map_err(internal)? {
-                pairs.push((
-                    AttachmentInput {
-                        kind: a.attachment.kind,
-                        name: a.attachment.name,
-                        media_type: a.attachment.media_type,
-                        data: a.data,
-                    },
-                    r.clone(),
-                ));
-            }
-        }
-        pairs.into_iter().unzip()
-    } else {
-        let mut atts = vec![];
-        let mut refs = vec![];
-        for (a, size) in new_atts {
-            refs.push(
-                app.store
-                    .insert_attachment(project.id, &a, size, None)
-                    .map_err(internal)?,
-            );
-            atts.push(a);
-        }
-        (atts, refs)
+    let setup = Setup {
+        cli,
+        cwd: PathBuf::from(&project.path),
+        model,
+        effort: options.effort.clone(),
+        purpose: Purpose::Chat { mode },
+        chat_key: task_list,
     };
+    Ok(Plan {
+        epoch,
+        mode,
+        prompt,
+        options,
+        account,
+        last,
+        linked,
+        setup,
+        origin: Origin::from(resume, resume_at),
+        text,
+        retry,
+        cost_base,
+        reuse_tip,
+    })
+}
+
+/// The turn's two nodes, and what goes with its message.
+struct Stored {
+    user: Node,
+    assistant: Node,
+    attachments: Vec<AttachmentInput>,
+    plan_note: Option<(AttachmentId, PlanNote)>,
+}
+
+/// Takes `plan.linked`.
+fn store(
+    app: &App,
+    place: &Place,
+    plan: &mut Plan,
+    new: Vec<(AttachmentInput, u64)>,
+    slot: &TurnSlot,
+) -> Result<Stored, RpcError> {
+    let project = place.project.id;
+    let mut with = Attached::default();
+    if place.resend {
+        with.again(app, &place.target)?;
+    }
+    for (a, size) in new {
+        with.add(app, project, a, size, None)?;
+    }
     // `deny_from`: the reply whose owed deny note this turn carries; taken once the user node
     // exists, so a turn that fails before then leaves it owed.
-    let (plan_note, deny_from) = match epoch_chain.last() {
+    let (plan_note, deny_from) = match plan.last {
         Some(p) => {
-            let (plan, deny) =
-                one_time_notes(app, p.id, !resend && !is_draft && !creates_new_window)?;
-            (plan, deny.then_some(p.id))
+            let goes_on = !place.resend && !place.is_draft && place.head.is_some();
+            let (note, deny) = one_time_notes(app, p, goes_on)?;
+            (note, deny.then_some(p))
         }
         None => (None, None),
     };
-    let mut attach_note = |name: &str, data: String| -> Result<AttachmentId, RpcError> {
+    let plan_note = match plan_note {
+        Some(n) => Some((
+            with.note(app, project, "Plan changes from a side question", n.text())?,
+            n,
+        )),
+        None => None,
+    };
+    if deny_from.is_some() {
+        with.note(app, project, "Side-question denials", DENY_NOTE.to_owned())?;
+    }
+    for (view_id, a) in std::mem::take(&mut plan.linked) {
+        let size = match a.kind {
+            AttachmentKind::Image => base64_len(&a.data).unwrap_or(0),
+            _ => a.data.len() as u64,
+        };
+        with.add(app, project, a, size, Some(view_id))?;
+    }
+
+    let user = if place.is_draft {
+        send_draft(app, place, plan, with.refs)?
+    } else {
+        store_message(app, place, plan, with.refs, slot)?
+    };
+    if let Some(reply) = deny_from {
+        app.store.take_deny_note(reply, user.id).map_err(internal)?;
+    }
+    let assistant = app
+        .store
+        .insert_node(
+            project,
+            Some(user.id),
+            Role::Assistant,
+            NodeStatus::Streaming,
+            NodeContent {
+                session_epoch: plan.epoch,
+                ..Default::default()
+            },
+        )
+        .map_err(internal)?;
+    app.emit(
+        project,
+        Event::NodeCreated {
+            node: assistant.clone(),
+        },
+    );
+    Ok(Stored {
+        user,
+        assistant,
+        attachments: with.inputs,
+        plan_note,
+    })
+}
+
+/// A message's attachments: what the CLI gets, and the rows the user node names.
+#[derive(Default)]
+struct Attached {
+    inputs: Vec<AttachmentInput>,
+    refs: Vec<AttachmentRef>,
+}
+
+impl Attached {
+    /// Those of `original`: the same rows, on a new node.
+    fn again(&mut self, app: &App, original: &Node) -> Result<(), RpcError> {
+        for r in &original.content.attachments {
+            if let Some(a) = app.store.get_attachment(r.id).map_err(internal)? {
+                self.inputs.push(AttachmentInput {
+                    kind: a.attachment.kind,
+                    name: a.attachment.name,
+                    media_type: a.attachment.media_type,
+                    data: a.data,
+                });
+                self.refs.push(r.clone());
+            }
+        }
+        Ok(())
+    }
+
+    /// `view`: the View it is a copy of.
+    fn add(
+        &mut self,
+        app: &App,
+        project: ProjectId,
+        a: AttachmentInput,
+        size: u64,
+        view: Option<ViewId>,
+    ) -> Result<AttachmentId, RpcError> {
+        let r = (app.store)
+            .insert_attachment(project, &a, size, view)
+            .map_err(internal)?;
+        let id = r.id;
+        self.refs.push(r);
+        self.inputs.push(a);
+        Ok(id)
+    }
+
+    /// A note of ours to the CLI.
+    fn note(
+        &mut self,
+        app: &App,
+        project: ProjectId,
+        name: &str,
+        data: String,
+    ) -> Result<AttachmentId, RpcError> {
         let a = AttachmentInput {
             kind: AttachmentKind::Note,
             name: name.into(),
@@ -482,236 +698,175 @@ fn begin_turn(
             data,
         };
         let size = a.data.len() as u64;
-        let r = (app.store)
-            .insert_attachment(project.id, &a, size, None)
-            .map_err(internal)?;
-        let id = r.id;
-        refs.push(r);
-        atts.push(a);
-        Ok(id)
-    };
-    let plan_note = match plan_note {
-        Some(n) => Some((
-            attach_note("Plan changes from a side question", n.text())?,
-            n,
-        )),
-        None => None,
-    };
-    if deny_from.is_some() {
-        attach_note("Side-question denials", DENY_NOTE.to_owned())?;
+        self.add(app, project, a, size, None)
     }
-    for (view_id, a) in linked {
-        let size = match a.kind {
-            AttachmentKind::Image => base64_len(&a.data).unwrap_or(0),
-            _ => a.data.len() as u64,
-        };
-        refs.push(
-            app.store
-                .insert_attachment(project.id, &a, size, Some(view_id))
-                .map_err(internal)?,
-        );
-        atts.push(a);
+}
+
+/// The draft becomes the sent message.
+fn send_draft(
+    app: &App,
+    place: &Place,
+    plan: &Plan,
+    attachments: Vec<AttachmentRef>,
+) -> Result<Node, RpcError> {
+    let target = &place.target;
+    // Sent, it would rank by its id: an unmarked draft that is not its parent's continuation
+    // stays a window of its own.
+    if place.head == Some(target.id) && target.parent_id.is_some() {
+        mode::ensure_window_head(&app.store, target.id, plan.mode)?;
     }
-    let content = user_content(&prompt_to_send, &atts);
-    let user = if is_draft {
-        // Sent, it would rank by its id: an unmarked draft that is not its parent's continuation
-        // stays a window of its own.
-        if existing_head == Some(target.id) && target.parent_id.is_some() {
-            mode::ensure_window_head(&app.store, target.id, mode)?;
+    // Under the store lock, on the row as it is now: a `chat.update` that landed since
+    // `target` was read keeps its fields.
+    let n = app
+        .store
+        .patch_node(target.id, |n| {
+            n.content.text = plan.prompt.clone();
+            n.content.attachments = attachments;
+            n.content.model = plan.options.model.clone();
+            n.content.effort = plan.options.effort.clone();
+            n.account_id = plan.account;
+            n.content.permission_mode = Some(plan.mode);
+            n.status = NodeStatus::Done;
+            crate::features::chat::apply_initial_auto_meta(n, &plan.prompt);
+            Ok::<(), RpcError>(())
+        })
+        .map_err(internal)?
+        .ok_or_else(|| internal("draft node vanished"))??;
+    app.emit(place.project.id, Event::NodeUpdated { node: n.clone() });
+    Ok(n)
+}
+
+/// A new user node, after its parent or in the place of the message it asks again.
+fn store_message(
+    app: &App,
+    place: &Place,
+    plan: &Plan,
+    attachments: Vec<AttachmentRef>,
+    slot: &TurnSlot,
+) -> Result<Node, RpcError> {
+    let project = place.project.id;
+    let (parent, starts_window) = (place.after(), place.head.is_none());
+    let mut content = NodeContent {
+        text: plan.prompt.clone(),
+        resend_of: place.resend.then_some(place.target.id),
+        attachments,
+        model: plan.options.model.clone(),
+        effort: plan.options.effort.clone(),
+        permission_mode: Some(plan.mode),
+        session_epoch: plan.epoch,
+        ..Default::default()
+    };
+    if starts_window && let Some(p) = parent {
+        content.branch_head = true;
+        content.branch_of = crate::features::chat::next_message(app, p)?;
+    }
+    // A direct fork / branch turn gets its auto-title (<= 32) and auto-description (<= 200)
+    // from its first message (P12, P13).
+    if !place.resend && starts_window && parent.is_some() {
+        if let Some(t) = crate::features::chat::auto_branch_title(&plan.prompt) {
+            content.title = Some(t);
+            content.title_by = Some(clerse_protocol::Author::Agent);
         }
-        // Under the store lock, on the row as it is now: a `chat.update` that landed since
-        // `target` was read keeps its fields.
-        let n = app
+        if let Some(d) = crate::features::chat::auto_branch_description(&plan.prompt) {
+            content.description = Some(d);
+            content.described_by = Some(clerse_protocol::Author::Agent);
+        }
+    }
+    let replaced = if place.resend {
+        Some(app.store.standing(place.target.id).map_err(internal)?)
+    } else {
+        None
+    };
+    let n = app
+        .store
+        .insert_node_as(
+            Some(plan.account),
+            project,
+            parent,
+            Role::User,
+            NodeStatus::Done,
+            content,
+        )
+        .map_err(internal)?;
+    if starts_window {
+        if n.parent_id.is_some() {
+            mode::mark_window_head(&app.store, n.id, plan.mode)?;
+        }
+        slot.in_window(n.id);
+    } else if !place.resend
+        && let Some(head) = place.head
+        && plan.last.is_none()
+    {
+        // First message after `/clear`: set initial auto-title (and branch description) on the
+        // cleared window head unless the owner already wrote one.
+        let mut meta_changed = false;
+        if let Some(Ok(updated_head)) = app
             .store
-            .patch_node(target.id, |n| {
-                n.content.text = prompt.clone();
-                n.content.attachments = refs;
-                n.content.model = options.model.clone();
-                n.content.effort = options.effort.clone();
-                n.account_id = account;
-                n.content.permission_mode = Some(mode);
-                n.status = NodeStatus::Done;
-                crate::features::chat::apply_initial_auto_meta(n, &prompt);
+            .patch_visible_node(head, |h| {
+                let before = (h.content.title.clone(), h.content.description.clone());
+                crate::features::chat::apply_initial_auto_meta(h, &plan.prompt);
+                meta_changed = (h.content.title.clone(), h.content.description.clone()) != before;
                 Ok::<(), RpcError>(())
             })
             .map_err(internal)?
-            .ok_or_else(|| internal("draft node vanished"))??;
-        app.emit(project.id, Event::NodeUpdated { node: n.clone() });
-        n
-    } else {
-        let mut content = NodeContent {
-            text: prompt.clone(),
-            resend_of,
-            attachments: refs,
-            model: options.model.clone(),
-            effort: options.effort.clone(),
-            permission_mode: Some(mode),
-            session_epoch: epoch,
-            ..Default::default()
-        };
-        if creates_new_window && let Some(p) = parent {
-            content.branch_head = true;
-            content.branch_of = crate::features::chat::next_message(app, p)?;
-        }
-        // A direct fork / branch turn gets its auto-title (<= 32) and auto-description (<= 200)
-        // from its first message (P12, P13).
-        if !resend && creates_new_window && parent.is_some() {
-            if let Some(t) = crate::features::chat::auto_branch_title(&prompt) {
-                content.title = Some(t);
-                content.title_by = Some(clerse_protocol::Author::Agent);
-            }
-            if let Some(d) = crate::features::chat::auto_branch_description(&prompt) {
-                content.description = Some(d);
-                content.described_by = Some(clerse_protocol::Author::Agent);
-            }
-        }
-        let replaced = if resend {
-            Some(app.store.standing(target.id).map_err(internal)?)
-        } else {
-            None
-        };
-        let n = app
-            .store
-            .insert_node_as(
-                Some(account),
-                project.id,
-                parent,
-                Role::User,
-                NodeStatus::Done,
-                content,
-            )
-            .map_err(internal)?;
-        if creates_new_window {
-            if n.parent_id.is_some() {
-                mode::mark_window_head(&app.store, n.id, mode)?;
-            }
-            slot.in_window(n.id);
-        } else if !resend
-            && let Some(head) = existing_head
-            && epoch_chain.is_empty()
+            && meta_changed
         {
-            // First message after `/clear`: set initial auto-title (and branch description) on the
-            // cleared window head unless the owner already wrote one.
-            let mut meta_changed = false;
-            if let Some(Ok(updated_head)) = app
-                .store
-                .patch_visible_node(head, |h| {
-                    let before = (h.content.title.clone(), h.content.description.clone());
-                    crate::features::chat::apply_initial_auto_meta(h, &prompt);
-                    meta_changed =
-                        (h.content.title.clone(), h.content.description.clone()) != before;
-                    Ok::<(), RpcError>(())
-                })
-                .map_err(internal)?
-                && meta_changed
-            {
-                app.emit(project.id, Event::NodeUpdated { node: updated_head });
-            }
+            app.emit(project, Event::NodeUpdated { node: updated_head });
         }
-        // The attempt that left first, so a client never sees two in one place.
-        if let Some(id) = replaced
-            && let Some(old) = app.store.get_node(id).map_err(internal)?
-        {
-            app.emit(project.id, Event::NodeUpdated { node: old });
-        }
-        app.emit(project.id, Event::NodeCreated { node: n.clone() });
-        if creates_new_window {
-            mode::announce(app, &n, mode);
-        }
-        n
-    };
-    if let Some(reply) = deny_from {
-        app.store.take_deny_note(reply, user.id).map_err(internal)?;
     }
-    let window_head = existing_head.unwrap_or(user.id);
-    let assistant = app
-        .store
-        .insert_node(
-            project.id,
-            Some(user.id),
-            Role::Assistant,
-            NodeStatus::Streaming,
-            NodeContent {
-                session_epoch: epoch,
-                ..Default::default()
-            },
-        )
-        .map_err(internal)?;
-    app.emit(
-        project.id,
-        Event::NodeCreated {
-            node: assistant.clone(),
-        },
-    );
+    // The attempt that left first, so a client never sees two in one place.
+    if let Some(id) = replaced
+        && let Some(old) = app.store.get_node(id).map_err(internal)?
+    {
+        app.emit(project, Event::NodeUpdated { node: old });
+    }
+    app.emit(project, Event::NodeCreated { node: n.clone() });
+    if starts_window {
+        mode::announce(app, &n, plan.mode);
+    }
+    Ok(n)
+}
 
-    let key = Key {
-        cli: cli.clone(),
-        cwd: PathBuf::from(&project.path),
-        model: model.clone(),
-        effort: options.effort.clone(),
-        mode,
-    };
-    // The process that produced the parent, if still idle with the same settings, is written to
-    // instead of spawning (ADR 0009; the turn task looks, so it can wait out a finishing turn).
-    // Never for a resend (always a fork), never across a `/clear` boundary (`epoch_chain` is empty),
-    // nor without a resume point (a later fork from this node could not cut the session there).
-    let reuse_tip = match (epoch_chain.last(), resume_at.is_some() && !resend) {
-        (Some(p), true) => Some(p.id),
-        _ => None,
-    };
-    let mut cmd = claude::command(
-        &cli,
-        Path::new(&project.path),
-        model.as_deref(),
-        options.effort.as_deref(),
-        mode,
-        resume.as_deref(),
-        resume_at.as_deref(),
-    );
-    cmd.env(TASK_LIST_ENV, &task_list);
-    let retry = resume.is_some().then(|| {
-        let mut cmd = claude::command(
-            &cli,
-            Path::new(&project.path),
-            model.as_deref(),
-            options.effort.as_deref(),
-            mode,
-            None,
-            None,
-        );
-        cmd.env(TASK_LIST_ENV, &task_list);
-        (cmd, user_content(&history.before(&prompt), &atts))
-    });
-
+/// Starts the turn's task, which has the slot from here on.
+fn launch(app: &Arc<App>, place: Place, plan: Plan, stored: Stored, slot: TurnSlot) -> TurnStarted {
+    let Stored {
+        user, assistant, ..
+    } = stored;
+    let project = place.project.id;
     let (perm_tx, perm_rx) = mpsc::unbounded_channel();
     let turn = Turn {
-        cost_base,
-        plan_note,
-        key,
-        reuse_tip,
+        cost_base: plan.cost_base,
+        plan_note: stored.plan_note,
+        setup: plan.setup,
+        mode: plan.mode,
+        reuse_tip: plan.reuse_tip,
         settling: None,
         resume_at: None,
         perm_tx,
         perm_rx,
         ctx_deadline: None,
-        retry,
+        retry: plan.retry,
         resume_miss: false,
         early: HashMap::new(),
-        agents: TurnAgents::new(project.id, assistant.id),
+        agents: TurnAgents::new(project, assistant.id),
         app: app.clone(),
-        project_id: project.id,
-        chat_root: root,
-        window_head,
+        project_id: project,
+        chat_root: place.root,
+        window_head: place.head.unwrap_or(user.id),
         node: assistant.clone(),
         cancel: slot.cancel.clone(),
         slot: Some(slot),
     };
-    let run = AbortOnDrop(tokio::spawn(turn.run(cmd, cli.bin, content)));
-    app.spawn(supervise(app.clone(), project.id, assistant.id, run));
-    Ok(TurnStarted {
+    let prompt = Prompt {
+        text: plan.text,
+        attachments: stored.attachments,
+    };
+    let run = AbortOnDrop(tokio::spawn(turn.run(plan.origin, prompt)));
+    app.spawn(supervise(app.clone(), project, assistant.id, run));
+    TurnStarted {
         user_node: user,
         assistant_node: assistant,
-    })
+    }
 }
 
 /// Waits for the turn task. If it panicked, the node must not stay `streaming` forever
@@ -849,6 +1004,16 @@ mod tests {
                 ErrorCode::BadRequest,
                 "{bad:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_cli_is_only_started_in_a_mode_it_has() {
+        for mode in [PermissionMode::Auto, PermissionMode::Bypass] {
+            check_mode(Driver::Claude, mode).unwrap();
+            check_mode(Driver::Codex, mode).unwrap();
+            let refused = check_mode(Driver::Unknown, mode).unwrap_err();
+            assert_eq!(refused.code, ErrorCode::BadRequest);
         }
     }
 }

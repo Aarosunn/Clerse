@@ -1,27 +1,25 @@
 //! One running turn: reads what the CLI says, keeps the assistant node and the clients up to date,
 //! and parks or ends the process.
 
-use crate::control::permissions::{self, PermUpdate};
+use crate::control::permissions::{self, Decided, PermUpdate};
 use crate::data::store::{cancel_pending, end_thinking, now_ms};
-use crate::drivers::claude::{Live, spawn_error};
 use crate::drivers::event::{
     AgentLine, Ask, ContextNow, DriverEvent, End, ToolEnd, ToolStart, TurnEnd,
 };
-use crate::execution::pool::{self, Key};
+use crate::drivers::{AnySession, Gone, Origin, Prompt, Setup};
+use crate::execution::pool::{self, Parked};
 use crate::features::agents::TurnAgents;
 use crate::features::plan::PlanNote;
 use crate::features::{commands, context, usage};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
-    AgentStatus, AttachmentId, EndReason, Event, Node, NodeId, NodeStatus, PermissionOutcome,
-    ProjectId, RpcError, Thinking, ToolCall, ToolKind, ToolPermission, TurnUsage,
+    AgentStatus, AttachmentId, EndReason, Event, Node, NodeId, NodeStatus, PermissionMode,
+    PermissionOutcome, ProjectId, RpcError, Thinking, ToolCall, ToolKind, ToolPermission,
+    TurnUsage,
 };
-use serde_json::Value;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::process::Command;
 use tokio::sync::{Notify, mpsc};
 use tokio::time::Instant;
 
@@ -59,9 +57,10 @@ pub(super) struct Turn {
     /// The plan note this turn's message carries, and its attachment: given back if the CLI
     /// never starts the turn ([`Turn::return_plan_note`]).
     pub(super) plan_note: Option<(AttachmentId, PlanNote)>,
-    /// What the process was started with; a finished turn parks it in the pool under this.
-    pub(super) key: Key,
-    /// The idle process that produced the parent node, to continue in if it is still there.
+    /// What the turn runs with; `mode` is the one in its purpose.
+    pub(super) setup: Setup,
+    pub(super) mode: PermissionMode,
+    /// The idle session that produced the parent node, to continue in if it is still there.
     pub(super) reuse_tip: Option<NodeId>,
     /// Held from the `result` until the process is parked or killed (see `pool::Pool::take_wait`).
     pub(super) settling: Option<pool::Settling>,
@@ -80,16 +79,16 @@ pub(super) struct Turn {
     pub(super) slot: Option<TurnSlot>,
     /// Notified by `turn.cancel`.
     pub(super) cancel: Arc<Notify>,
-    /// Permission outcomes from the bridge (`control/permissions.rs`) for this turn's tools. `perm_tx` is
+    /// What the bridge (`control/permissions.rs`) decided about this turn's asks. `perm_tx` is
     /// cloned into each request; the turn keeps one so the channel never closes under `select!`.
-    pub(super) perm_tx: mpsc::UnboundedSender<PermUpdate>,
-    pub(super) perm_rx: mpsc::UnboundedReceiver<PermUpdate>,
+    pub(super) perm_tx: mpsc::UnboundedSender<Decided>,
+    pub(super) perm_rx: mpsc::UnboundedReceiver<Decided>,
     /// Set while the turn is over and its process is kept open for the context answer: when to
     /// give up on it (`context::ANSWER_WAIT_SECS`).
     pub(super) ctx_deadline: Option<Instant>,
-    /// Set when the turn resumed a session: the same turn without `--resume` (history replayed as
-    /// text), run once if the CLI says that session is gone.
-    pub(super) retry: Option<(Command, Value)>,
+    /// Set when the turn goes on from a session: its message with the history as text, sent once to
+    /// a new session if the CLI says that one is gone.
+    pub(super) retry: Option<String>,
     pub(super) resume_miss: bool,
     /// Requests whose `tool_use` has not arrived yet, by `tool_use_id`: (requested_at, answer).
     /// Attached to the tool when it does (the CLI may ask first; parallel calls are unrecorded).
@@ -107,20 +106,20 @@ enum Then {
     Settle,
     /// Is over, and nothing more is expected.
     Leave,
-    /// Ends the process: it works on something nobody sent for.
-    Kill,
+    /// Is over, and the CLI has started one of its own.
+    Woken,
 }
 
 impl Turn {
-    /// Continues in the idle process of `reuse_tip` if there is one; otherwise `cmd` is spawned.
-    pub(super) async fn run(mut self, cmd: Command, bin: PathBuf, content: Value) {
-        let live = match self.reuse_tip {
+    /// Goes on in the idle session of `reuse_tip` if there is one; otherwise opens one at `origin`.
+    pub(super) async fn run(mut self, origin: Origin, mut prompt: Prompt) {
+        let idle = match self.reuse_tip {
             // A Stop during the wait (up to 3 s for the previous turn's context answer) ends the
             // turn at once, without touching the process (review-7 #3).
             Some(tip) => {
                 let cancel = self.cancel.clone();
                 tokio::select! {
-                    l = self.app.live.take_wait(tip, &self.key) => l,
+                    s = self.app.live.take_wait(tip, &self.setup) => s,
                     _ = cancel.notified() => {
                         permissions::cancel_node(&self.app, self.node.id, "turn cancelled");
                         self.fail(EndReason::Cancelled, "cancelled".into());
@@ -130,11 +129,11 @@ impl Turn {
             }
             None => None,
         };
-        self.run_once(live, cmd, &bin, content).await;
+        self.run_once(idle, &origin, &prompt).await;
         // The parent's session is gone from the CLI's cache (our database is the source of truth):
         // ask again once with the history as text, and mark the node.
         if self.resume_miss
-            && let Some((cmd, content)) = self.retry.take()
+            && let Some(text) = self.retry.take()
         {
             self.resume_miss = false;
             // A stop asked while the first try was ending ("Deny and stop" at a timeout, the
@@ -149,20 +148,33 @@ impl Turn {
             self.emit(Event::NodeUpdated {
                 node: self.node.clone(),
             });
-            self.run_once(None, cmd, &bin, content).await;
+            prompt.text = text;
+            self.run_once(None, &Origin::New, &prompt).await;
         }
     }
 
-    async fn run_once(&mut self, live: Option<Live>, mut cmd: Command, bin: &Path, content: Value) {
-        let reused = live.is_some();
-        let mut live = match live {
-            Some(l) => l,
-            None => match Live::spawn(&mut cmd, true) {
-                Ok(l) => l,
-                Err(e) => {
-                    return self.fail(EndReason::SpawnFailed, spawn_error(bin, &e));
-                }
+    async fn run_once(&mut self, idle: Option<AnySession>, origin: &Origin, prompt: &Prompt) {
+        let cancel = self.cancel.clone();
+        // An idle one may have ended, or have begun to work by itself, a moment ago.
+        let idle = idle.and_then(|mut s| s.send(prompt, &self.setup).ok().map(|()| s));
+        let reused = idle.is_some();
+        let opened = match idle {
+            Some(s) => Ok(s),
+            None => tokio::select! {
+                biased;
+                _ = cancel.notified() => Err(Gone {
+                    reason: EndReason::Cancelled,
+                    message: "cancelled".into(),
+                }),
+                s = AnySession::open(&self.app, &self.setup, origin) => s.map(|mut s| {
+                    let _ = s.send(prompt, &self.setup); // if it has ended already, `next` says so
+                    s
+                }),
             },
+        };
+        let mut session = match opened {
+            Ok(s) => s,
+            Err(gone) => return self.fail(gone.reason, gone.message),
         };
         eprintln!(
             "clerse-daemon: turn for node {} {} (pid {:?})",
@@ -172,43 +184,46 @@ impl Turn {
             } else {
                 "started"
             },
-            live.pid()
+            session.pid()
         );
-        live.send(&content);
-
-        let cancel = self.cancel.clone();
-        let (mut finished, mut cancelled, mut killed, mut eof) = (false, false, false, false);
+        // `usable`: nothing ended the session or gave a reason to.
+        let (mut finished, mut cancelled, mut usable) = (false, false, true);
         loop {
             tokio::select! {
                 biased;
                 _ = cancel.notified() => {
                     cancelled = cancel_cancels(finished);
-                    killed = true;
-                    live.kill();
+                    usable = false;
+                    session.kill();
                     break;
                 }
                 // Before the CLI, so a user's answer is on the node before the tool's result.
-                Some(u) = self.perm_rx.recv() => self.apply_permission(u),
+                Some(decided) = self.perm_rx.recv() => {
+                    if let Some(u) = decided.update {
+                        self.apply_permission(u);
+                    }
+                    if let Some(verdict) = decided.verdict {
+                        session.answer(verdict);
+                    }
+                }
                 // The CLI did not say in time what fills its window: the turn is saved already.
                 _ = tokio::time::sleep_until(self.ctx_deadline.unwrap_or_else(Instant::now)),
                     if self.ctx_deadline.is_some() => break,
-                said = live.next() => {
-                    let Some(ev) = said else { eof = true; break };
-                    match self.handle(ev, &live.tx) {
+                said = session.next() => {
+                    let Ok(ev) = said else {
+                        usable = false;
+                        break;
+                    };
+                    match self.handle(ev) {
                         Then::Read => {}
                         Then::Settle => finished = true,
                         Then::Leave => {
                             finished = true;
                             break;
                         }
-                        Then::Kill => {
-                            // Now, so it cannot go on; the next message forks.
-                            eprintln!(
-                                "clerse-daemon: process {:?} started a turn on its own; killed",
-                                live.pid()
-                            );
-                            killed = true;
-                            live.kill();
+                        Then::Woken => {
+                            usable = false;
+                            pool::self_turn(&mut session);
                             break;
                         }
                     }
@@ -223,34 +238,35 @@ impl Turn {
         permissions::cancel_node(&self.app, self.node.id, why);
 
         if cancelled {
-            live.reap().await;
+            session.ended().await; // the slot is free only once its process is dead
             self.fail(EndReason::Cancelled, "cancelled".into());
         } else if !finished {
-            let status = live.reap().await;
-            let tail = live.stderr_tail().await;
-            self.fail(
-                EndReason::Crashed,
-                format!("claude exited without a result ({status}). stderr: {tail}"),
-            );
-        } else if self.node.status == NodeStatus::Done && !killed && !eof {
-            // Do not park a process from a superseded `/clear` epoch (a clear may have landed
+            let gone = session.ended().await;
+            self.fail(gone.reason, gone.message);
+        } else if self.node.status == NodeStatus::Done && usable {
+            // Do not park a session from a superseded `/clear` epoch (a clear may have landed
             // during the brief context-answer settling window after `result` freed the slot).
             let still_current_epoch = self.app.store.window_epoch(self.window_head).ok()
                 == Some(self.node.content.session_epoch);
             if still_current_epoch {
-                // The process stays up for the next message from this node (idle timer, LRU cap).
-                pool::park(&self.app, self.node.id, self.key.clone(), live);
+                // It stays up for the next message from this node (idle timer, LRU cap).
+                let whose = Parked {
+                    tip: self.node.id,
+                    project_id: self.project_id,
+                    chat_root: self.chat_root,
+                    setup: self.setup.clone(),
+                };
+                pool::park(&self.app, whose, session);
             } else {
-                drop(live);
+                drop(session);
             }
         } else {
-            drop(live);
+            drop(session); // an error result, a resume miss, a kill: its process dies
         }
-        self.settling = None; // after the park, so a waiting turn finds the process
-        // Anything else (an error result, a resume miss, a kill) drops `live`: SIGKILL of its group.
+        self.settling = None; // after the park, so a waiting turn finds the session
     }
 
-    fn handle(&mut self, ev: DriverEvent, stdin: &mpsc::UnboundedSender<String>) -> Then {
+    fn handle(&mut self, ev: DriverEvent) -> Then {
         match ev {
             DriverEvent::Opened { session_id } => self.node.claude_session_id = Some(session_id),
             DriverEvent::Model(m) => self.node.content.model = Some(m),
@@ -269,19 +285,19 @@ impl Turn {
             }
             DriverEvent::ToolStart(tool) => self.tool_start(tool),
             DriverEvent::ToolEnd(tool) => self.tool_end(tool),
-            DriverEvent::Ask(ask) => self.ask(ask, stdin),
+            DriverEvent::Ask(ask) => self.ask(ask),
             DriverEvent::Agent(line) => {
                 if let AgentLine::ToolUse(l) = &line {
                     self.early.remove(&l.tool_use_id);
                 }
-                let changed = self.agents.on_line(&line, &self.key.cwd, now_ms());
+                let changed = self.agents.on_line(&line, &self.setup.cwd, now_ms());
                 self.agents.publish(&self.app, changed);
             }
             DriverEvent::Commands(line) => {
                 commands::record(&self.app, self.project_id, self.chat_root, &line);
             }
             DriverEvent::Limits(windows) => {
-                usage::record(&self.app, self.key.cli.account, windows);
+                usage::record(&self.app, self.setup.cli.account, windows);
             }
             DriverEvent::Context(now) => {
                 if let Some(now) = now {
@@ -293,7 +309,7 @@ impl Turn {
             }
             DriverEvent::ResumeAt(at) => self.resume_at = Some(at),
             DriverEvent::TurnEnd(end) => return self.turn_end(end),
-            DriverEvent::SelfTurn => return Then::Kill,
+            DriverEvent::SelfTurn => return Then::Woken,
         }
         Then::Read
     }
@@ -371,7 +387,7 @@ impl Turn {
         }
     }
 
-    fn ask(&mut self, a: Ask, stdin: &mpsc::UnboundedSender<String>) {
+    fn ask(&mut self, a: Ask) {
         // Mark the tool pending before the bridge can answer, so updates arrive in order.
         if let Some(t) = a
             .tool_id
@@ -391,9 +407,9 @@ impl Turn {
             self.early.insert(tid, (now_ms(), None));
         }
         let ask = permissions::Ask {
-            driver: self.key.cli.driver,
+            id: a.id,
+            driver: self.setup.cli.driver,
             agent_id: (self.agents).asking(a.tool_id.as_deref(), a.agent.as_deref()),
-            request_id: a.request_id,
             tool_use_id: a.tool_id,
             tool_name: a.tool,
             kind: a.kind,
@@ -401,13 +417,12 @@ impl Turn {
             description: a.description,
             decision_reason: a.reason,
             allow: a.allow,
-            mode: self.key.mode,
+            mode: self.mode,
         };
         permissions::on_request(
             &self.app,
             self.project_id,
             self.node.id,
-            stdin.clone(),
             self.perm_tx.clone(),
             ask,
         );
@@ -636,7 +651,9 @@ impl Turn {
     /// Turn over: answers already sent but not yet applied land first, then anything still
     /// pending was never answered and becomes `cancelled`.
     fn settle_permissions(&mut self) {
-        while let Ok(u) = self.perm_rx.try_recv() {
+        // The verdicts with them are dropped: there is no turn any more to say them in.
+        while let Ok(decided) = self.perm_rx.try_recv() {
+            let Some(u) = decided.update else { continue };
             self.apply_permission(u);
         }
         self.early.clear();
@@ -664,9 +681,12 @@ impl Turn {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::drivers::event::SubagentToolUseLine;
+    use crate::drivers::Purpose;
+    use crate::drivers::event::{AskId, SubagentToolUseLine};
+    use crate::drivers::script;
     use crate::features::accounts::Cli;
-    use clerse_protocol::{Allow, NodeContent, Role};
+    use clerse_protocol::{Allow, Decision, Driver, NodeContent, Role};
+    use std::path::PathBuf;
 
     #[test]
     fn a_stop_that_lands_after_the_result_does_not_turn_a_done_turn_into_cancelled() {
@@ -693,8 +713,8 @@ mod tests {
         assert!(!stop_pending(&n), "the stop is taken once");
     }
 
-    #[tokio::test]
-    async fn subagent_can_use_tool_is_not_parked_in_early_and_settle_clears_early() {
+    /// A turn that has just been stored, in a chat of its own.
+    fn new_turn() -> (tempfile::TempDir, Arc<App>, Turn) {
         let dir = tempfile::tempdir().unwrap();
         let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
         let proj = store.add_project("/tmp/subagent-early", "demo").unwrap();
@@ -720,22 +740,25 @@ mod tests {
             )
             .unwrap();
         let (perm_tx, perm_rx) = mpsc::unbounded_channel();
-        let (stdin_tx, _stdin_rx) = mpsc::unbounded_channel();
-        let mut turn = Turn {
+        let turn = Turn {
             cost_base: Some(0.0),
             plan_note: None,
-            key: Key {
-                cwd: PathBuf::from(&proj.path),
+            setup: Setup {
                 cli: Cli {
                     account: 1,
                     driver: Default::default(),
                     bin: PathBuf::from("claude"),
                     config_dir: None,
                 },
+                cwd: PathBuf::from(&proj.path),
                 model: None,
                 effort: None,
-                mode: Default::default(),
+                purpose: Purpose::Chat {
+                    mode: Default::default(),
+                },
+                chat_key: String::new(),
             },
+            mode: Default::default(),
             reuse_tip: None,
             settling: None,
             resume_at: None,
@@ -754,11 +777,17 @@ mod tests {
             slot: None,
             cancel: Arc::new(Notify::new()),
         };
+        (dir, app, turn)
+    }
+
+    #[tokio::test]
+    async fn subagent_can_use_tool_is_not_parked_in_early_and_settle_clears_early() {
+        let (_dir, app, mut turn) = new_turn();
 
         // Case 1: SubagentToolUse arrives before CanUseTool -> must not park in `early`, while
         // the permission bridge still receives the request normally.
-        turn.handle(
-            DriverEvent::Agent(AgentLine::ToolUse(Box::new(SubagentToolUseLine {
+        turn.handle(DriverEvent::Agent(AgentLine::ToolUse(Box::new(
+            SubagentToolUseLine {
                 parent_tool_use_id: "toolu_agent_1".into(),
                 tool_use_id: "toolu_sub_1".into(),
                 name: "Bash".into(),
@@ -767,23 +796,19 @@ mod tests {
                 agent_id: None,
                 subagent_type: None,
                 task_description: None,
-            }))),
-            &stdin_tx,
-        );
-        turn.handle(
-            DriverEvent::Ask(Ask {
-                request_id: "req_sub_1".into(),
-                tool_id: Some("toolu_sub_1".into()),
-                agent: None,
-                tool: "Bash".into(),
-                kind: ToolKind::Command,
-                input: serde_json::json!({"command": "ls"}),
-                description: None,
-                reason: None,
-                allow: Allow::Always,
-            }),
-            &stdin_tx,
-        );
+            },
+        ))));
+        turn.handle(DriverEvent::Ask(Ask {
+            id: AskId::next(),
+            tool_id: Some("toolu_sub_1".into()),
+            agent: None,
+            tool: "Bash".into(),
+            kind: ToolKind::Command,
+            input: serde_json::json!({"command": "ls"}),
+            description: None,
+            reason: None,
+            allow: Allow::Always,
+        }));
         assert!(
             !turn.early.contains_key("toolu_sub_1"),
             "subagent tool must not be parked in early: {:?}",
@@ -797,22 +822,19 @@ mod tests {
         );
 
         // Case 2: CanUseTool arrives before SubagentToolUse -> SubagentToolUse evicts it.
-        turn.handle(
-            DriverEvent::Ask(Ask {
-                request_id: "req_sub_2".into(),
-                tool_id: Some("toolu_sub_2".into()),
-                agent: None,
-                tool: "Bash".into(),
-                kind: ToolKind::Command,
-                input: serde_json::json!({"command": "pwd"}),
-                description: None,
-                reason: None,
-                allow: Allow::Always,
-            }),
-            &stdin_tx,
-        );
-        turn.handle(
-            DriverEvent::Agent(AgentLine::ToolUse(Box::new(SubagentToolUseLine {
+        turn.handle(DriverEvent::Ask(Ask {
+            id: AskId::next(),
+            tool_id: Some("toolu_sub_2".into()),
+            agent: None,
+            tool: "Bash".into(),
+            kind: ToolKind::Command,
+            input: serde_json::json!({"command": "pwd"}),
+            description: None,
+            reason: None,
+            allow: Allow::Always,
+        }));
+        turn.handle(DriverEvent::Agent(AgentLine::ToolUse(Box::new(
+            SubagentToolUseLine {
                 parent_tool_use_id: "toolu_agent_1".into(),
                 tool_use_id: "toolu_sub_2".into(),
                 name: "Bash".into(),
@@ -821,9 +843,8 @@ mod tests {
                 agent_id: None,
                 subagent_type: None,
                 task_description: None,
-            }))),
-            &stdin_tx,
-        );
+            },
+        ))));
         assert!(
             !turn.early.contains_key("toolu_sub_2"),
             "subagent tool should be evicted from early: {:?}",
@@ -841,5 +862,151 @@ mod tests {
         turn.early.insert("toolu_orphan".into(), (100, None));
         turn.settle_permissions();
         assert!(turn.early.is_empty());
+    }
+
+    fn prompt() -> Prompt {
+        Prompt {
+            text: "hi".into(),
+            attachments: vec![],
+        }
+    }
+
+    fn completed(context_follows: bool) -> DriverEvent {
+        DriverEvent::TurnEnd(TurnEnd {
+            end: End::Completed,
+            text: "done".into(),
+            session_id: None,
+            usage: serde_json::Value::Null,
+            denied: 0,
+            cost_turn: None,
+            cost_session: None,
+            context_follows,
+        })
+    }
+
+    fn bash_ask() -> DriverEvent {
+        DriverEvent::Ask(Ask {
+            id: AskId::next(),
+            tool_id: Some("t1".into()),
+            agent: None,
+            tool: "Bash".into(),
+            kind: ToolKind::Command,
+            input: serde_json::json!({"command": "ls"}),
+            description: None,
+            reason: None,
+            allow: Allow::Always,
+        })
+    }
+
+    /// A session that calls a tool, asks for it, and then says `last` when told to.
+    fn asking() -> (AnySession, script::Script) {
+        let (session, script) = script::session(1);
+        let call = ToolStart {
+            id: "t1".into(),
+            name: "Bash".into(),
+            kind: ToolKind::Command,
+            input: serde_json::json!({"command": "ls"}),
+        };
+        script.says.send(DriverEvent::ToolStart(call)).unwrap();
+        script.says.send(bash_ask()).unwrap();
+        (AnySession::Script(session), script)
+    }
+
+    #[tokio::test]
+    async fn only_the_bridge_answers_an_ask_and_its_outcome_is_on_the_node_first() {
+        for by_rule in [false, true] {
+            let (_dir, app, mut turn) = new_turn();
+            let (session, mut script) = asking();
+            if by_rule {
+                (app.store)
+                    .add_allow_rule(
+                        turn.project_id,
+                        Driver::Claude,
+                        "Bash",
+                        ToolKind::Command,
+                        1,
+                    )
+                    .unwrap();
+            }
+            let node_id = turn.node.id;
+            let user = async {
+                if !by_rule {
+                    while app.perms.pending().is_empty() {
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                    assert_eq!(script.stdin.recv().await.as_deref(), Some("hi"));
+                    assert!(script.stdin.try_recv().is_err(), "nobody has answered yet");
+                    let id = app.perms.pending()[0].request_id.clone();
+                    permissions::respond(&app, &id, Decision::Allow, None, None).unwrap();
+                } else {
+                    assert_eq!(script.stdin.recv().await.as_deref(), Some("hi"));
+                }
+                let said = script.stdin.recv().await;
+                assert_eq!(said.as_deref(), Some("Allow { input: None }"));
+                let node = app.store.get_node(node_id).unwrap().unwrap();
+                let outcome = node.content.tools[0].permission.as_ref().unwrap().outcome;
+                assert_eq!(outcome, PermissionOutcome::Allowed);
+                script.says.send(completed(false)).unwrap();
+            };
+            let prompt = prompt();
+            tokio::join!(turn.run_once(Some(session), &Origin::New, &prompt), user);
+            assert_eq!(turn.node.status, NodeStatus::Done);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_that_ends_in_a_turn_fails_it_in_the_drivers_words() {
+        let (_dir, app, mut turn) = new_turn();
+        let (session, script) = script::session(1);
+        script.says.send(DriverEvent::Text("half".into())).unwrap();
+        drop(script.says);
+        let idle = Some(AnySession::Script(session));
+        turn.run_once(idle, &Origin::New, &prompt()).await;
+        let node = app.store.get_node(turn.node.id).unwrap().unwrap();
+        assert_eq!(node.status, NodeStatus::Error);
+        assert_eq!(node.content.end, Some(EndReason::Crashed));
+        assert_eq!(node.content.error.as_deref(), Some("the script is over"));
+        assert_eq!(node.content.text, "half", "what it said is kept");
+    }
+
+    #[tokio::test]
+    async fn a_stop_with_an_open_ask_ends_the_session_and_answers_nothing() {
+        let (_dir, app, mut turn) = new_turn();
+        let (session, mut script) = script::session(1);
+        script.says.send(bash_ask()).unwrap();
+        let cancel = turn.cancel.clone();
+        let stop = async {
+            while app.perms.pending().is_empty() {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            cancel.notify_one();
+        };
+        let idle = Some(AnySession::Script(session));
+        let prompt = prompt();
+        tokio::join!(turn.run_once(idle, &Origin::New, &prompt), stop);
+        assert_eq!(turn.node.content.end, Some(EndReason::Cancelled));
+        assert!(app.perms.pending().is_empty());
+        assert_eq!(script.stdin.recv().await.as_deref(), Some("hi"));
+        assert_eq!(script.stdin.recv().await, None, "no answer was written");
+    }
+
+    #[tokio::test]
+    async fn a_finished_session_is_parked_unless_it_starts_a_turn_of_its_own() {
+        for woken in [false, true] {
+            let (_dir, app, mut turn) = new_turn();
+            let (session, script) = script::session(1);
+            script.says.send(completed(true)).unwrap();
+            let last = if woken {
+                DriverEvent::SelfTurn
+            } else {
+                DriverEvent::Context(None)
+            };
+            script.says.send(last).unwrap();
+            let idle = Some(AnySession::Script(session));
+            turn.run_once(idle, &Origin::New, &prompt()).await;
+            assert_eq!(turn.node.status, NodeStatus::Done, "{woken}");
+            assert_eq!(app.live.list().is_empty(), woken);
+            assert_eq!(script.open(), !woken);
+        }
     }
 }

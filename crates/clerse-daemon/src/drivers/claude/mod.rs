@@ -1,6 +1,7 @@
 //! Driving `claude -p`: building the command (`command`), its process (`process`), parsing its
 //! stream-json stdout (`parser`) and telling it as neutral events (`translate`), writing its stdin
-//! (`lines`). What a turn does with it: `execution/turn.rs`.
+//! (`lines`); all of it together is one conversation (`session`). What a turn does with it:
+//! `execution/turn.rs`.
 //!
 //! Wire format verified against claude 2.1.332, and re-checked on 2.1.339 by the captures listed
 //! in `dev/fixtures/claude/README.md` (replayed in `tests.rs`); see ADR 0001.
@@ -11,28 +12,24 @@ mod command;
 mod lines;
 mod parser;
 mod process;
+mod session;
 #[cfg(test)]
 mod tests;
 mod translate;
 
-pub(crate) use command::{
-    CONFIG_DIR_ENV, TASK_LIST_ENV, aside_command, claude_bin, command, describe_command, installed,
-    spawn_error, warn_unlisted,
-};
-pub(crate) use lines::{allow_line, deny_line, unsupported_line, user_content};
-pub(crate) use parser::{CliEvent, classify, is_resume_miss, parse_line, truncate};
-pub(crate) use process::Live;
+pub(crate) use command::{CONFIG_DIR_ENV, claude_bin, installed};
+#[cfg(test)]
+pub(crate) use lines::answer_line;
+pub(crate) use parser::truncate;
+pub(crate) use session::ClaudeSession;
 
 // Not the driver's: here only until their callers name the new places.
-pub(crate) use crate::drivers::process::{
-    AbortOnDrop, KillGroup, STDERR_TAIL_BYTES, scrub_inherited_env,
-};
+pub(crate) use crate::drivers::process::{KillGroup, STDERR_TAIL_BYTES, scrub_inherited_env};
 pub(crate) use crate::errors::{bad_request, internal, not_found};
 pub(crate) use crate::execution::start::{
-    check_model, check_options, check_prompt, not_hidden, resend_turn, restore_attempt, root_of,
-    setting_str, start_branch_turn, start_turn, task_list_id,
+    check_model, check_options, not_hidden, resend_turn, restore_attempt, root_of, setting_str,
+    start_turn,
 };
-pub(crate) use crate::execution::turn::per_turn_cost;
 pub(crate) use crate::features::attachments::{MAX_TEXT_BYTES, check_image_data};
 
 /// What `claude --effort` takes, lowest first.

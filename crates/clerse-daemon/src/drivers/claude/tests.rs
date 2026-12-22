@@ -1015,7 +1015,7 @@ fn asked(out: &Out, request: &str) -> String {
     let [line] = &out.lines[..] else {
         panic!("one line, got {:?}", out.lines)
     };
-    let v: Value = serde_json::from_str(line).unwrap();
+    let v: Value = serde_json::from_str(line.as_str()).unwrap();
     assert_eq!(v["request"]["subtype"], request);
     v["request_id"].as_str().unwrap().to_owned()
 }
@@ -1122,4 +1122,35 @@ fn an_unknown_question_of_the_cli_is_answered_with_unsupported() {
     let out = told(&mut t, vec![ev]);
     assert_eq!(out.events, []);
     assert_eq!(out.lines, [super::lines::unsupported_line("q1")]);
+}
+
+#[test]
+fn an_ask_is_open_until_it_is_answered_or_its_turn_ends() {
+    let mut t = chat();
+    let ask = |t: &mut Translator| {
+        t.begin();
+        let evs = fixture("deny")
+            .into_iter()
+            .filter(|e| matches!(e, CliEvent::CanUseTool(_)));
+        match told(t, evs.collect()).events.pop_front() {
+            Some(DriverEvent::Ask(a)) => a,
+            other => panic!("{other:?}"),
+        }
+    };
+    let first = ask(&mut t);
+    let open = t.close_ask(first.id).expect("it waits");
+    let recorded = fixture("deny").into_iter().find_map(|e| match e {
+        CliEvent::CanUseTool(a) => Some((a.request_id, a.input)),
+        _ => None,
+    });
+    assert_eq!(Some((open.request_id, open.input)), recorded);
+    assert!(t.close_ask(first.id).is_none(), "answered once");
+
+    let second = ask(&mut t);
+    assert_ne!(
+        first.id, second.id,
+        "the CLI's own id is the same in both turns"
+    );
+    told(&mut t, fixture("resume")); // its turn ends
+    assert!(t.close_ask(second.id).is_none(), "too late");
 }

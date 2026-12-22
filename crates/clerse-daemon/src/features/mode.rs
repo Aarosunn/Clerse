@@ -13,6 +13,7 @@
 
 use crate::App;
 use crate::data::store::Store;
+use crate::drivers::Purpose;
 use crate::drivers::claude::{bad_request, internal, not_found, not_hidden};
 use clerse_protocol::{ChatMode, Event, Node, NodeId, PermissionMode, RpcError};
 use serde_json::json;
@@ -151,8 +152,8 @@ pub(crate) fn set_mode(
 
     // Evict any idle process parked for this window under a different mode (ADR 0009 / 0013).
     // Snapshot first so the pool mutex and store mutex are never nested.
-    for (id, tip, live_mode) in app.live.idle_modes() {
-        if live_mode != mode && window_head(&app.store, tip).ok() == Some(head) {
+    for (id, tip, purpose) in app.live.list() {
+        if purpose != (Purpose::Chat { mode }) && window_head(&app.store, tip).ok() == Some(head) {
             app.live.expire(id);
         }
     }

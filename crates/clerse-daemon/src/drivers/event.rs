@@ -5,6 +5,7 @@
 
 use clerse_protocol::{EndReason, FilePatch, ToolKind, UsageWindow};
 use serde_json::Value;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// No catch-all where these are read: a new one must be decided about everywhere.
 #[derive(Debug, PartialEq)]
@@ -58,10 +59,27 @@ pub(crate) struct ToolEnd {
     pub files: Vec<FilePatch>,
 }
 
+/// Names one ask in this run of the daemon. Ours, because each CLI process numbers its own from the
+/// start: two chats could ask under the same id. The driver alone knows which of the CLI's it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct AskId(u64);
+
+impl AskId {
+    pub(crate) fn next() -> Self {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        Self(LAST.fetch_add(1, Ordering::Relaxed) + 1)
+    }
+}
+
+impl std::fmt::Display for AskId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub(crate) struct Ask {
-    /// The CLI's own id for the request.
-    pub request_id: String,
+    pub id: AskId,
     /// The tool call it is about, if any.
     pub tool_id: Option<String>,
     /// The CLI's id of the agent that asks; `None`: the reply itself.
