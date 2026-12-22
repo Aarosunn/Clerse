@@ -14,7 +14,7 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | Row | Status | Lane / runs on | Notes |
 |---|---|---|---|
 | F1 protocol and schema | gate (all of it) | L1, session xhigh | RF1's 8 findings fixed. Open: `cost.rs` `by_chat` counts a first-message branch as its own chat; the 9 tapes are not re-recorded (`.runs/tmp/F1/tapes.py`, never run). Dev databases older than `e4788b4e` must be deleted |
-| F2 driver trait | writing | L16, session xhigh, folder target-L1 after F1's gate | steps 2 and 3 (moves) merge alone; review on claude2; also decides the limit of 8 turns at once |
+| F2 driver trait | steps 2, 3 ready (`13248def`), gate after F1; step 4 in work | L16, session xhigh, folder target-L2 until 06:00, then target-L1 | review on claude2; also decides the limit of 8 turns at once. Turn code is now `execution/turn.rs` and `start.rs`, allow/deny lines `drivers/claude/lines.rs` |
 | F3 section layout, pure | merged, reviewed | L3, claude2; review here | 11 findings (`.runs/briefs/RF3.findings.md`): 2, 4, 5, 8, 11 go into P1, the rest into P3a. 123,000 random layouts agree with the page but for finding 5. ADR 0028. `e2e.sh` needs its pointer spots after the `view` shot measured again (**before phase 1 ends**) |
 | P1 + P2 drags, box, stacking; P5a tab row | merged 02:32 | L7 (contained L4) | RP1's 6 findings in work in L4. For V: dragging a tab, zoom while dragging, lost pointer and focus, loose card back in. P3b (tab ordering) and P5b are free to start: `on_hold_tab` gives the tab's box; the row does not report all boxes yet |
 | P3a Views windows, symbols, tabs, light | merged | L7, session | no dragging |
@@ -28,7 +28,7 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | RD1b, RP3, RP78 reviews | done | claude2 | `.runs/briefs/<name>.findings.md`. RD1b (9, none lets anything approve itself) goes into DA |
 | RF1 (xhigh), RF5 (xhigh), RP1 reviews; CLEAN list | done | claude2 | started 01:22 CLEAN list: `.runs/briefs/CLEAN.findings.md`, for phase C. |
 | PROBE five real Haiku questions | done | session, $0.07 | `.runs/tmp/PROBE/FINDINGS.md`; added to the briefs of P4, P6, P11c. Fork during a turn works; the self-started turn can be stopped for almost nothing |
-| FX fixes from the reviews RP3 and RP78 | testing | L13, session | 15 findings; RP78-4 needs a protocol field, RP78-5 is P4b's |
+| FX fixes from RP3 and RP78, with P1's fixes from RP1 | one check, then gate after F5 | L13, session | interface lanes go through the gate one at a time from here on |
 | D1 Codex above the trait (parts A-G of `V-D1.md`) | A, B, C merged 02:18; E-G todo after F2 | L10 | nothing ran against a real Codex yet. For E: `app.codex.get(&Launch::new(bin, neutral_folder), limits)`, only sessions keep the `Arc`; `accounts::cli` still refuses Codex; fill the account's `models`; `TurnStart.access` stays `None`. Review hotspots: `Access::differs`, `Rights` (wire.rs), `happened`, `forget_thread`, `unfollowed`, `leave` (connection.rs), `shared.rs` `get` holds its lock while a process starts. To prove by a real run: the folder stays unmarked, edits work after widening, a subagent's turn can be interrupted |
 | D2 Codex permissions, questions, limits (A-F of `V-D2.md`) | todo | B, F before F2; A after D1-C; rest after F2 | about 13 short real Codex turns for D1 + D2, through `.runs/bin/real-codex` (40 turns at most) |
 | P3b tab order, symbols, other section (5 commits of `V-P3b.md`) | todo | needs P1 merged, P5a | a View keeps its owner and is sent with the chat it stands in |
@@ -43,7 +43,7 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | P5a tab row, tab state (commits 1-2 of `V-P5.md`) | build | L7, session | prompt ready |
 | P5b agent windows (3-7) | todo | needs P1, P7a, F1 | the row stores Claude agents' conversations (`--forward-subagent-text`) |
 | P6 shells | todo | daemon half needs F1, F2; UI half needs P5 | one real Haiku run first: interrupt of a self-started turn, a failing shell, a shell ending inside a turn |
-| P10 usage per account, marks; E2E part 1 (UI map) | third gate | L12 | the usage page matches in layout. Cost page marks need three new protocol fields. Watch `a_long_canvas_list_scrolls_and_follows_the_cursor` (30 s). For V: the Hub's greys are still v0's (end of `.runs/tmp/FEEL/CHECKLIST.md`) |
+| P10 usage per account, marks; E2E part 1 (UI map) | merged 02:46 | L12 | the usage page matches in layout. Cost page marks need three new protocol fields. Watch `a_long_canvas_list_scrolls_and_follows_the_cursor` (30 s). For V: the Hub's greys are still v0's (end of `.runs/tmp/FEEL/CHECKLIST.md`) |
 | P7b accounts and efforts in the picker | todo | needs F1a, P7a | prompt ready; its commit 1 is shared with P10 |
 | P11b newer data, backup, old daemon | writing | L14, claude2, resumes 06:12 | prompt ready; idle budget after F2, folder question after D1's shape is known |
 | F4 one window engine | merged | L4, claude2 | 50 of 50 canvas fixtures pixel-identical. P5/P6: set `pane`, fill `Body::Thread`, one `ThreadWindow` per agent or shell; `reply_rows` builds an agent's answer |
