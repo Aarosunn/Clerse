@@ -304,6 +304,8 @@ pub struct Workbench {
     pub(crate) side_opened: Option<crate::state::side_windows::SideKey>,
     /// The slide that made room for the open left popup (`popups::slide`).
     pub(crate) left_slide: Option<crate::popups::Slide>,
+    /// The window has the keyboard: what is on screen is kept new ([`Live::look`]).
+    pub(crate) in_front: bool,
     /// `CLERSE_FRAME_STATS` recording in fixture mode (live mode owns its own on `Live`).
     fixture_stats: Option<super::stats::FrameStats>,
 }
@@ -502,7 +504,8 @@ impl Workbench {
         cx.observe_self(|t, cx| t.refresh(cx)).detach();
         // What is carried goes home when the window loses the focus: its release may never come.
         cx.observe_window_activation(window, |t, w, cx| {
-            if !w.is_window_active() {
+            t.in_front = w.is_window_active();
+            if !t.in_front {
                 t.carry_home(cx);
             }
         })
@@ -603,6 +606,7 @@ impl Workbench {
             side_opened: None,
             expand_on_open: false,
             sides_on_open: false,
+            in_front: window.is_window_active(),
             fixture_stats: None,
         }
     }

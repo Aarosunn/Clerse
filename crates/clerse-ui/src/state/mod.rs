@@ -888,6 +888,7 @@ mod daemon;
 mod folder;
 mod heard;
 mod keys;
+pub mod looks;
 mod nav;
 pub mod no_daemon;
 mod picked_mode;

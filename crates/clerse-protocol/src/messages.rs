@@ -289,11 +289,15 @@ pub enum Call {
     /// last `/clear`), `busy` (the turn does not stop).
     #[serde(rename = "turn.restore")]
     TurnRestore { node_id: NodeId },
-    /// → [`ContextUsage`](crate::ContextUsage) snapshot taken when assistant node `node_id`'s turn ended, or `null` when
-    /// it has none (turn failed or cancelled, the CLI did not answer, node older than the feature,
-    /// or not an assistant node). `not_found` for an unknown node.
+    /// → [`ContextUsage`](crate::ContextUsage): the newest snapshot of the window after assistant node
+    /// `node_id`, taken when its turn ended or asked for since; `null` when it has none (its process
+    /// was gone, the CLI did not answer, node older than the feature, or not an assistant node). `not_found` for an unknown node.
     #[serde(rename = "context.usage")]
     ContextUsage { node_id: NodeId },
+    /// → as [`Self::ContextUsage`], at once, and asks the CLI again if that costs nothing: a new
+    /// answer is stored and told by `context_usage`. No new answer is no error.
+    #[serde(rename = "context.refresh")]
+    ContextRefresh { node_id: NodeId },
     /// → `PlanTask[]`: the plan of the branch as it stood at `node_id` (the plan of the nearest
     /// ancestor-or-self that has one; `[]` when none). `not_found` for an unknown node.
     #[serde(rename = "plan.get")]
@@ -401,6 +405,14 @@ pub enum Call {
     /// that reported none is not in it.
     #[serde(rename = "usage.limits")]
     UsageLimits {},
+    /// → as [`Self::UsageLimits`], at once, and asks the CLI of `account_id` (absent: of every
+    /// account) what is used now, which costs nothing: `usage_updated` has the answer, or says that
+    /// there was none. Limits younger than 30 s are not asked for again. `not_found`: account.
+    #[serde(rename = "usage.refresh")]
+    UsageRefresh {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account_id: Option<AccountId>,
+    },
     /// → [`CostReport`](crate::CostReport): aggregated per-turn `cost_usd` and recorded tokens
     /// over the last `days` (1–365, default 30) local calendar days using `tz_offset_min`
     /// (-840..=840, default 0 UTC). Archived canvases are included.

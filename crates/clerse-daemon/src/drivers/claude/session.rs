@@ -2,7 +2,7 @@
 
 use super::command::{
     TASK_LIST_ENV, aside_command, command, describe_command, give_agent_tools,
-    leave_out_own_settings, spawn_error,
+    leave_out_own_settings, question_command, spawn_error,
 };
 use super::lines;
 use super::process::{Live, Printed};
@@ -10,7 +10,7 @@ use super::talk::Talk;
 use super::translate::NO_LONGER_ASKED;
 use crate::control::permissions::Verdict;
 use crate::drivers::event::{AskId, BackgroundLine, DriverEvent};
-use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Session, Setup, Stop};
+use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Question, Session, Setup, Stop};
 use crate::features::agent_tools::Given;
 use crate::features::spawned::Calls;
 use clerse_protocol::EndReason;
@@ -63,8 +63,9 @@ impl ClaudeSession {
             Purpose::Chat { mode } => command(cli, cwd, model, effort, mode, resume, resume_at),
             Purpose::Aside => aside_command(cli, cwd, model, effort, resume, resume_at),
             Purpose::Describe => describe_command(cli, cwd, model, resume, resume_at),
+            Purpose::Question => question_command(cli, cwd, model, effort, resume, resume_at),
         };
-        if setup.purpose != Purpose::Describe {
+        if !matches!(setup.purpose, Purpose::Describe | Purpose::Question) {
             cmd.env(TASK_LIST_ENV, &setup.chat_key);
         }
         if !setup.own_settings {
@@ -273,6 +274,11 @@ impl Session for ClaudeSession {
 
     fn stop_task(&mut self, task: &str) {
         self.live.write(lines::stop_task_line(task));
+    }
+
+    fn ask(&mut self, question: Question) {
+        self.talk.ask(question);
+        self.write();
     }
 
     fn kill(&mut self) {

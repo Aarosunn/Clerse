@@ -150,6 +150,13 @@ impl Model {
         }
     }
 
+    /// The accounts' limits are on screen: Settings > Usage.
+    pub fn shows_usage(&self) -> bool {
+        self.view == View::Menu
+            && self.menu.layer == menu_live::Layer::Settings
+            && self.menu.sheet.section == crate::hub::model::Section::Usage
+    }
+
     /// Whether the view's 1 s tick redraws at `now_ms`, the last redraw it asked for having been
     /// at `drawn_ms`: every second while something counts (a running turn, a running subagent or a request's
     /// countdown on the canvas, a status pill on the Hub's list), and on the Hub when the minute

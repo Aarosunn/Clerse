@@ -149,7 +149,9 @@ pub fn run_ticker(window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
         loop {
             cx.background_executor().timer(Duration::from_secs(1)).await;
             let ok = this.update(cx, |v, cx| {
+                let front = v.in_front;
                 if let Some(l) = v.live_mut() {
+                    l.look(front);
                     if let Some(s) = &mut l.stats {
                         s.maybe_write();
                     }
