@@ -4,10 +4,13 @@ use crate::drivers::event::{
     CommandMeta, Said, SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine,
     TaskNotificationLine, TaskProgressLine, TaskStartedLine,
 };
-use clerse_protocol::{EndReason, FileChange, FilePatch, PatchHunk, ToolKind, UsageWindow};
+use clerse_protocol::{
+    EndReason, FileChange, FilePatch, PatchHunk, ShellStatus, ToolKind, UsageWindow,
+};
 use serde::{Deserialize, de::IgnoredAny};
 use serde_json::Value;
 use std::borrow::Cow;
+use std::path::PathBuf;
 
 const MAX_TOOL_RESULT_BYTES: usize = 4096;
 const MAX_PATCH_BYTES: usize = 64 * 1024;
@@ -95,6 +98,31 @@ pub(crate) enum CliEvent {
     },
     /// Top-level `system:task_notification` line.
     TaskNotification(TaskNotificationLine),
+    /// A `task_started` whose task goes on after the turn (`is_backgrounded`): a shell or an agent.
+    /// Commands in the foreground print the same line without that mark.
+    BackgroundStarted {
+        task: String,
+        call: Option<String>,
+        title: String,
+        /// `task_type` is `local_bash`.
+        shell: bool,
+    },
+    /// Where the output of the background shell `task` goes, from the result of its call.
+    BackgroundOutput {
+        task: String,
+        path: PathBuf,
+    },
+    /// The same line as [`Self::TaskNotification`], as the end of any task, in the foreground too.
+    TaskEnded {
+        task: String,
+        /// The turn the CLI starts for it names it by this ([`Origin::run`]).
+        run: Option<String>,
+        status: ShellStatus,
+        exit_code: Option<i32>,
+        output: Option<PathBuf>,
+    },
+    /// The CLI asks the model (again): what ended before this line is in the question.
+    Requesting,
     /// Subagent summary metadata carried on the spawn's top-level `tool_result` line
     /// (`tool_use_result`: `agentId`, `agentType`, `resolvedModel`, `totalToolUseCount`, ...).
     SubagentResult(SubagentResultLine),
@@ -116,7 +144,17 @@ pub(crate) enum CliEvent {
         /// How many tool calls the CLI itself denied (`permission_denials`; recorded:
         /// `aside_deny.ndjson`, a btw under `--permission-prompts none`).
         denials: usize,
+        /// Set on a turn the CLI started by itself.
+        origin: Option<Origin>,
     },
+}
+
+/// Why the CLI started a turn by itself: a background task ended (`task-notification`), or an
+/// agent in the background handed its report over (`peer`).
+#[derive(Debug, PartialEq)]
+pub(crate) struct Origin {
+    /// The ended task's `run_id`; not on a hand-over.
+    pub run: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -335,6 +373,16 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
                     background: v["is_backgrounded"] == true,
                 }));
             }
+            if v["is_backgrounded"] == true
+                && let Some(task) = s(&v["task_id"]).filter(|x| !x.is_empty())
+            {
+                out.push(CliEvent::BackgroundStarted {
+                    task,
+                    call: s(&v["tool_use_id"]).filter(|x| !x.is_empty()),
+                    title: s(&v["description"]).unwrap_or_default(),
+                    shell: v["task_type"] == "local_bash",
+                });
+            }
         }
         "system" if v["subtype"] == "task_progress" => {
             let task_id = s(&v["task_id"]).filter(|x| !x.is_empty());
@@ -375,6 +423,22 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
                         .and_then(|n| u32::try_from(n).ok()),
                 }));
             }
+            if let Some(task) = s(&v["task_id"]).filter(|x| !x.is_empty()) {
+                let (status, exit_code) = task_end(
+                    v["status"].as_str().unwrap_or_default(),
+                    v["summary"].as_str().unwrap_or_default(),
+                );
+                out.push(CliEvent::TaskEnded {
+                    output: output_path(&v["output_file"], &task),
+                    task,
+                    run: s(&v["run_id"]),
+                    status,
+                    exit_code,
+                });
+            }
+        }
+        "system" if v["subtype"] == "status" && v["status"] == "requesting" => {
+            out.push(CliEvent::Requesting);
         }
         "stream_event" => {
             let ev = &v["event"];
@@ -447,6 +511,12 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
                     });
                 }
             }
+            let result = &v["tool_use_result"];
+            if let Some(task) = s(&result["backgroundTaskId"])
+                && let Some(path) = output_path(&result["backgroundOutputPath"], &task)
+            {
+                out.push(CliEvent::BackgroundOutput { task, path });
+            }
             if let Some(meta) = parse_subagent_result(&v["tool_use_result"], first_tool_use_id) {
                 out.push(CliEvent::SubagentResult(meta));
             }
@@ -507,10 +577,39 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
                 .and_then(|n| u16::try_from(n).ok()),
             model: result_model(&v),
             denials: v["permission_denials"].as_array().map_or(0, Vec::len),
+            origin: match v["origin"]["kind"].as_str() {
+                Some("task-notification" | "peer") => Some(Origin {
+                    run: s(&v["origin"]["runId"]),
+                }),
+                _ => None,
+            },
         }),
         _ => {}
     }
     out
+}
+
+/// How a task ended. The exit code stands only at the end of `summary`, after a description that is
+/// free text: "… completed (exit code 0)", "… failed with exit code 3" (recorded 2026-12-22, CLI
+/// 2.1.355). Other words give no code, never 0.
+fn task_end(status: &str, summary: &str) -> (ShellStatus, Option<i32>) {
+    let summary = summary.trim_end();
+    let after = |words: &str, close: &str| -> Option<i32> {
+        let (_, code) = summary.strip_suffix(close)?.rsplit_once(words)?;
+        code.parse().ok()
+    };
+    match status {
+        "completed" => (ShellStatus::Done, after("completed (exit code ", ")")),
+        "stopped" | "killed" => (ShellStatus::Stopped, None),
+        _ => (ShellStatus::Failed, after("failed with exit code ", "")),
+    }
+}
+
+/// The file the CLI writes the output of `task` to: only a whole path to a file of that name.
+fn output_path(v: &Value, task: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(v.as_str()?);
+    let own = path.file_name()?.to_str()? == format!("{task}.output");
+    (own && path.is_absolute()).then_some(path)
 }
 
 /// Non-empty model name that is not the CLI's `"<synthetic>"` placeholder for local commands
@@ -1047,12 +1146,21 @@ mod tests {
         let notif = r#"{"type":"system","subtype":"task_notification","task_id":"a9c","tool_use_id":"toolu_1","status":"completed","usage":{"tool_uses":6}}"#;
         assert_eq!(
             parse_line(notif),
-            vec![CliEvent::TaskNotification(TaskNotificationLine {
-                task_id: Some("a9c".into()),
-                tool_use_id: Some("toolu_1".into()),
-                status: Some("completed".into()),
-                tool_uses: Some(6),
-            })]
+            vec![
+                CliEvent::TaskNotification(TaskNotificationLine {
+                    task_id: Some("a9c".into()),
+                    tool_use_id: Some("toolu_1".into()),
+                    status: Some("completed".into()),
+                    tool_uses: Some(6),
+                }),
+                CliEvent::TaskEnded {
+                    task: "a9c".into(),
+                    run: None,
+                    status: ShellStatus::Done,
+                    exit_code: None,
+                    output: None,
+                },
+            ]
         );
 
         let res = r#"{"type":"user","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"done"}]},"tool_use_result":{"status":"completed","agentId":"a9c","agentType":"general-purpose","resolvedModel":"claude-haiku-5-5","totalToolUseCount":6}}"#;
@@ -1281,5 +1389,58 @@ mod delta_tests {
             }
         }
         assert!(typed > 5, "recorded deltas take the typed path: {typed}");
+    }
+
+    #[test]
+    fn an_exit_code_is_read_from_the_summary() {
+        use ShellStatus::{Done, Failed, Stopped};
+        for (status, summary, expected) in [
+            (
+                "completed",
+                "Background command \"Build\" completed (exit code 0)",
+                (Done, Some(0)),
+            ),
+            (
+                "failed",
+                "Background command \"Wait\" failed with exit code 3",
+                (Failed, Some(3)),
+            ),
+            // The description is the model's: a number in it is not the code.
+            (
+                "failed",
+                "Background command \"failed with exit code 7\" ended",
+                (Failed, None),
+            ),
+            (
+                "completed",
+                "\"completed (exit code 9)\" completed",
+                (Done, None),
+            ),
+            ("completed", "", (Done, None)),
+            ("stopped", "was stopped", (Stopped, None)),
+        ] {
+            assert_eq!(task_end(status, summary), expected, "{status} {summary}");
+        }
+    }
+
+    #[test]
+    fn only_a_backgrounded_task_with_a_file_of_its_own_name_is_told() {
+        let started = |back: bool| {
+            let line = serde_json::json!({"type": "system", "subtype": "task_started",
+                "task_id": "b1", "tool_use_id": "toolu_1", "description": "Wait",
+                "is_backgrounded": back, "task_type": "local_bash"});
+            parse_line(&line.to_string())
+                .iter()
+                .any(|e| matches!(e, CliEvent::BackgroundStarted { shell: true, .. }))
+        };
+        assert!(started(true) && !started(false));
+        for (path, named) in [
+            ("/tmp/c/tasks/b1.output", true),
+            ("/tmp/c/tasks/b2.output", false),
+            ("tasks/b1.output", false),
+            ("/etc/passwd", false),
+        ] {
+            assert_eq!(output_path(&path.into(), "b1").is_some(), named, "{path}");
+        }
     }
 }

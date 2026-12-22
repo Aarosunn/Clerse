@@ -22,9 +22,11 @@ mod backup;
 mod clear;
 mod collections;
 mod cost;
+mod shells;
 pub use accounts::AccountRow;
 pub use clear::ReplacedSession;
 pub use collections::{Outcome, Refusal};
+pub use shells::ShellEnd;
 
 /// Applied in order; `PRAGMA user_version` records how many have run. Append only once released.
 const MIGRATIONS: &[&str] = &[include_str!("../../migrations/0001_v0.2.0.sql")];

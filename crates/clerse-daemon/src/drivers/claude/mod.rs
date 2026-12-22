@@ -1,6 +1,6 @@
 //! Driving `claude -p`: building the command (`command`), its process (`process`), parsing its
 //! stream-json stdout (`parser`) and telling it as neutral events (`translate`), writing its stdin
-//! (`lines`); all of it together is one conversation (`session`). What a turn does with it:
+//! (`lines`) when it may be written (`talk`); all of it together is one conversation (`session`). What a turn does with it:
 //! `execution/turn.rs`.
 //!
 //! Wire format verified against claude 2.1.332, and re-checked on 2.1.339 by the captures listed
@@ -13,6 +13,7 @@ mod lines;
 mod parser;
 mod process;
 mod session;
+mod talk;
 #[cfg(test)]
 mod tests;
 mod translate;
@@ -38,7 +39,7 @@ pub(crate) fn capabilities() -> Capabilities {
         context_categories: true,
         live_output: false, // a tool's output comes with its result
         agents: true,
-        shells: false,
+        shells: true,
     }
 }
 

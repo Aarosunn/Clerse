@@ -3,7 +3,8 @@
 //!
 //! Module map: `data` (SQLite store) · `control` (permission bridge) · `execution` (starting and running a turn, pool of
 //! persistent processes) · `communication` (socket server, request dispatch) · `drivers` (`claude`, `codex`: command,
-//! process, lines in and out) · `features` (btw side questions, chat, plan, context snapshots, Views) · `errors` (a request's refusals) ·
+//! process, lines in and out) · `features` (btw side questions, chat, plan, context snapshots,
+//! background shells, Views) · `errors` (a request's refusals) ·
 //! `lock` (one daemon per socket and per database).
 
 /// The standard `eprintln!`, but for one thing: it panics when it cannot write, and this one goes on.
@@ -108,6 +109,8 @@ pub(crate) struct App {
     pub(crate) stop: Notify,
     /// Idle persistent `claude` processes (P1, ADR 0009); running turns hold theirs themselves.
     pub(crate) live: execution::pool::Pool,
+    /// The commands running in the background, in idle processes and in those with a turn.
+    pub(crate) shells: features::shells::Shells,
     pub claude_bin: PathBuf,
     /// See [`Config::codex_bin`].
     pub codex_bin: Option<PathBuf>,
@@ -159,6 +162,7 @@ impl Drop for TurnSlot {
     fn drop(&mut self) {
         self.app.turns().retain(|t| !self.is(t));
         self.app.turn_ended.notify_waiters();
+        features::shells::turn_over(&self.app);
     }
 }
 
@@ -324,7 +328,7 @@ impl App {
         self.turns().len() as u32
     }
 
-    /// True while a turn, a side question or a description runs.
+    /// True while a turn, a side question, a description or something in the background runs.
     pub(crate) fn is_busy(&self) -> bool {
         fn any<T>(m: &Mutex<T>, empty: impl Fn(&T) -> bool) -> bool {
             !empty(&m.lock().unwrap_or_else(|e| e.into_inner()))
@@ -332,6 +336,7 @@ impl App {
         any(&self.turns, |t| t.is_empty())
             || any(&self.asides, |a| a.is_empty())
             || any(&self.describing, |d| d.is_empty())
+            || self.live.any_busy()
     }
 
     /// Stop the turn of window `head`, or every running turn when `None`. Returns `true` if at
@@ -413,6 +418,7 @@ impl App {
             describing: Mutex::new(Default::default()),
             stop: Notify::new(),
             live: Default::default(),
+            shells: Default::default(),
             claude_bin: PathBuf::new(),
             codex_bin: None,
             codex: Default::default(),
@@ -489,6 +495,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         describing: Mutex::new(Default::default()),
         stop: Notify::new(),
         live: Default::default(),
+        shells: Default::default(),
         claude_bin: config.claude_bin,
         codex_bin: config.codex_bin,
         codex: Default::default(),
@@ -536,6 +543,7 @@ fn open_store(config: &Config) -> io::Result<data::store::Store> {
     }
     let now = data::store::now_ms();
     (store.end_agents(None, AgentStatus::Stopped, now)).map_err(io::Error::other)?;
+    store.settle_shells(now).map_err(io::Error::other)?;
     let failed = store.fail_streaming_asides().map_err(io::Error::other)?;
     if failed > 0 {
         eprintln!("clerse-daemon: marked {failed} interrupted side question(s) as error");

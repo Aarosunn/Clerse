@@ -4,7 +4,9 @@ use crate::control::permissions;
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::start;
 use crate::execution::start::MAX_TURNS;
-use crate::features::{accounts, agents, chat, clear, collections, commands, context, files, mode};
+use crate::features::{
+    accounts, agents, chat, clear, collections, commands, context, files, mode, shells,
+};
 use crate::{App, NO_PROJECT, execution, lock};
 use clerse_protocol::{
     AwayTile, Call, CanvasLayout, DaemonVersion, ErrorCode, Event, Outcome, PROTOCOL, ProjectId,
@@ -905,12 +907,13 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             version: env!("CARGO_PKG_VERSION").to_owned(),
             protocol: PROTOCOL,
             turns: app.running_turns(),
+            shells: app.shells.count(),
         }),
         Call::DaemonStop { force } => {
             if !force && app.is_busy() {
                 return Err(RpcError::new(
                     ErrorCode::Busy,
-                    "a reply is still being written",
+                    "a reply is still being written, or a command runs in the background",
                 ));
             }
             sub.stop = true;
@@ -918,6 +921,10 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
         }
         Call::AgentList { node_id } => to_value(agents::list(app, node_id)?),
         Call::AgentNodes { agent_id } => to_value(agents::nodes(app, agent_id)?),
+        Call::ShellList { node_id } => to_value(shells::list(app, node_id)?),
+        Call::ShellOutput { shell_id, from } => to_value(shells::output(app, shell_id, from)?),
+        Call::ShellStop { shell_id } => to_value(shells::stop(app, shell_id)?),
+        Call::ShellTell { shell_id } => to_value(shells::tell(app, shell_id)?),
         Call::ChatDescribe { .. }
         | Call::ProjectFiles { .. }
         | Call::NodeDelete { .. }

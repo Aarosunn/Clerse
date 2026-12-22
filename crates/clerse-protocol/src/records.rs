@@ -29,6 +29,9 @@ pub struct DaemonVersion {
     /// How many turns run now, in every workspace: what a stop would cut off.
     #[serde(default)]
     pub turns: u32,
+    /// How many commands run in the background: they end with the daemon too.
+    #[serde(default)]
+    pub shells: u32,
 }
 
 /// Who wrote a title or description. The owner's text is never replaced by the agent's.
@@ -1472,13 +1475,24 @@ pub struct Shell {
     /// `None` while it runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<i64>,
-    /// It ended while the turn that started it still ran: that reply was waiting for it.
+    /// It ended while the turn that started it still ran.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waited: bool,
     /// The CLI has its result, or gets it as soon as the running turn ends. A shell that ended by
     /// itself and is not told waits for the user's word: no CLI reacts to one unasked.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub told: bool,
+}
+
+/// Answer to `shell.output`: a piece of what a [`Shell`] wrote, whole characters only.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ShellOutput {
+    /// Where `text` starts, in bytes. Later than asked: what is between was left out. Earlier: there
+    /// is less output now than before, begin again with this.
+    pub from: u64,
+    /// Ask from here the next time.
+    pub end: u64,
+    pub text: String,
 }
 
 /// Tree preorder of `nodes`: `(index into nodes, depth)`. Siblings and roots sort by id
