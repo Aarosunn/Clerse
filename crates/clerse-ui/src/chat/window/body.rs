@@ -95,10 +95,10 @@ impl ThreadWindow {
         let on = self.on_event.clone();
         let w = self.rect().w / self.win.scale;
         // The box's width: 16 px in from the sides and at most 712 px (a new chat's card: 540),
-        // or full screen's column (at most 1032 px).
+        // or full screen's column.
         let composer_w = match self.expanded {
-            Some(_) => expanded_composer(w),
-            None if new_chat => empty_composer_width(w),
+            _ if new_chat => empty_composer_width(w),
+            Some(_) => full_composer_width(self.body_width()),
             None => composer_width(w),
         };
         let composer = full_composer(
@@ -228,7 +228,7 @@ impl ThreadWindow {
                 .children(foot)
                 .into_any_element();
         }
-        let column = (full && messages).then(|| self.reading(self.expanded.map(|r| r.w)).column);
+        let column = (full && messages).then(|| self.reading().column);
         let fill = self.look().map_or(WINDOW, |l| l.fill);
         div()
             .size_full()

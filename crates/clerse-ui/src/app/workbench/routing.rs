@@ -329,6 +329,9 @@ impl Workbench {
             };
             if let Some(dir) = dir {
                 cx.stop_propagation();
+                if !self.pans() {
+                    return;
+                }
                 self.glide = None;
                 self.camera_auto = false;
                 let (w, h) = crate::canvas::paint::size_f(window.viewport_size());

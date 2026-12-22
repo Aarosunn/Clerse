@@ -32,6 +32,7 @@ impl Workbench {
                 window.request_animation_frame();
             }
         }
+        self.pin_expanded(c, cx);
         self.save_camera_later(cx);
         // The dot stream advances once per frame and asks for the next frame only while a dot is
         // lit or its nozzle is still catching up: at rest it costs nothing.
@@ -74,9 +75,10 @@ impl Workbench {
         };
         let views = self.views_parts(cx);
         let cam = self.drawn_camera();
+        let scene = self.world_scene();
         let world = canvas(
             World {
-                scene: &self.scene,
+                scene: &scene,
                 windows: &self.windows,
                 anchors: &self.anchors,
                 last: &self.last,

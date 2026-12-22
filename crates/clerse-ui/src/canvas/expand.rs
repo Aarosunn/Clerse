@@ -1,47 +1,44 @@
-//! Full screen (C12; artifact `#win-max`, index.html 2309-2322, CSS 413-420): a chat's arrows
-//! control fills the canvas with it at 80% zoom, and the arrows again put it back exactly.
+//! Full screen (artifact `#win-max`, `fullBox`, `refill`): a chat's arrows control pins it to
+//! the screen between the top crumb and the bottom bar, 8 px from the canvas's sides, and the
+//! arrows again put it back exactly.
 //!
-//! Expanding remembers the camera ([`Expand::camera`]) and draws the chat at its full-screen rect
-//! ([`full_screen`]: the canvas between the top crumb and the bottom bar, 8 px sides, in canvas
-//! px at zoom 0.8, round the chat's centre) while the camera glides there (320 ms, ease-out
-//! cubic). Its own rect (`Win::rect`, from the layout) never changes, so layout, C10's push, C9's
-//! gestures and the section frame keep using it and nothing else moves (artifact `lay()`). Putting
-//! it back is dropping the full-screen rect and gliding to the remembered camera. Nothing is sent
-//! to the daemon either way: no `canvas.set`, no undo step, and the camera is not saved while a
-//! chat is expanded.
+//! Its place is that screen area in canvas px ([`pinned`]), worked out again whenever the camera
+//! or the app's size changes ([`Workbench::pin_expanded`]): a zoom only changes the size of what
+//! is inside, a pan does nothing (`canvas::glide` refuses it), a resize refits it. It opens at
+//! 80% zoom round the chat's centre, so the camera has the shortest way to go; while that glide
+//! runs the window waits at its end place. Its own rect (`Win::rect`, from the layout) never
+//! changes, so putting it back is dropping the full-screen rect and gliding to the camera from
+//! before ([`Expand::camera`]). Nothing is sent to the daemon either way: no `canvas.set`, no undo
+//! step, and the camera is not saved while a chat is expanded.
 //!
-//! While expanded (artifact `box.before` guards): Views, View links and the minimap are hidden
-//! (`Scene::is_expanded`, `select::drawn_rects`); its fold control is gone and folding it is
-//! refused with the artifact's line; its head does not move its section. The left popups close on expand and do not open; selecting
-//! another window (or the window going away) puts it back first. Zoom reset ends it where the
-//! camera goes home. The artifact's bottom-bar rule (`.maxed-view .pzoom`) is never switched on
-//! there (no `maxed-view` class is set), so the bar stays.
-//!
-//! Not ported: the artifact opens a left popup over the window's left side while expanded
-//! (`posSide` / `posPanel` `inside`); here the left popups stay shut (owner plan). The window's
-//! own glide between the two rects (`.cwin.anim`): Rust windows do not glide; the camera does.
+//! Nothing else of the canvas is drawn meanwhile: no section, line, View, other chat or minimap
+//! ([`Workbench::world_scene`], `select::drawn_rects`). Its fold control is gone and folding it
+//! is refused with the artifact's line; its head does not move its section; nothing fits or
+//! follows. The left popups shut on expand; the btw and tool panels open inside the chat, the
+//! Views list stays shut. Selecting another window (or the window going away) puts it back first.
 
-use gpui::Context;
+use std::borrow::Cow;
+
+use gpui::{Context, point};
 
 use crate::app::chrome;
 use crate::app::workbench::{Source, Workbench};
 use crate::canvas::camera::Ease;
-use crate::canvas::fit::{BAR_DEPTH, CRUMB_DEPTH};
-use crate::canvas::paint::size_f;
-use crate::canvas::scene::{Expanded, Rect, WinId};
+use crate::canvas::paint::{Camera, size_f};
+use crate::canvas::scene::{Expanded, Rect, Scene, WinId};
 
-/// The camera's zoom in full screen.
+/// The zoom full screen opens at.
 pub const ZOOM: f32 = 0.8;
 /// Screen px between the full-screen window and the canvas's left and right edges ...
 pub const SIDE: f32 = 8.;
-/// ... its top and the canvas top (below the crumb, artifact `TOP = 58`) ...
-pub const TOP: f32 = CRUMB_DEPTH + SIDE;
-/// ... and its bottom and the canvas bottom (above the bottom bar, artifact `BAR = 62`).
-pub const BAR: f32 = BAR_DEPTH + SIDE;
+/// ... the top of its tab, just under the crumb's edge, and the canvas top (artifact `fullBox`) ...
+pub const TOP: f32 = 37.;
+/// ... and its bottom and the canvas bottom, where the bottom bar is.
+pub const BAR: f32 = 62.;
 
 /// The status line on expand, on putting back, and on a refused fold (artifact `say`).
 pub const SAY_EXPANDED: &str =
-    "full screen at 80%: nothing else moves and Views hide until the arrows put it back";
+    "full screen at 80%: zoom changes the text size; the arrows put it back";
 pub const SAY_BACK: &str = "back to its own size, and the view back where it was";
 pub const SAY_NO_FOLD: &str = "an expanded window does not fold: put it back first";
 
@@ -54,22 +51,31 @@ pub struct Expand {
     pub rect: Rect,
     /// The camera (pan, zoom) to go back to: where it was, or was going, on expand.
     pub camera: ((f32, f32), f32),
+    /// The camera is still gliding there: the window waits at its end place.
+    arriving: bool,
 }
 
-/// The rect a chat at `own` (canvas px) fills in full screen on the canvas `c` (window px), and
-/// the camera pan that shows it there at [`ZOOM`]: the canvas less [`SIDE`] on the left and
-/// right, [`TOP`] and [`BAR`] above and below, divided by the zoom, centred on the chat's centre.
-pub fn full_screen(own: Rect, c: Rect) -> (Rect, (f32, f32)) {
-    let (w, h) = ((c.w - 2. * SIDE) / ZOOM, (c.h - TOP - BAR) / ZOOM);
-    let (cx, cy) = (own.x + own.w / 2., own.y + own.h / 2.);
-    let rect = Rect {
-        x: cx - w / 2.,
-        y: cy - h / 2.,
-        w,
-        h,
-    };
-    let pan = (c.x + SIDE - rect.x * ZOOM, c.y + TOP - rect.y * ZOOM);
-    (rect, pan)
+/// Where full screen is on the canvas `c` (window px) under `camera` (the drawn one), in canvas px:
+/// the canvas less [`SIDE`] on the left and right, [`TOP`] and [`BAR`] above and below.
+pub fn pinned(c: Rect, camera: Camera) -> Rect {
+    let z = camera.zoom;
+    Rect {
+        x: (c.x + SIDE - camera.pan.x) / z,
+        y: (c.y + TOP - camera.pan.y) / z,
+        w: (c.w - 2. * SIDE) / z,
+        h: (c.h - TOP - BAR) / z,
+    }
+}
+
+/// The camera full screen opens with on canvas `c`: at [`ZOOM`], the centre of the chat at `own`
+/// (canvas px) in the middle of the window.
+fn opening(own: Rect, c: Rect) -> Camera {
+    let mid = (c.x + c.w / 2., c.y + TOP + (c.h - TOP - BAR) / 2.);
+    let (x, y) = (own.x + own.w / 2., own.y + own.h / 2.);
+    Camera {
+        pan: point(mid.0 - x * ZOOM, mid.1 - y * ZOOM),
+        zoom: ZOOM,
+    }
 }
 
 impl Workbench {
@@ -136,15 +142,16 @@ impl Workbench {
         // An open subagent directory moved the camera to show itself: undo that first (artifact
         // `agQuiet(true)`), so putting back returns to the view from before it opened.
         to.pan.y -= self.take_agents_pan();
-        let (rect, pan) = full_screen(own, c);
+        let there = opening(own, c);
         self.expanded = Some(Expand {
             win: id,
-            rect,
+            rect: pinned(c, there.snapped(c)),
             camera: ((to.pan.x, to.pan.y), to.zoom),
+            arriving: true,
         });
         self.shut_left_popups();
         self.say(SAY_EXPANDED);
-        self.glide_camera(pan, ZOOM, cx);
+        self.glide_camera((there.pan.x, there.pan.y), ZOOM, cx);
         self.sync(cx);
     }
 
@@ -159,14 +166,48 @@ impl Workbench {
         self.sync(cx);
     }
 
-    /// Full screen ends with the camera left where it is (zoom reset sends the camera home): what it was, if anything.
-    pub(crate) fn end_expand(&mut self) -> Option<Expand> {
-        let e = self.expanded.take()?;
-        self.scene.expanded = None;
-        if let Some(l) = self.live_mut() {
-            l.dirty = true;
+    /// Every frame, once the camera is where this frame draws it: the full-screen window keeps its
+    /// place on the screen of canvas `c`.
+    pub(crate) fn pin_expanded(&mut self, c: Rect, cx: &mut Context<Self>) {
+        let (gliding, camera) = (self.glide.is_some(), self.drawn_camera());
+        let Some(e) = &mut self.expanded else {
+            return;
+        };
+        e.arriving &= gliding;
+        let rect = pinned(c, camera);
+        if e.arriving || e.rect == rect {
+            return;
         }
-        Some(e)
+        e.rect = rect;
+        let win = e.win;
+        self.scene.expanded = Some(Expanded { win, rect });
+        if let Some(w) = self.windows.get(&win) {
+            w.update(cx, |w, cx| {
+                w.expanded = Some(rect);
+                cx.notify();
+            });
+        }
+    }
+
+    /// What the canvas draws round and between the windows: nothing in full screen.
+    pub(crate) fn world_scene(&self) -> Cow<'_, Scene> {
+        if !self.scene.is_expanded() {
+            return Cow::Borrowed(&self.scene);
+        }
+        // Empty lists take no memory: this costs nothing per frame.
+        Cow::Owned(Scene {
+            crumb: vec![],
+            sections: vec![],
+            windows: vec![],
+            links: vec![],
+            selected: self.scene.selected,
+            zoom_percent: self.scene.zoom_percent,
+            inbox: self.scene.inbox,
+            minimap: self.scene.minimap,
+            sample_data: self.scene.sample_data,
+            focus: self.scene.focus,
+            expanded: self.scene.expanded,
+        })
     }
 
     /// Every sync: put the full-screen chat back when the selection left it or it is gone (a
@@ -235,25 +276,52 @@ mod tests {
         Rect { x, y, w, h }
     }
 
+    /// Where `r` is on the screen under `cam`: (left, top, right, bottom).
+    fn on_screen(r: Rect, cam: Camera) -> [f32; 4] {
+        let at = |v: f32, pan: f32| pan + v * cam.zoom;
+        [
+            at(r.x, cam.pan.x),
+            at(r.y, cam.pan.y),
+            at(r.x + r.w, cam.pan.x),
+            at(r.y + r.h, cam.pan.y),
+        ]
+    }
+
     #[test]
-    fn full_screen_fills_the_canvas_between_crumb_and_bar_at_80_round_the_chats_centre() {
-        // The 1600 x 1000 output: canvas x 72, y 18, 1510 x 964.
+    fn full_screen_is_the_same_place_on_the_screen_at_any_zoom_and_pan() {
+        // The 1600 x 1000 output: canvas x 72, y 18, 1510 x 964. 8 px from its sides, 37 below its
+        // top, 62 above its bottom (artifact `fullBox`).
         let c = chrome::canvas_rect(1600., 1000.);
-        let own = r(100., 200., 600., 400.);
-        let (rect, pan) = full_screen(own, c);
-        assert_eq!(
-            (rect.w, rect.h),
-            ((c.w - 16.) / 0.8, (c.h - 48. - 52.) / 0.8)
-        );
-        // Centre kept.
-        assert!((rect.x + rect.w / 2. - 400.).abs() < 1e-3);
-        assert!((rect.y + rect.h / 2. - 400.).abs() < 1e-3);
-        // On screen at zoom 0.8: 8 px from the canvas sides, 48 below its top, 52 above its bottom (crumb 40 and zoom bar 44, 8 clear).
-        let screen = |x: f32, y: f32| (pan.0 + x * ZOOM, pan.1 + y * ZOOM);
-        let (l, t) = screen(rect.x, rect.y);
-        let (rr, b) = screen(rect.x + rect.w, rect.y + rect.h);
-        assert!((l - (c.x + 8.)).abs() < 1e-3 && (rr - (c.x + c.w - 8.)).abs() < 1e-3);
-        assert!((t - (c.y + 48.)).abs() < 1e-3 && (b - (c.y + c.h - 52.)).abs() < 1e-3);
+        let want = [c.x + 8., c.y + 37., c.x + c.w - 8., c.y + c.h - 62.];
+        for (zoom, pan) in [
+            (0.38, (0., 0.)),
+            (0.8, (-900., 40.)),
+            (1.69, (3000., -700.)),
+        ] {
+            let cam = Camera {
+                pan: point(pan.0, pan.1),
+                zoom,
+            };
+            let got = on_screen(pinned(c, cam), cam);
+            let near = got.iter().zip(want).all(|(a, b)| (a - b).abs() < 0.01);
+            assert!(near, "at {zoom}: {got:?}, not {want:?}");
+        }
+    }
+
+    #[test]
+    fn it_opens_at_80_round_the_chats_centre() {
+        let c = chrome::canvas_rect(1600., 1000.);
+        let cam = opening(r(100., 200., 600., 400.), c);
+        let full = pinned(c, cam);
+        assert_eq!(cam.zoom, 0.8);
+        assert!((full.x + full.w / 2. - 400.).abs() < 1e-2, "{full:?}");
+        assert!((full.y + full.h / 2. - 400.).abs() < 1e-2, "{full:?}");
+    }
+
+    /// Full screen of a chat at `own` on the 1600 x 1000 output.
+    fn full(own: Rect) -> Rect {
+        let c = chrome::canvas_rect(1600., 1000.);
+        pinned(c, opening(own, c))
     }
 
     /// canvas-push (chats 1 and 3) with chat 1 in full screen.
@@ -261,25 +329,23 @@ mod tests {
         let plain = crate::fixtures::load("canvas-push").unwrap();
         let mut exp = plain.clone();
         let own = exp.windows.iter().find(|w| w.id == 1).unwrap().rect;
-        let (rect, _) = full_screen(own, chrome::canvas_rect(1600., 1000.));
-        exp.expanded = Some(Expanded { win: 1, rect });
+        exp.expanded = Some(Expanded {
+            win: 1,
+            rect: full(own),
+        });
         (plain, exp)
     }
 
     /// The sections and every window keep their own rects in full screen (a push and a carry
-    /// work on those); only the drawn list has the big one, drawn last.
+    /// work on those); only the drawn list has the big one, alone.
     #[test]
     fn layout_keeps_the_expanded_chats_own_rect() {
         let (plain, exp) = expanded_push();
         assert_eq!(exp.windows, plain.windows);
         assert_eq!(exp.sections, plain.sections);
         let drawn = drawn_rects(&exp, &HashSet::new());
-        assert_eq!(
-            drawn.last().map(|d| d.0),
-            Some(1),
-            "drawn last, over everything"
-        );
-        assert_eq!(drawn.last().map(|d| d.1), exp.expanded.map(|e| e.rect));
+        let big = exp.expanded.unwrap().rect;
+        assert_eq!(drawn, [(1, big)], "and nothing else is drawn");
     }
 
     #[test]
@@ -294,7 +360,7 @@ mod tests {
         let own = exp.windows.iter().find(|w| w.id == 1).unwrap().rect;
         exp.expanded = Some(Expanded {
             win: 1,
-            rect: full_screen(own, chrome::canvas_rect(1600., 1000.)).0,
+            rect: full(own),
         });
         let drawn = drawn_rects(&exp, &HashSet::new());
         assert!(drawn.iter().all(|(id, _)| !views.contains(id)), "{drawn:?}");

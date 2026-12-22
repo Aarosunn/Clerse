@@ -48,16 +48,15 @@ pub enum Anchor {
 pub type Anchors = Rc<RefCell<HashMap<Anchor, Bounds<Pixels>>>>;
 
 /// Messages keep a reading column, as Claude does full screen (UX page `.cwin:not(.empty)
-/// .cwin-msgs`): at most `READ_MAX` px wide (`EXPANDED_TEXT_MAX` in full screen, `.cwin.maxed`),
-/// centred, with margins of at least `READ_PAD`; the margins grow instead.
+/// .cwin-msgs`): at most `READ_MAX` px wide, centred, with margins of at least `READ_PAD`; the
+/// margins grow instead. In full screen (`.cwin.maxed`) each margin is `FULL_SIDE` of the body: a
+/// share, so the text fills the screen at any zoom.
 const READ_MAX: f32 = 680.;
 const READ_PAD: f32 = 30.;
-const EXPANDED_TEXT_MAX: f32 = 1000.;
+const FULL_SIDE: f32 = 0.1;
 /// The right margin never gets narrower than the margin icons need (11 px gap, the 26 px icon
 /// and room to the edge), so a narrow window keeps them inside its body.
 const ICON_LANE: f32 = 59.;
-/// ... and the composer to at most this (artifact `.cwin.maxed .ccomposer`, index.html 420).
-const EXPANDED_COMPOSER_MAX: f32 = 1032.;
 
 /// The mark at the thread's end (ux.html `dBox`: 30 px, 26 px above the list's bottom padding).
 const TAIL_MARK: f32 = 30.;
@@ -72,10 +71,16 @@ struct ReadingColumn {
     right: f32,
 }
 
-/// The reading column of a body `w` px wide inside its border, at most `max` wide.
-fn reading_column(w: f32, max: f32) -> ReadingColumn {
-    let left = ((w - max) / 2.).max(READ_PAD);
-    let column = (w - left - left.max(ICON_LANE)).clamp(40., max);
+/// The reading column of a body `w` px wide inside its border, of a window in full screen
+/// (`full`) or not.
+fn reading_column(w: f32, full: bool) -> ReadingColumn {
+    let side = if full {
+        w * FULL_SIDE
+    } else {
+        (w - READ_MAX) / 2.
+    };
+    let left = side.max(READ_PAD);
+    let column = (w - left - left.max(ICON_LANE)).max(40.);
     ReadingColumn {
         left,
         column,
@@ -83,10 +88,10 @@ fn reading_column(w: f32, max: f32) -> ReadingColumn {
     }
 }
 
-/// A window in full screen, `w` px wide: its composer's width (16 px sides, at most 1032 px;
-/// artifact `.cwin.maxed .ccomposer`).
-fn expanded_composer(w: f32) -> f32 {
-    (w - 32.).min(EXPANDED_COMPOSER_MAX)
+/// A window in full screen whose body is `w` px wide: its composer's width, as wide as the text
+/// and its own 16 px sides (artifact `.cwin.maxed .ccomposer`).
+fn full_composer_width(w: f32) -> f32 {
+    (w - 32.).min(w * (1. - 2. * FULL_SIDE) + 32.)
 }
 
 /// A window `w` px wide: its composer's width, 16 px in from each side and at most 712 px, centred
