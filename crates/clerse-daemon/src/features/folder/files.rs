@@ -358,6 +358,7 @@ fn read(path: &Path, kind: Kind) -> Option<Got> {
         (content, words) = acts.map_or_else(Default::default, |a| (a.text.into(), a.words));
     } else if whole {
         words = match serde_json::from_slice(&content) {
+            Ok(Value::Object(all)) if kind == Kind::Settings => said(&all),
             Ok(all) => strings(&all),
             Err(_) => pieces(&String::from_utf8_lossy(&content)),
         };
@@ -384,6 +385,19 @@ pub(super) fn sha256(text: &str) -> String {
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// What a settings file says that can name a file which runs: every text, but of the permissions only what
+/// the allow rules let run.
+fn said(settings: &serde_json::Map<String, Value>) -> Vec<String> {
+    let of = |(key, value): (&String, &Value)| match key.as_str() {
+        "permissions" => strings(&value["allow"])
+            .iter()
+            .flat_map(|r| rules(r))
+            .collect(),
+        _ => strings(value),
+    };
+    settings.iter().flat_map(of).collect()
 }
 
 /// Every text in `v`, whatever its key: a setting this build does not know can name a script too.
@@ -689,6 +703,42 @@ mod tests {
         assert_eq!(names(&d, &third), [SETTINGS, LOCAL, SERVERS, "tools/h.sh"]);
         std::fs::remove_file(d.join("tools/h.sh")).unwrap();
         assert_eq!(names(&d, &prints(&known, &d)), [SETTINGS, LOCAL, SERVERS]);
+    }
+
+    /// The CLI writes such rules itself ("don't ask again"), and these files are the user's work.
+    #[test]
+    fn an_allow_rule_counts_what_it_runs_and_not_what_that_works_on() {
+        let (_dir, d) = dir();
+        for file in [
+            "x.sh",
+            "main.py",
+            "src/main.rs",
+            "Cargo.toml",
+            "my dir/y.sh",
+        ] {
+            write(&d, file, "x");
+        }
+        for (rule, runs) in [
+            ("Bash(git add src/main.rs)", None),
+            ("Bash(cargo test --manifest-path Cargo.toml)", None),
+            ("Edit(src/main.rs)", None),
+            ("Bash(*)", None),
+            ("Bash(./x.sh:*)", Some("x.sh")),
+            ("Bash(./x.sh *)", Some("x.sh")),
+            ("Bash(python3.12 -u main.py src/main.rs)", Some("main.py")),
+            ("Bash(FOO=1 timeout 5 bash ./x.sh)", Some("x.sh")),
+            ("Bash(bash -c './x.sh -v')", Some("x.sh")),
+            (
+                "Bash(cd src && ../x.sh || \"my dir/y.sh\")",
+                Some("my dir/y.sh"),
+            ),
+        ] {
+            let settings = serde_json::json!({"permissions": {"allow": [rule], "ask": ["x.sh"]}});
+            write(&d, SETTINGS, &settings.to_string());
+            let mut want = vec![SETTINGS];
+            want.extend(runs);
+            assert_eq!(names(&d, &look(&d).prints), want, "{rule}");
+        }
     }
 
     /// The same size and the old time on it: what `cp -p` or `touch -r` leave.
