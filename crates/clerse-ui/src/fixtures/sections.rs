@@ -217,11 +217,80 @@ pub(super) fn canvas_push(drop_delta: Option<(f32, f32)>) -> Scene {
     crate::derive::derive(&m, &ui, NOW).scene
 }
 
+/// An edit of three files as a CLI asks it whose input names none, covering more than the files.
+fn several_files_ask(
+    node_id: clerse_protocol::NodeId,
+    now: i64,
+) -> clerse_protocol::PermissionRequest {
+    use clerse_protocol::{FileChange, FilePatch, PatchHunk};
+    let file = |path: &str, change, at, lines: &[&str]| FilePatch {
+        path: path.into(),
+        change,
+        hunks: (!lines.is_empty())
+            .then(|| PatchHunk {
+                old_start: at,
+                new_start: at,
+                lines: lines.iter().map(|l| l.to_string()).collect(),
+            })
+            .into_iter()
+            .collect(),
+    };
+    clerse_protocol::PermissionRequest {
+        driver: clerse_protocol::Driver::Codex,
+        request_id: "r1".into(),
+        project_id: 1,
+        node_id,
+        agent_id: None,
+        allow: clerse_protocol::Allow::Always,
+        tool_name: "edits outside this folder".into(),
+        kind: clerse_protocol::ToolKind::Edit,
+        input: serde_json::json!({}),
+        files: vec![
+            file(
+                "src/settings.rs",
+                FileChange::Edited,
+                12,
+                &[
+                    " pub struct PermissionSettings {",
+                    "-    pub timeout: u64,",
+                    "+    /// Seconds before denying.",
+                    "+    pub timeout_secs: u64,",
+                    " }",
+                ],
+            ),
+            file(
+                "/srv/shared/clerse/permission_defaults.toml",
+                FileChange::Added,
+                1,
+                &[
+                    "+[timeout]",
+                    "+bash = 30",
+                    "+edit = 120",
+                    "+default = 60",
+                    "+max = 120",
+                ],
+            ),
+            file("src/old_timeout.rs", FileChange::Deleted, 1, &[]),
+        ],
+        details: vec![
+            "moves src/timer.rs to src/deadline.rs".into(),
+            "also opens /srv/shared for writing until this chat's session ends".into(),
+        ],
+        tool_use_id: None,
+        description: None,
+        decision_reason: None,
+        requested_at: Some(now - 19_000),
+        deadline_ms: now + 41_000,
+        mode: Default::default(),
+    }
+}
+
 /// The states `canvas_tiles` shows its section in.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Tiles {
     Plain,
     Waiting,
+    Ask,
     Column,
     Drag,
     Views,
@@ -310,13 +379,15 @@ pub(super) fn canvas_tiles(variant: Tiles) -> (Scene, Option<Posed>) {
         &Call::NodeList { project_id: 1 },
         Ok(serde_json::json!(nodes)),
     );
-    let size = (440., 520.);
+    // The several files of an ask take more room than a chat's usual height.
+    let size = (440., if variant == Tiles::Ask { 760. } else { 520. });
     let mut first = crate::canvas::section::Home::new(size, true).layout(1, (-360., 100.));
     // The part a shot is about on screen: the right end (the Views window) or the left (the
     // waiting section's tab and dot, the chat's column).
     first.x += match variant {
         Tiles::Views => -400.,
         Tiles::Waiting | Tiles::Column => 120.,
+        Tiles::Ask => 560.,
         _ => 0.,
     };
     let saved = clerse_protocol::CanvasLayout {
@@ -362,16 +433,23 @@ pub(super) fn canvas_tiles(variant: Tiles) -> (Scene, Option<Posed>) {
             request_id: "r1".into(),
             project_id: 1,
             node_id: 8,
+            agent_id: None,
+            allow: clerse_protocol::Allow::Always,
             tool_name: "Bash".into(),
             kind: crate::fixtures::kind_of("Bash"),
             input: serde_json::json!({"command": "cargo test"}),
             description: None,
             decision_reason: None,
+            files: vec![],
+            details: vec![],
             requested_at: None,
             deadline_ms: 0,
             tool_use_id: None,
             mode: Default::default(),
         }));
+    }
+    if variant == Tiles::Ask {
+        m.apply(Event::ControlRequest(several_files_ask(4, NOW)));
     }
     let mut ui = crate::derive::UiState {
         new_chat_size: Some(size),

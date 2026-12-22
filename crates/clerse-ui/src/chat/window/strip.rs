@@ -8,7 +8,7 @@ fn dot(s: AgentState) -> ui::AgentDot {
     match s {
         AgentState::Running => ui::AgentDot::Running,
         AgentState::Done => ui::AgentDot::Done,
-        AgentState::Failed => ui::AgentDot::Failed,
+        AgentState::Failed | AgentState::Stopped => ui::AgentDot::Failed,
     }
 }
 

@@ -405,13 +405,33 @@ pub fn syntax_runs(runs: crate::viewer::highlight::Runs<'_>, plain: u32) -> Vec<
         .collect()
 }
 
-/// The diff under an edit request's file path (canvas), in the colours of the file's language
-/// (UX page `askEdit`: `highlight(line, lang)` by the path's extension, as the diff View does).
+/// What a request card shows under its head: what else an allow covers, then every file of an
+/// edit over its change. Claude's edit is one file, named in the head: its change alone.
 pub fn perm_preview(p: &crate::canvas::scene::PermissionCard) -> Option<AnyElement> {
+    let change = perm_diff(&p.command, &p.preview, p.preview_more);
+    if p.files.is_empty() && p.details.is_empty() {
+        return change.map(IntoElement::into_any_element);
+    }
+    let details = p.details.iter().map(|d| d.clone().into()).collect();
+    let files = p.files.iter().map(|f| {
+        let counts = (f.added + f.removed > 0).then_some((f.added, f.removed));
+        let diff = perm_diff(&f.path, &f.rows, f.more);
+        ui::perm_file(f.path.clone(), f.change, counts, diff)
+    });
+    Some(ui::perm_facts(details, files.chain(change).collect()).into_any_element())
+}
+
+/// The rows of a change in the colours of the file's language (UX page `askEdit`:
+/// `highlight(line, lang)` by the path's extension, as the diff View does).
+fn perm_diff(
+    path: &str,
+    rows: &[crate::canvas::scene::DiffLine],
+    more: usize,
+) -> Option<gpui::Div> {
     use crate::canvas::scene::{CodeLang, DiffKind as K};
-    let lang = CodeLang::of_path(&p.command);
-    (!p.preview.is_empty()).then(|| {
-        let rows = p.preview.iter().map(|l| {
+    let lang = CodeLang::of_path(path);
+    (!rows.is_empty() || more > 0).then(|| {
+        let rows = rows.iter().map(|l| {
             let kind = match l.kind {
                 K::Added => ui::DiffKind::Added,
                 K::Removed => ui::DiffKind::Removed,
@@ -425,7 +445,7 @@ pub fn perm_preview(p: &crate::canvas::scene::PermissionCard) -> Option<AnyEleme
             }
             line
         });
-        ui::diff_preview(rows.collect(), p.preview_more).into_any_element()
+        ui::diff_preview(rows.collect(), more)
     })
 }
 

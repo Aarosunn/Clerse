@@ -1289,11 +1289,15 @@ fn open_waiting(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut gpui::Visua
         request_id: id.into(),
         project_id: 1,
         node_id: 2,
+        agent_id: None,
+        allow: clerse_protocol::Allow::Always,
         tool_name: "Bash".into(),
         kind: crate::fixtures::kind_of("Bash"),
         input: json!({ "command": command }),
         description: None,
         decision_reason: None,
+        files: vec![],
+        details: vec![],
         requested_at: Some(now - 30_000),
         deadline_ms: now + left,
         tool_use_id: None,
@@ -1575,4 +1579,24 @@ fn capital_n_button_opens_reply_box_and_sends_deny_message(cx: &mut TestAppConte
         })
     );
     assert_eq!(open_row(&wb, cx).0.reply, None);
+}
+
+/// What else an allow covers is drawn whole, and the row's height counts it.
+#[gpui::test]
+fn the_open_row_draws_every_detail(cx: &mut TestAppContext) {
+    let (wb, cx) = open_waiting(cx);
+    wb.update(cx, |t, cx| {
+        let m = &mut t.live_mut().unwrap().model;
+        let ask = m.permissions.iter_mut().find(|r| r.request_id == "r1");
+        ask.unwrap().details = vec!["short".into(), "opens /srv/data for writing ".repeat(12)];
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let (o, w) = open_row(&wb, cx);
+    assert_eq!(o.details.len(), 2);
+    let drawn = cx.debug_bounds("wait-details").expect("details drawn");
+    let line = clerse_theme::tokens::WAIT_CODE_LINE;
+    assert!(f32::from(drawn.size.height) >= 4. * line, "{drawn:?}");
+    let h = f32::from(cx.debug_bounds("wait-open").expect("open row").size.height);
+    assert!((h - waiting::open_h(&o, w, true)).abs() < 1., "{h}");
 }

@@ -128,6 +128,8 @@ fn a_new_permission_card_refollows() {
         options: vec![],
         preview: vec![],
         preview_more: 0,
+        files: vec![],
+        details: vec![],
     });
     let base = crate::fixtures::load("canvas-1").unwrap().windows[0].clone();
     let win = |items| Win {
@@ -528,4 +530,63 @@ fn a_shell_is_lines_of_output_and_nothing_else(cx: &mut gpui::TestAppContext) {
             f32::from(t.scroll.max_offset().height) + f32::from(t.scroll.bounds().size.height);
         assert!((drawn - want).abs() < 1., "{drawn} {want}");
     });
+}
+
+/// A request card alone, `1` wide.
+struct Ask(crate::canvas::scene::PermissionCard, f32);
+
+impl gpui::Render for Ask {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        let preview = crate::chat::items::perm_preview(&self.0);
+        gpui::div()
+            .w(gpui::px(self.1))
+            .child(clerse_theme::components::permission_card_with(
+                &self.0.title,
+                &self.0.command,
+                "",
+                vec![],
+                preview,
+            ))
+    }
+}
+
+/// Every line of what an allow covers is drawn, the long ones on as many rows as they need.
+#[gpui::test]
+fn the_card_draws_every_detail_and_every_file(cx: &mut gpui::TestAppContext) {
+    let file = |path: &str| crate::canvas::scene::AskFile {
+        path: path.into(),
+        change: None,
+        added: 0,
+        removed: 0,
+        rows: vec![],
+        more: 0,
+    };
+    let card = crate::canvas::scene::PermissionCard {
+        title: "Codex wants to edit".into(),
+        command: "2 files".into(),
+        seconds_left: 0,
+        options: vec![],
+        preview: vec![],
+        preview_more: 0,
+        files: vec![file("a.rs"), file(&"a long folder/".repeat(12))],
+        details: vec!["short".into(), "opens a folder for writing ".repeat(12)],
+    };
+    let (_, cx) = cx.add_window_view(|_, _| Ask(card, 420.));
+    cx.run_until_parked();
+    let short = cx.debug_bounds("perm-detail-0").expect("first detail");
+    let long = cx.debug_bounds("perm-detail-1").expect("second detail");
+    assert!(
+        long.size.height > short.size.height * 3.,
+        "it wraps: {long:?}"
+    );
+    let (a, b) = (
+        cx.debug_bounds("perm-file-0").expect("first file"),
+        cx.debug_bounds("perm-file-1").expect("second file"),
+    );
+    assert!(a.top() >= long.bottom() && b.top() >= a.bottom());
+    assert!(b.size.height > a.size.height * 2., "its whole path: {b:?}");
 }

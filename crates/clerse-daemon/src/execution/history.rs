@@ -327,7 +327,7 @@ fn answer<'a>(t: &'a ToolCall, question: &str) -> Option<&'a str> {
 fn kind_word(a: &AttachmentRef) -> &'static str {
     match a.kind {
         AttachmentKind::Image => "image",
-        AttachmentKind::File => "file",
+        AttachmentKind::File | AttachmentKind::Unknown => "file",
         AttachmentKind::Diff => "diff",
         AttachmentKind::Note => "note",
     }

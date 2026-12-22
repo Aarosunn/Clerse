@@ -474,6 +474,9 @@ impl Model {
             "d" => Decision::Defer,
             _ => return vec![],
         };
+        if !req.allow.takes(decision) {
+            return vec![];
+        }
         // The request leaves the queue on `permission_resolved`, which every
         // client receives — so two windows stay in sync.
         self.status = format!("{} → {:?}…", req.tool_name, decision);

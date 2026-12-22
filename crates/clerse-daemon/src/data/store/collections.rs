@@ -516,7 +516,7 @@ mod tests {
         assert_eq!(s.add_project_in("/p", "p", 99).unwrap(), Ok(p));
     }
 
-    /// H5: what a send in an archived canvas does to it (`turn::begin_turn`): back to active in
+    /// H5: what a send in an archived canvas does to it (`start::begin_turn`): back to active in
     /// the collection it had; an active one does not change (so no `project_updated`).
     #[test]
     fn restoring_an_archived_workspace_keeps_its_collection() {

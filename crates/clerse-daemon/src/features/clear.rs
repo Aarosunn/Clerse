@@ -25,10 +25,8 @@ use crate::App;
 use crate::data::store::{ReplacedSession, Store, now_ms};
 use crate::drivers::claude::{internal, not_found, not_hidden};
 use crate::features::mode;
-use clerse_protocol::{
-    AccountId, ChatCleared, Driver, ErrorCode, Event, Node, NodeId, NodeStatus, RpcError,
-};
-use std::collections::{HashMap, HashSet};
+use clerse_protocol::{ChatCleared, Driver, ErrorCode, Event, Node, NodeId, NodeStatus, RpcError};
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
@@ -316,9 +314,9 @@ pub(crate) struct SweepReport {
 }
 
 /// Run one retention sweep over `replaced_sessions` at `now` (unix ms UTC). `root` is the
-/// transcripts root of the CLI's default folder; an account with its own folder has its transcripts
-/// in that folder's `projects`. Sessions of other CLIs than Claude are left alone: their files are
-/// theirs, and elsewhere. Removes rows whose transcript was deleted or was
+/// transcripts root of the CLI's default folder; the session of an account with its own folder is in
+/// the `projects` of the one it had at the `/clear`. Sessions of other CLIs than Claude are left
+/// alone: their files are theirs, and elsewhere. Removes rows whose transcript was deleted or was
 /// already gone; keeps everything else.
 pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> SweepReport {
     let mut report = SweepReport::default();
@@ -332,19 +330,6 @@ pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> S
     if rows.is_empty() {
         return report;
     }
-    let claude: HashMap<AccountId, PathBuf> = match store.accounts() {
-        Ok(all) => (all.into_iter())
-            .filter(|a| a.driver == Driver::Claude)
-            .map(|a| {
-                let own = a.config_dir.map(|dir| Path::new(&dir).join("projects"));
-                (a.id, own.unwrap_or_else(|| root.to_owned()))
-            })
-            .collect(),
-        Err(e) => {
-            eprintln!("clerse-daemon: transcript sweep could not read the accounts: {e}");
-            return report;
-        }
-    };
     let current = match store.current_window_sessions() {
         Ok(c) => c,
         Err(e) => {
@@ -353,9 +338,9 @@ pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> S
         }
     };
     for row in rows {
-        let Some(root) = claude.get(&row.account_id) else {
+        if row.driver != Driver::Claude {
             continue;
-        };
+        }
         if row.replaced_at.saturating_add(RETENTION_MS) > now {
             report.skipped_retention += 1;
             continue;
@@ -369,7 +354,8 @@ pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> S
             continue;
         }
         let key = cwd_key(&row.cwd);
-        match delete_transcript_in(root, &key, &row.session_id) {
+        let own = (row.config_dir.as_ref()).map(|d| Path::new(d).join("projects"));
+        match delete_transcript_in(own.as_deref().unwrap_or(root), &key, &row.session_id) {
             DeleteOutcome::Deleted => {
                 if let Err(e) = store.remove_replaced_session(row.id) {
                     eprintln!(
@@ -974,7 +960,7 @@ mod tests {
     }
 
     #[test]
-    fn sweep_looks_in_the_folder_of_the_account_that_made_the_session() {
+    fn sweep_looks_in_the_folder_the_account_had_when_the_session_was_replaced() {
         let guard = TranscriptsEnvGuard::new();
         let store = test_store(guard.temp_path());
         let own = guard.temp_path().join("second");
@@ -993,6 +979,12 @@ mod tests {
         store
             .record_replaced_session(second, UUID_A, cwd, 1_000)
             .unwrap();
+        // The account has another folder since then: the transcript is still in the first one.
+        let moved = guard.temp_path().join("moved");
+        std::fs::create_dir_all(moved.join("projects").join(cwd_key(cwd))).unwrap();
+        let mut account = store.account(second).unwrap().unwrap();
+        account.config_dir = Some(moved.to_string_lossy().into_owned());
+        store.save_account(&account).unwrap();
         let report = sweep_replaced_sessions(&store, &guard.root(), 1_000 + RETENTION_MS);
         assert_eq!(report.deleted, 1);
         assert!(!second_file.exists(), "the second account's transcript");

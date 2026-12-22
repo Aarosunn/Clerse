@@ -48,7 +48,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 43] = [
+pub const DEV: [&str; 44] = [
     "canvas-md",
     // The look of a chat beside the UX page: your bubble, a reply, tool lines running / done /
     // failed, stopped and failed turns, a question card.
@@ -104,6 +104,8 @@ pub const DEV: [&str; 43] = [
     "canvas-tiles",
     // C22: that section while a branch waits on a permission request: brick outline, amber dot.
     "canvas-tiles-waiting",
+    // D2: its chat asks to edit several files, with what else the answer covers.
+    "canvas-codex-ask",
     // F3: that section with a branch put under the chat, in the left column.
     "canvas-tiles-column",
     // C34: its last branch held by its head over the chat: the landing box first beside it.
@@ -361,6 +363,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-views-loose" => views::views_window(views::Look::Loose),
         "canvas-tiles" => canvas_tiles(Tiles::Plain).0,
         "canvas-tiles-waiting" => canvas_tiles(Tiles::Waiting).0,
+        "canvas-codex-ask" => canvas_tiles(Tiles::Ask).0,
         "canvas-tiles-column" => canvas_tiles(Tiles::Column).0,
         "canvas-tiles-drag" => canvas_tiles(Tiles::Drag).0,
         "canvas-tiles-views" => canvas_tiles(Tiles::Views).0,
@@ -375,7 +378,7 @@ pub fn load(name: &str) -> Option<Scene> {
 /// (`chat::agents::Book`): a done, a failed and a running one (oldest first), the running one's tab open.
 fn canvas_agents() -> Scene {
     use crate::chat::agents::{AgentHit, Book};
-    use clerse_protocol::{PlanTask, Subagent, SubagentStatus, TaskStatus};
+    use clerse_protocol::{Agent, AgentStatus, PlanTask, TaskStatus};
     let now = 1_000_000;
     let task = |subject: &str, status| PlanTask {
         id: subject.into(),
@@ -384,37 +387,35 @@ fn canvas_agents() -> Scene {
         active_form: None,
         status,
     };
-    let agent = |id: &str, label: &str, status, calls, started_ago: i64| Subagent {
-        tool_use_id: id.into(),
-        task_id: None,
-        node_id: None,
+    let agent = |id: &str, label: &str, status, calls, started_ago: i64| Agent {
+        id: id.as_bytes()[0].into(),
+        project_id: 1,
+        chat_id: 1,
+        parent_node_id: 2,
+        tool_call_id: id.into(),
+        child_node_id: None,
         description: label.into(),
-        subagent_type: None,
+        agent_type: None,
         model: Some("claude-sonnet-5-5".into()),
         status,
+        stuck: None,
         tool_call_count: calls,
         recent_tools: vec![],
         steps: vec![],
         started_at: now - started_ago,
-        ended_at: (status != SubagentStatus::Running).then_some(now - started_ago + 40_000),
+        ended_at: (status != AgentStatus::Running).then_some(now - started_ago + 40_000),
     };
     let mut done = agent(
         "a",
         "Survey permission call sites",
-        SubagentStatus::Done,
+        AgentStatus::Done,
         11,
         90_000,
     );
     done.steps = ["List call sites", "Group by tool", "Write summary"]
         .map(|t| task(t, TaskStatus::Completed))
         .to_vec();
-    let mut running = agent(
-        "b",
-        "Draft timeout tests",
-        SubagentStatus::Running,
-        4,
-        12_000,
-    );
+    let mut running = agent("b", "Draft timeout tests", AgentStatus::Running, 4, 12_000);
     running.recent_tools = vec![
         "Edit crates/clerse-daemon/src/permissions.rs".into(),
         "Grep \"timeout\" in crates/clerse-daemon".into(),
@@ -429,7 +430,7 @@ fn canvas_agents() -> Scene {
     let failed = agent(
         "c",
         "Trace the restart path",
-        SubagentStatus::Failed,
+        AgentStatus::Failed,
         2,
         60_000,
     );
@@ -733,6 +734,8 @@ fn canvas_l3b() -> Scene {
                 seconds_left: 9,
                 preview: vec![],
                 preview_more: 0,
+                files: vec![],
+                details: vec![],
                 options: vec![
                     PermOption {
                         key: "y".into(),
@@ -856,6 +859,8 @@ fn canvas_look() -> Scene {
                     ],
                     preview: vec![],
                     preview_more: 0,
+                    files: vec![],
+                    details: vec![],
                 }),
             ];
         }

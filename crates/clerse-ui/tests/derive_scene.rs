@@ -651,11 +651,15 @@ fn request(id: &str, project: i64, node: NodeId, tool: &str, input: Value) -> Pe
         request_id: id.into(),
         project_id: project,
         node_id: node,
+        agent_id: None,
+        allow: clerse_protocol::Allow::Always,
         tool_name: tool.into(),
         kind: clerse_ui::fixtures::kind_of(tool),
         input,
         description: None,
         decision_reason: None,
+        files: vec![],
+        details: vec![],
         requested_at: None,
         deadline_ms: NOW + 41_000,
         tool_use_id: None,
@@ -699,6 +703,19 @@ fn pending_request_is_a_card_in_its_thread() {
         ]
     );
     assert_eq!(d.request_of_item[&(5, it.len() - 1)], "r1");
+    // The card offers no more than the request takes.
+    for (allow, keys) in [
+        (clerse_protocol::Allow::Once, "yndr"),
+        (clerse_protocol::Allow::No, "ndr"),
+    ] {
+        m.permissions[0].allow = allow;
+        let d = run(&m, &UiState::default());
+        let Some(Item::Permission(card)) = items(&d, 5).last() else {
+            panic!("no card")
+        };
+        let got: String = card.options.iter().map(|o| o.key.as_str()).collect();
+        assert_eq!(got, keys);
+    }
     assert_eq!(win(&d, 5).status, TabStatus::Waiting);
     assert_eq!(win(&d, 1).status, TabStatus::Idle("4 min ago".into()));
     assert_eq!(d.scene.inbox, 1);
@@ -2174,24 +2191,26 @@ fn the_chat_cleared_event_empties_the_window_until_the_next_message() {
 /// C.agTop`): the section keeps its box, the chat starts under the strip.
 #[test]
 fn a_chats_subagent_strip_takes_room_inside_its_section() {
-    use clerse_protocol::{Subagent, SubagentStatus};
+    use clerse_protocol::{Agent, AgentStatus};
     use clerse_ui::canvas::layout::MAIN;
     let mut m = model(chain());
     let before = run(&m, &UiState::default());
     let frame = |d: &Derived| d.scene.sections.iter().find(|s| s.id >= MAIN).unwrap().rect;
     assert!(win(&before, 1).agents.is_none());
 
-    m.apply(Event::SubagentUpdated {
-        chat_root: 1,
-        node_id: Some(2),
-        agent: Subagent {
-            tool_use_id: "t".into(),
-            task_id: None,
-            node_id: Some(2),
+    m.apply(Event::AgentUpdated {
+        agent: Agent {
+            id: 1,
+            project_id: 1,
+            chat_id: 1,
+            parent_node_id: 2,
+            tool_call_id: "t".into(),
+            child_node_id: None,
             description: "scan".into(),
-            subagent_type: None,
+            agent_type: None,
             model: None,
-            status: SubagentStatus::Running,
+            status: AgentStatus::Running,
+            stuck: None,
             tool_call_count: 0,
             recent_tools: vec![],
             steps: vec![],
@@ -2446,4 +2465,85 @@ fn live_events_place_a_tool_call_among_the_words() {
     let d = run(&m, &UiState::default());
     let got: Vec<_> = items(&d, 1)[3..].iter().map(said).collect();
     assert_eq!(got, ["First.", "[$]", "Done."]);
+}
+
+fn edits(
+    path: &str,
+    change: clerse_protocol::FileChange,
+    added: usize,
+) -> clerse_protocol::FilePatch {
+    clerse_protocol::FilePatch {
+        path: path.into(),
+        change,
+        hunks: vec![clerse_protocol::PatchHunk {
+            old_start: 1,
+            new_start: 1,
+            lines: (0..added).map(|i| format!("+{i}")).collect(),
+        }],
+    }
+}
+
+fn ask_card(req: PermissionRequest) -> clerse_ui::canvas::scene::PermissionCard {
+    let mut m = model(chain());
+    m.apply(Event::ControlRequest(req));
+    let d = run(&m, &UiState::default());
+    let Some(Item::Permission(card)) = items(&d, 1).last() else {
+        panic!("no card")
+    };
+    card.clone()
+}
+
+/// What the user is shown is what is approved: a file past the preview's room is still named, with
+/// how much of it is not shown.
+#[test]
+fn every_file_of_an_edit_ask_is_named() {
+    use clerse_protocol::FileChange::{Added, Deleted, Edited};
+    let mut req = request("r1", 1, 4, "Edit", json!({}));
+    req.driver = clerse_protocol::Driver::Codex;
+    req.tool_name = "edits outside this folder".into();
+    req.files = vec![
+        edits("a.rs", Edited, 7),
+        edits("/x/b.rs", Added, 5),
+        edits("c.rs", Deleted, 0),
+        edits("d\u{202e}sr.rs\n", Edited, 3),
+    ];
+    let card = ask_card(req);
+    assert_eq!(
+        (card.title.as_str(), card.command.as_str()),
+        ("Codex wants to edit", "4 files")
+    );
+    let files: Vec<_> = (card.files.iter())
+        .map(|f| (f.path.as_str(), f.change, f.added, f.rows.len(), f.more))
+        .collect();
+    assert_eq!(
+        files,
+        [
+            ("a.rs", None, 7, 7, 0),
+            ("/x/b.rs", Some("new"), 5, 2, 3),
+            ("c.rs", Some("deleted"), 0, 0, 0),
+            ("d\u{fffd}sr.rs\u{fffd}", None, 3, 0, 3),
+        ]
+    );
+    assert!(card.preview.is_empty());
+    // The rule is named by what it covers, never "edits".
+    let always = card.options.iter().find(|o| o.key == "a").unwrap();
+    assert_eq!(always.label, "always allow edits outside this folder");
+}
+
+/// Claude's input says what its card shows: same words, nothing added.
+#[test]
+fn a_claude_card_is_unchanged() {
+    let input = json!({"file_path": "a.rs", "old_string": "x", "new_string": "y"});
+    let card = ask_card(request("r1", 1, 4, "Edit", input));
+    assert_eq!(
+        (card.title.as_str(), card.command.as_str()),
+        ("Claude wants to edit", "a.rs")
+    );
+    assert_eq!((card.preview.len(), card.preview_more), (2, 0));
+    assert!(card.files.is_empty() && card.details.is_empty());
+    let labels: Vec<_> = card.options.iter().map(|o| o.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        ["allow once", "always allow edits", "reject", "defer"]
+    );
 }

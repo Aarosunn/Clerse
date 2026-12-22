@@ -163,11 +163,15 @@ fn request(id: &str, project: i64) -> Incoming {
         request_id: id.into(),
         project_id: project,
         node_id: 2,
+        agent_id: None,
+        allow: clerse_protocol::Allow::Always,
         tool_name: "Bash".into(),
         kind: crate::fixtures::kind_of("Bash"),
         input: json!({"command": "ls"}),
         description: None,
         decision_reason: None,
+        files: vec![],
+        details: vec![],
         requested_at: None,
         deadline_ms: 0,
         tool_use_id: None,
@@ -186,10 +190,10 @@ fn sent_all(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
 }
 
 /// What the owner's actions sent since the last call: without the `chat.get_mode` and
-/// `subagent.list` reads a window makes when it first shows (they have their own tests).
+/// `agent.list` reads a window makes when it first shows (they have their own tests).
 fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
     let mut calls = sent_all(wb, cx);
-    calls.retain(|c| !matches!(c, Call::ChatGetMode { .. } | Call::SubagentList { .. }));
+    calls.retain(|c| !matches!(c, Call::ChatGetMode { .. } | Call::AgentList { .. }));
     calls
 }
 

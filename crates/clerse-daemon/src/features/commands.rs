@@ -6,7 +6,8 @@
 //! survives both UI reconnects and daemon restarts with no schema migration.
 
 use crate::App;
-use crate::drivers::claude::{CommandMeta, internal, root_of};
+use crate::drivers::claude::{internal, root_of};
+use crate::drivers::event::{CommandMeta, CommandsLine};
 use clerse_protocol::{Event, NodeId, ProjectId, RpcError, SlashCommand};
 use std::collections::{HashMap, HashSet};
 
@@ -126,17 +127,16 @@ fn save_if_changed(
     );
 }
 
-/// Record the command lists from a turn's `system:init`. Empty arrays (e.g. older reduced fixtures)
-/// are ignored so they neither wipe stored commands nor emit noisy empty updates.
-pub(crate) fn record_init(
-    app: &App,
-    project_id: ProjectId,
-    chat_root: NodeId,
-    slash_commands: &[String],
-    skills: &[String],
-    terminal_slash_commands: &[String],
-) {
-    if slash_commands.is_empty() && skills.is_empty() {
+/// Keep what a CLI said about its commands. A line without a name (e.g. older reduced fixtures) is
+/// ignored, so it neither wipes the stored commands nor sends an update.
+pub(crate) fn record(app: &App, project_id: ProjectId, chat_root: NodeId, line: &CommandsLine) {
+    let empty = match line {
+        CommandsLine::Names {
+            commands, skills, ..
+        } => commands.is_empty() && skills.is_empty(),
+        CommandsLine::About(meta) => meta.is_empty(),
+    };
+    if empty {
         return;
     }
     let _guard = app.commands_changes();
@@ -147,29 +147,14 @@ pub(crate) fn record_init(
             return;
         }
     };
-    let next = from_init(slash_commands, skills, terminal_slash_commands, &prev);
-    save_if_changed(app, project_id, chat_root, &prev, next);
-}
-
-/// Enrich a chat's stored commands from `system:commands_changed`.
-pub(crate) fn record_changed(
-    app: &App,
-    project_id: ProjectId,
-    chat_root: NodeId,
-    meta: &[CommandMeta],
-) {
-    if meta.is_empty() {
-        return;
-    }
-    let _guard = app.commands_changes();
-    let prev = match load_for_root(app, chat_root) {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!("clerse-daemon: could not read slash commands for chat {chat_root}: {e}");
-            return;
-        }
+    let next = match line {
+        CommandsLine::Names {
+            commands,
+            skills,
+            terminal,
+        } => from_init(commands, skills, terminal, &prev),
+        CommandsLine::About(meta) => apply_changed(&prev, meta),
     };
-    let next = apply_changed(&prev, meta);
     save_if_changed(app, project_id, chat_root, &prev, next);
 }
 
