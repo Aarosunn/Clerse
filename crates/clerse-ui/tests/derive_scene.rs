@@ -2318,16 +2318,15 @@ fn a_branch_cut_loose_has_its_own_section_while_the_old_chat_is_closed() {
     assert_eq!(win(&d, 5).pane, Some(WindowKind::Chat));
 }
 
-/// The subagent strip stands inside the section, above the chat (UX page `head = THEAD +
-/// C.agTop`): the section keeps its box, the chat starts under the strip.
+/// A chat's agents show as a chip in its head: neither the chat nor its section moves for them.
 #[test]
-fn a_chats_subagent_strip_takes_room_inside_its_section() {
+fn a_chats_agents_take_no_room_until_their_window_opens() {
     use clerse_protocol::{Agent, AgentStatus};
     use clerse_ui::canvas::layout::MAIN;
     let mut m = model(chain());
     let before = run(&m, &UiState::default());
     let frame = |d: &Derived| d.scene.sections.iter().find(|s| s.id >= MAIN).unwrap().rect;
-    assert!(win(&before, 1).agents.is_none());
+    assert!(win(&before, 1).side.chips.is_empty());
 
     m.apply(Event::AgentUpdated {
         agent: Agent {
@@ -2350,12 +2349,9 @@ fn a_chats_subagent_strip_takes_room_inside_its_section() {
         },
     });
     let after = run(&m, &UiState::default());
-    assert!(win(&after, 1).agents.is_some());
-    let up = clerse_ui::chat::agents::STRIP_H;
-    assert_eq!(up, 26.);
-    assert_eq!(frame(&after), frame(&before), "the section keeps its box");
-    let (r0, r1) = (win(&before, 1).rect, win(&after, 1).rect);
-    assert_eq!((r1.x, r1.y, r1.w, r1.h), (r0.x, r0.y + up, r0.w, r0.h - up));
+    assert_eq!(win(&after, 1).side.chips.len(), 1);
+    assert_eq!(frame(&after), frame(&before));
+    assert_eq!(win(&after, 1).rect, win(&before, 1).rect);
 }
 
 /// V21: a diff card knows if its edit writes a whole new file, how many changes it holds, and
