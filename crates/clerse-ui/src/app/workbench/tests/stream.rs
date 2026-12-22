@@ -472,6 +472,7 @@ fn a_growing_reply_looks_like_one_drawn_anew(cx: &mut TestAppContext) {
         let delta = Event::AssistantDelta {
             node_id: 4,
             text: (*piece).into(),
+            offset: None,
         };
         incoming(&wb, cx, Incoming::msg(ServerMsg::event(delta)));
         advance_chats(cx, 0.2);
@@ -680,7 +681,11 @@ fn a_chat_moves_as_one_while_its_reply_grows(cx: &mut TestAppContext) {
         for (i, piece) in text.as_bytes().chunks(41).enumerate() {
             let was = marks(&wb, cx);
             let text = String::from_utf8(piece.to_vec()).unwrap();
-            let delta = Event::AssistantDelta { node_id: 14, text };
+            let delta = Event::AssistantDelta {
+                node_id: 14,
+                text,
+                offset: None,
+            };
             incoming(&wb, cx, Incoming::msg(ServerMsg::event(delta)));
             advance_chats(cx, 0.1);
             let now = marks(&wb, cx);
