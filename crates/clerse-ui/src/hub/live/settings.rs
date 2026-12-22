@@ -402,7 +402,7 @@ fn resets(at: i64, now_ms: i64, tz: &jiff::tz::TimeZone) -> String {
         }
         (0, m) => format!("Resets in {m} min"),
         (h, 0) => format!("Resets in {h} h"),
-        (h, m) => format!("Resets in {h} h {m} min"),
+        (h, m) => format!("Resets in {h} h {m:02} min"),
     }
 }
 

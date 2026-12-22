@@ -67,7 +67,8 @@ fn mark_colors(cursor: bool) -> (u32, Option<u32>) {
 /// A Hub list row (menu.js `wsRow`): 40 px, the agent mark centred in its 16 px lead, then the
 /// cells at their columns' widths (the name medium 13.8, the collection 14, counts and times
 /// mono 12, the status pill). `beside`: what stands right of the name (the other agents' pill),
-/// which gives way to it; without a name column it is not drawn. The hover fill is the caller's ([`hit`]); a cursor row covers it.
+/// which gives way to it; without a name column it is not drawn. The hover fill is the caller's
+/// ([`hit`]); a cursor row covers it.
 pub fn hub_row(
     look: RowLook,
     lead: Icon,

@@ -133,7 +133,7 @@ pub const DEV: [&str; 43] = [
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
-pub const MENU: [&str; 40] = [
+pub const MENU: [&str; 42] = [
     "menu-1",
     "misc-7",
     // The live Hub's sidebar (H2b): `menu::hub`.

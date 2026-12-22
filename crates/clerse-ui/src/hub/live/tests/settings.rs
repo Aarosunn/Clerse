@@ -726,6 +726,7 @@ fn a_usage_rows_reset_line_goes_by_the_time_left() {
     let st = opened(Section::Usage);
     for (id, used, min, resets, percent) in [
         ("seven_day", 0.5, 5 * 60, "Resets in 5 h", 50),
+        ("five_hour", 0.09, 4 * 60 + 5, "Resets in 4 h 05 min", 9),
         ("five_hour", 1.4, 45, "Resets in 45 min", 100),
         ("five_hour", -0.2, 2 * 60, "Resets in 2 h", 0),
         ("seven_day", 0.5, 24 * 60 - 1, "Resets in 23 h 59 min", 50),
