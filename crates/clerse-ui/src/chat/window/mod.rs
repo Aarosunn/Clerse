@@ -259,6 +259,8 @@ pub struct ThreadWindow {
     pub input: Option<Entity<NoteEditor>>,
     /// The rename field, only on the window being renamed (drawn in place of its title).
     pub rename: Option<Entity<TextInput>>,
+    /// The user named it in its own tab: as a tile it shows the name, not its kind's word.
+    pub named: bool,
     /// The description field, only on the window whose description is being written.
     about_edit: Option<Entity<crate::chat::note_editor::NoteEditor>>,
     /// The description row's focus (Enter on it edits), made when the window first has a row.
@@ -541,6 +543,7 @@ impl ThreadWindow {
             cursor: None,
             input: None,
             rename: None,
+            named: false,
             about_edit: None,
             about_focus: None,
             msg_edit: None,

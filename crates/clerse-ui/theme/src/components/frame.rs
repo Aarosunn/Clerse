@@ -255,6 +255,7 @@ pub fn crumb(workspace: &str, thread: &str, branch: &str) -> Crumb {
         on_workspace: None,
         on_thread: None,
         open: false,
+        field: None,
     }
 }
 
@@ -276,6 +277,7 @@ pub struct Crumb {
     on_workspace: Option<Handler>,
     on_thread: Option<ThreadHandler>,
     open: bool,
+    field: Option<NameField>,
 }
 
 /// A click on the crumb's chat title or its caret, with its click count (2 = double click).
@@ -295,6 +297,11 @@ impl Crumb {
     /// The chat switcher is open: the caret stands lit and turned over.
     pub fn switcher_open(mut self, on: bool) -> Self {
         self.open = on;
+        self
+    }
+    /// Edit the chat's name here: `field` in place of the title, growing with the text.
+    pub fn title_field(mut self, field: Option<NameField>) -> Self {
+        self.field = field;
         self
     }
     /// The chat title becomes a button with a caret (the chat switcher).
@@ -394,16 +401,20 @@ impl RenderOnce for Crumb {
                         .gap(u(CRUMB_GAP - CRUMB_CARET_PULL))
                         .cursor_pointer()
                         .group("crumb-thread")
-                        .child(
-                            text_w(TYPE_CRUMB, TEXT, WEIGHT_MEDIUM)
+                        .child(match self.field {
+                            Some(f) => {
+                                (f.font(TYPE_CRUMB, WEIGHT_MEDIUM).room(room)).into_any_element()
+                            }
+                            None => text_w(TYPE_CRUMB, TEXT, WEIGHT_MEDIUM)
                                 .group_hover("crumb-thread", |s| {
                                     s.text_color(color(CRUMB_TITLE_HOVER))
                                 })
                                 .id("crumb-title")
                                 .debug_selector(|| "crumb-title".into())
                                 .tooltip(text_tip(CRUMB_TITLE_TIP))
-                                .child(thread),
-                        )
+                                .child(thread)
+                                .into_any_element(),
+                        })
                         .child(caret_button(turn, open))
                         .on_click(move |e, w, cx| f(e.click_count(), w, cx))
                         .into_any_element(),

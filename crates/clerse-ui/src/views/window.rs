@@ -8,12 +8,10 @@ use std::rc::Rc;
 use clerse_protocol::{NodeId, SectionLayout};
 use clerse_theme::components::{self as ui, ViewsWinHit};
 use clerse_theme::tokens::u;
-use gpui::{
-    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
-};
+use gpui::{AnyElement, App, Context, IntoElement, ParentElement, Styled, Window, div};
 
 use crate::app::rename::Rename;
-use crate::app::workbench::{RenameField, Workbench};
+use crate::app::workbench::{FieldAt, Workbench};
 use crate::canvas::drag;
 use crate::canvas::relax::Mover;
 use crate::canvas::scene::Rect;
@@ -151,22 +149,18 @@ impl Workbench {
         let on: ViewsPress = Rc::new(move |chat, hit, w, cx| {
             this.update(cx, |t, cx| t.views_hit(chat, hit, w, cx)).ok();
         });
-        let named = |f: &RenameField, tag: &'static str| {
-            let input = div()
-                .debug_selector(move || tag.to_string())
-                .child(f.input.clone());
-            ui::name_field(f.input.read(cx).content.clone(), input)
-        };
         let field = self.renaming.as_ref().and_then(|f| match f.key {
-            TitleKey::ViewsWindow(chat) => Some((chat, named(f, "views-win-rename"))),
+            TitleKey::ViewsWindow(chat) => Some((chat, f.field("views-win-rename", cx))),
             _ => None,
         });
         let section_field = (self.renaming.as_ref()).and_then(|f| {
-            let chat = f.section?;
+            let FieldAt::Section(chat) = f.at else {
+                return None;
+            };
             let section = (self.scene.sections.iter())
                 .find(|s| s.tiled.as_ref().is_some_and(|t| t.chat == chat))?;
             let room = section.rect.w - ui::SECTION_NAME_KEEP;
-            Some((chat, named(f, "section-rename"), room))
+            Some((chat, f.field("section-rename", cx), room))
         });
         let menu = self.views_menu.map(|chat| {
             let rows = (MENU.iter())

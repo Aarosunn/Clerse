@@ -310,7 +310,7 @@ impl Workbench {
         };
         let label = match step {
             Local::Kids { hide: true, .. } => "hide all children",
-            Local::Kids { .. } => "show all children",
+            _ => "show all children",
         };
         if let Some(l) = self.live_mut() {
             l.model.act_local(label, step.clone());
@@ -330,6 +330,12 @@ impl Workbench {
                         self.hidden.remove(id);
                     }
                     self.radial.kids.remove(&win);
+                }
+            }
+            Local::Title { .. } | Local::ChatTab { .. } => {
+                if let Some(l) = self.live_mut() {
+                    l.ui.apply_name(step);
+                    l.dirty = true;
                 }
             }
         }

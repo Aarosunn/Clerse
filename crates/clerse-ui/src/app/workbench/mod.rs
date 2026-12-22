@@ -82,11 +82,21 @@ const ADD_ROWS: [ui::DrawerRow; 2] = [
     ui::DrawerRow::new("View", Icon::ViewWindow, false),
 ];
 
+/// Where a rename field is open: where the name was double-clicked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FieldAt {
+    /// In its window's own tab.
+    Window,
+    /// In the section tab of this chat (root node).
+    Section(NodeId),
+    /// In the crumb.
+    Crumb,
+}
+
 /// An open rename field: the rules (`Rename`), the text input, and the blur watch that saves it.
 pub(crate) struct RenameField {
     pub(crate) r: Rename,
-    /// The chat whose section tab holds the field; `None`: it is in its window.
-    pub(crate) section: Option<NodeId>,
+    pub(crate) at: FieldAt,
     pub(crate) key: crate::derive::TitleKey,
     pub(crate) input: Entity<TextInput>,
     _subs: [gpui::Subscription; 2],

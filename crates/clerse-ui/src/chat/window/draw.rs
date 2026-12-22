@@ -268,11 +268,11 @@ impl ThreadWindow {
             Some(Arrows::FullScreen) => WinEvent::Expand(id),
             _ => WinEvent::Focus(id),
         };
-        // A window tiled in its section shows a fixed word on its low tab, and no age, status or
-        // time: the section's tab names the chat (UX page `#win.insec .ctab::after`,
-        // `.bwin.insec .ctab::after`).
+        // A window tiled in its section shows its kind's word on its low tab until it is named
+        // there, and no age, status or time: the section's tab names the chat (UX page
+        // `:is(.bwin, #win).insec .ctab[data-name]::after`).
         let tile = look.filter(|_| self.tile);
-        let title: SharedString = match tile {
+        let title: SharedString = match tile.filter(|_| !self.named) {
             Some(l) => l.tile_name.into(),
             None => w.title.clone().into(),
         };
@@ -284,12 +284,19 @@ impl ThreadWindow {
             .clay(w.clay)
             .on_minimize(self.emit_click(WinEvent::Park(id)))
             .on_maximize(self.emit_click(arrows))
-            // A double click on the tab = z (the first click already selected the window).
+            // A double click on the tab = z (the first click already selected the window); a
+            // tile is renamed by its whole tab, the word on it being short.
             .on_tab_click({
                 let on = self.on_event.clone();
+                let renames = tile.is_some_and(|l| l.renames);
                 move |e: &ClickEvent, w, cx| {
                     if e.click_count() == 2 {
-                        on(WinEvent::Focus(id), w, cx);
+                        let what = if renames {
+                            WinEvent::Rename(id)
+                        } else {
+                            WinEvent::Focus(id)
+                        };
+                        on(what, w, cx);
                     }
                 }
             });

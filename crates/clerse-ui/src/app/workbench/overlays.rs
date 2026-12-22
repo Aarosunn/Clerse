@@ -198,6 +198,9 @@ impl Workbench {
                     })
                 },
                 (self.switcher_handler(cx), self.switcher.is_some()),
+                (self.renaming.as_ref())
+                    .filter(|f| f.at == FieldAt::Crumb)
+                    .map(|f| f.field("crumb-rename", cx)),
             ))
             .overlay(self.switcher_overlay(c, cx))
             .overlay(chrome::bottom_bar(
