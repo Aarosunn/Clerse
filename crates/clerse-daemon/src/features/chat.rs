@@ -5,6 +5,7 @@
 //! columns (its collection is a row of `collections`). Archive is
 //! soft: nothing here deletes a row.
 
+use crate::data::store::Step;
 use crate::drivers::{Origin, Purpose, Setup};
 use crate::errors::{bad_request, internal};
 use crate::execution::history::Replay;
@@ -582,8 +583,10 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
     }
     let _slot = DescribeSlot(app.clone(), chat_id);
 
-    let history = Replay::load(app, Path::new(&project.path), &chain, fork.account)?;
-    let (text, fallback) = btw::compose_prompt(&history, fork.fork_idx, DESCRIBE_PROMPT);
+    let (text, fallback) = {
+        let history = Replay::load(app, Path::new(&project.path), &chain, fork.account)?;
+        btw::compose_prompt(&history, fork.fork_idx, DESCRIBE_PROMPT)?
+    };
     let cli = accounts::cli(app, fork.account)?;
     let own_settings = folder::for_side_run(app, &project, cli.driver)?;
     let setup = Setup {
@@ -598,7 +601,7 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
     };
     let origin = Origin::from(fork.resume, fork.resume_at);
 
-    let out = btw::run_one_shot(app, &setup, origin, text, Some(fallback), fork.cost_base).await;
+    let out = btw::run_one_shot(app, &setup, origin, text, fallback, fork.cost_base).await;
 
     // Record spend like an aside's (even if the answer was empty or errored after billing),
     // invisible to btw history (`status = 'internal'`).
@@ -641,16 +644,13 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
 /// Find the chain of `chat_id` ending at a node that reaches a finished assistant session:
 /// prefers the chat's main line (`line_tip`), falling back to the newest live finished reply in
 /// its subtree (e.g. when the first branch errored and a retry branch succeeded).
-fn describe_chain(app: &Arc<App>, chat_id: NodeId) -> Result<Option<Vec<Node>>, RpcError> {
+fn describe_chain(app: &Arc<App>, chat_id: NodeId) -> Result<Option<Vec<Step>>, RpcError> {
     let epoch = app.store.window_epoch(chat_id).map_err(internal)?;
-    if let Some(tip_id) = app.store.line_tip(chat_id).map_err(internal)?
-        && let Some(tip) = app.store.get_node(tip_id).map_err(internal)?
-    {
-        let mut chain = app.store.ancestors(tip.id).map_err(internal)?;
-        chain.push(tip);
+    if let Some(tip) = app.store.line_tip(chat_id).map_err(internal)? {
+        let chain = app.store.path(tip).map_err(internal)?;
         let epoch_chain = crate::features::clear::epoch_suffix(&chain, epoch);
-        if btw::fork_point(&epoch_chain).is_some() {
-            return Ok(Some(epoch_chain));
+        if btw::fork_point(epoch_chain).is_some() {
+            return Ok(Some(epoch_chain.to_vec()));
         }
     }
     let mut sub = app.store.subtree(chat_id).map_err(internal)?;
@@ -662,9 +662,9 @@ fn describe_chain(app: &Arc<App>, chat_id: NodeId) -> Result<Option<Vec<Node>>, 
             && n.claude_session_id.is_some()
             && !app.store.is_hidden(n.id).map_err(internal)?
         {
-            let mut chain = app.store.ancestors(n.id).map_err(internal)?;
-            chain.push(n);
-            return Ok(Some(crate::features::clear::epoch_suffix(&chain, epoch)));
+            let chain = app.store.path(n.id).map_err(internal)?;
+            let chain = crate::features::clear::epoch_suffix(&chain, epoch);
+            return Ok(Some(chain.to_vec()));
         }
     }
     Ok(None)

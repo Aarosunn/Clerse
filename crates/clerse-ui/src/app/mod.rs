@@ -6,6 +6,7 @@ pub mod allocs;
 pub mod chrome;
 pub mod client;
 pub mod gpu;
+pub mod memory;
 pub mod picker;
 pub mod prefs;
 pub mod rename;

@@ -75,8 +75,8 @@ pub(crate) struct DispatchTree {
     nodes: Vec<DispatchNode>,
     focusable_node_ids: FxHashMap<FocusId, DispatchNodeId>,
     view_node_ids: FxHashMap<EntityId, DispatchNodeId>,
-    keymap: Rc<RefCell<Keymap>>,
-    action_registry: Rc<ActionRegistry>,
+    pub(crate) keymap: Rc<RefCell<Keymap>>,
+    pub(crate) action_registry: Rc<ActionRegistry>,
 }
 
 #[derive(Default)]

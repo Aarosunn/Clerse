@@ -30,6 +30,7 @@ mod features;
 mod lock;
 #[doc(hidden)]
 pub mod log;
+pub mod memory;
 
 use clerse_protocol::{AgentStatus, ErrorCode, Event, NodeId, ProjectId, RpcError, Work};
 use std::io;
@@ -117,6 +118,8 @@ pub(crate) struct App {
     pub(crate) describing: Mutex<std::collections::HashSet<NodeId>>,
     /// `daemon.stop`: wakes [`run`].
     pub(crate) stop: Notify,
+    /// Rings after an answer or an event: [`memory::give_back`] has something to look at.
+    pub(crate) worked: Notify,
     /// A stop was accepted: nothing new starts.
     stopping: AtomicBool,
     /// Idle persistent `claude` processes (P1, ADR 0009); running turns hold theirs themselves.
@@ -221,6 +224,7 @@ impl App {
                 | Event::AsideDelta { .. }
         ) {
             self.log_event(&event);
+            self.worked.notify_one();
         }
         // A node's change may start or end the workspace's running state: every Hub hears of it.
         let node_change = matches!(
@@ -547,6 +551,7 @@ impl App {
             asides: Mutex::new(Default::default()),
             describing: Mutex::new(Default::default()),
             stop: Notify::new(),
+            worked: Notify::new(),
             stopping: AtomicBool::new(false),
             live: Default::default(),
             shells: Default::default(),
@@ -644,6 +649,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         asides: Mutex::new(Default::default()),
         describing: Mutex::new(Default::default()),
         stop: Notify::new(),
+        worked: Notify::new(),
         stopping: AtomicBool::new(false),
         live: Default::default(),
         shells: Default::default(),
@@ -663,6 +669,8 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     });
     features::clear::sweep_now(&app);
     features::clear::spawn_hourly_sweep(&app);
+    app.spawn(memory::give_back(app.clone()));
+    app.worked.notify_one(); // what the start needed
     drivers::codex::remove_old_files(&app);
     features::accounts::add_found_codex(&app);
     features::accounts::tell_codex(&app);

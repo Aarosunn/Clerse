@@ -9,6 +9,14 @@ pub fn count() -> Option<u64> {
     None
 }
 
+/// What `f` gives, and how many bytes more this thread holds after it than before.
+#[cfg(test)]
+pub(crate) fn held<T>(f: impl FnOnce() -> T) -> (T, isize) {
+    let before = counting::HELD.get();
+    let out = f();
+    (out, counting::HELD.get() - before)
+}
+
 #[cfg(any(test, feature = "perf-counters"))]
 mod counting {
     use std::alloc::{GlobalAlloc, Layout, System};
@@ -16,27 +24,46 @@ mod counting {
 
     pub static COUNT: AtomicU64 = AtomicU64::new(0);
 
+    #[cfg(test)]
+    thread_local! {
+        /// Bytes this thread allocated and did not free. Of the thread, so that a test does not see
+        /// what the others do.
+        pub static HELD: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[cfg(test)]
+    fn hold(bytes: isize) {
+        // A thread that ends frees after its counter is gone.
+        let _ = HELD.try_with(|h| h.set(h.get() + bytes));
+    }
+    #[cfg(not(test))]
+    fn hold(_: isize) {}
+
     struct Counting;
 
     #[global_allocator]
     static ALLOCATOR: Counting = Counting;
 
     // SAFETY: every call goes to `System` unchanged, which upholds the contract; the only thing
-    // added is a counter. `unsafe` because `GlobalAlloc` can be implemented no other way.
+    // added are counters. `unsafe` because `GlobalAlloc` can be implemented no other way.
     unsafe impl GlobalAlloc for Counting {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
             COUNT.fetch_add(1, Ordering::Relaxed);
+            hold(layout.size() as isize);
             unsafe { System.alloc(layout) }
         }
         unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
             COUNT.fetch_add(1, Ordering::Relaxed);
+            hold(layout.size() as isize);
             unsafe { System.alloc_zeroed(layout) }
         }
         unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
             COUNT.fetch_add(1, Ordering::Relaxed);
+            hold(size as isize - layout.size() as isize);
             unsafe { System.realloc(ptr, layout, size) }
         }
         unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            hold(-(layout.size() as isize));
             unsafe { System.dealloc(ptr, layout) }
         }
     }

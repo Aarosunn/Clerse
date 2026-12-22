@@ -594,6 +594,9 @@ pub(crate) trait PlatformTextSystem: Send + Sync {
     fn scales_with_font_size(&self) -> bool {
         false
     }
+    /// Forgets the texts it has shaped and the pictures it has made of glyphs. Both are asked for
+    /// again only when they are in no frame and no atlas.
+    fn forget_shaped(&self) {}
 }
 
 pub(crate) struct NoopTextSystem;
