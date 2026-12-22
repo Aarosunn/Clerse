@@ -1522,7 +1522,7 @@ fn a_tool_row_shows_its_run_time_and_a_live_running_time() {
     });
     let r = row(vec![t.clone()], NodeStatus::Streaming, 99_000);
     assert_eq!(r.time.as_deref(), Some("0.5s"));
-    // Still pending: no run time at all, and the row waits.
+    // Still pending: no run time at all, and the row says that it waits.
     let mut w = tool("Bash", json!({"command": "ls"}), None, false);
     w.started_at = Some(10_000);
     w.permission = Some(ToolPermission {
@@ -1532,7 +1532,10 @@ fn a_tool_row_shows_its_run_time_and_a_live_running_time() {
         message: None,
     });
     let r = row(vec![w], NodeStatus::Streaming, 30_000);
-    assert_eq!((r.state, r.time), (ToolState::Waiting, None));
+    assert_eq!(
+        (r.state, r.time.as_deref()),
+        (ToolState::Waiting, Some("waiting"))
+    );
     // A row from before the daemon recorded times shows none.
     let r = row(
         vec![tool("Bash", json!({"command": "ls"}), Some("ok"), false)],

@@ -527,6 +527,8 @@ pub const PERM_CODE_BG: u32 = 0x00000040;
 pub const PERM_MUTED: u32 = 0xB3ADA5;
 pub const PERM_HOVER: u32 = 0x00000040;
 pub const PERM_INDENT: f32 = 19.;
+/// From the box of that line to the card: 21 px from its text, as in the page.
+pub const PERM_UNDER_TOOL: f32 = 2.;
 /// The card's text (13.5 px), its command chip (12.5 px mono) and its key buttons (12.5 px).
 pub const TYPE_PERM: f32 = 13.5;
 /// A card's line height (UX page `.tperm { font: 13.5px/1.45 }`).

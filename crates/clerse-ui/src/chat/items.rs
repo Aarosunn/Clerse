@@ -65,13 +65,15 @@ fn tool_mark(s: crate::canvas::scene::ToolState) -> ui::ToolMark {
 
 /// The tool lines of a thread item. `key` tells this item's
 /// lines apart from the others'; `on` is the live click handler (none: lines are plain);
-/// `can_open`: a single line may open its attachment window (canvas only).
+/// `can_open`: a single line may open its attachment window (canvas only). `lit`: the panel of
+/// this line is open.
 pub fn tool_view(
     it: &Item,
     size: f32,
     key: &str,
     on: Option<ToolHandler>,
     can_open: bool,
+    lit: bool,
 ) -> AnyElement {
     let note = |stat: &Option<String>, time: &Option<String>| {
         [stat.as_deref(), time.as_deref()]
@@ -139,7 +141,7 @@ pub fn tool_view(
                 .into_any_element(),
         )
     };
-    let one = |r: &crate::canvas::scene::ToolRow, wrench: bool| {
+    let one = |r: &crate::canvas::scene::ToolRow, wrench: Option<u32>| {
         let row = ui::tool_row_warned(
             size,
             wrench,
@@ -159,7 +161,7 @@ pub fn tool_view(
         Item::Tool(r) if r.verb == "You chose:" => ui::text(size, TEXT_SECONDARY)
             .child(SharedString::from(format!("{} {}", r.verb, r.target)))
             .into_any_element(),
-        Item::Tool(r) => one(r, true),
+        Item::Tool(r) => one(r, Some(TEXT_HINT)),
         Item::ToolGroup(g) => {
             let mark = g.warn.as_ref().map(|tip| {
                 ui::warn_mark(size)
@@ -173,12 +175,13 @@ pub fn tool_view(
             });
             let head = ui::tool_row_warned(
                 size,
-                true,
+                Some(if lit { ACCENT_TEXT } else { TEXT_HINT }),
                 [&g.lead, &g.rest, &note(&g.stat, &None)],
                 dash(format!("tools-min-{key}"), !g.state.busy()),
                 tool_mark(g.state),
                 mark,
-            );
+            )
+            .when(lit, |d| d.bg(color(WINDOW_RAISED)));
             let head = line(
                 head,
                 format!("tools-{key}"),
@@ -193,7 +196,7 @@ pub fn tool_view(
                     .flex()
                     .flex_col()
                     .gap(u(1.))
-                    .children(g.rows.iter().map(|r| one(r, false)))
+                    .children(g.rows.iter().map(|r| one(r, None)))
             });
             div().w_full().child(head).children(rows).into_any_element()
         }

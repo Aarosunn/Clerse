@@ -408,8 +408,10 @@ pub struct ThreadWindow {
     pub perm_reply: Option<Entity<TextInput>>,
     /// Per-item reply metadata (hidden / edited / showing original) parallel to `items` (M25, M26).
     pub reply_meta: Vec<ReplyMeta>,
-    /// Whether this root chat can show its close button (M7: only when 2+ root chats are open).
+    /// Whether this root chat can show its close button (M7: only when 2+ are open).
     pub can_close_chat: bool,
+    /// The tool line whose panel is open.
+    pub(crate) lit_line: Option<usize>,
     /// Where the pictures of its sent messages are made and kept.
     pub(crate) pictures: Option<Entity<crate::chat::pictures::SentPictures>>,
     /// The account it runs on has a Bypass mode for its pill to go to.
@@ -679,6 +681,7 @@ impl ThreadWindow {
             perm_reply: None,
             reply_meta: vec![],
             can_close_chat: false,
+            lit_line: None,
             has_bypass: true,
             branch_from: None,
             pulled: None,
