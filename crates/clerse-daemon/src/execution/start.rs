@@ -3,10 +3,10 @@
 
 use crate::control::permissions;
 use crate::data::store::{cancel_pending, end_thinking, now_ms};
-use crate::drivers::claude::{self, AbortOnDrop, TASK_LIST_ENV, user_content};
+use crate::drivers::process::AbortOnDrop;
+use crate::drivers::{Origin, Prompt, Purpose, Setup};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::history::Replay;
-use crate::execution::pool::Key;
 use crate::execution::turn::Turn;
 use crate::features::agents::{self, TurnAgents};
 use crate::features::attachments::{base64_len, check_attachments};
@@ -512,7 +512,6 @@ fn begin_turn(
         );
         atts.push(a);
     }
-    let content = user_content(&prompt_to_send, &atts);
     let user = if is_draft {
         // Sent, it would rank by its id: an unmarked draft that is not its parent's continuation
         // stays a window of its own.
@@ -644,12 +643,13 @@ fn begin_turn(
         },
     );
 
-    let key = Key {
-        cli: cli.clone(),
+    let setup = Setup {
+        cli,
         cwd: PathBuf::from(&project.path),
-        model: model.clone(),
-        effort: options.effort.clone(),
-        mode,
+        model,
+        effort: options.effort,
+        purpose: Purpose::Chat { mode },
+        chat_key: task_list,
     };
     // The process that produced the parent, if still idle with the same settings, is written to
     // instead of spawning (ADR 0009; the turn task looks, so it can wait out a finishing turn).
@@ -659,35 +659,21 @@ fn begin_turn(
         (Some(p), true) => Some(p.id),
         _ => None,
     };
-    let mut cmd = claude::command(
-        &cli,
-        Path::new(&project.path),
-        model.as_deref(),
-        options.effort.as_deref(),
-        mode,
-        resume.as_deref(),
-        resume_at.as_deref(),
-    );
-    cmd.env(TASK_LIST_ENV, &task_list);
-    let retry = resume.is_some().then(|| {
-        let mut cmd = claude::command(
-            &cli,
-            Path::new(&project.path),
-            model.as_deref(),
-            options.effort.as_deref(),
-            mode,
-            None,
-            None,
-        );
-        cmd.env(TASK_LIST_ENV, &task_list);
-        (cmd, user_content(&history.before(&prompt), &atts))
-    });
+    let retry = resume.is_some().then(|| history.before(&prompt));
+    let origin = match resume {
+        Some(session_id) => Origin::Fork {
+            session_id,
+            at: resume_at,
+        },
+        None => Origin::New,
+    };
 
     let (perm_tx, perm_rx) = mpsc::unbounded_channel();
     let turn = Turn {
         cost_base,
         plan_note,
-        key,
+        setup,
+        mode,
         reuse_tip,
         settling: None,
         resume_at: None,
@@ -706,7 +692,11 @@ fn begin_turn(
         cancel: slot.cancel.clone(),
         slot: Some(slot),
     };
-    let run = AbortOnDrop(tokio::spawn(turn.run(cmd, cli.bin, content)));
+    let prompt = Prompt {
+        text: prompt_to_send,
+        attachments: atts,
+    };
+    let run = AbortOnDrop(tokio::spawn(turn.run(origin, prompt)));
     app.spawn(supervise(app.clone(), project.id, assistant.id, run));
     Ok(TurnStarted {
         user_node: user,

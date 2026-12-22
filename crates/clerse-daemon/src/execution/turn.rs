@@ -3,25 +3,23 @@
 
 use crate::control::permissions::{self, PermUpdate};
 use crate::data::store::{cancel_pending, end_thinking, now_ms};
-use crate::drivers::claude::{Live, spawn_error};
 use crate::drivers::event::{
     AgentLine, Ask, ContextNow, DriverEvent, End, ToolEnd, ToolStart, TurnEnd,
 };
-use crate::execution::pool::{self, Key};
+use crate::drivers::{AnySession, Gone, Origin, Prompt, Setup};
+use crate::execution::pool;
 use crate::features::agents::TurnAgents;
 use crate::features::plan::PlanNote;
 use crate::features::{commands, context, usage};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
-    AgentStatus, AttachmentId, EndReason, Event, Node, NodeId, NodeStatus, PermissionOutcome,
-    ProjectId, RpcError, Thinking, ToolCall, ToolKind, ToolPermission, TurnUsage,
+    AgentStatus, AttachmentId, EndReason, Event, Node, NodeId, NodeStatus, PermissionMode,
+    PermissionOutcome, ProjectId, RpcError, Thinking, ToolCall, ToolKind, ToolPermission,
+    TurnUsage,
 };
-use serde_json::Value;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::process::Command;
 use tokio::sync::{Notify, mpsc};
 use tokio::time::Instant;
 
@@ -59,9 +57,10 @@ pub(super) struct Turn {
     /// The plan note this turn's message carries, and its attachment: given back if the CLI
     /// never starts the turn ([`Turn::return_plan_note`]).
     pub(super) plan_note: Option<(AttachmentId, PlanNote)>,
-    /// What the process was started with; a finished turn parks it in the pool under this.
-    pub(super) key: Key,
-    /// The idle process that produced the parent node, to continue in if it is still there.
+    /// What the turn runs with; `mode` is the one in its purpose.
+    pub(super) setup: Setup,
+    pub(super) mode: PermissionMode,
+    /// The idle session that produced the parent node, to continue in if it is still there.
     pub(super) reuse_tip: Option<NodeId>,
     /// Held from the `result` until the process is parked or killed (see `pool::Pool::take_wait`).
     pub(super) settling: Option<pool::Settling>,
@@ -87,9 +86,9 @@ pub(super) struct Turn {
     /// Set while the turn is over and its process is kept open for the context answer: when to
     /// give up on it (`context::ANSWER_WAIT_SECS`).
     pub(super) ctx_deadline: Option<Instant>,
-    /// Set when the turn resumed a session: the same turn without `--resume` (history replayed as
-    /// text), run once if the CLI says that session is gone.
-    pub(super) retry: Option<(Command, Value)>,
+    /// Set when the turn goes on from a session: its message with the history as text, sent once to
+    /// a new session if the CLI says that one is gone.
+    pub(super) retry: Option<String>,
     pub(super) resume_miss: bool,
     /// Requests whose `tool_use` has not arrived yet, by `tool_use_id`: (requested_at, answer).
     /// Attached to the tool when it does (the CLI may ask first; parallel calls are unrecorded).
@@ -111,16 +110,25 @@ enum Then {
     Kill,
 }
 
+/// Reads until there is no session any more.
+async fn gone(session: &mut AnySession) -> Gone {
+    loop {
+        if let Err(gone) = session.next().await {
+            return gone;
+        }
+    }
+}
+
 impl Turn {
-    /// Continues in the idle process of `reuse_tip` if there is one; otherwise `cmd` is spawned.
-    pub(super) async fn run(mut self, cmd: Command, bin: PathBuf, content: Value) {
-        let live = match self.reuse_tip {
+    /// Goes on in the idle session of `reuse_tip` if there is one; otherwise opens one at `origin`.
+    pub(super) async fn run(mut self, origin: Origin, mut prompt: Prompt) {
+        let idle = match self.reuse_tip {
             // A Stop during the wait (up to 3 s for the previous turn's context answer) ends the
             // turn at once, without touching the process (review-7 #3).
             Some(tip) => {
                 let cancel = self.cancel.clone();
                 tokio::select! {
-                    l = self.app.live.take_wait(tip, &self.key) => l,
+                    s = self.app.live.take_wait(tip, &self.setup) => s,
                     _ = cancel.notified() => {
                         permissions::cancel_node(&self.app, self.node.id, "turn cancelled");
                         self.fail(EndReason::Cancelled, "cancelled".into());
@@ -130,11 +138,11 @@ impl Turn {
             }
             None => None,
         };
-        self.run_once(live, cmd, &bin, content).await;
+        self.run_once(idle, &origin, &prompt).await;
         // The parent's session is gone from the CLI's cache (our database is the source of truth):
         // ask again once with the history as text, and mark the node.
         if self.resume_miss
-            && let Some((cmd, content)) = self.retry.take()
+            && let Some(text) = self.retry.take()
         {
             self.resume_miss = false;
             // A stop asked while the first try was ending ("Deny and stop" at a timeout, the
@@ -149,20 +157,28 @@ impl Turn {
             self.emit(Event::NodeUpdated {
                 node: self.node.clone(),
             });
-            self.run_once(None, cmd, &bin, content).await;
+            prompt.text = text;
+            self.run_once(None, &Origin::New, &prompt).await;
         }
     }
 
-    async fn run_once(&mut self, live: Option<Live>, mut cmd: Command, bin: &Path, content: Value) {
-        let reused = live.is_some();
-        let mut live = match live {
-            Some(l) => l,
-            None => match Live::spawn(&mut cmd, true) {
-                Ok(l) => l,
-                Err(e) => {
-                    return self.fail(EndReason::SpawnFailed, spawn_error(bin, &e));
-                }
+    async fn run_once(&mut self, idle: Option<AnySession>, origin: &Origin, prompt: &Prompt) {
+        let cancel = self.cancel.clone();
+        let reused = idle.is_some();
+        let opened = match idle {
+            Some(s) => Ok(s),
+            None => tokio::select! {
+                biased;
+                _ = cancel.notified() => Err(Gone {
+                    reason: EndReason::Cancelled,
+                    message: "cancelled".into(),
+                }),
+                s = AnySession::open(&self.app, &self.setup, origin) => s,
             },
+        };
+        let mut session = match opened {
+            Ok(s) => s,
+            Err(gone) => return self.fail(gone.reason, gone.message),
         };
         eprintln!(
             "clerse-daemon: turn for node {} {} (pid {:?})",
@@ -172,19 +188,20 @@ impl Turn {
             } else {
                 "started"
             },
-            live.pid()
+            session.pid()
         );
-        live.send(&content);
+        session.send(prompt, &self.setup);
 
-        let cancel = self.cancel.clone();
-        let (mut finished, mut cancelled, mut killed, mut eof) = (false, false, false, false);
+        let stdin = session.stdin();
+        // `usable`: nothing ended the session or gave a reason to.
+        let (mut finished, mut cancelled, mut usable) = (false, false, true);
         loop {
             tokio::select! {
                 biased;
                 _ = cancel.notified() => {
                     cancelled = cancel_cancels(finished);
-                    killed = true;
-                    live.kill();
+                    usable = false;
+                    session.kill();
                     break;
                 }
                 // Before the CLI, so a user's answer is on the node before the tool's result.
@@ -192,9 +209,12 @@ impl Turn {
                 // The CLI did not say in time what fills its window: the turn is saved already.
                 _ = tokio::time::sleep_until(self.ctx_deadline.unwrap_or_else(Instant::now)),
                     if self.ctx_deadline.is_some() => break,
-                said = live.next() => {
-                    let Some(ev) = said else { eof = true; break };
-                    match self.handle(ev, &live.tx) {
+                said = session.next() => {
+                    let Ok(ev) = said else {
+                        usable = false;
+                        break;
+                    };
+                    match self.handle(ev, &stdin) {
                         Then::Read => {}
                         Then::Settle => finished = true,
                         Then::Leave => {
@@ -205,10 +225,10 @@ impl Turn {
                             // Now, so it cannot go on; the next message forks.
                             eprintln!(
                                 "clerse-daemon: process {:?} started a turn on its own; killed",
-                                live.pid()
+                                session.pid()
                             );
-                            killed = true;
-                            live.kill();
+                            usable = false;
+                            session.kill();
                             break;
                         }
                     }
@@ -223,31 +243,26 @@ impl Turn {
         permissions::cancel_node(&self.app, self.node.id, why);
 
         if cancelled {
-            live.reap().await;
+            gone(&mut session).await; // the slot is free only once its process is dead
             self.fail(EndReason::Cancelled, "cancelled".into());
         } else if !finished {
-            let status = live.reap().await;
-            let tail = live.stderr_tail().await;
-            self.fail(
-                EndReason::Crashed,
-                format!("claude exited without a result ({status}). stderr: {tail}"),
-            );
-        } else if self.node.status == NodeStatus::Done && !killed && !eof {
-            // Do not park a process from a superseded `/clear` epoch (a clear may have landed
+            let gone = gone(&mut session).await;
+            self.fail(gone.reason, gone.message);
+        } else if self.node.status == NodeStatus::Done && usable {
+            // Do not park a session from a superseded `/clear` epoch (a clear may have landed
             // during the brief context-answer settling window after `result` freed the slot).
             let still_current_epoch = self.app.store.window_epoch(self.window_head).ok()
                 == Some(self.node.content.session_epoch);
             if still_current_epoch {
-                // The process stays up for the next message from this node (idle timer, LRU cap).
-                pool::park(&self.app, self.node.id, self.key.clone(), live);
+                // It stays up for the next message from this node (idle timer, LRU cap).
+                pool::park(&self.app, self.node.id, self.setup.clone(), session);
             } else {
-                drop(live);
+                drop(session);
             }
         } else {
-            drop(live);
+            drop(session); // an error result, a resume miss, a kill: its process dies
         }
-        self.settling = None; // after the park, so a waiting turn finds the process
-        // Anything else (an error result, a resume miss, a kill) drops `live`: SIGKILL of its group.
+        self.settling = None; // after the park, so a waiting turn finds the session
     }
 
     fn handle(&mut self, ev: DriverEvent, stdin: &mpsc::UnboundedSender<String>) -> Then {
@@ -269,19 +284,19 @@ impl Turn {
             }
             DriverEvent::ToolStart(tool) => self.tool_start(tool),
             DriverEvent::ToolEnd(tool) => self.tool_end(tool),
-            DriverEvent::Ask(ask) => self.ask(ask, stdin),
+            DriverEvent::Ask(ask) => self.ask(ask, stdin.clone()),
             DriverEvent::Agent(line) => {
                 if let AgentLine::ToolUse(l) = &line {
                     self.early.remove(&l.tool_use_id);
                 }
-                let changed = self.agents.on_line(&line, &self.key.cwd, now_ms());
+                let changed = self.agents.on_line(&line, &self.setup.cwd, now_ms());
                 self.agents.publish(&self.app, changed);
             }
             DriverEvent::Commands(line) => {
                 commands::record(&self.app, self.project_id, self.chat_root, &line);
             }
             DriverEvent::Limits(windows) => {
-                usage::record(&self.app, self.key.cli.account, windows);
+                usage::record(&self.app, self.setup.cli.account, windows);
             }
             DriverEvent::Context(now) => {
                 if let Some(now) = now {
@@ -371,7 +386,7 @@ impl Turn {
         }
     }
 
-    fn ask(&mut self, a: Ask, stdin: &mpsc::UnboundedSender<String>) {
+    fn ask(&mut self, a: Ask, stdin: mpsc::UnboundedSender<String>) {
         // Mark the tool pending before the bridge can answer, so updates arrive in order.
         if let Some(t) = a
             .tool_id
@@ -391,7 +406,7 @@ impl Turn {
             self.early.insert(tid, (now_ms(), None));
         }
         let ask = permissions::Ask {
-            driver: self.key.cli.driver,
+            driver: self.setup.cli.driver,
             agent_id: (self.agents).asking(a.tool_id.as_deref(), a.agent.as_deref()),
             request_id: a.request_id,
             tool_use_id: a.tool_id,
@@ -401,13 +416,13 @@ impl Turn {
             description: a.description,
             decision_reason: a.reason,
             allow: a.allow,
-            mode: self.key.mode,
+            mode: self.mode,
         };
         permissions::on_request(
             &self.app,
             self.project_id,
             self.node.id,
-            stdin.clone(),
+            stdin,
             self.perm_tx.clone(),
             ask,
         );
@@ -664,9 +679,11 @@ impl Turn {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::drivers::Purpose;
     use crate::drivers::event::SubagentToolUseLine;
     use crate::features::accounts::Cli;
     use clerse_protocol::{Allow, NodeContent, Role};
+    use std::path::PathBuf;
 
     #[test]
     fn a_stop_that_lands_after_the_result_does_not_turn_a_done_turn_into_cancelled() {
@@ -724,18 +741,22 @@ mod tests {
         let mut turn = Turn {
             cost_base: Some(0.0),
             plan_note: None,
-            key: Key {
-                cwd: PathBuf::from(&proj.path),
+            setup: Setup {
                 cli: Cli {
                     account: 1,
                     driver: Default::default(),
                     bin: PathBuf::from("claude"),
                     config_dir: None,
                 },
+                cwd: PathBuf::from(&proj.path),
                 model: None,
                 effort: None,
-                mode: Default::default(),
+                purpose: Purpose::Chat {
+                    mode: Default::default(),
+                },
+                chat_key: String::new(),
             },
+            mode: Default::default(),
             reuse_tip: None,
             settling: None,
             resume_at: None,

@@ -1,8 +1,151 @@
-//! DRIVERS: how the daemon talks to a coding agent. The app uses the `claude` CLI; `codex` is not
-//! connected to it yet.
+//! DRIVERS: how the daemon talks to a coding agent. One conversation with one CLI is a [`Session`];
+//! the daemon holds it as [`AnySession`] and knows no CLI beyond that. The app uses the `claude`
+//! CLI; `codex` is not connected to it yet.
+
+use crate::App;
+use crate::features::accounts::Cli;
+use clerse_protocol::{AttachmentInput, Driver, EndReason, PermissionMode};
+use event::DriverEvent;
+use std::path::PathBuf;
+use std::sync::Arc;
+use tokio::sync::mpsc::UnboundedSender;
 
 pub mod claude;
 pub mod codex;
 pub(crate) mod event;
 pub(crate) mod process;
 mod rpc;
+
+/// One conversation with a CLI, in a process of its own or in one it shares. It has exactly one
+/// owner: the turn that runs in it, else the pool.
+pub(crate) trait Session {
+    /// The next thing the CLI said. Cancel safe. `Gone`: the conversation is over and its process,
+    /// if it was its own, reaped; every later call says so again.
+    async fn next(&mut self) -> Result<DriverEvent, Gone>;
+    /// Starts a turn, without waiting for the CLI: one [`DriverEvent::TurnEnd`] follows, or `Gone`.
+    /// Never called while a turn runs, and only with a `setup` that fits.
+    fn send(&mut self, prompt: &Prompt, setup: &Setup);
+    /// Ends the conversation now, with everything it started. [`Self::next`] then says `Gone`.
+    fn kill(&mut self);
+    /// May an idle session whose last turn ran as `was` run one as `wanted`? Each driver knows what
+    /// its CLI fixes when it starts.
+    fn fits(was: &Setup, wanted: &Setup) -> bool;
+    /// Sessions in one process have the same.
+    fn pid(&self) -> Option<u32>;
+}
+
+/// What a turn runs with.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Setup {
+    /// The account too: a process is signed in as one.
+    pub cli: Cli,
+    pub cwd: PathBuf,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub purpose: Purpose,
+    /// Names what a CLI keeps for a whole chat (Claude's task list).
+    pub chat_key: String,
+}
+
+/// What a session is for, which says who decides about its tools.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Purpose {
+    /// A window's replies, in the mode the user picked for the window. The only purpose with a mode.
+    Chat { mode: PermissionMode },
+}
+
+/// Where a session's conversation starts.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Origin {
+    New,
+    /// A copy of a session, up to `at` if that is known. Never the session itself: two branches
+    /// would write into one transcript (ADR 0001 #2).
+    Fork {
+        session_id: String,
+        at: Option<String>,
+    },
+}
+
+/// A message to the CLI. Each driver makes its own blocks of it.
+pub(crate) struct Prompt {
+    pub text: String,
+    pub attachments: Vec<AttachmentInput>,
+}
+
+/// Why there is no session any more, or never was one.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Gone {
+    pub reason: EndReason,
+    pub message: String,
+}
+
+/// [`Session::fits`] of the CLI that `was` names.
+pub(crate) fn fits(was: &Setup, wanted: &Setup) -> bool {
+    match was.cli.driver {
+        Driver::Claude => claude::ClaudeSession::fits(was, wanted),
+        Driver::Codex | Driver::Unknown => false,
+    }
+}
+
+/// A session of any CLI.
+pub(crate) enum AnySession {
+    Claude(claude::ClaudeSession),
+}
+
+/// The same call on whichever session it is.
+macro_rules! each {
+    ($any:expr, $s:ident => $call:expr) => {
+        match $any {
+            AnySession::Claude($s) => $call,
+        }
+    };
+}
+
+impl AnySession {
+    /// May wait for the CLI; dropping it ends whatever it had started.
+    pub(crate) async fn open(
+        _app: &Arc<App>,
+        setup: &Setup,
+        origin: &Origin,
+    ) -> Result<AnySession, Gone> {
+        match setup.cli.driver {
+            Driver::Claude => claude::ClaudeSession::open(setup, origin).map(AnySession::Claude),
+            // `accounts::cli` gives no `Cli` for these.
+            Driver::Codex | Driver::Unknown => Err(Gone {
+                reason: EndReason::SpawnFailed,
+                message: "this account's CLI cannot run a turn yet".into(),
+            }),
+        }
+    }
+
+    pub(crate) async fn next(&mut self) -> Result<DriverEvent, Gone> {
+        each!(self, s => s.next().await)
+    }
+
+    pub(crate) fn send(&mut self, prompt: &Prompt, setup: &Setup) {
+        each!(self, s => s.send(prompt, setup));
+    }
+
+    pub(crate) fn kill(&mut self) {
+        each!(self, s => s.kill());
+    }
+
+    pub(crate) fn pid(&self) -> Option<u32> {
+        each!(self, s => s.pid())
+    }
+
+    /// Where the permission bridge writes its answers.
+    pub(crate) fn stdin(&self) -> UnboundedSender<String> {
+        each!(self, s => s.stdin())
+    }
+
+    /// Set while the session is in the pool.
+    pub(crate) fn park(&self, parked: bool) {
+        each!(self, s => s.park(parked));
+    }
+
+    /// Still usable, after it was parked?
+    pub(crate) fn alive(&mut self) -> bool {
+        each!(self, s => s.alive())
+    }
+}
