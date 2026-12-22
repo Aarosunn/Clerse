@@ -25,8 +25,10 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | P7a picker, thumbnails, right radial | merged | L7, session | the app never had the cut-off picker. Merging the two galleries into one (1,860 lines to move) goes to C; thumbnails in sent messages to P7b |
 | F1a F1's six finished commits, early | build | L6, session | merged up to fc4f5b84 so that P4 and P10 can start; F1 goes on in L1 and must not merge main before that |
 | Briefs P4, P5, P6, P7b, P10, P11b; design of F2 (read and approved) | done | session, no compiling | `.runs/briefs/V-<row>.md`, `F2.design.md` |
-| RD1b, RP3 reviews; CLEAN list for phase 5 | 01:11 | claude2, no compiling | started by `.runs/run3/at` |
-| PROBE five real Haiku questions (P4, P6, P11b) | running | session | `.runs/tmp/PROBE/FINDINGS.md`; at most $2 |
+| RD1b, RP3, RP78 reviews | done | claude2 | `.runs/briefs/<name>.findings.md`. RD1b (9, none lets anything approve itself) goes into DA |
+| RF1 (xhigh), RF5 (xhigh), RP1 reviews; CLEAN list | running | claude2, no compiling | started 01:22 |
+| PROBE five real Haiku questions | done | session, $0.07 | `.runs/tmp/PROBE/FINDINGS.md`; added to the briefs of P4, P6, P11c. Fork during a turn works; the self-started turn can be stopped for almost nothing |
+| FX fixes from the reviews RP3 and RP78 | todo | L7 after P5a | 17 findings, 2 medium; two tests that depend on the machine's load. Prompt ready |
 | D1 Codex above the trait (parts A-G of `V-D1.md`) | todo | A, B, C before F2, once F1a is on main; E-G after F2 | B not beside D3a's move to `drivers/rpc`. Part D dropped: a read-only start, then widening, never marks the folder as trusted (`.runs/tmp/CDX/FINDINGS.md`, no turn spent). P11c builds the folder question for Claude only |
 | D2 Codex permissions, questions, limits (A-F of `V-D2.md`) | todo | B, F before F2; A after D1-C; rest after F2 | about 13 short real Codex turns for D1 + D2, through `.runs/bin/real-codex` (40 turns at most) |
 | P3b tab order, symbols, other section (5 commits of `V-P3b.md`) | todo | needs P1 merged, P5a | a View keeps its owner and is sent with the chat it stands in |
