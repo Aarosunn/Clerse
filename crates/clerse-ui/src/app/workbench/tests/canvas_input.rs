@@ -1218,3 +1218,112 @@ fn a_scope_inside_the_zoom_keeps_its_glyph_pictures(cx: &mut TestAppContext) {
     }
     assert_eq!(glyphs(cx), first);
 }
+
+/// Heights taken at 20% are not a fifth of those at 100%: borders are 1 px at both. Once the zoom
+/// is back and rests, scrolling up to where a long reply was out of view moves what shows by the
+/// step and no more; and coming to rest does not lay the whole of it out.
+#[gpui::test]
+fn after_a_zoom_a_long_reply_scrolls_by_the_step(cx: &mut TestAppContext) {
+    let text: String = (0..60)
+        .map(|i| match i % 6 {
+            2 => "| a | b |\n|---|---|\n".to_string() + &"| 1 | 2 |\n".repeat(10) + "\n",
+            4 => "---\n\n".to_string(),
+            _ => format!("Paragraph {i} of a long reply.\n\n"),
+        })
+        .collect();
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.nodes.push(node(3, Some(2), Role::User));
+        l.model.nodes.push(node(4, Some(3), Role::Assistant));
+        for n in &mut l.model.nodes {
+            if n.role == Role::Assistant {
+                n.content.text = text.clone();
+            }
+        }
+        l.dirty = true;
+    });
+    let to = |cx: &mut VisualTestContext, zoom: f32| {
+        wb.update(cx, |t, cx| t.set_zoom(zoom, point(800., 500.), cx));
+        cx.run_until_parked();
+    };
+    let rest = |cx: &mut VisualTestContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(500));
+        cx.run_until_parked();
+    };
+    to(cx, 1.);
+    rest(cx);
+    let win = wb.read_with(cx, |t, _| t.windows[&1].clone());
+    let scroll = win.read_with(cx, |w, _| w.scroll.clone());
+    let tall = scroll.max_offset().height;
+    assert!(tall > px(3000.), "{tall:?}");
+    // The view in the middle of the second reply.
+    win.update(cx, |w, cx| {
+        w.follow_tail = false;
+        scroll.set_offset(point(px(0.), tall * -0.8));
+        cx.notify();
+    });
+    cx.run_until_parked();
+
+    // Few steps, as a glide on a slow machine: most of it is last laid out at 20%.
+    for zoom in [0.6, 0.2, 0.6, 1.] {
+        to(cx, zoom);
+    }
+    let layouts = |cx: &mut VisualTestContext| cx.update(|w, _| w.draw_counters().layouts);
+    let moving = layouts(cx);
+    rest(cx);
+    let resting = layouts(cx) - moving;
+    assert!(resting < 1800, "{resting} layouts to come to rest");
+
+    // Where the boxes in the list begin (cells of its tables, rules), in device px (half a px);
+    // without the scrollbar at its right edge.
+    let boxes = |cx: &mut VisualTestContext| -> Vec<(f32, f32)> {
+        let b = scroll.bounds();
+        (cx.scene().iter())
+            .filter(|p| p.contains(" quad "))
+            .map(|p| {
+                let mut n = p.split(' ').map(|n| n.parse::<f32>().unwrap());
+                (n.next().unwrap(), n.next().unwrap())
+            })
+            .filter(|(x, y)| b.contains(&point(px(x / 2. + 40.), px(y / 2.))))
+            .collect()
+    };
+    let mut before = boxes(cx);
+    for step in 0..24 {
+        let at = scroll.offset();
+        scroll.set_offset(at + point(px(0.), px(200.)));
+        win.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let after = boxes(cx);
+        let low = f32::from(scroll.bounds().bottom()) * 2. - 4.;
+        let moved: Vec<_> = (before.iter())
+            .filter(|b| !after.contains(b))
+            .map(|(x, y)| (*x, y + 400.))
+            .filter(|(_, y)| *y < low)
+            .collect();
+        assert!(moved.len() > 5, "step {step}: {moved:?}");
+        for (x, y) in moved {
+            let off = (after.iter().filter(|a| a.0 == x))
+                .map(|a| a.1 - y)
+                .min_by(|a, b| a.abs().total_cmp(&b.abs()));
+            assert!(
+                off.is_some_and(|o| o.abs() <= 2.),
+                "step {step}: the box now at {x} {y} is {off:?} off"
+            );
+        }
+        before = after;
+    }
+
+    // A hidden reply never lays its blocks out: nothing waits for them.
+    let item = win.read_with(cx, |w, _| match &w.win.body {
+        crate::canvas::scene::Body::Thread { items, .. } => items.len() - 1,
+        _ => panic!("a chat"),
+    });
+    wb.update(cx, |t, cx| t.hide_reply(1, item, cx));
+    cx.run_until_parked();
+    to(cx, 0.5);
+    rest(cx);
+    assert!(scroll.max_offset().height < tall);
+}
