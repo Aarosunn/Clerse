@@ -680,6 +680,14 @@ fn the_hub_loads_every_accounts_usage_and_an_update_changes_only_its_own() {
         });
         assert_eq!(m.menu_live(0).usage, [report(1, 10), report(2, at)]);
     }
+    // Asked again: an event that was faster than the answer is newer than what that found stored.
+    let again = Call::UsageRefresh { account_id: None };
+    m.on_response(&again, Ok(json!([report(1, 40), report(2, 20)])));
+    assert_eq!(m.menu_live(0).usage, [report(1, 40), report(2, 30)]);
+    let no = RpcError::new(ErrorCode::Internal, "no");
+    m.on_response(&again, Err(no));
+    assert_eq!(m.menu_live(0).usage, [report(1, 40), report(2, 30)]);
+    assert!(m.error_status.is_none(), "nothing the user has to know");
     for nothing in [json!([]), Value::Null] {
         m.on_response(&get, Ok(nothing));
         assert!(m.menu_live(0).usage.is_empty());

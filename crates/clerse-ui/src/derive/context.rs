@@ -100,6 +100,8 @@ pub fn context_data(
             bar,
             rows,
             dim: vec![],
+            age: String::new(),
+            old: false,
             note: Some(
                 match tokens {
                     Some(_) => "The breakdown is not available.",
@@ -216,6 +218,8 @@ pub fn context_data(
         bar,
         rows,
         dim,
+        age: String::new(),
+        old: false,
         note: None,
     }
 }

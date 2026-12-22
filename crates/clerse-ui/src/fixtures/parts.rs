@@ -270,7 +270,10 @@ pub(crate) fn sample_context() -> clerse_theme::components::ContextData {
             },
         ]),
     };
-    crate::derive::context_data(Some(&usage), Some(108_274), 0, 1_000_000, "Opus 5.5")
+    clerse_theme::components::ContextData {
+        age: "2 min ago".into(),
+        ..crate::derive::context_data(Some(&usage), Some(108_274), 0, 1_000_000, "Opus 5.5")
+    }
 }
 
 pub(crate) fn main_composer() -> Composer {

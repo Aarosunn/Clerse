@@ -1455,3 +1455,125 @@ fn the_mode_picked_in_an_empty_project_is_its_first_chats(cx: &mut TestAppContex
     let first_mode = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.first_mode());
     assert_eq!(first_mode, P::Auto, "only the first chat's");
 }
+
+/// An open context panel says how old its numbers are and has them asked for: as it opens, and every
+/// five minutes while the window is in front. Shut, or with the window behind others, nothing is
+/// asked.
+#[gpui::test]
+fn an_open_context_panel_keeps_its_numbers_new(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let asked = |cx: &mut VisualTestContext| {
+        let mut calls = sent_all(&wb, cx);
+        calls.retain(|c| matches!(c, Call::ContextRefresh { .. } | Call::UsageRefresh { .. }));
+        calls
+    };
+    let reply = wb.update_in(cx, |t, w, cx| {
+        t._tasks.push(crate::chat::connection::run_ticker(w, cx));
+        let mut reply = None;
+        t.with_live(w, cx, |l| {
+            l.model.connected = true;
+            let last = (l.model.nodes.iter()).rfind(|n| n.role == Role::Assistant);
+            reply = last.map(|n| n.id);
+        });
+        reply.expect("a reply")
+    });
+    cx.run_until_parked();
+    let minutes = |cx: &mut VisualTestContext, n: u64| {
+        for _ in 0..n * 60 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(1));
+            cx.run_until_parked();
+        }
+    };
+    cx.update(|w, _| w.activate_window());
+    minutes(cx, 6);
+    assert!(wb.read_with(cx, |t, _| t.in_front));
+    assert_eq!(asked(cx), [], "nothing is on screen");
+
+    let refresh = Call::ContextRefresh { node_id: reply };
+    cx.simulate_keystrokes("ctrl-g");
+    draw(cx);
+    assert_eq!(asked(cx), [refresh.clone()], "as it opens");
+    assert!(cx.debug_bounds("ctx-panel").is_some());
+    assert!(cx.debug_bounds("ctx-age").is_none(), "no numbers yet");
+    let answer = clerse_protocol::ContextUsage {
+        node_id: reply,
+        captured_at: crate::chat::live::unix_ms() - 2 * 60_000,
+        model: "m".into(),
+        total_tokens: 20_000,
+        max_tokens: 100_000,
+        auto_compact_threshold: None,
+        categories: None,
+    };
+    let shut = cx.debug_bounds("ctx-panel").unwrap();
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model.on_response(&refresh, Ok(json!(answer)));
+            l.dirty = true;
+        })
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("ctx-age").is_some());
+    assert_eq!(cx.debug_bounds("ctx-panel").unwrap().right(), shut.right());
+    let ages = wb.read_with(cx, |t, _| {
+        let ages = t.scene.windows.iter().filter_map(|w| match &w.body {
+            Body::Thread {
+                composer: Composer::Full { context, .. },
+                ..
+            } => Some(context.age.clone()),
+            _ => None,
+        });
+        ages.filter(|a| !a.is_empty()).collect::<Vec<_>>()
+    });
+    assert_eq!(ages, ["2 min ago"], "only of the open one");
+
+    minutes(cx, 4);
+    assert_eq!(asked(cx), []);
+    minutes(cx, 1);
+    assert_eq!(asked(cx), [refresh.clone()], "five minutes later");
+    cx.deactivate_window();
+    minutes(cx, 11);
+    assert_eq!(asked(cx), [], "behind other windows");
+    cx.update(|w, _| w.activate_window());
+    minutes(cx, 1);
+    assert_eq!(asked(cx), [refresh]);
+    cx.simulate_keystrokes("ctrl-g");
+    minutes(cx, 6);
+    assert_eq!(asked(cx), [], "shut");
+}
+
+/// Each reply that ends has its account asked once what is left of its limits.
+#[gpui::test]
+fn the_end_of_a_reply_asks_for_its_accounts_limits(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let end = |node_id| {
+        Incoming::msg(ServerMsg::event(Event::Result {
+            node_id,
+            text: "ok".into(),
+            cost_usd: None,
+            session_id: None,
+            usage: json!(null),
+            is_error: false,
+            reason: None,
+        }))
+    };
+    let (reply, account) = wb.update_in(cx, |t, w, cx| {
+        let l = t.live_mut().unwrap();
+        l.outbox.clear();
+        let last = (l.model.nodes.iter()).rfind(|n| n.role == Role::Assistant);
+        let (id, account) = last.map(|n| (n.id, n.account_id)).unwrap();
+        t.with_live(w, cx, |l| {
+            l.on_incoming(end(id));
+            l.on_incoming(end(9_999)); // not of this canvas
+        });
+        (id, account)
+    });
+    let calls = sent_all(&wb, cx);
+    let asked: Vec<_> = (calls.iter())
+        .filter(|c| matches!(c, Call::UsageRefresh { .. }))
+        .collect();
+    let once = Call::UsageRefresh {
+        account_id: Some(account),
+    };
+    assert_eq!(asked, [&once], "after reply {reply}");
+}

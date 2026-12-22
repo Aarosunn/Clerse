@@ -4,7 +4,7 @@
 use std::ops::RangeInclusive;
 
 use super::*;
-use crate::derive::relative_time;
+use crate::derive::{is_old, relative_time};
 use clerse_protocol::{FolderChoice, UsageWindow};
 
 /// The timeout as the daemon applies it (it takes 1 s to 24 h).
@@ -379,14 +379,18 @@ fn usage(live: &Live, st: &MenuState) -> Vec<Usage> {
             let rows = report.map_or_else(Vec::new, |u| {
                 u.windows.iter().map(|w| usage_row(w, live)).collect()
             });
+            let old =
+                report.is_some_and(|u| u.refresh_failed || is_old(u.received_at, live.now_ms));
             let shut = st.sheet.usage_shut.contains(&a.id);
             Usage {
                 account: a.id,
                 driver: a.driver,
                 name: a.name.clone(),
                 updated: report.map_or_else(String::new, |u| {
-                    format!("updated {}", relative_time(u.received_at, live.now_ms))
+                    let word = if old { "last known" } else { "updated" };
+                    format!("{word} {}", relative_time(u.received_at, live.now_ms))
                 }),
+                old,
                 summary: if shut { percents(&rows) } else { String::new() },
                 shut,
                 focused: focused == Some(i),

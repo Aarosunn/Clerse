@@ -47,8 +47,10 @@ fn context_sample() -> ContextData {
         model: "Opus 5.5".into(),
         used: "108k".into(),
         window: "1M".into(),
+        age: "2 min ago".into(),
         verdict: "11% used".into(),
         warn: false,
+        old: false,
         bar: vec![
             bar(CtxBarKind::Row(0), 0.073),
             bar(CtxBarKind::Row(1), 0.017),

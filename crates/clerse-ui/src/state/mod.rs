@@ -910,6 +910,7 @@ pub(crate) use chats::{ADD_VIEWS_WINDOW, chat_root};
 mod daemon;
 mod folder;
 mod keys;
+pub mod looks;
 mod nav;
 pub mod no_daemon;
 mod send;

@@ -29,6 +29,7 @@ pub struct TurnTime {
 pub struct Live {
     pub model: Model,
     pub ui: UiState,
+    pub looks: crate::state::looks::Looks,
     pub conn: Option<Conn>,
     pub guard: ModalGuard,
     /// Origin of the guard's clock (tests move it to step time).
@@ -123,6 +124,7 @@ impl Live {
                 zoom_percent: 100,
                 ..UiState::default()
             },
+            looks: Default::default(),
             conn: None,
             guard: ModalGuard::default(),
             started: clerse_theme::motion::now(),
@@ -148,6 +150,30 @@ impl Live {
             #[cfg(test)]
             outbox: vec![],
         }
+    }
+
+    /// Has what is on screen of the accounts' usage and, with a context panel open, of that chat's
+    /// context asked for again when that is due. `front`: the window is in front.
+    pub fn look(&mut self, front: bool) {
+        if !self.model.connected {
+            self.looks = Default::default(); // asked again once there is a daemon
+            return;
+        }
+        let context = self.ui.context_open.and_then(|line| self.last_reply(line));
+        let usage = self.model.shows_usage();
+        let calls = self.looks.due(usage, context, front, self.now_ms());
+        self.send_all(calls);
+    }
+
+    /// The newest reply in the window of `line` that is over.
+    fn last_reply(&self, line: crate::canvas::scene::WinId) -> Option<NodeId> {
+        use clerse_protocol::{NodeStatus, Role};
+        let win = self.win_of_line(line);
+        (self.model.nodes.iter())
+            .filter(|n| n.role == Role::Assistant && n.status != NodeStatus::Streaming)
+            .filter(|n| self.win_of_node.get(&n.id) == Some(&win) && !self.hidden.contains(&n.id))
+            .map(|n| n.id)
+            .max()
     }
 
     /// Monotonic clock for the modal guard.
@@ -226,6 +252,17 @@ impl Live {
                         Event::ContextUsage { node_id, .. } => Some(*node_id),
                         _ => None,
                     };
+                    // A reply used some of its account's limits.
+                    let used = match &ev {
+                        Event::Result { node_id, .. }
+                        | Event::Error {
+                            node_id: Some(node_id),
+                            ..
+                        } => {
+                            (self.model.index_of(*node_id)).map(|i| self.model.nodes[i].account_id)
+                        }
+                        _ => None,
+                    };
                     if let Event::FolderAnswered(a) = ev {
                         let waited = self.model.folder_answered(a);
                         self.send_all(waited);
@@ -234,6 +271,9 @@ impl Live {
                     }
                     if let Some(node_id) = fetch {
                         self.send_all(vec![Call::ContextUsage { node_id }]);
+                    }
+                    if used.is_some() {
+                        self.send_all(vec![Call::UsageRefresh { account_id: used }]);
                     }
                 }
                 ServerMsg::Response(r) => {

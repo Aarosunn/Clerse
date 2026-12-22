@@ -754,6 +754,33 @@ fn the_usage_page_shows_every_reported_window_or_the_empty_state() {
     );
 }
 
+/// Limits go old by themselves: after 15 minutes, or when their CLI was asked and did not say, they
+/// are the last known. The text changes with the minute only.
+#[test]
+fn old_limits_and_those_that_could_not_be_had_again_are_marked() {
+    let mut l = live(vec![]);
+    let st = opened(Section::Usage);
+    let five = || vec![window("five_hour", "Current session", 0.34, 60)];
+    for (min, failed, updated, old) in [
+        (0, false, "updated just now", false),
+        (15, false, "updated 15 min ago", false),
+        (16, false, "last known 16 min ago", true),
+        (2, true, "last known 2 min ago", true),
+    ] {
+        l.usage = vec![report(1, min, five())];
+        l.usage[0].refresh_failed = failed;
+        let page = usage_page(&l, &st);
+        assert_eq!((page[0].updated.as_str(), page[0].old), (updated, old));
+        assert_eq!(page[0].rows[0].percent, 34, "the number stays");
+        l.now_ms += 59_000;
+        let later = &usage_page(&l, &st)[0];
+        if min < 15 {
+            assert_eq!(later.updated, updated, "not before the minute is full");
+        }
+        l.now_ms -= 59_000;
+    }
+}
+
 /// The reset line goes by the time left, whatever the window: under a day how long, else the day
 /// and time. A share outside 0 to 1 stays on the bar.
 #[test]
