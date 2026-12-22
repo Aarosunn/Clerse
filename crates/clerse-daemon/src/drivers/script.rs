@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::oneshot;
 
 pub(crate) struct ScriptSession {
     says: UnboundedReceiver<DriverEvent>,
@@ -21,6 +22,8 @@ pub(crate) struct ScriptSession {
     pub deaf_while_it_asks: bool,
     /// Only the driver knows of an agent in it.
     pub agents_open: bool,
+    /// Killed, it is over only once the other end is dropped.
+    pub dies: Option<oneshot::Receiver<()>>,
     /// What it still says once it is killed.
     last: VecDeque<DriverEvent>,
     /// What became of what it left running, and whether that is over ([`ScriptSession::leaving`]).
@@ -57,6 +60,7 @@ pub(crate) fn session(pid: u32) -> (ScriptSession, Script) {
         users: None,
         deaf_while_it_asks: true,
         agents_open: false,
+        dies: None,
         last: VecDeque::new(),
         left: (Vec::new(), true),
         _alive: alive,
@@ -84,10 +88,15 @@ impl Session for ScriptSession {
         if let Some(said) = self.last.pop_front() {
             return Ok(said);
         }
-        let said = self.says.recv().await.ok_or_else(|| Gone {
-            reason: clerse_protocol::EndReason::Crashed,
-            message: "the script is over".into(),
-        })?;
+        let Some(said) = self.says.recv().await else {
+            if let Some(dies) = self.dies.take() {
+                let _ = dies.await;
+            }
+            return Err(Gone {
+                reason: clerse_protocol::EndReason::Crashed,
+                message: "the script is over".into(),
+            });
+        };
         self.asks += usize::from(matches!(said, DriverEvent::Ask(_)));
         Ok(said)
     }
