@@ -9,204 +9,20 @@
 //! - a subagent is a thread of its own: its events come wrapped in [`Event::Child`].
 
 use super::connection::{AskNumber, Message, Routed};
-use super::diff::{FilePatch, asked_patches, file_patches};
+use super::diff::{asked_patches, file_patches};
 use super::wire::{
-    AgentActivity, CommandAction, CommandAskKind, FileChange, InputOption, InputQuestion, Item,
-    PlanStep, RateLimits, ServerRequest, Shown, Status, ThreadEvent, TokenUsage, Tokens, Turn,
-    TurnError,
+    AgentActivity, CommandAction, CommandAskKind, FileChange, Item, RateLimits, ServerRequest,
+    Shown, ThreadEvent, TokenUsage, Turn, TurnError,
 };
 use crate::drivers::claude::truncate;
+use crate::drivers::rpc::event::MAX_OUTPUT_BYTES;
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 
-/// Tool output kept per call (the same limit as the Claude driver's).
-const MAX_OUTPUT_BYTES: usize = 4096;
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Event {
-    TurnStart {
-        turn_id: String,
-    },
-    /// A new message begins; the text before it is complete.
-    TextStart,
-    Text(String),
-    Thinking(String),
-    ToolStart(ToolStart),
-    ToolOutput {
-        id: String,
-        text: String,
-    },
-    ToolEnd(ToolEnd),
-    Ask(Ask),
-    /// The ask needs no answer any more. Also follows our own answer.
-    AskGone(AskId),
-    /// Always the whole list.
-    Plan(Vec<PlanStep>),
-    Context {
-        used: u64,
-        max: Option<u64>,
-    },
-    /// The conversation was compacted.
-    Compacted,
-    /// Codex answers with another model than the one asked for.
-    Model(String),
-    Warning(String),
-    /// The turn goes on: Codex tries the request again by itself.
-    Retrying(Failure),
-    /// A subagent works. Can come again for the same one: its parent wrote to it. After a chat was
-    /// reopened, a child's events can also come without it.
-    ChildStart {
-        child_id: String,
-        name: String,
-        model: Option<String>,
-    },
-    ChildEnd {
-        child_id: String,
-        interrupted: bool,
-    },
-    Child {
-        child_id: String,
-        event: Box<Event>,
-    },
-    /// The conversation can be forked after this turn.
-    ResumeAt(String),
-    TurnEnd {
-        end: TurnEnd,
-        /// Of this turn alone; `None` if Codex sent no count.
-        tokens: Option<Tokens>,
-        duration_ms: Option<i64>,
-    },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToolKind {
-    Command,
-    Edit,
-    Read,
-    Search,
-    Web,
-    Agent,
-    Other,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct ToolStart {
-    pub id: String,
-    pub kind: ToolKind,
-    pub name: String,
-    pub input: Value,
-    /// An edit's files.
-    pub files: Vec<FilePatch>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct ToolEnd {
-    pub id: String,
-    pub outcome: ToolOutcome,
-    pub output: String,
-    pub exit_code: Option<i64>,
-    /// An edit's files, as they were in the end.
-    pub files: Vec<FilePatch>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToolOutcome {
-    Done,
-    Failed,
-    /// The user said no.
-    Declined,
-    /// The turn ended first.
-    Stopped,
-    /// The turn is over and the command still runs.
-    Background,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum AskId {
-    /// Answered through `Connection::answer`.
-    Request(AskNumber),
-    /// A question in a message: the user's next message is the answer.
-    Message(String),
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Ask {
-    pub id: AskId,
-    /// The tool call it is about, if any. One call can ask more than once.
-    pub tool_id: Option<String>,
-    /// `false`: only "deny" may be offered (or, for a question, its answers). Also when we cannot
-    /// show all that would be allowed.
-    pub can_allow: bool,
-    pub what: AskKind,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum AskKind {
-    /// Run a command, mostly outside the sandbox.
-    Command {
-        /// Not a new command: input for one that is running.
-        input: bool,
-        command: Option<String>,
-        cwd: Option<String>,
-        reason: Option<String>,
-        /// `protocol://host` when it is about reaching a host.
-        network: Option<String>,
-        /// More rights the command wants, as Codex wrote them (`null`: none).
-        permissions: Value,
-    },
-    Edit {
-        /// Empty: Codex did not say what it wants to change.
-        files: Vec<FilePatch>,
-        reason: Option<String>,
-        /// Allowing also opens this folder for writing until the session ends.
-        grant_root: Option<String>,
-    },
-    /// More rights for the rest of the turn.
-    Permissions {
-        permissions: Value,
-        cwd: Option<String>,
-        reason: Option<String>,
-    },
-    /// An MCP server asks.
-    Server {
-        server: String,
-        message: String,
-        url: Option<String>,
-        /// Details as the server or Codex wrote them, e.g. a tool's arguments (`null`: none).
-        meta: Value,
-    },
-    Question(Vec<InputQuestion>),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TurnEnd {
-    Completed,
-    Interrupted,
-    Failed(Failure),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Failure {
-    pub kind: FailureKind,
-    pub message: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FailureKind {
-    /// A plan or spending limit is used up.
-    UsageLimit,
-    /// Too many requests, or the servers are busy: trying again later helps.
-    Overloaded,
-    ContextFull,
-    SignedOut,
-    ModelNotFound,
-    /// The network or a stream broke.
-    Connection,
-    /// A safety policy stopped it.
-    Policy,
-    Sandbox,
-    Other,
-}
+pub use crate::drivers::rpc::event::{
+    Ask, AskId, AskKind, Event, Failure, FailureKind, FilePatch, InputOption, InputQuestion,
+    Status, Tokens, ToolEnd, ToolKind, ToolOutcome, ToolStart, TurnEnd,
+};
 
 /// One usage window of an account.
 #[derive(Debug, Clone, PartialEq)]
@@ -595,6 +411,7 @@ impl Thread {
             tool_id,
             can_allow,
             what,
+            details: Value::Null,
         }));
     }
 }
@@ -607,6 +424,7 @@ fn message_question(id: String, questions: Vec<super::wire::AsyncQuestion>) -> A
             question: q.title,
             is_other: true,
             is_secret: false,
+            multiple: false,
             options: (q.options.into_iter())
                 .map(|label| InputOption {
                     label,
@@ -620,6 +438,7 @@ fn message_question(id: String, questions: Vec<super::wire::AsyncQuestion>) -> A
         tool_id: None,
         can_allow: false,
         what: AskKind::Question(questions),
+        details: Value::Null,
     }
 }
 

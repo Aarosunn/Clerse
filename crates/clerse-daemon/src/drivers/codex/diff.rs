@@ -1,19 +1,8 @@
 //! Codex's per-file diffs as our [`PatchHunk`]s.
 
 use super::wire::{ChangeKind, FileChange};
+use crate::drivers::rpc::event::{FilePatch, MAX_PATCH_BYTES};
 use clerse_protocol::PatchHunk;
-
-/// Above this, one tool call's hunks are not kept (the same limit as the Claude driver's).
-const MAX_PATCH_BYTES: usize = 64 * 1024;
-
-/// What one tool call does to one file.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FilePatch {
-    pub path: String,
-    pub kind: ChangeKind,
-    /// `None`: the diff could not be read or is too large, so it must not be shown as "no change".
-    pub hunks: Option<Vec<PatchHunk>>,
-}
 
 pub(super) fn file_patches(changes: &[FileChange]) -> Vec<FilePatch> {
     patches_within(MAX_PATCH_BYTES, changes)

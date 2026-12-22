@@ -1,18 +1,21 @@
 //! Building the `codex` process: its environment, and which versions we have tested.
 
+use crate::drivers::rpc::command::{EnvRules, Numbers, agent, serve, version_in};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
 use tokio::process::Command;
+
+pub use crate::drivers::rpc::command::Tested;
 
 /// Codex must use the login of its own config folder, never a key inherited from us. The whole
 /// `OPENAI_*` family goes (keys, but also a base URL or organisation that would send the user's
 /// turns elsewhere), and `CODEX_*` (`CODEX_ACCESS_TOKEN`, and what a Codex that started this
 /// daemon left behind). `CLERSE_*` and Claude's keys go too, see `scrub_inherited_env`.
-const SCRUBBED_ENV_PREFIXES: &[&str] = &["OPENAI_", "CODEX_"];
-/// `CODEX_*` names that say where things are, not who the user is.
-const KEPT_ENV: &[&str] = &[HOME_ENV, "CODEX_SQLITE_HOME", "CODEX_CA_CERTIFICATE"];
+const ENV: EnvRules = EnvRules {
+    prefixes: &["OPENAI_", "CODEX_"],
+    keep: &[HOME_ENV, "CODEX_SQLITE_HOME", "CODEX_CA_CERTIFICATE"],
+};
 const HOME_ENV: &str = "CODEX_HOME";
 
 /// How to start the Codex of one account.
@@ -37,24 +40,17 @@ impl Launch {
 
     pub(super) fn app_server(&self) -> Command {
         let mut cmd = self.command();
-        cmd.arg("app-server").stdin(Stdio::piped());
-        // Own process group, so its helpers can be killed with it (`KillGroup`).
-        #[cfg(unix)]
-        cmd.process_group(0);
+        cmd.arg("app-server");
+        serve(&mut cmd);
         cmd
     }
 
     fn command(&self) -> Command {
-        let mut cmd = Command::new(&self.bin);
-        scrub(&mut cmd, std::env::vars_os().map(|(k, _)| k));
+        let mut cmd = agent(self.bin.as_os_str(), &ENV);
         if let Some(home) = &self.home {
             cmd.env(HOME_ENV, home);
         }
-        cmd.envs(self.env.iter().map(|(k, v)| (k, v)))
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
+        cmd.envs(self.env.iter().map(|(k, v)| (k, v)));
         cmd
     }
 
@@ -70,61 +66,26 @@ impl Launch {
     }
 }
 
-fn scrub(cmd: &mut Command, inherited: impl Iterator<Item = OsString>) {
-    crate::drivers::claude::scrub_inherited_env(cmd);
-    for key in inherited {
-        let name = key.to_string_lossy();
-        if SCRUBBED_ENV_PREFIXES.iter().any(|p| name.starts_with(p))
-            && !KEPT_ENV.contains(&name.as_ref())
-        {
-            cmd.env_remove(&key);
-        }
-    }
-}
-
 /// A Codex version, with what `--version` printed after the numbers (`-alpha.5.1`) kept in `text`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Version {
-    pub numbers: (u32, u32, u32),
+    pub numbers: Numbers,
     pub text: String,
-}
-
-/// Is a version inside the range our recordings cover? Never a reason to refuse: messages we do
-/// not know are ignored. It is what to tell the user when something looks wrong.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Tested {
-    Yes,
-    Older,
-    Newer,
 }
 
 /// First and last tested `major.minor`; any patch and pre-release of them counts.
 const TESTED: ((u32, u32), (u32, u32)) = ((0, 179), (0, 179));
 
 impl Version {
-    /// The first word of `text` that starts with `a.b.c`.
     fn parse(text: &str) -> Option<Self> {
-        text.split_whitespace().find_map(|word| {
-            let word = word.trim_start_matches('v');
-            let numbers = word.split(['-', '+']).next()?;
-            let mut parts = numbers.split('.').map(|p| p.parse().ok());
-            let numbers = (parts.next()??, parts.next()??, parts.next()??);
-            Some(Self {
-                numbers,
-                text: word.to_owned(),
-            })
+        version_in(text).map(|(numbers, text)| Self {
+            numbers,
+            text: text.to_owned(),
         })
     }
 
     pub fn tested(&self) -> Tested {
-        let (major, minor, _) = self.numbers;
-        if (major, minor) < TESTED.0 {
-            Tested::Older
-        } else if (major, minor) > TESTED.1 {
-            Tested::Newer
-        } else {
-            Tested::Yes
-        }
+        Tested::within(self.numbers, TESTED)
     }
 }
 
@@ -155,7 +116,7 @@ mod tests {
             "CODEX_THREAD_ID",
         ];
         let kept = ["CODEX_HOME", "CODEX_CA_CERTIFICATE", "PATH", "HOME"];
-        scrub(&mut cmd, gone.iter().chain(&kept).map(Into::into));
+        ENV.apply(&mut cmd, gone.iter().chain(&kept).map(Into::into));
         let removed = removed(&cmd);
         for k in gone.iter().chain(&["ANTHROPIC_API_KEY"]) {
             assert!(removed.contains(&k.to_string()), "{k} not scrubbed");

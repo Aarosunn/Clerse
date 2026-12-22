@@ -4,6 +4,7 @@
 use super::connection::{AskNumber, Message, Routed};
 use super::translate::{Ask, AskId, AskKind, Event, FailureKind, ToolOutcome, Translator, TurnEnd};
 use super::wire::*;
+use crate::drivers::rpc::message;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
@@ -20,6 +21,13 @@ fn received(name: &str) -> Vec<Value> {
         .filter(|l| l["dir"] == "recv")
         .map(|mut l| l["msg"].take())
         .collect()
+}
+
+fn unread_request(line: &[u8]) -> Option<RequestId> {
+    match message::unread(line, line) {
+        message::Line::UnreadRequest(id) => Some(id),
+        _ => None,
+    }
 }
 
 fn parse(message: &Value) -> Incoming {

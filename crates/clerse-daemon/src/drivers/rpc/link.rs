@@ -1,0 +1,632 @@
+//! One agent process and our side of its pipes.
+//!
+//! Three tasks own the pipes: the writer (stdin), the reader (stdout: gives each line to the
+//! driver's [`Peer`]) and the supervisor (the process itself). Dropping [`Running`] ends it.
+//!
+//! Every request has a time limit. Lines to the agent wait in a bounded queue, except refusals
+//! (one short line for each request of the agent): the reader must never wait to refuse, and no
+//! refusal may be lost.
+
+use super::message::{Line, NOT_SERVED, REFUSED, RequestId, RpcError, unread};
+use crate::drivers::claude::{KillGroup, STDERR_TAIL_BYTES};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::fmt;
+use std::future::Future;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
+use tokio::time::timeout;
+
+/// A longer line is skipped, not kept in memory. Command output comes whole at a command's end.
+const MAX_LINE_BYTES: usize = 32 * 1024 * 1024;
+/// What is kept of a skipped line's end, where its id can be.
+const LINE_END_BYTES: usize = 256;
+/// Lines waiting for the agent to read them.
+const OUTGOING_QUEUE: usize = 256;
+
+#[derive(Debug, Clone)]
+pub struct Limits {
+    /// For a request, from being queued to its reply.
+    pub request: Duration,
+    /// For opening a conversation, which can load a long one and start MCP servers.
+    pub open: Duration,
+    /// For stopping a turn or the process, before harder means.
+    pub stop: Duration,
+    /// How long a chat's full queue may hold back the others, in all, until its owner has caught
+    /// up by half a queue. Well below `stop`: a reply to an interrupt waits behind it.
+    pub stall: Duration,
+    /// Messages a chat may have waiting.
+    pub queue: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            request: Duration::from_secs(30),
+            open: Duration::from_secs(60),
+            stop: Duration::from_secs(5),
+            stall: Duration::from_secs(1),
+            queue: 1024,
+        }
+    }
+}
+
+/// How the process ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Exit {
+    /// E.g. `exit status: 1`.
+    pub status: String,
+    pub stderr_tail: String,
+    /// We closed the connection.
+    pub asked: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Error {
+    /// The process could not be started.
+    Spawn(String),
+    /// The agent refused the request.
+    Refused {
+        method: &'static str,
+        error: RpcError,
+    },
+    TimedOut {
+        method: &'static str,
+    },
+    /// The process is gone.
+    Closed(Exit),
+    /// The reply lacks what we need.
+    BadReply {
+        method: &'static str,
+    },
+    /// The ask was answered before, or needs no answer any more.
+    AskGone,
+    /// This ask cannot take that answer; it is still open.
+    WrongAnswer,
+    /// No chat has this conversation open.
+    NotOpen,
+    /// The agent runs in a mode that allows more than was asked for.
+    WrongMode(String),
+}
+
+impl Error {
+    /// Does the agent not know the method? Any other refusal is about this one call.
+    pub fn not_served(&self) -> bool {
+        matches!(self, Self::Refused { error, .. } if error.code == NOT_SERVED)
+    }
+
+    /// The error in words, with the agent's name.
+    pub fn text(&self, agent: &str) -> String {
+        match self {
+            Self::Spawn(e) => format!("cannot start {agent}: {e}"),
+            Self::Refused { method, error } => format!(
+                "{agent} refused {method}: {} ({})",
+                error.message, error.code
+            ),
+            Self::TimedOut { method } => format!("{agent} did not answer {method} in time"),
+            Self::Closed(exit) => {
+                let end = format!("{agent} ended ({})", exit.status);
+                match exit.stderr_tail.trim() {
+                    "" => end,
+                    tail => format!("{end}: {tail}"),
+                }
+            }
+            Self::BadReply { method } => format!("{agent} answered {method} with nothing usable"),
+            Self::AskGone => "this request needs no answer any more".into(),
+            Self::WrongAnswer => "this request cannot take that answer".into(),
+            Self::NotOpen => "no chat has this conversation open".into(),
+            Self::WrongMode(mode) => format!("{agent} runs in the mode {mode:?}, not as asked"),
+        }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.text("the agent"))
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// A driver's side of the reader.
+pub trait Peer: Send + Sync + 'static {
+    fn link(&self) -> &Link;
+
+    /// Everything the reader does with one line.
+    fn receive(self: &Arc<Self>, line: &[u8]) -> impl Future<Output = ()> + Send;
+
+    /// The process is gone; [`Link::exit`] is set. Tells everyone who waits.
+    fn ended(&self, exit: &Exit);
+}
+
+/// Runs in the reader before the caller of a request gets its reply.
+type OnReply = Box<dyn FnOnce(&Value) + Send>;
+
+struct Pending {
+    reply: oneshot::Sender<Result<Value, RpcError>>,
+    on_reply: Option<OnReply>,
+}
+
+#[derive(Default)]
+struct Calls {
+    pending: HashMap<i64, Pending>,
+    exit: Option<Exit>,
+}
+
+pub struct Link {
+    /// For the log.
+    agent: &'static str,
+    /// Does this agent want `"jsonrpc": "2.0"` in every message?
+    versioned: bool,
+    pub limits: Limits,
+    outgoing: mpsc::Sender<String>,
+    refusals: mpsc::UnboundedSender<String>,
+    next: AtomicI64,
+    /// Locked before a driver's own state (see [`Link::call`]), so never while holding that.
+    calls: Mutex<Calls>,
+    kill: tokio::sync::Notify,
+}
+
+/// A place in the queue to the agent: sending cannot fail or wait any more.
+pub struct Place<'a> {
+    link: &'a Link,
+    permit: mpsc::Permit<'a, String>,
+}
+
+impl Place<'_> {
+    pub fn send(self, message: Value) {
+        self.send_all([message]);
+    }
+
+    /// Sends several messages with nothing in between.
+    pub fn send_all(self, messages: impl IntoIterator<Item = Value>) {
+        let lines = messages.into_iter().map(|m| self.link.line(m)).collect();
+        self.permit.send(lines);
+    }
+}
+
+/// Forgets a request whose caller is gone (time limit, or dropped).
+struct Waiting<'a>(&'a Link, i64);
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.0.calls().pending.remove(&self.1);
+    }
+}
+
+/// The ends of the queues that the writer reads.
+pub(in crate::drivers) struct Written {
+    pub lines: mpsc::Receiver<String>,
+    pub refusals: mpsc::UnboundedReceiver<String>,
+}
+
+impl Link {
+    pub(in crate::drivers) fn new(
+        agent: &'static str,
+        versioned: bool,
+        limits: Limits,
+        places: usize,
+    ) -> (Self, Written) {
+        let (outgoing, lines) = mpsc::channel(places);
+        let (refusals, refused) = mpsc::unbounded_channel();
+        let link = Self {
+            agent,
+            versioned,
+            limits,
+            outgoing,
+            refusals,
+            next: AtomicI64::new(1),
+            calls: Mutex::default(),
+            kill: tokio::sync::Notify::new(),
+        };
+        let written = Written {
+            lines,
+            refusals: refused,
+        };
+        (link, written)
+    }
+
+    fn calls(&self) -> MutexGuard<'_, Calls> {
+        self.calls.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn line(&self, mut message: Value) -> String {
+        if self.versioned {
+            message["jsonrpc"] = json!("2.0");
+        }
+        let mut line = message.to_string();
+        line.push('\n');
+        line
+    }
+
+    pub fn exit(&self) -> Option<Exit> {
+        self.calls().exit.clone()
+    }
+
+    fn closed(&self) -> Error {
+        Error::Closed(self.exit().unwrap_or_else(|| Exit {
+            status: "its input closed".into(),
+            stderr_tail: String::new(),
+            asked: false,
+        }))
+    }
+
+    /// Kills the process at once.
+    pub fn kill(&self) {
+        self.kill.notify_one();
+    }
+
+    /// The id for a request that is sent through a [`Place`].
+    pub fn next_id(&self) -> i64 {
+        self.next.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Waits for a place in the queue to the agent.
+    pub async fn place(&self, limit: Duration) -> Result<Place<'_>, Error> {
+        match timeout(limit, self.outgoing.reserve()).await {
+            Ok(Ok(permit)) => Ok(Place { link: self, permit }),
+            Ok(Err(_)) => Err(self.closed()),
+            Err(_) => Err(Error::TimedOut {
+                method: "a message",
+            }),
+        }
+    }
+
+    pub async fn send(&self, message: Value) -> Result<(), Error> {
+        self.place(self.limits.request).await?.send(message);
+        Ok(())
+    }
+
+    pub async fn request(&self, method: &'static str, params: Value) -> Result<Value, Error> {
+        self.call(method, params, None, self.limits.request).await
+    }
+
+    /// Sends a request and waits for its reply.
+    ///
+    /// `on_reply` runs in the reader when the agent agrees, before the next line is read and while
+    /// the request still counts as open: once this future is dropped it can no longer run, and
+    /// what it did is done.
+    pub async fn call(
+        &self,
+        method: &'static str,
+        params: Value,
+        on_reply: Option<OnReply>,
+        limit: Duration,
+    ) -> Result<Value, Error> {
+        let id = self.next_id();
+        let (reply, replied) = oneshot::channel();
+        {
+            let mut calls = self.calls();
+            if let Some(exit) = &calls.exit {
+                return Err(Error::Closed(exit.clone()));
+            }
+            calls.pending.insert(id, Pending { reply, on_reply });
+        }
+        let _waiting = Waiting(self, id);
+        let mut message = json!({ "id": id, "method": method });
+        if !params.is_null() {
+            message["params"] = params;
+        }
+        let answered = async {
+            let sent = self.outgoing.send(self.line(message)).await;
+            // A writer that is gone means the process is going: the exit drops `reply`.
+            drop(sent);
+            replied.await
+        };
+        match timeout(limit, answered).await {
+            Ok(Ok(Ok(result))) => Ok(result),
+            Ok(Ok(Err(error))) => Err(Error::Refused { method, error }),
+            Ok(Err(_)) => Err(self.closed()),
+            Err(_) => Err(Error::TimedOut { method }),
+        }
+    }
+
+    /// Hands a reply to whoever waits for it.
+    pub fn replied(&self, id: &RequestId, result: Result<Value, RpcError>) {
+        let RequestId::Number(id) = id else { return };
+        let mut calls = self.calls();
+        // Unknown: its caller gave up.
+        let Some(pending) = calls.pending.remove(id) else {
+            return;
+        };
+        if let (Some(on_reply), Ok(result)) = (pending.on_reply, &result) {
+            on_reply(result);
+        }
+        drop(calls);
+        let _ = pending.reply.send(result);
+    }
+
+    /// Answers with an error: the agent goes on without what it asked for. Never waits.
+    pub fn refuse(&self, id: RequestId, code: i64, why: &str) {
+        self.refuse_with(json!({ "id": id, "error": { "code": code, "message": why } }));
+    }
+
+    /// Sends an answer that says no, as the agent's protocol has it. Never waits.
+    pub fn refuse_with(&self, answer: Value) {
+        // Fails only when the process is ending.
+        let _ = self.refusals.send(self.line(answer));
+    }
+
+    pub fn refuse_unserved(&self, id: RequestId, method: &str) {
+        eprintln!(
+            "clerse-daemon: warn: {}: refused its request {method}",
+            self.agent
+        );
+        self.refuse(id, NOT_SERVED, "not supported by this client");
+    }
+
+    pub fn refuse_unread(&self, id: RequestId) {
+        eprintln!(
+            "clerse-daemon: warn: {}: refused a request that cannot be read",
+            self.agent
+        );
+        self.refuse(id, REFUSED, "too long or too deep to read");
+    }
+
+    fn finish(&self, exit: Exit) {
+        // Dropping the rest wakes the waiting: `exit` must be there first, so under one lock.
+        *self.calls() = Calls {
+            exit: Some(exit),
+            ..Calls::default()
+        };
+    }
+}
+
+/// The process of a connection.
+pub struct Running {
+    /// Dropped: the supervisor ends the process.
+    stop: oneshot::Sender<()>,
+    supervisor: JoinHandle<()>,
+}
+
+impl Running {
+    /// Closes its stdin, then kills what is left after [`Limits::stop`].
+    pub async fn close(self) {
+        drop(self.stop);
+        let _ = self.supervisor.await;
+    }
+
+    /// For a connection whose agent is played by a test.
+    #[cfg(test)]
+    pub fn nothing() -> Self {
+        Self {
+            stop: oneshot::channel().0,
+            supervisor: tokio::spawn(async {}),
+        }
+    }
+}
+
+/// Starts `command` (see `command::serve`) and its three tasks.
+pub fn start<P: Peer>(
+    mut command: Command,
+    agent: &'static str,
+    versioned: bool,
+    limits: Limits,
+    peer: impl FnOnce(Link) -> P,
+) -> Result<(Arc<P>, Running), Error> {
+    let mut child = (command.spawn()).map_err(|e| {
+        let bin = command.as_std().get_program().to_string_lossy();
+        Error::Spawn(format!("{bin}: {e}"))
+    })?;
+    let group = KillGroup(child.id());
+    let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    let (Some(stdin), Some(stdout), Some(stderr)) = (stdin, stdout, stderr) else {
+        return Err(Error::Spawn("no pipes".into()));
+    };
+    let (link, written) = Link::new(agent, versioned, limits, OUTGOING_QUEUE);
+    let peer = Arc::new(peer(link));
+    let (stop, stopped) = oneshot::channel();
+    let supervisor = tokio::spawn(supervise(
+        Process {
+            child,
+            group,
+            writer: tokio::spawn(write_lines(stdin, written)),
+            reader: tokio::spawn(read_lines(stdout, peer.clone())),
+            stderr: tokio::spawn(read_tail(stderr)),
+        },
+        peer.clone(),
+        stopped,
+    ));
+    Ok((peer, Running { stop, supervisor }))
+}
+
+struct Process {
+    child: Child,
+    group: KillGroup,
+    writer: JoinHandle<()>,
+    reader: JoinHandle<()>,
+    stderr: JoinHandle<String>,
+}
+
+/// Waits for the process to end, or makes it; then tells the driver.
+async fn supervise<P: Peer>(process: Process, peer: Arc<P>, mut stop: oneshot::Receiver<()>) {
+    let Process {
+        mut child,
+        mut group,
+        writer,
+        mut reader,
+        stderr,
+    } = process;
+    let link = peer.link();
+    let limit = link.limits.stop;
+    let mut asked = false;
+    let mut read_all = false;
+    tokio::select! {
+        _ = child.wait() => {}
+        // Its output closed: it is ending, or useless.
+        _ = &mut reader => read_all = true,
+        _ = link.kill.notified() => {
+            asked = true;
+            group.kill();
+        }
+        _ = &mut stop => asked = true,
+    }
+    // Closes its stdin, which is how it is asked to end.
+    writer.abort();
+    tokio::select! {
+        _ = timeout(limit, child.wait()) => {}
+        _ = link.kill.notified() => {}
+    }
+    // Its helpers too, and itself if it is still there. After this the id may be reused.
+    group.kill();
+    group.0 = None;
+    let status = match child.wait().await {
+        Ok(status) => status.to_string(),
+        Err(e) => e.to_string(),
+    };
+    // What it wrote before it ended still counts. A process that left the group could hold the
+    // pipes open, hence the limits.
+    if !read_all && timeout(limit, &mut reader).await.is_err() {
+        reader.abort();
+    }
+    let abort = stderr.abort_handle();
+    let stderr_tail = match timeout(limit, stderr).await {
+        Ok(tail) => tail.unwrap_or_default(),
+        Err(_) => {
+            abort.abort();
+            String::new()
+        }
+    };
+    let exit = Exit {
+        status,
+        stderr_tail,
+        asked,
+    };
+    link.finish(exit.clone());
+    peer.ended(&exit);
+}
+
+async fn write_lines(mut stdin: ChildStdin, mut written: Written) {
+    loop {
+        let line = tokio::select! {
+            line = written.lines.recv() => line,
+            line = written.refusals.recv() => line,
+        };
+        let Some(line) = line else { return };
+        if stdin.write_all(line.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
+            return; // it is ending; the supervisor sees that
+        }
+    }
+}
+
+async fn read_lines<P: Peer>(stdout: ChildStdout, peer: Arc<P>) {
+    let mut stdout = BufReader::with_capacity(64 * 1024, stdout);
+    let mut line = Vec::new();
+    loop {
+        match read_line(&mut stdout, &mut line, MAX_LINE_BYTES).await {
+            Ok(Read::Whole) => peer.receive(&line).await,
+            Ok(Read::TooLong { end }) => match unread(&line, &end) {
+                Line::UnreadRequest(id) => peer.link().refuse_unread(id),
+                _ => eprintln!(
+                    "clerse-daemon: warn: {}: skipped a huge line",
+                    peer.link().agent
+                ),
+            },
+            Ok(Read::End) | Err(_) => return,
+        }
+        // One long line must not keep its memory for good.
+        if line.capacity() > 1024 * 1024 {
+            line = Vec::new();
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Read {
+    Whole,
+    /// With its last [`LINE_END_BYTES`].
+    TooLong {
+        end: Vec<u8>,
+    },
+    End,
+}
+
+/// Reads one line into `line`, without its end. Of a line over `max` bytes only the start is kept.
+async fn read_line(
+    from: &mut (impl AsyncBufRead + Unpin),
+    line: &mut Vec<u8>,
+    max: usize,
+) -> std::io::Result<Read> {
+    line.clear();
+    let mut tail: Option<Vec<u8>> = None;
+    loop {
+        let bytes = from.fill_buf().await?;
+        let end = bytes.iter().position(|b| *b == b'\n');
+        let part = &bytes[..end.unwrap_or(bytes.len())];
+        let (used, last) = (part.len() + usize::from(end.is_some()), bytes.is_empty());
+        if tail.is_none() && line.len() + part.len() > max {
+            tail = Some(line[line.len().saturating_sub(LINE_END_BYTES)..].to_vec());
+        }
+        match &mut tail {
+            None => line.extend_from_slice(part),
+            Some(tail) => {
+                tail.extend_from_slice(part);
+                let excess = tail.len().saturating_sub(LINE_END_BYTES);
+                tail.drain(..excess);
+            }
+        }
+        from.consume(used);
+        if last && line.is_empty() && tail.is_none() {
+            return Ok(Read::End);
+        }
+        if last || end.is_some() {
+            return Ok(tail.map_or(Read::Whole, |end| Read::TooLong { end }));
+        }
+    }
+}
+
+async fn read_tail(mut stderr: ChildStderr) -> String {
+    let mut tail = Vec::new();
+    let mut part = [0; 4096];
+    while let Ok(n @ 1..) = stderr.read(&mut part).await {
+        tail.extend_from_slice(&part[..n]);
+        let excess = tail.len().saturating_sub(STDERR_TAIL_BYTES);
+        tail.drain(..excess);
+    }
+    String::from_utf8_lossy(&tail).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn lines_are_split_and_a_huge_one_is_skipped() {
+        let mut from = BufReader::with_capacity(3, &b"abcd\n\n0123456789\nef"[..]);
+        let mut line = Vec::new();
+        let mut seen = Vec::new();
+        loop {
+            let read = read_line(&mut from, &mut line, 5).await.unwrap();
+            let text = String::from_utf8(line.clone()).unwrap();
+            match read {
+                Read::Whole => seen.push(text),
+                Read::TooLong { .. } => seen.push("skipped".into()),
+                Read::End => break,
+            }
+        }
+        assert_eq!(seen, ["abcd", "", "skipped", "ef"]);
+    }
+
+    #[tokio::test]
+    async fn the_ends_of_a_huge_line_are_kept_to_find_its_id() {
+        let long = "0123456789".repeat(60);
+        let before = format!(r#"{{"method":"m","id":3,"params":{{"command":"{long}"}}}}"#);
+        let after = format!(r#"{{"method":"m","params":{{"command":"{long}"}},"id":3}}"#);
+        for text in [before, after] {
+            let mut from = BufReader::with_capacity(8, text.as_bytes());
+            let mut line = Vec::new();
+            let read = read_line(&mut from, &mut line, 40).await.unwrap();
+            let Read::TooLong { end } = read else {
+                panic!("{read:?}");
+            };
+            assert_eq!(end.len(), LINE_END_BYTES);
+            let id = RequestId::Number(3);
+            assert_eq!(unread(&line, &end), Line::UnreadRequest(id), "{text}");
+        }
+    }
+}
