@@ -113,6 +113,12 @@ by `dev/scripts/tools/perf-gate.sh`):
   the app's own). `Instant::now()` in the app; in a `#[gpui::test]` the test dispatcher's time (`src/test.rs`
   sets it), so motion and timers move together, by `advance_clock` only.
 
+Memory (`dev/scripts/tools/perf.sh`, `ui_rss_kb`):
+
+- `src/quiet.rs` (new), `App::on_quiet`, `src/arena.rs` (`Arena::free`): a window that has stopped drawing frees the
+  room its frames were made in (layout tree, the list of elements, the lists of the frame before), and tells the app.
+- `src/platform/linux/text_system.rs`: fonts that are part of the program are read where they are, not copied.
+
 These have no upstream counterpart to wait for (Zed's gpui, looked at 2026-12-21, still keys a
 cached view on its position). gpui is not a member of the workspace, so its own tests do not run
 with ours: copy this directory to `<somewhere>/vendor/gpui`, link `<somewhere>/clerse-ui` to

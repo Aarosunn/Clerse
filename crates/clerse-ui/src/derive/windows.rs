@@ -459,6 +459,8 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         )));
     }
 
+    items.shrink_to_fit(); // kept until the next derive
+
     if let Some(h) = head.filter(|_| is_branch) {
         d.title_key.insert(id, TitleKey::Branch(h));
     }
