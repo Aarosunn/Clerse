@@ -30,3 +30,4 @@ date,test,model,total_cost_usd
 2026-12-22,v0.2.0 PROBE P6 probe 8 (1 processes),haiku,0.003835
 2026-12-22T11:35:36,D6_spawn_agent,haiku,0.012148
 2026-12-22T11:40:07,v0.2.0 P11c folder answer,haiku,0.015810
+2026-12-22,v0.2.0 PROBE P6 probe 10 (1 processes),haiku,0.014264
