@@ -36,8 +36,8 @@ impl Session {
 
     /// Answers an ask of this chat, as [`Connection::answer`] does; `connection` is the one the
     /// chat was opened on. The only caller of that, because only the translator knows whether the
-    /// user could see all that `Allow` allows: an edit's diff is not in its ask. It looks now, and
-    /// the returned future sends.
+    /// user could see all that `Allow` allows: an edit's diff is not in its ask. It looks now; the
+    /// returned future sends, after the connection has looked whether that is still the diff.
     pub fn answer(
         &self,
         connection: &Arc<Connection>,

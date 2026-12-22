@@ -10,7 +10,7 @@ use crate::drivers::{AnySession, Gone, Origin, Prompt, Setup, Stop};
 use crate::execution::pool::{self, Parked};
 use crate::execution::reply;
 use crate::features::agents::TurnAgents;
-use crate::features::plan::PlanNote;
+use crate::features::plan::{self, PlanNote};
 use crate::features::{commands, context, usage};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
@@ -336,6 +336,9 @@ impl Turn {
             DriverEvent::Commands(line) => {
                 commands::record(&self.app, self.project_id, self.chat_root, &line);
             }
+            DriverEvent::Plan(steps) => {
+                plan::replace(&self.app, self.project_id, self.node.id, steps);
+            }
             DriverEvent::Limits(windows) => {
                 usage::record(&self.app, self.setup.cli.account, windows);
             }
@@ -388,7 +391,7 @@ impl Turn {
             .find(|t| t.id == call && t.name.starts_with("Task"))
             .cloned();
         if let Some(t) = task_tool {
-            crate::features::plan::on_result(&self.app, self.project_id, self.node.id, &t);
+            plan::on_result(&self.app, self.project_id, self.node.id, &t);
         }
     }
 

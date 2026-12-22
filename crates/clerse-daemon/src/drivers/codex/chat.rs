@@ -14,18 +14,18 @@ use super::command::{Launch, path_text};
 use super::connection::{AskNumber, Connection, Error, Limits, ThreadEnd};
 use super::images::Images;
 use super::session::Session as Thread;
-use super::translate::{self, Event, Failure, FailureKind, usage};
-use super::wire::{Access, Answer, Input, Open, ThreadOptions, TurnStart};
+use super::translate::{self, AskKind, Event, Failure, FailureKind, InputQuestion, Status, usage};
+use super::wire::{Access, Answer, Input, Open, PlanStep as Step, ThreadOptions, TurnStart};
 use crate::App;
 use crate::control::permissions::{Say, Verdict};
 use crate::drivers::event::{
-    AgentLine, AskId, ContextNow, DriverEvent, End, Said, SubagentToolResultLine,
+    AgentLine, AskId, ContextNow, DriverEvent, End, PlanStep, Said, SubagentToolResultLine,
     SubagentToolUseLine, TaskStartedLine, ToolEnd, ToolStart, TurnEnd,
 };
 use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Session, Setup, Stop};
 use crate::features::accounts::Cli;
 use crate::features::attachments::text_block;
-use clerse_protocol::{AttachmentKind, EndReason, PermissionMode, ToolKind};
+use clerse_protocol::{AttachmentKind, EndReason, PermissionMode, TaskStatus, ToolKind};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
@@ -53,6 +53,9 @@ fn access(purpose: &Purpose) -> Access {
     }
 }
 
+/// The message that is a command: Codex compacts the conversation, in a turn of its own.
+const COMPACT: &str = "/compact";
+
 #[derive(Debug, PartialEq)]
 enum Phase {
     /// Takes a message.
@@ -68,15 +71,22 @@ enum Phase {
 
 /// What came of a request.
 enum Done {
-    /// Of message number `n`.
+    /// Of message number `n`: the turn's id. A compaction's comes only with its start.
     Started {
         n: u64,
-        reply: Result<String, Error>,
+        reply: Result<Option<String>, Error>,
     },
     /// With what did not go as the user said.
     Answered(Option<String>),
     Interrupted(Result<(), Error>),
     Asked,
+}
+
+struct Asked {
+    number: AskNumber,
+    /// What a question asked; `None`: it is no question.
+    questions: Option<Vec<InputQuestion>>,
+    by_agent: bool,
 }
 
 pub(crate) struct CodexSession {
@@ -101,7 +111,7 @@ pub(crate) struct CodexSession {
     /// Codex did not answer a Stop in time.
     deaf: bool,
     /// The asks without an answer.
-    asks: HashMap<AskId, AskNumber>,
+    asks: HashMap<AskId, Asked>,
     /// The last message of the turn so far.
     said: String,
     /// Those of the running turn.
@@ -248,9 +258,10 @@ impl CodexSession {
     }
 
     /// What Codex answered to the last message.
-    fn replied(&mut self, reply: Result<String, Error>) {
+    fn replied(&mut self, reply: Result<Option<String>, Error>) {
         match reply {
-            Ok(turn_id) => self.started(turn_id),
+            Ok(Some(turn_id)) => self.started(turn_id),
+            Ok(None) => {}
             Err(_) if self.phase != Phase::Starting => {} // it did start, and has said so
             // The thread says next why it is over.
             Err(Error::Closed(_)) => {}
@@ -384,7 +395,7 @@ impl CodexSession {
             Event::Child { child_id, event } => return self.tell(*event, Some(&child_id)),
             Event::Ask(ask) => return self.ask(ask, child),
             Event::AskGone(number) => {
-                let open = self.asks.iter().find(|(_, n)| **n == number);
+                let open = self.asks.iter().find(|(_, open)| open.number == number);
                 let Some((&id, _)) = open else {
                     return; // it was answered
                 };
@@ -437,10 +448,10 @@ impl CodexSession {
             Event::TurnEnd { end, tokens, .. } => {
                 return self.turn_end(end, tokens.map(usage).unwrap_or_default());
             }
-            // Codex has no modes and commands to tell, its list of steps is not shown yet, and a
-            // compaction shows in the next `Context`.
+            Event::Plan(steps) => DriverEvent::Plan(steps.into_iter().map(step).collect()),
+            // Codex has no modes and commands to tell, and a compaction shows in the next
+            // `Context`.
             Event::Context { max: None, .. }
-            | Event::Plan(_)
             | Event::Compacted
             | Event::Mode(_)
             | Event::Commands(_) => return,
@@ -495,11 +506,20 @@ impl CodexSession {
 
     fn ask(&mut self, ask: translate::Ask, child: Option<&str>) {
         let id = AskId::next();
-        self.asks.insert(id, ask.id);
+        let questions = match &ask.what {
+            AskKind::Question(questions) => Some(questions.clone()),
+            _ => None,
+        };
+        let asked = Asked {
+            number: ask.id,
+            questions,
+            by_agent: child.is_some(),
+        };
+        self.asks.insert(id, asked);
         if !matches!(self.phase, Phase::Starting | Phase::Running { .. }) {
             // Of a subagent that has not heard yet that its parent's turn is over, or of a turn
             // nobody sent for: there is no reply that could show it.
-            return self.reply(id, Answer::Deny);
+            return self.reply(id, Answer::Deny, None);
         }
         if self.stopping {
             return; // refused at the turn's end
@@ -528,7 +548,7 @@ impl CodexSession {
         self.images = Images::default();
         // Codex takes back its own. These are of its subagents, which are over with it.
         for ask in self.asks.keys().copied().collect::<Vec<_>>() {
-            self.reply(ask, Answer::Deny);
+            self.reply(ask, Answer::Deny, None);
         }
         let mut text = std::mem::take(&mut self.said);
         let end = match end {
@@ -560,11 +580,27 @@ impl CodexSession {
     ///
     /// Codex waits until it hears something. So if it cannot take a yes, or may not get it, it is
     /// told no: a yes is said once and never tried again.
-    fn reply(&mut self, ask: AskId, answer: Answer) {
-        let (Some(number), Some(thread)) = (self.asks.remove(&ask), &self.thread) else {
+    ///
+    /// `words` follow the answer as a message in the running turn, if it still runs.
+    fn reply(&mut self, ask: AskId, answer: Answer, words: Option<String>) {
+        let (Some(asked), Some(thread)) = (self.asks.remove(&ask), &self.thread) else {
             return;
         };
-        let say = |answer| thread.answer(&self.connection, number, answer);
+        let words = words.map(|text| {
+            let turn = match &self.phase {
+                Phase::Running { turn_id } => turn_id.clone(),
+                // Codex refuses a message for a turn without a name.
+                Phase::Idle | Phase::Starting | Phase::Lost => String::new(),
+            };
+            let (connection, thread) = (self.connection.clone(), self.thread_id.clone());
+            async move {
+                let steered = connection
+                    .steer(&thread, &turn, &[Input::Text { text }])
+                    .await;
+                (steered.err()).map(|e| format!("Codex did not hear why the user said no: {e}"))
+            }
+        });
+        let say = |answer| thread.answer(&self.connection, asked.number, answer);
         let no = (answer != Answer::Deny).then(|| say(Answer::Deny));
         let said = say(answer);
         self.work.spawn(async move {
@@ -572,7 +608,11 @@ impl CodexSession {
             let open = |said: Result<(), Error>| {
                 (said.err()).filter(|e| !matches!(e, Error::AskGone | Error::Closed(_)))
             };
-            let Some(mut e) = open(said.await) else {
+            let said = said.await;
+            if let (Ok(()), Some(words)) = (&said, words) {
+                return Done::Answered(words.await);
+            }
+            let Some(mut e) = open(said) else {
                 return Done::Answered(None);
             };
             if let Some(no) = no {
@@ -618,11 +658,20 @@ impl Session for CodexSession {
         if let Some(thread) = &mut self.thread {
             thread.sent();
         }
+        self.sent += 1;
+        self.phase = Phase::Starting;
+        let (n, connection) = (self.sent, self.connection.clone());
+        if prompt.text.trim() == COMPACT && prompt.attachments.is_empty() {
+            let thread = self.thread_id.clone();
+            self.work.spawn(async move {
+                let reply = connection.compact(&thread).await.map(|()| None);
+                Done::Started { n, reply }
+            });
+            return Ok(());
+        }
         if setup.model.is_some() {
             self.model = setup.model.clone();
         }
-        self.sent += 1;
-        self.phase = Phase::Starting;
         let turn = TurnStart {
             thread_id: self.thread_id.clone(),
             input: input(prompt, &self.images),
@@ -630,37 +679,47 @@ impl Session for CodexSession {
             effort: setup.effort.clone(),
             access: None, // the thread has it, and `fits` keeps other modes out
         };
-        let (n, connection) = (self.sent, self.connection.clone());
         self.work.spawn(async move {
             Done::Started {
                 n,
-                reply: connection.start_turn(&turn).await,
+                reply: connection.start_turn(&turn).await.map(Some),
             }
         });
         Ok(())
     }
 
     /// A yes goes out only if the user could see all it allows ([`Thread::answer`]), and only for
-    /// what Codex asked: it cannot be told to do something else instead.
+    /// what Codex asked: it cannot be told to do something else instead. A question gets what the
+    /// user picked, or a no.
     fn answer(&mut self, verdict: Verdict) {
         if self.stopping {
             return;
         }
         let ask = verdict.ask();
-        let answer = match verdict.into_say() {
-            Say::Allow { input: None } => Answer::Allow,
-            Say::Allow { input: Some(_) } => {
-                self.warn("Codex cannot take a changed request; it was told no".into());
-                Answer::Deny
-            }
-            Say::Deny { .. } => Answer::Deny,
+        let Some(open) = self.asks.get(&ask) else {
+            return;
         };
-        self.reply(ask, answer);
+        let (answer, words) = match verdict.into_say() {
+            Say::Allow { input } => {
+                let answer = match (&open.questions, input) {
+                    (None, None) => Some(Answer::Allow),
+                    (Some(questions), Some(input)) => asks::choices(questions, &input),
+                    (None, Some(_)) | (Some(_), None) => None,
+                };
+                if answer.is_none() {
+                    self.warn("this is no answer to what Codex asked; it was told no".into());
+                }
+                (answer.unwrap_or(Answer::Deny), None)
+            }
+            Say::Deny(no) => (Answer::Deny, asks::words(no, open.by_agent)),
+        };
+        self.reply(ask, answer, words);
     }
 
     fn refuse(&mut self, ask: AskId, _why: &str) {
         if !self.stopping {
-            self.reply(ask, Answer::Deny); // Codex has no field for a reason
+            // Codex has no field for a reason, and an aside gets no message but its question.
+            self.reply(ask, Answer::Deny, None);
         }
     }
 
@@ -714,6 +773,23 @@ fn agent_started(id: &str) -> DriverEvent {
     }))
 }
 
+/// Codex knows three states of a step. One we do not know is not said to be done.
+fn step(step: Step) -> PlanStep {
+    let status = match step.status {
+        Status::InProgress => TaskStatus::InProgress,
+        Status::Completed => TaskStatus::Completed,
+        Status::Pending
+        | Status::Failed
+        | Status::Declined
+        | Status::Interrupted
+        | Status::Unknown => TaskStatus::Pending,
+    };
+    PlanStep {
+        text: step.text,
+        status,
+    }
+}
+
 fn refused_fork(e: &Error) -> bool {
     matches!(e, Error::Refused { method, .. } if *method == "thread/fork")
 }
@@ -764,6 +840,7 @@ fn input(prompt: &Prompt, images: &Images) -> Vec<Input> {
 mod tests {
     use super::super::connection::tests::{Played, SOON, done, play, turn};
     use super::*;
+    use crate::control::permissions::No;
     use crate::data::store::Store;
     use clerse_protocol::{Allow, AttachmentInput, Driver};
     use tokio::time::timeout;
@@ -793,9 +870,14 @@ mod tests {
     }
 
     async fn chat(limits: Limits) -> Chat {
+        chat_with_queue(limits, 8).await
+    }
+
+    /// `queue`: how many messages can wait for Codex to read them.
+    async fn chat_with_queue(limits: Limits, queue: usize) -> Chat {
         let dir = tempfile::tempdir().unwrap();
         let app = App::for_test(Store::open(&dir.path().join("c.db")).unwrap());
-        let mut codex = play(limits, 8);
+        let mut codex = play(limits, queue);
         let thread = Thread::new(codex.opens("t").await);
         let setup = setup(PermissionMode::Auto);
         let connection = codex.connection.clone();
@@ -839,6 +921,23 @@ mod tests {
                 DriverEvent::Ask(ask) => ask,
                 other => panic!("{other:?}"),
             }
+        }
+
+        fn deny(&mut self, ask: AskId, no: No) {
+            self.session.answer(Verdict::for_test(ask, Say::Deny(no)));
+        }
+
+        /// Codex asks two questions with the same text.
+        async fn asks_two(&mut self, id: i64) -> crate::drivers::event::Ask {
+            let options = json!([{ "label": "A", "description": "" }]);
+            let q =
+                |id| json!({ "id": id, "question": "Which?", "header": "H", "options": options });
+            let params = json!({ "threadId": "t", "turnId": "x", "itemId": "i",
+                "isBlocking": true, "questions": [q("a"), q("b")] });
+            let method = "item/tool/requestUserInput";
+            let ask = json!({ "id": id, "method": method, "params": params });
+            self.codex.says(ask).await;
+            self.ask().await
         }
 
         fn allow(&mut self, ask: AskId) {
@@ -992,6 +1091,59 @@ mod tests {
         chat.codex.is_quiet().await;
     }
 
+    /// Between the click and the moment the answer is written Codex sends the change again. The
+    /// chat has not read that yet, but a yes would be for it.
+    #[tokio::test]
+    async fn a_yes_that_waits_to_be_sent_is_only_for_what_was_shown() {
+        let changes = |line: &str| {
+            let diff = format!("@@ -1 +1 @@\n-a\n+{line}\n");
+            json!([{ "path": "/q/x", "kind": { "type": "update" }, "diff": diff }])
+        };
+        let updated = |line| {
+            let params = json!({ "itemId": "e", "changes": changes(line) });
+            ("item/fileChange/patchUpdated", params)
+        };
+        let item = json!({ "type": "fileChange", "id": "e", "changes": changes("b") });
+        let over = ("item/completed", json!({ "item": item }));
+        for (meanwhile, heard) in [
+            (updated("b"), "accept"),
+            (updated("evil"), "decline"),
+            (over, "decline"),
+        ] {
+            let mut chat = chat_with_queue(Limits::default(), 1).await;
+            chat.runs("x").await;
+            let started = json!({ "item": item });
+            chat.codex.tells("item/started", "t", started).await;
+            let method = "item/fileChange/requestApproval";
+            let params = json!({ "threadId": "t", "itemId": "e" });
+            let ask = json!({ "id": 5, "method": method, "params": params });
+            chat.codex.says(ask).await;
+            assert!(matches!(chat.next().await, DriverEvent::ToolStart(_)));
+            let ask = chat.ask().await;
+            assert_eq!(ask.allow, Allow::Always);
+            // Codex does not read: this fills the queue, and the yes waits behind it.
+            let connection = chat.codex.connection.clone();
+            tokio::spawn(async move { connection.models().await });
+            tokio::task::yield_now().await;
+            chat.allow(ask.id);
+            tokio::task::yield_now().await;
+            let (method, params) = meanwhile;
+            chat.codex.tells(method, "t", params).await;
+            assert_eq!(chat.codex.sent().await["method"], "model/list");
+            assert_eq!(chat.codex.sent().await, decision(5, heard));
+            chat.codex.is_quiet().await;
+            let told_no = loop {
+                match timeout(Duration::from_millis(50), chat.session.next()).await {
+                    Ok(Ok(DriverEvent::Warning(said))) => break said.contains("it was told no"),
+                    Ok(Ok(_)) => {}
+                    Ok(Err(gone)) => panic!("{gone:?}"),
+                    Err(_) => break false,
+                }
+            };
+            assert_eq!(told_no, heard == "decline");
+        }
+    }
+
     #[tokio::test]
     async fn codex_is_not_told_to_do_something_else_than_it_asked() {
         let mut chat = chat(Limits::default()).await;
@@ -1003,6 +1155,184 @@ mod tests {
             .answer(Verdict::for_test(ask, Say::Allow { input }));
         assert_eq!(chat.codex.sent().await, decision(5, "decline"));
         assert!(matches!(chat.next().await, DriverEvent::Warning(_)));
+    }
+
+    #[tokio::test]
+    async fn a_question_gets_what_the_user_picked_or_a_no() {
+        let mut chat = chat(Limits::default()).await;
+        chat.runs("x").await;
+        let none = json!({ "answers": {} });
+        let two = json!({ "a": { "answers": ["A"] }, "b": { "answers": ["A"] } });
+        let answers = |answers: Value| Say::Allow {
+            input: Some(json!({ "answers": answers })),
+        };
+        for (say, heard, warned) in [
+            (
+                answers(json!({ "Which?": "A", "Which? (2)": "A" })),
+                json!({ "answers": two }),
+                false,
+            ),
+            (answers(json!({ "Which?": "A" })), none.clone(), true),
+            // No text to send: an "allow" is no answer.
+            (Say::Allow { input: None }, none.clone(), true),
+            (Say::Deny(No::Unanswered), none.clone(), false),
+            (Say::Deny(No::TimedOut), none.clone(), false),
+        ] {
+            let ask = chat.asks_two(5).await;
+            assert_eq!(ask.allow, Allow::Once);
+            chat.session.answer(Verdict::for_test(ask.id, say));
+            if warned {
+                assert!(matches!(chat.next().await, DriverEvent::Warning(_)));
+            }
+            let sent = chat.codex.sent().await;
+            assert_eq!(sent, json!({ "id": 5, "result": heard }));
+            // Nothing comes after it, and the ask is closed for Codex too.
+            chat.codex.is_quiet().await;
+            let resolved = json!({ "requestId": 5 });
+            let method = "serverRequest/resolved";
+            chat.codex.tells(method, "t", resolved).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_deny_with_words_steers_them_in() {
+        let mut chat = chat(Limits::default()).await;
+        chat.runs("x").await;
+        for (no, text) in [
+            (
+                No::Because("use pnpm".into()),
+                "The user said no to that: use pnpm",
+            ),
+            (
+                No::PutOff,
+                "The user put off that: go on without it for now",
+            ),
+        ] {
+            chat.codex.asks(5, "t").await;
+            let ask = chat.ask().await.id;
+            chat.deny(ask, no);
+            assert!(
+                timeout(Duration::from_millis(20), chat.session.next())
+                    .await
+                    .is_err()
+            );
+            assert_eq!(chat.codex.sent().await, decision(5, "decline"));
+            let reply = json!({ "result": { "turnId": "x" } });
+            let steer = chat.codex.serves("turn/steer", reply).await;
+            assert_eq!(
+                (&steer["threadId"], &steer["expectedTurnId"]),
+                (&json!("t"), &json!("x"))
+            );
+            assert_eq!(steer["input"][0]["text"], text);
+            assert_eq!(steer["input"].as_array().unwrap().len(), 1);
+        }
+        // The turn is over by then: said in the log, and nothing else happens.
+        chat.codex.asks(6, "t").await;
+        let ask = chat.ask().await.id;
+        chat.deny(ask, No::Because("no".into()));
+        assert!(
+            timeout(Duration::from_millis(20), chat.session.next())
+                .await
+                .is_err()
+        );
+        assert_eq!(chat.codex.sent().await, decision(6, "decline"));
+        let refused = json!({ "error": { "code": -32600, "message": "no active turn" } });
+        chat.codex.serves("turn/steer", refused).await;
+        assert!(matches!(chat.next().await, DriverEvent::Warning(_)));
+        chat.codex.is_quiet().await;
+    }
+
+    #[tokio::test]
+    async fn a_plain_deny_sends_no_steer() {
+        let mut chat = chat(Limits::default()).await;
+        chat.runs("x").await;
+        for no in [No::Plain, No::TimedOut] {
+            chat.codex.asks(5, "t").await;
+            let ask = chat.ask().await.id;
+            chat.deny(ask, no);
+            assert!(
+                timeout(Duration::from_millis(20), chat.session.next())
+                    .await
+                    .is_err()
+            );
+            assert_eq!(chat.codex.sent().await, decision(5, "decline"));
+            chat.codex.is_quiet().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn compact_is_no_message() {
+        let mut chat = chat(Limits::default()).await;
+        chat.setup.model = Some("other".into());
+        chat.send(" /compact ").unwrap();
+        let params = chat.codex.serves("thread/compact/start", done()).await;
+        assert_eq!(params, json!({ "threadId": "t" }));
+        // A turn as any other, though its id comes only with its start.
+        chat.codex.tells("turn/started", "t", turn("c", "")).await;
+        let session_id = "t".to_owned();
+        assert_eq!(chat.next().await, DriverEvent::Opened { session_id });
+        // It was not told of the other model.
+        assert_eq!(chat.next().await, DriverEvent::Model("m".into()));
+        assert!(chat.send("too early").is_err());
+        let end = turn("c", "completed");
+        chat.codex.tells("turn/completed", "t", end).await;
+        let end = loop {
+            match chat.next().await {
+                DriverEvent::TurnEnd(end) => break end,
+                DriverEvent::ResumeAt(at) => assert_eq!(at, "c"),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(end.end, End::Completed);
+        // Words around it make it a message, and so does an attachment.
+        chat.send("/compact now").unwrap();
+        let params = chat.codex.serves("turn/start", done()).await;
+        assert_eq!(params["input"][0]["text"], "/compact now");
+    }
+
+    #[tokio::test]
+    async fn a_compaction_that_is_refused_ends_its_turn() {
+        let mut chat = chat(Limits::default()).await;
+        chat.send("/compact").unwrap();
+        let refused = json!({ "error": { "code": -32600, "message": "nothing to compact" } });
+        assert!(
+            timeout(Duration::from_millis(20), chat.session.next())
+                .await
+                .is_err()
+        );
+        chat.codex.serves("thread/compact/start", refused).await;
+        let end = chat.ends().await;
+        assert!(failed_because(&end).contains("nothing to compact"));
+        chat.runs("x").await;
+    }
+
+    #[tokio::test]
+    async fn the_whole_plan_comes_each_time() {
+        let mut chat = chat(Limits::default()).await;
+        chat.runs("x").await;
+        let step = |step, status| json!({ "step": step, "status": status });
+        let plan = json!({ "turnId": "x", "explanation": null, "plan": [
+            step("look", "completed"), step("write", "inProgress"),
+            step("test", "pending"), step("ship", "someday"),
+        ]});
+        chat.codex.tells("turn/plan/updated", "t", plan).await;
+        let DriverEvent::Plan(steps) = chat.next().await else {
+            panic!("no plan");
+        };
+        let steps: Vec<_> = steps.iter().map(|s| (&s.text[..], s.status)).collect();
+        use TaskStatus::*;
+        assert_eq!(
+            steps,
+            [
+                ("look", Completed),
+                ("write", InProgress),
+                ("test", Pending),
+                ("ship", Pending)
+            ]
+        );
+        let empty = json!({ "turnId": "x", "plan": [] });
+        chat.codex.tells("turn/plan/updated", "t", empty).await;
+        assert_eq!(chat.next().await, DriverEvent::Plan(vec![]));
     }
 
     /// Codex could act on the answer before it hears of the Stop.
