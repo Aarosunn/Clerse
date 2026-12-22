@@ -1,6 +1,6 @@
 # v0.2.0 run: port the frozen artifact, make it fast, add drivers
 
-Status: **waiting for the owner's approval.** General rules: `autonomous-runs.md`. Where the two differ, this file wins.
+Status: **approved by the owner, 2026-12-21; running.** State: `docs/status/overnight-run-state.md`. General rules: `autonomous-runs.md`. Where the two differ, this file wins.
 Runs from approval to **2026-12-24 08:00**, then stops. Nothing runs 24-28 December.
 
 ## Goal

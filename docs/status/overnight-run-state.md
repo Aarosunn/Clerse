@@ -1,0 +1,60 @@
+# v0.2.0 run: state
+status: RUNNING
+until: 2026-12-24 08:00
+plan: docs/plans/v020-run.md (rules: docs/plans/autonomous-runs.md). Tag before the run: `pre-v020-run`.
+Orchestrator session: ebcf39de-dfff-4250-915f-595a58066d23. Lanes: `.runs/wt-L1`..`wt-L6`, target `.runs/target-L<n>`.
+Briefs: `.runs/briefs/V-<row>.md` (common part `.runs/briefs/V-COMMON.md`). Gate: `.runs/run3/gate L<n> "<msg>"`.
+
+## Now
+Phase 1, foundations.
+
+## Rows
+Status: todo, build (lane), review, merged (commit), blocked. A row is merged only with its proof (a named test or a shot).
+
+| Row | Status | Lane / runs on | Notes |
+|---|---|---|---|
+| F1 protocol and schema | build | L1, session xhigh | |
+| F2 driver trait | todo | needs F1 | |
+| F3 section layout, pure | build | L3, claude2 | |
+| F4 one window engine | build | L4, claude2 | |
+| F5 render base and counters | build | L5, session xhigh | |
+| F6 motion base | build | L6, claude2 | |
+| P1-P11 | todo | | split below |
+| D1-D6 | todo | | split below |
+| S, V, H, C, E | todo | | phases 3-6 |
+
+## Testable parts per row
+- **F1**: a) accounts table, `account.list`, `account_id` on turns, nodes, asides; b) tool `kind`, multi-file patch, `tool_output`;
+  c) `thinking_delta` and stored thinking; d) optional cost and context categories; e) usage per account with named windows;
+  f) two modes, old `ask`/`plan` read as Auto; g) driver on permission request and allow rule, stored deny reason;
+  h) child chats (`parent_node_id`, `tool_call_id`) and agents table; i) shells: record, list, event, stop, tell;
+  j) canvas layout: column under the chat, many Views windows, stacks, minimised, own widths; k) `version` call and stop request;
+  l) fresh schema, versioned from v0.2.0.
+- **F2**: a) trait, commands, events, capabilities; b) Claude behind it, fixtures unchanged; c) permission lines in the driver;
+  d) pool counts connections; e) scrub list per driver.
+- **F3**: a) column under the chat; b) own widths and fit; c) opening never widens a section with room; d) an edge or gutter moves
+  only its neighbours; e) landing box = drop, same function; f) many Views windows and stacks in the tree; g) minimise and back.
+- **F4**: a) one window model for chat, branch, agent, shell; b) one item list and one body; c) per-kind differences are data.
+- **F5**: a) pan and drag reuse a finished window's paint; b) counters for redraws, layouts, allocations; c) gate script + baseline.
+- **F6**: a) every duration and curve of the artifact as a named token; b) reduced motion in the one place; c) callers moved.
+- **P1**: branch, Views window, card, message, counter drags; Esc; lost focus; one undo step each.
+- **P2**: stack under chat; fit after a move, close, minimise; room rule; edge rule; widths after a restart.
+- **P3**: many windows; symbol; stack tabs; reorder; card across sections; two-way light; no auto-open; no fold.
+- **P4**: branch turns at the same time as the chat; explicit branch; retry and edit replace with undo; counter; inherits; pull out.
+- **P5**: chip; list; tabbed window; open all; minimise one; close with undo; red states.
+- **P6**: fan button; list; window; Tell Claude; survives the CLI's own end of turn.
+- **P7**: account column; efforts by model; Auto and Bypass; thumbnails; picker over everything.
+- **P8**: rename in header; own tab; full screen; edited files unfold; Waiting selection; glide back.
+- **P9**: /clear keeps places. **P10**: marks; usage per account; logo.
+- **P11**: find claude; backup; newer data; old daemon; idle budget; bugs 1-6; repo settings question.
+- **D1**: schema pinned; version check; fake server; text; tools; diffs; stop; resume; fork. **D2**: permissions; questions; plan;
+  limits; models; rules per driver. **D3**: fake ACP agent; text, tools, permissions; agy; no Bypass. **D4**: second account; its usage;
+  its transcript folder. **D5**: replay with tool lines; trim; divider. **D6**: ADR; tool; caps; rights; stop with parent.
+
+## Calls made
+- 2026-12-21: three old ledger rows had commas inside the test name, so the real tier refused the whole ledger. Commas became
+  semicolons; amounts unchanged. The $0.62 spent before the run still counts in the sum (the run has $49.38).
+- 2026-12-21: `docs/status/overnight-run-state.md` keeps its old name, because the watchdog reads that path.
+
+## Real spend
+See `docs/status/cost-ledger.csv`. Codex runs: 0. Antigravity prompts: 0 of 3.
