@@ -1,9 +1,9 @@
 <p align="center"><b>Clerse</b><br>An infinite canvas for working with coding agents</p>
 
-<p align="center"><img src="docs/media/app-canvas.png" width="900" alt="Clerse: a chat, two branches, a diff and a permission card on one canvas"></p>
-<p align="center"><sub>The Clerse app (Rust + GPUI) on its built-in sample workspace.</sub></p>
+<p align="center"><img src="docs/media/app-canvas.png" width="900" alt="Clerse on 2026-12-04: a chat, branches, a diff and a permission card on one canvas"></p>
+<p align="center"><sub>The Clerse app (Rust + GPUI) on its built-in sample workspace, on 2026-12-04; the windows and buttons look different now.</sub></p>
 
-Clerse is a local desktop app for coding agents: Claude Code, and Codex beside it. It replaces the single long terminal scroll with a canvas: chats, branches, side questions, plans and diffs sit next to each other as windows. Underneath, a small Rust daemon keeps every conversation in a branchable graph and drives the **official, unmodified `claude` and `codex` CLIs** under your own login.
+Clerse is a local desktop app for coding agents: Claude Code and Codex. It replaces the single long terminal scroll with a canvas: chats, branches, side questions, plans and diffs sit next to each other as windows. Underneath, a small Rust daemon keeps every conversation in a branchable graph and drives the **official, unmodified `claude` and `codex` CLIs** under your own login.
 
 *Aaron Sun · EECS 498/598 Open Source Innovation and Impact · v0.1.0*
 
@@ -13,23 +13,29 @@ A terminal chat with an agent is one long scroll, and a retry or a side question
 
 <p align="center"><img src="docs/media/problem.gif" width="800" alt="Hunting for four answers in a terminal scroll, then the same chat laid out as a map"></p>
 
-The clips below come from the design preview, the clickable HTML prototype in [`docs/artifact/`](docs/artifact/) that the app is built from (sped up 1.5 to 3.5×). The screenshot at the top is the real Rust app.
+The clips below come from an early design preview (2026-12-04), so details differ from the app; the text says what the app does. They are sped up 1.5 to 3.5×.
 
-**Tools, plans and diffs as windows.** Tool calls stream live in the chat. The plan and the file being edited open as Views beside the chat. Tool approvals show as a permission card.
+**Tools, plans and diffs as windows.** Tool calls stream live in the chat. Click one to open its diff, file or output as a card in a Views window beside the chat; nothing opens by itself. A tool that needs your approval shows a permission card in its chat.
 
-<p align="center"><img src="docs/media/turns.gif" width="800" alt="Four chat turns: a reply, tools running, the plan and diff opening as Views, a permission card"></p>
+<p align="center"><img src="docs/media/turns.gif" width="800" alt="Design preview: a reply, tools running, a plan and a diff beside the chat, a permission card"></p>
 
-**Side questions that don't derail the chat.** Ask "btw, what does clamp do?" while a turn is running. The answer appears in a side panel, and you can turn it into a real branch later.
+**Side questions that don't derail the chat.** Ask "btw, what does clamp do?" while a turn is running. The answer appears in a panel beside the chat and does not enter it. You can turn it into a real branch later.
 
-<p align="center"><img src="docs/media/btw.gif" width="800" alt="A side question asked and answered while the main chat keeps running"></p>
+<p align="center"><img src="docs/media/btw.gif" width="800" alt="Design preview: a side question asked and answered while the main chat keeps running"></p>
 
-**Branches side by side.** One prompt starts three attempts in parallel; the passing one is kept.
+**Branches side by side.** Branch from any message and go on in both chats; two replies can run at once (a setting, up to 12). Retry or edit a message and the new turn takes the old one's place; undo brings the old one back. The clip shows one prompt starting three attempts, which the app does not do: you start each branch yourself.
 
-<p align="center"><img src="docs/media/branches.gif" width="800" alt="Three branches start, ask for permission, run tests; the passing one is kept"></p>
+<p align="center"><img src="docs/media/branches.gif" width="800" alt="Design preview: three branches of one chat run side by side and one is kept"></p>
 
-**Other agents.** A chat can run on Codex instead of Claude. The clip shows the design preview, where a Codex branch also draws a picture.
+**Claude and Codex, several accounts.** Every message can go to another model, effort or account: pick it under the text box. When the account changes, the chat so far goes along as text, shortened if it is long. The app does not draw pictures as this clip does.
 
-<p align="center"><img src="docs/media/codex.gif" width="800" alt="A Codex branch generating an app icon shown in a View"></p>
+<p align="center"><img src="docs/media/codex.gif" width="800" alt="Design preview: a chat with a Codex branch beside it"></p>
+
+**Agents and background commands.** Chips in a chat's head list the agents it started and the commands it left running. Click one to read along. With our `spawn_agent` tool a chat can also start agents on any of your accounts, at most 3 at once in all.
+
+**Two modes per chat.** *Auto* is the default: the CLI itself approves what it finds safe (Codex: what stays inside its sandbox), and you get a card for the rest. *Bypass* asks nothing and has no sandbox; only you can switch a chat to it.
+
+**A question before a folder's own settings are used.** A project can bring its own Claude settings: hooks, MCP servers, allow rules. Clerse shows them and asks before the first message, and again when one of those files changes. If you say no, the chat runs without them.
 
 ## How it works
 
@@ -52,29 +58,53 @@ Safety rules:
 
 - Your own `claude` and `codex` logins are used. Clerse never reads, copies or logs auth tokens or credential files, and it strips API-key variables from the child process environment.
 - Each `claude` process is labelled `CLAUDE_CODE_ENTRYPOINT=clerse` (override: `CLERSE_CLAUDE_ENTRYPOINT`), never `cli`. Plain `claude -p` reports `sdk-cli`, which in our measurement used the 5-hour limit about 2.5x faster than the interactive CLI for the same work. Anthropic has published nothing on this, and it may change.
-- Every tool approval goes through the permission bridge, unless you pick the Auto or Bypass mode for a chat yourself. Clerse never passes `--dangerously-skip-permissions`.
-- Tests run against `clerse-fake-claude` and `clerse-fake-codex`, which replay recorded CLI output, so the test suite spends no quota.
+- What the CLI asks approval for goes through the permission bridge to you. In Auto the CLI decides what it has to ask; in Bypass, which only you can pick, it asks nothing. Clerse never passes `--dangerously-skip-permissions`.
+- Tests run against `clerse-fake-claude` and `clerse-fake-codex`, which replay recorded CLI output, so the normal test suite spends no quota.
+
+## Speed and memory
+
+<!-- v0.2.0: fill in every ____ below from the release measurement (dev/scripts/tools/perf.sh and measured memory), with machine and date. -->
+Measured on ____ on ____:
+
+| What | v0.2.0 |
+|---|---|
+| Start to first frame | ____ ms |
+| Time per frame while a reply streams (median / 95th percentile) | ____ / ____ ms |
+| Memory of the app / the daemon | ____ / ____ MB |
+
+A CLI process stays open after its reply, so that the next message starts sooner. Idle ones may use 4 GB together (the longest unused is closed first) and are closed after 1 hour. Both limits are daemon settings (`global/live_memory_mb`, `global/live_idle_secs`, see [`PROTOCOL.md`](docs/spec/PROTOCOL.md)); there is no control for them in the app yet.
 
 ## Status
 
-v0.1.0 is the first usable version: workspaces with their own canvas, multiple chats, branches, side questions (btw), plans and diffs as Views, the Hub (workspace and chat browser, inbox, search), undo, permission cards and per-chat permission modes.
+v0.2.0. New since v0.1.0: Codex, more than one Claude account, agents and background commands you can follow, several Views windows per chat, the folder question, usage per account, and only two modes (Auto and Bypass).
 
 Known limits:
-- Branches of one workspace share one working directory (no git worktrees yet).
-- Linux and macOS only.
-- Claude Code and Codex are the agents driven today.
+- All chats and branches of a workspace edit the same folder (no git worktrees), so two that edit the same file can collide. The edit row warns "also edited in …".
+- Linux and macOS only, x86_64 Linux for the package.
+- A project with only a `CLAUDE.md` gives Codex no instructions: Codex reads `AGENTS.md`, unless your own Codex settings name other files.
+- Codex reports tokens, not dollars, so the Cost page covers Claude only.
+- You can read along with an agent, not write to it; the Stop of its chat ends it.
+- Background commands end when the daemon stops.
+- Not everything works from the keyboard yet.
+- Antigravity (Gemini) is not connected yet.
 
 Ideas for later (quota scheduling, multiplayer, a recursive harness) are in [`docs/plans/ideas.md`](docs/plans/ideas.md). Nothing there is decided. The benchmarks behind the design (kept processes, forks and trimming against the prompt cache) are in the presentation deck in [`docs/artifact/`](docs/artifact/).
 
 ## Build and run
 
-Prerequisites: Rust stable. Linux needs Wayland or X11, Vulkan, and the xkbcommon and fontconfig development libraries (for GPUI). macOS needs the Xcode command line tools.
+Prerequisites: Rust stable, and the `claude` CLI installed and logged in. Codex is optional. Linux needs Wayland or X11, Vulkan, and the xkbcommon and fontconfig development libraries (for GPUI). macOS needs the Xcode command line tools.
 
 ```sh
 cargo build && .target/debug/clerse
 ```
 
-`clerse` opens the folder it is started in, `clerse <folder>` that one; from your home folder or the app menu it opens the list of your canvases (`clerse --help`). The UI starts `clerse-daemon` beside itself if none is running. With `claude` installed and logged in, that is all.
+`clerse` opens the folder it is started in, `clerse <folder>` that one; from your home folder or the app menu it opens the list of your canvases (`clerse --help`). The UI starts `clerse-daemon` beside itself if none is running.
+
+**First start after v0.1.0:** close every Clerse window and run `pkill -x clerse-daemon` once. v0.2.0 starts empty: it keeps its data in a new file, `canvas.db`, and neither reads nor deletes v0.1.0's `clerse.db`.
+
+**Codex:** if the daemon finds a `codex` when it starts, Codex appears in the model picker. Log in with `codex` itself. `CLERSE_CODEX_BIN=<path>` names another one.
+
+**A second Claude account:** log in once in a terminal, with a settings folder of its own: `CLAUDE_CONFIG_DIR=<folder> claude auth login`. Then add that folder in Settings > Usage > "Add a Claude account".
 
 With [`just`](https://github.com/casey/just) installed, the root `justfile` has short names for all of this: `just run`, `just check`, `just e2e`; `just` alone lists them.
 
@@ -82,23 +112,23 @@ Without spending any quota, using the replay CLI:
 
 ```sh
 cargo build
-CLERSE_CLAUDE_BIN=$PWD/.target/debug/clerse-fake-claude FAKE_CLAUDE_DELAY_MS=20 .target/debug/clerse
+CLERSE_CODEX_BIN=none CLERSE_CLAUDE_BIN=$PWD/.target/debug/clerse-fake-claude FAKE_CLAUDE_DELAY_MS=20 .target/debug/clerse
 ```
 
-The environment variable only reaches a daemon that the UI starts. If a daemon is already running, stop it (`pkill -x clerse-daemon`) before switching between fake and real.
+These variables only reach a daemon that the UI starts. If a daemon is already running, stop it (`pkill -x clerse-daemon`) before switching between fake and real.
 
 Checks: `just check` (tests with [`cargo nextest`](https://nexte.st), doc tests, clippy with and without the `replay` feature, `cargo fmt --check`, gpui's own tests by `dev/scripts/test/gpui.sh`) · `dev/scripts/test/e2e.sh`
 
 ## Install on Arch
 
-`dev/packaging/PKGBUILD` builds a pacman package from this checkout (no download). It installs `clerse` and `clerse-daemon` to `/usr/bin`, a menu entry and an icon. You still need your own `claude` CLI, installed and logged in.
+`dev/packaging/PKGBUILD` builds a pacman package from this checkout (no download). It installs `clerse` and `clerse-daemon` to `/usr/bin`, a menu entry and an icon. You still need your own `claude` CLI, installed and logged in; `codex` is optional.
 
 ```sh
 (cd dev/packaging && makepkg -f)                           # about 15 minutes; git ignores the package file
-paru -U dev/packaging/clerse-0.1.0-1-x86_64.pkg.tar.zst    # install or update
+paru -U dev/packaging/clerse-0.2.0-1-x86_64.pkg.tar.zst    # install or update
 ```
 
-- **After an update** start Clerse again: it replaces the old daemon by itself, and while that one still writes replies it waits for them or restarts it when you press "Restart now". If it could not start, the Hub says why and offers "Try again". Only v0.1.0's daemon has to be stopped by hand: close every Clerse window and run `pkill -x clerse-daemon` (it saves and exits).
+- **After an update** start Clerse again: it replaces the old daemon by itself, and while that one still writes replies it waits for them or restarts it when you press "Restart now". If it could not start, the Hub says why and offers "Try again". Only v0.1.0's daemon has to be stopped by hand (see "First start after v0.1.0"); it saves and exits.
 - **Copy your data before an update.** Everything lives in `~/.local/share/clerse/` (`canvas.db` plus its `-wal` and `-shm` files; a `clerse.db` there is v0.1.0's, which v0.2.0 neither reads nor removes). A newer Clerse that upgrades the database first copies it to `canvas.db.v<n>.bak` in the same folder (`<n>` is the old schema number; a later copy is `canvas.db.v<n>.2.bak`, then `.3`) and never deletes a copy; an older Clerse refuses the upgraded one and leaves it as it is. For a copy of everything, stop the daemon, then `cp -a ~/.local/share/clerse ~/clerse-data-backup`.
 - **Go back to an older version:** stop the daemon, install the older package file with `paru -U`, move the newer data folder aside and copy the backup back to `~/.local/share/clerse`. With only the copies in the folder take the newest, the one with the highest number (`canvas.db.v1.3.bak` before `canvas.db.v1.bak`); the older Clerse names it when it refuses the data. Move `canvas.db`, `canvas.db-wal` and `canvas.db-shm` aside, all three (a leftover `-wal` would be read into the older file), then copy that `.bak` to `canvas.db`.
 - **Remove:** `paru -R clerse`. Your data stays until you delete it yourself.
