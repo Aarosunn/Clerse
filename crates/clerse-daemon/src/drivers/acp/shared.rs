@@ -40,6 +40,7 @@ impl Known {
 pub(crate) struct Connections {
     places: Mutex<HashMap<Login, Place>>,
     known: watch::Sender<HashMap<Login, Known>>,
+    limits: Limits,
     /// The logins that are being asked for their models.
     asked: Mutex<HashSet<Login>>,
 }
@@ -57,6 +58,14 @@ fn login(launch: &Launch) -> Login {
 }
 
 impl Connections {
+    #[cfg(test)]
+    pub fn with(limits: Limits) -> Self {
+        Self {
+            limits,
+            ..Self::default()
+        }
+    }
+
     fn asked(&self) -> MutexGuard<'_, HashSet<Login>> {
         self.asked.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -67,17 +76,18 @@ impl Connections {
         new.then(|| Asking(self, login(launch)))
     }
 
-    /// The process of this login; starts it if none runs.
+    /// The process of this login; starts one if none runs, or if it does not answer. The chats of that
+    /// one keep it until they end.
     pub(super) async fn get(&self, launch: &Launch) -> Result<Arc<Connection>, Error> {
         let place = {
             let mut places = self.places.lock().unwrap_or_else(|e| e.into_inner());
             places.entry(login(launch)).or_default().clone()
         };
         let mut running = place.lock().await;
-        if let Some(connection) = running.upgrade().filter(|c| c.ended().is_none()) {
+        if let Some(connection) = running.upgrade().filter(|c| c.answers()) {
             return Ok(connection);
         }
-        let connection = Arc::new(Connection::open(launch, Limits::default()).await?);
+        let connection = Arc::new(Connection::open(launch, self.limits.clone()).await?);
         let version = connection.agent().version.clone();
         if let Some(doubt) = version_doubt(&version) {
             eprintln!("clerse-daemon: {doubt}");

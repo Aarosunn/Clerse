@@ -65,8 +65,8 @@ fn the_pill_says_the_mode_that_really_runs_and_why_there_is_no_bypass(cx: &mut T
     click_on_drawn(cx, "composer-model");
     click_on_drawn(cx, "picker-account-2");
     click_on_drawn(cx, "picker-model-0");
-    let auto = "text-tip: auto: Antigravity decides what is safe, the rest asks \u{b7} no bypass: \
-                its CLI has that only for all chats at once";
+    let auto = "text-tip: auto: edits, and commands Antigravity takes for safe, run without asking \u{b7} \
+                no bypass: its CLI has that only for all chats at once";
     assert!(hover_shows(cx, "win-mode-frame-1", auto));
     incoming(&wb, cx, accounts(|a| a.auto_asks = true));
     let ask = "text-tip: ask: this login has no auto mode, so more asks \u{b7} no bypass: \
@@ -141,13 +141,13 @@ fn the_folder_card_offers_to_start_anyway_or_not_now(cx: &mut TestAppContext) {
     let record = json!({"project_id": 1, "driver": "antigravity", "seen": "ab",
         "files": ["AGENTS.md"], "problems": [],
         "found": [{"kind": "whole", "file": "AGENTS.md", "name": "", "text": "be kind"}]});
-    let mut asked = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+    let asked = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
         wb.update_in(cx, |t, w, cx| {
             t.with_live(w, cx, |l| {
                 let why = clerse_protocol::ErrorCode::FolderQuestion;
                 let why = clerse_protocol::RpcError::new(why, "ask");
                 let next = l.model.on_response(&send, Err(why));
-                assert_eq!(next, [get.clone()], "about its own files");
+                assert_eq!(next, std::slice::from_ref(&get), "about its own files");
                 l.model.on_response(&get, Ok(record.clone()));
             })
         });

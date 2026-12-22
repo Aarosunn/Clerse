@@ -309,7 +309,14 @@ impl Translator {
                     tool_call, meta, ..
                 } = *a;
                 let tool = &mut self.open[at];
+                let shown = tool.asked_about();
                 tool.apply(tool_call);
+                // The same call asked about once more, and not the same any more.
+                if tool.unread || shown != tool.asked_about() {
+                    let earlier = |a: &&mut WaitingAsk| a.tool_id.as_ref() == Some(&tool.id);
+                    let earlier = self.asks.iter_mut().filter(earlier);
+                    earlier.for_each(|ask| ask.can_allow = false);
+                }
                 tool.start(out);
                 let (what, whole) = tool.asked();
                 can_allow &= whole && !tool.unread;
@@ -598,10 +605,11 @@ impl Tool {
     }
 
     /// All that an ask about it shows: when this changes, the user has not seen it.
-    fn asked_about(&self) -> (AskKind, String, String, Value, Vec<String>) {
+    fn asked_about(&self) -> (AskKind, [String; 2], [Value; 2], Vec<String>) {
         let (what, _) = self.asked();
-        let (title, text) = (self.title.clone(), self.text.clone());
-        (what, title, text, self.input.clone(), self.paths.clone())
+        let words = [self.title.clone(), self.text.clone()];
+        let values = [self.input.clone(), self.meta.clone()];
+        (what, words, values, self.paths.clone())
     }
 
     /// What the user is asked to allow, and whether that shows all of it.

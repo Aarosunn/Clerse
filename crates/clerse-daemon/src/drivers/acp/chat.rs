@@ -15,7 +15,7 @@ use super::session::Session as Conversation;
 use super::shared::NAME;
 use super::translate::{self, AskKind, Event, FailureKind, InputQuestion};
 use super::wire::{
-    Access, Answer, Input, Open, SessionOptions, Settings, is_session_gone, is_signed_out,
+    ASK_MODE, Access, Answer, Input, Open, SessionOptions, Settings, is_session_gone, is_signed_out,
 };
 use crate::App;
 use crate::control::permissions::{Say, Verdict};
@@ -25,7 +25,7 @@ use crate::drivers::rpc::event::usage;
 use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Session, Setup, Stop};
 use crate::features::accounts::Cli;
 use crate::features::attachments::text_block;
-use clerse_protocol::{AttachmentKind, EndReason, PermissionMode};
+use clerse_protocol::{AttachmentKind, EndReason, PermissionMode, ToolKind};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -103,6 +103,8 @@ pub(crate) struct AcpSession {
     default: (Option<String>, Option<String>),
     effort_named: bool,
     phase: Phase,
+    /// Nothing was sent since it was opened, or resumed (true).
+    fresh: Option<bool>,
     /// The user stopped a message that is still on its way: it is stopped once it is there.
     stop_wanted: bool,
     /// The user stopped the turn: no answer goes out before its end, and nobody is asked any more.
@@ -111,6 +113,8 @@ pub(crate) struct AcpSession {
     deaf: bool,
     /// The asks without an answer.
     asks: HashMap<AskId, Asked>,
+    /// How many rows about its mode it has made: each has an id of its own.
+    mode_rows: usize,
     /// The last message of the turn so far.
     said: String,
     /// Where a later message can go on.
@@ -161,10 +165,12 @@ impl AcpSession {
             default: (None, None),
             effort_named: false,
             phase: Phase::Idle,
+            fresh: Some(matches!(origin, Origin::Fork { .. })),
             stop_wanted: false,
             stopping: false,
             deaf: false,
             asks: HashMap::new(),
+            mode_rows: 0,
             said: String::new(),
             resume_at: None,
             ready: VecDeque::new(),
@@ -267,6 +273,11 @@ impl AcpSession {
                 self.settings = settings;
                 self.started();
                 if self.phase == Phase::Running {
+                    // One that asks is said by the account (`Account::auto_asks`).
+                    let mode = self.settings.mode.clone().filter(|m| m != ASK_MODE);
+                    if let Some(mode) = mode {
+                        self.say_stricter(&mode);
+                    }
                     self.ready.extend(model.map(DriverEvent::Model));
                 }
             }
@@ -347,6 +358,35 @@ impl AcpSession {
         }));
     }
 
+    /// The turn works in a mode of agy's that is stricter than Auto, which the pill still names: a row in
+    /// the reply says so. Before the next message Auto is set again.
+    fn say_stricter(&mut self, mode: &str) {
+        let means = match mode {
+            ASK_MODE => "it asks before every edit and command",
+            "plan" => "it only plans, and changes nothing",
+            _ => return,
+        };
+        if self.phase != Phase::Running {
+            return;
+        }
+        self.mode_rows += 1;
+        let id = format!("clerse-mode-{}", self.mode_rows);
+        self.ready.push_back(DriverEvent::BlockEnd);
+        self.ready.push_back(DriverEvent::ToolStart(ToolStart {
+            id: id.clone(),
+            name: format!("{NAME}\u{2019}s mode {mode}, not auto"),
+            kind: ToolKind::Other,
+            input: json!({ "mode": mode, "means": means }),
+        }));
+        self.ready.push_back(DriverEvent::ToolEnd(ToolEnd {
+            stopped: None,
+            id,
+            output: format!("{NAME} went into its mode \u{201c}{mode}\u{201d} by itself: {means}."),
+            is_error: false,
+            files: Vec::new(),
+        }));
+    }
+
     fn warn(&mut self, text: String) {
         self.ready.push_back(DriverEvent::Warning(text));
     }
@@ -392,6 +432,8 @@ impl AcpSession {
     fn tell(&mut self, event: Event) {
         let event = match event {
             Event::TurnStart { .. } => return self.started(),
+            // A late word of the turn before: the next one is on its way, and nothing else runs.
+            Event::SelfTurn if self.phase == Phase::Starting => return,
             Event::SelfTurn => DriverEvent::SelfTurn,
             Event::TextStart => {
                 self.said.clear();
@@ -472,6 +514,9 @@ impl AcpSession {
     /// conversation, and with it the turn; the next message opens it again, in the right one.
     fn mode(&mut self, mode: String) {
         if self.access.covers(&mode) {
+            if self.settings.mode.as_ref() != Some(&mode) {
+                self.say_stricter(&mode);
+            }
             self.settings.mode = Some(mode);
             return;
         }
@@ -530,10 +575,11 @@ impl AcpSession {
     ///
     /// `words` go first, as a message into the turn that waits: after the no it could be over.
     fn reply(&mut self, ask: AskId, answer: Answer, words: Option<String>) {
-        let (Some(asked), Some(conversation)) = (self.asks.remove(&ask), &self.conversation) else {
+        let (Some(asked), Some(conversation)) = (self.asks.remove(&ask), &mut self.conversation)
+        else {
             return;
         };
-        let say = |answer| conversation.answer(&self.connection, asked.number, answer);
+        let mut say = |answer| conversation.answer(&self.connection, asked.number, answer);
         let (is_no, no) = (answer == Answer::Deny, say(Answer::Deny));
         let said = say(answer);
         let (connection, session) = (self.connection.clone(), self.session_id.clone());
@@ -593,8 +639,22 @@ impl Session for AcpSession {
 
     fn send(&mut self, prompt: &Prompt, setup: &Setup) -> Result<(), NotSent> {
         if !self.free() {
-            return Err(NotSent);
+            // It said something before it was asked anything. A new session has nothing that could still
+            // run; in one that was resumed something may, so the history goes to a new one, once.
+            if self.gone.is_some() || self.connection.ended().is_some() {
+                return Err(NotSent);
+            }
+            match self.fresh {
+                Some(false) => {}
+                Some(true) => {
+                    self.ready.clear();
+                    self.lost("something still runs in this conversation".into());
+                    return Err(NotSent);
+                }
+                None => return Err(NotSent),
+            }
         }
+        self.fresh = None;
         // About the turn before. But what became of a yes still has to be said.
         (self.ready).retain(|e| matches!(e, DriverEvent::YesNotSaid { .. }));
         self.said.clear();

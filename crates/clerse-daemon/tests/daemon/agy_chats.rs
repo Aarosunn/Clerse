@@ -470,6 +470,22 @@ async fn the_mode_is_the_one_agy_reports() {
     assert!(node.content.error.unwrap().contains("yolo"));
 }
 
+/// The pill goes on saying "auto", so the chat says it.
+#[tokio::test]
+async fn a_stricter_mode_that_agy_picks_itself_is_told() {
+    let plan = json!({ "sessionUpdate": "current_mode_update", "currentModeId": "plan" });
+    let mut script = start();
+    script.extend([prompt(ONE, 3), update(ONE, plan), text(ONE, "a plan")]);
+    script.push(ends(3, "end_turn"));
+    let mut chat = chat(&script).await;
+    let first = chat.start().await;
+    let node = chat.reply(first).await;
+    assert_eq!(node.status, NodeStatus::Done);
+    let row = &node.content.tools[0];
+    assert!(row.name.contains("mode plan, not auto"), "{}", row.name);
+    assert!(row.result.as_ref().unwrap().contains("only plans"));
+}
+
 #[tokio::test]
 async fn after_a_restart_the_session_goes_on_and_a_branch_gets_the_history() {
     let mut script = start();
@@ -568,6 +584,59 @@ async fn a_daemon_that_ends_in_a_reply_leaves_no_session_to_go_on_with() {
     let branch = chat.says(first, chat.account, "two").await;
     read_the_history(&mut chat, branch).await;
     assert_eq!(chat.sent("session/resume").len(), 1);
+}
+
+/// The setting of the mode, and what agy says before its reply to that.
+fn mode_set(session: &str, before: &[Value]) -> Vec<Value> {
+    let mut options = opened()["configOptions"].take();
+    let all = options.as_array_mut().unwrap();
+    let mode = all.iter_mut().find(|o| o["id"] == "mode").unwrap();
+    mode["currentValue"] = json!("auto");
+    let mut all = vec![send(
+        json!({ "id": 60, "method": "session/set_config_option", "params": { "sessionId": session } }),
+    )];
+    all.extend(before.iter().cloned());
+    all.push(recv(
+        json!({ "id": 60, "result": { "configOptions": options } }),
+    ));
+    all
+}
+
+/// A word of agy between two turns is nobody's reply, and no reason to fail the next message.
+#[tokio::test]
+async fn a_late_word_does_not_fail_the_next_message() {
+    let late = [text(ONE, "by the way")];
+    // Before the first message, and while it is on its way.
+    for (opening, sending) in [(&late[..], &[][..]), (&[], &late)] {
+        let mut script = start();
+        script.extend(mode_set(ONE, opening));
+        script.extend(mode_set(ONE, sending));
+        script.extend(turn(ONE, 3, "one"));
+        let mut chat = chat(&script).await;
+        let first = chat.start().await;
+        let node = chat.reply(first).await;
+        assert_eq!(node.status, NodeStatus::Done, "{:?}", node.content.error);
+        assert_eq!(node.content.text, "one");
+    }
+}
+
+/// In a session that is gone on with, that word can mean that something still runs there.
+#[tokio::test]
+async fn a_resumed_session_that_talks_by_itself_is_left_for_a_new_one() {
+    const TWO: &str = "00000000-0000-0000-0000-000000000002";
+    let (mut chat, first) = answered_once("").await;
+    let as_two = |e: Value| serde_json::from_str(&e.to_string().replace(ONE, TWO)).unwrap();
+    let mut script: Vec<Value> = start().into_iter().map(as_two).collect();
+    script.extend(opens("session/resume", ONE));
+    script.extend(mode_set(ONE, &[text(ONE, "still here")]));
+    script.extend(turn(TWO, 5, "read it"));
+    agy_bin(&chat.env, &script, "");
+    chat.restart().await;
+    let next = chat.says(first, chat.account, "Bananas").await;
+    let node = chat.reply(next).await;
+    assert_eq!(node.content.text, "read it", "{:?}", node.content.error);
+    assert_eq!(chat.sent("session/resume").len(), 1);
+    assert!(chat.prompts().last().unwrap().contains("PINEAPPLE"));
 }
 
 #[tokio::test]
