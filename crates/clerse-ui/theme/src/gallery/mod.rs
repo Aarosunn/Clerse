@@ -679,10 +679,9 @@ fn markdown_page() -> impl IntoElement {
             "streaming: cut mid-**bold",
             div().child(
                 markdown(&streaming, TYPE_BODY)
-                    .fade(Some(Fade {
-                        len: 40,
-                        newest: 0.1,
-                    }))
+                    .fade(Some(Fade::new(
+                        [(12, 0.9), (9, 0.6), (11, 0.3), (8, 0.1)].into_iter(),
+                    )))
                     .id("m-stream"),
             ),
         ))
