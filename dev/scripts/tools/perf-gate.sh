@@ -17,6 +17,8 @@
 #
 # Environment:
 #   CARGO_TARGET_DIR          Target directory (default: <repo>/.target).
+#   PERF_PACKAGES             Package flags of the build (default: -p clerse-ui). With the flags of a test run just
+#                             before, that build is used again; other flags mean other features and a new build.
 #   PERF_CAP_BUILD, PERF_CAP_RUN  Wrappers to build and to run through (found under .runs/bin).
 set -euo pipefail
 
@@ -39,7 +41,8 @@ trap 'rm -f "$work"/*; rmdir "$work"' EXIT
 export CLERSE_WORK_COUNTS=$work
 
 cd "$root"
-tests=(cargo nextest run -p clerse-ui --run-ignored only)
+read -ra packages <<<"${PERF_PACKAGES:--p clerse-ui}"
+tests=(cargo nextest run "${packages[@]}" --run-ignored only)
 in_work='test(/^app::workbench::tests::work::/)'
 moving='test(/::(working|waiting)$/)'
 $cap_build "${tests[@]}" -E "$in_work" --no-run -j 6 >"$work/log" 2>&1 || { cat "$work/log"; exit 1; }
