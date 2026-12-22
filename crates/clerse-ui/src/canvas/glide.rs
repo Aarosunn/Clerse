@@ -93,7 +93,7 @@ impl Workbench {
             camera::cam_fit(around, c)
         };
         let from = self.camera.zoom;
-        self.glide_eased(pan, zoom, camera::CAM_FIT_MS, Ease::Glide);
+        self.glide_eased(pan, zoom, clerse_theme::motion::CAM_FIT.ms, Ease::Glide);
         if self.glide.is_none() {
             self.rescale_scrolls(from, zoom, cx);
         }
@@ -166,7 +166,7 @@ impl Workbench {
         self.glide_eased(
             (t.pan.x, t.pan.y),
             t.zoom,
-            camera::ZOOM_GLIDE_MS,
+            clerse_theme::motion::CAM_ZOOM.ms,
             Ease::Glide,
         );
         if self.glide.is_none() {

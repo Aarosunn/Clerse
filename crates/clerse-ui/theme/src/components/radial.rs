@@ -117,8 +117,8 @@ pub fn btw_loader() -> Div {
         .child(motion::pulse(
             div().size_full(),
             "btw-eye",
-            BTW_EYE_MS,
-            move |slot, t| slot.child(turning(motion::ease_eye(t))),
+            motion::EYE_TURN,
+            move |slot, t| slot.child(turning((motion::EYE_TURN.ease)(t))),
         ))
 }
 
@@ -184,35 +184,35 @@ pub fn fan_hit(side: Side, anchor: Point<f32>, p: Point<f32>) -> bool {
 pub fn fan_duration_ms(n: usize, closing: bool) -> u64 {
     let last = n.saturating_sub(1) as u64;
     if closing {
-        (FAN_HUB_CLOSE_DELAY_MS + FAN_CLOSE_MS).max(last * FAN_ITEM_STAGGER_MS + FAN_CLOSE_MS)
+        motion::FAN_HUB_OUT
+            .total_ms()
+            .max(last * motion::FAN_BUTTON_STAGGER_MS + motion::FAN_BUTTON_OUT.ms)
     } else {
-        FAN_HUB_MS.max(FAN_ITEM_DELAY_MS + last * FAN_ITEM_STAGGER_MS + FAN_ITEM_MS)
+        motion::FAN_HUB_IN.ms.max(
+            motion::FAN_BUTTON_DELAY_MS
+                + last * motion::FAN_BUTTON_STAGGER_MS
+                + motion::FAN_BUTTON_IN.ms,
+        )
     }
 }
 
 /// How far out the bump and each of `n` buttons are (0 shut .. 1 open, eased) `ms` into the
 /// open motion, or into the closing one (`closing`). Opening: the bump grows over
-/// `FAN_HUB_MS`; button `i` flies out over `FAN_ITEM_MS` after 50 + 40 i ms. Closing: the
-/// buttons go first (their delay 50 ms shorter), the bump sinks after `FAN_HUB_CLOSE_DELAY_MS`.
+/// `FAN_HUB_IN`; button `i` flies out over `FAN_BUTTON_IN` after 50 + 40 i ms. Closing: the
+/// buttons go first (their delay 50 ms shorter), the bump sinks after them (`FAN_HUB_OUT`).
 pub fn fan_progress(ms: f32, n: usize, closing: bool) -> (f32, Vec<f32>) {
-    let part = |delay: f32, dur: f32| ((ms - delay) / dur).clamp(0., 1.);
+    let stagger = |i: usize| (i as u64 * motion::FAN_BUTTON_STAGGER_MS) as f32;
     if closing {
-        let ease_in = motion::ease_drawer_out;
-        let hub = 1. - ease_in(part(FAN_HUB_CLOSE_DELAY_MS as f32, FAN_CLOSE_MS as f32));
+        let hub = 1. - motion::FAN_HUB_OUT.at(ms);
         let items = (0..n)
-            .map(|i| {
-                let delay = (i as u64 * FAN_ITEM_STAGGER_MS) as f32;
-                1. - ease_in(part(delay, FAN_CLOSE_MS as f32))
-            })
+            .map(|i| 1. - motion::FAN_BUTTON_OUT.at(ms - stagger(i)))
             .collect();
         (hub, items)
     } else {
-        let hub = motion::ease_lift(part(0., FAN_HUB_MS as f32));
+        let hub = motion::FAN_HUB_IN.at(ms);
+        let first = motion::FAN_BUTTON_DELAY_MS as f32;
         let items = (0..n)
-            .map(|i| {
-                let delay = (FAN_ITEM_DELAY_MS + i as u64 * FAN_ITEM_STAGGER_MS) as f32;
-                motion::ease_spring(part(delay, FAN_ITEM_MS as f32))
-            })
+            .map(|i| motion::FAN_BUTTON_IN.at(ms - first - stagger(i)))
             .collect();
         (hub, items)
     }
@@ -302,35 +302,29 @@ pub fn arc_fan(
     let n = buttons.len();
     let total = fan_duration_ms(n, closing);
     let base = div().absolute().left_0().top_0().size_0();
-    motion::animate_eased(
-        base,
-        key,
-        motion::dur(total),
-        |t| t,
-        move |d, t| {
-            let (hub, items) = fan_progress(t * total as f32, n, closing);
-            let d = d.child(fan_hub(side, edge_line, hub));
-            let centres = fan_item_centres(side, point(0., 0.), n);
-            d.children(
-                buttons
-                    .iter()
-                    .zip(centres)
-                    .zip(items)
-                    .filter_map(|((b, c), p)| {
-                        let live = fan_button_live(p, closing)?;
-                        let scale = 0.3 + 0.7 * p;
-                        let half = FAN_BUTTON * scale / 2.;
-                        Some(
-                            round_button(b.clone(), scale, live, k)
-                                .absolute()
-                                .left(u(c.x * p - half))
-                                .top(u(c.y * p - half))
-                                .opacity(p.min(1.)),
-                        )
-                    }),
-            )
-        },
-    )
+    motion::timeline(base, key, total, move |d, ms| {
+        let (hub, items) = fan_progress(ms, n, closing);
+        let d = d.child(fan_hub(side, edge_line, hub));
+        let centres = fan_item_centres(side, point(0., 0.), n);
+        d.children(
+            buttons
+                .iter()
+                .zip(centres)
+                .zip(items)
+                .filter_map(|((b, c), p)| {
+                    let live = fan_button_live(p, closing)?;
+                    let scale = 0.3 + 0.7 * p;
+                    let half = FAN_BUTTON * scale / 2.;
+                    Some(
+                        round_button(b.clone(), scale, live, k)
+                            .absolute()
+                            .left(u(c.x * p - half))
+                            .top(u(c.y * p - half))
+                            .opacity(p.min(1.)),
+                    )
+                }),
+        )
+    })
 }
 
 /// The bump, revealed from the window edge outward to `reveal` (0..1).

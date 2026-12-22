@@ -57,12 +57,12 @@ pub struct MenuView {
     /// Where the pointer was at its last move.
     pointer: Option<Point<Pixels>>,
     /// The name field that last closed: what it held, a serial, and when it was first drawn
-    /// closing (None: not yet). It slides up for [`motion::SLIDE_CLOSE_MS`] from that draw.
+    /// closing (None: not yet). It slides up for [`motion::FIELD_OUT`] from that draw.
     field_closing: Option<(String, u64, Option<Instant>)>,
-    /// A newly selected Waiting row opening in place over [`motion::WAIT_OPEN_MS`] (only when
+    /// A newly selected Waiting row opening in place over [`motion::WAIT_OPEN`] (only when
     /// switching rows while Waiting stays open, not on initial mount).
     wait_opening: Option<(String, u64, Instant)>,
-    /// An answered Waiting row collapsing out of the list for [`motion::WAIT_LEAVE_MS`] (None:
+    /// An answered Waiting row collapsing out of the list for [`motion::WAIT_LEAVE_FOLD`] (None:
     /// not yet drawn). Skipped when motion is disabled.
     wait_leaving: Option<(waiting::WaitLeaving, Option<Instant>)>,
     /// The collection row the pointer is on while a row is dragged, as its icon row and its
@@ -78,7 +78,7 @@ fn name_field(s: &MenuScene) -> Option<&str> {
 /// A toggle's serial while its slide can still be playing: the animation's state is dropped when
 /// its element is not drawn, so an old serial would replay on reopen or resize. Afterwards `None`.
 fn playing(s: Option<(u64, Instant)>) -> Option<u64> {
-    s.filter(|(_, at)| at.elapsed() < Duration::from_millis(motion::SIDEBAR_MS + 50))
+    s.filter(|(_, at)| at.elapsed() < Duration::from_millis(motion::SIDEBAR.ms + 50))
         .map(|(n, _)| n)
 }
 
@@ -335,28 +335,30 @@ impl MenuView {
     /// from its first draw, so a slow frame can not skip it.
     fn closing(&self) -> Option<(String, u64)> {
         let (text, n, at) = self.field_closing.as_ref()?;
-        at.is_none_or(|at| at.elapsed() < Duration::from_millis(motion::SLIDE_CLOSE_MS + 50))
+        at.is_none_or(|at| at.elapsed() < Duration::from_millis(motion::FIELD_OUT.ms + 50))
             .then(|| (text.clone(), *n))
     }
 
     /// The newly selected Waiting row opening in place, while it still opens.
     fn wait_opening_row(&self) -> Option<(String, u64)> {
         let (id, n, at) = self.wait_opening.as_ref()?;
-        (at.elapsed() < Duration::from_millis(motion::WAIT_OPEN_MS + 50)).then(|| (id.clone(), *n))
+        (at.elapsed() < Duration::from_millis(motion::WAIT_OPEN.ms + 50)).then(|| (id.clone(), *n))
     }
 
     /// The answered Waiting row collapsing, while it still collapses.
     fn wait_leaving_row(&self) -> Option<waiting::WaitLeaving> {
         let (row, at) = self.wait_leaving.as_ref()?;
-        at.is_none_or(|at| at.elapsed() < Duration::from_millis(motion::WAIT_LEAVE_MS + 50))
-            .then(|| row.clone())
+        at.is_none_or(|at| {
+            at.elapsed() < Duration::from_millis(motion::WAIT_LEAVE_FOLD.total_ms() + 50)
+        })
+        .then(|| row.clone())
     }
 
     /// The leaving Waiting row is being drawn: start its timer once and schedule cleanup redraw.
     fn wait_leaving_drawn(&mut self, cx: &mut Context<Self>) {
         if let Some((_, at @ None)) = self.wait_leaving.as_mut() {
             *at = Some(Instant::now());
-            let wait = Duration::from_millis(motion::WAIT_LEAVE_MS + 60);
+            let wait = Duration::from_millis(motion::WAIT_LEAVE_FOLD.total_ms() + 60);
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(wait).await;
                 this.update(cx, |_, cx| cx.notify()).ok();
@@ -377,7 +379,7 @@ impl MenuView {
     /// How far the logo's turn is since the Hub was entered; asks for frames while it turns.
     fn logo_turn(&mut self, window: &mut Window) -> f32 {
         let at = *self.entered.get_or_insert_with(Instant::now);
-        let dur = motion::dur(motion::HUB_TURN_MS);
+        let dur = motion::HUB_TURN.dur();
         if at.elapsed() >= dur {
             return 1.;
         }
@@ -388,7 +390,7 @@ impl MenuView {
     /// The labelled sidebar's text opacity and count swells in a window `w` px wide; asks for
     /// frames while either moves.
     fn sidebar_motion(&mut self, w: f32, window: &mut Window) -> (f32, Vec<(SideItem, f32)>) {
-        let dur = Duration::from_millis(motion::COUNT_BUMP_MS);
+        let dur = Duration::from_millis(motion::COUNT_BUMP.ms);
         self.bumped.retain(|(_, at)| at.elapsed() < dur);
         let bumps: Vec<(SideItem, f32)> = self
             .bumped
@@ -401,7 +403,7 @@ impl MenuView {
         };
         let ink = match (self.side_slide, &self.scene.screen) {
             (Some((_, at)), Some(s)) if !motion::disabled() && expanding(s) => {
-                motion::label_in(at.elapsed().as_secs_f32() * 1000.)
+                motion::SIDEBAR_LABEL_IN.at(at.elapsed().as_secs_f32() * 1000.)
             }
             _ => 1.,
         };
@@ -467,7 +469,7 @@ impl MenuView {
     /// leaves the tree (changing every id under it, which loses a pending press) on a render.
     /// An idle menu would not render until the next press.
     fn redraw_after_slide(cx: &mut Context<Self>) {
-        let wait = std::time::Duration::from_millis(motion::SIDEBAR_MS + 60);
+        let wait = std::time::Duration::from_millis(motion::SIDEBAR.ms + 60);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
             this.update(cx, |_, cx| cx.notify()).ok();
@@ -557,7 +559,7 @@ impl MenuView {
                     {
                         let serial = self.wait_opening.as_ref().map_or(0, |(_, n, _)| n + 1);
                         self.wait_opening = Some((now, serial, Instant::now()));
-                        let wait = Duration::from_millis(motion::WAIT_OPEN_MS + 60);
+                        let wait = Duration::from_millis(motion::WAIT_OPEN.ms + 60);
                         cx.spawn(async move |this, cx| {
                             cx.background_executor().timer(wait).await;
                             this.update(cx, |_, cx| cx.notify()).ok();
@@ -645,13 +647,9 @@ fn overlay_at(
     // sheet fades in over 170 ms (`ux-menu.js`). Keys and clicks act on the final state at once;
     // only the drawing eases.
     let panel = div().absolute().left(u(r.x)).occlude().child(el);
-    motion::animate_eased(
-        panel,
-        "menu-overlay",
-        motion::hub_fade_in(),
-        motion::ease_hub_in,
-        move |p, t| p.top(u(r.y)).opacity(t),
-    )
+    motion::play(panel, "menu-overlay", motion::HUB_IN, move |p, t| {
+        p.top(u(r.y)).opacity(t)
+    })
 }
 
 fn card() -> gpui::Div {
@@ -731,11 +729,10 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
 /// revealed, never reflowed mid-slide).
 fn sidebar_slid(side: gpui::Div, from: f32, to: f32, tx: &Tx) -> AnyElement {
     match tx.slide {
-        Some(n) if from != to => motion::animate_eased(
+        Some(n) if from != to => motion::play(
             div().h_full().flex_none().overflow_hidden().child(side),
             ("menu-sidebar-slide", n as usize),
-            motion::sidebar(),
-            motion::ease_in_out,
+            motion::SIDEBAR,
             move |d, t| d.w(u(from + (to - from) * t)),
         ),
         _ => side.into_any_element(),
@@ -748,7 +745,7 @@ pub(super) fn tween_eased(
     id: (&'static str, usize),
     f: impl Fn(gpui::Div, f32) -> gpui::Div + 'static,
 ) -> AnyElement {
-    motion::animate_eased(el, id, motion::sidebar(), motion::ease_in_out, f)
+    motion::play(el, id, motion::SIDEBAR, f)
 }
 
 /// The `?` keys sheet over the window, the list's, Waiting's or the settings sheet's (menu.js
@@ -778,25 +775,17 @@ pub(crate) fn keys_sheet_element(
         .occlude()
         .debug_selector(|| "keys-panel".into());
     // The panel rises while the dim fades in behind it (`cmKeysUp`, `cmKeysFade`).
-    let panel = motion::animate_eased(
-        panel,
-        "keys-panel-up",
-        motion::dur(motion::KEYS_PANEL_MS),
-        motion::ease_slide,
-        |p, t| p.relative().top(u(motion::KEYS_RISE * (1. - t))).opacity(t),
-    );
+    let panel = motion::play(panel, "keys-panel-up", motion::KEYS_PANEL, |p, t| {
+        p.relative().top(u(motion::KEYS_RISE * (1. - t))).opacity(t)
+    });
     let wrap = keys_sheet(panel)
         .id("keys-sheet")
         .debug_selector(|| "keys-sheet".into())
         .occlude()
         .on_mouse_down(MouseButton::Left, move |_, w, cx| on_close(w, cx));
-    motion::animate_eased(
-        wrap,
-        "keys-sheet",
-        motion::dur(motion::KEYS_DIM_MS),
-        motion::ease_css,
-        |w, t| w.bg(color_a(KEYS_SCRIM_A).opacity(t)),
-    )
+    motion::play(wrap, "keys-sheet", motion::KEYS_DIM, |w, t| {
+        w.bg(color_a(KEYS_SCRIM_A).opacity(t))
+    })
 }
 
 impl Render for MenuView {
@@ -861,13 +850,7 @@ impl Render for MenuView {
                     .on_mouse_down(MouseButton::Left, move |_, w, cx| {
                         dismiss.send(Click::Dismiss, w, cx)
                     });
-                motion::animate_eased(
-                    scrim,
-                    "menu-scrim",
-                    motion::hub_fade_in(),
-                    motion::ease_hub_in,
-                    |s, t| s.opacity(t),
-                )
+                motion::play(scrim, "menu-scrim", motion::HUB_IN, |s, t| s.opacity(t))
             } else {
                 menu_scrim(bare).into_any_element()
             }
