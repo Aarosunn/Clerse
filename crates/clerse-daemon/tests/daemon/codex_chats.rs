@@ -1151,10 +1151,11 @@ fn leaves_one_running() -> Vec<Value> {
         .unwrap();
     // The lists between them name the others too: the fake makes its own.
     let kept = turn[..=end].iter().chain(&turn[terminate..=terminate + 2]);
-    all.extend(kept.cloned().filter(|e| {
+    let of_another = |e: &&Value| {
         let text = e["msg"]["params"].to_string();
-        !others.iter().any(|id| text.contains(id))
-    }));
+        others.iter().any(|id| text.contains(id))
+    };
+    all.extend(kept.filter(|e| !of_another(e)).cloned());
     all
 }
 
