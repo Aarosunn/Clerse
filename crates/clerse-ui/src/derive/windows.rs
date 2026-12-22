@@ -560,13 +560,14 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
 }
 
 /// What the line above message `n` says when another account answers it than gave the reply before
-/// it in the chat, wherever that stands: a branch can start with it. After a `/clear` nothing was
+/// it in the chat, wherever that stands: a branch can start with it; and, whoever answers, how many
+/// messages did not fit when a new session was told the chat. After a `/clear` nothing was
 /// carried over, so nothing is said. `next`: what follows `n` on screen.
 fn now_on(ctx: &Ctx, n: &Node, next: Option<&Node>) -> Option<String> {
     let (model, sent) = (ctx.model, n.status != NodeStatus::Draft);
     let before = &model.nodes[*ctx.index.get(&n.parent_id?)?];
     let goes_on = before.content.session_epoch == n.content.session_epoch;
-    if n.role != Role::User || !sent || !goes_on || before.account_id == n.account_id {
+    if n.role != Role::User || !sent || !goes_on {
         return None;
     }
     let account = model.accounts.iter().find(|a| a.id == n.account_id);
@@ -575,11 +576,14 @@ fn now_on(ctx: &Ctx, n: &Node, next: Option<&Node>) -> Option<String> {
     let left_out = reply
         .and_then(|r| r.content.replayed)
         .map_or(0, |r| r.left_out);
-    Some(match left_out {
-        0 => format!("now on {name}"),
-        1 => format!("now on {name} \u{b7} 1 older message left out"),
-        k => format!("now on {name} \u{b7} {k} older messages left out"),
-    })
+    let moved = (before.account_id != n.account_id).then(|| format!("now on {name}"));
+    let cut = match left_out {
+        0 => None,
+        1 => Some("1 older message left out".to_string()),
+        k => Some(format!("{k} older messages left out")),
+    };
+    let says: Vec<String> = moved.into_iter().chain(cut).collect();
+    (!says.is_empty()).then(|| says.join(" \u{b7} "))
 }
 
 /// The rows of an agent's answer: its words, tool lines, plan and settled requests, in order.

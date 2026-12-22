@@ -1046,7 +1046,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                 )));
             }
             store.set_setting(&scope, &key, &value).map_err(internal)?;
-            if key == "live_memory_mb" {
+            if matches!(key.as_str(), "live_memory_mb" | "live_idle_secs") {
                 app.live.trim(app);
             }
             Ok(Value::Null)
@@ -1070,7 +1070,11 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             node_id,
             account_id,
         } => to_value(commands::list(app, node_id, account_id)?),
-        Call::ChatSetMode { node_id, mode } => to_value(mode::set_mode(app, node_id, mode)?),
+        Call::ChatSetMode {
+            node_id,
+            mode,
+            account_id,
+        } => to_value(mode::set_mode(app, node_id, mode, account_id)?),
         Call::ChatGetMode { node_id } => to_value(mode::get_mode(app, node_id)?),
         Call::ChatClear { node_id } => to_value(clear::clear_window(app, node_id)?),
         Call::DaemonVersion {} => to_value(DaemonVersion {

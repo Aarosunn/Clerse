@@ -344,6 +344,26 @@ pub(super) fn hold(
     }
 }
 
+/// Copied `text` goes into the field that has the keys, as one line. False: none has them.
+pub fn paste_text(st: &mut MenuState, text: &str) -> bool {
+    let line = text.trim().lines().collect::<Vec<_>>().join(" ");
+    let line = line.chars().filter(|c| !c.is_control());
+    match st.editing {
+        Editing::None => return false,
+        field => field_text(st, field).extend(line),
+    }
+    true
+}
+
+/// The text of the open `field`, to change.
+fn field_text(st: &mut MenuState, field: Editing) -> &mut String {
+    match field {
+        Editing::Filter => st.filter.get_or_insert_default(),
+        Editing::NewAccount(f) => st.sheet.adding.get_or_insert_default().typing(f),
+        _ => &mut st.text,
+    }
+}
+
 pub(super) fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
     let field = st.editing;
     match key {
@@ -378,11 +398,7 @@ pub(super) fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Act
         }
         k if !typed(k) => None,
         k => {
-            let text = match field {
-                Editing::Filter => st.filter.get_or_insert_default(),
-                Editing::NewAccount(f) => st.sheet.adding.get_or_insert_default().typing(f),
-                _ => &mut st.text,
-            };
+            let text = field_text(st, field);
             match k {
                 "backspace" => {
                     text.pop();

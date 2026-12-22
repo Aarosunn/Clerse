@@ -94,9 +94,16 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
             format!("{MAX_RUNNING} side questions are already running"),
         ));
     }
-    let aside = app
-        .store
-        .insert_aside(project.id, Some(node.id), fork.resume_node, &prompt)
+    // Its branch hangs under the last finished reply, also when that is another account's.
+    let under = fork_point(epoch_chain).map(|i| epoch_chain[i].id);
+    let aside = (app.store)
+        .insert_aside_as(
+            Some(fork.account),
+            project.id,
+            Some(node.id),
+            under,
+            &prompt,
+        )
         .map_err(internal)?;
     running.insert(aside.id, cancel.clone());
     drop(running);
@@ -222,24 +229,29 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
     })?;
     crate::execution::start::not_hidden(app, chain[fork].id)?; // nodes under a deleted branch stay hidden
     let fork_epoch = chain[fork].session_epoch;
-    let forked = (fork.checked_sub(1).map(|i| app.store.get_node(chain[i].id)))
-        .transpose()
-        .map_err(internal)?
-        .flatten();
-    let options = forked
-        .map(|u| TurnOptions {
-            account_id: None, // the reply's
-            model: u.content.model,
-            effort: u.content.effort,
-        })
-        .unwrap_or_default();
+    let (model, effort) = if a.account_id == chain[fork].account_id {
+        picked(app, &chain[fork.saturating_sub(1)..fork], a.account_id)?
+    } else {
+        // The chat had gone to another account, which had no finished reply yet.
+        let asked = (a.node_id.map(|n| app.store.context(n))).transpose();
+        picked(
+            app,
+            &asked.map_err(internal)?.unwrap_or_default(),
+            a.account_id,
+        )?
+    };
+    let options = TurnOptions {
+        account_id: Some(a.account_id),
+        model,
+        effort,
+    };
     // The mode of the window it was asked in: a branch without a reply of its own yet forks one of
     // the chat it left. That window is gone for good: the default.
     let asked_in = (a.node_id.map(|n| app.store.get_node(n)).transpose())
         .map_err(internal)?
         .flatten();
     let kept = match asked_in {
-        Some(n) => mode::of_window(&app.store, n.id)?,
+        Some(n) => mode::for_account(&app.store, n.id, chain[fork].account_id)?,
         None => Default::default(),
     };
     let session = match a.status {
@@ -307,18 +319,42 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
     Ok(a)
 }
 
-/// The last finished assistant turn with a session in `chain`: what an aside forks.
+/// The last finished assistant turn with a session in `chain`.
 pub(crate) fn fork_point(chain: &[Step]) -> Option<usize> {
-    chain
-        .iter()
-        .rposition(|n| n.role == Role::Assistant && n.status == NodeStatus::Done && n.has_session)
+    chain.iter().rposition(can_be_forked)
+}
+
+fn can_be_forked(n: &Step) -> bool {
+    n.role == Role::Assistant && n.status == NodeStatus::Done && n.has_session
+}
+
+/// The model and effort that the newest messages of `chain` to `account` name. Another account's
+/// say nothing: its CLI has other ones.
+fn picked(
+    app: &App,
+    chain: &[Step],
+    account: AccountId,
+) -> Result<(Option<String>, Option<String>), RpcError> {
+    let (mut model, mut effort) = (None, None);
+    let asked = |s: &&Step| s.role == Role::User && s.account_id == account;
+    for s in chain.iter().rev().filter(asked) {
+        if let Some(n) = app.store.get_node(s.id).map_err(internal)? {
+            model = model.or(n.content.model);
+            effort = effort.or(n.content.effort);
+        }
+        if model.is_some() && effort.is_some() {
+            break;
+        }
+    }
+    Ok((model, effort))
 }
 
 /// Session, model, effort and cost base resolved from a chat chain for a forked aside process
 /// (shared by `aside.ask` and `chat.describe`).
 pub(crate) struct ForkContext {
+    /// The last finished turn of `account`. `None`: it has no session of this chat.
     pub fork_idx: Option<usize>,
-    /// The account of the forked session, else of the newest message.
+    /// The one of the newest message. The one before may be at its limit.
     pub account: AccountId,
     pub resume: Option<String>,
     pub resume_node: Option<NodeId>,
@@ -329,9 +365,12 @@ pub(crate) struct ForkContext {
 }
 
 pub(crate) fn resolve_fork(app: &Arc<App>, chain: &[Step]) -> Result<ForkContext, RpcError> {
-    let read = |s: &Step| app.store.get_node(s.id).map_err(internal);
-    let fork_idx = fork_point(chain);
-    let forked = (fork_idx.map(|i| read(&chain[i]))).transpose()?.flatten();
+    let account = chain.last().map_or(FIRST_ACCOUNT, |n| n.account_id);
+    let fork_idx = (chain.iter()).rposition(|n| can_be_forked(n) && n.account_id == account);
+    let forked = (fork_idx.map(|i| app.store.get_node(chain[i].id)))
+        .transpose()
+        .map_err(internal)?
+        .flatten();
     let (resume, resume_node) = match forked {
         Some(n) => (n.claude_session_id, Some(n.id)),
         None => (None, None),
@@ -339,29 +378,11 @@ pub(crate) fn resolve_fork(app: &Arc<App>, chain: &[Step]) -> Result<ForkContext
     // The model and effort of the turn whose session is forked (the user node above that reply),
     // then the setting: another model than the session's would miss its prompt cache. With
     // nothing to fork, the newest user node that named one.
-    let forked_user = fork_idx
-        .and_then(|i| i.checked_sub(1))
-        .map(|i| &chain[i])
-        .filter(|u| u.role == Role::User);
-    let account = (fork_idx.map(|i| &chain[i]))
-        .or(chain.last())
-        .map_or(FIRST_ACCOUNT, |n| n.account_id);
-    let (mut model, mut effort) = (None, None);
-    let asked: &[Step] = match forked_user {
-        Some(u) => std::slice::from_ref(u),
-        None => chain,
+    let asked = match fork_idx.and_then(|i| i.checked_sub(1)) {
+        Some(i) if chain[i].role == Role::User => &chain[i..=i],
+        _ => chain,
     };
-    // A model or an effort of another account means nothing to this one.
-    let own = |s: &&Step| s.role == Role::User && s.account_id == account;
-    for s in asked.iter().rev().filter(own) {
-        if let Some(n) = read(s)? {
-            model = model.or(n.content.model);
-            effort = effort.or(n.content.effort);
-        }
-        if model.is_some() && effort.is_some() {
-            break;
-        }
-    }
+    let (model, effort) = picked(app, asked, account)?;
     let model = match model {
         Some(m) => Some(m),
         None => accounts::default_model(app, account)?,

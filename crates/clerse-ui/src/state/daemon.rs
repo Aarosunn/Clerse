@@ -292,8 +292,13 @@ impl Model {
             }
             Call::AccountAdd { .. } => {
                 let why = "No answer from the daemon. Try again.".to_string();
-                menu_live::account_answered(&mut self.menu, Some(why));
+                menu_live::account_answered(&mut self.menu, call, Some(why));
             }
+            Call::AccountUpdate {
+                account_id,
+                name: Some(name),
+                ..
+            } => menu_live::rename_refused(&mut self.menu, &self.accounts, *account_id, name),
             _ => {}
         }
     }
@@ -582,7 +587,11 @@ impl Model {
             // The form that sent it says why and keeps what was typed.
             Err(e)
                 if matches!(call, Call::AccountAdd { .. })
-                    && menu_live::account_answered(&mut self.menu, Some(e.message.clone())) =>
+                    && menu_live::account_answered(
+                        &mut self.menu,
+                        call,
+                        Some(e.message.clone()),
+                    ) =>
             {
                 return vec![];
             }
@@ -1110,7 +1119,7 @@ impl Model {
                 vec![]
             }
             Call::AccountAdd { .. } => {
-                menu_live::account_answered(&mut self.menu, None);
+                menu_live::account_answered(&mut self.menu, call, None);
                 vec![]
             }
             Call::AccountList {} => {
