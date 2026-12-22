@@ -963,45 +963,9 @@ impl Render for Workbench {
                 }),
             )
             .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, w, cx| {
-                t.stream_move(e.position, w, cx);
-                if t.may_carry() {
-                    if e.pressed_button == Some(MouseButton::Left) && t.on_canvas() {
-                        return t.carry_moved(e.position, cx);
-                    }
-                    // The release got lost.
-                    t.carry_home(cx);
-                }
-                t.radial_move(e.position, e.pressed_button.is_some(), cx);
-                if let Some(proj) = t.map_drag
-                    && e.dragging()
-                {
-                    return t.minimap_to(e.position, proj, w, cx);
-                }
-                if t.win_drag.is_some() && e.pressed_button == Some(MouseButton::Left) {
-                    return t.drag_window(e.position, cx);
-                }
-                if t.win_hold.is_some() {
-                    if !t.on_canvas() {
-                        t.cancel_hold();
-                        cx.notify();
-                    } else if e.pressed_button == Some(MouseButton::Left) {
-                        return t.hold_moved(e.position, w, cx);
-                    } else if t.end_hold() != HoldEnd::None {
-                        cx.notify();
-                    }
-                }
-                // Each drag follows its own button, so a release gpui never saw (outside the
-                // window) cannot turn a later drag with the other button into a pan.
-                let last = match e.pressed_button {
-                    Some(MouseButton::Left) => &mut t.drag,
-                    Some(MouseButton::Middle) => &mut t.mid_drag,
-                    _ => return,
-                };
-                if let Some(from) = *last {
-                    *last = Some(e.position);
-                    let d = e.position - from;
-                    t.grabbed = true;
-                    t.pan_by(d.x.into(), d.y.into(), cx);
+                // What is held moves wherever the pointer is: `release::anywhere`.
+                if !t.pointer_holds() {
+                    t.pointer_moved(e, w, cx);
                 }
             }))
             .child(content)
@@ -1012,7 +976,7 @@ impl Render for Workbench {
             .children(splash)
             .children(fade)
             .children(hold_cursor)
-            .child(release::outside(cx));
+            .child(release::anywhere(cx));
         if let Some(t) = started {
             let counts = super::stats::Counts::read(window);
             if let Some(l) = self.live_mut() {
