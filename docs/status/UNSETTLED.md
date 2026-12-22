@@ -4,7 +4,6 @@ The owner answers these in the Tour (Clerse Artifact > Workhub > Tour, data in `
 the item there; "Copy my answers" gives the same ids back. An answered item: act on it, then remove it here and there.
 
 ## Before v0.1.0
-- (decided 2026-12-21: look in the usual folders, then explain; in `docs/plans/next.md`, not built) From the app menu the daemon may not find `claude`. (tour: menu-launch)
 - (decided 2026-12-21: all of it before the tag, not now; in `docs/plans/next.md`) README and `docs/media/` redo, and the desktop entry's "Keyboard-driven". (tour: readme)
 - (deferred 2026-12-21: owner wants architectural changes first, then testing) One real task by the owner on a real display. (tour: real-task)
 - (deferred 2026-12-21: depends on a later architecture change) Side question (btw): read-only tools and the user's own allow rules run unseen; only the CLI's deny stops writes. Sign off? `docs/spec/DECISIONS.md` (ADR 0007) (tour: btw-tools)
@@ -24,7 +23,7 @@ the item there; "Copy my answers" gives the same ids back. An answered item: act
 - Background shells die when their parked `claude` is killed or idles out. Wanted? ADR 0009 (tour: bg-shells)
 - App-only texts, about 60 in the chat and 100 in Hub, Settings, btw and Views: which stay? `git show 8864c540:docs/status/app-only-text.md`, `app-only-text-hub.md` (tour: status-text)
 - `/pl` + Enter picks a `plugin...` skill before `/plan`: skills are listed first. Change? `crates/clerse-ui/src/chat/slash.rs:224` (tour: slash-match)
-- The logo does not show in the dev app (owner, 2026-12-21; the artifact is fine). Not looked at yet: fix before or after the tag? (tour: logo-app)
+- The logo does not show in the dev app (owner, 2026-12-21; the artifact is fine). Not reproduced: the rail, Hub, splash, empty-chat and working marks all draw headless on the same build (2026-12-21 01:57), Intel GPU, scale 1.5, motion on. While Claude works only the cream eye shows, as designed. Needed: which logo, on which screen. (tour: logo-app)
 
 ## Artifact decisions
 None open.
@@ -44,15 +43,6 @@ None open.
 - 144 `refs/port-safe/*` refs and 4 `archive/*` tags: delete or keep? (tour: old-refs)
 - Nine older previews: remove the ones already built? `docs/artifact/preview/previews.html` (tour: old-previews)
 - `ux-check.js` 104/107 at 1600x1000: Views tab tail gap 42 px (wanted about 16); message actions and version switcher time out, maybe a stale check. (tour: ux-checks)
-
-## Known bugs
-Before or after v0.1.0? (tour: bugs)
-- Collapsed sidebar: after Waiting closes, the label of the row that opened it stays out until the mouse moves (seen headless). `crates/clerse-ui/src/hub/view/mod.rs:520`
-- A turn that cannot start shows "error error: …" above the text box (seen headless).
-- An unmarked draft counts as the chat's continuation in the daemon, not in the UI. `crates/clerse-ui/src/derive/windows.rs:104`
-- The approval timer stops while the computer sleeps, the shown deadline does not. `crates/clerse-daemon/src/control/permissions.rs:255`
-- A turn that fails to start loses the "plan changed by a side question" note. `crates/clerse-daemon/src/drivers/claude/turn.rs:1622`
-- gpui can panic at start if modifier keys arrive before the keymap (seen twice, headless without a keyboard). `crates/vendor/gpui/src/platform/linux/wayland/client.rs:1338`
 
 ## To build
 Not questions, so not in the Tour.

@@ -72,13 +72,13 @@ const SESSION_COST_BASE: &str =
                          json_extract(content_json, '$.cost_usd')))
      FROM nodes WHERE claude_session_id = ?1";
 
-/// [`Store::line_tip`]'s walk down `?1`'s first live non-btw children: one `nodes(parent_id)`
+/// [`Store::line_tip`]'s walk down `?1`'s first live, sent, non-btw children: one `nodes(parent_id)`
 /// index search per step (migration 0027).
 const LINE_TIP: &str = "WITH RECURSIVE line(id) AS (
          SELECT ?1
          UNION ALL
          SELECT (SELECT MIN(c.id) FROM nodes c
-                 WHERE c.parent_id = line.id AND c.deleted_at IS NULL
+                 WHERE c.parent_id = line.id AND c.deleted_at IS NULL AND c.status != 'draft'
                    AND c.id NOT IN (SELECT branch_node_id FROM asides
                                     WHERE branch_node_id IS NOT NULL))
          FROM line WHERE line.id IS NOT NULL)
@@ -167,14 +167,24 @@ impl Store {
         Ok(plan_at(&self.db(), node)?.map(|(_, tasks, note)| (tasks, note)))
     }
 
-    /// The note of the plan at `node` (nearest ancestor-or-self row), cleared as it is read.
-    pub fn take_plan_note(&self, node: NodeId) -> DbResult<Option<String>> {
+    /// The note of the plan at `node` (nearest ancestor-or-self row) and the node that row is of;
+    /// cleared as it is read.
+    pub fn take_plan_note(&self, node: NodeId) -> DbResult<Option<(NodeId, String)>> {
         let db = self.db();
         let Some((owner, _, Some(note))) = plan_at(&db, node)? else {
             return Ok(None);
         };
         db.execute("UPDATE plans SET note = NULL WHERE node_id = ?1", [owner])?;
-        Ok(Some(note))
+        Ok(Some((owner, note)))
+    }
+
+    /// Undoes [`Store::take_plan_note`]: `lines` go before any noted since.
+    pub fn return_plan_note(&self, owner: NodeId, lines: &str) -> DbResult<()> {
+        self.db().execute(
+            "UPDATE plans SET note = ?2 || COALESCE(note, '') WHERE node_id = ?1",
+            params![owner, lines],
+        )?;
+        Ok(())
     }
 
     /// Under one lock: read the plan at `node`, let `f` change it, and when `f` says it did,
@@ -521,8 +531,8 @@ impl Store {
     }
 
     /// The newest assistant node on `id`'s own line: from `id` down through each node's
-    /// lowest-id live child that is not a btw's branch (the chain its window draws), deleted
-    /// branches left out. Where a btw's plan tick shows (each branch its own plan, spec 10).
+    /// lowest-id live child that is not a btw's branch (the chain its window draws), drafts and
+    /// deleted branches left out. Where a btw's plan tick shows (each branch its own plan, spec 10).
     /// `None` when there is none.
     /// ponytail: follows the first child; a retry (`resend_of`, drawn in its original's place)
     /// or a `b` fork that happens to be the first child is followed like a continuation.
