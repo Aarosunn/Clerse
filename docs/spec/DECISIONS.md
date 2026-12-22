@@ -387,7 +387,7 @@ A window never draws messages as grey placeholder bars; text is real text at eve
   - *Skills in folders below* (`packages/x/.claude/skills`): the CLI takes them when it works there (its documentation). Nobody looks for them at the start.
   - *A marketplace in the repository* (`extraKnownMarketplaces` with a folder of its own, `enabledPlugins`): the card shows both settings, but not what the plugins there hold, and a change in them does not ask again.
   - *What the words of a skill make the model do.* That goes through the permission cards like anything it does.
-  - *A command put together when a skill is opened* (`!$ARGUMENTS`): whether the CLI fills in arguments before it looks for commands is not known. What is filled in comes from the user or the model, not from the file.
+  - *A command that comes in with an argument* (`!$ARGUMENTS`): what is filled in is from the user or the model, not from the file. What the file itself holds apart with an argument (`` !$0`…` ``) is on the card.
   - *What a plugin's other files name:* of the JSON files only those that the manifest itself names are shown; one named further down counts by its print.
   - *"No" and plugins:* the CLI may read `enabledPlugins` of a folder it trusts because of our `--add-dir`, although its settings are left out (from texts in the CLI; a real run has to show it).
   - *A blocked change that another one brings in:* if the CLI reads all its settings anew when the user's own file changes, the folder's changed file may come with it (not known; a real run has to show it).
