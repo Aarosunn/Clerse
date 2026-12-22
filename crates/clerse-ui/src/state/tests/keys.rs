@@ -84,7 +84,8 @@ fn insert_enter_sends_prompt_to_selected_node() {
             attachments: vec![],
         }]
     );
-    assert_eq!(m.mode, Mode::Normal);
+    // The text box keeps the keys: on the canvas the next message's letters would be keys.
+    assert_eq!(m.mode, Mode::Insert);
     assert!(m.prompt.text.is_empty());
 }
 
@@ -102,7 +103,8 @@ fn answered_user_node_sends_from_its_reply_or_refuses() {
             attachments: vec![],
         }]
     );
-    press(&mut m, &["G", "enter"]); // 4: user node without a reply
+    // Escape: the text box kept the keys. 4: user node without a reply.
+    press(&mut m, &["escape", "G", "enter"]);
     let calls = m.submit("y");
     assert!(calls.is_empty());
     assert_eq!(m.mode, Mode::Insert);
