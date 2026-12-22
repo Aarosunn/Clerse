@@ -35,7 +35,7 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | P9 /clear keeps places (4 commits of `V-P9.md`) | todo | needs P1, P4 part 5 | |
 | P11c idle budget, folder question (4 commits of `V-P11c.md`) | todo | needs F2, P11b | one real Haiku check |
 | DA = D1 parts A, B, C; DB = D4-1, D5-1, D2-B, D2-F | todo | right after F1a, before F2; prompts ready (set the lane) | |
-| D4 second Claude account (5 parts), D5 move a chat (3), D6 agents on any model (7) | D4-1, D5-1 in the gate with DA's review fixes | L11, session | `V-D4.md`, `V-D5.md`, `V-D6.md`. ADR 0029 = D6. Tell F2 that `execution/history.rs` exists |
+| D4 second Claude account (5 parts), D5 move a chat (3), D6 agents on any model (7) | D4-1, D5-1 merged 01:58; D2 parts B and F (patch ready) after F1 | L11, session | `V-D4.md`, `V-D5.md`, `V-D6.md`. ADR 0029 = D6. Tell F2 that `execution/history.rs` exists |
 | BENCH scripts for 23 Dec 02:00 | running | session, L8 for a dry run | `.runs/tmp/BENCH/`: one command, no improvising |
 | FEEL tools and checklist for phase 4 | running | session, no compiling | `.runs/tmp/FEEL/`: compare.py, 5 packages |
 | P4a branches, daemon half | gate | L9, folder target-L6 (link target-L9) | xhigh review on claude2 after 06:12; hotspots `end_with`, `begin_turn`, `restore_attempt` (turn.rs), `delete_branch`, `stop_turns`, `answer_or_spawn`. For P4b: the UI must use `Node::is_branch`, `is_chat`, `toward_chat`, else archiving a first-message branch answers `bad_request`. For F2: `claim_turn` gives a `TurnSlot` guard, end turns through `end_with`. Known: the cost report counts a first-message branch as its own chat |
