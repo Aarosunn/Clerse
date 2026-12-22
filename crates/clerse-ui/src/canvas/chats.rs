@@ -6,7 +6,7 @@
 use clerse_protocol::NodeId;
 use gpui::{Context, Window};
 
-use crate::app::workbench::Workbench;
+use crate::app::workbench::{FieldAt, Workbench};
 use crate::canvas::scene::WinId;
 
 impl Workbench {
@@ -74,7 +74,7 @@ const DOUBLE_CLICK_MS: f64 = 400.;
 
 impl Workbench {
     /// Live canvas only: a click on the crumb's chat title toggles the list; a double click
-    /// closes it and renames the selected chat or branch (the field `e` opens).
+    /// closes it and renames the chat it shows, there.
     pub(crate) fn switcher_handler(
         &self,
         cx: &mut Context<Self>,
@@ -96,11 +96,23 @@ impl Workbench {
         }))
     }
 
-    /// Close the list and open the rename field of the selected chat or branch.
+    /// Close the list and edit the chat's name in the crumb: the selected branch's chat's, whose
+    /// name stands there.
     fn rename_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.switcher = None;
-        if let Some(win) = self.scene.selected {
-            self.start_rename(win, window, cx);
+        let section = (self.scene.windows.iter())
+            .find(|w| Some(w.id) == self.scene.selected)
+            .and_then(|w| w.section);
+        let tiled = (self.scene.sections.iter())
+            .find(|s| Some(s.id) == section)
+            .and_then(|s| Some(s.tiled.as_ref()?.chat));
+        // A folded section hides its windows.
+        let root = tiled.or_else(|| {
+            let l = self.live_ref()?;
+            Some(crate::viewer::root(&l.model, l.model.selected?))
+        });
+        if let Some(root) = root {
+            self.start_chat_rename(root, FieldAt::Crumb, window, cx);
         }
     }
 

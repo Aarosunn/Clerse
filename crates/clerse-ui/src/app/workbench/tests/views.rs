@@ -309,8 +309,10 @@ fn the_views_list_slides_a_cut_off_canvas_into_view(cx: &mut TestAppContext) {
         let to = t.target_camera().snapped(t.last_canvas.unwrap());
         (to.pan.x, to.zoom)
     });
-    let popup_left = pan + r.x * zoom - 300. + 4.;
-    assert!(popup_left >= rail + 24. - 0.01, "{popup_left}");
+    // The list zooms with its chat, and so does the gap (the page works in canvas px).
+    let popup_left = pan + (r.x - 300. + 4.) * zoom;
+    let gap = popup_left - rail;
+    assert!((gap - 24. * zoom).abs() < 0.01, "{gap} at {zoom}");
 }
 
 /// One left popup at a time: the Views list closes the btw history, and the history closes it.
@@ -559,7 +561,7 @@ fn a_view_tiles_in_its_section_and_a_free_one_dropped_on_it_rejoins(cx: &mut Tes
 }
 
 /// V5, V6 (UX `winMin`, the `.vpanel` tab's double-click): the Views window's `-` minimises it
-/// with its cards (one `canvas.set`, undo "minimise the Views window", `u` brings it back at its
+/// with its cards (one `canvas.set`, undo "minimise Views", `u` brings it back at its
 /// size); a double-click on its tab renames it, and the name is stored with the section.
 #[gpui::test]
 fn the_views_window_minimises_with_undo_and_renames_from_its_tab(cx: &mut TestAppContext) {
@@ -592,7 +594,7 @@ fn the_views_window_minimises_with_undo_and_renames_from_its_tab(cx: &mut TestAp
             .next(m.surface().unwrap(), true)
             .map(|e| e.label.clone())
     });
-    assert_eq!(label.as_deref(), Some("minimise the Views window"));
+    assert_eq!(label.as_deref(), Some("minimise Views"));
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     assert_eq!(win(cx), None, "gone at once");

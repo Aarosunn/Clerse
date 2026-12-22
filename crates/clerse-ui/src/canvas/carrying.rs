@@ -24,7 +24,7 @@ use crate::canvas::landing::{self, Held, Target};
 use crate::canvas::motion::{Shown, lerp};
 use crate::canvas::paint::nested_zoom;
 use crate::canvas::relax::Mover;
-use crate::canvas::scene::{Rect, Scene, WinId, WinKind};
+use crate::canvas::scene::{Rect, Scene, WinId};
 use crate::canvas::section::{self, Drawn, Solved};
 use crate::canvas::views_window::{self, ViewsWin};
 use crate::chat::live::Live;
@@ -155,15 +155,13 @@ fn standing(scene: &Scene, chat: NodeId, held: Held) -> Option<(Rect, Vec<WinId>
         Held::Tile(SectionTile::Branch(n)) => window(n as WinId),
         Held::Card(v) => window(viewer::view_win(v)),
         Held::Tile(SectionTile::Views(id)) | Held::Tab(id) => {
-            let (s, v) = scene.sections.iter().find_map(|s| {
-                let views = &s.tiled.as_ref()?.views;
-                Some((s, views.iter().find(|v| (v.chat, v.id) == (chat, id))?))
-            })?;
-            let inside = |r: Rect| v.frame.contains((r.x + r.w / 2., r.y + r.h / 2.));
-            let cards = (scene.windows.iter())
-                .filter(|w| w.section == Some(s.id) && w.kind != WinKind::Thread)
-                .filter(|w| inside(w.rect));
-            Some((v.tile(), cards.map(|w| w.id).collect()))
+            let mut views = (scene.sections.iter())
+                .filter_map(|s| s.tiled.as_ref())
+                .flat_map(|t| &t.views);
+            let v = views.find(|v| (v.chat, v.id) == (chat, id))?;
+            // A card that fills the window hides its siblings: those are not in the scene.
+            let drawn = |id: &WinId| scene.windows.iter().any(|w| w.id == *id);
+            Some((v.tile(), v.cards.iter().copied().filter(drawn).collect()))
         }
         Held::Tile(_) => None,
     }
@@ -297,8 +295,6 @@ impl Workbench {
 
     /// Tab `w` of a stack of chat `chat` is held: a miniature of its window grows out of the tab,
     /// which is at `tab` (canvas px).
-    // The tab row (next row) calls it.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn start_tab_carry(
         &mut self,
         w: ViewsWindowId,
@@ -320,9 +316,9 @@ impl Workbench {
         ) else {
             return;
         };
-        let count = views_window::open_cards(win, &d.open).len();
+        let cards = views_window::open_cards(win, &d.open);
         let small = Small {
-            draw: Mini::Views(ViewsWin::at(chat, win, count, tile)),
+            draw: Mini::Views(ViewsWin::at(chat, win, cards, tile)),
             size: (tile.w, tile.h),
             from: tab,
             grab: TAB_GRAB,

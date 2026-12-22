@@ -21,6 +21,8 @@ use clerse_protocol::{
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 
+use crate::derive::TitleKey;
+
 /// Where an action happened. The canvas has one stack per workspace (each has its own canvas).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Surface {
@@ -37,8 +39,9 @@ pub struct Entry {
     /// What the step does in the UI alone (no daemon call): the redo direction.
     pub local: Option<Local>,
     /// A canvas move: the placements it changed. Its `canvas.set` is made when the step is taken
-    /// ([`Placements::applied`] onto the layout of that moment), not stored in `undo` / `redo`,
-    /// whose calls go out with it (a View that tiled again, a branch opened at a place).
+    /// ([`Placements::applied`] onto the layout of that moment), not stored in `undo` / `redo`;
+    /// those are what the step did besides (a Views window closed with its cards, a View that
+    /// tiled again, a branch opened at a place) and go out with it.
     pub placements: Option<Placements>,
     /// Given by [`Undo::push`]: which entry a call in flight belongs to.
     id: u64,
@@ -80,6 +83,12 @@ impl Entry {
         }
     }
 
+    /// The step also does `l` in the UI, beside its calls.
+    pub fn and_local(mut self, l: Local) -> Self {
+        self.local = Some(l);
+        self
+    }
+
     pub fn id(&self) -> u64 {
         self.id
     }
@@ -91,6 +100,18 @@ pub enum Local {
     /// Hide / show all children (`X`, artifact `setKids`): window `win`'s children `ids`
     /// hidden (`hide`), or shown again.
     Kids { win: u64, ids: Vec<u64>, hide: bool },
+    /// A name kept in the UI (`UiState::titles`): `None` is the window's own word.
+    Title {
+        key: TitleKey,
+        from: Option<String>,
+        to: Option<String>,
+    },
+    /// Whether the Chat tab of chat `root` shows the chat's name (`UiState::named_tabs`).
+    ChatTab {
+        root: NodeId,
+        from: Option<u32>,
+        to: Option<u32>,
+    },
 }
 
 impl Local {
@@ -101,6 +122,16 @@ impl Local {
                 win: *win,
                 ids: ids.clone(),
                 hide: !hide,
+            },
+            Local::Title { key, from, to } => Local::Title {
+                key: key.clone(),
+                from: to.clone(),
+                to: from.clone(),
+            },
+            Local::ChatTab { root, from, to } => Local::ChatTab {
+                root: *root,
+                from: *to,
+                to: *from,
             },
         }
     }

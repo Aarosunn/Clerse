@@ -312,6 +312,34 @@ fn the_section_tab_renames_the_chat(cx: &mut TestAppContext) {
     );
 }
 
+/// `5654f539`: the field starts where the name did and grows with what is typed, up to the width
+/// the section leaves it; the dot and the text stay where they were.
+#[gpui::test]
+fn a_section_name_is_edited_inside_its_tab(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    let title = bounds(cx, "section-title");
+    double_click(cx, title.center());
+    let field = |cx: &mut VisualTestContext| {
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        cx.debug_bounds("section-rename").expect("the field")
+    };
+    let (z, w) = wb.read_with(cx, |t, _| (t.camera.zoom, t.scene.sections[0].rect.w));
+    let short = field(cx);
+    // The dot is 8 px, 7 px before the text.
+    let text = title.left() + px(15. * z);
+    assert!((short.left() - text).abs() < px(1.), "{short:?} {text:?}");
+    cx.simulate_input("A name with quite a few more letters");
+    let long = field(cx);
+    assert_eq!(bounds(cx, "section-title").left(), title.left(), "the dot");
+    assert_eq!(long.left(), short.left(), "and the text stay");
+    assert!(long.size.width > short.size.width, "it grew");
+    cx.simulate_input(&" and more".repeat(20));
+    // Drawn on whole screen px, so it may be one of them wider.
+    let most = f32::from(field(cx).size.width) + 12. * z;
+    assert!(most <= (w - 160.).min(320.) * z + 1., "{most} in {w}");
+}
+
 /// `open_small` with branches `ids` (each a second answer to the chat's first message), and the
 /// camera back at 40% after they refit it, the heads clear of the crumb above them.
 fn with_branches(
@@ -505,21 +533,12 @@ fn a_tab_pulled_out_of_a_stack_becomes_a_window_of_its_own(cx: &mut TestAppConte
         })
     };
     assert_eq!(views(&wb, cx), [2], "one tile, tab 2 in front");
-    let tab = bounds(cx, "views-win-tab").center();
+    let tab = bounds(cx, "views-tab-2").center();
     let chat = rect_of(&wb, cx, 1);
     let to = screen(&wb, cx, (chat.x + 30., chat.y + chat.h / 2.));
     let m = Modifiers::default();
     cx.simulate_mouse_move(tab, None, m);
-    wb.update(cx, |t, cx| {
-        let (x, y) = t.drawn_camera().world(tab);
-        let r = Rect {
-            x,
-            y,
-            w: 90.,
-            h: 26.,
-        };
-        t.start_tab_carry(2, 1, r, tab, cx);
-    });
+    cx.simulate_mouse_down(tab, MouseButton::Left, m);
     cx.simulate_mouse_move(to, Some(MouseButton::Left), m);
     settle(&wb, cx);
     assert_eq!(
@@ -760,8 +779,8 @@ fn open_new_chat(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTest
     (wb, cx)
 }
 
-/// The "New chat" window moves by its head, resizes by its section's edge and folds by its `-`,
-/// like any chat (UX page). No node exists to store it under, so nothing is sent; the first
+/// The "New chat" window moves by its head, resizes by its section's edge, like any chat
+/// (UX page); there is nothing to minimise, so it has no `-`. No node exists to store it under, so nothing is sent; the first
 /// chat takes the box over.
 #[gpui::test]
 fn the_new_chat_window_moves_resizes_and_hands_its_box_to_the_first_chat(cx: &mut TestAppContext) {
@@ -776,9 +795,8 @@ fn the_new_chat_window_moves_resizes_and_hands_its_box_to_the_first_chat(cx: &mu
     let wide = frame(&wb, cx);
     // The right edge leaves the height as it was.
     assert_eq!((wide.w, wide.h), (moved.w + 50., moved.h));
-    let minus = bounds(cx, "win-min-frame-0").center();
-    drag(cx, minus, point(px(0.), px(0.)));
-    assert_eq!(frame(&wb, cx), wide, "no chat yet: nothing to minimise");
+    assert!(cx.debug_bounds("win-min-frame-0").is_none(), "no dead -");
+    assert!(cx.debug_bounds("win-max-frame-0").is_some());
     let calls = sent(&wb, cx);
     assert!(stored(&calls).is_empty(), "nothing to store: {calls:?}");
 

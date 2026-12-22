@@ -11,16 +11,17 @@ use clerse_protocol::{
     NodeId, SectionLayout, SectionTile, ViewId, ViewsStack, ViewsWindow, ViewsWindowId,
 };
 
-use crate::canvas::scene::Rect;
+use crate::canvas::scene::{Rect, WinId};
 use crate::canvas::section::{self, Open, Solved};
 use crate::canvas::split_tree;
+use clerse_theme::tokens::{SYMBOL, SYMBOL_ABOVE, SYMBOL_GAP, SYMBOL_RIGHT};
 
 /// The id a Views window goes by where a window id is wanted (its rename field): the chat's root
 /// node and the window's own id with this bit (Views use bit 60, pinned files bit 61).
 const WINDOW_TAG: u64 = 1 << 59;
 const WINDOW_BITS: u32 = 16;
 
-pub fn window_id(chat: NodeId, window: ViewsWindowId) -> crate::canvas::scene::WinId {
+pub fn window_id(chat: NodeId, window: ViewsWindowId) -> WinId {
     WINDOW_TAG | (chat as u64) << WINDOW_BITS | window as u64
 }
 
@@ -186,6 +187,20 @@ pub fn minimise(s: &mut SectionLayout, id: ViewsWindowId, on: bool) {
         touch(s, id);
         show(s, id);
     }
+}
+
+/// Window `id` goes, its cards closed with it (`winClose`): it stays in the list unseen, so an
+/// undo or a card that opens again finds it.
+pub fn close(s: &mut SectionLayout, id: ViewsWindowId) {
+    if let Some(w) = find_mut(s, id) {
+        w.empty = false;
+        w.minimised = false;
+    }
+}
+
+/// The window that holds card `view`.
+pub fn of_card(s: &SectionLayout, view: ViewId) -> Option<&ViewsWindow> {
+    s.windows.iter().find(|w| w.cards.contains(&view))
 }
 
 /// The stack of window `id` shows it.
@@ -369,6 +384,48 @@ fn number(s: &mut SectionLayout, open: &Open) {
 
 // ---------------------------------------------------------------- as drawn
 
+/// The Views window with the colour (`C.selW`): its tab is brick, and the selected chat's or
+/// branch's is not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Selected {
+    pub chat: NodeId,
+    pub id: ViewsWindowId,
+    /// The canvas window that was selected then: once another one is, this is over.
+    pub over: Option<WinId>,
+}
+
+/// A tab of a stack as drawn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tab {
+    pub id: ViewsWindowId,
+    /// "Views · 2".
+    pub label: String,
+    /// It holds cards of the selected window.
+    pub own: bool,
+}
+
+/// A minimised Views window: a round symbol at its section's top right.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Symbol {
+    pub chat: NodeId,
+    pub id: ViewsWindowId,
+    pub name: String,
+    pub cards: usize,
+    /// It holds cards of the selected window.
+    pub own: bool,
+}
+
+/// Where symbol `i` of `n` stands over a section whose box is `section`.
+pub fn symbol_rect(section: Rect, i: usize, n: usize) -> Rect {
+    let after = n.saturating_sub(i + 1) as f32 * (SYMBOL + SYMBOL_GAP);
+    Rect {
+        x: section.x + section.w - SYMBOL_RIGHT - SYMBOL - after,
+        y: section.y - SYMBOL_ABOVE - SYMBOL,
+        w: SYMBOL,
+        h: SYMBOL,
+    }
+}
+
 /// A Views window as drawn.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ViewsWin {
@@ -379,15 +436,22 @@ pub struct ViewsWin {
     pub frame: Rect,
     /// "Views", "Views 2", or the name the owner gave it.
     pub name: String,
-    /// How many open cards it holds.
-    pub count: usize,
-    /// Lit for a moment: Add > View found it already there (`flashEl`).
-    pub flash: bool,
+    /// The open cards it holds.
+    pub cards: Vec<WinId>,
+    /// The windows that share its place, itself among them, in the order of the row; none when it
+    /// stands alone.
+    pub tabs: Vec<Tab>,
+    /// It has the colour ([`Selected`]).
+    pub sel: bool,
+}
+
+fn label(name: &str, cards: usize) -> String {
+    format!("{name} \u{b7} {cards}")
 }
 
 impl ViewsWin {
-    /// Window `w` of chat `chat` with `count` cards, whose tile (tab included) is `tile`.
-    pub fn at(chat: NodeId, w: &ViewsWindow, count: usize, tile: Rect) -> Self {
+    /// Window `w` of chat `chat` with cards `cards`, whose tile (tab included) is `tile`.
+    pub fn at(chat: NodeId, w: &ViewsWindow, cards: Vec<ViewId>, tile: Rect) -> Self {
         let tab = section::TAB as f32;
         ViewsWin {
             chat,
@@ -398,8 +462,9 @@ impl ViewsWin {
                 ..tile
             },
             name: name(w),
-            count,
-            flash: false,
+            cards: cards.into_iter().map(crate::viewer::view_win).collect(),
+            tabs: vec![],
+            sel: false,
         }
     }
 
@@ -414,10 +479,15 @@ impl ViewsWin {
 
     /// The tab's text: "Views · 2" (`sectChrome`).
     pub fn label(&self) -> String {
-        format!("{} \u{b7} {}", self.name, self.count)
+        label(&self.name, self.cards.len())
     }
 
-    /// The tab's box: above the frame, its width less the + and - buttons' room.
+    /// Its place's id, the same whichever tab of the stack shows.
+    pub fn place(&self) -> ViewsWindowId {
+        (self.tabs.iter().map(|t| t.id).min()).unwrap_or(self.id)
+    }
+
+    /// The tab's box: above the frame, its width less the buttons' room.
     pub fn tab(&self) -> Rect {
         let h = section::TAB as f32;
         Rect {
@@ -429,12 +499,41 @@ impl ViewsWin {
     }
 }
 
-/// The Views windows of settled layout `s`, drawn as `solved`.
-pub fn drawn(s: &SectionLayout, solved: &Solved) -> Vec<ViewsWin> {
+/// The Views windows of settled layout `s` with `open` open, drawn as `solved`.
+pub fn drawn(s: &SectionLayout, open: &Open, solved: &Solved) -> Vec<ViewsWin> {
+    let tab_of = |id| {
+        let w = find(s, id)?;
+        Some(Tab {
+            id,
+            label: label(&name(w), open_cards(w, open).len()),
+            own: false,
+        })
+    };
     (solved.cards.iter())
         .filter_map(|(id, cards)| {
             let tile = solved.tile(SectionTile::Views(*id))?;
-            Some(ViewsWin::at(s.root, find(s, *id)?, cards.cards.len(), tile))
+            let cards = cards.cards.iter().map(|c| c.0).collect();
+            let mut win = ViewsWin::at(s.root, find(s, *id)?, cards, tile);
+            let row = tabs(s, open, *id);
+            if row.len() > 1 {
+                win.tabs = row.into_iter().filter_map(tab_of).collect();
+            }
+            Some(win)
+        })
+        .collect()
+}
+
+/// The minimised windows of settled layout `s`, in order.
+pub fn symbols(s: &SectionLayout, open: &Open) -> Vec<Symbol> {
+    (minimised(s, open).into_iter())
+        .filter_map(|(id, cards)| {
+            Some(Symbol {
+                chat: s.root,
+                id,
+                name: name(find(s, id)?),
+                cards,
+                own: false,
+            })
         })
         .collect()
 }

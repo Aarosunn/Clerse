@@ -41,9 +41,7 @@ impl Workbench {
         // A click is explicit, unlike a key typed into the composer: leave the composer (as Esc
         // would, the draft stays) and act (F verify4 25b/25d).
         self.leave_composer(window, cx);
-        if !self.model_key("tab", false, window, cx) {
-            return;
-        }
+        self.model_step("tab", window, cx);
         if let Some(l) = self.live_mut()
             && l.model.view == View::Menu
         {
@@ -185,9 +183,7 @@ impl Workbench {
     /// Crumb workspace name: the menu's home (`tab`).
     pub(crate) fn crumb_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_composer(window, cx);
-        if !self.model_key("tab", false, window, cx) {
-            return;
-        }
+        self.model_step("tab", window, cx);
         if let Some(l) = self.live_mut()
             && l.model.view == View::Menu
         {
@@ -259,6 +255,10 @@ impl Workbench {
         // A click moves the cursor without a mark: the page marks only what j / k picked.
         if last.is_some() {
             self.cursor_shown = false;
+        }
+        // A chat's or branch's window takes the colour back from a Views window.
+        if crate::viewer::view_of_win(id).is_none() {
+            self.unselect_views(cx);
         }
         match &mut self.source {
             Source::Fixture { saved, .. } => {
@@ -475,7 +475,7 @@ impl Workbench {
     pub(crate) fn win_event(&mut self, ev: WinEvent, window: &mut Window, cx: &mut Context<Self>) {
         match ev {
             WinEvent::Select(id) => {
-                self.pick_view(id);
+                self.pick_view(id, cx);
                 self.click_window(id, None, cx)
             }
             WinEvent::Message(id, i) => self.click_window(id, Some(i), cx),
@@ -506,10 +506,13 @@ impl Workbench {
             WinEvent::VersionGrab(id, i, at) => self.grab_count(id, i, at, cx),
             WinEvent::MessageGrab(id, i, at) => self.grab_message(id, i, at, cx),
             WinEvent::Tool(id, i, c) => self.tool_click(id, i, c, cx),
-            WinEvent::Grab(id, at, n) => match crate::viewer::view_of_win(id) {
-                Some(v) => self.grab_card(v, at, n == 2, cx),
-                None => self.win_drag = Some((id, at)),
-            },
+            WinEvent::Grab(id, at, n) => {
+                self.pick_view(id, cx);
+                match crate::viewer::view_of_win(id) {
+                    Some(v) => self.grab_card(v, at, n == 2, cx),
+                    None => self.win_drag = Some((id, at)),
+                }
+            }
             WinEvent::Hold(id, zone, at) => self.start_hold(id, zone, at, cx),
             WinEvent::TabHold(id, at) => {
                 self.start_hold(id, clerse_theme::components::HitZone::Head, at, cx)
@@ -596,6 +599,9 @@ impl Workbench {
             let (calls, view) = crate::viewer::open_progress(&l.model, node);
             l.ui.view_sel = view.or(l.ui.view_sel);
             l.send_all(calls);
+            if let Some(v) = view {
+                crate::views::window::reveal(l, v);
+            }
             l.dirty = true;
             return cx.notify();
         }
@@ -604,6 +610,9 @@ impl Workbench {
                 let (calls, view) = crate::viewer::open_progress(&l.model, node);
                 l.ui.view_sel = view.or(l.ui.view_sel);
                 l.send_all(calls);
+                if let Some(v) = view {
+                    crate::views::window::reveal(l, v);
+                }
                 l.dirty = true;
                 return cx.notify();
             }

@@ -115,6 +115,46 @@ async fn a_btw_ticks_the_shared_plan_and_the_chat_hears_about_it_once() {
 }
 
 #[tokio::test]
+async fn a_turn_that_cannot_start_gives_the_plan_note_back() {
+    let env = Env::with_aside("plan_tasks", "btw_tasks", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "plan it").await;
+    let a = c
+        .call(
+            "aside.ask",
+            json!({"node_id": a1, "prompt": "set task 3 back to pending"}),
+        )
+        .await;
+    c.aside_done(a["id"].as_i64().unwrap()).await;
+    let bin = |v: &str| json!({"scope": "global", "key": "claude_bin", "value": v});
+    c.call("settings.set", bin("/no/such/claude")).await;
+    let failed = c
+        .call("turn.send", json!({"node_id": a1, "prompt": "go on"}))
+        .await;
+    c.wait_event(|e| matches!(e, Event::Error { .. })).await;
+    c.call("settings.set", bin("")).await;
+
+    // The failed message no longer has the note; the next one from its reply carries it, once.
+    let notes = |nodes: Vec<clerse_protocol::Node>, id: i64| {
+        let user = nodes.into_iter().find(|n| n.id == id).unwrap();
+        user.content.attachments.len()
+    };
+    let u2 = failed["user_node"]["id"].as_i64().unwrap();
+    let a2 = failed["assistant_node"]["id"].as_i64().unwrap();
+    assert_eq!(notes(c.nodes(pid).await, u2), 0);
+    let (u3, a3) = c.turn_with(a2, "again", json!({})).await;
+    let stdin = last_stdin(&env);
+    assert!(
+        stdin.contains("Task #3") && stdin.contains("side question"),
+        "{stdin}"
+    );
+    assert_eq!(notes(c.nodes(pid).await, u3), 1);
+    let (u4, _) = c.turn_with(a3, "and again", json!({})).await;
+    assert_eq!(notes(c.nodes(pid).await, u4), 0);
+}
+
+#[tokio::test]
 async fn a_btw_asked_at_an_older_reply_ticks_the_plan_at_the_chat_tip() {
     // review-p2: the CLI task list is per chat, so a btw asked at reply 1 changes what the tip's
     // Plan card shows, and the next turn from the tip hears about it.

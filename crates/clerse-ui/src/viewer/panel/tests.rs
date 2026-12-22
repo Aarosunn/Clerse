@@ -134,3 +134,14 @@ fn a_card_gutter_moves_the_cards_that_touch_it() {
     t.move_gutter(0, (0., 900.), WIN);
     assert_eq!(at(&t.lay(WIN), 3).h, MIN_H);
 }
+
+/// The daemon takes at most 256 cards that left a window; it remembers where the newest 64 stood.
+#[test]
+fn a_window_forgets_the_cards_that_left_it_longest_ago() {
+    let mut t = CardTree::default();
+    for id in 1..=300 {
+        t.settle(&[0, id], WIN);
+    }
+    assert_eq!(t.away.len(), 64);
+    assert_eq!(t.away.last().map(|a| a.tile), Some(299));
+}

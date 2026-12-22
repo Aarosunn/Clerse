@@ -412,6 +412,8 @@ pub struct World<'a> {
     pub look: &'a HashMap<WinId, crate::canvas::motion::Look>,
     /// Sections drawn somewhere other than their rect this frame (gliding).
     pub frames: &'a HashMap<SectionId, Rect>,
+    /// Views windows on their way into or out of their symbols (`canvas::motion`).
+    pub flying: &'a [crate::canvas::motion::Flying],
     /// The canvas area on screen (window px), for culling.
     pub screen: Rect,
     /// Opacity of what is not a window on its way into or out of the focus stage: sections,
@@ -511,6 +513,17 @@ fn window_view<V: gpui::Render>(e: &Entity<V>, kept: bool) -> AnyElement {
 /// caches or rasterizes intermediate font sizes into GPUI's unbounded glyph caches.
 fn drawn_window(r: Rect, look: crate::canvas::motion::Look, view: AnyElement) -> gpui::Div {
     let win = at(r).when(look.opacity < 1., |d| d.opacity(look.opacity));
+    if let Some((w, h)) = look.full {
+        return win.overflow_hidden().child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .w(u(w))
+                .h(u(h))
+                .child(view),
+        );
+    }
     let Some(bottom) = look.clip else {
         return win.child(view);
     };
@@ -595,6 +608,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         rects,
         look,
         frames,
+        flying,
         screen,
         stream,
         stage,
@@ -657,9 +671,20 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                     )
                     .children(
                         (t.views.iter())
-                            .filter(|v| !lifted_views(v))
+                            .filter(|v| {
+                                let away = |f: &crate::canvas::motion::Flying| {
+                                    (f.win.chat, f.win.id) == (v.chat, v.id)
+                                };
+                                !lifted_views(v) && !flying.iter().any(away)
+                            })
                             .map(|v| crate::views::window::element(v, s.rect, accent, &mut views)),
                     )
+                    .children(crate::views::window::symbols(
+                        &t.symbols,
+                        (rect.w, rect.h),
+                        accent,
+                        &views.on,
+                    ))
                     .into_any_element()
             }
             None => {
@@ -685,6 +710,14 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                     .into_any_element()
             }
         });
+    let flying: Vec<AnyElement> = (flying.iter())
+        .map(|f| {
+            at(f.rect)
+                .opacity(f.opacity * stage)
+                .child(crate::views::window::ghost(&f.win, (f.rect.w, f.rect.h)))
+                .into_any_element()
+        })
+        .collect();
     let wins = rects
         .iter()
         .filter(|(id, r)| intersects(*r, visible) && !lifted(*id))
@@ -852,6 +885,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         .top(px(camera.pan.y))
         .size_full()
         .children(sections)
+        .children(flying)
         .child(lines_under)
         .children(wins)
         .child(lines)

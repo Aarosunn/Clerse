@@ -266,8 +266,6 @@ pub const PILL_FAILED_A: u32 = 0x1E060461;
 pub const PILL_FAILED_TEXT: u32 = 0xFFC2B5;
 /// Failed pill dot.
 pub const PILL_FAILED_DOT: u32 = 0xFF7B66;
-/// Fill of the inline title field in a tab (preview `.tt-in`: rgba(0,0,0,.22)).
-pub const TITLE_FIELD_FILL_A: u32 = 0x00000038;
 /// Selected text in the title field (preview `.tt-in::selection`: rgba(241,227,200,.35)).
 pub const TITLE_SELECTION_A: u32 = 0xF1E3C859;
 /// Marked row tint (`ws_table` rows with `marked`; Hub marks return in H4a). Sampled from the menu-4-organize mockup at (1400,975); not in the handoff table.
@@ -634,7 +632,7 @@ pub const POPOUT_LINE: u32 = 0x3B3634;
 pub const POPOUT_LINE_FOCUS: u32 = 0x5C5652;
 /// Popout hairline width (design px).
 pub const POPOUT_LINE_W: f32 = 2.;
-/// Muted count badge and its text (brick + cream only when something needs you).
+/// Muted count badge and its text.
 pub const RADIAL_BADGE: u32 = 0x3A3533;
 pub const RADIAL_BADGE_TEXT: u32 = 0xCCC6BE;
 /// Hover radial trigger zone (design px): its width and its gap from the window edge.
@@ -873,7 +871,7 @@ pub const LEFT_POPUP_GAP: f32 = 8.;
 /// Arc fan radial (`.radial`, `.rbtn`): a round button's fill (`--raised`), its 1.5 px outline
 /// (`--hairline`), hover (`#353331`), lit fill and outline (`.rbtn.on`: `#3A3836`, `#5C5652`),
 /// its shadow (`0 8px 16px rgba(0,0,0,.35)`), and the badge's outline (`--canvas`). Badge fills
-/// are [`RADIAL_BADGE`] / [`RADIAL_BADGE_TEXT`], or [`BRICK`] / [`CREAM`] when hot.
+/// are [`RADIAL_BADGE`] / [`RADIAL_BADGE_TEXT`].
 pub const FAN_BUTTON_FILL: u32 = 0x2C2725;
 pub const FAN_BUTTON_LINE: u32 = 0x3B3634;
 pub const FAN_BUTTON_HOVER: u32 = 0x373230;
@@ -893,6 +891,9 @@ pub const FAN_BUTTON: f32 = 36.;
 pub const FAN_BUTTON_LINE_W: f32 = 1.5;
 pub const FAN_GLYPH: f32 = 17.;
 pub const FAN_HIT_R: f32 = 108.;
+/// A picture's thumbnail in an attachment chip (`.cchip img`), design px: its side, its corners.
+pub const CHIP_THUMB: f32 = 18.;
+pub const CHIP_THUMB_RADIUS: f32 = 4.;
 /// Suggestion list bulging out of the composer (`.cpop.csug`): fill (the box's, which is focused
 /// while the list is open, so no seam shows), a row under
 /// the pointer or the cursor (`#3A3836`), a row's text (`#C9C7C2`; the typed match is
@@ -1109,8 +1110,6 @@ pub const VIEWS_WIN_BORDER_W: f32 = 2.;
 pub const VIEWS_WIN_BG: u32 = 0x131110;
 /// Its corners: square top-left (where the tab stands), 12 elsewhere.
 pub const VIEWS_WIN_RADIUS: f32 = 12.;
-/// The frame's outline while a card is held over it (`.vpanel.vdrop`).
-pub const VIEWS_WIN_DROP: u32 = 0x8A4A3B;
 /// The + and fold buttons on the tab's right: 22 px, radius 6, glyph and hover.
 pub const VIEWS_WIN_BTN: f32 = 22.;
 pub const VIEWS_WIN_BTN_FG: u32 = 0xA9A7A2;
@@ -1118,17 +1117,64 @@ pub const VIEWS_WIN_BTN_HOVER_BG: u32 = 0x2B2A29;
 /// The tab's label (700 13 px cream).
 pub const VIEWS_WIN_LABEL: u32 = 0xF1E3C8;
 pub const TYPE_VIEWS_WIN_LABEL: f32 = 13.;
-/// The tab leaves this much room on its right for the two buttons.
-pub const VIEWS_WIN_TAB_KEEP: f32 = 66.;
+/// The tab, or the row of tabs, leaves this much room on its right for the three buttons.
+pub const VIEWS_WIN_TAB_KEEP: f32 = 92.;
+/// A stack's row of tabs (`.ag-tabs .tf-t`): resting tabs a step lower and darker than the shown
+/// one, which is the window's; in a section that is not selected the shown one is muted too.
+pub const STACK_TAB_H: f32 = 23.;
+pub const STACK_TAB_FILL: u32 = 0x262422;
+pub const STACK_TAB_TEXT: u32 = 0x8D8A85;
+pub const STACK_TAB_HOVER_FILL: u32 = 0x2F2C2A;
+pub const STACK_TAB_HOVER_TEXT: u32 = 0xC9C7C2;
+pub const STACK_TAB_DIM_FILL: u32 = 0x2F221E;
+pub const STACK_TAB_DIM_TEXT: u32 = 0x8F8076;
+pub const TYPE_STACK_TAB: f32 = 12.5;
+pub const STACK_TAB_MIN: f32 = 88.;
+pub const STACK_TAB_MAX: f32 = 190.;
+pub const STACK_TAB_SHOWN_MAX: f32 = 200.;
+/// The room right of a tab, which its tail takes: resting, and shown.
+pub const STACK_TAB_ROOM: f32 = 11.;
+pub const STACK_TAB_SHOWN_ROOM: f32 = 30.;
+/// The tail's length on the shown tab, and its scale on a resting one.
+pub const STACK_TAIL: f32 = 31.;
+pub const STACK_TAIL_REST: f32 = 0.7;
+/// The row's end that stays free, to drag the whole place by.
+pub const STACK_ROW_FREE: f32 = 22.;
+/// A tab's x (`.tf-x`).
+pub const STACK_X: f32 = 18.;
+pub const STACK_X_HOVER_BG: u32 = 0x45403D;
+/// A minimised window's round symbol (`.vsym`): from the section's right edge and above its top,
+/// the gap between two, its fill in a selected section and in another.
+pub const SYMBOL: f32 = 24.;
+pub const SYMBOL_RIGHT: f32 = 14.;
+pub const SYMBOL_ABOVE: f32 = 5.;
+pub const SYMBOL_GAP: f32 = 7.;
+pub const SYMBOL_FILL: u32 = 0xD9CDB8;
+pub const SYMBOL_FILL_DIM: u32 = 0x8C8375;
+pub const SYMBOL_INK: u32 = 0x2A201D;
+/// Its two rings under the pointer (cream) or while it holds cards of the selected window
+/// (brick): how far each reaches out.
+pub const SYMBOL_RING_IN: f32 = 2.;
+pub const SYMBOL_RING_OUT: f32 = 3.5;
+pub const SYMBOL_RING_BG: u32 = 0x171514;
+pub const SYMBOL_TIP_ABOVE: f32 = 8.;
+pub const TYPE_SYMBOL_TIP: f32 = 12.5;
+/// A card opened from the window that is selected (`.tview.own`), and whose a card is
+/// (`.tf-own`).
+pub const VIEW_CARD_OWN_TAB: u32 = 0x5A3029;
+pub const VIEW_CARD_OWN_TEXT: u32 = 0xF1E3C8;
+pub const VIEW_CARD_OWNER: u32 = 0x78766F;
+pub const VIEW_CARD_OWN_OWNER: u32 = 0xC9A79A;
+pub const TYPE_VIEW_CARD_OWNER: f32 = 11.;
+/// The send button while a Views window has the colour (`.play[data-sel="view"] .csend`).
+pub const SEND_QUIET: u32 = 0x3A3836;
+pub const SEND_QUIET_INK: u32 = 0xC9C7C2;
 /// A window lit after a jump to it (ux.html `.bflash`): a branch's fill, ring and body ring
 /// (brick 16 %, 30 %, 50 %), a View card's one patch (12 %).
 pub const FLASH_FILL: u32 = 0xB4473A29;
 pub const FLASH_RING: u32 = 0xB4473A4D;
 pub const FLASH_BODY_RING: u32 = 0xB4473A80;
 pub const FLASH_CARD: u32 = 0xB4473A1F;
-/// The flash when Add > View finds the window there (`bFlash`: brick 16% fill, 30% ring).
-pub const VIEWS_WIN_FLASH_FILL: u32 = 0xB4473A29;
-pub const VIEWS_WIN_FLASH_RING: u32 = 0xB4473A4D;
 /// What the pointer carries (`winDrag`: `DSMALL`, `.held`): its size and opacity in the hand.
 pub const HELD_SCALE: f32 = 0.55;
 pub const HELD_OPACITY: f32 = 0.9;
@@ -1171,11 +1217,13 @@ pub const VIEW_CARD_KEEP: f32 = 80.;
 pub const VIEW_CARD_BTN: f32 = 26.;
 pub const VIEW_CHAIN_ON: u32 = 0xD9A592;
 pub const VIEW_CHAIN_OFF: u32 = 0x706A66;
-/// The Views window tab's room right of its label (`.vptab` padding), the width of its + menu
-/// and the fill of its rename field.
+/// The Views window tab's room right of its label (`.vptab` padding) and the width of its + menu.
 pub const VIEWS_WIN_TAB_PAD_R: f32 = 44.;
 pub const VIEWS_WIN_MENU_W: f32 = 230.;
-pub const RENAME_FILL: u32 = 0x171514;
+/// The field a name is edited in (UX `.sx-in`): its fill, the ring round it, a tab's type.
+pub const NAME_FIELD_FILL: u32 = 0x171514;
+pub const NAME_FIELD_RING: u32 = 0xA9A7A2;
+pub const TYPE_NAME_FIELD: f32 = 12.5;
 /// A diff card's rows (UX `.dv-rows`): the line tints, the removed text's fade and the room
 /// right of the code; its head's gap and the separator's type.
 pub const DIFF_CARD_ADD_A: u32 = 0x62966829;

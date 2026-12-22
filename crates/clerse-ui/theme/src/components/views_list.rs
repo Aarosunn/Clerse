@@ -12,7 +12,7 @@ use std::rc::Rc;
 /// One row of the Views list: the View's name and state word, and its dot and name's look.
 pub struct ViewsRow {
     pub name: SharedString,
-    pub state: &'static str,
+    pub state: SharedString,
     /// The dot is lit (an open View).
     pub lit: bool,
     /// The name is dimmed (a closed View).

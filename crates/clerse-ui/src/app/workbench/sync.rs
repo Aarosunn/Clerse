@@ -106,6 +106,9 @@ impl Workbench {
             .map(|e| e.node());
         let d = derive(&l.model, &l.ui, unix_ms());
         l.ui.keep_homes(&d);
+        // (An owner whose message went is kept: the View may still stand.)
+        l.ui.view_owners
+            .extend(d.view_owners.iter().map(|(v, o)| (*v, o.clone())));
         if l.model.layout.is_some() || !l.model.nodes.is_empty() {
             l.ui.retain_nodes(&l.model.nodes);
         }
@@ -314,7 +317,7 @@ impl Workbench {
     pub(crate) fn sync(&mut self, cx: &mut Context<Self>) {
         self.settle_expanded(cx);
         self.settle_agents(cx);
-        // A window folding away with its section is drawn until its glide ends.
+        // A card flying into its window's symbol is drawn until it is there.
         let ids: HashSet<WinId> = (self.windows.keys().copied())
             .filter(|id| self.motion.keeps(*id))
             .chain(self.scene.windows.iter().map(|w| w.id))
@@ -405,9 +408,7 @@ impl Workbench {
             Source::Fixture { .. } => (None, None),
         };
         let shown = self.cursor_shown;
-        if let Source::Live(l) = &self.source {
-            self.controls.chips = l.model.attachments.iter().map(|a| a.name.clone()).collect();
-        }
+        self.sync_chips(cx);
         let this = cx.entity().downgrade();
         let on_event: EventHandler = Rc::new(move |ev, w, cx| {
             this.update(cx, |t, cx| t.win_event(ev, w, cx)).ok();
@@ -438,10 +439,13 @@ impl Workbench {
                 .filter(|(cw, _)| shown && *cw == id)
                 .map(|(_, i)| i);
             let input = full.then(|| self.input.clone());
+            let named = self.live_ref().is_some_and(|l| {
+                (l.title_key.get(&id)).is_some_and(|k| l.ui.names_tab(k, l.epoch(id)))
+            });
             let rename = self
                 .renaming
                 .as_ref()
-                .filter(|f| f.r.win == id && f.section.is_none())
+                .filter(|f| f.r.win == id && f.at == FieldAt::Window)
                 .map(|f| f.input.clone());
             let msg_edit = (self.msg_edit.as_ref())
                 .filter(|e| e.win() == id)
@@ -530,6 +534,11 @@ impl Workbench {
                     .map(|b| b.2);
             entity.update(cx, |t, cx| {
                 let mut changed = t.apply(v, selected, cursor);
+                let muted = selected && self.scene.views_lit;
+                if t.muted != muted {
+                    t.muted = muted;
+                    changed = true;
+                }
                 // A /clear or a fold starts a hold: time its end now, from the state change.
                 t.arm_hold(cx);
                 if t.nodes != nodes {
@@ -545,6 +554,10 @@ impl Workbench {
                     != rename.as_ref().map(Entity::entity_id)
                 {
                     t.rename = rename;
+                    changed = true;
+                }
+                if t.named != named {
+                    t.named = named;
                     changed = true;
                 }
                 changed |= t.set_about_edit(about_edit);

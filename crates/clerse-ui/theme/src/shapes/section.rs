@@ -70,6 +70,25 @@ pub fn tile_tab_outline(w: f32, h: f32, cover: f32) -> CurvePath {
     }
 }
 
+/// A tab in a stack's row (UX `.ag-tabs .tf-t` + `.tf-curve`): a body `w` wide with a 6 px
+/// top-left corner, then the same curve [`card_tab_outline`] ends in, `tail` px long, out of the
+/// body from 1 px inside its right edge. It reaches `cover` px down over the frame's border.
+pub fn stack_tab_outline(w: f32, h: f32, tail: f32, cover: f32) -> CurvePath {
+    let (sx, sy) = (tail / 36., h / 34.);
+    let c = |x: f32, y: f32| point(w - 1. + x * sx, y * sy);
+    CurvePath {
+        start: point(0., h + cover),
+        curves: vec![
+            Curve::Line(point(0., 6.)),
+            Curve::Quad(point(0., 0.), point(6., 0.)),
+            Curve::Line(c(0., 0.)),
+            Curve::Cubic(c(8.4, 0.), c(11.2, 7.3), c(14., 17.)),
+            Curve::Cubic(c(16.8, 26.7), c(20.8, 34.), c(30.4, 34.)),
+            Curve::Line(point(w - 1. + 30.4 * sx, h + cover)),
+        ],
+    }
+}
+
 /// A View card's tab in a `w` x `h` box (UX `.tf-t.on` + `.tf-curve`): a 6 px top-left corner,
 /// flat top, then the S-curve down to the card, drawn from the page's 36 x 34 path at 31 px wide.
 pub fn card_tab_outline(w: f32, h: f32) -> CurvePath {

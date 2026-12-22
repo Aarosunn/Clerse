@@ -34,6 +34,7 @@ pub(super) fn view_window(
         stack: None,
         dimmed: false,
         clay: false,
+        own: false,
         scroll_end: false,
         picked: ui.view_sel == Some(v.id),
         linked: v.linked_id.is_some(),
@@ -416,6 +417,7 @@ pub(super) fn thread_win(
         stack: None,
         dimmed: false,
         clay: false,
+        own: false,
         // Live threads grow at the bottom: show the newest part.
         scroll_end: true,
         picked: false,

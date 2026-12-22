@@ -88,6 +88,11 @@ fn side_state(s: &MenuScene) -> Option<(bool, bool)> {
     Some((sb.collapsed, sb.wide_anyway))
 }
 
+/// Something lies over the sidebar: a sheet or the keys.
+fn covered(s: &MenuScene) -> bool {
+    s.overlay.is_some() || s.keys.is_some()
+}
+
 /// The collections whose count is higher in `new` than in `old` (canvases were moved in).
 fn grown(old: &MenuScene, new: &MenuScene) -> Vec<SideItem> {
     let rows = |s: &MenuScene| {
@@ -531,6 +536,11 @@ impl MenuView {
                 // The row under the pointer is not the one it was.
                 self.side_on = (None, None);
             }
+            // The bulge is not drawn while covered, so gpui never says the pointer left it: the
+            // row would still be open when the sheet closes. (The icon stays drawn and does.)
+            if covered(&scene) {
+                self.side_on.1 = None;
+            }
             if !motion::disabled() {
                 let now = Instant::now();
                 for item in grown(&self.scene, &scene) {
@@ -810,7 +820,7 @@ impl Render for MenuView {
             turn,
             closing: self.closing(),
             drop: self.dropping(),
-            covered: self.scene.overlay.is_some() || self.scene.keys.is_some(),
+            covered: covered(&self.scene),
         };
         if tx.closing.is_some() {
             self.closing_drawn(cx);

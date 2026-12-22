@@ -7,49 +7,45 @@ use crate::tokens::{FAN_BUMP_DISC, FAN_BUMP_INSET, FAN_BUMP_JOIN};
 use gpui::{Bounds, point};
 
 /// How far inside the window's outer edge the bump starts: the centre of its 2 px border
-/// (the artifact's path starts at x = -1).
+/// (the artifact's path starts 1 px in).
 const BUMP_EDGE_IN: f32 = 1.;
 
-/// The radial's bump at `anchor` (the middle of the window's outer edge on `side`), `k` px per
+/// The radial's bump at `anchor` (the middle of the window's left edge), `k` px per
 /// design px: concave `FAN_BUMP_JOIN` joins leave the edge, then a cap of a `FAN_BUMP_DISC`
 /// radius disc centred `FAN_BUMP_INSET` inside the window. At zoom 1 that is the artifact's
-/// `M-1 0 A10 10 0 0 0 5.2 9.25 A40 40 0 0 1 5.2 83.25 A10 10 0 0 0 -1 92.5` around y = 46.25.
-pub fn arc_bump(anchor: P, side: Side, k: f32) -> Outline {
+/// `M-1 0 A10 10 0 0 0 5.2 9.25 A40 40 0 0 1 5.2 83.25 A10 10 0 0 0 -1 92.5` around y = 46.25,
+/// mirrored to the left as the page does.
+pub fn arc_bump(anchor: P, k: f32) -> Outline {
     let (disc, join) = (FAN_BUMP_DISC * k, FAN_BUMP_JOIN * k);
-    // Built for Side::Right (growing to +x), then mirrored for Left.
-    let edge = anchor.x - BUMP_EDGE_IN * k;
-    let disc_c = point(anchor.x - FAN_BUMP_INSET * k, anchor.y);
+    let edge = anchor.x + BUMP_EDGE_IN * k;
+    let disc_c = point(anchor.x + FAN_BUMP_INSET * k, anchor.y);
     // A join circle touches the edge line and the disc from outside.
-    let join_cx = edge + join;
+    let join_cx = edge - join;
     let dx = join_cx - disc_c.x;
     let dy = ((disc + join).powi(2) - dx * dx).max(0.).sqrt();
     let s = disc / (disc + join);
     let touch = |sign: f32| point(disc_c.x + dx * s, disc_c.y + sign * dy * s);
-    let right = Outline {
+    Outline {
         start: point(edge, anchor.y - dy),
         segs: vec![
             Seg::Arc {
                 to: touch(-1.),
                 radius: join,
-                sweep: false,
+                sweep: true,
             },
             Seg::Arc {
                 to: touch(1.),
                 radius: disc,
-                sweep: true,
+                sweep: false,
             },
             Seg::Arc {
                 to: point(edge, anchor.y + dy),
                 radius: join,
-                sweep: false,
+                sweep: true,
             },
             Seg::Line(point(edge, anchor.y - dy)),
         ],
         closed: true,
-    };
-    match side {
-        Side::Right => right,
-        Side::Left => mirror_x(&right, anchor.x),
     }
 }
 
@@ -114,31 +110,23 @@ mod tests {
 
     #[test]
     fn the_bump_matches_the_artifact_path() {
-        // The artifact's path, shifted so the anchor (edge middle) is the origin.
-        let o = arc_bump(point(0., 0.), Side::Right, 1.);
-        assert!(close(o.start, -1., -46.25), "{:?}", o.start);
+        // The artifact's path mirrored, shifted so the anchor (edge middle) is the origin.
+        let o = arc_bump(point(0., 0.), 1.);
+        assert!(close(o.start, 1., -46.25), "{:?}", o.start);
         let tos: Vec<P> = o.segs.iter().map(Seg::to).collect();
-        assert!(close(tos[0], 5.2, -37.), "{:?}", tos[0]);
-        assert!(close(tos[1], 5.2, 37.), "{:?}", tos[1]);
-        assert!(close(tos[2], -1., 46.25), "{:?}", tos[2]);
+        assert!(close(tos[0], -5.2, -37.), "{:?}", tos[0]);
+        assert!(close(tos[1], -5.2, 37.), "{:?}", tos[1]);
+        assert!(close(tos[2], 1., 46.25), "{:?}", tos[2]);
         // The cap reaches 30 px out: a 40 px disc centred 10 px inside the edge.
-        let (_, hi) = o.extent();
-        assert!((hi.x - 30.).abs() < 0.2, "{hi:?}");
+        let (lo, _) = o.extent();
+        assert!((lo.x + 30.).abs() < 0.2, "{lo:?}");
         assert!((arc_bump_half_h(1.) - 46.25).abs() < 0.01);
     }
 
     #[test]
-    fn the_left_bump_mirrors_the_right_one_about_the_anchor() {
-        let o = arc_bump(point(100., 50.), Side::Left, 1.);
-        assert!(close(o.start, 101., 3.75), "{:?}", o.start);
-        let (lo, _) = o.extent();
-        assert!((lo.x - 70.).abs() < 0.2, "{lo:?}");
-    }
-
-    #[test]
     fn the_bump_scales_with_zoom() {
-        let o = arc_bump(point(0., 0.), Side::Right, 0.5);
-        assert!(close(o.start, -0.5, -23.125), "{:?}", o.start);
+        let o = arc_bump(point(0., 0.), 0.5);
+        assert!(close(o.start, 0.5, -23.125), "{:?}", o.start);
         assert!((arc_bump_half_h(0.5) - 23.125).abs() < 0.01);
     }
 

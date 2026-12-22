@@ -29,7 +29,7 @@ use gpui::{
 };
 
 use crate::app::chrome;
-use crate::app::workbench::{Source, Workbench};
+use crate::app::workbench::{FieldAt, Source, Workbench};
 use crate::canvas::landing::Held;
 use crate::canvas::paint::size_f;
 use crate::canvas::relax::{self, Heading, Mover};
@@ -306,7 +306,8 @@ impl Workbench {
         let double = e.click_count == 2;
         let grip = match hit {
             SectionHit::Title if double => {
-                return self.start_section_rename(s.layout.root, window, cx);
+                let root = s.layout.root;
+                return self.start_chat_rename(root, FieldAt::Section(root), window, cx);
             }
             _ if double => return self.reset_section(s, cx),
             SectionHit::Title => Grip::Move,

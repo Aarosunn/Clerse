@@ -3,17 +3,53 @@
 //! Defensive by design: a method, item type or field we do not know is ignored, and a field with
 //! an unexpected shape becomes its default, so that a new Codex can never make us lose the end of
 //! a turn. Only the ids that say where a message belongs are required.
+//!
+//! Asks are the exception: what the user must see before allowing is [`Shown`], which remembers
+//! that it could not be read, and then the ask can only be denied.
 
 use super::command::path_text;
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::PathBuf;
 
 /// Reads any JSON value; one that does not fit `T` becomes `T::default()`.
 fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(d: D) -> Result<T, D::Error> {
     Ok(serde_json::from_value(Value::deserialize(d)?).unwrap_or_default())
+}
+
+/// A field of an ask that the user must see before they allow it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Shown<T> {
+    #[default]
+    Absent,
+    Is(T),
+    /// It is there, in a shape we do not know.
+    Unreadable,
+}
+
+impl<T> Shown<T> {
+    fn readable(&self) -> bool {
+        !matches!(self, Self::Unreadable)
+    }
+
+    pub fn get(self) -> Option<T> {
+        match self {
+            Self::Is(value) => Some(value),
+            Self::Absent | Self::Unreadable => None,
+        }
+    }
+}
+
+impl<'de, T: DeserializeOwned> Deserialize<'de> for Shown<T> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(match Value::deserialize(d)? {
+            Value::Null => Self::Absent,
+            value => serde_json::from_value(value).map_or(Self::Unreadable, Self::Is),
+        })
+    }
 }
 
 /// Codex's requests and ours count separately; the two kinds of id are never mixed.
@@ -51,6 +87,8 @@ pub enum Incoming {
     },
     /// Of the account, not of a thread.
     RateLimits(RateLimits),
+    /// Codex waits for an answer to something we could not read.
+    Unreadable(RequestId),
     /// Known not to matter, unknown, or broken.
     Ignored,
 }
@@ -71,7 +109,7 @@ struct Envelope {
 
 pub fn parse_line(line: &[u8]) -> Incoming {
     let Ok(m) = serde_json::from_slice::<Envelope>(line) else {
-        return Incoming::Ignored;
+        return unread_request(line).map_or(Incoming::Ignored, Incoming::Unreadable);
     };
     match (m.id, m.method) {
         (Some(id), Some(method)) => Incoming::Request {
@@ -85,6 +123,41 @@ pub fn parse_line(line: &[u8]) -> Incoming {
         (None, Some(method)) => notification(&method, m.params).unwrap_or(Incoming::Ignored),
         (None, None) => Incoming::Ignored,
     }
+}
+
+/// The id of a request in a line that cannot be read as a whole: cut off, or nested too deep.
+/// Codex writes the id before the long part (recorded: `method`, `id`, `params`).
+pub(super) fn unread_request(line: &[u8]) -> Option<RequestId> {
+    #[derive(Default)]
+    struct Head {
+        method: bool,
+        id: Option<RequestId>,
+    }
+    impl<'de> Visitor<'de> for &mut Head {
+        type Value = ();
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a message")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut fields: A) -> Result<(), A::Error> {
+            while let Some(name) = fields.next_key::<String>()? {
+                match name.as_str() {
+                    "id" => self.id = fields.next_value()?,
+                    name => {
+                        self.method |= name == "method";
+                        // Skips any depth.
+                        fields.next_value::<IgnoredAny>()?;
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+    let mut head = Head::default();
+    // An error only says where the readable part ends; what came before it counts.
+    let _ = serde_json::Deserializer::from_slice(line).deserialize_map(&mut head);
+    head.id.filter(|_| head.method)
 }
 
 /// What happened in a thread.
@@ -274,6 +347,14 @@ pub struct TurnError {
     pub additional_details: Option<String>,
 }
 
+impl Turn {
+    /// Is this the end of the turn `running`? An id we cannot read (empty) is taken for it: a
+    /// chat must never go on "working" for that.
+    pub fn ends(&self, running: &str) -> bool {
+        self.id == running || self.id.is_empty() || running.is_empty()
+    }
+}
+
 /// One step of a turn. `id` is the call's id; asks and deltas name it.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(
@@ -390,9 +471,10 @@ pub enum Item {
 #[serde(rename_all = "camelCase")]
 pub enum AgentActivity {
     Started,
+    /// Its parent wrote to it, so it works again.
+    Interacted,
     Completed,
     Interrupted,
-    /// Includes `interacted`: the parent wrote to it.
     #[default]
     Other,
 }
@@ -550,23 +632,34 @@ pub enum ServerRequest {
 pub struct CommandAsk {
     pub thread_id: String,
     pub item_id: String,
-    #[serde(default, deserialize_with = "lenient")]
-    pub reason: Option<String>,
-    #[serde(default, deserialize_with = "lenient")]
-    pub command: Option<String>,
-    #[serde(default, deserialize_with = "lenient")]
-    pub cwd: Option<String>,
+    /// Absent in older versions: a command.
+    #[serde(default)]
+    pub kind: Shown<CommandAskKind>,
+    #[serde(default)]
+    pub reason: Shown<String>,
+    #[serde(default)]
+    pub command: Shown<String>,
+    #[serde(default)]
+    pub cwd: Shown<String>,
     /// Set when the ask is about reaching a host.
-    #[serde(default, deserialize_with = "lenient")]
-    pub network_approval_context: Option<NetworkContext>,
+    #[serde(default)]
+    pub network_approval_context: Shown<NetworkContext>,
     #[serde(default)]
     pub additional_permissions: Value,
+}
+
+/// Another kind (`humanCommand`, which we never ask for, or a new one) is unreadable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CommandAskKind {
+    Command,
+    /// Input for a command that is already running.
+    WriteStdin,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct NetworkContext {
     pub host: String,
-    #[serde(default, deserialize_with = "lenient")]
     pub protocol: String,
 }
 
@@ -575,11 +668,11 @@ pub struct NetworkContext {
 pub struct FileAsk {
     pub thread_id: String,
     pub item_id: String,
-    #[serde(default, deserialize_with = "lenient")]
-    pub reason: Option<String>,
+    #[serde(default)]
+    pub reason: Shown<String>,
     /// Allowing also opens this folder for writing until the session ends.
-    #[serde(default, deserialize_with = "lenient")]
-    pub grant_root: Option<String>,
+    #[serde(default)]
+    pub grant_root: Shown<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -587,10 +680,10 @@ pub struct FileAsk {
 pub struct PermissionsAsk {
     pub thread_id: String,
     pub item_id: String,
-    #[serde(default, deserialize_with = "lenient")]
-    pub reason: Option<String>,
-    #[serde(default, deserialize_with = "lenient")]
-    pub cwd: Option<String>,
+    #[serde(default)]
+    pub reason: Shown<String>,
+    #[serde(default)]
+    pub cwd: Shown<String>,
     #[serde(default, deserialize_with = "lenient")]
     pub permissions: Map<String, Value>,
 }
@@ -639,10 +732,45 @@ pub struct ElicitationAsk {
     pub mode: String,
     #[serde(default, deserialize_with = "lenient")]
     pub message: String,
+    /// `openai/userVerification` has these two instead of a message.
     #[serde(default, deserialize_with = "lenient")]
-    pub url: Option<String>,
+    pub title: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub description: String,
+    #[serde(default)]
+    pub url: Shown<String>,
     #[serde(default)]
     pub requested_schema: Value,
+    /// Free-form details, e.g. the tool call it is about.
+    #[serde(default, rename = "_meta")]
+    pub meta: Value,
+}
+
+impl ElicitationAsk {
+    pub fn text(&self) -> String {
+        let parts = match self.message.is_empty() {
+            false => vec![&self.message],
+            true => vec![&self.title, &self.description],
+        };
+        let parts: Vec<_> = (parts.into_iter())
+            .filter(|p| !p.is_empty())
+            .map(String::as_str)
+            .collect();
+        parts.join("\n")
+    }
+
+    /// Does its form ask for nothing but a yes?
+    fn no_fields(&self) -> bool {
+        match &self.requested_schema {
+            Value::Null => true,
+            Value::Object(schema) => match schema.get("properties") {
+                Some(Value::Object(fields)) => fields.is_empty(),
+                None | Some(Value::Null) => schema.keys().all(|k| k == "type" || k == "$schema"),
+                Some(_) => false,
+            },
+            _ => false,
+        }
+    }
 }
 
 /// What the user decided. Always for this one request: "always allow" is our own memory
@@ -685,17 +813,34 @@ impl ServerRequest {
         }
     }
 
-    /// Can [`Answer::Allow`] be sent? An MCP form with fields needs values we have no UI for.
+    /// Can [`Answer::Allow`] be sent? Only if we can show what it allows. An MCP form with fields
+    /// needs values we have no UI for.
     pub fn can_allow(&self) -> bool {
         match self {
-            Self::Command(_) | Self::FileChange(_) | Self::Permissions(_) => true,
-            Self::Elicitation(a) => match a.mode.as_str() {
-                "url" => true,
-                "form" | "openai/form" | "openaiForm" => (a.requested_schema.get("properties"))
-                    .and_then(Value::as_object)
-                    .is_none_or(Map::is_empty),
-                _ => false,
-            },
+            Self::Command(a) => {
+                let named = matches!(&a.command, Shown::Is(c) if !c.trim().is_empty())
+                    || matches!(a.network_approval_context, Shown::Is(_));
+                named
+                    && a.kind.readable()
+                    && a.command.readable()
+                    && a.network_approval_context.readable()
+                    && a.cwd.readable()
+                    && a.reason.readable()
+            }
+            Self::FileChange(a) => a.grant_root.readable() && a.reason.readable(),
+            Self::Permissions(a) => {
+                a.permissions.values().any(|v| !v.is_null())
+                    && a.cwd.readable()
+                    && a.reason.readable()
+            }
+            Self::Elicitation(a) => {
+                let whole = match a.mode.as_str() {
+                    "url" => matches!(a.url, Shown::Is(_)),
+                    "form" | "openai/form" | "openaiForm" => a.no_fields(),
+                    _ => false,
+                };
+                whole && !a.server_name.is_empty() && !a.text().is_empty()
+            }
             Self::UserInput(_) | Self::Unsupported { .. } => false,
         }
     }
@@ -777,13 +922,29 @@ impl Access {
         }
     }
 
-    /// The access a thread reports, so that a chat shows the real one.
+    /// The access a thread reports, so that a chat shows the real one. The user's Codex config
+    /// can make a sandbox of the same type wider; that is not the access we name.
     fn of(opened: &Value) -> Option<Self> {
         (Self::ALL.into_iter()).find(|a| {
             opened["sandbox"]["type"] == a.policy()
+                && (*a == Self::Bypass || !Self::widened(opened))
                 && opened["approvalPolicy"] == a.approval()
                 && opened["approvalsReviewer"] == REVIEWER
         })
+    }
+
+    /// Does the sandbox reach the network, or write outside the thread's folder?
+    fn widened(opened: &Value) -> bool {
+        let only_cwd = |roots: &Value| match roots {
+            Value::Null => true,
+            Value::Array(roots) => roots.iter().all(|r| *r == opened["cwd"]),
+            _ => false,
+        };
+        let sandbox = &opened["sandbox"];
+        let offline = matches!(sandbox["networkAccess"], Value::Null | Value::Bool(false));
+        !(offline
+            && only_cwd(&sandbox["writableRoots"])
+            && only_cwd(&opened["runtimeWorkspaceRoots"]))
     }
 }
 
