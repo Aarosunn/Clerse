@@ -554,6 +554,7 @@ mod tests {
             rect: frame,
             tiled: Some(Tiled {
                 chat: 1,
+                alone: None,
                 state: SectionState::Idle,
                 gutters: vec![],
                 views: vec![],

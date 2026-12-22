@@ -91,6 +91,8 @@ Allowed:
 - Registering your own HTTP hook to receive Claude events.
 - Distributing Clerse as source where each user runs their own CLI under their own login.
 
+A folder's own Claude settings (hooks, MCP servers, allow rules) are used only after the user said so, once per folder (ADR 0032).
+
 Not allowed:
 - Third-party subscription routing: routing several users' Pro/Max credentials through your servers.
 - Client identity spoofing: impersonating the Claude Code binary to bill SDK calls to a subscription (a deliberate bypass, breakable at any time). Clerse sends `CLAUDE_CODE_ENTRYPOINT=clerse`, never `cli`.

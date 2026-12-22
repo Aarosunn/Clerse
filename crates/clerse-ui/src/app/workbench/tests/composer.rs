@@ -89,11 +89,19 @@ fn the_model_picker_opens_by_click_and_key_and_owns_the_keys(cx: &mut TestAppCon
         wb.read_with(cx, |t, _| t.controls.open),
         Some((Menu::Attach, 1))
     );
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.controls.cursor),
+        None,
+        "no row lit"
+    );
     click(cx, point(px(355.), px(700.)));
     assert_eq!(
         wb.read_with(cx, |t, _| (t.controls.open, t.camera)),
         (None, before.1)
     );
+    // By key it opens on its first row.
+    cx.simulate_keystrokes("ctrl-u");
+    assert_eq!(wb.read_with(cx, |t, _| t.controls.cursor), Some(0));
 }
 
 /// `5fc18a02`: a branch's model picker hangs over the Views window beside it, whole and on top: the
@@ -201,6 +209,61 @@ fn the_context_panel_opens_where_a_pan_left_the_chat(cx: &mut TestAppContext) {
     // The panel drops 4 px into place while it fades in.
     assert!((after.0 - before.0).abs() < px(1.), "{before:?} {after:?}");
     assert!((after.1 - before.1).abs() < px(6.), "{before:?} {after:?}");
+}
+
+/// A row with more inside than there is room for: the panel grows down to its chat's foot and
+/// scrolls from there, so that the last line can be reached.
+#[gpui::test]
+fn the_context_panel_ends_at_its_chats_foot_and_scrolls(cx: &mut TestAppContext) {
+    let mut scene = fixtures::load("canvas-1").unwrap();
+    for w in &mut scene.windows {
+        if let Body::Thread {
+            composer: Composer::Full { context, .. },
+            ..
+        } = &mut w.body
+        {
+            let skills = context.rows.iter_mut().find(|r| r.name == "Skills");
+            let one = ("a-skill".to_string(), "1k".to_string());
+            skills.expect("the sample has skills").items = vec![one; 60];
+        }
+    }
+    let (_, cx) = open(scene, cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-g");
+    advance_chats(cx, 0.5);
+    let shut = cx.debug_bounds("ctx-panel").expect("the panel");
+    let free = cx.debug_bounds("ctx-dim").unwrap();
+    assert!(
+        shut.contains(&free.center()),
+        "it all fits: {shut:?} {free:?}"
+    );
+    click_on(cx, "ctx-row-2");
+    advance_chats(cx, 0.5);
+    let grown = cx.debug_bounds("ctx-panel").unwrap();
+    let foot = cx.debug_bounds("composer-box").unwrap().bottom();
+    assert_eq!(grown.top(), shut.top(), "its top stays");
+    assert!(
+        grown.bottom() > foot && grown.bottom() <= foot + px(16.5),
+        "{grown:?} {foot:?}"
+    );
+    assert!(cx.debug_bounds("ctx-dim").unwrap().top() > grown.bottom());
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: grown.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-5000.))),
+        modifiers: Modifiers::default(),
+        touch_phase: TouchPhase::Moved,
+    });
+    cx.run_until_parked();
+    let free = cx.debug_bounds("ctx-dim").unwrap();
+    assert!(
+        free.bottom() <= grown.bottom(),
+        "reached: {free:?} {grown:?}"
+    );
+    assert!(
+        cx.debug_bounds("ctx-close").unwrap().top() > grown.top(),
+        "the head stays"
+    );
 }
 
 #[gpui::test]
@@ -1379,10 +1442,11 @@ fn the_mode_picked_in_an_empty_project_is_its_first_chats(cx: &mut TestAppContex
                   call: &Call,
                   v: Result<serde_json::Value, clerse_protocol::RpcError>| {
         wb.update_in(cx, |t, w, cx| {
-            let l = t.live_mut().unwrap();
-            let next = l.model.on_response(call, v);
-            l.dirty = true;
-            t.after_model(w, cx);
+            let mut next = vec![];
+            t.with_live(w, cx, |l| {
+                next = l.model.on_response(call, v);
+                l.dirty = true;
+            });
             next
         })
     };

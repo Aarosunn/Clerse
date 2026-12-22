@@ -41,6 +41,13 @@ impl Workbench {
                 back.push((win, text));
             }
         }
+        // Texts the model gives back, each to the box of its own window.
+        for (node, text) in std::mem::take(&mut l.model.returned) {
+            match l.win_of_node.get(&node) {
+                Some(&win) => back.push((l.line_in(win), text)),
+                None => l.model.restore_prompt(&text),
+            }
+        }
         for (win, text) in sent_wins {
             self.controls.set_cache_reset(win, false);
             *self.queue_slide.entry(win).or_default() += 1;

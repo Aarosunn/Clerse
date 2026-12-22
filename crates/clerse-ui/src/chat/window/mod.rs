@@ -152,6 +152,8 @@ pub enum WinEvent {
     Decide(WinId, usize, &'static str),
     /// Show all of the change on the request card at (window, item).
     AskMore(WinId, usize),
+    /// An answer on the card about the folder's own settings; None: not now.
+    Folder(WinId, Option<clerse_protocol::FolderChoice>),
     /// Answer `k` of the question message `item` shows: the chat's next message.
     Answer(WinId, usize, usize),
     /// The copy button under the user's message `item`.
@@ -314,6 +316,8 @@ pub struct ThreadWindow {
     pub carried: bool,
     /// Tiled in its chat's section (`WinView::tile`).
     pub tile: bool,
+    /// See `WinView::quiet`.
+    pub quiet: bool,
     /// The canvas is in the focus stage (`WinView::staged`).
     pub staged: bool,
     /// Its opacity on the way into or out of the focus stage (`draw`).
@@ -518,8 +522,8 @@ impl ThreadWindow {
             self.staged = v.staged;
             changed = true;
         }
-        if self.tile != v.tile {
-            self.tile = v.tile;
+        if (self.tile, self.quiet) != (v.tile, v.quiet) {
+            (self.tile, self.quiet) = (v.tile, v.quiet);
             changed = true;
         }
         if (self.selected, self.cursor) != (selected, cursor) {
@@ -640,6 +644,7 @@ impl ThreadWindow {
             expanded: None,
             carried: false,
             tile: false,
+            quiet: false,
             staged: false,
             stage: clerse_theme::motion::Tween::at_rest(1.),
             entered: None,
@@ -771,7 +776,7 @@ impl ThreadWindow {
         use crate::chat::work::Work;
         self.now = self.clock();
         let marked = self.look().is_some_and(|l| l.rows == Rows::Messages);
-        let busy = self.win.status.live() || matches!(self.win.status, TabStatus::Waiting);
+        let busy = turn_runs(&self.win);
         self.work = if marked && !clerse_theme::motion::disabled() {
             self.work.step(busy, self.now)
         } else {
@@ -892,8 +897,18 @@ fn sent(old: &Body, new: &Body) -> bool {
     }
 }
 
+/// Its turn runs or waits for the user, so it can be stopped. What waits for the question about the
+/// folder's settings is not a turn yet.
+pub(crate) fn turn_runs(win: &Win) -> bool {
+    let asks = |b: &Body| matches!(b, Body::Thread { items, .. } if items.iter().any(|i| matches!(i, Item::Folder(_))));
+    win.status.live() || win.status == TabStatus::Waiting && !asks(&win.body)
+}
+
 fn is_card(i: &Item) -> bool {
-    matches!(i, Item::Permission(_) | Item::Question { .. })
+    matches!(
+        i,
+        Item::Permission(_) | Item::Question { .. } | Item::Folder(_)
+    )
 }
 
 /// What the cards ask that wait for the user in the thread (they sit at its end).
@@ -904,6 +919,7 @@ fn asked(b: &Body) -> Vec<(&str, &str, &[String])> {
     let texts = items.iter().filter_map(|i| match i {
         Item::Permission(p) => Some((&p.title[..], &p.command[..], &p.details[..])),
         Item::Question { question, .. } => Some((&question[..], "", &[][..])),
+        Item::Folder(f) => Some((&f.question[..], "", &[][..])),
         _ => None,
     });
     texts.collect()
@@ -1026,6 +1042,18 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
         | Item::ShellRights { .. } => 1,
         Item::Permission(_) => 4,
         Item::Question { options, .. } => options.len() + 2,
+        Item::Folder(f) => {
+            let rows = |t: &gpui::SharedString| {
+                t.lines()
+                    .map(|l| l.chars().count() / chars_per_line + 1)
+                    .sum()
+            };
+            f.parts
+                .iter()
+                .map(|p| 1 + p.text.as_ref().map_or(0, rows))
+                .sum::<usize>()
+                + 6
+        }
         Item::Output { line, .. } => line.chars().count() / chars_per_line + 1,
     }
 }

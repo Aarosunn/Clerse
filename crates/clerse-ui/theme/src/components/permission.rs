@@ -386,12 +386,12 @@ pub fn permission_card_reply(
                         .child("Enter sends the reply and denies \u{b7} Esc backs out"),
                 )
                 .child(
-                    perm_reply_button("Back", false)
+                    perm_button("Back", false)
                         .id("perm-reply-back")
                         .on_click(move |_, w, cx| on_back(w, cx)),
                 )
                 .child(
-                    perm_reply_button("Send and deny", true)
+                    perm_button("Send and deny", true)
                         .id("perm-reply-send")
                         .on_click(move |_, w, cx| on_send(w, cx)),
                 ),
@@ -404,8 +404,61 @@ pub fn permission_card_reply(
     )
 }
 
-/// Back and Send of the deny-reason box (UX page `.tperm-ra button`, `.go`).
-fn perm_reply_button(label: &'static str, go: bool) -> Div {
+/// The card that asks about a folder's own Claude settings: each thing they hold (what it is,
+/// then its text, whole), the question, the answers, and what they mean. Its answers have no
+/// keycaps: only a click gives one.
+pub fn folder_card(
+    parts: impl Iterator<Item = (SharedString, Option<SharedString>)>,
+    question: SharedString,
+    buttons: impl IntoIterator<Item = AnyElement>,
+) -> Div {
+    let line = |ink, size, words: SharedString| {
+        text(size, ink)
+            .line_height(relative(PERM_LINE))
+            .whitespace_normal()
+            .child(words)
+    };
+    perm_place(
+        perm_box()
+            .child(line(
+                PERM_CARD_TEXT,
+                TYPE_PERM,
+                "This folder has its own Claude settings".into(),
+            ))
+            .children(parts.map(|(label, whole)| {
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(u(4.))
+                    .child(line(PERM_MUTED, TYPE_PERM_KEY, label))
+                    .children(whole.map(perm_whole))
+            }))
+            .child(line(PERM_CARD_TEXT, TYPE_PERM, question))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_wrap()
+                    .gap_x(u(6.))
+                    .gap_y(u(4.))
+                    .children(buttons),
+            )
+            .child(line(
+                PERM_MUTED,
+                TYPE_PERM_KEY,
+                "Your message waits for the answer. No keeps CLAUDE.md, and leaves out the \
+                 folder's hooks, MCP servers, allow rules, skills and commands, CLAUDE.local.md \
+                 and the CLAUDE.md of folders above. Asked once: later changes to the files are \
+                 not shown again. The answer can be changed in Settings."
+                    .into(),
+            )),
+    )
+}
+
+/// Back and Send of the deny-reason box (UX page `.tperm-ra button`, `.go`), and the answers of
+/// [`folder_card`].
+pub fn perm_button(label: &'static str, go: bool) -> Div {
     let b = div()
         .flex_none()
         .px(u(10.))

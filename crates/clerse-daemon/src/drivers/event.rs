@@ -35,7 +35,8 @@ pub(crate) enum DriverEvent {
     ToolEnd(ToolEnd),
     /// The CLI waits for the user's decision.
     Ask(Ask),
-    /// The CLI takes no answer to this ask any more. Not said of an ask that was answered.
+    /// The CLI takes no answer to this ask any more. Not said of an ask that was answered: a yes it
+    /// did not hear is [`Self::YesNotSaid`].
     AskGone(AskId),
     /// The bridge said yes to this ask, and the CLI never heard it.
     YesNotSaid {

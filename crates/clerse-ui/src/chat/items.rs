@@ -571,7 +571,7 @@ pub fn full_composer(
             *cursor,
         ),
         // The panel draws itself from the scene's numbers.
-        Some((Menu::Context, ..)) => c.menu(ui::ComposerMenu::Context, vec![], 0),
+        Some((Menu::Context, ..)) => c.menu(ui::ComposerMenu::Context, vec![], None),
         Some((Menu::Model, ..)) | None => c,
     }
 }

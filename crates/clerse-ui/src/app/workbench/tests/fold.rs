@@ -2,7 +2,7 @@
 use super::requests::set_guard_clock;
 use super::views_windows::open_with_branch_card;
 use super::*;
-use clerse_theme::tokens::{FOLD_STRIP, TILE_TAB};
+use clerse_theme::tokens::{FOLD_STRIP, TAB_SELECTED, TILE_TAB};
 
 /// Every window's place, and whether it is folded.
 fn places(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<(WinId, Rect, bool)> {
@@ -38,6 +38,25 @@ fn the_dash_folds_a_chat_in_place_and_the_square_opens_it(cx: &mut TestAppContex
     click_on(cx, "win-min-frame-1");
     assert_eq!(places(&wb, cx), open);
     assert!(sent(&wb, cx).is_empty(), "nothing for the daemon");
+}
+
+/// Alone in its section its head is the high tab, and the section closes round what is left (UX page
+/// `fitSection`, every frame).
+#[gpui::test]
+fn the_section_of_a_folded_chat_alone_closes_round_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let section = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.scene.sections[0].rect);
+    let (open, round) = (rect_of(&wb, cx, 1), section(cx));
+    wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Park(1), w, cx));
+    draw(cx);
+    let h = TAB_SELECTED + FOLD_STRIP;
+    assert_eq!(rect_of(&wb, cx, 1), Rect { h, ..open });
+    let gone = open.h - h;
+    let want = Rect {
+        h: round.h - gone,
+        ..round
+    };
+    assert_eq!(section(cx), want);
 }
 
 /// As on the page: the fold is no step of its own, and a restart finds the chat open where it was.

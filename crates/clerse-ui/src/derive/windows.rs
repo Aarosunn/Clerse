@@ -428,8 +428,13 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
             unsent: true,
         });
     }
-    // Pending requests for this thread's visible nodes (current project only).
     let mut waiting = false;
+    if let Some((from, card)) = model.folder_card(|n| visible_nodes.iter().any(|v| v.id == n)) {
+        waiting = true;
+        d.node_of_item.insert((id, items.len()), from);
+        items.push(Item::Folder(card.clone()));
+    }
+    // Pending requests for this thread's visible nodes (current project only).
     for req in &model.permissions {
         if Some(req.project_id) != model.project
             || !visible_nodes.iter().any(|n| n.id == req.node_id)
@@ -575,10 +580,7 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
         .iter()
         .filter(|r| Some(r.project_id) == model.project && r.node_id == n.id)
         .collect();
-    let root = model.root_of(n.id);
-    let shells: Vec<_> = (root.map_or(&[][..], |r| model.shells_of(r)).iter())
-        .filter(|s| s.parent_node_id == n.id)
-        .collect();
+    let shells = model.shells_of_reply(n.id);
     let pinned = plan.is_some() && viewer::plan_pinned(model, n.id);
     reply_items(
         n,

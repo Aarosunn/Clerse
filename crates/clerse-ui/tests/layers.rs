@@ -919,3 +919,42 @@ fn dropping_an_image_draws_the_window_again_from_its_layers(cx: &mut TestAppCont
     assert_eq!(after.views, before.views);
     assert_eq!(after.reused_views, before.reused_views + 2);
 }
+
+/// A line of code breaks where the UX page breaks it, at its spaces (gpui: `breaks_before`).
+#[gpui::test]
+fn a_long_line_breaks_at_spaces(cx: &mut TestAppContext) {
+    let cx = cx.add_empty_window();
+    let broken = |text: &'static str, columns: f32, cx: &mut VisualTestContext| {
+        cx.update(|window, _| {
+            let shape = |text: &'static str, wrap: Option<Pixels>| {
+                let run = window.text_style().to_run(text.len());
+                let system = window.text_system();
+                let lines = system.shape_text(text.into(), px(12.), &[run], wrap, None);
+                lines.unwrap().remove(0)
+            };
+            let wide = shape("aaaaaaaaaa", None).width() / 10. * (columns + 0.5);
+            let line = shape(text, Some(wide));
+            let ends = line.wrap_boundaries().iter().map(|b| {
+                let run = &line.unwrapped_layout.runs[b.run_ix];
+                run.glyphs[b.glyph_ix].index
+            });
+            let (mut parts, mut from) = (vec![], 0);
+            for end in ends.chain([text.len()]) {
+                parts.push(&text[from..end]);
+                from = end;
+            }
+            parts
+        })
+    };
+    assert_eq!(
+        broken("Context<Self>) {", 14., cx),
+        ["Context<Self>) ", "{"]
+    );
+    let indented = broken("    SendMode::Continue =>", 18., cx);
+    assert_eq!(indented, ["    ", "SendMode::Continue ", "=>"]);
+    assert_eq!(broken("abcdefgh", 5., cx), ["abcde", "fgh"], "no space");
+    assert_eq!(
+        broken("src/views/input.rs", 12., cx),
+        ["src/views/", "input.rs"]
+    );
+}

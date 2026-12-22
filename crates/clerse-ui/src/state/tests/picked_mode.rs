@@ -47,8 +47,12 @@ fn is_turn(calls: &[Call], id: NodeId, text: &str) -> bool {
     matches!(calls, [Call::TurnSend { node_id, prompt, .. }] if *node_id == id && prompt == text)
 }
 
-fn in_the_box(m: &Model) -> (&str, usize) {
-    (&m.prompt.text, m.attachments.len())
+/// The text that is back, in the box or on its way to its window's, and how many files.
+fn given_back(m: &mut Model) -> (String, usize) {
+    let of_window = std::mem::take(&mut m.returned);
+    let texts = of_window.into_iter().map(|(_, text)| text);
+    let all: String = texts.chain([m.prompt.take()]).collect();
+    (all, std::mem::take(&mut m.attachments).len())
 }
 
 #[test]
@@ -76,7 +80,7 @@ fn the_first_message_goes_once_its_mode_is_set_and_only_once() {
     // Nothing is left that could send it again.
     assert_eq!(m.on_response(&set(5, P::Bypass), told(5, P::Bypass)), []);
     m.on_disconnected("gone");
-    assert_eq!(in_the_box(&m), ("", 0));
+    assert_eq!(given_back(&mut m), (String::new(), 0));
 }
 
 #[test]
@@ -85,7 +89,7 @@ fn a_mode_that_cannot_be_set_gives_the_message_back() {
     m.on_response(&create, Ok(json!(draft(5))));
     let calls = m.on_response(&set(5, P::Bypass), Err(rpc(ErrorCode::Internal)));
     assert_eq!(calls, [], "not in Auto either");
-    assert_eq!(in_the_box(&m), ("hi", 1));
+    assert_eq!(given_back(&mut m), ("hi".to_string(), 1));
     assert_eq!(m.permission_mode(5), P::Bypass, "the pill keeps the pick");
     assert_eq!(m.status, "not sent: the mode could not be set (boom)");
     assert!(m.status_is_error());
@@ -103,7 +107,7 @@ fn a_connection_lost_before_the_mode_is_set_gives_the_message_back() {
     m.on_response(&create, Ok(json!(draft(5))));
     m.on_lost(9, &set(5, P::Bypass));
     m.on_disconnected("gone");
-    assert_eq!(in_the_box(&m), ("hi", 1));
+    assert_eq!(given_back(&mut m), ("hi".to_string(), 1));
     assert!(m.status.starts_with("daemon disconnected"), "{}", m.status);
     m.on_connected();
     m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!([draft(5)])));
@@ -117,7 +121,7 @@ fn a_connection_lost_before_the_chat_is_known_keeps_the_pick() {
     let (mut m, create) = first_message();
     m.on_lost(9, &create);
     m.on_disconnected("gone");
-    assert_eq!(in_the_box(&m), ("hi", 1));
+    assert_eq!(given_back(&mut m), ("hi".to_string(), 1));
     assert_eq!(m.first_mode(), P::Bypass);
     m.on_connected();
     let other = node(4, None, Role::User);
@@ -200,10 +204,29 @@ fn a_turn_waits_for_a_pick_that_is_still_on_its_way() {
     assert_eq!(m.submit("again"), []);
     let refused = Err(rpc(ErrorCode::Internal));
     assert_eq!(m.on_response(&set(5, P::Bypass), refused), []);
-    assert_eq!(m.prompt.text, "again");
+    assert_eq!(m.returned, [(5, "again".to_string())]);
     assert_eq!(m.permission_mode(4), P::Auto);
     // Another chat's message does not wait.
     m.pick_mode(5, P::Bypass);
     m.apply(Event::NodeCreated { node: draft(9) });
     assert!(is_turn(&m.submit_to(9, "other"), 9, "other"));
+}
+
+/// The send waits for the answer about the folder's settings while the user picks a mode.
+#[test]
+fn a_send_kept_for_the_folder_question_waits_for_the_pick_too() {
+    let mut m = model();
+    m.select(Some(2));
+    let mut go = m.submit_to(2, "go");
+    let asks = Err(rpc(ErrorCode::FolderQuestion));
+    let get = m.on_response(&go.remove(0), asks);
+    assert_eq!(get, [Call::FolderGet { project_id: 1 }]);
+    m.pick_mode(2, P::Bypass);
+    let yes = clerse_protocol::FolderAnswered {
+        project_id: 1,
+        claude: clerse_protocol::FolderChoice::Yes,
+    };
+    assert_eq!(m.folder_answered(yes), []);
+    let calls = m.on_response(&set(2, P::Bypass), told(1, P::Bypass));
+    assert!(is_turn(&calls, 2, "go"), "{calls:?}");
 }

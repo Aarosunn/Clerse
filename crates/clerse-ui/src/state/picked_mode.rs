@@ -150,17 +150,15 @@ impl Model {
     /// It was refused, or never got there: the turn that waited for it did not happen.
     pub(super) fn mode_not_set(&mut self, node: NodeId) {
         self.mode_answered(node);
-        for call in self.take_held(node) {
-            self.on_send_failed(&call);
-        }
+        let held = self.take_held(node);
+        self.give_back(held);
     }
 
     /// The socket closed: no answer comes any more.
     pub(super) fn modes_lost(&mut self) {
         self.picked_mode.asked.clear();
-        for call in std::mem::take(&mut self.picked_mode.held) {
-            self.on_send_failed(&call);
-        }
+        let held = std::mem::take(&mut self.picked_mode.held);
+        self.give_back(held);
     }
 
     fn mode_answered(&mut self, node: NodeId) {
