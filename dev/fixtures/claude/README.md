@@ -89,6 +89,18 @@ lines are kept as they are. Rules:
 
 Cost is the CLI's own `total_cost_usd` (cumulative per session) from the file's `result` lines.
 
+### CLI 2.1.355 (2026-12-22, Haiku)
+
+Recorded by the same probe as the 2.1.354 ones below, one process per file. "Sent" names what was
+written to its stdin besides the first message.
+
+| fixture | cost | shows |
+|---|---|---|
+| `interrupt_ask` | 0.006200 | sent: an interrupt while its own Write request was open; the file ends with that turn, the probe went on with a message, which was answered. The request is taken back (`control_cancel_request`), the call fails, the turn ends `aborted_tools`; the file was not written; the background `sleep` and the process go on |
+| `interrupt_agent_ask` | 0.007806 | sent: a message while the Bash request of a background agent was open, an interrupt at that turn's init, and 3 s later a yes to the request. The request is taken back and the agent ends (`killed`, `stopped`) before the turn does (`aborted_streaming`); the yes did nothing and got no line. The process stayed up until the probe closed its stdin 50 s later |
+| `own_turn_interrupted` | 0.007346 | sent: an interrupt at the init of the turn the CLI starts for an agent's end, 5 s later a message. The turn ends with its `origin`; the message is answered, and the agent's answer is known |
+| `own_turn_first` | 0.005454 | sent: a message as a background `sleep` ended. The CLI's own turn comes first, with its `origin`, then ours without one |
+
 ### CLI 2.1.354 (2026-12-22, Haiku)
 
 Recorded by the v0.2.0 run's own probe, not by the recorder above: `claude` in stream-json mode,

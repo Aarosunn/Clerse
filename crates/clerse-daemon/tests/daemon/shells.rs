@@ -249,6 +249,24 @@ async fn tell_waits_for_the_running_turn_and_works_once() {
 }
 
 #[tokio::test]
+async fn a_shell_goes_on_after_a_stop_while_the_reply_waits_for_an_answer() {
+    let env = env(&["b1"], "deny", "").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "start one").await;
+    let started = c.start(a1, "write").await.unwrap();
+    let a2 = started["assistant_node"]["id"].as_i64().unwrap();
+    c.control_request().await;
+    c.call("turn.cancel", json!({"node_id": a2})).await;
+    c.finished(a2).await;
+    let shell = shells(&mut c, a1).await.remove(0);
+    assert_eq!(shell.status, ShellStatus::Running);
+    end(&env, "b1", 0);
+    becomes(&mut c, shell.id, ShellStatus::Done).await;
+    assert_eq!(spawns(&env), 1, "{}", env.log());
+}
+
+#[tokio::test]
 async fn a_shell_goes_on_after_a_stop_and_ends_with_the_daemon() {
     let mut env = env(&["b1"], "interrupt_text", "FAKE_CLAUDE_DELAY_MS=50").await;
     let mut c = env.client().await;
