@@ -1855,3 +1855,26 @@ fn recordings_name_nobody() {
         }
     }
 }
+
+/// The end of a long output says how the command went; a file's lines are kept from the first on.
+#[test]
+fn a_command_keeps_the_end_of_a_long_output_and_a_read_its_start() {
+    let long = format!("FIRST\n{}LAST", "line\n".repeat(2000));
+    let kept = |actions: Value| {
+        let item = json!({ "type": "commandExecution", "id": "c", "command": "x", "status": "completed",
+            "exitCode": 0, "commandActions": actions, "aggregatedOutput": long });
+        let over = [("item/completed", json!({ "turnId": "x", "item": item }))];
+        let events = feed(&mut Translator::new("t"), &over);
+        let end = events.into_iter().find_map(|e| match e {
+            Event::ToolEnd(end) => Some(end.output),
+            _ => None,
+        });
+        end.unwrap()
+    };
+    let ran = kept(json!([]));
+    let read = kept(json!([{ "type": "read", "command": "cat a", "name": "a", "path": "/a" }]));
+    assert!(ran.len() <= 4096 && read.len() <= 4096);
+    assert!(ran.starts_with("FIRST\n") && ran.ends_with("LAST"), "{ran}");
+    assert_eq!(ran.matches("\n[truncated by clerse]\n").count(), 1);
+    assert!(read.starts_with("FIRST\n") && read.ends_with("\n[truncated by clerse]"));
+}

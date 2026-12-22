@@ -3,6 +3,7 @@
 //! what was done as one line per tool call. Never in it: thinking and tool output.
 
 use crate::App;
+use crate::drivers::claude::cut_middle;
 use crate::errors::internal;
 use clerse_protocol::{
     AccountId, AttachmentId, AttachmentKind, AttachmentRef, FileChange, FilePatch, Node,
@@ -197,7 +198,7 @@ say what was done there. Do not write such lines yourself.]\n\n{said}{prompt}"
                 }
             }
         }
-        cut_middle(&mut out, MAX_MESSAGE);
+        let mut out = cut_middle(out, MAX_MESSAGE, "[cut]");
         out.push_str("\n\n");
         Some(out)
     }
@@ -351,17 +352,6 @@ fn cut(s: &str, max: usize) -> String {
         .take(max - 1)
         .chain(std::iter::once('…'))
         .collect()
-}
-
-/// Takes the middle out of a text over `max` bytes: its start and its end say the most.
-fn cut_middle(s: &mut String, max: usize) {
-    const CUT: &str = "\n[cut]\n";
-    if s.len() > max {
-        let half = (max - CUT.len()) / 2;
-        let from = s.floor_char_boundary(half);
-        let to = s.ceil_char_boundary(s.len() - half);
-        s.replace_range(from..to, CUT);
-    }
 }
 
 #[cfg(test)]

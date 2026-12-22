@@ -83,6 +83,28 @@ fn a_long_tool_target_keeps_its_end(cx: &mut gpui::TestAppContext) {
     );
 }
 
+/// UX page `.ta`: a command that does not fit is cut at its end (with an ellipsis), so it still
+/// says what it runs.
+#[gpui::test]
+fn a_long_command_keeps_its_start(cx: &mut gpui::TestAppContext) {
+    let mut bounds = |target: &'static str| {
+        let (_, cx) = cx.add_window_view(|_, _| Line(["$", target, "", "3.2s"], 460.));
+        cx.run_until_parked();
+        (
+            cx.debug_bounds("tool-target").unwrap(),
+            cx.debug_bounds("tool-target-box").unwrap(),
+        )
+    };
+    let long = "cd crates/clerse-ui && cargo nextest run -p clerse-ui --no-fail-fast composer";
+    let (text, room) = bounds(long);
+    // Its box is what the ellipsis is measured against: no wider than the room.
+    assert_eq!(text.origin.x, room.origin.x, "{text:?} {room:?}");
+    assert!(text.right() <= room.right(), "{text:?} {room:?}");
+    let (short, room) = bounds("ls");
+    assert_eq!(short.origin.x, room.origin.x);
+    assert!(short.size.width < px(30.), "{short:?}");
+}
+
 /// A line `.1` px wide with these four texts and, on it, an "also edited" of 150 px.
 struct Line([&'static str; 4], f32);
 

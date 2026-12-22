@@ -5,17 +5,17 @@ use crate::drivers::event::{
     TaskNotificationLine, TaskProgressLine, TaskStartedLine,
 };
 use crate::drivers::json;
+use crate::drivers::rpc::event::MAX_OUTPUT_BYTES;
 use crate::drivers::rpc::message::text_at;
 use crate::features::agent_tools;
 use clerse_protocol::{
-    EndReason, FileChange, FilePatch, PatchHunk, ShellStatus, ToolKind, UsageWindow,
+    CUT_MARK, EndReason, FileChange, FilePatch, PatchHunk, ShellStatus, ToolKind, UsageWindow,
 };
 use serde::{Deserialize, de::IgnoredAny};
 use serde_json::Value;
 use std::borrow::Cow;
 use std::path::PathBuf;
 
-const MAX_TOOL_RESULT_BYTES: usize = 4096;
 const MAX_PATCH_BYTES: usize = 64 * 1024;
 /// The error of a turn whose `result` line is damaged.
 const UNREADABLE_END: &str =
@@ -606,7 +606,7 @@ fn parse_tree(v: Value) -> Vec<CliEvent> {
                     }
                     out.push(CliEvent::ToolResult {
                         tool_use_id,
-                        content: tool_result_text(&block["content"]),
+                        content: result_text(&block["content"]),
                         is_error: block["is_error"].as_bool().unwrap_or(false),
                         files: file_patch(&v["tool_use_result"]).into_iter().collect(),
                     });
@@ -972,9 +972,14 @@ fn patch_hunks(patch: &[Value]) -> Vec<PatchHunk> {
         .unwrap_or_default()
 }
 
-/// `tool_result.content` is a string or an array of blocks; keep the text, note anything else.
+/// What is kept of an agent's tool result.
 fn tool_result_text(content: &Value) -> String {
-    let full = match content {
+    truncate(result_text(content), MAX_OUTPUT_BYTES)
+}
+
+/// `tool_result.content` is a string or an array of blocks; keep the text, note anything else.
+fn result_text(content: &Value) -> String {
+    match content {
         Value::String(s) => s.clone(),
         Value::Array(blocks) => blocks
             .iter()
@@ -986,23 +991,44 @@ fn tool_result_text(content: &Value) -> String {
             .join("\n"),
         Value::Null => String::new(),
         other => other.to_string(),
-    };
-    truncate(full, MAX_TOOL_RESULT_BYTES)
+    }
 }
 
 /// `s` cut to at most `max` bytes, the marker included, so the result still passes a `max`
 /// limit check (review-p4: a linked View's item was cut to `max` and then grew past it).
 pub(crate) fn truncate(mut s: String, max: usize) -> String {
-    const MARK: &str = "\n[truncated by clerse]";
     if s.len() > max {
-        let mut cut = max.saturating_sub(MARK.len());
+        let mark = format!("\n{CUT_MARK}");
+        let mut cut = max.saturating_sub(mark.len());
         while !s.is_char_boundary(cut) {
             cut -= 1;
         }
         s.truncate(cut);
-        s.push_str(MARK);
+        s.push_str(&mark);
     }
     s
+}
+
+/// `s` in at most `max` bytes, with `mark` on a line of its own in place of its middle: the start
+/// and the end say the most.
+pub(crate) fn cut_middle(mut s: String, max: usize, mark: &str) -> String {
+    if s.len() > max {
+        let mark = format!("\n{mark}\n");
+        let half = max.saturating_sub(mark.len()) / 2;
+        let from = s.floor_char_boundary(half);
+        let to = s.ceil_char_boundary(s.len() - half);
+        s.replace_range(from..to, &mark);
+    }
+    s
+}
+
+/// What is kept of a finished call's output. A command says at its end how it went; the lines of a
+/// file have to stay together.
+pub(crate) fn kept_output(output: String, is_command: bool) -> String {
+    match is_command {
+        true => cut_middle(output, MAX_OUTPUT_BYTES, CUT_MARK),
+        false => truncate(output, MAX_OUTPUT_BYTES),
+    }
 }
 
 #[cfg(test)]
@@ -1248,7 +1274,7 @@ mod tests {
         let v = json!([{"type":"text","text":"a"},{"type":"image"}]);
         assert_eq!(tool_result_text(&v), "a\n[image]");
         let long = tool_result_text(&json!("é".repeat(5000)));
-        assert!(long.len() < MAX_TOOL_RESULT_BYTES + 40 && long.ends_with("[truncated by clerse]"));
+        assert!(long.len() <= MAX_OUTPUT_BYTES && long.ends_with("[truncated by clerse]"));
         // review-p4: the cut text, marker included, stays within the limit (a linked View item
         // over 256 KiB must not fail every send's attachment check).
         let max = crate::features::attachments::MAX_TEXT_BYTES as usize;
@@ -1256,6 +1282,21 @@ mod tests {
             let cut = truncate(s, max);
             assert!(cut.len() <= max && cut.ends_with("[truncated by clerse]"));
         }
+    }
+
+    #[test]
+    fn a_commands_output_keeps_its_start_and_its_end() {
+        for pad in 0..4 {
+            let text = format!("{}START {} END", "a".repeat(pad), "🦀".repeat(2000));
+            let kept = kept_output(text.clone(), true);
+            assert!(kept.len() <= MAX_OUTPUT_BYTES, "{}", kept.len());
+            assert!(kept.len() > MAX_OUTPUT_BYTES - 16, "{}", kept.len());
+            assert!(kept.contains("START") && kept.ends_with(" END"));
+            assert_eq!(kept.matches("🦀\n[truncated by clerse]\n🦀").count(), 1);
+            assert!(kept_output(text, false).ends_with("🦀\n[truncated by clerse]"));
+        }
+        let whole = "é".repeat(MAX_OUTPUT_BYTES / 2);
+        assert_eq!(kept_output(whole.clone(), true), whole);
     }
 
     #[test]
