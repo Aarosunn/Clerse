@@ -17,6 +17,7 @@ pub mod slash;
 pub mod splash;
 pub mod stream;
 mod text_pos;
+pub(crate) mod thumbs;
 pub mod window;
 pub mod work;
 

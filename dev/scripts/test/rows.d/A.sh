@@ -291,13 +291,12 @@ a_M29() { # reads and searches fold to "Read N files · M search"; edits to "Edi
   rows_in_order 'Read 2 files' 'Edited 3 files' || { fail "the rows are not in the order the tools ran: $OCR_TEXT"; return 1; }
   row_msg="Read 2 files · 1 search; Edited 3 files (four edits, hello.txt twice)"
 }
-a_M30() { # a command has its own $ row; a failed one opens its output by itself
+a_M30() { # a command has its own $ row; a failed one opens nothing by itself
   a_ocr_want 6 "$TOOL_ROWS" 'cat hello' || return 1
   a_ocr_has "$TOOL_ROWS" '[$§] *false' || { fail "no \$ false row: $OCR_TEXT"; return 1; }
   rows_in_order 'Edited 3 files' 'cat hello' 'false' || { fail "the rows are not in the order the tools ran: $OCR_TEXT"; return 1; }
-  has_view output:false || { fail "the failed command has no View: $(view_kinds)"; return 1; }
-  a_ocr_want 15 800x700+800+100 'boom' || return 1
-  row_msg="\$ rows for both commands; the failed one's output is an open View showing its text"
+  views_are '[]' || { fail "a View opened by itself: $(view_kinds)"; return 1; }
+  row_msg="\$ rows for both commands; no View opened for the failed one"
 }
 text_gone() { ! a_ocr_has "$1" "$2"; }
 a_M31() { # the dash of a finished tool line minimises every tool to one chip; the chip brings them back
@@ -346,10 +345,9 @@ click_until() { # click_until <check...> -- <x> <y> [settle]: a click on a spot 
   gesture_until "${check[@]}" -- pc "$@"
 }
 a_open_output() { # a click on a tool row opens its View (V13: the page row is also driven by the main pass with `o`); nothing opens by itself
-  # The failed command's output View exists from the start (M30); nothing else is open before a click.
-  [ "$(view_kinds)" = '["output:false"]' ] || { fail "Views before any click: $(view_kinds)"; return 1; }
-  gesture_until views_are '["output:cat hello.txt","output:false"]' -- a_pcs 303 365 1.5 || { fail "the click on \$ cat hello.txt made: $(view_kinds)"; return 1; }
-  row_msg="only the failed command's View before the click; the click on the command row opened its output card"
+  views_are '[]' || { fail "Views before any click: $(view_kinds)"; return 1; }
+  gesture_until views_are '["output:cat hello.txt"]' -- a_pcs 303 365 1.5 || { fail "the click on \$ cat hello.txt made: $(view_kinds)"; return 1; }
+  row_msg="no View before the click; the click on the command row opened its output card"
 }
 a_V23() { # the command row opens its output card: the $ command line and the output
   a_open_output || return 1
@@ -357,7 +355,7 @@ a_V23() { # the command row opens its output card: the $ command line and the ou
   a_ocr_has 560x700+929+100 'cat hello' || { fail "the card does not show its command line: $OCR_TEXT"; return 1; }
 }
 a_V21() { # the Edited row opens the diffs: path header, hunk count, new-file badge
-  gesture_until views_are '["diff:README.md","diff:hello.txt","diff:notes.md","output:cat hello.txt","output:false"]' -- a_pcs 303 332 1.5 ||
+  gesture_until views_are '["diff:README.md","diff:hello.txt","diff:notes.md","output:cat hello.txt"]' -- a_pcs 303 332 1.5 ||
     { fail "the Edited row made: $(view_kinds)"; return 1; }
   a_ocr_want 15 560x700+929+100 'hunk 1 of 1' || return 1
   a_ocr_has 560x700+929+100 'new file' || { fail "no new-file badge on notes.md's diff: $OCR_TEXT"; return 1; }
@@ -592,8 +590,8 @@ a_na M25 "depends on M24's hover row: the hide button press did not land in 3 of
 a_define views2 "V17 V6 V27 V28 V4 V24" "FAKE_CLAUDE_FIXTURE=@fx/tools.ndjson"
 a_boot_views2() {
   a_boot_tools || return 1
-  gesture_until views_are '["output:cat hello.txt","output:false"]' -- a_pcs 303 365 1.5 || return 1
-  gesture_until views_are '["diff:README.md","diff:hello.txt","diff:notes.md","output:cat hello.txt","output:false"]' -- a_pcs 303 332 1.5 || return 1
+  gesture_until views_are '["output:cat hello.txt"]' -- a_pcs 303 365 1.5 || return 1
+  gesture_until views_are '["diff:README.md","diff:hello.txt","diff:notes.md","output:cat hello.txt"]' -- a_pcs 303 332 1.5 || return 1
   a_settle 20
 }
 views_have() { q view.list '{"project_id":1}' | jq -e --arg t "$1" 'any(.[]; tostring | contains($t))' >/dev/null; }

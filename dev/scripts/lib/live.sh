@@ -59,6 +59,7 @@ live_init() {
   export CLERSE_DATA_DIR=$live_work/data
   export CLERSE_TRANSCRIPTS_DIR=$live_work/transcripts
   export CLERSE_TASKS_DIR=$live_work/tasks
+  export CLERSE_UI_MAP=$live_work/ui-map.json # what the app draws, by name (names.sh)
   if [ -n "$live_real" ]; then
     [ -n "${CLERSE_REAL_CLAUDE_BIN:-}" ] && [ "${CLERSE_REAL_RUN_DIR:-}" = "$live_out/claude" ] ||
       { echo "live: --real runs under the guard (live_real_guard), with its run dir <out>/claude" >&2; return 1; }
@@ -135,6 +136,7 @@ cd "$live_work/project"
 printf '%s\n' "\$\$" >"$live_work/ui.pid"
 export CLERSE_SOCKET="$CLERSE_SOCKET" CLERSE_DATA_DIR="$CLERSE_DATA_DIR" CLERSE_TRANSCRIPTS_DIR="$CLERSE_TRANSCRIPTS_DIR"
 export CLERSE_TASKS_DIR="$CLERSE_TASKS_DIR" CLERSE_CLAUDE_BIN="$CLERSE_CLAUDE_BIN"
+export CLERSE_UI_MAP="$CLERSE_UI_MAP"
 ${LIVE_NO_MOTION:+export CLERSE_NO_MOTION=1}
 ${CLERSE_FRAME_STATS:+export CLERSE_FRAME_STATS="$CLERSE_FRAME_STATS"}
 ${LIVE_WAYLAND_DEBUG:+export WAYLAND_DEBUG=1}

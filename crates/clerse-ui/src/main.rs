@@ -94,6 +94,11 @@ fn main() {
         .iter()
         .position(|a| a == "--fixture")
         .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-draft"));
+    // `--fixture canvas-chips`: a file and pictures attached in the composer.
+    let chips = args
+        .iter()
+        .position(|a| a == "--fixture")
+        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-chips"));
     // `--fixture canvas-plus`: the composer's `+` menu open.
     let plus = args
         .iter()
@@ -236,6 +241,9 @@ fn main() {
                             }
                             if draft {
                                 wb.show_draft(window, cx);
+                            }
+                            if chips {
+                                wb.show_chips(cx);
                             }
                             if l3b {
                                 wb.show_l3b_states(window, cx);

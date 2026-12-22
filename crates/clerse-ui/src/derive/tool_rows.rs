@@ -210,7 +210,7 @@ pub(crate) fn target(input: &Value) -> String {
 }
 
 /// Lines an edit adds and removes.
-pub(super) fn line_counts(t: &ToolCall) -> (usize, usize) {
+pub(crate) fn line_counts(t: &ToolCall) -> (usize, usize) {
     let (old, new) = edit_strings(t);
     (new.lines().count(), old.lines().count())
 }

@@ -1,7 +1,6 @@
 //! Gallery page 3: the shared canvas pieces (C0). Open with `clerse --fixture gallery-parts`.
 
 use super::*;
-use crate::shapes::Side;
 use gpui::{Bounds, point, size};
 
 /// A stand-in window body: the chat's fill and hairline, so pieces that attach to a window edge
@@ -15,7 +14,7 @@ fn mock_window(r: R) -> Div {
 }
 
 /// A waiting section at `r` (design px) with its chat, the zones its handles take outlined, its
-/// fold dash, and a landing box over the chat's right half.
+/// fold dash, its name being edited, and a landing box over the chat's right half.
 fn section_demo(r: R) -> Div {
     let rect = Bounds::new(point(r.0, r.1), size(r.2, r.3));
     let zones = (HandleSpec::SECTION.rects(rect).into_iter()).map(|(_, b)| {
@@ -29,6 +28,10 @@ fn section_demo(r: R) -> Div {
         .child(
             at(r).child(
                 section_frame("Fix the parser", SectionState::Waiting, (r.2, r.3))
+                    .title_field(
+                        name_field("Fix the parser", "Fix the parser"),
+                        r.2 - SECTION_NAME_KEEP,
+                    )
                     .on_down(|_, _, _, _| {}),
             ),
         )
@@ -43,6 +46,22 @@ fn section_demo(r: R) -> Div {
         .children(zones)
         // A tile held over the chat's right half: where it would land.
         .child(at((r.0 + r.2 / 2., r.1 + 12., r.2 / 2. - 14., r.3 - 26.)).child(landing_box()))
+}
+
+/// Three Views windows that share a place: the second shows, the third holds cards of the
+/// selected window.
+fn views_stack_demo() -> impl IntoElement {
+    let tab = |id, label: &'static str, shown, own| ViewsTab {
+        id,
+        label: label.into(),
+        shown,
+        own,
+    };
+    views_window(2, "", (400., 110.), ViewsTone::Rest, |_, _, _| {}).tabs(vec![
+        tab(1, "Views \u{b7} 2", false, false),
+        tab(2, "Refs \u{b7} 3", true, false),
+        tab(3, "Views 3 \u{b7} 1", false, true),
+    ])
 }
 
 /// A Views list in the left popup shell on a chat at `chat` (design px).
@@ -137,7 +156,7 @@ fn btw_list_demo(chat: R) -> Div {
     )
 }
 
-/// The tool panel (three reads) on the chat's left edge, and the same panel inside a chat in
+/// The tool panel (three reads and an edited file) on the chat's left edge, and the same panel inside a chat in
 /// full screen.
 fn tools_panel_demo(chat: R) -> Div {
     let c = Bounds::new(point(chat.0, chat.1), size(chat.2, chat.3));
@@ -147,6 +166,7 @@ fn tools_panel_demo(chat: R) -> Div {
         kind: s(kind),
         target: s(target),
         time: Some(s(time)),
+        counts: None,
         open: kind == "Search",
     };
     let rows = || {
@@ -158,6 +178,13 @@ fn tools_panel_demo(chat: R) -> Div {
             ),
             row("Search", "per_tool", "0.2s"),
             row("Read", "crates/clerse-ui/src/state/settings.rs", "0.3s"),
+            ToolsRow {
+                kind: s("Edit"),
+                target: s("crates/clerse-ui/src/input.rs"),
+                time: None,
+                counts: Some((12, 4)),
+                open: false,
+            },
         ]
     };
     let body = tools_list(
@@ -187,6 +214,7 @@ fn tools_panel_inside_demo(chat: R) -> Div {
             kind: s("Read"),
             target: s("src/settings.rs"),
             time: Some(s("0.3s")),
+            counts: None,
             open: false,
         }],
         None,
@@ -209,10 +237,9 @@ fn tools_panel_inside_demo(chat: R) -> Div {
     )
 }
 
-/// Both arc fans open on a chat at `chat` (design px): right = New branch + children (with a
-/// count), left = Views (lit) + btw history (hot count).
+/// The arc fan open on a chat at `chat` (design px): Views (lit) and btw history (with a count).
 fn fan_demo(chat: R) -> Div {
-    let b = |id: &str, i: Icon, lit: bool, badge: Option<(usize, bool)>| RoundButton {
+    let b = |id: &str, i: Icon, lit: bool, badge: Option<usize>| RoundButton {
         id: s(id),
         tip: s(id),
         icon: i,
@@ -221,38 +248,19 @@ fn fan_demo(chat: R) -> Div {
         on_click: std::rc::Rc::new(|_, _| {}),
     };
     let mid = chat.1 + chat.3 / 2.;
-    let fan = |x: f32, side: Side, buttons: Vec<RoundButton>, key: &'static str| {
-        div().absolute().left(u(x)).top(u(mid)).child(arc_fan(
-            side,
+    let buttons = vec![
+        b("fan-0", Icon::ViewsPanel, true, None),
+        b("fan-1", Icon::History, false, Some(2)),
+    ];
+    div().absolute().size_full().child(mock_window(chat)).child(
+        div().absolute().left(u(chat.0)).top(u(mid)).child(arc_fan(
             buttons,
             WINDOW_HAIRLINE,
             false,
-            key,
+            "gallery-fan",
             1.,
-        ))
-    };
-    div()
-        .absolute()
-        .size_full()
-        .child(mock_window(chat))
-        .child(fan(
-            chat.0 + chat.2,
-            Side::Right,
-            vec![
-                b("fan-r-0", Icon::Split, false, None),
-                b("fan-r-1", Icon::Eye, false, Some((3, false))),
-            ],
-            "gallery-fan-r",
-        ))
-        .child(fan(
-            chat.0,
-            Side::Left,
-            vec![
-                b("fan-l-0", Icon::ViewsPanel, true, None),
-                b("fan-l-1", Icon::History, false, Some((2, true))),
-            ],
-            "gallery-fan-l",
-        ))
+        )),
+    )
 }
 
 /// A `/` menu bulging out of a composer at `comp` (design px): 8 commands (the last one
@@ -374,7 +382,7 @@ fn message_actions_demo() -> Div {
         ))
 }
 
-/// The mode pill in each tone: ask and auto quiet, plan tinted, bypass = approvals off.
+/// The mode pill: auto quiet, bypass = approvals off.
 fn mode_pills_demo() -> Div {
     let pill = |m: &'static str, tone| {
         mode_pill(
@@ -389,9 +397,7 @@ fn mode_pills_demo() -> Div {
         .flex()
         .items_center()
         .gap(u(14.))
-        .child(pill("ask", PillTone::Quiet))
         .child(pill("auto", PillTone::Quiet))
-        .child(pill("plan", PillTone::Plan))
         .child(pill("bypass", PillTone::ApprovalsOff))
 }
 
@@ -492,7 +498,7 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((820., 980., 700., 16.)).child(caption("tool panel: beside the chat, and inside it in full screen")))
         .child(tools_panel_demo((1100., 1000., 100., 190.)))
         .child(tools_panel_inside_demo((1240., 1000., 320., 190.)))
-        .child(at((640., 60., 400., 16.)).child(caption("arc fan radials (left lit + hot badge)")))
+        .child(at((640., 60., 400., 16.)).child(caption("arc fan radial (Views lit, a count)")))
         .child(fan_demo((760., 120., 200., 300.)))
         .child(at((1100., 60., 440., 16.)).child(caption("suggestion list out of the composer (/ menu)")))
         .child(mock_window((1080., 90., 480., 420.)))
@@ -564,7 +570,7 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((40., 1026., 480., 130.)).child(
             Composer::full(
                 text(TYPE_BODY, TEXT_PLACEHOLDER).child("Agents are read only for now"),
-                FullComposer {
+                FullComposer { quiet: false,
                     busy: false,
                     status: None,
                     branch: "agent".into(),
@@ -581,14 +587,24 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(section_demo((40., 704., 300., 170.)))
         .child(at((1430., 730., 160., 16.)).child(caption("Views window")))
         .child(at((1430., 756., 160., 130.)).child(views_window(
+            1,
             "Views \u{b7} 2",
             (160., 130.),
-            (false, false, true),
-            None,
-            None,
-            std::rc::Rc::new(|_, _, _| {}),
+            ViewsTone::Selected,
+            |_, _, _| {},
         )))
         .child(at((1446., 800., 60., 70.)).child(landing_box()))
+        .child(at((40., 1180., 260., 16.)).child(caption("Views windows in one place; symbols")))
+        .child(at((40., 1206., 400., 110.)).child(views_stack_demo()))
+        .child(at((480., 1240., 24., 24.)).child(
+            views_symbol(1, symbol_tip("Views 4", 3), |_, _| {}).own(true),
+        ))
+        .child(at((511., 1240., 24., 24.)).child(
+            views_symbol(2, symbol_tip("Refs", 1), |_, _| {}),
+        ))
+        .child(at((542., 1240., 24., 24.)).child(
+            views_symbol(3, symbol_tip("Views 5", 2), |_, _| {}).dim(true),
+        ))
         .child(at((1100., 950., 200., 16.)).child(caption("minimap folded: Map")))
         .child(at((1300., 947., 76., 22.)).child(minimap_header(true).w_full()))
         .child(at((1100., 730., 440., 16.)).child(caption("image view (.tv-img checkerboard + .tv-bar)")))

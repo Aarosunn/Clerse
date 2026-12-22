@@ -108,6 +108,40 @@ issue #107106 whether a `clerse` label is fine.
 unlinks by path: a theoretical TOCTOU window if `<root>/<key>` is swapped in between. Replace with `unlinkat` relative to
 an opened dir fd (`O_NOFOLLOW | O_DIRECTORY`) once a safe wrapper (`rustix` or `nix`) is adopted.
 
+## Primer, the figure engine (later)
+Owner, 2026-12-21: a future Rust engine for live figures in the chat, named Primer (crate `clerse-primer`); one drawing is a
+"figure". It grows out of the proof of concept `dev/genui` (branch `genui`, not merged), which already parses, lays out, forms
+and paints figures from a `ui` block in Claude's reply.
+
+Decided: a figure forms in the chat and is dragged into the Views window or loose on the canvas like any View card (no click to
+keep, no one-line link). One block is one card, so its parts must belong together.
+
+Approved (owner, 2026-12-21): look and speed of the three redrawn diagrams, `6a-bst`, `7a-adder` and `7b-lowpass` in
+`dev/genui/samples/`. Waiting: add them to the Clerse Artifact as demos with the rest of the flow (forms in the chat, drag out as
+a card, btw changes it in place). The artifact is frozen for a port; start only when the owner says so.
+
+Proposed in discussion, not decided or built:
+- Claude writes short text naming parts, how they connect and what drives them; never coordinates, timings or code.
+  Text -> model -> layout -> motion -> GPUI; clicks, drags and scrubbing go back into the model.
+- Building blocks: parts (block, tray, gate, token), joints (sits on, slides, hinges, linked), behaviors (spring, flow, queue,
+  stack, snap), drivers (click, drag, slider, steps, solver). Start with about 6 parts, 4 joints, 5 behaviors and a list of
+  allowed pairs; anything else is drawn without motion.
+- Pseudo-physics decides how things move, never what is true: numbers and end states come from the model. The same text always
+  gives the same result (no free-running simulation), so figures can be replayed, scrubbed, tested and morphed.
+- Exact solvers (logic, trees, circuits) drive the same parts; steps Claude wrote are marked as not computed.
+- btw edits the figure's text and the card morphs in place, with undo; the card keeps its sliders and step. btw cannot edit
+  Views today.
+- Two looks: flat by default, isometric thin lines for things with real layers.
+- Order: click the full adder's inputs and edit it through btw; then a rate limiter, a cache and a CPU pipeline from one set of
+  blocks (special code for one of them means the set is wrong); then isometric figures.
+- References, both MIT: `github.com/lucasmarkes/hairline` (closest look, small spring engine) and
+  `github.com/wheresryan22/anatomy` (numbers and motion from one model; no general physics engine; too slow for live chat).
+
+## After v0.2.0: try gpui 0.3.0 (owner, 2026-12-21)
+We stay on our patched 0.2.2 for v0.2.0 and copy only small upstream improvements. After the release, one trial branch: port our changes
+(`crates/vendor/gpui/CLERSE.md`) to 0.3.0 (2026-12-09; wgpu instead of blade, layout and measured text kept between frames), then compare
+frame time, memory and start-up with `perf.sh`. Move only if it is at least as fast and as light as ours.
+
 ## Keyboard (deferred)
 Owner, 2026-12-20: full keyboard control is planned but deferred; features only need to work with the mouse, and a key
 gap is not a bug. When it starts:

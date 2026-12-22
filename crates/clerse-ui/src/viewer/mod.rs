@@ -16,7 +16,9 @@ pub use note::{
 };
 
 use crate::canvas::scene::{Body, CodeLang, Rect, Want, WinId, WinKind};
-use crate::derive::{attach_kind, attachment_window, file_name, rejected, str_of};
+use crate::canvas::section::Drawn;
+use crate::canvas::views_window;
+use crate::derive::{attach_kind, attachment_window, file_name, str_of};
 use crate::state::Model;
 
 /// Window ids of Views carry this bit (thread windows are node ids; pinned files use bit 61).
@@ -473,19 +475,6 @@ pub fn open_tool(model: &Model, node: NodeId, t: usize) -> Vec<Call> {
     vec![create_call(project_id, node, None, item)]
 }
 
-/// A command that ran and failed opens its output by itself (M30; UX page `runCmd`). One the
-/// user refused never ran, so it opens nothing.
-pub fn open_failed_command(model: &Model, node: NodeId, tool_use_id: &str) -> Vec<Call> {
-    let failed = model.index_of(node).and_then(|i| {
-        model.nodes[i]
-            .content
-            .tools
-            .iter()
-            .position(|t| t.id == tool_use_id && t.name == "Bash" && t.is_error && !rejected(t))
-    });
-    failed.map_or_else(Vec::new, |t| open_tool(model, node, t))
-}
-
 fn create_call(
     project_id: clerse_protocol::ProjectId,
     node: NodeId,
@@ -532,26 +521,75 @@ pub struct CollectionRow {
     /// Its item's title.
     pub name: String,
     pub state: ViewState,
+    /// The Views window it is in, when its section has several.
+    pub window: Option<String>,
+    /// That window is minimised.
+    pub asleep: bool,
 }
 
-/// The Views list of window `owner` (a chat or a branch; artifact `libFill`), oldest first: the
-/// Views made at one of its turns, in whatever state (open, minimised, hidden, closed). A list
-/// follows where a View was MADE (`node_id`), not what it is linked to now: a View made from a
-/// tool click is unlinked from the start, and closing unlinks the rest. A branch's Views are not
-/// its chat's, and a View made from the Add menu (`node_id: None`) is no window's.
+impl CollectionRow {
+    /// The row's second column: "Views 2 · open" (`libFill`).
+    pub fn says(&self) -> String {
+        let state = match self.asleep {
+            true if self.state != ViewState::Closed => ViewState::Minimised,
+            _ => self.state,
+        };
+        match &self.window {
+            Some(w) => format!("{w} \u{b7} {}", state_word(state)),
+            None => state_word(state).into(),
+        }
+    }
+}
+
+/// The Views list of window `owner` (artifact `vwList`), oldest first, in whatever state (open,
+/// minimised, hidden, closed). A branch's has the Views made at one of its turns; its chat's has
+/// all of the section, the branches' too, and those whose branch was deleted. A list follows
+/// where a View was MADE (`node_id`), not what it is linked to now: a View made from a tool click
+/// is unlinked from the start, and closing unlinks the rest. One made with no message
+/// (`node_id: None`) is no window's.
 pub fn collection(
     model: &Model,
     win_of_node: &HashMap<NodeId, WinId>,
+    sections: &[Drawn],
     owner: WinId,
 ) -> Vec<CollectionRow> {
-    model
-        .views
-        .iter()
-        .filter(|v| v.node_id.and_then(|n| win_of_node.get(&n)) == Some(&owner))
-        .map(|v| CollectionRow {
-            view: v.id,
-            name: v.item.title.clone(),
-            state: v.state,
+    let section = sections.iter().find(|s| s.layout.root as WinId == owner);
+    let mine = |v: &View| {
+        let Some(node) = v.node_id else {
+            return false;
+        };
+        match win_of_node.get(&node) {
+            Some(win) => {
+                let chat = model.root_of(node).and_then(|r| win_of_node.get(&r));
+                *win == owner || chat == Some(&owner)
+            }
+            None => section.is_some_and(|s| {
+                model.index_of(node).is_none() && views_window::of_card(&s.layout, v.id).is_some()
+            }),
+        }
+    };
+    let window = |v: &View| {
+        let (s, w) = sections
+            .iter()
+            .find_map(|s| Some((s, views_window::of_card(&s.layout, v.id)?)))?;
+        views_window::live(w, &s.open).then_some((s, w))
+    };
+    (model.views.iter().filter(|v| mine(v)))
+        .map(|v| {
+            let at = window(v).filter(|_| v.state != ViewState::Closed && v.place.is_none());
+            let several = |s: &Drawn| {
+                let living = |w: &&clerse_protocol::ViewsWindow| views_window::live(w, &s.open);
+                s.layout.windows.iter().filter(living).count() > 1
+            };
+            CollectionRow {
+                view: v.id,
+                name: v.item.title.clone(),
+                state: v.state,
+                window: at
+                    .filter(|(s, _)| several(s))
+                    .map(|(_, w)| views_window::name(w)),
+                asleep: at.is_some_and(|(_, w)| w.minimised),
+            }
         })
         .collect()
 }
@@ -700,13 +738,11 @@ pub fn open_progress(model: &Model, node: NodeId) -> (Vec<Call>, Option<ViewId>)
     (vec![create_call(project_id, node, None, item)], None)
 }
 
-/// Set a View's state as an undoable step (close from its x, open from the collection panel).
-pub fn set_state(model: &mut Model, id: ViewId, to: ViewState, label: &str) -> Vec<Call> {
-    let Some(from) = model.views.iter().find(|v| v.id == id).map(|v| v.state) else {
-        return vec![];
-    };
-    if from == to {
-        return vec![];
+/// The calls that take View `id` to state `to`, and back: (undo, redo); `None` when it is there.
+pub fn state_step(model: &Model, id: ViewId, to: ViewState) -> Option<(Call, Call)> {
+    let v = model.views.iter().find(|v| v.id == id)?;
+    if v.state == to {
+        return None;
     }
     let call = |state, linked_id, unlink| Call::ViewUpdate {
         view_id: id,
@@ -719,15 +755,19 @@ pub fn set_state(model: &mut Model, id: ViewId, to: ViewState, label: &str) -> V
     };
     // Closed = unlinked: the daemon sends every linked View as context whatever its state, and
     // nothing on the canvas would show the link. The undo links it again.
-    let linked = model
-        .views
-        .iter()
-        .find(|v| v.id == id)
-        .and_then(|v| v.linked_id)
-        .filter(|_| to == ViewState::Closed);
-    let undo = call(from, linked, false);
-    let redo = call(to, None, linked.is_some());
-    model.act(label, vec![undo], vec![redo])
+    let linked = v.linked_id.filter(|_| to == ViewState::Closed);
+    Some((
+        call(v.state, linked, false),
+        call(to, None, linked.is_some()),
+    ))
+}
+
+/// Set a View's state as an undoable step (close from its x, open from the collection panel).
+pub fn set_state(model: &mut Model, id: ViewId, to: ViewState, label: &str) -> Vec<Call> {
+    match state_step(model, id, to) {
+        Some((undo, redo)) => model.act(label, vec![undo], vec![redo]),
+        None => vec![],
+    }
 }
 
 /// The item a picked or dropped file makes: an image holds its bytes, any other file its text.

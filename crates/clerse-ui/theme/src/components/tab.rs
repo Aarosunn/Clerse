@@ -40,6 +40,7 @@ pub struct FolderTab {
     tile: bool,
     clay: bool,
     card: bool,
+    own: bool,
     pad_left: f32,
     pad_right: Option<f32>,
     gap: f32,
@@ -58,6 +59,7 @@ pub fn folder_tab(height: f32, selected: bool) -> FolderTab {
         tile: false,
         clay: false,
         card: false,
+        own: false,
         pad_left: 12.,
         pad_right: None,
         gap: 7.,
@@ -106,6 +108,11 @@ impl FolderTab {
         self.card = on;
         self
     }
+    /// A View card's tab in the quiet brick of the selected window's cards.
+    pub fn own(mut self, on: bool) -> Self {
+        self.own = on;
+        self
+    }
     pub fn pad_left(mut self, p: f32) -> Self {
         self.pad_left = p;
         self
@@ -129,7 +136,7 @@ impl ParentElement for FolderTab {
 
 impl RenderOnce for FolderTab {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let (picked, clay, card) = (self.picked, self.clay, self.card);
+        let (picked, clay, card, own) = (self.picked, self.clay, self.card, self.own);
         let tile = self.tile || card;
         let (selected, plain, two_sided, waiting, viewer, h) = (
             self.selected,
@@ -156,7 +163,11 @@ impl RenderOnce for FolderTab {
                     if card {
                         let (w, h) = (bounds.size.width / px(k), bounds.size.height / px(k));
                         let o = shapes::card_tab_outline(w, h);
-                        let fill = color(VIEW_CARD_TAB);
+                        let fill = color(if own {
+                            VIEW_CARD_OWN_TAB
+                        } else {
+                            VIEW_CARD_TAB
+                        });
                         shapes::paint_curves(window, bounds, &o, k, fill, None);
                         return;
                     }

@@ -23,16 +23,12 @@ pub fn ease(t: f32) -> f32 {
 
 pub const BUMP_MS: u64 = MESSAGE_IN.ms;
 pub const WORD_UP_MS: u64 = WORD_UP.ms;
-pub const COMPOSER_GLIDE_MS: u64 = COMPOSER_GLIDE.ms;
-pub const SEND_RECOIL_MS: u64 = SEND_RECOIL.ms;
 pub const QUEUE_SLIDE_MS: u64 = QUEUE_SLIDE.ms;
 pub const CLEAR_FADE_MS: u64 = CLEAR_OUT.ms;
-pub const CLEAR_COMPOSER_MS: u64 = CLEAR_COMPOSER.ms;
 pub const FOLD_MS: u64 = TOOL_FOLD.ms;
 pub const UNFOLD_MS: u64 = TOOL_UNFOLD.ms;
 pub const DRAWER_IN_MS: u64 = DRAWER_IN.ms;
 pub const DRAWER_OUT_MS: u64 = DRAWER_OUT.ms;
-pub const STAGE_FADE_MS: u64 = STAGE_FADE.ms;
 pub const SPLASH_OUT_MS: u64 = SPLASH_OUT.total_ms();
 
 /// The leaving splash's opacity at linear time `t` (0..1) of [`SPLASH_OUT_MS`].

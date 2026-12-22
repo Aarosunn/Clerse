@@ -2,20 +2,22 @@ use super::*;
 use crate::chat::pane::WindowKind;
 
 #[test]
-fn messages_keep_a_centred_reading_column_and_full_screen_widens_it_to_1000() {
+fn messages_keep_a_centred_reading_column_and_full_screen_gives_it_80_percent() {
     // UX page `.cwin:not(.empty) .cwin-msgs`: padding max(30px, (100% - 680px) / 2).
-    let c = reading_column(1000., READ_MAX);
+    let c = reading_column(1000., false);
     assert_eq!((c.left, c.column, c.right), (160., 680., 160.), "centred");
     // Narrow: 30 px on the left; the right margin keeps room for the margin icons.
-    let n = reading_column(480., READ_MAX);
+    let n = reading_column(480., false);
     assert_eq!((n.left, n.right), (30., ICON_LANE));
     assert_eq!(n.column, 480. - 30. - ICON_LANE);
-    // Full screen (`.cwin.maxed`): at most 1000 px, the composer at most 1032.
-    let e = reading_column(1980., EXPANDED_TEXT_MAX);
-    assert_eq!((e.left, e.column, e.right), (490., 1000., 490.));
-    assert_eq!(expanded_composer(1980.), 1032.);
-    // The composer keeps 16 px sides (artifact `min(calc(100% - 32px), 1032px)`).
-    assert_eq!(expanded_composer(800.), 768.);
+    // Full screen (`.cwin.maxed`): 80% of the body at any width, and the composer's text with it.
+    for w in [1000., 2000., 4000.] {
+        let e = reading_column(w, true);
+        assert_eq!((e.left, e.column, e.right), (w * 0.1, w * 0.8, w * 0.1));
+        assert_eq!(full_composer_width(w), w * 0.8 + 32.);
+    }
+    // Zoomed far in the composer still keeps 16 px sides.
+    assert_eq!(full_composer_width(300.), 268.);
 }
 
 #[test]

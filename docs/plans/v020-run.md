@@ -18,7 +18,7 @@ Drop order if time runs out: Antigravity base, competitor comparison, `spawn_age
 - Keyboard control stays out. No `git push`. Bypass mode for this session and the claude2 builders.
 - Real Claude tests: a fresh $50 from the start of this run. Codex: short runs on the owner's plan. Antigravity: its quota is
   low, so at most 3 prompts, on Gemini Hydrogen (Low).
-- Machine is quiet 01:00-08:00. Performance is measured only then, with no builder running.
+- Machine is quiet 02:00-08:00 (owner, 2026-12-22; was 01:00). Performance is measured only then, with no builder running.
 
 ## Phases
 | # | Phase | When (Dec) | Done when |
@@ -26,10 +26,10 @@ Drop order if time runs out: Antigravity base, competitor comparison, `spawn_age
 | 0 | Set up | 21 night | State file, tag `pre-v020-run`, watchdog on, old worktrees checked, rows below split into testable rows |
 | 1 | Foundations (F) | 21 night - 22 morning | F1-F6 merged, full suite green |
 | 2 | Features (P) and drivers (D) | 22 | Every P and D row merged with its proof |
-| 3 | First benchmark | 23, 01:00-03:00 | v0.1.0 and new build measured back to back |
+| 3 | First benchmark | 23, 02:00-04:00 | v0.1.0 and new build measured back to back |
 | 4 | Feel (V), speed (S), hardening (H) | 23 | Targets met or floor proven; every finding fixed or listed |
 | 5 | Cleanup (C) | 23 evening | Whole-repo review applied, full suite green |
-| 6 | Final numbers and evidence (E) | 24, 01:00-08:00 | Evidence page ready, state file `status: DONE` |
+| 6 | Final numbers and evidence (E) | 24, 02:00-08:00 | Evidence page ready, state file `status: DONE` |
 
 ## Work
 One builder per row. "Needs" is what must be merged first. Files are the main ones, to keep builders apart.
@@ -115,9 +115,12 @@ Zed and gpui upstream, whatever is public on Discord's Phoenix, and user complai
 - An agent starts only for a row that is ready, with one deliverable, and never repeats a check the gate runs.
 
 ## Machine
-- Up to 6 builders and 2 reviewers. **At most 3 compiles**, low priority: 3 with 18 GB of memory available, 2 above 12 GB, else 1.
-  Builders write first, then check only their own crate. The full suite runs once per phase.
-- At most 6 worktrees with a build folder. New builds pause under 25 GB of free disk; finished build folders go first.
+- Up to 12 builders and 4 reviewers or designers (owner, 2026-12-22: twice as much work that does not compile; before, 6 and 2). **At most 4 compiles**, low
+  priority, by available memory: 4 with 12 GB, 3 with 10, 2 with 8, else 1. A compile is stopped after 20 minutes. Release
+  builds use a quick profile, except the final measurements. Builders write first, then check only their own crate. The full suite runs once per phase.
+- A worktree with a build folder per builder, as far as the disk allows: new builds pause under 25 GB of free disk; finished build folders go first.
+- When main moves during a gate, only the crates both sides can affect are checked again. A shared test broken on main holds every gate until it is fixed.
+- Large rows (F2, D1, P4-P6) are merged part by part.
 - The watchdog (`dev/scripts/runs/watchdog.sh`, every 5 minutes) resumes this session, flags builders silent for 45 minutes,
   pauses builds when disk or memory is low, and does nothing after the end time in the state file.
 

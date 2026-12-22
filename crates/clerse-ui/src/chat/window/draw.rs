@@ -26,7 +26,11 @@ impl Render for ThreadWindow {
             1.
         };
         let staged = self.staged || self.stage.target() == STAGE_OPACITY;
-        let fade = motion::dur(if staged { motion::STAGE_FADE_MS } else { 0 });
+        let fade = if staged {
+            motion::STAGE_FADE.dur()
+        } else {
+            std::time::Duration::ZERO
+        };
         let rest = self.rest_opacity();
         self.stage.head_for(rest, now, fade, motion::ease_css);
         // A card's flash runs for as long as its class would; a branch's until it has faded.
@@ -268,28 +272,36 @@ impl ThreadWindow {
             Some(Arrows::FullScreen) => WinEvent::Expand(id),
             _ => WinEvent::Focus(id),
         };
-        // A window tiled in its section shows a fixed word on its low tab, and no age, status or
-        // time: the section's tab names the chat (UX page `#win.insec .ctab::after`,
-        // `.bwin.insec .ctab::after`).
+        // A window tiled in its section shows its kind's word on its low tab until it is named
+        // there, and no age, status or time: the section's tab names the chat (UX page
+        // `:is(.bwin, #win).insec .ctab[data-name]::after`).
         let tile = look.filter(|_| self.tile);
-        let title: SharedString = match tile {
+        let title: SharedString = match tile.filter(|_| !self.named) {
             Some(l) => l.tile_name.into(),
             None => w.title.clone().into(),
         };
-        let mut frame = ui::window_frame(self.selected, title)
+        let mut frame = ui::window_frame(self.selected && !self.muted, title)
             .lit(self.lit_strength(clerse_theme::components::now_ms()))
             .id(("frame", id as usize))
             .expanded(self.expanded.is_some())
             .tile(self.tile)
             .clay(w.clay)
+            .fixed(id == crate::derive::EMPTY_WIN)
             .on_minimize(self.emit_click(WinEvent::Park(id)))
             .on_maximize(self.emit_click(arrows))
-            // A double click on the tab = z (the first click already selected the window).
+            // A double click on the tab = z (the first click already selected the window); a
+            // tile is renamed by its whole tab, the word on it being short.
             .on_tab_click({
                 let on = self.on_event.clone();
+                let renames = tile.is_some_and(|l| l.renames);
                 move |e: &ClickEvent, w, cx| {
                     if e.click_count() == 2 {
-                        on(WinEvent::Focus(id), w, cx);
+                        let what = if renames {
+                            WinEvent::Rename(id)
+                        } else {
+                            WinEvent::Focus(id)
+                        };
+                        on(what, w, cx);
                     }
                 }
             });
@@ -306,10 +318,9 @@ impl ThreadWindow {
         }
         if let Some(input) = &self.rename {
             let field = div()
-                .w_full()
                 .debug_selector(move || format!("rename-{id}"))
                 .child(input.clone());
-            frame = frame.title_field(field, crate::app::rename::field_width(&w.title));
+            frame = frame.title_field(ui::name_field(input.read(cx).content.clone(), field));
         }
         if look.is_none() {
             let on = self.on_event.clone();
@@ -317,6 +328,7 @@ impl ThreadWindow {
             frame = frame
                 .viewer()
                 .picked(w.picked)
+                .own(w.own)
                 .chain(w.linked)
                 .loose(!tiled)
                 .tiled_view(tiled)

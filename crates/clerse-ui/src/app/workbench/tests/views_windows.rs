@@ -1,0 +1,331 @@
+//! Any number of Views windows: tabs, symbols, closing, and which one has the colour.
+
+use super::*;
+use crate::canvas::views_window::{Symbol, ViewsWin};
+use crate::viewer::view_win;
+use clerse_protocol::{SectionLayout, ViewState};
+
+fn draw(cx: &mut VisualTestContext) {
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+}
+
+/// The chat with Views 1 and 2 in one place as two windows: card 1 in the hidden one, card 2 in
+/// the shown one.
+fn open_stacked(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = open_with_views(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.select(Some(2));
+        let mut s = l.sections[0].layout.clone();
+        s.windows = [(1, 1), (2, 2)]
+            .map(|(id, card)| clerse_protocol::ViewsWindow {
+                id,
+                cards: vec![card],
+                used: id as u64,
+                ..Default::default()
+            })
+            .to_vec();
+        s.stacks = vec![clerse_protocol::ViewsStack {
+            tabs: vec![1, 2],
+            shown: 2,
+        }];
+        let calls = l.model.arrange(&[], &[s], None);
+        l.send_all(calls);
+        l.dirty = true;
+    });
+    draw(cx);
+    sent(&wb, cx);
+    (wb, cx)
+}
+
+fn layout(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> SectionLayout {
+    draw(cx);
+    wb.read_with(cx, |t, _| t.live_ref().unwrap().sections[0].layout.clone())
+}
+
+/// What the section draws: its Views windows, its symbols, and whether one has the colour.
+fn shown(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (Vec<ViewsWin>, Vec<Symbol>, bool) {
+    draw(cx);
+    wb.read_with(cx, |t, _| {
+        let s = &t.scene;
+        let tiled = s.sections.iter().find_map(|s| s.tiled.clone()).unwrap();
+        (tiled.views, tiled.symbols, s.views_lit)
+    })
+}
+
+fn has_card(wb: &Entity<Workbench>, cx: &mut VisualTestContext, view: i64) -> bool {
+    draw(cx);
+    wb.read_with(cx, |t, _| {
+        t.scene.windows.iter().any(|w| w.id == view_win(view))
+    })
+}
+
+/// A click on a tab shows its window in the same place, without an undo step.
+#[gpui::test]
+fn a_click_on_a_tab_shows_its_window_and_moves_nothing(cx: &mut TestAppContext) {
+    let (wb, cx) = open_stacked(cx);
+    let (before, ..) = shown(&wb, cx);
+    assert_eq!((before[0].id, before[0].tabs.len()), (2, 2));
+    click_on(cx, "views-tab-1");
+    let (after, _, lit) = shown(&wb, cx);
+    assert_eq!((after[0].id, after[0].frame), (1, before[0].frame));
+    assert!(lit && after[0].sel, "and it has the colour");
+    assert!(has_card(&wb, cx, 1) && !has_card(&wb, cx, 2));
+    let undo = wb.read_with(cx, |t, _| {
+        let m = &t.live_ref().unwrap().model;
+        (m.undo.next(m.surface().unwrap(), true)).map(|e| e.label.clone())
+    });
+    assert_eq!(undo, None);
+}
+
+/// The x closes the window with its cards in one step; one `u` brings all of it back as it was.
+#[gpui::test]
+fn the_x_closes_a_window_with_its_cards_and_one_u_brings_all_back(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_views(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.select(Some(2)));
+    draw(cx);
+    sent(&wb, cx);
+    let before = layout(&wb, cx);
+    click_on(cx, "views-win-close");
+    let calls = sent(&wb, cx);
+    let states = |calls: &[Call]| -> Vec<(i64, ViewState)> {
+        (calls.iter())
+            .filter_map(|c| match c {
+                Call::ViewUpdate {
+                    view_id,
+                    state: Some(s),
+                    ..
+                } => Some((*view_id, *s)),
+                _ => None,
+            })
+            .collect()
+    };
+    let closed = [(1, ViewState::Closed), (2, ViewState::Closed)];
+    assert_eq!(states(&calls), closed);
+    assert_eq!(shown(&wb, cx).0, [], "gone before the daemon answers");
+    let said = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert_eq!(said, "Views closed with its 2 cards (u undoes)");
+    cx.simulate_keystrokes("escape u");
+    cx.run_until_parked();
+    let back = [(1, ViewState::Open), (2, ViewState::Open)];
+    assert_eq!(states(&sent(&wb, cx)), back);
+    assert_eq!(layout(&wb, cx), before, "every width as it was");
+    assert!(has_card(&wb, cx, 1) && has_card(&wb, cx, 2));
+    cx.simulate_keystrokes("ctrl-r");
+    cx.run_until_parked();
+    assert_eq!(states(&sent(&wb, cx)), closed);
+    assert_eq!(shown(&wb, cx).0, []);
+}
+
+/// `u` on "add a Views window" closes the window with the cards it got since; `ctrl-r` brings
+/// both back.
+#[gpui::test]
+fn undoing_a_new_window_closes_the_cards_it_got_since(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_view(cx);
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.select(Some(2)));
+    draw(cx);
+    wb.update(cx, |t, cx| t.add_views_window(cx));
+    draw(cx);
+    let item = tool_item(&wb, cx, 1);
+    view_answer(&wb, cx, a_view(2, item));
+    assert_eq!(
+        layout(&wb, cx).windows[1].cards,
+        [2],
+        "the window used last"
+    );
+    sent(&wb, cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let calls = l.model.undo();
+        l.send_all(calls);
+        l.dirty = true;
+    });
+    assert!(has_card(&wb, cx, 1) && !has_card(&wb, cx, 2));
+    assert_eq!(shown(&wb, cx).0[0].tabs, []);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let calls = l.model.redo();
+        l.send_all(calls);
+        l.dirty = true;
+    });
+    let (wins, ..) = shown(&wb, cx);
+    assert_eq!(
+        (wins[0].tabs.len(), &wins[0].cards[..]),
+        (2, &[view_win(2)][..])
+    );
+}
+
+/// A press on a window's tab makes it the window a new card goes to.
+#[gpui::test]
+fn a_press_on_a_tab_makes_it_the_window_used_last(cx: &mut TestAppContext) {
+    let (wb, cx) = open_stacked(cx);
+    click_on(cx, "views-tab-1");
+    let item = tool_item(&wb, cx, 1);
+    view_answer(&wb, cx, a_view(3, item));
+    assert_eq!(layout(&wb, cx).windows[0].cards, [1, 3]);
+}
+
+/// A window of a stack closes by its tab's x: the other one takes the place.
+#[gpui::test]
+fn a_tabs_x_closes_its_window_alone(cx: &mut TestAppContext) {
+    let (wb, cx) = open_stacked(cx);
+    let (before, ..) = shown(&wb, cx);
+    click_on(cx, "views-tab-x-2");
+    let (after, ..) = shown(&wb, cx);
+    assert_eq!((after[0].id, after[0].frame), (1, before[0].frame));
+    assert_eq!(after[0].tabs, [], "it stands alone");
+    assert!(has_card(&wb, cx, 1) && !has_card(&wb, cx, 2));
+}
+
+/// The dash makes a symbol that names the window and counts its cards; a click brings it back in
+/// its place, with the colour.
+#[gpui::test]
+fn a_symbol_stands_for_a_minimised_window_and_brings_it_back(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_views(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let (before, ..) = shown(&wb, cx);
+    click_on(cx, "views-win-min");
+    let (wins, symbols, lit) = shown(&wb, cx);
+    assert_eq!((wins.len(), lit), (0, false));
+    let named: Vec<_> = (symbols.iter())
+        .map(|s| (s.name.as_str(), s.cards))
+        .collect();
+    assert_eq!(named, [("Views", 2)]);
+    assert!(symbols[0].own, "its cards were opened from the chat");
+    assert!(
+        cx.debug_bounds("symbol-tip: Views \u{b7} 2 cards")
+            .is_some()
+    );
+    let id = crate::canvas::views_window::window_id(1, symbols[0].id);
+    let symbol: &'static str = Box::leak(format!("views-symbol-{id}").into_boxed_str());
+    click_on(cx, symbol);
+    let (after, symbols, lit) = shown(&wb, cx);
+    assert_eq!(
+        (after[0].frame, symbols.len(), lit),
+        (before[0].frame, 0, true)
+    );
+}
+
+/// A View asked for again shows where it is: its tab comes to the front, its minimised window
+/// comes back.
+#[gpui::test]
+fn a_card_that_cannot_be_seen_is_brought_to_sight(cx: &mut TestAppContext) {
+    let (wb, cx) = open_stacked(cx);
+    assert!(!has_card(&wb, cx, 1));
+    wb.update(cx, |t, cx| t.open_view(1, cx));
+    assert!(has_card(&wb, cx, 1), "its tab is in front");
+    click_on(cx, "views-win-min");
+    assert!(!has_card(&wb, cx, 1));
+    wb.update(cx, |t, cx| t.open_tool(2, 0, cx));
+    assert!(has_card(&wb, cx, 1), "its window is back");
+}
+
+/// A closed card opened from the Views list brings its minimised window back with it.
+#[gpui::test]
+fn a_closed_card_of_a_minimised_window_opens_to_sight(cx: &mut TestAppContext) {
+    let (wb, cx) = open_stacked(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let v = l.model.views.iter().find(|v| v.id == 2).unwrap().clone();
+        let closed = clerse_protocol::View {
+            state: ViewState::Closed,
+            ..v
+        };
+        l.model
+            .apply(clerse_protocol::Event::ViewUpdated { view: closed });
+        let mut s = l.sections[0].layout.clone();
+        s.windows[1].minimised = true;
+        let calls = l.model.arrange(&[], &[s], None);
+        l.send_all(calls);
+        l.dirty = true;
+    });
+    assert!(!has_card(&wb, cx, 2));
+    wb.update(cx, |t, cx| t.open_view(2, cx));
+    assert!(
+        !layout(&wb, cx)
+            .windows
+            .iter()
+            .any(|w| w.id == 2 && w.minimised)
+    );
+}
+
+/// A press on a card gives its Views window the colour and takes it from the chat, whose cards are
+/// not marked meanwhile; a press on the chat turns both round.
+#[gpui::test]
+fn a_card_lights_its_window_and_the_chat_lights_its_cards(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_views(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.select(Some(2)));
+    let look = |cx: &mut VisualTestContext| {
+        draw(cx);
+        wb.read_with(cx, |t, cx| {
+            let own = (t.scene.windows.iter()).filter(|w| w.own).count();
+            (t.scene.views_lit, own, t.windows[&1].read(cx).muted)
+        })
+    };
+    assert_eq!(look(cx), (false, 2, false));
+    let press = |cx: &mut VisualTestContext, id| {
+        wb.update_in(cx, |t, w, cx| {
+            t.win_event(crate::chat::window::WinEvent::Select(id), w, cx)
+        });
+    };
+    press(cx, view_win(1));
+    assert_eq!(look(cx), (true, 0, true));
+    press(cx, 1);
+    assert_eq!(look(cx), (false, 2, false));
+}
+
+/// A card opened from a branch says so, and still does once the branch is deleted.
+#[gpui::test]
+fn a_card_names_its_branch_after_the_branch_went(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_views(cx);
+    let branch = |id, parent, role| {
+        wb.read_with(cx, |t, _| {
+            let mut n = t.live_ref().unwrap().model.nodes[0].clone();
+            (n.id, n.parent_id, n.role) = (id, Some(parent), role);
+            n
+        })
+    };
+    let nodes = [
+        branch(30, 2, Role::User),
+        branch(31, 2, Role::User),
+        branch(32, 31, Role::Assistant),
+    ];
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        for node in nodes {
+            l.model.apply(Event::NodeCreated { node });
+        }
+        l.model.views[0].node_id = Some(32);
+        l.model.select(Some(32));
+        l.dirty = true;
+    });
+    let card = |cx: &mut VisualTestContext| {
+        draw(cx);
+        wb.read_with(cx, |t, _| {
+            let w = t.scene.windows.iter().find(|w| w.id == view_win(1));
+            w.map(|w| (w.meta.clone(), w.own))
+        })
+    };
+    let name = wb.update(cx, |t, cx| {
+        t.refresh(cx);
+        t.scene
+            .windows
+            .iter()
+            .find(|w| w.id == 31)
+            .unwrap()
+            .branch
+            .clone()
+            .unwrap()
+    });
+    assert_eq!(card(cx), Some((Some(name.clone()), true)));
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.apply(Event::NodeDeleted { node_id: 31 });
+        l.dirty = true;
+    });
+    assert_eq!(card(cx), Some((Some(format!("{name} (deleted)")), false)));
+}

@@ -19,7 +19,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 42] = [
+pub const DEV: [&str; 43] = [
     "canvas-md",
     // The look of a chat beside the UX page: your bubble, a reply, tool lines running / done /
     // failed, stopped and failed turns, a question card.
@@ -98,6 +98,8 @@ pub const DEV: [&str; 42] = [
     "canvas-agents-full",
     // M67: canvas-1 with a three-line draft in the composer (main.rs types it): the box grows.
     "canvas-draft",
+    // P7a: canvas-1 with a file and pictures attached (main.rs attaches them).
+    "canvas-chips",
     // The window engine's other two kinds (`chat::pane`): a subagent's and a shell's window.
     "canvas-panes",
 ];
@@ -187,6 +189,8 @@ pub fn views_rows() -> Vec<crate::viewer::CollectionRow> {
         view,
         name: name.into(),
         state,
+        window: None,
+        asleep: false,
     })
     .collect()
 }
@@ -277,6 +281,7 @@ pub fn load(name: &str) -> Option<Scene> {
         // (100% base), so it reads 80% there.
         "canvas-expanded" => {
             let mut s = Scene {
+                views_lit: false,
                 zoom_percent: 100,
                 ..canvas_1()
             };
@@ -295,6 +300,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-plus" => canvas_1(),
         // main.rs puts a three-line draft in the composer; the scene is the plain canvas.
         "canvas-draft" => canvas_1(),
+        "canvas-chips" => canvas_1(),
         "canvas-description" => canvas_description(),
         "canvas-agents" | "canvas-agents-full" => canvas_agents(),
         "canvas-attempts" => canvas_attempts(false),
@@ -310,6 +316,8 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-branches" => canvas_branches(),
         "canvas-views-window" => views::views_window(views::Look::Three),
         "canvas-views-two" => views::views_window(views::Look::Two),
+        "canvas-views-stack" => views::views_window(views::Look::Stack),
+        "canvas-views-lit" => views::views_window(views::Look::Lit),
         "canvas-views-loose" => views::views_window(views::Look::Loose),
         "canvas-tiles" => canvas_tiles(Tiles::Plain),
         "canvas-tiles-waiting" => canvas_tiles(Tiles::Waiting),
@@ -441,6 +449,7 @@ fn splash() -> Scene {
         windows: vec![],
         links: vec![],
         selected: None,
+        views_lit: false,
         zoom_percent: 100,
         inbox: 0,
         minimap: true,
@@ -561,6 +570,7 @@ fn canvas_cleared() -> Scene {
         stack: None,
         dimmed: false,
         clay: false,
+        own: false,
         scroll_end: true,
         picked: false,
         linked: false,
@@ -902,6 +912,7 @@ fn canvas_look_full() -> Scene {
     };
     let say = |t: &str| asst(vec![s(t)], vec![]);
     let mut scene = Scene {
+        views_lit: false,
         zoom_percent: 100,
         ..canvas_1()
     };
