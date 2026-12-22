@@ -28,7 +28,7 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | RD1b, RP3, RP78 reviews | done | claude2 | `.runs/briefs/<name>.findings.md`. RD1b (9, none lets anything approve itself) goes into DA |
 | RF1 (xhigh), RF5 (xhigh), RP1 reviews; CLEAN list | done | claude2 | started 01:22 CLEAN list: `.runs/briefs/CLEAN.findings.md`, for phase C. |
 | PROBE five real Haiku questions | done | session, $0.07 | `.runs/tmp/PROBE/FINDINGS.md`; added to the briefs of P4, P6, P11c. Fork during a turn works; the self-started turn can be stopped for almost nothing |
-| FX fixes from RP3 and RP78, with P1's fixes from RP1 | tested (`131b7631`), goes with F5's gate | L13, session | interface lanes go through the gate one at a time from here on |
+| FX fixes from RP3 and RP78, with P1's fixes from RP1 | in F5's gate | L13, session | interface lanes go through the gate one at a time from here on |
 | D1 Codex above the trait (parts A-G of `V-D1.md`) | A, B, C merged 02:18; E-G todo after F2 | L10 | nothing ran against a real Codex yet. For E: `app.codex.get(&Launch::new(bin, neutral_folder), limits)`, only sessions keep the `Arc`; `accounts::cli` still refuses Codex; fill the account's `models`; `TurnStart.access` stays `None`. Review hotspots: `Access::differs`, `Rights` (wire.rs), `happened`, `forget_thread`, `unfollowed`, `leave` (connection.rs), `shared.rs` `get` holds its lock while a process starts. To prove by a real run: the folder stays unmarked, edits work after widening, a subagent's turn can be interrupted |
 | D2 Codex permissions, questions, limits (A-F of `V-D2.md`) | todo | B, F before F2; A after D1-C; rest after F2 | about 13 short real Codex turns for D1 + D2, through `.runs/bin/real-codex` (40 turns at most) |
 | P3b tab order, symbols, other section (5 commits of `V-P3b.md`) | todo | needs P1 merged, P5a | a View keeps its owner and is sent with the chat it stands in |
@@ -48,7 +48,7 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | P11b newer data, backup, old daemon | writing | L14, claude2, resumes 06:12 | prompt ready; idle budget after F2, folder question after D1's shape is known |
 | F4 one window engine | merged | L4, claude2 | 50 of 50 canvas fixtures pixel-identical. P5/P6: set `pane`, fill `Body::Thread`, one `ThreadWindow` per agent or shell; `reply_rows` builds an agent's answer |
 | P8 names, full screen, small things | merged | L6, session (taken over 23:35) | all six parts done. Not checked: motion by eye, the waiting state against its recording, renaming a branch from its own tab in the live app |
-| F5 render base and counters | review fixes done (`c6f22322`), merging L7 and L12, then gate | L5, session xhigh | part e (0.8-2.9 ms per frame) not reached: 31.8 to 13.2 ms (long-chat), 29.0 to 9.9 (tiles-20) on a loaded, capped machine. For S: the root view (rail, bars, minimap) renders every frame; `motion::pulse` dots render their chat. **Every lane that changes how often a scenario draws runs `perf-gate.sh --update` and says why.** 22 Dec evening: `.runs/tmp/F5/quiet-window.sh prepare` (full release build), measuring takes 9 min |
+| F5 render base and counters | in the gate (`67a8ac62`) with FX and P1's review fixes | L5, session xhigh | part e (0.8-2.9 ms per frame) not reached: 31.8 to 13.2 ms (long-chat), 29.0 to 9.9 (tiles-20) on a loaded, capped machine. For S: the root view (rail, bars, minimap) renders every frame; `motion::pulse` dots render their chat. **Every lane that changes how often a scenario draws runs `perf-gate.sh --update` and says why.** 22 Dec evening: `.runs/tmp/F5/quiet-window.sh prepare` (full release build), measuring takes 9 min |
 | F6 motion base | merged | L6, claude2 | not watched in motion yet: phase V. `app/` and `chat/window/` still use `motion/old.rs` |
 | CAP recordings for the drivers | done | session, Sonnet | `.runs/tmp/CAP/FINDINGS.md` + recordings; F2, D1, D2, P6 read it, it wins over DRIVERS.md |
 | RES speed research | done | session, Sonnet | `.runs/tmp/RES/speed.md`; input for F5 and phase 4. gpui 0.3.0 exists: backport pieces, no upgrade in this run |
@@ -161,6 +161,10 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - 02:50, `.runs/run3/gate` is a train: a gate started while another runs merges that lane in, waits for it and merges without a second round. "LANE AHEAD FAILED":
   repair the lane ahead first, then start this one again. Old one: `.runs/tmp/gate.before-0250`.
+
+- From F5: code that keeps absolute bounds while drawing adds `window.cached_view_offset(view)`. A lane that changes how often something is drawn runs
+  `dev/scripts/tools/perf-gate.sh --update` and says why. `CLAUDE.md` and the `justfile` do not name `perf-gate.sh` yet (phase C).
+  `.runs/tmp/F5/quiet-window.sh` measures `c6f22322`, not main: build it for main before the quiet window. After the merge gpui's own tests run once.
 
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
