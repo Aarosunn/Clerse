@@ -22,7 +22,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdin, Command};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
-use tokio::time::timeout;
+use tokio::time::{Instant, sleep_until, timeout};
 
 /// Lines waiting for the agent to read them.
 const OUTGOING_QUEUE: usize = 256;
@@ -202,6 +202,7 @@ pub struct Link {
     /// Locked before a driver's own state (see [`Link::call`]), so never while holding that.
     calls: Mutex<Calls>,
     kill: tokio::sync::Notify,
+    commands: tokio::sync::Notify,
 }
 
 /// A place in the queue to the agent: sending cannot fail or wait any more.
@@ -257,6 +258,7 @@ impl Link {
             next: AtomicI64::new(1),
             calls: Mutex::default(),
             kill: tokio::sync::Notify::new(),
+            commands: tokio::sync::Notify::new(),
         };
         let written = Written {
             lines,
@@ -306,6 +308,11 @@ impl Link {
     /// Kills the process at once.
     pub fn kill(&self) {
         self.kill.notify_one();
+    }
+
+    /// The agent may start a command now, or one has ended ([`KillTree::expect_change`]).
+    pub fn command_changes(&self) {
+        self.commands.notify_one();
     }
 
     /// The id for a request that is sent through a [`Place`].
@@ -531,15 +538,27 @@ async fn supervise<P: Peer>(process: Process, peer: Arc<P>, mut stop: oneshot::R
     let limit = link.limits.stop;
     let mut asked = false;
     let mut read_all = false;
-    tokio::select! {
-        _ = child.wait() => {}
-        // Its output closed: it is ending, or useless.
-        _ = &mut reader => read_all = true,
-        _ = link.kill.notified() => {
-            asked = true;
-            tree.kill();
+    loop {
+        let look = tree.look_at();
+        tokio::select! {
+            _ = child.wait() => {}
+            // Its output closed: it is ending, or useless.
+            _ = &mut reader => read_all = true,
+            _ = link.kill.notified() => {
+                asked = true;
+                tree.kill();
+            }
+            _ = &mut stop => asked = true,
+            _ = link.commands.notified() => {
+                tree.expect_change();
+                continue;
+            }
+            _ = sleep_until(look.unwrap_or_else(Instant::now)), if look.is_some() => {
+                tree.look();
+                continue;
+            }
         }
-        _ = &mut stop => asked = true,
+        break;
     }
     // It may end before what it started does.
     tree.note();

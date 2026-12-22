@@ -10,12 +10,12 @@ use super::talk::Talk;
 use super::translate::NO_LONGER_ASKED;
 use crate::control::permissions::Verdict;
 use crate::data::store::now_ms;
-use crate::drivers::event::{AskId, BackgroundLine, DriverEvent};
+use crate::drivers::event::{AgentLine, AskId, BackgroundLine, DriverEvent};
 use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Question, Session, Setup, Stop};
 use crate::features::agent_tools::Given;
 use crate::features::spawned::Calls;
-use clerse_protocol::EndReason;
-use std::collections::VecDeque;
+use clerse_protocol::{EndReason, ToolKind};
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc::error::TryRecvError;
@@ -35,6 +35,7 @@ pub(crate) struct ClaudeSession {
     /// Unix ms.
     opened_at: i64,
     talk: Talk,
+    commands: Commands,
     /// The last line, if it has an id of its own.
     last_line: String,
     /// It has exited: until when its last words are waited for.
@@ -104,6 +105,7 @@ impl ClaudeSession {
                 matches!(setup.purpose, Purpose::Chat { .. }),
                 Instant::now(),
             ),
+            commands: Commands::default(),
             last_line: String::new(),
             ends_by: None,
             used: false,
@@ -155,6 +157,26 @@ impl ClaudeSession {
     }
 }
 
+/// The open calls that run a command, the agents' too.
+#[derive(Default)]
+struct Commands(HashSet<String>);
+
+impl Commands {
+    /// Whether `event` says that a command starts, or that one is over: the next of its message may
+    /// start then.
+    fn change(&mut self, event: &DriverEvent) -> bool {
+        match event {
+            DriverEvent::ToolStart(t) if t.kind == ToolKind::Command => self.0.insert(t.id.clone()),
+            DriverEvent::Agent(AgentLine::ToolUse(t)) if t.kind == ToolKind::Command => {
+                self.0.insert(t.tool_use_id.clone())
+            }
+            DriverEvent::ToolEnd(t) => self.0.remove(&t.id),
+            DriverEvent::Agent(AgentLine::ToolResult(t)) => self.0.remove(&t.tool_use_id),
+            _ => false,
+        }
+    }
+}
+
 /// The first of `yeses` that the process did not take. Waits for those on their way; `None`: it took
 /// them all. Cancel safe.
 async fn not_taken(
@@ -197,9 +219,12 @@ impl Session for ClaudeSession {
                 ) {
                     self.live.note_tree();
                 }
+                if self.commands.change(&event) {
+                    self.live.expect_command();
+                }
                 return Ok(event);
             }
-            let wake = self.talk.wake_at();
+            let (wake, look) = (self.talk.wake_at(), self.live.look_at());
             tokio::select! {
                 biased;
                 line = self.live.lines.recv() => match line {
@@ -211,6 +236,9 @@ impl Session for ClaudeSession {
                 }
                 _ = tokio::time::sleep_until(self.ends_by.unwrap_or_else(Instant::now)),
                     if self.ends_by.is_some() => break,
+                _ = tokio::time::sleep_until(look.unwrap_or_else(Instant::now)), if look.is_some() => {
+                    self.live.look();
+                }
                 Some(ask) = not_taken(&mut self.yeses, &mut self.live.taken) => {
                     return Ok(yes_not_said(ask, "the process takes no more answers"));
                 }
@@ -290,6 +318,7 @@ impl Session for ClaudeSession {
         let line = lines::answer_line(&ask.request_id, ask.input, verdict);
         let line = self.live.write(line);
         if yes {
+            self.live.expect_command(); // it may be one that is allowed
             self.yeses.push_back((id, line));
         }
     }

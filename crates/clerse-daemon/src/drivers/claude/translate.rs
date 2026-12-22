@@ -199,11 +199,12 @@ impl Translator {
         self.owed.clear();
     }
 
-    /// May the running turn be interrupted? Not recorded, so not done: before the CLI has begun. While
-    /// it waits for an answer it may: the CLI takes the request back and does not do what it asked for
-    /// (`interrupt_ask`, `interrupt_agent_ask`).
+    /// May the running turn be interrupted? Not recorded, so not done: before the CLI has begun. Once
+    /// it has, it may, also while nobody knows whose turn began: `Talk` asks again if the CLI's own
+    /// took the interrupt. While it waits for an answer it may too: the CLI takes the request back and
+    /// does not do what it asked for (`interrupt_ask`, `interrupt_agent_ask`).
     pub(crate) fn can_interrupt(&self) -> bool {
-        self.woken || self.in_turn && self.opened
+        self.woken || self.in_turn && (self.opened || self.unsure.is_some())
     }
 
     /// The CLI's request behind `ask`, which is answered now, with a `yes` or not. `None`: not open
@@ -411,11 +412,13 @@ impl Translator {
                 tool_use_id,
                 content,
                 is_error,
+                stopped,
                 files,
             } => out.events.push_back(DriverEvent::ToolEnd(ToolEnd {
                 output: kept_output(content, self.commands.remove(&tool_use_id)),
                 id: tool_use_id,
                 is_error,
+                stopped,
                 files: if is_error { vec![] } else { files },
             })),
             CliEvent::CanUseTool(a) => {

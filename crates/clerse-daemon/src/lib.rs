@@ -859,6 +859,7 @@ mod tests {
                 tool_use_id: "t1".into(),
                 content: "long output".into(),
                 is_error: false,
+                stopped: None,
                 finished_at: None,
                 files: vec![],
             },

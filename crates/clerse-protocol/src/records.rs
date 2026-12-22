@@ -962,6 +962,10 @@ pub struct ToolCall {
     pub result: Option<String>,
     #[serde(default)]
     pub is_error: bool,
+    /// The CLI said that a Stop ended this call: `is_error` is true then, but nothing failed. To
+    /// ask how a call was stopped use [`ToolCall::stop`]: one whose CLI died has no such word.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<ToolStop>,
     /// Unix ms (daemon clock): when the `tool_use` arrived.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_at: Option<i64>,
@@ -983,6 +987,17 @@ pub struct ToolCall {
     /// `None` on rows older than the field: the order is unknown and clients draw the text first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_offset: Option<u32>,
+}
+
+/// How far a call had come that did not end by itself.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolStop {
+    /// It never ran: it changed nothing.
+    BeforeRun,
+    /// It was cut off: what it had done by then stays done. Also a value this build does not know.
+    #[serde(other)]
+    DuringRun,
 }
 
 /// What an edit did to one file.

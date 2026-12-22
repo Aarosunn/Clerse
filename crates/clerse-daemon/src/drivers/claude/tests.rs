@@ -721,6 +721,36 @@ fn told_all(name: &str) -> Vec<DriverEvent> {
     out.events.into()
 }
 
+/// How the calls of a recording ended that a Stop ended, and what is kept of the CLI's words: it
+/// tells the model that the user rejected them.
+#[test]
+fn a_call_that_a_stop_ended_says_so_and_not_that_it_was_rejected() {
+    use clerse_protocol::ToolStop::{BeforeRun, DuringRun};
+    for (name, ends) in [
+        ("interrupt_tool", vec![DuringRun]),
+        ("interrupt_ask", vec![BeforeRun]),
+        ("interrupt_agents", vec![DuringRun; 2]),
+        ("interrupt_agent_ask", vec![DuringRun]),
+        ("deny", vec![]),
+    ] {
+        let mut told = vec![];
+        for event in fixture(name) {
+            let (stopped, content) = match event {
+                CliEvent::ToolResult {
+                    stopped, content, ..
+                } => (stopped, content),
+                CliEvent::SubagentToolResult(l) => (l.stopped, l.content),
+                _ => continue,
+            };
+            if let Some(stop) = stopped {
+                assert_eq!(content, "", "{name}");
+                told.push(stop);
+            }
+        }
+        assert_eq!(told, ends, "{name}");
+    }
+}
+
 /// The events in short, repeated ones once. Left out: what is said beside the conversation.
 fn in_short(evs: &[DriverEvent]) -> String {
     let mut words: Vec<&str> = evs

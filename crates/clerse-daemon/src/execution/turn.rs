@@ -11,7 +11,7 @@ use crate::drivers::{AnySession, Gone, Origin, Prompt, Setup, Stop};
 use crate::execution::history::Retry;
 use crate::execution::pool::{self, Live, Parked};
 use crate::execution::reply;
-use crate::features::agents::TurnAgents;
+use crate::features::agents::{CallOver, TurnAgents};
 use crate::features::attachments::check_attachments;
 use crate::features::plan::{self, PlanNote};
 use crate::features::shells::Running;
@@ -411,8 +411,8 @@ impl Turn {
                     };
                     if stopping {
                         match &mut ev {
-                            // Nobody is asked about a turn that is being stopped.
-                            DriverEvent::Ask(_) => break Left::Stopped,
+                            // It crossed with the Stop: the CLI takes it back, and nobody is asked.
+                            DriverEvent::Ask(_) => continue,
                             // It failed before it heard of the Stop, or because of it.
                             DriverEvent::TurnEnd(t)
                                 if !matches!(t.end, End::Completed | End::Interrupted) =>
@@ -689,12 +689,13 @@ impl Turn {
     }
 
     fn tool_end(&mut self, tool: ToolEnd) {
-        let (call, why) = (tool.id.clone(), tool.is_error.then(|| tool.output.clone()));
+        let call = tool.id.clone();
+        let over = CallOver::of(tool.is_error, tool.stopped, &tool.output);
         if let Some(calls) = &self.calls {
             calls.ended(&call);
         }
         reply::end_tool(&self.app, &mut self.node, tool);
-        self.agents.on_result(&self.app, &call, why);
+        self.agents.on_result(&self.app, &call, over);
         let task_tool = (self.node.content.tools.iter())
             .find(|t| t.id == call && t.name.starts_with("Task"))
             .cloned();
@@ -990,7 +991,7 @@ mod tests {
     use crate::drivers::script;
     use crate::execution::start::{own_place, start_own_turn};
     use crate::features::accounts::Cli;
-    use clerse_protocol::{Allow, Decision, NodeContent, Role, ShellStatus};
+    use clerse_protocol::{Allow, Decision, NodeContent, Role, ShellStatus, ToolStop};
     use std::path::PathBuf;
     use std::time::Duration;
 
@@ -1511,7 +1512,10 @@ mod tests {
         let place = own_place(&app, &whose, true).ok().expect("a branch");
         let deleted = crate::features::chat::delete_branch(&app, message).await;
         deleted.expect("it sees no turn there");
-        assert!(start_own_turn(&app, whose, place, &Woke::Unknown, live).is_err());
+        let lost = start_own_turn(&app, whose, place, &Woke::Unknown, live);
+        let (_, live) = lost.expect_err("its place is gone");
+        assert!(script.open());
+        drop(live);
         assert!(!script.open());
         assert_eq!(app.store.subtree(message).unwrap().len(), 2);
     }
@@ -1694,6 +1698,39 @@ mod tests {
         script
     }
 
+    #[tokio::test]
+    async fn a_call_that_a_stop_cuts_off_is_stored_as_stopped() {
+        let (_dir, app, mut turn) = new_turn();
+        let mut events = app.events.subscribe();
+        let (session, script) = script::session(1);
+        stopped(&mut turn, session, script, async |cli| {
+            let start = ToolStart {
+                id: "t".into(),
+                name: "Bash".into(),
+                kind: ToolKind::Command,
+                input: serde_json::json!({"command": "sleep 60"}),
+            };
+            let end = ToolEnd {
+                id: "t".into(),
+                output: String::new(),
+                is_error: true,
+                stopped: Some(ToolStop::DuringRun),
+                files: vec![],
+            };
+            cli.says.send(DriverEvent::ToolStart(start)).unwrap();
+            cli.says.send(DriverEvent::ToolEnd(end)).unwrap();
+            cli.says.send(ended(End::Interrupted)).unwrap();
+        })
+        .await;
+        let stored = app.store.get_node(turn.node.id).unwrap().unwrap();
+        assert_eq!(stored.content.tools[0].stopped, Some(ToolStop::DuringRun));
+        let told = std::iter::from_fn(|| events.try_recv().ok()).any(|(_, e)| {
+            let during = Some(ToolStop::DuringRun);
+            matches!(&*e, Event::ToolResult { stopped, .. } if *stopped == during)
+        });
+        assert!(told);
+    }
+
     fn ended(end: End) -> DriverEvent {
         let DriverEvent::TurnEnd(t) = completed(false) else {
             unreachable!()
@@ -1774,11 +1811,13 @@ mod tests {
         let (session, script) = script::session(1);
         let mut script = stopped(&mut turn, session, script, async |cli| {
             cli.says.send(bash_ask()).unwrap();
+            cli.says.send(ended(End::Interrupted)).unwrap();
         })
         .await;
         assert_eq!(turn.node.content.end, Some(EndReason::Cancelled));
-        assert!(app.perms.pending().is_empty() && !script.open());
-        assert_eq!(script.stdin.recv().await, None, "no answer was written");
+        assert!(app.perms.pending().is_empty());
+        assert!(script.open(), "what it runs in the background goes on");
+        assert!(script.stdin.try_recv().is_err(), "no answer was written");
     }
 
     #[tokio::test]

@@ -328,6 +328,18 @@ mod tests {
     }
 
     #[test]
+    fn how_a_call_was_stopped_is_omitted_when_it_was_not() {
+        let mut t: ToolCall = serde_json::from_str(r#"{"id":"t","name":"X","input":{}}"#).unwrap();
+        assert!(serde_json::to_value(&t).unwrap().get("stopped").is_none());
+        t.stopped = Some(ToolStop::BeforeRun);
+        assert_eq!(serde_json::to_value(&t).unwrap()["stopped"], "before_run");
+        // A value of a newer daemon: it may have run.
+        let read = |v| serde_json::from_value::<ToolStop>(v).unwrap();
+        assert_eq!(read("half_way".into()), ToolStop::DuringRun);
+        assert_eq!(read("during_run".into()), ToolStop::DuringRun);
+    }
+
+    #[test]
     fn a_tool_calls_place_in_the_text_is_optional_and_omitted_when_unknown() {
         let old: ToolCall = serde_json::from_str(r#"{"id":"t","name":"X","input":{}}"#).unwrap();
         assert_eq!(old.text_offset, None);
