@@ -111,6 +111,8 @@ fn permission(id: &str, tool: &str, input: Value) -> PermissionRequest {
         input,
         description: None,
         decision_reason: None,
+        files: vec![],
+        details: vec![],
         requested_at: None,
         deadline_ms: 0,
         tool_use_id: None,

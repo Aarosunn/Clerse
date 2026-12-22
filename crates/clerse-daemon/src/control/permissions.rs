@@ -275,6 +275,8 @@ pub(crate) fn on_request(
         tool_use_id: ask.tool_use_id,
         description: ask.description,
         decision_reason: ask.decision_reason,
+        files: vec![],
+        details: vec![],
         requested_at: Some(asked),
         deadline_ms,
         mode: ask.mode,

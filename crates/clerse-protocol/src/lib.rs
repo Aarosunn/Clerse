@@ -192,6 +192,8 @@ mod tests {
             input: json!({"file_path": "a"}),
             description: None,
             decision_reason: None,
+            files: vec![],
+            details: vec![],
             requested_at: None,
             deadline_ms: 5,
             tool_use_id: None,
@@ -221,6 +223,8 @@ mod tests {
             tool_use_id: None,
             description: None,
             decision_reason: None,
+            files: vec![],
+            details: vec![],
             requested_at: Some(1_000),
             deadline_ms: 61_000,
             mode: PermissionMode::Auto,
@@ -229,9 +233,11 @@ mod tests {
         assert_eq!(v["requested_at"], 1_000);
         assert_eq!(v["mode"], "auto");
         assert_eq!(
-            serde_json::from_value::<PermissionRequest>(v).unwrap(),
+            serde_json::from_value::<PermissionRequest>(v.clone()).unwrap(),
             asked
         );
+        // Omitted when the input says it all, as with Claude.
+        assert!(v.get("files").is_none() && v.get("details").is_none());
         let old: PermissionRequest = serde_json::from_value(json!({
             "request_id": "4:1", "project_id": 1, "node_id": 4, "tool_name": "Bash",
             "input": {}, "deadline_ms": 61_000
@@ -239,6 +245,23 @@ mod tests {
         .unwrap();
         assert_eq!(old.requested_at, None);
         assert_eq!(old.mode, PermissionMode::Auto);
+        assert!(old.files.is_empty() && old.details.is_empty());
+        let covers_more = PermissionRequest {
+            files: vec![FilePatch {
+                path: "a.rs".into(),
+                change: FileChange::Added,
+                hunks: vec![],
+            }],
+            details: vec!["moves a to b".into()],
+            ..asked.clone()
+        };
+        let v = serde_json::to_value(&covers_more).unwrap();
+        assert_eq!(v["files"], json!([{"path": "a.rs", "change": "added"}]));
+        assert_eq!(v["details"], json!(["moves a to b"]));
+        assert_eq!(
+            serde_json::from_value::<PermissionRequest>(v).unwrap(),
+            covers_more
+        );
         let bypass = PermissionRequest {
             mode: PermissionMode::Bypass,
             ..asked.clone()
@@ -927,6 +950,8 @@ mod tests {
             tool_use_id: None,
             description: None,
             decision_reason: None,
+            files: vec![],
+            details: vec![],
             requested_at: None,
             deadline_ms: 9,
             mode: PermissionMode::Auto,

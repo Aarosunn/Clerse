@@ -376,9 +376,13 @@ pub struct WaitOpen {
     /// The countdown bar; None when the request does not say when it was asked (a row from an
     /// older daemon): its span is unknown, so no bar is drawn rather than a guessed one.
     pub bar: Option<Countdown>,
-    /// Why Claude asks (the request's `description`), when it said.
+    /// Who asks: "Claude".
+    pub agent: &'static str,
+    /// Why it asks (the request's `description`), when it said.
     pub reason: Option<String>,
     pub code: Code,
+    /// What else an allow covers, one line each: never capped.
+    pub details: Vec<String>,
     /// The Copy button flipped to "Copied" (`c`, or its click): that copy's serial; the view
     /// shows it for [`COPIED_MS`] from when it first draws it, like a toast.
     pub copied: Option<u64>,

@@ -65,6 +65,8 @@ fn req(id: &str, project: ProjectId, node: NodeId, tool: &str, input: Value) -> 
         input,
         description: None,
         decision_reason: None,
+        files: vec![],
+        details: vec![],
         // Asked 19 s ago with the default 60 s timeout: 41 s left.
         requested_at: Some(NOW - 19_000),
         deadline_ms: NOW + 41_000,

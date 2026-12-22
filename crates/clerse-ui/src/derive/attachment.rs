@@ -23,7 +23,7 @@ pub(crate) fn unified(old: &str, new: &str) -> Vec<DiffLine> {
 
 /// An edit's rows from the CLI's patch: each hunk's lines under their numbers in the file, with
 /// the unchanged stretch before it counted (UX page `renderDiff`).
-fn patch_rows(patch: &[clerse_protocol::PatchHunk]) -> Vec<DiffLine> {
+pub(super) fn patch_rows(patch: &[clerse_protocol::PatchHunk]) -> Vec<DiffLine> {
     let mut rows = vec![];
     // The first old line not yet shown or counted.
     let mut next = 1;
