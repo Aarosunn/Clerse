@@ -229,6 +229,35 @@ fn fifty_deltas_between_frames_cost_one_derive(cx: &mut TestAppContext) {
     });
 }
 
+/// Found by the soak: with a derive for each message, a window whose derive took longer than the
+/// next message fell behind for ever and drew nothing any more.
+#[gpui::test]
+fn a_window_that_is_behind_catches_up_in_a_few_derives(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let before = wb.read_with(cx, |t, _| t.live_ref().unwrap().derives);
+    let (tx, rx) = futures::channel::mpsc::unbounded();
+    let mut last = node(2, Some(1), Role::Assistant);
+    for i in 0..1000 {
+        last.content.text = format!("reply {i}");
+        let node = last.clone();
+        let msg = Incoming::msg(ServerMsg::event(Event::NodeUpdated { node }));
+        tx.unbounded_send(msg).unwrap();
+    }
+    drop(tx);
+    let pumped = wb.update_in(cx, |_, w, cx| {
+        cx.spawn_in(w, async move |this, cx| {
+            crate::chat::connection::pump(&this, cx, rx).await
+        })
+    });
+    cx.run_until_parked();
+    assert!(cx.executor().block(pumped), "the window is still there");
+    wb.read_with(cx, |t, _| {
+        let derives = t.live_ref().unwrap().derives - before;
+        assert!(derives <= 8, "{derives} derives for 1000 messages");
+        assert!(format!("{:?}", t.scene.windows).contains("reply 999"));
+    });
+}
+
 /// A live model whose chat 1 is a long finished conversation (user 1 → reply 2 → user 3 →
 /// reply 4, each reply 60 lines), taller than its window, with the selection on its root.
 fn long_chat_model() -> Model {

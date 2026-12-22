@@ -233,19 +233,14 @@ impl App {
     /// Append `event` to the `events` table. A failure is reported, never fatal.
     fn log_event(&self, event: &Event) {
         let mut v = serde_json::to_value(event).expect("events serialize");
-        // A View's image bytes live in its `views` row; logging them on every state change
-        // would copy each image per minimise/link click (review-p2). Subscribers get them.
-        // `get_mut`, not `v["view"]`: IndexMut inserts the missing keys into every other event.
-        if let Some(item) = v
-            .get_mut("view")
-            .and_then(|w| w.get_mut("item"))
-            .and_then(|t| t.as_object_mut())
-        {
-            item.remove("data");
-        }
-        // Nor the tool call of a deleted branch's card: its node has it.
-        if let Some(view) = v.get_mut("view").and_then(|w| w.as_object_mut()) {
-            view.remove("call");
+        // The inbox reads its answered requests back from here.
+        if !matches!(event, Event::ControlRequest(_)) {
+            for (within, field) in STORED_ELSEWHERE {
+                // `pointer_mut`, not an index: that would insert the missing keys into every other event.
+                if let Some(o) = v.pointer_mut(within).and_then(|o| o.as_object_mut()) {
+                    o.remove(field);
+                }
+            }
         }
         let kind = v["event"].as_str().unwrap_or("unknown");
         if let Err(e) = self
@@ -769,6 +764,20 @@ pub async fn run(config: Config) -> io::Result<()> {
     Ok(())
 }
 
+/// What an event carries that has a row of its own: (the object, its field). Logged as well, every
+/// change of a reply would keep all of the reply so far once more, and every click on a View its
+/// picture.
+const STORED_ELSEWHERE: [(&str, &str); 8] = [
+    ("/node", "content"),
+    ("/aside", "content"),
+    ("/view/item", "data"),
+    ("/view", "call"),
+    ("", "text"),
+    ("", "input"),
+    ("", "content"),
+    ("", "files"),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -806,5 +815,30 @@ mod tests {
             .collect::<rusqlite::Result<_>>()
             .unwrap();
         assert_eq!(kinds, ["node_deleted"]);
+    }
+
+    /// Else each change of a reply would keep the whole reply once more.
+    #[test]
+    fn the_log_does_not_repeat_what_has_a_row_of_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("e.db");
+        let app = App::for_test(data::store::Store::open(&db).unwrap());
+        app.emit(
+            1,
+            Event::ToolResult {
+                node_id: 7,
+                tool_use_id: "t1".into(),
+                content: "long output".into(),
+                is_error: false,
+                finished_at: None,
+                files: vec![],
+            },
+        );
+        let logged: String = rusqlite::Connection::open(&db)
+            .unwrap()
+            .query_row("SELECT payload_json FROM events", [], |r| r.get(0))
+            .unwrap();
+        assert!(!logged.contains("long output"), "{logged}");
+        assert!(logged.contains("t1"), "{logged}");
     }
 }
