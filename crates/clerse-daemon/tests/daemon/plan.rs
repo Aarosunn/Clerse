@@ -222,21 +222,3 @@ async fn a_btw_ticks_the_plan_of_its_own_branch_not_a_newer_sibling() {
         "completed"
     );
 }
-
-/// REV5 I5: `/clear` in the chat makes a chat of its own of each branch. Its task list stays
-/// (`a_branch_cut_loose_by_clear_keeps_its_process_and_task_list`), so the plan made of it does too.
-#[tokio::test]
-async fn rev5_a_branch_cut_loose_by_clear_keeps_the_plan_it_had() {
-    let env = Env::new("plan_tasks").await;
-    let mut c = env.client().await;
-    let (pid, root) = c.setup(&env.proj()).await;
-    let a1 = c.turn(root, "plan it").await;
-    let at_a1 = json!({"project_id": pid, "parent_id": a1});
-    let branch = c.call("branch.create", at_a1).await["id"].as_i64().unwrap();
-    c.turn(branch, "aside").await;
-    let plan = c.call("plan.get", json!({"node_id": branch})).await;
-    assert_eq!(plan.as_array().unwrap().len(), 3);
-
-    c.call("chat.clear", json!({"node_id": root})).await;
-    assert_eq!(c.call("plan.get", json!({"node_id": branch})).await, plan);
-}

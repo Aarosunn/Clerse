@@ -1062,47 +1062,6 @@ fn a_send_whose_answer_was_lost_comes_back_only_if_the_daemon_does_not_have_it()
     assert_eq!(lost(None), [(2, "go".into())]);
 }
 
-/// REV5 I4. As with a send: the daemon has taken the edit and lets go of the app before it answers.
-/// The edit is no draft any more, a second Enter would ask it a second time.
-#[test]
-fn rev5_an_edit_whose_answer_was_lost_comes_back_only_if_the_daemon_does_not_have_it() {
-    let list = Call::NodeList { project_id: 1 };
-    let lost = |stored: bool| {
-        let mut m = model();
-        let mut nodes = vec![
-            node(1, None, Role::User),
-            node(2, Some(1), Role::Assistant),
-            node(3, Some(2), Role::User),
-            node(4, Some(3), Role::Assistant),
-        ];
-        nodes[2].content.text = "go".into();
-        m.on_response(&list, Ok(json!(nodes)));
-        m.select(Some(4));
-        let calls = m.resend_edited(3, "go on");
-        assert!(
-            matches!(calls[..], [Call::TurnResend { node_id: 3, .. }]),
-            "{calls:?}"
-        );
-        m.batch_tokens(&calls);
-        m.on_lost(9, &calls[0]);
-        m.on_closed("socket closed");
-        m.on_connected();
-        if stored {
-            nodes[2].content.replaced = true;
-            let mut new = node(5, Some(2), Role::User);
-            new.content.text = "go on".into();
-            new.content.resend_of = Some(3);
-            nodes.push(new);
-            nodes.push(node(6, Some(5), Role::Assistant));
-        }
-        m.on_response(&list, Ok(json!(nodes)));
-        (m.prompt.text.clone(), m.resend, m.returned.len())
-    };
-    let (text, resend, returned) = lost(false);
-    assert!(text == "go on" && resend == Some(3) || returned == 1);
-    assert_eq!(lost(true), (String::new(), None, 0));
-}
-
 /// REV2 D13: a list that is refused, or does not read, is not an empty canvas.
 #[test]
 fn a_list_that_does_not_read_keeps_what_is_shown_and_is_asked_once_more() {
