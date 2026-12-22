@@ -6,7 +6,7 @@
     "layouts": 13763,
     "shapes": 0,
     "glyphs": 0,
-    "primitives": 13922,
+    "primitives": 13314,
     "allocs": 212151
   },
   "idle": {
@@ -26,8 +26,8 @@
     "layouts": 39699,
     "shapes": 125,
     "glyphs": 0,
-    "primitives": 6602,
-    "allocs": 713983
+    "primitives": 6002,
+    "allocs": 681225
   },
   "stream": {
     "draws": 120,
@@ -46,8 +46,8 @@
     "layouts": 20690,
     "shapes": 41,
     "glyphs": 0,
-    "primitives": 18681,
-    "allocs": 234922
+    "primitives": 16309,
+    "allocs": 201145
   },
   "waiting": {
     "draws": 120,
@@ -69,10 +69,10 @@
     "draws": 120,
     "views": 120,
     "reused_views": 0,
-    "layouts": 31160,
+    "layouts": 30484,
     "shapes": 120,
     "glyphs": 52,
-    "primitives": 4475,
-    "allocs": 517370
+    "primitives": 4363,
+    "allocs": 502360
   }
 }

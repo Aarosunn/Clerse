@@ -1,0 +1,83 @@
+//! The card about a folder's own Claude settings, in the window whose message waits.
+
+use super::*;
+use clerse_protocol::{ErrorCode, FolderChoice, RpcError};
+
+/// "go" is sent from window 1 and refused; its card is drawn.
+fn asked(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("go");
+    cx.simulate_keystrokes("enter");
+    let calls = sent(&wb, cx);
+    let [call @ Call::TurnSend { .. }] = &calls[..] else {
+        panic!("{calls:?}");
+    };
+    let record = json!({
+        "project_id": 1,
+        "files": [".claude/settings.json"],
+        "found": [{"kind": "hook", "file": ".claude/settings.json", "name": "Stop",
+                   "text": "make lint ".repeat(60)}],
+        "problems": [],
+    });
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let why = RpcError::new(ErrorCode::FolderQuestion, "ask");
+            let next = l.model.on_response(call, Err(why));
+            assert_eq!(next, [Call::FolderGet { project_id: 1 }]);
+            l.model.on_response(&next[0], Ok(record));
+        })
+    });
+    draw(cx);
+    draw(cx);
+    (wb, cx)
+}
+
+fn click(cx: &mut VisualTestContext, sel: &'static str) {
+    let at = cx.debug_bounds(sel).expect(sel).center();
+    cx.simulate_click(at, Default::default());
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn the_card_shows_the_hook_whole_and_only_a_click_answers(cx: &mut TestAppContext) {
+    let (wb, cx) = asked(cx);
+    let hook = cx.debug_bounds("perm-whole").expect("the hook's command");
+    assert!(hook.size.height > px(60.), "it wraps: {hook:?}");
+    assert_eq!(box_text(&wb, cx), "", "the message waits, not in the box");
+    let busy = wb.read_with(cx, |t, cx| {
+        let win = t.windows[&1].read(cx);
+        crate::chat::window::turn_runs(&win.win)
+    });
+    assert!(!busy, "there is no turn to stop yet");
+    // Typing goes on in the box, and is no answer.
+    cx.simulate_input("yn");
+    assert_eq!(box_text(&wb, cx), "yn");
+    assert_eq!(sent(&wb, cx), []);
+    click(cx, "folder-no-1");
+    let no = Call::FolderAnswer {
+        project_id: 1,
+        claude: FolderChoice::No,
+    };
+    assert_eq!(sent(&wb, cx), [no]);
+}
+
+#[gpui::test]
+fn esc_and_not_now_put_the_message_back_in_front_of_what_is_typed(cx: &mut TestAppContext) {
+    let (wb, cx) = asked(cx);
+    cx.simulate_input("more");
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert_eq!(box_text(&wb, cx), "go\n\nmore");
+    assert_eq!(cx.debug_bounds("folder-no-1"), None);
+    assert_eq!(sent(&wb, cx), []);
+}
+
+#[gpui::test]
+fn the_not_now_button_does_the_same(cx: &mut TestAppContext) {
+    let (wb, cx) = asked(cx);
+    click(cx, "folder-later-1");
+    assert_eq!(box_text(&wb, cx), "go");
+    assert_eq!(sent(&wb, cx), []);
+}

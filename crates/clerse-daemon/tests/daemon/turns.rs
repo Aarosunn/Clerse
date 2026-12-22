@@ -1061,14 +1061,15 @@ async fn a_chat_and_its_branch_stream_at_once() {
     for running in [main, branch] {
         assert_eq!(c.start(running, "more").await.unwrap_err().0, "busy");
     }
+    let [of_main, of_branch] = asks(&mut c, [main, branch]).await;
     // The branch left the session at the reply it was made at, not in the middle of the turn that
-    // the chat runs in it (ADR 0008).
+    // the chat runs in it (ADR 0008). Read once both have asked: before that the
+    // second process may not have written down how it was started.
     assert!(
         env.argv(1).contains("--resume-session-at"),
         "{}",
         env.argv(1)
     );
-    let [of_main, of_branch] = asks(&mut c, [main, branch]).await;
     deny(&mut c, &of_main, main).await;
     deny(&mut c, &of_branch, branch).await;
 }

@@ -167,6 +167,7 @@ pub(super) fn settings() -> Settings {
                 focused: false,
                 open: None,
             },
+            folders: vec![],
             rules: rules
                 .iter()
                 .zip(1..)

@@ -1,6 +1,9 @@
 //! Commands left running in the background (ADR 0026): the fake CLI's run until a test ends them.
 
-use crate::harness::{Client, Env, init_line, last_stdin, result_line, spawns, tool_result_line};
+use crate::harness::{
+    Client, Env, command_gone, give_command, init_line, last_stdin, result_line, spawns,
+    tool_result_line,
+};
 use clerse_protocol::{Event, Node, Shell, ShellStatus};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -143,6 +146,27 @@ async fn an_unanswered_interrupt_kills_and_marks_the_rest_stopped() {
     assert_eq!(spawns(&env), 2, "{}", env.log());
 }
 
+/// The process dies by itself, and what it ran has another parent before we hear of it.
+#[tokio::test]
+async fn a_crash_ends_the_shells_too_and_says_so() {
+    let env = env(&["b1"], "resume", "").await;
+    let cli = env.dir.path().join("claude.sh");
+    give_command(&cli);
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "start one").await;
+    let shell = shells(&mut c, a1).await.remove(0);
+    assert_eq!(shell.status, ShellStatus::Running);
+    let log = env.log();
+    let pid = log.lines().find_map(|l| l.strip_prefix("pid ")).unwrap();
+    let kill = std::process::Command::new("kill")
+        .args(["-9", pid])
+        .status();
+    assert!(kill.unwrap().success());
+    becomes(&mut c, shell.id, ShellStatus::Stopped).await;
+    command_gone(&cli, "crashed").await;
+}
+
 #[tokio::test]
 async fn stop_sends_stop_task_and_gives_no_quiet_row() {
     let env = env(&["b1", "b2"], "resume", "").await;
@@ -222,6 +246,24 @@ async fn tell_waits_for_the_running_turn_and_works_once() {
     // Longer than a second message would take to come.
     tokio::time::sleep(Duration::from_millis(700)).await;
     assert_eq!(c.nodes(pid).await.len(), nodes + 2);
+}
+
+#[tokio::test]
+async fn a_shell_goes_on_after_a_stop_while_the_reply_waits_for_an_answer() {
+    let env = env(&["b1"], "deny", "").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "start one").await;
+    let started = c.start(a1, "write").await.unwrap();
+    let a2 = started["assistant_node"]["id"].as_i64().unwrap();
+    c.control_request().await;
+    c.call("turn.cancel", json!({"node_id": a2})).await;
+    c.finished(a2).await;
+    let shell = shells(&mut c, a1).await.remove(0);
+    assert_eq!(shell.status, ShellStatus::Running);
+    end(&env, "b1", 0);
+    becomes(&mut c, shell.id, ShellStatus::Done).await;
+    assert_eq!(spawns(&env), 1, "{}", env.log());
 }
 
 #[tokio::test]

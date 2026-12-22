@@ -1017,14 +1017,17 @@ impl Model {
 /// subagents by. `None` when `id` (or a parent) is not loaded; a root whose first attempt or
 /// message beside it is not loaded stands for its chat.
 pub(crate) fn chat_root(nodes: &[Node], id: NodeId) -> Option<NodeId> {
-    let find = |id: NodeId| nodes.iter().find(|n| n.id == id);
-    let mut n = find(id)?;
-    while let Some(up) = n.toward_chat() {
-        n = match find(up) {
+    let mut at = nodes.iter().position(|n| n.id == id)?;
+    while let Some(up) = nodes[at].toward_chat() {
+        // Nearly always just before it (preorder): looked for from there, a long chat is walked in
+        // one pass, not one per message.
+        let is_up = |n: &Node| n.id == up;
+        let before = nodes[..at].iter().rposition(is_up);
+        at = match before.or_else(|| nodes.iter().position(is_up)) {
             Some(up) => up,
-            None if n.parent_id.is_none() => break,
+            None if nodes[at].parent_id.is_none() => break,
             None => return None,
         };
     }
-    Some(n.id)
+    Some(nodes[at].id)
 }

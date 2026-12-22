@@ -191,6 +191,19 @@ pub(crate) fn command(
     finish_command(cmd, cwd)
 }
 
+/// `--add-dir` alone does not read the folder's `CLAUDE.md`; with this it does, `@import`s too.
+const ADDED_DIRS_CLAUDE_MD_ENV: &str = "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD";
+
+/// Leaves out the settings the folder brings along (ADR 0032): its hooks, MCP servers, allow rules,
+/// skills and commands (probed 2026-12-22, CLI 2.1.355). Its `CLAUDE.md` stays. For every process of
+/// the chat alike, side questions too: another prompt prefix loses the cache.
+pub(crate) fn leave_out_own_settings(cmd: &mut Command, cwd: &Path) {
+    // `--add-dir` takes all that follows it up to the next flag, so one stands behind it.
+    cmd.arg("--add-dir").arg(cwd);
+    cmd.args(["--setting-sources", "user"]);
+    cmd.env(ADDED_DIRS_CLAUDE_MD_ENV, "1");
+}
+
 /// Gives the CLI the agent tools (ADR 0031): our own MCP server, beside those of the user (never
 /// `--strict-mcp-config`). Nothing is allowed by it: its calls ask as those of any other server do.
 /// `alwaysLoad`: the model has the tools without a search for them.
@@ -311,7 +324,7 @@ fn finish_command(mut cmd: Command, cwd: &Path) -> Command {
         ENTRYPOINT_ENV,
         entrypoint_label(std::env::var_os(ENTRYPOINT_OVERRIDE_ENV)),
     );
-    // Own process group, so a turn's whole process tree can be killed at once (`KillGroup`).
+    // Own process group, so a turn's whole process tree can be killed at once (`KillTree`).
     #[cfg(unix)]
     cmd.process_group(0);
     cmd.current_dir(cwd)
@@ -401,6 +414,26 @@ mod tests {
             aside_command(cli, p, None, None, None, None),
             describe_command(cli, p, None, None, None),
         ]
+    }
+
+    #[test]
+    fn a_folders_own_settings_are_left_out_of_every_command_with_no_right_given() {
+        for mut cmd in every_command(&claude()) {
+            let args = |cmd: &Command| -> Vec<String> {
+                let args = cmd.as_std().get_args();
+                args.map(|a| a.to_string_lossy().into_owned()).collect()
+            };
+            let before = args(&cmd);
+            assert_eq!(env_of(&cmd, ADDED_DIRS_CLAUDE_MD_ENV), None);
+            leave_out_own_settings(&mut cmd, Path::new("/my repo"));
+            let after = args(&cmd);
+            assert_eq!(after[..before.len()], before);
+            assert_eq!(
+                after[before.len()..],
+                ["--add-dir", "/my repo", "--setting-sources", "user"]
+            );
+            assert_eq!(env_of(&cmd, ADDED_DIRS_CLAUDE_MD_ENV).as_deref(), Some("1"));
+        }
     }
 
     /// Account 1 is the CLI's default folder, also when the daemon was started from a shell with

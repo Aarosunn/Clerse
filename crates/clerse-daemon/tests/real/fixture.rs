@@ -10,7 +10,7 @@
 //! wrote it ([`parse_exact`]), whatever serde_json features the build has.
 //! - Paths, in every string and key: the recording's project dir → [`PROJECT`], and its
 //!   `~/.claude/projects` key → [`PROJECT_KEY`]; `$HOME` → `/home/user`; any other
-//!   `/home/<name>` → `/home/user`.
+//!   `/home/<name>` → `/home/user`; `/$USER/` → `/user/` (a path cut in pieces).
 //! - Hook lines (`system` subtypes `hook_*`) are dropped: they name the user's hooks and carry
 //!   what those print.
 //! - Config echo, in `system` and `control_response` lines only (`init`, `commands_changed`, the
@@ -268,6 +268,10 @@ impl PathFixer {
         }
         if let Some(h) = &me.home {
             literal.push((h.clone(), HOME_PLACEHOLDER.to_owned()));
+        }
+        if let Some(u) = &me.user {
+            // The rest of a path that came in pieces (`input_json_delta`), cut after `/home`.
+            literal.push((format!("/{u}/"), "/user/".to_owned()));
         }
         literal.sort_by_key(|(from, _)| std::cmp::Reverse(from.len()));
         PathFixer { literal }
@@ -1046,6 +1050,13 @@ mod tests {
                 "other": "see /home/user/x and /home/user/y",
             })
         );
+    }
+
+    #[test]
+    fn a_path_cut_after_home_is_sanitized() {
+        let v = json!({"delta": {"type": "input_json_delta", "partial_json": "/alice/Dev"}});
+        let clean = json!({"delta": {"type": "input_json_delta", "partial_json": "/user/Dev"}});
+        assert_eq!(sanitized(v, None), clean);
     }
 
     #[test]

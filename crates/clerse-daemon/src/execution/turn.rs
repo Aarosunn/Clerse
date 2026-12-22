@@ -276,7 +276,11 @@ impl Turn {
                         break Left::Spent;
                     }
                     match session.interrupt() {
-                        Stop::Asked(limit) => stop_by = Some(Instant::now() + limit),
+                        Stop::Asked(limit) => {
+                            stop_by = Some(Instant::now() + limit);
+                            // Before the CLI takes them back: no yes from here on.
+                            self.settle_permissions("turn cancelled");
+                        }
                         Stop::MustKill => break Left::Stopped,
                     }
                 }
@@ -383,7 +387,12 @@ impl Turn {
             // An error result, a resume miss, a late Stop, or an agent, which gets no second message:
             // its process dies, and with it all that went on in it.
             let mut live = self.live(session);
-            drop(live.session);
+            if self.spawned.is_some() {
+                // A CLI can say that a turn is over before it has ended the turn's commands.
+                self.app.spawn(live.session.close());
+            } else {
+                drop(live.session);
+            }
             live.agents.settle(&self.app, AgentStatus::Stopped);
         }
         self.settling = None; // after the park, so a waiting turn finds the session
@@ -892,6 +901,7 @@ mod tests {
                 },
                 chat_key: String::new(),
                 agent_tools: false,
+                own_settings: true,
             },
             mode: Default::default(),
             reuse: None,

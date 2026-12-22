@@ -2,7 +2,6 @@
 //! or edits as a list in the left popup; a click on a row opens that tool's output.
 
 use super::*;
-use crate::icons::{Icon, icon};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     App, InteractiveElement, ParentElement, SharedString, StatefulInteractiveElement, Styled,
@@ -61,10 +60,7 @@ pub fn tools_list(
                 .cursor_pointer()
                 .group("tools-close")
                 .hover(|s| s.bg(color(LEFT_POPUP_X_HOVER)))
-                .child(
-                    icon(Icon::X, u(14.), color(TEXT_PLACEHOLDER))
-                        .group_hover("tools-close", |s| s.text_color(color(TEXT))),
-                )
+                .child(close_x(TEXT_PLACEHOLDER, "tools-close"))
                 .tooltip(text_tip("Close all (Esc)"))
                 .on_click(move |_, w, cx| on_close(w, cx)),
         );

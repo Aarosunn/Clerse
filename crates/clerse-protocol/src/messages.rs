@@ -4,8 +4,8 @@ use crate::accounts::Driver;
 use crate::events::Event;
 use crate::records::{
     AccountId, AgentId, AllowRuleId, AsideId, AttachmentId, AttachmentInput, Author, CanvasLayout,
-    CollectionId, Decision, ItemState, Node, NodeId, PermissionMode, ProjectId, ShellId,
-    TurnOptions, ViewId, ViewItem, ViewPlace, ViewState,
+    CollectionId, Decision, FolderChoice, ItemState, Node, NodeId, PermissionMode, ProjectId,
+    ShellId, TurnOptions, ViewId, ViewItem, ViewPlace, ViewState,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -342,6 +342,20 @@ pub enum Call {
     /// `allow_rules_updated` when it came back. `not_found` for an unknown rule.
     #[serde(rename = "allow_rule.restore")]
     AllowRuleRestore { rule_id: AllowRuleId },
+    /// → [`FolderSettings`](crate::FolderSettings): the Claude settings the workspace's folder
+    /// brings along, read from its files now, and the user's answer about them.
+    #[serde(rename = "folder.get")]
+    FolderGet { project_id: ProjectId },
+    /// → the same record. Whether Claude uses this folder's own settings, from the next turn on;
+    /// a later call changes the answer. Emits `folder_answered`.
+    #[serde(rename = "folder.answer")]
+    FolderAnswer {
+        project_id: ProjectId,
+        claude: FolderChoice,
+    },
+    /// → [`FolderAnswered`](crate::FolderAnswered)`[]`: every workspace that has an answer, by id.
+    #[serde(rename = "folder.list")]
+    FolderList {},
     /// → the stored JSON value, or `null`
     #[serde(rename = "settings.get")]
     SettingsGet { scope: String, key: String },
@@ -596,6 +610,9 @@ pub enum ErrorCode {
     InboxLocked,
     /// Another collection already has that name, or another account that folder.
     AlreadyExists,
+    /// The workspace's folder has its own Claude settings and the user has not said whether to
+    /// use them: nothing was started or stored. `folder.get`, `folder.answer`, then send again.
+    FolderQuestion,
     /// A code this build does not know (a newer daemon): a failure; show `message`.
     #[serde(other)]
     Unknown,
