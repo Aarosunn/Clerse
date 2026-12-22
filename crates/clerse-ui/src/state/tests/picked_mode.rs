@@ -49,10 +49,13 @@ fn is_turn(calls: &[Call], id: NodeId, text: &str) -> bool {
 
 /// The text that is back, in the box or on its way to its window's, and how many files.
 fn given_back(m: &mut Model) -> (String, usize) {
-    let of_window = std::mem::take(&mut m.returned);
-    let texts = of_window.into_iter().map(|(_, text)| text);
-    let all: String = texts.chain([m.prompt.take()]).collect();
-    (all, std::mem::take(&mut m.attachments).len())
+    let mut all = m.prompt.take();
+    let mut files = std::mem::take(&mut m.attachments).len();
+    for (_, message) in std::mem::take(&mut m.returned) {
+        all += &message.text;
+        files += message.files.len();
+    }
+    (all, files)
 }
 
 #[test]
@@ -66,7 +69,7 @@ fn the_first_message_goes_once_its_mode_is_set_and_only_once() {
     assert_eq!(m.permission_mode(5), P::Bypass, "the pill shows the pick");
     // Another Enter meanwhile, and the read of the new window's mode, send nothing.
     assert_eq!(m.submit("more"), []);
-    assert_eq!(m.prompt.take(), "more");
+    assert_eq!(given_back(&mut m), ("more".to_string(), 0));
     let read = Call::ChatGetMode { node_id: 5 };
     assert_eq!(m.on_response(&read, told(5, P::Auto)), []);
     assert_eq!(m.permission_mode(5), P::Bypass);
@@ -204,7 +207,7 @@ fn a_turn_waits_for_a_pick_that_is_still_on_its_way() {
     assert_eq!(m.submit("again"), []);
     let refused = Err(rpc(ErrorCode::Internal));
     assert_eq!(m.on_response(&set(5, P::Bypass), refused), []);
-    assert_eq!(m.returned, [(5, "again".to_string())]);
+    assert_eq!(m.returned, [(5, "again".into())]);
     assert_eq!(m.permission_mode(4), P::Auto);
     // Another chat's message does not wait.
     m.pick_mode(5, P::Bypass);

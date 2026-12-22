@@ -141,8 +141,9 @@ fn respond_call(id: &str) -> Call {
 
 /// An armed edit of sent message `id` holding `text`, the way one arises since C18: the bubble's
 /// Save sends `turn.resend` with the text and the daemon refuses it (`busy`), so the text comes
-/// back in the box and the next Enter resends it.
+/// back in the box and the next Enter resends it. The user is in the chat of that message.
 fn armed_edit(m: &mut Model, id: NodeId, text: &str) {
+    m.select(Some(id));
     let calls = m.resend_edited(id, text);
     let [call @ Call::TurnResend { .. }] = calls.as_slice() else {
         panic!("{calls:?}")

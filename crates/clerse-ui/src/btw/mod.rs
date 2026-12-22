@@ -391,8 +391,9 @@ impl Workbench {
             }
             _ => {
                 if let Some(l) = self.live_mut() {
-                    l.model.restore_prompt(&q);
+                    l.model.returned.push((node, q.as_str().into()));
                 }
+                self.take_returned(cx);
             }
         }
     }

@@ -19,6 +19,7 @@ use clerse_protocol::{
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
 
+use crate::chat::queue::Message;
 use crate::hub::live::{self as menu_live, Action, Editing, Layer, MenuState};
 use crate::undo::{Entry, Placements, Surface, Token, Undo};
 
@@ -264,6 +265,8 @@ pub struct Model {
     pub project: Option<ProjectId>,
     /// Current project's nodes in tree preorder; `depth[i]` belongs to `nodes[i]`.
     pub nodes: Vec<Node>,
+    /// The workspace whose nodes those are; `None` until the opened one's list has come.
+    pub nodes_of: Option<ProjectId>,
     pub depth: Vec<usize>,
     pub selected: Option<NodeId>,
     /// The reply the selection just moved to by itself because its turn started (`follow_turn`):
@@ -402,6 +405,8 @@ pub struct Model {
     /// First `g` of `g g` seen.
     pending_g: bool,
     first_message: Option<picked_mode::FirstMessage>,
+    /// Those that were not sent while another workspace was open: back in the box with theirs.
+    first_returned: Vec<picked_mode::FirstMessage>,
     picked_mode: picked_mode::Picked,
     /// Editing a sent user message: the next send is `turn.resend` of it, not a continuation.
     /// Dropped when the editor closes (back to Normal).
@@ -483,8 +488,9 @@ pub struct Model {
     pub folders: Vec<FolderAnswered>,
     /// The folders whose question waits for the user, with the sends it holds back.
     folder_asks: HashMap<ProjectId, folder::FolderAsk>,
-    /// Texts that go back to the box of the window that shows the node: the workbench takes them.
-    pub returned: Vec<(NodeId, String)>,
+    /// Messages that were not sent, each for the text box of the line its node is on, whichever chat
+    /// is selected by now: the workbench takes them.
+    pub returned: Vec<(NodeId, Message)>,
     /// `global/permission_on_timeout`, read when the Hub opens; None = the daemon default.
     pub on_timeout: Option<String>,
     /// Every account, by id: `account.list`, asked on every connect, then `accounts_updated`.
@@ -512,6 +518,7 @@ impl Model {
             collections: vec![],
             project: None,
             nodes: vec![],
+            nodes_of: None,
             depth: vec![],
             selected: None,
             followed: None,
@@ -574,6 +581,7 @@ impl Model {
             opening: None,
             pending_g: false,
             first_message: None,
+            first_returned: vec![],
             picked_mode: Default::default(),
             resend: None,
             cwd: cwd.to_string(),

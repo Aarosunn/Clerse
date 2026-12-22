@@ -163,9 +163,9 @@ Delivery: a connection gets events of the project it subscribed to (`events.subs
 | `node_created` | `node` | a node is created (e.g. the assistant node at turn start) or came back via `node.restore` |
 | `node_updated` | `node` | status or content changed (draft filled, turn finished or failed, metadata edited) |
 | `node_deleted` | `node_id` | `node.delete` hid this node and its subtree; drop them |
-| `assistant_delta` | `node_id, text` | assistant text streams in (append to `content.text`) |
-| `thinking_delta` | `node_id, index, text, started_at?` | the model thinks (append to `content.thinking[index].text`; an `index` one past the end starts a new Thinking, after the text and tools the reply has so far, at `started_at`). Never with an empty `text`; only with `capabilities.thinking` |
-| `tool_use` | `node_id, id, name, kind, input, started_at?, text_offset?` | the assistant calls a tool (`ToolCall` fields) |
+| `assistant_delta` | `node_id, text, offset?` | assistant text streams in (append to `content.text`). `offset`: the length of `content.text` before this piece, in bytes; a `node.list` read while the reply runs may have the piece already, so a client leaves out what it has. Without it (older daemons, recorded tapes): append |
+| `thinking_delta` | `node_id, index, text, offset?, started_at?` | the model thinks (append to `content.thinking[index].text`; an `index` one past the end starts a new Thinking, after the text and tools the reply has so far, at `started_at`). `offset`: as in `assistant_delta`, of that Thinking's text. Never with an empty `text`; only with `capabilities.thinking` |
+| `tool_use` | `node_id, id, name, kind, input, started_at?, text_offset?` | the assistant calls a tool (`ToolCall` fields); a reply read meanwhile may have the call already (same `id`): nothing to add |
 | `tool_output` | `node_id, id, text` | a piece of the output of the running call `id` (append). Only with `capabilities.live_output` (Claude never sends it), not stored: `tool_result` has the output once the call ends |
 | `tool_result` | `node_id, tool_use_id, content, is_error, finished_at?, files?` | a tool call finishes (`content` as `ToolCall.result`; `files` as `ToolCall.files`) |
 | `control_request` | `PermissionRequest` fields, flat | a tool needs approval (includes questions: `kind` `question`) |

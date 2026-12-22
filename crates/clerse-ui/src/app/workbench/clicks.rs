@@ -4,6 +4,7 @@ use crate::state::side_windows::{SideKey, SideKind};
 use clerse_theme::motion::FLASH_TOOL_MS;
 
 use super::*;
+use crate::chat::queue::Message;
 
 impl Workbench {
     /// Rail buttons. Add opens the drawer, `?` the keys sheet, the logo and Clerse the Hub;
@@ -211,25 +212,33 @@ impl Workbench {
         let text = self.input.read(cx).text().to_string();
         let from = self.composer_win.filter(|&w| w != EMPTY_WIN);
         self.composer_win = to;
-        let Some(from) = from else {
-            if text.is_empty()
-                && let Some(d) = to.and_then(|w| self.drafts.remove(&w))
-            {
-                self.input.update(cx, |i, cx| {
-                    i.fill(d);
-                    cx.notify();
-                });
+        let mut files = (self.live_mut())
+            .map(|l| std::mem::take(&mut l.model.attachments))
+            .unwrap_or_default();
+        let restored = if let Some(from) = from {
+            if text.is_empty() && files.is_empty() {
+                self.drafts.remove(&from);
+            } else {
+                let files = std::mem::take(&mut files);
+                self.drafts.insert(from, Message { text, files });
             }
-            return;
-        };
-        if text.is_empty() {
-            self.drafts.remove(&from);
+            to.and_then(|w| self.drafts.remove(&w)).unwrap_or_default()
         } else {
-            self.drafts.insert(from, text);
+            let draft = (to.filter(|_| text.is_empty())).and_then(|w| self.drafts.remove(&w));
+            let Some(mut draft) = draft else {
+                if let Some(l) = self.live_mut() {
+                    l.model.attachments = files;
+                }
+                return;
+            };
+            draft.files.append(&mut files);
+            draft
+        };
+        if let Some(l) = self.live_mut() {
+            l.model.attachments = restored.files;
         }
-        let restored = to.and_then(|w| self.drafts.remove(&w)).unwrap_or_default();
         self.input.update(cx, |i, cx| {
-            i.fill(restored);
+            i.fill(restored.text);
             cx.notify();
         });
     }

@@ -187,6 +187,7 @@ mod tests {
         let delta = ev(Event::AssistantDelta {
             node_id: 2,
             text: "a".into(),
+            offset: None,
         });
         let aside = ev(Event::AsideDelta {
             aside_id: 1,

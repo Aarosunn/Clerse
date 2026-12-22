@@ -94,8 +94,9 @@ fn not_now_gives_back_what_waits_in_that_window_only() {
     };
     refuse(&mut m, &edit);
     assert!(m.folder_not_now(|n| n == 2));
-    assert_eq!(m.returned, [(2, "go".to_string())]);
+    assert_eq!(m.returned, [(2, "go".into())]);
     assert!(!m.folder_not_now(|n| n == 2));
+    m.select(Some(3));
     assert!(m.folder_not_now(|n| n == 3));
     assert_eq!((m.prompt.text.as_str(), m.resend), ("edited", Some(3)));
     assert!(m.folder_card(|n| n == 4).is_some());
@@ -106,13 +107,13 @@ fn a_lost_connection_or_a_failed_read_gives_everything_back() {
     let mut m = asked();
     m.answer_folder(FolderChoice::Yes);
     m.on_disconnected("gone");
-    assert_eq!(m.returned, [(2, "go".to_string())]);
+    assert_eq!(m.returned, [(2, "go".into())]);
     assert!(m.folder_card(|_| true).is_none());
 
     let mut m = model();
     refuse(&mut m, &send(2, "go"));
     m.on_response(&GET, Err(RpcError::new(ErrorCode::Internal, "disk")));
-    assert_eq!(m.returned, [(2, "go".to_string())]);
+    assert_eq!(m.returned, [(2, "go".into())]);
 }
 
 #[test]

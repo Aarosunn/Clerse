@@ -254,6 +254,7 @@ fn a_daemon_message_does_not_steal_focus_from_the_field_in_insert(cx: &mut TestA
         Incoming::msg(ServerMsg::event(Event::AssistantDelta {
             node_id: 2,
             text: "x".into(),
+            offset: None,
         })),
     );
     let field_focused = wb.update_in(cx, |t, w, cx| {

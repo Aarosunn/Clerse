@@ -51,7 +51,7 @@ fn a_choice_is_the_next_message() {
     assert!(m.key("2").is_empty());
     // The daemon says no: the card asks again, and nothing lands in the text box.
     m.on_send_failed(&calls[0]);
-    assert_eq!(m.prompt.text, "");
+    assert!(m.prompt.text.is_empty() && m.returned.is_empty());
     assert_eq!(message(&m.key("1")), "SQLite");
 }
 
@@ -85,7 +85,7 @@ fn a_typed_answer_is_no_pick() {
         options: Default::default(),
         attachments: vec![],
     });
-    assert_eq!(m.prompt.text, "my own words");
+    assert_eq!(m.returned, [(2, "my own words".into())]);
 }
 
 #[test]
