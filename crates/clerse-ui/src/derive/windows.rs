@@ -685,7 +685,11 @@ fn composer(
     let selected = ctx.selected_win == Some(id);
     let label = thread_model_label(ctx, nodes);
     let mut context = context_data(snapshot, tokens, linked, window as u64, &label);
-    if let Some(u) = snapshot.filter(|_| ctx.ui.context_open == Some(line)) {
+    // Only what came after it makes a snapshot old, not the time.
+    let passed =
+        |u: &&clerse_protocol::ContextUsage| nodes.last().is_none_or(|n| n.id != u.node_id);
+    let open = ctx.ui.context_open == Some(line);
+    if let Some(u) = snapshot.filter(passed).filter(|_| open) {
         context.age = relative_time(u.captured_at, ctx.now_ms);
         context.old = is_old(u.captured_at, ctx.now_ms);
     }
