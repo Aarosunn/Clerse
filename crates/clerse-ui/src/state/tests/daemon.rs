@@ -218,6 +218,7 @@ fn branch_reply_during_modal_takes_the_keys_for_its_composer() {
         reason: String::new(),
         outcome: None,
         resolved_at: None,
+        message: None,
         tool_use_id: None,
     });
     assert_eq!(m.mode, Mode::Normal);
@@ -318,6 +319,7 @@ fn a_new_chat_takes_the_keys_from_a_waiting_request() {
         let call = Call::BranchCreate {
             project_id: 1,
             parent_id: parent,
+            message_id: None,
         };
         let mut draft = node(9, parent, Role::User);
         draft.status = NodeStatus::Draft;
@@ -350,6 +352,7 @@ fn a_request_selects_its_thread_unless_typing() {
         reason: String::new(),
         outcome: None,
         resolved_at: None,
+        message: None,
         tool_use_id: None,
     });
     assert_eq!(m.mode, Mode::Normal);
@@ -375,6 +378,7 @@ fn fork_heads_are_recorded_persisted_and_loaded() {
     let root = Call::BranchCreate {
         project_id: 1,
         parent_id: None,
+        message_id: None,
     };
     assert!(
         m.on_response(&root, Ok(json!(node(20, None, Role::User))))
@@ -819,22 +823,23 @@ fn switching_projects_clears_per_project_node_maps() {
             total_tokens: 100,
             max_tokens: 200_000,
             auto_compact_threshold: None,
-            categories: vec![],
+            categories: None,
         },
     );
-    m.permission_reasons.insert("t1".into(), "no".into());
     m.question_answers.insert("q1".into(), "yes".into());
     m.apply(Event::ChatModeUpdated {
         node_id: 10,
-        mode: clerse_protocol::PermissionMode::Plan,
+        mode: clerse_protocol::PermissionMode::Bypass,
     });
-    assert_eq!(m.permission_mode(10), clerse_protocol::PermissionMode::Plan);
+    assert_eq!(
+        m.permission_mode(10),
+        clerse_protocol::PermissionMode::Bypass
+    );
 
     // Switch to project 2 via the Hub.
     m.open_project(2);
     assert_eq!(m.project, Some(2));
     assert!(m.context.is_empty());
-    assert!(m.permission_reasons.is_empty());
     assert!(m.question_answers.is_empty());
     assert_eq!(
         m.permission_mode(10),

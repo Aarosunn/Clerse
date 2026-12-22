@@ -1,35 +1,30 @@
-//! Persistence for `/clear` session epochs and replaced transcripts (migration 0021, ADR 0015).
+//! Persistence for `/clear` session epochs and replaced transcripts (ADR 0015).
 
 use super::{DbResult, Store};
-use clerse_protocol::{Node, NodeId, NodeStatus, Role};
+use clerse_protocol::{AccountId, Node, NodeId, NodeStatus, Role};
 use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
-/// Single source of truth for whether a visible child node can continue its parent's window.
-/// A `resend_of` sibling or an explicitly marked branch/fork head (`window:<id>/permission_mode`)
-/// starts its own window instead.
-#[inline]
-pub(crate) fn is_continuation_candidate(is_resend: bool, is_marked_head: bool) -> bool {
-    !is_resend && !is_marked_head
-}
-
-/// One child of a node as the window rule sees it, deleted children included.
+/// One child message of a node as the window rule sees it, deleted ones included. The attempts at
+/// one message (ADR 0024) are one child, by the first attempt's id: which of them stands changes
+/// what a window's line goes through, never which window it is.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Child {
     pub id: NodeId,
     /// `nodes.deleted_seq`: the highest node id when it was soft-deleted (every node with an id
     /// up to it was made before the deletion); `None` while visible.
     pub deleted_seq: Option<NodeId>,
-    /// [`is_continuation_candidate`].
+    /// It can continue its parent's window: it is not marked as the head of one of its own
+    /// (`window:<id>/permission_mode`).
     pub candidate: bool,
-    /// A user message (rule 4 applies to those only).
+    /// A user message (rule 3 applies to those only).
     pub user: bool,
     /// An unsent draft: it ranks after every sent message, as in the UI (`derive/windows.rs`).
     pub draft: bool,
 }
 
-/// Rule 4 (see [`is_window_boundary`]): the candidate child `id` forked off its parent's window
+/// Rule 3 (see [`is_window_boundary`]): the candidate child `id` forked off its parent's window
 /// because an older candidate sibling existed when it was made (visible, or deleted after `id`
 /// was made). Deleted siblings count so that a fork made before C23d (which has no `window:<id>`
 /// mark) stays a window of its own after the continuation it forked beside is deleted, while a
@@ -48,8 +43,8 @@ pub(crate) fn forked_off(siblings: &[Child], id: NodeId) -> bool {
 }
 
 /// The child that continues its parent's window: the lowest-id visible candidate (a draft only
-/// when nothing sent is there), unless it is a
-/// user message that forked off itself (rule 4), in which case the window ends at the parent.
+/// when nothing sent is there), unless it is a user message that forked off itself (rule 3), in
+/// which case the window ends at the parent.
 pub(crate) fn continuation(children: &[Child]) -> Option<NodeId> {
     let first = (children.iter())
         .filter(|c| c.candidate && c.deleted_seq.is_none())
@@ -58,23 +53,17 @@ pub(crate) fn continuation(children: &[Child]) -> Option<NodeId> {
     (!forked).then_some(first.id)
 }
 
-/// Single source of truth for whether a node starts a new window (boundary):
+/// Single source of truth for whether a message (its first attempt) starts a new window:
 /// 1. a root node (`parent_id.is_none()`),
-/// 2. a retry / edit sibling (`is_resend`),
-/// 3. a node explicitly marked as a branch/fork head (`is_marked_head`), or
-/// 4. a user node that forked off its parent's window ([`forked_off`]: `forked`).
+/// 2. a node explicitly marked as a branch/fork head (`is_marked_head`), or
+/// 3. a user node that forked off its parent's window ([`forked_off`]: `forked`).
 #[inline]
 pub(crate) fn is_window_boundary(
     parent_id: Option<NodeId>,
-    role: Role,
-    is_resend: bool,
     is_marked_head: bool,
     forked: bool,
 ) -> bool {
-    parent_id.is_none()
-        || is_resend
-        || is_marked_head
-        || (role == Role::User && parent_id.is_some() && forked)
+    parent_id.is_none() || is_marked_head || forked
 }
 
 /// The epoch a window is in (ADR 0015, amended by FIX2): the epoch of its last message, unless
@@ -93,17 +82,34 @@ pub(crate) fn line_epoch(cleared: Option<u32>, head: u32, last: u32) -> u32 {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplacedSession {
     pub id: i64,
+    /// The account whose CLI made it.
+    pub account_id: AccountId,
     pub session_id: String,
     pub cwd: String,
     /// Unix milliseconds, UTC, when the session was replaced.
     pub replaced_at: i64,
 }
 
-/// [`Store::window_children`]'s query: every child of `?1`, deleted ones included, by id. Each
-/// window walk runs it once per node, so it must use the `nodes(parent_id)` index (migration 0027).
-pub(super) const WINDOW_CHILDREN: &str = "SELECT id, deleted_seq,
-        json_extract(content_json, '$.resend_of') IS NOT NULL, role = 'user', status = 'draft'
-    FROM nodes WHERE parent_id = ?1 ORDER BY id";
+/// [`Store::window_children`]'s query: every child of `?1` by its first attempt, deleted ones
+/// included, by id. Each window walk runs it once per node, so it must use the
+/// `nodes(parent_id)` index.
+pub(super) const WINDOW_CHILDREN: &str = "SELECT id, deleted_seq, role = 'user', status = 'draft'
+    FROM nodes WHERE parent_id = ?1 AND resend_of IS NULL ORDER BY id";
+
+/// The nodes of one window from its head down to one of them.
+pub struct WindowPath {
+    /// The window: its head's first attempt.
+    pub head: NodeId,
+    /// Head first, the node asked about last.
+    pub nodes: Vec<Node>,
+}
+
+impl WindowPath {
+    /// The last node is on the window's line: no message on the way was replaced.
+    pub fn stands(&self) -> bool {
+        self.nodes.iter().all(|n| !n.content.replaced)
+    }
+}
 
 impl Store {
     /// True when `id` is explicitly marked as a branch/fork window head via
@@ -117,23 +123,20 @@ impl Store {
     /// Every child of `parent_id`, deleted ones included, ordered by id, as the window rule
     /// sees them.
     fn window_children(&self, parent_id: NodeId) -> DbResult<Vec<Child>> {
-        let rows: Vec<(NodeId, Option<NodeId>, bool, bool, bool)> = {
+        let rows: Vec<(NodeId, Option<NodeId>, bool, bool)> = {
             let db = self.db();
             let mut stmt = db.prepare(WINDOW_CHILDREN)?;
             stmt.query_map([parent_id], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
             })?
             .collect::<DbResult<_>>()?
         };
         rows.into_iter()
-            .map(|(id, deleted_seq, is_resend, user, draft)| {
+            .map(|(id, deleted_seq, user, draft)| {
                 Ok(Child {
                     id,
                     deleted_seq,
-                    candidate: is_continuation_candidate(
-                        is_resend,
-                        self.is_marked_window_head(id)?,
-                    ),
+                    candidate: !self.is_marked_window_head(id)?,
                     user,
                     draft,
                 })
@@ -141,12 +144,10 @@ impl Store {
             .collect()
     }
 
-    /// The visible child of `parent_id` that continues `parent_id`'s own window ([`continuation`]).
-    pub fn window_continuation_child(&self, parent_id: NodeId) -> DbResult<Option<Node>> {
-        match continuation(&self.window_children(parent_id)?) {
-            Some(id) => self.get_node(id),
-            None => Ok(None),
-        }
+    /// The message that continues `parent_id`'s own window ([`continuation`]), by its first
+    /// attempt.
+    pub fn window_continuation(&self, parent_id: NodeId) -> DbResult<Option<NodeId>> {
+        Ok(continuation(&self.window_children(parent_id)?))
     }
 
     /// True when a new unmarked child of `parent_id` would fork off its window instead of
@@ -157,51 +158,70 @@ impl Store {
             .any(|c| c.candidate && !c.draft && c.deleted_seq.is_none()))
     }
 
-    /// Head node of the chat or branch window `node_id` belongs to, or `None` if `node_id` does
-    /// not exist. Walks up from `node_id` and stops at the nearest [`is_window_boundary`].
-    ///
-    /// Crucially does NOT follow `resend_of` to the original chat root: a retry/edit sibling
-    /// starts its own window in `Ask` and never inherits the original window's `Auto`/`Bypass`.
-    pub fn window_head(&self, node_id: NodeId) -> DbResult<Option<NodeId>> {
-        let Some(node) = self.get_node(node_id)? else {
+    /// The way from the head of `node_id`'s window down to it, or `None` when there is no such
+    /// node: walks up to the nearest [`is_window_boundary`]. A retry or an edit is in the window
+    /// of the message it asks again (ADR 0024).
+    pub fn window_path(&self, node_id: NodeId) -> DbResult<Option<WindowPath>> {
+        let Some(mut cur) = self.get_node(node_id)? else {
             return Ok(None);
         };
-        let mut chain = self.ancestors(node.id)?;
-        chain.push(node);
-        for n in chain.iter().rev() {
-            let is_resend = n.content.resend_of.is_some();
-            let is_marked = self.is_marked_window_head(n.id)?;
-            let forked = match n.parent_id {
-                Some(p)
-                    if is_continuation_candidate(is_resend, is_marked) && n.role == Role::User =>
-                {
-                    forked_off(&self.window_children(p)?, n.id)
+        let mut nodes = Vec::new();
+        let head = loop {
+            let id = cur.content.resend_of.unwrap_or(cur.id);
+            let parent = cur.parent_id;
+            let marked = self.is_marked_window_head(id)?;
+            let forked = match parent {
+                Some(p) if !marked && cur.role == Role::User => {
+                    forked_off(&self.window_children(p)?, id)
                 }
                 _ => false,
             };
-            if is_window_boundary(n.parent_id, n.role, is_resend, is_marked, forked) {
-                return Ok(Some(n.id));
+            nodes.push(cur);
+            if is_window_boundary(parent, marked, forked) {
+                break id;
             }
-        }
-        Ok(Some(chain[0].id))
+            // A missing parent cannot happen (a foreign key); the window would start here.
+            match parent.map(|p| self.get_node(p)).transpose()?.flatten() {
+                Some(p) => cur = p,
+                None => break id,
+            }
+        };
+        nodes.reverse();
+        Ok(Some(WindowPath { head, nodes }))
     }
 
-    /// Walk down window `head`'s own continuation line (the exact inverse of
-    /// [`Store::window_head`]): starts at `head` and follows [`Store::window_continuation_child`].
+    /// Head node of the chat or branch window `node_id` belongs to (its first attempt), or `None`
+    /// if `node_id` does not exist.
+    pub fn window_head(&self, node_id: NodeId) -> DbResult<Option<NodeId>> {
+        Ok(self.window_path(node_id)?.map(|p| p.head))
+    }
+
+    /// Walk down window `head`'s own line: the standing attempt at its head's message, then at
+    /// each message that continues it ([`Store::window_continuation`]).
     pub fn window_line(&self, head: NodeId) -> DbResult<Vec<Node>> {
         let mut line = Vec::new();
-        let Some(mut cur) = self.get_node(head)? else {
-            return Ok(line);
-        };
-        loop {
-            let cur_id = cur.id;
+        let mut next = Some(head);
+        while let Some(first) = next {
+            let Some(cur) = self.get_node(self.standing(first)?)? else {
+                break;
+            };
+            next = self.window_continuation(cur.id)?;
             line.push(cur);
-            match self.window_continuation_child(cur_id)? {
-                Some(n) => cur = n,
-                None => break,
-            }
         }
         Ok(line)
+    }
+
+    /// Every node of window `head`, replaced attempts and what follows them included.
+    pub fn window_nodes(&self, head: NodeId) -> DbResult<Vec<Node>> {
+        let mut nodes = Vec::new();
+        let mut messages = vec![head];
+        while let Some(first) = messages.pop() {
+            for id in self.attempts(first)? {
+                messages.extend(self.window_continuation(id)?);
+                nodes.extend(self.get_node(id)?);
+            }
+        }
+        Ok(nodes)
     }
 
     /// Current `session_epoch` for window `head` ([`line_epoch`]): walks `head`'s
@@ -225,14 +245,14 @@ impl Store {
     }
 
     /// Record a `/clear` on window `head`: bump its `window_epochs.session_epoch` to `new_epoch`
-    /// and record every replaced `session_id` (with `cwd` and `cleared_at`) for the retention
-    /// sweep, all in one transaction.
+    /// and record every replaced session (account, session id; with `cwd` and `cleared_at`) for the
+    /// retention sweep, all in one transaction.
     pub fn clear_window(
         &self,
         head: NodeId,
         new_epoch: u32,
         cwd: &str,
-        session_ids: &[String],
+        sessions: &[(AccountId, String)],
         cleared_at: i64,
     ) -> DbResult<()> {
         let mut db = self.db();
@@ -245,61 +265,68 @@ impl Store {
                  cleared_at = excluded.cleared_at",
             params![head, new_epoch as i64, cleared_at],
         )?;
-        for sid in session_ids {
+        for (account, sid) in sessions {
             tx.execute(
-                "INSERT INTO replaced_sessions (session_id, cwd, replaced_at)
-                 VALUES (?1, ?2, ?3)
-                 ON CONFLICT(session_id) DO UPDATE SET
+                "INSERT INTO replaced_sessions (session_id, cwd, replaced_at, account_id)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(account_id, session_id) DO UPDATE SET
                      cwd = excluded.cwd,
                      replaced_at = MAX(replaced_sessions.replaced_at, excluded.replaced_at)",
-                params![sid, cwd, cleared_at],
+                params![sid, cwd, cleared_at, account],
             )?;
         }
         tx.commit()?;
         Ok(())
     }
 
-    /// Detach a visible branch head `id` into its own root chat (`parent_id = NULL`), setting
-    /// `content.detached_from_clear = true` and `content.docked = false` (P15). Returns the
-    /// updated node, or `None` if `id` is missing or deleted.
-    pub fn detach_branch_to_root(&self, id: NodeId) -> DbResult<Option<Node>> {
-        let Some(mut node) = self.get_node(id)? else {
-            return Ok(None);
-        };
-        if self.is_hidden(id)? {
-            return Ok(None);
+    /// Detach the visible branch whose head is `id` into its own root chat (`parent_id = NULL`,
+    /// every attempt at its first message), setting `content.detached_from_clear = true` and
+    /// `content.docked = false` on the head (P15). Returns the nodes that changed, none if `id` is
+    /// missing or deleted.
+    pub fn detach_branch_to_root(&self, id: NodeId) -> DbResult<Vec<Node>> {
+        if self.get_node(id)?.is_none() || self.is_hidden(id)? {
+            return Ok(vec![]);
         }
-        node.parent_id = None;
-        node.content.detached_from_clear = true;
-        node.content.docked = false;
-        let json = serde_json::to_string(&node.content).expect("NodeContent always serializes");
-        self.db().execute(
-            "UPDATE nodes SET parent_id = NULL, content_json = ?1 WHERE id = ?2",
-            params![json, id],
+        let attempts = self.attempts(id)?;
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        for &a in &attempts {
+            tx.execute("UPDATE nodes SET parent_id = NULL WHERE id = ?1", [a])?;
+        }
+        tx.execute(
+            "UPDATE nodes SET content_json =
+                 json_set(json_remove(content_json, '$.docked'), '$.detached_from_clear', json('true'))
+             WHERE id = ?1",
+            [id],
         )?;
-        Ok(Some(node))
+        tx.commit()?;
+        drop(db);
+        (attempts.into_iter())
+            .filter_map(|a| self.get_node(a).transpose())
+            .collect()
     }
 
     /// Record a single replaced session row (used by tests).
     #[cfg(test)]
     pub fn record_replaced_session(
         &self,
+        account: AccountId,
         session_id: &str,
         cwd: &str,
         replaced_at: i64,
     ) -> DbResult<i64> {
         let db = self.db();
         db.execute(
-            "INSERT INTO replaced_sessions (session_id, cwd, replaced_at)
-             VALUES (?1, ?2, ?3)
-             ON CONFLICT(session_id) DO UPDATE SET
+            "INSERT INTO replaced_sessions (session_id, cwd, replaced_at, account_id)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(account_id, session_id) DO UPDATE SET
                  cwd = excluded.cwd,
                  replaced_at = MAX(replaced_sessions.replaced_at, excluded.replaced_at)",
-            params![session_id, cwd, replaced_at],
+            params![session_id, cwd, replaced_at, account],
         )?;
         db.query_row(
-            "SELECT id FROM replaced_sessions WHERE session_id = ?1",
-            [session_id],
+            "SELECT id FROM replaced_sessions WHERE session_id = ?1 AND account_id = ?2",
+            params![session_id, account],
             |r| r.get(0),
         )
     }
@@ -308,7 +335,7 @@ impl Store {
     pub fn list_replaced_sessions(&self) -> DbResult<Vec<ReplacedSession>> {
         let db = self.db();
         let mut stmt = db.prepare(
-            "SELECT id, session_id, cwd, replaced_at
+            "SELECT id, session_id, cwd, replaced_at, account_id
              FROM replaced_sessions
              ORDER BY replaced_at ASC, id ASC",
         )?;
@@ -318,6 +345,7 @@ impl Store {
                 session_id: r.get(1)?,
                 cwd: r.get(2)?,
                 replaced_at: r.get(3)?,
+                account_id: r.get(4)?,
             })
         })?
         .collect()
@@ -331,10 +359,11 @@ impl Store {
             > 0)
     }
 
-    /// Every `claude_session_id` that is currently the active session of ANY visible window
-    /// across all projects (including archived projects and Draft branches waiting to resume
-    /// their parent's session). The transcript sweep cross-checks this set before unlinking so it
-    /// can never delete the current session of any window.
+    /// Every `claude_session_id` in the current epoch of ANY visible window across all projects
+    /// (including archived projects and Draft branches waiting to resume their parent's session):
+    /// what a next turn could resume, on the window's line or after `turn.restore` of a replaced
+    /// attempt. The transcript sweep cross-checks this set before unlinking so it can never
+    /// delete a session a window still needs.
     pub fn current_window_sessions(&self) -> DbResult<HashSet<String>> {
         struct MiniNode {
             id: NodeId,
@@ -343,7 +372,9 @@ impl Store {
             status: NodeStatus,
             session_id: Option<String>,
             session_epoch: u32,
-            is_resend: bool,
+            /// The message it is an attempt at, by the first one.
+            message: NodeId,
+            replaced: bool,
         }
 
         let db = self.db();
@@ -354,7 +385,7 @@ impl Store {
                  UNION SELECT n.id FROM nodes n JOIN gone g ON n.parent_id = g.id
              )
              SELECT id, parent_id, role, status, claude_session_id, session_epoch,
-                    json_extract(content_json, '$.resend_of') IS NOT NULL
+                    COALESCE(resend_of, id), replaced
              FROM nodes
              WHERE id NOT IN gone
              ORDER BY id ASC",
@@ -385,27 +416,26 @@ impl Store {
                     status,
                     session_id: r.get(4)?,
                     session_epoch: r.get::<_, i64>(5)? as u32,
-                    is_resend: r.get(6)?,
+                    message: r.get(6)?,
+                    replaced: r.get(7)?,
                 })
             })?
             .collect::<DbResult<_>>()?;
         // Directly deleted nodes, for the window rule's view of their (visible) parents' children.
-        let deleted: Vec<(NodeId, bool, Child)> = {
+        let deleted: Vec<(NodeId, Child)> = {
             let mut stmt = db.prepare(
-                "SELECT id, parent_id, deleted_seq,
-                        json_extract(content_json, '$.resend_of') IS NOT NULL, role = 'user',
-                        status = 'draft'
-                 FROM nodes WHERE deleted_at IS NOT NULL AND parent_id IS NOT NULL",
+                "SELECT id, parent_id, deleted_seq, role = 'user', status = 'draft' FROM nodes
+                 WHERE deleted_at IS NOT NULL AND parent_id IS NOT NULL AND resend_of IS NULL",
             )?;
             stmt.query_map([], |r| {
                 let child = Child {
                     id: r.get(0)?,
                     deleted_seq: Some(r.get(2)?),
                     candidate: false, // set below, once the marks are read
-                    user: r.get(4)?,
-                    draft: r.get(5)?,
+                    user: r.get(3)?,
+                    draft: r.get(4)?,
                 };
-                Ok((r.get(1)?, r.get(3)?, child))
+                Ok((r.get(1)?, child))
             })?
             .collect::<DbResult<_>>()?
         };
@@ -434,24 +464,28 @@ impl Store {
             }
         }
 
-        // Index nodes by id and build each node's children as the window rule sees them (visible
-        // and directly deleted, by id).
+        // Index nodes by id, messages by their attempts, and build each node's children as the
+        // window rule sees them (visible and directly deleted, by id).
         let by_id: HashMap<NodeId, &MiniNode> = rows.iter().map(|n| (n.id, n)).collect();
-        let mut children: HashMap<NodeId, Vec<Child>> = HashMap::new();
+        let mut attempts: HashMap<NodeId, Vec<&MiniNode>> = HashMap::new();
         for n in &rows {
+            attempts.entry(n.message).or_default().push(n);
+        }
+        let mut children: HashMap<NodeId, Vec<Child>> = HashMap::new();
+        for n in rows.iter().filter(|n| n.message == n.id) {
             if let Some(pid) = n.parent_id {
                 children.entry(pid).or_default().push(Child {
                     id: n.id,
                     deleted_seq: None,
-                    candidate: is_continuation_candidate(n.is_resend, marked_heads.contains(&n.id)),
+                    candidate: !marked_heads.contains(&n.id),
                     user: n.role == Role::User,
                     draft: n.status == NodeStatus::Draft,
                 });
             }
         }
-        for (pid, is_resend, child) in deleted {
+        for (pid, child) in deleted {
             children.entry(pid).or_default().push(Child {
-                candidate: is_continuation_candidate(is_resend, marked_heads.contains(&child.id)),
+                candidate: !marked_heads.contains(&child.id),
                 ..child
             });
         }
@@ -459,58 +493,63 @@ impl Store {
             kids.sort_by_key(|c| c.id);
         }
         let kids_of = |id: NodeId| children.get(&id).map_or(&[][..], Vec::as_slice);
-
-        // The child continuing each node's window (the single shared `continuation` rule).
+        // The message continuing each node's window (the single shared `continuation` rule).
         let continuation_of = |id: NodeId| continuation(kids_of(id));
 
+        let mut active = HashSet::new();
         // Every window head via the single shared `is_window_boundary` rule.
-        let mut heads = Vec::new();
-        for n in &rows {
-            let is_marked = marked_heads.contains(&n.id);
-            let forked = match n.parent_id {
-                Some(p)
-                    if is_continuation_candidate(n.is_resend, is_marked)
-                        && n.role == Role::User =>
-                {
-                    forked_off(kids_of(p), n.id)
-                }
+        for head in rows.iter().filter(|n| n.message == n.id) {
+            let marked = marked_heads.contains(&head.id);
+            let forked = match head.parent_id {
+                Some(p) if !marked && head.role == Role::User => forked_off(kids_of(p), head.id),
                 _ => false,
             };
-            if is_window_boundary(n.parent_id, n.role, n.is_resend, is_marked, forked) {
-                heads.push(n.id);
+            if !is_window_boundary(head.parent_id, marked, forked) {
+                continue;
             }
-        }
-
-        let mut active = HashSet::new();
-        for head in heads {
-            let head_node = by_id[&head];
-            // Walk down this window's own continuation line first: its epoch depends on the
-            // last node ([`line_epoch`], the rule `window_epoch` uses).
-            let mut line: Vec<&MiniNode> = Vec::new();
-            let mut cur = Some(head);
-            while let Some(id) = cur {
-                line.push(by_id[&id]);
-                cur = continuation_of(id);
+            // Down the window's line first: its epoch depends on the last node ([`line_epoch`],
+            // the rule `window_epoch` uses).
+            let standing = |m: NodeId| {
+                (attempts.get(&m).into_iter().flatten())
+                    .find(|n| !n.replaced)
+                    .copied()
+            };
+            let mut cur = standing(head.id);
+            let first = cur.map_or(head.session_epoch, |n| n.session_epoch);
+            let mut last = first;
+            while let Some(n) = cur {
+                last = n.session_epoch;
+                cur = continuation_of(n.id).and_then(standing);
             }
-            let last = line.last().map_or(0, |n| n.session_epoch);
-            let cleared = cleared_epochs.get(&head).copied();
-            let cur_epoch = line_epoch(cleared, head_node.session_epoch, last);
+            let cleared = cleared_epochs.get(&head.id).copied();
+            let cur_epoch = line_epoch(cleared, first, last);
 
-            // The line's latest session in `cur_epoch`.
-            let latest_sid = (line.iter())
-                .filter(|n| n.session_epoch == cur_epoch)
-                .filter_map(|n| n.session_id.as_deref())
-                .next_back();
-            if let Some(sid) = latest_sid {
-                active.insert(sid.to_owned());
-            } else if head_node.status == NodeStatus::Draft
-                && let Some(pid) = head_node.parent_id
-                && let Some(parent) = by_id.get(&pid)
+            // Then down every line through its attempts: a turn at its end resumes the last
+            // session of that epoch on it.
+            let mut found = false;
+            let mut messages: Vec<(NodeId, Option<&String>)> = vec![(head.id, None)];
+            while let Some((m, above)) = messages.pop() {
+                for n in attempts.get(&m).into_iter().flatten() {
+                    let own = n.session_id.as_ref();
+                    let sid = own.filter(|_| n.session_epoch == cur_epoch).or(above);
+                    match (continuation_of(n.id), sid) {
+                        (Some(next), _) => messages.push((next, sid)),
+                        (None, Some(sid)) => {
+                            found = true;
+                            active.insert(sid.clone());
+                        }
+                        (None, None) => {}
+                    }
+                }
+            }
+            if !found
+                && head.status == NodeStatus::Draft
+                && let Some(parent) = head.parent_id.and_then(|p| by_id.get(&p))
                 && parent.session_epoch == cur_epoch
-                && let Some(sid) = parent.session_id.as_deref()
+                && let Some(sid) = &parent.session_id
             {
                 // Unsent draft branch waiting to resume its parent's session.
-                active.insert(sid.to_owned());
+                active.insert(sid.clone());
             }
         }
         Ok(active)
@@ -556,7 +595,7 @@ mod tests {
 
     /// F1a: a fork made before C23d has no `window:<id>` mark; it is a window because its parent
     /// already had a continuation. Deleting that continuation later must not make the fork the
-    /// continuation of the parent's window (inheriting its Auto / Bypass and epoch).
+    /// continuation of the parent's window (inheriting its Bypass and epoch).
     #[test]
     fn an_old_fork_stays_its_own_window_after_its_parents_continuation_is_deleted() {
         let dir = tempfile::tempdir().unwrap();
@@ -639,48 +678,6 @@ mod tests {
         assert!(store.current_window_sessions().unwrap().is_empty());
     }
 
-    /// The upgrade orders rows deleted before migration 0024 by their clock, a tie counting as
-    /// made before the deletion; with no node made by then (a clock step), every node does.
-    #[test]
-    fn migration_24_orders_old_deletions_by_their_clock() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("v23.db");
-        let conn = rusqlite::Connection::open(&path).unwrap();
-        crate::data::store::migrate(&conn, &crate::data::store::MIGRATIONS[..23]).unwrap();
-        conn.execute_batch(
-            "INSERT INTO projects (id, path, name, created_at) VALUES (1, '/a', 'a', 0);
-             INSERT INTO nodes (id, project_id, parent_id, role, status, content_json, created_at, updated_at, deleted_at) VALUES
-                 (1, 1, NULL, 'user', 'done', '{}', 100, 100, NULL),
-                 (2, 1, 1, 'assistant', 'done', '{}', 200, 200, NULL),
-                 (3, 1, 2, 'user', 'done', '{}', 300, 300, 500),
-                 (4, 1, 2, 'user', 'done', '{}', 500, 500, NULL),
-                 (5, 1, 2, 'user', 'done', '{}', 600, 600, 50),
-                 (6, 1, 2, 'user', 'done', '{}', 700, 700, NULL);",
-        )
-        .unwrap();
-        drop(conn);
-        let store = Store::open(&path).unwrap();
-        let seq = |id: NodeId| -> Option<NodeId> {
-            store
-                .db()
-                .query_row("SELECT deleted_seq FROM nodes WHERE id = ?1", [id], |r| {
-                    r.get(0)
-                })
-                .unwrap()
-        };
-        assert_eq!(
-            seq(3),
-            Some(4),
-            "node 4 was made in the deletion's millisecond"
-        );
-        assert_eq!(
-            seq(5),
-            Some(6),
-            "no node is that old: all count as made before"
-        );
-        assert_eq!(seq(4), None);
-    }
-
     /// R-F3: an old fork (no mark) is a window only while the sibling it forked beside is in
     /// `nodes`. Purging that deleted sibling must not make the fork the continuation of a Bypass
     /// parent. `late` forked beside `fork` after the sibling's deletion: marking `fork` first must
@@ -707,21 +704,19 @@ mod tests {
         for (node, head) in [(fork, fork), (fork_reply, fork), (late, late)] {
             assert_eq!(store.window_head(node).unwrap(), Some(head), "node {node}");
             let mode = crate::features::mode::get_for_head(&store, head).unwrap();
-            assert_eq!(mode, clerse_protocol::PermissionMode::Ask, "node {node}");
+            assert_eq!(mode, clerse_protocol::PermissionMode::Auto, "node {node}");
         }
         let line: Vec<NodeId> = store.window_line(r).unwrap().iter().map(|n| n.id).collect();
         assert_eq!(line, [r, a1]);
     }
 
-    /// Migration 0025 marks the user children rule 4 classifies as forked off today, all at once,
+    /// A purge marks the user children rule 3 classifies as forked off today, all at once,
     /// and nothing else; a mode already picked is kept.
     #[test]
-    fn migration_25_marks_old_forks_window_heads_in_ask() {
+    fn a_purge_marks_the_forks_it_would_unfork_as_window_heads() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("v24.db");
-        let conn = rusqlite::Connection::open(&path).unwrap();
-        crate::data::store::migrate(&conn, &crate::data::store::MIGRATIONS[..24]).unwrap();
-        conn.execute_batch(
+        let store = Store::open(&dir.path().join("clerse.db")).unwrap();
+        store.db().execute_batch(
             r#"INSERT INTO projects (id, path, name, created_at) VALUES (1, '/a', 'a', 0);
              INSERT INTO nodes (id, project_id, parent_id, role, status, content_json, created_at, updated_at, deleted_at, deleted_seq) VALUES
                  (1, 1, NULL, 'user', 'done', '{}', 1, 1, NULL, NULL),
@@ -729,26 +724,29 @@ mod tests {
                  (3, 1, 2, 'user', 'done', '{}', 3, 3, 9, 4),               -- deleted after 4 was made
                  (4, 1, 2, 'user', 'done', '{}', 4, 4, NULL, NULL),         -- forked beside 3
                  (5, 1, 2, 'user', 'done', '{}', 5, 5, NULL, NULL),         -- forked beside 4
-                 (6, 1, 2, 'user', 'done', '{"resend_of":3}', 6, 6, NULL, NULL),
                  (7, 1, 2, 'user', 'done', '{}', 7, 7, NULL, NULL),         -- the user set Bypass
                  (8, 1, 1, 'assistant', 'done', '{}', 8, 8, NULL, NULL),    -- not a user node
                  (9, 1, 8, 'user', 'done', '{}', 9, 9, 10, 9),
-                 (11, 1, 8, 'user', 'done', '{}', 11, 11, NULL, NULL);      -- sent after 9's deletion
+                 (11, 1, 8, 'user', 'done', '{}', 11, 11, NULL, NULL),      -- sent after 9's deletion
+                 (12, 1, 4, 'assistant', 'done', '{}', 12, 12, NULL, NULL),
+                 (13, 1, 12, 'user', 'draft', '{}', 13, 13, NULL, NULL),    -- ranks after 14
+                 (14, 1, 12, 'user', 'done', '{}', 14, 14, NULL, NULL);
+             INSERT INTO nodes (id, project_id, parent_id, role, status, content_json, created_at, updated_at, resend_of, replaced)
+                 VALUES (6, 1, 2, 'user', 'done', '{}', 6, 6, 5, 1);                      -- a retry of 5
              INSERT INTO settings (scope, key, value_json) VALUES
                  ('window:1', 'permission_mode', '"bypass"'),
                  ('window:7', 'permission_mode', '"bypass"');"#,
         )
         .unwrap();
-        drop(conn);
-        let store = Store::open(&path).unwrap();
+        store.purge_deleted(100).unwrap();
         let mode =
             |id: NodeId| (store.get_setting(&format!("window:{id}"), "permission_mode")).unwrap();
-        for id in [4, 5] {
-            assert_eq!(mode(id), Some(json!("ask")), "node {id}");
+        for id in [4, 5, 13] {
+            assert_eq!(mode(id), Some(json!("auto")), "node {id}");
         }
         assert_eq!(mode(7), Some(json!("bypass")), "a picked mode is kept");
         assert_eq!(mode(1), Some(json!("bypass")), "the root keeps its own");
-        for id in [3, 6, 8, 9, 11] {
+        for id in [6, 8, 11, 14] {
             assert_eq!(mode(id), None, "node {id} did not fork off");
         }
         assert_eq!(store.window_head(11).unwrap(), Some(1));
@@ -762,6 +760,8 @@ mod tests {
         let (mut deleted_after_made, mut deleted_before_made, mut restores) = (0, 0, 0);
         // Lines whose epoch comes from their last node (FIX2): a restore split them off.
         let mut split_lines = 0;
+        // Retries and edits under a reply (ADR 0024).
+        let mut retries = 0;
         for trial in 0..60u64 {
             let dir = tempfile::tempdir().unwrap();
             let store = Store::open(&dir.path().join("clerse.db")).unwrap();
@@ -790,12 +790,10 @@ mod tests {
             for _ in 0..n_steps {
                 let make_root = users.is_empty() || rng.chance(1, 7);
                 if make_root {
-                    let is_resend = !users.is_empty() && rng.chance(1, 4);
-                    let resend_of = if is_resend {
-                        Some(users[rng.below(users.len())])
-                    } else {
-                        None
-                    };
+                    // A retry is a sibling of what it asks again: here, of another root.
+                    let resend_of = (users.iter().copied())
+                        .find(|&u| store.get_node(u).unwrap().unwrap().parent_id.is_none())
+                        .filter(|_| rng.chance(1, 4));
                     let status = if rng.chance(1, 5) {
                         NodeStatus::Draft
                     } else {
@@ -856,12 +854,15 @@ mod tests {
                 } else if !assistants.is_empty() {
                     let aid = assistants[rng.below(assistants.len())];
                     let parent_node = store.get_node(aid).unwrap().unwrap();
-                    let is_resend = rng.chance(1, 5);
-                    let resend_of = if is_resend {
-                        Some(users[rng.below(users.len())])
-                    } else {
-                        None
-                    };
+                    let siblings: Vec<NodeId> = (users.iter().copied())
+                        .filter(|&u| {
+                            let u = store.get_node(u).unwrap().unwrap();
+                            u.parent_id == Some(aid) && !store.is_hidden(u.id).unwrap()
+                        })
+                        .collect();
+                    let is_resend = !siblings.is_empty() && rng.chance(1, 3);
+                    let resend_of = is_resend.then(|| siblings[rng.below(siblings.len())]);
+                    retries += usize::from(is_resend);
                     let status = if rng.chance(1, 5) {
                         NodeStatus::Draft
                     } else {
@@ -891,7 +892,7 @@ mod tests {
                             .set_setting(
                                 &format!("window:{}", u.id),
                                 "permission_mode",
-                                &json!("ask"),
+                                &json!("auto"),
                             )
                             .unwrap();
                     }
@@ -919,6 +920,12 @@ mod tests {
                     {
                         deleted.push(pick);
                     }
+                }
+
+                // Randomly bring an older attempt back.
+                if !users.is_empty() && rng.chance(1, 6) {
+                    let attempts = store.attempts(users[rng.below(users.len())]).unwrap();
+                    store.stand(attempts[rng.below(attempts.len())]).unwrap();
                 }
 
                 // Randomly restore a soft-deleted node.
@@ -968,26 +975,34 @@ mod tests {
                 let line = store.window_line(h).unwrap();
                 assert_eq!(
                     line.first().map(|x| x.id),
-                    Some(h),
-                    "trial {trial}: window_line({h}) must start with {h}"
+                    Some(store.standing(h).unwrap()),
+                    "trial {trial}: window_line({h}) must start with the standing attempt at {h}"
                 );
+                let all = store.window_nodes(h).unwrap();
                 assert!(
-                    line.iter().any(|x| x.id == n.id),
-                    "trial {trial}: visible node {} has window_head {h} but is missing from window_line({h}): {:?}",
+                    all.iter().any(|x| x.id == n.id),
+                    "trial {trial}: visible node {} has window_head {h} but is missing from window_nodes({h}): {:?}",
                     n.id,
-                    line.iter().map(|x| x.id).collect::<Vec<_>>()
+                    all.iter().map(|x| x.id).collect::<Vec<_>>()
+                );
+                // On the line exactly when nothing on the way to it was replaced.
+                assert_eq!(
+                    line.iter().any(|x| x.id == n.id),
+                    store.window_path(n.id).unwrap().unwrap().stands(),
+                    "trial {trial}: node {} and the line of {h}",
+                    n.id
                 );
             }
 
-            // Compute expected protected sessions directly from `window_head` + `window_line`.
+            // Compute expected protected sessions directly from `window_head` + `window_nodes`.
             let mut expected_sessions: HashSet<String> = HashSet::new();
             for &h in &heads {
-                let line = store.window_line(h).unwrap();
-                for x in &line {
+                let all = store.window_nodes(h).unwrap();
+                for x in &all {
                     assert_eq!(
                         store.window_head(x.id).unwrap(),
                         Some(h),
-                        "trial {trial}: node {} in window_line({h}) must resolve back to {h}",
+                        "trial {trial}: node {} in window_nodes({h}) must resolve back to {h}",
                         x.id
                     );
                 }
@@ -1001,45 +1016,49 @@ mod tests {
                     .optional()
                     .unwrap()
                     .map(|e| e as u32);
-                if cur_epoch > row.unwrap_or(0).max(line[0].content.session_epoch) {
+                let head_node = store.get_node(h).unwrap().unwrap();
+                if cur_epoch > row.unwrap_or(0).max(head_node.content.session_epoch) {
                     split_lines += 1; // the last node's epoch won (a restore split the line off)
                 }
-                let latest_sid = line
-                    .iter()
-                    .filter(|x| x.content.session_epoch == cur_epoch)
-                    .filter_map(|x| x.claude_session_id.as_deref())
-                    .next_back();
-                if let Some(sid) = latest_sid {
-                    expected_sessions.insert(sid.to_owned());
-                } else {
-                    let head_node = &line[0];
-                    if head_node.status == NodeStatus::Draft
-                        && let Some(pid) = head_node.parent_id
-                        && let Some(parent) = store.get_node(pid).unwrap()
-                        && !store.is_hidden(pid).unwrap()
-                        && parent.content.session_epoch == cur_epoch
-                        && let Some(sid) = parent.claude_session_id.as_deref()
-                    {
-                        expected_sessions.insert(sid.to_owned());
-                    }
+                // What a turn at the end of each line through the attempts resumes.
+                let sids: Vec<String> = (all.iter())
+                    .filter(|x| store.window_continuation(x.id).unwrap().is_none())
+                    .filter_map(|end| {
+                        let path = store.window_path(end.id).unwrap().unwrap().nodes;
+                        (path.into_iter())
+                            .filter(|x| x.content.session_epoch == cur_epoch)
+                            .filter_map(|x| x.claude_session_id)
+                            .next_back()
+                    })
+                    .collect();
+                if sids.is_empty()
+                    && head_node.status == NodeStatus::Draft
+                    && let Some(pid) = head_node.parent_id
+                    && let Some(parent) = store.get_node(pid).unwrap()
+                    && !store.is_hidden(pid).unwrap()
+                    && parent.content.session_epoch == cur_epoch
+                {
+                    expected_sessions.extend(parent.claude_session_id);
                 }
+                expected_sessions.extend(sids);
             }
 
             let actual_sessions = store.current_window_sessions().unwrap();
             assert_eq!(
                 actual_sessions, expected_sessions,
-                "trial {trial}: current_window_sessions diverged from window_head + window_line"
+                "trial {trial}: current_window_sessions diverged from window_head + window_nodes"
             );
         }
         assert!(
             deleted_after_made > 0 && deleted_before_made > 0 && restores > 0,
-            "the trials must reach every rule-4 case: {deleted_after_made} deleted after a \
+            "the trials must reach every rule-3 case: {deleted_after_made} deleted after a \
              sibling was made, {deleted_before_made} before, {restores} restores"
         );
         assert!(
             split_lines > 0,
             "no trial reached a line split off after a clear"
         );
+        assert!(retries > 20, "only {retries} retries under a reply");
     }
 
     /// A draft whose window mark is missing takes the chat's next slot only while nothing sent
@@ -1053,7 +1072,7 @@ mod tests {
         let a1 = at(&store, proj, Some(r), Role::Assistant, 0, Some("s0"));
         let (user, status) = (Role::User, NodeStatus::Draft);
         let draft = at_status(&store, proj, Some(a1), user, status, 0, None);
-        let next = |s: &Store| s.window_continuation_child(a1).unwrap().map(|n| n.id);
+        let next = |s: &Store| s.window_continuation(a1).unwrap();
         assert_eq!((next(&store), mode_of(&store, draft).0), (Some(draft), r));
         assert!(!store.child_left(a1).unwrap(), "the next send continues r");
 
@@ -1168,7 +1187,7 @@ mod tests {
             assert_eq!(mode_of(store, id), (r, bypass.clone()), "step 4, node {id}");
         }
         let epoch = store.window_epoch(r).unwrap() + 1;
-        (store.clear_window(r, epoch, "/tmp/fix2", &["s0".into()], 1_000)).unwrap();
+        (store.clear_window(r, epoch, "/tmp/fix2", &[(1, "s0".into())], 1_000)).unwrap();
         assert_eq!(
             context_of(store, c_a),
             (1, vec![]),
@@ -1234,7 +1253,7 @@ mod tests {
         assert_eq!(context_of(&store, a3), (1, vec![b.u2, b.a2, u3, a3]));
 
         // Delete old again. The plan expected line c back in r (step 6), but the new deletion's
-        // `deleted_seq` comes after c was made, so rule 4 keeps c forked off: line c stays its
+        // `deleted_seq` comes after c was made, so rule 3 keeps c forked off: line c stays its
         // own window in Ask (the window rule, untouched here), still at epoch 1 with its context.
         assert!(store.soft_delete_node(b.old).unwrap());
         for id in [b.c, b.c_a, b.u2, b.a2, u3, a3] {
@@ -1251,7 +1270,7 @@ mod tests {
 
         // Clearing line c bumps c's own epoch from the one its line is in; r is untouched.
         assert_eq!(store.window_epoch(b.c).unwrap(), 1);
-        (store.clear_window(b.c, 2, "/tmp/fix2", &["s1".into()], 2_000)).unwrap();
+        (store.clear_window(b.c, 2, "/tmp/fix2", &[(1, "s1".into())], 2_000)).unwrap();
         assert_eq!(context_of(&store, a3), (2, vec![]));
         assert_eq!(store.window_epoch(b.r).unwrap(), 1);
         assert_eq!(sessions(&store), HashSet::new());
@@ -1351,7 +1370,7 @@ mod tests {
 
     /// Not settled by the plan: the last message of the split-off line failed, was cancelled, or
     /// is still streaming; or it was re-sent (several attempts). Every node is stored at its
-    /// window's epoch when sent, so the status changes nothing, and a resend is its own window.
+    /// window's epoch when sent, so the status changes nothing, and neither does a retry.
     #[test]
     fn a_failed_streaming_or_resent_last_message_keeps_the_lines_epoch() {
         for status in [NodeStatus::Error, NodeStatus::Streaming] {
@@ -1366,7 +1385,7 @@ mod tests {
             assert_eq!(context_of(&store, a3), (1, vec![b.u2, b.a2, u3, a3]));
             assert_eq!(sessions(&store), set(&["s1"]), "{status:?}");
 
-            // Two more attempts at u3 (resends start their own windows, in Ask).
+            // Two more attempts at u3: the same window; undo can still bring each one back.
             for sid in ["s4", "s5"] {
                 let content = NodeContent {
                     resend_of: Some(u3),
@@ -1378,8 +1397,10 @@ mod tests {
                     .insert_node(proj, Some(b.a2), role, st, content)
                     .unwrap();
                 let ra = at(&store, proj, Some(r.id), Role::Assistant, 1, Some(sid));
-                assert_eq!(mode_of(&store, ra), (r.id, None));
+                assert_eq!(mode_of(&store, ra), (b.c, None));
                 assert_eq!(context_of(&store, ra), (1, vec![b.u2, b.a2, r.id, ra]));
+                let line = store.window_line(b.c).unwrap();
+                assert_eq!(line.last().map(|n| n.id), Some(ra));
             }
             assert_eq!(context_of(&store, a3), (1, vec![b.u2, b.a2, u3, a3]));
             assert_eq!(sessions(&store), set(&["s1", "s4", "s5"]), "{status:?}");

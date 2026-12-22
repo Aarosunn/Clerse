@@ -575,7 +575,7 @@ async fn archiving_a_chat_is_soft_and_a_stale_trashed_reads_as_archived() {
         .call("chat.update", chat(root, json!({"state": "active"})))
         .await;
     assert!(n["content"].get("state").is_none(), "{n}");
-    // An old client's "trashed" (Trash went in migration 0017) archives.
+    // An old client's "trashed" archives.
     let n = c
         .call("chat.update", chat(root, json!({"state": "trashed"})))
         .await;

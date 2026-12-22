@@ -78,10 +78,7 @@ impl Model {
                 scope: "global".into(),
                 key: ON_TIMEOUT.into(),
             },
-            Call::SettingsGet {
-                scope: "global".into(),
-                key: USAGE_CLAUDE_KEY.into(),
-            },
+            Call::UsageLimits {},
             Call::UsageCost {
                 days: 30,
                 tz_offset_min: self.tz_offset_min(),
@@ -449,11 +446,6 @@ impl Model {
             "d" => Decision::Defer,
             _ => return vec![],
         };
-        let message = match decision {
-            Decision::Deny => Some("denied by user".to_string()),
-            Decision::Defer => Some("deferred by user (v0: treated as deny)".to_string()),
-            _ => None,
-        };
         // The request leaves the queue on `permission_resolved`, which every
         // client receives — so two windows stay in sync.
         self.status = format!("{} → {:?}…", req.tool_name, decision);
@@ -461,7 +453,7 @@ impl Model {
             request_id: req.request_id,
             decision,
             updated_input: None,
-            message,
+            message: None,
         }]
     }
 
@@ -473,7 +465,7 @@ impl Model {
                 request_id: req.request_id.clone(),
                 decision: Decision::Deny,
                 updated_input: None,
-                message: Some("user declined to answer".into()),
+                message: None,
             }];
         }
         let qs = questions(req);

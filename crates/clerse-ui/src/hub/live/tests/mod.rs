@@ -36,6 +36,7 @@ fn node(id: NodeId, parent: Option<NodeId>, role: Role, text: &str, at: i64) -> 
             text: text.into(),
             ..Default::default()
         },
+        account_id: 1,
         claude_session_id: None,
         x: 0.,
         y: 0.,
@@ -53,10 +54,12 @@ fn reply(id: NodeId, parent: NodeId, text: &str, at: i64) -> Node {
 
 fn req(id: &str, project: ProjectId, node: NodeId, tool: &str, input: Value) -> PermissionRequest {
     PermissionRequest {
+        driver: clerse_protocol::Driver::Claude,
         request_id: id.into(),
         project_id: project,
         node_id: node,
         tool_name: tool.into(),
+        kind: crate::fixtures::kind_of(tool),
         input,
         description: None,
         decision_reason: None,

@@ -2,9 +2,24 @@
 
 use crate::canvas::scene::*;
 use crate::markdown::{self, paragraph};
+use clerse_protocol::ToolKind;
 
 pub fn names() -> &'static [&'static str] {
     &["canvas-1", "canvas-2", "canvas-3", "canvas-4", "canvas-5"]
+}
+
+/// What the Claude tool `name` does, for sample tool calls (the daemon says it for real ones).
+pub fn kind_of(name: &str) -> ToolKind {
+    match name {
+        "Bash" => ToolKind::Command,
+        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => ToolKind::Edit,
+        "Read" => ToolKind::Read,
+        "Grep" | "Glob" => ToolKind::Search,
+        "WebFetch" | "WebSearch" => ToolKind::Web,
+        "Agent" => ToolKind::Agent,
+        "AskUserQuestion" => ToolKind::Question,
+        _ => ToolKind::Other,
+    }
 }
 
 /// Every valid `--fixture` name: scenes plus the theme gallery pages.
@@ -521,6 +536,7 @@ fn canvas_cleared() -> Scene {
                 detached_from_clear: true,
                 ..Default::default()
             },
+            account_id: 1,
             claude_session_id: None,
             x: 0.,
             y: 0.,
@@ -536,6 +552,7 @@ fn canvas_cleared() -> Scene {
                 text: "Bash 30 s, Edit and Write 120 s, the rest the default.".into(),
                 ..Default::default()
             },
+            account_id: 1,
             claude_session_id: None,
             x: 0.,
             y: 0.,
@@ -1272,6 +1289,7 @@ fn canvas_branches() -> Scene {
             text: text.into(),
             ..Default::default()
         },
+        account_id: 1,
         claude_session_id: None,
         x: 0.,
         y: 0.,

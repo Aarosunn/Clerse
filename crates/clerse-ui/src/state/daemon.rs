@@ -26,10 +26,7 @@ impl Model {
                 scope: "global".into(),
                 key: ON_TIMEOUT.into(),
             });
-            calls.push(Call::SettingsGet {
-                scope: "global".into(),
-                key: USAGE_CLAUDE_KEY.into(),
-            });
+            calls.push(Call::UsageLimits {});
             calls.push(Call::UsageCost {
                 days: 30,
                 tz_offset_min: self.tz_offset_min(),
@@ -205,7 +202,6 @@ impl Model {
             self.commands.clear();
             self.commands_asked.clear();
             self.commands_rev = self.commands_rev.wrapping_add(1);
-            self.permission_reasons.clear();
             self.question_answers.clear();
             self.layout = None;
             self.left_popup = None;
@@ -595,10 +591,7 @@ impl Model {
                 }
                 vec![]
             }
-            Call::BranchCreate {
-                project_id,
-                parent_id,
-            } => {
+            Call::BranchCreate { project_id, .. } => {
                 let Some(node) = parse::<Node>(value) else {
                     return vec![];
                 };
@@ -606,11 +599,13 @@ impl Model {
                     return vec![]; // the workspace changed meanwhile
                 }
                 let id = node.id;
+                // A root (no parent) is a chat, not a branch (Verify A 05).
+                let is_branch = node.parent_id.is_some();
                 self.upsert(node);
                 self.select(Some(id));
                 let mut calls = vec![];
                 // A fork starts its own window; remember that across restarts (ADR 0004 D6).
-                if parent_id.is_some() && Some(*project_id) == self.project {
+                if is_branch && Some(*project_id) == self.project {
                     self.fork_heads.insert(id);
                     calls.push(Call::SettingsSet {
                         scope: format!("project:{project_id}"),
@@ -627,34 +622,15 @@ impl Model {
                     });
                 } else {
                     self.focus_composer_over_card();
-                    // A root (no parent) is a chat, not a branch (Verify A 05).
-                    let what = if parent_id.is_some() {
-                        "branch"
-                    } else {
-                        "chat"
-                    };
+                    let what = if is_branch { "branch" } else { "chat" };
                     self.status = format!("new {what} #{id} — type a prompt, Enter sends");
                     self.scope_status(id);
                 }
                 calls
             }
-            // A dock changes only the head's `content.docked`; a promoted attempt becomes a
-            // branch window head, which this client remembers like any fork (ADR 0004 D6).
-            Call::BranchDock { .. } | Call::BranchPromote { .. } => {
-                let Some(node) = parse::<Node>(value) else {
-                    return vec![];
-                };
-                let (id, project) = (node.id, node.project_id);
-                self.upsert(node);
-                if matches!(call, Call::BranchPromote { .. })
-                    && Some(project) == self.project
-                    && self.fork_heads.insert(id)
-                {
-                    return vec![Call::SettingsSet {
-                        scope: format!("project:{project}"),
-                        key: FORK_HEADS_KEY.into(),
-                        value: Value::from(self.fork_heads.iter().copied().collect::<Vec<_>>()),
-                    }];
+            Call::BranchDock { .. } | Call::TurnRestore { .. } => {
+                if let Some(node) = parse::<Node>(value) {
+                    self.upsert(node);
                 }
                 vec![]
             }
@@ -761,8 +737,9 @@ impl Model {
                 self.on_timeout = value.as_str().map(str::to_string);
                 vec![]
             }
-            Call::SettingsGet { scope, key } if scope == "global" && key == USAGE_CLAUDE_KEY => {
-                self.claude_usage = if value.is_null() { None } else { parse(value) };
+            Call::UsageLimits {} => {
+                let all: Vec<AccountUsage> = parse(value).unwrap_or_default();
+                self.claude_usage = all.into_iter().find(|u| u.account_id == FIRST_ACCOUNT);
                 vec![]
             }
             // The daemon stored a menu setting: show it.
@@ -826,10 +803,34 @@ impl Model {
                     n.status = NodeStatus::Streaming;
                 }
             }
+            Event::ThinkingDelta {
+                node_id,
+                index,
+                text,
+                started_at,
+            } => {
+                if let Some(n) = self.node_mut(node_id) {
+                    n.status = NodeStatus::Streaming;
+                    let c = &mut n.content;
+                    let index = index as usize;
+                    if index == c.thinking.len() {
+                        c.thinking.push(Thinking {
+                            text_offset: c.text.len() as u32,
+                            tools_before: c.tools.len() as u32,
+                            started_at: started_at.unwrap_or(n.created_at),
+                            ..Default::default()
+                        });
+                    }
+                    if let Some(t) = c.thinking.get_mut(index) {
+                        t.text.push_str(&text);
+                    }
+                }
+            }
             Event::ToolUse {
                 node_id,
                 id,
                 name,
+                kind,
                 input,
                 started_at,
                 text_offset,
@@ -838,6 +839,7 @@ impl Model {
                     n.content.tools.push(ToolCall {
                         id,
                         name,
+                        kind,
                         input,
                         started_at,
                         text_offset,
@@ -851,7 +853,7 @@ impl Model {
                 content,
                 is_error,
                 finished_at,
-                patch,
+                files,
             } => {
                 let tool = self
                     .node_mut(node_id)
@@ -860,9 +862,11 @@ impl Model {
                     t.result = Some(content);
                     t.is_error = is_error;
                     t.finished_at = finished_at;
-                    t.patch = patch;
+                    t.files = files;
                 }
             }
+            // The call's `result` has the output once it ends; no CLI we run sends it before.
+            Event::ToolOutput { .. } => {}
             Event::ControlRequest(req) => {
                 // Any project: the daemon routes these to every connection.
                 self.push_permission(req);
@@ -874,15 +878,9 @@ impl Model {
                 tool_use_id,
                 outcome,
                 resolved_at,
+                message,
             } => {
                 // The node learns the typed outcome now; `node_updated` at turn end says the same.
-                if let Some(tid) = &tool_use_id
-                    && !allowed
-                    && !reason.trim().is_empty()
-                {
-                    self.permission_reasons
-                        .insert(tid.clone(), reason.trim().to_string());
-                }
                 if let (Some(tid), Some(outcome), Some(at)) = (&tool_use_id, outcome, resolved_at)
                     && let Some(t) = self
                         .nodes
@@ -895,6 +893,7 @@ impl Model {
                         outcome,
                         requested_at,
                         resolved_at: Some(at),
+                        message,
                     });
                 }
                 let answered = self
@@ -982,7 +981,10 @@ impl Model {
             }
             Event::CollectionsUpdated { collections } => self.collections = collections,
             Event::AllowRulesUpdated { rules } => self.allow_rules = rules,
-            Event::UsageUpdated { usage } => self.claude_usage = Some(usage),
+            Event::UsageUpdated { usage } if usage.account_id == FIRST_ACCOUNT => {
+                self.claude_usage = Some(usage)
+            }
+            Event::UsageUpdated { .. } | Event::AccountsUpdated { .. } => {}
             Event::ProjectActivity {
                 project_id,
                 running_since,

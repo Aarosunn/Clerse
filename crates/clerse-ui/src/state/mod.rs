@@ -10,10 +10,10 @@
 //! `"end"`; control chords are `"ctrl-n"` etc.
 
 use clerse_protocol::{
-    AllowRule, Aside, AsideId, AttachmentInput, Call, CanvasLayout, ClaudeUsage, Collection,
-    CostReport, Decision, EndReason, ErrorCode, Event, Inbox, Node, NodeId, NodeStatus,
-    PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, Role, RpcError, ToolCall,
-    ToolPermission, TurnStarted, USAGE_CLAUDE_KEY, ViewId, preorder,
+    AccountUsage, AllowRule, Aside, AsideId, AttachmentInput, Call, CanvasLayout, Collection,
+    CostReport, Decision, EndReason, ErrorCode, Event, FIRST_ACCOUNT, Inbox, Node, NodeId,
+    NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, Role, RpcError,
+    Thinking, ToolCall, ToolKind, ToolPermission, TurnStarted, ViewId, preorder,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -162,7 +162,7 @@ pub fn questions(req: &PermissionRequest) -> Vec<Question> {
 /// An AskUserQuestion with at least one question; anything else (including a
 /// malformed one) gets the plain allow/deny modal.
 pub fn is_question(req: &PermissionRequest) -> bool {
-    req.tool_name == "AskUserQuestion" && !questions(req).is_empty()
+    req.kind == ToolKind::Question && !questions(req).is_empty()
 }
 
 /// `~` / `~/x` → home directory; anything else unchanged.
@@ -255,8 +255,6 @@ pub struct Model {
     pub path_input: Input,
     /// Pending permission requests, oldest first; the front one is on screen.
     pub permissions: Vec<PermissionRequest>,
-    /// Resolved denial/deferral reason text by `tool_use_id` (M37: carries custom reply text).
-    pub permission_reasons: HashMap<String, String>,
     /// Answered AskUserQuestion choice labels by `tool_use_id` (M38: "You chose: X").
     pub question_answers: HashMap<String, String>,
     /// AskUserQuestion: highlighted option, and answers so far (question → label).
@@ -412,8 +410,9 @@ pub struct Model {
     pub allow_rules: Vec<AllowRule>,
     /// `global/permission_on_timeout`, read when the Hub opens; None = the daemon default.
     pub on_timeout: Option<String>,
-    /// `global/usage.claude`, read when the Hub opens and updated live by `usage_updated`.
-    pub claude_usage: Option<ClaudeUsage>,
+    /// The first account's limits: `usage.limits`, read when the Hub opens and updated live by
+    /// `usage_updated`.
+    pub claude_usage: Option<AccountUsage>,
     /// `usage.cost`, read when the Hub opens.
     pub cost_report: Option<CostReport>,
 }
@@ -443,7 +442,6 @@ impl Model {
             prompt: Input::default(),
             path_input: Input::default(),
             permissions: vec![],
-            permission_reasons: HashMap::new(),
             question_answers: HashMap::new(),
             option_cursor: 0,
             answers: Map::new(),
@@ -565,7 +563,7 @@ impl Model {
         heads
     }
 
-    /// Window `head`'s stored permission mode (`ask` until the daemon says otherwise).
+    /// Window `head`'s stored permission mode (`auto` until the daemon says otherwise).
     pub fn permission_mode(&self, head: NodeId) -> clerse_protocol::PermissionMode {
         self.modes.get(&head).copied().unwrap_or_default()
     }

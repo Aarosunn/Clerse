@@ -31,6 +31,7 @@ fn request_keys_are_ignored_while_typing(cx: &mut TestAppContext) {
             reason: String::new(),
             outcome: None,
             resolved_at: None,
+            message: None,
             tool_use_id: None,
         })),
     );

@@ -12,7 +12,8 @@
 
 use crate::App;
 use crate::drivers::claude::{AbortOnDrop, KillGroup, STDERR_TAIL_BYTES};
-use clerse_protocol::{Effort, NodeId, PermissionMode};
+use crate::features::accounts::Cli;
+use clerse_protocol::{NodeId, PermissionMode};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -34,10 +35,11 @@ const DEFAULT_IDLE_SECS: u64 = 600;
 /// means a fresh spawn).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Key {
-    pub bin: PathBuf,
+    /// The account too: a process is signed in as one.
+    pub cli: Cli,
     pub cwd: PathBuf,
     pub model: Option<String>,
-    pub effort: Option<Effort>,
+    pub effort: Option<String>,
     pub mode: PermissionMode,
 }
 

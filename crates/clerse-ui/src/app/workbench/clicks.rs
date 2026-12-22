@@ -489,7 +489,7 @@ impl Workbench {
             WinEvent::Agents(id, hit) => self.agents_hit(id, hit, window, cx),
             WinEvent::Attachment(id, i, k) => self.toggle_attachment_at(id, i, Some(k), cx),
             WinEvent::Composer(h) => self.composer_hit(h, window, cx),
-            WinEvent::Mode(id) => self.step_mode(id, crate::chat::mode::next, window, cx),
+            WinEvent::Mode(id) => self.step_mode(id, window, cx),
             WinEvent::Decide(id, i, key) => self.click_decision(id, i, key, window, cx),
             WinEvent::Copy(id, i) => self.copy_message(id, i, cx),
             WinEvent::Edit(id, i) => self.start_msg_edit(id, i, window, cx),
@@ -501,7 +501,7 @@ impl Workbench {
             WinEvent::ReplyEdit(id, i) => self.edit_reply(id, i, window, cx),
             WinEvent::ReplyToggleOriginal(id, i) => self.toggle_reply_original(id, i, cx),
             WinEvent::EditEnd(_, end) => self.finish_msg_edit(end, window, cx),
-            WinEvent::Attempt(id, i, hit) => self.step_attempt(id, i, hit, cx),
+            WinEvent::Attempt(id, i, hit) => self.step_version(id, i, hit, cx),
             WinEvent::BranchPoint(id) => self.jump_to_branch_point(id, window, cx),
             WinEvent::VersionGrab(id, i, at) => self.grab_count(id, i, at, cx),
             WinEvent::MessageGrab(id, i, at) => self.grab_message(id, i, at, cx),
@@ -721,7 +721,7 @@ impl Workbench {
     pub(crate) fn start_perm_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((win, request_id)) = self.live_ref().and_then(|l| {
             let req = l.model.front()?;
-            if req.tool_name != "Bash" {
+            if req.kind != clerse_protocol::ToolKind::Command {
                 return None;
             }
             let win = l.win_of_node.get(&req.node_id).copied()?;
