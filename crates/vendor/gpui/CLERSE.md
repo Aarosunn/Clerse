@@ -32,6 +32,8 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `src/layer.rs` (new): `AnyView::cached` keeps what the view painted as a layer that later frames
   only place again, at another position too. In 0.2.2 a cached view was drawn anew whenever it
   moved. `Window::cached_view_offset` (new, public) says how far one has moved since.
+  A view notified while the frame is drawn, by a view around it, is drawn in that frame
+  (`WindowInvalidator::take_view`), not a frame later: the app's bars get what they show this way.
 - `src/scene.rs`, `src/scene/layers.rs` (new): a `Scene` holds the layers in it by reference;
   `finish` sorts the primitives of the frame itself and merges the layers' sorted ones into them
   run by run, moved, cut and faded. Renderers read `scene.drawn` where they read `scene` before

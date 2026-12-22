@@ -523,7 +523,7 @@ fn canvas_page() -> impl IntoElement {
         .child(note(214., 284., "folded items"));
 
     use TileState::{Active, InView, Outside};
-    let tiles: Vec<Div> = [
+    let mut marks: Vec<MapMark> = [
         ((1376., 881., 12., 22.), Outside),
         ((1408., 893., 31., 44.), Active),
         ((1443., 893., 35., 9.), InView),
@@ -535,8 +535,13 @@ fn canvas_page() -> impl IntoElement {
         ((1467., 946., 31., 19.), Outside),
     ]
     .iter()
-    .map(|&(r, a)| minimap_tile(r, a))
+    .map(|&(r, a)| MapMark::Tile(r, a))
     .collect();
+    marks.push(MapMark::Lines {
+        x: 1392.5,
+        w: 13.,
+        ys: vec![893., 896.3, 905.2, 908.5, 911.8, 915.],
+    });
 
     frame(
         (
@@ -554,19 +559,13 @@ fn canvas_page() -> impl IntoElement {
     .on_canvas(world)
     .overlay(rail(Some(1)))
     .overlay(popout((573., 12., 500., 50.)).child(crumb("clerse", "Permission timeouts", "main")))
-    .overlay(popout((673., 934., 300., 54.)).child(bottom_bar(72)))
+    .overlay(popout((673., 934., 300., 54.)).child(bottom_bar(std::rc::Rc::new(72.into()))))
     .overlay(
         popout((1350., 850., 212., 22.))
             .justify_between()
             .child(minimap_header(false).w_full()),
     )
-    .overlay(div().absolute().size_full().children(tiles))
-    .overlay(minimap_lines(
-        1392.5,
-        13.,
-        &[893., 896.3, 905.2, 908.5, 911.8, 915.],
-    ))
-    .overlay(minimap_viewport((1390., 884., 90., 58.)))
+    .overlay(minimap_marks(marks, (1390., 884., 90., 58.)))
     .overlay(
         at((1090., 30., 300., 16.)).child(caption("canvas family: rail, popouts, windows, lines")),
     )

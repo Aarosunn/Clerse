@@ -29,6 +29,7 @@ mod motion_off;
 mod new_canvas;
 mod notes;
 mod panels;
+mod parts;
 mod pictures;
 mod rail;
 mod rename;

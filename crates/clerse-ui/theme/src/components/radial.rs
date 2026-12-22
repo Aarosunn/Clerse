@@ -90,34 +90,18 @@ pub fn popout_button(
 
 /// The btw answer's loader (`.cside-eye`): the mark's eye alone, a cream square turning.
 pub fn btw_loader() -> Div {
-    let turning = |t: f32| {
-        canvas(
-            |_, _, _| (),
-            move |b: Bounds<gpui::Pixels>, (), window: &mut Window, _| {
-                let k = f32::from(window.rem_size()) / 16.;
-                shapes::paint_square(
-                    window,
-                    b.center(),
-                    BTW_EYE * k,
-                    BTW_EYE_RADIUS * k,
-                    t,
-                    color(CREAM),
-                );
-            },
-        )
-        .size_full()
-    };
-    div()
-        .mt(u(6.))
-        .mb(u(4.))
-        .size(u(BTW_EYE))
-        .flex_none()
-        .child(motion::pulse(
-            div().size_full(),
-            "btw-eye",
-            motion::EYE_TURN,
-            move |slot, t| slot.child(turning((motion::EYE_TURN.ease)(t))),
-        ))
+    let eye = motion::pulse_live(motion::EYE_TURN, |b, t, window, _| {
+        let k = f32::from(window.rem_size()) / 16.;
+        shapes::paint_square(
+            window,
+            b.center(),
+            BTW_EYE * k,
+            BTW_EYE_RADIUS * k,
+            (motion::EYE_TURN.ease)(t),
+            color(CREAM),
+        );
+    });
+    (div().mt(u(6.)).mb(u(4.)).size(u(BTW_EYE)).flex_none()).child(eye.size_full())
 }
 
 // ---------------------------------------------------------------------------------------------

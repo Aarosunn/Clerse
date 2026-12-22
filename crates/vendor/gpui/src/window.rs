@@ -124,6 +124,11 @@ impl WindowInvalidator {
         }
     }
 
+    /// Whether `view` was notified since the draw began; if so, that is answered now.
+    pub fn take_view(&self, view: EntityId) -> bool {
+        self.inner.borrow_mut().dirty_views.remove(&view)
+    }
+
     pub fn is_dirty(&self) -> bool {
         self.inner.borrow().dirty
     }

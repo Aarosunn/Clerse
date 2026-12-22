@@ -2,8 +2,8 @@
 //! Open with `clerse --fixture gallery-motion`.
 
 use super::*;
-use crate::motion::{MOTIONS, Motion, Row, linear, pulse};
-use gpui::{PathBuilder, canvas, point, px};
+use crate::motion::{MOTIONS, Motion, Row, linear, paint_dot, pulse_live};
+use gpui::{Bounds, PathBuilder, canvas, point, px, size};
 
 const COLUMNS: usize = 4;
 const CELL: (f32, f32) = (384., 30.);
@@ -34,19 +34,19 @@ fn curve(m: Motion) -> impl IntoElement {
     .flex_none()
 }
 
-fn motion_row(i: usize, r: &Row) -> Div {
+fn motion_row(r: &Row) -> Div {
     let m = r.motion;
     let round = Motion {
         ms: m.total_ms() + REST_MS,
         delay_ms: 0,
         ease: linear,
     };
-    let dot = div()
-        .absolute()
-        .top(u((PLOT - DOT) / 2.))
-        .size(u(DOT))
-        .rounded_full()
-        .bg(color(CREAM));
+    let dot = pulse_live(round, move |b, t, w, _| {
+        let k = f32::from(w.rem_size()) / 16.;
+        let left = point(px(TRACK * k * m.at(t * round.ms as f32)), px(0.));
+        let at = Bounds::new(b.origin + left, size(px(DOT * k), b.size.height));
+        paint_dot(w, at, px(DOT * k), color(CREAM));
+    });
     let time = if m.delay_ms > 0 {
         format!("{} after {}", m.ms, m.delay_ms)
     } else {
@@ -65,9 +65,7 @@ fn motion_row(i: usize, r: &Row) -> Div {
                 .flex_none()
                 .w(u(TRACK + DOT))
                 .h(u(PLOT))
-                .child(pulse(dot, ("motion", i), round, move |d, t| {
-                    d.left(u(TRACK * m.at(t * round.ms as f32)))
-                })),
+                .child(dot.size_full()),
         )
         .child(mono(11., TEXT_PROSE).child(r.name))
         .child(mono(11., TEXT_HINT).child(time))
@@ -85,12 +83,10 @@ pub(super) fn motion_page() -> impl IntoElement {
             "every motion: its curve, a dot running it, its name and time in ms",
         ))
         .child(
-            div()
-                .flex()
-                .children(MOTIONS.chunks(rows).enumerate().map(|(c, col)| {
-                    div().flex().flex_col().children(
-                        (col.iter().enumerate()).map(|(i, r)| motion_row(c * rows + i, r)),
-                    )
-                })),
+            div().flex().children(
+                MOTIONS
+                    .chunks(rows)
+                    .map(|col| div().flex().flex_col().children(col.iter().map(motion_row))),
+            ),
         )
 }
