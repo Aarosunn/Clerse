@@ -30,6 +30,7 @@ mod rename;
 mod requests;
 mod sections;
 mod stream;
+mod tab_row;
 mod tips;
 mod versions;
 mod views;
@@ -90,6 +91,21 @@ fn advance_chats(wb: &Entity<Workbench>, cx: &mut VisualTestContext, secs: f64) 
     }
 }
 
+/// Put every chat's rows in their places and draw. A row that just arrived rises on the wall
+/// clock, so where it was read and where it is pressed differ by how slow the run is.
+fn land_rows(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    wb.update(cx, |t, cx| {
+        for w in t.windows.values() {
+            w.update(cx, |w, cx| {
+                w.land_rows();
+                cx.notify();
+            });
+        }
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+}
+
 /// Click the centre of the element with debug selector `sel`.
 fn click_on(cx: &mut VisualTestContext, sel: &'static str) {
     cx.update(|w, _| w.refresh());
@@ -143,10 +159,12 @@ fn open_live(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestCont
 
 fn request(id: &str, project: i64) -> Incoming {
     Incoming::msg(ServerMsg::event(Event::ControlRequest(PermissionRequest {
+        driver: clerse_protocol::Driver::Claude,
         request_id: id.into(),
         project_id: project,
         node_id: 2,
         tool_name: "Bash".into(),
+        kind: crate::fixtures::kind_of("Bash"),
         input: json!({"command": "ls"}),
         description: None,
         decision_reason: None,
@@ -322,6 +340,7 @@ fn open_with_view(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTes
         let call = |id: &str, name: &str, key: &str, v: &str| clerse_protocol::ToolCall {
             id: id.into(),
             name: name.into(),
+            kind: crate::fixtures::kind_of(name),
             input: json!({ key: v }),
             result: Some("out".into()),
             is_error: false,

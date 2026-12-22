@@ -1,4 +1,4 @@
-//! Collections (migration 0018): the Hub's named, ordered groups of workspaces, the
+//! Collections: the Hub's named, ordered groups of workspaces, the
 //! Inbox first. The store keeps the order and the rules (`data/store/collections.rs`); this checks
 //! names, answers a refusal with a typed error, and tells every connection what changed: a
 //! `project_updated` for each workspace that moved, then `collections_updated` with the list.

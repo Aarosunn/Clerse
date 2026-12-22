@@ -48,6 +48,16 @@ pub fn quantize_zoom(zoom: f32) -> f32 {
     quantize_rem(zoom * 16.0) / 16.0
 }
 
+/// The least part of its size anything is drawn at inside the canvas's own zoom, in percent:
+/// something held on a canvas zoomed all the way out.
+const NESTED_MIN: f32 = 5.;
+
+/// [`quantize_zoom`] of a scale inside the canvas's zoom ([`ZoomScope`]): whole percents too, but
+/// it goes on under the least zoom.
+pub fn nested_zoom(scale: f32) -> f32 {
+    (scale * 100.).round().clamp(NESTED_MIN, ZOOM_MAX * 100.) / 100.
+}
+
 impl Camera {
     /// Zoom to `zoom` (clamped to [`ZOOM_MIN`]..=[`ZOOM_MAX`]) keeping the screen point `at` fixed. Returns the scale ratio,
     /// which px-valued state (scroll offsets) must be multiplied by.
@@ -164,7 +174,7 @@ pub struct ZoomScope {
 
 impl ZoomScope {
     fn rem(&self, window: &Window) -> Pixels {
-        px(quantize_rem(f32::from(window.rem_size()) * self.scale))
+        px(16. * nested_zoom(scale_of(window) * self.scale))
     }
 }
 
@@ -415,6 +425,10 @@ pub struct World<'a> {
     pub on_section: SectionPress,
     /// The Views windows' handlers and open field or menu.
     pub views: crate::views::window::Parts,
+    /// What the pointer carries, over everything (`canvas::carrying`).
+    pub hand: Option<crate::canvas::carrying::InHand>,
+    /// The box where it would land, and how strongly it shows.
+    pub mark: Option<(Rect, f32)>,
 }
 
 /// What a press on a chat section's title, edge or gutter does (`ui::SectionHit`).
@@ -478,6 +492,14 @@ fn at(r: Rect) -> gpui::Div {
         .h(u(r.h))
 }
 
+/// A window's view. While nobody notifies it and its size stays, what it painted is only placed
+/// again: at another spot, and faded by whatever is around it (gpui `layer.rs`).
+fn window_view<V: gpui::Render>(e: &Entity<V>) -> AnyElement {
+    AnyView::from(e.clone())
+        .cached(StyleRefinement::default().size_full())
+        .into_any_element()
+}
+
 /// A window's view at `r` (world px) drawn as `look` has it: faded, and cut off below `look.clip`
 /// (its tab above it and its shadow at the sides still show). A lifted chat scales its outer box
 /// `r` (`Motion::show`) without overriding `rem_size`, so lifting never invalidates `ThreadWindow`
@@ -511,6 +533,62 @@ fn drawn_window(r: Rect, look: crate::canvas::motion::Look, view: AnyElement) ->
         .child(win.left(u(side)).top(u(above)).child(view))
 }
 
+/// What the pointer carries, at its pose. It is laid out anew at its scale (gpui draws nothing
+/// scaled); text comes in whole percents ([`nested_zoom`]), and its boxes make up for what that
+/// rounds off, so it stands exactly where its pose says.
+fn in_hand(
+    h: crate::canvas::carrying::InHand,
+    zoom: f32,
+    windows: &HashMap<WinId, Entity<ThreadWindow>>,
+    views: &mut crate::views::window::Parts,
+) -> gpui::Div {
+    let s = h.pose.scale;
+    let k = zoom * s / nested_zoom(zoom * s);
+    let sized = |r: Rect| Rect {
+        x: r.x * k,
+        y: r.y * k,
+        w: r.w * k,
+        h: r.h * k,
+    };
+    let whole = Rect {
+        x: 0.,
+        y: 0.,
+        w: h.size.0,
+        h: h.size.1,
+    };
+    let frame = h.views.map(|v| {
+        let tab = v.tab().h;
+        let r = sized(whole);
+        let v = crate::canvas::views_window::ViewsWin {
+            frame: Rect {
+                y: tab,
+                h: (r.h - tab).max(0.),
+                ..r
+            },
+            ..v
+        };
+        crate::views::window::element(&v, whole, true, views)
+    });
+    let view = |e: &Entity<ThreadWindow>, r: Rect| at(sized(r)).child(window_view(e));
+    let wins: Vec<_> = (h.windows.iter())
+        .filter_map(|(id, r)| Some(view(windows.get(id)?, *r)))
+        .chain(h.mini.iter().map(|e| view(e, whole)))
+        .collect();
+    let inside = div().size_full().relative().children(frame).children(wins);
+    at(Rect {
+        x: h.pose.corner.0,
+        y: h.pose.corner.1,
+        w: whole.w * s,
+        h: whole.h * s,
+    })
+    .debug_selector(|| "in-hand".into())
+    .opacity(h.pose.opacity)
+    .child(ZoomScope {
+        scale: s,
+        child: Some(inside.into_any_element()),
+    })
+}
+
 /// The zoomed, panned world: sections, windows (culled), lines. `camera` is the drawn one
 /// ([`Camera::snapped`]).
 pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
@@ -529,8 +607,20 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         stage,
         on_section,
         mut views,
+        hand,
+        mark,
     } = world;
     let visible = camera.visible(screen);
+    let lifted = |id: WinId| (hand.iter()).any(|h| h.windows.iter().any(|(w, _)| *w == id));
+    let lifted_views = |v: &crate::canvas::views_window::ViewsWin| {
+        (hand.iter()).any(|h| {
+            let same = h
+                .views
+                .as_ref()
+                .is_some_and(|o| (o.chat, o.id) == (v.chat, v.id));
+            same && !h.small
+        })
+    };
 
     let sections = (scene.sections.iter())
         .filter(|s| {
@@ -578,7 +668,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                                 let away = |f: &crate::canvas::motion::Flying| {
                                     (f.win.chat, f.win.id) == (v.chat, v.id)
                                 };
-                                !flying.iter().any(away)
+                                !lifted_views(v) && !flying.iter().any(away)
                             })
                             .map(|v| crate::views::window::element(v, s.rect, accent, &mut views)),
                     )
@@ -623,25 +713,17 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         .collect();
     let wins = rects
         .iter()
-        .filter(|(_, r)| intersects(*r, visible))
+        .filter(|(id, r)| intersects(*r, visible) && !lifted(*id))
         // Cached views: a window nobody notified, of the same size, is not rendered again, only
         // moved to its rect (gpui `layer.rs`): a pan or a drag costs none of them, and a streamed
         // word only its own. Its probes do not run then; its lines use the offsets measured when
         // it last rendered (`LastOffsets`).
         .filter_map(|(id, r)| {
             windows.get(id).map(|e| {
-                let view = AnyView::from(e.clone()).cached(StyleRefinement::default().size_full());
-                drawn_window(
-                    *r,
-                    look.get(id).copied().unwrap_or_default(),
-                    view.into_any_element(),
-                )
+                let look = look.get(id).copied().unwrap_or_default();
+                drawn_window(*r, look, window_view(e))
             })
         });
-    // Where a held tile or card would land, over every window.
-    let marks = (scene.sections.iter())
-        .filter_map(|s| s.tiled.as_ref()?.mark)
-        .map(|m| at(m).child(ui::landing_box()));
 
     let rect_of: HashMap<WinId, Rect> = rects.iter().copied().collect();
     let dimmed = |id: WinId| scene.windows.iter().any(|w| w.id == id && w.dimmed);
@@ -663,7 +745,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
     let jobs: Vec<LineJob> = scene
         .links
         .iter()
-        .filter(|l| scene.line_drawn(l))
+        .filter(|l| scene.line_drawn(l) && !lifted(l.from_win) && !lifted(l.to_win))
         .filter_map(|l| {
             Some(LineJob {
                 kind: l.kind,
@@ -740,6 +822,10 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                 .size_full(),
             )
     });
+    let (sections, wins): (Vec<_>, Vec<_>) = (sections.collect(), wins.collect());
+    // Over every window: where what is held would land, and over that, what is held.
+    let mark = mark.map(|(r, o)| at(r).opacity(o).child(ui::landing_box()));
+    let hand = hand.map(|h| in_hand(h, camera.zoom, windows, &mut views));
     let world = div()
         .absolute()
         .left(px(camera.pan.x))
@@ -750,7 +836,8 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         .child(lines_under)
         .children(wins)
         .child(lines)
-        .children(marks);
+        .children(mark)
+        .children(hand);
     // The world is laid out at the canvas zoom; the enclosing rem is the chrome's 16 px.
     let inner = div()
         .absolute()
@@ -898,5 +985,57 @@ mod tests {
             ((cx - cam.pan.x) / cam.zoom - (cx - snapped.pan.x) / snapped.zoom).abs() < 1e-3
                 && ((cy - cam.pan.y) / cam.zoom - (cy - snapped.pan.y) / snapped.zoom).abs() < 1e-3
         );
+    }
+
+    /// A view that fades at one place, painted by [`window_view`], and how often it was built.
+    struct Faded {
+        inner: Entity<Counted>,
+        opacity: f32,
+    }
+    struct Counted(std::rc::Rc<std::cell::Cell<usize>>);
+    impl gpui::Render for Counted {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            self.0.set(self.0.get() + 1);
+            div().size_full().bg(gpui::black())
+        }
+    }
+    impl gpui::Render for Faded {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let look = crate::canvas::motion::Look {
+                opacity: self.opacity,
+                ..Default::default()
+            };
+            drawn_window(rect(0., 0., 10., 10.), look, window_view(&self.inner))
+        }
+    }
+
+    /// A card fading in where it stands shows at the opacity of each step, the full one too (it
+    /// stayed nearly invisible), and is not built again for that.
+    #[gpui::test]
+    fn a_fading_window_shows_at_its_opacity_and_is_not_built_again(cx: &mut gpui::TestAppContext) {
+        let built = std::rc::Rc::new(std::cell::Cell::new(0));
+        let n = built.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| Faded {
+            inner: cx.new(|_| Counted(n)),
+            opacity: 0.1,
+        });
+        let before = built.get();
+        for opacity in [0.5, 1., 1., 0.25] {
+            view.update(cx, |v, cx| {
+                v.opacity = opacity;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let faded = format!(
+                "{:?}",
+                gpui::Background::from(gpui::black().opacity(opacity))
+            );
+            let scene = cx.scene();
+            assert!(
+                scene.len() == 1 && scene[0].contains(&faded),
+                "{faded}: {scene:?}"
+            );
+        }
+        assert_eq!(built.get(), before);
     }
 }

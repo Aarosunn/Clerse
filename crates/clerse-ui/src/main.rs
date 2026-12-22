@@ -118,6 +118,9 @@ fn main() {
         .iter()
         .position(|a| a == "--fixture")
         .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-note"));
+    // `--fixture canvas-tiles-drag`, `canvas-tiles-views`: a tile in the hand.
+    let carried = (args.iter().position(|a| a == "--fixture"))
+        .and_then(|i| clerse_ui::fixtures::carried(args.get(i + 1)?));
     let fixture = args.iter().position(|a| a == "--fixture").and_then(|i| {
         let name = args.get(i + 1).cloned().unwrap_or_default();
         if let Some(p) = clerse_ui::fixtures::gallery_page(&name) {
@@ -210,6 +213,9 @@ fn main() {
                                     .ok()
                                     .and_then(|v| v.parse().ok());
                                 wb.show_splash_at(at, cx);
+                            }
+                            if let Some((held, at, mark)) = carried {
+                                wb.show_carried(held, at, mark, cx);
                             }
                             if add_menu {
                                 wb.show_add_menu();

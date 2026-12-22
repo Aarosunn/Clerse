@@ -482,7 +482,12 @@ pub fn bubble_marked(content: impl IntoElement, size: f32, mark: Option<MessageM
         .w_full()
         .flex()
         .justify_end()
-        .child(bubble_box(content, size, mark).max_w(gpui::relative(BUBBLE_MAX)))
+        .child(bubble_fit(content, size, mark))
+}
+
+/// The bubble of [`bubble_marked`] without the row that puts it at the right edge.
+pub fn bubble_fit(content: impl IntoElement, size: f32, mark: Option<MessageMark>) -> Div {
+    bubble_box(content, size, mark).max_w(gpui::relative(BUBBLE_MAX))
 }
 
 /// The bubble itself, with no width cap.

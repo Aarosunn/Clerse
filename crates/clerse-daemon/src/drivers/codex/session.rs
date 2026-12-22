@@ -1,8 +1,8 @@
 //! One chat on a Codex thread: its messages, translated.
 
-use super::connection::{Connection, Error, ThreadEnd, ThreadEvents};
+use super::connection::{AskNumber, Connection, Error, ThreadEnd, ThreadEvents};
 use super::translate::{Event, Translator};
-use super::wire::{Open, Opened, ThreadOptions};
+use super::wire::{Answer, Open, Opened, ThreadOptions};
 use std::collections::VecDeque;
 
 pub struct Session {
@@ -18,16 +18,49 @@ impl Session {
         options: &ThreadOptions,
     ) -> Result<(Opened, Self), Error> {
         let (opened, messages) = connection.open_thread(open, options).await?;
-        let session = Self {
+        Ok((opened, Self::new(messages)))
+    }
+
+    pub(super) fn new(messages: ThreadEvents) -> Self {
+        Self {
+            translator: Translator::new(messages.thread_id()),
             messages,
-            translator: Translator::new(&opened.thread_id),
             ready: VecDeque::new(),
-        };
-        Ok((opened, session))
+        }
     }
 
     pub fn thread_id(&self) -> &str {
         self.messages.thread_id()
+    }
+
+    /// Answers an ask of this chat, as [`Connection::answer`] does; `connection` is the one the
+    /// chat was opened on. The only way to it from outside this driver, because only the translator
+    /// knows whether the user could see all that `Allow` allows: an edit's diff is not in its ask.
+    pub async fn answer(
+        &self,
+        connection: &Connection,
+        ask: AskNumber,
+        answer: &Answer,
+    ) -> Result<(), Error> {
+        if *answer == Answer::Allow {
+            match self.translator.can_allow(ask) {
+                Some(true) => {}
+                Some(false) => return Err(Error::WrongAnswer),
+                None => return Err(Error::AskGone),
+            }
+        }
+        connection.answer(self.thread_id(), ask, answer).await
+    }
+
+    /// Says that a turn of ours comes now (a message, or a compaction): any other is
+    /// [`Event::SelfTurn`]. Before the request, because the turn can start before its reply.
+    pub fn sent(&mut self) {
+        self.translator.sent(true);
+    }
+
+    /// Codex refused what [`Self::sent`] announced.
+    pub fn not_sent(&mut self) {
+        self.translator.sent(false);
     }
 
     /// The next event; after the last one, why there are no more. Cancel safe.

@@ -9,7 +9,7 @@ use serde_json::json;
 
 /// ADR 0010's allowlist, spelled out here so a change to it shows up in review.
 const TOOLS: &str = "Task,Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,WebSearch,WebFetch,Skill,\
-ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList,AskUserQuestion,ExitPlanMode";
+ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList,AskUserQuestion";
 
 #[tokio::test]
 async fn an_aside_answers_while_a_turn_waits_on_a_permission() {
@@ -185,7 +185,7 @@ async fn an_aside_whose_session_is_gone_is_rerun_once_with_the_history_as_text()
     assert!(!second.contains("--resume"), "{second}");
     assert!(second.contains("--permission-prompts none"), "{second}");
     assert!(
-        last_stdin(&env).contains("replayed by Clerse"),
+        last_stdin(&env).contains("replayed as text by Clerse"),
         "{}",
         last_stdin(&env)
     );
@@ -220,7 +220,7 @@ async fn an_aside_whose_message_uuid_is_gone_is_rerun_once_with_the_history_as_t
     assert!(!second.contains("--resume"), "{second}");
     assert!(second.contains("--permission-prompts none"), "{second}");
     assert!(
-        last_stdin(&env).contains("replayed by Clerse"),
+        last_stdin(&env).contains("replayed as text by Clerse"),
         "{}",
         last_stdin(&env)
     );

@@ -8,12 +8,12 @@
 use super::*;
 
 impl Workbench {
-    /// Capture phase (windows stop the bubbling release): pans, version drags and holds end.
+    /// Capture phase (windows stop the bubbling release): pans, holds and what is carried end.
     pub(super) fn left_released(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         if self.drag.take().is_some() && self.grabbed {
             cx.notify();
         }
-        self.version_released(at, cx);
+        self.suppress_head_click |= self.carry_released(at, cx);
         // A hold the canvas left (the Hub opened mid-drag) ends unsaved.
         if !self.on_canvas() {
             self.cancel_hold();
@@ -26,12 +26,14 @@ impl Workbench {
         }
     }
 
-    /// After the elements under the pointer had the release: a dragged free window lands.
+    /// After the elements under the pointer had the release: a dragged free window lands, and a
+    /// press on a header that did not move is over.
     pub(super) fn left_dropped(&mut self) {
         self.drag = None;
         self.suppress_head_click = false;
         self.commit_drag();
         self.win_drag = None;
+        self.carry_clicked();
         self.map_drag = None;
     }
 }

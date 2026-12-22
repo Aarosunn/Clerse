@@ -10,14 +10,11 @@ fn said(id: NodeId, parent: Option<NodeId>, role: Role, text: &str) -> clerse_pr
     n
 }
 
-/// Chat 1 -> 2 -> 3 -> 4, a branch 5 -> 6 forking reply 2 (a tile), and a retry 7 -> 8 of ask 3.
-fn open_versions(
-    cx: &mut TestAppContext,
-    retried: bool,
-) -> (Entity<Workbench>, &mut VisualTestContext) {
+/// Chat 1 -> 2 -> 3 -> 4 and a branch 5 -> 6 forking reply 2 (a tile).
+fn open_versions(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     cx.update(crate::app::bind_keys);
     let mut m = live_model();
-    let mut nodes = vec![
+    let nodes = vec![
         said(1, None, Role::User, "Make the timeout configurable"),
         said(2, Some(1), Role::Assistant, "A clamped field"),
         said(3, Some(2), Role::User, "Deny when the timer fires"),
@@ -25,12 +22,6 @@ fn open_versions(
         said(5, Some(2), Role::User, "Try a table keyed by tool"),
         said(6, Some(5), Role::Assistant, "Bash 30 s"),
     ];
-    if retried {
-        let mut retry = said(7, Some(2), Role::User, "Deny when it fires");
-        retry.content.resend_of = Some(3);
-        nodes.push(retry);
-        nodes.push(said(8, Some(7), Role::Assistant, "Done again"));
-    }
     m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
     m.fork_heads.insert(5);
     m.on_response(
@@ -146,7 +137,7 @@ fn drag(cx: &mut VisualTestContext, at: Point<Pixels>, by: Point<Pixels>, m: Mod
 /// no tile and its message counts it.
 #[gpui::test]
 fn folding_a_branch_tile_docks_it_and_undo_opens_it(cx: &mut TestAppContext) {
-    let (wb, cx) = open_versions(cx, false);
+    let (wb, cx) = open_versions(cx);
     assert_eq!(thread_wins(&wb, cx), [1, 5], "the branch is a tile");
     cx.update(|w, _| w.refresh());
     click_on(cx, "win-min-frame-5");
@@ -165,7 +156,7 @@ fn folding_a_branch_tile_docks_it_and_undo_opens_it(cx: &mut TestAppContext) {
 /// icon opens the tile again. Flipping is the UI's own: no call.
 #[gpui::test]
 fn a_docked_branch_shows_on_the_switcher_and_its_icon_opens_the_tile(cx: &mut TestAppContext) {
-    let (wb, cx) = open_versions(cx, false);
+    let (wb, cx) = open_versions(cx);
     docked(&wb, cx, true);
     sent(&wb, cx);
     let ask = item_of(&wb, cx, 3);
@@ -176,69 +167,104 @@ fn a_docked_branch_shows_on_the_switcher_and_its_icon_opens_the_tile(cx: &mut Te
     assert_eq!(dock_calls(&sent(&wb, cx)), [(5, false)]);
 }
 
-/// M21: the counter pulled out 6 px or more makes the attempt a branch (`branch.promote`); over
-/// its own window or with Esc it does nothing.
+/// Message 3 shows branch 5, docked on it, in its place: the item it stands at.
+fn docked_in_place(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> usize {
+    docked(wb, cx, true);
+    let ask = item_of(wb, cx, 3);
+    click_on(cx, sel(format!("att-1-{ask}-next")));
+    assert_eq!(pill_at(wb, cx, ask), Some(("2/2".into(), true)));
+    sent(wb, cx);
+    land_rows(wb, cx);
+    ask
+}
+
+/// Just under the chat's section (window px): near it, so what is dropped there lands under the
+/// chat.
+fn under_chat(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Point<Pixels> {
+    let chat = rect_of(wb, cx, 1);
+    wb.read_with(cx, |t, _| {
+        let c = t.camera;
+        let (x, y) = (chat.x + chat.w / 2., chat.y + chat.h + 60.);
+        point(px(c.pan.x + x * c.zoom), px(c.pan.y + y * c.zoom))
+    })
+}
+
 #[gpui::test]
-fn dragging_the_counter_out_promotes_the_attempt(cx: &mut TestAppContext) {
-    let (wb, cx) = open_versions(cx, true);
-    let ask = item_of(&wb, cx, 7);
+fn a_flip_waits_for_the_running_answer(cx: &mut TestAppContext) {
+    let (wb, cx) = open_versions(cx);
+    docked(&wb, cx, true);
+    let mut running = said(4, Some(3), Role::Assistant, "Do");
+    running.status = clerse_protocol::NodeStatus::Streaming;
+    let ev = ServerMsg::event(Event::NodeUpdated { node: running });
+    incoming(&wb, cx, Incoming::msg(ev));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let ask = item_of(&wb, cx, 3);
+    click_on(cx, sel(format!("att-1-{ask}-next")));
+    assert_eq!(pill_at(&wb, cx, ask), Some(("1/2".into(), false)));
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone()),
+        crate::derive::FLIP_REFUSED
+    );
+}
+
+/// M21: the counter pulled out 5 px or more opens the docked branch it shows as a tile; over its
+/// own window, far from the section or with Esc it does nothing.
+#[gpui::test]
+fn dragging_the_counter_out_opens_the_docked_branch(cx: &mut TestAppContext) {
+    let (wb, cx) = open_versions(cx);
+    let ask = docked_in_place(&wb, cx);
     let count = sel(format!("att-1-{ask}-count"));
     let at = {
         cx.update(|w, _| w.refresh());
         cx.run_until_parked();
         cx.debug_bounds(count).expect("the counter").center()
     };
-    // Dropped back on its own window: nothing changed.
-    drag(cx, at, point(px(10.), px(0.)), Modifiers::default());
-    let s = sent(&wb, cx);
-    assert!(s.is_empty(), "{s:?}");
+    let to = under_chat(&wb, cx);
+    // Dropped back on its own window, or far from the section: nothing changed.
+    for by in [point(px(10.), px(0.)), point(px(900.), px(300.))] {
+        drag(cx, at, by, Modifiers::default());
+        let s = sent(&wb, cx);
+        assert!(s.is_empty(), "{by:?}: {s:?}");
+    }
     // Esc while pulling: nothing changed, and the release that follows is a plain release.
     cx.simulate_mouse_move(at, None, Modifiers::default());
     cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
-    cx.simulate_mouse_move(
-        at + point(px(700.), px(300.)),
-        Some(MouseButton::Left),
-        Modifiers::default(),
-    );
-    assert!(wb.read_with(cx, |t, _| t.ver_drag.is_some()));
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
+    assert!(wb.read_with(cx, |t, _| t.in_hand()));
     cx.simulate_keystrokes("escape");
-    cx.simulate_mouse_up(
-        at + point(px(700.), px(300.)),
-        MouseButton::Left,
-        Modifiers::default(),
-    );
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
     cx.run_until_parked();
     assert!(sent(&wb, cx).is_empty(), "Esc cancels");
     // A click on the counter is not a drag.
     click(cx, at);
     assert!(sent(&wb, cx).is_empty());
-    // Out of the window: the attempt shown becomes a branch.
-    drag(cx, at, point(px(900.), px(300.)), Modifiers::default());
-    assert_eq!(sent(&wb, cx), vec![Call::BranchPromote { node_id: 7 }]);
+    // Out of the window, by the section: the branch shown is a tile again.
+    drag(cx, at, to - at, Modifiers::default());
+    assert_eq!(dock_calls(&sent(&wb, cx)), [(5, false)]);
 }
 
-/// M22: ctrl-drag of your message pulls its version out the same way; a lone version stays.
+/// M22: ctrl-drag of your message pulls the version it shows out the same way.
 #[gpui::test]
-fn ctrl_dragging_your_message_promotes_that_version(cx: &mut TestAppContext) {
-    let (wb, cx) = open_versions(cx, true);
-    let ask = item_of(&wb, cx, 7);
+fn ctrl_dragging_your_message_opens_the_docked_branch_it_shows(cx: &mut TestAppContext) {
+    let (wb, cx) = open_versions(cx);
+    let ask = docked_in_place(&wb, cx);
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    let row = cx
-        .debug_bounds(sel(format!("msg-1-{ask}")))
-        .unwrap()
-        .center();
-    let ctrl = Modifiers::control();
-    drag(cx, row, point(px(700.), px(300.)), ctrl);
-    assert_eq!(sent(&wb, cx), vec![Call::BranchPromote { node_id: 7 }]);
-    // Without ctrl the same drag does nothing.
-    drag(cx, row, point(px(700.), px(300.)), Modifiers::default());
+    let row = cx.debug_bounds(sel(format!("msg-1-{ask}"))).unwrap();
+    // On the bubble, at the row's right end: the switcher stands in the middle, left of it.
+    let row = point(row.right() - px(20.), row.center().y);
+    let out = under_chat(&wb, cx) - row;
+    // Without ctrl the drag does nothing.
+    drag(cx, row, out, Modifiers::default());
     assert!(sent(&wb, cx).is_empty());
+    drag(cx, row, out, Modifiers::control());
+    assert_eq!(dock_calls(&sent(&wb, cx)), [(5, false)]);
 }
 
 #[gpui::test]
 fn ctrl_dragging_the_only_version_leaves_it_in_the_chat(cx: &mut TestAppContext) {
-    let (wb, cx) = open_versions(cx, false);
+    let (wb, cx) = open_versions(cx);
     let ask = item_of(&wb, cx, 3);
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
@@ -249,7 +275,7 @@ fn ctrl_dragging_the_only_version_leaves_it_in_the_chat(cx: &mut TestAppContext)
     drag(cx, row, point(px(700.), px(300.)), Modifiers::control());
     assert!(sent(&wb, cx).is_empty());
     assert!(wb.read_with(cx, |t, _| {
-        t.live_ref().unwrap().model.status.contains("only version")
+        t.live_ref().unwrap().model.status.contains("own version")
     }));
 }
 
@@ -257,7 +283,7 @@ fn ctrl_dragging_the_only_version_leaves_it_in_the_chat(cx: &mut TestAppContext)
 /// undo step that takes both back once the View's id is known.
 #[gpui::test]
 fn ctrl_dragging_a_reply_makes_a_note_view_and_hides_it_in_one_undo_step(cx: &mut TestAppContext) {
-    let (wb, cx) = open_versions(cx, false);
+    let (wb, cx) = open_versions(cx);
     let reply = item_of(&wb, cx, 4);
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
@@ -322,4 +348,45 @@ fn ctrl_dragging_a_reply_makes_a_note_view_and_hides_it_in_one_undo_step(cx: &mu
             Call::ViewDelete { view_id: 9 }
         ]
     );
+}
+
+/// A docked branch's counter dropped under the chat opens it there: one undo step takes the
+/// place and the window back.
+#[gpui::test]
+fn a_counter_dropped_in_the_section_opens_its_branch_there_in_one_undo_step(
+    cx: &mut TestAppContext,
+) {
+    drop_counter(cx, true);
+}
+
+/// The same for a branch made outside this app, which is in no list of fork heads.
+#[gpui::test]
+fn a_counter_of_a_branch_made_elsewhere_lands_where_it_is_dropped(cx: &mut TestAppContext) {
+    drop_counter(cx, false);
+}
+
+fn drop_counter(cx: &mut TestAppContext, own: bool) {
+    let (wb, cx) = open_versions(cx);
+    if !own {
+        wb.update(cx, |t, _| t.live_mut().unwrap().model.fork_heads.clear());
+    }
+    let ask = docked_in_place(&wb, cx);
+    let count = cx
+        .debug_bounds(sel(format!("att-1-{ask}-count")))
+        .expect("the counter")
+        .center();
+    let to = under_chat(&wb, cx);
+    drag(cx, count, to - count, Modifiers::default());
+    assert_eq!(dock_calls(&sent(&wb, cx)), [(5, false)]);
+    docked(&wb, cx, false);
+    let (chat, branch) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 5));
+    assert!(branch.x == chat.x && branch.y > chat.y, "{branch:?}");
+    let saved = |calls: &[Call]| -> usize {
+        (calls.iter())
+            .filter(|c| matches!(c, Call::CanvasSet { .. }))
+            .count()
+    };
+    assert_eq!(saved(&sent(&wb, cx)), 1);
+    let undo = wb.update(cx, |t, _| t.live_mut().unwrap().model.undo());
+    assert_eq!((dock_calls(&undo), saved(&undo)), (vec![(5, true)], 1));
 }

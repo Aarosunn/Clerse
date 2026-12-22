@@ -39,7 +39,7 @@ Words used here: a **driver** is the code that talks to one CLI. An **account** 
 - **Claude**: users may sign in to the unmodified binary with their own subscription [V: [legal page](https://code.claude.com/docs/en/legal-and-compliance.md)]. Nothing found about using two accounts side by side for more quota [U]; `docs/plans/ideas.md` already warns against automatic switching.
 - **Codex**: the docs present app-server as the way to build rich clients [V: [app-server](https://learn.chatgpt.com/docs/app-server.md)]. No sentence found that allows or forbids a ChatGPT plan inside a third-party app [U].
 
-**One conflict to know about.** The request names four modes (Ask/Plan/Auto/Bypass). **ADR 0023 (accepted 2026-12-21, not built) keeps only Auto and Bypass**, and the artifact's mode pill already shows only those two. This document follows the ADR and also lists how Ask and Plan would map, in case they return.
+**One conflict to know about.** The request names four modes (Ask/Plan/Auto/Bypass). **ADR 0023 (built) keeps only Auto and Bypass**, and the artifact's mode pill shows only those two. This document follows the ADR and also lists how Ask and Plan would map, in case they return.
 
 ## 2. Capability table
 
@@ -190,14 +190,11 @@ Details that matter:
 
 ### 4.5 History: retry, edit, branch, switch, clear, compact
 
-**Retry and edit.** *Today:* `resend_turn` (`drivers/claude/turn.rs:365`) makes a sibling and resumes at the parent's saved uuid. The artifact's newer rule (replace, `u` brings the old one back) is a display change. *Codex:* `thread/fork` with `lastTurnId` or `beforeTurnId`. *agy:* `session/fork` with the vendor field `_meta.jetbrains.air.fork.messageId`, which cuts after the whole turn [V: changelog 1.5.28]. *Change:* store a neutral resume point per reply. *If the fork fails:* start fresh and replay from the DAG, as today. Files on disk are never rolled back by any of them.
+**Retry and edit.** *Today:* `resend_turn` (`drivers/claude/turn.rs:365`) makes a sibling and resumes at the parent's saved uuid. The new turn takes the old one's place in the window and `turn.restore` swaps them back (ADR 0024). *Codex:* `thread/fork` with `lastTurnId` or `beforeTurnId`. *agy:* `session/fork` with the vendor field `_meta.jetbrains.air.fork.messageId`, which cuts after the whole turn [V: changelog 1.5.28]. *Change:* store a neutral resume point per reply. *If the fork fails:* start fresh and replay from the DAG, as today. Files on disk are never rolled back by any of them.
 
 **Branches.** Ours, with the same fork call. A turn still in progress cannot be the fork point on Codex [V]; agy: [U, T9].
 
-**Switching account or driver in a chat.** *Today:* `plan_resume` (`drivers/claude/turn.rs:869`) falls back to `replay_text` (`:894`), which sends the whole chain as plain text. *Change:* reuse it, with three fixes:
-1. Resume only if driver *and* account match the node that holds the session.
-2. Add one short line per tool call ("edited src/a.rs"), or the new agent will not know what was done.
-3. Trim to the new model's context size. Nothing trims today, so a long chat can fail on its first message.
+**Switching account or driver in a chat.** `plan_resume` (`execution/history.rs`) resumes only on the account that made the session; otherwise the chain goes as text, with one short line per tool call ("[tool] edited src/a.rs"), or the new agent would not know what was done. It is trimmed to one budget that fits every model (ADR 0025).
 
 Switching back later can resume the old native session, but it lacks the turns made elsewhere. The simple, correct rule: always replay after a switch. A replay costs a full uncached read; the artifact's cache hint in the picker already shows this.
 

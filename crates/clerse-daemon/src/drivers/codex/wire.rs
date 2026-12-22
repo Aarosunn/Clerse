@@ -8,65 +8,16 @@
 //! that it could not be read, and then the ask can only be denied.
 
 use super::command::path_text;
-use serde::de::{DeserializeOwned, IgnoredAny, MapAccess, Visitor};
-use serde::{Deserialize, Deserializer, Serialize};
+use crate::drivers::rpc::message::{self, Line, lenient, text_at};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
-use std::fmt;
 use std::path::PathBuf;
 
-/// Reads any JSON value; one that does not fit `T` becomes `T::default()`.
-fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(d: D) -> Result<T, D::Error> {
-    Ok(serde_json::from_value(Value::deserialize(d)?).unwrap_or_default())
-}
-
-/// A field of an ask that the user must see before they allow it.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum Shown<T> {
-    #[default]
-    Absent,
-    Is(T),
-    /// It is there, in a shape we do not know.
-    Unreadable,
-}
-
-impl<T> Shown<T> {
-    fn readable(&self) -> bool {
-        !matches!(self, Self::Unreadable)
-    }
-
-    pub fn get(self) -> Option<T> {
-        match self {
-            Self::Is(value) => Some(value),
-            Self::Absent | Self::Unreadable => None,
-        }
-    }
-}
-
-impl<'de, T: DeserializeOwned> Deserialize<'de> for Shown<T> {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        Ok(match Value::deserialize(d)? {
-            Value::Null => Self::Absent,
-            value => serde_json::from_value(value).map_or(Self::Unreadable, Self::Is),
-        })
-    }
-}
-
-/// Codex's requests and ours count separately; the two kinds of id are never mixed.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum RequestId {
-    Number(i64),
-    Text(String),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
-pub struct RpcError {
-    #[serde(default, deserialize_with = "lenient")]
-    pub code: i64,
-    #[serde(default, deserialize_with = "lenient")]
-    pub message: String,
-}
+pub use crate::drivers::rpc::event::{
+    Answer, ChangeKind, InputOption, InputQuestion, PlanStep, Status, Tokens,
+};
+pub use crate::drivers::rpc::message::{RequestId, RpcError, Shown};
 
 /// One line from Codex.
 #[derive(Debug, Clone, PartialEq)]
@@ -93,71 +44,39 @@ pub enum Incoming {
     Ignored,
 }
 
-#[derive(Deserialize)]
-struct Envelope {
-    #[serde(default, deserialize_with = "lenient")]
-    id: Option<RequestId>,
-    #[serde(default, deserialize_with = "lenient")]
-    method: Option<String>,
-    #[serde(default)]
-    params: Value,
-    #[serde(default)]
-    result: Value,
-    #[serde(default, deserialize_with = "lenient")]
-    error: Option<RpcError>,
-}
-
 pub fn parse_line(line: &[u8]) -> Incoming {
-    let Ok(m) = serde_json::from_slice::<Envelope>(line) else {
-        return unread_request(line).map_or(Incoming::Ignored, Incoming::Unreadable);
-    };
-    match (m.id, m.method) {
-        (Some(id), Some(method)) => Incoming::Request {
+    match message::read(line) {
+        Line::Request { id, method, params } => Incoming::Request {
             id,
-            request: ServerRequest::parse(method, m.params),
+            request: ServerRequest::parse(method, params),
         },
-        (Some(id), None) => Incoming::Reply {
-            id,
-            result: m.error.map_or(Ok(m.result), Err),
-        },
-        (None, Some(method)) => notification(&method, m.params).unwrap_or(Incoming::Ignored),
-        (None, None) => Incoming::Ignored,
+        Line::Reply { id, result } => Incoming::Reply { id, result },
+        Line::Notification { method, params } => {
+            notification(&method, params).unwrap_or(Incoming::Ignored)
+        }
+        Line::UnreadRequest(id) => Incoming::Unreadable(id),
+        Line::UnreadReply(_) | Line::Broken => unread_end(line),
     }
 }
 
-/// The id of a request in a line that cannot be read as a whole: cut off, or nested too deep.
-/// Codex writes the id before the long part (recorded: `method`, `id`, `params`).
-pub(super) fn unread_request(line: &[u8]) -> Option<RequestId> {
-    #[derive(Default)]
-    struct Head {
-        method: bool,
-        id: Option<RequestId>,
+/// What a line was of which only the `start` and the `end` were kept.
+pub(super) fn parse_unread(start: &[u8], end: &[u8]) -> Incoming {
+    match message::unread(start, end) {
+        Line::UnreadRequest(id) => Incoming::Unreadable(id),
+        _ => unread_end(start),
     }
-    impl<'de> Visitor<'de> for &mut Head {
-        type Value = ();
+}
 
-        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("a message")
-        }
-
-        fn visit_map<A: MapAccess<'de>>(self, mut fields: A) -> Result<(), A::Error> {
-            while let Some(name) = fields.next_key::<String>()? {
-                match name.as_str() {
-                    "id" => self.id = fields.next_value()?,
-                    name => {
-                        self.method |= name == "method";
-                        // Skips any depth.
-                        fields.next_value::<IgnoredAny>()?;
-                    }
-                }
-            }
-            Ok(())
-        }
+/// The end of a turn must reach the chat, or it would go on "working". One that cannot be read (cut
+/// off, or nested too deep) comes as an empty [`Turn`], which ends whatever turn runs.
+fn unread_end(line: &[u8]) -> Incoming {
+    if text_at(line, &["method"]).as_deref() == Some("turn/completed")
+        && let Some(thread_id) = text_at(line, &["params", "threadId"])
+    {
+        let event = ThreadEvent::TurnCompleted(Turn::default());
+        return Incoming::Event { thread_id, event };
     }
-    let mut head = Head::default();
-    // An error only says where the readable part ends; what came before it counts.
-    let _ = serde_json::Deserializer::from_slice(line).deserialize_map(&mut head);
-    head.id.filter(|_| head.method)
+    Incoming::Ignored
 }
 
 /// What happened in a thread.
@@ -194,6 +113,8 @@ pub enum ThreadEvent {
     ModelRerouted {
         to: String,
     },
+    /// The thread's settings from now on, as Codex wrote them.
+    Settings(Value),
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -251,7 +172,7 @@ struct DeltaParams {
     delta: Delta,
 }
 
-fn notification(method: &str, params: Value) -> Option<Incoming> {
+fn notification(method: &str, mut params: Value) -> Option<Incoming> {
     let delta: Option<fn(Delta) -> ThreadEvent> = match method {
         "item/agentMessage/delta" => Some(ThreadEvent::TextDelta),
         "item/reasoning/summaryTextDelta" => Some(ThreadEvent::ThinkingSummary),
@@ -269,6 +190,11 @@ fn notification(method: &str, params: Value) -> Option<Incoming> {
     if method == "account/rateLimits/updated" {
         let limits = params.get("rateLimits")?;
         return Some(Incoming::RateLimits(RateLimits::deserialize(limits).ok()?));
+    }
+    if method == "thread/settings/updated" {
+        let thread_id = params.get("threadId")?.as_str()?.to_owned();
+        let event = ThreadEvent::Settings(params.get_mut("threadSettings")?.take());
+        return Some(Incoming::Event { thread_id, event });
     }
     // Named before the params are read, so that messages we skip cost nothing more.
     let event: fn(Params) -> Option<ThreadEvent> = match method {
@@ -308,20 +234,6 @@ fn notification(method: &str, params: Value) -> Option<Incoming> {
     })
 }
 
-/// The state of a turn, a tool call or a plan step.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Status {
-    Pending,
-    InProgress,
-    Completed,
-    Failed,
-    Declined,
-    Interrupted,
-    #[default]
-    Unknown,
-}
-
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Turn {
@@ -348,11 +260,16 @@ pub struct TurnError {
 }
 
 impl Turn {
-    /// Is this the end of the turn `running`? An id we cannot read (empty) is taken for it: a
-    /// chat must never go on "working" for that.
+    /// Is this the end of the turn `running`?
     pub fn ends(&self, running: &str) -> bool {
-        self.id == running || self.id.is_empty() || running.is_empty()
+        same_turn(&self.id, running)
     }
+}
+
+/// Do two messages mean the same turn? An id we could not read, or do not know yet (empty), is
+/// taken for it: a chat must never go on "working" for that, and a stop must not miss a command.
+pub(super) fn same_turn(a: &str, b: &str) -> bool {
+    a == b || a.is_empty() || b.is_empty()
 }
 
 /// One step of a turn. `id` is the call's id; asks and deltas name it.
@@ -419,17 +336,8 @@ pub enum Item {
         #[serde(default, deserialize_with = "lenient")]
         error: Option<McpError>,
     },
-    /// The model's own calls to start, message or wait for subagents.
-    CollabAgentToolCall {
-        id: String,
-        #[serde(default, deserialize_with = "lenient")]
-        tool: String,
-        #[serde(default, deserialize_with = "lenient")]
-        status: Status,
-        #[serde(default, deserialize_with = "lenient")]
-        prompt: Option<String>,
-    },
-    /// A subagent started or stopped; it is a thread of its own.
+    /// A subagent started or stopped; it is a thread of its own. The model's own calls for it
+    /// (`collabAgentToolCall`: mostly `wait`) say nothing more, and are left out.
     SubAgentActivity {
         #[serde(default, deserialize_with = "lenient")]
         kind: AgentActivity,
@@ -495,6 +403,12 @@ pub struct CommandAction {
     /// The command without its shell wrapper.
     #[serde(default, deserialize_with = "lenient")]
     pub command: String,
+    /// What is read, listed or searched in.
+    #[serde(default, deserialize_with = "lenient")]
+    pub path: Option<String>,
+    /// What is searched for.
+    #[serde(default, deserialize_with = "lenient")]
+    pub query: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -503,22 +417,9 @@ pub struct FileChange {
     pub path: String,
     #[serde(default, deserialize_with = "lenient")]
     pub kind: ChangeKind,
-    #[serde(default, deserialize_with = "lenient")]
-    pub diff: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum ChangeKind {
-    Add,
-    Delete,
-    Update {
-        #[serde(default, deserialize_with = "lenient")]
-        move_path: Option<String>,
-    },
-    #[default]
-    #[serde(other)]
-    Unknown,
+    /// Not lenient: the user decides on it.
+    #[serde(default)]
+    pub diff: Shown<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -533,14 +434,6 @@ pub struct McpError {
     pub message: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct PlanStep {
-    #[serde(rename = "step", default, deserialize_with = "lenient")]
-    pub text: String,
-    #[serde(default, deserialize_with = "lenient")]
-    pub status: Status,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TokenUsage {
@@ -552,39 +445,6 @@ pub struct TokenUsage {
     pub last: Tokens,
     #[serde(default, deserialize_with = "lenient")]
     pub model_context_window: Option<u64>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Tokens {
-    #[serde(rename = "totalTokens", default, deserialize_with = "lenient")]
-    pub total: u64,
-    /// Includes the cached ones.
-    #[serde(rename = "inputTokens", default, deserialize_with = "lenient")]
-    pub input: u64,
-    #[serde(rename = "cachedInputTokens", default, deserialize_with = "lenient")]
-    pub cached_input: u64,
-    /// Includes the thinking ones.
-    #[serde(rename = "outputTokens", default, deserialize_with = "lenient")]
-    pub output: u64,
-    #[serde(
-        rename = "reasoningOutputTokens",
-        default,
-        deserialize_with = "lenient"
-    )]
-    pub thinking: u64,
-}
-
-impl Tokens {
-    pub fn since(self, base: Tokens) -> Tokens {
-        Tokens {
-            total: self.total.saturating_sub(base.total),
-            input: self.input.saturating_sub(base.input),
-            cached_input: self.cached_input.saturating_sub(base.cached_input),
-            output: self.output.saturating_sub(base.output),
-            thinking: self.thinking.saturating_sub(base.thinking),
-        }
-    }
 }
 
 /// The usage windows of one limit. An update may leave out what did not change.
@@ -641,6 +501,9 @@ pub struct CommandAsk {
     pub command: Shown<String>,
     #[serde(default)]
     pub cwd: Shown<String>,
+    /// Where it would run: `local` (recorded).
+    #[serde(default)]
+    pub environment_id: Shown<String>,
     /// Set when the ask is about reaching a host.
     #[serde(default)]
     pub network_approval_context: Shown<NetworkContext>,
@@ -697,30 +560,6 @@ pub struct UserInputAsk {
     pub questions: Vec<InputQuestion>,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InputQuestion {
-    pub id: String,
-    #[serde(default, deserialize_with = "lenient")]
-    pub header: String,
-    #[serde(default, deserialize_with = "lenient")]
-    pub question: String,
-    /// The user may also type an answer.
-    #[serde(default, deserialize_with = "lenient")]
-    pub is_other: bool,
-    #[serde(default, deserialize_with = "lenient")]
-    pub is_secret: bool,
-    #[serde(default, deserialize_with = "lenient")]
-    pub options: Vec<InputOption>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct InputOption {
-    pub label: String,
-    #[serde(default, deserialize_with = "lenient")]
-    pub description: String,
-}
-
 /// An MCP server asks the user something through Codex.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -730,13 +569,13 @@ pub struct ElicitationAsk {
     pub server_name: String,
     #[serde(default, deserialize_with = "lenient")]
     pub mode: String,
-    #[serde(default, deserialize_with = "lenient")]
-    pub message: String,
+    #[serde(default)]
+    pub message: Shown<String>,
     /// `openai/userVerification` has these two instead of a message.
-    #[serde(default, deserialize_with = "lenient")]
-    pub title: String,
-    #[serde(default, deserialize_with = "lenient")]
-    pub description: String,
+    #[serde(default)]
+    pub title: Shown<String>,
+    #[serde(default)]
+    pub description: Shown<String>,
     #[serde(default)]
     pub url: Shown<String>,
     #[serde(default)]
@@ -748,39 +587,31 @@ pub struct ElicitationAsk {
 
 impl ElicitationAsk {
     pub fn text(&self) -> String {
-        let parts = match self.message.is_empty() {
-            false => vec![&self.message],
-            true => vec![&self.title, &self.description],
-        };
-        let parts: Vec<_> = (parts.into_iter())
-            .filter(|p| !p.is_empty())
-            .map(String::as_str)
+        let parts: Vec<_> = ([&self.message, &self.title, &self.description].into_iter())
+            .filter_map(|part| match part {
+                Shown::Is(text) if !text.is_empty() => Some(text.as_str()),
+                _ => None,
+            })
             .collect();
         parts.join("\n")
     }
 
-    /// Does its form ask for nothing but a yes?
+    /// Does its form ask for nothing but a yes? A key we do not know could be a field.
     fn no_fields(&self) -> bool {
-        match &self.requested_schema {
-            Value::Null => true,
-            Value::Object(schema) => match schema.get("properties") {
-                Some(Value::Object(fields)) => fields.is_empty(),
-                None | Some(Value::Null) => schema.keys().all(|k| k == "type" || k == "$schema"),
-                Some(_) => false,
-            },
+        let schema = match &self.requested_schema {
+            Value::Null => return true,
+            Value::Object(schema) => schema,
+            _ => return false,
+        };
+        schema.iter().all(|(key, value)| match key.as_str() {
+            "type" => value == "object",
+            "$schema" => value.is_string(),
+            "properties" => value.is_null() || value.as_object().is_some_and(Map::is_empty),
+            "required" => value.as_array().is_some_and(Vec::is_empty),
+            "additionalProperties" => *value == Value::Bool(false),
             _ => false,
-        }
+        })
     }
-}
-
-/// What the user decided. Always for this one request: "always allow" is our own memory
-/// (`docs/spec/DRIVERS.md` §4.3), so `acceptForSession` and the like are never sent.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Answer {
-    Allow,
-    Deny,
-    /// Question id → chosen labels or typed text.
-    Choices(BTreeMap<String, Vec<String>>),
 }
 
 impl ServerRequest {
@@ -814,14 +645,23 @@ impl ServerRequest {
     }
 
     /// Can [`Answer::Allow`] be sent? Only if we can show what it allows. An MCP form with fields
-    /// needs values we have no UI for.
+    /// needs values we have no UI for; an ask about input for a running command has no field for
+    /// that input. What an edit changes is not in its ask: `Session::answer` also checks that.
     pub fn can_allow(&self) -> bool {
         match self {
             Self::Command(a) => {
                 let named = matches!(&a.command, Shown::Is(c) if !c.trim().is_empty())
                     || matches!(a.network_approval_context, Shown::Is(_));
+                let new_command =
+                    matches!(a.kind, Shown::Absent | Shown::Is(CommandAskKind::Command));
+                let here = match &a.environment_id {
+                    Shown::Absent => true,
+                    Shown::Is(place) => place == "local",
+                    Shown::Unreadable => false,
+                };
                 named
-                    && a.kind.readable()
+                    && new_command
+                    && here
                     && a.command.readable()
                     && a.network_approval_context.readable()
                     && a.cwd.readable()
@@ -839,7 +679,11 @@ impl ServerRequest {
                     "form" | "openai/form" | "openaiForm" => a.no_fields(),
                     _ => false,
                 };
-                whole && !a.server_name.is_empty() && !a.text().is_empty()
+                let texts = [&a.message, &a.title, &a.description, &a.url];
+                whole
+                    && texts.into_iter().all(Shown::readable)
+                    && !a.server_name.is_empty()
+                    && !a.text().is_empty()
             }
             Self::UserInput(_) | Self::Unsupported { .. } => false,
         }
@@ -906,12 +750,18 @@ impl Access {
         }
     }
 
-    /// The name of the same sandbox in a `SandboxPolicy` object.
-    fn policy(self) -> &'static str {
+    /// The same sandbox as a `SandboxPolicy` object, with all that could make it wider.
+    fn policy(self) -> Value {
         match self {
-            Self::Auto => "workspaceWrite",
-            Self::Bypass => "dangerFullAccess",
-            Self::Aside => "readOnly",
+            Self::Auto => json!({
+                "type": "workspaceWrite",
+                "writableRoots": [],
+                "networkAccess": false,
+                "excludeTmpdirEnvVar": false,
+                "excludeSlashTmp": false,
+            }),
+            Self::Bypass => json!({ "type": "dangerFullAccess" }),
+            Self::Aside => json!({ "type": "readOnly", "networkAccess": false }),
         }
     }
 
@@ -924,27 +774,106 @@ impl Access {
 
     /// The access a thread reports, so that a chat shows the real one. The user's Codex config
     /// can make a sandbox of the same type wider; that is not the access we name.
-    fn of(opened: &Value) -> Option<Self> {
-        (Self::ALL.into_iter()).find(|a| {
-            opened["sandbox"]["type"] == a.policy()
-                && (*a == Self::Bypass || !Self::widened(opened))
-                && opened["approvalPolicy"] == a.approval()
-                && opened["approvalsReviewer"] == REVIEWER
-        })
+    fn of(now: &Rights) -> Option<Self> {
+        (Self::ALL.into_iter()).find(|a| a.differs(now).is_empty())
     }
 
-    /// Does the sandbox reach the network, or write outside the thread's folder?
-    fn widened(opened: &Value) -> bool {
-        let only_cwd = |roots: &Value| match roots {
-            Value::Null => true,
-            Value::Array(roots) => roots.iter().all(|r| *r == opened["cwd"]),
-            _ => false,
-        };
-        let sandbox = &opened["sandbox"];
-        let offline = matches!(sandbox["networkAccess"], Value::Null | Value::Bool(false));
-        !(offline
-            && only_cwd(&sandbox["writableRoots"])
-            && only_cwd(&opened["runtimeWorkspaceRoots"]))
+    /// What a thread may do more, or else, than this access, in words. Empty: nothing.
+    pub(super) fn differs(self, now: &Rights) -> Vec<String> {
+        let mut differs = Vec::new();
+        let sandbox = &now.sandbox["type"];
+        if *sandbox != self.policy()["type"] {
+            differs.push(format!("its sandbox is {sandbox}"));
+        }
+        if self != Self::Bypass {
+            let network = &now.sandbox["networkAccess"];
+            if !matches!(network, Value::Null | Value::Bool(false)) {
+                differs.push("the network is open".into());
+            }
+            match now.other_folders() {
+                Some(folders) => {
+                    differs.extend(folders.iter().map(|f| format!("it also works in {f}")));
+                }
+                None => differs.push("it does not say which folders it works in".into()),
+            }
+        }
+        if *now.approval != self.approval() {
+            differs.push(format!("it asks by the rule {}", now.approval));
+        }
+        if *now.reviewer != REVIEWER {
+            differs.push("the user does not decide its asks".into());
+        }
+        // Codex's own profiles (":workspace") are the sandbox above; one of the user's can hold
+        // rules that it does not show.
+        let own = |id: &str| id.starts_with(':') && now.profile["extends"].is_null();
+        if !now.profile.is_null() && !now.profile["id"].as_str().is_some_and(own) {
+            let id = &now.profile["id"];
+            differs.push(format!("the permission profile {id} applies"));
+        }
+        differs
+    }
+}
+
+/// What a thread says about its rights.
+pub(super) struct Rights<'a> {
+    sandbox: &'a Value,
+    approval: &'a Value,
+    reviewer: &'a Value,
+    profile: &'a Value,
+    cwd: &'a Value,
+    /// Besides the sandbox's own `writableRoots`. `None`: in a shape we do not know.
+    folders: Option<Vec<&'a Value>>,
+}
+
+impl<'a> Rights<'a> {
+    /// In the reply that opened the thread.
+    pub(super) fn opened(reply: &'a Value) -> Self {
+        Self {
+            sandbox: &reply["sandbox"],
+            approval: &reply["approvalPolicy"],
+            reviewer: &reply["approvalsReviewer"],
+            profile: &reply["activePermissionProfile"],
+            cwd: &reply["cwd"],
+            folders: list(&reply["runtimeWorkspaceRoots"]),
+        }
+    }
+
+    /// In `thread/settings/updated`.
+    pub(super) fn settings(settings: &'a Value) -> Self {
+        let environments = settings["environments"].as_array();
+        let folders = environments.and_then(|all| {
+            let mut folders = Vec::new();
+            for environment in all {
+                folders.push(&environment["cwd"]);
+                folders.extend(list(&environment["runtimeWorkspaceRoots"])?);
+            }
+            Some(folders)
+        });
+        Self {
+            sandbox: &settings["sandboxPolicy"],
+            approval: &settings["approvalPolicy"],
+            reviewer: &settings["approvalsReviewer"],
+            profile: &settings["activePermissionProfile"],
+            cwd: &settings["cwd"],
+            folders,
+        }
+    }
+
+    /// The folders beside the thread's own. `None`: we cannot tell.
+    fn other_folders(&self) -> Option<Vec<&'a Value>> {
+        let mut folders = list(&self.sandbox["writableRoots"])?;
+        folders.extend(self.folders.iter().flatten());
+        folders.retain(|folder| *folder != self.cwd);
+        self.folders.is_some().then_some(folders)
+    }
+}
+
+/// `null` is an empty list; anything else that is no list is `None`.
+fn list(value: &Value) -> Option<Vec<&Value>> {
+    match value {
+        Value::Null => Some(Vec::new()),
+        Value::Array(entries) => Some(entries.iter().collect()),
+        _ => None,
     }
 }
 
@@ -966,7 +895,10 @@ pub struct ThreadOptions {
 /// Which conversation to open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Open {
-    New,
+    New {
+        /// Not saved by Codex.
+        ephemeral: bool,
+    },
     Resume {
         thread_id: String,
     },
@@ -980,14 +912,26 @@ pub enum Open {
 }
 
 impl Open {
+    /// The request that opens the thread. A new one is always opened read-only: with more,
+    /// `thread/start` marks the folder as trusted in the user's own Codex config, and the folder's
+    /// Codex settings (network, folders, tool servers) apply at once. [`Self::widen`] comes next.
     pub(super) fn request(&self, options: &ThreadOptions) -> (&'static str, Value) {
         let mut config = options.config.clone();
+        // Else the user's config, or a trusted folder's, can make any sandbox wider, also one that
+        // a later request names in full (recorded).
+        config.insert(
+            "sandbox_workspace_write".into(),
+            json!({ "network_access": false, "writable_roots": [] }),
+        );
         if let Some(effort) = &options.effort {
             config.insert("model_reasoning_effort".into(), json!(effort));
         }
         let mut params = json!({
             "cwd": path_text(&options.cwd),
-            "sandbox": options.access.sandbox(),
+            "sandbox": match self {
+                Self::New { .. } => Access::Aside.sandbox(),
+                Self::Resume { .. } | Self::Fork { .. } => options.access.sandbox(),
+            },
             "approvalPolicy": options.access.approval(),
             "approvalsReviewer": REVIEWER,
             "config": config,
@@ -996,7 +940,10 @@ impl Open {
             params["model"] = json!(model);
         }
         let method = match self {
-            Self::New => "thread/start",
+            Self::New { ephemeral } => {
+                params["ephemeral"] = json!(ephemeral);
+                "thread/start"
+            }
             Self::Resume { thread_id } => {
                 params["threadId"] = json!(thread_id);
                 "thread/resume"
@@ -1014,11 +961,19 @@ impl Open {
                 "thread/fork"
             }
         };
-        if *self != Self::New {
+        if !matches!(self, Self::New { .. }) {
             // Our database has the history; an ephemeral fork even refuses to send it.
             params["excludeTurns"] = json!(true);
         }
         (method, params)
+    }
+}
+
+impl Open {
+    /// The request that gives a new thread the access it is for, once it is open. `None`: it has it.
+    pub(super) fn widen(&self, access: Access, thread_id: &str) -> Option<Value> {
+        let needed = matches!(self, Self::New { .. }) && access != Access::Aside;
+        needed.then(|| json!({ "threadId": thread_id, "sandboxPolicy": access.policy() }))
     }
 }
 
@@ -1039,7 +994,7 @@ impl Opened {
             thread_id: text(&result["thread"]["id"])?,
             model: text(&result["model"]),
             effort: text(&result["reasoningEffort"]),
-            access: Access::of(result),
+            access: Access::of(&Rights::opened(result)),
         })
     }
 }
@@ -1081,7 +1036,7 @@ impl TurnStart {
             params["effort"] = json!(effort);
         }
         if let Some(access) = self.access {
-            params["sandboxPolicy"] = json!({ "type": access.policy() });
+            params["sandboxPolicy"] = access.policy();
             params["approvalPolicy"] = json!(access.approval());
             params["approvalsReviewer"] = json!(REVIEWER);
         }

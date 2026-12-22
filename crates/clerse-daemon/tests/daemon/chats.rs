@@ -575,7 +575,7 @@ async fn archiving_a_chat_is_soft_and_a_stale_trashed_reads_as_archived() {
         .call("chat.update", chat(root, json!({"state": "active"})))
         .await;
     assert!(n["content"].get("state").is_none(), "{n}");
-    // An old client's "trashed" (Trash went in migration 0017) archives.
+    // An old client's "trashed" archives.
     let n = c
         .call("chat.update", chat(root, json!({"state": "trashed"})))
         .await;
@@ -1253,6 +1253,33 @@ async fn canvas_layout_is_kept_per_project_across_restarts() {
         ),
         (
             sections(1, json!({"tree": {"leaf": "chat"}})),
+            "bad_request",
+        ),
+        // A tile that shows has no place to come back to.
+        (
+            sections(
+                1,
+                json!({"tree": {"leaf": {"branch": 5}},
+                    "away": [{"tile": {"branch": 5}, "beside": [], "side": "right", "share": 0.5}]}),
+            ),
+            "bad_request",
+        ),
+        // A window's id is 1 to 65535, wherever it is named.
+        (
+            sections(1, json!({"windows": [{"id": i64::MAX}]})),
+            "bad_request",
+        ),
+        (
+            sections(1, json!({"windows": [{"id": 65536}]})),
+            "bad_request",
+        ),
+        (sections(1, json!({"windows": [{"id": 0}]})), "bad_request"),
+        (
+            sections(1, json!({"tree": {"leaf": {"views": -1}}})),
+            "bad_request",
+        ),
+        (
+            sections(1, json!({"stacks": [{"tabs": [1, 65536], "shown": 1}]})),
             "bad_request",
         ),
         // A window, a View and a tab are there once; a stack shows one of its tabs.

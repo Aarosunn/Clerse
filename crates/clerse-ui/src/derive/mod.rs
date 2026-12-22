@@ -4,16 +4,17 @@
 //! with `f`), and any child that is neither a fork head nor its parent's continuation.
 //! A chain continues through the lowest-id child that is not a fork head (an unsent draft only
 //! when no sent message is there to continue with). The retries and
-//! edit-and-resends of a message (`content.resend_of`) are attempts of that one message (ADR 0016):
-//! the chain continues through the shown attempt (the newest unless flipped) and the others are
+//! edit-and-resends of a message (`content.resend_of`) are attempts of that one message (ADR 0024):
+//! the chain continues through the one that stands and the replaced ones (`content.replaced`) are
 //! not drawn. One window per thread, keyed by its head id (a message's first attempt), so window
 //! ids survive re-derivation.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use clerse_protocol::{
-    Author, EndReason, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest, PlanTask,
-    ProjectId, Role, SectionLayout, SectionTile, TaskStatus, ToolCall, WindowKind,
+    Author, EndReason, FileChange, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest,
+    PlanTask, ProjectId, Role, SectionLayout, SectionTile, TaskStatus, ToolCall, ToolKind,
+    WindowKind,
 };
 use serde_json::Value;
 
@@ -50,8 +51,9 @@ pub struct UiState {
     /// Plan cards the user dismissed, by the reply that carries the list. ponytail: a newer list
     /// lives in a newer reply, so it shows again; per-chat memory if that annoys.
     pub plan_hidden: BTreeSet<NodeId>,
-    /// View and pinned file windows dragged now: top-left in canvas px, by window id. In memory
-    /// only (a dropped View is saved, a pinned file stays here); a zoom reset clears it.
+    /// Free windows dragged now (pinned files, a parked chat's branches): top-left in canvas px, by
+    /// window id. In memory only (a branch's spot is saved, a pinned file stays here); a zoom reset
+    /// clears it.
     pub win_pos: HashMap<WinId, (f32, f32)>,
     /// The size of a View held by a resize handle, by window id.
     pub win_size: HashMap<WinId, (f32, f32)>,
@@ -60,8 +62,6 @@ pub struct UiState {
     pub new_chat_boxes: HashMap<ProjectId, SectionLayout>,
     /// The section the pointer holds (moved, or resized), as it is now.
     pub section_hold: Option<SectionLayout>,
-    /// A branch tile or Views window held by its head or tab, and where it would land.
-    pub section_drop: Option<section::SectionDrop>,
     /// Pinned file windows minimised to tab + base (a View's state is the daemon's).
     pub win_min: BTreeSet<WinId>,
     /// The selected View (clicked last), drawn with the lighter tab.
@@ -85,9 +85,6 @@ pub struct UiState {
     pub laid: HashMap<NodeId, SectionLayout>,
     /// Decoded image tabs cached by `(ViewId, tab)` and content fingerprint across `derive()`s.
     pub image_cache: viewer::ImageCache,
-    /// The attempt each message with several shows, when the user flipped its `‹ n/N ›` pill
-    /// (ADR 0016), by the message's first attempt. In memory only; default: the newest.
-    pub attempt_pick: HashMap<NodeId, AttemptPick>,
     /// Edited assistant replies currently toggled to show their original text (M26).
     pub reply_show_orig: BTreeSet<NodeId>,
     /// The reply whose display text is being edited: drawn whole, under one editor.
@@ -97,8 +94,6 @@ pub struct UiState {
     /// Whose each View is, as last known: the message it was made at may be deleted while the
     /// View stands.
     pub view_owners: HashMap<clerse_protocol::ViewId, ViewOwner>,
-    /// The card the pointer holds by its header; where it is now is its `win_pos`.
-    pub card_grab: Option<views_window::CardGrab>,
     /// The tiled card that fills its Views window (its siblings are not drawn meanwhile).
     pub card_max: Option<clerse_protocol::ViewId>,
     /// The docked branch each message shows in place (M20), by the message's first attempt. In
@@ -175,7 +170,6 @@ impl UiState {
         self.context_tokens.retain(|id, _| live.contains(id));
         self.parked.retain(|id| live.contains(id));
         self.plan_hidden.retain(|id| live.contains(id));
-        self.attempt_pick.retain(|id, _| live.contains(id));
         self.dock_pick.retain(|id, _| live.contains(id));
         self.reply_show_orig.retain(|id| live.contains(id));
     }
@@ -237,8 +231,8 @@ pub struct DaemonWindow {
     /// The shown chain's last node: what the calls name.
     pub tip: NodeId,
     /// The head the daemon's answer for `tip` named (`Model::daemon_window`); until one came, the
-    /// head named for the nearest node before it, else the chain's nearest retry / edit attempt,
-    /// else its first node (`known_or_guessed_head`).
+    /// head named for the nearest node before it, else the first attempt of its first message
+    /// (`known_or_guessed_head`).
     pub head: NodeId,
 }
 
@@ -255,17 +249,15 @@ pub struct Derived {
     pub request_of_item: HashMap<(WinId, usize), String>,
     /// Renamable windows (chats, branches, pinned files) and the key their title is stored by.
     pub title_key: HashMap<WinId, TitleKey>,
-    /// Each thread window's daemon window (ADR 0013 / 0015, [`DaemonWindow`]). The window id stays
-    /// its first attempt (ADR 0016); a retry or edit on the shown chain is a window of its own in
-    /// the daemon, and so may be an older branch or fork inside the chain.
+    /// Each thread window's daemon window (ADR 0013 / 0015, [`DaemonWindow`]). The window id is
+    /// its first message's first attempt; an older branch or fork inside the chain may be a window
+    /// of its own in the daemon.
     pub daemon_window: HashMap<WinId, DaemonWindow>,
-    /// Nodes inside an attempt that is not shown, and under it (ADR 0016): drawn nowhere, though
+    /// Nodes inside a replaced attempt, and under it (ADR 0024): drawn nowhere, though
     /// `win_of_node` still names the window that shows their message.
     pub hidden: std::collections::HashSet<NodeId>,
     /// Every chat's section as drawn, top chat first.
     pub sections: Vec<Drawn>,
-    /// What releasing the held card would do (`UiState::card_grab`).
-    pub card_drop: Option<views_window::CardDrop>,
     /// Whose each View is whose message is there (`UiState::view_owners`).
     pub view_owners: HashMap<clerse_protocol::ViewId, ViewOwner>,
     /// The branches folded onto a message's version switcher (M52); none has a tile.
@@ -319,7 +311,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         daemon_window: HashMap::new(),
         hidden: Default::default(),
         sections: vec![],
-        card_drop: None,
         view_owners: HashMap::new(),
         docks: vec![],
         attempt_node: HashMap::new(),
@@ -329,7 +320,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     };
     d.scene.crumb = vec![crumb(&project.name, false, false)];
 
-    let map = thread_map(&model.nodes, &ui.fork_heads, &ui.attempt_pick);
+    let map = thread_map(&model.nodes, &ui.fork_heads);
     d.hidden = map.stand_in.keys().copied().collect();
     let mut threads = map.list;
     let shown_as = |id: NodeId| map.stand_in.get(&id).copied().unwrap_or(id);
@@ -657,24 +648,10 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             }
             .map(|r| (r, Some(id)));
         }
-        let drop = (ui.section_drop.as_ref()).filter(|p| p.root == *root);
-        let mut mark = drop.and_then(|p| p.mark);
-        // A card the pointer holds: where it would land.
-        if let Some(g) = ui.card_grab
-            && let Some(held) = own.iter().map(|&i| views[i].0).find(|v| v.id == g.view)
-            && let Some(&(x, y)) = ui.win_pos.get(&viewer::view_win(g.view))
-        {
-            let at = (x + g.off.0, y + g.off.1);
-            let loose = held.place.is_some();
-            let (card_drop, rect) = views_window::held(&drawn, &mut views_wins, g.view, loose, at);
-            d.card_drop = Some(card_drop);
-            mark = rect;
-        }
-        for w in &mut views_wins {
+        for w in &views_wins {
             let key = TitleKey::ViewsWindow(*root, w.id);
             d.title_key
                 .insert(views_window::window_id(*root, w.id), key);
-            w.held = drop.is_some_and(|p| p.held == section::Held::Views(w.id));
         }
         top = layout::next_top(top + solved.frame.h);
         widest = widest.max(layout::right(&solved.frame));
@@ -692,7 +669,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
                 gutters: solved.gutters.clone(),
                 views: views_wins,
                 symbols: views_window::symbols(&drawn.layout, &drawn.open),
-                mark,
             }),
         });
         for i in free {
@@ -705,26 +681,12 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             };
             view_rect[i] = Some((r, None));
         }
-        let held = drop.map(|p| p.held);
         d.scene.windows.push(placed(main, solved.chat));
-        let mut lifted = None;
         for w in bw {
             let r = solved.tile(SectionTile::Branch(w.id as NodeId));
             let r = r.expect("every open branch is a tile");
-            match held {
-                // The held tile follows the pointer, over its neighbours.
-                Some(section::Held::Tile(id, (dx, dy))) if id == w.id => {
-                    let r = Rect {
-                        x: r.x + dx,
-                        y: r.y + dy,
-                        ..r
-                    };
-                    lifted = Some(placed(w, r));
-                }
-                _ => d.scene.windows.push(placed(w, r)),
-            }
+            d.scene.windows.push(placed(w, r));
         }
-        d.scene.windows.extend(lifted);
         d.sections.push(drawn);
     }
     let pinned = layout::pinned(ui.pinned_files.len(), widest);
@@ -801,7 +763,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         {
             let slot = n.content.tools[..tool]
                 .iter()
-                .filter(|t| attach_kind(&t.name).is_some())
+                .filter(|t| attach_kind(t.kind).is_some())
                 .count();
             if let Some(src) = d.scene.windows.iter_mut().find(|w| w.id == chat)
                 && let Body::Thread { items, .. } = &mut src.body
@@ -951,7 +913,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     if let Some(w) = d.scene.windows.iter().find(|w| Some(w.id) == selected_win) {
         // workspace / chat / branch: a branch's middle segment is its chat's (root window's)
         // title, not its own. A thread's WinId is its head node: a root reached through a newer
-        // attempt of the chat's first message goes by that message's first attempt (ADR 0016).
+        // attempt of the chat's first message goes by that message's first attempt.
         let root = map.groups.origin(viewer::root(model, w.id as NodeId)) as WinId;
         let chat = (d.scene.windows.iter())
             .find(|c| w.kind == WinKind::Thread && c.kind == WinKind::Thread && c.id == root)
@@ -1058,16 +1020,11 @@ fn last_item(d: &Derived, win: WinId) -> Option<usize> {
         .max()
 }
 
-/// Every attempt of the message whose first attempt is `first` (ADR 0016), oldest first: `first`
-/// and its retries / edits (`resend_of` siblings), grouped as the canvas draws them. Just
+/// Every attempt of the message whose first attempt is `first` (ADR 0024), oldest first. Just
 /// `[first]` when it was never retried.
-pub(crate) fn attempts_of(
-    nodes: &[Node],
-    fork_heads: &BTreeSet<NodeId>,
-    first: NodeId,
-) -> Vec<NodeId> {
+pub(crate) fn attempts_of(nodes: &[Node], first: NodeId) -> Vec<NodeId> {
     let index: HashMap<NodeId, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
-    let groups = AttemptGroups::new(nodes, &index, fork_heads);
+    let groups = AttemptGroups::new(nodes, &index);
     match groups.members(first) {
         [] => vec![first],
         m => m.iter().map(|&i| nodes[i].id).collect(),
@@ -1104,7 +1061,7 @@ mod tool_rows;
 mod windows;
 pub(crate) use attachment::*;
 use attempts::AttemptGroups;
-pub use attempts::{AttemptPick, FLIP_REFUSED};
+pub use attempts::FLIP_REFUSED;
 pub use context::{LINKED_ROW, context_data};
 pub(crate) use docked::Swap;
 pub use docked::{Dock, DockPick, Pull, pull_out};

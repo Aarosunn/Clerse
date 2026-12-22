@@ -188,16 +188,14 @@ impl Model {
         calls
     }
 
-    /// Delete a branch (the node it starts at and everything under it), with every retry / edit
-    /// of its first message: each is its own node beside the head, so deleting only the head
-    /// would leave the shown attempt on the canvas. No confirm; `u` restores them all at once.
+    /// Delete a branch: the node it starts at and everything under it (the daemon takes every
+    /// attempt at its first message with it). No confirm; `u` restores.
     ///
     /// Refused while a turn under any attempt runs (awaiting an approval included), or is on its
     /// way there (a `turn.send` / `turn.resend` from a node under it, not answered yet: no node
-    /// shows it): the daemon would refuse that one `node.delete`, the others would go, and the
-    /// refusal drops the whole undo entry, leaving the branch half-deleted with no way back.
+    /// shows it).
     pub fn delete_branch(&mut self, node_id: NodeId) -> Vec<Call> {
-        let attempts = crate::derive::attempts_of(&self.nodes, &self.window_heads(), node_id);
+        let attempts = crate::derive::attempts_of(&self.nodes, node_id);
         let busy =
             |n: &Node| n.status == NodeStatus::Streaming || self.turn_out_from(|from| from == n.id);
         if crate::derive::any_under(&self.nodes, &attempts, busy) {
@@ -206,12 +204,8 @@ impl Model {
         }
         self.act(
             "delete branch",
-            (attempts.iter())
-                .map(|&node_id| Call::NodeRestore { node_id })
-                .collect(),
-            (attempts.iter())
-                .map(|&node_id| Call::NodeDelete { node_id })
-                .collect(),
+            vec![Call::NodeRestore { node_id }],
+            vec![Call::NodeDelete { node_id }],
         )
     }
 
@@ -285,17 +279,6 @@ impl Model {
                 docked,
             }],
         )
-    }
-
-    /// Make the version of a message that user node `node` is (a retry or an edit attempt) a
-    /// branch of its own (M21, M22). The daemon cannot take it back, so there is no undo step.
-    pub fn promote_attempt(&mut self, node: NodeId) -> Vec<Call> {
-        if !self.connected {
-            self.status = "not connected".into();
-            return vec![];
-        }
-        self.status = "that version is now a branch in its own chat tile beside the chat; the message shows another version".into();
-        vec![Call::BranchPromote { node_id: node }]
     }
 
     /// Move reply `reply`, whose text is `text`, into a note View of its own and hide it in the
@@ -430,9 +413,21 @@ impl Model {
         new: &[SectionLayout],
         label: Option<&str>,
     ) -> Vec<Call> {
-        let Some(saved) = &self.layout else {
+        let Some((before, after)) = self.arranged(drawn, new) else {
             return vec![];
         };
+        self.layout = Some(before);
+        self.set_layout(after, label)
+    }
+
+    /// The saved layout with `drawn`'s places of the sections that change, and with sections
+    /// `new`; `None` when that is the same, or before it has loaded.
+    fn arranged(
+        &self,
+        drawn: &[SectionLayout],
+        new: &[SectionLayout],
+    ) -> Option<(CanvasLayout, CanvasLayout)> {
+        let saved = self.layout.as_ref()?;
         let unsaved: Vec<SectionLayout> = (drawn.iter())
             .filter(|d| new.iter().any(|n| n.root == d.root))
             .filter(|d| saved.sections.iter().all(|s| s.root != d.root))
@@ -440,17 +435,13 @@ impl Model {
             .collect();
         let before = section::store(saved, &unsaved);
         let after = section::store(&before, new);
-        if after == before {
-            return vec![];
-        }
-        self.layout = Some(before);
-        self.set_layout(after, label)
+        (after != before).then_some((before, after))
     }
 
-    /// [`Model::arrange`] with a change of View states (`undo` / `redo`: `view.update`s) in the
-    /// same step. The states show at once, not as the daemon answers each: the section would be
+    /// [`Model::arrange`] in one undo step with calls `redo`, which `undo` takes back. What they make
+    /// of the Views' states shows at once, not as the daemon answers each: the section would be
     /// laid out anew for every card on its way.
-    pub fn arrange_views(
+    pub fn arrange_with(
         &mut self,
         drawn: &[SectionLayout],
         new: &[SectionLayout],
@@ -458,31 +449,46 @@ impl Model {
         undo: Vec<Call>,
         redo: Vec<Call>,
     ) -> Vec<Call> {
+        let (Some(project_id), Some((before, after))) = (self.project, self.arranged(drawn, new))
+        else {
+            return self.act(label, undo, redo);
+        };
         if !self.connected {
             self.status = "not connected".into();
             return vec![];
         }
-        let (Some(project_id), Some(before)) = (self.project, self.layout.clone()) else {
-            return vec![];
-        };
-        let set = self.arrange(drawn, new, None);
-        let after = self.layout.clone().unwrap_or_default();
-        // As `arrange`: the undo puts a section that was never stored back as it was drawn.
-        let unsaved: Vec<SectionLayout> = (drawn.iter())
-            .filter(|d| before.sections.iter().all(|s| s.root != d.root))
-            .filter(|d| after.sections.iter().any(|s| s.root == d.root))
-            .cloned()
-            .collect();
-        let before = section::store(&before, &unsaved);
+        let moved = Placements::between(project_id, &before, &after);
+        let entry = Entry::new(label, undo, redo.clone()).moving(moved);
         self.show_view_states(&redo);
-        let calls: Vec<Call> = set.into_iter().chain(redo.iter().cloned()).collect();
+        self.layout = Some(after.clone());
+        let mut calls = vec![Call::CanvasSet {
+            project_id,
+            layout: after,
+        }];
+        calls.extend(redo);
         if let Some(s) = self.surface() {
-            let moved = Placements::between(project_id, &before, &after);
-            let mut entry = Entry::placements(label, moved);
-            (entry.undo, entry.redo) = (undo, redo);
             self.undo.push_doing(s, entry, &calls);
         }
         calls
+    }
+
+    /// [`Model::arrange`] as a part of the step that call `made_by` takes back: what it made
+    /// takes its place. Without such a step (the daemon cannot undo it) it is not undoable.
+    pub fn arrange_into(
+        &mut self,
+        drawn: &[SectionLayout],
+        new: &[SectionLayout],
+        made_by: &Call,
+    ) -> Vec<Call> {
+        let (Some(project_id), Some((before, after))) = (self.project, self.arranged(drawn, new))
+        else {
+            return vec![];
+        };
+        let moved = Placements::between(project_id, &before, &after);
+        if let Some(s) = self.surface() {
+            self.undo.add_move(s, made_by, moved);
+        }
+        self.set_layout(after, None)
     }
 
     /// The cards of the Views windows that layout `next` (a `canvas.set`) no longer has: the calls
@@ -844,21 +850,17 @@ impl Model {
 }
 
 /// The chat (root node) `id` belongs to: up its parents to a root, then, when that root is a
-/// retry or edit of a chat's first message (a root of its own, ADR 0005), back along `resend_of`
-/// to the first attempt. That is the chat's window id in `derive` (ADR 0016) and the root the
-/// daemon keys a chat's turns, commands and subagents by. A link is followed only to an older
-/// root, so a malformed cycle ends. `None` when `id` (or a parent) is not loaded.
+/// retry or edit of a chat's first message (a root of its own, ADR 0024), its first attempt. That
+/// is the chat's window id in `derive` and the root the daemon keys a chat's turns, commands and
+/// subagents by. `None` when `id` (or a parent) is not loaded.
 pub(crate) fn chat_root(nodes: &[Node], id: NodeId) -> Option<NodeId> {
     let find = |id: NodeId| nodes.iter().find(|n| n.id == id);
     let mut n = find(id)?;
     while let Some(p) = n.parent_id {
         n = find(p)?;
     }
-    while let Some(first) = (n.content.resend_of)
+    let first = (n.content.resend_of)
         .and_then(find)
-        .filter(|o| o.parent_id.is_none() && o.id < n.id)
-    {
-        n = first;
-    }
-    Some(n.id)
+        .filter(|o| o.parent_id.is_none());
+    Some(first.unwrap_or(n).id)
 }

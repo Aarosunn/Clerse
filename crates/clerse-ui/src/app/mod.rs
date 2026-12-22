@@ -43,7 +43,6 @@ actions!(
         OpenModelPicker,
         OpenAttachMenu,
         OpenContextPanel,
-        TogglePlanMode,
         PasteAttach,
         EditAbout,
     ]
@@ -88,7 +87,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-u", OpenAttachMenu, Some(CONTEXT)),
         // The context panel (g = gauge) and the ask / plan pill (l).
         KeyBinding::new("ctrl-g", OpenContextPanel, Some(CONTEXT)),
-        KeyBinding::new("ctrl-l", TogglePlanMode, Some(CONTEXT)),
         KeyBinding::new("ctrl-v", PasteAttach, Some(CONTEXT)),
         KeyBinding::new("escape", FocusCanvas, Some(CONTEXT)),
         KeyBinding::new("enter", input::Submit, text),

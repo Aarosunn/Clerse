@@ -97,7 +97,7 @@ paru -U dev/packaging/clerse-0.1.0-1-x86_64.pkg.tar.zst    # install or update
 ```
 
 - **After an update** the old daemon still runs the old code. Close every Clerse window, run `pkill -x clerse-daemon` (it saves and exits), then start Clerse again.
-- **Copy your data before an update.** Everything lives in `~/.local/share/clerse/` (`clerse.db` plus its `-wal` and `-shm` files). A newer Clerse may upgrade the database on first start, and an older Clerse may then not read it. Stop the daemon, then `cp -a ~/.local/share/clerse ~/clerse-data-backup`.
+- **Copy your data before an update.** Everything lives in `~/.local/share/clerse/` (`canvas.db` plus its `-wal` and `-shm` files; a `clerse.db` there is v0.1.0's, which v0.2.0 neither reads nor removes). A newer Clerse may upgrade the database on first start, and an older Clerse may then not read it. Stop the daemon, then `cp -a ~/.local/share/clerse ~/clerse-data-backup`.
 - **Go back to an older version:** stop the daemon, install the older package file with `paru -U`, move the newer data folder aside and copy the backup back to `~/.local/share/clerse`.
 - **Remove:** `paru -R clerse`. Your data stays until you delete it yourself.
 

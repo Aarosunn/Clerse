@@ -294,24 +294,17 @@ fn enter_opens_the_requests_thread() {
 }
 
 #[test]
-fn questions_and_plans_are_only_denied_or_opened_here() {
+fn questions_are_only_denied_or_opened_here() {
     let q = json!({"questions": [{"question": "Which DB?", "header": "DB",
         "options": [{"label": "SQLite", "description": ""}]}]});
-    let plan = json!({"plan": "# Port Waiting\n\n1. model\n2. view"});
-    let mut p = req("p", 1, 2, "ExitPlanMode", plan);
-    p.deadline_ms += 1;
     let l = Live {
-        pending: vec![req("q", 1, 2, "AskUserQuestion", q), p],
+        pending: vec![req("q", 1, 2, "AskUserQuestion", q)],
         ..live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))])
     };
     let mut st = opened(&l);
     let w = waiting_of(&l, &st);
     assert_eq!(w.rows[0].text, "Which DB?");
     assert_eq!(w.rows[0].glyph, Glyph::Message);
-    assert_eq!(
-        (w.rows[1].text.as_str(), w.rows[1].glyph),
-        ("Port Waiting", Glyph::List)
-    );
     let labels: Vec<_> = open_row(&w)
         .1
         .buttons
@@ -319,18 +312,17 @@ fn questions_and_plans_are_only_denied_or_opened_here() {
         .map(|b| b.key.clone())
         .collect();
     assert_eq!(labels, ["n", "N", "↵"]);
-    // y and a (keys or buttons) answer nothing; n denies.
+    // c copies the question; y and a (keys or buttons) answer nothing; n denies.
+    assert_eq!(
+        key(&mut st, &l, "c"),
+        Some(Action::Copy("Which DB?".into()))
+    );
     assert_eq!(keys(&mut st, &l, &["y", "a"]), []);
     click(&mut st, &l, Click::Key(KeyBtn::Allow));
     assert!(st.held.is_empty());
     keys(&mut st, &l, &["n", "y"]);
     assert_eq!(st.held.len(), 1);
     assert_eq!(sent(&mut st, &l), [respond("q", Decision::Deny, None)]);
-    // c copies the plan as written.
-    assert_eq!(
-        key(&mut st, &l, "c"),
-        Some(Action::Copy("# Port Waiting\n\n1. model\n2. view".into()))
-    );
 }
 
 #[test]
@@ -598,12 +590,10 @@ fn the_reply_box_leaves_with_its_request() {
 }
 
 #[test]
-fn a_plan_or_question_with_no_text_shows_and_copies_its_input() {
-    let input = json!({"allowedPrompts": [{"tool": "Bash", "prompt": "run tests"}]});
-    let mut q = req("q", 1, 2, "AskUserQuestion", json!({"questions": []}));
-    q.deadline_ms += 1;
+fn a_question_with_no_text_shows_and_copies_its_input() {
+    let input = json!({"questions": []});
     let l = Live {
-        pending: vec![req("p", 1, 2, "ExitPlanMode", input.clone()), q],
+        pending: vec![req("q", 1, 2, "AskUserQuestion", input.clone())],
         ..live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))])
     };
     let mut st = opened(&l);
@@ -617,12 +607,6 @@ fn a_plan_or_question_with_no_text_shows_and_copies_its_input() {
         .collect();
     assert_eq!(code, json.lines().collect::<Vec<_>>());
     assert_eq!(key(&mut st, &l, "c"), Some(Action::Copy(json)));
-    keys(&mut st, &l, &["j"]);
-    assert!(!open_row(&waiting_of(&l, &st)).1.code.lines.is_empty());
-    assert_eq!(
-        key(&mut st, &l, "c"),
-        Some(Action::Copy("{\n  \"questions\": []\n}".into()))
-    );
 }
 
 #[test]

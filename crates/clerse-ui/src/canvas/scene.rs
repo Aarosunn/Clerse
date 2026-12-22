@@ -128,8 +128,6 @@ pub struct Tiled {
     pub views: Vec<crate::canvas::views_window::ViewsWin>,
     /// Its minimised Views windows, a round symbol each (`views_window::symbol_rect`).
     pub symbols: Vec<crate::canvas::views_window::Symbol>,
-    /// Where a held tile or card would land: the see-through landing box.
-    pub mark: Option<Rect>,
 }
 
 /// Canvas-space rectangle (fixtures: CSS px of a 1600x1000 screen).
@@ -606,8 +604,8 @@ impl From<std::sync::Arc<[Block]>> for Blocks {
 /// One entry in a thread.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Item {
-    /// A message from the user. `attempts`: the `‹ n/N ›` pill under it when the message was
-    /// retried or edited (ADR 0016; this is the shown attempt), `None` for a single attempt.
+    /// A message from the user. `attempts`: the `‹ n/N ›` pill beside it when branches are folded
+    /// onto it (ADR 0024; this is the version shown), `None` without one.
     User {
         blocks: Blocks,
         attempts: Option<clerse_theme::components::Attempts>,

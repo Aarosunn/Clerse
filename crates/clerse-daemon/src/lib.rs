@@ -20,9 +20,10 @@ use tokio::sync::{Notify, broadcast};
 use tokio::task::JoinSet;
 
 /// Removes from `cmd` the environment `claude` must never inherit (CLAUDE.md hard rule: the
-/// credential variables, `CLAUDE_CODE_USE_*`, and `CLERSE_*`, which would lead the agent to our
-/// socket). Every spawn of the daemon gets it. Public for the real tier's recorder
-/// (`tests/real/record.rs`), which spawns `claude` itself for flags the daemon cannot pass yet.
+/// variables that carry or pick a login, and `CLERSE_*`, which would lead the agent to our
+/// socket). Every spawn of the daemon gets it. Not `CLAUDE_CONFIG_DIR`: the daemon sets or removes
+/// that per account. Public for the real tier's recorder (`tests/real/record.rs`), which spawns
+/// `claude` itself for flags the daemon cannot pass yet and keeps the login it was started with.
 pub fn scrub_claude_env(cmd: &mut tokio::process::Command) {
     drivers::claude::scrub_inherited_env(cmd);
 }
@@ -55,8 +56,8 @@ pub(crate) struct App {
     pub events: broadcast::Sender<(ProjectId, Arc<Event>)>,
     /// See [`App::workspace_changes`].
     workspace_changes: Mutex<()>,
-    /// See [`App::usage_changes`].
-    usage_changes: Mutex<()>,
+    /// See [`App::account_changes`].
+    account_changes: Mutex<()>,
     /// See [`App::commands_changes`].
     commands_changes: Mutex<()>,
     /// See [`App::mode_changes`].
@@ -100,7 +101,10 @@ impl App {
         // a row per token was one SQLite write per token.
         if !matches!(
             event,
-            Event::AssistantDelta { .. } | Event::AsideDelta { .. }
+            Event::AssistantDelta { .. }
+                | Event::ThinkingDelta { .. }
+                | Event::ToolOutput { .. }
+                | Event::AsideDelta { .. }
         ) {
             self.log_event(&event);
         }
@@ -176,8 +180,10 @@ impl App {
 
     /// Hold while merging and emitting Claude plan usage so concurrent turns/btws write and
     /// broadcast in one order. Taken before the store lock, never inside it.
-    pub(crate) fn usage_changes(&self) -> std::sync::MutexGuard<'_, ()> {
-        self.usage_changes.lock().unwrap_or_else(|e| e.into_inner())
+    pub(crate) fn account_changes(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.account_changes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     /// Hold while updating and emitting a chat's CLI slash commands so updates stay ordered.
@@ -292,7 +298,7 @@ impl App {
             perms: control::permissions::Permissions::default(),
             events: broadcast::channel(64).0,
             workspace_changes: Mutex::new(()),
-            usage_changes: Mutex::new(()),
+            account_changes: Mutex::new(()),
             commands_changes: Mutex::new(()),
             mode_changes: Mutex::new(()),
             clear_changes: Mutex::new(()),
@@ -340,6 +346,13 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     // Socket first: a second daemon must fail here, before it can touch (and "recover") the DB
     // of a running one.
     let (listener, lock) = communication::socket::bind(&config.socket).await?;
+    if std::env::var_os(drivers::claude::CONFIG_DIR_ENV).is_some_and(|v| !v.is_empty()) {
+        eprintln!(
+            "clerse-daemon: {} is set here but not used: account 1 has the CLI's default folder \
+             unless `account.update` gives it another",
+            drivers::claude::CONFIG_DIR_ENV
+        );
+    }
     match open_store(&config) {
         Ok(store) => {
             let app = Arc::new(App {
@@ -347,7 +360,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
                 perms: control::permissions::Permissions::default(),
                 events: broadcast::channel(4096).0,
                 workspace_changes: Mutex::new(()),
-                usage_changes: Mutex::new(()),
+                account_changes: Mutex::new(()),
                 commands_changes: Mutex::new(()),
                 mode_changes: Mutex::new(()),
                 clear_changes: Mutex::new(()),
