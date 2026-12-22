@@ -397,7 +397,11 @@ impl Workbench {
         let loaded =
             (self.live_ref()).is_some_and(|l| l.model.loaded || l.model.unreachable().is_some());
         let now = cx.background_executor().now();
-        let phase = self.splash.as_mut()?.phase(now, loaded);
+        let splash = self.splash.as_mut()?;
+        if motion::disabled() {
+            splash.still();
+        }
+        let phase = splash.phase(now, loaded);
         if phase == SplashPhase::Gone {
             self.splash = None;
             self.splash_keys = None;

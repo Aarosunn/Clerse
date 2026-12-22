@@ -193,6 +193,9 @@ mod tests {
 
     #[test]
     fn it_slides_out_over_240_ms_and_back_over_180() {
+        if clerse_theme::motion::disabled() {
+            return; // This is about motion; without it: `hovering_a_collapsed_row_opens_its_bulge_and_leaving_closes_it`.
+        }
         let mut m = BulgeMotion::default();
         assert_eq!(m.frame(100., 0.), None);
         m.aim(row(0, 0.), 0., 1000.);
@@ -210,6 +213,9 @@ mod tests {
 
     #[test]
     fn another_row_makes_it_glide_and_cross_fade_its_label() {
+        if clerse_theme::motion::disabled() {
+            return; // This is about motion; without it: `hovering_a_collapsed_row_opens_its_bulge_and_leaving_closes_it`.
+        }
         let mut m = BulgeMotion::default();
         m.aim(row(0, 0.), 0., 0.);
         m.aim(row(1, 38.), 100., 1000.);
