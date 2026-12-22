@@ -759,9 +759,14 @@ mod tests {
     }
 
     async fn chat(limits: Limits) -> Chat {
+        chat_with_queue(limits, 8).await
+    }
+
+    /// `queue`: how many messages can wait for Codex to read them.
+    async fn chat_with_queue(limits: Limits, queue: usize) -> Chat {
         let dir = tempfile::tempdir().unwrap();
         let app = App::for_test(Store::open(&dir.path().join("c.db")).unwrap());
-        let mut codex = play(limits, 8);
+        let mut codex = play(limits, queue);
         let thread = Thread::new(codex.opens("t").await);
         let setup = setup(PermissionMode::Auto);
         let connection = codex.connection.clone();
@@ -956,6 +961,59 @@ mod tests {
         };
         assert!(said.contains("it was told no"), "{said}");
         chat.codex.is_quiet().await;
+    }
+
+    /// Between the click and the moment the answer is written Codex sends the change again. The
+    /// chat has not read that yet, but a yes would be for it.
+    #[tokio::test]
+    async fn a_yes_that_waits_to_be_sent_is_only_for_what_was_shown() {
+        let changes = |line: &str| {
+            let diff = format!("@@ -1 +1 @@\n-a\n+{line}\n");
+            json!([{ "path": "/q/x", "kind": { "type": "update" }, "diff": diff }])
+        };
+        let updated = |line| {
+            let params = json!({ "itemId": "e", "changes": changes(line) });
+            ("item/fileChange/patchUpdated", params)
+        };
+        let item = json!({ "type": "fileChange", "id": "e", "changes": changes("b") });
+        let over = ("item/completed", json!({ "item": item }));
+        for (meanwhile, heard) in [
+            (updated("b"), "accept"),
+            (updated("evil"), "decline"),
+            (over, "decline"),
+        ] {
+            let mut chat = chat_with_queue(Limits::default(), 1).await;
+            chat.runs("x").await;
+            let started = json!({ "item": item });
+            chat.codex.tells("item/started", "t", started).await;
+            let method = "item/fileChange/requestApproval";
+            let params = json!({ "threadId": "t", "itemId": "e" });
+            let ask = json!({ "id": 5, "method": method, "params": params });
+            chat.codex.says(ask).await;
+            assert!(matches!(chat.next().await, DriverEvent::ToolStart(_)));
+            let ask = chat.ask().await;
+            assert_eq!(ask.allow, Allow::Always);
+            // Codex does not read: this fills the queue, and the yes waits behind it.
+            let connection = chat.codex.connection.clone();
+            tokio::spawn(async move { connection.models().await });
+            tokio::task::yield_now().await;
+            chat.allow(ask.id);
+            tokio::task::yield_now().await;
+            let (method, params) = meanwhile;
+            chat.codex.tells(method, "t", params).await;
+            assert_eq!(chat.codex.sent().await["method"], "model/list");
+            assert_eq!(chat.codex.sent().await, decision(5, heard));
+            chat.codex.is_quiet().await;
+            let told_no = loop {
+                match timeout(Duration::from_millis(50), chat.session.next()).await {
+                    Ok(Ok(DriverEvent::Warning(said))) => break said.contains("it was told no"),
+                    Ok(Ok(_)) => {}
+                    Ok(Err(gone)) => panic!("{gone:?}"),
+                    Err(_) => break false,
+                }
+            };
+            assert_eq!(told_no, heard == "decline");
+        }
     }
 
     #[tokio::test]
