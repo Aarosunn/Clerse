@@ -512,8 +512,11 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
             .iter()
             .find(|n| n.status == NodeStatus::Streaming)
             .map(|n| format_duration(ctx.now_ms - n.created_at)),
-        // The empty project's placeholder has no daemon window to hold a mode.
-        mode: session_head.map(|h| (model.permission_mode(h), model.driver_of(h))),
+        // The empty project's placeholder has no daemon window: its mode is the UI's until then.
+        mode: Some(session_head.map_or_else(
+            || (model.first_mode(), Driver::Claude),
+            |h| (model.permission_mode(h), model.driver_of(h)),
+        )),
         folded: false,
         stack: None,
         dimmed: false,

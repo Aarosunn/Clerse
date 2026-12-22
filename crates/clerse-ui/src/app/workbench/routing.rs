@@ -531,6 +531,10 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         self.key_pan.cancel();
+        // What is held stays over what it is over (on the page the wheel moves no canvas at all).
+        if self.in_hand() {
+            return;
+        }
         // Ctrl / pinch zoom is taken before any window sees the event (`wheel_zoom`).
         let d = e.delta.pixel_delta(px(20.));
         self.pan_by(d.x.into(), d.y.into(), cx);
