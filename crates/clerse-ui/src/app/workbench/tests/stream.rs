@@ -279,3 +279,24 @@ fn a_reopened_chat_opens_at_its_tail(cx: &mut TestAppContext) {
         assert!(follow, "and follows it (selection on {sel})");
     }
 }
+
+/// The mark works in every frame of a turn that has said nothing yet, and only the mark is drawn
+/// for it: the chat is not rendered again.
+#[gpui::test]
+fn the_working_mark_moves_without_rendering_its_chat(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    start_turn(&wb, cx);
+    // What came with the turn fades in first, on the clock.
+    std::thread::sleep(clerse_theme::motion::dur(600));
+    cx.next_frame();
+    let before = cx.update(|w, _| w.draw_counters());
+    let scene = cx.scene();
+    for _ in 0..5 {
+        std::thread::sleep(clerse_theme::motion::dur(20));
+        cx.next_frame();
+    }
+    let after = cx.update(|w, _| w.draw_counters());
+    assert_eq!(after.draws - before.draws, 5);
+    assert_eq!(after.views, before.views);
+    assert_ne!(cx.scene(), scene, "the mark moved");
+}

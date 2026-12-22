@@ -173,6 +173,18 @@ impl Scene {
         self.layer_stack.push(order);
     }
 
+    /// Keeps a place in the drawing order for what will be painted within `bounds` later.
+    pub fn reserve(&mut self, bounds: Bounds<ScaledPixels>) -> DrawOrder {
+        self.reach = Some(self.reach.map_or(bounds, |reach| reach.union(&bounds)));
+        (self.layer_stack.last().copied())
+            .unwrap_or_else(|| self.primitive_bounds.insert(bounds))
+    }
+
+    /// Paints into a place that was kept, until [`Self::pop_layer`].
+    pub fn push_reserved(&mut self, order: DrawOrder) {
+        self.layer_stack.push(order);
+    }
+
     pub fn pop_layer(&mut self) {
         self.layer_stack.pop();
     }

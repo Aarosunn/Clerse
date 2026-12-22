@@ -25,6 +25,8 @@ pub const FADE: f32 = 0.34;
 /// A frame longer than this (the app was busy or hidden) counts as this long, so a stall is not
 /// followed by a jump.
 const MAX_STEP: f32 = 0.1;
+/// How far the first step after a rest goes.
+const FIRST_STEP: f32 = 1. / 60.;
 
 /// The bytes of text `blocks` show: inline runs, code block text, table cells.
 pub fn text_bytes(blocks: &[Block]) -> usize {
@@ -161,6 +163,8 @@ pub struct Reveal {
     trail: std::collections::VecDeque<(f64, f32)>,
     /// Seconds when the newest shown byte landed.
     landed: f64,
+    /// At the last step everything received showed and had faded in.
+    resting: bool,
 }
 
 impl Reveal {
@@ -173,16 +177,22 @@ impl Reveal {
             at: Some(now),
             trail: [(now - f64::from(FADE), already as f32)].into(),
             landed: f64::NEG_INFINITY,
+            resting: false,
         }
     }
 
     /// Move on to `now` seconds with `total` bytes received.
     pub fn step(&mut self, total: usize, now: f64) {
         let total = total as f32;
-        let dt = self
+        let mut dt = self
             .at
             .map_or(0., |at| (now - at) as f32)
             .clamp(0., MAX_STEP);
+        if self.resting && total > self.shown {
+            // Nothing was drawn while it rested: the text that ends the rest shows from now on.
+            dt = dt.min(FIRST_STEP);
+            self.trail.push_back((now - f64::from(dt), self.shown));
+        }
         self.at = Some(now);
         if self.shown > total {
             // The text shrank (an edit, a retry in place): show what there is, nothing fades.
@@ -200,6 +210,7 @@ impl Reveal {
         while self.trail.len() > 1 && self.trail[1].0 <= since {
             self.trail.pop_front();
         }
+        self.resting = self.settled(total as usize);
     }
 
     /// Bytes to show now.
@@ -263,8 +274,7 @@ impl<K: Copy + Eq + Hash> Reveals<K> {
     /// Step every reply to `now` (seconds). `replies`: each reply in the window as (key, bytes
     /// received, still streaming). A reply first seen streaming starts with what it already has;
     /// one first seen finished is never paced. A reveal ends once a finished reply shows
-    /// everything and has faded in. Returns what to show of each paced reply (any in it wants
-    /// another frame).
+    /// everything and has faded in. Returns what to show of each paced reply.
     pub fn step(&mut self, replies: &[(K, usize, bool)], now: f64) -> HashMap<K, Shown> {
         let mut out = HashMap::new();
         let mut keep = HashMap::new();
@@ -283,6 +293,11 @@ impl<K: Copy + Eq + Hash> Reveals<K> {
         }
         self.replies = keep;
         out
+    }
+
+    /// Some of the text received is not shown in full yet: the window wants the next frame.
+    pub fn moving(&self) -> bool {
+        self.replies.values().any(|r| !r.resting)
     }
 }
 
@@ -450,6 +465,28 @@ mod tests {
         r.step(20, t + f64::from(FADE));
         assert_eq!(r.view().newest, 1.);
     }
+
+    #[test]
+    fn a_reply_that_says_nothing_new_rests_and_goes_on_from_where_it_was() {
+        let mut rs: Reveals<u8> = Reveals::default();
+        rs.step(&[(1, 0, true)], 0.);
+        assert!(!rs.moving(), "nothing to show yet");
+        let mut t = 0.;
+        while t < 1. {
+            t += 1. / 60.;
+            rs.step(&[(1, 40, true)], t);
+            if t < f64::from(FADE) {
+                assert!(rs.moving(), "the last words still fade at {t}");
+            }
+        }
+        assert!(!rs.moving(), "all of it shows");
+        // A tool ran for ten seconds; the text after it comes in word by word, faint at first.
+        let s = rs.step(&[(1, 60, true)], t + 10.)[&1];
+        assert!((41..45).contains(&s.shown), "{s:?}");
+        assert_eq!(s.fade_from, 40, "{s:?}");
+        assert!(rs.moving());
+    }
+
     #[test]
     fn reveals_pace_only_replies_seen_streaming_and_end_once_shown_and_faded() {
         let mut rs: Reveals<u8> = Reveals::default();

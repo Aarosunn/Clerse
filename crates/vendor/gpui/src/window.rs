@@ -8,7 +8,7 @@ use crate::{
     FileDropEvent, FontId, Global, GlobalElementId, GlyphId, GpuSpecs, Hsla, InputHandler, IsZero,
     KeyBinding, KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId,
     Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent,
-    MouseMoveEvent, MouseUpEvent, PaintedLayer, Path, Pixels, PlacedLayer, PlatformAtlas, PlatformDisplay, PlatformInput,
+    LivePaint, MouseMoveEvent, MouseUpEvent, PaintedLayer, Path, Pixels, PlacedLayer, PlatformAtlas, PlatformDisplay, PlatformInput,
     PlatformInputHandler, PlatformWindow, Point, PolychromeSprite, PromptButton, PromptLevel, Quad,
     Render, RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge,
     SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow,
@@ -679,6 +679,8 @@ pub(crate) struct Frame {
     pub(crate) layers: Vec<PlacedLayer>,
     /// Those of them that were painted, in that order.
     pub(crate) painted_layers: Vec<PaintedLayer>,
+    /// In the frame of a layer: what is painted anew each time the layer is placed.
+    pub(crate) live: Vec<LivePaint>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
     #[cfg(any(feature = "inspector", debug_assertions))]
@@ -720,6 +722,7 @@ impl Frame {
             cursor_styles: Vec::new(),
             layers: Vec::new(),
             painted_layers: Vec::new(),
+            live: Vec::new(),
 
             #[cfg(any(test, feature = "test-support"))]
             debug_bounds: FxHashMap::default(),
@@ -743,6 +746,7 @@ impl Frame {
         self.cursor_styles.clear();
         self.layers.clear();
         self.painted_layers.clear();
+        self.live.clear();
         self.hitboxes.clear();
         self.window_control_hitboxes.clear();
         self.deferred_draws.clear();
@@ -797,6 +801,8 @@ pub struct Window {
     pub(crate) released_element_states: Vec<ElementStateKey>,
     /// Set while drawing when a layer stands elsewhere than in the frame before.
     pub(crate) layers_moved: bool,
+    /// What is painted now goes into a layer.
+    pub(crate) in_layer: bool,
     /// When a layer last moved; `None` once the one under the pointer was rendered in place.
     pub(crate) layers_moved_at: Option<Instant>,
     next_hitbox_id: HitboxId,
@@ -1184,6 +1190,7 @@ impl Window {
             element_states: FxHashMap::default(),
             released_element_states: Vec::new(),
             layers_moved: false,
+            in_layer: false,
             layers_moved_at: None,
             next_frame_callbacks,
             next_hitbox_id: HitboxId(0),

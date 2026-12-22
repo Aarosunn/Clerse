@@ -29,6 +29,8 @@ by `dev/scripts/tools/perf-gate.sh`):
   `finish` sorts the primitives of the frame itself and merges the layers' sorted ones into them
   run by run, moved, cut and faded. Renderers read `scene.drawn` where they read `scene` before
   (macOS and Windows adapted, not compiled here). `paint_operations` and `replay` are gone.
+- `src/elements/live.rs` (new): `live(paint)`, an element that paints in every frame, also in those
+  that keep the layer it is in, at its place in the drawing order (`Scene::reserve`).
 - `src/bounds_tree.rs`: `insert_span` gives a layer as many draw orders as it has.
 - `src/window.rs`: element states live in the window, not in the frame, and go when a frame that
   could have used them did not; hit tests, mouse listeners and cursor styles go through

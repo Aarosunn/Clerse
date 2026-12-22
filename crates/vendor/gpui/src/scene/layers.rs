@@ -108,21 +108,20 @@ impl MergeBuffers {
 
 impl Scene {
     /// Draws a finished scene above everything inserted so far that it overlaps: moved by
-    /// `offset`, cut to `clip` (in the coordinates of this scene) and faded by `opacity`.
+    /// `offset`, cut to `clip` (in the coordinates of this scene) and faded by `opacity`. Returns
+    /// how much later than in `scene` itself everything in it is drawn; `None` if none of it shows.
     pub fn insert_layer(
         &mut self,
         scene: Rc<Scene>,
         offset: Point<ScaledPixels>,
         clip: Bounds<ScaledPixels>,
         opacity: f32,
-    ) {
-        let Some(reach) = scene.reach else {
-            return;
-        };
+    ) -> Option<DrawOrder> {
+        let reach = scene.reach?;
         let reach = reach + offset;
         let visible = reach.intersect(&clip);
         if visible.is_empty() || opacity <= 0. {
-            return;
+            return None;
         }
         let order = self
             .primitive_bounds
@@ -135,6 +134,7 @@ impl Scene {
             opacity,
             order,
         });
+        Some(order - 1)
     }
 
     /// Moves the painted primitives and those of the layers into `drawn`, in drawing order.

@@ -32,12 +32,16 @@
 //! once nothing has moved for [`REST`]; then hover is worked out again, as in a browser after
 //! scrolling.
 //!
+//! **Animations.** What only paints and never changes the layout ([`crate::live`]) is not part of
+//! the finished scene: the layer keeps its painter and its place in the drawing order, and calls it
+//! in each frame. The working mark of a chat then costs two paths, not a render of the chat.
+//!
 //! **Not kept.** A view with an open popup (`deferred`) is rendered in every frame: the popup is
 //! placed against the window's edges. One with a tooltip is rendered again when it moves.
 
 use crate::{
-    AnyElement, App, Bounds, ContentMask, CursorStyle, DispatchPhase, DispatchTree, EntityId,
-    Frame, GlobalElementId, HitTest, HitboxBehavior, LineLayouts, MouseMoveEvent, Pixels,
+    AnyElement, App, Bounds, ContentMask, CursorStyle, DispatchPhase, DispatchTree, DrawOrder,
+    EntityId, Frame, GlobalElementId, HitTest, HitboxBehavior, LineLayouts, MouseMoveEvent, Pixels,
     PlatformInput, Point, Scene, Size, TextStyle, Window, point, px, size,
 };
 use collections::FxHashSet;
@@ -82,6 +86,16 @@ pub(crate) struct PlacedLayer {
     clip: Bounds<Pixels>,
     /// It lies above this many hitboxes of the frame.
     hitboxes: usize,
+}
+
+/// Something in a layer that is painted anew in every frame ([`crate::live`]).
+#[derive(Clone)]
+pub(crate) struct LivePaint {
+    paint: Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>,
+    bounds: Bounds<Pixels>,
+    clip: ContentMask<Pixels>,
+    opacity: f32,
+    order: DrawOrder,
 }
 
 /// Where a painted layer comes among the listeners and cursor styles of its frame.
@@ -251,12 +265,11 @@ impl Window {
                 listeners: frame.mouse_listeners.len(),
                 cursor_styles: frame.cursor_styles.len(),
             });
+            let mut lifted = None;
             if let Some(scene) = layer.scene.get() {
                 // Both ends are whole device pixels; rounding only drops the error of the way there.
                 let offset = cached.offset.scale(scale_factor).map(|v| v.round());
-                frame
-                    .scene
-                    .insert_layer(scene.clone(), offset, clip, opacity);
+                lifted = (frame.scene).insert_layer(scene.clone(), offset, clip, opacity);
             }
             let mut painted = layer.frame.borrow_mut();
             frame.tab_stops.replay(&painted.tab_stops.insertion_history);
@@ -268,9 +281,69 @@ impl Window {
                 handler.layer = Some(layer.clone());
                 frame.input_handlers.push(handler);
             }
+            let live = painted.live.clone();
             drop(painted);
+            if let Some(lifted) = lifted {
+                // A painter that asks for the next frame asks for one of the view around this one.
+                let own = window.rendered_entity_stack.pop();
+                for painter in live {
+                    window.place_live(painter, cached.offset, lifted, opacity, cx);
+                }
+                window.rendered_entity_stack.extend(own);
+            }
             ((), cached)
         })
+    }
+
+    /// Paints with `paint` within `bounds` in this frame and in all that keep the layer it is in.
+    pub(crate) fn paint_live(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        paint: Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>,
+        cx: &mut App,
+    ) {
+        let clip = self.content_mask();
+        let visible = bounds.intersect(&clip.bounds);
+        if visible.is_empty() {
+            return;
+        }
+        let visible = visible.scale(self.scale_factor());
+        let painter = LivePaint {
+            paint,
+            bounds,
+            clip,
+            opacity: self.element_opacity(),
+            order: self.next_frame.scene.reserve(visible),
+        };
+        self.place_live(painter, Point::default(), 0, 1., cx);
+    }
+
+    /// Paints with `painter`, or hands it on to the layer around: moved by `offset`, drawn
+    /// `lifted` orders later and faded by `opacity`.
+    fn place_live(
+        &mut self,
+        mut painter: LivePaint,
+        offset: Point<Pixels>,
+        lifted: DrawOrder,
+        opacity: f32,
+        cx: &mut App,
+    ) {
+        painter.bounds.origin += offset;
+        painter.clip.bounds.origin += offset;
+        painter.clip = painter.clip.intersect(&self.content_mask());
+        painter.order += lifted;
+        painter.opacity *= opacity;
+        if self.in_layer {
+            self.next_frame.live.push(painter);
+            return;
+        }
+        self.next_frame.scene.push_reserved(painter.order);
+        self.content_mask_stack.push(painter.clip);
+        let around = mem::replace(&mut self.element_opacity, painter.opacity);
+        (painter.paint)(painter.bounds, self, cx);
+        self.element_opacity = around;
+        self.content_mask_stack.pop();
+        self.next_frame.scene.pop_layer();
     }
 
     /// How far `view` stands from where it was last rendered, if it is a cached view or inside one.
@@ -292,7 +365,9 @@ impl Window {
         let opacity = mem::replace(&mut self.element_opacity, 1.);
         // A cached view inside this one is rendered with it.
         let refreshing = mem::replace(&mut self.refreshing, true);
+        let in_layer = mem::replace(&mut self.in_layer, true);
         let result = f(self);
+        self.in_layer = in_layer;
         self.refreshing = refreshing;
         self.element_opacity = opacity;
         self.content_mask_stack.pop();

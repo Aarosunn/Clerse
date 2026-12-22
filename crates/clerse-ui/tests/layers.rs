@@ -6,15 +6,29 @@ use gpui::{
     AnyView, App, Bounds, Context, Entity, EntityInputHandler, FocusHandle, KeyBinding, Modifiers,
     MouseButton, MouseMoveEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent, StyleRefinement,
     TestAppContext, UTF16Selection, VisualTestContext, WeakEntity, Window, actions, canvas,
-    deferred, div, point, px, size,
+    deferred, div, fill, live, point, px, size,
 };
-use std::{cell::RefCell, ops::Range, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    ops::Range,
+    rc::Rc,
+    time::Duration,
+};
 
 use crate::route_props_tests::Rng;
 
 actions!(layer_test, [Poke]);
 
-/// A window on the canvas: a head, a button that is lighter under the pointer, a text field.
+/// Something in a tile that moves without the tile being rendered.
+#[derive(Default)]
+struct Dial {
+    turn: Cell<f32>,
+    spins: Cell<bool>,
+    paints: Cell<usize>,
+}
+
+/// A window on the canvas: a head, a button that is lighter under the pointer, a text field, a
+/// dial half under a lid.
 struct Tile {
     name: &'static str,
     renders: usize,
@@ -27,6 +41,7 @@ struct Tile {
     presses: Vec<Point<Pixels>>,
     moves: Vec<Point<Pixels>>,
     wheels: usize,
+    dial: Rc<Dial>,
     /// The state of the badge element, to see when gpui lets go of it.
     badge_state: Rc<RefCell<Option<WeakEntity<usize>>>>,
 }
@@ -45,6 +60,7 @@ impl Tile {
             presses: Vec::new(),
             moves: Vec::new(),
             wheels: 0,
+            dial: Rc::default(),
             badge_state: Rc::default(),
         }
     }
@@ -60,6 +76,15 @@ impl Render for Tile {
         let name = self.name;
         let (entity, focus) = (cx.entity(), self.focus.clone());
         let badge_state = self.badge_state.clone();
+        let dial = self.dial.clone();
+        let part = |x: f32| {
+            div()
+                .absolute()
+                .left(px(x))
+                .top(px(40.))
+                .w(px(30.))
+                .h(px(20.))
+        };
         div()
             .size_full()
             .overflow_hidden()
@@ -102,6 +127,21 @@ impl Render for Tile {
                 .w(px(60.))
                 .h(px(10.)),
             )
+            .child(
+                part(80.).child(
+                    live(move |mut bounds, window, _| {
+                        dial.paints.set(dial.paints.get() + 1);
+                        bounds.size.width *= dial.turn.get();
+                        window.paint_quad(fill(bounds, gpui::black()));
+                        if dial.spins.get() {
+                            dial.turn.set((dial.turn.get() + 0.1) % 1.);
+                            window.request_animation_frame();
+                        }
+                    })
+                    .size_full(),
+                ),
+            )
+            .child(part(95.).bg(gpui::green()))
             .when(self.badge, |d| {
                 d.child(Badge {
                     state: badge_state.clone(),
@@ -307,6 +347,48 @@ fn a_view_that_moves_is_not_rendered_again(cx: &mut TestAppContext) {
     checked_scene(cx);
 }
 
+/// The frame it asks for keeps the view; what covers it still does, and it stops when told to.
+#[gpui::test]
+fn a_live_painter_runs_in_every_frame_of_a_view_that_is_kept(cx: &mut TestAppContext) {
+    let (board, tiles, cx) = open(cx);
+    let dial = tiles[0].read_with(cx, |t, _| t.dial.clone());
+    dial.spins.set(true);
+    pan(&board, point(px(3.), px(2.)), cx);
+    let before = renders(&tiles, cx);
+    let (paints, counters) = (dial.paints.get(), cx.update(|w, _| w.draw_counters()));
+    let scene = cx.scene();
+    for _ in 0..8 {
+        cx.next_frame();
+    }
+    assert_eq!(dial.paints.get(), paints + 8);
+    assert_ne!(cx.scene(), scene, "the dial turned");
+    assert_eq!(renders(&tiles, cx), before);
+    let after = cx.update(|w, _| w.draw_counters());
+    assert_eq!(after.draws - counters.draws, 8);
+
+    dial.spins.set(false);
+    cx.next_frame();
+    let paints = dial.paints.get();
+    cx.next_frame();
+    assert_eq!(dial.paints.get(), paints, "at rest nothing is drawn");
+    checked_scene(cx);
+}
+
+/// Out of sight it does not run, so it asks for no frames either.
+#[gpui::test]
+fn a_live_painter_rests_while_its_view_is_out_of_sight(cx: &mut TestAppContext) {
+    let (board, tiles, cx) = open(cx);
+    let dial = tiles[0].read_with(cx, |t, _| t.dial.clone());
+    dial.spins.set(true);
+    pan(&board, point(px(2000.), px(0.)), cx);
+    cx.next_frame();
+    let paints = dial.paints.get();
+    cx.next_frame();
+    assert_eq!(dial.paints.get(), paints);
+    pan(&board, point(px(-2000.), px(0.)), cx);
+    assert_eq!(dial.paints.get(), paints + 1);
+}
+
 #[gpui::test]
 fn only_the_notified_view_is_rendered(cx: &mut TestAppContext) {
     let (board, tiles, cx) = open(cx);
@@ -498,7 +580,7 @@ fn kept_layers_always_look_like_fresh_ones(cx: &mut TestAppContext) {
         for _ in 0..25 {
             let ix = rng.n(0, 1);
             let at = point(px(rng.f(0., 640.).round()), px(rng.f(0., 440.).round()));
-            match rng.n(0, 8) {
+            match rng.n(0, 9) {
                 0..=2 => {
                     let by = point(
                         px(rng.f(-20., 20.).round() / 2.),
@@ -525,6 +607,11 @@ fn kept_layers_always_look_like_fresh_ones(cx: &mut TestAppContext) {
                     cx.notify();
                 }),
                 7 => cx.simulate_click(at, Modifiers::default()),
+                8 => {
+                    let dial = tiles[ix].read_with(cx, |t, _| t.dial.clone());
+                    dial.turn.set(rng.f(0., 1.));
+                    board.update(cx, |_, cx| cx.notify());
+                }
                 _ => {
                     rest(cx);
                     cx.simulate_mouse_move(at, None, Modifiers::default());
