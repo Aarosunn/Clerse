@@ -46,7 +46,7 @@ impl Counts {
     }
 
     /// Each total by name.
-    pub fn named(&self) -> [(&'static str, u64); 7] {
+    pub fn named(&self) -> [(&'static str, u64); 8] {
         let d = &self.draw;
         [
             ("draws", d.draws),
@@ -54,6 +54,7 @@ impl Counts {
             ("reused_views", d.reused_views),
             ("layouts", d.layouts),
             ("shapes", d.shapes),
+            ("glyphs", d.glyphs),
             ("primitives", d.primitives),
             ("allocs", self.allocs),
         ]

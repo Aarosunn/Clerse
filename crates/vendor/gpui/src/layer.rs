@@ -127,6 +127,7 @@ struct LayerKey {
     size: Size<Pixels>,
     scale_factor: f32,
     rem_size: Pixels,
+    glyph_zoom: f32,
     text_style: TextStyle,
 }
 
@@ -157,6 +158,7 @@ impl Window {
             size: bounds.size,
             scale_factor: self.scale_factor(),
             rem_size: self.rem_size(),
+            glyph_zoom: self.glyph_zoom(),
             text_style: self.text_style(),
         };
         let origin = bounds

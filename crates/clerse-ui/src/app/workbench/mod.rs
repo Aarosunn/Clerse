@@ -231,6 +231,9 @@ pub struct Workbench {
     pub(crate) map_drag: Option<chrome::MapProjection>,
     /// The camera move the app is making by itself (`camera::Glide`), if any.
     pub(crate) glide: Option<Glide>,
+    /// Set while the wheel or a pinch zooms, and a moment after: its end draws the text again
+    /// at its exact size (`paint::picture_zoom`).
+    pub(crate) zooming: Option<gpui::Task<()>>,
     /// The selected chat's section whose tiles came or went: the camera fits it on the next
     /// frame (UX page `camFit` after a refit), when the canvas size is known.
     pub(crate) section_fit: Option<(Rect, bool)>,
@@ -539,6 +542,7 @@ impl Workbench {
             slash_rows_cache: None,
             map_drag: None,
             glide: None,
+            zooming: None,
             section_fit: None,
             motion: Default::default(),
             stream: Stream::default(),

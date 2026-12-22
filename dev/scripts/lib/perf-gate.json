@@ -3,10 +3,11 @@
     "draws": 120,
     "views": 1,
     "reused_views": 359,
-    "layouts": 13763,
+    "layouts": 13766,
     "shapes": 0,
-    "primitives": 13922,
-    "allocs": 250302
+    "glyphs": 0,
+    "primitives": 13923,
+    "allocs": 252955
   },
   "idle": {
     "draws": 0,
@@ -14,6 +15,7 @@
     "reused_views": 0,
     "layouts": 0,
     "shapes": 0,
+    "glyphs": 0,
     "primitives": 0,
     "allocs": 0
   },
@@ -21,34 +23,48 @@
     "draws": 120,
     "views": 120,
     "reused_views": 0,
-    "layouts": 40876,
+    "layouts": 41602,
     "shapes": 130,
+    "glyphs": 0,
     "primitives": 6668,
-    "allocs": 775355
+    "allocs": 776622
   },
   "stream": {
     "draws": 120,
     "views": 120,
     "reused_views": 0,
-    "layouts": 34828,
+    "layouts": 34853,
     "shapes": 27,
+    "glyphs": 8,
     "primitives": 5847,
-    "allocs": 577648
+    "allocs": 579507
   },
   "tiles-20": {
     "draws": 120,
     "views": 2,
     "reused_views": 828,
-    "layouts": 20690,
+    "layouts": 20706,
     "shapes": 41,
-    "primitives": 18681,
-    "allocs": 257588
+    "glyphs": 0,
+    "primitives": 18731,
+    "allocs": 257844
   },
   "working": {
     "draws": 120,
     "views": 0,
     "reused_views": 120,
     "layouts": 10920,
-    "shapes": 0
+    "shapes": 0,
+    "glyphs": 0
+  },
+  "zoom": {
+    "draws": 120,
+    "views": 120,
+    "reused_views": 0,
+    "layouts": 31160,
+    "shapes": 120,
+    "glyphs": 178,
+    "primitives": 4483,
+    "allocs": 542062
   }
 }

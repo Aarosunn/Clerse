@@ -1072,3 +1072,81 @@ fn a_chat_windows_pill_drags_the_list_and_its_track_pages(cx: &mut TestAppContex
     let paged = offset(&wb, cx);
     assert!(paged > dragged, "paged up: {dragged:?} -> {paged:?}");
 }
+
+/// Glyph pictures made so far.
+fn glyphs(cx: &mut VisualTestContext) -> u64 {
+    cx.update(|w, _| w.draw_counters().glyphs)
+}
+
+/// A glide of the zoom makes a chat's glyph pictures once, for the end that has none yet, and a
+/// wheel once per 10%: not anew for every percent, which took most of such a frame.
+#[gpui::test]
+fn a_zoom_makes_glyph_pictures_once(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    wb.update(cx, |t, cx| t.set_zoom(1., point(800., 500.), cx));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    let at_100 = glyphs(cx);
+    assert!(at_100 > 0, "the chat has text");
+
+    // 100% to 200%.
+    let glide = |t: &mut Workbench, ms: f64, cx: &mut gpui::Context<Workbench>| {
+        t.frozen_ms = Some(ms);
+        cx.notify();
+    };
+    wb.update(cx, |t, cx| {
+        let pan = (t.camera.pan.x, t.camera.pan.y);
+        t.glide = Some(crate::canvas::camera::Glide {
+            from: (pan, 1.),
+            to: (pan, 2.),
+            start_ms: 0.,
+            dur_ms: 200.,
+            ease: Default::default(),
+        });
+        glide(t, 10., cx);
+    });
+    cx.run_until_parked();
+    let made = glyphs(cx);
+    assert!(made > at_100, "those of its end");
+    let mut zooms = vec![];
+    for ms in [20., 40., 70., 120.] {
+        wb.update(cx, |t, cx| glide(t, ms, cx));
+        cx.run_until_parked();
+        zooms.push(wb.read_with(cx, |t, _| t.drawn_camera().zoom));
+    }
+    zooms.dedup();
+    assert!(zooms.len() > 2, "it moved: {zooms:?}");
+    let moving = glyphs(cx) - made;
+    wb.update(cx, |t, cx| glide(t, 200., cx));
+    cx.run_until_parked();
+    assert_eq!(
+        wb.read_with(cx, |t, _| (t.glide.is_some(), t.camera.zoom)),
+        (false, 2.)
+    );
+    let ended = glyphs(cx) - made - moving;
+    // Moving, a glyph has one picture; at its exact size up to four, by where in a pixel it
+    // stands, and one of them is there.
+    let each = made - at_100;
+    assert_eq!(moving, 0, "{each} first");
+    assert!(ended <= 3 * each, "{each} first, {ended} at the end");
+
+    // By hand: one more size on the way from 1.5 to 1.58, its own once it rests.
+    let to = |cx: &mut VisualTestContext, zoom: f32| {
+        wb.update(cx, |t, cx| t.set_zoom(zoom, point(800., 500.), cx));
+        cx.run_until_parked();
+    };
+    to(cx, 1.51);
+    let first = glyphs(cx);
+    for pct in 152..=158 {
+        to(cx, pct as f32 / 100.);
+    }
+    let by_hand = glyphs(cx) - first;
+    assert_eq!(by_hand, 0, "1.6 serves them all");
+    let before = glyphs(cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    assert!(glyphs(cx) > before, "sharp at rest");
+}
