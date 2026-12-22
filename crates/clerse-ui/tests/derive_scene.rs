@@ -2358,6 +2358,8 @@ fn a_chats_agents_take_no_room_until_their_window_opens() {
             description: "scan".into(),
             agent_type: None,
             model: None,
+            account_id: None,
+            effort: None,
             status: AgentStatus::Running,
             stuck: None,
             tool_call_count: 0,

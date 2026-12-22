@@ -195,6 +195,56 @@ async fn a_cleared_chats_agents_keep_their_chats() {
     assert_eq!(chat_of(&mut c, &list[1]).await, b);
 }
 
+/// An agent works on the one task its chat gave it: a client can read it and stop it, and nothing
+/// else. First of all it cannot put it in Bypass (ADR 0031).
+#[tokio::test]
+async fn an_agents_chat_takes_no_orders() {
+    let env = Env::synthetic(&[started(), finished()].concat()).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "go").await;
+    let agent = agents(&mut c, reply).await.remove(0);
+    let before = chat_of(&mut c, &agent).await;
+    let [task, run] = [before[0].id, before[1].id];
+
+    for (method, params) in [
+        ("chat.set_mode", json!({"node_id": run, "mode": "bypass"})),
+        ("turn.send", json!({"node_id": run, "prompt": "and now?"})),
+        ("turn.resend", json!({"node_id": task})),
+        ("turn.resend", json!({"node_id": task, "prompt": "again"})),
+        ("turn.restore", json!({"node_id": task})),
+        (
+            "branch.create",
+            json!({"project_id": pid, "parent_id": run}),
+        ),
+        (
+            "branch.create",
+            json!({"project_id": pid, "message_id": task}),
+        ),
+        ("aside.ask", json!({"node_id": run, "prompt": "why?"})),
+        ("chat.clear", json!({"node_id": run})),
+        (
+            "chat.update",
+            json!({"node_id": task, "by": "owner", "title": "Mine"}),
+        ),
+        ("chat.canvas", json!({"node_id": task, "off_canvas": true})),
+        ("chat.describe", json!({"node_id": run})),
+        ("node.delete", json!({"node_id": run})),
+    ] {
+        let refused = c.try_call(method, params).await;
+        let want = (
+            "bad_request",
+            "this chat belongs to an agent: it cannot be changed",
+        );
+        let (code, why) = refused.expect_err(method);
+        assert_eq!((code.as_str(), why.as_str()), want, "{method}");
+    }
+    let mode = c.call("chat.get_mode", json!({"node_id": run})).await;
+    assert_eq!(mode["mode"], "auto");
+    assert_eq!(chat_of(&mut c, &agent).await, before);
+    c.call("turn.cancel", json!({"node_id": run})).await;
+}
+
 /// A daemon whose agent has said its first words and goes on for ever.
 async fn running() -> (Env, Client, i64) {
     let dir = tempfile::tempdir().unwrap();

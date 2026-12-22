@@ -112,6 +112,8 @@ async fn the_live_settings_are_checked() {
         ("max_live_processes", json!("3")),
         ("live_idle_secs", json!(0)),
         ("live_idle_secs", json!(86_401)),
+        ("max_agents", json!(4)),
+        ("max_agents", json!(-1)),
     ] {
         let e = c
             .try_call(
@@ -123,6 +125,7 @@ async fn the_live_settings_are_checked() {
     }
     setting(&mut c, "max_live_processes", json!(0)).await;
     setting(&mut c, "live_idle_secs", Value::Null).await;
+    setting(&mut c, "max_agents", json!(0)).await;
 }
 
 #[tokio::test]
