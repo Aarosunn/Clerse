@@ -29,6 +29,18 @@ impl Model {
         self.shells.of(root)
     }
 
+    /// The shells reply `node` started, of those of its chat. The chat is looked up only when there
+    /// are any: this is asked for every reply on each refresh.
+    pub fn shells_of_reply(&self, node: NodeId) -> Vec<&Shell> {
+        let its = |s: &&Shell| s.parent_node_id == node;
+        if !self.shells.all().any(|s| its(&s)) {
+            return vec![];
+        }
+        let root = self.root_of(node);
+        let of = root.map_or(&[][..], |r| self.shells_of(r));
+        of.iter().filter(its).collect()
+    }
+
     pub fn shell(&self, id: ShellId) -> Option<&Shell> {
         self.shells.find(id)
     }

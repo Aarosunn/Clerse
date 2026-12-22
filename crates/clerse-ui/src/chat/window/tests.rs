@@ -198,6 +198,7 @@ fn a_new_permission_card_refollows() {
             closed: vec![],
             expanded: None,
             tile: false,
+            quiet: false,
             staged: false,
         };
         t.apply(v, false, None);
@@ -247,6 +248,7 @@ fn text_after_a_tool_does_not_refollow() {
             closed: vec![],
             expanded: None,
             tile: false,
+            quiet: false,
             staged: false,
         };
         t.apply(v, false, None);
@@ -361,6 +363,7 @@ fn a_clear_holds_the_old_thread_until_its_fade_has_played() {
             closed: vec![],
             expanded: None,
             tile: false,
+            quiet: false,
             staged: false,
         };
         t.apply(v, false, None)
@@ -437,6 +440,7 @@ fn input_during_a_clear_hold_is_dropped_and_the_hold_ends_without_a_draw(
             closed: vec![],
             expanded: None,
             tile: false,
+            quiet: false,
             staged: false,
         };
         t.apply(v, false, None);

@@ -330,7 +330,7 @@ async fn watch(
                 Ok(DriverEvent::OwnTurn { cost }) => add_own_turn(&app, whose.tip, cost),
                 Ok(DriverEvent::Background(line)) => {
                     let was = busy.is();
-                    running.on_line(line, whose.tip, &[], false);
+                    running.on_line(line, whose.tip, agents.tools(), false);
                     if was && !busy.is() {
                         if app.live.is_retired(id) {
                             break;
@@ -421,6 +421,7 @@ mod tests {
             purpose: Purpose::Chat { mode },
             chat_key: String::new(),
             agent_tools: false,
+            own_settings: true,
         }
     }
 

@@ -185,14 +185,26 @@ fn the_section_is_laid_out_as_on_the_page() {
 
 // ---------------------------------------------------------------- one rule at a time
 
-/// A chat alone fills its section: 14 at the sides and below, 12 above.
+/// UX page `fitSection` (`m = 28`, 22 more above): the box stands 28 round a chat alone and 50
+/// above it, and it is the chat, not that box, others keep away from (`C.rects`). Its first tile
+/// draws the section closer (14, 12 above) and leaves the chat where it is; it stays so after.
 #[test]
-fn a_chat_alone_fills_its_section() {
-    let o = open(&[], &[]);
-    let r = solve(&settled(&o));
-    assert_eq!(xywh(r.frame), [368., 112., 888., 926.]);
+fn a_chat_alone_stands_free_in_its_section_until_its_first_tile() {
+    let one = settled(&open(&[], &[]));
+    let r = solve(&one);
     assert_eq!(xywh(r.chat), [382., 124., 860., 900.]);
+    assert_eq!(xywh(r.frame), [354., 74., 916., 978.]);
+    assert_eq!(footprint(&one), r.chat);
     assert!(r.tiles.is_empty() && r.gutters.is_empty());
+
+    let two = settle(&one, &home(), &open(&[2], &[]));
+    let r = solve(&two);
+    assert_eq!(xywh(r.chat), [382., 124., 860., 900.]);
+    assert_eq!(xywh(r.frame), [368., 112., 888. + 14. + 860., 926.]);
+    assert_eq!(footprint(&two), r.frame);
+
+    let again = settle(&two, &home(), &open(&[], &[]));
+    assert_eq!(xywh(solve(&again).frame), [368., 112., 888., 926.]);
 }
 
 /// The first tile beside a lone chat widens the section by its own width; the next ones share the
@@ -521,8 +533,10 @@ fn is_a_tiling(d: &Drawn) {
         tiles.iter().map(|t| t.0).collect::<HashSet<_>>(),
         want.into_iter().collect()
     );
+    // A chat alone has more room round it than a tile.
     let f = r.frame;
-    assert_eq!((r.chat.x, r.chat.y), (f.x + 14., f.y + 12.));
+    let (left, top) = if alone(s) { (28., 50.) } else { (14., 12.) };
+    assert_eq!((r.chat.x, r.chat.y), (f.x + left, f.y + top));
     for (i, (t, q)) in tiles.iter().enumerate() {
         // A chat with nothing under it is as tall as its section, which has its own least height.
         let alone = *t == CHAT && s.col == leaf(CHAT);
@@ -654,10 +668,13 @@ fn a_chat_made_or_closed_is_shown_at_the_held_zoom_but_opening_a_canvas_is_not()
     let one = [a.clone()];
     let none = BTreeSet::new();
     // Made or reopened.
-    assert_eq!(chats_changed(&one, &both, &b, &none, None), Some(b.frame()));
+    assert_eq!(
+        chats_changed(&one, &both, &b, &none, None),
+        Some(b.fitted())
+    );
     // The selected one closed: the chat now selected is shown. Another one: nothing moves.
     let left = |root| chats_changed(&both, &one, &a, &none, root);
-    assert_eq!(left(Some(10)), Some(a.frame()));
+    assert_eq!(left(Some(10)), Some(a.fitted()));
     assert_eq!(left(None), None);
     assert_eq!(chats_changed(&both, &both, &a, &none, None), None);
     // The canvas being opened, or the empty project's first chat.
@@ -688,13 +705,38 @@ fn the_only_chat_reopened_from_the_new_chat_window_is_shown() {
             &closed,
             None
         ),
-        Some(a.frame())
+        Some(a.fitted())
     );
     // The canvas being opened with that chat closed before: its saved camera stays.
     assert_eq!(
         chats_changed(&[], std::slice::from_ref(&a), &a, &closed, None),
         None
     );
+}
+
+/// UX page `relax` with `C.rects`: 80 from the window of a chat alone to a tiled section's box, so
+/// the two boxes stand 52 apart.
+#[test]
+fn a_tiled_section_is_pushed_52_from_the_box_of_a_chat_alone() {
+    let at = |id, root, branches: &[NodeId], y| {
+        let open = open(branches, &[]);
+        Drawn {
+            id,
+            layout: settle(&home().layout(root, (368., y)), &home(), &open),
+            home: home(),
+            open,
+            views: vec![],
+        }
+    };
+    let (lone, tiled) = (at(1, ROOT, &[], 0.), at(2, 10, &[2], 500.));
+    let mover = Mover {
+        section: 1,
+        dir: None,
+    };
+    let moved = pushed(&[lone.clone(), tiled], &[], Some(mover));
+    let top = frame(&moved[0]).y;
+    assert_eq!(top - (lone.footprint().y + lone.footprint().h), 80.);
+    assert_eq!(top - (lone.frame().y + lone.frame().h), 52.);
 }
 
 #[test]
@@ -707,8 +749,10 @@ fn a_new_chat_is_placed_120_under_the_lowest_one_at_the_left_edge() {
     };
     let new = at(9, 0., 0.);
     let others = [at(1, 900., 500.), at(2, 300., 100.), new.clone()];
+    // The lowest ends 14 above its section's stored end; its own chat starts 12 under its top.
     let got = below(&new, &others).unwrap();
-    assert_eq!((got.x, got.y), (300., 1020.));
+    assert_eq!((got.x, got.y), (300., 900. - 14. + 120. - 12.));
+    assert_eq!(solve(&got).chat.y, footprint(&others[0]).y + 374. + 120.);
     assert_eq!(below(&new, std::slice::from_ref(&new)), None);
 }
 

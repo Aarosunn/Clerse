@@ -489,26 +489,3 @@ pub async fn setting(c: &mut Client, key: &str, value: Value) {
 pub fn spawns(env: &Env) -> usize {
     env.log().matches("argv ").count()
 }
-
-/// Waits until this test has no child process that runs: every CLI of its daemon is gone.
-pub async fn no_children() {
-    let ours = |stat: &str| {
-        // After the name in brackets: the state and the parent.
-        let mut fields = stat.rsplit(") ").next().unwrap_or_default().split(' ');
-        fields.next() != Some("Z") && fields.next() == Some(&std::process::id().to_string())
-    };
-    let any = || {
-        (std::fs::read_dir("/proc").unwrap().flatten())
-            .filter_map(|p| std::fs::read_to_string(p.path().join("stat")).ok())
-            .any(|stat| ours(&stat))
-    };
-    let gone = async {
-        while any() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    };
-    let limit = Duration::from_secs(30);
-    tokio::time::timeout(limit, gone)
-        .await
-        .expect("every CLI ends");
-}

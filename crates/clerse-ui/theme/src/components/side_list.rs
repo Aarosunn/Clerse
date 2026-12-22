@@ -103,7 +103,7 @@ pub struct SideRow {
     pub nums: SharedString,
     /// It has a button that stops it.
     pub stop: bool,
-    /// Its tab is the shown one of the open window.
+    /// It has a tab in the open window.
     pub on: bool,
 }
 

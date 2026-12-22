@@ -28,14 +28,14 @@ impl Workbench {
         (self.last_canvas).map_or(self.camera, |c| self.camera.snapped(c))
     }
 
-    /// The section the selected window is in (world px): what the
-    /// camera fits on opening and keeps fitted across a resize (`camera::opened_camera`,
+    /// The section the selected window is in (`section::fitted`, world px): what the camera fits on opening and keeps fitted across a resize (`camera::opened_camera`,
     /// `camera::resized`). None for a window standing free.
     pub(crate) fn selected_section(&self) -> Option<Rect> {
         let sel = self.scene.selected?;
         let id = (self.scene.windows.iter()).find(|w| w.id == sel)?.section?;
         let s = (self.scene.sections.iter()).find(|s| s.id == id)?;
-        Some(s.rect)
+        let alone = s.tiled.as_ref().and_then(|t| t.alone);
+        Some(alone.map_or(s.rect, crate::canvas::section::fitted_alone))
     }
 
     /// Where the camera is going (a running glide's end), else where it is.

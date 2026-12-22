@@ -1011,7 +1011,7 @@ async fn the_concurrent_turn_cap_is_a_setting_defaulting_to_two() {
 
 /// A chat whose first turn is done, and an empty branch made at its reply. Every turn waits for
 /// an answer to its permission request (`deny`): it runs until it gets one. (project, reply, branch)
-async fn chat_and_branch(env: &Env, c: &mut Client) -> (i64, i64, i64) {
+pub async fn chat_and_branch(env: &Env, c: &mut Client) -> (i64, i64, i64) {
     let (pid, root) = c.setup(&env.proj()).await;
     let started = c.start(root, "one").await.unwrap();
     let a1 = started["assistant_node"]["id"].as_i64().unwrap();
@@ -1029,7 +1029,7 @@ async fn deny_next(c: &mut Client, aid: i64) {
 }
 
 /// The permission requests of the running replies `aids`, in whichever order they come.
-async fn asks<const N: usize>(c: &mut Client, aids: [i64; N]) -> [String; N] {
+pub async fn asks<const N: usize>(c: &mut Client, aids: [i64; N]) -> [String; N] {
     let mut ids = [const { String::new() }; N];
     while ids.iter().any(String::is_empty) {
         let r = c.control_request().await;
@@ -1061,14 +1061,15 @@ async fn a_chat_and_its_branch_stream_at_once() {
     for running in [main, branch] {
         assert_eq!(c.start(running, "more").await.unwrap_err().0, "busy");
     }
+    let [of_main, of_branch] = asks(&mut c, [main, branch]).await;
     // The branch left the session at the reply it was made at, not in the middle of the turn that
-    // the chat runs in it (ADR 0008).
+    // the chat runs in it (ADR 0008). Read once both have asked: before that the
+    // second process may not have written down how it was started.
     assert!(
         env.argv(1).contains("--resume-session-at"),
         "{}",
         env.argv(1)
     );
-    let [of_main, of_branch] = asks(&mut c, [main, branch]).await;
     deny(&mut c, &of_main, main).await;
     deny(&mut c, &of_branch, branch).await;
 }

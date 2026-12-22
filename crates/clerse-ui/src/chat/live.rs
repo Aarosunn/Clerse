@@ -226,7 +226,12 @@ impl Live {
                         Event::ContextUsage { node_id, .. } => Some(*node_id),
                         _ => None,
                     };
-                    self.model.apply(ev);
+                    if let Event::FolderAnswered(a) = ev {
+                        let waited = self.model.folder_answered(a);
+                        self.send_all(waited);
+                    } else {
+                        self.model.apply(ev);
+                    }
                     if let Some(node_id) = fetch {
                         self.send_all(vec![Call::ContextUsage { node_id }]);
                     }
