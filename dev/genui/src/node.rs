@@ -114,6 +114,17 @@ pub enum Kind {
     },
     /// Room held for something not written yet.
     Skeleton,
+    /// The same as a faint breathing outline; what comes in its place grows out of it.
+    Outline,
+}
+
+/// When a part of a figure that is drawn by hand comes in, in fractions of the figure's time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cue {
+    pub at: f32,
+    pub dur: f32,
+    /// Goes away then, instead of coming in.
+    pub out: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -129,6 +140,10 @@ pub struct Node {
     pub clip: bool,
     /// Goes to a new place at once: a word that wrapped must not fly across the line.
     pub snap: bool,
+    /// Its moment, when a node above it has a `play`.
+    pub cue: Option<Cue>,
+    /// This figure is drawn stroke by stroke over so many seconds, after the one before it.
+    pub play: Option<f32>,
     pub children: Vec<Node>,
 }
 
@@ -144,6 +159,8 @@ impl Node {
             enter: Enter::Fade,
             clip: false,
             snap: false,
+            cue: None,
+            play: None,
             children: Vec::new(),
         }
     }
@@ -204,6 +221,14 @@ impl Node {
         }
         self
     }
+    pub fn cue(mut self, at: f32, dur: f32) -> Self {
+        self.cue = Some(Cue {
+            at,
+            dur,
+            out: false,
+        });
+        self
+    }
     pub fn push(&mut self, n: Node) {
         self.children.push(n);
     }
@@ -221,7 +246,7 @@ impl Node {
             }
             Kind::Poly { pts, .. } => pts.iter_mut().for_each(|p| *p = (p.0 * s, p.1 * s)),
             Kind::Rect { radius, .. } => *radius *= s,
-            Kind::Group | Kind::Skeleton => {}
+            Kind::Group | Kind::Skeleton | Kind::Outline => {}
         }
         self.children.iter_mut().for_each(|c| c.scale(s));
     }

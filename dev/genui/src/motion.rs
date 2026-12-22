@@ -4,11 +4,15 @@
 //! All movement is the same critically damped spring. It is linear, so things laid out relative to
 //! each other (an edge and the boxes it joins) stay attached on every frame, and a new target
 //! mid-flight bends the path without a jump in position or speed.
+//!
+//! A figure with a `play` is the exception: it is laid out once, and its parts come in at their
+//! cues, in place. One figure is drawn at a time.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use crate::node::{Enter, Kind, Node, P};
+use crate::build::HOLD;
+use crate::node::{Cue, Enter, Kind, Node, P};
 
 /// Spring rate (1/s): about 90% there in 300 ms.
 pub const RATE: f32 = 13.;
@@ -18,6 +22,10 @@ const LEAVE: f32 = 0.14;
 const STAGGER: f32 = 0.014;
 const STAGGER_MAX: f32 = 0.22;
 const RISE: f32 = 6.;
+/// Seconds from the last word of a drawn figure to its first stroke.
+const LEAD: f32 = 0.06;
+/// Seconds a drawing starts before the one ahead of it ends.
+const OVERLAP: f32 = 0.35;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Spring {
@@ -61,6 +69,52 @@ struct Live {
     /// How fast `show` runs: a long curve takes a little longer to draw.
     pace: f32,
     seen: u64,
+    /// When the figure that starts here begins.
+    begin: Option<f32>,
+    /// Its moment in the drawing it is part of.
+    beat: Option<(Drawing, Cue)>,
+    /// Its place on screen when it does not follow its panel: ink stays where it is put while the
+    /// panel under it still settles.
+    fixed: Option<(Spring, Spring)>,
+}
+
+/// A figure being drawn: when it begins and how long it takes, s.
+#[derive(Clone, Copy)]
+struct Drawing {
+    begin: f32,
+    secs: f32,
+}
+
+/// Where a visited node hangs.
+#[derive(Clone, Copy, Default)]
+struct Under {
+    id: u64,
+    slot: Option<usize>,
+    /// Its place on screen now.
+    at: P,
+    /// Where that place will be.
+    to: P,
+    drawing: Option<Drawing>,
+    /// Straight under the node with the `play`.
+    first: bool,
+    /// A chart's dot that is already there: its line comes out of it. Place and speed.
+    dot: Option<(P, P)>,
+}
+
+/// 0..1 of a cue at a time. The whole drawing sets off and ends gently; within it a line that goes
+/// on into the next keeps its speed.
+fn progress((d, c): (Drawing, Cue), now: f32) -> f32 {
+    let t = ((now - d.begin) / d.secs).clamp(0., 1.);
+    let t = 0.55 * t + 0.45 * smooth(t);
+    if t >= 0.9999 {
+        1.
+    } else {
+        ((t - c.at) / c.dur.max(1e-4)).clamp(0., 1.)
+    }
+}
+
+fn smooth(t: f32) -> f32 {
+    t * t * (3. - 2. * t)
 }
 
 struct Flying {
@@ -103,6 +157,8 @@ pub struct Drawn {
     pub alpha: f32,
     /// 0..1: how much of a line is drawn.
     pub show: f32,
+    /// Part of a drawing: it comes in where it stays.
+    pub placed: bool,
     /// Speed, px a second.
     pub v: P,
     pub kind: Kind,
@@ -116,6 +172,11 @@ pub struct Motion {
     slots: Vec<Slot>,
     ghosts: Vec<(Drawn, f32)>,
     round: u64,
+    now: f32,
+    /// When the last drawing ends.
+    busy: f32,
+    /// Outlines that leave with this tree: what comes in their place starts from them.
+    holds: Vec<(Drawn, bool)>,
     /// The tree's target size.
     pub size: P,
     /// No animation at all (`CLERSE_NO_MOTION`).
@@ -129,10 +190,17 @@ impl Motion {
         // Only what is in the tree: a ghost taken for a node that left would double on every delta.
         let mut before = self.frame();
         before.truncate(self.slots.len());
+        let mut ids = HashSet::new();
+        collect(root, 0, &mut ids);
+        self.holds = before
+            .iter()
+            .filter(|d| matches!(d.kind, Kind::Outline) && !ids.contains(&d.id))
+            .map(|d| (d.clone(), false))
+            .collect();
         self.slots.clear();
         self.size = (root.w, root.h);
         let mut fresh = 0;
-        self.visit(root, 0, None, &mut fresh, &[]);
+        self.visit(root, Under::default(), &mut fresh, &[]);
         let round = self.round;
         self.live.retain(|_, l| l.seen == round);
         // Back before it had faded: it goes on from there, instead of a second copy coming in.
@@ -152,21 +220,19 @@ impl Motion {
             let gone = before
                 .into_iter()
                 .filter(|d| d.alpha > 0.02 && !live.contains_key(&d.id))
+                .filter(|d| !self.holds.iter().any(|h| h.1 && h.0.id == d.id))
                 .map(|d| (d, 1.));
             self.ghosts.extend(gone);
         }
     }
 
     /// `flying`: what this node's older siblings still have to go, and where they are going.
-    fn visit(
-        &mut self,
-        n: &Node,
-        parent_id: u64,
-        parent: Option<usize>,
-        fresh: &mut u32,
-        flying: &[Flying],
-    ) {
-        let id = id_of(parent_id, &n.key);
+    fn visit(&mut self, n: &Node, up: Under, fresh: &mut u32, flying: &[Flying]) {
+        let id = id_of(up.id, &n.key);
+        // Drawn in place: it does not come along with its neighbours.
+        let placed = up.drawing.is_some() || n.play.is_some();
+        let flying = if placed { &[] } else { flying };
+        let from = self.start(n, id, up);
         let pts: &[P] = match &n.kind {
             Kind::Line { pts, .. } | Kind::Poly { pts, .. } => pts,
             _ => &[],
@@ -177,19 +243,28 @@ impl Motion {
             0.
         };
         let still = self.still;
-        let round = self.round;
+        let (round, now, busy) = (self.round, self.now, &mut self.busy);
         let l = self.live.entry(id).or_insert_with(|| {
             let drawable = !matches!(n.kind, Kind::Group);
-            let wait = (*fresh as f32 * STAGGER).min(STAGGER_MAX);
-            if drawable {
+            let wait = if placed || from.is_some() {
+                0.
+            } else {
+                (*fresh as f32 * STAGGER).min(STAGGER_MAX)
+            };
+            if drawable && !placed {
                 *fresh += 1;
             }
             let (mut y, mut w, mut h) = (stands(n), n.w, n.h);
             match n.enter {
-                Enter::Rise => y += RISE,
+                Enter::Rise if !placed => y += RISE,
                 Enter::GrowX => w = 0.,
                 Enter::GrowUp => h = 0.,
-                Enter::Fade | Enter::Pop | Enter::Draw | Enter::Trace | Enter::Tip => {}
+                Enter::Rise
+                | Enter::Fade
+                | Enter::Pop
+                | Enter::Draw
+                | Enter::Trace
+                | Enter::Tip => {}
             }
             // It joins in flight: as far from its place, and as fast, as the sibling nearest to
             // it, so what is drawn together moves together.
@@ -220,7 +295,7 @@ impl Motion {
             } else {
                 (Spring::rest(n.x), Spring::rest(y))
             };
-            Live {
+            let mut l = Live {
                 x: sx,
                 y: if stands_still { Spring::rest(y) } else { sy },
                 w: Spring::rest(w),
@@ -228,7 +303,12 @@ impl Motion {
                 // A group is only a place: what is in it comes in on its own.
                 show: Spring::rest(if drawable { 0. } else { 1. }),
                 value: Spring::rest(0.),
-                pts: if matches!(n.enter, Enter::Draw | Enter::Trace) {
+                pts: if let Some((c, v)) = up.dot {
+                    let from = |at: f32, v: f32, to: f32| Spring { at, v, to };
+                    pts.iter()
+                        .map(|p| (from(c.0 - n.x, v.0, p.0), from(c.1 - n.y, v.1, p.1)))
+                        .collect()
+                } else if matches!(n.enter, Enter::Draw | Enter::Trace) {
                     pts.iter()
                         .map(|p| join(*p, (n.x + p.0, n.y + p.1)))
                         .collect()
@@ -240,9 +320,30 @@ impl Motion {
                 wait: if drawable { wait } else { 0. },
                 pace: if n.enter == Enter::Trace { 0.7 } else { 1. },
                 seen: 0,
+                begin: None,
+                beat: None,
+                fixed: None,
+            };
+            if let Some([x, y, w, h, show]) = from {
+                (l.x, l.y) = (Spring::rest(x), Spring::rest(y));
+                (l.w, l.h) = (Spring::rest(w), Spring::rest(h));
+                l.show = Spring::rest(show);
             }
+            l
         });
         l.seen = round;
+        let drawing = match n.play {
+            Some(secs) => {
+                let begin = *l.begin.get_or_insert_with(|| {
+                    let begin = (now + LEAD).max(*busy - OVERLAP);
+                    *busy = begin + secs;
+                    begin
+                });
+                Some(Drawing { begin, secs })
+            }
+            None => up.drawing,
+        };
+        l.beat = drawing.zip(n.cue);
         (l.x.to, l.y.to, l.w.to, l.h.to) = (n.x, stands(n), n.w, n.h);
         (l.show.to, l.value.to) = (1., value);
         retarget(&mut l.pts, pts);
@@ -268,10 +369,28 @@ impl Motion {
                 *p = (Spring::rest(p.0.to), Spring::rest(p.1.to));
             }
         }
-        let at = self.slots.len();
+        let to = (up.to.0 + l.x.to, up.to.1 + l.y.to);
+        if up.first && !matches!(n.kind, Kind::Outline) {
+            let f = l
+                .fixed
+                .get_or_insert_with(|| (Spring::rest(to.0), Spring::rest(to.1)));
+            (f.0.to, f.1.to) = to;
+            if still {
+                *f = (Spring::rest(to.0), Spring::rest(to.1));
+            }
+        }
+        let mut below = Under {
+            id,
+            slot: Some(self.slots.len()),
+            at: (up.at.0 + l.x.at, up.at.1 + l.y.at),
+            to,
+            drawing,
+            first: n.play.is_some(),
+            dot: None,
+        };
         self.slots.push(Slot {
             id,
-            parent,
+            parent: up.slot,
             kind: n.kind.clone(),
             enter: n.enter,
             clip: n.clip,
@@ -306,14 +425,51 @@ impl Motion {
                 }
             }
         }
-        for c in &n.children {
-            self.visit(c, id, Some(at), fresh, &flying);
+        for (i, c) in n.children.iter().enumerate() {
+            below.dot = n
+                .children
+                .get(i + 1)
+                .filter(|d| c.enter == Enter::Trace && d.enter == Enter::Tip)
+                .and_then(|d| Some((d, self.live.get(&id_of(id, &d.key))?)))
+                .map(|(d, l)| {
+                    let at = (l.x.at + d.w / 2., l.y.at + d.h / 2.);
+                    (at, (l.x.v, l.y.v))
+                });
+            self.visit(c, below, fresh, &flying);
         }
+    }
+
+    /// Where a new node starts when it comes in for an outline that leaves: a panel takes over the
+    /// one that held its place, the parts of a row split it between them. x, y, w, h, opacity.
+    fn start(&mut self, n: &Node, id: u64, up: Under) -> Option<[f32; 5]> {
+        if self.holds.is_empty() || self.still || self.live.contains_key(&id) {
+            return None;
+        }
+        let far = |i: &usize| (self.holds[*i].0.y - up.at.1 - n.y).abs();
+        let near = (0..self.holds.len()).min_by(|a, b| far(a).total_cmp(&far(b)));
+        let i = if matches!(n.kind, Kind::Outline) {
+            near
+        } else if n.clip {
+            let own = id_of(up.id, HOLD);
+            // Its own, or that of the row it is one of.
+            let own = self.holds.iter().position(|h| h.0.id == own);
+            own.or(near.filter(|i| far(i) < 12.))
+        } else {
+            None
+        }?;
+        let (d, taken) = &mut self.holds[i];
+        let show = if std::mem::replace(taken, true) {
+            d.alpha * 0.5
+        } else {
+            d.alpha
+        };
+        Some([d.x - up.at.0, d.y - up.at.1, d.w, d.h, show])
     }
 
     /// Advance; `true` while anything still moves.
     pub fn step(&mut self, dt: f32) -> bool {
-        let mut moving = false;
+        self.now += dt;
+        let mut moving = self.now < self.busy;
         for l in self.live.values_mut() {
             if l.wait > 0. {
                 l.wait -= dt;
@@ -331,6 +487,9 @@ impl Motion {
                 moving |= s.step(dt);
             }
             moving |= l.show.step(dt * l.pace);
+            for s in l.fixed.iter_mut().flat_map(|f| [&mut f.0, &mut f.1]) {
+                moving |= s.step(dt);
+            }
             for p in &mut l.pts {
                 moving |= p.0.step(dt) | p.1.step(dt);
             }
@@ -355,9 +514,17 @@ impl Motion {
             let l = &self.live[&s.id];
             let (px, py, pa, pclip, pv) = s.parent.map_or((0., 0., 1., None, (0., 0.)), |i| {
                 let p = &out[i];
+                // What is written in a box that grows in does not shift with its corner.
+                let in_box = p.placed && matches!(p.kind, Kind::Rect { .. });
+                let shift = if in_box {
+                    let l = &self.live[&p.id];
+                    ((l.w.at - p.w) / 2., (l.h.at - p.h) / 2.)
+                } else {
+                    (0., 0.)
+                };
                 (
-                    p.x,
-                    p.y,
+                    p.x - shift.0,
+                    p.y - shift.1,
                     p.alpha,
                     if self.slots[i].clip {
                         inside(p.clip, p)
@@ -367,8 +534,21 @@ impl Motion {
                     p.v,
                 )
             });
-            let show = l.show.at.clamp(0., 1.);
+            let beat = l.beat.map(|b| (progress(b, self.now), b.1.out));
+            let come = match beat {
+                Some((t, true)) => l.show.at.clamp(0., 1.) * (1. - t),
+                Some((t, false)) => smooth(t),
+                None => l.show.at.clamp(0., 1.),
+            };
+            let show = if self.still && beat.is_some() {
+                f32::from(!l.beat.is_some_and(|b| b.1.out))
+            } else {
+                come
+            };
             let (mut x, mut y, mut w, mut h) = (px + l.x.at, py + l.y.at, l.w.at, l.h.at);
+            if let Some(f) = &l.fixed {
+                (x, y) = (f.0.at, f.1.at);
+            }
             if s.enter == Enter::GrowUp {
                 y -= h;
             }
@@ -400,7 +580,10 @@ impl Motion {
                 _ => {}
             }
             // Most of the way early, then easing in: a wire is there before its boxes have faded in.
-            let drawn = if s.enter == Enter::Draw {
+            let stroke = matches!(kind, Kind::Line { .. });
+            let drawn = if let Some((t, _)) = beat.filter(|_| stroke && !self.still) {
+                t
+            } else if s.enter == Enter::Draw {
                 1. - (1. - show).powi(2)
             } else if s.enter == Enter::Trace {
                 show
@@ -413,8 +596,14 @@ impl Motion {
                 y,
                 w,
                 h,
-                alpha: pa * show,
+                // Ink is there at once; only how far it has got changes.
+                alpha: if beat.is_some() && stroke {
+                    pa * f32::from(drawn > 0.)
+                } else {
+                    pa * show
+                },
                 show: drawn,
+                placed: l.beat.is_some(),
                 v: (pv.0 + l.x.v, pv.1 + l.y.v),
                 kind,
                 clip: pclip,
@@ -426,6 +615,12 @@ impl Motion {
         }));
         out
     }
+}
+
+fn collect(n: &Node, parent: u64, out: &mut HashSet<u64>) {
+    let id = id_of(parent, &n.key);
+    out.insert(id);
+    n.children.iter().for_each(|c| collect(c, id, out));
 }
 
 fn inside(clip: Option<[f32; 4]>, p: &Drawn) -> Option<[f32; 4]> {

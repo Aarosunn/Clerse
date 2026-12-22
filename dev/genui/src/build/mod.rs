@@ -13,21 +13,43 @@ mod text;
 use clerse_theme::tokens::*;
 
 use crate::lang::{Block, Doc, Value};
-use crate::node::{Enter, Font, Kind, Measure, Node};
+use crate::node::{Cue, Enter, Font, Kind, Measure, Node};
+use crate::score;
 
 /// Series colours, fixed order (checked for colour blindness and contrast on the panel fill).
 pub const SERIES: [u32; 4] = [0xD06A48, 0x4F8FC4, 0x9A9A35, 0xB06FBC];
 pub const PANEL: u32 = MENU_CARD;
 const PAD: f32 = 16.;
 const GAP: f32 = 12.;
+/// Key of the outline that stands for what is to come; `motion` lets a panel grow out of it.
+pub const HOLD: &str = "hold";
+/// Its height where a diagram is on its way: about what a small one takes.
+const HOLD_H: f32 = 150.;
 
 pub const TITLE: Font = Font::semi(14.);
 pub const BODY: Font = Font::ui(14.);
 pub const SMALL: Font = Font::ui(12.5);
 
+/// How a reply comes in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Look {
+    /// Every part at once, wherever it has got to.
+    Direct,
+    /// Outlines first; the kinds of `is_drawn` wait for their whole text and are then drawn in the
+    /// order a person would.
+    #[default]
+    Drawn,
+}
+
+/// The one switch: which figures are drawn stroke by stroke.
+fn is_drawn(name: &str) -> bool {
+    matches!(name, "Tree" | "Logic" | "Circuit" | "Plot")
+}
+
 pub struct Cx<'a> {
     pub doc: &'a Doc,
     pub m: &'a dyn Measure,
+    pub look: Look,
 }
 
 /// The arguments of a call: an optional leading title, then the rest by position.
@@ -77,19 +99,24 @@ pub fn marked(s: &str) -> (&str, bool) {
 }
 
 /// The whole reply.
-pub fn reply(blocks: &[Block], ended: bool, m: &dyn Measure, w: f32) -> Node {
+pub fn reply(blocks: &[Block], ended: bool, m: &dyn Measure, w: f32, look: Look) -> Node {
     let mut root = Node::group("reply");
     let mut y = 0.;
     for (i, b) in blocks.iter().enumerate() {
         let n = match b {
             Block::Markdown(t) => Some(text::markdown(m, &format!("md{i}"), t, w)),
-            Block::Ui(doc) => ui(&Cx { doc, m }, &format!("ui{i}"), w, ended),
+            Block::Ui(doc) => ui(&Cx { doc, m, look }, &format!("ui{i}"), w, ended),
         };
         if let Some(n) = n {
             let n = n.at(0., y);
             y += n.h + 16.;
             root.push(n);
         }
+    }
+    // Until there is UI, one shape says more is coming. The first outlines grow out of it.
+    if look == Look::Drawn && !ended && !blocks.iter().any(|b| matches!(b, Block::Ui(_))) {
+        root.push(outline("wait", 132., 34.).at(0., y));
+        y += 34. + 16.;
     }
     root.size(w, (y - 16.).max(0.))
 }
@@ -112,6 +139,11 @@ fn ui(cx: &Cx, key: &str, w: f32, ended: bool) -> Option<Node> {
         .filter_map(|s| named(cx, &s.name, w, false, 0))
         .collect();
     if tops.is_empty() && !ended && !cx.doc.done {
+        if cx.look == Look::Drawn {
+            let mut g = Node::group(key).size(w, 72.);
+            g.push(hold(cx, "", w));
+            return Some(g);
+        }
         return Some(skeleton(key, w));
     }
     (!tops.is_empty()).then(|| column(key, tops, w, GAP))
@@ -128,6 +160,19 @@ fn refs<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
 
 fn skeleton(key: &str, w: f32) -> Node {
     Node::new(key, Kind::Skeleton).size(w, 72.)
+}
+
+fn outline(key: &str, w: f32, h: f32) -> Node {
+    Node::new(key, Kind::Outline).size(w, h)
+}
+
+/// The place of a statement that can't be drawn yet.
+fn hold(cx: &Cx, name: &str, w: f32) -> Node {
+    match cx.look {
+        // Always the same key, so a name being typed stays one outline.
+        Look::Drawn => outline(HOLD, w, 72.),
+        Look::Direct => skeleton(&format!("{name}~"), w),
+    }
 }
 
 pub fn column(key: &str, items: Vec<Node>, w: f32, gap: f32) -> Node {
@@ -150,10 +195,10 @@ fn named(cx: &Cx, name: &str, w: f32, inside: bool, depth: usize) -> Option<Node
         Some(s) => match value(cx, name, &s.value, w, inside, depth) {
             Some(n) => Some(n),
             None if s.done => Some(text::source(cx.m, name, &s.src, w)),
-            None => Some(skeleton(&format!("{name}~"), w)),
+            None => Some(hold(cx, name, w)),
         },
         None if cx.doc.done => None,
-        None => Some(skeleton(&format!("{name}~"), w)),
+        None => Some(hold(cx, name, w)),
     }
 }
 
@@ -174,6 +219,8 @@ fn value(cx: &Cx, key: &str, v: &Value, w: f32, inside: bool, depth: usize) -> O
         ),
         _ => return None,
     };
+    let mut room = 1500;
+    let ready = cx.doc.done || args.done && args.all.iter().all(|v| whole(cx, v, &mut room));
     // A figure's parts may have been given names of their own (`load = Down([..])`).
     let inline;
     let args = if is_box(name, &args) {
@@ -193,6 +240,14 @@ fn value(cx: &Cx, key: &str, v: &Value, w: f32, inside: bool, depth: usize) -> O
     let figure = |title: &str, body: Option<Node>| Some(panel(cx.m, key, title, body, w, inside));
     let fw = if inside { w } else { w - 2. * PAD };
     match name {
+        "Col" | "Column" | "Stack"
+            if cx.look == Look::Drawn
+                && !cx.doc.done
+                && args.list(0).is_empty()
+                && (name != "Stack" || is_layout(&args)) =>
+        {
+            None
+        }
         "Col" | "Column" | "Stack" if name != "Stack" || is_layout(&args) => {
             let items = children(cx, args.list(0), w, inside, depth);
             Some(column(key, items, w, GAP))
@@ -228,7 +283,7 @@ fn value(cx: &Cx, key: &str, v: &Value, w: f32, inside: bool, depth: usize) -> O
         }
         "Plot" => {
             let (title, a) = args.titled();
-            figure(title, chart::plot(cx.m, &a, fw))
+            figure(title, stage(cx, name, ready, chart::plot(cx.m, &a, fw), fw))
         }
         "Flow" | "Graph" | "Logic" => {
             let (title, a) = args.titled();
@@ -237,18 +292,21 @@ fn value(cx: &Cx, key: &str, v: &Value, w: f32, inside: bool, depth: usize) -> O
                 "Graph" => diagram::graph(cx.m, a.list(0)),
                 _ => diagram::logic(cx.m, a.list(0)),
             };
-            figure(title, body.map(|n| fit(n, fw)))
+            figure(title, stage(cx, name, ready, body, fw))
         }
         "Tree" | "Heap" | "Array" | "LinkedList" | "Stack" | "Queue" | "HashTable" => {
             let (title, a) = args.titled();
             figure(
                 title,
-                structures::build(cx.m, name, &a, fw).map(|n| fit(n, fw)),
+                stage(cx, name, ready, structures::build(cx.m, name, &a, fw), fw),
             )
         }
         "Circuit" => {
             let (title, a) = args.titled();
-            figure(title, circuit::build(cx.m, a.list(0)).map(|n| fit(n, fw)))
+            figure(
+                title,
+                stage(cx, name, ready, circuit::build(cx.m, a.list(0)), fw),
+            )
         }
         _ => None,
     }
@@ -413,6 +471,51 @@ fn panel(
         None => y = (y - 12.).max(pad + 20.),
     }
     n.size(w, y + pad)
+}
+
+/// A figure in its place. One that is drawn by hand stays an outline until all of its text is
+/// there, so it is laid out once; the outline then takes its size and makes way.
+fn stage(cx: &Cx, name: &str, ready: bool, body: Option<Node>, w: f32) -> Option<Node> {
+    let plain = |n| if name == "Plot" { n } else { fit(n, w) };
+    if cx.look == Look::Direct || !is_drawn(name) {
+        return body.map(plain);
+    }
+    let mut g = Node::group("stage");
+    if !ready {
+        g.push(outline(HOLD, w, HOLD_H));
+        return Some(g.size(w, HOLD_H));
+    }
+    let mut n = body?;
+    g.play = Some(score::cues(&mut n, name));
+    let n = plain(n);
+    let mut o = outline(HOLD, w, n.h);
+    o.cue = Some(Cue {
+        at: 0.,
+        dur: 0.18,
+        out: true,
+    });
+    let h = n.h;
+    g.push(o);
+    g.push(n);
+    Some(g.size(w, h))
+}
+
+/// Written to its end, and so is every statement it names. `room`: how much is looked at, so names
+/// that go in circles end.
+fn whole(cx: &Cx, v: &Value, room: &mut usize) -> bool {
+    if *room == 0 {
+        return true;
+    }
+    *room -= 1;
+    match v {
+        Value::Ref(n) => cx
+            .doc
+            .get(n)
+            .is_some_and(|s| s.done && whole(cx, &s.value, room)),
+        Value::List { items, done } => *done && items.iter().all(|v| whole(cx, v, room)),
+        Value::Call { args, done, .. } => *done && args.iter().all(|v| whole(cx, v, room)),
+        v => v.done(),
+    }
 }
 
 /// Shrink a diagram that is wider than its room, and centre it.

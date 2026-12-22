@@ -133,6 +133,17 @@ fn one(d: &Drawn, at: P, pulse: f32, window: &mut Window, cx: &mut App) {
             transparent_black(),
             BorderStyle::Solid,
         )),
+        Kind::Outline => {
+            let a = d.alpha * (0.55 + 0.45 * pulse);
+            window.paint_quad(quad(
+                bounds(x, y, d.w, d.h),
+                px(12f32.min(d.h / 2.)),
+                fade(clerse_theme::tokens::PILL, a * 0.6),
+                px(1.),
+                fade(clerse_theme::tokens::WINDOW_HAIRLINE, a),
+                BorderStyle::Solid,
+            ));
+        }
         Kind::Text { text, font, color } => {
             words(
                 text,

@@ -4,17 +4,19 @@
 //! `{"prompt", "model", "deltas": [[ms since the request, "text"], …]}`, recorded from the real CLI
 //! by `dev/genui/record.py`.
 //!
-//! Keys: left / right another sample, space again, s slow motion, t skip to the end, r raw text.
+//! Keys: left / right another sample, space again, s slow motion, t skip to the end, r raw text,
+//! o the old way of forming (every part at once, as the text arrives) and back.
 //! For checks: `--at <ms>` runs to that moment in 60 fps steps and holds it; `--stats <file>` plays
 //! the sample once, writes frame times and quits; `--size <w>x<h>`; `--no-wait` cuts the time
-//! before the first word.
+//! before the first word; `--old` starts the old way.
 
 use std::path::PathBuf;
 use std::time::Instant;
 
-use clerse_genui::build::reply;
+use clerse_genui::build::{Look, reply};
 use clerse_genui::lang::split;
 use clerse_genui::motion::{Motion, Spring};
+use clerse_genui::pace::Pace;
 use clerse_genui::paint::{Ruler, paint};
 use clerse_theme::motion::breath;
 use clerse_theme::tokens::*;
@@ -75,6 +77,9 @@ struct Player {
     slow: bool,
     raw: bool,
     skip_wait: bool,
+    look: Look,
+    /// The text as it is let out; the old way shows it as it arrives.
+    pace: Pace,
     text: String,
     used: usize,
     ended: bool,
@@ -94,6 +99,7 @@ struct Player {
 impl Player {
     fn restart(&mut self) {
         self.text.clear();
+        self.pace = Pace::default();
         self.used = 0;
         self.ended = false;
         self.motion = Motion::default();
@@ -102,12 +108,22 @@ impl Player {
         self.follow = true;
         self.last = None;
         self.t = if self.skip_wait { self.first() } else { 0. };
+        self.pace.until(self.t);
+        self.build();
     }
     fn first(&self) -> f32 {
         self.samples[self.at]
             .deltas
             .first()
             .map_or(0., |d| (d.0 - 300.).max(0.))
+    }
+    /// The same reply again, the other way.
+    fn other_look(&mut self) {
+        self.look = match self.look {
+            Look::Drawn => Look::Direct,
+            Look::Direct => Look::Drawn,
+        };
+        self.restart();
     }
     fn go(&mut self, by: isize) {
         let n = self.samples.len() as isize;
@@ -119,15 +135,28 @@ impl Player {
     fn advance(&mut self, ms: f32, view_h: f32) -> bool {
         self.t += ms;
         let s = &self.samples[self.at];
-        let from = self.used;
+        let from = self.text.len();
         while let Some((at, d)) = s.deltas.get(self.used)
             && *at <= self.t
         {
-            self.text.push_str(d);
+            if self.look == Look::Drawn {
+                self.pace.until(*at);
+                self.pace.push(d);
+            } else {
+                self.text.push_str(d);
+            }
             self.used += 1;
         }
-        let ended = self.used == s.deltas.len();
-        if self.used != from || ended != self.ended {
+        let mut ended = self.used == s.deltas.len();
+        if self.look == Look::Drawn {
+            if ended {
+                self.pace.end();
+            }
+            self.pace.until(self.t);
+            self.text.push_str(&self.pace.text()[from..]);
+            ended = self.pace.done();
+        }
+        if self.text.len() != from || ended != self.ended {
             self.ended = ended;
             self.build();
         }
@@ -149,6 +178,7 @@ impl Player {
             self.ended,
             ruler,
             self.width,
+            self.look,
         );
         self.motion.aim(&tree);
     }
@@ -305,6 +335,17 @@ impl Render for Player {
             .child(self.button("next", "Next ›", false, cx, |p| p.go(1)))
             .child(self.button("again", "Again", false, cx, Self::restart))
             .child(self.button("slow", "Slow", self.slow, cx, |p| p.slow = !p.slow))
+            .child(self.button(
+                "look",
+                if self.look == Look::Drawn {
+                    "New drawing"
+                } else {
+                    "Old drawing"
+                },
+                true,
+                cx,
+                Self::other_look,
+            ))
             .child(self.button("raw", "Text", self.raw, cx, |p| p.raw = !p.raw))
             .child(div().flex_1())
             .child(
@@ -344,6 +385,7 @@ impl Render for Player {
                     "left" => p.go(-1),
                     "right" => p.go(1),
                     "space" => p.restart(),
+                    "o" => p.other_look(),
                     "s" => p.slow = !p.slow,
                     "r" => p.raw = !p.raw,
                     "t" => p.t = p.samples[p.at].end(),
@@ -368,11 +410,13 @@ impl Render for Player {
 fn main() {
     let mut files: Vec<PathBuf> = Vec::new();
     let (mut freeze, mut stats, mut wh, mut skip_wait) = (None, None, (900., 1000.), false);
+    let mut look = Look::Drawn;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--at" => freeze = args.next().and_then(|v| v.parse().ok()),
             "--stats" => stats = args.next(),
+            "--old" => look = Look::Direct,
             "--no-wait" => skip_wait = true,
             "--size" => {
                 let v = args.next().unwrap_or_default();
@@ -434,6 +478,8 @@ fn main() {
                         slow: false,
                         raw: false,
                         skip_wait,
+                        look,
+                        pace: Pace::default(),
                         text: String::new(),
                         used: 0,
                         ended: false,
