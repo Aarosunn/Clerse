@@ -439,6 +439,7 @@ fn show(file: &files::Found, record: &mut FolderSettings) {
         return found.item(FolderItemKind::Skill, skill_name(&file.name), text);
     }
     match serde_json::from_slice(content) {
+        Ok(all) if file.kind == files::Kind::Tasks => found.task_file(&all),
         Ok(Value::Object(all)) if file.kind == files::Kind::Servers => found.server_file(&all),
         Ok(Value::Object(all)) => found.settings_file(&all),
         Ok(_) => found.problem("does not hold settings".into()),
@@ -560,6 +561,22 @@ impl Found<'_> {
         }
     }
 
+    fn task_file(&mut self, all: &Value) {
+        let mut task = |task: &Value| {
+            self.item(FolderItemKind::Other, "scheduled task", task_text(task));
+        };
+        let Value::Object(all) = all else {
+            return task(all);
+        };
+        let tasks = all.get("tasks").and_then(Value::as_array);
+        tasks.into_iter().flatten().for_each(task);
+        for (key, value) in all {
+            if key != "tasks" || tasks.is_none() {
+                self.item(FolderItemKind::Other, key, value.to_string());
+            }
+        }
+    }
+
     fn server_file(&mut self, all: &Map<String, Value>) {
         for (key, value) in all {
             match (key.as_str(), value) {
@@ -609,6 +626,17 @@ fn hook_text(hook: &Value) -> String {
             lines.push(format!("{key}: {value}"));
         }
     }
+    lines.join("\n")
+}
+
+/// The prompt of a scheduled task, then its time and what else it says, a line each.
+fn task_text(task: &Value) -> String {
+    let (Value::Object(all), Some(prompt)) = (task, task["prompt"].as_str()) else {
+        return task.to_string();
+    };
+    let others: BTreeMap<_, _> = all.iter().filter(|(key, _)| *key != "prompt").collect();
+    let others = others.iter().map(|(key, value)| format!("{key}: {value}"));
+    let lines: Vec<_> = std::iter::once(prompt.to_owned()).chain(others).collect();
     lines.join("\n")
 }
 
@@ -788,6 +816,40 @@ mod tests {
         ] {
             assert_eq!(skill_name(path), name);
         }
+    }
+
+    /// Prompts that the CLI sends by itself when their time comes.
+    #[test]
+    fn scheduled_tasks_are_shown_and_their_last_time_does_not_count() {
+        let tasks = |more: &str| {
+            format!(
+                r#"{{"tasks": [{{"id": "1", "cron": "*/5 * * * *", "prompt": "Run x.sh"{more}}}]}}"#
+            )
+        };
+        let dir = folder(&[(files::TASKS, r#"{"tasks": []}"#), ("x.sh", "")]);
+        let write = |text: &str| std::fs::write(dir.path().join(files::TASKS), text).unwrap();
+        assert_eq!(read(dir.path()).files, [""; 0], "none left");
+        write(&tasks(""));
+        let r = read(dir.path());
+        assert_eq!(
+            (&r.files[..], &r.named),
+            (&[files::TASKS.into()][..], &vec![])
+        );
+        let text = "Run x.sh\ncron: \"*/5 * * * *\"\nid: \"1\"";
+        assert_eq!(items(&r), [(Other, "scheduled task", text)]);
+        let print = |text: &str| {
+            write(text);
+            files::look(dir.path()).prints[files::TASKS].clone()
+        };
+        let first = print(&tasks(""));
+        assert_eq!(print(&tasks(r#", "lastFiredAt": 5"#)), first);
+        assert_ne!(print(&tasks(r#", "lastFiredAt": "x""#)), first, "no time");
+        assert_ne!(print(&tasks(r#", "recurring": true"#)), first);
+        write(r#"{"tasks": [7], "on": true}"#);
+        let odd = [(Other, "scheduled task", "7"), (Other, "on", "true")];
+        assert_eq!(items(&read(dir.path())), odd);
+        write("[");
+        assert_eq!(items(&read(dir.path())), [(Whole, "", "[")]);
     }
 
     /// JavaScript reads these files and serde_json does not: their hooks run.

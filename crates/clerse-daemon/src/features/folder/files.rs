@@ -20,6 +20,7 @@ use sha2::{Digest, Sha256};
 pub(super) const SETTINGS: &str = ".claude/settings.json";
 pub(super) const LOCAL: &str = ".claude/settings.local.json";
 pub(super) const SERVERS: &str = ".mcp.json";
+pub(super) const TASKS: &str = ".claude/scheduled_tasks.json";
 /// More than any real settings file; a larger one is named as a problem, not read.
 pub(super) const MAX_SHOWN: u64 = 256 * 1024;
 /// A larger file (a program that a hook names) is known by its size, place and times instead.
@@ -52,6 +53,8 @@ pub(super) enum Kind {
     Plugin,
     /// A script that the CLI loads as a workflow: shown as it stands.
     Workflow,
+    /// Prompts that the CLI sends by itself when their time comes. It writes the file too.
+    Tasks,
     /// Anything that one of the others names: only its print counts.
     Script,
 }
@@ -145,10 +148,11 @@ pub(super) fn now(known: &Known, folder: &Path) -> Look {
     look_with(folder, |path, kind| known.read(path, kind))
 }
 
-/// Of those, the files alone that the CLI reads by itself: not what they name.
+/// Of those, the files alone that the CLI reads by itself and does not write: not what they name.
 pub(super) fn settings_prints(known: &Known, folder: &Path) -> Prints {
     let mut look = now(known, folder);
-    let settings: HashSet<_> = look.settings.into_iter().map(|f| f.name).collect();
+    let settings = look.settings.into_iter().filter(|f| f.kind != Kind::Tasks);
+    let settings: HashSet<_> = settings.map(|f| f.name).collect();
     look.prints.retain(|name, _| settings.contains(name));
     look.prints
 }
@@ -238,6 +242,7 @@ fn name(folder: &Path, path: &Path) -> String {
 /// - `.claude/settings.json`: in the folder only (documented; seen with 2.1.355);
 /// - `.claude/settings.local.json`: also at the root of the repository, and of the main checkout of a
 ///   worktree (documented, since 2.1.211), unless that root is the home folder;
+/// - `.claude/scheduled_tasks.json`: not documented, so in the same places;
 /// - `.mcp.json`: in every folder above too. Seen for a repository's root; nothing says where it
 ///   stops, so all of them count.
 fn settings_files(folder: &Path) -> Vec<Place> {
@@ -245,15 +250,18 @@ fn settings_files(folder: &Path) -> Vec<Place> {
         path: base.join(file),
         kind: match file {
             SERVERS => Kind::Servers,
+            TASKS => Kind::Tasks,
             _ => Kind::Settings,
         },
         from: vec![folder.to_owned(), base.to_owned()],
     };
-    let mut files = vec![at(folder, SETTINGS), at(folder, LOCAL), at(folder, SERVERS)];
+    let mut files: Vec<_> = [SETTINGS, LOCAL, SERVERS, TASKS]
+        .map(|file| at(folder, file))
+        .into();
     let home = home();
     for root in roots(folder) {
         if root != folder && Some(&root) != home.as_ref() {
-            files.push(at(&root, LOCAL));
+            files.extend([LOCAL, TASKS].map(|file| at(&root, file)));
         }
     }
     files.extend(folder.ancestors().skip(1).map(|up| at(up, SERVERS)));
@@ -399,6 +407,18 @@ fn read(path: &Path, kind: Kind) -> Option<Got> {
         // Of the rest a change is a change of words.
         print = acts.as_ref().map_or(String::new(), |a| sha256(&a.text));
         (content, words) = acts.map_or_else(Default::default, |a| (a.text.into(), a.words));
+    } else if whole && kind == Kind::Tasks {
+        // What a prompt names does not run by itself.
+        if let Ok(mut all) = serde_json::from_slice(&content) {
+            content = match without_times(&mut all) {
+                true => vec![],
+                false => all.to_string().into(),
+            };
+            print = match content.is_empty() {
+                true => String::new(),
+                false => hex(&Sha256::digest(&content)),
+            };
+        }
     } else if whole && kind == Kind::Workflow {
         // Line by line: an apostrophe in a comment must not hide what follows.
         let text = String::from_utf8_lossy(&content);
@@ -423,6 +443,24 @@ fn read(path: &Path, kind: Kind) -> Option<Got> {
         },
         content,
     ))
+}
+
+/// Takes out of the scheduled tasks when each ran last: the CLI writes that with every run. True: there
+/// is no task.
+fn without_times(all: &mut Value) -> bool {
+    let Value::Object(all) = all else {
+        return false;
+    };
+    let tasks = all.get_mut("tasks").and_then(Value::as_array_mut);
+    for task in tasks.into_iter().flatten() {
+        if let Value::Object(task) = task
+            && task.get("lastFiredAt").is_some_and(Value::is_number)
+        {
+            task.remove("lastFiredAt");
+        }
+    }
+    let none = |(key, value): (&String, &Value)| key == "tasks" && *value == serde_json::json!([]);
+    all.iter().all(none)
 }
 
 /// The SHA-256 of `text`.
