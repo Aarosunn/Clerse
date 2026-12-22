@@ -46,7 +46,6 @@ None open.
 
 ## Known bugs
 Before or after v0.1.0? (tour: bugs)
-- Collapsed sidebar: after Waiting closes, the label of the row that opened it stays out until the mouse moves (seen headless). `crates/clerse-ui/src/hub/view/mod.rs:520`
 - A turn that cannot start shows "error error: …" above the text box (seen headless).
 - An unmarked draft counts as the chat's continuation in the daemon, not in the UI. `crates/clerse-ui/src/derive/windows.rs:104`
 - The approval timer stops while the computer sleeps, the shown deadline does not. `crates/clerse-daemon/src/control/permissions.rs:255`

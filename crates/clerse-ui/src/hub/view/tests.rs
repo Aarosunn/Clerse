@@ -673,6 +673,34 @@ fn hovering_a_collapsed_row_opens_its_bulge_and_leaving_closes_it(cx: &mut TestA
     assert_eq!(hot(&wb, cx), None);
 }
 
+/// Waiting opened from its row's label, the pointer then moved onto the sheet: closed, no label
+/// is left out.
+#[gpui::test]
+fn the_label_that_opened_waiting_is_gone_when_it_closes(cx: &mut TestAppContext) {
+    let (wb, cx) = open_menu(cx);
+    cx.simulate_keystrokes("[");
+    settle(cx, 450);
+    let row = cx.debug_bounds("menu-icon-waiting").expect("row").center();
+    cx.simulate_mouse_move(row, None, Modifiers::default());
+    bulge_out(cx);
+    let label = gpui::point(px(fit::SIDEBAR_ICONS_W + 20.), row.y);
+    cx.simulate_mouse_move(label, None, Modifiers::default());
+    cx.run_until_parked();
+    let view = wb.read_with(cx, |t, _| t.menu_view.clone().unwrap());
+    assert_eq!(
+        view.read_with(cx, |v, _| v.side_hot()),
+        Some(SideItem::Waiting)
+    );
+    cx.simulate_click(label, Modifiers::default());
+    cx.run_until_parked();
+    assert!(menu_scene(&wb, cx).overlay.is_some(), "Waiting is open");
+    cx.simulate_mouse_move(gpui::point(px(800.), px(500.)), None, Modifiers::default());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(menu_scene(&wb, cx).overlay.is_none(), "closed");
+    assert_eq!(view.read_with(cx, |v, _| v.side_hot()), None);
+}
+
 /// Hfix (menu.css 369: an open sheet covers the icon sidebar): the hover label is deferred, so
 /// it would paint and take clicks above the `?` sheet's dim. With the sheet up it is not drawn,
 /// though the keyboard's focus keeps a row open.
