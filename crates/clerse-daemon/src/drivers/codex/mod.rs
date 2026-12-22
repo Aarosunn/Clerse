@@ -13,7 +13,10 @@
 //! - An ask is answered once or refused, never lost: also when its chat closes, its turn ends, the
 //!   queue to Codex is full, or it cannot be read.
 //! - What the user is shown is what is approved. Where we cannot show it, "Allow" is not offered
-//!   (`Ask::can_allow`) and not sent (`Session::answer`), whoever asks for it.
+//!   (`Ask::can_allow`, `asks::present`) and not sent (`Session::answer`), whoever asks for it.
+//! - Codex hears `accept` for one ask at a time, never an "always" or an answer for the session:
+//!   the user's rules are kept, and can be taken back, on our side (ADR 0029).
+//! - A yes is said once. If Codex cannot take it, it is told no. After a Stop it is told nothing.
 //! - The access of a chat is what we asked for, checked in Codex's own words before anything is
 //!   sent, or there is no chat (`Error::OtherRights`). A new thread is opened read-only and gets its
 //!   access after that (`Open::request` says why). Which access that is, only `chat::access` says.

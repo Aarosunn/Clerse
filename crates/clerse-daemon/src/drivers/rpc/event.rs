@@ -371,10 +371,9 @@ pub struct InputOption {
 /// (`docs/spec/DRIVERS.md` §4.3), so `acceptForSession` and the like are never sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answer {
-    #[allow(dead_code)] // Until Codex's cards offer it.
     Allow,
     Deny,
     /// Question id → chosen labels or typed text.
-    #[allow(dead_code)] // Until Codex's cards offer it.
+    #[allow(dead_code)] // Until Codex's questions can be answered.
     Choices(BTreeMap<String, Vec<String>>),
 }

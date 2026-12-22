@@ -124,6 +124,7 @@ fn a_new_permission_card_refollows() {
     let card = Item::Permission(crate::canvas::scene::PermissionCard {
         title: String::new(),
         command: String::new(),
+        whole: false,
         seconds_left: 0,
         options: vec![],
         preview: vec![],
@@ -554,6 +555,35 @@ impl gpui::Render for Ask {
     }
 }
 
+/// However long a command is, and without a place to break it, all of it is in the card.
+#[gpui::test]
+fn a_whole_command_takes_the_rows_it_needs(cx: &mut gpui::TestAppContext) {
+    let height = |cx: &mut gpui::TestAppContext, command: String| {
+        let card = crate::canvas::scene::PermissionCard {
+            title: "Codex wants to run".into(),
+            command,
+            whole: true,
+            seconds_left: 0,
+            options: vec![],
+            preview: vec![],
+            preview_more: 0,
+            files: vec![],
+            details: vec![],
+        };
+        let (_, cx) = cx.add_window_view(|_, _| Ask(card, 420.));
+        cx.run_until_parked();
+        let card = cx.debug_bounds("perm-card").expect("the card");
+        let whole = cx.debug_bounds("perm-whole").expect("the command");
+        assert!(whole.left() > card.left() && whole.right() < card.right());
+        assert!(whole.top() > card.top() && whole.bottom() < card.bottom());
+        whole.size.height
+    };
+    let row = height(cx, "ls".into());
+    // 420 px hold no more than 60 characters of 12.5 px, whose advance is 0.6 em.
+    assert!(height(cx, "x".repeat(600)) > row * 5.);
+    assert!(height(cx, "a\nb\nc\nd\ne\nf\ng\nh".into()) > row * 4.);
+}
+
 /// Every line of what an allow covers is drawn, the long ones on as many rows as they need.
 #[gpui::test]
 fn the_card_draws_every_detail_and_every_file(cx: &mut gpui::TestAppContext) {
@@ -568,6 +598,7 @@ fn the_card_draws_every_detail_and_every_file(cx: &mut gpui::TestAppContext) {
     let card = crate::canvas::scene::PermissionCard {
         title: "Codex wants to edit".into(),
         command: "2 files".into(),
+        whole: false,
         seconds_left: 0,
         options: vec![],
         preview: vec![],

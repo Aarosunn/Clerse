@@ -1117,7 +1117,7 @@ pub(super) mod tests {
         }
 
         /// The ids refused so far.
-        fn refusals(&mut self) -> Vec<Value> {
+        pub fn refusals(&mut self) -> Vec<Value> {
             std::iter::from_fn(|| self.refused.try_recv().ok())
                 .map(|l| serde_json::from_str::<Value>(&l).unwrap())
                 .inspect(|m| assert!(m["error"]["code"].is_number(), "{m}"))
@@ -1403,7 +1403,7 @@ pub(super) mod tests {
             }
             let ask = ask.id;
             let connection = &codex.connection;
-            let answered = chat.answer(connection, ask, &Answer::Allow).await;
+            let answered = chat.answer(connection, ask, Answer::Allow).await;
             if allowed {
                 assert_eq!(answered, Ok(()));
                 assert_eq!(codex.sent().await["result"]["decision"], "accept");
@@ -1412,7 +1412,7 @@ pub(super) mod tests {
             assert_eq!(answered, Err(Error::WrongAnswer), "{diff:?}");
             assert!(codex.lines.try_recv().is_err(), "nothing was sent");
             let connection = &codex.connection;
-            let denied = chat.answer(connection, ask, &Answer::Deny).await;
+            let denied = chat.answer(connection, ask, Answer::Deny).await;
             assert_eq!(denied, Ok(()));
             assert_eq!(codex.sent().await["result"]["decision"], "decline");
         }
