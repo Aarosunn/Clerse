@@ -99,6 +99,7 @@ fn view(id: ViewId) -> clerse_protocol::View {
             data: None,
         },
         place: None,
+        call: None,
         created_at: 0,
         updated_at: 0,
     }
@@ -584,6 +585,7 @@ fn a_prompt_never_goes_into_a_closed_chat() {
             project_id: 1,
             parent_id: None,
             message_id: None,
+            options: Default::default(),
         }]
     );
     m.select(Some(2));
@@ -593,6 +595,7 @@ fn a_prompt_never_goes_into_a_closed_chat() {
             project_id: 1,
             parent_id: None,
             message_id: None,
+            options: Default::default(),
         }],
         "b does not branch inside the closed chat"
     );
@@ -681,6 +684,7 @@ fn answers_for_another_workspace_are_not_upserted() {
         project_id: 7,
         parent_id: Some(2),
         message_id: None,
+        options: Default::default(),
     };
     m.on_response(&made, Ok(json!(n)));
     assert!(m.index_of(9).is_none());

@@ -2,8 +2,8 @@
 //! writes.
 
 use crate::harness::{
-    Env, ask_line, assistant_text_line, delta_line, init_line, last_stdin, result_line, setting,
-    text_start_line, tool_result_line, tool_use_line, wire_code,
+    Client, Env, ask_line, assistant_text_line, delta_line, init_line, last_stdin, result_line,
+    setting, text_start_line, tool_result_line, tool_use_line, wire_code,
 };
 use clerse_protocol::{EndReason, ErrorCode, Event, Node, NodeStatus, Outcome, Response, Role};
 use serde_json::{Value, json};
@@ -1008,6 +1008,137 @@ async fn the_concurrent_turn_cap_is_a_setting_defaulting_to_two() {
     c.start(d, "3").await.expect("the third chat fits");
     let e = c.new_chat(pid).await;
     assert_eq!(c.start(e, "4").await.unwrap_err().0, "busy");
+}
+
+/// A chat whose first turn is done, and an empty branch made at its reply. Every turn waits for
+/// an answer to its permission request (`deny`): it runs until it gets one. (project, reply, branch)
+async fn chat_and_branch(env: &Env, c: &mut Client) -> (i64, i64, i64) {
+    let (pid, root) = c.setup(&env.proj()).await;
+    let started = c.start(root, "one").await.unwrap();
+    let a1 = started["assistant_node"]["id"].as_i64().unwrap();
+    deny_next(c, a1).await;
+    let b = c
+        .call("branch.create", json!({"project_id": pid, "parent_id": a1}))
+        .await;
+    (pid, a1, b["id"].as_i64().unwrap())
+}
+
+/// Answer the request of running reply `aid` and wait for its end.
+async fn deny_next(c: &mut Client, aid: i64) {
+    let [ask] = asks(c, [aid]).await;
+    deny(c, &ask, aid).await;
+}
+
+/// The permission requests of the running replies `aids`, in whichever order they come.
+async fn asks<const N: usize>(c: &mut Client, aids: [i64; N]) -> [String; N] {
+    let mut ids = [const { String::new() }; N];
+    while ids.iter().any(String::is_empty) {
+        let r = c.control_request().await;
+        let at = aids.iter().position(|&a| a == r.node_id);
+        ids[at.expect("one of these turns asks")] = r.request_id;
+    }
+    ids
+}
+
+async fn deny(c: &mut Client, request_id: &str, aid: i64) {
+    c.call(
+        "permission.respond",
+        json!({"request_id": request_id, "decision": "deny"}),
+    )
+    .await;
+    assert!(matches!(c.finished(aid).await, Event::Result { .. }));
+}
+
+#[tokio::test]
+async fn a_chat_and_its_branch_stream_at_once() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (_, a1, b) = chat_and_branch(&env, &mut c).await;
+    let main = c.start(a1, "two").await.expect("the chat goes on");
+    let main = main["assistant_node"]["id"].as_i64().unwrap();
+    let branch = c.start(b, "instead").await.expect("beside its branch");
+    let branch = branch["assistant_node"]["id"].as_i64().unwrap();
+    // A second message in either is refused.
+    for running in [main, branch] {
+        assert_eq!(c.start(running, "more").await.unwrap_err().0, "busy");
+    }
+    // The branch left the session at the reply it was made at, not in the middle of the turn that
+    // the chat runs in it (ADR 0008).
+    assert!(
+        env.argv(1).contains("--resume-session-at"),
+        "{}",
+        env.argv(1)
+    );
+    let [of_main, of_branch] = asks(&mut c, [main, branch]).await;
+    deny(&mut c, &of_main, main).await;
+    deny(&mut c, &of_branch, branch).await;
+}
+
+#[tokio::test]
+async fn stop_names_one_window() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (_, a1, b) = chat_and_branch(&env, &mut c).await;
+    let id = |started: Value| started["assistant_node"]["id"].as_i64().unwrap();
+    let main = id(c.start(a1, "two").await.unwrap());
+    let branch = id(c.start(b, "instead").await.unwrap());
+    let [of_main, _] = asks(&mut c, [main, branch]).await;
+    c.call("turn.cancel", json!({"node_id": branch})).await;
+    let ended = c.finished(branch).await;
+    assert!(
+        matches!(
+            ended,
+            Event::Error {
+                reason: Some(EndReason::Cancelled),
+                ..
+            }
+        ),
+        "{ended:?}"
+    );
+    deny(&mut c, &of_main, main).await;
+}
+
+/// `/clear` of the chat makes a chat of its branch while that runs a turn: Stop still finds it.
+#[tokio::test]
+async fn stop_finds_the_turn_of_a_branch_that_a_clear_detached() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, a1, b) = chat_and_branch(&env, &mut c).await;
+    let reply = c.start(b, "instead").await.unwrap()["assistant_node"]["id"]
+        .as_i64()
+        .unwrap();
+    c.call("chat.clear", json!({"node_id": a1})).await;
+    let nodes = c.nodes(pid).await;
+    assert!(nodes.iter().find(|n| n.id == b).unwrap().is_chat());
+    c.call("turn.cancel", json!({"node_id": b})).await;
+    let ended = c.finished(reply).await;
+    assert!(
+        matches!(
+            ended,
+            Event::Error {
+                reason: Some(EndReason::Cancelled),
+                ..
+            }
+        ),
+        "{ended:?}"
+    );
+}
+
+/// A send that makes a new window counts too (from an older reply, the daemon forks).
+#[tokio::test]
+async fn two_new_branches_count_against_the_cap() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, a1, _) = chat_and_branch(&env, &mut c).await;
+    let main = c.start(a1, "two").await.unwrap();
+    deny_next(&mut c, main["assistant_node"]["id"].as_i64().unwrap()).await;
+    c.start(a1, "fork one").await.expect("a first fork");
+    c.start(a1, "fork two").await.expect("a second beside it");
+    let before = c.nodes(pid).await.len();
+    let third = c.start(a1, "fork three").await.unwrap_err();
+    assert_eq!(third.0, "busy");
+    assert!(third.1.contains("max_concurrent_turns"), "{third:?}");
+    assert_eq!(c.nodes(pid).await.len(), before, "refused before any node");
 }
 
 #[tokio::test]

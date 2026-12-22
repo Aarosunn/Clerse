@@ -201,6 +201,7 @@ fn the_first_click_on_an_unselected_branch_bin_deletes_it(cx: &mut TestAppContex
             project_id: 1,
             parent_id: Some(2),
             message_id: None,
+            options: Default::default(),
         };
         l.model
             .on_response(&made, Ok(json!(node(3, Some(2), Role::User))));
