@@ -70,10 +70,10 @@ impl Model {
     /// The daemon refused `chat.describe` for `root`: the stored text stays as it is.
     pub(super) fn describe_refused(&mut self, root: NodeId, e: &RpcError) {
         self.describing.remove(&root);
-        self.notice(if e.code == ErrorCode::Busy {
-            format!("description kept as it is: {}", e.message)
+        if e.code == ErrorCode::Busy {
+            self.notice(format!("description kept as it is: {}", e.message));
         } else {
-            format!("chat.describe: {}", e.message)
-        });
+            self.refused(&Call::ChatDescribe { node_id: root }, e);
+        }
     }
 }

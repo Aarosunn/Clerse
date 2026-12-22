@@ -712,12 +712,12 @@ impl Model {
                 let hub = matches!(call, Call::ProjectAdd { .. }) && self.hub_add(call).is_some();
                 // On the Hub the canvas status is not drawn: the error is its toast too, in
                 // place of what the Hub said for the call (a delete's "Deleted ...").
-                self.notice(match call {
-                    Call::ChatSetMode { node_id, .. } if self.turn_waits(*node_id) => {
-                        format!("not sent: the mode could not be set ({})", e.message)
-                    }
-                    _ => format!("{}: {}", method_name(call), e.message),
-                });
+                match call {
+                    Call::ChatSetMode { node_id, .. } if self.turn_waits(*node_id) => self.notice(
+                        format!("not sent: the mode could not be set ({})", e.message),
+                    ),
+                    _ => self.refused(call, &e),
+                }
                 // A refused delete / close / move: what the Hub moved for it goes back (its
                 // undo entry left above).
                 self.hub_refused(call);
@@ -807,7 +807,7 @@ impl Model {
             // counts them.
             Call::CollectionDelete { collection_id } => {
                 let Some(moved) = parse::<Vec<ProjectId>>(value) else {
-                    self.notice("collection.delete: the answer did not read".into());
+                    self.unread(call);
                     return vec![];
                 };
                 let restore = Call::CollectionRestore {
@@ -831,7 +831,7 @@ impl Model {
                 match parse(value) {
                     Some(list) => self.collections = list,
                     // Keep the list it had: an empty one would show every workspace as "—".
-                    None => self.notice("collection.list: the answer did not read".into()),
+                    None => self.unread(call),
                 }
                 vec![]
             }
@@ -1102,7 +1102,7 @@ impl Model {
             }
             Call::ChatSetMode { node_id, .. } => {
                 let Some(m) = parse::<clerse_protocol::ChatMode>(value) else {
-                    self.notice("chat.set_mode: the answer did not read".into());
+                    self.unread(call);
                     self.mode_not_set(*node_id);
                     return vec![];
                 };
@@ -1226,7 +1226,7 @@ impl Model {
             Call::FolderGet { project_id, driver } => match parse(value) {
                 Some(record) => self.folder_read(&record),
                 None => {
-                    self.notice("folder.get: the answer did not read".into());
+                    self.unread(call);
                     self.drop_folder_ask(*project_id, *driver);
                     vec![]
                 }
@@ -1250,7 +1250,7 @@ impl Model {
             Call::FolderList {} => {
                 match parse(value) {
                     Some(list) => self.folders = list,
-                    None => self.notice("folder.list: the answer did not read".into()),
+                    None => self.unread(call),
                 }
                 vec![]
             }
@@ -1258,7 +1258,7 @@ impl Model {
                 match parse(value) {
                     Some(rules) => self.allow_rules = rules,
                     // Keep the list it had rather than show every rule gone.
-                    None => self.notice("allow_rule.list: the answer did not read".into()),
+                    None => self.unread(call),
                 }
                 vec![]
             }

@@ -692,6 +692,18 @@ impl Model {
         self.set_error(msg);
     }
 
+    /// The daemon refused `call`. The user reads why; which call it was is for the log.
+    fn refused(&mut self, call: &Call, e: &RpcError) {
+        eprintln!("clerse: {}: {}", method_name(call), e.message);
+        self.notice(sentence(&e.message));
+    }
+
+    /// The daemon's answer to `call` is not what this app knows: a list keeps what it had.
+    fn unread(&mut self, call: &Call) {
+        eprintln!("clerse: {}: the answer does not read", method_name(call));
+        self.notice("Clerse could not read the daemon's answer".into());
+    }
+
     /// Pin the current status to `node`: only the composer of that node's window shows it.
     fn scope_status(&mut self, node: NodeId) {
         self.status_node = Some((node, self.status.clone()));
@@ -996,8 +1008,17 @@ fn first_line_of(text: &str) -> &str {
     text.trim().lines().next().unwrap_or("")
 }
 
+/// `why` with a capital first letter: the daemon's reasons are written to stand after a colon.
+pub(crate) fn sentence(why: &str) -> String {
+    let mut rest = why.chars();
+    match rest.next() {
+        Some(first) => first.to_uppercase().chain(rest).collect(),
+        None => String::new(),
+    }
+}
+
 fn method_name(call: &Call) -> String {
-    // The serialized `method` tag is the name users see in docs (e.g. "turn.send").
+    // The serialized `method` tag is the name in PROTOCOL.md (e.g. "turn.send").
     serde_json::to_value(call)
         .ok()
         .and_then(|v| v.get("method").and_then(Value::as_str).map(str::to_string))
