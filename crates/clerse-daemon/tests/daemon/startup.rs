@@ -92,8 +92,36 @@ async fn a_client_reads_the_version_and_stops_the_daemon() {
     let wait = Duration::from_millis(100);
     assert!(timeout(wait, daemon.stop_asked()).await.is_err());
 
+    // Only a stop that was accepted closes the door.
+    let other = c.call("branch.create", json!({"project_id": pid})).await;
+    let send = json!({"node_id": other["id"], "prompt": "hello"});
+    let ran = c.call("turn.send", send).await["assistant_node"]["id"].as_i64();
+    let ran = ran.unwrap();
+    c.call("turn.cancel", json!({"node_id": ran})).await;
+    c.wait_event(|e| {
+        matches!(e, Event::NodeUpdated { node }
+            if node.id == ran && node.status != NodeStatus::Streaming)
+    })
+    .await;
+    let draft = c.call("branch.create", json!({"project_id": pid})).await;
+    let send = json!({"node_id": draft["id"], "prompt": "hello"});
+
     let gone = c.call("daemon.stop", json!({"force": true})).await;
     assert_eq!(gone, json!(null), "answered before it goes");
+    // Not stopped yet: nothing starts that would be cut off at once.
+    let before = c.nodes(pid).await;
+    for (call, params) in [
+        ("turn.send", send),
+        (
+            "aside.ask",
+            json!({"node_id": before[1].id, "prompt": "why?"}),
+        ),
+    ] {
+        let (code, why) = c.try_call(call, params).await.unwrap_err();
+        assert_eq!(code, wire_code(ErrorCode::Busy), "{call}: {why}");
+        assert!(why.contains("restarting"), "{call}: {why}");
+    }
+    assert_eq!(c.nodes(pid).await, before);
     timeout(Duration::from_secs(5), daemon.stop_asked())
         .await
         .expect("the daemon hears it");
@@ -259,6 +287,38 @@ async fn a_full_disk_ends_the_reply_and_not_the_daemon() {
         })
         .unwrap();
     assert_eq!(status, "error");
+}
+
+/// The app shows what a daemon says about its start: the file, what is wrong with it, what to do.
+#[tokio::test]
+async fn a_start_that_fails_tells_the_app_which_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    std::fs::create_dir(d.join("data")).unwrap();
+    let db = d.join("data/canvas.db");
+    std::fs::write(&db, "").unwrap();
+    std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o400)).unwrap();
+    let note = d.join("note");
+    std::fs::write(&note, "").unwrap();
+    let ended = tokio::process::Command::new(env!("CARGO_BIN_EXE_clerse-daemon"))
+        .env("CLERSE_SOCKET", d.join("run/clerse.sock"))
+        .env("CLERSE_DATA_DIR", d.join("data"))
+        .env("CLERSE_TRANSCRIPTS_DIR", d.join("transcripts"))
+        .env("CLERSE_TASKS_DIR", d.join("tasks"))
+        .env("CLERSE_CLAUDE_BIN", "none")
+        .env("CLERSE_CODEX_BIN", "none")
+        .env("CLERSE_START_NOTE", &note)
+        .kill_on_drop(true)
+        .output();
+    let ended = timeout(Duration::from_secs(30), ended).await;
+    let ended = ended.expect("it gives up").unwrap();
+    assert_eq!(ended.status.code(), Some(1));
+    let said = std::fs::read_to_string(&note).unwrap();
+    assert!(said.contains(db.to_str().unwrap()), "{said}");
+    assert!(said.contains("Permission denied"), "{said}");
+    assert!(said.contains("try again"), "{said}");
+    let log = String::from_utf8(ended.stderr).unwrap();
+    assert!(log.contains(&said), "{log}");
 }
 
 /// With its own socket a second daemon would pass the first lock: the database has one too.

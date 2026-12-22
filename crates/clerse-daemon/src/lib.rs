@@ -5,7 +5,7 @@
 //! persistent processes) · `communication` (socket server, request dispatch) · `drivers` (`claude`, `codex`: command,
 //! process, lines in and out) · `features` (btw side questions, chat, plan, context snapshots,
 //! background shells, Views) · `errors` (a request's refusals) ·
-//! `lock` (one daemon per socket and per database).
+//! `lock` (one daemon per socket and per database) · `log` (its messages).
 
 /// The standard `eprintln!`, but for one thing: it panics when it cannot write, and this one goes on.
 /// The daemon's messages go to a file on the disk its data is on (`daemon.log`), so on a full disk
@@ -15,13 +15,9 @@
 /// that import it included.
 #[macro_export]
 macro_rules! eprintln {
-    ($($line:tt)*) => {{
-        let line = ::std::format_args!($($line)*);
-        let _ = ::std::io::Write::write_fmt(
-            &mut ::std::io::stderr(),
-            ::std::format_args!("{line}\n"),
-        );
-    }};
+    ($($line:tt)*) => {
+        $crate::log::line(::std::format_args!($($line)*))
+    };
 }
 
 mod communication;
@@ -32,11 +28,13 @@ mod errors;
 mod execution;
 mod features;
 mod lock;
+#[doc(hidden)]
+pub mod log;
 
 use clerse_protocol::{AgentStatus, ErrorCode, Event, NodeId, ProjectId, RpcError, Work};
 use std::io;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{Notify, broadcast};
 use tokio::task::JoinSet;
@@ -108,6 +106,8 @@ pub(crate) struct App {
     pub(crate) describing: Mutex<std::collections::HashSet<NodeId>>,
     /// `daemon.stop`: wakes [`run`].
     pub(crate) stop: Notify,
+    /// A stop was accepted: nothing new starts.
+    stopping: AtomicBool,
     /// Idle persistent `claude` processes (P1, ADR 0009); running turns hold theirs themselves.
     pub(crate) live: execution::pool::Pool,
     /// The commands running in the background, in idle processes and in those with a turn.
@@ -298,6 +298,7 @@ impl App {
     ) -> Result<TurnSlot, RpcError> {
         let busy = |m: String| RpcError::new(ErrorCode::Busy, m);
         let mut turns = self.turns();
+        self.not_stopping()?;
         if head.is_some() && turns.iter().any(|t| t.window_head == head) {
             return Err(busy(
                 "this chat or branch already has a turn running".into(),
@@ -319,6 +320,33 @@ impl App {
         })
     }
 
+    /// `busy` once a stop was accepted ([`App::accept_stop`]). Asked with the lock held that counts
+    /// what is to start.
+    pub(crate) fn not_stopping(&self) -> Result<(), RpcError> {
+        if self.stopping.load(Ordering::SeqCst) {
+            return Err(RpcError::new(
+                ErrorCode::Busy,
+                "Clerse is restarting: try again in a moment",
+            ));
+        }
+        Ok(())
+    }
+
+    /// `daemon.stop`: from here on nothing new starts. Refused while something runs, unless `force`.
+    pub(crate) fn accept_stop(&self, force: bool) -> Result<(), RpcError> {
+        let turns = self.turns(); // one stop at a time
+        // First closed, then counted: what starts at this moment is refused or counted.
+        let was = self.stopping.swap(true, Ordering::SeqCst);
+        if !force && !was && self.work_beside(turns.len()).any() {
+            self.stopping.store(false, Ordering::SeqCst);
+            return Err(RpcError::new(
+                ErrorCode::Busy,
+                "something still runs (daemon.version says what)",
+            ));
+        }
+        Ok(())
+    }
+
     fn turns(&self) -> std::sync::MutexGuard<'_, Vec<ActiveTurn>> {
         self.turns.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -331,11 +359,17 @@ impl App {
     /// All that runs now. The one place that says what counts as busy: an update stops the daemon
     /// only when this is nothing.
     pub(crate) fn work(&self) -> Work {
+        let turns = self.turns().len();
+        self.work_beside(turns)
+    }
+
+    /// [`App::work`] for who holds the lock of the turns.
+    fn work_beside(&self, turns: usize) -> Work {
         fn count<T>(m: &Mutex<T>, len: impl Fn(&T) -> usize) -> u32 {
             len(&m.lock().unwrap_or_else(|e| e.into_inner())) as u32
         }
         Work {
-            turns: count(&self.turns, |t| t.len()),
+            turns: turns as u32,
             asides: count(&self.asides, |a| a.len()),
             descriptions: count(&self.describing, |d| d.len()),
             shells: self.shells.count(),
@@ -421,6 +455,7 @@ impl App {
             asides: Mutex::new(Default::default()),
             describing: Mutex::new(Default::default()),
             stop: Notify::new(),
+            stopping: AtomicBool::new(false),
             live: Default::default(),
             shells: Default::default(),
             agents_running: Default::default(),
@@ -499,6 +534,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         asides: Mutex::new(Default::default()),
         describing: Mutex::new(Default::default()),
         stop: Notify::new(),
+        stopping: AtomicBool::new(false),
         live: Default::default(),
         shells: Default::default(),
         agents_running: Default::default(),
@@ -525,6 +561,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
 
 fn open_store(config: &Config) -> io::Result<data::store::Store> {
     // Create the file ourselves so it is never world-readable, even briefly.
+    let path = &config.db_path;
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -532,9 +569,19 @@ fn open_store(config: &Config) -> io::Result<data::store::Store> {
             .create(true)
             .append(true)
             .mode(0o600)
-            .open(&config.db_path)?;
+            .open(path)
+            .map_err(|e| lock::named(path, e))?;
     }
-    let store = data::store::Store::open(&config.db_path).map_err(io::Error::other)?;
+    let failed = |e: rusqlite::Error| {
+        let why = e.to_string();
+        let file = path.display().to_string();
+        io::Error::other(if why.contains(&file) {
+            why
+        } else {
+            format!("Clerse can't use {file}: {why}")
+        })
+    };
+    let store = data::store::Store::open(path).map_err(failed)?;
     for suffix in ["", "-wal", "-shm"] {
         let mut p = config.db_path.clone().into_os_string();
         p.push(suffix);
@@ -543,16 +590,16 @@ fn open_store(config: &Config) -> io::Result<data::store::Store> {
             private(&p, 0o600)?;
         }
     }
-    let failed = store.fail_streaming_nodes().map_err(io::Error::other)?;
-    if failed > 0 {
-        eprintln!("clerse-daemon: marked {failed} interrupted turn(s) as error");
+    let ended = store.fail_streaming_nodes().map_err(failed)?;
+    if ended > 0 {
+        eprintln!("clerse-daemon: marked {ended} interrupted turn(s) as error");
     }
     let now = data::store::now_ms();
-    (store.end_agents(None, AgentStatus::Stopped, now)).map_err(io::Error::other)?;
-    store.settle_shells(now).map_err(io::Error::other)?;
-    let failed = store.fail_streaming_asides().map_err(io::Error::other)?;
-    if failed > 0 {
-        eprintln!("clerse-daemon: marked {failed} interrupted side question(s) as error");
+    (store.end_agents(None, AgentStatus::Stopped, now)).map_err(failed)?;
+    store.settle_shells(now).map_err(failed)?;
+    let ended = store.fail_streaming_asides().map_err(failed)?;
+    if ended > 0 {
+        eprintln!("clerse-daemon: marked {ended} interrupted side question(s) as error");
     }
     Ok(store)
 }
@@ -563,7 +610,7 @@ pub(crate) fn create_private_dir(dir: &std::path::Path, mode: u32) -> io::Result
     if dir.exists() {
         return Ok(());
     }
-    std::fs::create_dir_all(dir)?;
+    std::fs::create_dir_all(dir).map_err(|e| lock::named(dir, e))?;
     private(dir, mode)
 }
 

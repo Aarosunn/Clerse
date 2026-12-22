@@ -92,7 +92,18 @@ fn lock_path(path: &Path) -> PathBuf {
     p.into()
 }
 
-/// `e`, with the file it is about: alone it says only "Permission denied".
+/// `e` for the user: with the file it is about (alone it says only "Permission denied") and, where
+/// that is known, what to do.
 pub(crate) fn named(path: &Path, e: io::Error) -> io::Error {
-    io::Error::new(e.kind(), format!("{}: {e}", path.display()))
+    let todo = match e.kind() {
+        io::ErrorKind::PermissionDenied => {
+            ". Give your account the right to read and write it, then try again."
+        }
+        io::ErrorKind::StorageFull => ". Make room on that disk, then try again.",
+        _ => "",
+    };
+    io::Error::new(
+        e.kind(),
+        format!("Clerse can't use {}: {e}{todo}", path.display()),
+    )
 }

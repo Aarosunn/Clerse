@@ -558,6 +558,7 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
     // One describe per chat at a time, capped across chats so repeated clicks cannot flood CLI spawns.
     {
         let mut active = app.describing.lock().unwrap_or_else(|e| e.into_inner());
+        app.not_stopping()?;
         if active.contains(&chat_id) {
             return Err(RpcError::new(
                 ErrorCode::Busy,

@@ -130,14 +130,16 @@ impl Store {
         // A refused file keeps its bytes: closing it must not write a leftover `-wal` into it.
         conn.set_db_config(SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
         refuse_foreign(&conn, path)?;
-        let version = refuse_newer(&conn, migrations.len())?;
+        let version = refuse_newer(&conn, path, migrations.len())?;
         conn.set_db_config(SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
         // WAL lets a second reader (sqlite3 CLI while debugging) look while the daemon writes.
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?; // safe with WAL
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         if (1..migrations.len()).contains(&version) {
+            crate::log::tell_starter("Copying your canvases before an upgrade");
             backup::before_migration(&conn, path, version)?;
+            crate::log::tell_starter("Upgrading your canvases");
         }
         migrate(&conn, migrations)?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
@@ -1477,18 +1479,29 @@ fn schema_version(conn: &Connection) -> DbResult<i64> {
 
 /// Refuse, untouched, a database that has run migrations this build does not have: its queries
 /// could fail on the newer schema or write rows the newer version misreads. Else its version.
-fn refuse_newer(conn: &Connection, known: usize) -> DbResult<usize> {
+fn refuse_newer(conn: &Connection, path: &Path, known: usize) -> DbResult<usize> {
     let version = schema_version(conn)?;
     if let Ok(v) = usize::try_from(version)
         && v <= known
     {
         return Ok(v);
     }
+    let part = |p: &Path| p.file_name().unwrap_or_default().display().to_string();
+    let back = backup::newest(path, known).map_or_else(String::new, |copy| {
+        format!(
+            " Or go back to the copy made before the upgrade: move {db}, {db}-wal and {db}-shm out \
+             of {}, then copy {} to {db}.",
+            path.parent().unwrap_or(path).display(),
+            part(&copy),
+            db = part(path),
+        )
+    });
     Err(rusqlite::Error::SqliteFailure(
         rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_SCHEMA),
         Some(format!(
-            "this data was upgraded by a newer Clerse (schema {version}, this version knows \
-             {known}); install that version or restore your copy"
+            "{} was upgraded by a newer Clerse (schema {version}, this version knows {known}). \
+             Install that version again.{back}",
+            path.display()
         )),
     ))
 }
