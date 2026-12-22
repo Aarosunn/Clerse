@@ -243,6 +243,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - 09:38: main `eb56acca`: agents of agents and answers in the list are in (2358 tests, PERF ok; the 09:09 check brought P7b, 2355 tests). Owner approved the Codex hard rules (`58abb06c`). CPU limit is now 45 W / 64 W (was 15 / 25; resets on restart), profile balanced: 2.55 GHz average instead of 0.80, 72-75 C. Benchmark: check the limit is the same for both versions, note it. Security fixes part 1 (`192a9b20`) in the check.
 
+- 09:50: main `a9920066` (2387 tests, PERF ok; the check took 2.5 min at 45 W): security fixes 1 and 2, zoom fixes, P6 background shells. Four tests read the wall clock and failed on the faster CPU: they wait for the opening now. V0 (feel comparison) done: 25 findings in `.runs/tmp/FEEL/FINDINGS.md`. Building: D6 (L15, xhigh), V1 canvas feel (L5), V2 chat feel (L11), S1 streaming (L3), P9 late message (L1). Open row: F9, commands Codex leaves running (needs them as shells, ADR 0026/0029). claude2 back 11:10 (P11c, D4), then its reviews: P6 daemon half, the security fixes, H1, P7b's gpui change.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
