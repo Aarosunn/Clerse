@@ -1128,6 +1128,63 @@ pub struct AllowRule {
     pub created_at: i64,
 }
 
+/// Whether Claude uses the settings a folder brings along.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FolderChoice {
+    Yes,
+    No,
+}
+
+/// The user's answer for one workspace's folder (`folder.list`, `folder_answered`).
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FolderAnswered {
+    pub project_id: ProjectId,
+    pub claude: FolderChoice,
+}
+
+/// What a workspace's folder brings along for Claude (`folder.get`): its `.claude/settings.json`,
+/// `.claude/settings.local.json` and `.mcp.json`, as they are now.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct FolderSettings {
+    pub project_id: ProjectId,
+    /// `None`: not asked yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude: Option<FolderChoice>,
+    /// Those of the files that exist, relative to the folder. Empty: nothing to ask.
+    pub files: Vec<String>,
+    /// All they hold, whole. The text is the repo's, unchecked: a client shows it as plain text.
+    pub found: Vec<FolderItem>,
+    /// A line for each file or entry that could not be read.
+    pub problems: Vec<String>,
+}
+
+/// One thing in a folder's own settings.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct FolderItem {
+    pub kind: FolderItemKind,
+    /// The file it is in, as in [`FolderSettings::files`].
+    pub file: String,
+    /// Hook: its event and matcher. Server, variable, other setting: its name. Allow rule: empty.
+    pub name: String,
+    /// Hook: its command. Server: its command or address, then its other settings, a line each.
+    /// Allow rule: the rule. Other setting: its value as JSON. Variable: empty, a value is never
+    /// sent.
+    pub text: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FolderItemKind {
+    Hook,
+    Server,
+    Allow,
+    Env,
+    /// Any other setting, also one this build does not know.
+    #[serde(other)]
+    Other,
+}
+
 /// Per-turn token counts persisted on an assistant node from Claude's `result.usage`.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TurnUsage {

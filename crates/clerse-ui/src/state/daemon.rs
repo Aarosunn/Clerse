@@ -1020,6 +1020,8 @@ impl Model {
             }
             Event::CollectionsUpdated { collections } => self.collections = collections,
             Event::AllowRulesUpdated { rules } => self.allow_rules = rules,
+            // Nothing asks or shows it yet.
+            Event::FolderAnswered(_) => {}
             Event::UsageUpdated { usage } => {
                 match (self.usage.iter_mut()).find(|u| u.account_id == usage.account_id) {
                     Some(u) => *u = usage,
