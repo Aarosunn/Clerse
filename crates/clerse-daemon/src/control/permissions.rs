@@ -11,8 +11,9 @@
 use crate::App;
 use crate::data::store::now_ms;
 use clerse_protocol::{
-    AgentId, AllowRule, AllowRuleId, DecidedPermission, Decision, Driver, ErrorCode, Event, Inbox,
-    NodeId, PermissionMode, PermissionOutcome, PermissionRequest, ProjectId, RpcError, ToolKind,
+    AgentId, Allow, AllowRule, AllowRuleId, DecidedPermission, Decision, Driver, ErrorCode, Event,
+    Inbox, NodeId, PermissionMode, PermissionOutcome, PermissionRequest, ProjectId, RpcError,
+    ToolKind,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -56,8 +57,6 @@ struct Pending {
     stdin: UnboundedSender<String>,
     /// The owning turn's channel for `PermUpdate`s.
     turn: UnboundedSender<PermUpdate>,
-    /// Questions and other must-ask requests: "allow always" is never remembered for them.
-    interactive: bool,
 }
 
 impl Permissions {
@@ -133,15 +132,11 @@ pub struct Ask {
     pub input: Value,
     pub description: Option<String>,
     pub decision_reason: Option<String>,
-    /// The CLI's `requires_user_interaction` flag on the raw request.
-    pub requires_user_interaction: bool,
+    /// What the CLI takes for an answer. Less than `Always`: an answer here is the user's input,
+    /// not a policy, so no rule answers it and none is made from it.
+    pub allow: Allow,
     /// The permission mode of the turn that asks: shown, never a reason to answer for the user.
     pub mode: PermissionMode,
-}
-
-/// An answer here is the user's input, not a policy: it must be asked every time.
-fn is_interactive(ask: &Ask) -> bool {
-    ask.requires_user_interaction || ask.kind == ToolKind::Question
 }
 
 const MAX_TIMEOUT_SECS: f64 = 86_400.0;
@@ -183,12 +178,11 @@ pub fn on_request(
     turn: UnboundedSender<PermUpdate>,
     ask: Ask,
 ) {
-    let interactive = is_interactive(&ask);
     // Ours, not the CLI's: each process numbers its requests on its own, so two live turns could
     // send the same id (`Pending` keeps the CLI's). Also on the auto-allowed path.
     let ask_no = app.perms.last_ask.fetch_add(1, Ordering::Relaxed) + 1;
     let public_id = format!("{node_id}:{ask_no}");
-    let remembered = !interactive
+    let remembered = ask.allow == Allow::Always
         && app
             .store
             .is_always_allowed(project_id, ask.driver, &ask.tool_name)
@@ -237,6 +231,7 @@ pub fn on_request(
         agent_id: ask.agent_id,
         tool_name: ask.tool_name,
         kind: ask.kind,
+        allow: ask.allow,
         input: ask.input,
         tool_use_id: ask.tool_use_id,
         description: ask.description,
@@ -252,7 +247,6 @@ pub fn on_request(
             cli_id: ask.request_id.clone(),
             stdin,
             turn,
-            interactive,
         },
     );
     app.emit(project_id, Event::ControlRequest(req));
@@ -319,6 +313,15 @@ pub fn respond(
         Decision::Deny => PermissionOutcome::Denied,
         Decision::Defer => PermissionOutcome::Deferred,
     };
+    if outcome == PermissionOutcome::Allowed {
+        let inner = app.perms.lock();
+        let asked = inner.pending.get(request_id);
+        if asked.is_some_and(|p| p.req.allow == Allow::No) {
+            return Err(crate::drivers::claude::bad_request(
+                "this request can only be denied: the CLI did not say clearly what it wants",
+            ));
+        }
+    }
     match resolve(
         app,
         request_id,
@@ -379,8 +382,8 @@ fn resolve(
     let line = match decision {
         Decision::Allow | Decision::AllowAlways => {
             // Stored before the allow goes out, so the turn's next request already finds it.
-            // Interactive requests allow once without persisting a rule.
-            if decision == Decision::AllowAlways && !p.interactive {
+            // A request that takes no "always" is allowed this once.
+            if decision == Decision::AllowAlways && p.req.allow == Allow::Always {
                 remember(app, &p.req);
             }
             allow_line(&p.cli_id, updated_input.unwrap_or(p.req.input.clone()))
@@ -645,7 +648,7 @@ mod tests {
             input: json!({"command": "ls"}),
             description: None,
             decision_reason: None,
-            requires_user_interaction: false,
+            allow: Allow::Always,
             mode,
         }
     }
@@ -758,6 +761,40 @@ mod tests {
                 PermissionOutcome::Denied
             );
             assert!(app.perms.pending().is_empty());
+        }
+    }
+
+    /// The daemon holds the line itself: a client that offers more than the request takes is
+    /// refused, and the request keeps waiting.
+    #[tokio::test]
+    async fn an_answer_is_never_more_than_the_request_takes() {
+        let (_dir, app, pid, _root, asst) = test_app();
+        for (allow, always) in [
+            (Allow::No, false),
+            (Allow::Once, false),
+            (Allow::Always, true),
+        ] {
+            let (stdin_tx, mut stdin_rx) = tokio::sync::mpsc::unbounded_channel();
+            let (turn_tx, _turn_rx) = tokio::sync::mpsc::unbounded_channel();
+            let ask = Ask {
+                allow,
+                ..bash_ask("r", PermissionMode::Auto)
+            };
+            on_request(&app, pid, asst, stdin_tx, turn_tx, ask);
+            let id = app.perms.pending()[0].request_id.clone();
+            let answer = respond(&app, &id, Decision::AllowAlways, None, None);
+            if allow == Allow::No {
+                assert_eq!(answer.unwrap_err().code, ErrorCode::BadRequest);
+                assert!(stdin_rx.try_recv().is_err(), "nothing went to the CLI");
+                assert_eq!(app.perms.pending().len(), 1);
+                respond(&app, &id, Decision::Deny, None, None).unwrap();
+                assert!(stdin_rx.try_recv().unwrap().contains("deny"));
+            } else {
+                answer.unwrap();
+                assert!(stdin_rx.try_recv().unwrap().contains("allow"));
+            }
+            let rule = (app.store.is_always_allowed(pid, Driver::Claude, "Bash")).unwrap();
+            assert_eq!(rule, always, "{allow:?}");
         }
     }
 }

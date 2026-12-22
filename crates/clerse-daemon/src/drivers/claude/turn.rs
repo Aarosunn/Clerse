@@ -11,9 +11,10 @@ use crate::execution::pool::{self, Key, Live};
 use crate::features::agents::{self, TurnAgents};
 use crate::features::{accounts, clear, context, mode};
 use clerse_protocol::{
-    AccountId, AgentStatus, AttachmentInput, AttachmentKind, AttachmentRef, Driver, EndReason,
-    ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus, PermissionOutcome, ProjectId, Role,
-    RpcError, Thinking, ToolCall, ToolKind, ToolPermission, TurnOptions, TurnStarted,
+    AccountId, AgentStatus, Allow, AttachmentInput, AttachmentKind, AttachmentRef, Driver,
+    EndReason, ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus, PermissionOutcome,
+    ProjectId, Role, RpcError, Thinking, ToolCall, ToolKind, ToolPermission, TurnOptions,
+    TurnStarted,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -1326,7 +1327,11 @@ impl Turn {
                     input: a.input,
                     description: a.description,
                     decision_reason: a.decision_reason,
-                    requires_user_interaction: a.requires_user_interaction,
+                    allow: if a.requires_user_interaction || a.kind == ToolKind::Question {
+                        Allow::Once
+                    } else {
+                        Allow::Always
+                    },
                     mode: self.key.mode,
                 };
                 // Mark the tool pending before the bridge can answer, so updates arrive in order.

@@ -187,6 +187,7 @@ mod tests {
             agent_id: Some(4),
             tool_name: "Write".into(),
             kind: ToolKind::Edit,
+            allow: Allow::Always,
             input: json!({"file_path": "a"}),
             description: None,
             decision_reason: None,
@@ -214,6 +215,7 @@ mod tests {
             agent_id: None,
             tool_name: "Bash".into(),
             kind: ToolKind::Command,
+            allow: Allow::Always,
             input: json!({"command": "ls"}),
             tool_use_id: None,
             description: None,
@@ -909,6 +911,7 @@ mod tests {
             agent_id: None,
             tool_name: "Write".into(),
             kind: ToolKind::Edit,
+            allow: Allow::Always,
             input: json!({"file_path": "a"}),
             tool_use_id: None,
             description: None,
@@ -1490,6 +1493,28 @@ mod tests {
         assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
         let status: ShellStatus = serde_json::from_value(json!("paused")).unwrap();
         assert_eq!(status, ShellStatus::Unknown);
+    }
+
+    /// What a client may offer never reads as more than was said.
+    #[test]
+    fn an_unknown_or_missing_allow_reads_as_no() {
+        let read = |v: Value| serde_json::from_value::<Allow>(v).unwrap();
+        for a in [Allow::No, Allow::Once, Allow::Always] {
+            assert_eq!(read(serde_json::to_value(a).unwrap()), a);
+        }
+        assert_eq!(serde_json::to_value(Allow::No).unwrap(), "no");
+        assert_eq!(read(json!("for_an_hour")), Allow::No);
+        let missing: PermissionRequest = serde_json::from_value(json!({
+            "request_id": "4:1", "project_id": 1, "node_id": 4, "tool_name": "Bash",
+            "input": {}, "deadline_ms": 61_000
+        }))
+        .unwrap();
+        assert_eq!(missing.allow, Allow::No);
+        use Decision::{Allow as Yes, AllowAlways, Defer, Deny};
+        let offers = |a: Allow| [Yes, AllowAlways, Deny, Defer].map(|d| a.takes(d));
+        assert_eq!(offers(Allow::No), [false, false, true, true]);
+        assert_eq!(offers(Allow::Once), [true, false, true, true]);
+        assert_eq!(offers(Allow::Always), [true; 4]);
     }
 
     #[test]

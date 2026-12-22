@@ -140,6 +140,7 @@ fn request(id: &str, project: i64) -> Incoming {
         project_id: project,
         node_id: 2,
         agent_id: None,
+        allow: clerse_protocol::Allow::Always,
         tool_name: "Bash".into(),
         kind: crate::fixtures::kind_of("Bash"),
         input: json!({"command": "ls"}),

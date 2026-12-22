@@ -360,6 +360,7 @@ pub(super) fn canvas_tiles(variant: Tiles) -> Scene {
             project_id: 1,
             node_id: 8,
             agent_id: None,
+            allow: clerse_protocol::Allow::Always,
             tool_name: "Bash".into(),
             kind: crate::fixtures::kind_of("Bash"),
             input: serde_json::json!({"command": "cargo test"}),

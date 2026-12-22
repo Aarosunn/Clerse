@@ -95,6 +95,7 @@ async fn ask_user_question_answers_pass_through() {
         .await;
     let req = c.control_request().await;
     assert_eq!(req.tool_name, "AskUserQuestion");
+    assert_eq!(req.allow, clerse_protocol::Allow::Once);
     let mut input = req.input.clone();
     input["answers"] = json!({"Do you prefer red or blue?": "Blue"});
     c.call(

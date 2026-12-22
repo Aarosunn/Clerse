@@ -643,6 +643,7 @@ fn request(id: &str, project: i64, node: NodeId, tool: &str, input: Value) -> Pe
         project_id: project,
         node_id: node,
         agent_id: None,
+        allow: clerse_protocol::Allow::Always,
         tool_name: tool.into(),
         kind: clerse_ui::fixtures::kind_of(tool),
         input,
@@ -691,6 +692,19 @@ fn pending_request_is_a_card_in_its_thread() {
         ]
     );
     assert_eq!(d.request_of_item[&(5, it.len() - 1)], "r1");
+    // The card offers no more than the request takes.
+    for (allow, keys) in [
+        (clerse_protocol::Allow::Once, "yndr"),
+        (clerse_protocol::Allow::No, "ndr"),
+    ] {
+        m.permissions[0].allow = allow;
+        let d = run(&m, &UiState::default());
+        let Some(Item::Permission(card)) = items(&d, 5).last() else {
+            panic!("no card")
+        };
+        let got: String = card.options.iter().map(|o| o.key.as_str()).collect();
+        assert_eq!(got, keys);
+    }
     assert_eq!(win(&d, 5).status, TabStatus::Waiting);
     assert_eq!(win(&d, 1).status, TabStatus::Idle("4 min ago".into()));
     assert_eq!(d.scene.inbox, 1);

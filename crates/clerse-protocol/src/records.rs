@@ -865,6 +865,32 @@ pub struct ToolPermission {
     pub message: Option<String>,
 }
 
+/// What a client may offer for a request beside Deny.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Allow {
+    /// This one time (`allow`).
+    Once,
+    /// This one time, or this tool from now on (`allow_always`).
+    Always,
+    /// Nothing: the CLI did not say clearly what it wants. Also how a value this build does not
+    /// know reads, and a missing one: never as more.
+    #[default]
+    #[serde(other)]
+    No,
+}
+
+impl Allow {
+    /// `true`: a client may offer `d`.
+    pub fn takes(self, d: Decision) -> bool {
+        match d {
+            Decision::Allow => self != Self::No,
+            Decision::AllowAlways => self == Self::Always,
+            Decision::Deny | Decision::Defer => true,
+        }
+    }
+}
+
 /// A pending tool approval. A question arrives here too (`kind` `question`): `input.questions`
 /// holds the questions; answer with `allow` + `updated_input` carrying `answers`.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -883,6 +909,9 @@ pub struct PermissionRequest {
     pub tool_name: String,
     #[serde(default, skip_serializing_if = "ToolKind::is_other")]
     pub kind: ToolKind,
+    /// What a client may offer; `permission.respond` refuses an allow on `No`.
+    #[serde(default)]
+    pub allow: Allow,
     pub input: Value,
     /// The `ToolCall.id` this request is for, when the CLI said (links the card to the tool row).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -933,15 +962,15 @@ pub enum Decision {
     /// Allow, and auto-allow this tool in this project from now on: an [`AllowRule`], kept
     /// until it is removed (ADR 0012).
     AllowAlways,
-    /// Phase 2. v0 treats it as deny with a message.
+    /// Not now: the CLI is told to go on without it.
     Defer,
 }
 
 pub type AllowRuleId = i64;
 
 /// An "always allowed" tool (`allow_rule.*`): `permission.respond allow_always` made it, and
-/// every later request for `tool` in `project_id` is allowed without asking (never a question,
-/// a plan approval, or a request in a plan turn). Kept across restarts until removed.
+/// every later request for `tool` in `project_id` is allowed without asking (never one whose
+/// [`Allow`] is less than `Always`). Kept across restarts until removed.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct AllowRule {
     pub id: AllowRuleId,

@@ -290,6 +290,22 @@ fn permission_keys_map_to_decisions() {
     }
 }
 
+/// A request that takes no "always", or no allow at all, is not answered by those keys.
+#[test]
+fn keys_answer_no_more_than_the_request_takes() {
+    use clerse_protocol::Allow;
+    for (allow, dead) in [(Allow::Once, "a"), (Allow::No, "ya")] {
+        let mut m = model();
+        let mut ask = permission("r1", "Write", json!({"file_path": "x"}));
+        ask.allow = allow;
+        m.apply(Event::ControlRequest(ask));
+        for key in dead.chars() {
+            assert!(m.key(&key.to_string()).is_empty(), "{allow:?} {key}");
+        }
+        assert_eq!(m.key("n").len(), 1, "{allow:?}: a deny always works");
+    }
+}
+
 #[test]
 fn modal_returns_to_insert_and_keeps_the_draft() {
     let mut m = model();
