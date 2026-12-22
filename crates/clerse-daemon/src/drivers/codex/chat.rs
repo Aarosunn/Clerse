@@ -683,7 +683,8 @@ impl Session for CodexSession {
         if !self.free() {
             return Err(NotSent);
         }
-        self.ready.clear(); // about the turn before
+        // About the turn before. But what became of a yes still has to be said.
+        (self.ready).retain(|e| matches!(e, DriverEvent::YesNotSaid { .. }));
         self.said.clear();
         (self.stop_wanted, self.stopping, self.deaf) = (false, false, false);
         match Images::write(&self.app.data_dir, &prompt.attachments) {
@@ -769,6 +770,9 @@ impl Session for CodexSession {
         self.stop();
         Stop::Asked(STOP_LIMIT)
     }
+
+    /// Nothing is told as running in the background yet (`capabilities.shells`).
+    fn stop_task(&mut self, _task: &str) {}
 
     /// Ends only this conversation: others live in the same process. Giving the thread up stops its
     /// turn, also one that starts later. But a Codex that does not answer a Stop would not hear that

@@ -2,29 +2,29 @@
 
 use super::command::{TASK_LIST_ENV, aside_command, command, describe_command, spawn_error};
 use super::lines;
-use super::parser::parse_line;
 use super::process::Live;
-use super::translate::{Out, Translator};
+use super::talk::Talk;
 use crate::control::permissions::Verdict;
 use crate::drivers::event::{AskId, DriverEvent};
 use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Session, Setup, Stop};
 use clerse_protocol::EndReason;
+use std::collections::VecDeque;
 use std::time::Duration;
 use tokio::sync::mpsc::error::TryRecvError;
+use tokio::sync::watch;
+use tokio::time::Instant;
 
-/// How long an interrupted turn may take to end: recorded 0.01 to 0.03 s, on a machine at rest.
-const STOP_LIMIT: Duration = Duration::from_secs(3);
+/// How long an answer on its way may still take once the process is over.
+const LAST_WRITE: Duration = Duration::from_secs(1);
 
 pub(crate) struct ClaudeSession {
     live: Live,
-    translator: Translator,
-    /// What the lines read so far said and nobody has taken yet.
-    out: Out,
+    talk: Talk,
     /// It has had a message.
     used: bool,
-    /// How many turns were interrupted.
-    interrupts: u64,
     killed: bool,
+    /// Each yes on its way to the process, with the number of its line.
+    yeses: VecDeque<(AskId, u64)>,
     /// Set once the process is reaped.
     gone: Option<Gone>,
 }
@@ -52,35 +52,59 @@ impl ClaudeSession {
         Ok(Self {
             live,
             // Only a chat shows how full its context is.
-            translator: Translator::new(matches!(setup.purpose, Purpose::Chat { .. })),
-            out: Out::default(),
+            talk: Talk::new(
+                matches!(setup.purpose, Purpose::Chat { .. }),
+                Instant::now(),
+            ),
             used: false,
-            interrupts: 0,
             killed: false,
+            yeses: VecDeque::new(),
             gone: None,
         })
     }
 
     /// Reads what is there already: lines printed since anybody last looked. False: the process has
-    /// ended, or works on something of its own.
-    fn free(&mut self) -> bool {
+    /// ended.
+    fn catch_up(&mut self) -> bool {
         loop {
             match self.live.lines.try_recv() {
-                Ok(line) => self.read(&line),
+                Ok(line) => self.talk.read(&line, Instant::now()),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return false,
             }
         }
-        !self.out.events.contains(&DriverEvent::SelfTurn) && !self.live.exited()
+        self.write();
+        !self.live.exited()
     }
 
-    fn read(&mut self, line: &str) {
-        for ev in parse_line(line) {
-            self.translator.push(ev, &mut self.out);
+    fn write(&mut self) {
+        for line in self.talk.lines.drain(..) {
+            self.live.write(line);
         }
-        for line in self.out.lines.drain(..) {
-            let _ = self.live.tx.send(line);
+    }
+}
+
+/// The first of `yeses` that the process did not take. Waits for those on their way; `None`: it took
+/// them all. Cancel safe.
+async fn not_taken(
+    yeses: &mut VecDeque<(AskId, u64)>,
+    taken: &mut watch::Receiver<u64>,
+) -> Option<AskId> {
+    while let Some(&(ask, line)) = yeses.front() {
+        let took = taken.wait_for(|n| *n >= line).await.is_ok();
+        yeses.pop_front();
+        if !took {
+            return Some(ask);
         }
+    }
+    None
+}
+
+fn yes_not_said(ask: AskId, why: &str) -> DriverEvent {
+    DriverEvent::YesNotSaid {
+        ask,
+        told_no: false,
+        why: why.into(),
     }
 }
 
@@ -88,16 +112,44 @@ impl Session for ClaudeSession {
     async fn next(&mut self) -> Result<DriverEvent, Gone> {
         // Not its last lines once it is killed: something it started may still hold its stdout.
         while !self.killed {
-            if let Some(event) = self.out.events.pop_front() {
+            if let Some(event) = self.talk.events.pop_front() {
                 return Ok(event);
             }
-            let Some(line) = self.live.lines.recv().await else {
-                break;
-            };
-            self.read(&line);
+            let wake = self.talk.wake_at();
+            tokio::select! {
+                biased;
+                line = self.live.lines.recv() => match line {
+                    Some(line) => self.talk.read(&line, Instant::now()),
+                    None => break,
+                },
+                Some(ask) = not_taken(&mut self.yeses, &mut self.live.taken) => {
+                    return Ok(yes_not_said(ask, "the process takes no more answers"));
+                }
+                _ = tokio::time::sleep_until(wake.unwrap_or_else(Instant::now)),
+                    if wake.is_some() =>
+                {
+                    if !self.talk.wake(Instant::now()) {
+                        eprintln!(
+                            "clerse-daemon: process {:?} does not end its own turn; killed",
+                            self.pid()
+                        );
+                        self.kill();
+                    }
+                }
+            }
+            self.write();
         }
         if let Some(gone) = &self.gone {
             return Err(gone.clone());
+        }
+        // Something it started may still hold its stdin, full: then no more is taken either.
+        let last =
+            tokio::time::timeout(LAST_WRITE, not_taken(&mut self.yeses, &mut self.live.taken));
+        if let Some(ask) = (last.await).unwrap_or_else(|_| Some(self.yeses.pop_front()?.0)) {
+            return Ok(yes_not_said(ask, "the process ended before it heard this"));
+        }
+        if let Some(unsent) = self.talk.never_sent() {
+            return Ok(unsent);
         }
         let status = self.live.reap().await;
         let message = if self.killed {
@@ -116,38 +168,45 @@ impl Session for ClaudeSession {
 
     fn send(&mut self, prompt: &Prompt, _setup: &Setup) -> Result<(), NotSent> {
         // What a new process prints before it reads is about its first message ("no such session").
-        if std::mem::replace(&mut self.used, true) && !self.free() {
+        if std::mem::replace(&mut self.used, true) && !self.catch_up() {
             return Err(NotSent);
         }
-        // Not a late answer about the turn before.
-        (self.out.events)
-            .retain(|e| matches!(e, DriverEvent::Limits(_) | DriverEvent::Commands(_)));
-        self.translator.begin();
         let content = lines::user_content(&prompt.text, &prompt.attachments);
-        // Err: it has exited just now, which `next` says.
-        let _ = self.live.tx.send(lines::user_line(&content));
+        self.talk.send(lines::user_line(&content), Instant::now());
+        self.write();
         Ok(())
     }
 
     fn answer(&mut self, verdict: Verdict) {
-        if let Some(ask) = self.translator.close_ask(verdict.ask()) {
-            let _ = (self.live.tx).send(lines::answer_line(&ask.request_id, ask.input, verdict));
+        let (id, yes) = (verdict.ask(), verdict.is_yes());
+        let Some(ask) = self.talk.close_ask(id) else {
+            if yes {
+                let event = yes_not_said(id, "Claude no longer asked this");
+                self.talk.events.push_back(event);
+            }
+            return;
+        };
+        let line = lines::answer_line(&ask.request_id, ask.input, verdict);
+        let line = self.live.write(line);
+        if yes {
+            self.yeses.push_back((id, line));
         }
     }
 
     fn refuse(&mut self, ask: AskId, why: &str) {
-        if let Some(ask) = self.translator.close_ask(ask) {
-            let _ = self.live.tx.send(lines::deny_line(&ask.request_id, why));
+        if let Some(ask) = self.talk.close_ask(ask) {
+            self.live.write(lines::deny_line(&ask.request_id, why));
         }
     }
 
     fn interrupt(&mut self) -> Stop {
-        if !self.translator.can_interrupt() {
-            return Stop::MustKill;
-        }
-        self.interrupts += 1;
-        let _ = self.live.tx.send(lines::interrupt_line(self.interrupts));
-        Stop::Asked(STOP_LIMIT)
+        let stop = self.talk.interrupt();
+        self.write();
+        stop
+    }
+
+    fn stop_task(&mut self, task: &str) {
+        self.live.write(lines::stop_task_line(task));
     }
 
     fn kill(&mut self) {
@@ -162,5 +221,63 @@ impl Session for ClaudeSession {
 
     fn pid(&self) -> Option<u32> {
         self.live.pid()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::control::permissions::Say;
+    use crate::features::accounts::Cli;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// The process asks and is gone before the user's yes: nothing says "allowed" for it.
+    #[tokio::test]
+    async fn a_yes_to_a_process_that_has_ended_is_told_before_its_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("claude.sh");
+        let ask = r#"{"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}}"#;
+        std::fs::write(&bin, format!("#!/bin/sh\nread -r prompt\necho '{ask}'\n")).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let setup = Setup {
+            cli: Cli {
+                account: 1,
+                driver: Default::default(),
+                bin,
+                config_dir: None,
+            },
+            cwd: dir.path().into(),
+            model: None,
+            effort: None,
+            purpose: Purpose::Aside,
+            chat_key: String::new(),
+        };
+        let mut session = ClaudeSession::open(&setup, &Origin::New).unwrap();
+        let prompt = Prompt {
+            text: "hi".into(),
+            attachments: vec![],
+        };
+        session.send(&prompt, &setup).unwrap();
+        let DriverEvent::Ask(ask) = session.next().await.unwrap() else {
+            panic!("an ask");
+        };
+        session.live.reap().await;
+        let yes = || Verdict::for_test(ask.id, Say::Allow { input: None });
+        for why in ["ended before it heard", "no longer asked"] {
+            // The second one is to an ask that is not open: no line is written for it.
+            session.answer(yes());
+            let said = session.next().await;
+            let Ok(DriverEvent::YesNotSaid {
+                ask: of,
+                told_no,
+                why: because,
+            }) = said
+            else {
+                panic!("{said:?}");
+            };
+            assert_eq!((of, told_no), (ask.id, false));
+            assert!(because.contains(why), "{because}");
+        }
+        assert!(session.next().await.is_err());
     }
 }

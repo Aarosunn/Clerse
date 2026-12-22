@@ -1,27 +1,27 @@
 //! Starting a turn (`turn.send`, `turn.resend`, `turn.restore`): check the request, claim the
 //! window's slot, plan what the CLI is told, store the nodes, and launch the [`Turn`].
 
-use crate::control::permissions;
+use crate::control::permissions::Asks;
 use crate::data::store::{cancel_pending, end_thinking, now_ms};
 use crate::drivers::process::AbortOnDrop;
 use crate::drivers::{self, Origin, Prompt, Purpose, Setup};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::history::Replay;
-use crate::execution::turn::Turn;
+use crate::execution::turn::{Reuse, Turn, has_begun};
 use crate::features::agents::{self, TurnAgents};
 use crate::features::attachments::{base64_len, check_attachments};
 use crate::features::plan::PlanNote;
+use crate::features::shells::Running;
 use crate::features::{accounts, clear, mode};
 use crate::{App, STOP_WAIT, TurnSlot};
 use clerse_protocol::{
     AccountId, AgentStatus, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef, Driver,
     EndReason, ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus, PermissionMode, Project,
-    ProjectId, Role, RpcError, TurnOptions, TurnStarted, ViewId,
+    ProjectId, Role, RpcError, ShellId, TurnOptions, TurnStarted, ViewId,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tokio::sync::mpsc;
 
 const MAX_PROMPT_CHARS: usize = 1_000_000;
 /// The note the first turn on a btw branch gets when the btw had tool calls denied (one-time, like
@@ -127,6 +127,7 @@ pub fn start_turn(
         prompt: Some(prompt),
         resend: false,
         new_window: None,
+        shell: None,
         options,
         attachments: attachments.into_iter().zip(sizes).collect(),
     };
@@ -151,6 +152,27 @@ pub(crate) fn start_branch_turn(
         prompt: Some(prompt),
         resend: false,
         new_window: Some(mode),
+        shell: None,
+        options,
+        attachments: vec![],
+    };
+    begin_turn(app, asked)
+}
+
+/// A turn from `node_id` that says how shell `shell` ended: `report` is ours, nobody wrote it.
+pub(crate) fn start_shell_turn(
+    app: &Arc<App>,
+    node_id: NodeId,
+    report: String,
+    options: TurnOptions,
+    shell: ShellId,
+) -> Result<TurnStarted, RpcError> {
+    let asked = Request {
+        node_id,
+        prompt: Some(report),
+        resend: false,
+        new_window: None,
+        shell: Some(shell),
         options,
         attachments: vec![],
     };
@@ -210,6 +232,7 @@ pub fn resend_turn(
         prompt,
         resend: true,
         new_window: None,
+        shell: None,
         options: TurnOptions::default(),
         attachments: vec![],
     };
@@ -272,6 +295,8 @@ struct Request {
     resend: bool,
     /// The turn starts a branch of its own in this mode, whatever follows `node_id`.
     new_window: Option<PermissionMode>,
+    /// Nobody wrote the message: it says how this shell ended.
+    shell: Option<ShellId>,
     options: TurnOptions,
     /// New ones, with their decoded sizes. A resend has the original's.
     attachments: Vec<(AttachmentInput, u64)>,
@@ -414,6 +439,8 @@ struct Plan {
     /// What the user wrote and chose, as their message keeps it.
     prompt: String,
     options: TurnOptions,
+    /// See [`Request`]; a resend has the original's.
+    shell: Option<ShellId>,
     /// Who runs it: this turn's choice, else the account the chat last used.
     account: AccountId,
     /// The message before this one since the last `/clear`.
@@ -429,7 +456,7 @@ struct Plan {
     /// The resumed session's total so far.
     cost_base: Option<f64>,
     /// See [`Turn`].
-    reuse_tip: Option<NodeId>,
+    reuse: Option<Reuse>,
 }
 
 fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, RpcError> {
@@ -507,7 +534,25 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
     // instead of spawning (ADR 0009; the turn task looks, so it can wait out a finishing turn).
     // Never for a resend (always a fork), never across a `/clear` boundary (`last` is None), nor
     // without a resume point (a later fork from this node could not cut the session there).
-    let reuse_tip = last.filter(|_| resume_at.is_some() && !place.resend);
+    // After a reply that was stopped, that process has it, but no session to fork from is known to:
+    // without the process, the history goes as text. A reply that said nothing yet may never have
+    // reached the CLI.
+    let stopped = epoch_chain.last().filter(|n| {
+        n.account_id == account && n.content.end == Some(EndReason::Cancelled) && has_begun(n)
+    });
+    let reuse = match (last, stopped) {
+        _ if place.resend => None,
+        (Some(tip), None) => resume_at.is_some().then_some(Reuse { tip, stopped: None }),
+        (Some(tip), Some(n)) => {
+            let base = match n.claude_session_id.as_deref() {
+                Some(sid) => app.store.session_cost_base(sid).map_err(internal)?,
+                None => None,
+            };
+            let stopped = Some((prompt.clone(), base));
+            Some(Reuse { tip, stopped })
+        }
+        (None, _) => None,
+    };
 
     // Linked Views missing from this epoch's context or changed since it last got them: with the
     // client's own attachments they must fit one message's limits. `windows` keeps the full chain so
@@ -546,6 +591,11 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
         prompt,
         options,
         account,
+        shell: if place.resend {
+            target.content.shell_id
+        } else {
+            asked.shell
+        },
         last,
         linked,
         setup,
@@ -553,7 +603,7 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
         text,
         retry,
         cost_base,
-        reuse_tip,
+        reuse,
     })
 }
 
@@ -757,6 +807,7 @@ fn store_message(
         effort: plan.options.effort.clone(),
         permission_mode: Some(plan.mode),
         session_epoch: plan.epoch,
+        shell_id: plan.shell,
         ..Default::default()
     };
     if starts_window && let Some(p) = parent {
@@ -799,6 +850,7 @@ fn store_message(
     } else if !place.resend
         && let Some(head) = place.head
         && plan.last.is_none()
+        && plan.shell.is_none()
     {
         // First message after `/clear`: set initial auto-title (and branch description) on the
         // cleared window head unless the owner already wrote one.
@@ -836,22 +888,21 @@ fn launch(app: &Arc<App>, place: Place, plan: Plan, stored: Stored, slot: TurnSl
         user, assistant, ..
     } = stored;
     let project = place.project.id;
-    let (perm_tx, perm_rx) = mpsc::unbounded_channel();
     let turn = Turn {
         cost_base: plan.cost_base,
         plan_note: stored.plan_note,
         setup: plan.setup,
         mode: plan.mode,
-        reuse_tip: plan.reuse_tip,
+        reuse: plan.reuse,
+        own_cost: 0.0,
         settling: None,
         resume_at: None,
-        perm_tx,
-        perm_rx,
+        asks: Asks::new(app),
+        running: Running::new(app, project),
         ctx_deadline: None,
         retry: plan.retry,
         resume_miss: false,
         early: HashMap::new(),
-        asked: HashMap::new(),
         agents: TurnAgents::new(project, assistant.id),
         app: app.clone(),
         project_id: project,
@@ -874,11 +925,11 @@ fn launch(app: &Arc<App>, place: Place, plan: Plan, stored: Stored, slot: TurnSl
 }
 
 /// Waits for the turn task. If it panicked, the node must not stay `streaming` forever
-/// (`Turn`'s drop already freed its slot and killed the process group while unwinding).
+/// (`Turn`'s drop already freed its slot, killed the process group, and ended what earlier turns had
+/// left in it, while unwinding).
 async fn supervise(app: Arc<App>, project_id: ProjectId, node_id: NodeId, mut run: AbortOnDrop) {
     let Err(e) = (&mut run.0).await else { return };
     eprintln!("clerse-daemon: turn task for node {node_id} died: {e}");
-    permissions::cancel_node(&app, node_id, "turn ended");
     agents::settle(&app, node_id, AgentStatus::Failed);
     let Ok(Some(mut n)) = app.store.get_node(node_id) else {
         return;

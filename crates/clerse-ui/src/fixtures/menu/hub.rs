@@ -187,6 +187,7 @@ fn list(name: &str) -> Option<MenuScene> {
         )),
         "hub-list-old-daemon" => without_daemon(NoDaemon::Old {
             turns: 2,
+            shells: 0,
             restarting: false,
         }),
         _ => list_data(),
