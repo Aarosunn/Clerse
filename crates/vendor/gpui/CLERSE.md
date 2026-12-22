@@ -68,6 +68,8 @@ by `dev/scripts/tools/perf-gate.sh`):
   only the first; the others were drawn by chance in 0.2.2, whenever they moved.
 - `src/color.rs` and the three shader files: `pattern_dots`, a background of round dots, so that
   the canvas's grid is one quad (macOS and Windows not compiled here).
+- `src/scene.rs`, `Path::moved`: a path cut into triangles once is painted at another place without lyon
+  (the theme's `shapes::kept`).
 - `src/draw_counters.rs` (new), `Window::draw_counters`: how many views were rendered or reused,
   elements laid out, lines shaped and primitives painted since the window opened.
 - `src/app/test_context.rs`: `VisualTestContext::scene` (the painted primitives as text) and

@@ -80,6 +80,8 @@ for scenario, counts in now.items():
         elif count > was * 1.02:
             worse += 1
             print(f"PERF WORSE {scenario} {name}: {was} -> {count}")
+        elif count > was * 1.01:
+            print(f"PERF near {scenario} {name}: {was} -> {count} (+{100 * (count / was - 1):.1f}%): take it back soon")
         elif count < was * 0.98:
             better += 1
             print(f"PERF better {scenario} {name}: {was} -> {count}")

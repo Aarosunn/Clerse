@@ -7,7 +7,7 @@
     "shapes": 0,
     "glyphs": 0,
     "primitives": 13922,
-    "allocs": 250302
+    "allocs": 212151
   },
   "idle": {
     "draws": 0,
@@ -27,7 +27,7 @@
     "shapes": 130,
     "glyphs": 0,
     "primitives": 6668,
-    "allocs": 775355
+    "allocs": 739090
   },
   "stream": {
     "draws": 120,
@@ -37,7 +37,7 @@
     "shapes": 27,
     "glyphs": 8,
     "primitives": 5847,
-    "allocs": 577648
+    "allocs": 530907
   },
   "tiles-20": {
     "draws": 120,
@@ -47,7 +47,7 @@
     "shapes": 41,
     "glyphs": 0,
     "primitives": 18681,
-    "allocs": 257588
+    "allocs": 234922
   },
   "working": {
     "draws": 120,
@@ -65,6 +65,6 @@
     "shapes": 120,
     "glyphs": 178,
     "primitives": 4483,
-    "allocs": 542062
+    "allocs": 517370
   }
 }
