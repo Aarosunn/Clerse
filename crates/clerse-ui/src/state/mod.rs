@@ -320,6 +320,8 @@ pub struct Model {
     /// `/` list only rebuilds and re-filters when the commands actually changed.
     commands_rev: u64,
     heard: heard::Heard,
+    /// The lists the daemon has answered since it was connected ([`Model::settle_lost_steps`]).
+    listed: Vec<Call>,
     /// Each chat's subagents (`agent.list`, then `agent_updated`) and its strip's state.
     agents: crate::chat::agents::Book,
     /// Each chat's background shells, and the output of those whose tab is open.
@@ -519,6 +521,7 @@ impl Model {
             modes: HashMap::new(),
             modes_asked: BTreeSet::new(),
             heard: Default::default(),
+            listed: vec![],
             daemon_windows: HashMap::new(),
             commands: HashMap::new(),
             commands_asked: BTreeSet::new(),
