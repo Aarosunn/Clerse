@@ -55,14 +55,22 @@ impl Workbench {
         if key == "escape" && !menu && self.on_canvas() && self.agents_escape(cx) {
             return true;
         }
-        // Any key can change the model (undo of a merge, a project change): pending note edits
+        self.model_step(key, window, cx);
+        true
+    }
+
+    /// The model takes `key`, whoever asked: a key let through by [`Self::model_key`], or a click
+    /// on a control that does what the key does (never a stray key, so the guard is not asked).
+    pub(crate) fn model_step(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // Any step can change the model (undo of a merge, a project change): pending note edits
         // are keyed by tab index, so they go to the daemon before it does.
         if !self.note_saves.is_empty() {
             self.flush_note_saves(cx);
         }
         let Some(l) = self.live_mut() else {
-            return true;
+            return;
         };
+        let menu = l.model.view == View::Menu;
         let calls = l.model.key(key);
         l.send_all(calls);
         if !menu && l.model.view == View::Menu {
@@ -77,7 +85,6 @@ impl Workbench {
         if pick {
             self.pick_project(window, cx);
         }
-        true
     }
 
     /// A click in the menu: what `model_key` does for a menu key, with a `Click` instead of a

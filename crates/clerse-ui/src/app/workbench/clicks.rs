@@ -41,9 +41,7 @@ impl Workbench {
         // A click is explicit, unlike a key typed into the composer: leave the composer (as Esc
         // would, the draft stays) and act (F verify4 25b/25d).
         self.leave_composer(window, cx);
-        if !self.model_key("tab", false, window, cx) {
-            return;
-        }
+        self.model_step("tab", window, cx);
         if let Some(l) = self.live_mut()
             && l.model.view == View::Menu
         {
@@ -185,9 +183,7 @@ impl Workbench {
     /// Crumb workspace name: the menu's home (`tab`).
     pub(crate) fn crumb_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_composer(window, cx);
-        if !self.model_key("tab", false, window, cx) {
-            return;
-        }
+        self.model_step("tab", window, cx);
         if let Some(l) = self.live_mut()
             && l.model.view == View::Menu
         {
