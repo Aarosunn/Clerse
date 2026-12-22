@@ -455,50 +455,113 @@ async fn an_always_answers_the_next_ask_but_tells_codex_once() {
     assert_eq!(is, (Driver::Codex, ToolKind::Command, covers));
 }
 
-/// The other way round: the tools reach Codex in the settings of a thread, each with a key of its own,
-/// since one process has the threads of many chats. The call is not of a recording: no Codex was
-/// recorded with an MCP server yet, so its item is as the schema has it.
-#[tokio::test]
-async fn a_codex_chat_starts_an_agent_on_claude() {
-    let input = json!({ "name": "Count", "task": "How many files?", "account": 1 });
+/// A turn that calls `spawn_agent` with `input`, and then asks for a command. The call, at
+/// [`CALLS`], is not of a recording: no Codex was recorded with an MCP server yet, so its item is as
+/// the schema has it.
+fn starts_an_agent(input: &Value) -> Vec<Value> {
     let mut turn = script(&[ASKS_AND_IS_ALLOWED]);
-    let mut call = turn[6].clone();
+    let mut call = turn[CALLS].clone();
     assert_eq!(call["msg"]["method"], "item/started");
     call["msg"]["params"]["item"] = json!({
         "type": "mcpToolCall", "id": "call-1", "server": "clerse", "tool": "spawn_agent",
         "status": "inProgress", "arguments": input,
     });
-    turn.insert(6, call);
-    let mut all = script(&[START]);
-    all.extend(turn);
-    let other = Value::Array(script(&[3..=4, SAYS_PINEAPPLE])).to_string();
-    let other = other
-        .replace("000000000001", "0000000000a1")
-        .replace("000000000002", "0000000000a2");
-    all.extend(serde_json::from_str::<Vec<Value>>(&other).unwrap());
+    turn.insert(CALLS, call);
+    turn
+}
 
+const CALLS: usize = 6;
+
+/// A Codex that plays `script`, beside a Claude whose agents answer "Three.".
+async fn beside_claude(script: &[Value]) -> Chat {
     let child = [
         init_line(),
         assistant_text_line("Three."),
         result_line("Three."),
     ];
     let env = Env::synthetic(&child).await;
-    let bin = codex_bin(&env, &all, "");
+    let bin = codex_bin(&env, script, "");
     let mut c = env.client().await;
     let account = json!({ "driver": "codex", "name": "Codex", "bin": bin });
     let account = c.call("account.add", account).await["id"].as_i64().unwrap();
     let (project, root) = c.setup(&env.proj()).await;
-    let mut chat = Chat {
+    Chat {
         env,
         c,
         account,
         project,
         root,
-    };
+    }
+}
+
+/// Our server as the settings of a thread name it.
+fn agent_server(thread: &Value) -> Value {
+    thread["config"]["mcp_servers"]["clerse"].clone()
+}
+
+/// Codex asks about a call in the name of our server, and not with the call's id. The card is that of
+/// a start all the same, and nothing starts before the yes. The ask is not of a recording either: its
+/// `_meta` is as the binary of 0.179.0-alpha.5.1 names it.
+#[tokio::test]
+async fn codex_asks_about_a_start_and_the_card_says_what_starts() {
+    let input = json!({ "name": "Count", "task": "How many files?", "account": 1 });
+    let mut turn = starts_an_agent(&input);
+    let of = &turn[CALLS]["msg"]["params"];
+    let ask = json!({ "dir": "recv", "msg": {
+        "id": 77, "method": "mcpServer/elicitation/request", "params": {
+            "threadId": of["threadId"], "turnId": of["turnId"], "serverName": "clerse",
+            "mode": "form", "message": "Allow clerse to run tool \"spawn_agent\"?",
+            "requestedSchema": { "type": "object", "properties": {} },
+            "_meta": { "codex_approval_kind": "mcp_tool_call", "tool_params": input } } } });
+    let yes = json!({ "dir": "send", "msg": {
+        "id": 77, "result": { "action": "accept", "content": {}, "_meta": null } } });
+    turn.splice(CALLS + 1..CALLS + 1, [ask, yes]);
+    let mut all = script(&[START]);
+    all.extend(turn);
+    let mut chat = beside_claude(&all).await;
+    let reply = chat.start().await;
+    let asked = chat.c.control_request().await;
+    assert_eq!(
+        (&asked.tool_name[..], asked.tool_use_id.as_deref()),
+        ("mcp__clerse__spawn_agent", Some("call-1"))
+    );
+    assert_eq!((&asked.input, asked.allow), (&input, Allow::Once));
+    let says = asked.details.join("; ");
+    for part in [
+        "Auto mode on the account \u{201c}Claude\u{201d}",
+        "no model is named",
+        "Codex asks: Allow clerse",
+    ] {
+        assert!(says.contains(part), "{says}");
+    }
+    let mut mcp = Mcp::serve(&agent_server(&chat.sent("thread/start")[0])).await;
+    let early = mcp.spawn(&input).await.unwrap_err();
+    assert!(early.contains("no running reply"), "{early}");
+    chat.answer(asked.request_id, "allow").await;
+    let command = chat.c.control_request().await; // so that the turn waits
+    let id = mcp.spawn(&input).await.unwrap();
+    assert_eq!(spawned::ended(&mut chat.c, id).await.account_id, Some(1));
+    chat.answer(command.request_id, "allow").await;
+    chat.c.finished(reply).await;
+}
+
+/// The other way round: the tools reach Codex in the settings of a thread, each with a key of its own,
+/// since one process has the threads of many chats.
+#[tokio::test]
+async fn a_codex_chat_starts_an_agent_on_claude() {
+    let input = json!({ "name": "Count", "task": "How many files?", "account": 1 });
+    let mut all = script(&[START]);
+    all.extend(starts_an_agent(&input));
+    let other = Value::Array(script(&[3..=4, SAYS_PINEAPPLE])).to_string();
+    let other = other
+        .replace("000000000001", "0000000000a1")
+        .replace("000000000002", "0000000000a2");
+    all.extend(serde_json::from_str::<Vec<Value>>(&other).unwrap());
+
+    let mut chat = beside_claude(&all).await;
     let reply = chat.start().await;
     let asked = chat.c.control_request().await; // so that the turn waits
-    let server = |thread: &Value| thread["config"]["mcp_servers"]["clerse"].clone();
-    let first = server(&chat.sent("thread/start")[0]);
+    let first = agent_server(&chat.sent("thread/start")[0]);
     assert_eq!(first["tool_timeout_sec"], 120, "longer than a wait");
     let mut mcp = Mcp::serve(&first).await;
     let id = mcp.spawn(&input).await.unwrap();
@@ -526,7 +589,7 @@ async fn a_codex_chat_starts_an_agent_on_claude() {
     assert_eq!((threads.len(), chat.processes()), (2, 1));
     let key = |server: &Value| server["env"]["CLERSE_AGENT_KEY"].clone();
     assert!(key(&first).is_string());
-    assert_ne!(key(&first), key(&server(&threads[1])));
+    assert_ne!(key(&first), key(&agent_server(&threads[1])));
 }
 
 /// An agent of a Claude chat that runs on Codex: what the user allowed Codex for good is not for that

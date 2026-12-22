@@ -9,7 +9,7 @@
 //!
 //! What a thread may do comes from [`access`] and nowhere else.
 
-use super::asks;
+use super::asks::{self, OurCall};
 use super::command::{Launch, path_text};
 use super::connection::{AskNumber, Connection, Error, Limits, ThreadEnd};
 use super::images::{self, Images};
@@ -172,6 +172,8 @@ pub(crate) struct CodexSession {
     connection: Arc<Connection>,
     /// Kept as long as the thread: with it goes its key.
     agent_tools: Option<Given>,
+    /// The turn's calls of those that are not over.
+    our_calls: Vec<OurCall>,
 }
 
 impl CodexSession {
@@ -279,6 +281,7 @@ impl CodexSession {
             work: JoinSet::new(),
             connection,
             agent_tools: None,
+            our_calls: Vec::new(),
         }
     }
 
@@ -515,6 +518,7 @@ impl CodexSession {
             Event::ToolStart(tool) => return self.tool_start(tool),
             Event::ToolOutput { id, text } => DriverEvent::ToolOutput { id, text },
             Event::ToolEnd(tool) => {
+                self.our_calls.retain(|c| c.id != tool.id);
                 // Of a question that waits for the next message it is empty, and stays so.
                 let (output, is_error) = tool.result();
                 DriverEvent::ToolEnd(ToolEnd {
@@ -799,7 +803,7 @@ impl CodexSession {
         self.phase = Phase::Lost;
     }
 
-    fn ask(&mut self, ask: translate::Ask, child: Option<&str>) {
+    fn ask(&mut self, mut ask: translate::Ask, child: Option<&str>) {
         let id = AskId::next();
         let questions = match &ask.what {
             AskKind::Question(questions) => Some(questions.clone()),
@@ -819,17 +823,42 @@ impl CodexSession {
         if self.stopping {
             return; // refused at the turn's end
         }
+        // A subagent of Codex has no use of our tools: only the reply starts agents.
+        let own = child.is_none() && self.agent_tools.is_some();
+        let ours = match &ask.what {
+            AskKind::Server { server, .. } => own && server == agent_tools::SERVER,
+            AskKind::Question(questions) if own => {
+                let call = asks::questioned(questions, &self.our_calls);
+                ask.tool_id = call.map(|c| c.id.clone()).or(ask.tool_id);
+                false
+            }
+            _ => false,
+        };
         let agent = child.map(str::to_owned);
-        let ask = asks::present(id, ask, agent, &self.folder);
+        let mut ask = asks::present(id, ask, agent, &self.folder);
+        if ours {
+            ask = asks::about_ours(ask, &mut self.our_calls);
+        }
         self.ready.push_back(DriverEvent::Ask(ask));
     }
 
     fn tool_start(&mut self, tool: translate::ToolStart) {
-        // Ours: an agent that starts with it is the daemon's, not one of Codex.
-        let ours = (tool.name.strip_prefix(agent_tools::SERVER))
-            .and_then(|name| name.strip_prefix('.'))
-            .and_then(|name| agent_tools::row(name, &tool.input));
-        if let Some((name, kind, input)) = ours {
+        // Ours: an agent that starts with it is the daemon's, not one of Codex. A thread without them
+        // can have a server of the user's with that name.
+        let ours = (self.agent_tools.as_ref()).and_then(|_| {
+            tool.name
+                .strip_prefix(agent_tools::SERVER)?
+                .strip_prefix('.')
+        });
+        if let Some(ours) = ours
+            && let Some((name, kind, input)) = agent_tools::row(ours, &tool.input)
+        {
+            self.our_calls.push(OurCall {
+                id: tool.id.clone(),
+                tool: ours.to_owned(),
+                input: tool.input,
+                asked: false,
+            });
             return self.ready.push_back(DriverEvent::ToolStart(ToolStart {
                 id: tool.id,
                 name: name.into(),
@@ -853,6 +882,7 @@ impl CodexSession {
         }
         self.phase = Phase::Idle;
         self.images = Images::default();
+        self.our_calls.clear();
         // Codex takes back its own. These are of its subagents, which are over with it.
         for ask in self.asks.keys().copied().collect::<Vec<_>>() {
             self.reply(ask, Answer::Deny, None);
