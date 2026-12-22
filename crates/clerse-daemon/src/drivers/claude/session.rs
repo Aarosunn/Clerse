@@ -9,6 +9,7 @@ use super::process::{Live, Printed};
 use super::talk::Talk;
 use super::translate::NO_LONGER_ASKED;
 use crate::control::permissions::Verdict;
+use crate::data::store::now_ms;
 use crate::drivers::event::{AskId, BackgroundLine, DriverEvent};
 use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Question, Session, Setup, Stop};
 use crate::features::agent_tools::Given;
@@ -31,6 +32,8 @@ const LINE_KEPT: usize = 64 * 1024;
 
 pub(crate) struct ClaudeSession {
     live: Live,
+    /// Unix ms.
+    opened_at: i64,
     talk: Talk,
     /// The last line, if it has an id of its own.
     last_line: String,
@@ -88,12 +91,14 @@ impl ClaudeSession {
         if let Some(given) = &agent_tools {
             give_agent_tools(&mut cmd, given);
         }
+        let opened_at = now_ms(); // before it can read a file
         let live = Live::spawn(&mut cmd).map_err(|e| Gone {
             reason: EndReason::SpawnFailed,
             message: spawn_error(&setup.cli.bin, &e),
         })?;
         Ok(Self {
             live,
+            opened_at,
             // Only a chat shows how full its context is.
             talk: Talk::new(
                 matches!(setup.purpose, Purpose::Chat { .. }),
@@ -109,6 +114,10 @@ impl ClaudeSession {
             killed_for: None,
             agent_tools,
         })
+    }
+
+    pub(crate) fn opened_at(&self) -> i64 {
+        self.opened_at
     }
 
     /// Reads a line. Each has an id of its own, so one that comes twice in a row is one.

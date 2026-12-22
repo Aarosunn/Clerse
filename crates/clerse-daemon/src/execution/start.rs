@@ -1029,8 +1029,8 @@ pub(super) struct OwnPlace {
 pub(super) enum NoPlace {
     /// Its window runs a turn, which may be about to take this very session.
     Busy,
-    /// It may not go on: its chat was deleted, or is no longer in Bypass while the process is. Or the
-    /// daemon stops.
+    /// It may not go on: its chat was deleted, or is no longer in Bypass while the process is, or the user
+    /// has said "no" to the folder's settings, which the process has. Or the daemon stops.
     Never,
 }
 
@@ -1051,6 +1051,13 @@ pub(super) fn own_place(app: &Arc<App>, whose: &Parked, apart: bool) -> Result<O
     let window = window.map_err(never)?.ok_or(NoPlace::Never)?;
     let now = mode::get_for_head(store, window.head).map_err(never)?;
     if whose.mode() == PermissionMode::Bypass && now != PermissionMode::Bypass {
+        return Err(NoPlace::Never);
+    }
+    let setup = &whose.setup;
+    if setup.cli.driver == Driver::Claude
+        && setup.own_settings
+        && folder::is_no(app, whose.project_id)
+    {
         return Err(NoPlace::Never);
     }
     let tip = store.get_node(whose.tip).map_err(internal).map_err(never)?;

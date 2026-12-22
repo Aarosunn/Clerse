@@ -307,6 +307,16 @@ impl AnySession {
         }
     }
 
+    /// When it was started (unix ms). Of a Claude: it has the folder's files as they were then.
+    pub(crate) fn opened_at(&self) -> i64 {
+        match self {
+            AnySession::Claude(s) => s.opened_at(),
+            AnySession::Codex(_) => i64::MAX,
+            #[cfg(test)]
+            AnySession::Script(_) => 0,
+        }
+    }
+
     pub(crate) async fn next(&mut self) -> Result<DriverEvent, Gone> {
         each!(self, s => s.next().await)
     }

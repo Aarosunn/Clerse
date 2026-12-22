@@ -198,6 +198,11 @@ pub(crate) fn settings_held(app: &Arc<App>, folder: &Path) -> impl Fn() -> bool 
     move || now() == before
 }
 
+/// The user has said "no". A process from before that may still have the folder's settings.
+pub(crate) fn is_no(app: &App, id: ProjectId) -> bool {
+    matches!(stored(app, id), Ok(Some(answer)) if answer.claude == FolderChoice::No)
+}
+
 /// The folder's answer is newer than `since` (unix ms): a process from before it has the old files.
 pub(crate) fn answered_since(app: &App, id: ProjectId, since: i64) -> bool {
     !matches!(stored(app, id), Ok(answer) if answer.as_ref().is_none_or(|a| a.at < since))

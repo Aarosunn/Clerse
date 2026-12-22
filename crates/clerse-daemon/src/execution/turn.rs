@@ -455,9 +455,10 @@ impl Turn {
             // It stays up for the next message from this node (idle timer, LRU cap), and for what it
             // runs in the background; after an error only for that: nobody stopped its agents.
             let failed = self.node.status == NodeStatus::Error && !stopped;
-            // It started with the folder's files as they were before an answer about them.
+            // It started with the folder's files as they were before an answer about them. The process,
+            // not this reply: that can be a turn of the CLI's own, long after the answer.
             let old_files = self.setup.cli.driver == Driver::Claude
-                && folder::answered_since(&self.app, self.project_id, self.node.created_at);
+                && folder::answered_since(&self.app, self.project_id, session.opened_at());
             let id = self.park(session, woken);
             if !still_current_epoch || failed || old_files {
                 self.app.live.expire(id);
@@ -1445,6 +1446,26 @@ mod tests {
             assert_eq!(turn.node.status, status, "{agent}");
             assert_eq!(app.live.list().len(), 1);
             assert!(script.stdin.is_empty(), "nothing more");
+        }
+    }
+
+    /// The process has the folder's files from before the answer, though the reply began after it (a turn
+    /// that the CLI started by itself).
+    #[tokio::test]
+    async fn a_process_from_before_an_answer_about_the_folder_takes_no_next_turn() {
+        for answered in [false, true] {
+            let (_dir, app, mut turn) = new_turn();
+            if answered {
+                let yes = clerse_protocol::FolderChoice::Yes;
+                folder::answer(&app, turn.project_id, yes, None).unwrap();
+                turn.node.created_at = crate::data::store::now_ms() + 1000;
+            }
+            let (session, script) = script::session(1);
+            script.says.send(completed(false)).unwrap();
+            let idle = Some(parked(&turn, session));
+            turn.run_once(idle, &Origin::New, &prompt()).await;
+            assert_eq!(turn.node.status, NodeStatus::Done);
+            assert_eq!(app.live.list().is_empty(), answered);
         }
     }
 
