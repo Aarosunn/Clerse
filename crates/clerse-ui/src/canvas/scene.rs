@@ -672,6 +672,9 @@ pub enum Item {
     },
     /// Claude went on by itself: a quiet line where the user's message would stand, with what woke it.
     Woken(String),
+    /// Another account answers from here on, or a new session was not told all of the chat: a thin
+    /// line above the message ("now on Codex", "12 older messages left out").
+    NowOn(String),
     /// A background command ended by itself: a quiet line, with a button that has the model told
     /// until it was (`told`).
     ShellEnded {

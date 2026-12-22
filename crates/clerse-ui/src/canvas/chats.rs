@@ -16,7 +16,7 @@ impl Workbench {
         let Some(l) = self.live_ref() else {
             return win;
         };
-        crate::btw::root_of(&l.model.nodes, win as NodeId) as WinId
+        crate::btw::root_of(&l.model, win as NodeId) as WinId
     }
 
     /// The x of chat window `id` (its root node), one `/clear` cut loose too. A branch has none: it
@@ -79,10 +79,7 @@ impl Workbench {
         self.switcher = None;
         let root = self.live_ref().and_then(|l| {
             let win = (self.scene.selected).map(|w| w as NodeId);
-            Some(crate::btw::root_of(
-                &l.model.nodes,
-                win.or(l.model.selected)?,
-            ))
+            Some(crate::btw::root_of(&l.model, win.or(l.model.selected)?))
         });
         if let Some(root) = root {
             self.start_chat_rename(root, FieldAt::Crumb, window, cx);

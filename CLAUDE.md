@@ -48,8 +48,8 @@ I'm building this to get productive with AI while understanding everything we bu
 - Parse CLI output defensively: unknown message types are ignored, never fatal.
 
 ## Hard rules (reasoning: SPEC §10)
-- Never read, copy, log, or reuse provider auth tokens or credential files. Always spawn the official `claude` or `codex` binary.
-- Scrub child env: remove ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CODE_USE_*, and for Codex OPENAI_* and CODEX_* (except CODEX_HOME, which the account sets, CODEX_SQLITE_HOME and CODEX_CA_CERTIFICATE), so the user's own login is used.
+- Never read, copy, log, or reuse provider auth tokens or credential files. Always spawn the official `claude`, `codex` or `agy` (Antigravity) binary.
+- Scrub child env: remove ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CODE_USE_*, and for Codex OPENAI_* and CODEX_* (except CODEX_HOME, which the account sets, CODEX_SQLITE_HOME and CODEX_CA_CERTIFICATE), and for `agy` GEMINI_*, GOOGLE_*, ANTIGRAVITY_*, AGY_* (except AGY_CLI_DISABLE_AUTO_UPDATE and AGY_CLI_AUTO_COMPACT_OVERRIDE) and the Google Cloud variables, so the user's own login is used.
 - Every tool approval goes through the permission bridge. The only exceptions are a chat's permission modes (ADR 0023): Auto, the default (the CLI's own classifier approves safe actions), and Bypass, only when the user picks it in the UI (`--permission-mode bypassPermissions`, no prompts; with Codex the sandbox `danger-full-access` and approval `never`). Never pass those modes, `--dangerously-skip-permissions`, or auto-allow tools otherwise.
 - Do not change a decision in SPEC §4 without adding an entry in `docs/spec/DECISIONS.md` and saying so.
 - Real `claude` usage is allowed (owner, 2026-12-07), capped at $50 from the start of the v0.2.0 run (owner, 2026-12-21; marker row in the ledger). Two test tiers:

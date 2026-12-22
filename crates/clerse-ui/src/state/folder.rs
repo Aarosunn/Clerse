@@ -201,6 +201,14 @@ impl Model {
         }
     }
 
+    /// The connection is new: a question that shows may have its answer by now.
+    pub(super) fn folder_asks_again(&self) -> Vec<Call> {
+        (self.folder_asks.iter())
+            .filter(|(_, ask)| ask.card.is_some())
+            .map(|(&project_id, _)| Call::FolderGet { project_id })
+            .collect()
+    }
+
     pub(super) fn drop_folder_asks(&mut self) {
         for (_, ask) in std::mem::take(&mut self.folder_asks) {
             self.give_back(ask.kept);

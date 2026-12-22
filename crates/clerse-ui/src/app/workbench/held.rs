@@ -56,7 +56,7 @@ impl Workbench {
             }
         }
         for (win, text) in sent_wins {
-            self.controls.set_cache_reset(win, false);
+            self.controls.sent(win);
             *self.queue_slide.entry(win).or_default() += 1;
             self.history
                 .entry(self.history_key())
@@ -173,7 +173,7 @@ impl Workbench {
         if sent {
             history.push(text.trim());
             if let Some(win) = self.composer_win {
-                self.controls.set_cache_reset(win, false);
+                self.controls.sent(win);
             }
         } else {
             history.reset();

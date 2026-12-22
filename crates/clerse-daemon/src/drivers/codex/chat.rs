@@ -25,8 +25,8 @@ use crate::drivers::event::{
     AgentLine, AskId, BackgroundLine, ContextNow, DriverEvent, End, PlanStep, Said,
     SubagentToolResultLine, SubagentToolUseLine, TaskStartedLine, ToolEnd, ToolStart, TurnEnd,
 };
-use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Session, Setup, Stop};
-use crate::features::accounts::Cli;
+use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Session, Setup, Stop, Users};
+use crate::features::accounts::{self, Cli};
 use crate::features::agent_tools::{self, Given};
 use crate::features::attachments::text_block;
 use crate::features::spawned::Calls;
@@ -35,7 +35,6 @@ use clerse_protocol::{
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
-use std::path::Path;
 use std::pin::pin;
 use std::sync::Arc;
 use std::task::{Context, Waker};
@@ -170,6 +169,8 @@ pub(crate) struct CodexSession {
     work: JoinSet<Done>,
     /// The chats hold the process: it ends with the last one of them.
     connection: Arc<Connection>,
+    /// This chat is one of the process's.
+    user: Users,
     /// Kept as long as the thread: with it goes its key.
     agent_tools: Option<Given>,
     /// The turn's calls of those that are not over.
@@ -203,14 +204,40 @@ impl CodexSession {
             access: access(&setup.purpose),
             config: agent_tools.as_ref().map(tools_config).unwrap_or_default(),
         };
+        let connection = (app.codex.get(&launch, Limits::default()).await)
+            .map_err(|e| not_open(app, cli, &e))?;
+        let mut session = Self::open_in(app, setup, origin, connection, &open, &options).await?;
+        if session.thread.is_none() {
+            return Ok(session); // the old conversation is lost
+        }
+        session.agent_tools = agent_tools;
+        let (app, connection) = (app.clone(), session.connection.clone());
+        session.work.spawn(async move {
+            app.codex.learn_models(&launch, &connection).await;
+            Done::Asked
+        });
+        Ok(session)
+    }
+
+    /// The chat in the process of `connection`.
+    async fn open_in(
+        app: &Arc<App>,
+        setup: &Setup,
+        origin: &Origin,
+        connection: Arc<Connection>,
+        open: &Open,
+        options: &ThreadOptions,
+    ) -> Result<Self, Gone> {
+        let cli = &setup.cli;
         let failed = |e: Error| not_open(app, cli, &e);
-        let connection = (app.codex.get(&launch, Limits::default()).await).map_err(failed)?;
+        // It counts from here on: with idle chats only, the process could lose them to the budget.
+        let _user = connection.users.clone();
         if let Origin::Fork { at: None, .. } = origin {
             // The whole thread could hold turns that came after the one this chat goes on from.
             let why = "it is not known where in the Codex conversation this chat goes on";
             return Ok(Self::lost(app, setup, connection, why.into()));
         }
-        let (opened, thread) = match Thread::open(&connection, &open, &options).await {
+        let (opened, thread) = match Thread::open(&connection, open, options).await {
             Ok(open) => open,
             // E.g. "no rollout found for thread id ...". Whatever the reason, the history is ours.
             Err(e) if refused_fork(&e) => {
@@ -226,14 +253,13 @@ impl CodexSession {
                 "they are not known".into(),
             ])));
         }
-        let mut session = Self::new(app, setup, connection, Some(thread), opened.model);
-        session.agent_tools = agent_tools;
-        let (app, connection) = (app.clone(), session.connection.clone());
-        session.work.spawn(async move {
-            app.codex.learn_models(&launch, &connection).await;
-            Done::Asked
-        });
-        Ok(session)
+        Ok(Self::new(
+            app,
+            setup,
+            connection,
+            Some(thread),
+            opened.model,
+        ))
     }
 
     /// A session that is over before it began, and says that the old conversation cannot go on: the
@@ -279,6 +305,7 @@ impl CodexSession {
             ready: VecDeque::new(),
             gone: None,
             work: JoinSet::new(),
+            user: connection.users.clone(),
             connection,
             agent_tools: None,
             our_calls: Vec::new(),
@@ -894,7 +921,7 @@ impl CodexSession {
             translate::TurnEnd::Completed => End::Completed,
             translate::TurnEnd::Interrupted => End::Interrupted,
             translate::TurnEnd::Failed(failure) => {
-                text = failure_text(&self.cli, &failure);
+                text = failure_text(&self.app, &self.cli, &failure);
                 End::Failed {
                     reason: failure.kind.end_reason(),
                     api_status: None,
@@ -1165,6 +1192,10 @@ impl Session for CodexSession {
         self.connection.pid()
     }
 
+    fn users(&self) -> Option<Users> {
+        Some(self.user.clone())
+    }
+
     fn agent_calls(&self) -> Option<&Arc<Calls>> {
         self.agent_tools.as_ref()?.calls.as_ref()
     }
@@ -1233,20 +1264,15 @@ fn not_open(app: &App, cli: &Cli, e: &Error) -> Gone {
 }
 
 /// Why a turn failed, for the chat.
-fn failure_text(cli: &Cli, failure: &Failure) -> String {
+fn failure_text(app: &App, cli: &Cli, failure: &Failure) -> String {
     match failure.kind {
-        FailureKind::SignedOut => signed_out(cli.config_dir.as_deref()),
+        FailureKind::SignedOut => {
+            let line = accounts::sign_in_line(app, cli);
+            format!("Codex is signed out. Run `{line}` in a terminal")
+        }
         _ if failure.message.is_empty() => "Codex failed and did not say why".into(),
         _ => failure.message.clone(),
     }
-}
-
-fn signed_out(folder: Option<&Path>) -> String {
-    let login = match folder {
-        Some(folder) => format!("CODEX_HOME='{}' codex login", folder.display()),
-        None => "codex login".into(),
-    };
-    format!("Codex is signed out. Run `{login}` in a terminal")
 }
 
 /// The images first, then one text: the attachments, as Claude gets them, and the message.
@@ -2433,17 +2459,40 @@ mod tests {
         assert_eq!(input(&prompt, &images), expected);
     }
 
-    #[test]
-    fn a_signed_out_codex_says_which_command_helps() {
+    #[tokio::test]
+    async fn a_signed_out_codex_says_which_command_helps() {
         let failure = Failure {
             kind: FailureKind::SignedOut,
             message: "401".into(),
         };
-        let mut cli = setup(PermissionMode::Auto).cli;
-        let plain = "Codex is signed out. Run `codex login` in a terminal";
-        assert_eq!(failure_text(&cli, &failure), plain);
-        cli.config_dir = Some("/my codex".into());
-        let own = "Codex is signed out. Run `CODEX_HOME='/my codex' codex login` in a terminal";
-        assert_eq!(failure_text(&cli, &failure), own);
+        let chat = chat(Limits::default()).await;
+        let said = failure_text(&chat.session.app, &chat.setup.cli, &failure);
+        let line = "Codex is signed out. Run `env -u CODEX_HOME codex login` in a terminal";
+        assert_eq!(said, line);
+    }
+
+    /// Else the budget sees a process with idle chats only, and takes them for nothing.
+    #[tokio::test]
+    async fn a_chat_that_is_being_opened_is_one_of_its_process() {
+        let mut chat = chat(Limits::default()).await;
+        let (app, connection) = (chat.session.app.clone(), chat.codex.connection.clone());
+        let options = ThreadOptions {
+            cwd: "/p".into(),
+            model: None,
+            effort: None,
+            access: Access::Auto,
+            config: Default::default(),
+        };
+        let users = connection.users.clone();
+        assert_eq!(users.sessions(1), 1);
+        let (origin, setup) = (Origin::New, chat.setup.clone());
+        let new = Open::New { ephemeral: false };
+        let opens = CodexSession::open_in(&app, &setup, &origin, connection, &new, &options);
+        let mut opens = pin!(opens);
+        tokio::select! {
+            _ = &mut opens => panic!("nobody has answered"),
+            _ = chat.codex.sent() => {}
+        }
+        assert_eq!(users.sessions(1), 2);
     }
 }

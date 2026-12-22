@@ -7,7 +7,7 @@ use crate::drivers::event::Woke;
 use crate::drivers::process::AbortOnDrop;
 use crate::drivers::{self, Origin, Prompt, Purpose, Setup};
 use crate::errors::{bad_request, internal, not_found};
-use crate::execution::history::{Replay, Retry};
+use crate::execution::history::{Replay, Retry, Told, other_agents_last};
 use crate::execution::pool::{Live, Parked};
 use crate::execution::reply;
 use crate::execution::turn::{Reuse, Turn, has_begun};
@@ -33,15 +33,27 @@ const MAX_PROMPT_CHARS: usize = 1_000_000;
 const DENY_NOTE: &str =
     "Earlier tool denials came from side-question mode; tools now go through normal approval.";
 
-/// One task list per chat (retries of the first message share it), for its turns and its btws. `created_at` keeps two data dirs (dev, tests) from sharing a list under one id.
+/// One task list per chat (retries of the first message share it), for its turns and its btws, and
+/// a new one each time another account goes on: that agent never made the tasks of the one before,
+/// and its first would take the number of one of them (`other_agents_last`). `created_at` keeps two data dirs (dev, tests) from sharing a list under one id.
 /// ponytail: per chat, not per branch: a fork then still finds the tasks it was created with;
 /// each branch's plan is our own (built from its stream). Ceiling: `TaskList` in one branch
 /// also shows tasks a sibling branch created or changed.
 ///
 /// It is named by the window the epoch began in: the chat's, or one with a `/clear` of its own. So
 /// a branch that a `/clear` cuts loose keeps its list, and with it the process started with it.
-pub(crate) fn task_list_id(app: &App, node: NodeId, epoch: u32) -> Result<String, RpcError> {
-    let mut root = mode::window_head(&app.store, epoch_start(app, node, epoch)?)?;
+///
+/// `account` runs what comes after `node`.
+pub(crate) fn task_list_id(
+    app: &App,
+    node: NodeId,
+    epoch: u32,
+    account: AccountId,
+) -> Result<String, RpcError> {
+    let context = app.store.context(node).map_err(internal)?;
+    let context = clear::epoch_suffix(&context, epoch);
+    let start = context.first().map_or(node, |s| s.id);
+    let mut root = mode::window_head(&app.store, start)?;
     // A branch made at the epoch's first message has nothing before it: it goes by that message.
     while let Some(head) = app.store.get_node(root).map_err(internal)?
         && head.content.session_epoch == epoch
@@ -55,7 +67,11 @@ pub(crate) fn task_list_id(app: &App, node: NodeId, epoch: u32) -> Result<String
         .get_node(root)
         .map_err(internal)?
         .map_or(0, |n| n.created_at);
-    Ok(task_list_of(root, created, epoch))
+    let list = task_list_of(root, created, epoch);
+    Ok(match other_agents_last(context, account) {
+        Some(reply) => format!("{list}-m{reply}"),
+        None => list,
+    })
 }
 
 /// The first message that `node`'s context has in `epoch`; `node` when there is none yet.
@@ -352,6 +368,9 @@ fn begin_turn(app: &Arc<App>, asked: Request) -> Result<TurnStarted, RpcError> {
     let (mut place, wrong) = find(app, &asked)?;
     let (slot, epoch) = claim(app, &mut place, wrong)?; // any early return frees it
     let mut plan = plan(app, &place, epoch, &asked)?;
+    if let Some(head) = place.head {
+        mode::moves_to(app, place.project.id, head, plan.setup.cli.driver)?;
+    }
     let stored = store(app, &place, &mut plan, asked.attachments, &slot)?;
     Ok(launch(app, place, plan, stored, slot))
 }
@@ -485,7 +504,8 @@ fn claim(
 /// What the CLI is told, and by which settings.
 struct Plan {
     epoch: u32,
-    /// The window's; a branch made by this turn keeps the mode of the window it leaves.
+    /// The window's, for the CLI that runs it; a branch made by this turn keeps the mode of the
+    /// window it leaves.
     mode: PermissionMode,
     /// What the user wrote and chose, as their message keeps it.
     prompt: String,
@@ -501,7 +521,7 @@ struct Plan {
     setup: Setup,
     origin: Origin,
     /// `prompt`, with the history as text when there is no session to go on from.
-    text: String,
+    told: Told,
     /// For when that session is gone.
     retry: Option<Retry>,
     /// The resumed session's total so far.
@@ -514,8 +534,6 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
     let Place {
         target, project, ..
     } = place;
-    let task_list = task_list_id(app, target.id, epoch)?;
-
     let (prompt, options) = if place.resend {
         let prompt = (asked.prompt.clone()).unwrap_or_else(|| target.content.text.clone());
         check_prompt(&prompt)?;
@@ -536,15 +554,15 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
         let prompt = asked.prompt.clone().expect("send always has a prompt");
         (prompt, asked.options.clone())
     };
-    let mode = match asked.new_window {
-        Some(mode) => mode,
-        None => mode::of_window(&app.store, target.id)?,
-    };
-
     if let Some(e) = &options.effort {
         check_effort(e)?;
     }
     let account = options.account_id.unwrap_or(target.account_id);
+    let mode = match asked.new_window {
+        Some(mode) => mode,
+        None => mode::for_account(&app.store, target.id, account)?,
+    };
+    let task_list = task_list_id(app, target.id, epoch, account)?;
     let cli = accounts::cli(app, account)?;
     check_mode(cli.driver, mode)?;
     // Nothing is stored yet: a turn that must wait for the answer leaves no trace.
@@ -634,8 +652,8 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
         })?;
     }
 
-    let text = if resume.is_some() {
-        prompt.clone()
+    let told = if resume.is_some() {
+        Told::just(&prompt)
     } else {
         // A message asked again brings what it brought.
         let own = target.content.attachments.iter().filter(|_| place.resend);
@@ -669,7 +687,7 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
         linked,
         setup,
         origin: Origin::from(resume, resume_at),
-        text,
+        told,
         retry,
         cost_base,
         reuse,
@@ -708,7 +726,7 @@ fn store(
     let (plan_note, deny_from) = match plan.last {
         Some(p) => {
             let goes_on = !place.resend && !place.is_draft && place.head.is_some();
-            let (note, deny) = one_time_notes(app, p, goes_on)?;
+            let (note, deny) = one_time_notes(app, p, plan.account, goes_on)?;
             (note, deny.then_some(p))
         }
         None => (None, None),
@@ -733,6 +751,7 @@ fn store(
 
     let reply = NodeContent {
         session_epoch: plan.epoch,
+        replayed: plan.told.replayed,
         ..Default::default()
     };
     let stored = if place.is_draft {
@@ -970,7 +989,7 @@ fn launch(app: &Arc<App>, place: Place, plan: Plan, stored: Stored, slot: TurnSl
         )
     };
     let prompt = Prompt {
-        text: plan.text,
+        text: plan.told.text,
         attachments: stored.attachments,
     };
     run(app, turn, plan.origin, prompt);
@@ -1068,7 +1087,7 @@ pub(super) fn own_place(app: &Arc<App>, whose: &Parked, apart: bool) -> Result<O
     not_hidden(app, whose.tip).map_err(never)?;
     let window = store.window_path(whose.tip).map_err(internal);
     let window = window.map_err(never)?.ok_or(NoPlace::Never)?;
-    let now = mode::get_for_head(store, window.head).map_err(never)?;
+    let now = mode::for_cli(store, window.head, whose.setup.cli.driver).map_err(never)?;
     if whose.mode() == PermissionMode::Bypass && now != PermissionMode::Bypass {
         return Err(NoPlace::Never);
     }
@@ -1337,9 +1356,10 @@ pub(crate) fn setting_str(app: &App, key: &str) -> Option<String> {
 fn one_time_notes(
     app: &App,
     parent: NodeId,
+    account: AccountId,
     continues_window: bool,
 ) -> Result<(Option<PlanNote>, bool), RpcError> {
-    let plan = crate::features::plan::take_note(app, parent);
+    let plan = crate::features::plan::take_note(app, parent, account);
     let deny = continues_window && app.store.deny_note_owed(parent).map_err(internal)?;
     Ok((plan, deny))
 }
@@ -1432,7 +1452,7 @@ mod tests {
             });
             assert!(matches!(plan.origin, Origin::Fork { .. }));
             // The history is there when that session is gone.
-            let again = plan.retry.unwrap().text(&app, vec![]).unwrap();
+            let again = plan.retry.unwrap().told(&app, vec![]).unwrap().text;
             assert_eq!(again.matches("Assistant: a word").count(), replies);
             peak
         };
@@ -1557,7 +1577,7 @@ mod tests {
         plan_note(&app);
         // (plan note carried, deny note owed)
         let notes = |continues| {
-            let (plan, deny) = one_time_notes(&app, btw_reply, continues).unwrap();
+            let (plan, deny) = one_time_notes(&app, btw_reply, 1, continues).unwrap();
             (plan.is_some(), deny)
         };
         // A turn that starts a window of its own (branch, fork, retry) gets the plan note only.

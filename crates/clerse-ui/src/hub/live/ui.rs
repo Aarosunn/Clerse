@@ -127,6 +127,12 @@ pub enum Click {
     Dismiss,
     /// An account's header on Settings > Usage: fold or open its card (menu.js `ufold`).
     UsageFold(AccountId),
+    /// A double click on an account's name there: edit it.
+    AccountName(AccountId),
+    /// "Add a Claude account" under the accounts: open its fields.
+    AddAccount,
+    /// One of those fields: it takes the keys.
+    AccountField(AccountField),
     /// Settings > Cost "Where it went" segmented control (menu.js `cby`).
     CostBy(CostBy),
 }
@@ -152,12 +158,18 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
     if st.editing == Editing::Filter {
         st.editing = Editing::None;
     }
-    // A press away from the name field closes it, nothing added (menu.js: focusout).
+    // A press away from the name field closes it, nothing added (menu.js: focusout); an account's
+    // name is saved, as every rename is.
     if c == Click::FieldAway {
-        if st.editing == Editing::Collection {
-            st.editing = Editing::None;
-            st.text.clear();
+        match st.editing {
+            Editing::Collection => st.text.clear(),
+            Editing::Account(id) => {
+                st.editing = Editing::None;
+                return rename_account(st, live, id);
+            }
+            _ => return None,
         }
+        st.editing = Editing::None;
         return None;
     }
     // A drag moves no cursor and gives no pane the keys: it only carries canvases to a drop.
@@ -183,8 +195,8 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
     }
     match c {
         Click::Dismiss => {
-            if st.sheet.when.is_some() {
-                st.sheet.when = None;
+            if st.sheet.when.is_some() || st.sheet.adding.is_some() {
+                st.drop_open_choice();
                 None
             } else if st.layer == Layer::Settings {
                 close_settings(st);
@@ -322,6 +334,23 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
                 st.row = row;
                 st.sheet.fold_usage(id);
             }
+            None
+        }
+        Click::AccountName(_) | Click::AddAccount | Click::AccountField(_)
+            if st.layer != Layer::Settings || st.sheet.section != Section::Usage =>
+        {
+            None
+        }
+        Click::AccountName(id) => {
+            open_account_name(st, live, id);
+            None
+        }
+        Click::AddAccount => {
+            open_new_account(st, live, AccountField::Name);
+            None
+        }
+        Click::AccountField(f) => {
+            open_new_account(st, live, f);
             None
         }
         Click::CostBy(by) => {

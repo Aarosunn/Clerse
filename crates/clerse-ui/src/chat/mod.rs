@@ -25,4 +25,5 @@ pub mod window;
 pub mod work;
 
 mod composer;
-pub use composer::{CACHE_RESET_CUE, SentHistory};
+pub(crate) use composer::SlashRowsKey;
+pub use composer::{BYPASS_OFF_CUE, CACHE_RESET_CUE, NO_BYPASS_CUE, SentHistory};

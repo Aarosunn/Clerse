@@ -416,7 +416,7 @@ impl ThreadWindow {
         }
         if let Some((mode, driver)) = w.mode.filter(|_| look.is_some_and(|l| l.mode_pill)) {
             frame = frame.mode_pill(
-                crate::chat::mode::pill(mode, driver, self.has_bypass),
+                crate::chat::mode::pill(mode, self.next_cli.unwrap_or(driver), self.has_bypass),
                 self.emit_ring(WinEvent::Mode(id)),
             );
         }

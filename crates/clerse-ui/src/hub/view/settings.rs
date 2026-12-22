@@ -578,12 +578,12 @@ fn shells(of: &[RunningShell], tx: &Tx) -> Div {
 
 /// The Usage page (menu.js 739-746, menu.css 416-437): a block per account, each a header that
 /// folds the card of limit bars (or the empty notice) under it.
-fn usage(accounts: &[Usage], tx: &Tx) -> Div {
+fn usage(p: &UsagePage, tx: &Tx) -> Div {
     div()
         .flex()
         .flex_col()
         .debug_selector(|| "settings-usage".into())
-        .children(accounts.iter().flat_map(|a| {
+        .children(p.accounts.iter().flat_map(|a| {
             let card = UsageFold {
                 account: a.account,
                 look: agent_look(a.driver),
@@ -596,11 +596,137 @@ fn usage(accounts: &[Usage], tx: &Tx) -> Div {
                 card.into_any_element(),
             ]
         }))
+        .child(add_row(p.add.focused, tx))
+        .child(AccountFields {
+            open: p.add.form.is_some(),
+            form: p.add.form.clone().unwrap_or_default(),
+            tx: tx.clone(),
+        })
 }
 
 /// An element id that is the account's own.
 fn of(name: &'static str, account: AccountId) -> (&'static str, u64) {
     (name, account as u64)
+}
+
+/// A row of the page that is no card: an account's header, and the one that adds an account.
+fn head_row(id: (&'static str, u64), focused: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .mt(u(10.))
+        .mb(u(6.))
+        .h(u(USAGE_HEADER_H))
+        .px(u(10.))
+        .rounded(u(PAGE_ROW_RADIUS))
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .when(focused, |d| d.bg(color_a(PAGE_ROW_FOCUS_A)))
+        .hover(|s| s.bg(color_a(PAGE_ROW_FOCUS_A)))
+}
+
+/// "Add a Claude account", quiet under the last block.
+fn add_row(focused: bool, tx: &Tx) -> Stateful<Div> {
+    head_row(("settings-account-add", 0), focused)
+        .debug_selector(|| "settings-account-add".into())
+        .gap(u(8.))
+        .on_click(tx.on(Click::AddAccount))
+        .child(icon(Icon::Plus, u(13.), color(TEXT_HINT)))
+        .child(
+            text_w(TYPE_LABEL, TEXT_HINT, WEIGHT_MEDIUM)
+                .line_height(relative(HUB_LINE_HEIGHT))
+                .child(AddAccount::LABEL),
+        )
+}
+
+/// The fields under that row, folding as an account's card does.
+#[derive(IntoElement)]
+struct AccountFields {
+    open: bool,
+    form: AccountForm,
+    tx: Tx,
+}
+
+impl RenderOnce for AccountFields {
+    fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+        // Two fields, the borders and the line under them.
+        let full_h = 2. * USAGE_ROW_H + 2. + 44.;
+        let ids = [("settings-account-fold", 0), ("settings-account-fade", 0)];
+        folding(ids, self.open, full_h, window, cx, || {
+            account_fields(&self.form, &self.tx)
+        })
+    }
+}
+
+fn account_fields(f: &AccountForm, tx: &Tx) -> Div {
+    let field = |label: &'static str, at: AccountField, typed: &str, hint: &str| {
+        let on = f.on == Some(at);
+        div()
+            .id(("settings-account-field", at as usize))
+            .debug_selector(move || format!("settings-account-field-{}", at as usize))
+            .w_full()
+            .h(u(USAGE_ROW_H))
+            .px(u(18.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(u(26.))
+            .border_b_1()
+            .border_color(color(ROW_DIVIDER))
+            .cursor_text()
+            .on_click(tx.on(Click::AccountField(at)))
+            .child(
+                text_w(TYPE_BODY, TEXT, WEIGHT_MEDIUM)
+                    .flex_none()
+                    .line_height(relative(HUB_LINE_HEIGHT))
+                    .child(label),
+            )
+            .child(typed_name_field(typed, hint, on))
+    };
+    settings_card()
+        .border_color(color(SHEET_CARD_BORDER))
+        .debug_selector(|| "settings-account-form".into())
+        .child(field("Name", AccountField::Name, &f.name, "Claude 2"))
+        .child(field(
+            "Settings folder",
+            AccountField::Folder,
+            &f.folder,
+            "/home/you/.claude-2",
+        ))
+        .child(
+            div()
+                .px(u(18.))
+                .py(u(12.))
+                .flex()
+                .flex_col()
+                .gap(u(4.))
+                .children(f.refused.as_ref().map(|why| {
+                    text(TYPE_SETTING_DESC, DANGER)
+                        .whitespace_normal()
+                        .line_height(relative(HUB_LINE_HEIGHT))
+                        .debug_selector(|| "settings-account-refused".into())
+                        .child(sh(why))
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .items_baseline()
+                        .gap(u(6.))
+                        .child(
+                            text(TYPE_SETTING_DESC, TEXT_HINT)
+                                .line_height(relative(HUB_LINE_HEIGHT))
+                                .child(match f.is_new {
+                                    true => "No such folder yet. Sign in there first:",
+                                    false => "Sign in there first:",
+                                }),
+                        )
+                        .child(
+                            mono(TYPE_META, TEXT_SECONDARY)
+                                .line_height(relative(HUB_LINE_HEIGHT))
+                                .child("CLAUDE_CONFIG_DIR=<folder> claude auth login"),
+                        ),
+                ),
+        )
 }
 
 fn usage_header(a: &Usage, tx: &Tx) -> Stateful<Div> {
@@ -617,20 +743,37 @@ fn usage_header(a: &Usage, tx: &Tx) -> Stateful<Div> {
         },
         motion::USAGE_CHEVRON,
     );
-    div()
-        .id(of("settings-usage-header", id))
+    let name = match &a.renaming {
+        Some(typed) => {
+            let away = tx.clone();
+            div()
+                .debug_selector(move || format!("settings-account-name-field-{id}"))
+                .on_mouse_down_out(move |_, w, cx| away.send(Click::FieldAway, w, cx))
+                .child(typed_name_field(typed, &a.name, true))
+                .into_any_element()
+        }
+        None => {
+            let tx = tx.clone();
+            div()
+                .id(of("settings-account-name", id))
+                .debug_selector(move || format!("settings-account-name-{id}"))
+                // The header folds with each click, so after two it is as it was.
+                .on_click(move |e, w, cx| {
+                    if e.click_count() == 2 {
+                        tx.send(Click::AccountName(id), w, cx);
+                    }
+                })
+                .child(
+                    text_w(TYPE_LABEL, TEXT_SECONDARY, WEIGHT_MEDIUM)
+                        .line_height(relative(HUB_LINE_HEIGHT))
+                        .child(sh(&a.name)),
+                )
+                .into_any_element()
+        }
+    };
+    head_row(of("settings-usage-header", id), a.focused)
         .debug_selector(move || format!("settings-usage-header-{id}"))
-        .mt(u(10.))
-        .mb(u(6.))
-        .h(u(USAGE_HEADER_H))
-        .px(u(10.))
-        .rounded(u(PAGE_ROW_RADIUS))
-        .flex()
-        .items_center()
         .justify_between()
-        .cursor_pointer()
-        .when(a.focused, |d| d.bg(color_a(PAGE_ROW_FOCUS_A)))
-        .hover(|s| s.bg(color_a(PAGE_ROW_FOCUS_A)))
         .on_click(tx.on(Click::UsageFold(id)))
         .child(
             div()
@@ -639,11 +782,7 @@ fn usage_header(a: &Usage, tx: &Tx) -> Stateful<Div> {
                 .gap(u(8.))
                 .child(chevron)
                 .child(agent_look(a.driver).colour_icon())
-                .child(
-                    text_w(TYPE_LABEL, TEXT_SECONDARY, WEIGHT_MEDIUM)
-                        .line_height(relative(HUB_LINE_HEIGHT))
-                        .child(sh(&a.name)),
-                )
+                .child(name)
                 .children((!a.summary.is_empty()).then(|| {
                     // `.sum.cm-mono`.
                     mono(TYPE_META, TEXT_HINT)
@@ -675,41 +814,44 @@ struct UsageFold {
 
 impl RenderOnce for UsageFold {
     fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
-        let open = if self.shut { 0. } else { 1. };
         let id = self.account;
-        let height = motion::glide(
-            of("settings-usage-fold", id),
-            open,
-            motion::USAGE_FOLD,
-            window,
-            cx,
-        );
-        let fade = motion::glide(
-            of("settings-usage-fade", id),
-            open,
-            motion::USAGE_FADE,
-            window,
-            cx,
-        );
-        if height == 0. && fade == 0. {
-            return div().into_any_element();
-        }
-        let card = usage_card(id, self.look, self.old, &self.rows);
-        if height == 1. && fade == 1. {
-            return card.into_any_element();
-        }
         let full_h = if self.rows.is_empty() {
             54.
         } else {
             self.rows.len() as f32 * USAGE_ROW_H + 2.
         };
-        div()
-            .overflow_hidden()
-            .max_h(u(full_h * height))
-            .opacity(fade)
-            .child(card)
-            .into_any_element()
+        let ids = [of("settings-usage-fold", id), of("settings-usage-fade", id)];
+        folding(ids, !self.shut, full_h, window, cx, || {
+            usage_card(id, self.look, self.old, &self.rows)
+        })
     }
+}
+
+/// `card`, about `full_h` tall, folding between open and shut; `ids` are its height's and its
+/// opacity's.
+fn folding(
+    ids: [(&'static str, u64); 2],
+    open: bool,
+    full_h: f32,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+    card: impl FnOnce() -> Div,
+) -> AnyElement {
+    let to = if open { 1. } else { 0. };
+    let height = motion::glide(ids[0], to, motion::USAGE_FOLD, window, cx);
+    let fade = motion::glide(ids[1], to, motion::USAGE_FADE, window, cx);
+    if height == 0. && fade == 0. {
+        return div().into_any_element();
+    }
+    if height == 1. && fade == 1. {
+        return card().into_any_element();
+    }
+    div()
+        .overflow_hidden()
+        .max_h(u(full_h * height))
+        .opacity(fade)
+        .child(card())
+        .into_any_element()
 }
 
 fn usage_card(id: AccountId, look: AgentLook, old: bool, rows: &[UsageRow]) -> Div {

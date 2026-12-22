@@ -304,6 +304,19 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - 16:26: **known fault on main since 022178e7 (15:59): a click on a kept element (composer's button row) can get lost if the page draws between press and release.** S2b fixes it alone on `v020-S2b-click`, merge at once; not in the 21:00 trial build without it. Then S2b's canvas step (668a9c76: tiles-20 layouts 9542 -> 5064) and the tab. D3b goes on with step 2 (picker, pill); xhigh review of it runs (a6ff58bb4c4aa8ded -> `.runs/tmp/REV2/G.md`): must-fix findings before its merge. Real check 27 passes. Asked the owner: may `agy` be named in the CLAUDE.md hard rules.
 
+- 16:34: main `b80e4f47` (H2: no freeze with many chats). In the merge check: FIXB1, P11c (idle budget), D4b (accounts). claude2 since 16:31 (its 5-hour window is new): **D5** (L3, `v020-D5`, prompt `V-D5b`), **REV4** (xhigh review of D4b, P11c, H2, FIXB1 -> `.runs/tmp/REV2/H.md`; tests in L5). This account: S2b (`v020-S2b-click` first), V6, D3b (L12: G1 to G12 of `.runs/tmp/REV2/G.md` before its merge), RESUME (L4: once per reply, no hooks), H2 `v020-GAP` (L15: a client that missed events is closed and reloads), FIXB2 (L11: `KillTree` can leave a stopped CLI). To run by me: D4b's two real tests (`real_capture_not_logged_in`, `real_two_logins`, commands in its report `.runs/logs/D4b.c2.ndjson`), RESUME's probe line, D5's real.py.
+- Deleted at 16:33 (run-made): 5.2 GB of old program copies in `.runs/tmp/{FEEL/bin1-5,S2,S3,P9,V3}`, `target-L3`, `wt-L11/.target`; four stopped fake CLIs ended.
+
+- 16:48: main `4a9fd4a3` (+ FIXB2 in the merge check): lost-click fix, P11c, D4b, FIXB1, both real login tests. REV4 (`.runs/tmp/REV2/H.md`): no must-fix; H1 to H9 are being fixed on claude2 (**FIXH**, L5, `v020-REV4`, prompt `V-FIXH`; decided there: `ANTHROPIC_CUSTOM_HEADERS` is scrubbed, a side question follows the newest message's account). RESUME gets two last conditions; its real probe is ok (no hooks, no cost). Owner said yes at 16:41: `agy` in the CLAUDE.md hard rules (done, 25780aca), this run's copies in `~/.debug` deleted (`perf --buildid-dir .runs/tmp/perf-ids` from now on). S2b: canvas step and tab on main by about 19:30, else the canvas step alone.
+
+- 17:10: D5 (move a chat), RESUME and DOCS are on main (`d05d31ee`). The click-through's folder part failed there about one
+  run in six: the script clicked Yes inside the 0.6 s in which a card takes no click; it waits now, 12 of 12 (`67a1f7ce`).
+  In the merge check after the behaviour pass: FIXH (H1-H9), that wait, S2b's canvas step, D5b (Bypass stays with its CLI).
+  Last strict review (REV2/I.md): **I1 must-fix**, a link through `/proc/self/cwd` gets hooks past the folder question ->
+  `v020-FIXI`, with I2 (values of variables on the card) and I3; I4 (an edit could be asked twice) -> `v020-I4`; I5 (a
+  branch's plan after `/clear`) -> `v020-I5`. BN: tonight's clients keep up with the new daemon. Open with the owner: the
+  `large-ask` lines limit 348 -> 356. claude2: no job, 5-hour window at 86 % until 21:10.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;

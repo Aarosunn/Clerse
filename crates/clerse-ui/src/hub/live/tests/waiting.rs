@@ -701,7 +701,7 @@ fn another_clis_request_says_what_it_is_and_hides_nothing() {
     let hides = json!({ "command": "ls \u{202e}x" });
     let (lines, always) = shown(any, ToolKind::Command, hides);
     assert_eq!(lines, ["ls \u{fffd}x"]);
-    assert_eq!(always, format!("always allow {any} here"));
+    assert_eq!(always, format!("always, in this project: {any}"));
     let host = json!({ "url": "https://a.example" });
     let (lines, _) = shown("network access", ToolKind::Web, host);
     assert_eq!(lines, ["Reach https://a.example"]);
@@ -714,7 +714,7 @@ fn another_clis_request_says_what_it_is_and_hides_nothing() {
         lines,
         ["ma\u{fffd}il", "{", "  \"message\": \"Send?\"", "}"]
     );
-    assert_eq!(always, "always allow ma\u{fffd}il here");
+    assert_eq!(always, "always, in this project: ma\u{fffd}il");
 }
 
 #[test]

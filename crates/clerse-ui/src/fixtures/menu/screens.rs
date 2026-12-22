@@ -144,7 +144,7 @@ pub(super) fn settings() -> Settings {
             section(Section::Cost, Glyph::Coins, "Cost", false),
         ],
         title: s("Permissions"),
-        subtitle: s("How long Claude waits, and what it can do without asking."),
+        subtitle: s("How long an agent waits, and what it can do without asking."),
         page: Page::Permissions(Box::new(Permissions {
             timeout: SliderSetting {
                 label: s("Approval timeout"),
@@ -160,7 +160,10 @@ pub(super) fn settings() -> Settings {
             when_passes: DropdownSetting {
                 label: s("When the timeout passes"),
                 options: vec![
-                    (s("Deny and keep going"), s("Claude carries on without it.")),
+                    (
+                        s("Deny and keep going"),
+                        s("The agent carries on without it."),
+                    ),
                     (
                         s("Deny and stop"),
                         s(

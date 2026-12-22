@@ -8,7 +8,7 @@ use crate::codex_chats::{
 };
 use crate::harness::*;
 use clerse_protocol::{EndReason, Event, Node, NodeContent, NodeStatus, ServerMsg};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::time::Duration;
 
 /// How long the user looks at a turn that will not go on before they stop it.
@@ -168,9 +168,9 @@ impl Broken {
             let stop = json!({ "shell_id": shell["id"] });
             self.c.call("shell.stop", stop).await;
         }
-        setting(&mut self.c, "max_live_processes", json!(0)).await;
+        setting(&mut self.c, "live_memory_mb", json!(0)).await;
         self.no_cli().await;
-        setting(&mut self.c, "max_live_processes", json!(3)).await;
+        setting(&mut self.c, "live_memory_mb", Value::Null).await;
         let root = self.c.new_chat(self.project).await;
         let file = self.env.dir.path().join("break");
         std::fs::write(&file, format!("{at} {how}")).unwrap();

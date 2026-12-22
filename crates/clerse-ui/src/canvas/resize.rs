@@ -65,7 +65,7 @@ fn save_rect(l: &mut Live, id: WinId, rect: Rect) {
     let chat = (l.model.views.iter())
         .find(|x| x.id == v)
         .and_then(|x| x.node_id)
-        .map_or(0, |n| crate::btw::root_of(&l.model.nodes, n));
+        .map_or(0, |n| crate::btw::root_of(&l.model, n));
     let calls = crate::viewer::place::put(&mut l.model, v, Some(rect), chat, "resize View");
     l.send_all(calls);
 }
@@ -100,7 +100,7 @@ impl Workbench {
             .zip(self.live_ref())
             .and_then(|(v, l)| {
                 let n = l.model.views.iter().find(|x| x.id == v)?.node_id?;
-                let root = crate::btw::root_of(&l.model.nodes, n) as WinId;
+                let root = crate::btw::root_of(&l.model, n) as WinId;
                 self.scene
                     .windows
                     .iter()

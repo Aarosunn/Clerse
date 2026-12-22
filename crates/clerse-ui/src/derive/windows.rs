@@ -1,7 +1,9 @@
 //! Window builders: View windows, threads and their windows, tab status.
 
 use super::*;
+use clerse_protocol::{AccountId, Shell};
 use clerse_theme::components::Attempts;
+use std::cell::OnceCell;
 
 /// View `v` as a card: its name on the tab, its item as the body.
 pub(super) fn view_window(
@@ -47,6 +49,22 @@ pub(super) struct Ctx<'a> {
     pub(super) ui: &'a UiState,
     pub(super) now_ms: i64,
     pub(super) selected_win: Option<WinId>,
+    /// The background shells each reply started, and the calls that started an agent.
+    pub(super) shells: HashMap<NodeId, Vec<&'a Shell>>,
+    pub(super) agent_calls: HashSet<(NodeId, &'a str)>,
+    /// The model of each account's newest reply, once a thread without a reply asks.
+    pub(super) said_model: OnceCell<HashMap<AccountId, &'a str>>,
+}
+
+impl Ctx<'_> {
+    fn said_model(&self, account: AccountId) -> Option<String> {
+        let read = || {
+            (self.model.nodes.iter())
+                .filter_map(|n| Some((n.account_id, n.content.model.as_deref()?)))
+                .collect()
+        };
+        (self.said_model.get_or_init(read).get(&account)).map(|m| m.to_string())
+    }
 }
 
 pub(super) const ZERO: Rect = Rect {
@@ -173,7 +191,8 @@ pub(crate) fn thread_map(nodes: &[Node]) -> Threads {
 /// setting (it is Claude's), else the model of the account's newest reply on this thread, else of
 /// its newest reply anywhere. With none of them the model is not known yet: "Model", or the name of
 /// a CLI that is not Claude. A later account of the same CLI is named too.
-fn thread_model_label(model: &Model, visible: &[&Node]) -> String {
+fn thread_model_label(ctx: &Ctx, visible: &[&Node]) -> String {
+    let model = ctx.model;
     let account = visible.last().map_or(FIRST_ACCOUNT, |n| n.account_id);
     let own = model.accounts.iter().find(|a| a.id == account);
     let claude = own.is_none_or(|a| a.driver == Driver::Claude);
@@ -184,7 +203,7 @@ fn thread_model_label(model: &Model, visible: &[&Node]) -> String {
     };
     let raw = (model.model_name.clone().filter(|_| claude))
         .or_else(|| visible.iter().rev().find_map(|n| said(n)))
-        .or_else(|| model.nodes.iter().rev().find_map(said));
+        .or_else(|| ctx.said_model(account));
     let name = match (raw, own) {
         (Some(raw), _) => model_display(&model.accounts, &raw),
         (None, Some(a)) if !claude => return a.name.clone(),
@@ -340,6 +359,9 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
             d.node_of_item.insert((id, items.len()), n.id);
             items.push(it);
         };
+        if let Some(words) = now_on(ctx, n, visible_nodes.get(i + 1).copied()) {
+            push(&mut items, Item::NowOn(words));
+        }
         match n.role {
             Role::User if n.content.woken => {
                 push(&mut items, Item::Woken(plain_line(&n.content.text)));
@@ -511,15 +533,22 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
             .find(|n| n.status == NodeStatus::Streaming)
             .map(|n| format_duration(ctx.now_ms - n.created_at)),
         // The empty project's placeholder has no daemon window: its mode is the UI's until then.
-        mode: Some(session_head.map_or_else(
+        mode: Some(daemon.map_or_else(
             || (model.first_mode(), Driver::Claude),
-            |h| (model.permission_mode(h), model.driver_of(h)),
+            |w| (model.permission_mode(w.head), model.driver_of(w.tip)),
         )),
         // Live threads grow at the bottom: show the newest part.
         scroll_end: true,
         branch: Some(branch),
         pane: Some(kind),
-        about: about(model, kind, chat_root, &visible_nodes, items.is_empty()),
+        about: about(
+            model,
+            kind,
+            chat_root,
+            line.first().map_or(&[][..], chain),
+            &visible_nodes,
+            items.is_empty(),
+        ),
         ..Win::new(
             id,
             WinKind::Thread,
@@ -528,6 +557,33 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
             Body::Thread { items, composer },
         )
     }
+}
+
+/// What the line above message `n` says when another account answers it than gave the reply before
+/// it in the chat, wherever that stands: a branch can start with it; and, whoever answers, how many
+/// messages did not fit when a new session was told the chat. After a `/clear` nothing was
+/// carried over, so nothing is said. `next`: what follows `n` on screen.
+fn now_on(ctx: &Ctx, n: &Node, next: Option<&Node>) -> Option<String> {
+    let (model, sent) = (ctx.model, n.status != NodeStatus::Draft);
+    let before = &model.nodes[*ctx.index.get(&n.parent_id?)?];
+    let goes_on = before.content.session_epoch == n.content.session_epoch;
+    if n.role != Role::User || !sent || !goes_on {
+        return None;
+    }
+    let account = model.accounts.iter().find(|a| a.id == n.account_id);
+    let name = account.map_or_else(|| "another agent".into(), |a| plain_line(&a.name));
+    let reply = next.filter(|r| r.parent_id == Some(n.id));
+    let left_out = reply
+        .and_then(|r| r.content.replayed)
+        .map_or(0, |r| r.left_out);
+    let moved = (before.account_id != n.account_id).then(|| format!("now on {name}"));
+    let cut = match left_out {
+        0 => None,
+        1 => Some("1 older message left out".to_string()),
+        k => Some(format!("{k} older messages left out")),
+    };
+    let says: Vec<String> = moved.into_iter().chain(cut).collect();
+    (!says.is_empty()).then(|| says.join(" \u{b7} "))
 }
 
 /// The rows of an agent's answer: its words, tool lines, plan and settled requests, in order.
@@ -566,7 +622,7 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
         .iter()
         .filter(|r| Some(r.project_id) == model.project && r.node_id == n.id)
         .collect();
-    let shells = model.shells_of_reply(n.id);
+    let shells = ctx.shells.get(&n.id).map_or(&[][..], Vec::as_slice);
     let pinned = plan.is_some() && viewer::plan_pinned(model, n.id);
     reply_items(
         n,
@@ -576,9 +632,9 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
         pinned,
         &mine,
         &model.question_answers,
-        |t| t.kind == ToolKind::Agent && model.agent_of_call(n.id, &t.id).is_some(),
+        |t| t.kind == ToolKind::Agent && ctx.agent_calls.contains(&(n.id, t.id.as_str())),
         left,
-        &shells,
+        shells,
         ctx.now_ms,
     )
 }
@@ -631,9 +687,13 @@ fn composer(
             .sum()
     });
     let selected = ctx.selected_win == Some(id);
-    let label = thread_model_label(model, nodes);
+    let label = thread_model_label(ctx, nodes);
     let mut context = context_data(snapshot, tokens, linked, window as u64, &label);
-    if let Some(u) = snapshot.filter(|_| ctx.ui.context_open == Some(line)) {
+    // Only what came after it makes a snapshot old, not the time.
+    let passed =
+        |u: &&clerse_protocol::ContextUsage| nodes.last().is_none_or(|n| n.id != u.node_id);
+    let open = ctx.ui.context_open == Some(line);
+    if let Some(u) = snapshot.filter(passed).filter(|_| open) {
         context.age = relative_time(u.captured_at, ctx.now_ms);
         context.old = is_old(u.captured_at, ctx.now_ms);
     }
@@ -683,11 +743,13 @@ fn agents_a_stop_ends(model: &Model, nodes: &[&Node]) -> usize {
     model.agents_of(root).iter().filter(running).count()
 }
 
-/// The row above the messages: a chat's description, or what a branch works on.
+/// The row above the messages: a chat's description, or what a branch works on. `own`: every node of
+/// the chat itself.
 fn about(
     model: &Model,
     kind: pane::WindowKind,
     chat_root: Option<&Node>,
+    own: &[usize],
     nodes: &[&Node],
     empty: bool,
 ) -> Option<About> {
@@ -702,9 +764,16 @@ fn about(
         let unwritten = kind == pane::WindowKind::Detached
             && by_agent
             && is_first_message(&stored, &root.content.text);
+        // As `chat.describe`: the session of the last finished reply is asked.
+        let has_session = |n: &&Node| {
+            n.role == Role::Assistant
+                && n.status == NodeStatus::Done
+                && n.claude_session_id.is_some()
+        };
+        let writer = own.iter().map(|&i| &model.nodes[i]).rfind(has_session);
         Some(About {
             text: (unwritten.then(|| working_on(&said)).flatten()).unwrap_or(stored),
-            agent: model.agent_of(root.id).into(),
+            agent: model.agent_of(writer.unwrap_or(root).id).into(),
             by_agent,
             rewriting: model.rewriting(root.id),
         })

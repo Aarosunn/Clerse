@@ -6,6 +6,7 @@ use std::ops::RangeInclusive;
 use super::*;
 use crate::derive::{is_old, relative_time};
 use clerse_protocol::{FolderChoice, UsageWindow};
+use std::path::Path;
 
 /// The timeout as the daemon applies it (it takes 1 s to 24 h).
 pub(super) fn timeout_of(live: &Live) -> u64 {
@@ -28,7 +29,7 @@ pub(super) const FIRST_RULE: usize = 2;
 pub const WHEN: [(&str, &str, &str); 2] = [
     (
         "Deny and keep going",
-        "Claude carries on without it.",
+        "The agent carries on without it.",
         "continue",
     ),
     (
@@ -156,7 +157,7 @@ pub enum SheetZone {
 
 /// The settings sheet's own state. The section stays when the sheet closes: the top bar's button
 /// reopens it there.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct SheetState {
     pub section: Section,
     pub zone: SheetZone,
@@ -171,8 +172,47 @@ pub struct SheetState {
     /// Usage page: the accounts whose card is folded (menu.js `S.set.ushut`). By id: an account
     /// can appear while the page is open.
     pub usage_shut: HashSet<AccountId>,
+    /// Usage page: "Add a Claude account" is open, with what was typed.
+    pub adding: Option<NewAccount>,
     /// Cost page: "Where it went" grouping (`Canvas`, `Section`, `Model`; menu.js `S.set.cby`).
     pub cost_by: CostBy,
+}
+
+/// The account being added (Settings > Usage).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct NewAccount {
+    name: String,
+    folder: String,
+    /// The daemon has this and has not answered. (The fields can have changed since.)
+    sent: Option<Call>,
+    /// Why the daemon did not add it, until the next change.
+    refused: Option<String>,
+    /// The folder that was last looked for, and that it was not there.
+    looked_for: String,
+    is_new: bool,
+}
+
+impl NewAccount {
+    /// The text of `field`, to change.
+    pub(super) fn typing(&mut self, field: AccountField) -> &mut String {
+        self.refused = None;
+        match field {
+            AccountField::Name => &mut self.name,
+            AccountField::Folder => &mut self.folder,
+        }
+    }
+}
+
+/// The folder in the form may have changed: `is_there` looks for it, once per change. One that is not
+/// there is said in the form, not refused: the CLI makes it at the sign-in.
+pub fn look_for_folder(st: &mut MenuState, is_there: impl Fn(&Path) -> bool) {
+    if let Some(new) = &mut st.sheet.adding
+        && new.folder.trim() != new.looked_for
+    {
+        new.looked_for = new.folder.trim().to_owned();
+        let folder = Path::new(&new.looked_for);
+        new.is_new = folder.is_absolute() && !is_there(folder);
+    }
 }
 
 impl SheetState {
@@ -214,12 +254,27 @@ pub(super) fn settings(cx: &Ctx) -> Settings {
     let (subtitle, page) = match section {
         Section::Daemon => (String::new(), Page::Daemon(daemon_page(cx))),
         Section::Permissions => (
-            s("How long Claude waits, and what it can do without asking."),
+            s("How long an agent waits, and what it can do without asking."),
             Page::Permissions(Box::new(permissions(live, st))),
         ),
         Section::Usage => (
             s("Your plan limits, as each provider's CLI reports them."),
-            Page::Usage(usage(live, st)),
+            Page::Usage(UsagePage {
+                accounts: usage(live, st),
+                add: AddAccount {
+                    focused: st.sheet.zone == SheetZone::Page && st.row >= live.accounts.len(),
+                    form: st.sheet.adding.as_ref().map(|n| AccountForm {
+                        name: n.name.clone(),
+                        folder: n.folder.clone(),
+                        on: match st.editing {
+                            Editing::NewAccount(f) => Some(f),
+                            _ => None,
+                        },
+                        refused: n.refused.clone(),
+                        is_new: n.is_new,
+                    }),
+                },
+            }),
         ),
         Section::Cost => {
             let (range, c) = cost_section(live, st);
@@ -375,8 +430,7 @@ const RESET_STALE: &str = "Reset, no report since";
 /// The Usage page (menu.js 739-746): a block per account, in `account.list` order. Focus and folds
 /// are the sheet's.
 fn usage(live: &Live, st: &MenuState) -> Vec<Usage> {
-    let focused = (st.sheet.zone == SheetZone::Page)
-        .then(|| st.row.min(live.accounts.len().saturating_sub(1)));
+    let focused = (st.sheet.zone == SheetZone::Page).then_some(st.row);
     live.accounts
         .iter()
         .enumerate()
@@ -404,10 +458,93 @@ fn usage(live: &Live, st: &MenuState) -> Vec<Usage> {
                 summary: if shut { percents(&rows) } else { String::new() },
                 shut,
                 focused: focused == Some(i),
+                renaming: (st.editing == Editing::Account(a.id)).then(|| st.text.clone()),
                 rows,
             }
         })
         .collect()
+}
+
+/// A double click on account `id`'s name: it is edited in its place in the header.
+pub(super) fn open_account_name(st: &mut MenuState, live: &Live, id: AccountId) {
+    if let Some(row) = live.accounts.iter().position(|a| a.id == id) {
+        st.sheet.zone = SheetZone::Page;
+        st.row = row;
+        st.text = live.accounts[row].name.clone();
+        st.editing = Editing::Account(id);
+    }
+}
+
+/// The daemon did not take `name` for account `id` (the toast says why): it is edited again, unless
+/// something else has the keys by now.
+pub fn rename_refused(st: &mut MenuState, accounts: &[Account], id: AccountId, name: &str) {
+    let shows = st.layer == Layer::Settings && st.sheet.section == Section::Usage;
+    if let Some(row) = accounts.iter().position(|a| a.id == id)
+        && shows
+        && st.editing == Editing::None
+    {
+        st.sheet.zone = SheetZone::Page;
+        st.row = row;
+        st.text = name.to_owned();
+        st.editing = Editing::Account(id);
+    }
+}
+
+/// The name field closes with what was typed: an empty or unchanged name keeps the old one. The
+/// header shows the new name once the daemon says it (`accounts_updated`).
+pub(super) fn rename_account(st: &mut MenuState, live: &Live, id: AccountId) -> Option<Action> {
+    let name = std::mem::take(&mut st.text).trim().to_string();
+    let old = live.accounts.iter().find(|a| a.id == id)?;
+    (!name.is_empty() && name != old.name).then_some(Action::Send(Call::AccountUpdate {
+        account_id: id,
+        name: Some(name),
+        bin: None,
+        config_dir: None,
+    }))
+}
+
+/// "Add a Claude account": its fields open, or `field` of the open ones takes the keys.
+pub(super) fn open_new_account(st: &mut MenuState, live: &Live, field: AccountField) {
+    st.sheet.zone = SheetZone::Page;
+    st.row = live.accounts.len();
+    st.sheet.adding.get_or_insert_default();
+    st.editing = Editing::NewAccount(field);
+}
+
+/// Enter in the folder's field: ask the daemon for the account. It checks both fields; a second
+/// Enter before its answer sends nothing.
+pub(super) fn add_account(st: &mut MenuState) -> Option<Action> {
+    let new = st.sheet.adding.as_mut().filter(|n| n.sent.is_none())?;
+    new.refused = None;
+    let folder = new.folder.trim();
+    let call = Call::AccountAdd {
+        driver: Driver::Claude,
+        name: new.name.trim().to_string(),
+        bin: None,
+        config_dir: (!folder.is_empty()).then(|| folder.to_string()),
+    };
+    new.sent = Some(call.clone());
+    Some(Action::Send(call))
+}
+
+/// The daemon's answer to `call`, the account a form sent. Added: the form closes (the block comes
+/// with `accounts_updated`). Refused: it says why and keeps what was typed. False: the form that sent
+/// it is closed, so the reason is not shown here.
+pub fn account_answered(st: &mut MenuState, call: &Call, refused: Option<String>) -> bool {
+    let sent_it = |n: &&mut NewAccount| n.sent.as_ref() == Some(call);
+    let Some(new) = st.sheet.adding.as_mut().filter(sent_it) else {
+        return false;
+    };
+    new.sent = None;
+    if refused.is_some() {
+        new.refused = refused;
+        return true;
+    }
+    st.sheet.adding = None;
+    if matches!(st.editing, Editing::NewAccount(_)) {
+        st.editing = Editing::None;
+    }
+    true
 }
 
 /// A folded account's percentages, after its name (`34% · 21%`).
@@ -931,12 +1068,19 @@ pub(super) fn settings_key(st: &mut MenuState, live: &Live, key: &str) -> Option
     }
 }
 
-/// A key on the Usage page (menu.js `setKey` 1136-1144): j / k pick an account and stop at the
-/// ends, Enter or Space folds or opens it, h folds, l opens.
+/// A key on the Usage page (menu.js `setKey` 1136-1144): j / k pick an account, or the row that
+/// adds one after them, and stop at the ends; Enter or Space folds or opens it, h folds, l opens.
 fn usage_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
-    let last = live.accounts.len().checked_sub(1)?;
+    let last = live.accounts.len();
     st.row = st.row.min(last);
-    let id = live.accounts[st.row].id;
+    let Some(id) = live.accounts.get(st.row).map(|a| a.id) else {
+        match key {
+            "k" | "up" => st.row = st.row.saturating_sub(1),
+            "enter" | " " | "space" => open_new_account(st, live, AccountField::Name),
+            _ => {}
+        }
+        return None;
+    };
     match key {
         "j" | "down" => st.row = (st.row + 1).min(last),
         "k" | "up" => st.row = st.row.saturating_sub(1),

@@ -242,6 +242,14 @@ pub fn section_chat<'a>(node: impl Fn(NodeId) -> Option<&'a Node>, root: NodeId)
     at
 }
 
+/// See `NodeContent.replayed`.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Replayed {
+    /// How many of the older messages did not fit, so the session was not told them.
+    #[serde(default)]
+    pub left_out: u32,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct NodeContent {
     /// Prompt (user node) or all assistant text of the turn (assistant node). Where a tool call
@@ -326,6 +334,11 @@ pub struct NodeContent {
     /// the daemon ran the turn again once without `--resume`, replaying the history as text.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resume_fallback: bool,
+    /// Assistant node: the turn began in a session that had nothing of the chat (another account
+    /// goes on, the session was lost, or the last reply failed), so what was said before went along
+    /// as text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replayed: Option<Replayed>,
     /// User node only: what was attached to the message (refs, never the bytes; fetch with
     /// `attachment.get`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -878,7 +891,7 @@ pub enum EndReason {
     Overloaded,
     /// Error result, `api_error_status` 429.
     RateLimited,
-    /// Error result, `api_error_status` 401 or 403.
+    /// Error result, `api_error_status` 401, or the CLI has no login.
     Auth,
     /// Error result, any other `api_error_status`.
     ApiError,

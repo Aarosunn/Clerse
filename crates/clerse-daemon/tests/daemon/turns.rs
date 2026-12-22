@@ -648,7 +648,7 @@ async fn a_missing_resume_session_reruns_once_with_the_history_as_text() {
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     // A resume miss only happens to a spawned `--resume`; this test needs the second turn to spawn.
-    setting(&mut c, "max_live_processes", json!(0)).await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
     let a1 = c.turn(root, "remember 42").await;
     let a2 = c.turn(a1, "and then?").await;
     let nodes = c.nodes(pid).await;
@@ -686,7 +686,7 @@ async fn a_missing_resume_message_uuid_reruns_once_with_the_history_as_text() {
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     // A resume miss only happens to a spawned `--resume`; this test needs the second turn to spawn.
-    setting(&mut c, "max_live_processes", json!(0)).await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
     let a1 = c.turn(root, "remember 42").await;
     let a2 = c.turn(a1, "and then?").await;
     let nodes = c.nodes(pid).await;

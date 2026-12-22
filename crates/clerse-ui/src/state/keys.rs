@@ -1,6 +1,7 @@
 //! Keys: dispatch, view switches, the menu, prefs, and the modal / question / add-project keys.
 
 use super::*;
+use std::path::Path;
 
 impl Model {
     /// Handle one key press; returns the calls to send to the daemon.
@@ -130,7 +131,7 @@ impl Model {
             pending: self.permissions.clone(),
             timeout_secs: self.timeout_secs,
             model: self.model_name.clone(),
-            connected: self.connected,
+            connected: !self.is_away(),
             unreachable: self.unreachable.clone(),
             now_ms,
             home: self.home.clone(),
@@ -182,9 +183,17 @@ impl Model {
             Some(a) => self.perform(a),
             None => vec![],
         };
+        menu_live::look_for_folder(&mut self.menu, Path::is_dir);
         self.save_prefs();
         self.close_alone_sheet();
         calls
+    }
+
+    /// ctrl-v on the Hub. False: no field has the keys.
+    pub fn menu_paste(&mut self, text: &str) -> bool {
+        let taken = menu_live::paste_text(&mut self.menu, text);
+        menu_live::look_for_folder(&mut self.menu, Path::is_dir);
+        taken
     }
 
     /// A sheet that was opened alone over the canvas ([`menu_live::MenuState::alone`]) took its
@@ -325,6 +334,8 @@ impl Model {
                 Call::ProjectUpdate { .. } => vec![call],
                 // The sidebar's name field (its move and delete go through `Do`).
                 Call::CollectionAdd { .. } => vec![call],
+                // Settings > Usage: a name, or a new account.
+                Call::AccountUpdate { .. } | Call::AccountAdd { .. } => vec![call],
                 Call::ChatUpdate {
                     by: clerse_protocol::Author::Owner,
                     ..

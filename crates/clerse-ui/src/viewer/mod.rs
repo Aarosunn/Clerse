@@ -718,7 +718,7 @@ pub fn progress_body(model: &Model, v: &View) -> Body {
     let tip = v
         .node_id
         .filter(|_| v.item.kind == ViewKind::Progress)
-        .and_then(|n| model.chat_newest(root_of(&model.nodes, n)));
+        .and_then(|n| model.chat_newest(root_of(model, n)));
     Body::Progress {
         plan: tip
             .and_then(|t| model.plan_at(t))
@@ -749,21 +749,20 @@ pub fn progress_title(model: &Model, v: &View) -> String {
 /// Whether an open or minimised progress card belongs to `node`'s chat: while one does, the
 /// chat's plan card steps aside (artifact `planPinned`).
 pub fn plan_pinned(model: &Model, node: NodeId) -> bool {
-    let chat = root_of(&model.nodes, node);
+    let chat = root_of(model, node);
     model.views.iter().any(|v| {
         matches!(v.state, ViewState::Open | ViewState::Minimised)
             && v.item.kind == ViewKind::Progress
-            && v.node_id.is_some_and(|n| root_of(&model.nodes, n) == chat)
+            && v.node_id.is_some_and(|n| root_of(model, n) == chat)
     })
 }
 
 /// The chat's ONE progress card: shown again when a View holds it, else a new View made at
 /// `node`. The View is known at once only when it exists.
 pub fn open_progress(model: &Model, node: NodeId) -> (Vec<Call>, Option<ViewId>) {
-    let chat = root_of(&model.nodes, node);
+    let chat = root_of(model, node);
     let has = model.views.iter().find(|v| {
-        v.item.kind == ViewKind::Progress
-            && v.node_id.is_some_and(|n| root_of(&model.nodes, n) == chat)
+        v.item.kind == ViewKind::Progress && v.node_id.is_some_and(|n| root_of(model, n) == chat)
     });
     if let Some(v) = has {
         let calls = match v.state {
