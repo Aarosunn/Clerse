@@ -151,6 +151,7 @@ impl Workbench {
                     .any(|w| w.id == *id && w.kind == WinKind::Thread && !w.dimmed)
                     && l.section_of(*id as NodeId) == chat
             })
+            .map(|(id, r)| (id, self.under_tab(id, r)))
             .collect()
     }
 
@@ -794,7 +795,9 @@ mod tests {
         redraw(cx);
         let r = chat_rect(&wb, cx);
         let f = wb.read_with(cx, |t, _| t.ring_windows()[0].1);
-        assert_eq!(f, r, "the fans hang off the window's own rect");
+        // Off the window's own box, over which its tab stands (page: `ringGeo`).
+        let tab = clerse_theme::tokens::TAB_SELECTED;
+        assert_eq!((f.x, f.y, f.w, f.h), (r.x, r.y + tab, r.w, r.h - tab));
         assert!(zone_rect(f).x + RADIAL_ZONE <= r.x, "left zone outside");
     }
 

@@ -178,6 +178,7 @@ impl Workbench {
         let Some((_, r)) = rects.iter().find(|(w, _)| *w == s.win) else {
             return vec![];
         };
+        let r = self.under_tab(s.win, *r);
         let chat = gpui::Bounds::new(gpui::point(r.x, r.y), gpui::size(r.w, r.h));
         let (rows, branch) = self.views_rows(s.win);
         let ids: Vec<ViewId> = rows.iter().map(|r| r.view).collect();

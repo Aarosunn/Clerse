@@ -531,7 +531,10 @@ impl Workbench {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let rect = |id: WinId| rects.iter().find(|(w, _)| *w == id).map(|(_, r)| *r);
+        let rect = |id: WinId| {
+            let (_, r) = rects.iter().find(|(w, _)| *w == id)?;
+            Some(self.under_tab(id, *r))
+        };
         // The open panel, or the one on its way out.
         let shown = match (&self.btw.panel, self.btw_mode()) {
             (Some(p), Some(mode)) => Some((p, mode, false)),
