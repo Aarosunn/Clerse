@@ -1,10 +1,10 @@
 # Unsettled
-Checked against the code and headless runs on 2026-12-21. Remove a line when it is settled.
+Checked against the code on 2026-12-22 (headless runs: 2026-12-21). Remove a line when it is settled.
 The owner answers these in the Tour (Clerse Artifact > Workhub > Tour, data in `docs/artifact/tour/items.js`). "tour: <id>" names
 the item there; "Copy my answers" gives the same ids back. An answered item: act on it, then remove it here and there.
 
 ## Before v0.2.0
-- (decided 2026-12-21: before the release, not now; in `docs/plans/next.md`) The pictures in `docs/media/` and the README around them. (tour: readme)
+- (decided 2026-12-21: before the release, not now; in `docs/plans/next.md`) The pictures in `docs/media/`: five of the six show the old look. The README's text is done; its captions name the old pictures. (tour: readme)
 - (deferred 2026-12-21: owner wants architectural changes first, then testing) One real task by the owner on a real display. (tour: real-task)
 - (deferred 2026-12-21: depends on a later architecture change) Side question (btw): read-only tools and the user's own allow rules run unseen; only the CLI's deny stops writes. Sign off? `docs/spec/DECISIONS.md` (ADR 0007) (tour: btw-tools)
 
@@ -21,7 +21,7 @@ the item there; "Copy my answers" gives the same ids back. An answered item: act
 - Any program running as you can set `global/claude_bin` over the socket. Accept or lock? `crates/clerse-daemon/src/communication/socket.rs` (tour: claude-switch)
 - Hub answers wait 5 s so `u` can undo; quitting inside it drops them. Keep, or send at once? `HOLD_TICKS` in `crates/clerse-ui/src/hub/live/mod.rs` (tour: hub-undo)
 - App-only texts, about 60 in the chat and 100 in Hub, Settings, btw and Views: which stay? `git show 8864c540:docs/status/app-only-text.md`, `app-only-text-hub.md` (tour: status-text)
-- `/co` + Enter picks a `code...` skill before `/context`: skills are listed first. Change? `rank` in `crates/clerse-ui/src/chat/slash.rs` (tour: slash-match)
+- `/co` + Enter picks `/compact`, and a `code...` skill still comes before `/context`: skills are listed before Clerse's own commands. Change? `rank` in `crates/clerse-ui/src/chat/slash.rs` (tour: slash-match)
 - The logo does not show in the dev app (owner, 2026-12-21; the artifact is fine). Not reproduced: the rail, Hub, splash, empty-chat and working marks all draw headless on the same build (2026-12-21 01:57), Intel GPU, scale 1.5, motion on. While Claude works only the cream eye shows, as designed. Needed: which logo, on which screen. (tour: logo-app)
 
 ## Artifact decisions
