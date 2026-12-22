@@ -121,7 +121,9 @@ fn click_on(cx: &mut VisualTestContext, sel: &'static str) {
             Some(motion::MENU_IN.dur())
         }
         _ if sel.starts_with("add-row") => Some(motion::DRAWER_IN.dur()),
-        _ if sel.starts_with("tools-row") => Some(motion::LEFT_POPUP_IN.dur()),
+        _ if sel.starts_with("tools-row") || sel.starts_with("views-row") => {
+            Some(motion::LEFT_POPUP_IN.dur())
+        }
         _ => None,
     };
     if let Some(opening) = opening {
