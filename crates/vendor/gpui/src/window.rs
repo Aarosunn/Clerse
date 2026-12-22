@@ -3249,6 +3249,17 @@ impl Window {
         bounds
     }
 
+    /// How far past a device pixel the given LayoutId stands in its tree before it was rounded.
+    /// Sizes are rounded by where they stand, so an element that lays its content out as a tree of
+    /// its own starts it there to get the same sizes.
+    ///
+    /// This method should only be called as part of element drawing, after the layout.
+    pub fn layout_fraction(&self, layout_id: LayoutId) -> Point<Pixels> {
+        let scale_factor = self.scale_factor();
+        let engine = self.layout_engine.as_ref().unwrap();
+        (engine.layout_fraction(layout_id)).map(|v| px(v / scale_factor))
+    }
+
     /// This method should be called during `prepaint`. You can use
     /// the returned [Hitbox] during `paint` or in an event handler
     /// to determine whether the inserted hitbox was the topmost.

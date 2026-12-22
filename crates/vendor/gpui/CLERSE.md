@@ -76,6 +76,11 @@ by `dev/scripts/tools/perf-gate.sh`):
   the canvas's grid is one quad (macOS and Windows not compiled here).
 - `src/scene.rs`, `Path::moved`: a path cut into triangles once is painted at another place without lyon
   (the theme's `shapes::kept`).
+- `src/text_system/line_wrapper.rs`: `LineWrapper::is_word_char` is public, so that the theme's `long_rows` counts the
+  lines a text wraps to as gpui does, without laying it out.
+- `src/taffy.rs`, `src/window.rs`: `Window::layout_fraction`, how far an element stands between two device pixels.
+  `long_rows` lays out only the rows that show, in a tree of their own, and needs it to round them as the whole
+  column would be.
 - `src/draw_counters.rs` (new), `Window::draw_counters`: how many views were rendered or reused,
   elements laid out, lines shaped and primitives painted since the window opened.
 - `src/app/test_context.rs`: `VisualTestContext::scene` (the painted primitives as text) and

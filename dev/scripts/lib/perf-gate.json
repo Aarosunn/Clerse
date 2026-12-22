@@ -19,6 +19,26 @@
     "primitives": 0,
     "allocs": 0
   },
+  "large-ask": {
+    "draws": 120,
+    "views": 120,
+    "reused_views": 0,
+    "layouts": 46560,
+    "shapes": 356,
+    "glyphs": 0,
+    "primitives": 7470,
+    "allocs": 803608
+  },
+  "large-views": {
+    "draws": 120,
+    "views": 120,
+    "reused_views": 360,
+    "layouts": 26681,
+    "shapes": 644,
+    "glyphs": 0,
+    "primitives": 8242,
+    "allocs": 389107
+  },
   "long-chat": {
     "draws": 120,
     "views": 120,

@@ -493,7 +493,7 @@ fn tools_become_tool_lines_and_attachments_and_open_as_windows() {
     assert_eq!(
         w.body,
         Body::Terminal {
-            lines: vec!["$ cargo test".into(), "boom".into()],
+            lines: ["$ cargo test", "boom"].map(String::from).into(),
             footer: Some("failed".into())
         }
     );
@@ -1672,7 +1672,7 @@ fn a_pinned_file_is_a_read_only_file_window_after_the_attachments() {
     let Body::Terminal { lines, .. } = &w.body else {
         panic!()
     };
-    assert_eq!(lines, &["one", "two"]);
+    assert_eq!(lines[..], ["one", "two"]);
     assert!(w.rect.w > 0. && w.rect.h > 0.);
     assert_ne!(w.rect, win(&d, pinned_win(1)).rect);
     let Body::Terminal { lines, .. } = &win(&d, pinned_win(1)).body else {
@@ -2465,7 +2465,7 @@ fn a_read_card_is_its_files_lines_from_the_first_number() {
         panic!()
     };
     assert_eq!(
-        (*first, lines.as_slice(), *lang),
+        (*first, &lines[..], *lang),
         (
             10,
             &["fn a() {}".to_string(), String::new(), "}".to_string()][..],
