@@ -5,14 +5,17 @@
 use std::collections::{HashSet, VecDeque};
 use std::ffi::OsString;
 use std::fs::DirEntry;
+use std::io::Read;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use super::twice::has_a_key_twice;
 use super::{
-    Kind, Named, Place, Roots, SERVERS, Stamp, Steps, Unsure, Way, hex, home, is_data, rules,
-    script, text, way,
+    Kind, MAX_SHOWN, Named, Place, Roots, SERVERS, Stamp, Steps, Unsure, Way, hex, home, is_data,
+    open, pieces, rules, script, strings, text, way,
 };
 
 /// Entries looked at for one folder. More is said on the card, so that nothing hides behind a crowd.
@@ -73,6 +76,8 @@ pub(super) struct Shelf {
     pub brought: Vec<Named>,
     /// What is there and not looked into.
     pub unseen: Vec<Unseen>,
+    /// The folders of Antigravity's that were gone through. Real paths.
+    walked: HashSet<PathBuf>,
 }
 
 pub(super) struct Unseen {
@@ -165,8 +170,9 @@ pub(super) fn own_shelf(steps: &Steps, folder: &Path, roots: &Roots) -> Shelf {
             shelf.own(folder, within, up.join(name), way, kind);
         }
         for name in OWN_FOLDERS {
-            shelf.fill_own(steps, folder, &up, within, name);
+            shelf.fill_own(steps, folder, &up, within, name, false);
         }
+        shelf.registered(steps, folder, &up, within);
     }
     shelf
 }
@@ -224,10 +230,6 @@ impl Shelf {
                 self.unseen.push(Unseen { path, why, print });
             }
             Way::To(ref real, _) => {
-                let is_json = |p: &Path| {
-                    let ending = p.extension();
-                    ending.is_some_and(|e| e.eq_ignore_ascii_case("json"))
-                };
                 let kind = match kind {
                     Kind::Own if !is_json(&path) && !is_json(real) => Kind::Free,
                     kind => kind,
@@ -245,8 +247,17 @@ impl Shelf {
     }
 
     /// All that lies in the folder `name` of `up`, level by level.
-    fn fill_own(&mut self, steps: &Steps, folder: &Path, up: &Path, within: &Path, name: &str) {
-        let top = up.join(name);
+    /// `is_registered`: of the files only the JSON ones ([`Shelf::registered`]).
+    fn fill_own(
+        &mut self,
+        steps: &Steps,
+        folder: &Path,
+        up: &Path,
+        within: &Path,
+        name: &str,
+        is_registered: bool,
+    ) {
+        let mut top = up.join(name);
         let is_inside = |way: &Way| match way {
             Way::To(real, meta) if meta.is_dir() && real.starts_with(within) => Some(real.clone()),
             _ => None,
@@ -256,6 +267,13 @@ impl Shelf {
             return self.own(folder, within, top, way_there, Kind::Own);
         };
         let mut crowd = Crowd::new(MAX_SHOWN_FILES);
+        if is_registered {
+            if self.walked.contains(&real) {
+                return;
+            }
+            crowd = Crowd::new(MAX_LOOKED_AT);
+            top.clone_from(&real); // however it is written there
+        }
         let mut seen = HashSet::from([real.clone()]); // a link can lead back
         let path = top.clone();
         let mut next = VecDeque::from([Dir { path, real }]);
@@ -273,18 +291,67 @@ impl Shelf {
                 if crowd.is_full() {
                     break 'all;
                 }
+                let is_other = is_registered
+                    && matches!(&way, Way::To(real, meta)
+                        if meta.is_file() && !is_json(&path) && !is_json(real));
+                if is_other {
+                    continue;
+                }
                 if is_over {
                     crowd.add(&path, &way);
                 }
                 match is_inside(&way) {
-                    Some(real) if seen.insert(real.clone()) => next.push_back(Dir { path, real }),
-                    Some(_) => {}
+                    Some(real) => {
+                        let is_done = is_registered && self.walked.contains(&real);
+                        if !is_done && seen.insert(real.clone()) {
+                            next.push_back(Dir { path, real });
+                        }
+                    }
                     None if is_over => {}
                     None => self.own(folder, within, path, way, Kind::Own),
                 }
             }
         }
         self.unseen.extend(crowd.unseen(top));
+        self.walked.extend(seen);
+    }
+
+    /// The folders with plugins and skills elsewhere in the repository that a JSON file right in one of
+    /// [`OWN_FOLDERS`] of `up` names, and the further such files (`plugins.json`:
+    /// `{"entries": [{"path": "tools"}], "inherits": "more.json"}`). Seen from `up`, as agy does, and from
+    /// the file. Of these folders the JSON files count, which say what runs, and what they name; the rest
+    /// can be the project's own code, and each edit of that would ask.
+    fn registered(&mut self, steps: &Steps, folder: &Path, up: &Path, within: &Path) {
+        let tops = OWN_FOLDERS.map(|name| up.join(name));
+        let is_top = |p: &&Place| {
+            p.path
+                .parent()
+                .is_some_and(|dir| tops.iter().any(|t| t == dir))
+        };
+        let own = self.places.iter().filter(|p| p.kind == Kind::Own);
+        let mut files: VecDeque<_> = own.filter(is_top).filter_map(Place::real).collect();
+        let mut done: HashSet<_> = files.iter().cloned().collect();
+        while let Some(file) = files.pop_front() {
+            for word in registers(&file) {
+                for base in [Some(up), file.parent()].into_iter().flatten() {
+                    match way(steps, base, word.as_ref()) {
+                        Way::To(real, _) if !real.starts_with(within) => {} // agy leaves it out
+                        Way::To(real, meta) if meta.is_file() => {
+                            // Else a script that a file names which we cannot read. It counts as such.
+                            let is_more = is_json(&real) || is_json(word.as_ref());
+                            if is_more && done.insert(real.clone()) {
+                                files.push_back(real.clone());
+                                if !self.places.iter().any(|p| p.real().as_ref() == Some(&real)) {
+                                    let way = Way::To(real.clone(), meta);
+                                    self.own(folder, within, real, way, Kind::Own);
+                                }
+                            }
+                        }
+                        _ => self.fill_own(steps, folder, base, within, &word, true),
+                    }
+                }
+            }
+        }
     }
 
     /// Level by level, so that what lies deep never keeps out what lies in front.
@@ -392,6 +459,33 @@ impl Shelf {
             }
         }
         self.unseen.extend(crowd.unseen(top));
+    }
+}
+
+fn is_json(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+}
+
+/// The paths that a JSON file of Antigravity's registers: all texts in its `entries` and `inherits`, or
+/// all that it says if we cannot read it.
+fn registers(file: &Path) -> Vec<String> {
+    let mut json = vec![];
+    let read = open(file).and_then(|f| f.take(MAX_SHOWN + 1).read_to_end(&mut json));
+    if read.is_err() || json.len() as u64 > MAX_SHOWN {
+        return vec![]; // on the card as such
+    }
+    let is_path = |word: &String| !word.is_empty() && word.len() < 4096 && !word.contains('\0');
+    match serde_json::from_slice::<Value>(&json) {
+        Ok(all) if !has_a_key_twice(&json) => ["entries", "inherits"]
+            .iter()
+            .flat_map(|key| strings(&all[*key]))
+            .filter(is_path)
+            .collect(),
+        _ => pieces(&String::from_utf8_lossy(&json))
+            .into_iter()
+            .filter(|word| is_path(word) && word.contains(|c: char| c.is_alphanumeric()))
+            .collect(),
     }
 }
 

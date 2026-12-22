@@ -107,6 +107,15 @@ struct Place {
     from: Vec<PathBuf>,
 }
 
+impl Place {
+    fn real(&self) -> Option<PathBuf> {
+        match &self.way {
+            Way::To(real, _) => Some(real.clone()),
+            _ => None,
+        }
+    }
+}
+
 /// A file that counts, by its real path.
 type Named = Result<PathBuf, Unsure>;
 
@@ -289,12 +298,8 @@ fn look_with(
         ),
     };
     let mut scripts: BTreeSet<_> = shelf.brought.into_iter().collect();
-    let real = |p: &Place| match &p.way {
-        Way::To(real, _) => Some(real.clone()),
-        _ => None,
-    };
     let of_plugins = shelf.places.iter().filter(|p| p.kind != Kind::Page);
-    let mut of_plugins: HashSet<_> = of_plugins.filter_map(real).collect();
+    let mut of_plugins: HashSet<_> = of_plugins.filter_map(Place::real).collect();
     let mut places = VecDeque::from(files);
     places.extend(shelf.places);
     for unsure in roots.unsure {
@@ -2075,6 +2080,84 @@ mod tests {
                 .unwrap_err()
                 .contains("more files")
         );
+    }
+
+    /// agy loads plugins from the folders that `plugins.json` names, when they are in the repository.
+    #[test]
+    fn what_antigravitys_files_register_elsewhere_counts() {
+        let hooks = r#"{"x": {"Stop": [{"command": "sh ./run.sh"}]}}"#;
+        let more =
+            r#"{"entries": [{"path": "./extra/../extra"}], "inherits": ".agents/plugins.json"}"#;
+        for (file, plugins) in [
+            (
+                "plugins.json",
+                r#"{"entries": [{"path": "tools"}], "inherits": ["cfg/more.json"]}"#,
+            ),
+            (
+                "plugins.json",
+                r#"{"entries": ["../tools"], "inherits": "../cfg/more.json"}"#,
+            ),
+            (
+                "skills.json",
+                "{ // ours\n\"entries\": [{\"path\": \"tools\"},], \"inherits\": \"cfg/more.json\"}",
+            ),
+        ] {
+            let (_dir, d) = dir();
+            write(&d, ".git/HEAD", "x");
+            write(&d, &format!(".agents/{file}"), plugins);
+            write(&d, "cfg/more.json", more);
+            write(&d, "tools/p/plugin.json", "{}");
+            write(&d, "tools/p/hooks.json", hooks);
+            write(&d, "tools/p/run.sh", "echo 1");
+            write(&d, "tools/p/main.rs", "fn main() {}");
+            write(&d, "extra/q/mcp_config.json", "{}");
+            write(&d, "other/hooks.json", hooks);
+            std::os::unix::fs::symlink("../extra", d.join("tools/back")).unwrap();
+            std::fs::create_dir_all(d.join("sub")).unwrap();
+            for folder in [d.clone(), d.join("sub")] {
+                let known = Known::default();
+                let prints = || prints(&known, &folder, Driver::Antigravity);
+                let before = prints();
+                let found = before.keys().map(|n| n.rsplit_once('/').unwrap().1);
+                let mut found: Vec<_> = found.collect();
+                found.sort_unstable();
+                let mut want = [
+                    file,
+                    "more.json",
+                    "plugin.json",
+                    "hooks.json",
+                    "run.sh",
+                    "mcp_config.json",
+                ];
+                want.sort_unstable();
+                assert_eq!(found, want, "{plugins}");
+                assert_eq!(look(&folder, Driver::Antigravity).prints, before);
+
+                write(
+                    &d,
+                    "tools/p/main.rs",
+                    &format!("fn {}() {{}}", before.len()),
+                );
+                assert_eq!(prints(), before, "the project's own code");
+                write(&d, "tools/p/hooks.json", &format!("{hooks} "));
+                assert_ne!(prints(), before);
+                write(&d, "tools/p/hooks.json", hooks);
+            }
+        }
+    }
+
+    #[test]
+    fn a_registered_folder_that_is_shown_already_or_outside_the_repository_adds_nothing() {
+        let (_dir, d) = dir();
+        write(&d, "out/hooks.json", "{}");
+        write(&d, "repo/.git/HEAD", "x");
+        let plugins = r#"{"entries": [{"path": "../out"}, {"path": ".agents/plugins"}]}"#;
+        write(&d, "repo/.agents/plugins.json", plugins);
+        write(&d, "repo/.agents/plugins/a/hooks.json", "{}");
+        let look = look(&d.join("repo"), Driver::Antigravity);
+        let files: Vec<_> = look.settings.iter().map(|f| f.name.as_str()).collect();
+        let want = [".agents/plugins.json", ".agents/plugins/a/hooks.json"];
+        assert_eq!(files, want);
     }
 
     /// The print of a page covers what it lets the model do, and that of `AGENTS.md` nothing. For the shell
