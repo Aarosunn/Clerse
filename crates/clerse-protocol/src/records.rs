@@ -945,6 +945,10 @@ impl ToolKind {
     }
 }
 
+/// Stands on a line of its own where the daemon left out a part of a text: the middle of a command's
+/// output (`ToolCall.result`), the end of any other.
+pub const CUT_MARK: &str = "[truncated by clerse]";
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct ToolCall {
     pub id: String,
@@ -953,7 +957,7 @@ pub struct ToolCall {
     #[serde(default, skip_serializing_if = "ToolKind::is_other")]
     pub kind: ToolKind,
     pub input: Value,
-    /// Tool output, truncated by the daemon. `None` while running.
+    /// Tool output, cut by the daemon ([`CUT_MARK`]). `None` while running.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<String>,
     #[serde(default)]

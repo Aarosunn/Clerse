@@ -16,7 +16,7 @@ use super::wire::{
     AgentActivity, AsyncQuestion, CommandAction, CommandAskKind, FileChange, Item, RateLimits,
     ServerRequest, Shown, ThreadEvent, TokenUsage, Turn, TurnError, same_turn,
 };
-use crate::drivers::claude::truncate;
+use crate::drivers::claude::{kept_output, truncate};
 use crate::drivers::rpc::event::MAX_OUTPUT_BYTES;
 use clerse_protocol::UsageWindow;
 use serde_json::{Value, json};
@@ -532,7 +532,7 @@ impl Thread {
                 } => aggregated_output.clone().unwrap_or_default(),
                 _ => String::new(),
             };
-            let end = tool_end(open, item);
+            let end = tool_end(open, item, start.kind);
             out.push_back(Event::LeftEnded {
                 id: end.id,
                 outcome: end.outcome,
@@ -541,11 +541,12 @@ impl Thread {
             });
             return;
         }
+        let kind = start.kind;
         match self.open.iter().position(|t| t.id == open.id) {
             Some(at) => drop(self.open.remove(at)),
             None => out.push_back(Event::ToolStart(start)),
         }
-        out.push_back(Event::ToolEnd(tool_end(open, item)));
+        out.push_back(Event::ToolEnd(tool_end(open, item, kind)));
     }
 
     fn ask_gone(&mut self, ask: AskNumber, out: &mut VecDeque<Event>) {
@@ -771,7 +772,7 @@ fn command_input(raw: &str, cwd: &str, actions: &[CommandAction]) -> (ToolKind, 
     (ToolKind::Command, input)
 }
 
-fn tool_end(open: OpenTool, item: Item) -> ToolEnd {
+fn tool_end(open: OpenTool, item: Item, kind: ToolKind) -> ToolEnd {
     let mut exit_code = None;
     let mut status = Status::Completed;
     let mut output = String::new();
@@ -825,7 +826,7 @@ fn tool_end(open: OpenTool, item: Item) -> ToolEnd {
     ToolEnd {
         id: open.id,
         outcome,
-        output: truncate(output, MAX_OUTPUT_BYTES),
+        output: kept_output(output, kind == ToolKind::Command),
         exit_code,
         files: if made {
             file_patches(&open.changes)

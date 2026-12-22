@@ -8,6 +8,7 @@
 //!   a test or a log says of "passed" elsewhere is not counted.
 
 use super::*;
+use clerse_protocol::CUT_MARK;
 use std::cell::RefCell;
 use std::sync::Arc;
 
@@ -51,12 +52,25 @@ pub(super) fn sweep_test_counts() {
 /// What the line says of `output`, all that `command` wrote.
 fn read(command: &str, output: &str, is_error: bool) -> Option<String> {
     let parts = parts_of(command);
-    if !parts.iter().any(|p| runs_tests(p)) || !ended(output) {
+    if !parts.iter().any(|p| runs_tests(p)) {
         return None;
     }
-    // Cargo writes a summary per test binary: a piece of its output may lack some.
-    let whole = !(parts.iter()).any(|p| matches!(p.first(), Some(&("tail" | "head"))));
-    let c = summary(&without_colours(output), whole)?;
+    let output = without_colours(output);
+    let c = match output.split_once(&format!("\n{CUT_MARK}\n")) {
+        None if !ended(&output) => return None,
+        None => {
+            let piece = |p: &Vec<&str>| matches!(p.first(), Some(&("tail" | "head")));
+            summary(&output, !parts.iter().any(piece))?
+        }
+        // The daemon left the middle out. The first line after that may be the rest of one.
+        Some((start, end)) => {
+            let (_, end) = end.split_once('\n')?;
+            if !ended(start) || !ended(end) || !summaries(start).is_empty() {
+                return None;
+            }
+            summary(end, false)?
+        }
+    };
     match (c.failed, c.passed) {
         // It failed at something else, which the line has to say.
         (0, _) if is_error => None,
@@ -67,8 +81,7 @@ fn read(command: &str, output: &str, is_error: bool) -> Option<String> {
     }
 }
 
-/// The command ended by itself, and `output` has all it wrote: neither the daemon nor the CLI cut
-/// it (both keep the start).
+/// The command ended by itself, and `output` has all it wrote: nobody left a part of it out.
 fn ended(output: &str) -> bool {
     let first = output.lines().next().unwrap_or_default();
     let gap = |line: &str| {
@@ -180,29 +193,36 @@ impl std::ops::Add for Counts {
     }
 }
 
-/// All the end summaries in `text`, added up. `whole`: nothing of it was left out.
+/// All the end summaries in `text`, added up. `whole`: it is all that was written. If it is not,
+/// there may have been more of them: then it has to be a single one, of a tool that writes one per
+/// run (cargo writes one per test binary, dotnet one per project).
 fn summary(text: &str, whole: bool) -> Option<Counts> {
-    let lines = || text.lines().map(str::trim_end);
-    let sum = |all: &mut dyn Iterator<Item = Counts>| all.reduce(|a, b| a + b);
-    // nextest shows what a failed test wrote, which has a summary of cargo's for that one test.
-    let nextest = sum(&mut lines().filter_map(nextest));
-    let cargo = match nextest {
-        None => sum(&mut lines().filter_map(libtest)),
-        some => some,
-    };
-    if cargo.is_some() && nextest.is_none() && !whole {
+    let all = summaries(text);
+    let alone = |s: &[(Counts, bool)]| matches!(s, [(_, true)]);
+    if !whole && !alone(&all) {
         return None;
     }
+    all.into_iter().map(|(c, _)| c).reduce(|a, b| a + b)
+}
+
+/// The end summaries in `text`, each with whether its tool writes only one per run.
+fn summaries(text: &str) -> Vec<(Counts, bool)> {
+    let lines = || text.lines().map(str::trim_end);
     let one_line = |l| {
-        pytest(l)
+        nextest(l)
+            .or_else(|| pytest(l))
             .or_else(|| js(l))
             .or_else(|| gotestsum(l))
             .or_else(|| rspec(l))
-            .or_else(|| dotnet(l))
             .or_else(|| ctest(l))
     };
-    let others = sum(&mut lines().filter_map(one_line).chain(on_lines(lines())));
-    [cargo, others].into_iter().flatten().reduce(|a, b| a + b)
+    let single = lines().filter_map(one_line).chain(on_lines(lines()));
+    let mut all: Vec<_> = single.map(|c| (c, true)).collect();
+    // nextest shows what a failed test wrote, which has a summary of cargo's for that one test.
+    let cargo = !lines().any(|l| nextest(l).is_some());
+    let many = lines().filter_map(|l| dotnet(l).or_else(|| libtest(l).filter(|_| cargo)));
+    all.extend(many.map(|c| (c, false)));
+    all
 }
 
 fn number(s: &str) -> Option<u64> {
@@ -321,7 +341,7 @@ fn ctest(line: &str) -> Option<Counts> {
 /// reporter writes "ℹ"), bun (` 10 pass`, ` 2 fail`, `Ran 12 tests across 3 files.`) and mocha
 /// (`  10 passing (25ms)`, `  2 failing`).
 fn on_lines<'a>(lines: impl Iterator<Item = &'a str>) -> impl Iterator<Item = Counts> {
-    let (mut all, mut mocha) = (vec![], false);
+    let (mut all, mut mocha) = (Vec::<Counts>::new(), false);
     let (mut node, mut bun) = (None, (None, 0));
     for line in lines {
         let of_node = line.strip_prefix("# ").or(line.strip_prefix("\u{2139} "));
@@ -339,10 +359,11 @@ fn on_lines<'a>(lines: impl Iterator<Item = &'a str>) -> impl Iterator<Item = Co
             match word {
                 "pass" => bun = (Some(n), 0),
                 "fail" => bun.1 = n,
-                "failing" if std::mem::take(&mut mocha) => all.push(Counts {
-                    failed: n,
-                    passed: 0,
-                }),
+                "failing" if std::mem::take(&mut mocha) => {
+                    if let Some(last) = all.last_mut() {
+                        last.failed = n;
+                    }
+                }
                 w if w.starts_with("passing (") && w.ends_with(')') => {
                     mocha = true;
                     all.push(Counts {
@@ -527,11 +548,39 @@ mod tests {
             "cargo test",
             format!("<persisted-output>\nPreview:\n{ok}\n"),
         );
+        // A middle left out, of a tool that can have had more summaries there; or its own is cut.
+        let cut = |start: &str, end: &str| format!("{start}\n[truncated by clerse]\n{end}");
+        none(
+            "cargo test",
+            cut("running 12 tests", &format!("a ... ok\n{ok}")),
+        );
+        let net = "Passed!  - Failed:     0, Passed:     5, Skipped:     0, Total:     5";
+        none("dotnet test", cut("a", &format!("b\n{net}")));
+        none("pytest", cut("a", "12 passed in 0.12s"));
+        none("pytest", cut("3 passed in 0.10s", "b\n12 passed in 0.12s"));
+        none(
+            "just test",
+            cut("a", "b\n3 passed in 0.10s\n12 passed in 0.12s"),
+        );
+        none("npm test", cut("a", "# pass 10\n# fail 2"));
+        none("yarn mocha", cut("a", "ing (3ms)\n  2 failing"));
         // Cargo has more summaries than the last lines show.
         none("cargo test 2>&1 | tail -4", ok.into());
         none("cargo test", format!("stopped\n{ok}"));
         // The tests passed, the command did not: its line keeps the reason.
         assert_eq!(read("cargo test && cargo clippy", ok, true), None);
+    }
+
+    /// The daemon keeps the start and the end of a long output.
+    #[test]
+    fn the_summary_is_read_from_the_end_that_was_kept() {
+        let end = "PASS ui b\n     Summary [   3.2s] 212 tests run: 210 passed, 2 failed, 0 skipped\n        FAIL [   0.005s] ui a::b\nerror: test run failed";
+        let output = format!("Exit code 100\n    Starting 212 tests\n[truncated by clerse]\n{end}");
+        let says = read("cargo nextest run", &output, true);
+        assert_eq!(says.as_deref(), Some("2 failed, 210 passed"));
+        let output = "a\n[truncated by clerse]\nb\n  10 passing (25ms)\n  2 failing\n";
+        let says = read("npx mocha", output, true);
+        assert_eq!(says.as_deref(), Some("2 failed, 10 passed"));
     }
 
     #[test]

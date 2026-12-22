@@ -10,7 +10,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
-/// Tool output kept per call (the same limit as the Claude driver's).
+/// Tool output kept per call.
 pub const MAX_OUTPUT_BYTES: usize = 4096;
 /// Above this, one tool call's hunks are not kept (the same limit as the Claude driver's).
 pub const MAX_PATCH_BYTES: usize = 64 * 1024;

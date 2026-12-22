@@ -19,7 +19,7 @@
 
 use super::command::warn_unlisted;
 use super::lines::{self, Line};
-use super::parser::{CliEvent, Origin, classify, is_resume_miss, usage_answer};
+use super::parser::{CliEvent, Origin, classify, is_resume_miss, kept_output, usage_answer};
 use crate::drivers::Question;
 use crate::drivers::event::{
     AgentLine, Ask, AskId, BackgroundLine, CommandsLine, ContextNow, DriverEvent, End, ToolEnd,
@@ -85,6 +85,8 @@ pub(crate) struct Translator {
     yeses: HashMap<String, AskId>,
     /// How many times we asked something about the CLI itself.
     asked: u64,
+    /// The commands that run: how much is kept of an output depends on it.
+    commands: HashSet<String>,
     /// The calls agents made: when a task one of these started ends, the CLI stays asleep.
     agent_calls: HashSet<String>,
     /// The request at the turn's end that has no answer yet.
@@ -395,6 +397,9 @@ impl Translator {
             } => {
                 self.spoke = true;
                 self.end_thought();
+                if kind == ToolKind::Command {
+                    self.commands.insert(id.clone());
+                }
                 out.events.push_back(DriverEvent::ToolStart(ToolStart {
                     id,
                     name,
@@ -408,8 +413,8 @@ impl Translator {
                 is_error,
                 files,
             } => out.events.push_back(DriverEvent::ToolEnd(ToolEnd {
+                output: kept_output(content, self.commands.remove(&tool_use_id)),
                 id: tool_use_id,
-                output: content,
                 is_error,
                 files: if is_error { vec![] } else { files },
             })),
