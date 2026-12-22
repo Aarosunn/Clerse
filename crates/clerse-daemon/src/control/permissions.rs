@@ -205,6 +205,11 @@ fn on_timeout(setting: Option<Value>) -> OnTimeout {
     }
 }
 
+/// The request's id for clients.
+fn public_id(node_id: NodeId, ask: AskId) -> String {
+    format!("{node_id}:{ask}")
+}
+
 /// Auto-allow if remembered, else park the request, tell clients, and arm the deadline.
 pub(crate) fn on_request(
     app: &Arc<App>,
@@ -213,7 +218,7 @@ pub(crate) fn on_request(
     turn: UnboundedSender<Decided>,
     ask: Ask,
 ) {
-    let public_id = format!("{node_id}:{}", ask.id);
+    let public_id = public_id(node_id, ask.id);
     let remembered = ask.allow == Allow::Always
         && app
             .store
@@ -588,19 +593,44 @@ pub fn cancel_node(app: &Arc<App>, node_id: NodeId, reason: &str) {
             .collect()
     };
     for p in dropped {
-        app.emit(
-            p.req.project_id,
-            Event::PermissionResolved {
-                request_id: p.req.request_id,
-                allowed: false,
-                reason: reason.into(),
-                tool_use_id: p.req.tool_use_id,
-                outcome: Some(PermissionOutcome::Cancelled),
-                resolved_at: Some(now_ms()),
-                message: None,
-            },
-        );
+        tell_cancelled(app, p.req, reason);
     }
+}
+
+/// The CLI takes no answer to `ask` any more: drop the request and tell the turn and the clients.
+/// Nothing happens if it was answered.
+pub(crate) fn withdraw(app: &App, node_id: NodeId, ask: AskId) {
+    let id = public_id(node_id, ask);
+    let Some(p) = app.perms.lock().pending.remove(&id) else {
+        return;
+    };
+    let update = (p.req.tool_use_id.clone()).map(|tool_use_id| PermUpdate {
+        tool_use_id,
+        outcome: PermissionOutcome::Cancelled,
+        resolved_at: now_ms(),
+        message: None,
+    });
+    // Err: the turn is over, and has marked the call itself.
+    let _ = p.turn.send(Decided {
+        update,
+        verdict: None,
+    });
+    tell_cancelled(app, p.req, "no longer asked");
+}
+
+fn tell_cancelled(app: &App, req: PermissionRequest, reason: &str) {
+    app.emit(
+        req.project_id,
+        Event::PermissionResolved {
+            request_id: req.request_id,
+            allowed: false,
+            reason: reason.into(),
+            tool_use_id: req.tool_use_id,
+            outcome: Some(PermissionOutcome::Cancelled),
+            resolved_at: Some(now_ms()),
+            message: None,
+        },
+    );
 }
 
 #[cfg(test)]
@@ -791,6 +821,34 @@ mod tests {
             assert_eq!(update.unwrap().outcome, PermissionOutcome::Denied);
             assert!(app.perms.pending().is_empty());
         }
+    }
+
+    #[tokio::test]
+    async fn an_ask_the_cli_takes_back_leaves_no_card_and_gets_no_answer() {
+        let (_dir, app, pid, _root, asst) = test_app();
+        let mut events = app.events.subscribe();
+        let (turn_tx, mut turn_rx) = unbounded_channel();
+        let ask = bash_ask("r", PermissionMode::Auto);
+        let id = ask.id;
+        on_request(&app, pid, asst, turn_tx, ask);
+        withdraw(&app, asst + 1, id);
+        assert_eq!(app.perms.pending().len(), 1, "another node's");
+        let public = app.perms.pending()[0].request_id.clone();
+        withdraw(&app, asst, id);
+        assert!(app.perms.pending().is_empty());
+        let (update, line) = next(&mut turn_rx);
+        assert_eq!(update.unwrap().outcome, PermissionOutcome::Cancelled);
+        assert_eq!(line, None);
+        let told = std::iter::from_fn(|| events.try_recv().ok()).any(|(_, e)| {
+            matches!(&*e, Event::PermissionResolved { allowed: false, outcome, .. }
+                if *outcome == Some(PermissionOutcome::Cancelled))
+        });
+        assert!(told, "every client drops the card");
+        // A late click, and saying it again, do nothing.
+        let late = respond(&app, &public, Decision::Allow, None, None);
+        assert_eq!(late.unwrap_err().code, ErrorCode::NotFound);
+        withdraw(&app, asst, id);
+        assert!(turn_rx.try_recv().is_err());
     }
 
     /// The daemon holds the line itself: a client that offers more than the request takes is

@@ -68,7 +68,7 @@ fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> gpui::Bounds<Pi
 
 /// C23, C24: a branch made now is a tile beside the chat, as tall as the chat; the section grows
 /// by its width. Nothing is saved for it (the stored layout changes only when the owner arranges
-/// the section) and it is no undo step. The camera fits the grown section.
+/// the section); its undo step is the branch's own. The camera fits the grown section.
 #[gpui::test]
 fn a_new_branch_joins_the_section_and_the_camera_fits_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
@@ -82,7 +82,7 @@ fn a_new_branch_joins_the_section_and_the_camera_fits_it(cx: &mut TestAppContext
             options: Default::default(),
         };
         l.model
-            .on_response(&made, Ok(json!(node(3, Some(2), Role::User))));
+            .on_response(&made, Ok(json!(heads_branch(node(3, Some(2), Role::User)))));
         l.dirty = true;
     });
     cx.update(|w, _| w.refresh());
@@ -99,7 +99,8 @@ fn a_new_branch_joins_the_section_and_the_camera_fits_it(cx: &mut TestAppContext
     );
     assert_eq!(stored(&sent(&wb, cx)), Vec::<Vec<SectionLayout>>::new());
     let undo = wb.update(cx, |t, _| t.live_mut().unwrap().model.undo());
-    assert_eq!(undo, vec![], "a tile joining is no undo step");
+    let whole = [Call::NodeDelete { node_id: 3 }];
+    assert_eq!(undo, whole, "the step is the branch, its tile is none");
     let (got, want) = wb.read_with(cx, |t, _| {
         use crate::canvas::camera;
         let vp = t.last_canvas.unwrap();

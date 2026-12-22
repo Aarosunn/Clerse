@@ -1,15 +1,15 @@
 //! C18: retry / edit / branch / copy under a message of yours, and its `‹ n/N ›` pill (ADR 0024).
 //! Retry and a saved edit are `turn.resend` of the message, which replaces the turn (the daemon
 //! keeps the old one); branch is `branch.create` beside it; the pill flips between the chat's own
-//! line and the branches folded onto the message (UI state, `UiState::flip_version`).
+//! line and the branches docked on the message (UI state, `UiState::flip_version`).
 
 use super::*;
 use crate::chat::note_editor::{NoteEditor, NoteEvent};
-use crate::chat::window::{branch_message_field, message_field};
+use crate::chat::window::message_field;
 use clerse_theme::components::{AttemptsHit, EditEnd, EditMode};
 
-/// A message being edited in place (or receiving a new version via the branch button): its window
-/// and node, what it said, its mode, and its editor. The item it stands at is looked up per sync
+/// A message being edited in place: its window and node, what it said, its mode, and its editor.
+/// The item it stands at is looked up per sync
 /// (items before it may fold or arrive meanwhile).
 pub(crate) struct MsgEdit {
     win: WinId,
@@ -35,12 +35,32 @@ impl MsgEdit {
 }
 
 impl Workbench {
+    /// The turn of window `win` runs, so nothing can replace a message of it: the status line says
+    /// what to do then (`after`: "retry", "save").
+    fn one_turn_at_a_time(&mut self, win: WinId, after: &str, cx: &mut Context<Self>) -> bool {
+        let runs = self.running_reply(win).is_some();
+        if runs && let Some(l) = self.live_mut() {
+            l.model.status = format!("one turn at a time: {after} once this answer finishes");
+            l.dirty = true;
+            cx.notify();
+        }
+        runs
+    }
+
     /// The retry button under message `item` of `win`: ask it again, unchanged.
     pub(crate) fn retry_message(&mut self, win: WinId, item: usize, cx: &mut Context<Self>) {
-        let Source::Live(l) = &mut self.source else {
+        let node = |l: &Live| l.node_of_item.get(&(win, item)).copied();
+        if let Some(node) = self.live_ref().and_then(node) {
+            self.retry_node(win, node, cx);
+        }
+    }
+
+    /// Ask message `node` of `win` again, unchanged.
+    pub(super) fn retry_node(&mut self, win: WinId, node: NodeId, cx: &mut Context<Self>) {
+        if self.one_turn_at_a_time(win, "retry", cx) {
             return;
-        };
-        let Some(&node) = l.node_of_item.get(&(win, item)) else {
+        }
+        let Source::Live(l) = &mut self.source else {
             return;
         };
         let calls = l.model.retry(node);
@@ -93,88 +113,55 @@ impl Workbench {
         self.sync(cx);
     }
 
-    /// The branch button under message `item` of `win`: opens an empty new-version box in place
-    /// with placeholder "New message: the current one is kept" and a pending `‹ N/N ›` pill.
-    /// Refused while the window's turn runs.
-    pub(crate) fn start_branch_edit(
+    /// The branch button under message `item` of `win`: a new branch window beside the message, with
+    /// its text in the box to change and send. Also while the window's turn runs: a branch has its
+    /// own. It starts with the account, model and effort picked in `win`.
+    pub(crate) fn branch_from(
         &mut self,
         win: WinId,
         item: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.msg_edit.is_some() {
-            return;
-        }
-        let running = self
-            .scene
-            .windows
-            .iter()
-            .find(|w| w.id == win)
-            .is_some_and(|w| w.turn_time.is_some());
-        if running {
-            if let Some(l) = self.live_mut() {
-                l.model.status = "branch once this answer finishes".into();
+        let line = self.live_ref().map_or(win, |l| l.line_in(win));
+        let options = self.controls.options(line);
+        // It opens where branches do, not where one that never came was let go.
+        self.arriving = None;
+        self.with_live(window, cx, |l| {
+            if let Some(&node) = l.node_of_item.get(&(win, item)) {
+                let calls = l.model.branch_beside(node, options);
+                l.send_all(calls);
                 l.dirty = true;
-                cx.notify();
             }
-            return;
-        }
-        let Source::Live(l) = &self.source else {
-            return;
-        };
-        let Some((node, old)) = l
-            .node_of_item
-            .get(&(win, item))
-            .and_then(|&id| l.model.nodes.iter().find(|n| n.id == id))
-            .filter(|n| n.role == clerse_protocol::Role::User)
-            .filter(|n| n.status != clerse_protocol::NodeStatus::Draft)
-            .map(|n| (n.id, n.content.text.clone()))
-        else {
-            return;
-        };
-        let editor = cx.new(|cx| NoteEditor::field("", branch_message_field(), window, cx));
-        let _sub = cx.subscribe_in(&editor, window, |t, _, ev: &NoteEvent, w, cx| match ev {
-            NoteEvent::Submitted => t.finish_msg_edit(EditEnd::Save, w, cx),
-            NoteEvent::Cancelled => t.finish_msg_edit(EditEnd::Cancel, w, cx),
-            NoteEvent::Blurred | NoteEvent::Edited => {}
         });
-        window.focus(&editor.read(cx).focus);
-        self.msg_edit = Some(MsgEdit {
-            win,
-            node,
-            old,
-            mode: EditMode::BranchNew,
-            editor,
-            _sub,
-        });
-        self.sync(cx);
     }
 
-    /// Close the message editor. Save of changed text sends it in the message's place, Send of a
-    /// branch's text in a branch beside it; Cancel, or Save/Send of unchanged or empty text, sends nothing.
+    /// Close the message editor. Save of changed text sends it in the message's place; Cancel, or
+    /// Save of unchanged or empty text, sends nothing. While the window's turn runs a changed text cannot be saved: the editor stays open.
     pub(crate) fn finish_msg_edit(
         &mut self,
         end: EditEnd,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(edit) = self.msg_edit.take() else {
+        let Some(edit) = &self.msg_edit else {
             return;
         };
         let typed = edit.editor.read(cx).text().trim().to_string();
+        let replaces = edit.mode == EditMode::Ask
+            && end == EditEnd::Save
+            && !typed.is_empty()
+            && typed != edit.old.trim();
+        if replaces && self.one_turn_at_a_time(edit.win, "save", cx) {
+            return;
+        }
+        let Some(edit) = self.msg_edit.take() else {
+            return;
+        };
         if let Some(l) = self.live_mut() {
             match edit.mode {
-                EditMode::BranchNew => {
-                    if end == EditEnd::Save && !typed.is_empty() {
-                        let calls = l.model.branch_beside(edit.node, &typed);
-                        l.send_all(calls);
-                    } else {
-                        l.model.status = "branch cancelled".into();
-                    }
-                }
                 EditMode::Ask => {
-                    if end == EditEnd::Save && !typed.is_empty() && typed != edit.old.trim() {
+                    if replaces {
                         let calls = l.model.resend_edited(edit.node, &typed);
                         l.send_all(calls);
                     } else {
@@ -314,51 +301,41 @@ impl Workbench {
             .is_some_and(|e| e.editor.read(cx).focus.is_focused(window))
     }
 
-    /// An arrow of the pill under message `item` of `win`: show the version beside the shown one,
-    /// unless that window's turn runs (then the status line says to wait). When the window is the
-    /// selected one, its selection moves to the newly shown chain's tip, so the next prompt
-    /// continues the version on screen.
+    /// An arrow of counter `k` beside message `item` of `win`: show the version beside the shown one,
+    /// unless that window's turn runs (then the status line says to wait). In the selected window
+    /// the selection goes to the end of what is shown now; the text box is that line's.
     pub(crate) fn step_version(
         &mut self,
         win: WinId,
         item: usize,
+        k: usize,
         hit: AttemptsHit,
         cx: &mut Context<Self>,
     ) {
-        let running = self
-            .scene
-            .windows
-            .iter()
-            .find(|w| w.id == win)
-            .is_some_and(|w| w.turn_time.is_some());
+        let running = self.running_reply(win).is_some();
         let selected = self.scene.selected == Some(win);
-        if hit == AttemptsHit::Open {
-            return self.pull_version(win, item, cx);
-        }
         let Source::Live(l) = &mut self.source else {
             return;
         };
-        let Some(&user) = (l.attempt_node.get(&(win, item))).or(l.node_of_item.get(&(win, item)))
-        else {
+        let Some(&on) = l.counters_of.get(&(win, item)).and_then(|c| c.get(k)) else {
             return;
         };
-        let docks = l.docks.clone();
-        let flipped = match l
-            .ui
-            .flip_version(&l.model.nodes, user, hit, running, &docks)
-        {
+        let flipped = l.ui.flip_version(on, hit, running, &l.docks);
+        l.model.status = match flipped {
             Ok(None) => return,
-            Ok(Some(said)) => {
-                l.model.status = said;
-                true
-            }
-            Err(refused) => {
-                l.model.status = refused.into();
-                false
+            Err(refused) => refused.into(),
+            Ok(Some(None)) => "the chat's own line".into(),
+            Ok(Some(Some(head))) => {
+                if let Some(text) = self.drafts.get(&(head as WinId)) {
+                    l.ui.unsent.insert(head, text.trim().into());
+                }
+                let n = l.model.nodes.iter().find(|n| n.id == head);
+                let name = n.map(crate::derive::branch_name).unwrap_or_default();
+                format!("the branch \u{201c}{name}\u{201d}: what you type goes to it")
             }
         };
         l.dirty = true;
-        if flipped && selected {
+        if flipped.is_ok() && selected {
             self.refresh(cx);
             self.click_window(win, None, cx);
         }

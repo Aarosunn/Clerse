@@ -22,10 +22,10 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 pub use crate::drivers::rpc::event::{
-    Ask, AskKind, AskedPatch, Event, Failure, FailureKind, InputOption, InputQuestion, Status,
-    Tokens, ToolEnd, ToolOutcome, ToolStart, TurnEnd, usage,
+    Ask, AskKind, Event, Failure, FailureKind, InputQuestion, Status, Tokens, ToolEnd, ToolOutcome,
+    ToolStart, TurnEnd, usage,
 };
-pub use clerse_protocol::{FilePatch, ToolKind};
+pub use clerse_protocol::ToolKind;
 
 /// One usage window of an account.
 #[derive(Debug, Clone, PartialEq)]
@@ -120,6 +120,7 @@ impl Translator {
 
     /// May this ask be allowed? `None`: it is not open. Can turn to `false` after the ask was
     /// shown, see [`Thread::changed`].
+    #[allow(dead_code)] // Until Codex's cards offer it.
     pub(super) fn can_allow(&self, ask: AskNumber) -> Option<bool> {
         let mut asks = self.threads.values().flat_map(|t| &t.asks);
         asks.find(|a| a.number == ask).map(|a| a.can_allow)
@@ -368,7 +369,10 @@ impl Thread {
                 self.streamed.retain(|i| *i != id);
                 if !streamed && !text.is_empty() {
                     out.push_back(Event::TextStart);
-                    out.push_back(Event::Text(text));
+                    out.push_back(Event::Text(text.clone()));
+                }
+                if streamed || !text.is_empty() {
+                    out.push_back(Event::BlockEnd);
                 }
             }
             Item::Reasoning {
@@ -380,10 +384,14 @@ impl Thread {
                 self.streamed.retain(|i| *i != id);
                 let parts = if summary.is_empty() { content } else { summary };
                 if !streamed && !parts.is_empty() {
-                    if self.thought.replace((id, true, 0)).is_some() {
+                    if self.thought.is_some() {
                         out.push_back(Event::Thinking("\n\n".into()));
                     }
                     out.push_back(Event::Thinking(parts.join("\n\n")));
+                }
+                if streamed || !parts.is_empty() {
+                    self.thought = None;
+                    out.push_back(Event::BlockEnd);
                 }
             }
             Item::SubAgentActivity {

@@ -6,9 +6,8 @@
 use super::*;
 use crate::chat::note_editor::{Enter, Field, NoteEditor};
 use clerse_theme::components::{
-    Attempts, AttemptsHit, BRANCH_PLACEHOLDER, EditEnd, EditMode, MsgAction, ReplyAction,
-    attempts_pill, message_actions_of, message_edit_form_mode, pending_attempts_pill,
-    reply_actions,
+    Attempts, AttemptsHit, EditEnd, EditMode, MsgAction, ReplyAction, attempts_pill,
+    message_actions_of, message_edit_form_mode, reply_actions,
 };
 use std::time::Duration;
 
@@ -120,19 +119,6 @@ pub fn message_field() -> Field {
     }
 }
 
-/// The new-version editor opened by the branch button (artifact `editBubble(b, true)`).
-pub fn branch_message_field() -> Field {
-    Field {
-        max_chars: 100_000,
-        hint: BRANCH_PLACEHOLDER,
-        size: TYPE_BODY,
-        line: 1.45,
-        min_h: 44.,
-        max_h: None,
-        enter: Enter::Save,
-    }
-}
-
 impl ThreadWindow {
     /// The editor of the message the workbench opened for editing (or closed): (item, editor, mode).
     pub fn set_msg_edit(&mut self, edit: Option<(usize, Entity<NoteEditor>, EditMode)>) -> bool {
@@ -168,38 +154,44 @@ impl ThreadWindow {
         )
     }
 
-    /// The attempts / version switcher pill drawn to the LEFT of user message `i`, vertically
-    /// centered with the bubble (UX `canvas-attempts`, `canvas-docked`).
-    pub(super) fn attempts_beside(
-        &self,
-        i: usize,
-        attempts: Option<&Attempts>,
-    ) -> Option<AnyElement> {
+    /// The counters left of user message `i`, centred on the first [`ATTEMPTS_ALIGN_H`] of its
+    /// bubble, further ones below the first (UX `forkPlace`). `None` without one.
+    pub(super) fn attempts_beside(&self, i: usize, attempts: &[Attempts]) -> Option<gpui::Div> {
         let id = self.win.id;
-        let editing_branch = self
-            .msg_edit
-            .as_ref()
-            .is_some_and(|(at, _, mode)| *at == i && *mode == EditMode::BranchNew);
-        if editing_branch {
-            let next_n = attempts.map_or(2, |a| a.count + 1);
-            return Some(pending_attempts_pill(format!("att-{id}-{i}"), next_n).into_any_element());
-        }
-        let a = attempts.filter(|a| a.shown())?;
-        let on = self.on_event.clone();
-        let grab = self.on_event.clone();
-        Some(
+        let grabs = self.look().is_some_and(|l| l.gives_messages);
+        let counter = |(k, a): (usize, &Attempts)| {
+            let on = self.on_event.clone();
+            let grab = self.on_event.clone();
+            let name = match k {
+                0 => format!("att-{id}-{i}"),
+                _ => format!("att-{id}-{i}-{k}"),
+            };
             attempts_pill(
-                format!("att-{id}-{i}"),
+                name,
                 a,
-                Rc::new(move |hit: AttemptsHit, w, cx| on(WinEvent::Attempt(id, i, hit), w, cx)),
-                (self.look().is_some_and(|l| l.gives_messages)).then(|| {
+                Rc::new(move |hit: AttemptsHit, w, cx| on(WinEvent::Attempt(id, i, k, hit), w, cx)),
+                grabs.then(|| {
                     Rc::new(move |at, w: &mut Window, cx: &mut App| {
-                        grab(WinEvent::VersionGrab(id, i, at), w, cx)
+                        grab(WinEvent::VersionGrab(id, i, k, at), w, cx)
                     }) as _
                 }),
             )
-            .into_any_element(),
-        )
+            .flex_none()
+        };
+        let first = div()
+            .h(u(ATTEMPTS_H))
+            .flex()
+            .flex_col()
+            .children(attempts.iter().enumerate().map(counter));
+        (!attempts.is_empty()).then(|| {
+            div()
+                .flex_none()
+                .max_h(u(ATTEMPTS_ALIGN_H))
+                .flex()
+                .flex_col()
+                .justify_center()
+                .child(first)
+        })
     }
 
     /// What hangs under user message `i` (no layout height: the row's bottom margin is its
@@ -215,7 +207,7 @@ impl ThreadWindow {
                 .right(u(right))
         };
         let editing = self.msg_edit.as_ref().is_some_and(|(at, _, _)| *at == i);
-        if self.row_visible(i) && !editing {
+        if self.row_visible(i) && !editing && !self.unsent(i) {
             let on = self.on_event.clone();
             let me = self.me.clone();
             let actions = self.look().map_or(&[][..], |l| l.message_actions);
@@ -243,6 +235,14 @@ impl ThreadWindow {
             out.push(self.fade_row(i, under(0.).child(row)));
         }
         out
+    }
+
+    /// Message `i` is the text of a branch that has no message yet: nothing acts on it.
+    fn unsent(&self, i: usize) -> bool {
+        let Body::Thread { items, .. } = &self.win.body else {
+            return false;
+        };
+        matches!(items.get(i), Some(Item::User { unsent: true, .. }))
     }
 
     /// What hangs under assistant reply `i` while hovered: copy, hide, edit (no branch button).

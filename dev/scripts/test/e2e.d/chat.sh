@@ -144,7 +144,8 @@ sleep 1
 shot offline                                       # the rail shows the daemon offline
 live_start_daemon
 until_ok 5 node_count_is "$before" || fail "tree not recovered after restart"
-q settings.get '{"scope":"project:1","key":"ui.fork_heads"}' | jq -e 'length == 1' >/dev/null || fail "fork head not persisted"
+q node.list '{"project_id":1}' | jq -e '[.[] | select(.content.branch_head)] | length == 1' >/dev/null ||
+  fail "the branch is not marked as one after the restart"
 section_is "$section_saved" || fail "restart: the arranged section did not come back; was $section_saved, now $(section_now)"
 reconnected() { q chat.update "{\"node_id\":$chat0,\"title\":\"back\",\"by\":\"owner\"}" >/dev/null && ui_is '.sections[0].title == "back"'; }
 until_ok 15 reconnected || fail "restart: the app does not follow the daemon any more: $(ui_jq -c .sections)"

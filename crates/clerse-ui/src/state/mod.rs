@@ -13,7 +13,7 @@ use clerse_protocol::{
     Account, AccountUsage, AllowRule, Aside, AsideId, AttachmentInput, Call, CanvasLayout,
     Collection, CostReport, Decision, Driver, EndReason, ErrorCode, Event, Inbox, Node, NodeId,
     NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, Role, RpcError,
-    Thinking, ToolCall, ToolKind, ToolPermission, TurnStarted, ViewId, preorder,
+    Thinking, ToolCall, ToolKind, ToolPermission, TurnOptions, TurnStarted, ViewId, preorder,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -278,7 +278,7 @@ pub struct Model {
     pub model_name: Option<String>,
     /// The composer's model / effort / permission choices for the next send, set by the view from
     /// its per-thread controls just before it submits. Empty = send nothing, daemon defaults.
-    pub turn_options: clerse_protocol::TurnOptions,
+    pub turn_options: TurnOptions,
     /// Context snapshots by assistant node: the breakdown fetched with `context.usage` after the
     /// daemon's `context_usage` event. Absent = the daemon has none (header-only meter).
     pub context: std::collections::HashMap<NodeId, clerse_protocol::ContextUsage>,
@@ -361,9 +361,12 @@ pub struct Model {
     /// Editing a sent user message: the next send is `turn.resend` of it, not a continuation.
     /// Dropped when the editor closes (back to Normal).
     pub resend: Option<NodeId>,
-    /// The node each `turn.send` / `turn.resend` written to the daemon and not answered yet goes
-    /// from (its `node_id`): the turn has no node of its own to see until the answer comes.
-    turns_out: Vec<NodeId>,
+    /// Lines (by their window ids) that go on in a docked branch shown in place, and which: what is
+    /// typed at a message of theirs goes to its end (`Derived::in_place`, from the last derive).
+    pub in_place: HashMap<NodeId, NodeId>,
+    /// Each `turn.send` / `turn.resend` written to the daemon and not answered yet: the turn has no
+    /// node of its own to see until the answer comes.
+    turns_out: Vec<TurnOut>,
     cwd: String,
     /// For expanding `~` in the add-project path.
     pub home: Option<String>,
@@ -375,18 +378,14 @@ pub struct Model {
     error_status: Option<String>,
     /// The status text that belongs to one node's window (a turn's "streaming…"), with it.
     status_node: Option<(NodeId, String)>,
-    /// Nodes made with `f` (ADR 0004 D6): each starts its own thread window. Persisted per project
-    /// with `settings.set project:<id> ui.fork_heads`.
-    pub fork_heads: BTreeSet<NodeId>,
     /// The menu's cursor, screen and text fields (`hub::live`).
     pub menu: MenuState,
     /// UI prefs and the file they persist to; `None` until the real app calls `load_prefs`
     /// (tests never touch the data dir).
     prefs: Option<(std::path::PathBuf, crate::app::prefs::UiPrefs)>,
-    /// The last `node.list` of every other project and their fork heads, for the menu; refreshed
-    /// each time it opens (events arrive for the current project only).
+    /// The last `node.list` of every other project, for the menu; refreshed each time it opens
+    /// (events arrive for the current project only).
     pub menu_nodes: HashMap<ProjectId, Vec<Node>>,
-    menu_forks: HashMap<ProjectId, BTreeSet<NodeId>>,
     /// Which agents each project's replies came from (`hub::live::Live::agents`): read when its
     /// nodes or the accounts come in and when the menu opens, not when it is drawn.
     menu_agents: HashMap<ProjectId, Vec<Driver>>,
@@ -409,6 +408,9 @@ pub struct Model {
     /// The Views that answered `view.create` calls since the view last took them. The daemon may
     /// have handed back one that stood already, out of sight (`views::window::reveal`).
     pub views_made: Vec<clerse_protocol::ViewId>,
+    /// What the box of a branch just made starts with, by its head: the message it was made from,
+    /// ready to change and send. The workbench takes it.
+    pub first_texts: Vec<(NodeId, String)>,
     /// Replies moved into a note View whose `view.create` has not answered: the reply and the
     /// note's text. The answer gives the View its id, which the one undo step needs (M23).
     pub reply_notes: Vec<(NodeId, String)>,
@@ -509,12 +511,11 @@ impl Model {
             daemon_paths,
             error_status: None,
             status_node: None,
-            fork_heads: BTreeSet::new(),
+            in_place: HashMap::new(),
             turns_out: Vec::new(),
             menu: MenuState::default(),
             prefs: None,
             menu_nodes: HashMap::new(),
-            menu_forks: HashMap::new(),
             menu_agents: HashMap::new(),
             left_selection: HashMap::new(),
             timeout_secs: None,
@@ -523,6 +524,7 @@ impl Model {
             pick_folder: false,
             views_refused: 0,
             views_made: vec![],
+            first_texts: vec![],
             reply_notes: Vec::new(),
             clipboard: None,
             tz: Default::default(),
@@ -578,15 +580,6 @@ impl Model {
 
     pub fn status_is_error(&self) -> bool {
         self.error_status.as_deref() == Some(self.status.as_str())
-    }
-
-    /// Nodes that start a window of their own: the persisted fork heads plus every btw's branch
-    /// (a btw turned into a branch at the newest reply is that reply's only child, and must
-    /// still draw as a branch). UI-only: nothing is written back (review-p4).
-    pub fn window_heads(&self) -> BTreeSet<NodeId> {
-        let mut heads = self.fork_heads.clone();
-        heads.extend(self.asides.iter().filter_map(|a| a.branch_node_id));
-        heads
     }
 
     /// Window `head`'s stored permission mode (`auto` until the daemon says otherwise).
@@ -789,17 +782,20 @@ impl Model {
     }
 }
 
+/// A turn call on its way ([`Model::batch_tokens`]).
+#[derive(Debug, Clone, Copy)]
+struct TurnOut {
+    /// The node it goes from (its `node_id`).
+    from: NodeId,
+    /// A `turn.resend`: the attempt that stood in the message's place when it was written.
+    stood: Option<NodeId>,
+}
+
 pub use answer::{Left, leaves_question};
 
 /// Claude's plan tools: the daemon builds the plan from them; the plan card stands
 /// in for their tool lines.
 pub use clerse_protocol::is_task_tool;
-
-/// Settings key holding a project's fork heads (scope `project:<id>`).
-pub const FORK_HEADS_KEY: &str = "ui.fork_heads";
-
-/// Status when a branch is closed while a turn in it runs (`Model::delete_branch`).
-pub const BRANCH_STILL_RUNNING: &str = "Stop the branch's running turn first, then close it";
 
 /// `text` on one line, at most `max` characters, "…" when cut.
 fn one_line(text: &str, max: usize) -> String {

@@ -90,7 +90,7 @@ fn a_new_branch_is_shown_with_its_parent_chats_strip(cx: &mut TestAppContext) {
             options: Default::default(),
         };
         l.model
-            .on_response(&made, Ok(json!(node(3, Some(2), Role::User))));
+            .on_response(&made, Ok(json!(heads_branch(node(3, Some(2), Role::User)))));
         l.dirty = true;
     });
     cx.update(|w, _| w.refresh());

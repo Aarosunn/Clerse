@@ -12,7 +12,9 @@
 //! A release is one undo step. Esc, a lost release and a window that loses the focus send it
 //! home and change nothing.
 
-use clerse_protocol::{Call, NodeId, SectionLayout, SectionTile, ViewId, ViewsWindowId};
+use clerse_protocol::{
+    Call, NodeId, SectionLayout, SectionTile, TurnOptions, ViewId, ViewsWindowId,
+};
 use clerse_theme::motion;
 use clerse_theme::tokens::{PULL_GRAB, TAB_GRAB};
 use gpui::{AppContext as _, Context, Entity, Pixels, Point, Window};
@@ -63,8 +65,14 @@ pub(crate) struct Pulled {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Pull {
-    /// A docked branch: it gets its window back. `on`: the message it is docked on.
-    Undock { head: NodeId, on: NodeId },
+    /// A docked branch: it gets its window back.
+    Undock { head: NodeId },
+    /// A message of yours: a new branch at it, with its text in the box to change and send.
+    Branch {
+        message: NodeId,
+        text: String,
+        options: TurnOptions,
+    },
     /// It cannot leave now; the reason is said when it is let go.
     Stays(&'static str),
     /// A reply becomes a note View.
@@ -133,6 +141,8 @@ enum Goes {
 enum Comes {
     /// A folded branch, unfolded.
     Branch(NodeId),
+    /// A branch made at `message` (its first attempt), newer than node `after`.
+    NewBranch { message: NodeId, after: NodeId },
     /// The note View of a reply, newer than View `after`.
     Note { reply: NodeId, after: ViewId },
 }
@@ -237,7 +247,7 @@ impl Carrying {
     fn real(&self) -> Held {
         match (self.held, self.pulled.as_ref().map(|p| &p.what)) {
             (Held::Tab(w), _) => Held::Tile(SectionTile::Views(w)),
-            (_, Some(Pull::Undock { head: n, .. })) => Held::Tile(SectionTile::Branch(*n)),
+            (_, Some(Pull::Undock { head: n })) => Held::Tile(SectionTile::Branch(*n)),
             (h, _) => h,
         }
     }
@@ -356,9 +366,9 @@ impl Workbench {
             return;
         };
         let held = match &pulled.what {
-            Pull::Undock { head: n, .. } => Held::Tile(SectionTile::Branch(*n)),
-            // Nothing takes it: the tile is never asked for.
-            Pull::Stays(_) => Held::Tile(SectionTile::Branch(0)),
+            Pull::Undock { head: n } => Held::Tile(SectionTile::Branch(*n)),
+            // Not made yet, or never asked for: no node is 0.
+            Pull::Branch { .. } | Pull::Stays(_) => Held::Tile(SectionTile::Branch(0)),
             Pull::Reply { .. } => Held::Card(landing::NEW_CARD),
         };
         let small = Small {
@@ -748,6 +758,20 @@ impl Workbench {
                 };
                 (Held::Tile(SectionTile::Branch(n)), by)
             }
+            Comes::NewBranch { message, after } => {
+                let made = (l.model.nodes.iter())
+                    .filter(|n| n.id > after && n.is_branch())
+                    .find(|n| n.content.branch_of == Some(message));
+                let Some(n) = made.map(|n| n.id) else {
+                    return;
+                };
+                let by = Call::NodeDelete { node_id: n };
+                // Its event can come before the answer that makes the undo step to join.
+                if !l.model.takes_back(&by) {
+                    return;
+                }
+                (Held::Tile(SectionTile::Branch(n)), by)
+            }
             Comes::Note { reply, after } => {
                 let note = (l.model.views.iter())
                     .filter(|v| v.id > after && v.node_id == Some(reply))
@@ -784,7 +808,8 @@ impl Workbench {
             (Goes::Free(_), _) => {}
         }
         if let Some(c) = &mut self.carrying
-            && matches!(c.pulled.as_ref().map(|p| &p.what), Some(Pull::Reply { .. }))
+            && let Some(Pull::Reply { .. } | Pull::Branch { .. }) =
+                c.pulled.as_ref().map(|p| &p.what)
         {
             c.held = held;
         }
@@ -888,12 +913,23 @@ fn mover(d: &Drawn) -> Mover {
 /// Make what is pulled out: what will come, `None` when it cannot.
 fn pull_out(l: &mut Live, what: &Pull) -> Option<Comes> {
     let (calls, comes) = match what {
-        Pull::Undock { head, on } => {
-            let calls = l.model.dock_branch(*head, false);
-            if !calls.is_empty() {
-                l.ui.dock_pick.remove(on);
-            }
+        // It stays picked: undo of this shows it in place again.
+        Pull::Undock { head } => {
+            let n = l.model.nodes.iter().find(|n| n.id == *head);
+            let name = n.map(crate::derive::branch_name).unwrap_or_default();
+            let calls = l.model.dock_branch(*head, false, &name);
             (calls, Comes::Branch(*head))
+        }
+        Pull::Branch {
+            message, options, ..
+        } => {
+            let nodes = &l.model.nodes;
+            let first = nodes.iter().find(|n| n.id == *message);
+            let comes = Comes::NewBranch {
+                message: first.and_then(|n| n.content.resend_of).unwrap_or(*message),
+                after: nodes.iter().map(|n| n.id).max().unwrap_or(0),
+            };
+            (l.model.branch_beside(*message, options.clone()), comes)
         }
         Pull::Reply { node, text } => {
             let after = l.model.views.iter().map(|v| v.id).max().unwrap_or(0);

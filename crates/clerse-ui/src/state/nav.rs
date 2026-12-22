@@ -2,6 +2,15 @@
 
 use super::*;
 
+/// What a window shows, from its first message to its last ([`Model::line_of`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Line {
+    /// The window's id: its first message's first attempt.
+    pub head: NodeId,
+    /// The last message or reply: where the next message goes on from.
+    pub tip: NodeId,
+}
+
 impl Model {
     /// `j` / `k`: the next / previous node drawn on the canvas (closed chats are skipped).
     pub(super) fn step(&mut self, delta: i64) {
@@ -57,7 +66,7 @@ impl Model {
         if let Some(id) = id {
             // An armed edit belongs to its thread: another branch's click must not receive it.
             if let Some(edited) = self.resend
-                && !self.on_one_chain(edited, id)
+                && !self.same_window(edited, id)
             {
                 self.resend = None;
                 self.status = "edit cancelled: you moved to another thread".into();
@@ -74,23 +83,49 @@ impl Model {
         self.followed = Some(id);
     }
 
-    /// `a` is `b` or an ancestor of it, or the other way round.
-    pub(super) fn on_one_chain(&self, a: NodeId, b: NodeId) -> bool {
-        let above = |from: NodeId, target: NodeId| {
-            let mut cur = Some(from);
-            while let Some(id) = cur {
-                if id == target {
-                    return true;
-                }
-                cur = self
-                    .nodes
-                    .iter()
-                    .find(|n| n.id == id)
-                    .and_then(|n| n.parent_id);
-            }
-            false
-        };
-        above(a, b) || above(b, a)
+    /// The turn whose reply is `id` started: follow it in the window the user is in. Any other
+    /// window (a held message sent there, a turn another client started, a branch that runs beside
+    /// this one) streams on its own and does not take the selection.
+    pub(super) fn turn_started(&mut self, id: NodeId) {
+        if self.live_selected().is_none_or(|s| self.same_window(s, id)) {
+            self.follow_turn(id);
+            self.status = "streaming…".into();
+            self.scope_status(id);
+        }
+    }
+
+    /// The line a message typed at `id` goes on: its window's, which is a docked branch's where one
+    /// stands in place; of an attempt that was replaced, the line that shows its message. `None`:
+    /// not loaded.
+    // ponytail: builds every thread of the project, O(nodes). Asked when something is sent, starts
+    // or is taken back, never per frame.
+    pub(crate) fn line_of(&self, id: NodeId) -> Option<Line> {
+        self.line(id, true)
+    }
+
+    /// The line message `id` itself is on, shown or behind a counter.
+    pub(super) fn own_line(&self, id: NodeId) -> Option<Line> {
+        self.line(id, false)
+    }
+
+    fn line(&self, id: NodeId, shown: bool) -> Option<Line> {
+        let map = crate::derive::thread_map(&self.nodes);
+        let id = map.stand_in.get(&id).copied().unwrap_or(id);
+        let at = self.index_of(id)?;
+        let own = map.list.iter().find(|t| t.nodes.contains(&at))?;
+        let goes_on = (self.in_place.get(&own.head).filter(|_| shown))
+            .and_then(|h| map.list.iter().find(|t| t.head == *h));
+        let t = goes_on.unwrap_or(own);
+        Some(Line {
+            head: t.head,
+            tip: self.nodes[*t.nodes.last()?].id,
+        })
+    }
+
+    /// What is typed at `a` goes on the line `b` is on.
+    pub(super) fn same_window(&self, a: NodeId, b: NodeId) -> bool {
+        let to = self.line_of(a).map(|l| l.head);
+        to.is_some() && to == self.own_line(b).map(|l| l.head)
     }
 
     /// Leaving the composer: drop what it was armed for. A description loaded by `E` is cleared

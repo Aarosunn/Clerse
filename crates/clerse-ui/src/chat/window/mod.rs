@@ -159,7 +159,7 @@ pub enum WinEvent {
     Edit(WinId, usize),
     /// The retry button under the user's message `item`: `turn.resend` of it, unchanged.
     Retry(WinId, usize),
-    /// The branch button under the user's message `item`: opens a new version box in place.
+    /// The branch button under the user's message `item`: a new branch window beside it.
     Branch(WinId, usize),
     /// The copy button under assistant reply `item`.
     ReplyCopy(WinId, usize),
@@ -173,11 +173,12 @@ pub enum WinEvent {
     ReplyToggleOriginal(WinId, usize),
     /// Cancel or Save / Send of the message editor open in this window.
     EditEnd(WinId, clerse_theme::components::EditEnd),
-    /// An arrow of the `‹ n/N ›` pill under the user's message `item`: flip its attempt.
-    Attempt(WinId, usize, clerse_theme::components::AttemptsHit),
-    /// Mouse down on the `n/N` count under the user's message `item`, at this screen point: a
-    /// drag of that version out of the switcher may start (M21).
-    VersionGrab(WinId, usize, gpui::Point<gpui::Pixels>),
+    /// An arrow of counter `k` (outer first) beside the user's message `item`: show the version next
+    /// to the shown one.
+    Attempt(WinId, usize, usize, clerse_theme::components::AttemptsHit),
+    /// Mouse down on the `n/N` of counter `k` beside the user's message `item`, at this screen
+    /// point: a drag of a branch out of it may start (M21).
+    VersionGrab(WinId, usize, usize, gpui::Point<gpui::Pixels>),
     /// Ctrl + mouse down on message or reply `item`, at this screen point: a drag of it out of
     /// the window may start (M22, M23).
     MessageGrab(WinId, usize, gpui::Point<gpui::Pixels>),
@@ -416,8 +417,8 @@ impl WinEvent {
             | E::ReplyUnhide(_, i)
             | E::ReplyEdit(_, i)
             | E::ReplyToggleOriginal(_, i)
-            | E::Attempt(_, i, _)
-            | E::VersionGrab(_, i, _)
+            | E::Attempt(_, i, _, _)
+            | E::VersionGrab(_, i, _, _)
             | E::MessageGrab(_, i, _)
             | E::Tool(_, i, _) => Some(*i),
             _ => None,
@@ -959,7 +960,7 @@ mod strip;
 use rows::RowId;
 
 pub use about::{ABOUT_CONTEXT, about_field};
-pub use actions::{HoverHold, HoverPart, branch_message_field, message_field};
+pub use actions::{HoverHold, HoverPart, message_field};
 
 #[cfg(test)]
 mod tests;

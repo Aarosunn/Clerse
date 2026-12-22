@@ -35,8 +35,6 @@ type ChatRow = (NodeId, Option<usize>, Vec<(usize, Option<usize>)>);
 /// UI-only state that shapes the scene but is not in the daemon.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct UiState {
-    /// Nodes that start a new thread window (made with `f`).
-    pub fork_heads: BTreeSet<NodeId>,
     /// Thread heads folded to their tab.
     pub parked: BTreeSet<NodeId>,
     /// Local files pinned as read-only viewer windows (`shift-p`): path and its lines as read.
@@ -66,13 +64,8 @@ pub struct UiState {
     pub win_min: BTreeSet<WinId>,
     /// The selected View (clicked last), drawn with the lighter tab.
     pub view_sel: Option<clerse_protocol::ViewId>,
-    /// Names the user gave renamable windows, by a key that outlives window ids (`TitleKey`).
-    /// In memory only: the DAG holds no titles. Applied in `derive`, so every view shows them.
+    /// Names the user gave pinned files (`TitleKey::File`). In memory only, as the pins are.
     pub titles: HashMap<TitleKey, String>,
-    /// The chats (root nodes) named in their own Chat tab, which shows the name from then on
-    /// instead of "Chat", and the `/clear` epoch it was in: a cleared chat's tab says "Chat"
-    /// again. In memory, as a branch's name is.
-    pub named_tabs: HashMap<NodeId, u32>,
     /// A new chat's size (`layout::default_chat_size` of the canvas at the home zoom), kept
     /// current by the workbench; `None` until the canvas is measured (the 860 x 900 caps).
     pub new_chat_size: Option<(f32, f32)>,
@@ -97,8 +90,10 @@ pub struct UiState {
     /// The tiled card that fills its Views window (its siblings are not drawn meanwhile).
     pub card_max: Option<clerse_protocol::ViewId>,
     /// The docked branch each message shows in place (M20), by the message's first attempt. In
-    /// memory only; it holds while the chat's tip stays where it was.
-    pub dock_pick: HashMap<NodeId, DockPick>,
+    /// memory only; it counts while that branch is docked there.
+    pub dock_pick: HashMap<NodeId, NodeId>,
+    /// What stood in the box of a branch not sent yet when it was put in place, by its head.
+    pub unsent: HashMap<NodeId, String>,
 }
 
 /// Whose a View is: the chat (root node) and, when it was made in a branch of it, that
@@ -126,17 +121,7 @@ impl UiState {
         }
         match l {
             crate::undo::Local::Title { key, to, .. } => set(&mut self.titles, key, to),
-            crate::undo::Local::ChatTab { root, to, .. } => set(&mut self.named_tabs, root, to),
             crate::undo::Local::Kids { .. } => {}
-        }
-    }
-
-    /// The tile of the window renamed by `key` shows its name, not its kind's word: the user
-    /// named it there. `epoch`: the `/clear` epoch it is in.
-    pub fn names_tab(&self, key: &TitleKey, epoch: u32) -> bool {
-        match key {
-            TitleKey::Chat(root) => self.named_tabs.get(root) == Some(&epoch),
-            _ => self.titles.contains_key(key),
         }
     }
 
@@ -171,6 +156,7 @@ impl UiState {
         self.parked.retain(|id| live.contains(id));
         self.plan_hidden.retain(|id| live.contains(id));
         self.dock_pick.retain(|id, _| live.contains(id));
+        self.unsent.retain(|id, _| live.contains(id));
         self.reply_show_orig.retain(|id| live.contains(id));
     }
 }
@@ -179,9 +165,9 @@ impl UiState {
 /// Never a position, so closing others cannot move it. A View has no title of its own.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TitleKey {
-    /// A chat (root node id): its title lives in the daemon (`chat.update`), not in `titles`.
+    /// A chat or a branch, by its first node: its title is the daemon's (`chat.update`).
     Chat(NodeId),
-    Branch(WinId),
+    Branch(NodeId),
     File(String),
     /// Not a title: the field of a progress or list card that adds one of your own steps.
     Step(clerse_protocol::ViewId),
@@ -189,6 +175,12 @@ pub enum TitleKey {
     ViewsWindow(NodeId, clerse_protocol::ViewsWindowId),
     /// A View card: its name is its item's title (`view.update`).
     Card(clerse_protocol::ViewId),
+}
+
+/// The name the user gave chat or branch `head` in its own tab, which shows it from then on; before,
+/// the tab says "Chat" or "Branch".
+pub fn tab_name(head: &Node) -> Option<&String> {
+    (head.content.title.as_ref()).filter(|_| head.content.tab_named)
 }
 
 /// A pinned local file, read once when pinned.
@@ -234,6 +226,11 @@ pub struct DaemonWindow {
     /// head named for the nearest node before it, else the first attempt of its first message
     /// (`known_or_guessed_head`).
     pub head: NodeId,
+    /// The line shown at the window's end, by its window id: the window's own, or the docked
+    /// branch that stands in place. Its text box, picks and history are that line's.
+    pub line: WinId,
+    /// `head` of the window's own line.
+    pub own_head: NodeId,
 }
 
 /// A scene plus the maps the views need to turn input back into model terms.
@@ -253,8 +250,8 @@ pub struct Derived {
     /// its first message's first attempt; an older branch or fork inside the chain may be a window
     /// of its own in the daemon.
     pub daemon_window: HashMap<WinId, DaemonWindow>,
-    /// Nodes inside a replaced attempt, and under it (ADR 0024): drawn nowhere, though
-    /// `win_of_node` still names the window that shows their message.
+    /// Nodes inside a replaced attempt, and under it (ADR 0024), and those behind a counter: drawn
+    /// nowhere, though `win_of_node` still names the window that shows their message.
     pub hidden: std::collections::HashSet<NodeId>,
     /// Every chat's section as drawn, top chat first.
     pub sections: Vec<Drawn>,
@@ -262,9 +259,14 @@ pub struct Derived {
     pub view_owners: HashMap<clerse_protocol::ViewId, ViewOwner>,
     /// The branches folded onto a message's version switcher (M52); none has a tile.
     pub docks: Vec<Dock>,
-    /// The message a version pill flips, where that is not the node its item shows (a branch
-    /// shown in place stands where the message was).
-    pub attempt_node: HashMap<(WinId, usize), NodeId>,
+    /// The messages whose counters an item carries, outer first (a branch shown in place stands
+    /// where the message was): one per [`Item::User`]'s `attempts`.
+    pub counters_of: HashMap<(WinId, usize), Vec<NodeId>>,
+    /// Lines that go on in another one on screen, and which: the ones above a branch shown in
+    /// place.
+    pub in_place: HashMap<NodeId, NodeId>,
+    /// The docked branch each of its nodes is in.
+    pub folded: HashMap<NodeId, WinId>,
 }
 
 /// Window of an empty project: a "New chat" whose composer sends the first prompt (the model
@@ -313,16 +315,17 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         sections: vec![],
         view_owners: HashMap::new(),
         docks: vec![],
-        attempt_node: HashMap::new(),
+        counters_of: HashMap::new(),
+        in_place: HashMap::new(),
+        folded: HashMap::new(),
     };
     let Some(project) = model.current_project() else {
         return d;
     };
     d.scene.crumb = vec![crumb(&project.name, false, false)];
 
-    let map = thread_map(&model.nodes, &ui.fork_heads);
+    let mut map = thread_map(&model.nodes);
     d.hidden = map.stand_in.keys().copied().collect();
-    let mut threads = map.list;
     let shown_as = |id: NodeId| map.stand_in.get(&id).copied().unwrap_or(id);
     let index: HashMap<NodeId, usize> = model
         .nodes
@@ -330,14 +333,10 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         .enumerate()
         .map(|(i, n)| (n.id, i))
         .collect();
-    // The chat (root node) of every node. Tree order: a head's parent is in an earlier thread.
+    // The chat (root node) of every node. Tree order: what a head hangs off is in an earlier thread.
     let mut chat_of: HashMap<NodeId, NodeId> = HashMap::new();
-    for t in &threads {
-        let head = &model.nodes[t.nodes[0]];
-        let chat = head
-            .parent_id
-            .and_then(|p| chat_of.get(&shown_as(p)).copied())
-            .unwrap_or(t.head);
+    for t in &map.list {
+        let chat = (t.from.and_then(|p| chat_of.get(&p).copied())).unwrap_or(t.head);
         for &i in &t.nodes {
             chat_of.insert(model.nodes[i].id, chat);
         }
@@ -354,32 +353,60 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             .get(id)
             .is_some_and(|&i| model.nodes[i].content.off_canvas)
     };
-    threads.retain(|t| !chat_of.get(&t.head).is_some_and(off));
-    for t in &threads {
+    map.list.retain(|t| !chat_of.get(&t.head).is_some_and(off));
+    let threads = &map.list;
+    for t in threads {
         for &i in &t.nodes {
             d.win_of_node.insert(model.nodes[i].id, t.head as WinId);
+        }
+    }
+    // A docked branch has no window: its nodes belong to the window of the message it sits on.
+    let docks = docked::docks(&model.nodes, &index, &map);
+    let owner_of: HashMap<NodeId, NodeId> = docks.iter().map(|k| (k.head, k.owner)).collect();
+    for k in &docks {
+        let mut host = k.owner;
+        while let Some(&o) = owner_of.get(&host) {
+            host = o;
+        }
+        for t in map.list.iter().filter(|t| t.head == k.head) {
+            for &i in &t.nodes {
+                // A View stays its branch's while it is docked.
+                d.folded.insert(model.nodes[i].id, k.head as WinId);
+                d.win_of_node.insert(model.nodes[i].id, host as WinId);
+                d.hidden.insert(model.nodes[i].id);
+            }
         }
     }
     for (&hidden, &s) in &map.stand_in {
         if let Some(&w) = d.win_of_node.get(&s) {
             d.win_of_node.insert(hidden, w);
         }
-    }
-    // A docked branch has no window: its nodes belong to the window of the message it sits on,
-    // and a selection inside it moves back to that window's own line.
-    let docks = docked::docks(&model.nodes, &index, &threads, &map.groups, &map.stand_in);
-    let swaps = docked::swaps(&docks, &threads, &ui.dock_pick);
-    let docked_heads: BTreeSet<NodeId> = docks.iter().map(|k| k.head).collect();
-    // The docked branch of each of its nodes: a View stays its branch's while it is folded.
-    let mut folded: HashMap<NodeId, WinId> = HashMap::new();
-    for k in &docks {
-        for t in threads.iter().filter(|t| t.head == k.head) {
-            for &i in &t.nodes {
-                folded.insert(model.nodes[i].id, k.head as WinId);
-                d.win_of_node.insert(model.nodes[i].id, k.owner as WinId);
-                d.hidden.insert(model.nodes[i].id);
-            }
+        if let Some(&b) = d.folded.get(&s) {
+            d.folded.insert(hidden, b);
         }
+    }
+    // What each window shows; what a branch in place covers is hidden, the branch is not.
+    let mut lines: HashMap<NodeId, Vec<Stretch>> = HashMap::new();
+    for t in map.list.iter().filter(|t| !owner_of.contains_key(&t.head)) {
+        let seen = |t: &Thread| seen_of(model, &index, t);
+        let line = docked::line(&docks, &map.list, &ui.dock_pick, t.head, seen);
+        if let [above @ .., last] = &line[..]
+            && !above.is_empty()
+        {
+            for s in &line {
+                let own = map.list.iter().find(|t| t.head == s.head);
+                for &i in own.iter().flat_map(|t| &t.nodes) {
+                    let id = model.nodes[i].id;
+                    if s.nodes.contains(&i) || s.head == last.head {
+                        d.hidden.remove(&id);
+                    } else {
+                        d.hidden.insert(id);
+                    }
+                }
+            }
+            (d.in_place).extend(above.iter().map(|s| (s.head, last.head)));
+        }
+        lines.insert(t.head, line);
     }
     d.docks = docks.clone();
 
@@ -392,7 +419,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         if t.head == chat {
             chats.push((chat, None, vec![]));
         }
-        if docked_heads.contains(&t.head) {
+        if owner_of.contains_key(&t.head) {
             continue;
         }
         if ui.parked.contains(&t.head) {
@@ -407,9 +434,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             continue;
         }
         // The parent window: a branch of this chat already placed, else the chat window.
-        let parent_win = model.nodes[t.nodes[0]]
-            .parent_id
-            .and_then(|p| d.win_of_node.get(&shown_as(p)).copied());
+        let parent_win = t.from.and_then(|p| d.win_of_node.get(&p).copied());
         let parent =
             c.2.iter()
                 .position(|&(bt, _)| Some(threads[bt].head as WinId) == parent_win);
@@ -462,7 +487,8 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         index: &index,
         groups: &map.groups,
         docks: &docks,
-        swaps: &swaps,
+        lines: &lines,
+        threads: &map.list,
         ui,
         now_ms,
         selected_win,
@@ -476,7 +502,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         .iter()
         .map(|ti| {
             let t = &threads[*ti];
-            let mut w = thread_win(&ctx, &mut d, Some(t.head), &t.nodes, ZERO);
+            let mut w = thread_win(&ctx, &mut d, Some(t.head), ZERO);
             w.folded = true;
             w.body = Body::Empty;
             w.section = Some(layout::PARKED);
@@ -495,14 +521,14 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         .map(|(ci, (_, main, branches))| {
             let mut win = |ti: usize| {
                 let t = &threads[ti];
-                let mut w = thread_win(&ctx, &mut d, Some(t.head), &t.nodes, ZERO);
+                let mut w = thread_win(&ctx, &mut d, Some(t.head), ZERO);
                 w.section = Some(layout::chat_section(ci));
                 w
             };
             let mut m = main.map(&mut win);
             let b = branches.iter().map(|&(ti, _)| win(ti)).collect();
             if empty {
-                m = Some(thread_win(&ctx, &mut d, None, &[], ZERO));
+                m = Some(thread_win(&ctx, &mut d, None, ZERO));
             }
             (m, b)
         })
@@ -510,19 +536,19 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
 
     // The branches' names, for the cards opened from them: a folded one has no window.
     let folded_names = (threads.iter())
-        .filter(|t| docked_heads.contains(&t.head))
+        .filter(|t| owner_of.contains_key(&t.head))
         .map(|t| (t.head as WinId, folded_branch(&ctx, t)));
     let branch_name: HashMap<WinId, String> = (chat_w.iter().flat_map(|(_, b)| b))
         .chain(&parked_w)
         .filter_map(|w| Some((w.id, w.branch.clone()?)))
         .chain(folded_names)
         .map(|(id, word)| {
-            let named = ui.titles.get(&TitleKey::Branch(id));
-            (id, named.cloned().unwrap_or(word))
+            let named = index.get(&(id as NodeId)).map(|&i| &model.nodes[i]);
+            (id, named.and_then(tab_name).cloned().unwrap_or(word))
         })
         .collect();
     // The chat or branch a message is in, folded or not.
-    let made_in = |d: &Derived, n: &NodeId| folded.get(n).or(d.win_of_node.get(n)).copied();
+    let made_in = |d: &Derived, n: &NodeId| d.folded.get(n).or(d.win_of_node.get(n)).copied();
     for v in &model.views {
         if let Some(win) = v.node_id.and_then(|n| made_in(&d, &n))
             && let Some(&chat) = v.node_id.and_then(|n| chat_of.get(&n))
@@ -861,11 +887,9 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
 
     items::mark_shared_edits(&mut d.scene.windows);
 
-    // Branch lines: from the item showing a thread's parent to the thread's window.
-    for t in threads.iter().filter(|t| !docked_heads.contains(&t.head)) {
-        let parent = model.nodes[t.nodes[0]].parent_id;
-        // A fork inside a hidden attempt leaves from the attempt shown in its place.
-        let Some(parent) = parent.filter(|p| index.contains_key(p)).map(shown_as) else {
+    // Branch lines: from the item showing what a thread hangs off to the thread's window.
+    for t in threads.iter().filter(|t| !owner_of.contains_key(&t.head)) {
+        let Some(parent) = t.from else {
             continue;
         };
         // A thread in a folded section has no window to leave from.
@@ -929,9 +953,8 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     }
     if let Some(w) = d.scene.windows.iter().find(|w| Some(w.id) == selected_win) {
         // workspace / chat / branch: a branch's middle segment is its chat's (root window's)
-        // title, not its own. A thread's WinId is its head node: a root reached through a newer
-        // attempt of the chat's first message goes by that message's first attempt.
-        let root = map.groups.origin(viewer::root(model, w.id as NodeId)) as WinId;
+        // title, not its own.
+        let root = crate::btw::root_of(&model.nodes, w.id as NodeId) as WinId;
         let chat = (d.scene.windows.iter())
             .find(|c| w.kind == WinKind::Thread && c.kind == WinKind::Thread && c.id == root)
             .unwrap_or(w);
@@ -942,7 +965,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     } else if let Some(s) = model.selected {
         // Folded sections hide their windows, but the selected chat's breadcrumb stays visible
         // (UX `canvas-tiles-folded`: `clerse / <chat title> / main`).
-        let root = map.groups.origin(viewer::root(model, s));
+        let root = crate::btw::root_of(&model.nodes, s);
         if let Some(sec) = d
             .scene
             .sections
@@ -1048,25 +1071,6 @@ pub(crate) fn attempts_of(nodes: &[Node], first: NodeId) -> Vec<NodeId> {
     }
 }
 
-/// True when `hit` takes a node in the subtree of any of `tops` (themselves included): e.g. a
-/// streaming one, a turn still runs there (perhaps waiting for an approval).
-pub(crate) fn any_under(nodes: &[Node], tops: &[NodeId], hit: impl Fn(&Node) -> bool) -> bool {
-    let mut kids: HashMap<NodeId, Vec<&Node>> = HashMap::new();
-    for n in nodes {
-        if let Some(p) = n.parent_id {
-            kids.entry(p).or_default().push(n);
-        }
-    }
-    let mut stack: Vec<&Node> = nodes.iter().filter(|n| tops.contains(&n.id)).collect();
-    while let Some(n) = stack.pop() {
-        if hit(n) {
-            return true;
-        }
-        stack.extend(kids.get(&n.id).into_iter().flatten());
-    }
-    false
-}
-
 mod attachment;
 mod attempts;
 mod context;
@@ -1080,8 +1084,9 @@ pub(crate) use attachment::*;
 use attempts::AttemptGroups;
 pub use attempts::FLIP_REFUSED;
 pub use context::{LINKED_ROW, context_data};
-pub(crate) use docked::Swap;
-pub use docked::{Dock, DockPick, Pull, pull_out};
+pub(crate) use docked::Stretch;
+pub(crate) use docked::branch_name;
+pub use docked::{Dock, can_dock, pull_out};
 pub use format::*;
 pub use items::branch_point;
 pub(crate) use items::*;

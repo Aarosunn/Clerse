@@ -84,12 +84,6 @@ impl Entry {
         }
     }
 
-    /// The step also does `l` in the UI, beside its calls.
-    pub fn and_local(mut self, l: Local) -> Self {
-        self.local = Some(l);
-        self
-    }
-
     pub fn id(&self) -> u64 {
         self.id
     }
@@ -107,12 +101,6 @@ pub enum Local {
         from: Option<String>,
         to: Option<String>,
     },
-    /// Whether the Chat tab of chat `root` shows the chat's name (`UiState::named_tabs`).
-    ChatTab {
-        root: NodeId,
-        from: Option<u32>,
-        to: Option<u32>,
-    },
 }
 
 impl Local {
@@ -128,11 +116,6 @@ impl Local {
                 key: key.clone(),
                 from: to.clone(),
                 to: from.clone(),
-            },
-            Local::ChatTab { root, from, to } => Local::ChatTab {
-                root: *root,
-                from: *to,
-                to: *from,
             },
         }
     }
@@ -404,6 +387,11 @@ impl Undo {
         if let Some(e) = made {
             e.placements = Some(p);
         }
+    }
+
+    /// A step of `s` that `undo` takes back is done.
+    pub fn takes_back(&self, s: Surface, undo: &Call) -> bool {
+        (self.stacks.get(&s)).is_some_and(|st| st.done.iter().any(|e| e.undo.contains(undo)))
     }
 
     /// `calls` go out as the undo or redo of entry `id` (as sent: the caller may have

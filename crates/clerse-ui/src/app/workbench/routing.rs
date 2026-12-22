@@ -89,15 +89,15 @@ impl Workbench {
             self.flush_note_saves(cx);
         }
         let options = (self.live_ref())
-            .filter(|l| key.parse::<u8>().is_ok() && l.model.mode == Mode::Normal)
-            .and_then(|l| l.win_of_node.get(&l.model.selected?).copied())
+            .filter(|_| key == "b" || key.parse::<u8>().is_ok())
+            .and_then(|l| Some(l.line_in(*l.win_of_node.get(&l.model.selected?)?)))
             .map(|w| self.controls.options(w));
         let Some(l) = self.live_mut() else {
             return;
         };
         let menu = l.model.view == View::Menu;
-        // A number may answer the question the selected reply left: that message goes out with
-        // the model and effort picked in its window.
+        // A number may answer the question the selected reply left, and `b` makes a branch: both
+        // go out with the model and effort picked in the window.
         if let Some(o) = options {
             l.model.turn_options = o;
         }

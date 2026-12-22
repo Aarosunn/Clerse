@@ -115,6 +115,19 @@ fn the_streaming_window_is_brought_into_view(cx: &mut TestAppContext) {
     cx.run_until_parked();
     // Mid-stream: the turn runs in the last of nine branch windows, below the viewport.
     play_tape_to(&wb, cx, "long-stream.ndjson", 200);
+    // The tape's turn starts in a new window beside the selected one, which does not take the
+    // selection: the user goes there.
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let m = &mut l.model;
+            let live =
+                |n: &&clerse_protocol::Node| n.status == clerse_protocol::NodeStatus::Streaming;
+            let reply = m.nodes.iter().find(live).expect("a reply streams").id;
+            assert_ne!(m.selected, Some(reply));
+            m.select(Some(reply));
+            l.dirty = true;
+        })
+    });
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     let (w, h) = cx.update(|w, _| size_f(w.viewport_size()));

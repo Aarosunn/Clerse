@@ -224,10 +224,10 @@ fn composer_clicks_send_like_enter_and_ui_only_ones_send_nothing(cx: &mut TestAp
     );
 }
 
-/// Verify A 31: the first click on an unselected branch's bin deletes it (the press used to
-/// select the window, whose bigger tab moved the bin from under the release).
+/// Verify A 31: the first click on an unselected branch's `-` minimises it (the press used to
+/// select the window, whose bigger tab moved the button from under the release).
 #[gpui::test]
-fn the_first_click_on_an_unselected_branch_bin_deletes_it(cx: &mut TestAppContext) {
+fn the_first_click_on_an_unselected_branchs_minus_minimises_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     wb.update(cx, |t, _| {
@@ -239,7 +239,7 @@ fn the_first_click_on_an_unselected_branch_bin_deletes_it(cx: &mut TestAppContex
             options: Default::default(),
         };
         l.model
-            .on_response(&made, Ok(json!(node(3, Some(2), Role::User))));
+            .on_response(&made, Ok(json!(heads_branch(node(3, Some(2), Role::User)))));
         l.model.apply(Event::NodeCreated {
             node: node(4, Some(3), Role::Assistant),
         });
@@ -259,7 +259,8 @@ fn the_first_click_on_an_unselected_branch_bin_deletes_it(cx: &mut TestAppContex
     sent(&wb, cx);
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    let at = cx.debug_bounds("win-close-frame-3").unwrap().center();
+    assert!(cx.debug_bounds("win-close-frame-3").is_none(), "no bin");
+    let at = cx.debug_bounds("win-min-frame-3").unwrap().center();
     let none = Modifiers::default();
     cx.simulate_mouse_move(at, None, none);
     cx.simulate_mouse_down(at, MouseButton::Left, none);
@@ -268,10 +269,14 @@ fn the_first_click_on_an_unselected_branch_bin_deletes_it(cx: &mut TestAppContex
     cx.run_until_parked();
     cx.simulate_mouse_up(at, MouseButton::Left, none);
     assert!(
-        sent(&wb, cx)
-            .iter()
-            .any(|c| matches!(c, Call::NodeDelete { node_id: 3, .. })),
-        "the branch is deleted"
+        sent(&wb, cx).iter().any(|c| matches!(
+            c,
+            Call::BranchDock {
+                node_id: 3,
+                docked: true
+            }
+        )),
+        "the branch is minimised"
     );
 }
 

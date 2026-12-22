@@ -64,8 +64,8 @@ pub struct Look {
     pub entry: Entry,
     /// The word on its low tab while it is a tile of its chat's section.
     pub tile_name: &'static str,
-    /// The glyph that takes it off the canvas.
-    pub close: Icon,
+    /// The glyph that takes it off the canvas. A branch has none: it is minimised.
+    pub close: Option<Icon>,
     /// It may close only while another of its kind is open.
     pub close_needs_another: bool,
     pub arrows: Arrows,
@@ -91,7 +91,7 @@ pub struct Look {
 static CHAT: Look = Look {
     entry: Entry::Fade,
     tile_name: "Chat",
-    close: Icon::X,
+    close: Some(Icon::X),
     close_needs_another: true,
     arrows: Arrows::FullScreen,
     mode_pill: true,
@@ -109,7 +109,7 @@ static CHAT: Look = Look {
 static BRANCH: Look = Look {
     entry: Entry::Branch,
     tile_name: "Branch",
-    close: Icon::Trash2,
+    close: None,
     close_needs_another: false,
     arrows: Arrows::Focus,
     mode_pill: true,
@@ -118,7 +118,7 @@ static BRANCH: Look = Look {
     fill: BRANCH_WINDOW,
     rows: Rows::Messages,
     text_box: TextBox::On,
-    message_actions: &[MsgAction::Copy, MsgAction::Branch],
+    message_actions: &MsgAction::ALL,
     message_mark: Some(MessageMark::Outline),
     reply_mark: Some(MessageMark::Outline),
     gives_messages: true,
@@ -129,7 +129,7 @@ static BRANCH: Look = Look {
 static AGENT: Look = Look {
     entry: Entry::Fade,
     tile_name: "Agent",
-    close: Icon::X,
+    close: Some(Icon::X),
     close_needs_another: false,
     arrows: Arrows::Focus,
     mode_pill: false,
@@ -154,7 +154,7 @@ static SHELL: Look = Look {
     message_mark: None,
     reply_mark: None,
     entry: Entry::Fade,
-    close: Icon::X,
+    close: Some(Icon::X),
     close_needs_another: false,
     arrows: Arrows::Focus,
     mode_pill: false,

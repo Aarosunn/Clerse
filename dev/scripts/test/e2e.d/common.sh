@@ -109,12 +109,11 @@ seed_chat() {
   chat0=$(root_id) reply0=$(last_reply)
   retitle "$chat0" hello
 }
-# seed_branch: seed_chat, and branch0 under its reply with one finished turn. That a lone answer to a reply is a branch,
-# not the chat going on, is what the app keeps in `ui.fork_heads` when `b` makes one.
+# seed_branch: seed_chat, and branch0 under its reply with one finished turn. `branch.create` marks it as a branch
+# (`branch_head`), as when `b` makes one: a lone answer to a reply would else be the chat going on.
 seed_branch() {
   seed_chat "$p_hello" || return
   branch0=$(seed_turn "$(q branch.create "{\"project_id\":1,\"parent_id\":$reply0}" | jq .id)" "$p_second") || return
-  q settings.set "{\"scope\":\"project:1\",\"key\":\"ui.fork_heads\",\"value\":[$branch0]}" >/dev/null
   retitle "$branch0" second
 }
 # open_canvas: the app starts on the Hub; the project's row is the only one and lit, so one click opens its canvas.

@@ -38,37 +38,39 @@ impl Model {
         }
     }
 
-    /// Name chat `root` (the one name its section, the crumb and the chat list show) in one undo
-    /// step `label`, `tab` being what the Chat tab shows once the daemon has the name. Returns the
-    /// calls to send: none offline, and then nothing changed.
-    pub fn name_chat(
+    /// Name chat or branch `head` in one undo step `label`; `tab`: whether its own tab shows the
+    /// name from then on (`None`: as before). Returns the calls to send: none offline, and then
+    /// nothing changed.
+    pub fn name_thread(
         &mut self,
         label: &str,
-        root: NodeId,
+        head: NodeId,
         name: String,
-        tab: crate::undo::Local,
+        tab: Option<bool>,
     ) -> Vec<Call> {
         if !self.connected {
             self.status = "not connected".into();
             return vec![];
         }
-        let title = |t: String| {
+        let title = |t: String, tab_named| {
             vec![Call::ChatUpdate {
-                node_id: root,
+                node_id: head,
                 title: Some(t),
-                tab_named: None,
+                tab_named,
                 description: None,
                 by: clerse_protocol::Author::Owner,
                 collection: None,
                 state: None,
             }]
         };
-        // A chat never named goes back to that: an empty title clears it.
-        let old = (self.index_of(root)).and_then(|i| self.nodes[i].content.title.clone());
-        let redo = title(name);
+        // One never named goes back to that: an empty title clears it.
+        let was = (self.index_of(head)).map(|i| &self.nodes[i].content);
+        let old = was.and_then(|c| c.title.clone()).unwrap_or_default();
+        let old_tab = tab.map(|_| was.is_some_and(|c| c.tab_named));
+        let redo = title(name, tab);
         if let Some(s) = self.surface() {
-            let entry = Entry::new(label, title(old.unwrap_or_default()), redo.clone());
-            self.undo.push(s, entry.and_local(tab));
+            self.undo
+                .push(s, Entry::new(label, title(old, old_tab), redo.clone()));
         }
         redo
     }
@@ -156,6 +158,14 @@ impl Model {
             // A refusal of what goes out now drops the entry, and with it `local` (`respond`).
             self.undo.sent(e.id(), local, &calls);
         }
+        // Which turn comes back shows, wherever the user is.
+        let line = calls.iter().find_map(|c| match c {
+            Call::TurnRestore { node_id } => self.own_line(*node_id),
+            _ => None,
+        });
+        if let Some(line) = line {
+            self.select(Some(line.tip));
+        }
         // `canvas.set` has no event: the layout it puts back shows at once.
         for c in &calls {
             if let Call::CanvasSet { project_id, layout } = c
@@ -190,27 +200,6 @@ impl Model {
         calls
     }
 
-    /// Delete a branch: the node it starts at and everything under it (the daemon takes every
-    /// attempt at its first message with it). No confirm; `u` restores.
-    ///
-    /// Refused while a turn under any attempt runs (awaiting an approval included), or is on its
-    /// way there (a `turn.send` / `turn.resend` from a node under it, not answered yet: no node
-    /// shows it).
-    pub fn delete_branch(&mut self, node_id: NodeId) -> Vec<Call> {
-        let attempts = crate::derive::attempts_of(&self.nodes, node_id);
-        let busy =
-            |n: &Node| n.status == NodeStatus::Streaming || self.turn_out_from(|from| from == n.id);
-        if crate::derive::any_under(&self.nodes, &attempts, busy) {
-            self.status = BRANCH_STILL_RUNNING.into();
-            return Vec::new();
-        }
-        self.act(
-            "delete branch",
-            vec![Call::NodeRestore { node_id }],
-            vec![Call::NodeDelete { node_id }],
-        )
-    }
-
     /// Delete a btw. No confirm; `u` restores.
     pub fn delete_aside(&mut self, aside_id: AsideId) -> Vec<Call> {
         self.act(
@@ -234,7 +223,7 @@ impl Model {
         self.nodes
             .iter()
             .filter(|n| {
-                n.parent_id.is_none()
+                n.is_chat()
                     && n.content.resend_of.is_none()
                     && !n.content.off_canvas
                     && n.content.state != clerse_protocol::ItemState::Archived
@@ -255,21 +244,18 @@ impl Model {
         self.act("close chat", vec![canvas(false)], vec![canvas(true)])
     }
 
-    /// Fold branch `head` onto its message's version switcher (`docked`), or open it as a tile
-    /// again (M52, M20). Undoable with `u`: the step is the opposite dock.
-    pub fn dock_branch(&mut self, head: NodeId, docked: bool) -> Vec<Call> {
+    /// Put branch `head`, called `name`, behind its message's counter (`docked`), or open it in a
+    /// window again (M52, M20). Undoable with `u`: the step is the opposite dock.
+    pub fn dock_branch(&mut self, head: NodeId, docked: bool, name: &str) -> Vec<Call> {
         let (label, said) = if docked {
             (
-                "fold a branch onto its message",
-                "folded onto its message: the \u{2039} \u{203a} left of the message flips to it (u undoes)",
+                "minimise a branch",
+                "is behind the counter of its message (u undoes)",
             )
         } else {
-            (
-                "open a folded branch",
-                "the branch is its own chat tile again (u undoes)",
-            )
+            ("open a branch", "has its own window again (u undoes)")
         };
-        self.status = said.into();
+        self.status = format!("{name} {said}");
         self.act(
             label,
             vec![Call::BranchDock {
@@ -489,6 +475,12 @@ impl Model {
         calls
     }
 
+    /// The step that `undo` takes back is on this surface's list ([`Model::arrange_into`] joins it).
+    pub fn takes_back(&self, undo: &Call) -> bool {
+        self.surface()
+            .is_some_and(|s| self.undo.takes_back(s, undo))
+    }
+
     /// [`Model::arrange`] as a part of the step that call `made_by` takes back: what it made
     /// takes its place. Without such a step (the daemon cannot undo it) it is not undoable.
     pub fn arrange_into(
@@ -698,12 +690,18 @@ impl Model {
         self.left_popup = None;
     }
 
-    /// The chats on the canvas: roots without `off_canvas`, oldest first. A retried first message
+    /// Message `n` is the first of a branch, whichever attempt at it `n` is.
+    pub(super) fn heads_branch(&self, n: &Node) -> bool {
+        let first = n.content.resend_of.and_then(|id| self.index_of(id));
+        first.map_or(n, |i| &self.nodes[i]).is_branch()
+    }
+
+    /// The chats on the canvas: those without `off_canvas`, oldest first. A retried first message
     /// is a root of the same chat, not another one ([`chat_root`]).
     pub fn chat_roots(&self) -> Vec<&Node> {
         self.nodes
             .iter()
-            .filter(|n| n.parent_id.is_none() && !n.content.off_canvas)
+            .filter(|n| n.is_chat() && !n.content.off_canvas)
             .filter(|n| chat_root(&self.nodes, n.id) == Some(n.id))
             .collect()
     }
@@ -711,7 +709,7 @@ impl Model {
     /// The chats closed (`chat.canvas`): roots with `off_canvas`.
     pub fn closed_roots(&self) -> std::collections::BTreeSet<NodeId> {
         (self.nodes.iter())
-            .filter(|n| n.parent_id.is_none() && n.content.off_canvas)
+            .filter(|n| n.is_chat() && n.content.off_canvas)
             .map(|n| n.id)
             .collect()
     }
@@ -743,8 +741,8 @@ impl Model {
     }
 
     /// The newest node of chat `root`, branches and the retries of its first message included.
-    /// Per root of the chat, one pass over its nodes: preorder puts them right after that root,
-    /// until the next depth-0 node.
+    /// Per root in the chat (its own, those retries, the branches beside them), one pass over its
+    /// nodes: preorder puts them right after that root, until the next depth-0 node.
     pub fn chat_newest(&self, root: NodeId) -> Option<NodeId> {
         let roots = (self.nodes.iter().enumerate())
             .filter(|(_, n)| n.parent_id.is_none() && chat_root(&self.nodes, n.id) == Some(root));
@@ -816,14 +814,16 @@ impl Model {
         }
     }
 
-    /// `node_deleted`: drop the node and its subtree; a selection inside moves to its parent.
+    /// `node_deleted`: drop message `id`, every attempt at it (the daemon deletes them together and
+    /// names each) and all under them; a selection inside moves to what it hung off.
     pub(super) fn drop_subtree(&mut self, id: NodeId) {
         let Some(i) = self.index_of(id) else {
             return;
         };
-        let parent = self.nodes[i].parent_id;
+        let up = self.nodes[i].toward_chat();
         // Preorder: every parent comes before its children, so one pass finds the subtree.
-        let mut gone = BTreeSet::from([id]);
+        let mut gone: BTreeSet<NodeId> =
+            (crate::derive::attempts_of(&self.nodes, id).into_iter()).collect();
         for n in &self.nodes[i..] {
             if n.parent_id.is_some_and(|p| gone.contains(&p)) {
                 gone.insert(n.id);
@@ -836,7 +836,7 @@ impl Model {
         if self.selected.is_some_and(|s| gone.contains(&s)) {
             self.selected = None;
             self.followed = None;
-            self.select(parent);
+            self.select(up);
         }
     }
 
@@ -907,18 +907,19 @@ impl Model {
     }
 }
 
-/// The chat (root node) `id` belongs to: up its parents to a root, then, when that root is a
-/// retry or edit of a chat's first message (a root of its own, ADR 0024), its first attempt. That
-/// is the chat's window id in `derive` and the root the daemon keys a chat's turns, commands and
-/// subagents by. `None` when `id` (or a parent) is not loaded.
+/// The chat (root node) `id` belongs to, up from message to message ([`Node::toward_chat`]). That
+/// is the chat's window id in `derive` and the root the daemon keys a chat's commands and
+/// subagents by. `None` when `id` (or a parent) is not loaded; a root whose first attempt or
+/// message beside it is not loaded stands for its chat.
 pub(crate) fn chat_root(nodes: &[Node], id: NodeId) -> Option<NodeId> {
     let find = |id: NodeId| nodes.iter().find(|n| n.id == id);
     let mut n = find(id)?;
-    while let Some(p) = n.parent_id {
-        n = find(p)?;
+    while let Some(up) = n.toward_chat() {
+        n = match find(up) {
+            Some(up) => up,
+            None if n.parent_id.is_none() => break,
+            None => return None,
+        };
     }
-    let first = (n.content.resend_of)
-        .and_then(find)
-        .filter(|o| o.parent_id.is_none());
-    Some(first.unwrap_or(n).id)
+    Some(n.id)
 }

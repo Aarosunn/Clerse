@@ -556,7 +556,7 @@ impl Workbench {
             return (vec![], empty_text(false));
         };
         let list = window_asides(&l.model.nodes, &l.win_of_node, &l.model.asides, win);
-        let branch = (l.model.nodes.iter()).any(|n| n.id == win as NodeId && n.parent_id.is_some());
+        let branch = (l.model.nodes.iter()).any(|n| n.id == win as NodeId && !n.is_chat());
         (history_rows(&list, unix_ms()), empty_text(branch))
     }
 

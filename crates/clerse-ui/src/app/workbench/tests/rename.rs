@@ -60,7 +60,7 @@ fn a_chat_is_renamed_by_double_click_or_e_and_the_name_goes_to_the_daemon(cx: &m
     let rename = |root: i64, t: &str| Call::ChatUpdate {
         node_id: root,
         title: Some(t.into()),
-        tab_named: None,
+        tab_named: Some(true),
         description: None,
         by: clerse_protocol::Author::Owner,
         collection: None,
@@ -276,21 +276,27 @@ fn a_daemon_message_does_not_steal_focus_from_the_field_in_insert(cx: &mut TestA
 /// The `ChatUpdate` titles sent since the last call; the daemon answers each, and it comes back as
 /// the daemon would send it.
 fn names_sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<(i64, String)> {
-    let mut names = vec![];
+    let (mut names, mut tabs) = (vec![], vec![]);
     for c in sent(wb, cx) {
         if let Call::ChatUpdate {
             node_id,
             title: Some(t),
+            tab_named,
             ..
         } = &c
         {
             names.push((*node_id, t.clone()));
+            tabs.push(*tab_named);
             answer(wb, cx, &c, Ok(json!(null)));
         }
     }
-    for (id, t) in &names {
-        let mut n = node(*id, None, Role::User);
+    for ((id, t), tab) in names.iter().zip(tabs) {
+        let mut n = wb.read_with(cx, |t, _| {
+            let m = &t.live_ref().unwrap().model;
+            m.nodes.iter().find(|n| n.id == *id).unwrap().clone()
+        });
         n.content.title = Some(t.clone()).filter(|t| !t.is_empty());
+        n.content.tab_named = tab.unwrap_or(n.content.tab_named);
         let e = Event::NodeUpdated { node: n };
         incoming(wb, cx, Incoming::msg(ServerMsg::event(e)));
     }
@@ -378,15 +384,41 @@ fn the_chat_tab_says_chat_until_it_is_named_there(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-r");
     assert_eq!(names_sent(&wb, cx), [(1, "Planner".to_string())]);
     assert!(tab_named(&wb, cx));
-    // A cleared chat starts over.
+    // The UI keeps none of it: a cleared chat starts over because the daemon says so.
     wb.update(cx, |t, cx| {
         let l = t.live_mut().unwrap();
-        l.model.nodes[0].content.window_session_epoch = Some(1);
+        l.model.nodes[0].content.tab_named = false;
         l.dirty = true;
         cx.notify();
     });
     cx.run_until_parked();
     assert!(!tab_named(&wb, cx), "cleared");
+}
+
+/// A branch's name is the daemon's too, so it is there after a restart. Its tab says "Branch" until
+/// it is named there, whatever title the daemon gave it.
+#[gpui::test]
+fn a_branch_is_named_in_its_tab_and_by_the_daemon(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let mut head = heads_branch(node(3, Some(2), Role::User));
+    head.content.title = Some("Auto title".into());
+    let ev = ServerMsg::event(Event::NodeCreated { node: head });
+    incoming(&wb, cx, Incoming::msg(ev));
+    draw(cx);
+    let tab = |cx: &mut VisualTestContext| {
+        draw(cx);
+        let named = wb.read_with(cx, |t, cx| t.windows[&3].read(cx).named);
+        (title_of(&wb, cx, 3), named)
+    };
+    assert_eq!(tab(cx), ("Branch".into(), false));
+    wb.update_in(cx, |t, w, cx| t.start_rename(3, w, cx));
+    cx.simulate_input("Table");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(names_sent(&wb, cx), [(3, "Table".to_string())]);
+    assert_eq!(tab(cx), ("Table".into(), true));
+    cx.simulate_keystrokes("u");
+    assert_eq!(names_sent(&wb, cx), [(3, "Auto title".to_string())]);
+    assert_eq!(tab(cx), ("Branch".into(), false));
 }
 
 /// The daemon refuses the name: the Chat tab still says "Chat", and there is nothing to undo.

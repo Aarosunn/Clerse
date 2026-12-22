@@ -947,15 +947,14 @@ pub const SUGGEST_MSG_LINE: f32 = 19.5;
 /// How long the list takes to close (the window drops it then).
 pub const SUGGEST_CLOSE_MS: u64 = crate::motion::SUGGEST_OUT.ms;
 
-/// Attempts pill `‹ n/N ›` (`.batt`): its text and arrows (`#8D8A85`), an arrow under the
-/// pointer (`#2B2A29`, text [`TEXT`]), the "ran tools" chip (`#262423`, text `#A9A7A2`).
+/// Counter `‹ n/N ›` (`.batt`): its text and arrows (`#8D8A85`), an arrow under the pointer
+/// (`#2B2A29`, text [`TEXT`]).
 pub const ATTEMPTS_TEXT: u32 = 0x908983;
 pub const ATTEMPTS_HOVER: u32 = 0x2E2927;
-pub const ATTEMPTS_TOOLS_BG: u32 = 0x282322;
-pub const ATTEMPTS_TOOLS_TEXT: u32 = 0xACA69F;
-/// The branch icon on a version that is a docked branch (`.ba-br`, `#9DB08C`), 13 px.
-pub const ATTEMPTS_BRANCH: u32 = 0x9DB08C;
-pub const ATTEMPTS_BRANCH_ICON: f32 = 13.;
+/// A branch's message that is not sent yet, shown in place (`.bdraft`): its text (`#8D8A85`) and
+/// its 1 px line.
+pub const UNSENT_TEXT: u32 = 0x908983;
+pub const UNSENT_LINE: u32 = 0x3B3634;
 
 // ---- "also edited in X" warning (M55; ux.html .alsoin, .tsw, .bw-warn) ----
 /// The amber of the warning line, and of the disc behind its triangle.

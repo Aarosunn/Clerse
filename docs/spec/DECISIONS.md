@@ -34,7 +34,7 @@ The handoff (`design/HANDOFF.md`, removed 2026-12-08; its rules are in the `cler
 - D1 (headless screenshots: sway + grim), D2 (`PROGRESS.md` location) and D4 (replay is a fake daemon on a socket, `dev/clerse-tape`, so the UI still reaches data only through the protocol) are settled tooling.
 - D3 Mockup zoom labels are sample data: fixtures draw at scale 1.0; real data shows the real zoom (100% = natural size).
 - D5 j/k move by node, plus a message cursor in the window: a light grey marker, never orange.
-- D6 Fork heads persist via `settings.set` (scope `project:<id>`, key `ui.fork_heads`); windows cannot be derived without them. Other UI-only state stays in memory.
+- D6 Other UI-only state stays in memory. (Until 2026-12-22 the UI also kept a list of the nodes that head a branch, `ui.fork_heads`; the node says it now: ADR 0024.)
 - D7 Open keys: replaced by SPEC §7 "Keys". D8 "Deny and tell Claude why" is `deny` + `message`, not `defer` (`N` in the Waiting list). D9 Model picker edited `global/model`: replaced by ADR 0006 section 1.
 
 **B1 (2026-11-27, safety; owner review pending).** The daemon always passes an explicit `--permission-mode` (`manual` for Ask; ADR 0013 adds the rest). Why: the real-claude smoke run wrote a file with no permission card. The owner's `~/.claude/settings.json` has `permissions.defaultMode: "auto"`, the spawned `claude` inherited it, and the request never reached the bridge (fake-claude tests cannot see this). Not covered: tools matched by the user's own `permissions.allow` rules are still allowed without asking (approvals the user gave). A two-line change in a hands-on area (driver, safety), so it still needs the owner's review (`UNSETTLED.md`).
@@ -272,3 +272,15 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 - **Views windows** are a list (`windows`), each with its cards, name and minimised flag; `stacks` groups several in one place, and only the shown one is a tile.
 - **No fold.** A section does not fold, and a Views window minimises instead. `folded`, `views_folded` and the other `views_*` fields are gone; data from v0.1.0 is not migrated.
 - **The client settles.** The daemon checks only that a layout is well formed (the chat on top of `col`, no tile twice, limits); ids it does not know are accepted, and the client drops what is not open. A change of what is open is stored without an undo step.
+
+## ADR 0029: Codex chats
+2026-12-22 · accepted (v0.2.0 run, rows D1). How a chat runs on `codex app-server` (`drivers/codex`). One process per account holds the threads of all its chats.
+
+- **Rights come from the chat's mode only, and are checked.** Auto = Codex's sandbox on the project folder without network, asking to leave it. Bypass = `danger-full-access` and approval `never`, only when the user picked it. A side question or a description = `read-only` and `never`. Before anything is sent, the rights Codex reports are compared with those; any difference ends the chat with the reason.
+- **No folder question.** `thread/start` with a writable sandbox marks the folder as trusted in the user's own Codex config. So a thread starts read-only and gets its rights in a second step, which does not mark it. The daemon compares the trusted folders before and after, and gives the thread up if one was added. A Codex that does not serve `config/read` skips this check; the log says so.
+- **A side question has no MCP tools.** The sandbox does not hold what an MCP server does. The user's servers, apps and plugins are turned off for that thread, and Codex must then name none that is on; otherwise nothing is asked. A chat keeps them: the user talks to it, and it asks.
+- **Always a fork, never `thread/resume`.** A chat goes on in its open thread, or in a fork cut at the turn it goes on from, as with Claude (`--fork-session`). If Codex refuses the fork, a new thread gets the history as text, once. A side question's thread is not saved, so a branch made from it starts that way.
+- **Stop ends one chat.** The turn is interrupted and its commands are ended. A chat whose turn does not end gives up its thread. Only a Codex that did not answer the request is killed; its other chats then end and say why.
+- **Subagents stop with their parent's turn**, so that nothing works on unseen.
+- **An unconfirmed message is not sent again**: Codex may still run it.
+- **The account appears by itself** when the daemon finds a `codex` at its start and there is no Codex account. Clerse does not look whether it is signed in; a turn says so if not. `CLERSE_CODEX_BIN` names another binary; a path without a file means none.

@@ -12,8 +12,9 @@
 //! interrupt, steer).
 //!
 //! It never invents an outcome: an answer to an ask that differs from the recorded one ends the
-//! process with an error, and a request without a step gets an error reply. Three methods are
+//! process with an error, and a request without a step gets an error reply. Four methods are
 //! answered without a step because no recording has them: `thread/unsubscribe`;
+//! `mcpServerStatus/list`, which names no server;
 //! `thread/backgroundTerminals/terminate`, which says `terminated: true` only for a terminal that
 //! was named so far and has not ended; and `thread/settings/update`, which gives a thread started
 //! here the sandbox that is asked for and reports all of its rights, in the real one's words.
@@ -102,6 +103,8 @@ fn main() {
         let Some(at) = find(&steps, &message) else {
             match method {
                 "thread/unsubscribe" => write(&json!({ "id": id, "result": {} })),
+                "mcpServerStatus/list" => write(&json!({ "id": id, "result": {
+                    "data": [], "nextCursor": null } })),
                 "thread/backgroundTerminals/terminate" => {
                     let name = message["params"]["processId"].as_str().unwrap_or_default();
                     let terminated = terminals.borrow_mut().remove(name);

@@ -159,7 +159,7 @@ fn a_turn_status_shows_only_in_its_own_window(cx: &mut TestAppContext) {
             options: Default::default(),
         };
         l.model
-            .on_response(&made, Ok(json!(node(3, Some(2), Role::User))));
+            .on_response(&made, Ok(json!(heads_branch(node(3, Some(2), Role::User)))));
         l.dirty = true;
     });
     assert_eq!(
@@ -181,10 +181,9 @@ fn a_turn_status_shows_only_in_its_own_window(cx: &mut TestAppContext) {
     assert_eq!(status_of(cx, 1).as_deref(), Some("message copied"));
 }
 
-/// A chat's x closes it (off the canvas, no confirm) and a branch's bin
-/// deletes it; `u` takes each back.
+/// A chat's x closes it (off the canvas, no confirm); `u` takes it back.
 #[gpui::test]
-fn the_x_closes_a_chat_and_the_bin_deletes_a_branch_and_u_takes_them_back(cx: &mut TestAppContext) {
+fn the_x_closes_a_chat_and_u_takes_it_back(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     // M7: closing a chat requires 2+ open chats on the canvas.
     wb.update(cx, |t, cx| {
@@ -220,41 +219,39 @@ fn the_x_closes_a_chat_and_the_bin_deletes_a_branch_and_u_takes_them_back(cx: &m
             off_canvas: false
         }]
     );
-    // A branch: its head is not a root.
+    // A branch has none (it is minimised), so nothing of it can be deleted by a click.
     let branch = wb.read_with(cx, |t, _| {
-        let l = t.live_ref().unwrap();
-        l.model
-            .nodes
-            .iter()
-            .find(|n| n.parent_id.is_some())
-            .unwrap()
-            .id
+        let nodes = &t.live_ref().unwrap().model.nodes;
+        nodes.iter().find(|n| n.parent_id.is_some()).unwrap().id
     });
     close(cx, branch as WinId);
-    assert_eq!(sent(&wb, cx), [Call::NodeDelete { node_id: branch }]);
-    cx.simulate_keystrokes("u");
-    assert_eq!(sent(&wb, cx), [Call::NodeRestore { node_id: branch }]);
+    assert_eq!(sent(&wb, cx), []);
 }
 
-/// R-C6: a branch whose first message was retried is closed with every attempt of that message.
-/// Its window is the first attempt 3; the retry 5 shows. The daemon deletes both for one call and
-/// says so with an event each; `u` restores both.
+/// R-C6: undo of making a branch whose first message was retried since takes every attempt of that
+/// message, also while one answers (the daemon stops it). Its window is the first attempt 3; the
+/// retry 5 shows. The daemon deletes both for one call and says so with an event each; redo
+/// restores both.
 #[gpui::test]
-fn closing_a_branch_deletes_every_attempt_of_its_first_message(cx: &mut TestAppContext) {
+fn undo_of_a_branch_takes_every_attempt_of_its_first_message(cx: &mut TestAppContext) {
     cx.update(crate::app::bind_keys);
     let mut m = live_model();
+    let nodes = vec![node(1, None, Role::User), node(2, Some(1), Role::Assistant)];
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    let made = Call::BranchCreate {
+        project_id: 1,
+        parent_id: Some(2),
+        message_id: None,
+        options: Default::default(),
+    };
+    m.on_response(&made, Ok(json!(heads_branch(node(3, Some(2), Role::User)))));
     let mut retry = node(5, Some(2), Role::User);
     retry.content.resend_of = Some(3);
-    let nodes = vec![
-        node(1, None, Role::User),
-        node(2, Some(1), Role::Assistant),
-        node(3, Some(2), Role::User),
-        node(4, Some(3), Role::Assistant),
-        retry,
-        node(6, Some(5), Role::Assistant),
-    ];
-    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
-    m.fork_heads.insert(3);
+    let mut running = node(6, Some(5), Role::Assistant);
+    running.status = clerse_protocol::NodeStatus::Streaming;
+    for node in [node(4, Some(3), Role::Assistant), retry, running] {
+        m.apply(Event::NodeCreated { node });
+    }
     let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
     cx.run_until_parked();
     assert!(
@@ -262,8 +259,7 @@ fn closing_a_branch_deletes_every_attempt_of_its_first_message(cx: &mut TestAppC
         "the branch draws as window 3"
     );
     sent(&wb, cx);
-    wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Close(3), w, cx));
-    cx.run_until_parked();
+    cx.simulate_keystrokes("escape u");
     assert_eq!(sent(&wb, cx), [Call::NodeDelete { node_id: 3 }]);
     for node_id in [3, 5] {
         let ev = ServerMsg::event(Event::NodeDeleted { node_id });
@@ -275,38 +271,8 @@ fn closing_a_branch_deletes_every_attempt_of_its_first_message(cx: &mut TestAppC
         m.nodes.iter().map(|n| n.id).collect::<Vec<_>>()
     });
     assert_eq!(left, [1, 2]);
-    cx.simulate_keystrokes("u");
+    cx.simulate_keystrokes("ctrl-r");
     assert_eq!(sent(&wb, cx), [Call::NodeRestore { node_id: 3 }]);
-}
-
-/// R-F3: the x of a branch whose retry is still answering sends nothing and says to stop it
-/// first (the daemon would refuse that one delete and the undo entry would be lost).
-#[gpui::test]
-fn closing_a_branch_with_a_running_attempt_sends_nothing(cx: &mut TestAppContext) {
-    cx.update(crate::app::bind_keys);
-    let mut m = live_model();
-    let mut retry = node(5, Some(2), Role::User);
-    retry.content.resend_of = Some(3);
-    let mut running = node(6, Some(5), Role::Assistant);
-    running.status = clerse_protocol::NodeStatus::Streaming;
-    let nodes = vec![
-        node(1, None, Role::User),
-        node(2, Some(1), Role::Assistant),
-        node(3, Some(2), Role::User),
-        node(4, Some(3), Role::Assistant),
-        retry,
-        running,
-    ];
-    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
-    m.fork_heads.insert(3);
-    let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
-    cx.run_until_parked();
-    sent(&wb, cx);
-    wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Close(3), w, cx));
-    cx.run_until_parked();
-    assert_eq!(sent(&wb, cx), []);
-    let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
-    assert_eq!(status, crate::state::BRANCH_STILL_RUNNING);
 }
 
 /// V9: a loose card's drag is stored as its place (`view.update`), and `u` /

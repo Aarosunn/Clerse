@@ -304,10 +304,11 @@ impl ThreadWindow {
             });
         // Any but the empty project's "New chat" can go; a chat only when 2+ are open (M7).
         if let Some(l) = look
+            && let Some(glyph) = l.close
             && id != crate::derive::EMPTY_WIN
             && (!l.close_needs_another || self.can_close_chat)
         {
-            frame = frame.on_close(l.close, self.emit_click(WinEvent::Close(id)));
+            frame = frame.on_close(glyph, self.emit_click(WinEvent::Close(id)));
         }
         if crate::app::rename::can_rename(w) && look.is_none_or(|l| l.renames) {
             let on = self.on_event.clone();

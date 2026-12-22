@@ -12,6 +12,18 @@ const MAX_TEXT_TOTAL: u64 = 1024 * 1024;
 const MAX_ATTACHMENT_TOTAL: u64 = 20 * 1024 * 1024;
 const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
+/// A text attachment as every CLI gets it.
+pub(crate) fn text_block(a: &AttachmentInput) -> String {
+    let kind = serde_json::to_value(a.kind).unwrap_or_default();
+    // ponytail: a file containing `</attachment>` can close its own wrapper; harmless here.
+    format!(
+        "<attachment kind=\"{}\" name=\"{}\">\n{}\n</attachment>",
+        kind.as_str().unwrap_or("file"),
+        a.name.replace('"', "'"),
+        a.data
+    )
+}
+
 /// Decoded size of standard padded base64, or `None` if it is not that.
 pub(crate) fn base64_len(s: &str) -> Option<u64> {
     let b = s.as_bytes();

@@ -20,6 +20,8 @@ const WAIT: Duration = Duration::from_secs(10);
 pub struct Env {
     pub dir: tempfile::TempDir,
     pub daemon: Option<Handle>,
+    /// The Codex the daemon finds at its start; `None`: none.
+    pub codex_bin: Option<PathBuf>,
 }
 
 impl Env {
@@ -93,7 +95,11 @@ impl Env {
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::create_dir(dir.path().join("proj")).unwrap();
-        let mut env = Env { dir, daemon: None };
+        let mut env = Env {
+            dir,
+            daemon: None,
+            codex_bin: None,
+        };
         env.start().await;
         env
     }
@@ -107,6 +113,7 @@ impl Env {
                 socket: d.join("run/clerse.sock"),
                 db_path: d.join("data/clerse.db"),
                 claude_bin: d.join("claude.sh"),
+                codex_bin: self.codex_bin.clone(),
                 transcripts_dir: d.join("transcripts"),
             };
             match start(config).await {

@@ -678,7 +678,8 @@ mod tests {
     fn a_branch_points_at_the_message_it_forks_and_says_which_turn() {
         let user = || Item::User {
             blocks: Blocks::default(),
-            attempts: None,
+            attempts: vec![],
+            unsent: false,
         };
         let windows = vec![
             bare_thread(1, "main", vec![user(), Item::ToolsFolded(vec![]), user()]),

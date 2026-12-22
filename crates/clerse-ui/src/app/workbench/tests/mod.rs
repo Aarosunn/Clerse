@@ -6,7 +6,7 @@ use crate::canvas::camera::reveal;
 use crate::canvas::scene::{Composer, Span};
 use crate::fixtures;
 use crate::state::Model;
-use crate::state::tests::node;
+use crate::state::tests::{heads_branch, node};
 use clerse_protocol::{Call, Decision, Event, PermissionRequest, Project, Role, ServerMsg};
 use gpui::{Modifiers, ScrollDelta, TestAppContext, TouchPhase, VisualTestContext};
 use serde_json::json;

@@ -70,7 +70,7 @@ fixture=${FAKE_CLAUDE_FIXTURE:+FAKE_CLAUDE_FIXTURE=$FAKE_CLAUDE_FIXTURE}
 mkdir -p "$work/transcripts"
 # ... and runs the fake claude unless the caller names one.
 claude_bin=${CLERSE_CLAUDE_BIN:-$(dirname "$bin")/clerse-fake-claude}
-swaymsg -q exec "env CLERSE_NO_MOTION=1 CLERSE_SOCKET=$work/clerse.sock CLERSE_DATA_DIR=$work/data CLERSE_TRANSCRIPTS_DIR=$work/transcripts CLERSE_CLAUDE_BIN=$claude_bin $fixture $stats $bin $args >$work/ui.log 2>&1"
+swaymsg -q exec "env CLERSE_NO_MOTION=1 CLERSE_SOCKET=$work/clerse.sock CLERSE_DATA_DIR=$work/data CLERSE_TRANSCRIPTS_DIR=$work/transcripts CLERSE_CLAUDE_BIN=$claude_bin CLERSE_CODEX_BIN=none $fixture $stats $bin $args >$work/ui.log 2>&1"
 for _ in $(seq 100); do
   swaymsg -t get_tree | grep -q '"app_id": "clerse"' && break
   sleep 0.1
