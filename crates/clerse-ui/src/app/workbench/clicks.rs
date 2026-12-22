@@ -469,6 +469,12 @@ impl Workbench {
     /// A click in a canvas window: the same action its key would take, on that window.
     pub(crate) fn win_event(&mut self, ev: WinEvent, window: &mut Window, cx: &mut Context<Self>) {
         match ev {
+            WinEvent::Side(id, hit) => self.side_event(id, hit, cx),
+            WinEvent::Select(id) | WinEvent::Message(id, _) if self.side_key(id).is_some() => {
+                if let Some(key) = self.side_key(id) {
+                    self.select_side(key, cx);
+                }
+            }
             WinEvent::Select(id) => {
                 self.pick_view(id, cx);
                 self.click_window(id, None, cx)
@@ -671,11 +677,17 @@ impl Workbench {
         let Source::Live(l) = &mut self.source else {
             return;
         };
-        let node = l.node_of_item.get(&(win, item));
-        let Some(n) = node.and_then(|id| l.model.nodes.iter().find(|n| n.id == *id)) else {
+        let head = (self.scene.windows.iter()).find(|w| w.id == win);
+        let text = match head.and_then(|w| w.side.head.as_ref()) {
+            Some(h) => crate::derive::agent_text(&l.model, h.shown, item),
+            None => (l.node_of_item.get(&(win, item)))
+                .and_then(|id| l.model.nodes.iter().find(|n| n.id == *id))
+                .map(|n| n.content.text.clone()),
+        };
+        let Some(text) = text else {
             return;
         };
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(n.content.text.clone()));
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         l.model.status = "message copied".into();
         l.dirty = true;
         cx.notify();

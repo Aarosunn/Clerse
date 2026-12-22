@@ -356,6 +356,12 @@ fn come_back(s: &mut SectionLayout, t: SectionTile, had: &mut bool) -> bool {
     }
 }
 
+/// The place tile `t` left is not kept: it comes back as a new one does.
+pub fn forget(s: &mut SectionLayout, t: SectionTile) {
+    s.away.retain(|a| a.tile != t);
+    forget_old(s);
+}
+
 /// Tile `t` joins the row (`tAddTop`): Views windows last, any other tile before them.
 fn join(tree: Option<TileTree<SectionTile>>, t: SectionTile) -> TileTree<SectionTile> {
     let new = TileTree::Leaf(t);

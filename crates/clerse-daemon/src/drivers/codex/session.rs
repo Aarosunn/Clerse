@@ -1,13 +1,14 @@
 //! One chat on a Codex thread: its messages, translated.
 
-use super::connection::{AskNumber, Connection, Error, ThreadEnd, ThreadEvents};
+use super::connection::{AskNumber, Connection, Error, Message, ThreadEnd, ThreadEvents};
 use super::translate::{Event, Translator};
-use super::wire::{Answer, Open, Opened, ThreadOptions};
+use super::wire::{Answer, Granted, Open, Opened, ThreadEvent, ThreadOptions};
 use std::collections::VecDeque;
 use std::sync::Arc;
 
 pub struct Session {
     messages: ThreadEvents,
+    granted: Granted,
     translator: Translator,
     ready: VecDeque<Event>,
 }
@@ -19,13 +20,18 @@ impl Session {
         options: &ThreadOptions,
     ) -> Result<(Opened, Self), Error> {
         let (opened, messages) = connection.open_thread(open, options).await?;
-        Ok((opened, Self::new(messages)))
+        let granted = Granted {
+            access: options.access,
+            cwd: opened.cwd.clone(),
+        };
+        Ok((opened, Self::new(messages, granted)))
     }
 
-    pub(super) fn new(messages: ThreadEvents) -> Self {
+    pub(super) fn new(messages: ThreadEvents, granted: Granted) -> Self {
         Self {
             translator: Translator::new(messages.thread_id()),
             messages,
+            granted,
             ready: VecDeque::new(),
         }
     }
@@ -36,8 +42,8 @@ impl Session {
 
     /// Answers an ask of this chat, as [`Connection::answer`] does; `connection` is the one the
     /// chat was opened on. The only caller of that, because only the translator knows whether the
-    /// user could see all that `Allow` allows: an edit's diff is not in its ask. It looks now, and
-    /// the returned future sends.
+    /// user could see all that `Allow` allows: an edit's diff is not in its ask. It looks now; the
+    /// returned future sends, after the connection has looked whether that is still the diff.
     pub fn answer(
         &self,
         connection: &Arc<Connection>,
@@ -74,6 +80,15 @@ impl Session {
                 return Ok(event);
             }
             let message = self.messages.next().await?;
+            if let Message::Event(ThreadEvent::Settings(settings)) = &message.message {
+                // Codex says this again whenever it changes, whoever changed it.
+                let by_agent = message.thread_id != self.thread_id();
+                let differs = self.granted.differs(settings, by_agent);
+                if !differs.is_empty() {
+                    return Ok(Event::OtherRights(differs));
+                }
+                continue;
+            }
             self.translator.push(message, &mut self.ready);
         }
     }

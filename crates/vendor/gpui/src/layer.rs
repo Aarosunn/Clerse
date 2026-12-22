@@ -309,6 +309,7 @@ impl Window {
             depth: mark.depth + around,
             bounds: mark.bounds + cached.offset,
             visible: (mark.visible + cached.offset).intersect(&clip),
+            opacity: mark.opacity * opacity,
         });
         self.next_frame.marks.extend(placed);
     }

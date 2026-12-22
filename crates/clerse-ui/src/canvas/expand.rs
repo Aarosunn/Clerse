@@ -164,6 +164,7 @@ impl Workbench {
             return;
         };
         self.say(SAY_BACK);
+        self.close_side_list(cx);
         self.glide_camera(e.camera.0, e.camera.1, cx);
         self.sync(cx);
     }
@@ -224,6 +225,7 @@ impl Workbench {
                 .any(|w| w.id == e.win && !w.folded);
             if !here || self.scene.selected != Some(e.win) {
                 self.expanded = None;
+                self.close_side_list(cx);
                 if here {
                     self.say(SAY_BACK);
                 }

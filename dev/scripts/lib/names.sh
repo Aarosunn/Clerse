@@ -41,31 +41,31 @@ ui_unknown() {
   { echo "drive: \"$1\" $why; the names there are:"; ui_names | sed 's/^/  /'; } >&2
 }
 
-# wait_for NAME [seconds (10)]: until it shows; past the time it fails with the names there are.
+# wait_for NAME [seconds (5)]: until it shows; past the time it fails with the names there are.
 wait_for() {
   local i
-  for i in $(seq $((${2:-10} * 20))); do ui_box "$1" >/dev/null && return 0; sleep 0.05; done
+  for i in $(seq $((${2:-5} * 20))); do ui_box "$1" >/dev/null && return 0; sleep 0.05; done
   ui_unknown "$1"
   return 1
 }
 
-# wait_gone NAME [seconds (10)]: until it does not show any more.
+# wait_gone NAME [seconds (5)]: until it does not show any more.
 wait_gone() {
   local i rc
-  for i in $(seq $((${2:-10} * 20))); do
+  for i in $(seq $((${2:-5} * 20))); do
     rc=0; ui_box "$1" >/dev/null || rc=$?
     [ "$rc" != 1 ] || return 0
     sleep 0.05
   done
-  echo "drive: \"$1\" still shows after ${2:-10} s" >&2
+  echo "drive: \"$1\" still shows after ${2:-5} s" >&2
   return 1
 }
 
-# wait_ui <jq filter> [seconds (10)]: until the filter holds for the map.
+# wait_ui <jq filter> [seconds (5)]: until the filter holds for the map.
 wait_ui() {
   local i
-  for i in $(seq $((${2:-10} * 20))); do ui_is "$1" && return 0; sleep 0.05; done
-  echo "drive: not so after ${2:-10} s: $1; there is: $(ui_jq -c '{view, moving, zoom, windows}')" >&2
+  for i in $(seq $((${2:-5} * 20))); do ui_is "$1" && return 0; sleep 0.05; done
+  echo "drive: not so after ${2:-5} s: $1; there is: $(ui_jq -c '{view, moving, zoom, windows}')" >&2
   return 1
 }
 

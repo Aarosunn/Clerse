@@ -274,11 +274,11 @@ pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) ->
             questions(r)
                 .iter()
                 .flat_map(|q| {
-                    std::iter::once(vec![tok(&q.question, Tone::Plain)]).chain(
-                        q.options
-                            .iter()
-                            .map(|(label, _)| vec![tok(format!("  {label}"), Tone::Dim)]),
-                    )
+                    let option = |label: &str| tok(format!("  {}", plain_line(label)), Tone::Dim);
+                    let options = q.options.iter().map(|(label, _)| vec![option(label)]);
+                    plain(&plain_text(&q.question))
+                        .into_iter()
+                        .chain(options.collect::<Vec<_>>())
                 })
                 .collect(),
             false,

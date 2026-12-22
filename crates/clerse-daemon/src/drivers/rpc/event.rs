@@ -6,7 +6,7 @@
 use super::AskNumber;
 use super::message::lenient;
 use clerse_protocol::{EndReason, FilePatch, PatchHunk, ToolKind};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -54,6 +54,9 @@ pub enum Event {
     /// that was asked for.
     #[allow(dead_code)] // The ACP driver uses it.
     Mode(String),
+    /// The agent may do something else from now on than was asked for; in words, what. The chat must
+    /// not go on.
+    OtherRights(Vec<String>),
     /// Always the whole list.
     #[allow(dead_code)] // The ACP driver uses it.
     Commands(Vec<SlashCommand>),
@@ -351,13 +354,22 @@ pub struct InputQuestion {
     /// The user may also type an answer.
     #[serde(default, deserialize_with = "lenient")]
     pub is_other: bool,
-    #[serde(default, deserialize_with = "lenient")]
+    /// The answer must not be kept. Also when we cannot read this.
+    #[serde(default, deserialize_with = "unless_false")]
     pub is_secret: bool,
     /// More than one option can be chosen.
     #[serde(default, deserialize_with = "lenient")]
     pub multiple: bool,
     #[serde(default, deserialize_with = "lenient")]
     pub options: Vec<InputOption>,
+}
+
+/// A flag that asks for more care: on, unless it says that it is off.
+fn unless_false<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    Ok(!matches!(
+        Value::deserialize(d)?,
+        Value::Null | Value::Bool(false)
+    ))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -374,6 +386,5 @@ pub enum Answer {
     Allow,
     Deny,
     /// Question id → chosen labels or typed text.
-    #[allow(dead_code)] // Until Codex's questions can be answered.
     Choices(BTreeMap<String, Vec<String>>),
 }

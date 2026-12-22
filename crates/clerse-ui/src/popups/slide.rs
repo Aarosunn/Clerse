@@ -95,7 +95,10 @@ impl Workbench {
 
     /// A left popup is open (one on its way out is not).
     fn left_popup_stands(&self) -> bool {
-        self.views.stands() || self.btw.panel.is_some() || self.tools.panel.is_some()
+        self.views.stands()
+            || self.side_list.stands()
+            || self.btw.panel.is_some()
+            || self.tools.panel.is_some()
     }
 }
 
