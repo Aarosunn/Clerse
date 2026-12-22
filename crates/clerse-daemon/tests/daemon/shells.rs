@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 /// A turn that leaves the shells `tasks` running; what comes later replays `later`.
-async fn env(tasks: &[&str], later: &str, extra: &str) -> Env {
+pub async fn env(tasks: &[&str], later: &str, extra: &str) -> Env {
     let dir = tempfile::tempdir().unwrap();
     let mut lines = vec![init_line()];
     for t in tasks {
@@ -53,7 +53,7 @@ fn end(env: &Env, task: &str, code: i32) {
     std::fs::rename(env.dir.path().join(tmp), env.dir.path().join(file)).unwrap();
 }
 
-async fn shells(c: &mut Client, node: i64) -> Vec<Shell> {
+pub async fn shells(c: &mut Client, node: i64) -> Vec<Shell> {
     serde_json::from_value(c.call("shell.list", json!({"node_id": node})).await).unwrap()
 }
 
