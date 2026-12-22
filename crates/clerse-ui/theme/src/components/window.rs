@@ -84,10 +84,11 @@ impl HeadLook {
     /// A chat's or branch's head (UX page `.play .ctab`, `.cwin-ctl`): a 50 px tab selected or
     /// not, title 20 px in, 11 px gaps; 13 px glyphs in 4 px hover boxes, 14 apart, 12 px from
     /// the right edge and 11 px above the body. Tiled (`.insec`): the 26 px tab, controls 12
-    /// apart, 8 px in and 4 px up.
+    /// apart, 8 px in and 4 px up. The tile's tab ends 20 px before them (`.cwin-head` gap 12,
+    /// `.cwin-ctl` padding 8).
     pub(super) fn thread(tile: bool) -> Self {
         let (tab, pad_left, gap, right, bottom, keep) = if tile {
-            (TILE_TAB, 14., 12., 8., 4., 44.)
+            (TILE_TAB, 14., 12., 8., 4., 82.)
         } else {
             (TAB_SELECTED, 20., 14., 12., 11., 84.)
         };
@@ -709,7 +710,7 @@ pub fn list_fade(fill: u32) -> Div {
 /// A window body at canvas zoom `k` (design px per px, the rem size / 16). Its 2 px border is in
 /// design px, so it thins with the zoom like the artifact's (`.cwin-body { border: 2px }` inside
 /// the zoomed world): at 60% it is 1.2 px, not a fixed 2 px.
-pub(super) fn window_body(selected: bool, fill: u32, k: f32) -> Div {
+pub(super) fn window_body(fill: u32, k: f32) -> Div {
     let mut d = div();
     d.style().border_widths = gpui::EdgesRefinement {
         top: Some(u(WINDOW_BORDER).into()),
@@ -721,11 +722,7 @@ pub(super) fn window_body(selected: bool, fill: u32, k: f32) -> Div {
         .shadow(body_shadow(k))
         .flex_1()
         .bg(color(fill))
-        .border_color(color(if selected {
-            SELECTED_BODY_BORDER
-        } else {
-            WINDOW_HAIRLINE
-        }))
+        .border_color(color(WINDOW_HAIRLINE))
         .rounded_tr(u(WINDOW_RADIUS))
         .rounded_br(u(WINDOW_RADIUS))
         .rounded_bl(u(WINDOW_RADIUS))
@@ -951,9 +948,7 @@ impl RenderOnce for WindowFrame {
         // No fades over the whole body: a chat's message list fades under its own top band
         // ([`list_fade`]), and View cards have none (UX page `.cwin-msgs` mask only).
         let fill = (self.fill).unwrap_or(if card { VIEWER_SURFACE } else { WINDOW });
-        let body = window_body(self.selected, fill, k)
-            // Cards share one border colour, selected or not.
-            .when(card, |d| d.border_color(color(WINDOW_HAIRLINE)))
+        let body = window_body(fill, k)
             .when(self.clay && !card, |d| d.border_color(color(CLAY_HAIRLINE)))
             .when(self.body_in < 1., |d| d.opacity(self.body_in))
             .when(self.folded, |d| {
@@ -1154,7 +1149,8 @@ impl RenderOnce for WindowFrame {
                 clickable_tab(tab, &self.id, &self.on_tab, drags),
                 controls_keep,
                 full_tab || card,
-            );
+            )
+            .when(card, |d| d.min_w(u(VIEW_CARD_TAB_MIN)));
             // The slot spans from the left edge to the controls: the whole free head is the drag zone.
             match self.on_head_down.clone().filter(|_| drags) {
                 Some(down) => head
@@ -1316,7 +1312,7 @@ mod tests {
     #[test]
     fn window_body_geometry_zooms_like_the_artifact() {
         use gpui::{AbsoluteLength, Styled};
-        let mut body = window_body(false, WINDOW, 0.6);
+        let mut body = window_body(WINDOW, 0.6);
         let w = body.style().border_widths.clone();
         for side in [w.top, w.right, w.bottom, w.left] {
             assert_eq!(

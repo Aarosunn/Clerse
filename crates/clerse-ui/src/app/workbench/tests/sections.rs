@@ -1003,3 +1003,17 @@ fn the_new_chat_window_moves_resizes_and_hands_its_box_to_the_first_chat(cx: &mu
     let saved = stored(&sent(&wb, cx));
     assert_eq!(saved.last().map(|s| s[0].root), Some(1));
 }
+
+/// UX page: `.cwin-head` keeps 12 between the tab and the controls, those 8 before their pill.
+#[gpui::test]
+fn the_tab_of_a_tile_ends_before_the_mode_pill(cx: &mut TestAppContext) {
+    let (wb, cx) = super::views_windows::open_with_branch_card(cx);
+    draw(cx);
+    let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+    let (tab, pill) = (
+        bounds(cx, "win-tab-frame-1"),
+        bounds(cx, "win-mode-frame-1"),
+    );
+    let gap = f32::from(pill.left() - tab.right()) / zoom;
+    assert!((gap - 20.).abs() < 1.5, "{gap}");
+}
