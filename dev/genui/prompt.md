@@ -42,4 +42,6 @@ Circuits
   - one-transistor stage: `[Down([V("Vcc", "12 V")]), Down([R("R1", "47 kΩ"), Tap("B"), In("vin", C("C1", "10 µF")), R("R2", "10 kΩ")]), Down([R("Rc", "2.2 kΩ"), Out("vout"), NPN("Q1", "B"), R("Re", "1 kΩ")])]`
   - transistor as a switch, the load above it: `[Down([V("Vcc", "5 V")]), Down([In("pin", R("Rg", "100 Ω")), Tap("G"), R("Rpd", "10 kΩ")]), Down([Par([L("K1", "coil"), DUp("D1", "flyback")]), NMOS("Q1", "G")])]`
 
-One or two figures, short labels, the whole block under 500 tokens.
+One block is one card: the reader can drag it out of the chat and keep it, about 700 px wide and one screen high at most. So everything in a block is about one thing and its parts explain each other, such as a circuit and its response curve, or numbers and their chart: one or two figures. Things that stand on their own, such as two separate circuits or answers to two questions, go in separate blocks with a sentence of text between them. Never split what is compared side by side.
+
+Short labels, every block under 500 tokens.
