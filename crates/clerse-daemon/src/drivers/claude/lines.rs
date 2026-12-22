@@ -1,7 +1,13 @@
 //! Every line we write to `claude`'s stdin.
 
-use clerse_protocol::{AttachmentInput, AttachmentKind, NodeId};
+use clerse_protocol::{AttachmentInput, AttachmentKind};
 use serde_json::{Value, json};
+
+/// A message of the user, `content` being what [`user_content`] made.
+pub(crate) fn user_line(content: &Value) -> String {
+    let v = json!({"type": "user", "message": {"role": "user", "content": content}});
+    format!("{v}\n")
+}
 
 /// The `content` of the stdin user message. No attachments: the plain string, exactly as before.
 /// Otherwise blocks: images first, then one text block per text attachment, then the prompt.
@@ -57,14 +63,15 @@ fn control_response(response: Value) -> String {
     s
 }
 
-pub(crate) fn context_request_id(node_id: NodeId) -> String {
-    format!("clerse-ctx-{node_id}")
+/// `n`: how often this process was asked. A late answer must not pass for the next turn's.
+pub(crate) fn context_request_id(n: u64) -> String {
+    format!("clerse-ctx-{n}")
 }
 
 /// The stdin line asking for the usage. `detail` is explicit: the CLI's default (`full`) makes
 /// token-count API calls on every turn end; `summary` answers from the last response's usage.
-pub(crate) fn context_request_line(node_id: NodeId) -> String {
-    let v = json!({"type": "control_request", "request_id": context_request_id(node_id),
+pub(crate) fn context_request_line(id: &str) -> String {
+    let v = json!({"type": "control_request", "request_id": id,
         "request": {"subtype": "get_context_usage", "detail": "summary"}});
     format!("{v}\n")
 }
@@ -74,8 +81,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn request_asks_for_the_summary_with_the_node_in_the_id() {
-        let v: Value = serde_json::from_str(context_request_line(7).trim()).unwrap();
+    fn the_context_question_asks_for_the_summary_and_is_numbered() {
+        let v: Value =
+            serde_json::from_str(context_request_line(&context_request_id(7)).trim()).unwrap();
         assert_eq!(v["request_id"], "clerse-ctx-7");
         assert_eq!(v["request"]["subtype"], "get_context_usage");
         assert_eq!(v["request"]["detail"], "summary");

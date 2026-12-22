@@ -1,5 +1,10 @@
-//! One persistent `claude` process: its pipes, its end, and whether an idle one is still usable.
+//! One persistent `claude` process: its pipes, what it says, its end, and whether an idle one is
+//! still usable.
 
+use super::lines;
+use super::parser::parse_line;
+use super::translate::{Out, Translator};
+use crate::drivers::event::DriverEvent;
 use crate::drivers::process::{AbortOnDrop, KillGroup, STDERR_TAIL_BYTES};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -14,7 +19,10 @@ pub(crate) struct Live {
     /// Lines for the process's stdin (a task writes them, so a stalled process cannot block us).
     pub tx: mpsc::UnboundedSender<String>,
     /// Stdout lines; closed (`None`) once the process's stdout ends.
-    pub lines: mpsc::UnboundedReceiver<String>,
+    lines: mpsc::UnboundedReceiver<String>,
+    translator: Translator,
+    /// What the lines read so far said and nobody has taken yet.
+    out: Out,
     /// Set while parked: the reader task kills the process if it starts a turn on its own.
     pub parked: Arc<AtomicBool>,
     tail: Arc<Mutex<Vec<u8>>>,
@@ -24,7 +32,8 @@ pub(crate) struct Live {
 }
 
 impl Live {
-    pub(crate) fn spawn(cmd: &mut Command) -> std::io::Result<Live> {
+    /// `ask_context`: ask it after each completed turn what fills its context window.
+    pub(crate) fn spawn(cmd: &mut Command, ask_context: bool) -> std::io::Result<Live> {
         let mut child = cmd.spawn()?;
         let group = KillGroup(child.id());
         let mut stdin = child.stdin.take().expect("piped");
@@ -81,12 +90,37 @@ impl Live {
             group,
             tx,
             lines,
+            translator: Translator::new(ask_context),
+            out: Out::default(),
             parked,
             tail,
             stderr_task,
             _writer: writer,
             _pump: pump,
         })
+    }
+
+    /// Sends the user's message (`content`: what `user_content` made): its turn begins.
+    pub(crate) fn send(&mut self, content: &serde_json::Value) {
+        self.out = Out::default();
+        self.translator.begin();
+        let _ = self.tx.send(lines::user_line(content)); // Err: it has exited, which `next` says
+    }
+
+    /// The next thing the CLI said; `None` once its stdout has ended. Cancel safe.
+    pub(crate) async fn next(&mut self) -> Option<DriverEvent> {
+        loop {
+            if let Some(event) = self.out.events.pop_front() {
+                return Some(event);
+            }
+            let line = self.lines.recv().await?;
+            for ev in parse_line(&line) {
+                self.translator.push(ev, &mut self.out);
+            }
+            for line in self.out.lines.drain(..) {
+                let _ = self.tx.send(line);
+            }
+        }
     }
 
     pub(crate) fn pid(&self) -> Option<u32> {

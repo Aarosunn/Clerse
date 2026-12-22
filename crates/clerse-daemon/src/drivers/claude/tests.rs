@@ -1,9 +1,11 @@
 //! Tests that read recorded `dev/fixtures/claude/*.ndjson` and span the parser and the turn logic.
 
 use super::command::unlisted_tools;
-use super::parser::{CliEvent, classify, parse_line};
+use super::parser::{AskLine, CliEvent, classify, parse_line};
+use super::translate::{Out, Translator};
+use crate::drivers::event::{CommandsLine, DriverEvent, End, TurnEnd};
 use crate::execution::turn::per_turn_cost;
-use clerse_protocol::EndReason;
+use clerse_protocol::{Allow, EndReason, ToolKind};
 use serde_json::Value;
 
 fn fixture_text(name: &str) -> String {
@@ -642,4 +644,482 @@ fn subagent_fixture_parses_lifecycle_and_subagent_tool_calls() {
             if r.resolved_model.as_deref() == Some("claude-haiku-5-5")
                 && r.total_tool_use_count == Some(6)
     )));
+}
+
+// ---------- what the daemon is told about each recording (`translate.rs`) ----------
+
+/// A chat's process: it is asked for its context after each turn.
+fn chat() -> Translator {
+    Translator::new(true)
+}
+
+fn told(t: &mut Translator, evs: Vec<CliEvent>) -> Out {
+    let mut out = Out::default();
+    for ev in evs {
+        t.push(ev, &mut out);
+    }
+    out
+}
+
+/// The recording `name` as events. A message was sent before its first line and before each later
+/// init, except in `bg_idle`, where the CLI woke up by itself.
+fn told_all(name: &str) -> Vec<DriverEvent> {
+    // The one recorded context answer is from its process's second turn; here it is the first.
+    let text = fixture_text(name).replace("clerse-ctx-2", "clerse-ctx-1");
+    let (mut t, mut out) = (chat(), Out::default());
+    let mut sent = false;
+    for ev in text.lines().flat_map(parse_line) {
+        if !sent && name != "bg_idle" {
+            t.begin();
+        }
+        let over = matches!(ev, CliEvent::Result { .. });
+        t.push(ev, &mut out);
+        // The line after a result starts the next turn, unless it answers our own question.
+        sent = !over || name == "tasks_chat";
+    }
+    out.events.into()
+}
+
+/// The events in short, repeated ones once. Left out: what is said beside the conversation.
+fn in_short(evs: &[DriverEvent]) -> String {
+    let mut words: Vec<&str> = evs
+        .iter()
+        .filter_map(|e| {
+            Some(match e {
+                DriverEvent::Opened { .. } => "opened",
+                DriverEvent::Model(_) => "model",
+                DriverEvent::TextStart => "start",
+                DriverEvent::Text(_) => "text",
+                DriverEvent::Thinking(_) => "thinking",
+                DriverEvent::BlockEnd => "end",
+                DriverEvent::ToolStart(t) => &t.name,
+                DriverEvent::ToolEnd(t) if t.is_error => "failed",
+                DriverEvent::ToolEnd(_) => "done",
+                DriverEvent::Ask(_) => "ask",
+                DriverEvent::Agent(_) => "agent",
+                DriverEvent::Context(_) => "context",
+                DriverEvent::TurnEnd(t) => match t.end {
+                    End::Completed => "completed",
+                    End::Failed { .. } => "error",
+                    End::SessionGone => "gone",
+                },
+                DriverEvent::SelfTurn => "self-turn",
+                DriverEvent::Commands(_) | DriverEvent::Limits(_) | DriverEvent::ResumeAt(_) => {
+                    return None;
+                }
+            })
+        })
+        .collect();
+    words.dedup();
+    words.join(" ")
+}
+
+/// Every recording, with what it has to say. The right side was read off the recordings, not
+/// printed by the code under test.
+const TOLD: [(&str, &str); 30] = [
+    ("allow", "opened model Bash done start text end completed"),
+    ("api_error", "opened model error"),
+    ("aside_A", "opened model start text end completed"),
+    (
+        "aside_deny",
+        "opened model Write failed start text end Bash failed start text end completed",
+    ),
+    (
+        "ask",
+        "opened model AskUserQuestion ask done start text end completed",
+    ),
+    ("attach", "opened model Read done start text end completed"),
+    ("bg_idle", "self-turn"),
+    (
+        "btw_fork_notasks",
+        "opened model TaskUpdate done TaskList done start text end completed",
+    ),
+    (
+        "btw_tasks",
+        "opened model TaskUpdate done start text end completed",
+    ),
+    (
+        "deny",
+        "opened model Write ask failed start text end completed",
+    ),
+    ("fork_at", "opened model start text end completed"),
+    ("gone", "gone"),
+    ("gone_uuid", "gone"),
+    (
+        "mode_auto",
+        "opened model Write done Bash done start text end completed",
+    ),
+    ("mode_plan", "opened model start text end completed"),
+    ("model_fable", "opened model start text end completed"),
+    ("model_fable_turn", "opened model start text end completed"),
+    ("model_haiku", "opened model start text end completed"),
+    ("model_opus", "opened model start text end completed"),
+    ("model_sonnet", "opened model start text end completed"),
+    (
+        "multiturn",
+        "opened model start text end completed opened model start text end completed",
+    ),
+    (
+        "plan",
+        "opened model Write done ToolSearch done start text end completed",
+    ),
+    (
+        "plan_tasks",
+        "opened model ToolSearch done TaskCreate done TaskUpdate done TaskUpdate done \
+         TaskUpdate done TaskUpdate done start text end completed",
+    ),
+    ("resume", "opened model start text end completed"),
+    (
+        "session_clear",
+        "opened model start text end completed opened model completed \
+         opened model start text end completed",
+    ),
+    ("session_fresh", "opened model start text end completed"),
+    ("session_resumed", "opened model start text end completed"),
+    (
+        "subagent",
+        "opened model Agent agent done agent start text end completed",
+    ),
+    (
+        "tasks_btw",
+        "opened model ToolSearch done TaskUpdate done start text end completed",
+    ),
+    (
+        "tasks_chat",
+        "opened model ToolSearch done TaskCreate done TaskUpdate done start text end completed \
+         context",
+    ),
+];
+
+#[test]
+fn every_recording_is_told_in_the_neutral_events() {
+    for (name, want) in TOLD {
+        assert_eq!(in_short(&told_all(name)), want, "{name}");
+    }
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../dev/fixtures/claude");
+    let recorded = std::fs::read_dir(dir).unwrap().filter(|f| {
+        let path = f.as_ref().unwrap().path();
+        path.extension().is_some_and(|e| e == "ndjson")
+    });
+    assert_eq!(
+        recorded.count(),
+        TOLD.len(),
+        "a recording is not in the table"
+    );
+}
+
+#[test]
+fn a_told_turn_has_its_text_once_its_last_uuid_and_the_model_that_answered() {
+    for (name, _) in TOLD.iter().filter(|(_, told)| told.contains("completed")) {
+        let evs = told_all(name);
+        // As the runner joins them: a paragraph between two pieces.
+        let (mut text, mut resume_at, mut model) = (String::new(), None, None);
+        for ev in &evs {
+            match ev {
+                DriverEvent::Opened { .. } => text.clear(),
+                DriverEvent::TextStart if !text.is_empty() => text.push_str("\n\n"),
+                DriverEvent::Text(t) => text.push_str(t),
+                DriverEvent::ResumeAt(at) => resume_at = Some(at.as_str()),
+                DriverEvent::Model(m) => model = Some(m.as_str()),
+                _ => {}
+            }
+        }
+        // The recorded whole blocks of the last turn: nothing twice, nothing missing.
+        let lines = raw(name);
+        let last_init = lines.iter().rposition(|v| v["subtype"] == "init").unwrap();
+        let replies: Vec<&Value> = lines[last_init..]
+            .iter()
+            .filter(|v| v["type"] == "assistant" && v["parent_tool_use_id"].is_null())
+            .collect();
+        let blocks: Vec<&str> = replies
+            .iter()
+            .flat_map(|v| v["message"]["content"].as_array().unwrap())
+            .filter_map(|b| b["text"].as_str())
+            .collect();
+        assert_eq!(text, blocks.join("\n\n"), "{name}");
+        assert_eq!(
+            resume_at,
+            replies.last().unwrap()["uuid"].as_str(),
+            "{name}"
+        );
+        let answered = replies
+            .iter()
+            .filter_map(|v| v["message"]["model"].as_str())
+            .rfind(|m| *m != "<synthetic>");
+        if answered.is_some() {
+            assert_eq!(model, answered, "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_turn_says_its_model_only_when_it_changes() {
+    let models = |name| -> Vec<String> {
+        told_all(name)
+            .into_iter()
+            .filter_map(|e| match e {
+                DriverEvent::Model(m) => Some(m),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(models("allow"), ["claude-haiku-5-5"]);
+    // The init names what was asked for, the reply what answered.
+    assert_eq!(
+        models("mode_plan"),
+        ["claude-haiku-5-5", "claude-sonnet-5-5"]
+    );
+}
+
+fn turn_ends(evs: &[DriverEvent]) -> Vec<&TurnEnd> {
+    evs.iter()
+        .filter_map(|e| match e {
+            DriverEvent::TurnEnd(t) => Some(t),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_turns_end_says_why_what_it_cost_and_what_was_refused() {
+    let evs = told_all("api_error");
+    let end = turn_ends(&evs)[0];
+    let End::Failed {
+        reason: EndReason::ApiError,
+        api_status: Some(404),
+        message,
+    } = &end.end
+    else {
+        panic!("{end:?}")
+    };
+    assert!(message.contains("no-such-model"));
+    assert!(
+        !end.context_follows,
+        "a failed turn is not asked about its context"
+    );
+
+    let evs = told_all("multiturn");
+    let ends = turn_ends(&evs);
+    assert!(ends.iter().all(|e| e.context_follows && e.denied == 0));
+    assert!(
+        ends[1].cost_session > ends[0].cost_session,
+        "the session's total grows"
+    );
+    assert!(
+        ends[1].cost_turn < ends[0].cost_turn,
+        "a turn's cost is its own"
+    );
+    assert_eq!(turn_ends(&told_all("aside_deny"))[0].denied, 2);
+}
+
+#[test]
+fn an_error_without_a_text_still_has_a_message() {
+    let mut t = chat();
+    t.begin();
+    let evs = parse_line(r#"{"type":"result","subtype":"error_during_execution","is_error":true}"#);
+    let out = told(&mut t, evs);
+    let [DriverEvent::TurnEnd(end)] = &Vec::from(out.events)[..] else {
+        panic!("one event")
+    };
+    assert_eq!(
+        end.end,
+        End::Failed {
+            reason: EndReason::CliError,
+            api_status: None,
+            message: "claude reported an error".into()
+        }
+    );
+    assert!(out.lines.is_empty());
+}
+
+#[test]
+fn a_session_is_gone_only_while_the_turn_has_said_nothing() {
+    let gone = || fixture("gone");
+    let mut t = chat();
+    t.begin();
+    told(&mut t, vec![CliEvent::TextDelta("I looked".into())]);
+    let evs: Vec<_> = told(&mut t, gone()).events.into();
+    assert!(
+        matches!(turn_ends(&evs)[0].end, End::Failed { .. }),
+        "sending again would do the work twice"
+    );
+    t.begin();
+    let evs: Vec<_> = told(&mut t, gone()).events.into();
+    assert_eq!(turn_ends(&evs)[0].end, End::SessionGone);
+}
+
+#[test]
+fn thinking_is_told_once_and_each_stretch_ends() {
+    let mut t = chat();
+    t.begin();
+    let evs = vec![
+        // Two thoughts as deltas; the first one's whole block never comes.
+        CliEvent::ThinkingStart,
+        CliEvent::ThinkingDelta("a".into()),
+        CliEvent::ThinkingDelta("b".into()),
+        CliEvent::ThinkingStart,
+        CliEvent::ThinkingDelta("c".into()),
+        CliEvent::AssistantThinking("c".into()),
+        // One that did not come as deltas.
+        CliEvent::AssistantThinking("d".into()),
+    ];
+    let think = |s: &str| DriverEvent::Thinking(s.into());
+    assert_eq!(
+        Vec::from(told(&mut t, evs).events),
+        [
+            think("a"),
+            think("b"),
+            DriverEvent::BlockEnd,
+            think("c"),
+            DriverEvent::BlockEnd,
+            think("d"),
+            DriverEvent::BlockEnd,
+        ]
+    );
+}
+
+#[test]
+fn an_ask_says_what_may_be_answered() {
+    let allow = |kind, requires_user_interaction| {
+        let mut t = chat();
+        t.begin();
+        let ask = CliEvent::CanUseTool(AskLine {
+            request_id: "r".into(),
+            tool_use_id: Some("t".into()),
+            tool_name: "X".into(),
+            kind,
+            input: Value::Null,
+            description: None,
+            decision_reason: None,
+            requires_user_interaction,
+            agent_id: Some("a9c".into()),
+        });
+        match told(&mut t, vec![ask]).events.pop_front() {
+            Some(DriverEvent::Ask(a)) => {
+                assert_eq!(
+                    (a.tool_id.as_deref(), a.agent.as_deref()),
+                    (Some("t"), Some("a9c"))
+                );
+                a.allow
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(allow(ToolKind::Command, false), Allow::Always);
+    assert_eq!(allow(ToolKind::Command, true), Allow::Once);
+    assert_eq!(allow(ToolKind::Question, false), Allow::Once);
+}
+
+/// The `request_id` of the one line in `out`, which must be a `request`.
+fn asked(out: &Out, request: &str) -> String {
+    let [line] = &out.lines[..] else {
+        panic!("one line, got {:?}", out.lines)
+    };
+    let v: Value = serde_json::from_str(line).unwrap();
+    assert_eq!(v["request"]["subtype"], request);
+    v["request_id"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn the_context_answer_counts_for_its_own_turn_only() {
+    let answer = |id: &str| CliEvent::ControlResponse {
+        request_id: id.into(),
+        response: Some(serde_json::json!({"totalTokens": 5, "maxTokens": 10})),
+    };
+    let mut t = chat();
+    t.begin();
+    let first = asked(&told(&mut t, fixture("resume")), "get_context_usage");
+    // The next message is sent before the answer to the first question comes.
+    t.begin();
+    assert_eq!(told(&mut t, vec![answer(&first)]).events, [], "too late");
+    let second = asked(&told(&mut t, fixture("resume")), "get_context_usage");
+    assert_ne!(first, second);
+    assert_eq!(told(&mut t, vec![answer(&first)]).events, []);
+    let evs = Vec::from(told(&mut t, vec![answer(&second)]).events);
+    let [DriverEvent::Context(Some(now))] = &evs[..] else {
+        panic!("{evs:?}")
+    };
+    assert_eq!((now.used, now.max), (5, 10));
+    assert_eq!(
+        told(&mut t, vec![answer(&second)]).events,
+        [],
+        "answered once"
+    );
+}
+
+#[test]
+fn a_context_answer_without_sizes_ends_the_wait_with_nothing() {
+    for response in [
+        None,
+        Some(serde_json::json!({"totalTokens": 5, "maxTokens": 0})),
+        Some(serde_json::json!({"maxTokens": 10})),
+    ] {
+        let mut t = chat();
+        t.begin();
+        let request_id = asked(&told(&mut t, fixture("resume")), "get_context_usage");
+        let ev = CliEvent::ControlResponse {
+            request_id,
+            response,
+        };
+        assert_eq!(told(&mut t, vec![ev]).events, [DriverEvent::Context(None)]);
+    }
+}
+
+#[test]
+fn what_only_a_turn_prints_is_a_turn_of_its_own_once_ours_is_over() {
+    // Recorded: a turn, then what a finished background shell makes the CLI do.
+    let mut t = chat();
+    t.begin();
+    told(&mut t, fixture("resume"));
+    let evs = Vec::from(told(&mut t, fixture("bg_idle")).events);
+    assert!(evs.len() > 1);
+    assert!(evs.iter().all(|e| *e == DriverEvent::SelfTurn), "{evs:?}");
+
+    // An ask nobody waits for gets no card and no answer; the CLI must not be told anything.
+    for name in ["deny", "ask"] {
+        let ask: Vec<_> = fixture(name)
+            .into_iter()
+            .filter(|e| matches!(e, CliEvent::CanUseTool(_)))
+            .collect();
+        let out = told(&mut t, ask);
+        assert_eq!(out.events, [DriverEvent::SelfTurn], "{name}");
+        assert!(out.lines.is_empty());
+    }
+
+    // Windows, commands and the bookkeeping of tasks may come at any time.
+    let evs = Vec::from(
+        told(
+            &mut t,
+            vec![
+                CliEvent::RateLimit(vec![]),
+                CliEvent::CommandsChanged(vec![]),
+                CliEvent::TaskUpdated {
+                    task_id: "b1".into(),
+                    status: Some("completed".into()),
+                    end_time: None,
+                },
+            ],
+        )
+        .events,
+    );
+    assert!(matches!(
+        &evs[..],
+        [
+            DriverEvent::Limits(_),
+            DriverEvent::Commands(CommandsLine::About(_)),
+            DriverEvent::Agent(_)
+        ]
+    ));
+}
+
+#[test]
+fn an_unknown_question_of_the_cli_is_answered_with_unsupported() {
+    let mut t = chat();
+    t.begin();
+    let ev = CliEvent::OtherControl {
+        request_id: "q1".into(),
+    };
+    let out = told(&mut t, vec![ev]);
+    assert_eq!(out.events, []);
+    assert_eq!(out.lines, [super::lines::unsupported_line("q1")]);
 }
