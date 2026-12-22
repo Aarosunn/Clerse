@@ -14,7 +14,8 @@
 use crate::App;
 use crate::data::store::Store;
 use crate::drivers::Purpose;
-use crate::drivers::claude::{bad_request, internal, not_found, not_hidden};
+use crate::errors::{bad_request, internal, not_found};
+use crate::execution::start::not_hidden;
 use clerse_protocol::{ChatMode, Event, Node, NodeId, PermissionMode, RpcError};
 use serde_json::json;
 use std::sync::Arc;

@@ -1,7 +1,8 @@
 //! Unix-socket server: NDJSON requests in, responses + subscribed events out.
 
 use crate::control::permissions;
-use crate::drivers::claude::{self, bad_request, internal, not_found};
+use crate::errors::{bad_request, internal, not_found};
+use crate::execution::start;
 use crate::execution::start::MAX_TURNS;
 use crate::features::{accounts, agents, chat, clear, collections, commands, context, files, mode};
 use crate::{App, NO_PROJECT, execution};
@@ -303,9 +304,9 @@ impl Answer {
 impl Drop for Answer {
     fn drop(&mut self) {
         let e = if std::thread::panicking() {
-            claude::internal("request task panicked")
+            internal("request task panicked")
         } else {
-            claude::internal("request task aborted")
+            internal("request task aborted")
         };
         self.send(Err(e));
     }
@@ -351,7 +352,7 @@ fn handle_line(
         }) => {
             let app_c = app.clone();
             answer_or_spawn(app, id, resp_tx, async move {
-                let node = claude::restore_attempt(&app_c, node_id).await?;
+                let node = start::restore_attempt(&app_c, node_id).await?;
                 to_value(node)
             })
         }
@@ -656,7 +657,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             prompt,
             options,
             attachments,
-        } => to_value(claude::start_turn(
+        } => to_value(start::start_turn(
             app,
             node_id,
             prompt,
@@ -722,9 +723,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             Some(a) => to_value(a),
             None => Err(not_found(format!("no attachment {id}"))),
         },
-        Call::TurnResend { node_id, prompt } => {
-            to_value(claude::resend_turn(app, node_id, prompt)?)
-        }
+        Call::TurnResend { node_id, prompt } => to_value(start::resend_turn(app, node_id, prompt)?),
         Call::ContextUsage { node_id } => {
             let node = store
                 .get_node(node_id)
@@ -827,7 +826,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                 match &value {
                     Value::Null => {}
                     Value::String(m) if m.is_empty() => {}
-                    Value::String(m) => claude::check_model(m)?,
+                    Value::String(m) => start::check_model(m)?,
                     _ => return Err(bad_request("model must be a string or null")),
                 }
             }

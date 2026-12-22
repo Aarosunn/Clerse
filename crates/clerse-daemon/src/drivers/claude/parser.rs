@@ -882,7 +882,7 @@ mod tests {
         assert!(long.len() < MAX_TOOL_RESULT_BYTES + 40 && long.ends_with("[truncated by clerse]"));
         // review-p4: the cut text, marker included, stays within the limit (a linked View item
         // over 256 KiB must not fail every send's attachment check).
-        let max = crate::drivers::claude::MAX_TEXT_BYTES as usize;
+        let max = crate::features::attachments::MAX_TEXT_BYTES as usize;
         for s in ["a".repeat(max + 1), "é".repeat(max)] {
             let cut = truncate(s, max);
             assert!(cut.len() <= max && cut.ends_with("[truncated by clerse]"));

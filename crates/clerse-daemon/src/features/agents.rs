@@ -7,11 +7,12 @@
 
 use crate::App;
 use crate::data::store::now_ms;
-use crate::drivers::claude::{internal, root_of};
 use crate::drivers::event::{
     AgentLine, SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine,
     TaskNotificationLine, TaskProgressLine, TaskStartedLine,
 };
+use crate::errors::internal;
+use crate::execution::start::root_of;
 use clerse_protocol::{Agent, AgentId, AgentStatus, Event, NodeId, ProjectId, RpcError, ToolCall};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};

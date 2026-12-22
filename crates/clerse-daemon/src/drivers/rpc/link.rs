@@ -9,7 +9,7 @@
 
 use super::inbox::Patience;
 use super::message::{Line, NOT_SERVED, REFUSED, RequestId, RpcError, unread};
-use crate::drivers::claude::{KillGroup, STDERR_TAIL_BYTES};
+use crate::drivers::process::{KillGroup, STDERR_TAIL_BYTES};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fmt;

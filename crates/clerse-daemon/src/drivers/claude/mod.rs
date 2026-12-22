@@ -23,15 +23,6 @@ pub(crate) use lines::answer_line;
 pub(crate) use parser::truncate;
 pub(crate) use session::ClaudeSession;
 
-// Not the driver's: here only until their callers name the new places.
-pub(crate) use crate::drivers::process::{KillGroup, STDERR_TAIL_BYTES, scrub_inherited_env};
-pub(crate) use crate::errors::{bad_request, internal, not_found};
-pub(crate) use crate::execution::start::{
-    check_model, check_options, not_hidden, resend_turn, restore_attempt, root_of, setting_str,
-    start_turn,
-};
-pub(crate) use crate::features::attachments::{MAX_TEXT_BYTES, check_image_data};
-
 /// What `claude --effort` takes, lowest first.
 pub(crate) const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 

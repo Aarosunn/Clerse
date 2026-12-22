@@ -3,7 +3,7 @@
 //! what was done as one line per tool call. Never in it: thinking and tool output.
 
 use crate::App;
-use crate::drivers::claude::internal;
+use crate::errors::internal;
 use clerse_protocol::{
     AccountId, AttachmentId, AttachmentKind, AttachmentRef, FileChange, FilePatch, Node,
     NodeStatus, PermissionOutcome, Role, RpcError, ToolCall, ToolKind,

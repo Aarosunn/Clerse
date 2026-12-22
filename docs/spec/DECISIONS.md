@@ -83,7 +83,7 @@ The unit is the window: a chat, or a branch of it, by its head (`Store::window_h
 
 **Amendment 2026-12-22 (b).** The setting went up to 8; it goes up to 12, for the ten windows at once that v0.2.0 aims for. The 8 was a number only: nothing in the daemon is sized by it. What bounds it in practice is the account's quota and the memory of one CLI process per turn; the default stays 2.
 
-Btws have their own cap. The bridge publishes `request_id = "<node_id>:<cli id>"`, since two processes can send the same id. Risks: two processes may edit one directory (as for forks, SPEC §4.3); "allow always" is per (project, tool), so one given in chat A also covers chat B of the workspace.
+Btws have their own cap. The bridge publishes `request_id = "<node_id>:<n>"`, `n` being a number of ours, since two processes can send the same id. Risks: two processes may edit one directory (as for forks, SPEC §4.3); "allow always" is per (project, tool), so one given in chat A also covers chat B of the workspace.
 
 ## ADR 0009: Persistent stream-json sessions
 2026-11-30 · accepted. Amended ADR 0001 #2; cost amended 2026-12-19, stop 2026-12-22.
