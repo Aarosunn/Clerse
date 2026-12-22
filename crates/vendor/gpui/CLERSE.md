@@ -46,6 +46,15 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `src/key_dispatch.rs`: `reuse_subtree` leaves out nodes that hold nothing.
 - `src/text_system.rs`, `src/text_system/line_layout.rs`: each layer keeps the line layouts of its
   last render (`LineLayouts`), so other frames need not carry them along.
+- `src/text_system/line_layout.rs`, `src/platform.rs` (`scales_with_font_size`): a line that is
+  missing only at this font size is the last frame's line, scaled. A zoom changes the size of all
+  text each frame, and shaping it again was most of such a frame.
+- `src/window.rs` (`with_glyph_zoom`), `src/layer.rs`: while a zoom moves, glyphs are drawn from
+  pictures of one size, scaled, instead of new ones for every frame.
+  `src/platform/blade/shaders.wgsl` (`tile_sample_range`): a scaled sprite samples only its own
+  tile; before, slivers of the glyph beside it in the atlas showed. Not done in the macOS
+  shader (`src/platform/mac/shaders.metal`), where they would still show. `src/text_system.rs`,
+  `src/draw_counters.rs`: counts the pictures made.
 - `src/platform.rs`, `src/interactive.rs`: an input handler and a mouse event can be moved by an
   offset. `src/app/entity_map.rs`, `src/app.rs`: a view that is not rendered still counts as having
   read its entities.
@@ -66,8 +75,9 @@ by `dev/scripts/tools/perf-gate.sh`):
 
 These have no upstream counterpart to wait for (Zed's gpui, looked at 2026-12-21, still keys a
 cached view on its position). gpui is not a member of the workspace, so its own tests do not run
-with ours: copy this directory elsewhere, add an empty `[workspace]` table to its `Cargo.toml` and
-run `cargo test --lib`. What the app relies on is tested in `crates/clerse-ui/tests/layers.rs`.
+with ours: copy this directory to `<somewhere>/vendor/gpui`, link `<somewhere>/clerse-ui` to
+`crates/clerse-ui` (a test reads a font there), add an empty `[workspace]` table to its
+`Cargo.toml` and run `cargo test --lib`. What the app relies on is tested in `crates/clerse-ui/tests/layers.rs`.
 
 Why (pinch): gpui 0.2.2 ignores Wayland pointer gestures, so a two-finger touchpad pinch reached the
 app as nothing (Hyprland does not turn pinches into ctrl + wheel). Drop the patch once a gpui
