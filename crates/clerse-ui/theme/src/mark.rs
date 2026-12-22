@@ -7,11 +7,13 @@
 //! the splash and in the chat (ux.html `dBox`).
 
 use gpui::{
-    App, Hsla, IntoElement, PathBuilder, Rems, RenderOnce, Styled, Window, canvas, point, px,
+    App, Bounds, Hsla, IntoElement, Live, PathBuilder, Pixels, Rems, RenderOnce, Styled, Window,
+    canvas, live, point, px,
 };
 
 use std::f32::consts::PI;
 use std::sync::OnceLock;
+use std::time::Instant;
 
 use crate::mark_data::{BODY, PANE, RING};
 use crate::tokens::{BRICK, CREAM, color};
@@ -738,67 +740,87 @@ impl RenderOnce for Mark {
         let size = self.size;
         canvas(
             |_, _, _| {},
-            move |bounds, _, window, _| {
-                let k = f32::from(bounds.size.width.min(bounds.size.height)) / 2.;
-                let c = bounds.center();
-                let at = |p: &Pt| point(c.x + px(p[0] * k), c.y + px(p[1] * k));
-                let fill = |outline: &[Pt], col: Hsla, window: &mut Window| {
-                    let Some((first, rest)) = outline.split_first() else {
-                        return;
-                    };
-                    let mut b = PathBuilder::fill();
-                    b.move_to(at(first));
-                    for p in rest {
-                        b.line_to(at(p));
-                    }
-                    b.close();
-                    if let Ok(path) = b.build() {
-                        window.paint_path(path, col);
-                    }
-                };
-                // The eye's halo: its outline stroked wide and faint, then narrower (a blur of
-                // `GLOW_BLUR` of the mark's size, in two soft steps), under the eye itself.
-                let halo = |outline: &[Pt], glow: f32, window: &mut Window| {
-                    let (Some(first), true) = (outline.first(), glow > 0.01) else {
-                        return;
-                    };
-                    let blur = k * 2. * GLOW_BLUR;
-                    for reach in [2.4, 1.2] {
-                        let mut b = PathBuilder::stroke(px(blur * reach));
-                        b.move_to(at(first));
-                        for p in &outline[1..] {
-                            b.line_to(at(p));
-                        }
-                        b.close();
-                        if let Ok(path) = b.build() {
-                            let mut c = self.pane;
-                            c.a *= GLOW_ALPHA * glow / 2.;
-                            window.paint_path(path, c);
-                        }
-                    }
-                };
-                match &self.pose {
-                    Some(p) => {
-                        let mut body = self.body;
-                        body.a *= p.body_alpha;
-                        fill(&p.body, body, window);
-                        for pane in std::iter::once(&p.pane).chain(&p.panes) {
-                            halo(pane, p.glow, window);
-                        }
-                        fill(&p.pane, self.pane, window);
-                        for pane in &p.panes {
-                            fill(pane, self.pane, window);
-                        }
-                    }
-                    None => {
-                        fill(&BODY, self.body, window);
-                        fill(&PANE, self.pane, window);
-                    }
-                }
-            },
+            move |bounds, _, window, _| self.paint(bounds, window),
         )
         .size(size)
         .flex_none()
+    }
+}
+
+impl Mark {
+    /// The mark moving by itself: `pose` gives its outlines `t` seconds from now, and whether it
+    /// moves on after that. The view it is in is not rendered for its frames.
+    pub fn moving(self, pose: impl Fn(f64) -> (Option<MarkPose>, bool) + 'static) -> Live {
+        let size = self.size;
+        let start = Instant::now();
+        live(move |bounds, window, _| {
+            let (pose, moves) = pose(start.elapsed().as_secs_f64());
+            self.clone().pose(pose).paint(bounds, window);
+            if moves {
+                window.request_animation_frame();
+            }
+        })
+        .size(size)
+        .flex_none()
+    }
+
+    fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window) {
+        let k = f32::from(bounds.size.width.min(bounds.size.height)) / 2.;
+        let c = bounds.center();
+        let at = |p: &Pt| point(c.x + px(p[0] * k), c.y + px(p[1] * k));
+        let fill = |outline: &[Pt], col: Hsla, window: &mut Window| {
+            let Some((first, rest)) = outline.split_first() else {
+                return;
+            };
+            let mut b = PathBuilder::fill();
+            b.move_to(at(first));
+            for p in rest {
+                b.line_to(at(p));
+            }
+            b.close();
+            if let Ok(path) = b.build() {
+                window.paint_path(path, col);
+            }
+        };
+        // The eye's halo: its outline stroked wide and faint, then narrower (a blur of
+        // `GLOW_BLUR` of the mark's size, in two soft steps), under the eye itself.
+        let halo = |outline: &[Pt], glow: f32, window: &mut Window| {
+            let (Some(first), true) = (outline.first(), glow > 0.01) else {
+                return;
+            };
+            let blur = k * 2. * GLOW_BLUR;
+            for reach in [2.4, 1.2] {
+                let mut b = PathBuilder::stroke(px(blur * reach));
+                b.move_to(at(first));
+                for p in &outline[1..] {
+                    b.line_to(at(p));
+                }
+                b.close();
+                if let Ok(path) = b.build() {
+                    let mut c = self.pane;
+                    c.a *= GLOW_ALPHA * glow / 2.;
+                    window.paint_path(path, c);
+                }
+            }
+        };
+        match &self.pose {
+            Some(p) => {
+                let mut body = self.body;
+                body.a *= p.body_alpha;
+                fill(&p.body, body, window);
+                for pane in std::iter::once(&p.pane).chain(&p.panes) {
+                    halo(pane, p.glow, window);
+                }
+                fill(&p.pane, self.pane, window);
+                for pane in &p.panes {
+                    fill(pane, self.pane, window);
+                }
+            }
+            None => {
+                fill(&BODY, self.body, window);
+                fill(&PANE, self.pane, window);
+            }
+        }
     }
 }
 

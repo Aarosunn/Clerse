@@ -173,14 +173,33 @@ case "$scenario" in
     ;;
 
   drag)
-    launch_ui "--fixture perf-drag"
+    # Only a live project can be arranged: three chats with a long reply each, seen from afar, and
+    # the first one dragged by its section's tab across the free canvas beside them.
+    python3 "$perf_py" gen-stream "$work/stream.ndjson"
+    export FAKE_CLAUDE_FIXTURE="$work/stream.ndjson"
+    export FAKE_CLAUDE_DELAY_MS=0
+    start_daemon
+    q project.add "{\"path\":\"$work/project\"}" >/dev/null
+    for i in 1 2 3; do
+      node=$(q branch.create '{"project_id":1}' | jq .id)
+      q turn.send "{\"node_id\":$node,\"prompt\":\"Chat $i of the drag benchmark\"}" >/dev/null
+      for _ in $(seq 60); do
+        [ "$(q node.list '{"project_id":1}' | jq '[.[] | select(.status == "streaming")] | length')" = 0 ] && break
+        sleep 0.2
+      done
+    done
+    q canvas.set '{"project_id":1,"layout":{"windows":[],"camera":{"x":0,"y":0,"zoom":0.35}}}' >/dev/null
+    launch_ui ""
     sleep 0.5
+    keys -k space
+    sleep 0.8
+    keys -k Return
+    sleep 1
     pointer_start
-    # Window 1 in perf-drag sits at (480, 140, 520, 620); its draggable head is around (700, 156).
-    # 300 glide steps * ~16 ms = ~5 s of continuous window dragging across the canvas.
+    # 600 glide steps * ~16 ms = ~10 s of continuous dragging.
     pointer_run "
-      hover 700 156; down;
-      glide 950 220 60; glide 950 380 60; glide 450 380 60; glide 450 200 60; glide 700 156 60;
+      hover 170 33; down;
+      glide 700 150 100; glide 1100 150 100; glide 1100 500 100; glide 600 500 100; glide 600 150 100; glide 170 33 100;
       up
     "
     sleep 1.2

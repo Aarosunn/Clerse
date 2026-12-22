@@ -368,6 +368,27 @@ fn a_labelled_layout_save_is_undoable_and_shows_at_once() {
 }
 
 #[test]
+fn a_labelled_layout_save_offline_changes_nothing() {
+    let mut m = model();
+    let at = CanvasLayout::default();
+    m.on_response(&Call::CanvasGet { project_id: 1 }, Ok(json!(at)));
+    m.on_disconnected("test");
+    let moved = CanvasLayout {
+        windows: vec![clerse_protocol::WindowPlacement {
+            kind: clerse_protocol::WindowKind::Chat,
+            id: 1,
+            x: 50.,
+            y: 0.,
+            w: 100.,
+            h: 100.,
+        }],
+        ..at.clone()
+    };
+    assert_eq!(m.set_layout(moved, Some("move chat")), vec![]);
+    assert_eq!((m.layout, m.status.as_str()), (Some(at), "not connected"));
+}
+
+#[test]
 fn the_hub_loads_the_inbox_and_a_resolved_request_leaves_it() {
     let mut m = model();
     assert!(m.menu_refresh().contains(&Call::InboxList { since: 0 }));
@@ -1007,7 +1028,8 @@ fn hiding_children_offline_is_undone_and_redone() {
     assert_eq!(m.undo().len(), 1, "the close is still there to undo");
 }
 
-/// A chat's name is the daemon's: offline neither the rename nor its undo does half of it.
+/// A chat's name is the daemon's: the Chat tab follows a rename, its undo and its redo once each is
+/// answered. Offline none of it happens, and a refused one leaves the tab as it was.
 #[test]
 fn a_chat_is_named_and_unnamed_only_with_the_daemon() {
     let mut m = model();
@@ -1019,14 +1041,32 @@ fn a_chat_is_named_and_unnamed_only_with_the_daemon() {
     let named = m.name_chat("rename", 1, "A".into(), tab.clone());
     let t = m.batch_tokens(&named);
     m.on_sent(1, t[0]);
+    assert_eq!(m.local_steps, vec![], "not answered yet");
     m.on_answer(1, &named[0], Ok(json!(null)));
+    assert_eq!(std::mem::take(&mut m.local_steps), vec![tab.clone()]);
     m.on_disconnected("gone");
     assert_eq!(m.name_chat("rename", 1, "B".into(), tab.clone()), vec![]);
     assert_eq!(m.undo(), vec![]);
     assert_eq!(m.local_steps, vec![], "the tab keeps the name");
     m.on_connected();
-    assert_eq!(m.undo().len(), 1);
-    assert_eq!(m.local_steps, vec![tab.reversed()]);
+    let undo = m.undo();
+    assert_eq!((undo.len(), m.local_steps.len()), (1, 0));
+    m.on_response(&undo[0], Ok(json!(null)));
+    assert_eq!(std::mem::take(&mut m.local_steps), vec![tab.reversed()]);
+    let redo = m.redo();
+    m.on_response(&redo[0], Ok(json!(null)));
+    assert_eq!(std::mem::take(&mut m.local_steps), vec![tab.clone()]);
+    let refused = || {
+        Err(RpcError {
+            code: ErrorCode::Internal,
+            message: "no".into(),
+        })
+    };
+    let undo = m.undo();
+    m.on_response(&undo[0], refused());
+    let named = m.name_chat("rename", 1, "C".into(), tab);
+    m.on_response(&named[0], refused());
+    assert_eq!(m.local_steps, vec![], "refused");
 }
 
 /// R-A9: `u` on a canvas move before the reopened workspace's layout has loaded changes

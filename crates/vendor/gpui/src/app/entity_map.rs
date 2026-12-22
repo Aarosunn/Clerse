@@ -145,10 +145,13 @@ impl EntityMap {
         );
     }
 
+    /// Counts `entities`, which an earlier frame accessed, as accessed again. Those released since
+    /// are left out: nobody can notify them.
     pub fn extend_accessed(&mut self, entities: &FxHashSet<EntityId>) {
+        let counts = &self.ref_counts.read().counts;
         self.accessed_entities
             .borrow_mut()
-            .extend(entities.iter().copied());
+            .extend(entities.iter().copied().filter(|id| counts.contains_key(*id)));
     }
 
     pub fn clear_accessed(&mut self) {

@@ -527,13 +527,13 @@ impl MetalRenderer {
                 command_encoder.end_encoding();
                 anyhow::bail!(
                     "scene too large: {} paths, {} shadows, {} quads, {} underlines, {} mono, {} poly, {} surfaces",
-                    scene.paths.len(),
-                    scene.shadows.len(),
-                    scene.quads.len(),
-                    scene.underlines.len(),
-                    scene.monochrome_sprites.len(),
-                    scene.polychrome_sprites.len(),
-                    scene.surfaces.len(),
+                    scene.drawn.paths.len(),
+                    scene.drawn.shadows.len(),
+                    scene.drawn.quads.len(),
+                    scene.drawn.underlines.len(),
+                    scene.drawn.monochrome_sprites.len(),
+                    scene.drawn.polychrome_sprites.len(),
+                    scene.drawn.surfaces.len(),
                 );
             }
         }

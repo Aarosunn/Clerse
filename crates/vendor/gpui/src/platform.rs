@@ -38,7 +38,7 @@ pub(crate) mod scap_screen_capture;
 use crate::{
     Action, AnyWindowHandle, App, AsyncWindowContext, BackgroundExecutor, Bounds,
     DEFAULT_WINDOW_SIZE, DevicePixels, DispatchEventResult, Font, FontId, FontMetrics, FontRun,
-    ForegroundExecutor, GlyphId, GpuSpecs, ImageSource, Keymap, LineLayout, Pixels, PlatformInput,
+    ForegroundExecutor, GlyphId, GpuSpecs, ImageSource, Keymap, Layer, LineLayout, Pixels, PlatformInput,
     Point, RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Scene, ShapedGlyph,
     ShapedRun, SharedString, Size, SvgRenderer, SvgSize, SystemWindowTab, Task, TaskLabel, Window,
     WindowControlArea, hash, point, px, size,
@@ -853,6 +853,10 @@ impl From<TileId> for etagere::AllocId {
 pub(crate) struct PlatformInputHandler {
     cx: AsyncWindowContext,
     handler: Box<dyn InputHandler>,
+    /// The layer the handler was painted in, which wants it back for the next frame.
+    pub(crate) layer: Option<Rc<Layer>>,
+    /// How far that layer stands from the positions the handler knows.
+    offset: Point<Pixels>,
 }
 
 #[cfg_attr(
@@ -864,7 +868,16 @@ pub(crate) struct PlatformInputHandler {
 )]
 impl PlatformInputHandler {
     pub fn new(cx: AsyncWindowContext, handler: Box<dyn InputHandler>) -> Self {
-        Self { cx, handler }
+        Self {
+            cx,
+            handler,
+            layer: None,
+            offset: Point::default(),
+        }
+    }
+
+    pub fn set_offset(&mut self, offset: Point<Pixels>) {
+        self.offset = offset;
     }
 
     fn selected_text_range(&mut self, ignore_disabled_input: bool) -> Option<UTF16Selection> {
@@ -939,10 +952,12 @@ impl PlatformInputHandler {
     }
 
     fn bounds_for_range(&mut self, range_utf16: Range<usize>) -> Option<Bounds<Pixels>> {
-        self.cx
+        let bounds = self
+            .cx
             .update(|window, cx| self.handler.bounds_for_range(range_utf16, window, cx))
             .ok()
-            .flatten()
+            .flatten()?;
+        Some(bounds + self.offset)
     }
 
     #[allow(dead_code)]
@@ -956,7 +971,7 @@ impl PlatformInputHandler {
 
     pub fn selected_bounds(&mut self, window: &mut Window, cx: &mut App) -> Option<Bounds<Pixels>> {
         let selection = self.handler.selected_text_range(true, window, cx)?;
-        self.handler.bounds_for_range(
+        let bounds = self.handler.bounds_for_range(
             if selection.reversed {
                 selection.range.start..selection.range.start
             } else {
@@ -964,11 +979,13 @@ impl PlatformInputHandler {
             },
             window,
             cx,
-        )
+        )?;
+        Some(bounds + self.offset)
     }
 
     #[allow(unused)]
     pub fn character_index_for_point(&mut self, point: Point<Pixels>) -> Option<usize> {
+        let point = point - self.offset;
         self.cx
             .update(|window, cx| self.handler.character_index_for_point(point, window, cx))
             .ok()

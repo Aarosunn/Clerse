@@ -24,8 +24,7 @@ pub struct Frame {
     canvas_children: Vec<AnyElement>,
     overlay: Vec<AnyElement>,
     dots: bool,
-    /// When `own_grid()` is used, optional `(origin_x, origin_y, zoom)` to paint the same 24 px
-    /// dot grid behind the semi-transparent clay window frame (outside the canvas rect, C6).
+    /// `(origin_x, origin_y, zoom)` of a dot grid that follows a camera ([`Self::frame_grid`]).
     frame_dots: Option<(f32, f32, f32)>,
 }
 
@@ -46,9 +45,8 @@ impl Frame {
         self.canvas_children.push(e.into_any_element());
         self
     }
-    /// Share the canvas's 24 px dot grid with the clay window frame around it (C6): skips the
-    /// fixed canvas-interior grid (painted by the canvas child) and paints the same phase & zoom
-    /// under the frame border only.
+    /// The 24 px dot grid follows the canvas's camera, under the see-through clay frame too (C6),
+    /// instead of standing still.
     pub fn frame_grid(mut self, origin: (f32, f32), zoom: f32) -> Self {
         self.dots = false;
         self.frame_dots = Some((origin.0, origin.1, zoom));
@@ -134,13 +132,12 @@ impl RenderOnce for Frame {
                     size(px(w * k), px(h * k)),
                 );
                 if let Some((ox, oy, zoom)) = frame_dots {
-                    shapes::paint_dot_grid_around(
+                    shapes::paint_dot_grid(
                         window,
                         bounds,
                         bounds.origin + point(px(ox), px(oy)),
                         zoom,
                         color(CANVAS_DOT),
-                        &[b],
                     );
                     return;
                 }

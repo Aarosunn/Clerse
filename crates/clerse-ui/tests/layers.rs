@@ -1,0 +1,771 @@
+//! gpui's layers (`crates/vendor/gpui/src/layer.rs`): a cached view that moves is not rendered
+//! again, and still looks, reacts and forgets exactly as if it were.
+
+use gpui::prelude::*;
+use gpui::{
+    AnyView, App, Asset, Bounds, Context, Entity, EntityInputHandler, FocusHandle, KeyBinding,
+    Mark, Modifiers, MouseButton, MouseMoveEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent,
+    StyleRefinement, TestAppContext, UTF16Selection, VisualTestContext, WeakEntity, Window,
+    actions, canvas, deferred, div, fill, live, point, px, size,
+};
+use std::{
+    cell::{Cell, RefCell},
+    ops::Range,
+    rc::{Rc, Weak},
+    sync::Mutex,
+    time::Duration,
+};
+
+use crate::route_props_tests::Rng;
+
+actions!(layer_test, [Poke]);
+
+/// Something in a tile that moves without the tile being rendered.
+#[derive(Default)]
+struct Dial {
+    turn: Cell<f32>,
+    spins: Cell<bool>,
+    paints: Cell<usize>,
+}
+
+/// A window on the canvas: a head, a button that is lighter under the pointer, a text field, a
+/// dial half under a lid.
+struct Tile {
+    name: &'static str,
+    renders: usize,
+    label: usize,
+    popup: bool,
+    badge: bool,
+    focus: FocusHandle,
+    text: String,
+    pokes: usize,
+    presses: Vec<Point<Pixels>>,
+    moves: Vec<Point<Pixels>>,
+    wheels: usize,
+    dial: Rc<Dial>,
+    /// What each render left to its layer: they go together.
+    layers: Vec<Weak<()>>,
+    /// A picture it shows, and that picture once it has come.
+    picture: Option<Slow>,
+    shown: Option<Slow>,
+    /// The state of the badge element, to see when gpui lets go of it.
+    badge_state: Rc<RefCell<Option<WeakEntity<usize>>>>,
+}
+
+impl Tile {
+    fn new(name: &'static str, cx: &mut Context<Self>) -> Self {
+        Tile {
+            name,
+            renders: 0,
+            label: 0,
+            popup: false,
+            badge: true,
+            focus: cx.focus_handle(),
+            text: String::new(),
+            pokes: 0,
+            presses: Vec::new(),
+            moves: Vec::new(),
+            wheels: 0,
+            dial: Rc::default(),
+            layers: Vec::new(),
+            picture: None,
+            shown: None,
+            badge_state: Rc::default(),
+        }
+    }
+}
+
+fn selector(tile: &str, part: &str) -> String {
+    format!("{tile}-{part}")
+}
+
+impl Render for Tile {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.renders += 1;
+        let of_layer = Rc::new(());
+        self.layers.push(Rc::downgrade(&of_layer));
+        self.shown = self.picture.and_then(|p| window.use_asset::<Slow>(&p, cx));
+        let name = self.name;
+        let (entity, focus) = (cx.entity(), self.focus.clone());
+        let badge_state = self.badge_state.clone();
+        let dial = self.dial.clone();
+        let part = |x: f32| {
+            div()
+                .absolute()
+                .left(px(x))
+                .top(px(40.))
+                .w(px(30.))
+                .h(px(20.))
+        };
+        div()
+            .size_full()
+            .overflow_hidden()
+            .bg(gpui::white())
+            .border_1()
+            .border_color(gpui::black())
+            .key_context("Tile")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|t, _: &Poke, _, _| t.pokes += 1))
+            .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, _, _| t.moves.push(e.position)))
+            .on_scroll_wheel(cx.listener(move |t, _, _, _| {
+                let _held = &of_layer;
+                t.wheels += 1
+            }))
+            .child(format!("{name} {}", self.label))
+            .child(
+                div()
+                    .id("button")
+                    .debug_selector(move || selector(name, "button"))
+                    .absolute()
+                    .left(px(10.))
+                    .top(px(40.))
+                    .w(px(40.))
+                    .h(px(20.))
+                    .bg(gpui::blue())
+                    .hover(|s| s.bg(gpui::red()))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|t, e: &gpui::MouseDownEvent, _, _| t.presses.push(e.position)),
+                    ),
+            )
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, cx| {
+                        let handler = gpui::ElementInputHandler::new(bounds, entity);
+                        window.handle_input(&focus, handler, cx);
+                    },
+                )
+                .absolute()
+                .left(px(10.))
+                .top(px(70.))
+                .w(px(60.))
+                .h(px(10.)),
+            )
+            .child(
+                part(80.).child(
+                    live(move |mut bounds, window, _| {
+                        dial.paints.set(dial.paints.get() + 1);
+                        bounds.size.width *= dial.turn.get();
+                        window.paint_quad(fill(bounds, gpui::black()));
+                        if dial.spins.get() {
+                            dial.turn.set((dial.turn.get() + 0.1) % 1.);
+                            window.request_animation_frame();
+                        }
+                    })
+                    .size_full(),
+                ),
+            )
+            .child(part(95.).bg(gpui::green()))
+            .when(self.badge, |d| {
+                d.child(Badge {
+                    state: badge_state.clone(),
+                })
+            })
+            .when(self.popup, |d| {
+                d.child(deferred(
+                    div()
+                        .debug_selector(move || selector(name, "popup"))
+                        .absolute()
+                        .left(px(80.))
+                        .top(px(90.))
+                        .w(px(100.))
+                        .h(px(50.))
+                        .bg(gpui::green()),
+                ))
+            })
+    }
+}
+
+/// An asset that takes this many milliseconds to load.
+#[derive(Clone, Copy, Debug, Hash, PartialEq)]
+struct Slow(u64);
+
+impl Asset for Slow {
+    type Source = Slow;
+    type Output = Slow;
+
+    fn load(source: Slow, cx: &mut App) -> impl Future<Output = Slow> + Send + 'static {
+        let loaded = (cx.background_executor()).timer(Duration::from_millis(source.0));
+        async move {
+            loaded.await;
+            source
+        }
+    }
+}
+
+/// An element with a state of its own.
+#[derive(IntoElement)]
+struct Badge {
+    state: Rc<RefCell<Option<WeakEntity<usize>>>>,
+}
+
+impl RenderOnce for Badge {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = window.use_keyed_state("badge", cx, |_, _| 7_usize);
+        *self.state.borrow_mut() = Some(state.downgrade());
+        div().w(px(5.)).h(px(5.)).bg(gpui::yellow())
+    }
+}
+
+impl EntityInputHandler for Tile {
+    fn text_for_range(
+        &mut self,
+        _: Range<usize>,
+        _: &mut Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        None
+    }
+    fn selected_text_range(
+        &mut self,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        None
+    }
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        None
+    }
+    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {}
+    fn replace_text_in_range(
+        &mut self,
+        _: Option<Range<usize>>,
+        text: &str,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.text.push_str(text);
+        cx.notify();
+    }
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        _: Option<Range<usize>>,
+        _: &str,
+        _: Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+    }
+    fn bounds_for_range(
+        &mut self,
+        _: Range<usize>,
+        _: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        None
+    }
+    fn character_index_for_point(
+        &mut self,
+        _: Point<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        None
+    }
+}
+
+/// The canvas: tiles at their places, seen through a clip.
+struct Board {
+    tiles: Vec<(Entity<Tile>, Point<Pixels>, f32)>,
+    width: f32,
+    opacity: f32,
+}
+
+impl Render for Board {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .bg(gpui::rgb(0x222222))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(20.))
+                    .top(px(20.))
+                    .w(px(600.))
+                    .h(px(400.))
+                    .overflow_hidden()
+                    .children(self.tiles.iter().map(|(tile, at, w)| {
+                        div()
+                            .debug_selector(|| "slot".into())
+                            .absolute()
+                            .left(at.x)
+                            .top(at.y)
+                            .w(px(*w))
+                            .h(px(100.))
+                            .opacity(self.opacity)
+                            .child(
+                                AnyView::from(tile.clone())
+                                    .cached(StyleRefinement::default().size_full()),
+                            )
+                    })),
+            )
+            .w(px(self.width))
+    }
+}
+
+type Tiles = [Entity<Tile>; 2];
+
+fn open(cx: &mut TestAppContext) -> (Entity<Board>, Tiles, &mut VisualTestContext) {
+    cx.update(|cx| cx.bind_keys([KeyBinding::new("ctrl-p", Poke, Some("Tile"))]));
+    let (board, cx) = cx.add_window_view(|_, cx| Board {
+        tiles: vec![
+            (cx.new(|cx| Tile::new("a", cx)), point(px(0.), px(0.)), 150.),
+            (
+                cx.new(|cx| Tile::new("b", cx)),
+                point(px(200.), px(50.)),
+                150.,
+            ),
+        ],
+        width: 800.,
+        opacity: 1.,
+    });
+    cx.simulate_resize(size(px(800.), px(600.)));
+    cx.run_until_parked();
+    let tiles = board.read_with(cx, |b, _| [b.tiles[0].0.clone(), b.tiles[1].0.clone()]);
+    (board, tiles, cx)
+}
+
+fn pan(board: &Entity<Board>, by: Point<Pixels>, cx: &mut VisualTestContext) {
+    board.update(cx, |b, cx| {
+        for (_, at, _) in &mut b.tiles {
+            *at += by;
+        }
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+fn renders(tiles: &Tiles, cx: &mut VisualTestContext) -> [usize; 2] {
+    [0, 1].map(|ix| tiles[ix].read_with(cx, |t, _| t.renders))
+}
+
+/// What is on screen, after checking that rendering everything anew shows the same.
+fn checked_scene(cx: &mut VisualTestContext) -> Vec<String> {
+    let kept = cx.scene();
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let fresh = cx.scene();
+    assert_eq!(kept, fresh);
+    kept
+}
+
+/// Past the time after which layers count as at rest.
+fn rest(cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(Duration::from_millis(500));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_view_that_moves_is_not_rendered_again(cx: &mut TestAppContext) {
+    let (board, tiles, cx) = open(cx);
+    let before = renders(&tiles, cx);
+    let counters = cx.update(|w, _| w.draw_counters());
+    let button = cx.debug_bounds("b-button").unwrap();
+    for _ in 0..10 {
+        pan(&board, point(px(3.), px(2.)), cx);
+    }
+    assert_eq!(renders(&tiles, cx), before);
+    let after = cx.update(|w, _| w.draw_counters());
+    assert_eq!(after.views, counters.views);
+    assert_eq!(after.reused_views - counters.reused_views, 20);
+    assert_eq!(after.shapes, counters.shapes);
+    assert_eq!(
+        cx.debug_bounds("b-button").unwrap(),
+        button + point(px(30.), px(20.))
+    );
+    checked_scene(cx);
+}
+
+/// The frame it asks for keeps the view; what covers it still does, and it stops when told to.
+#[gpui::test]
+fn a_live_painter_runs_in_every_frame_of_a_view_that_is_kept(cx: &mut TestAppContext) {
+    let (board, tiles, cx) = open(cx);
+    let dial = tiles[0].read_with(cx, |t, _| t.dial.clone());
+    dial.spins.set(true);
+    pan(&board, point(px(3.), px(2.)), cx);
+    let before = renders(&tiles, cx);
+    let (paints, counters) = (dial.paints.get(), cx.update(|w, _| w.draw_counters()));
+    let scene = cx.scene();
+    for _ in 0..8 {
+        cx.next_frame();
+    }
+    assert_eq!(dial.paints.get(), paints + 8);
+    assert_ne!(cx.scene(), scene, "the dial turned");
+    assert_eq!(renders(&tiles, cx), before);
+    let after = cx.update(|w, _| w.draw_counters());
+    assert_eq!(after.draws - counters.draws, 8);
+
+    dial.spins.set(false);
+    cx.next_frame();
+    let paints = dial.paints.get();
+    cx.next_frame();
+    assert_eq!(dial.paints.get(), paints, "at rest nothing is drawn");
+    checked_scene(cx);
+}
+
+/// Out of sight it does not run, so it asks for no frames either.
+#[gpui::test]
+fn a_live_painter_rests_while_its_view_is_out_of_sight(cx: &mut TestAppContext) {
+    let (board, tiles, cx) = open(cx);
+    let dial = tiles[0].read_with(cx, |t, _| t.dial.clone());
+    dial.spins.set(true);
+    pan(&board, point(px(2000.), px(0.)), cx);
+    cx.next_frame();
+    let paints = dial.paints.get();
+    cx.next_frame();
+    assert_eq!(dial.paints.get(), paints);
+    pan(&board, point(px(-2000.), px(0.)), cx);
+    assert_eq!(dial.paints.get(), paints + 1);
+}
+
+#[gpui::test]
+fn only_the_notified_view_is_rendered(cx: &mut TestAppContext) {
+    let (board, tiles, cx) = open(cx);
+    pan(&board, point(px(5.), px(5.)), cx);
+    let [a, b] = renders(&tiles, cx);
+    tiles[1].update(cx, |t, cx| {
+        t.label = 4;
+        t.badge = false;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(renders(&tiles, cx), [a, b + 1]);
+    checked_scene(cx);
+}
+
+#[gpui::test]
+fn a_new_size_or_text_size_renders_again(cx: &mut TestAppContext) {
+    let (board, tiles, cx) = open(cx);
+    let [a, b] = renders(&tiles, cx);
+    board.update(cx, |board, cx| {
+        board.tiles[0].2 = 170.;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(renders(&tiles, cx), [a + 1, b]);
+    checked_scene(cx);
+}
+
+#[gpui::test]
+fn opacity_and_the_clip_around_a_view_apply_without_rendering_it(cx: &mut TestAppContext) {
+    let (board, tiles, cx) = open(cx);
+    let before = renders(&tiles, cx);
+    board.update(cx, |board, cx| {
+        board.opacity = 0.5;
+        cx.notify();
+    });
+    // Half of tile a leaves the clip on the left.
+    pan(&board, point(px(-75.), px(0.)), cx);
+    assert_eq!(renders(&tiles, cx), before);
+    checked_scene(cx);
+    // Its button (10..50 from its left edge) is outside now: a press there reaches nothing.
+    cx.simulate_click(point(px(15.), px(70.)), Modifiers::default());
+    assert!(tiles[0].read_with(cx, |t, _| t.presses.is_empty()));
+}
+
+#[gpui::test]
+fn a_press_on_a_moved_view_has_the_position_on_screen(cx: &mut TestAppContext) {
+    let (board, tiles, cx) = open(cx);
+    pan(&board, point(px(40.), px(30.)), cx);
+    let b = renders(&tiles, cx)[1];
+    let at = cx.debug_bounds("a-button").unwrap().center();
+    cx.simulate_click(at, Modifiers::default());
+    assert_eq!(tiles[0].read_with(cx, |t, _| t.presses.clone()), [at]);
+    // The press also gave tile a the focus. Neither that nor the press is a reason to render b.
+    assert!(cx.update(|window, cx| tiles[0].read(cx).focus.is_focused(window)));
+    assert_eq!(renders(&tiles, cx)[1], b);
+    checked_scene(cx);
+}
+
+#[gpui::test]
+fn moves_and_wheels_reach_a_moved_view_without_rendering_it(cx: &mut TestAppContext) {
+    let (board, tiles, cx) = open(cx);
+    let by = point(px(40.), px(30.));
+    pan(&board, by, cx);
+    let before = renders(&tiles, cx);
+    let at = cx.debug_bounds("a-button").unwrap().center() + point(px(60.), px(0.));
+    // Still moving, or a button is held: the view knows the pointer by its own positions.
+    cx.simulate_mouse_move(at, MouseButton::Middle, Modifiers::default());
+    assert_eq!(tiles[0].read_with(cx, |t, _| t.moves.clone()), [at - by]);
+    cx.simulate_event(ScrollWheelEvent {
+        position: at,
+        delta: ScrollDelta::Pixels(point(px(0.), px(5.))),
+        ..Default::default()
+    });
+    assert_eq!(tiles[0].read_with(cx, |t, _| t.wheels), 1);
+    assert_eq!(renders(&tiles, cx), before);
+}
+
+#[gpui::test]
+fn hover_is_right_after_a_move(cx: &mut TestAppContext) {
+    let (board, tiles, cx) = open(cx);
+    let at = cx.debug_bounds("a-button").unwrap().center();
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.run_until_parked();
+    let hovered = checked_scene(cx);
+    // The button leaves the pointer. At rest the next move of the pointer renders the view under
+    // it in place, and the button is no longer lit.
+    pan(&board, point(px(60.), px(0.)), cx);
+    rest(cx);
+    let [a, b] = renders(&tiles, cx);
+    cx.simulate_mouse_move(at + point(px(1.), px(0.)), None, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(renders(&tiles, cx)[1], b);
+    assert!(renders(&tiles, cx)[0] > a);
+    let left = checked_scene(cx);
+    // And back under it.
+    pan(&board, point(px(-60.), px(0.)), cx);
+    rest(cx);
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(checked_scene(cx), hovered);
+    assert_ne!(left, hovered);
+}
+
+#[gpui::test]
+fn keys_and_text_reach_the_focused_view_wherever_it_moves(cx: &mut TestAppContext) {
+    let (board, tiles, cx) = open(cx);
+    cx.update(|window, cx| {
+        let focus = tiles[1].read(cx).focus.clone();
+        window.focus(&focus);
+    });
+    cx.run_until_parked();
+    for round in 1..=3 {
+        pan(&board, point(px(4.), px(1.)), cx);
+        pan(&board, point(px(4.), px(1.)), cx);
+        cx.simulate_keystrokes("ctrl-p");
+        cx.simulate_input("x");
+        assert_eq!(tiles[1].read_with(cx, |t, _| t.pokes), round);
+        assert_eq!(tiles[1].read_with(cx, |t, _| t.text.len()), round);
+    }
+    assert_eq!(
+        tiles[0].read_with(cx, |t, _| (t.pokes, t.text.len())),
+        (0, 0)
+    );
+}
+
+#[gpui::test]
+fn a_layer_goes_when_its_view_is_rendered_again(cx: &mut TestAppContext) {
+    let (board, tiles, cx) = open(cx);
+    let alive = |cx: &mut VisualTestContext| {
+        tiles.each_ref().map(|tile| {
+            let layers = tile.read_with(cx, |t, _| t.layers.clone());
+            layers.iter().filter(|l| l.strong_count() > 0).count()
+        })
+    };
+    // The focused tile has the text field the platform types into.
+    cx.update(|window, cx| {
+        let focus = tiles[1].read(cx).focus.clone();
+        window.focus(&focus);
+    });
+    cx.run_until_parked();
+    let typed = renders(&tiles, cx)[1];
+    for _ in 0..20 {
+        cx.simulate_input("x");
+        pan(&board, point(px(1.), px(0.)), cx);
+    }
+    assert!(renders(&tiles, cx)[1] >= typed + 20);
+    assert_eq!(alive(cx), [1, 1]);
+    // And for good when the view does.
+    board.update(cx, |b, cx| {
+        b.tiles.pop();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(alive(cx), [1, 0]);
+}
+
+#[gpui::test]
+fn every_view_shows_the_picture_it_waits_for(cx: &mut TestAppContext) {
+    let (board, tiles, cx) = open(cx);
+    let shown = |cx: &mut VisualTestContext| {
+        (tiles.each_ref()).map(|tile| tile.read_with(cx, |t, _| t.shown))
+    };
+    for tile in &tiles {
+        tile.update(cx, |t, cx| {
+            t.picture = Some(Slow(50));
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+    pan(&board, point(px(5.), px(0.)), cx);
+    assert_eq!(shown(cx), [None, None]);
+    cx.executor().advance_clock(Duration::from_millis(50));
+    cx.next_frame();
+    assert_eq!(shown(cx), [Some(Slow(50)); 2]);
+    let before = renders(&tiles, cx);
+    cx.next_frame();
+    assert_eq!(renders(&tiles, cx), before, "once is enough");
+}
+
+#[gpui::test]
+fn an_element_state_lives_as_long_as_its_element(cx: &mut TestAppContext) {
+    let (board, tiles, cx) = open(cx);
+    let badge = |tile: &Entity<Tile>, cx: &mut VisualTestContext| {
+        let state = tile.read_with(cx, |t, _| t.badge_state.clone());
+        let state = state.borrow().clone().unwrap();
+        state.upgrade().is_some()
+    };
+    for _ in 0..3 {
+        pan(&board, point(px(2.), px(0.)), cx);
+    }
+    assert!(badge(&tiles[0], cx) && badge(&tiles[1], cx));
+    // Rendered again without the badge.
+    tiles[0].update(cx, |t, cx| {
+        t.badge = false;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(!badge(&tiles[0], cx) && badge(&tiles[1], cx));
+    // The whole view is gone, after it was only moved.
+    pan(&board, point(px(2.), px(0.)), cx);
+    board.update(cx, |b, cx| {
+        b.tiles.pop();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(!badge(&tiles[1], cx));
+}
+
+#[gpui::test]
+fn an_open_popup_moves_with_its_view_above_the_others(cx: &mut TestAppContext) {
+    let (board, tiles, cx) = open(cx);
+    tiles[0].update(cx, |t, cx| {
+        t.popup = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let popup = cx.debug_bounds("a-popup").unwrap();
+    for _ in 0..2 {
+        pan(&board, point(px(7.), px(3.)), cx);
+    }
+    assert_eq!(
+        cx.debug_bounds("a-popup").unwrap(),
+        popup + point(px(14.), px(6.))
+    );
+    checked_scene(cx);
+    tiles[0].update(cx, |t, cx| {
+        t.popup = false;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let before = renders(&tiles, cx);
+    pan(&board, point(px(7.), px(3.)), cx);
+    assert_eq!(renders(&tiles, cx), before);
+}
+
+/// The marks of the last frame that had a tile called "marked" (other tests of this process may
+/// draw meanwhile).
+static MARKS: Mutex<Vec<Mark>> = Mutex::new(Vec::new());
+
+/// `CLERSE_UI_MAP` tells scripts where to click: a view that only moved gives its names from where
+/// it stands now, inside the same elements and cut off at the same edge as if it were drawn anew.
+#[gpui::test]
+fn a_moved_layer_tells_where_its_named_elements_are(cx: &mut TestAppContext) {
+    gpui::on_marks(|marks, _| {
+        if marks.iter().any(|m| m.name == "marked-button") {
+            *MARKS.lock().unwrap() = marks.to_vec();
+        }
+    });
+    let told = || std::mem::take(&mut *MARKS.lock().unwrap());
+    let (board, _, cx) = open(cx);
+    let tile = board.update(cx, |b, cx| {
+        let tile = cx.new(|cx| Tile::new("marked", cx));
+        let at = point(px(500.), px(100.));
+        b.tiles.push((tile.clone(), at, 150.));
+        cx.notify();
+        tile
+    });
+    cx.run_until_parked();
+    let button = |marks: &[Mark]| {
+        let at = marks.iter().position(|m| m.name == "marked-button");
+        let at = at.expect("the button has its name");
+        assert_eq!((marks[at - 1].name.as_str(), marks[at].depth), ("slot", 1));
+        marks[at].clone()
+    };
+    let before = button(&told());
+    assert_eq!(before.visible, before.bounds);
+    let rendered = tile.read_with(cx, |t, _| t.renders);
+    let by = point(px(70.), px(6.));
+    pan(&board, by, cx);
+    assert_eq!(tile.read_with(cx, |t, _| t.renders), rendered);
+    let kept = told();
+    let after = button(&kept);
+    assert_eq!(after.bounds, before.bounds + by);
+    // The board shows 600 px from 20 on.
+    assert_eq!(after.visible.right(), px(620.));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert_eq!(kept, told());
+    // A view nobody can see has nothing to click.
+    board.update(cx, |b, cx| {
+        b.opacity = 0.;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(told(), []);
+}
+
+/// Any mix of moves, changes and input shows what rendering everything anew would show.
+#[gpui::test]
+fn kept_layers_always_look_like_fresh_ones(cx: &mut TestAppContext) {
+    let (board, tiles, cx) = open(cx);
+    for seed in 0..12 {
+        let mut rng = Rng::new(seed);
+        for _ in 0..25 {
+            let ix = rng.n(0, 1);
+            let at = point(px(rng.f(0., 640.).round()), px(rng.f(0., 440.).round()));
+            match rng.n(0, 9) {
+                0..=2 => {
+                    let by = point(
+                        px(rng.f(-20., 20.).round() / 2.),
+                        px(rng.f(-20., 20.).round() / 2.),
+                    );
+                    pan(&board, by, cx);
+                }
+                3 => board.update(cx, |b, cx| {
+                    b.tiles[ix].1 = at - point(px(100.), px(100.));
+                    cx.notify();
+                }),
+                4 => tiles[ix].update(cx, |t, cx| {
+                    t.label += 1;
+                    t.badge = !t.badge;
+                    cx.notify();
+                }),
+                5 => tiles[ix].update(cx, |t, cx| {
+                    t.popup = !t.popup;
+                    cx.notify();
+                }),
+                6 => board.update(cx, |b, cx| {
+                    b.tiles.swap(0, 1);
+                    b.opacity = if b.opacity == 1. { 0.6 } else { 1. };
+                    cx.notify();
+                }),
+                7 => cx.simulate_click(at, Modifiers::default()),
+                8 => {
+                    let dial = tiles[ix].read_with(cx, |t, _| t.dial.clone());
+                    dial.turn.set(rng.f(0., 1.));
+                    board.update(cx, |_, cx| cx.notify());
+                }
+                _ => {
+                    rest(cx);
+                    cx.simulate_mouse_move(at, None, Modifiers::default());
+                }
+            }
+            cx.run_until_parked();
+        }
+        // Hover is only worked out again once the pointer moves over layers at rest.
+        rest(cx);
+        let (x, y) = (rng.f(0., 640.).round(), rng.f(0., 440.).round());
+        for nudge in [0., 1.] {
+            let at = point(px(x + nudge), px(y));
+            cx.simulate_mouse_move(at, None, Modifiers::default());
+            cx.run_until_parked();
+        }
+        checked_scene(cx);
+    }
+}

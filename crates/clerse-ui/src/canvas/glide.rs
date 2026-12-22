@@ -150,6 +150,9 @@ impl Workbench {
         };
         t.zoom_about(zoom, point(c.x + c.w / 2., c.y + c.h / 2.));
         self.camera_auto = false;
+        if let Some(e) = &mut self.expanded {
+            e.arriving = false;
+        }
         let from = self.camera.zoom;
         self.glide_eased(
             (t.pan.x, t.pan.y),
