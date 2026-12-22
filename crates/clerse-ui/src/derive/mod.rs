@@ -84,6 +84,8 @@ pub struct UiState {
     pub laid: HashMap<NodeId, SectionLayout>,
     /// Decoded image tabs cached by `(ViewId, tab)` and content fingerprint across `derive()`s.
     pub image_cache: viewer::ImageCache,
+    /// What the file, output and diff cards showed in the last `derive()`.
+    pub card_bodies: viewer::Bodies,
     /// Edited assistant replies currently toggled to show their original text (M26).
     pub reply_show_orig: BTreeSet<NodeId>,
     /// The reply whose display text is being edited: drawn whole, under one editor.
@@ -326,11 +328,12 @@ pub const NO_CHAT: NodeId = 0;
 /// Context meter scale.
 const CONTEXT_MAX: f64 = 200_000.;
 
-/// The scene and lookups for `model`. Image bytes and parsed Markdown of items no longer shown
+/// The scene and lookups for `model`. Images, cards and parsed Markdown of items no longer shown
 /// are dropped from their caches afterwards.
 pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     let d = derive_scene(model, ui, now_ms);
     ui.image_cache.sweep();
+    ui.card_bodies.sweep();
     sweep_parsed();
     d
 }
