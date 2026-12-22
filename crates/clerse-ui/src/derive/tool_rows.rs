@@ -18,6 +18,15 @@ pub(super) fn tool_row(
             .is_some_and(|p| p.outcome == PermissionOutcome::Pending);
     let running = t.result.is_none() && n.status == NodeStatus::Streaming && !waits;
     let (verb, target) = said(t);
+    let time = if t.result.is_none() && n.status != NodeStatus::Streaming {
+        Some("not run".into())
+    } else if waits && t.result.is_none() {
+        Some("waiting".into())
+    } else if rejected(t) {
+        None
+    } else {
+        tool_time(t, running, now_ms)
+    };
     ToolRow {
         verb,
         target,
@@ -26,21 +35,21 @@ pub(super) fn tool_row(
             Some(why)
         } else if failed_edit(t) {
             Some(format!("did not apply \u{b7} {}", reason(t)))
+        } else if t.kind == ToolKind::Command
+            && let Some(counts) = test_counts(n.id, index, t)
+        {
+            // UX page: "12 passed · 3.2s".
+            Some(match time {
+                Some(_) => format!("{counts} \u{b7}"),
+                None => counts.to_string(),
+            })
         } else if t.kind == ToolKind::Command && t.is_error {
             let r = reason(t);
             (!r.is_empty()).then_some(r)
         } else {
             stat(&[t])
         },
-        time: if t.result.is_none() && n.status != NodeStatus::Streaming {
-            Some("not run".into())
-        } else if waits && t.result.is_none() {
-            Some("waiting".into())
-        } else if rejected(t) {
-            None
-        } else {
-            tool_time(t, running, now_ms)
-        },
+        time,
         state: match (&t.result, t.is_error) {
             (_, true) => ToolState::Failed,
             (Some(_), _) => ToolState::Done,
@@ -328,6 +337,34 @@ mod tests {
         let row = tool_row(&n, 0, &t, &[], 500);
         assert_eq!(row.state, ToolState::Stopped);
         assert_eq!(row.time.as_deref(), Some("not run"));
+    }
+
+    /// UX page: "12 passed · 3.2s". Not while it runs; a failed one says it in place of "Exit code".
+    #[test]
+    fn a_finished_test_command_says_how_the_tests_went() {
+        let n = reply(NodeStatus::Streaming, EndReason::Completed);
+        let row = |result: Option<&str>, is_error| {
+            let t = ToolCall {
+                kind: ToolKind::Command,
+                input: serde_json::json!({"command": "cargo test"}),
+                result: result.map(Into::into),
+                is_error,
+                started_at: Some(0),
+                finished_at: result.map(|r| 3200 + r.len() as i64 / 1000),
+                ..Default::default()
+            };
+            let row = tool_row(&n, 0, &t, &[], 2000);
+            (row.stat, row.time.unwrap())
+        };
+        let said = |stat: &str, time: &str| (Some(stat.to_string()), time.to_string());
+        assert_eq!(row(None, false), (None, "running 2s".into()));
+        let ok = "test result: ok. 12 passed; 0 failed; 0 ignored";
+        assert_eq!(row(Some(ok), false), said("12 passed \u{b7}", "3.2s"));
+        let bad = "Exit code 101\ntest result: FAILED. 10 passed; 2 failed; 0 ignored";
+        let counts = "2 failed, 10 passed \u{b7}";
+        assert_eq!(row(Some(bad), true), said(counts, "3.2s"));
+        let broken = "Exit code 101\nerror: could not compile";
+        assert_eq!(row(Some(broken), true), said("Exit code 101", "3.2s"));
     }
 
     /// An edit is read by its kind and its files, whatever the CLI calls the tool: one patch of

@@ -641,8 +641,9 @@ pub(super) fn tool_spinner(k: f32) -> Div {
         )
 }
 
-/// The longest note of a tool line that keeps its room, in characters: "exit 101  12.3s".
-const SHORT_NOTE: usize = 16;
+/// The longest note of a tool line that keeps its room, in characters:
+/// "12 failed, 1234 passed ·  123.4s".
+const SHORT_NOTE: usize = 32;
 
 /// One tool line of a thread (owner's preview): wrench, a bright `text[0]` ("Read 3 files", "$",
 /// "Edit"), the quieter `text[1]` (command, path; cut with an ellipsis), then `text[2]` ("+22 −4",
