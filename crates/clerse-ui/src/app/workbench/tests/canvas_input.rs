@@ -155,8 +155,9 @@ fn a_file_view_wider_than_its_card_scrolls_sideways(cx: &mut TestAppContext) {
         .unwrap();
     let id = file.id;
     if let Body::Code { lines, .. } = &mut file.body {
-        lines.push(format!("// {}", "a very long line of prose ".repeat(30)));
-        lines.extend((0..60).map(|i| format!("// filler {i}")));
+        let long = format!("// {}", "a very long line of prose ".repeat(30));
+        let more = (0..60).map(|i| format!("// filler {i}"));
+        *lines = (lines.iter().cloned().chain([long]).chain(more)).collect();
     }
     let (wb, cx) = open(scene, cx);
     let at = wb.read_with(cx, |t, cx| t.windows[&id].read(cx).scroll.bounds().center());
@@ -191,6 +192,23 @@ fn a_file_view_wider_than_its_card_scrolls_sideways(cx: &mut TestAppContext) {
         "a plain wheel leaves the sideways place"
     );
     assert!(offset(cx).y < px(0.), "it scrolls down");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert_eq!(offset(cx).y, px(-30.), "and stays there in the next frame");
+}
+
+/// The head of a diff is as wide as its card, however long the change under it is.
+#[gpui::test]
+fn the_head_of_a_diff_is_as_wide_as_its_card(cx: &mut TestAppContext) {
+    let scene = fixtures::load("canvas-diff").unwrap();
+    let diff = |w: &&crate::canvas::scene::Win| matches!(w.body, Body::Unified { .. });
+    let id = scene.windows.iter().find(diff).unwrap().id;
+    let (wb, cx) = open(scene, cx);
+    let width = wb.read_with(cx, |t, cx| {
+        t.windows[&id].read(cx).scroll.bounds().size.width
+    });
+    let head = cx.debug_bounds("diff-head").expect("the head").size.width;
+    assert_eq!(head, width);
 }
 
 #[gpui::test]

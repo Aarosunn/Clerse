@@ -2,8 +2,8 @@
 
 use super::*;
 use gpui::{
-    AnyElement, App, Div, ExternalPaths, FontStyle, FontWeight, HighlightStyle, MouseButton,
-    ParentElement, SharedString, Styled, StyledText, Window, div, prelude::*,
+    AnyElement, App, Div, ElementId, ExternalPaths, FontStyle, FontWeight, HighlightStyle,
+    MouseButton, ParentElement, SharedString, Styled, StyledText, Window, div, prelude::*,
 };
 use std::rc::Rc;
 
@@ -47,6 +47,75 @@ pub fn code_text(runs: &[CodeRun], fade: f32) -> StyledText {
         ));
     }
     StyledText::new(line).with_highlights(marks)
+}
+
+/// The lines of a text, coloured one at a time when they are drawn ([`LongRows`]).
+pub trait Lines: 'static {
+    fn count(&self) -> usize;
+    fn text(&self, i: usize) -> &str;
+    /// The text cut into coloured runs; empty draws it plain.
+    fn runs(&self, i: usize) -> Vec<CodeRun>;
+    /// Whether these are the lines of `was`, in the same colours. Asked in every frame.
+    fn same(&self, was: &Self) -> bool;
+}
+
+/// The lines of a file card under their numbers ([`code_row`]), the first of which is `first`.
+pub fn code_rows<L: Lines>(
+    id: impl Into<ElementId>,
+    first: u32,
+    lines: L,
+) -> LongRows<CodeRows<L>> {
+    long_rows(id, CodeRows { first, lines })
+}
+
+/// See [`code_rows`].
+pub struct CodeRows<L> {
+    first: u32,
+    lines: L,
+}
+
+impl<L: Lines> RowSource for CodeRows<L> {
+    fn count(&self) -> usize {
+        self.lines.count()
+    }
+    fn same(&self, was: &Self) -> bool {
+        self.first == was.first && self.lines.same(&was.lines)
+    }
+    fn height(&self, _: usize, _: f32, text: &mut RowText) -> f32 {
+        text.u(CODE_SIZE) * CODE_LINE
+    }
+    fn width(&self, text: &mut RowText) -> f32 {
+        let widest = (0..self.count()).map(|i| text.width(self.lines.text(i), CODE_SIZE));
+        let widest = widest.fold(0., f32::max);
+        text.u(2. * CODE_PAD_X + CODE_NUM_W + CODE_GAP) + widest
+    }
+    fn row(&self, i: usize) -> AnyElement {
+        code_row(self.first + i as u32, &self.lines.runs(i)).into_any_element()
+    }
+}
+
+/// The lines of an output card ([`output_row`]).
+pub fn output_rows<L: Lines>(id: impl Into<ElementId>, lines: L) -> LongRows<OutputRows<L>> {
+    long_rows(id, OutputRows(lines))
+}
+
+/// See [`output_rows`].
+pub struct OutputRows<L>(L);
+
+impl<L: Lines> RowSource for OutputRows<L> {
+    fn count(&self) -> usize {
+        self.0.count()
+    }
+    fn same(&self, was: &Self) -> bool {
+        self.0.same(&was.0)
+    }
+    fn height(&self, i: usize, width: f32, text: &mut RowText) -> f32 {
+        let lines = text.lines(self.0.text(i), CODE_SIZE, width);
+        lines as f32 * text.u(CODE_SIZE) * CODE_LINE
+    }
+    fn row(&self, i: usize) -> AnyElement {
+        output_row(&self.0.runs(i)).into_any_element()
+    }
 }
 
 /// One numbered line of a file card (`.tp-body div`): the number right-aligned in a 26 px gutter,

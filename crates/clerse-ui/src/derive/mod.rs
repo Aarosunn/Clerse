@@ -904,7 +904,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             pane: None,
             rect: *rect,
             body: Body::Terminal {
-                lines: f.lines.clone(),
+                lines: f.lines.clone().into(),
                 footer: Some(f.path.clone()),
             },
         });

@@ -1005,17 +1005,9 @@ fn prose(size: f32, spans: &[Span], streaming: bool) -> ui::Prose {
 
 fn diff_lines(v: &[crate::canvas::scene::DiffLine]) -> Vec<ui::DiffLine> {
     v.iter()
-        .map(|l| {
-            let k = match l.kind {
-                DiffKind::Added => ui::DiffKind::Added,
-                DiffKind::Removed => ui::DiffKind::Removed,
-                DiffKind::Context => ui::DiffKind::Context,
-                DiffKind::Gap => ui::DiffKind::Gap,
-            };
-            ui::DiffLine {
-                new_n: l.new_number,
-                ..ui::diff_line(l.number, l.text.clone(), k)
-            }
+        .map(|l| ui::DiffLine {
+            new_n: l.new_number,
+            ..ui::diff_line(l.number, l.text.clone(), l.kind.into())
         })
         .collect()
 }

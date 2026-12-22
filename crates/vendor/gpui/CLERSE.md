@@ -48,6 +48,7 @@ by `dev/scripts/tools/perf-gate.sh`):
   last render (`LineLayouts`), so other frames need not carry them along.
 - `src/text_system/line_layout.rs` (`breaks_before`): a line breaks where a browser breaks it: after
   its indent too, not before each ASCII sign (`Context<Self>` | `) {`), and one space hangs over.
+  Public: the theme's `long_rows` counts by it the lines a text wraps to, without laying it out.
 - `src/text_system/line_layout.rs`, `src/platform.rs` (`scales_with_font_size`): a line that is
   missing only at this font size is the last frame's line, scaled. A zoom changes the size of all
   text each frame, and shaping it again was most of such a frame.
@@ -82,6 +83,9 @@ by `dev/scripts/tools/perf-gate.sh`):
   the canvas's grid is one quad (macOS and Windows not compiled here).
 - `src/scene.rs`, `Path::moved`: a path cut into triangles once is painted at another place without lyon
   (the theme's `shapes::kept`).
+- `src/taffy.rs`, `src/window.rs`: `Window::layout_fraction`, how far an element stands between two device pixels.
+  `long_rows` lays out only the rows that show, in a tree of their own, and needs it to round them as the whole
+  column would be.
 - `src/draw_counters.rs` (new), `Window::draw_counters`: how many views were rendered or reused,
   elements laid out, lines shaped and primitives painted since the window opened.
 - `src/app/test_context.rs`: `VisualTestContext::scene` (the painted primitives as text) and
