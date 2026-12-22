@@ -82,6 +82,7 @@ impl Daemon {
             .env("CLERSE_DATA_DIR", d.join("data"))
             .env("CLERSE_CLAUDE_BIN", d.join("claude.sh"))
             .env("CLERSE_CODEX_BIN", "none")
+            .env("CLERSE_AGY_BIN", "none")
             .env("CLERSE_TRANSCRIPTS_DIR", d.join("transcripts"))
             .env("CLERSE_TASKS_DIR", d.join("tasks"))
             .stdin(Stdio::null())

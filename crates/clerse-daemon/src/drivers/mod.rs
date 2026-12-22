@@ -48,7 +48,7 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 
 #[allow(dead_code)] // Row D3 connects it to the turns.
-mod acp;
+pub(crate) mod acp;
 pub mod claude;
 pub mod codex;
 pub(crate) mod event;

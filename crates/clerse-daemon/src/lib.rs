@@ -56,6 +56,11 @@ pub use communication::agent_socket::{RELAY_ARG, relay as relay_agent_tools};
 pub fn find_codex() -> Option<PathBuf> {
     drivers::codex::command::found()
 }
+
+/// The `agy` on this computer, for [`Config::agy_bin`]. Only looked for, never started.
+pub fn find_agy() -> Option<PathBuf> {
+    drivers::acp::command::found()
+}
 pub use features::clear::{TRANSCRIPTS_DIR_ENV, transcripts_dir};
 
 pub struct Config {
@@ -66,6 +71,9 @@ pub struct Config {
     /// The `codex` of accounts that name none. If there is one and no account is Codex's, one is
     /// added. `None`: none was found; it is looked for again when an account needs it.
     pub codex_bin: Option<PathBuf>,
+    /// The `agy` (Antigravity) of accounts that name none. If there is one and no account is
+    /// Antigravity's, one is added. `None`: there is none, and it is not looked for again.
+    pub agy_bin: Option<PathBuf>,
     /// Root directory of Claude Code CLI session transcripts (`$CLERSE_TRANSCRIPTS_DIR`, else
     /// `<home>/.claude/projects`). Used by the 7-day `/clear` retention sweep (ADR 0015).
     pub transcripts_dir: PathBuf,

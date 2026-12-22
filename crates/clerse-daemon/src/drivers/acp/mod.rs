@@ -43,7 +43,7 @@
 //!   it sends, so for a part they are too low;
 //! - whether both replies of a steered turn count the same tokens (we take the larger count).
 
-mod command;
+pub(crate) mod command;
 mod connection;
 mod diff;
 #[cfg(test)]

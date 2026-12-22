@@ -1,5 +1,6 @@
 //! Building the `agy acp` process, and which versions we have tested.
 
+use crate::drivers::claude;
 use crate::drivers::rpc::command::{EnvRules, Tested, agent, serve, version_in};
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -15,6 +16,42 @@ const ENV: EnvRules = EnvRules {
         "AGY_CLI_AUTO_COMPACT_OVERRIDE",
     ],
 };
+
+/// Names the agy of accounts that name none; a path without a file means none.
+const BIN_ENV: &str = "CLERSE_AGY_BIN";
+
+/// The agy on this computer, if there is one. It is not started for that.
+///
+/// A debug daemon with a socket or a data folder of its own is one of a test or a script: it has to
+/// name its agy, or a script that forgot to would spend the user's quota.
+pub(crate) fn found() -> Option<PathBuf> {
+    let set = |name| std::env::var_os(name).filter(|v| !v.is_empty());
+    let apart = set("CLERSE_SOCKET").is_some() || set("CLERSE_DATA_DIR").is_some();
+    let bin = match place(set(BIN_ENV), cfg!(debug_assertions) && apart) {
+        Place::Named(bin) => bin,
+        Place::Installed => claude::installed("agy", &[]),
+        Place::NotLookedFor => {
+            eprintln!("clerse-daemon: agy is not looked for: {BIN_ENV} is not set");
+            return None;
+        }
+    };
+    Some(bin).filter(|bin| bin.is_file())
+}
+
+#[derive(Debug, PartialEq)]
+enum Place {
+    Named(PathBuf),
+    Installed,
+    NotLookedFor,
+}
+
+fn place(named: Option<OsString>, of_a_test: bool) -> Place {
+    match named {
+        Some(bin) => Place::Named(bin.into()),
+        None if of_a_test => Place::NotLookedFor,
+        None => Place::Installed,
+    }
+}
 
 /// How to start the agy of one account.
 #[derive(Debug, Clone)]
@@ -59,6 +96,16 @@ pub fn tested(version: &str) -> Option<Tested> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_test_that_names_no_agy_gets_none() {
+        assert_eq!(place(None, true), Place::NotLookedFor);
+        assert_eq!(place(None, false), Place::Installed);
+        for of_a_test in [true, false] {
+            let none = place(Some("none".into()), of_a_test);
+            assert_eq!(none, Place::Named("none".into()));
+        }
+    }
 
     #[test]
     fn keys_are_scrubbed() {
