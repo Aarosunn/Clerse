@@ -45,7 +45,7 @@ pub(super) fn tool_row(
             let r = reason(t);
             (!r.is_empty()).then_some(r)
         } else {
-            stat(t)
+            stat(&[t])
         },
         time: if t.result.is_none() && n.status != NodeStatus::Streaming {
             Some("not run".into())
@@ -133,10 +133,14 @@ pub(super) fn tool_group(rows: Vec<ToolRow>, tools: &[&ToolCall]) -> ToolGroup {
     let (lead, rest, stat) = if editing {
         // Repeat edits of one file are one file.
         let files: BTreeSet<&str> = rows.iter().map(|r| r.target.as_str()).collect();
-        let (add, del) = tools.iter().fold((0, 0), |(a, d), t| {
-            let (x, y) = line_counts(t);
-            (a + x, d + y)
-        });
+        // Of what changed the files, or still may.
+        let changed: Vec<&ToolCall> = (rows.iter().zip(tools))
+            .filter(|(r, t)| {
+                !matches!(r.state, ToolState::Failed | ToolState::Stopped) && !rejected(t)
+            })
+            .map(|(_, t)| *t)
+            .collect();
+        let (add, del) = counts_of(&changed);
         let stat = Some(format!("+{add} \u{2212}{del}"));
         match running {
             Some(r) => ("Editing".to_string(), file_name(&r.target), stat),
@@ -200,23 +204,33 @@ pub(crate) fn target(input: &Value) -> String {
     .unwrap_or_default()
 }
 
-/// Lines an edit adds and removes.
-pub(crate) fn line_counts(t: &ToolCall) -> (usize, usize) {
-    let (old, new) = edit_strings(t);
-    if old.is_empty() && new.is_empty() {
-        let lines = || (t.files.iter()).flat_map(|f| f.hunks.iter().flat_map(|h| &h.lines));
-        let of = |sign: char| lines().filter(|l| l.starts_with(sign)).count();
-        return (of('+'), of('-'));
+/// Lines an edit adds and removes: what its diff shows (`diff_body`).
+fn line_counts(t: &ToolCall) -> (usize, usize) {
+    if patched(t) == 0 {
+        let (old, new) = edit_strings(t);
+        return (new.lines().count(), old.lines().count());
     }
-    (new.lines().count(), old.lines().count())
+    let with = |mark: char| {
+        let lines = t
+            .files
+            .iter()
+            .flat_map(|f| f.hunks.iter().flat_map(|h| &h.lines));
+        lines.filter(|l| l.starts_with(mark)).count()
+    };
+    (with('+'), with('-'))
 }
 
-/// "+3 \u{2212}2" for an edit tool. Failure is the row's state, not a stat.
-pub(super) fn stat(t: &ToolCall) -> Option<String> {
-    if t.kind != ToolKind::Edit {
+/// Lines `edits` add and remove in all.
+pub(crate) fn counts_of(edits: &[&ToolCall]) -> (usize, usize) {
+    (edits.iter().map(|t| line_counts(t))).fold((0, 0), |(a, d), (x, y)| (a + x, d + y))
+}
+
+/// "+3 \u{2212}2" for edits of one file (never none). Failure is the row's state, not a stat.
+pub(super) fn stat(uses: &[&ToolCall]) -> Option<String> {
+    if uses[0].kind != ToolKind::Edit {
         return None;
     }
-    let (a, r) = line_counts(t);
+    let (a, r) = counts_of(uses);
     Some(if r == 0 {
         format!("+{a}")
     } else {
@@ -344,7 +358,7 @@ mod tests {
             w: 0.,
             h: 0.,
         };
-        let w = attachment_window(1, &t, at);
+        let w = attachment_window(1, &[&t], at);
         assert!(w.title.contains("a.rs +1"), "{}", w.title);
         let Body::Unified { rows, new_file, .. } = &w.body else {
             panic!("not a diff");

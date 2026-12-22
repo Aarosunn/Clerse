@@ -371,7 +371,14 @@ impl Model {
             "]" => self.cycle_chat(1),
             "ctrl-c" => return self.stop_turn(),
             "?" => self.help = true,
-            _ => {}
+            // The selected reply left a question: the number of an answer.
+            _ => {
+                if let Some(node) = self.selected
+                    && let Ok(n @ 1..=9) = key.parse::<usize>()
+                {
+                    return self.answer_question(node, n - 1);
+                }
+            }
         }
         vec![]
     }
@@ -561,7 +568,7 @@ impl Model {
         }]
     }
 
-    /// Deny a permission request with a written message to Claude (M36, P18).
+    /// Deny a permission request with a written message to the agent (M36, P18).
     pub fn deny_with_reply(&mut self, request_id: &str, text: &str) -> Vec<Call> {
         let trimmed = text.trim();
         if trimmed.is_empty() {

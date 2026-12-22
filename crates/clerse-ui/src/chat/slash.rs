@@ -6,7 +6,7 @@
 //!
 //! Owner's order (2026-12-05): `/clear`, `/compact`, the chat's skills and custom commands, the
 //! Clerse shortcuts (`/model`, `/effort`, `/plan`, `/context`, `/usage`), then terminal-only
-//! commands last, dimmed. Unknown `/...` text is sent to Claude as typed; `/cost` is never listed
+//! commands last, dimmed (Claude's; another CLI has none). Unknown `/...` text is sent as typed; `/cost` is never listed
 //! (it is sent as typed too).
 
 use std::collections::HashMap;
@@ -14,7 +14,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use super::mention;
-use clerse_protocol::SlashCommand;
+use clerse_protocol::{Driver, SlashCommand};
 use clerse_theme::components::{SuggestRow, suggest_geom, suggest_scroll};
 use clerse_theme::tokens::{SUGGEST_MAX_ROWS, SUGGEST_ROW_H};
 use gpui::{Bounds, SharedString};
@@ -43,8 +43,6 @@ pub const TERMINAL_ONLY: [&str; 14] = [
 const UNLISTED: &str = "cost";
 /// Listed right after `/clear` whether or not the chat has reported its commands yet.
 const COMPACT: &str = "compact";
-/// The note of a pass-through command the CLI gave no description for.
-const SENT: &str = "sent to Claude";
 /// The note of a terminal-only row.
 const NOT_HERE: &str = "not supported in Clerse";
 
@@ -119,8 +117,9 @@ pub struct Row {
 }
 
 /// The `/` list for a chat whose CLI reported `commands` (empty before any process ran), in the
-/// owner's order; each name once.
-pub fn slash_rows(commands: &[SlashCommand]) -> Vec<Row> {
+/// owner's order; each name once. `who` is what the user calls the agent the chat runs on, by
+/// `driver`.
+pub fn slash_rows(commands: &[SlashCommand], driver: Driver, who: &str) -> Vec<Row> {
     let terminal = |c: &SlashCommand| c.terminal_only || TERMINAL_ONLY.contains(&c.name.as_str());
     let native = |n: Native| Row {
         name: n.name().into(),
@@ -129,7 +128,7 @@ pub fn slash_rows(commands: &[SlashCommand]) -> Vec<Row> {
     };
     let pass = |name: &str, description: Option<&String>| Row {
         name: name.into(),
-        note: description.cloned().unwrap_or_else(|| SENT.into()),
+        note: (description.cloned()).unwrap_or_else(|| format!("sent to {who}")),
         kind: RowKind::Pass,
     };
     let compact = commands.iter().find(|c| c.name == COMPACT);
@@ -149,7 +148,11 @@ pub fn slash_rows(commands: &[SlashCommand]) -> Vec<Row> {
         .iter()
         .filter(|c| c.terminal_only && Native::from_name(&c.name).is_none())
         .map(|c| c.name.as_str());
-    for name in reported.chain(TERMINAL_ONLY) {
+    let known = match driver {
+        Driver::Claude => &TERMINAL_ONLY[..],
+        Driver::Codex | Driver::Unknown => &[],
+    };
+    for name in reported.chain(known.iter().copied()) {
         if name != UNLISTED && !rows.iter().any(|r| r.name == name) {
             rows.push(Row {
                 name: name.into(),
@@ -716,6 +719,10 @@ fn suggest_row(s: &Shown) -> SuggestRow {
 mod tests {
     use super::*;
 
+    fn slash_rows(commands: &[SlashCommand]) -> Vec<Row> {
+        super::slash_rows(commands, Driver::Claude, "Claude")
+    }
+
     fn cmd(name: &str) -> SlashCommand {
         SlashCommand {
             name: name.into(),
@@ -732,6 +739,16 @@ mod tests {
 
     fn shown_names(m: &SlashMenu) -> Vec<&str> {
         m.shown.iter().map(|s| s.row.name.as_str()).collect()
+    }
+
+    /// Claude's terminal commands mean nothing to another CLI, and what is sent is not sent to it.
+    #[test]
+    fn a_codex_chat_lists_compact_and_clerses_own() {
+        let rows = super::slash_rows(&[], Driver::Codex, "Codex");
+        let mut want = vec!["clear", "compact"];
+        want.extend(NATIVES);
+        assert_eq!(names(&rows), want);
+        assert_eq!(rows[1].note, "sent to Codex");
     }
 
     const NATIVES: [&str; 4] = ["model", "effort", "context", "usage"];

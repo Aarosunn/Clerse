@@ -805,9 +805,22 @@ impl VisualTestContext {
         self.simulate_window_resize(self.window, size)
     }
 
+    /// What the platform does once per screen refresh: runs what waits for the next frame, and
+    /// draws if that changed something.
+    pub fn next_frame(&mut self) {
+        self.update(|window, cx| window.run_next_frame_callbacks(cx));
+        self.background_executor.run_until_parked();
+    }
+
     /// debug_bounds returns the bounds of the element with the given selector.
     pub fn debug_bounds(&mut self, selector: &'static str) -> Option<Bounds<Pixels>> {
-        self.update(|window, _| window.rendered_frame.debug_bounds.get(selector).copied())
+        self.update(|window, _| window.rendered_frame.debug_bounds(selector))
+    }
+
+    /// Every primitive on screen in drawing order, one per line. Two windows that look the same
+    /// give the same list.
+    pub fn scene(&mut self) -> Vec<String> {
+        self.update(|window, _| window.rendered_frame.scene.describe())
     }
 
     /// Draw an element to the window. Useful for simulating events or actions

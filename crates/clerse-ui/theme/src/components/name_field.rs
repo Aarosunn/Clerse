@@ -88,16 +88,7 @@ impl NameField {
 
 impl RenderOnce for NameField {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
-        // A border outside the box: gpui draws nothing for a shadow without blur.
-        let ring = div()
-            .absolute()
-            .top(u(-RING))
-            .right(u(-RING))
-            .bottom(u(-RING))
-            .left(u(-RING))
-            .rounded(u(RADIUS + RING))
-            .border(u(RING))
-            .border_color(color(NAME_FIELD_RING));
+        let ring = ring(0., RING, RADIUS).border_color(color(NAME_FIELD_RING));
         text_w(self.size, TEXT, self.weight)
             .id("name-field")
             .w(u(self.width(window)))

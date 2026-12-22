@@ -1,0 +1,210 @@
+//! The five scenarios of `dev/scripts/tools/perf.sh` for a fixed number of frames, counted instead
+//! of timed: no GPU, no fonts, no daemon, and (run by `dev/scripts/tools/perf-gate.sh`, which
+//! compares the counts with a tracked baseline) no motion, whose frames depend on the clock. The
+//! numbers are the same on every machine and under any load. `working` is the one with motion: the
+//! working mark of a chat turns by itself, and nothing else may be drawn for it.
+//!
+//! Each checks that what it counts really happened: work that is not done is no work saved.
+//! Ignored in a normal run, which has no baseline to compare with.
+use super::*;
+use crate::app::stats::Counts;
+use serde_json::{Map, Value};
+
+/// Frames per scenario.
+const FRAMES: usize = 120;
+
+fn sized(cx: &mut VisualTestContext) {
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+}
+
+/// Runs `frame` [`FRAMES`] times, each followed by what the frame before asked to draw, and writes
+/// what they cost to `$CLERSE_WORK_COUNTS/<scenario>.json`. With motion on, what the marks paint
+/// depends on the clock: those counts are left out.
+fn count(
+    scenario: &str,
+    cx: &mut VisualTestContext,
+    mut frame: impl FnMut(usize, &mut VisualTestContext),
+) {
+    let before = cx.update(|w, _| Counts::read(w));
+    for i in 0..FRAMES {
+        frame(i, cx);
+        cx.next_frame();
+    }
+    let after = cx.update(|w, _| Counts::read(w));
+    let by_the_clock =
+        |name: &str| !clerse_theme::motion::disabled() && ["primitives", "allocs"].contains(&name);
+    let counts: Map<String, Value> = (before.named().iter().zip(after.named()))
+        .filter(|((name, _), _)| !by_the_clock(name))
+        .map(|((name, before), (_, after))| (name.to_string(), json!(after - before)))
+        .collect();
+    let counts = Value::Object(counts).to_string();
+    println!("{scenario} {counts}");
+    if let Some(dir) = std::env::var_os("CLERSE_WORK_COUNTS") {
+        let file = std::path::Path::new(&dir).join(format!("{scenario}.json"));
+        std::fs::write(file, counts).unwrap();
+    }
+}
+
+/// Nothing happens in a small open chat.
+#[gpui::test]
+#[ignore = "counted by perf-gate.sh"]
+fn idle(cx: &mut TestAppContext) {
+    let (_wb, cx) = open_live(cx);
+    sized(cx);
+    count("idle", cx, |_, _| {});
+}
+
+/// The selection walks up a chat of 400 messages, then down again.
+#[gpui::test]
+#[ignore = "counted by perf-gate.sh"]
+fn long_chat(cx: &mut TestAppContext) {
+    let (wb, cx) = open(fixtures::load("perf-long-chat").unwrap(), cx);
+    sized(cx);
+    let mut cursors = Vec::with_capacity(FRAMES);
+    count("long-chat", cx, |i, cx| {
+        cx.simulate_keystrokes(if i < FRAMES / 2 { "k" } else { "j" });
+        cursors.push(wb.read_with(cx, |t, _| t.cursor));
+    });
+    cursors.dedup();
+    assert_eq!(cursors.len(), FRAMES, "every key moved the cursor");
+}
+
+/// `at` moved along three sides of a square, 40 steps a side: right, up, left.
+fn along_a_square(at: Point<Pixels>, i: usize) -> Point<Pixels> {
+    let side = |from: usize| i.saturating_sub(from).min(40) as f32 * 9.;
+    at + point(px(side(0) - side(80)), px(-side(40)))
+}
+
+/// Presses `button` at `at` and moves it along the square, one step a frame.
+fn count_moving(
+    scenario: &str,
+    cx: &mut VisualTestContext,
+    at: Point<Pixels>,
+    button: MouseButton,
+    mut moved: impl FnMut(&mut VisualTestContext),
+) {
+    let none = Modifiers::default();
+    cx.simulate_mouse_move(at, None, none);
+    cx.simulate_mouse_down(at, button, none);
+    count(scenario, cx, |i, cx| {
+        cx.simulate_mouse_move(along_a_square(at, i + 1), button, none);
+        moved(cx);
+    });
+}
+
+/// 20 chats and 10 Views under a middle-button pan.
+#[gpui::test]
+#[ignore = "counted by perf-gate.sh"]
+fn tiles_20(cx: &mut TestAppContext) {
+    let (wb, cx) = open(fixtures::load("perf-tiles-20").unwrap(), cx);
+    sized(cx);
+    let mut pans = Vec::with_capacity(FRAMES);
+    count_moving(
+        "tiles-20",
+        cx,
+        point(px(800.), px(500.)),
+        MouseButton::Middle,
+        |cx| pans.push(wb.read_with(cx, |t, _| t.camera.pan)),
+    );
+    pans.dedup();
+    assert_eq!(pans.len(), FRAMES, "every step moved the camera");
+}
+
+/// The lowest of three chats dragged by its section's tab.
+#[gpui::test]
+#[ignore = "counted by perf-gate.sh"]
+fn drag(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    sized(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        for id in [3, 5] {
+            l.model.nodes.push(node(id, None, Role::User));
+            l.model.nodes.push(node(id + 1, Some(id), Role::Assistant));
+        }
+        for n in &mut l.model.nodes {
+            if n.role == Role::Assistant {
+                n.content.text = PIECES.concat().repeat(10);
+            }
+        }
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera_auto = false;
+        t.camera.zoom = 0.35;
+        t.camera.pan = point(0., 0.);
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let tab = cx
+        .debug_bounds("section-title")
+        .expect("a chat's tab")
+        .center();
+    let places = |cx: &mut VisualTestContext| [1, 3, 5].map(|id| rect_of(&wb, cx, id));
+    let before = places(cx);
+    count_moving("drag", cx, tab, MouseButton::Left, |_| {});
+    assert_ne!(places(cx), before, "a chat moved");
+}
+
+const PIECES: [&str; 8] = [
+    "\n## The canvas pipeline\n\n",
+    "The layout pass resolves each section frame before painting child tiles. ",
+    "Every frame reuses cached glyph runs when the zoom level is unchanged.\n",
+    "- Keep allocations out of the steady-state render path.\n",
+    "- Derive scene diffs at most once per animation frame.\n\n",
+    "```rust\npub fn frame_step(dt_ms: f64) -> f64 {\n",
+    "    (16.667 - dt_ms * 0.25).max(0.0)\n",
+    "}\n```\n\n",
+];
+
+/// A reply streams in, a piece a frame.
+#[gpui::test]
+#[ignore = "counted by perf-gate.sh"]
+fn stream(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    sized(cx);
+    super::stream::start_turn(&wb, cx);
+    // The length of the reply, and how much of the chat is out of sight.
+    let grown = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, cx| {
+            let nodes = &t.live_ref().unwrap().model.nodes;
+            let reply = nodes.iter().find(|n| n.id == 4).unwrap();
+            let over = t.windows[&1].read(cx).scroll.max_offset().height;
+            (reply.content.text.len(), over)
+        })
+    };
+    let before = grown(cx);
+    count("stream", cx, |i, cx| {
+        let delta = Event::AssistantDelta {
+            node_id: 4,
+            text: PIECES[i % PIECES.len()].into(),
+        };
+        incoming(&wb, cx, Incoming::msg(ServerMsg::event(delta)));
+    });
+    let (text, over) = grown(cx);
+    let sent = PIECES.concat().len() * FRAMES / PIECES.len();
+    assert_eq!(text, before.0 + sent, "the reply has it all");
+    assert!(over > before.1 + px(1000.), "and shows it: {over:?}");
+}
+
+/// A turn runs and says nothing yet: the working mark turns, with motion on.
+#[gpui::test]
+#[ignore = "counted by perf-gate.sh"]
+fn working(cx: &mut TestAppContext) {
+    let motion = !clerse_theme::motion::disabled();
+    assert!(motion, "run it without CLERSE_NO_MOTION");
+    let (wb, cx) = open_live(cx);
+    sized(cx);
+    super::stream::start_turn(&wb, cx);
+    // What came with the turn fades in first, on the clock.
+    std::thread::sleep(clerse_theme::motion::dur(1000));
+    cx.next_frame();
+    cx.next_frame();
+    let scene = cx.scene();
+    count("working", cx, |_, _| {});
+    assert_ne!(cx.scene(), scene, "the mark turned");
+}

@@ -429,6 +429,8 @@ pub struct World<'a> {
     pub hand: Option<crate::canvas::carrying::InHand>,
     /// The box where it would land, and how strongly it shows.
     pub mark: Option<(Rect, f32)>,
+    /// Drawn off screen too: the window, or the section of the chat, with the open name field.
+    pub renamed_in: Option<WinId>,
 }
 
 /// What a press on a chat section's title, edge or gutter does (`ui::SectionHit`).
@@ -437,8 +439,6 @@ pub type SectionPress =
 
 /// Height of a section head above its fill: 17 px label row + 9 px gap.
 const SECTION_HEAD: f32 = 26.;
-/// Height above a window body that may hold its tab (the selected tab is the tallest).
-const TAB_BAND: f32 = clerse_theme::tokens::TAB_SELECTED + 2.;
 /// Dot grid phase: the page's dots sit 12 px in from the canvas corner (`applyCam`:
 /// `12 * zoom + pan`), and the canvas corner is at world (`RAIL_WIDTH`, `FRAME_TOP`).
 pub const GRID_PHASE: (f32, f32) = (
@@ -453,7 +453,7 @@ fn paint_stream(window: &mut Window, origin: Point<Pixels>, zoom: f32, lit: &[Li
     if step <= 0. || !step.is_finite() {
         return;
     }
-    // Zoomed far out the grid thins (`shapes::paint_dot_grid_around` doubles its spacing below
+    // Zoomed far out the grid thins (`shapes::paint_dot_grid` doubles its spacing below
     // 8 px): light only the dots it still draws.
     let mut thin = 1;
     while step * (thin as f32) < 8. {
@@ -494,17 +494,12 @@ fn at(r: Rect) -> gpui::Div {
         .h(u(r.h))
 }
 
-/// A window's view. `kept`: when nobody notified it and it stands at the same bounds, last
-/// frame's layout and paint are used again. That paint holds the opacity it was drawn at and
-/// gpui does not compare it, so a view that fades must not be kept.
-fn window_view<V: gpui::Render>(e: &Entity<V>, kept: bool) -> AnyElement {
-    if kept {
-        AnyView::from(e.clone())
-            .cached(StyleRefinement::default().size_full())
-            .into_any_element()
-    } else {
-        div().size_full().child(e.clone()).into_any_element()
-    }
+/// A window's view. While nobody notifies it and its size stays, what it painted is only placed
+/// again: at another spot, and faded by whatever is around it (gpui `layer.rs`).
+fn window_view<V: gpui::Render>(e: &Entity<V>) -> AnyElement {
+    AnyView::from(e.clone())
+        .cached(StyleRefinement::default().size_full())
+        .into_any_element()
 }
 
 /// A window's view at `r` (world px) drawn as `look` has it: faded, and cut off below `look.clip`
@@ -576,7 +571,7 @@ fn in_hand(
         };
         crate::views::window::element(&v, whole, true, views)
     });
-    let view = |e: &Entity<ThreadWindow>, r: Rect| at(sized(r)).child(window_view(e, h.steady));
+    let view = |e: &Entity<ThreadWindow>, r: Rect| at(sized(r)).child(window_view(e));
     let wins: Vec<_> = (h.windows.iter())
         .filter_map(|(id, r)| Some(view(windows.get(id)?, *r)))
         .chain(h.mini.iter().map(|e| view(e, whole)))
@@ -616,6 +611,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         mut views,
         hand,
         mark,
+        renamed_in,
     } = world;
     let visible = camera.visible(screen);
     let lifted = |id: WinId| (hand.iter()).any(|h| h.windows.iter().any(|(w, _)| *w == id));
@@ -632,7 +628,8 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
     let sections = (scene.sections.iter())
         .filter(|s| {
             let rect = frames.get(&s.id).copied().unwrap_or(s.rect);
-            intersects(section_reach(s, rect), visible)
+            let renamed = (s.tiled.as_ref()).is_some_and(|t| renamed_in == Some(t.chat as WinId));
+            renamed || intersects(section_reach(s, rect), visible)
         })
         .map(|s| match &s.tiled {
             // A chat's section: its outline and folder tab, its edges and gutters (canvas::drag).
@@ -722,14 +719,15 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         .collect();
     let wins = rects
         .iter()
-        .filter(|(id, r)| intersects(*r, visible) && !lifted(*id))
-        // Cached views: a window nobody notified, at the same bounds, reuses last frame's layout
-        // and paint (only the streaming window rebuilds per delta). Its probes do not run then;
-        // its lines use the offsets measured when it last rendered (`LastOffsets`).
+        .filter(|(id, r)| (renamed_in == Some(*id) || intersects(*r, visible)) && !lifted(*id))
+        // Cached views: a window nobody notified, of the same size, is not rendered again, only
+        // moved to its rect (gpui `layer.rs`): a pan or a drag costs none of them, and a streamed
+        // word only its own. Its probes do not run then; its lines use the offsets measured when
+        // it last rendered (`LastOffsets`).
         .filter_map(|(id, r)| {
             windows.get(id).map(|e| {
                 let look = look.get(id).copied().unwrap_or_default();
-                drawn_window(*r, look, window_view(e, look.opacity >= 1.))
+                drawn_window(*r, look, window_view(e))
             })
         });
 
@@ -802,57 +800,10 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
     .left_0()
     .size_full();
 
-    // The canvas's own dot grid follows pan and zoom (the workbench turns the Frame's fixed grid
-    // off with `own_grid`).
     let pan = camera.pan;
     let zoom = camera.zoom;
-    // Opaque window bodies hide the dots under them: skip those (not under dimmed windows, which
-    // are translucent, nor beside a tab). Inset so rounded corners keep their dots. Screen px
-    // relative to the grid's origin, like the world's own transform (pan + world * zoom).
-    let holes: Vec<Bounds<Pixels>> = rects
-        .iter()
-        .filter(|(id, _)| {
-            scene
-                .windows
-                .iter()
-                .any(|w| w.id == *id && !w.dimmed && !w.folded && !lifted(*id))
-        })
-        .map(|(_, r)| {
-            let (x, y) = (r.x + 8., r.y + TAB_BAND + 8.);
-            let (w, h) = ((r.w - 16.).max(0.), (r.h - TAB_BAND - 16.).max(0.));
-            Bounds::new(
-                point(px(pan.x + x * zoom), px(pan.y + y * zoom)),
-                gpui::size(px(w * zoom), px(h * zoom)),
-            )
-        })
-        .collect();
-    let grid = paint_canvas(
-        |_, _, _| {},
-        move |b, _, w, _| {
-            let r = Bounds::new(
-                point(px(screen.x), px(screen.y)),
-                gpui::size(px(screen.w), px(screen.h)),
-            );
-            w.paint_quad(gpui::fill(r, color(CANVAS)));
-            let origin = point(
-                px(pan.x + GRID_PHASE.0 * zoom),
-                px(pan.y + GRID_PHASE.1 * zoom),
-            );
-            let holes: Vec<_> = holes
-                .iter()
-                .map(|h| Bounds::new(h.origin + b.origin, h.size))
-                .collect();
-            shapes::paint_dot_grid_around(w, r, b.origin + origin, zoom, color(CANVAS_DOT), &holes);
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full();
     // The dot stream: its own layer over the grid and under the world, so windows cover it. No
     // element at all while nothing is lit.
-    // ponytail: lit dots under a window are painted and then covered; reuse `holes` if a profile
-    // ever shows them.
     let stream = (!stream.is_empty()).then(|| {
         div()
             .absolute()
@@ -900,7 +851,6 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         .top(px(-screen.y))
         .w(px(screen.x + screen.w))
         .h(px(screen.y + screen.h))
-        .child(grid)
         .children(stream)
         .child(ZoomScope {
             scale: camera.zoom,
@@ -1052,7 +1002,7 @@ mod tests {
     impl gpui::Render for Counted {
         fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
             self.0.set(self.0.get() + 1);
-            div().size_full()
+            div().size_full().bg(gpui::black())
         }
     }
     impl gpui::Render for Faded {
@@ -1061,30 +1011,37 @@ mod tests {
                 opacity: self.opacity,
                 ..Default::default()
             };
-            let view = window_view(&self.inner, look.opacity >= 1.);
-            drawn_window(rect(0., 0., 10., 10.), look, view)
+            drawn_window(rect(0., 0., 10., 10.), look, window_view(&self.inner))
         }
     }
 
-    /// A card fading in where it stands is painted anew each step and once more at full opacity
-    /// (it stayed nearly invisible); at rest it is not.
+    /// A card fading in where it stands shows at the opacity of each step, the full one too (it
+    /// stayed nearly invisible), and is not built again for that.
     #[gpui::test]
-    fn a_fading_window_is_not_replayed(cx: &mut gpui::TestAppContext) {
+    fn a_fading_window_shows_at_its_opacity_and_is_not_built_again(cx: &mut gpui::TestAppContext) {
         let built = std::rc::Rc::new(std::cell::Cell::new(0));
         let n = built.clone();
         let (view, cx) = cx.add_window_view(|_, cx| Faded {
             inner: cx.new(|_| Counted(n)),
             opacity: 0.1,
         });
-        let mut step = |opacity: f32| {
-            let before = built.get();
+        let before = built.get();
+        for opacity in [0.5, 1., 1., 0.25] {
             view.update(cx, |v, cx| {
                 v.opacity = opacity;
                 cx.notify();
             });
             cx.run_until_parked();
-            built.get() - before
-        };
-        assert_eq!([step(0.5), step(1.), step(1.)], [1, 1, 0]);
+            let faded = format!(
+                "{:?}",
+                gpui::Background::from(gpui::black().opacity(opacity))
+            );
+            let scene = cx.scene();
+            assert!(
+                scene.len() == 1 && scene[0].contains(&faded),
+                "{faded}: {scene:?}"
+            );
+        }
+        assert_eq!(built.get(), before);
     }
 }

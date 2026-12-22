@@ -81,7 +81,7 @@ pub(crate) fn ask_files(files: &[FilePatch]) -> Vec<AskFile> {
                 let lines = f.hunks.iter().flat_map(|h| &h.lines);
                 lines.filter(|l| l.starts_with(sign)).count()
             };
-            let mut rows = patch_rows(&f.hunks);
+            let mut rows = patch_rows(&f.hunks, &mut Some(1));
             let more = rows.len().saturating_sub(room);
             rows.truncate(room);
             room -= rows.len();
@@ -146,7 +146,10 @@ pub(super) fn card(
             details: req.details.iter().map(|d| plain_line(d)).collect(),
         };
     }
-    let who = agent_name(req.driver);
+    let who = match req.driver {
+        Driver::Unknown => model.agent_of(req.node_id),
+        known => agent_name(known),
+    };
     let files = ask_files(&req.files);
     let (title, command) = match req.kind {
         ToolKind::Command => (format!("{who} wants to run"), str_of(&req.input, "command")),
@@ -271,6 +274,7 @@ pub(super) fn reply_items(
     plan_pinned: bool,
     pending: &[&PermissionRequest],
     question_answers: &HashMap<String, String>,
+    left: &Left,
     now_ms: i64,
 ) -> Vec<Item> {
     // 1: reads and searches, 2: file edits.
@@ -291,6 +295,27 @@ pub(super) fn reply_items(
             items.push(Item::ToolGroup(g));
         }
     };
+    let show_plan = |steps: &[PlanStep], items: &mut Vec<Item>| {
+        if plan_pinned || ui.plan_hidden.contains(&n.id) {
+            let done = steps.iter().filter(|s| s.state == PlanState::Done).count();
+            plan_note(items, (done, steps.len()));
+        } else {
+            items.push(Item::Plan(steps.to_vec()));
+        }
+    };
+    let about_question = |i: usize, verb: &str, target: String| {
+        Item::Tool(ToolRow {
+            verb: verb.into(),
+            target,
+            stat: None,
+            time: None,
+            state: ToolState::Done,
+            index: i,
+            opens: false,
+            also: None,
+        })
+    };
+    let first_left = n.content.tools.iter().position(leaves_question);
     let last_task = n.content.tools.iter().rposition(|t| is_task_tool(&t.name));
     let mut said = said.into_iter().peekable();
     for (i, t) in n.content.tools.iter().enumerate() {
@@ -304,12 +329,7 @@ pub(super) fn reply_items(
                 && Some(i) == last_task
             {
                 flush(&mut run, &mut items);
-                if plan_pinned || ui.plan_hidden.contains(&n.id) {
-                    let done = steps.iter().filter(|s| s.state == PlanState::Done).count();
-                    plan_note(&mut items, (done, steps.len()));
-                } else {
-                    items.push(Item::Plan(steps.to_vec()));
-                }
+                show_plan(steps, &mut items);
             }
             continue;
         }
@@ -327,16 +347,19 @@ pub(super) fn reply_items(
                 .or_else(|| answer_from_input(&t.input))
             {
                 flush(&mut run, &mut items);
-                items.push(Item::Tool(ToolRow {
-                    verb: "You chose:".into(),
-                    target: chosen,
-                    stat: None,
-                    time: None,
-                    state: ToolState::Done,
-                    index: i,
-                    opens: false,
-                    also: None,
-                }));
+                items.push(about_question(i, "You chose:", chosen));
+                continue;
+            }
+            // One nobody waits for: its card stands under the reply, then one row says what was
+            // picked, for all the reply left.
+            if leaves_question(t) && (*left != Left::Nothing || t.result.is_some()) {
+                let row = match left {
+                    Left::Chose(c) if Some(i) == first_left => ("You chose:", c.clone()),
+                    Left::Words | Left::Nothing => ("Asked:", first_question(&t.input)),
+                    _ => continue,
+                };
+                flush(&mut run, &mut items);
+                items.push(about_question(i, row.0, row.1));
                 continue;
             }
         }
@@ -353,6 +376,9 @@ pub(super) fn reply_items(
     }
     flush(&mut run, &mut items);
     items.extend(said.map(|(_, it)| it));
+    if let Some(steps) = plan.filter(|_| last_task.is_none()) {
+        show_plan(steps, &mut items);
+    }
     if ui.tools_min { minimise(items) } else { items }
 }
 
@@ -393,6 +419,19 @@ pub(crate) fn minimise(items: Vec<Item>) -> Vec<Item> {
         }
     }
     out
+}
+
+/// The first question of a `question` call, on one line.
+fn first_question(input: &Value) -> String {
+    let q = input
+        .pointer("/questions/0/question")
+        .and_then(Value::as_str);
+    plain_line(
+        &q.unwrap_or_default()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
 }
 
 /// Extract an answered AskUserQuestion choice from its `input.answers` object (M38 fallback).
@@ -806,6 +845,7 @@ mod tests {
             false,
             &[],
             &answers,
+            &Left::Nothing,
             0,
         );
         assert_eq!(items.len(), 1);

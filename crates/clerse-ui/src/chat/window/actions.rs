@@ -173,7 +173,7 @@ impl ThreadWindow {
     pub(super) fn attempts_beside(
         &self,
         i: usize,
-        attempts: Option<Attempts>,
+        attempts: Option<&Attempts>,
     ) -> Option<AnyElement> {
         let id = self.win.id;
         let editing_branch = self
@@ -184,7 +184,7 @@ impl ThreadWindow {
             let next_n = attempts.map_or(2, |a| a.count + 1);
             return Some(pending_attempts_pill(format!("att-{id}-{i}"), next_n).into_any_element());
         }
-        let a = attempts.filter(Attempts::shown)?;
+        let a = attempts.filter(|a| a.shown())?;
         let on = self.on_event.clone();
         let grab = self.on_event.clone();
         Some(
@@ -204,7 +204,7 @@ impl ThreadWindow {
 
     /// What hangs under user message `i` (no layout height: the row's bottom margin is its
     /// room): retry / edit / copy / branch while the message is hovered.
-    pub(super) fn under_message(&self, i: usize, _attempts: Option<Attempts>) -> Vec<AnyElement> {
+    pub(super) fn under_message(&self, i: usize) -> Vec<AnyElement> {
         let id = self.win.id;
         let mut out = vec![];
         let under = |right: f32| {

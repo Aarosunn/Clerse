@@ -150,6 +150,8 @@ pub enum WinEvent {
     Composer(ComposerHit),
     /// An option of the request card at message `item`: its decision key (y / a / n / d).
     Decide(WinId, usize, &'static str),
+    /// Answer `k` of the question message `item` shows: the chat's next message.
+    Answer(WinId, usize, usize),
     /// The copy button under the user's message `item`.
     Copy(WinId, usize),
     /// The edit button under the user's message `item`: the bubble becomes an editor whose
@@ -250,7 +252,8 @@ pub struct ReplyMeta {
 }
 
 pub struct ThreadWindow {
-    /// Shared, replaced only when the scene's window actually changed (no clone per frame).
+    /// Shared, replaced only when the scene's window actually changed (no clone per frame). Only
+    /// the size of its rect counts: its place may be an old one.
     pub win: Rc<Win>,
     pub selected: bool,
     /// Message cursor (j/k), drawn as a light grey marker. Never orange (ADR 0004 D5).
@@ -403,6 +406,7 @@ impl WinEvent {
             E::Message(_, i)
             | E::Attachment(_, i, _)
             | E::Decide(_, i, _)
+            | E::Answer(_, i, _)
             | E::Copy(_, i)
             | E::Edit(_, i)
             | E::Retry(_, i)
@@ -475,7 +479,7 @@ impl ThreadWindow {
         Some(self.win.pane?.look())
     }
 
-    /// Where the window is drawn (canvas px): its full-screen rect while expanded, else its own.
+    /// The size the window is drawn at (canvas px): full-screen while expanded, else its own.
     pub fn rect(&self) -> crate::canvas::scene::Rect {
         self.expanded.unwrap_or(self.win.rect)
     }
@@ -671,7 +675,7 @@ impl ThreadWindow {
             .collect();
         let now = self.clock();
         self.revealed = self.reveals.step(&replies, now);
-        !self.revealed.is_empty()
+        self.reveals.moving()
     }
 
     /// Screen px per design px inside this window at its last draw (canvas zoom times the
@@ -682,31 +686,41 @@ impl ThreadWindow {
     }
 
     /// Step the thread's mark to now: it works while this window's turn runs (or waits on the
-    /// user) and comes back after. True while it moves, or while an empty thread's mark idles:
-    /// the window then wants the next frame. With motion off it stays still.
-    pub(super) fn step_mark(&mut self) -> bool {
+    /// user) and comes back after. With motion off it stays still.
+    pub(super) fn step_mark(&mut self) {
         use crate::chat::work::Work;
         self.now = self.clock();
-        let Body::Thread { items, .. } = &self.win.body else {
-            self.work = Work::Still;
-            return false;
-        };
         let marked = self.look().is_some_and(|l| l.rows == Rows::Messages);
-        if clerse_theme::motion::disabled() || !marked {
-            self.work = Work::Still;
-            return false;
-        }
         let busy = self.win.status.live() || matches!(self.win.status, TabStatus::Waiting);
-        self.work = self.work.step(busy, self.now);
-        self.work.moving() || items.is_empty()
+        self.work = if marked && !clerse_theme::motion::disabled() {
+            self.work.step(busy, self.now)
+        } else {
+            Work::Still
+        };
     }
 
-    /// The mark at the thread's end, as this frame draws it (page: 30 px, brick and cream).
-    pub(super) fn tail_mark(&self) -> clerse_theme::mark::Mark {
-        clerse_theme::mark::mark(u(TAIL_MARK)).pose(self.work.pose(self.now))
+    /// The mark at the thread's end (page: 30 px, brick and cream).
+    pub(super) fn tail_mark(&self) -> gpui::AnyElement {
+        let mark = clerse_theme::mark::mark(u(TAIL_MARK));
+        if !self.work.moving() {
+            return mark.into_any_element();
+        }
+        let (work, now) = (self.work, self.now);
+        mark.moving(move |t| (work.pose(now + t), work.moves_at(now + t)))
+            .into_any_element()
     }
 
     /// The empty thread's mark, idling (page: 46 px, `.cwin.empty .markbox`).
+    pub(super) fn idle_mark(&self) -> gpui::AnyElement {
+        let mark = clerse_theme::mark::mark(u(46.));
+        if clerse_theme::motion::disabled() {
+            return mark.into_any_element();
+        }
+        let now = self.now;
+        mark.moving(move |t| (Some(clerse_theme::mark::idle_pose((now + t) as f32)), true))
+            .into_any_element()
+    }
+
     /// The message box is the roomy one while the chat has nothing in it (the new-chat card).
     pub(super) fn sync_new_chat_box(&self, cx: &mut Context<Self>) {
         let Some(input) = &self.input else {
@@ -746,12 +760,6 @@ impl ThreadWindow {
             }
         }
         Some(view)
-    }
-
-    pub(super) fn idle_mark(&self) -> clerse_theme::mark::Mark {
-        let pose = (!clerse_theme::motion::disabled())
-            .then(|| clerse_theme::mark::idle_pose(self.now as f32));
-        clerse_theme::mark::mark(u(46.)).pose(pose)
     }
 
     /// `items` as this frame shows them: a reply being revealed holds only its text so far.
@@ -800,12 +808,12 @@ fn sent(old: &Body, new: &Body) -> bool {
     }
 }
 
-/// How many permission cards the thread shows (they sit at its end).
+/// How many cards wait for the user in the thread (they sit at its end).
 fn cards(b: &Body) -> usize {
     match b {
         Body::Thread { items, .. } => items
             .iter()
-            .filter(|i| matches!(i, Item::Permission(_)))
+            .filter(|i| matches!(i, Item::Permission(_) | Item::Question { .. }))
             .count(),
         _ => 0,
     }
@@ -923,6 +931,7 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
         | Item::Failed(_) => 1,
         Item::Plan(p) => p.len() + 2,
         Item::Permission(_) => 4,
+        Item::Question { options, .. } => options.len() + 2,
         Item::Output(l) => l.chars().count() / chars_per_line + 1,
     }
 }

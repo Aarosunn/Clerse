@@ -294,3 +294,44 @@ fn a_waiting_entry_stays_selected_when_you_were_typing_in_another_chat(cx: &mut 
         });
     }
 }
+
+/// The card of a question a reply left: a click sends the answer, a held number does not.
+#[gpui::test]
+fn a_click_on_an_answer_sends_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let mut reply = node(2, Some(1), Role::Assistant);
+    reply.content.tools = vec![clerse_protocol::ToolCall {
+        id: "q".into(),
+        name: "question".into(),
+        kind: clerse_protocol::ToolKind::Question,
+        input: json!({"questions": [{"question": "Which DB?", "options":
+            [{"label": "SQLite"}, {"label": "Postgres"}]}]}),
+        result: Some(String::new()),
+        ..Default::default()
+    }];
+    let event = Event::NodeUpdated { node: reply };
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(event)));
+    sent(&wb, cx);
+    let turns = |calls: Vec<Call>| -> Vec<String> {
+        (calls.into_iter())
+            .filter_map(|c| match c {
+                Call::TurnSend { prompt, .. } => Some(prompt),
+                _ => None,
+            })
+            .collect()
+    };
+    wb.update_in(cx, |t, w, cx| t.model_key("1", true, w, cx));
+    assert!(turns(sent(&wb, cx)).is_empty(), "held");
+    let item = wb.read_with(cx, |t, _| {
+        let Body::Thread { items, .. } = &t.scene.windows[0].body else {
+            panic!("a thread")
+        };
+        items
+            .iter()
+            .position(|i| matches!(i, Item::Question { .. }))
+            .expect("the card")
+    });
+    let sel: &'static str = Box::leak(format!("answer-1-{item}-2").into_boxed_str());
+    click_on(cx, sel);
+    assert_eq!(turns(sent(&wb, cx)), ["Postgres"]);
+}

@@ -152,6 +152,10 @@ impl Workbench {
             if !calls.is_empty() {
                 l.send_all(calls);
             }
+            let calls = l.model.keep_orphans(&d.sections, &d.view_owners);
+            if !calls.is_empty() {
+                l.send_all(calls);
+            }
             l.ui.keep_laid(&l.model, &d);
         }
         l.canvas_shown = l.model.layout.is_some();

@@ -46,6 +46,8 @@ pub use reduced::{disabled, dur, follow_desktop};
 pub use table::*;
 pub use tween::{Mix, Tween};
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -280,6 +282,34 @@ pub fn glide<T: Mix + 'static>(
 pub fn now_ms() -> f64 {
     static START: OnceLock<Instant> = OnceLock::new();
     START.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.
+}
+
+/// Draws a view again later, for something that stays as it is until then and changes by itself.
+/// Keep one per thing from frame to frame.
+#[derive(Clone, Default)]
+pub struct Redraw(Rc<Cell<bool>>);
+
+impl Redraw {
+    /// Draws the current view again once `left` is over; zero is the next frame. Only one timer
+    /// runs at a time: if things have changed when it ends, that render asks again.
+    pub fn after(&self, left: Duration, window: &mut Window, cx: &mut App) {
+        if left.is_zero() {
+            window.request_animation_frame();
+            return;
+        }
+        if self.0.replace(true) {
+            return;
+        }
+        let (waiting, view) = (self.0.clone(), window.current_view());
+        window
+            .spawn(cx, async move |cx| {
+                cx.background_executor().timer(left).await;
+                waiting.set(false);
+                // An error is a window that has closed.
+                cx.update(|_, cx| cx.notify(view)).ok();
+            })
+            .detach();
+    }
 }
 
 /// Play `f(element, opacity)` once over [`TURN_LINGER`], keyed by `id`: the element appears,

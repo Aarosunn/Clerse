@@ -46,8 +46,13 @@ pub struct TextInput {
     pub focus: FocusHandle,
     /// Where it was last painted (window space), for hit tests that must skip text fields.
     pub bounds: Bounds<Pixels>,
+    /// The view it was painted in, which may have moved since.
+    view: Option<gpui::EntityId>,
     pub content: SharedString,
     pub placeholder: SharedString,
+    /// The most characters typing brings it to (an HTML input's `maxLength`); a longer text it was
+    /// given stays.
+    pub limit: Option<usize>,
     cursor: usize,
     marked: Option<Range<usize>>,
     /// The whole text is selected (see `select_all`).
@@ -71,8 +76,10 @@ impl TextInput {
         Self {
             focus,
             bounds: Bounds::default(),
+            view: None,
             content: SharedString::default(),
             placeholder: placeholder.to_string().into(),
+            limit: None,
             cursor: 0,
             marked: None,
             all: false,
@@ -136,11 +143,37 @@ impl TextInput {
         cx.notify();
     }
 
+    /// Put `text`, as much of it as [`TextInput::limit`] leaves room for, in place of `r` (UTF-16),
+    /// else of the selection, else of the preedit, else at the caret, which ends up after it.
+    /// Returns where it stands.
+    fn insert(&mut self, r: Option<Range<usize>>, text: &str) -> Range<usize> {
+        let all = std::mem::take(&mut self.all);
+        let r = r
+            .map(|r| self.range8(&r))
+            .or(all.then_some(0..self.content.len()))
+            .or(self.marked.take().filter(|m| m.end <= self.content.len()))
+            .unwrap_or(self.cursor..self.cursor);
+        let (before, after) = (&self.content[..r.start], &self.content[r.end..]);
+        let kept = before.chars().count() + after.chars().count();
+        let end = self
+            .limit
+            .and_then(|n| text.char_indices().nth(n.saturating_sub(kept)))
+            .map_or(text.len(), |(i, _)| i);
+        self.content = format!("{before}{}{after}", &text[..end]).into();
+        self.cursor = r.start + end;
+        r.start..self.cursor
+    }
+
     fn utf16(&self, utf8: usize) -> usize {
         utf16_at(&self.content, utf8)
     }
     fn range8(&self, r: &Range<usize>) -> Range<usize> {
         range8(&self.content, r)
+    }
+    /// Where the field is in the window now.
+    pub fn on_screen(&self, window: &Window) -> Bounds<Pixels> {
+        let moved = self.view.map(|view| window.cached_view_offset(view));
+        self.bounds + moved.unwrap_or_default()
     }
     /// Replace the whole text (per-window drafts), cursor at the end.
     pub fn set_text(&mut self, text: String) {
@@ -198,19 +231,7 @@ impl EntityInputHandler for TextInput {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let all = std::mem::take(&mut self.all);
-        let r = r
-            .map(|r| self.range8(&r))
-            .or(all.then_some(0..self.content.len()))
-            .or(self.marked.take().filter(|m| m.end <= self.content.len()))
-            .unwrap_or(self.cursor..self.cursor);
-        self.content = format!(
-            "{}{text}{}",
-            &self.content[..r.start],
-            &self.content[r.end..]
-        )
-        .into();
-        self.cursor = r.start + text.len();
+        self.insert(r, text);
         cx.notify();
     }
     fn replace_and_mark_text_in_range(
@@ -218,13 +239,12 @@ impl EntityInputHandler for TextInput {
         r: Option<Range<usize>>,
         text: &str,
         _sel: Option<Range<usize>>,
-        w: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.replace_text_in_range(r, text, w, cx);
-        // The preedit sits where the replaced range started: just before the cursor it left.
-        let start = self.cursor - text.len();
-        self.marked = (!text.is_empty()).then_some(start..self.cursor);
+        let put = self.insert(r, text);
+        self.marked = (!put.is_empty()).then_some(put);
+        cx.notify();
     }
     fn bounds_for_range(
         &mut self,
@@ -348,7 +368,11 @@ impl Element for TextLine {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.0.update(cx, |i, _| i.bounds = bounds);
+        let view = window.current_view();
+        self.0.update(cx, |i, _| {
+            i.bounds = bounds;
+            i.view = Some(view);
+        });
         let focus = self.0.read(cx).focus.clone();
         window.handle_input(&focus, ElementInputHandler::new(bounds, self.0.clone()), cx);
         if let Some(q) = selection.take() {
@@ -416,6 +440,35 @@ mod tests {
                     .as_deref(),
                 Some("a")
             );
+        });
+    }
+
+    /// Typing stops at the limit, wherever the caret is, an IME's text too; what is there stays.
+    #[gpui::test]
+    fn typing_stops_at_the_limit(cx: &mut TestAppContext) {
+        let (input, cx) = cx.add_window_view(|w, cx| TextInput::new("", w, cx));
+        input.update_in(cx, |i, w, cx| {
+            i.limit = Some(4);
+            i.replace_text_in_range(None, "éa", w, cx);
+            i.home(&Home, w, cx);
+            i.replace_text_in_range(None, "xyz", w, cx);
+            assert_eq!((i.content.as_ref(), i.cursor), ("xyéa", 2));
+            i.replace_text_in_range(None, "k", w, cx);
+            assert_eq!(i.content.as_ref(), "xyéa", "full");
+            i.replace_and_mark_text_in_range(None, "k", None, w, cx);
+            assert_eq!((i.content.as_ref(), i.marked.clone()), ("xyéa", None));
+            i.backspace(&Backspace, w, cx);
+            i.replace_and_mark_text_in_range(None, "かき", None, w, cx);
+            assert_eq!(
+                (i.content.as_ref(), i.marked.clone()),
+                ("xかéa", Some(1..4))
+            );
+            i.select_all();
+            i.replace_text_in_range(None, "longer", w, cx);
+            assert_eq!(i.content.as_ref(), "long");
+            i.set_text("given longer".into());
+            i.replace_text_in_range(None, "!", w, cx);
+            assert_eq!(i.content.as_ref(), "given longer");
         });
     }
 

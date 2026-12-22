@@ -190,6 +190,35 @@ pub(super) fn thread_model_label(
         .map_or_else(|| "Model".into(), |m| model_display(&m))
 }
 
+/// The `/clear` epoch of the daemon window with head `head`: a thread's messages from before it
+/// are not shown.
+fn epoch_of(ctx: &Ctx, head: Option<NodeId>) -> u32 {
+    head.and_then(|h| ctx.index.get(&h))
+        .and_then(|&i| ctx.model.nodes[i].content.window_session_epoch)
+        .unwrap_or(0)
+}
+
+/// The first message among `visible`, cut to a title.
+fn first_message(visible: &[&Node]) -> Option<String> {
+    (visible.iter())
+        .find(|n| n.role == Role::User && !n.content.text.trim().is_empty())
+        .map(|n| title_of(&n.content.text))
+}
+
+/// The word of docked branch `t`, which has no window: what its window's `Win::branch` would say.
+pub(super) fn folded_branch(ctx: &Ctx, t: &Thread) -> String {
+    let nodes: Vec<&Node> = t.nodes.iter().map(|&i| &ctx.model.nodes[i]).collect();
+    let head = nodes.last();
+    let epoch = epoch_of(
+        ctx,
+        head.map(|tip| known_or_guessed_head(ctx.model, &nodes, tip)),
+    );
+    let visible: Vec<&Node> = (nodes.into_iter())
+        .filter(|n| n.content.session_epoch >= epoch)
+        .collect();
+    slug(first_message(&visible).as_deref().unwrap_or(""))
+}
+
 /// A thread window (or the empty project's "New chat" when `head` is None). Fills the item maps.
 pub(super) fn thread_win(
     ctx: &Ctx,
@@ -225,15 +254,10 @@ pub(super) fn thread_win(
         d.daemon_window.insert(id, w);
     }
     let session_head = daemon.map(|w| w.head);
-    let session_node = session_head
-        .and_then(|h| ctx.index.get(&h))
-        .map(|&i| &model.nodes[i]);
     // M72: `/clear` starts a fresh session in the same window; only nodes from the current
     // `session_epoch` are shown so a freshly cleared chat displays the empty-chat welcome screen
     // instead of pre-clear history behind a divider.
-    let current_epoch = session_node
-        .and_then(|h| h.content.window_session_epoch)
-        .unwrap_or(0);
+    let current_epoch = epoch_of(ctx, session_head);
     let visible: Vec<(usize, &Node)> = chain
         .iter()
         .zip(nodes.iter())
@@ -247,7 +271,8 @@ pub(super) fn thread_win(
         .iter()
         .rev()
         .find(|n| n.content.tools.iter().any(|t| is_task_tool(&t.name)))
-        .map(|n| n.id);
+        .map(|n| n.id)
+        .or_else(|| silent_plan(model, &visible_nodes));
     let plan = plan_anchor
         .and(visible_nodes.last())
         .and_then(|tip| model.plan_at(tip.id))
@@ -305,15 +330,37 @@ pub(super) fn thread_win(
                                 .insert((id, items.len()), model.nodes[msg].id);
                         }
                         let docks = docked::docks_on(ctx.docks, on);
-                        docked::pill(ran_tools, &docks, pick)
+                        docked::pill(ran_tools, &docks, pick).map(|mut a| {
+                            // A branch goes by the name it was given, else by its first message.
+                            let name = |d: &&docked::Dock| {
+                                let given = ctx.ui.titles.get(&TitleKey::Branch(d.head as WinId));
+                                given.cloned().unwrap_or_else(|| {
+                                    title_of(&model.nodes[ctx.index[&d.head]].content.text)
+                                })
+                            };
+                            a.names = docks.iter().map(name).map(Into::into).collect();
+                            a
+                        })
                     };
                     push(&mut items, Item::User { blocks, attempts });
                 }
             }
             Role::Assistant => {
                 let plan = plan.as_deref().filter(|_| plan_anchor == Some(n.id));
-                for it in reply_rows(ctx, n, plan) {
+                let next = (shown_nodes.get(i + 1)).filter(|m| m.status != NodeStatus::Draft);
+                let left = match model.left(n, next.copied()) {
+                    // Another branch stands in place of what follows: nothing here is answered.
+                    Left::Open(_) if swap.is_some() => Left::Words,
+                    left => left,
+                };
+                for it in reply_rows(ctx, n, plan, &left) {
                     push(&mut items, it);
+                }
+                if let Left::Open(q) = left {
+                    // The label goes out as the user's own words: nothing in it stays unseen.
+                    let options = q.options.iter().map(|(label, _)| plain_line(label));
+                    let (question, options) = (plain_line(&q.question), options.collect());
+                    push(&mut items, Item::Question { question, options });
                 }
             }
             Role::Unknown => {}
@@ -361,10 +408,7 @@ pub(super) fn thread_win(
     } else {
         "New chat".to_string()
     };
-    let first_msg = visible_nodes
-        .iter()
-        .find(|n| n.role == Role::User && !n.content.text.trim().is_empty())
-        .map(|n| title_of(&n.content.text));
+    let first_msg = first_message(&visible_nodes);
     let title = stored.unwrap_or_else(|| {
         if is_branch {
             "Branch".to_string()
@@ -430,7 +474,7 @@ pub(super) fn thread_win(
 }
 
 /// The rows of an agent's answer: its words, tool lines, plan and settled requests, in order.
-fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>) -> Vec<Item> {
+fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &Left) -> Vec<Item> {
     let model = ctx.model;
     let streaming = n.status == NodeStatus::Streaming;
     // M26: display-only reply edit; toggle back to original via `reply_show_orig`.
@@ -474,8 +518,20 @@ fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>) -> Vec<Item> {
         pinned,
         &mine,
         &model.question_answers,
+        left,
         ctx.now_ms,
     )
+}
+
+/// The reply a plan stands at when no tool line says so (a CLI other than Claude's sends its plan
+/// whole, without calls): the newest whose turn changed the plan. Claude's always has its lines:
+/// a plan without them is one from before a `/clear` or a fork, and stays away.
+fn silent_plan(model: &Model, nodes: &[&Node]) -> Option<NodeId> {
+    let at = (nodes.iter()).rposition(|n| {
+        model.plans.contains_key(&n.id) && model.driver_of(n.id) != Driver::Claude
+    })?;
+    let mut upto = nodes[..=at].iter().rev();
+    upto.find(|n| n.role == Role::Assistant).map(|n| n.id)
 }
 
 /// The row that says how a turn ended when it did not end well.
@@ -578,6 +634,7 @@ fn about(
     if let Some(root) = chat_root.filter(|_| !empty) {
         Some(About {
             text: root.content.description.clone().unwrap_or_default(),
+            agent: model.agent_of(root.id).into(),
             by_agent: root.content.described_by == Some(Author::Agent),
             rewriting: model.rewriting(root.id),
         })
@@ -588,6 +645,7 @@ fn about(
             .collect();
         working_on(&said).map(|text| About {
             text,
+            agent: nodes.first().map_or("", |n| model.agent_of(n.id)).into(),
             by_agent: false,
             rewriting: false,
         })

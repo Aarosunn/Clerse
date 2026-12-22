@@ -76,7 +76,9 @@ fn pill_at(
         let w = t.scene.windows.iter().find(|w| w.id == 1)?;
         match &w.body {
             Body::Thread { items, .. } => match items.get(item) {
-                Some(Item::User { attempts, .. }) => attempts.map(|a| (a.label(), a.branch)),
+                Some(Item::User { attempts, .. }) => {
+                    attempts.as_ref().map(|a| (a.label(), a.branch))
+                }
                 _ => None,
             },
             _ => None,
@@ -260,6 +262,39 @@ fn ctrl_dragging_your_message_opens_the_docked_branch_it_shows(cx: &mut TestAppC
     assert!(sent(&wb, cx).is_empty());
     drag(cx, row, out, Modifiers::control());
     assert_eq!(dock_calls(&sent(&wb, cx)), [(5, false)]);
+}
+
+/// What is pulled out grows out of its message, also in a chat that a pan only moved.
+#[gpui::test]
+fn a_press_knows_where_a_pan_left_the_message(cx: &mut TestAppContext) {
+    let (wb, cx) = open_versions(cx);
+    land_rows(&wb, cx);
+    let ask = item_of(&wb, cx, 3);
+    let before = wb
+        .update(cx, |t, cx| t.message_rect(1, ask, cx))
+        .expect("the message is drawn");
+    let views = cx.update(|w, _| w.draw_counters().views);
+    wb.update(cx, |t, cx| {
+        t.camera.pan.x += 40.;
+        t.camera.pan.y -= 24.;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.update(|w, _| w.draw_counters().views), views);
+    let row = cx.debug_bounds(sel(format!("msg-1-{ask}"))).unwrap();
+    let on_it = point(row.right() - px(20.), row.center().y);
+    cx.simulate_mouse_move(on_it, None, Modifiers::control());
+    cx.simulate_mouse_down(on_it, MouseButton::Left, Modifiers::control());
+    // What the press wrote down: after it the camera goes to the chat it selected.
+    let from = wb
+        .read_with(cx, |t, _| t.pulled_from())
+        .expect("it is held");
+    let off = |a: f32, b: f32| (a - b).abs() < 0.01;
+    assert!(
+        off(from.x, before.x) && off(from.y, before.y),
+        "{before:?} {from:?}"
+    );
+    cx.simulate_mouse_up(on_it, MouseButton::Left, Modifiers::control());
 }
 
 #[gpui::test]

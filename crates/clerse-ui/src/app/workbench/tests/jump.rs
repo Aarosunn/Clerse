@@ -1,6 +1,8 @@
 //! Going to another window (M51 the branch point chip, M55 "also edited in X").
 use super::*;
 use clerse_protocol::{CanvasLayout, ToolCall};
+use clerse_theme::components::now_ms;
+use clerse_theme::tokens::{FLASH_BODY_RING, FLASH_RING, color_a};
 
 fn sel(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
@@ -71,6 +73,39 @@ fn open_branch(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestCo
 
 fn flash(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId) -> Option<usize> {
     wb.read_with(cx, |t, cx| t.windows[&win].read(cx).flash)
+}
+
+/// The rings of a lit branch come and go although nothing but the lit window is drawn again: a
+/// window that is not notified keeps the picture it has.
+#[gpui::test]
+fn a_lit_branch_gets_its_rings_and_loses_them(cx: &mut TestAppContext) {
+    let (wb, cx) = open_branch(cx);
+    land_rows(&wb, cx);
+    // A frame asked for while the chats opened.
+    cx.next_frame();
+    // The boxes in the flash's colour; gpui draws a wide ring in pieces.
+    let rings = |cx: &mut VisualTestContext| {
+        let colors = [FLASH_RING, FLASH_BODY_RING].map(|c| format!("{:?}", color_a(c)));
+        let scene = cx.scene();
+        colors.map(|c| scene.iter().filter(|l| l.contains(&c)).count())
+    };
+    assert_eq!(rings(cx), [0, 0]);
+    let before = cx.scene().len();
+    let start = cx.update(|w, _| w.draw_counters());
+    wb.update(cx, |t, cx| t.flash_window(FlashAt::Window(5), 250, cx));
+    cx.run_until_parked();
+    assert!(rings(cx).iter().all(|n| *n > 0), "{:?}", rings(cx));
+    while wb.read_with(cx, |t, cx| {
+        t.windows[&5].read(cx).lit_strength(now_ms()) > 0.
+    }) {
+        cx.next_frame();
+    }
+    // The frame after it has gone out.
+    cx.next_frame();
+    assert_eq!((rings(cx), cx.scene().len()), ([0, 0], before));
+    let end = cx.update(|w, _| w.draw_counters());
+    let (draws, views) = (end.draws - start.draws, end.views - start.views);
+    assert!(views <= draws, "{views} windows drawn in {draws} frames");
 }
 
 /// M51: the chip in a branch's tab goes to the message it forks: that message is selected, and
