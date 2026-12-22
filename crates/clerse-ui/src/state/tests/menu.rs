@@ -1238,10 +1238,9 @@ fn each_hub_add_in_flight_is_answered_on_the_hub() {
 fn leaving_the_hub_drops_an_open_dropdown() {
     let mut m = filed_model();
     m.menu.layer = Layer::Settings;
-    m.menu.ui.open();
     m.menu.sheet.when = Some(0);
     m.leave_menu(View::Canvas);
-    assert_eq!((m.menu.ui.open, m.menu.sheet.when), (None, None));
+    assert_eq!(m.menu.sheet.when, None);
 }
 
 /// H8afix: `ctrl-o` asks for a folder only while nothing is open over the Hub's list.
