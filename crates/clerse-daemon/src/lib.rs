@@ -36,6 +36,7 @@ mod lock;
 use clerse_protocol::{AgentStatus, ErrorCode, Event, NodeId, ProjectId, RpcError, Work};
 use std::io;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{Notify, broadcast};
 use tokio::task::JoinSet;
@@ -111,6 +112,9 @@ pub(crate) struct App {
     pub(crate) live: execution::pool::Pool,
     /// The commands running in the background, in idle processes and in those with a turn.
     pub(crate) shells: features::shells::Shells,
+    /// How many agents run, in the same processes. Counted there and not in the store: what could
+    /// not be written must neither end an agent nor keep one.
+    pub(crate) agents_running: Arc<AtomicU32>,
     pub claude_bin: PathBuf,
     /// See [`Config::codex_bin`].
     pub codex_bin: Option<PathBuf>,
@@ -326,18 +330,17 @@ impl App {
 
     /// All that runs now. The one place that says what counts as busy: an update stops the daemon
     /// only when this is nothing.
-    pub(crate) fn work(&self) -> data::store::DbResult<Work> {
+    pub(crate) fn work(&self) -> Work {
         fn count<T>(m: &Mutex<T>, len: impl Fn(&T) -> usize) -> u32 {
             len(&m.lock().unwrap_or_else(|e| e.into_inner())) as u32
         }
-        Ok(Work {
+        Work {
             turns: count(&self.turns, |t| t.len()),
             asides: count(&self.asides, |a| a.len()),
             descriptions: count(&self.describing, |d| d.len()),
             shells: self.shells.count(),
-            // From the store, wherever their session is: in a turn, in one that settles, parked.
-            agents: self.store.running_agents()?,
-        })
+            agents: self.agents_running.load(Ordering::SeqCst),
+        }
     }
 
     /// Stop the turn of window `head`, or every running turn when `None`. Returns `true` if at
@@ -420,6 +423,7 @@ impl App {
             stop: Notify::new(),
             live: Default::default(),
             shells: Default::default(),
+            agents_running: Default::default(),
             claude_bin: PathBuf::new(),
             codex_bin: None,
             codex: Default::default(),
@@ -497,6 +501,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         stop: Notify::new(),
         live: Default::default(),
         shells: Default::default(),
+        agents_running: Default::default(),
         claude_bin: config.claude_bin,
         codex_bin: config.codex_bin,
         codex: Default::default(),

@@ -856,6 +856,7 @@ impl Run {
             a.status = NodeStatus::Error;
             a.content.end = Some(EndReason::NotSaved);
             a.content.error = Some(self.app.store.why_unsaved(&e));
+            save_running(&self.app, a); // so that it reads as ended until it can be written
         }
         self.app
             .emit(a.project_id, Event::AsideUpdated { aside: a.clone() });
