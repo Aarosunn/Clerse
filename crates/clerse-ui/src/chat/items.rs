@@ -26,8 +26,10 @@ pub enum ToolClick {
     Minimise,
     /// The `+` beside minimised lines' time: bring them all back.
     Restore,
-    /// The plan card's Dismiss, or the quiet Progress note that stands for it.
+    /// The quiet Progress note: unfold the plan's card, or go to the View it is pinned to.
     Plan,
+    /// The plan card's Dismiss.
+    DismissPlan,
     /// "also edited in X" on an edit row (M55): go to that window.
     Window(WinId),
     /// The plan card's "Pin to View" button: open or show the chat's Progress tab.
@@ -195,26 +197,8 @@ pub fn tool_view(
             });
             div().w_full().child(head).children(rows).into_any_element()
         }
-        Item::Plan(steps) => {
-            let done = steps
-                .iter()
-                .filter(|s| s.state == crate::canvas::scene::PlanState::Done)
-                .count();
-            let note = ui::plan_note(size, done, steps.len());
-            div().flex().child(note).into_any_element()
-        }
-        Item::PlanNote { done, total } => {
-            let note = ui::plan_note(size, *done, *total);
-            let Some(on) = on else {
-                return div().flex().child(note).into_any_element();
-            };
-            let note = note
-                .id(SharedString::from(format!("plan-note-{key}")))
-                .debug_selector(|| "plan-note".to_string())
-                .cursor_pointer()
-                .hover(|s| s.bg(color(ATTACH_OPEN)))
-                .on_click(move |_, w, cx| on(ToolClick::Plan, w, cx));
-            div().flex().child(note).into_any_element()
+        Item::Plan(_) | Item::PlanNote { .. } => {
+            plan_line(size, it.plan_note().unwrap_or_default(), key, on)
         }
         // "stopped · 12s", small and right-aligned like a turn's time (UX page `.tdur.stopped`).
         Item::Stopped(t) => ui::stopped_row(size, t.as_deref()).into_any_element(),
@@ -660,6 +644,26 @@ pub fn turn_time_room(big: bool) -> (f32, f32) {
         TYPE_TOOL_LINE / TYPE_TURN_TIME
     };
     (TURN_TIME_ROOM * k, TURN_TIME_DROP * k)
+}
+
+/// The Progress note on a line of its own; a click on it (`on`) shows the plan.
+fn plan_line(
+    size: f32,
+    (done, total): (usize, usize),
+    key: &str,
+    on: Option<ToolHandler>,
+) -> AnyElement {
+    let note = ui::plan_note(size, done, total);
+    let Some(on) = on else {
+        return div().flex().child(note).into_any_element();
+    };
+    let note = note
+        .id(SharedString::from(format!("plan-note-{key}")))
+        .debug_selector(|| "plan-note".to_string())
+        .cursor_pointer()
+        .hover(|s| s.bg(color(ATTACH_OPEN)))
+        .on_click(move |_, w, cx| on(ToolClick::Plan, w, cx));
+    div().flex().child(note).into_any_element()
 }
 
 /// How long a finished turn took, right-aligned in the room under its reply

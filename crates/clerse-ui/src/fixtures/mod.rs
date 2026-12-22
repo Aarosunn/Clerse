@@ -1005,6 +1005,7 @@ fn canvas_look_full() -> Scene {
                 with(
                     say("Yes. I'll look at how the daemon holds a pending request first."),
                     After {
+                        card: None,
                         plan: None,
                         tools: vec![reads.clone()],
                     },
@@ -1020,6 +1021,7 @@ fn canvas_look_full() -> Scene {
                         "Two changes: a timeout field in PermissionSettings, clamped to a sane range, and the daemon denies the request when the timer fires.",
                     ),
                     After {
+                        card: None,
                         plan: Some((1, 3)),
                         tools: vec![edits.clone()],
                     },

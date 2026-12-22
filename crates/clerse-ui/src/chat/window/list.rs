@@ -303,7 +303,7 @@ impl ThreadWindow {
         // UX page `.cwin-msgs`: 14 px under the 14 px band at the body's top (46 px while the
         // floating plan card shows, so it never covers the first message), 30 px at the end.
         let plan = matches!(&self.win.body, Body::Thread { items, .. }
-            if items.iter().any(|i| matches!(i, Item::Plan(_))));
+            if items.iter().any(|i| i.plan_card().is_some()));
         Pads {
             left: c.left,
             right: c.right,

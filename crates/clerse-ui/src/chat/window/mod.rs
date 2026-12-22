@@ -332,7 +332,7 @@ pub struct ThreadWindow {
     pill: bar::PillBar,
     pill_h: bar::PillBar,
     /// Whether the floating top-right plan pill dropdown is expanded (M41).
-    plan_open: bool,
+    pub(crate) plan_open: bool,
     anchors: Anchors,
     /// Streaming windows stick to the bottom until the user scrolls them.
     pub follow_tail: bool,
@@ -1015,11 +1015,11 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
         Item::Tool(_)
         | Item::ToolGroup(_)
         | Item::ToolsFolded(_)
+        | Item::Plan(_)
         | Item::PlanNote { .. }
         | Item::Stopped(_)
         | Item::Failed(_)
         | Item::ShellEnded { .. } => 1,
-        Item::Plan(p) => p.len() + 2,
         Item::Permission(_) => 4,
         Item::Question { options, .. } => options.len() + 2,
         Item::Output { line, .. } => line.chars().count() / chars_per_line + 1,

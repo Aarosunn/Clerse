@@ -1597,7 +1597,7 @@ fn the_daemon_plan_is_a_card_where_the_thread_last_used_a_task_tool() {
     let mut m = model(nodes);
     // No plan from the daemon yet: Task tool lines still draw nothing.
     let d = run(&m, &UiState::default());
-    assert!(!items(&d, 1).iter().any(|i| matches!(i, Item::Plan(_))));
+    assert!(!items(&d, 1).iter().any(|i| i.plan_card().is_some()));
     assert!(
         !items(&d, 1)
             .iter()
@@ -1614,13 +1614,7 @@ fn the_daemon_plan_is_a_card_where_the_thread_last_used_a_task_tool() {
     });
     let d = run(&m, &UiState::default());
     let its = items(&d, 1);
-    let plans: Vec<_> = its
-        .iter()
-        .filter_map(|i| match i {
-            Item::Plan(p) => Some(p),
-            _ => None,
-        })
-        .collect();
+    let plans: Vec<_> = its.iter().filter_map(|i| i.plan_card()).collect();
     assert_eq!(plans.len(), 1, "one card per thread");
     let states: Vec<_> = plans[0].iter().map(|s| s.state).collect();
     assert_eq!(states, [PlanState::Done, PlanState::Doing, PlanState::Todo]);
@@ -2757,10 +2751,10 @@ fn a_plan_without_task_lines_is_shown() {
     let mut m = codex_model(chain());
     m.apply(one_task(2));
     let d = run(&m, &UiState::default());
-    // After the words of the reply whose turn made it.
-    let at = items(&d, 1).iter().position(|i| matches!(i, Item::Plan(_)));
+    // With the words of the reply whose turn made it.
+    let at = items(&d, 1).iter().position(|i| i.plan_card().is_some());
     assert_eq!(at.map(|i| d.node_of_item[&(1, i)]), Some(2));
-    assert_eq!(at, Some(2));
+    assert_eq!(at, Some(1));
 }
 
 #[test]
@@ -2769,7 +2763,7 @@ fn claudes_plan_card_stays_where_it_was() {
     let mut m = model(chain());
     m.apply(one_task(4));
     let d = run(&m, &UiState::default());
-    assert!(!items(&d, 1).iter().any(|i| matches!(i, Item::Plan(_))));
+    assert!(!items(&d, 1).iter().any(|i| i.plan_card().is_some()));
 }
 
 #[test]
