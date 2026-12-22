@@ -416,10 +416,10 @@ pub enum Call {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         config_dir: Option<String>,
     },
-    /// → `null`, at once: asks the CLI of this account for its models, if it has said none since the
-    /// daemon started; `accounts_updated` has them. Ask when a picker opens: it can start the CLI,
-    /// but sends no message, so it costs nothing. Of a CLI that has a fixed list, or says its models
-    /// only with a chat, nothing is asked. `not_found`: account.
+    /// → `null`, at once: asks the CLI of this account for its models, if they are not known or may
+    /// have changed; `accounts_updated` has them. Ask when a picker opens: it can start the CLI, but
+    /// sends no message, so it costs nothing. A CLI that says its models only with a chat is not
+    /// asked. `not_found`: account.
     #[serde(rename = "account.models")]
     AccountModels { account_id: AccountId },
     /// → `AccountUsage[]`: the last limits each account's CLI reported, by account id. An account

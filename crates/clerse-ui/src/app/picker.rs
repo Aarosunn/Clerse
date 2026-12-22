@@ -51,8 +51,7 @@ impl Now {
         let shown = || {
             let a = account(accounts, id).filter(|_| id == own.account)?;
             let is_it = |name: &str| with_account(accounts, id, name.into()) == own.label;
-            a.models
-                .iter()
+            a.every_model()
                 .find(|m| is_it(&m.name))
                 .map(|m| m.id.clone())
         };
@@ -65,9 +64,11 @@ impl Now {
 
     /// The levels it can have. A model no account lists has those of its account's first one.
     fn levels<'a>(&self, accounts: &'a [Account]) -> &'a [String] {
-        let models = account(accounts, self.account).map_or(&[][..], |a| a.models.as_slice());
-        let own = models.iter().find(|m| Some(&m.id) == self.model.as_ref());
-        own.or(models.first())
+        let Some(a) = account(accounts, self.account) else {
+            return &[];
+        };
+        let own = a.every_model().find(|m| Some(&m.id) == self.model.as_ref());
+        own.or(a.models.first())
             .map_or(&[][..], |m| m.efforts.as_slice())
     }
 }
@@ -77,11 +78,7 @@ pub fn label(accounts: &[Account], own: Own, choice: Option<&TurnOptions>) -> St
     let id = choice.and_then(|c| c.account_id).unwrap_or(own.account);
     let a = account(accounts, id);
     match (choice.and_then(|c| c.model.as_deref()), a) {
-        (Some(model), a) => {
-            let listed = a.and_then(|a| a.models.iter().find(|m| m.id == model));
-            let name = listed.map_or_else(|| model_display(accounts, model), |m| m.name.clone());
-            with_account(accounts, id, name)
-        }
+        (Some(model), _) => with_account(accounts, id, model_display(accounts, id, model)),
         (None, Some(a)) if id != own.account => a.name.clone(),
         (None, _) => own.label,
     }
@@ -127,7 +124,7 @@ fn rows(accounts: &[Account], now: &Now) -> PickerRows {
             })
             .collect(),
         levels: levels.iter().map(|l| effort_label(l).into()).collect(),
-        level_rows: (accounts.iter().flat_map(|a| &a.models))
+        level_rows: (accounts.iter().flat_map(Account::every_model))
             .map(|m| m.efforts.len())
             .max()
             .unwrap_or(0),

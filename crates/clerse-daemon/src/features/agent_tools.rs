@@ -452,6 +452,7 @@ mod tests {
             capabilities: drivers::capabilities(driver),
             auto_asks: false,
             models,
+            older_models: vec![],
         };
         let model = |id: &str, efforts: &[&str]| Model {
             id: id.into(),

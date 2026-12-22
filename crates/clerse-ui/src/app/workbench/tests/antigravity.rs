@@ -28,8 +28,15 @@ fn the_picker_asks_for_its_models_and_shows_them_once_they_come(cx: &mut TestApp
     incoming(&wb, cx, accounts(|a| a.models.clear()));
     sent(&wb, cx);
     click_on_drawn(cx, "composer-model");
-    let ask = Call::AccountModels { account_id: AGY.1 };
-    assert_eq!(sent(&wb, cx), [ask], "only of the one that has said none");
+    let asked = |cx: &mut VisualTestContext| {
+        let of = |c: &Call| match c {
+            Call::AccountModels { account_id } => Some(*account_id),
+            _ => None,
+        };
+        sent_all(&wb, cx).iter().filter_map(of).collect::<Vec<_>>()
+    };
+    // Claude's always: the daemon knows whether they are still right.
+    assert_eq!(asked(cx), [1, 2, AGY.1]);
     click_on_drawn(cx, "picker-account-2");
     let models = |cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| {
@@ -47,7 +54,7 @@ fn the_picker_asks_for_its_models_and_shows_them_once_they_come(cx: &mut TestApp
     camera_saved(&wb, cx);
     sent(&wb, cx);
     click_on_drawn(cx, "composer-model");
-    assert_eq!(sent(&wb, cx), [], "they are known now");
+    assert_eq!(asked(cx), [1, 2], "its own are known now");
 }
 
 /// Picked for the next message, so that is what the pill is about.

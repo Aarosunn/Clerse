@@ -8,6 +8,8 @@
 //! request's), `silent` (never answer), or unset or no such file (answer `subtype: "error"`).
 //! `FAKE_CLAUDE_USAGE` (what it says to `get_usage`): a path to the JSON that stands in the answer's
 //! `response`, else as `FAKE_CLAUDE_CONTEXT`. Both files are read at each request.
+//! `FAKE_CLAUDE_MODELS` (what it says to `initialize`): as `FAKE_CLAUDE_USAGE`; unset: `fake/initialize.json`,
+//! whose account is made up.
 //! `FAKE_CLAUDE_ASIDE_FIXTURE` (ndjson used instead when argv has `--permission-prompts`: a btw).
 //! `FAKE_CLAUDE_ASIDE_RESUMED_FIXTURE` (a btw's fixture when argv also has `--resume`: a resume miss).
 //! `FAKE_CLAUDE_NO_READ` (set: never read stdin, just sleep: a process that stalls its writer).
@@ -48,6 +50,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 #[path = "fake/damage.rs"]
 mod damage;
 
+const INITIALIZE: &str = include_str!("fake/initialize.json");
 const DEFAULT_FIXTURE: &str = include_str!("../../../../dev/fixtures/claude/deny.ndjson");
 
 /// Stdin, read by a thread, so that an `interrupt` is seen while a turn is replayed.
@@ -390,12 +393,25 @@ fn next_message(
             let task = r["request"]["task_id"].as_str().unwrap_or_default();
             input.shells.stop(task, out);
         }
-        if r["request"]["subtype"] == "get_usage" {
-            let whole = |answer| {
-                serde_json::json!({"type": "control_response",
-                    "response": {"subtype": "success", "response": answer}})
+        let whole = |answer| {
+            serde_json::json!({"type": "control_response",
+                "response": {"subtype": "success", "response": answer}})
+        };
+        if r["request"]["subtype"] == "get_usage"
+            && let Some(answer) = told("FAKE_CLAUDE_USAGE", &r, whole)
+        {
+            say(out, &answer);
+        }
+        if r["request"]["subtype"] == "initialize" {
+            let answer = match std::env::var_os("FAKE_CLAUDE_MODELS") {
+                Some(_) => told("FAKE_CLAUDE_MODELS", &r, whole),
+                None => {
+                    let mut answer = whole(serde_json::from_str(INITIALIZE).expect("JSON"));
+                    answer["response"]["request_id"] = r["request_id"].clone();
+                    Some(answer)
+                }
             };
-            if let Some(answer) = told("FAKE_CLAUDE_USAGE", &r, whole) {
+            if let Some(answer) = answer {
                 say(out, &answer);
             }
         }

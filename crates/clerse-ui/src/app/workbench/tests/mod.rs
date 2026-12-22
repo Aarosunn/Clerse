@@ -214,8 +214,8 @@ fn sent_all(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
 }
 
 /// What the owner's actions sent since the last call: without the `chat.get_mode` and
-/// `agent.list` reads a window makes when it first shows, and the `usage.refresh` after a reply (they
-/// have their own tests).
+/// `agent.list` reads a window makes when it first shows, the `usage.refresh` after a reply and the
+/// `account.models` of a picker that opens (they have their own tests).
 fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
     let mut calls = sent_all(wb, cx);
     calls.retain(|c| {
@@ -225,6 +225,7 @@ fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
                 | Call::AgentList { .. }
                 | Call::ShellList { .. }
                 | Call::UsageRefresh { .. }
+                | Call::AccountModels { .. }
         )
     });
     calls

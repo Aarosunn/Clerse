@@ -133,6 +133,18 @@ pub(crate) fn usage_request_line(id: &str) -> Line {
         "request": {"subtype": "get_usage", "skip_behaviors": true}}))
 }
 
+pub(crate) fn models_request_id(n: u64) -> String {
+    format!("clerse-models-{n}")
+}
+
+/// Asks for the models, among all else the CLI says of itself (tried 2026-12-22, CLI 2.1.355: free,
+/// without a message). Only for a process that was started to be asked: it is meant as the first
+/// line, and what it does in a running chat was never recorded.
+pub(crate) fn models_request_line(id: &str) -> Line {
+    Line::new(&json!({"type": "control_request", "request_id": id,
+        "request": {"subtype": "initialize"}}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

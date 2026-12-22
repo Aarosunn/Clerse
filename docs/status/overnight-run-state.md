@@ -317,6 +317,12 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
   branch's plan after `/clear`) -> `v020-I5`. BN: tonight's clients keep up with the new daemon. Open with the owner: the
   `large-ask` lines limit 348 -> 356. claude2: no job, 5-hour window at 86 % until 21:10.
 
+- 17:30: on main `f5e9441e`: V6, I4, I5 (behaviour pass 164 of 164 on `d05d31ee`). In the merge check: D3b (Antigravity) + MODELS, then
+  S2b's tab. **The owner said yes to `large-ask` shapes 348 -> 356** (17:29). FIXI: I1 and I3 green at `e27d3d9b`, merges main
+  after D3b. Real agy: one whole turn right, then the weekly quota was gone; it says so as an ordinary answer -> D3b's
+  follow-up `v020-D3c`. Running: V7 (text fades in by words), H3 (cases never run in the app), S2b (scroll pill, zoom step).
+  Everything for tonight's build is to be green by 20:15.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
@@ -352,4 +358,4 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
   chat of the process). Make `codex` private in `lib.rs`. Add the folder, bin and fixtures to CLAUDE.md's layout.
 
 ## Real spend
-See `docs/status/cost-ledger.csv`. Codex: 14 short turns (CAP). Antigravity prompts: 0 of 3.
+See `docs/status/cost-ledger.csv`. Codex: 14 short turns (CAP). Antigravity prompts: 3 of 3 (17:28: one whole turn right; two met the used-up weekly quota).

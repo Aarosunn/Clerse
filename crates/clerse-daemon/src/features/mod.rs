@@ -14,6 +14,7 @@ pub mod context;
 pub mod files;
 pub mod folder;
 pub mod mode;
+pub mod models;
 pub mod plan;
 pub mod shells;
 pub mod spawned;
