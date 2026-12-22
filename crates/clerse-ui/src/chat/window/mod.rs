@@ -1030,6 +1030,7 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
         | Item::Stopped(_)
         | Item::Quiet(_)
         | Item::Failed(_)
+        | Item::Woken(_)
         | Item::ShellEnded { .. }
         | Item::ShellRights { .. } => 1,
         Item::Permission(_) => 4,
