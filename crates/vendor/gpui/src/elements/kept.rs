@@ -160,10 +160,16 @@ impl<S: PartialEq + 'static> Element for Kept<S> {
                 (window.request_layout(style, None, cx), None)
             }
             None => window.with_rendered_view(view.entity_id(), |window| {
-                let ((id, element), used) = window.noting_use(cx, |window, cx| {
+                let lay_out = |window: &mut Window, cx: &mut App| {
                     let mut element = (self.draw)(&shows, window, cx);
                     (element.request_layout(window, cx), element)
-                });
+                };
+                // Only a layer has to know what its content used.
+                let ((id, element), used) = if keep {
+                    window.noting_use(cx, lay_out)
+                } else {
+                    (lay_out(window, cx), Used::default())
+                };
                 (id, Some((element, used)))
             }),
         };
