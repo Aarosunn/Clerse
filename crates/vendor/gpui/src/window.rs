@@ -799,6 +799,8 @@ pub struct Window {
     /// The states used by what is drawn anew in this frame, as of its last render: those not used
     /// again go when the frame is done.
     pub(crate) released_element_states: Vec<ElementStateKey>,
+    /// Assets still loading, by type and hash, each with a view that is drawn again when it comes.
+    awaited_assets: FxHashSet<(TypeId, u64, EntityId)>,
     /// Set while drawing when a layer stands elsewhere than in the frame before.
     pub(crate) layers_moved: bool,
     /// What is painted now goes into a layer.
@@ -1189,6 +1191,7 @@ impl Window {
             next_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
             element_states: FxHashMap::default(),
             released_element_states: Vec::new(),
+            awaited_assets: FxHashSet::default(),
             layers_moved: false,
             in_layer: false,
             layers_moved_at: None,
@@ -2402,19 +2405,20 @@ impl Window {
     /// Note that the multiple calls to this method will only result in one `Asset::load` call at a
     /// time.
     pub fn use_asset<A: Asset>(&mut self, source: &A::Source, cx: &mut App) -> Option<A::Output> {
-        let (task, is_first) = cx.fetch_asset::<A>(source);
+        let (task, _) = cx.fetch_asset::<A>(source);
         task.clone().now_or_never().or_else(|| {
-            if is_first {
-                let entity_id = self.current_view();
-                self.spawn(cx, {
-                    let task = task.clone();
-                    async move |cx| {
-                        task.await;
+            // Every view that shows the asset has to be told, not only the first that asked: a
+            // cached view is not rendered again for any other reason.
+            let view = self.current_view();
+            let awaited = (TypeId::of::<A>(), crate::hash(source), view);
+            if self.awaited_assets.insert(awaited) {
+                self.spawn(cx, async move |cx| {
+                    task.await;
 
-                        cx.on_next_frame(move |_, cx| {
-                            cx.notify(entity_id);
-                        });
-                    }
+                    cx.on_next_frame(move |window, cx| {
+                        window.awaited_assets.remove(&awaited);
+                        cx.notify(view);
+                    });
                 })
                 .detach();
             }

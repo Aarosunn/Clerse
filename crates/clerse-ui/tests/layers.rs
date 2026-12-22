@@ -3,15 +3,15 @@
 
 use gpui::prelude::*;
 use gpui::{
-    AnyView, App, Bounds, Context, Entity, EntityInputHandler, FocusHandle, KeyBinding, Modifiers,
-    MouseButton, MouseMoveEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent, StyleRefinement,
-    TestAppContext, UTF16Selection, VisualTestContext, WeakEntity, Window, actions, canvas,
-    deferred, div, fill, live, point, px, size,
+    AnyView, App, Asset, Bounds, Context, Entity, EntityInputHandler, FocusHandle, KeyBinding,
+    Modifiers, MouseButton, MouseMoveEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent,
+    StyleRefinement, TestAppContext, UTF16Selection, VisualTestContext, WeakEntity, Window,
+    actions, canvas, deferred, div, fill, live, point, px, size,
 };
 use std::{
     cell::{Cell, RefCell},
     ops::Range,
-    rc::Rc,
+    rc::{Rc, Weak},
     time::Duration,
 };
 
@@ -42,6 +42,11 @@ struct Tile {
     moves: Vec<Point<Pixels>>,
     wheels: usize,
     dial: Rc<Dial>,
+    /// What each render left to its layer: they go together.
+    layers: Vec<Weak<()>>,
+    /// A picture it shows, and that picture once it has come.
+    picture: Option<Slow>,
+    shown: Option<Slow>,
     /// The state of the badge element, to see when gpui lets go of it.
     badge_state: Rc<RefCell<Option<WeakEntity<usize>>>>,
 }
@@ -61,6 +66,9 @@ impl Tile {
             moves: Vec::new(),
             wheels: 0,
             dial: Rc::default(),
+            layers: Vec::new(),
+            picture: None,
+            shown: None,
             badge_state: Rc::default(),
         }
     }
@@ -71,8 +79,11 @@ fn selector(tile: &str, part: &str) -> String {
 }
 
 impl Render for Tile {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
+        let of_layer = Rc::new(());
+        self.layers.push(Rc::downgrade(&of_layer));
+        self.shown = self.picture.and_then(|p| window.use_asset::<Slow>(&p, cx));
         let name = self.name;
         let (entity, focus) = (cx.entity(), self.focus.clone());
         let badge_state = self.badge_state.clone();
@@ -95,7 +106,10 @@ impl Render for Tile {
             .track_focus(&self.focus)
             .on_action(cx.listener(|t, _: &Poke, _, _| t.pokes += 1))
             .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, _, _| t.moves.push(e.position)))
-            .on_scroll_wheel(cx.listener(|t, _, _, _| t.wheels += 1))
+            .on_scroll_wheel(cx.listener(move |t, _, _, _| {
+                let _held = &of_layer;
+                t.wheels += 1
+            }))
             .child(format!("{name} {}", self.label))
             .child(
                 div()
@@ -159,6 +173,23 @@ impl Render for Tile {
                         .bg(gpui::green()),
                 ))
             })
+    }
+}
+
+/// An asset that takes this many milliseconds to load.
+#[derive(Clone, Copy, Debug, Hash, PartialEq)]
+struct Slow(u64);
+
+impl Asset for Slow {
+    type Source = Slow;
+    type Output = Slow;
+
+    fn load(source: Slow, cx: &mut App) -> impl Future<Output = Slow> + Send + 'static {
+        let loaded = (cx.background_executor()).timer(Duration::from_millis(source.0));
+        async move {
+            loaded.await;
+            source
+        }
     }
 }
 
@@ -513,6 +544,60 @@ fn keys_and_text_reach_the_focused_view_wherever_it_moves(cx: &mut TestAppContex
         tiles[0].read_with(cx, |t, _| (t.pokes, t.text.len())),
         (0, 0)
     );
+}
+
+#[gpui::test]
+fn a_layer_goes_when_its_view_is_rendered_again(cx: &mut TestAppContext) {
+    let (board, tiles, cx) = open(cx);
+    let alive = |cx: &mut VisualTestContext| {
+        tiles.each_ref().map(|tile| {
+            let layers = tile.read_with(cx, |t, _| t.layers.clone());
+            layers.iter().filter(|l| l.strong_count() > 0).count()
+        })
+    };
+    // The focused tile has the text field the platform types into.
+    cx.update(|window, cx| {
+        let focus = tiles[1].read(cx).focus.clone();
+        window.focus(&focus);
+    });
+    cx.run_until_parked();
+    let typed = renders(&tiles, cx)[1];
+    for _ in 0..20 {
+        cx.simulate_input("x");
+        pan(&board, point(px(1.), px(0.)), cx);
+    }
+    assert!(renders(&tiles, cx)[1] >= typed + 20);
+    assert_eq!(alive(cx), [1, 1]);
+    // And for good when the view does.
+    board.update(cx, |b, cx| {
+        b.tiles.pop();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(alive(cx), [1, 0]);
+}
+
+#[gpui::test]
+fn every_view_shows_the_picture_it_waits_for(cx: &mut TestAppContext) {
+    let (board, tiles, cx) = open(cx);
+    let shown = |cx: &mut VisualTestContext| {
+        (tiles.each_ref()).map(|tile| tile.read_with(cx, |t, _| t.shown))
+    };
+    for tile in &tiles {
+        tile.update(cx, |t, cx| {
+            t.picture = Some(Slow(50));
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+    pan(&board, point(px(5.), px(0.)), cx);
+    assert_eq!(shown(cx), [None, None]);
+    cx.executor().advance_clock(Duration::from_millis(50));
+    cx.next_frame();
+    assert_eq!(shown(cx), [Some(Slow(50)); 2]);
+    let before = renders(&tiles, cx);
+    cx.next_frame();
+    assert_eq!(renders(&tiles, cx), before, "once is enough");
 }
 
 #[gpui::test]

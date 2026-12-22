@@ -403,8 +403,9 @@ impl Window {
     /// Gives the input handler the platform had back to the layer it came from.
     pub(crate) fn take_back_input_handler(&mut self) {
         // The platform holds none while it is calling it; then the layer gets it at the next draw.
-        if let Some(handler) = self.platform_window.take_input_handler()
-            && let Some(layer) = handler.layer.clone()
+        // A handler in a layer does not hold on to it: neither would ever go.
+        if let Some(mut handler) = self.platform_window.take_input_handler()
+            && let Some(layer) = handler.layer.take()
         {
             layer.frame.borrow_mut().input_handlers.push(handler);
         }
@@ -416,8 +417,8 @@ impl Window {
         if let Some(handler) = handlers.pop() {
             self.platform_window.set_input_handler(handler);
         }
-        for handler in handlers {
-            if let Some(layer) = handler.layer.clone() {
+        for mut handler in handlers {
+            if let Some(layer) = handler.layer.take() {
                 layer.frame.borrow_mut().input_handlers.push(handler);
             }
         }
