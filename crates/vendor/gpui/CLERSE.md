@@ -20,6 +20,7 @@ Input and text:
   width. In 0.2.2 it kept the layout of the first, unconstrained measure, so in a flex row it was
   clipped without the "…" (cutting inside the measure instead leaves whatever the last sizing probe
   asked for). Drop with a release that ellipsizes in flex rows.
+  The line it was measured with is used again if that is the whole one, else a kept part shaped it twice.
 - `src/marks.rs` (new), `src/elements/div.rs`, `src/window.rs`: `debug_selector` names elements in every
   build once `on_marks` has set a listener, which gets each drawn frame's names, boxes and opacities (0.2.2 keeps
   them in test builds only). `CLERSE_UI_MAP` uses it so scripts find buttons by name. Without a

@@ -50,6 +50,7 @@ mod trail;
 mod views_list;
 mod views_window;
 mod window;
+mod window_head;
 
 pub use about::*;
 pub use agent_look::*;
