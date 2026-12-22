@@ -452,6 +452,16 @@ fn attempts_demo() -> Div {
         .child((div().flex().justify_end()).child(bubble_unsent(unsent)))
 }
 
+/// The files of a sent message over its text: a picture's kept place, a file.
+fn sent_files_demo() -> Div {
+    let files = [
+        sent_picture(s("shot.png"), None, (120., 72.)).into_any_element(),
+        sent_file(s("notes.md"), Icon::File).into_any_element(),
+    ];
+    let said = (div().child(sent_files(files))).child(text(14., TEXT).child("What is wrong here?"));
+    bubble_fit(said, 14., None)
+}
+
 /// Retry / edit / copy / branch under a stand-in bubble (copy just used: its tick), reply actions
 /// (copy / hide / edit), and the bubble's edit form around a stand-in editor.
 fn message_actions_demo() -> Div {
@@ -480,6 +490,38 @@ fn message_actions_demo() -> Div {
             14.,
             std::rc::Rc::new(|_, _, _| {}),
         ))
+}
+
+/// The model picker on its second account, the cursor in the levels: the shown account has fewer
+/// models than the first, so its column ends in blanks.
+fn model_picker_demo() -> impl IntoElement {
+    let account = |look, name: &'static str, models: &[&'static str]| PickerAccount {
+        look,
+        name: name.into(),
+        models: models.iter().map(|m| (*m).into()).collect(),
+    };
+    let rows = PickerRows {
+        accounts: vec![
+            account(
+                AgentLook::Claude,
+                "Claude",
+                &["Opus 5.5", "Sonnet 5.5", "Haiku 5.5"],
+            ),
+            account(AgentLook::Codex, "Codex", &["GPT-5.6 Sol", "GPT-5.6 Terra"]),
+        ],
+        levels: ["Low", "Medium", "High", "Max"].map(Into::into).to_vec(),
+        level_rows: 4,
+        account: Some(0),
+        model: Some(0),
+        level: Some(2),
+        effort: "High".into(),
+    };
+    let view = PickerView {
+        rows: std::sync::Arc::new(rows),
+        shown: 1,
+        cursor: PickAt::Level(1),
+    };
+    model_picker(text(TYPE_LABEL, TEXT).child("Opus 5.5"), Some(view), None)
 }
 
 /// The mode pill: auto quiet, bypass = approvals off.
@@ -671,6 +713,10 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((40., 1336., 400., 16.)).child(caption("agents window: a tab each, in a window's head")))
         .child(at((40., 1362., 640., 100.)).child(tab_row_demo(false)))
         .child(at((700., 1362., 300., 100.)).child(tab_row_demo(true)))
+        .child(at((600., 1484., 160., 16.)).child(caption("sent files")))
+        .child(at((600., 1510., 300., 170.)).child(sent_files_demo()))
+        .child(at((40., 1484., 300., 16.)).child(caption("model picker: accounts, models, levels")))
+        .child(at((40., 1724., 100., 20.)).child(model_picker_demo()))
         .child(at((356., 640., 280., 16.)).child(caption("agents: list, chips, facts")))
         .child(at((356., 660., 272., 230.)).child(side_list_demo()))
         .child(at((1030., 1336., 420., 24.)).child(side_chips_demo()))

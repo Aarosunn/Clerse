@@ -1,6 +1,17 @@
 use super::*;
+use crate::app::picker::Own;
 use crate::chat::slash::SuggestBody;
-use clerse_theme::components::{ChipMark, FileChip};
+use clerse_theme::components::{ChipMark, FileChip, PickAt};
+
+/// The model label of `win`, which runs on `label` while nothing was picked.
+fn model_label(t: &Workbench, win: WinId, label: &str) -> String {
+    t.controls.model_label(win, Own::first(label))
+}
+
+/// The open model picker: (the account shown, the cursor).
+fn picker(t: &Workbench) -> Option<(usize, PickAt)> {
+    t.controls.picker().map(|v| (v.shown, v.cursor))
+}
 
 #[gpui::test]
 fn clicking_a_margin_icon_moves_the_cursor_and_toggles_its_attachment(cx: &mut TestAppContext) {
@@ -45,19 +56,19 @@ fn the_model_picker_opens_by_click_and_key_and_owns_the_keys(cx: &mut TestAppCon
     // ctrl-m opens it on the main window's composer, on its current model (Opus 5.5).
     cx.simulate_keystrokes("ctrl-m");
     assert_eq!(
-        wb.read_with(cx, |t, _| (t.controls.open, t.controls.cursor)),
-        (Some((Menu::Model, 1)), 1)
+        wb.read_with(cx, |t, _| (t.controls.open, picker(t))),
+        (Some((Menu::Model, 1)), Some((0, PickAt::Model(1))))
     );
-    // j and h belong to the popover now: no canvas key fires.
+    // j and h belong to the picker now: no canvas key fires.
     cx.simulate_keystrokes("j h");
     wb.read_with(cx, |t, _| {
         assert_eq!((t.cursor, t.camera, t.scene.selected), before);
-        assert_eq!(t.controls.cursor, 2);
+        assert_eq!(picker(t), Some((0, PickAt::Account(0))));
     });
-    cx.simulate_keystrokes("enter");
+    cx.simulate_keystrokes("l j j enter");
     wb.read_with(cx, |t, _| {
         assert_eq!(t.controls.open, None);
-        assert_eq!(t.controls.model_label(1, "Opus 5.5"), "Sonnet 5.5");
+        assert_eq!(model_label(t, 1, "Opus 5.5"), "Sonnet 5.5");
     });
     // By mouse: the label opens it, a row picks.
     click_on(cx, "composer-model");
@@ -65,10 +76,10 @@ fn the_model_picker_opens_by_click_and_key_and_owns_the_keys(cx: &mut TestAppCon
         wb.read_with(cx, |t, _| t.controls.open),
         Some((Menu::Model, 1))
     );
-    click_on(cx, "popover-row-3");
+    click_on(cx, "picker-model-3");
     wb.read_with(cx, |t, cx| {
         assert_eq!(t.controls.open, None);
-        assert_eq!(t.controls.model_label(1, "Opus 5.5"), "Haiku 5.5");
+        assert_eq!(model_label(t, 1, "Opus 5.5"), "Haiku 5.5");
         let shown = t.windows[&1].read(cx).composer_ui.clone().unwrap();
         assert_eq!(shown.model, "Haiku 5.5", "the composer shows it");
     });
@@ -108,14 +119,17 @@ fn a_branchs_model_picker_hangs_over_the_views_beside_it(cx: &mut TestAppContext
         Some((Menu::Model, branch))
     );
     let before = wb.read_with(cx, |t, _| t.scene.selected);
-    // Row 6: Medium, in the right column.
-    click_on(cx, "popover-row-6");
-    let row = cx.debug_bounds("popover-row-6").unwrap();
+    // Medium, in the right column. It is read before the click: the picker is gone after.
+    let row = cx.debug_bounds("picker-level-1").unwrap();
+    click_on(cx, "picker-level-1");
     assert!(row.center().x > right, "past the branch's edge: {row:?}");
     wb.read_with(cx, |t, _| {
         assert_eq!(t.controls.open, None, "picked");
         assert_eq!(
-            t.controls.composer(branch, "").effort.as_deref(),
+            t.controls
+                .composer(branch, Own::first(""))
+                .effort
+                .as_deref(),
             Some("Medium")
         );
         assert_eq!(t.scene.selected, before, "the card under it got nothing");
@@ -196,14 +210,14 @@ fn composer_clicks_send_like_enter_and_ui_only_ones_send_nothing(cx: &mut TestAp
     cx.run_until_parked();
     sent(&wb, cx);
     click_on(cx, "composer-model");
-    click_on(cx, "popover-row-0");
+    click_on(cx, "picker-model-0");
     click_on(cx, "composer-attach");
     click_on(cx, "popover-row-3");
     cx.simulate_keystrokes("escape");
     assert!(sent(&wb, cx).is_empty(), "the popovers sent nothing");
     let win = wb.read_with(cx, |t, _| t.composer_win.unwrap());
     assert_eq!(
-        wb.read_with(cx, |t, _| t.controls.model_label(win, "x")),
+        wb.read_with(cx, |t, _| model_label(t, win, "x")),
         "Fable 5.2"
     );
     cx.simulate_keystrokes("enter");
@@ -216,12 +230,81 @@ fn composer_clicks_send_like_enter_and_ui_only_ones_send_nothing(cx: &mut TestAp
             prompt: "hi".into(),
             // The picker choice (Fable, row 0) now rides the turn.
             options: clerse_protocol::TurnOptions {
+                account_id: Some(1),
                 model: Some("fable".into()),
-                ..Default::default()
+                effort: None,
             },
             attachments: vec![],
         }]
     );
+}
+
+/// Pick `at` of account `account` in the model picker of the chat that is showing.
+fn pick_model(wb: &Entity<Workbench>, cx: &mut VisualTestContext, account: usize, at: PickAt) {
+    use crate::app::ui_state::UiAction;
+    wb.update_in(cx, |t, w, cx| {
+        t.open_menu(Menu::Model, w, cx);
+        t.ui_action(UiAction::PickRow(PickAt::Account(account)), w, cx);
+        t.ui_action(UiAction::PickRow(at), w, cx);
+        assert_eq!(t.controls.open, None);
+    });
+}
+
+/// The next message reads the whole chat again only when what it runs on changed.
+#[gpui::test]
+fn the_cache_cue_shows_after_a_change_and_not_after_the_same_pick(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.model_name = Some("opus".into());
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let cue = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            t.controls.composer(1, Own::first("Opus 5.5")).cue.is_some()
+        })
+    };
+    pick_model(&wb, cx, 0, PickAt::Model(1));
+    assert!(!cue(&wb, cx), "it ran on Opus already");
+    pick_model(&wb, cx, 1, PickAt::Model(1));
+    assert!(cue(&wb, cx), "another account has no cache of this chat");
+}
+
+/// Bypass does not go along to an account that has none: the chat is put in Auto at the pick, so
+/// before its next turn, and its pill has nowhere to go.
+#[gpui::test]
+fn a_bypass_chat_goes_to_auto_with_an_account_that_has_no_bypass(cx: &mut TestAppContext) {
+    use clerse_protocol::PermissionMode as P;
+    let (wb, cx) = open_live(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.accounts[1].capabilities.modes = vec![P::Auto];
+        l.dirty = true;
+    });
+    let bypass = Event::ChatModeUpdated {
+        node_id: 1,
+        mode: P::Bypass,
+    };
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(bypass)));
+    sent(&wb, cx);
+    pick_model(&wb, cx, 3, PickAt::Model(0));
+    assert_eq!(sent(&wb, cx), vec![], "Codex has it too");
+    pick_model(&wb, cx, 1, PickAt::Model(0));
+    let auto = Call::ChatSetMode {
+        node_id: 2,
+        mode: P::Auto,
+    };
+    assert_eq!(sent(&wb, cx), vec![auto]);
+    let now_auto = Event::ChatModeUpdated {
+        node_id: 1,
+        mode: P::Auto,
+    };
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(now_auto)));
+    assert!(!wb.read_with(cx, |t, cx| t.windows[&1].read(cx).has_bypass));
+    click_on(cx, "win-mode-frame-1");
+    assert_eq!(sent(&wb, cx), vec![]);
 }
 
 /// Verify A 31: the first click on an unselected branch's `-` minimises it (the press used to

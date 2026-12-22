@@ -511,6 +511,8 @@ pub fn hit(h: ComposerHit) -> Option<Hit> {
         ComposerHit::Model => Hit::Model,
         ComposerHit::Context => Hit::Context,
         ComposerHit::Pick(i) => Hit::Pick(i),
+        ComposerHit::Picker(at) => Hit::PickRow(at),
+        ComposerHit::PickerHover(at) => Hit::Point(at),
         ComposerHit::Dismiss => Hit::Dismiss,
     })
 }
@@ -535,6 +537,7 @@ pub fn full_composer(
     let mut c = ui::Composer::full(slot, state)
         .chips(v.chips.clone())
         .cue(v.cue.as_ref().map(|s| SharedString::from(s.clone())))
+        .picker(v.picker.clone())
         .on_hit(move |h, w, cx| hit(h, w, cx));
     if let Some(s) = &v.suggest {
         let (list, at) = suggest_list(s, v.suggest_closing, composer_w, on_hit);
@@ -545,22 +548,14 @@ pub fn full_composer(
     context.model = v.model.clone();
     c = c.context(context);
     match &v.menu {
-        Some((m, rows, cursor)) => {
-            c.menu(
-                match m {
-                    Menu::Model => ui::ComposerMenu::Model,
-                    Menu::Attach => ui::ComposerMenu::Attach,
-                    Menu::Context => ui::ComposerMenu::Context,
-                },
-                match m {
-                    // The panel draws itself from the scene's numbers.
-                    Menu::Context => vec![],
-                    _ => rows.iter().map(popover_row).collect(),
-                },
-                *cursor,
-            )
-        }
-        None => c,
+        Some((Menu::Attach, rows, cursor)) => c.menu(
+            ui::ComposerMenu::Attach,
+            rows.iter().map(popover_row).collect(),
+            *cursor,
+        ),
+        // The panel draws itself from the scene's numbers.
+        Some((Menu::Context, ..)) => c.menu(ui::ComposerMenu::Context, vec![], 0),
+        Some((Menu::Model, ..)) | None => c,
     }
 }
 

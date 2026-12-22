@@ -508,6 +508,62 @@ fn bubble_box(content: impl IntoElement, size: f32, mark: Option<MessageMark>) -
         .children(mark.map(message_mark))
 }
 
+/// The files of a sent message, over its text (UX page `.bfiles`).
+pub fn sent_files(files: impl IntoIterator<Item = AnyElement>) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .gap(u(6.))
+        .mb(u(8.))
+        .children(files)
+}
+
+/// One of them (`.bfile`): `glyph` and its name.
+pub fn sent_file(name: SharedString, glyph: Icon) -> Div {
+    div()
+        .flex_none()
+        .h(u(24.))
+        .flex()
+        .items_center()
+        .gap(u(6.))
+        .px(u(8.))
+        .rounded(u(6.))
+        .bg(color(SENT_FILE_FILL))
+        .child(icon(glyph, u(11.), color(TEXT_PLACEHOLDER)))
+        .child(sent_name(TYPE_META, TEXT, name))
+}
+
+/// A picture of it (`.bfile.img`), drawn `w` x `h`, its name under it. `None`: its place is kept.
+pub fn sent_picture(
+    name: SharedString,
+    picture: Option<std::sync::Arc<gpui::RenderImage>>,
+    (w, h): (f32, f32),
+) -> Div {
+    let place = div().w(u(w)).h(u(h));
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(u(4.))
+        .p(u(4.))
+        .rounded(u(6.))
+        .bg(color(SENT_FILE_FILL))
+        .child(match picture {
+            Some(p) => place.child(gpui::img(p).w(u(w)).h(u(h)).rounded(u(SENT_PICTURE_RADIUS))),
+            None => place,
+        })
+        .child(sent_name(TYPE_SENT_PICTURE, TEXT_PLACEHOLDER, name).px(u(2.)))
+}
+
+fn sent_name(size: f32, c: u32, name: SharedString) -> Div {
+    mono(size, c)
+        .max_w(u(180.))
+        .overflow_hidden()
+        .text_ellipsis()
+        .child(name)
+}
+
 /// Its tooltip (`.bdraft`'s `title`).
 pub const UNSENT_TIP: &str = "Not sent yet: type the message below";
 

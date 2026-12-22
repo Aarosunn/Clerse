@@ -169,7 +169,7 @@ fn the_branch_button_makes_a_branch_beside_the_message(cx: &mut TestAppContext) 
         // The window's own pick, not what its messages asked for.
         t.controls.seed(
             1,
-            &clerse_protocol::TurnOptions {
+            clerse_protocol::TurnOptions {
                 model: Some("opus".into()),
                 effort: Some("low".into()),
                 ..Default::default()

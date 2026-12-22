@@ -161,6 +161,7 @@ impl ThreadWindow {
         big: bool,
         column: Option<f32>,
         md: Option<super::list::MdSpan>,
+        drawn: bool,
     ) -> AnyElement {
         let it = &items[i];
         let last = i + 1 == items.len();
@@ -171,6 +172,7 @@ impl ThreadWindow {
         let content: AnyElement = match it {
             Item::User {
                 blocks,
+                files,
                 attempts,
                 unsent,
             } => {
@@ -181,13 +183,24 @@ impl ThreadWindow {
                         .color(if *unsent { UNSENT_TEXT } else { TEXT })
                         .line(BUBBLE_LINE)
                         .id(("md", i));
+                    let said = match files.is_empty() {
+                        true => md.into_any_element(),
+                        false => {
+                            let pictures = self.pictures.as_ref();
+                            let files = crate::chat::pictures::sent_files(files, pictures, drawn);
+                            div().child(files).child(md).into_any_element()
+                        }
+                    };
                     let fit = match (&pill, column) {
                         // Beside its switcher the bubble keeps 118 px of the column clear (UX
                         // page `.bubble.hasatt { max-width: calc(100% - 118px) }`).
-                        (Some(_), Some(c)) => {
-                            ui::bubble_capped(md, bsize, self.mark(i), (c - ATTEMPTS_ROOM).max(40.))
-                        }
-                        _ => ui::bubble_fit(md, bsize, self.mark(i)),
+                        (Some(_), Some(c)) => ui::bubble_capped(
+                            said,
+                            bsize,
+                            self.mark(i),
+                            (c - ATTEMPTS_ROOM).max(40.),
+                        ),
+                        _ => ui::bubble_fit(said, bsize, self.mark(i)),
                     }
                     .child(self.drawn_probe(i));
                     let bubble = match unsent {

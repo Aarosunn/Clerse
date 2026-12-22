@@ -182,19 +182,28 @@ pub(crate) fn thread_map(nodes: &[Node]) -> Threads {
 }
 
 /// The name the composer's model button shows when the user has not picked a model, as the page
-/// spells it ("Opus 5.5"): the model setting (what the next turn is sent with), else the model of
-/// the newest reply on this thread, else the newest reply anywhere. With none of them the model is
-/// not known yet, so the button says only "Model".
-pub(super) fn thread_model_label(
-    visible: &[&Node],
-    setting: Option<&str>,
-    anywhere: Option<String>,
-) -> String {
-    setting
-        .map(str::to_string)
-        .or_else(|| visible.iter().rev().find_map(|n| n.content.model.clone()))
-        .or(anywhere)
-        .map_or_else(|| "Model".into(), |m| model_display(&m))
+/// spells it ("Opus 5.5"): what the next turn on the thread's account is sent with, so the model
+/// setting (it is Claude's), else the model of the account's newest reply on this thread, else of
+/// its newest reply anywhere. With none of them the model is not known yet: "Model", or the name of
+/// a CLI that is not Claude. A later account of the same CLI is named too.
+fn thread_model_label(model: &Model, visible: &[&Node]) -> String {
+    let account = visible.last().map_or(FIRST_ACCOUNT, |n| n.account_id);
+    let own = model.accounts.iter().find(|a| a.id == account);
+    let claude = own.is_none_or(|a| a.driver == Driver::Claude);
+    let said = |n: &Node| {
+        (n.account_id == account)
+            .then(|| n.content.model.clone())
+            .flatten()
+    };
+    let raw = (model.model_name.clone().filter(|_| claude))
+        .or_else(|| visible.iter().rev().find_map(|n| said(n)))
+        .or_else(|| model.nodes.iter().rev().find_map(said));
+    let name = match (raw, own) {
+        (Some(raw), _) => model_display(&model.accounts, &raw),
+        (None, Some(a)) if !claude => return a.name.clone(),
+        (None, _) => "Model".into(),
+    };
+    with_account(&model.accounts, account, name)
 }
 
 /// The `/clear` epoch of the daemon window with head `head`: a thread's messages from before it
@@ -345,9 +354,12 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
             Role::User => {
                 let unsent = n.content.text.is_empty() && !instead.is_empty();
                 if !n.content.text.is_empty() || unsent {
-                    let blocks = match unsent {
-                        true => unsent_text(ctx, n),
-                        false => asked(n),
+                    let (blocks, files) = match unsent {
+                        true => (unsent_text(ctx, n), vec![]),
+                        false => (
+                            parsed(n.id, 0, &n.content.text, false),
+                            n.content.attachments.clone(),
+                        ),
                     };
                     instead.push(ctx.groups.origin(n.id));
                     let (attempts, on) = counters(&std::mem::take(&mut instead));
@@ -356,6 +368,7 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
                     }
                     let it = Item::User {
                         blocks,
+                        files,
                         attempts,
                         unsent,
                     };
@@ -398,6 +411,7 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         d.node_of_item.insert((id, items.len()), head.id);
         items.push(Item::User {
             blocks: unsent_text(ctx, head),
+            files: vec![],
             attempts,
             unsent: true,
         });
@@ -587,27 +601,6 @@ fn ended_row(n: &Node) -> Option<Item> {
     })
 }
 
-/// The text of a message of yours, its attached files (refs from the daemon) named above it (M27).
-fn asked(n: &Node) -> Blocks {
-    let body = parsed(n.id, 0, &n.content.text, false);
-    if n.content.attachments.is_empty() {
-        body
-    } else {
-        let names: Vec<_> = n
-            .content
-            .attachments
-            .iter()
-            .map(|a| a.name.as_str())
-            .collect();
-        let mut combined = markdown::paragraph(vec![markdown::Inline::plain(format!(
-            "Attached: {}",
-            names.join(", ")
-        ))]);
-        combined.extend(body.iter().cloned());
-        Blocks::from(combined)
-    }
-}
-
 /// The text box under a thread: what its session runs on and how full it is.
 fn composer(
     ctx: &Ctx,
@@ -634,7 +627,7 @@ fn composer(
             .sum()
     });
     let selected = ctx.selected_win == Some(id);
-    let label = thread_model_label(nodes, model.model_name.as_deref(), model.model_label());
+    let label = thread_model_label(model, nodes);
     Composer::Full {
         branch: branch.to_string(),
         placeholder: if empty {

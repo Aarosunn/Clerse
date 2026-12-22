@@ -266,7 +266,7 @@ fn shell_place(live: &Live, shell: &clerse_protocol::Shell) -> String {
     format!("{canvas} \u{b7} {chat}")
 }
 
-/// The Permissions page (menu.js `makePerms`): the timeout, what a timeout does and the model,
+/// The Permissions page (menu.js `makePerms`): the timeout and what a timeout does,
 /// then the always-allowed tools the daemon keeps. misc-7's toggles and per-tool timeouts have no
 /// backend and are gone (never invented). The focus mark shows only while the keys are
 /// on the page.
@@ -292,7 +292,6 @@ fn permissions(live: &Live, st: &MenuState) -> Permissions {
             focused: row == Some(ROW_WHEN),
             open: st.sheet.when,
         },
-        model: None,
         rules: rule_rows(live, st, row),
     }
 }
@@ -867,7 +866,7 @@ pub(super) fn settings_keys() -> KeysSheet {
 /// ctrl-h and ctrl-l, caught before every other key while the sheet shows (menu.js `onKey`): the
 /// keys go to the section list or the page. A page that has no rows stays where it is, and
 /// ctrl-l on the page does nothing. Leaving the page drops what it had open (see
-/// [`MenuState::drop_open_controls`]).
+/// [`MenuState::drop_open_choice`]).
 pub(super) fn focus_sheet(st: &mut MenuState, page: bool) {
     if page {
         if st.sheet.section.has_rows() && st.sheet.zone != SheetZone::Page {
@@ -876,11 +875,11 @@ pub(super) fn focus_sheet(st: &mut MenuState, page: bool) {
         }
     } else {
         st.sheet.zone = SheetZone::Nav;
-        st.drop_open_controls();
+        st.drop_open_choice();
     }
 }
 
-/// A key on the sheet (after an open dropdown or the model field took theirs).
+/// A key on the sheet (after an open field took its own).
 pub(super) fn settings_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
     // `d d` needs its two presses in a row; a removed rule's collapse ends with any key.
     let armed = st.armed.take();
@@ -983,10 +982,6 @@ fn permissions_key(
                 v + TIMEOUT_STEP
             };
             Some(timeout_set(v.clamp(*SLIDER.start(), *SLIDER.end())))
-        }
-        "m" => {
-            st.ui.apply(UiAction::Open);
-            None
         }
         "enter" if st.row == ROW_WHEN => {
             st.sheet.when = Some(when_index(live));

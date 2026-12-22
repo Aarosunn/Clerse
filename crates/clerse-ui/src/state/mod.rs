@@ -10,10 +10,11 @@
 //! `"end"`; control chords are `"ctrl-n"` etc.
 
 use clerse_protocol::{
-    Account, AccountUsage, AllowRule, Aside, AsideId, AttachmentInput, Call, CanvasLayout,
-    Collection, CostReport, Decision, Driver, EndReason, ErrorCode, Event, Inbox, Node, NodeId,
-    NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, Role, RpcError,
-    Thinking, ToolCall, ToolKind, ToolPermission, TurnOptions, TurnStarted, ViewId, preorder,
+    Account, AccountUsage, AllowRule, Aside, AsideId, AttachmentId, AttachmentInput, Call,
+    CanvasLayout, Collection, CostReport, Decision, Driver, EndReason, ErrorCode, Event, Inbox,
+    Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId,
+    Role, RpcError, Thinking, ToolCall, ToolKind, ToolPermission, TurnOptions, TurnStarted, ViewId,
+    preorder,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -26,6 +27,17 @@ use crate::undo::{Entry, Placements, Surface, Token, Undo};
 pub enum View {
     Canvas,
     Menu,
+}
+
+/// What came of asking the daemon for an attachment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Fetched {
+    /// Its `data`: a picture's base64.
+    Data(String),
+    /// The daemon does not have it.
+    Refused,
+    /// No answer will come: the connection went.
+    Lost,
 }
 
 /// The popups that grow out of a chat's left edge (artifact `.vlib`, `.cside`, `.tpanel`): only
@@ -363,6 +375,8 @@ pub struct Model {
     /// Chips above the text box: what the next turn carries (`attach`).
     pub attachments: Vec<AttachmentInput>,
     queued_attachments: Vec<AttachmentInput>,
+    /// What came of each `attachment.get`, until the workbench takes it (`chat::pictures`).
+    pub(crate) fetched: Vec<(AttachmentId, Fetched)>,
     pub help: bool,
     pub connected: bool,
     /// The daemon has answered the first `project.list` of this run (the launch splash waits for it).
@@ -521,6 +535,7 @@ impl Model {
             describing: BTreeSet::new(),
             attachments: vec![],
             queued_attachments: vec![],
+            fetched: vec![],
             turn_options: Default::default(),
             help: false,
             connected: false,
@@ -784,16 +799,6 @@ impl Model {
 
     pub fn current_project(&self) -> Option<&Project> {
         self.projects.iter().find(|p| Some(p.id) == self.project)
-    }
-
-    /// Model label for the status line: the setting, else the latest one claude reported.
-    pub fn model_label(&self) -> Option<String> {
-        self.model_name.clone().or_else(|| {
-            self.nodes
-                .iter()
-                .rev()
-                .find_map(|n| n.content.model.clone())
-        })
     }
 
     /// "main" while the selection is on the first-child chain from its root,

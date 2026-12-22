@@ -167,7 +167,6 @@ pub(super) fn settings() -> Settings {
                 focused: false,
                 open: None,
             },
-            model: None,
             rules: rules
                 .iter()
                 .zip(1..)

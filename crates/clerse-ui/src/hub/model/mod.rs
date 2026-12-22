@@ -91,13 +91,6 @@ pub struct Hint {
     pub label: String,
 }
 
-/// An open dropdown: its rows `(label, chosen)` and the cursor row.
-#[derive(Debug, Clone, PartialEq)]
-pub struct DropMenu {
-    pub rows: Vec<(String, bool)>,
-    pub cursor: usize,
-}
-
 /// A section label with an optional count and unit: "All canvases 13".
 #[derive(Debug, Clone, PartialEq)]
 pub struct Head {
@@ -501,20 +494,6 @@ pub struct DropdownSetting {
     pub open: Option<usize>,
 }
 
-/// A free-text setting edited in place (live `global/model`). `value` is the typed text while
-/// `editing`.
-#[derive(Debug, Clone, PartialEq)]
-pub struct TextSetting {
-    pub label: String,
-    pub description: String,
-    pub value: String,
-    pub editing: bool,
-    /// Keyboard focus: the row's highlight, like `SliderSetting::focused`.
-    pub focused: bool,
-    /// The model dropdown, when open (UI-only).
-    pub menu: Option<DropMenu>,
-}
-
 /// One always-allowed tool on the Permissions page (menu.js `.pm .rule`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct AllowedRow {
@@ -550,14 +529,12 @@ impl Section {
     ];
 }
 
-/// The Permissions page of the settings sheet (menu.js `makePerms`): one card with the timeout,
-/// what a timeout does and (live only) the model, then the always-allowed tools.
+/// The Permissions page of the settings sheet (menu.js `makePerms`): one card with the timeout
+/// and what a timeout does, then the always-allowed tools.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Permissions {
     pub timeout: SliderSetting,
     pub when_passes: DropdownSetting,
-    /// Live only: the `global/model` row, last in the card.
-    pub model: Option<TextSetting>,
     /// Newest first; empty: "Nothing yet".
     pub rules: Vec<AllowedRow>,
 }

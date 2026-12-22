@@ -7,7 +7,7 @@ use super::Tx;
 use super::sh;
 use super::shell::icon_of;
 use crate::derive::agent_look;
-use crate::hub::live::{Click, SheetAction, SheetUi, UiAction, slider_value, track_fraction};
+use crate::hub::live::{Click, SheetAction, SheetUi, slider_value, track_fraction};
 use crate::hub::model::*;
 use clerse_protocol::AccountId;
 use clerse_theme::components::*;
@@ -165,38 +165,6 @@ fn slider_control(t: &SliderSetting, dragging: bool, tx: &Tx) -> AnyElement {
         .into_any_element()
 }
 
-/// What a dropdown lists, where its cursor is, and whether it is open.
-struct DropList {
-    rows: Vec<PopoverRow>,
-    cursor: usize,
-    open: bool,
-}
-
-/// A dropdown button (the model, the timeout action): its value and a chevron; open, the options
-/// list under it. `open` is as drawn now: a click on the open button closes it (the outside-click
-/// dismiss runs first and would be followed by a reopen).
-fn dropdown(
-    id: &'static str,
-    value: &str,
-    list: DropList,
-    toggle: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
-    pick: impl Fn(usize, &mut gpui::Window, &mut gpui::App) + 'static,
-    dismiss: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
-) -> AnyElement {
-    popover(
-        id,
-        chip(sh(value)).dropdown().on_click(id, toggle),
-        list.rows,
-        list.cursor,
-    )
-    .open(list.open)
-    .below()
-    .width(200.)
-    .on_pick(pick)
-    .on_dismiss(dismiss)
-    .into_any_element()
-}
-
 /// A press on page row `i` hands the page the keys, on that row (menu.js: a click on `.pm`).
 /// A press, not a click: the controls in the row (the choice's button, the slider, a rule's `x`)
 /// take their own click after it.
@@ -208,12 +176,11 @@ fn row_press(
     move |_, w, cx| tx.send(Click::PageRow(i), w, cx)
 }
 
-/// The body of the Permissions page (menu.js `makePerms`): one card with the timeout, what a
-/// timeout does and (live) the model; the always-allowed tools with their count; the note.
+/// The body of the Permissions page (menu.js `makePerms`): one card with the timeout and what a
+/// timeout does; the always-allowed tools with their count; the note.
 fn permissions(p: &Permissions, tx: &Tx, local: &SheetUi) -> Div {
     let t = &p.timeout;
     let w = &p.when_passes;
-    let when_last = p.model.is_none();
     let count = p.rules.iter().filter(|r| !r.leaving).count();
     div()
         .mt(u(22.))
@@ -241,17 +208,12 @@ fn permissions(p: &Permissions, tx: &Tx, local: &SheetUi) -> Div {
                         w.options.get(w.selected).map_or("", |o| o.1.as_str()),
                         when_choice(w, tx),
                         w.focused,
-                        when_last,
+                        true,
                     )
                     .cursor_pointer()
                     .debug_selector(|| "settings-row-when".into())
                     .on_mouse_down(MouseButton::Left, row_press(tx, 1)),
-                )
-                .children(p.model.as_ref().map(|m| {
-                    model_row(m, tx)
-                        .cursor_pointer()
-                        .on_mouse_down(MouseButton::Left, row_press(tx, 2))
-                })),
+                ),
         )
         // `.lb`: "Always allowed", its count, and the right-aligned lifetime note.
         .child(
@@ -269,7 +231,7 @@ fn permissions(p: &Permissions, tx: &Tx, local: &SheetUi) -> Div {
         .child(RulesCard {
             rows: p.rules.clone(),
             tx: tx.clone(),
-            first_row: if p.model.is_some() { 3 } else { 2 },
+            first_row: 2,
         })
         .child(
             text(TYPE_META, TEXT_FAINT)
@@ -454,42 +416,6 @@ fn rule_row(r: AllowedRow, row: usize, last: bool, tx: &Tx) -> AnyElement {
             d.opacity(opacity).h(u(RULE_ROW_H * height))
         },
     )
-}
-
-/// The model row: a text field while editing, else the dropdown of presets.
-fn model_row(m: &TextSetting, tx: &Tx) -> Div {
-    let control = if m.editing {
-        any(mono(TYPE_LABEL, TEXT).child(sh(&format!("{}\u{258F}", m.value))))
-    } else {
-        // UI-only: the list shows a pick, nothing is sent (`global/model` is written by the text
-        // edit, ↵ on this row).
-        let open = m.menu.is_some();
-        let rows = m.menu.as_ref().map_or(vec![], |d| {
-            d.rows
-                .iter()
-                .map(|(l, on)| popover_row(sh(l)).selected(*on))
-                .collect()
-        });
-        let (a, b, c) = (tx.clone(), tx.clone(), tx.clone());
-        dropdown(
-            "settings-model",
-            &m.value,
-            DropList {
-                rows,
-                cursor: m.menu.as_ref().map_or(0, |d| d.cursor),
-                open,
-            },
-            a.on(Click::Ui(if open {
-                UiAction::Close
-            } else {
-                UiAction::Open
-            })),
-            move |i, w, cx| b.send(Click::Ui(UiAction::Pick(i)), w, cx),
-            move |w, cx| c.send(Click::Dismiss, w, cx),
-        )
-    };
-    // Last in the card (H7b: under the timeout's choice).
-    setting_row(&m.label, &m.description, control, m.focused, true)
 }
 
 /// The Daemon page's card: label at the left, the value in mono at the right, 68 high each

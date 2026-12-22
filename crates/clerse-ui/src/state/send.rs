@@ -3,23 +3,31 @@
 use super::*;
 
 impl Model {
-    /// The model and effort the nearest user turn at or above `from` asked for, per field: what a
-    /// thread (a fork head especially) shows and resends (ADR 0006). Never the permission mode:
-    /// that is the chat's own (`chat.get_mode`), and a new branch starts at ask.
+    /// The account, model and effort the nearest user turn at or above `from` ran with, the last
+    /// two per field: what a thread (a fork especially) shows and resends (ADR 0006). A model or an
+    /// effort of another account means nothing to this one, so the walk ends where the account
+    /// changes. The first account is what the daemon takes when none is named, so it is not named:
+    /// a chat nobody chose for sends nothing. Never the permission mode: that is the chat's own
+    /// (`chat.get_mode`).
     pub fn inherited_options(&self, from: NodeId) -> TurnOptions {
         let mut out = TurnOptions::default();
+        let mut account = None;
         let mut cur = Some(from);
         while let Some(id) = cur {
             let Some(n) = self.nodes.iter().find(|n| n.id == id) else {
                 break;
             };
             if n.role == Role::User {
+                if *account.get_or_insert(n.account_id) != n.account_id {
+                    break;
+                }
                 let c = &n.content;
                 out.model = out.model.or_else(|| c.model.clone());
                 out.effort = out.effort.or_else(|| c.effort.clone());
             }
             cur = n.parent_id;
         }
+        out.account_id = account.filter(|&a| a != clerse_protocol::FIRST_ACCOUNT);
         out
     }
 

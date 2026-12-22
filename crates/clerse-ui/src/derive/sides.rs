@@ -270,7 +270,10 @@ fn agent_entry(ctx: &Ctx, a: &Agent) -> Entry {
         false => format!("{mins}m"),
     };
     let look = agent_look(model.driver_of(a.parent_node_id));
-    let whose = a.model.as_deref().map(model_display);
+    let whose = a
+        .model
+        .as_deref()
+        .map(|m| model_display(&model.accounts, m));
     Entry {
         id: a.id,
         name,
@@ -373,7 +376,10 @@ fn agent_body(
             ctx.now_ms,
         )));
     }
-    let label = a.model.as_deref().map(model_display);
+    let label = a
+        .model
+        .as_deref()
+        .map(|m| model_display(&model.accounts, m));
     let mut nums = format!("{} \u{b7} {}m", tools(a.tool_call_count), e.mins);
     if let Some(m) = &label {
         nums = format!("{nums} \u{b7} {m}");

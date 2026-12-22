@@ -20,11 +20,6 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
         focus_sheet(st, key == "ctrl-l");
         return None;
     }
-    // An open dropdown owns the keys.
-    if st.ui.open.is_some() {
-        menu_key(st, key);
-        return None;
-    }
     // A deny reason belongs to its request: if that request left (timed out, answered on the
     // canvas) the box ends and its text is dropped. A key typed for the box (text, Enter) is
     // spent on it, so it never answers the request that slid into the row; any other key acts
@@ -370,14 +365,6 @@ pub(super) fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Act
             match field {
                 Editing::Filter => None,
                 Editing::Why => deny_why(st, live),
-                Editing::Model => {
-                    let m = std::mem::take(&mut st.text).trim().to_string();
-                    Some(Action::Send(Call::SettingsSet {
-                        scope: s("global"),
-                        key: s("model"),
-                        value: if m.is_empty() { Value::Null } else { json!(m) },
-                    }))
-                }
                 Editing::Collection => add(st, live),
                 Editing::None => None,
             }

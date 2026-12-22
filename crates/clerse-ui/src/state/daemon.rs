@@ -185,6 +185,8 @@ impl Model {
                     self.restore_prompt(&p);
                 }
             }
+            // Asked again once the daemon is back.
+            Call::AttachmentGet { id } => self.fetched.push((*id, Fetched::Lost)),
             // The Hub's New that never got an answer: nothing to wait for.
             Call::ProjectAdd { .. } => {
                 menu_live::add_answered(&mut self.menu, call);
@@ -342,6 +344,13 @@ impl Model {
                 }
                 return vec![];
             }
+            // The message keeps the file's name.
+            Err(_) if matches!(call, Call::AttachmentGet { .. }) => {
+                if let Call::AttachmentGet { id } = call {
+                    self.fetched.push((*id, Fetched::Refused));
+                }
+                return vec![];
+            }
             // A clear while a turn runs: nothing changed; the composer says why.
             Err(e) if matches!(call, Call::ChatClear { .. }) && e.code == ErrorCode::Busy => {
                 self.clear_busy = true;
@@ -413,6 +422,12 @@ impl Model {
                         vec![]
                     }
                 }
+            }
+            Call::AttachmentGet { id } => {
+                let got = parse::<clerse_protocol::Attachment>(value)
+                    .map_or(Fetched::Refused, |a| Fetched::Data(a.data));
+                self.fetched.push((*id, got));
+                vec![]
             }
             // `d d`'s answer: the workspaces the daemon moved to the Inbox (PROTOCOL.md). The
             // undo restores exactly those (the reducer's were this client's view), and the toast
