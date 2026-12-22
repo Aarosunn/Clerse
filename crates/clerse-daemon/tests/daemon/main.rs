@@ -15,6 +15,7 @@ mod codex_chats;
 mod folder;
 mod fresh;
 mod harness;
+mod models;
 mod own_turns;
 mod permissions;
 mod plan;

@@ -6,6 +6,7 @@
 //! Wire format verified against claude 2.1.332, and re-checked on 2.1.339 by the captures listed
 //! in `dev/fixtures/claude/README.md` (replayed in `tests.rs`); see ADR 0001.
 
+use crate::data::store::ModelList;
 use clerse_protocol::{Capabilities, Model, PermissionMode};
 
 mod command;
@@ -18,14 +19,14 @@ mod talk;
 mod tests;
 mod translate;
 
-pub(crate) use command::{CONFIG_DIR_ENV, claude_bin, installed};
+pub(crate) use command::{CONFIG_DIR_ENV, build_of, claude_bin, installed};
 #[cfg(test)]
 pub(crate) use lines::answer_line;
 pub(crate) use parser::{cut_middle, kept_output, truncate};
 pub(crate) use session::{CHANGED_AT_START, ClaudeSession, Held};
 
 /// What `claude --effort` takes, lowest first.
-pub(crate) const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 /// What Clerse gets out of the `claude` CLI today.
 pub(crate) fn capabilities() -> Capabilities {
@@ -44,18 +45,21 @@ pub(crate) fn capabilities() -> Capabilities {
     }
 }
 
-/// The models a picker offers, by the CLI's own aliases (it has no call that lists them). A full
-/// model name works in `turn.send` too.
-pub(crate) fn models() -> Vec<Model> {
+/// The CLI's own aliases, for as long as it has not said its models (`features/models.rs`). Without a
+/// version: which one an alias means differs between CLIs. A full model name works in `turn.send` too.
+pub(crate) fn aliases() -> ModelList {
     let model = |id: &str, name: &str| Model {
         id: id.into(),
         name: name.into(),
         efforts: EFFORTS.map(Into::into).into(),
     };
-    vec![
-        model("fable", "Fable 5.2"),
-        model("opus", "Opus 5.5"),
-        model("sonnet", "Sonnet 5.5"),
-        model("haiku", "Haiku 5.5"),
-    ]
+    ModelList {
+        offered: vec![
+            model("fable", "Fable"),
+            model("opus", "Opus"),
+            model("sonnet", "Sonnet"),
+            model("haiku", "Haiku"),
+        ],
+        older: vec![],
+    }
 }

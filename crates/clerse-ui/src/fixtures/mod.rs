@@ -47,6 +47,7 @@ pub fn account(id: AccountId, name: &str) -> Account {
         },
         auto_asks: false,
         models: models(&claude, &["low", "medium", "high", "xhigh", "max"]),
+        older_models: vec![],
     }
 }
 

@@ -1,8 +1,9 @@
 //! Accounts and the limits their CLIs last reported (ADR 0025). Never a secret.
 
 use super::{DbResult, Store, enum_str, to_json};
-use clerse_protocol::{AccountId, AccountUsage, Driver};
+use clerse_protocol::{AccountId, AccountUsage, Driver, Model};
 use rusqlite::{OptionalExtension, Row, params};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// One row: what the user entered. What its CLI can do comes from the driver.
@@ -13,6 +14,25 @@ pub struct AccountRow {
     pub name: String,
     pub bin: Option<String>,
     pub config_dir: Option<String>,
+}
+
+/// The models of an account, in its CLI's order.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ModelList {
+    pub offered: Vec<Model>,
+    /// Those it still takes but does not offer any more.
+    pub older: Vec<Model>,
+}
+
+/// What came of asking an account's CLI for its models.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelsSaid {
+    /// The build that was asked; `None`: its program was not found.
+    pub build: Option<String>,
+    /// Unix ms.
+    pub ask_again_at: i64,
+    /// Empty: that build has never said.
+    pub list: ModelList,
 }
 
 const ACCOUNT_SELECT: &str = "SELECT id, driver, name, bin, config_dir FROM accounts";
@@ -57,12 +77,13 @@ impl Store {
         Ok(db.last_insert_rowid())
     }
 
-    /// Writes an account's name, CLI and folder. Its driver never changes. The limits of a folder
-    /// it no longer has go with it.
+    /// Writes an account's name, CLI and folder. Its driver never changes. The limits and the models
+    /// of a folder it no longer has go with it.
     pub fn save_account(&self, a: &AccountRow) -> DbResult<()> {
         self.db().execute(
             "UPDATE accounts SET name = ?2, bin = ?3, config_dir = ?4,
-                 usage_json = CASE WHEN config_dir IS ?4 THEN usage_json END
+                 usage_json = CASE WHEN config_dir IS ?4 THEN usage_json END,
+                 models_json = CASE WHEN config_dir IS ?4 THEN models_json END
              WHERE id = ?1",
             params![a.id, a.name, a.bin, a.config_dir],
         )?;
@@ -84,6 +105,26 @@ impl Store {
         self.db().execute(
             "UPDATE accounts SET usage_json = ?2 WHERE id = ?1",
             params![u.account_id, to_json(u)],
+        )?;
+        Ok(())
+    }
+
+    /// `None`: its CLI was never asked, or what is stored does not read.
+    pub fn models_said(&self, id: AccountId) -> DbResult<Option<ModelsSaid>> {
+        let json: Option<Option<String>> = (self.db())
+            .query_row(
+                "SELECT models_json FROM accounts WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(json.flatten().and_then(|j| serde_json::from_str(&j).ok()))
+    }
+
+    pub fn save_models_said(&self, id: AccountId, said: &ModelsSaid) -> DbResult<()> {
+        self.db().execute(
+            "UPDATE accounts SET models_json = ?2 WHERE id = ?1",
+            params![id, to_json(said)],
         )?;
         Ok(())
     }

@@ -7,6 +7,7 @@ use crate::data::store::now_ms;
 use crate::drivers::{self, Origin, Purpose, Question, Setup, codex};
 use crate::errors::{internal, not_found};
 use crate::features::accounts::{self, Cli};
+use crate::features::models;
 use clerse_protocol::{AccountId, AccountUsage, Driver, Event, RpcError, UsageWindow};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -215,10 +216,30 @@ async fn ask_idle(app: &App, cli: &Cli) -> Option<Vec<UsageWindow>> {
     timeout(IDLE_LIMIT, answer).await.ok()?.ok()
 }
 
-/// Asks a process of its own. In our folder and without the settings of any, so there is nothing to
-/// ask the user about (ADR 0032).
+/// Asks a process of its own; for the models too, if they are due.
 async fn ask_new(app: &Arc<App>, cli: &Cli) -> Option<Vec<UsageWindow>> {
-    let setup = Setup {
+    let setup = question_setup(app, cli);
+    let Some(asking) = models::begin(app, cli) else {
+        return drivers::ask_once(app, &setup, &Origin::New, Question::Usage).await;
+    };
+    let ((tell_models, models), (tell, usage)) = (oneshot::channel(), oneshot::channel());
+    let answers = async {
+        asking.heard(
+            timeout(models::LIMIT, models)
+                .await
+                .ok()
+                .and_then(Result::ok),
+        );
+        usage.await.ok()
+    };
+    let questions = [Question::Models(tell_models), Question::Usage(tell)];
+    drivers::ask_all(app, &setup, &Origin::New, questions, answers).await?
+}
+
+/// For a process that is only asked about its account. In our folder and without the settings of any,
+/// so there is nothing to ask the user about (ADR 0032).
+pub(crate) fn question_setup(app: &App, cli: &Cli) -> Setup {
+    Setup {
         cli: cli.clone(),
         cwd: app.data_dir.clone(),
         model: None,
@@ -227,8 +248,7 @@ async fn ask_new(app: &Arc<App>, cli: &Cli) -> Option<Vec<UsageWindow>> {
         chat_key: String::new(),
         agent_tools: false,
         own_settings: false,
-    };
-    drivers::ask_once(app, &setup, &Origin::New, Question::Usage).await
+    }
 }
 
 #[cfg(test)]

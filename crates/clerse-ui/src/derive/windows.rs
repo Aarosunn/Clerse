@@ -205,7 +205,7 @@ fn thread_model_label(ctx: &Ctx, visible: &[&Node]) -> String {
         .or_else(|| visible.iter().rev().find_map(|n| said(n)))
         .or_else(|| ctx.said_model(account));
     let name = match (raw, own) {
-        (Some(raw), _) => model_display(&model.accounts, &raw),
+        (Some(raw), _) => model_display(&model.accounts, account, &raw),
         (None, Some(a)) if !claude => return a.name.clone(),
         (None, _) => "Model".into(),
     };

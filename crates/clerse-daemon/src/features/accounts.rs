@@ -6,6 +6,7 @@ use crate::data::store::AccountRow;
 use crate::drivers::{self, acp, claude, codex};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::start;
+use crate::features::models;
 use clerse_protocol::{Account, AccountId, Driver, ErrorCode, Event, RpcError};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -119,7 +120,7 @@ fn codex_bin(app: &App, a: &AccountRow) -> PathBuf {
 }
 
 fn full(app: &App, a: AccountRow) -> Account {
-    let mut auto_asks = false;
+    let (mut auto_asks, mut older_models) = (false, vec![]);
     let (cli_version, models) = match a.driver {
         Driver::Codex => {
             let bin = codex_bin(app, &a);
@@ -134,7 +135,12 @@ fn full(app: &App, a: AccountRow) -> Account {
             auto_asks = known.auto_asks;
             (known.version(), known.models)
         }
-        Driver::Claude | Driver::Unknown => (None, drivers::models(a.driver)),
+        Driver::Claude => {
+            let list = models::of(app, a.id);
+            older_models = list.older;
+            (None, list.offered)
+        }
+        Driver::Unknown => (None, vec![]),
     };
     Account {
         id: a.id,
@@ -146,6 +152,7 @@ fn full(app: &App, a: AccountRow) -> Account {
         capabilities: drivers::capabilities(a.driver),
         auto_asks,
         models,
+        older_models,
     }
 }
 
@@ -155,11 +162,19 @@ pub(crate) fn list(app: &App) -> Result<Vec<Account>, RpcError> {
     Ok(rows.into_iter().map(|a| full(app, a)).collect())
 }
 
-/// `account.models`: asks an Antigravity that has not said its models. The others need no asking.
+/// `account.models`: asks an Antigravity that has not said its models, and a Claude whose models are
+/// due. Codex says them with a chat.
 pub(crate) fn ask_models(app: &Arc<App>, id: AccountId) -> Result<(), RpcError> {
-    if row(app, id)?.driver == Driver::Antigravity {
-        app.not_stopping()?;
-        let (app_c, cli) = (app.clone(), cli(app, id)?);
+    let driver = row(app, id)?.driver;
+    if !matches!(driver, Driver::Antigravity | Driver::Claude) {
+        return Ok(());
+    }
+    app.not_stopping()?;
+    let cli = cli(app, id)?;
+    if driver == Driver::Claude {
+        models::ask(app, &cli);
+    } else {
+        let app_c = app.clone();
         app.spawn(async move { acp::learn_models(&app_c, &cli).await });
     }
     Ok(())
@@ -238,7 +253,8 @@ fn check(app: &App, mut a: AccountRow) -> Result<AccountRow, RpcError> {
     Ok(a)
 }
 
-fn changed(app: &App) -> Result<(), RpcError> {
+/// Tells every client the accounts. The caller holds [`App::account_changes`].
+pub(crate) fn changed(app: &App) -> Result<(), RpcError> {
     app.emit_to_all(Event::AccountsUpdated {
         accounts: list(app)?,
     });
