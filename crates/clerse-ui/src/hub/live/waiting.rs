@@ -55,8 +55,13 @@ pub(super) fn glyph(r: &PermissionRequest) -> Glyph {
 /// What "always allow" covers, as the button and the toast say it: the exact tool, as the
 /// rule `allow_always` adds is the whole tool in that canvas. (menu.js `wtWhat` says "edits"
 /// for a file edit; Rust names the tool, so the words match the rule: `Edit` allows no `Write`.)
-fn what(r: &PermissionRequest) -> &str {
-    &r.tool_name
+fn what(r: &PermissionRequest) -> String {
+    plain_line(&r.tool_name)
+}
+
+/// The command as it is shown (`c` copies it as asked).
+fn command(r: &PermissionRequest) -> String {
+    plain_text(&str_of(&r.input, "command"))
 }
 
 fn path_of(r: &PermissionRequest) -> String {
@@ -83,7 +88,7 @@ fn paths(r: &PermissionRequest, home: Option<&str>) -> Vec<String> {
 
 /// The request in one line (menu.js `wtRowText`, 380-385: keep the end that matters).
 pub(super) fn summary(r: &PermissionRequest, home: Option<&str>) -> String {
-    let cmd = str_of(&r.input, "command");
+    let cmd = command(r);
     let text = match kind(r) {
         Kind::Cmd => cmd,
         // The first real step: not a blank line, a comment or a `set -` line.
@@ -141,9 +146,9 @@ pub(super) fn summary(r: &PermissionRequest, home: Option<&str>) -> String {
         }
     };
     if text.trim().is_empty() {
-        r.tool_name.clone()
+        what(r)
     } else {
-        text
+        plain_line(&text)
     }
 }
 
@@ -153,10 +158,10 @@ pub(super) fn summary(r: &PermissionRequest, home: Option<&str>) -> String {
 /// A request with nothing to show but its tool is named once ("Bash", not "Bash Bash").
 pub(super) fn name(r: &PermissionRequest, home: Option<&str>) -> String {
     let text = summary(r, home);
-    if text == r.tool_name {
+    if text == what(r) {
         text
     } else {
-        format!("{} {}", r.tool_name, text)
+        format!("{} {text}", what(r))
     }
 }
 
@@ -200,9 +205,9 @@ pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) ->
     let plain =
         |text: &str| -> Vec<Vec<Tok>> { text.lines().map(|l| vec![tok(l, Tone::Plain)]).collect() };
     let (lines, numbered) = match kind(r) {
-        Kind::Cmd => (steps(&str_of(&r.input, "command")), false),
+        Kind::Cmd => (steps(&command(r)), false),
         Kind::Script => (
-            str_of(&r.input, "command")
+            command(r)
                 .split('\n')
                 .map(|l| shell::line(l, true))
                 .collect(),
@@ -229,7 +234,7 @@ pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) ->
             let cut = p.rfind('/').map_or(0, |i| i + 1);
             (
                 vec![vec![
-                    tok(format!("{} ", r.tool_name), Tone::Dim),
+                    tok(format!("{} ", what(r)), Tone::Dim),
                     tok(&p[..cut], Tone::Dim),
                     tok(&p[cut..], Tone::Lit),
                 ]],
@@ -237,7 +242,12 @@ pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) ->
             )
         }
         Kind::Url => {
-            let url = str_of(&r.input, "url");
+            let url = plain_line(&str_of(&r.input, "url"));
+            // Another CLI asks for the whole host, not for one page.
+            let verb = match r.driver {
+                Driver::Claude => "Fetch",
+                Driver::Codex | Driver::Unknown => "Reach",
+            };
             let scheme = ["https://", "http://"]
                 .into_iter()
                 .find(|s| url.starts_with(s))
@@ -246,7 +256,7 @@ pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) ->
             let host = rest.find('/').unwrap_or(rest.len());
             (
                 vec![vec![
-                    tok(format!("Fetch {scheme}"), Tone::Dim),
+                    tok(format!("{verb} {scheme}"), Tone::Dim),
                     tok(&rest[..host], Tone::Lit),
                     tok(&rest[host..], Tone::Dim),
                 ]],
@@ -273,6 +283,7 @@ pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) ->
                 .collect(),
             false,
         ),
+        Kind::Other if r.driver != Driver::Claude => (plain(&other_ask(r)), false),
         Kind::Other => (plain(&pretty(&r.input)), false),
     };
     let lines = if lines.is_empty() && limited(r) {

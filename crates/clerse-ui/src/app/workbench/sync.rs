@@ -88,6 +88,7 @@ impl Workbench {
         self.place_arrived();
         self.return_refused_ask(cx);
         self.say_clear_refused(cx);
+        self.close_after_clear(cx);
         // The chat's commands may have arrived (`chat.commands`, `chat_commands_updated`).
         self.slash_refresh();
         let Source::Live(l) = &mut self.source else {
@@ -144,6 +145,22 @@ impl Workbench {
                 self.section_fit = Some((placed.unwrap_or(f), true));
             } else if let Some(f) = section::refitted(&l.sections, s) {
                 self.section_fit = Some((f, false));
+            }
+        }
+        // The chat a branch was cut from by `/clear` closed: the branch has a section now, which
+        // goes under the others as a new chat's does, selected or not.
+        if l.canvas_shown {
+            let cut = |s: &&section::Drawn| {
+                let root = s.layout.root;
+                Some(s.id) != selected
+                    && !l.closed_chats.contains(&root)
+                    && !l.sections.iter().any(|w| w.layout.root == root)
+                    && (l.model.index_of(root))
+                        .is_some_and(|i| l.model.nodes[i].content.detached_from.is_some())
+            };
+            let cut: Vec<_> = d.sections.iter().filter(cut).cloned().collect();
+            for s in &cut {
+                l.place_new_chat(s, &d.sections);
             }
         }
         // What is open now is what the section is from here on: a stored one is stored again (no
@@ -435,7 +452,7 @@ impl Workbench {
             .scene
             .windows
             .iter()
-            .filter(|w| w.is_chat() && w.id != crate::derive::EMPTY_WIN)
+            .filter(|w| w.is_own_chat() && w.id != crate::derive::EMPTY_WIN)
             .count();
         let can_close_chat = open_chat_count >= 2;
         // Looked up per item below: built once per sync, not searched per item per window.

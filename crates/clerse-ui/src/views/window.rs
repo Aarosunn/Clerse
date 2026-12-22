@@ -389,7 +389,7 @@ impl Workbench {
         let Some(l) = self.live_mut() else {
             return;
         };
-        let here = (l.model.live_selected()).and_then(|n| l.model.root_of(n));
+        let here = l.selected_section();
         if here != Some(chat)
             && let Some(n) = l.model.chat_newest(chat)
         {
@@ -557,7 +557,7 @@ impl Workbench {
         let Some(l) = self.live_mut() else {
             return;
         };
-        let Some(chat) = (l.model.live_selected()).and_then(|n| l.model.root_of(n)) else {
+        let Some(chat) = l.selected_section() else {
             l.model.status = "View: select a chat first".into();
             l.dirty = true;
             return cx.notify();

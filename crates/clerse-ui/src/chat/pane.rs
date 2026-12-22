@@ -24,6 +24,8 @@ pub enum WindowKind {
     Chat,
     /// A thread forked from another window's message.
     Branch,
+    /// A branch whose message `/clear` took: a chat of its own that stands where the branch did.
+    Detached,
     /// A subagent's run, read only.
     Agent,
     /// A background command and its output.
@@ -66,7 +68,9 @@ pub struct Look {
     pub tile_name: &'static str,
     /// The glyph that takes it off the canvas. A branch has none: it is minimised.
     pub close: Option<Icon>,
-    /// It may close only while another of its kind is open.
+    /// Its head has a dash: there is something to minimise it to.
+    pub minimises: bool,
+    /// It may close only while another chat is open.
     pub close_needs_another: bool,
     pub arrows: Arrows,
     /// Its head shows the permission mode, when it has one stored.
@@ -92,6 +96,7 @@ static CHAT: Look = Look {
     entry: Entry::Fade,
     tile_name: "Chat",
     close: Some(Icon::X),
+    minimises: true,
     close_needs_another: true,
     arrows: Arrows::FullScreen,
     mode_pill: true,
@@ -106,10 +111,11 @@ static CHAT: Look = Look {
     gives_messages: true,
 };
 
-static BRANCH: Look = Look {
+const BRANCH: Look = Look {
     entry: Entry::Branch,
     tile_name: "Branch",
     close: None,
+    minimises: true,
     close_needs_another: false,
     arrows: Arrows::Focus,
     mode_pill: true,
@@ -124,12 +130,21 @@ static BRANCH: Look = Look {
     gives_messages: true,
 };
 
+/// A branch still, but it closes as the chat it is: there is no message to put it behind.
+static DETACHED: Look = Look {
+    close: Some(Icon::X),
+    minimises: false,
+    close_needs_another: true,
+    ..BRANCH
+};
+
 /// Artifact `agMake`: a branch's window without a name to change, a mode, retry / edit / branch
 /// on its task, or anyone typing.
 static AGENT: Look = Look {
     entry: Entry::Fade,
     tile_name: "Agent",
     close: Some(Icon::X),
+    minimises: true,
     close_needs_another: false,
     arrows: Arrows::Focus,
     mode_pill: false,
@@ -155,6 +170,7 @@ static SHELL: Look = Look {
     reply_mark: None,
     entry: Entry::Fade,
     close: Some(Icon::X),
+    minimises: true,
     close_needs_another: false,
     arrows: Arrows::Focus,
     mode_pill: false,
@@ -168,6 +184,7 @@ impl WindowKind {
         match self {
             WindowKind::Chat => &CHAT,
             WindowKind::Branch => &BRANCH,
+            WindowKind::Detached => &DETACHED,
             WindowKind::Agent => &AGENT,
             WindowKind::Shell => &SHELL,
         }

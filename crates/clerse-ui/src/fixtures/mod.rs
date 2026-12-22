@@ -48,7 +48,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 45] = [
+pub const DEV: [&str; 46] = [
     "canvas-md",
     // The look of a chat beside the UX page: your bubble, a reply, tool lines running / done /
     // failed, stopped and failed turns, a question card.
@@ -106,6 +106,8 @@ pub const DEV: [&str; 45] = [
     "canvas-tiles-waiting",
     // D2: its chat asks to edit several files, with what else the answer covers.
     "canvas-codex-ask",
+    // D2: it asks to run a command longer than the card is wide: all of it shows.
+    "canvas-codex-run",
     // D2: a Codex chat: a command, an edit of two files, its plan, and the question it ends with.
     "canvas-codex",
     // F3: that section with a branch put under the chat, in the left column.
@@ -367,6 +369,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-tiles" => canvas_tiles(Tiles::Plain).0,
         "canvas-tiles-waiting" => canvas_tiles(Tiles::Waiting).0,
         "canvas-codex-ask" => canvas_tiles(Tiles::Ask).0,
+        "canvas-codex-run" => canvas_tiles(Tiles::Command).0,
         "canvas-codex" => canvas_codex(),
         "canvas-tiles-column" => canvas_tiles(Tiles::Column).0,
         "canvas-tiles-drag" => canvas_tiles(Tiles::Drag).0,
@@ -532,10 +535,11 @@ fn canvas_md() -> Scene {
     scene
 }
 
-/// P15 / M8 / M72: a chat after `/clear` — empty welcome state ("What are we working on?"),
-/// title reset to "New chat", and its former branch detached ("forked from a cleared chat").
+/// A chat after `/clear` (REF `P9-clear`): the empty welcome under "New chat", its branch cut loose
+/// where it stood ("forked from a cleared chat"), and its Views window with a card of each. A
+/// second branch was minimised: it is a closed chat, so nothing here shows it.
 fn canvas_cleared() -> Scene {
-    use clerse_protocol::{Call, Node, NodeContent, NodeStatus, Project, Role};
+    use clerse_protocol::{Call, Event, Node, NodeContent, NodeStatus, Project, Role};
     const NOW: i64 = 1_764_200_000_000;
     let mut m = crate::state::Model::new("/w");
     m.on_connected();
@@ -547,131 +551,71 @@ fn canvas_cleared() -> Scene {
         ..Default::default()
     };
     m.on_response(&Call::ProjectList {}, Ok(serde_json::json!([project])));
-    let nodes = vec![
-        Node {
-            id: 10,
-            project_id: 1,
-            parent_id: None,
-            role: Role::User,
-            status: NodeStatus::Done,
-            content: NodeContent {
-                text: "Try a table keyed by tool instead of one number.".into(),
-                detached_from: Some(20),
-                ..Default::default()
-            },
-            account_id: 1,
-            claude_session_id: None,
-            x: 0.,
-            y: 0.,
-            created_at: NOW - 4 * 60_000,
+    let node = |id, parent_id, role, text: &str| Node {
+        id,
+        project_id: 1,
+        parent_id,
+        role,
+        status: NodeStatus::Done,
+        content: NodeContent {
+            text: text.into(),
+            ..Default::default()
         },
-        Node {
-            id: 11,
-            project_id: 1,
-            parent_id: Some(10),
-            role: Role::Assistant,
-            status: NodeStatus::Done,
-            content: NodeContent {
-                text: "Bash 30 s, Edit and Write 120 s, the rest the default.".into(),
-                ..Default::default()
-            },
-            account_id: 1,
-            claude_session_id: None,
-            x: 0.,
-            y: 0.,
-            created_at: NOW - 3 * 60_000,
-        },
+        account_id: 1,
+        claude_session_id: None,
+        x: 0.,
+        y: 0.,
+        created_at: NOW - 4 * 60_000,
+    };
+    let (user, reply) = (Role::User, Role::Assistant);
+    let cut = |id, text, off_canvas| {
+        let mut n = node(id, None, user, text);
+        n.content.branch_head = true;
+        n.content.detached_from = Some(1);
+        n.content.off_canvas = off_canvas;
+        n
+    };
+    let mut nodes = vec![
+        node(1, None, user, "Should Bash get a longer timeout?"),
+        node(
+            2,
+            Some(1),
+            reply,
+            "Probably: a command can run for minutes.",
+        ),
+        cut(
+            10,
+            "Try a table keyed by tool instead of one number.",
+            false,
+        ),
+        node(
+            11,
+            Some(10),
+            reply,
+            "Bash 30 s, Edit and Write 120 s, the rest the default.",
+        ),
+        cut(20, "What happens to a request over a restart?", true),
+        node(21, Some(20), reply, "It is denied."),
     ];
+    nodes[0].content.window_session_epoch = Some(1);
     m.on_response(
         &Call::NodeList { project_id: 1 },
         Ok(serde_json::json!(nodes)),
     );
-    let size = (440., 520.);
-    let detached = crate::canvas::section::Home::new(size, true).layout(10, (560., 100.));
-    let saved = clerse_protocol::CanvasLayout {
-        sections: vec![detached],
-        ..Default::default()
-    };
-    m.on_response(
-        &Call::CanvasGet { project_id: 1 },
-        Ok(serde_json::json!(saved)),
-    );
-    m.select(None);
-    let ui = crate::derive::UiState {
-        new_chat_size: Some(size),
-        zoom_percent: 83,
-        ..Default::default()
-    };
-    let mut scene = crate::derive::derive(&m, &ui, NOW).scene;
-    // Place the cleared "New chat" beside the detached branch.
-    let cleared_id = crate::derive::EMPTY_WIN;
-    let cleared = Win {
-        id: cleared_id,
-        section: Some(crate::canvas::layout::MAIN),
-        kind: WinKind::Thread,
-        title: "New chat".into(),
-        meta: None,
-        status: TabStatus::Idle(String::new()),
-        turn_time: None,
-        mode: Some(clerse_protocol::PermissionMode::Auto),
-        folded: false,
-        stack: None,
-        dimmed: false,
-        clay: false,
-        own: false,
-        scroll_end: true,
-        picked: false,
-        linked: false,
-        scale: 1.,
-        branch: Some("main".into()),
-        pane: Some(crate::chat::pane::WindowKind::Chat),
-        rect: Rect {
-            x: 60.,
-            y: 100.,
-            w: size.0,
-            h: size.1,
-        },
-        about: None,
-        agents: None,
-        body: Body::Thread {
-            items: vec![],
-            composer: Composer::Full {
-                branch: "main".into(),
-                placeholder: "How can I help you today?".into(),
-                mode: "normal".into(),
-                context_tokens: String::new(),
-                context_fill: 0.,
-                context: Default::default(),
-                model: "Opus 5.5".into(),
-            },
-        },
-    };
-    for w in &mut scene.windows {
-        if w.id == 10 {
-            w.title = "Branch".into();
-            w.status = TabStatus::Idle(String::new());
-        }
+    for (id, at, text) in [(1, 2, "Bash is the slow one"), (2, 11, "30 s, then 120 s")] {
+        let view = serde_json::json!({"id": id, "project_id": 1, "node_id": at, "state": "open",
+            "item": {"kind": "note", "title": "note", "text": text},
+            "created_at": 0, "updated_at": 0});
+        let view = serde_json::from_value(view).expect("a View");
+        m.apply(Event::ViewUpdated { view });
     }
-    scene.windows.insert(0, cleared);
-    scene.selected = Some(cleared_id);
-    scene.crumb = vec![
-        Crumb {
-            text: "clerse".into(),
-            mono: false,
-            current: false,
-        },
-        Crumb {
-            text: "New chat".into(),
-            mono: false,
-            current: true,
-        },
-        Crumb {
-            text: "main".into(),
-            mono: true,
-            current: false,
-        },
-    ];
-    scene
+    m.select(Some(1));
+    let ui = crate::derive::UiState {
+        new_chat_size: Some((777., 874.)),
+        zoom_percent: 76,
+        ..Default::default()
+    };
+    crate::derive::derive(&m, &ui, NOW).scene
 }
 
 /// L3b fixture: hidden reply (item 1), edited reply (item 3), denied-with-reply tool row (item 4),
@@ -738,6 +682,7 @@ fn canvas_l3b() -> Scene {
             Item::Permission(PermissionCard {
                 title: "Claude wants to run".into(),
                 command: "rm -rf target/tmp-shots".into(),
+                whole: false,
                 seconds_left: 9,
                 preview: vec![],
                 preview_more: 0,
@@ -864,6 +809,7 @@ fn canvas_look() -> Scene {
                 Item::Permission(PermissionCard {
                     title: "Which store should the branch test use?".into(),
                     command: String::new(),
+                    whole: false,
                     seconds_left: 41,
                     options: vec![
                         opt("1", "The in-memory store", true),

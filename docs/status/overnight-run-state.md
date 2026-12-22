@@ -197,6 +197,10 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - 05:25: all 13 real Codex checks of REAL.md done (19 of 40 turns, 22 of 60 processes), all as expected: image, restart (goes on by fork), mode change (new thread), btw, describe, branch of a btw, Stop in 0.3 s with the other chat running on and no command left, killed process (turn ends `crashed`, no command left, next message works), unknown fork refused. Script `.runs/tmp/D1/real2.py`.
 
+- 05:52: on main: P9 part 1, P3b parts 1 and 2, D2 part C (Codex asks can be allowed). In the gate: P9 parts 2 and 3 (L4). In work: D2 a re-check of a changed diff, then D and E; P9 part 4; P5b; P3b part 3 to 5.
+- Real Codex asks (28 of 40 turns, 24 of 60 processes): allow once, Stop with an open card, always and its removal, an edit outside the folder, the network, all as expected. NOT proven: an ask of a subagent (the model ran the command itself). Script `.runs/tmp/D2/asks.py <daemon> <parts>`.
+- For the owner: "Always allow" for Codex covers any command (or any edit) outside the sandbox in that project, and its button says so. The test log `.runs/tmp/D2/lines.log` held replies with the owner's Codex settings for about a minute; those lines were removed unread.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;

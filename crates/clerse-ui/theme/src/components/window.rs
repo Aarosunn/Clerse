@@ -281,6 +281,8 @@ pub struct WindowFrame {
     on_title_dbl: Option<ClickHandler>,
     /// A branch's chip in its tab: the message it forks (tooltip text, click).
     on_from: Option<(SharedString, ClickHandler)>,
+    /// What stands there once that message is gone (label, tooltip text).
+    cut_from: Option<(SharedString, SharedString)>,
     title_field: Option<NameField>,
     /// A row of tabs in place of the folder tab.
     tab_row: Option<TabRow>,
@@ -331,6 +333,7 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         on_tab_down: None,
         on_title_dbl: None,
         on_from: None,
+        cut_from: None,
         title_field: None,
         tab_row: None,
         scroll: None,
@@ -498,6 +501,16 @@ impl WindowFrame {
         f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_from = Some((tip.into(), Rc::new(f)));
+        self
+    }
+    /// In the place of [`WindowFrame::branch_point`] when the message is gone: `label` says what
+    /// the branch was forked from, `tip` why there is nothing to go to. Needs `id`.
+    pub fn cut_from(
+        mut self,
+        label: impl Into<SharedString>,
+        tip: impl Into<SharedString>,
+    ) -> Self {
+        self.cut_from = Some((label.into(), tip.into()));
         self
     }
     /// Edit the name in the tab: `field` in place of all the tab shows, its text where the name
@@ -818,6 +831,31 @@ impl WindowFrame {
                             .on_mouse_down(gpui::MouseButton::Left, keep_press)
                             .on_click(move |e, w, cx| h(e, w, cx))
                             .child(icon(Icon::ArrowUpLeft, u(12.), color(BRANCH_CHIP_ICON)))
+                    }),
+            )
+            .children(
+                self.cut_from
+                    .clone()
+                    .filter(|_| self.id.is_some())
+                    .map(|(label, tip)| {
+                        let sel = format!("win-cut-{}", self.id.clone().unwrap_or("frame".into()));
+                        mono(TYPE_TAB_META, CREAM)
+                            .font_weight(WEIGHT_SEMIBOLD)
+                            .id("win-cut")
+                            .debug_selector(move || sel.clone())
+                            .min_w_0()
+                            .h(u(18.))
+                            .line_height(u(18.))
+                            .px(u(6.))
+                            // 4 px after the title, whichever gap the tab has.
+                            .ml(u(if big { -7. } else { -3. }))
+                            .rounded(u(6.))
+                            .bg(color_a(BRANCH_CHIP_FILL_A))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .tooltip(text_tip(tip))
+                            .child(label)
                     }),
             )
         }

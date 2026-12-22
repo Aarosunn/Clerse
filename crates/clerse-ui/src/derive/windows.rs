@@ -258,10 +258,10 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
     // A chat carries its metadata on its root.
     let chat_root = head_node.filter(|n| n.is_chat());
     // The empty project's placeholder (no head) is a chat too.
-    let kind = if head.is_some() && chat_root.is_none() {
-        pane::WindowKind::Branch
-    } else {
-        pane::WindowKind::Chat
+    let kind = match (head, chat_root) {
+        (Some(_), None) => pane::WindowKind::Branch,
+        (_, Some(n)) if section_of(model, ctx.index, n.id) != n.id => pane::WindowKind::Detached,
+        _ => pane::WindowKind::Chat,
     };
     let is_branch = kind == pane::WindowKind::Branch;
     // The daemon's window the line on screen continues: its mode and `/clear` epoch.
@@ -435,7 +435,7 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
     });
     // Every chat's own chain is its "main" (rows = chats); a branch is named after its renamed
     // title (when set) or its first message.
-    let branch = if !is_branch {
+    let branch = if kind == pane::WindowKind::Chat {
         "main".to_string()
     } else {
         slug(
@@ -458,9 +458,12 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         section: Some(layout::MAIN),
         kind: WinKind::Thread,
         title,
-        meta: chat_root
-            .is_some_and(|n| n.content.detached_from.is_some())
-            .then(|| "forked from a cleared chat".into()),
+        meta: (chat_root.and_then(|n| n.content.detached_from)).map(|from| {
+            let of_branch =
+                (ctx.index.get(&from)).is_some_and(|&i| model.nodes[i].content.branch_head);
+            let what = if of_branch { "branch" } else { "chat" };
+            format!("forked from a cleared {what}")
+        }),
         status: tab_status(&visible_nodes, waiting, ctx.now_ms),
         // The daemon creates the reply node when the turn starts, so its age is the turn's.
         turn_time: visible_nodes
@@ -483,7 +486,9 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         pane: Some(kind),
         rect,
         about: about(model, kind, chat_root, &visible_nodes, items.is_empty()),
-        agents: chat_root.and_then(|root| model.agents_strip(root.id, ctx.now_ms)),
+        // Only the section's own chat has room for a strip above its head.
+        agents: (chat_root.filter(|_| kind == pane::WindowKind::Chat))
+            .and_then(|root| model.agents_strip(root.id, ctx.now_ms)),
         body: Body::Thread { items, composer },
     }
 }

@@ -99,7 +99,7 @@ pub struct UiState {
     pub unsent: HashMap<NodeId, String>,
 }
 
-/// Whose a View is: the chat (root node) and, when it was made in a branch of it, that
+/// Whose a View is: the chat (root node) and, when it was made in a branch in its section, that
 /// branch's name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ViewOwner {
@@ -351,12 +351,8 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         }
     }
     // A closed chat (`chat.canvas`) is not drawn at all: no window, no line, no Viewer.
-    let off = |id: &NodeId| {
-        index
-            .get(id)
-            .is_some_and(|&i| model.nodes[i].content.off_canvas)
-    };
-    map.list.retain(|t| !chat_of.get(&t.head).is_some_and(off));
+    map.list
+        .retain(|t| !(chat_of.get(&t.head)).is_some_and(|&c| closed(model, &index, c)));
     let threads = &map.list;
     for t in threads {
         for &i in &t.nodes {
@@ -413,12 +409,14 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     }
     d.docks = docks.clone();
 
-    // Which windows go where: one row per chat (its root thread), its branches under it.
+    // Which windows go where: one row per chat with a section of its own (its root thread), what
+    // stands in that section under it: its branches, and those `/clear` cut loose from it.
+    let section_of = |chat: NodeId| section_of(model, &index, chat);
     let mut parked = vec![];
     // Per chat: (root thread, branch threads with the branch index of their parent window).
     let mut chats: Vec<ChatRow> = vec![];
     for (ti, t) in threads.iter().enumerate() {
-        let chat = chat_of[&t.head];
+        let chat = section_of(chat_of[&t.head]);
         if t.head == chat {
             chats.push((chat, None, vec![]));
         }
@@ -443,19 +441,19 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
                 .position(|&(bt, _)| Some(threads[bt].head as WinId) == parent_win);
         c.2.push((ti, parent));
     }
-    // Whose View it is: the window its message is in and that window's chat; `None` for a View of
-    // no window of this canvas. One whose message was deleted stays in its chat's section, with
-    // no window of its own.
+    // Whose View it is: the chat of the section it is in and the window its message is in; `None`
+    // for a View of no window of this canvas. One whose message was deleted stays in its chat's
+    // section, with no window of its own.
     let owner = |v: &clerse_protocol::View| -> Option<(NodeId, Option<WinId>)> {
         let node = v.node_id?;
         if let Some(win) = d.win_of_node.get(&node) {
-            return Some((*chat_of.get(&node)?, Some(*win)));
+            return Some((section_of(*chat_of.get(&node)?), Some(*win)));
         }
         if index.contains_key(&node) {
             return None;
         }
         let known = ui.view_owners.get(&v.id).map(|o| o.chat);
-        let chat = known.or_else(|| kept_in(model.layout.as_ref(), v.id))?;
+        let chat = section_of(known.or_else(|| kept_in(model.layout.as_ref(), v.id))?);
         chats.iter().any(|c| c.0 == chat).then_some((chat, None))
     };
     // Daemon Views with a window, each in the row of its chat; none while its window is parked.
@@ -556,7 +554,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         if let Some(win) = v.node_id.and_then(|n| made_in(&d, &n))
             && let Some(&chat) = v.node_id.and_then(|n| chat_of.get(&n))
         {
-            let branch = (win != chat as WinId)
+            let branch = (win != section_of(chat) as WinId)
                 .then(|| branch_name.get(&win).cloned())
                 .flatten();
             d.view_owners.insert(v.id, ViewOwner { chat, branch });
@@ -989,6 +987,22 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     d
 }
 
+/// Chat `chat` was closed (`chat.canvas`).
+fn closed(model: &Model, index: &HashMap<NodeId, usize>, chat: NodeId) -> bool {
+    (index.get(&chat)).is_some_and(|&i| model.nodes[i].content.off_canvas)
+}
+
+/// The chat in whose section the windows of chat `chat` stand: its own, but a branch `/clear` cut
+/// loose stays where it was while that chat is on the canvas. Only the place: what is sent, the
+/// mode, the title and the lists go by the chat itself (`chat_of`, `Model::root_of`).
+fn section_of(model: &Model, index: &HashMap<NodeId, usize>, chat: NodeId) -> NodeId {
+    let node = |id: NodeId| index.get(&id).map(|&i| &model.nodes[i]);
+    match clerse_protocol::section_chat(node, chat) {
+        at if closed(model, index, at) => chat,
+        at => at,
+    }
+}
+
 /// The chat whose stored section has card `view` in one of its Views windows.
 fn kept_in(
     saved: Option<&clerse_protocol::CanvasLayout>,
@@ -1094,8 +1108,8 @@ pub(crate) use docked::Stretch;
 pub(crate) use docked::branch_name;
 pub use docked::{Dock, can_dock, pull_out};
 pub use format::*;
-pub use items::branch_point;
 pub(crate) use items::*;
+pub use items::{CUT_TIP, branch_point};
 use parse_cache::{parsed, sweep_parsed};
 pub(crate) use tool_rows::*;
 pub(crate) use windows::*;

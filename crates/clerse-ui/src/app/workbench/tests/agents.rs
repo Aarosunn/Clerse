@@ -255,6 +255,28 @@ fn esc_closes_the_open_directory_and_the_camera_goes_back(cx: &mut TestAppContex
     assert!(sent_all(&wb, cx).is_empty());
 }
 
+/// P9: `/clear` shuts the chat's directory and takes back its pan, as Esc does. A cleared branch's
+/// does not: the strip is the chat's.
+#[gpui::test]
+fn clearing_the_chat_closes_its_directory_and_a_cleared_branch_does_not(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_agents(cx);
+    let before = camera(&wb, cx);
+    click_on(cx, "agents-bar-1");
+    let cleared = |node_id| {
+        Incoming::msg(ServerMsg::event(Event::ChatCleared {
+            node_id,
+            session_epoch: 1,
+        }))
+    };
+    incoming(&wb, cx, cleared(3));
+    draw(cx);
+    assert!(open_directory(&wb, cx));
+    incoming(&wb, cx, cleared(1));
+    draw(cx);
+    assert!(!open_directory(&wb, cx));
+    assert_eq!(camera(&wb, cx), before);
+}
+
 #[gpui::test]
 fn esc_in_the_composer_leaves_it_first_and_the_directory_stays_open(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_agents(cx);

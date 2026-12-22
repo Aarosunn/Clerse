@@ -257,6 +257,11 @@ impl Win {
         self.pane == Some(crate::chat::pane::WindowKind::Chat)
     }
 
+    /// A chat of its own, in its section or where `/clear` cut it loose as a branch: it closes.
+    pub fn is_own_chat(&self) -> bool {
+        self.is_chat() || self.pane == Some(crate::chat::pane::WindowKind::Detached)
+    }
+
     /// How far the window's box reaches above its rect: a chat's subagent strip stands above its
     /// head (artifact `C.agTop`, which `bbox(true)` adds to the box).
     pub fn strip_h(&self) -> f32 {
@@ -809,6 +814,9 @@ pub struct Attachment {
 pub struct PermissionCard {
     pub title: String,
     pub command: String,
+    /// `command` is shown on rows of its own, all of it. Not for Claude: its commands stay in one
+    /// line beside the title, cut if they are longer.
+    pub whole: bool,
     pub seconds_left: u32,
     pub options: Vec<PermOption>,
     /// An edit's change as rows (relative line numbers), cut to a few; empty for other tools.
