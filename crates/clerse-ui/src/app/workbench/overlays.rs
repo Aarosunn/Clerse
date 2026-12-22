@@ -392,7 +392,7 @@ impl Workbench {
     /// already leaving, [`Splash::skip`]). Every press and key while it shows is its own, so none
     /// reaches the canvas or Hub under it.
     ///
-    /// [`Splash::skip`]: crate::chat::live::Splash::skip
+    /// [`Splash::skip`]: crate::chat::splash::Splash::skip
     pub(crate) fn skip_splash(&mut self, cx: &mut Context<Self>) {
         let Some(s) = self.splash.as_mut() else {
             return;

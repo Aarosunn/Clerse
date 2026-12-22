@@ -32,9 +32,11 @@ use crate::canvas::fit;
 use crate::canvas::paint::{Camera, LastOffsets, RouteCache, World, canvas, size_f};
 use crate::canvas::scene::{Body, Composer, Item, Rect, Scene, WinId};
 use crate::canvas::select::{drawn_rects, message_order, select_window, window_views};
+use crate::chat::connection;
 use crate::chat::input::{HistoryStep, Submitted, TextInput};
-use crate::chat::live::{self, Live, Splash, SplashPhase, unix_ms};
+use crate::chat::live::{self, Live, unix_ms};
 use crate::chat::note_editor::{CopyNothing, NoteEditor, PasteImage, chat_box};
+use crate::chat::splash::{Splash, SplashPhase};
 use crate::chat::stream::Stream;
 use crate::chat::window::{Anchor, Anchors, EventHandler, ThreadWindow, WinEvent};
 use crate::derive::{EMPTY_WIN, derive};
@@ -318,8 +320,8 @@ impl Workbench {
         model.tz = crate::hub::live::when::Tz::system();
         let mut this = Self::with_model(model, window, cx);
         this._tasks = vec![
-            live::run_connection(window, cx),
-            live::run_ticker(window, cx),
+            connection::run_connection(window, cx),
+            connection::run_ticker(window, cx),
         ];
         this.show_splash(cx);
         this

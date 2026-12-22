@@ -628,6 +628,7 @@ mod tests {
     use crate::state::Model;
     use crate::state::tests::node;
     use clerse_protocol::{Aside, Call, NodeContent, NodeStatus, Project, Role};
+    use clerse_theme::motion::{FAN_LINGER_MS, FAN_OPEN_DELAY_MS, FAN_REMOVE_MS};
     use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
     use serde_json::json;
 
@@ -676,7 +677,7 @@ mod tests {
     /// wall clock), and until then its rows are partly clipped, so a click on one can miss.
     fn settle_popup(cx: &mut VisualTestContext) {
         std::thread::sleep(std::time::Duration::from_millis(
-            clerse_theme::tokens::LEFT_POPUP_OPEN_MS + 30,
+            clerse_theme::motion::LEFT_POPUP_IN.ms + 30,
         ));
         redraw(cx);
     }
@@ -1062,7 +1063,7 @@ mod tests {
                 t.controls.open = on.then_some((crate::app::ui_state::Menu::Model, 1))
             }),
             ("splash", |t, on| {
-                t.splash = on.then(|| crate::chat::live::Splash::new(std::time::Instant::now()))
+                t.splash = on.then(|| crate::chat::splash::Splash::new(std::time::Instant::now()))
             }),
         ];
         for (what, set) in overlays {
@@ -1220,7 +1221,7 @@ mod tests {
             return;
         }
         let (wb, cx) = open(cx);
-        let wipe = std::time::Duration::from_millis(clerse_theme::tokens::LEFT_POPUP_CLOSE_MS);
+        let wipe = std::time::Duration::from_millis(clerse_theme::motion::LEFT_POPUP_OUT.ms);
         type Drawn = fn(&Workbench) -> bool;
         let popups: [(&str, Drawn); 2] =
             [("B", |t| t.btw.is_drawn()), ("a", |t| t.views.is_drawn())];

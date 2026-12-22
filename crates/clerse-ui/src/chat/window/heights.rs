@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use super::ItemKey;
+use super::rows::RowId;
 
 /// How far past each edge of the view messages are still built, as a share of its height: enough
 /// that a wheel step lands on built messages, little enough that most of a frame is what shows.
@@ -92,7 +92,7 @@ pub(super) struct Frame {
 #[derive(Debug, Default)]
 pub(super) struct Heights {
     basis: Option<Basis>,
-    keys: Vec<ItemKey>,
+    keys: Vec<RowId>,
     /// Parallel to `keys`.
     rows: Vec<Height>,
     /// The heights of the last frame's list, while its messages and basis are still these.
@@ -105,7 +105,7 @@ impl Heights {
     pub fn update(
         &mut self,
         basis: Basis,
-        keys: &[ItemKey],
+        keys: &[RowId],
         changed: impl Fn(usize) -> bool,
         guess: impl Fn(usize) -> f32,
     ) {
@@ -124,7 +124,7 @@ impl Heights {
             _ => 1.,
         };
         let same_basis = self.basis == Some(basis);
-        let old: HashMap<ItemKey, Height> = (self.keys.iter().copied())
+        let old: HashMap<RowId, Height> = (self.keys.iter().copied())
             .zip(self.rows.drain(..))
             .collect();
         // The last message reserves room for its icons, so becoming or ceasing to be it counts
@@ -149,13 +149,13 @@ impl Heights {
     }
 
     /// How tall message `key` is, in px, as last laid out or guessed.
-    pub fn px_of(&self, key: ItemKey) -> Option<f32> {
+    pub fn px_of(&self, key: RowId) -> Option<f32> {
         let i = self.keys.iter().position(|k| *k == key)?;
         Some(self.rows[i].px())
     }
 
     /// Message `key` was laid out `h` px tall by `basis`.
-    pub fn laid(&mut self, basis: Basis, key: ItemKey, h: f32, in_list: bool) {
+    pub fn laid(&mut self, basis: Basis, key: RowId, h: f32, in_list: bool) {
         if self.basis != Some(basis) {
             return;
         }
@@ -303,7 +303,7 @@ mod tests {
         view: 400.,
     };
 
-    fn keys(n: i64) -> Vec<ItemKey> {
+    fn keys(n: i64) -> Vec<RowId> {
         (0..n).map(|i| (i, 0, 0)).collect()
     }
 

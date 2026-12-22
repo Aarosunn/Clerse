@@ -67,7 +67,7 @@ fn a_branch_titled_main_does_not_expand(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let branch = wb.read_with(cx, |t, _| {
         let w = t.scene.windows.iter().find(|w| w.id == 5).unwrap();
-        (w.branch.clone(), w.chat)
+        (w.branch.clone(), w.is_chat())
     });
     assert_eq!(branch, (Some("main".into()), false));
     wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Expand(5), w, cx));

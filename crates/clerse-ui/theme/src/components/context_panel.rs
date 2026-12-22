@@ -379,13 +379,16 @@ impl RenderOnce for ContextPanel {
                                     )
                             }),
                         );
-                        // Unrolls from its top edge over the panel's fast beat, like the page's max-height.
+                        // Unrolls from its top edge (`.cx-items`: its height, and a faster fade).
                         let full = items_h(r.items.len());
-                        crate::motion::animate(
+                        crate::motion::timeline(
                             list,
                             ElementId::from((panel_id.clone(), format!("unroll-{i}-{clicks}"))),
-                            crate::motion::base(),
-                            move |d, t| d.h(u(full * t)).opacity(t),
+                            crate::motion::CONTEXT_LIST.ms,
+                            move |d, ms| {
+                                d.h(u(full * crate::motion::CONTEXT_LIST.at(ms)))
+                                    .opacity(crate::motion::CONTEXT_LIST_FADE.at(ms))
+                            },
                         )
                     });
                 div().child(head).children(items)
@@ -599,10 +602,10 @@ impl RenderOnce for ContextPopup {
             .into_any_element();
         let panel = match fade {
             Some(t) => div().opacity(1. - t).child(panel).into_any_element(),
-            None => crate::motion::animate(
+            None => crate::motion::play(
                 div().child(panel),
                 ElementId::from((self.id.clone(), "in")),
-                crate::motion::base(),
+                crate::motion::CONTEXT_IN,
                 |d, t| d.opacity(t).mt(u(-4. * (1. - t))),
             ),
         };

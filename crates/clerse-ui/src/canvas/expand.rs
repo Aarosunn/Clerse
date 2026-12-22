@@ -38,8 +38,6 @@ pub const SIDE: f32 = 8.;
 pub const TOP: f32 = CRUMB_DEPTH + SIDE;
 /// ... and its bottom and the canvas bottom (above the bottom bar, artifact `BAR = 62`).
 pub const BAR: f32 = BAR_DEPTH + SIDE;
-/// How long the camera glides there and back (artifact `camGo`).
-pub const GLIDE_MS: u64 = 320;
 
 /// The status line on expand, on putting back, and on a refused fold (artifact `say`).
 pub const SAY_EXPANDED: &str =
@@ -127,7 +125,7 @@ impl Workbench {
             self.refresh(cx);
         }
         let own = (self.scene.windows.iter())
-            .find(|w| w.id == id && w.chat && !w.folded)
+            .find(|w| w.id == id && w.is_chat() && !w.folded)
             .map(|w| w.rect);
         let Some(own) = own.filter(|_| self.scene.selected == Some(id)) else {
             return;
@@ -199,7 +197,7 @@ impl Workbench {
     fn glide_camera(&mut self, pan: (f32, f32), zoom: f32, cx: &mut Context<Self>) {
         self.camera_auto = false;
         let from = self.camera.zoom;
-        self.glide_eased(pan, zoom, GLIDE_MS, Ease::Cubic);
+        self.glide_eased(pan, zoom, clerse_theme::motion::CAM_GO.ms, Ease::Cubic);
         if self.glide.is_none() {
             self.rescale_scrolls(from, zoom, cx);
         }

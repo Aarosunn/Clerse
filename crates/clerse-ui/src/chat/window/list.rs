@@ -4,6 +4,7 @@
 
 use super::blocks::{BlockHeights, MIN_BLOCKS, block_hash};
 use super::heights::{Basis, Frame, Goal, Heights, OVERDRAW, Part, Plan};
+use super::rows::RowList;
 use super::*;
 use clerse_theme::components::{BlockSeen, BlockSpan, MD_BLOCK_GAP};
 
@@ -13,14 +14,18 @@ struct Pads {
     right: f32,
     top: f32,
     bottom: f32,
+    /// Between two rows.
+    gap: f32,
+    /// What the mark after the last row takes, with the room under it; 0: no mark.
+    mark: f32,
 }
 
 /// Heights measured beside the list, for the next draw to take.
-type Found = Rc<RefCell<Vec<(Basis, ItemKey, f32)>>>;
+type Found = Rc<RefCell<Vec<(Basis, RowId, f32)>>>;
 
 /// Block heights a long reply's blocks reported as they were laid out: (basis, reply, block,
 /// hash of the block, height).
-type BlocksFound = Rc<RefCell<Vec<(Basis, ItemKey, usize, u64, f32)>>>;
+type BlocksFound = Rc<RefCell<Vec<(Basis, RowId, usize, u64, f32)>>>;
 
 /// Which blocks of a long reply to build, and where they report their heights.
 pub(super) struct MdSpan {
@@ -39,10 +44,10 @@ pub(super) enum Row {
 #[derive(Default)]
 pub(super) struct ThreadList {
     pub(super) heights: Heights,
-    /// The window and reply states the heights are of, with their keys.
-    of: Option<(Rc<Win>, Vec<ItemKey>, Vec<ReplyMeta>)>,
+    /// The row versions the heights are of, and the ids they belong to.
+    of: (Vec<RowId>, Vec<u64>),
     /// The last frame's built messages: child index in the scroll list, key.
-    built: Vec<(usize, ItemKey)>,
+    built: Vec<(usize, RowId)>,
     basis: Option<Basis>,
     found: Found,
     /// The blocks of long replies (`blocks`).
@@ -73,7 +78,7 @@ impl ThreadList {
     fn md_span(
         &self,
         basis: Basis,
-        key: ItemKey,
+        key: RowId,
         it: &Item,
         gap: f32,
         lo: f32,
@@ -109,7 +114,7 @@ impl ThreadList {
         plan: &Plan,
         tops: &[f32],
         items: &[Item],
-        keys: &[ItemKey],
+        keys: &[RowId],
         block_gap: f32,
     ) -> (Vec<Row>, bool) {
         let (view, margin) = (frame.view, frame.view * OVERDRAW);
@@ -132,40 +137,18 @@ impl ThreadList {
         (rows, blanks)
     }
 
-    /// Bring the heights to this frame's thread.
-    fn update(
-        &mut self,
-        basis: Basis,
-        win: &Rc<Win>,
-        items: &[Item],
-        keys: &[ItemKey],
-        metas: &[ReplyMeta],
-        guess: impl Fn(usize) -> f32,
-    ) {
-        let same = self.of.as_ref().is_some_and(|(w, k, m)| {
-            Rc::ptr_eq(w, win) && k.as_slice() == keys && m.as_slice() == metas
-        });
-        if same {
-            self.heights.update(basis, keys, |_| false, guess);
+    /// Bring the heights to this frame's rows: a height is good for the version it was taken at.
+    fn update(&mut self, basis: Basis, rows: &RowList, guess: impl Fn(usize) -> f32) {
+        let (ids, versions) = (rows.ids(), rows.versions());
+        if self.of.0 == ids && self.of.1 == versions {
+            self.heights.update(basis, ids, |_| false, guess);
             return;
         }
-        self.blocks.retain(keys);
-        let of = self.of.take();
-        let was: HashMap<ItemKey, (&Item, Option<&ReplyMeta>)> = match &of {
-            Some((w, keys, metas)) => match &w.body {
-                Body::Thread { items, .. } => (keys.iter().copied())
-                    .zip(items)
-                    .enumerate()
-                    .map(|(i, (k, it))| (k, (it, metas.get(i))))
-                    .collect(),
-                _ => HashMap::new(),
-            },
-            None => HashMap::new(),
-        };
-        let changed = |i: usize| was.get(&keys[i]) != Some(&(&items[i], metas.get(i)));
-        self.heights.update(basis, keys, changed, guess);
-        drop(was);
-        self.of = Some((win.clone(), keys.to_vec(), metas.to_vec()));
+        self.blocks.retain(ids);
+        let was: HashMap<RowId, u64> = (self.of.0.drain(..)).zip(self.of.1.drain(..)).collect();
+        let changed = |i: usize| was.get(&ids[i]) != Some(&versions[i]);
+        self.heights.update(basis, ids, changed, guess);
+        self.of = (ids.to_vec(), versions.to_vec());
     }
 }
 
@@ -199,7 +182,7 @@ const MEASURE_ROOM: f32 = 100.;
 /// Lays `batch` out in a column as wide as the list's less `pad_x`, without drawing it, and puts
 /// the heights in `found`; then the window draws again to use them.
 fn measure_beside(
-    batch: Vec<(ItemKey, AnyElement)>,
+    batch: Vec<(RowId, AnyElement)>,
     basis: Basis,
     pad_x: Pixels,
     found: Found,
@@ -232,6 +215,17 @@ fn measure_beside(
 
 impl ThreadWindow {
     fn list_pads(&self, big: bool) -> Pads {
+        let (gap, mark) = (item_gap(big), TAIL_MARK + TAIL_MARK_BELOW);
+        if self.rows_are(Rows::Output) {
+            return Pads {
+                left: SHELL_PAD_X,
+                right: SHELL_PAD_X,
+                top: SHELL_PAD_Y,
+                bottom: SHELL_PAD_Y,
+                gap: 0.,
+                mark: 0.,
+            };
+        }
         if !big {
             // Small windows keep a lane free on the right (canvas-1 text stops 44 px short).
             return Pads {
@@ -240,6 +234,8 @@ impl ThreadWindow {
                 // Clear of the list's top band and fade (`ui::list_fade`).
                 top: LIST_BAND + 14.,
                 bottom: 12.,
+                gap,
+                mark,
             };
         }
         let c = self.reading(self.expanded.map(|r| r.w));
@@ -252,7 +248,13 @@ impl ThreadWindow {
             right: c.right,
             top: LIST_BAND + if plan { PLAN_FLOAT_ROOM } else { 14. },
             bottom: 30.,
+            gap,
+            mark,
         }
+    }
+
+    pub(super) fn rows_are(&self, r: Rows) -> bool {
+        self.look().is_some_and(|l| l.rows == r)
     }
 
     /// The selected window's reading column: its body's inner width (the window's, or full
@@ -276,7 +278,7 @@ impl ThreadWindow {
             .track_scroll(&self.scroll)
             .flex()
             .flex_col()
-            .gap(u(item_gap(big)))
+            .gap(u(pads.gap))
             .pl(u(pads.left))
             .pr(u(pads.right))
             // No bottom padding: the end mark's row holds the room under the last message.
@@ -301,7 +303,7 @@ impl ThreadWindow {
         list.harvest(&self.scroll);
         // Half the type size is about a character's width.
         let chars = ((basis.width / (size * 0.5)) as usize).max(1);
-        list.update(basis, &self.win, items, &self.keys, &self.reply_meta, |i| {
+        list.update(basis, &self.rows, |i| {
             text_rows(&items[i], chars) as f32 * size * PROSE_LINE * k
         });
 
@@ -310,8 +312,8 @@ impl ThreadWindow {
         let frame = Frame {
             pad_top: pads.top * k,
             // The mark after the last message is part of the space below it.
-            pad_bottom: (pads.bottom + item_gap(big) + TAIL_MARK + TAIL_MARK_BELOW) * k,
-            gap: item_gap(big) * k,
+            pad_bottom: (pads.bottom + pads.gap + pads.mark) * k,
+            gap: pads.gap * k,
             view: if laid_out > 0. {
                 laid_out
             } else {
@@ -342,12 +344,18 @@ impl ThreadWindow {
         let block_gap = size * MD_BLOCK_GAP * k;
 
         let draw = |i: usize, md: Option<MdSpan>| self.item(items, i, big, column, md);
-        let (planned, blanks) =
-            list.rows((basis, frame), &plan, &tops, items, &self.keys, block_gap);
+        let (planned, blanks) = list.rows(
+            (basis, frame),
+            &plan,
+            &tops,
+            items,
+            self.rows.ids(),
+            block_gap,
+        );
         let mut rows: Vec<AnyElement> = (planned.into_iter().enumerate())
             .map(|(child, row)| match row {
                 Row::Item(i, md) => {
-                    list.built.push((child, self.keys[i]));
+                    list.built.push((child, self.rows.ids()[i]));
                     if show == Some(i) {
                         self.scroll.scroll_to_item(child);
                     }
@@ -368,14 +376,16 @@ impl ThreadWindow {
                 .w(u(TAIL_MARK))
                 // Its own height holds the room under it: a scroll container leaves its bottom
                 // padding and its last child's bottom margin out of what it scrolls.
-                .h(u(TAIL_MARK + TAIL_MARK_BELOW + pads.bottom))
-                .child(div().size(u(TAIL_MARK)).child(self.tail_mark()))
+                .h(u(pads.mark + pads.bottom))
+                .children(
+                    (pads.mark > 0.).then(|| div().size(u(TAIL_MARK)).child(self.tail_mark())),
+                )
                 .into_any_element(),
         );
         list.basis = Some(basis);
         let beside = (!plan.measure.is_empty()).then(|| {
             let batch = (plan.measure.iter())
-                .map(|&i| (self.keys[i], draw(i, None)))
+                .map(|&i| (self.rows.ids()[i], draw(i, None)))
                 .collect();
             let pad_x = px((pads.left + pads.right) * k);
             measure_beside(batch, basis, pad_x, list.found.clone())
@@ -410,7 +420,7 @@ mod tests {
     /// a block blank.
     #[test]
     fn the_blocks_left_out_of_a_long_reply_count_as_blanks() {
-        let key: ItemKey = (1, 0, 0);
+        let key: RowId = (1, 0, 0);
         let blocks = vec![Block::Paragraph(vec![]); 100];
         let mut list = ThreadList::default();
         list.heights.update(BASIS, &[key], |_| false, |_| 50.);

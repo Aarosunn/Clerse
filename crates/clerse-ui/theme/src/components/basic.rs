@@ -312,20 +312,20 @@ pub struct Swap {
     key: ElementId,
     value: SharedString,
     child: Div,
-    ms: u64,
+    motion: motion::Motion,
 }
 
 pub fn swap(
     key: impl Into<ElementId>,
     value: impl Into<SharedString>,
-    ms: u64,
+    motion: motion::Motion,
     child: Div,
 ) -> Swap {
     Swap {
         key: key.into(),
         value: value.into(),
         child,
-        ms,
+        motion,
     }
 }
 
@@ -355,11 +355,10 @@ impl RenderOnce for Swap {
         if count == 0 {
             return self.child.into_any_element();
         }
-        motion::animate_eased(
+        motion::play(
             self.child.relative(),
             (self.key, count.to_string()),
-            motion::dur(self.ms),
-            motion::ease_lift,
+            self.motion,
             |d, t| d.top(u(motion::SWAP_RISE * (1. - t))).opacity(t),
         )
     }

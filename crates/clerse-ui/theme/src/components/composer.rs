@@ -124,6 +124,7 @@ pub struct Composer {
     cue: Option<SharedString>,
     suggest: Option<(AnyElement, Point<f32>)>,
     empty: bool,
+    off: bool,
 }
 
 impl Composer {
@@ -141,12 +142,19 @@ impl Composer {
             cue: None,
             suggest: None,
             empty: false,
+            off: false,
         }
     }
     /// The box of a chat with nothing in it yet (UX page `.cwin.empty .ccomposer`): a card with
     /// all four corners round, more padding and a shadow, and no branch tab (full only).
     pub fn empty(mut self) -> Self {
         self.empty = true;
+        self
+    }
+    /// The box of a window nobody types in (UX page `.ccomposer.off`): words and controls at half
+    /// strength, a "no" pointer, and no clicks (full only).
+    pub fn off(mut self) -> Self {
+        self.off = true;
         self
     }
     /// One reply box with a send button.
@@ -163,6 +171,7 @@ impl Composer {
             cue: None,
             suggest: None,
             empty: false,
+            off: false,
         }
     }
     /// Compact reply box at main-thread size: 50 px tall, body type, 32 px send (front window of
@@ -394,16 +403,13 @@ fn queue_tray(lines: Vec<SharedString>, on: &Option<HitHandler>) -> AnyElement {
                 .child(l)
         }))
         .children((more > 0).then(|| {
-            motion::animate(
+            motion::play(
                 mono(TYPE_META, TEXT_PLACEHOLDER)
                     .relative()
                     .child(format!("+{more} more")),
                 ("queue-more", more),
-                motion::dur(motion::QUEUE_MORE_MS),
-                |d, t| {
-                    d.top(u(motion::QUEUE_MORE_RISE * (1. - t)))
-                        .opacity(t.clamp(0., 1.))
-                },
+                motion::QUEUE_MORE,
+                |d, t| d.top(u(motion::QUEUE_MORE_RISE * (1. - t))).opacity(t),
             )
         }));
     let edit = clickable_tip(
@@ -462,14 +468,11 @@ fn queue_tray(lines: Vec<SharedString>, on: &Option<HitHandler>) -> AnyElement {
         .child(rows)
         .child(edit)
         .child(clear);
-    motion::animate(
+    motion::play(
         tray.relative(),
         "queue-tray-in",
-        motion::dur(motion::QUEUE_IN_MS),
-        |d, t| {
-            let e = motion::ease_out_cubic(t);
-            d.top(u(motion::QUEUE_IN_RISE * (1. - e))).opacity(e)
-        },
+        motion::QUEUE_IN,
+        |d, t| d.top(u(motion::QUEUE_IN_RISE * (1. - t))).opacity(t),
     )
 }
 
@@ -572,7 +575,8 @@ impl RenderOnce for Composer {
         // One flat row: the gaps are shrinkable spacers, so a narrow window (canvas-3) tightens
         // them instead of pushing the send button out of the composer.
         let gap = |w: f32| div().flex_basis(u(w)).flex_shrink().min_w_0();
-        let on = self.on_hit;
+        let off = self.off;
+        let on = self.on_hit.filter(|_| !off);
         // Hover fills sit in a padding that a negative margin cancels: the row's layout (and the
         // resting pixels) stay as they were.
         let plus = clickable(
@@ -722,6 +726,7 @@ impl RenderOnce for Composer {
             .flex()
             .items_center()
             .min_w_0()
+            .when(off, |d| d.opacity(COMPOSER_OFF_OPACITY))
             .child(mode)
             .child(gap(12.))
             .child(plus)
@@ -784,6 +789,7 @@ impl RenderOnce for Composer {
                         }
                     })
                     .bg(color(if typing { PILL_FOCUS } else { PILL }))
+                    .when(off, |d| d.cursor(gpui::CursorStyle::OperationNotAllowed))
                     .relative()
                     .child(probe(geo.boxed.clone()))
                     .children((!self.queue.is_empty()).then(|| queue_tray(self.queue, &on)))
@@ -797,6 +803,7 @@ impl RenderOnce for Composer {
                     .child(
                         div()
                             .min_h(u(21.))
+                            .when(off, |d| d.opacity(COMPOSER_OFF_OPACITY))
                             .font_family(ui_font())
                             .text_size(u(TYPE_BODY))
                             .text_color(color(TEXT_HINT))

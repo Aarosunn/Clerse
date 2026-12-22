@@ -152,7 +152,7 @@ pub fn suggest_visible_range(g: &SuggestGeom, scroll: f32) -> Range<usize> {
 
 /// The suggestion list for `g`: `rows`, the `cursor` row lit, scrolled by `scroll` design px.
 /// `key` keys the rise (or, with `closing`, the sink); a closing list stays drawn until the
-/// caller drops it after `SUGGEST_CLOSE_MS`. Place it at [`SuggestGeom::origin`].
+/// caller drops it after `motion::SUGGEST_OUT`. Place it at [`SuggestGeom::origin`].
 pub fn suggest_list(
     g: SuggestGeom,
     rows: &[SuggestRow],
@@ -284,21 +284,11 @@ fn bulge(
         .overflow_hidden()
         .child(content);
     let clip = if closing {
-        motion::animate_eased(
-            clip,
-            key,
-            motion::dur(SUGGEST_CLOSE_MS),
-            motion::ease_drawer_out,
-            move |d, t| d.h(u(h * (1. - t))),
-        )
+        motion::play(clip, key, motion::SUGGEST_OUT, move |d, t| {
+            d.h(u(h * (1. - t)))
+        })
     } else {
-        motion::animate_eased(
-            clip,
-            key,
-            motion::dur(SUGGEST_OPEN_MS),
-            motion::ease_lift,
-            move |d, t| d.h(u(h * t)),
-        )
+        motion::play(clip, key, motion::SUGGEST_IN, move |d, t| d.h(u(h * t)))
     };
     div()
         .relative()

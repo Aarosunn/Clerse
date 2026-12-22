@@ -25,29 +25,29 @@ pub enum HoverPart {
 /// and shifts the indices. Pure: the window feeds it hovers and runs the timer.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct HoverHold {
-    shown: Option<ItemKey>,
+    shown: Option<RowId>,
     /// The message whose buttons just hid and are fading out (`.mact { transition: opacity
     /// .12s }`): still drawn, going, until the fade's timer ends it.
-    leaving: Option<ItemKey>,
+    leaving: Option<RowId>,
     /// Where the pointer is now. One motion can enter a part and leave another, and gpui may tell
     /// the entered part first: only leaving this one counts as leaving.
-    over: Option<(ItemKey, HoverPart)>,
+    over: Option<(RowId, HoverPart)>,
     /// Bumped by every hover change: a hide timer only acts if nothing happened since it started.
     seq: u64,
 }
 
 impl HoverHold {
-    pub fn shown(&self) -> Option<ItemKey> {
+    pub fn shown(&self) -> Option<RowId> {
         self.shown
     }
 
     /// The message whose buttons are fading out, if any.
-    pub fn leaving(&self) -> Option<ItemKey> {
+    pub fn leaving(&self) -> Option<RowId> {
         self.leaving
     }
 
     /// The fade-out of `key` ran its course. True when something was still fading.
-    pub fn end_leave(&mut self, key: ItemKey) -> bool {
+    pub fn end_leave(&mut self, key: RowId) -> bool {
         if self.leaving != Some(key) {
             return false;
         }
@@ -57,7 +57,7 @@ impl HoverHold {
 
     /// The pointer is on this part of message `key`: its buttons show now, any pending hide is off.
     /// True when what shows changed.
-    pub fn enter(&mut self, key: ItemKey, part: HoverPart) -> bool {
+    pub fn enter(&mut self, key: RowId, part: HoverPart) -> bool {
         self.seq += 1;
         self.over = Some((key, part));
         self.leaving = None;
@@ -68,7 +68,7 @@ impl HoverHold {
 
     /// The pointer left this part of message `key`: the ticket a hide timer hands back to `expire`,
     /// or `None` when it is already on another part (nothing to hide).
-    pub fn leave(&mut self, key: ItemKey, part: HoverPart) -> Option<u64> {
+    pub fn leave(&mut self, key: RowId, part: HoverPart) -> Option<u64> {
         if self.over != Some((key, part)) {
             return None;
         }
@@ -89,7 +89,7 @@ impl HoverHold {
 
     /// The thread now has these messages: hide at once if the shown one is gone (a retry put a new
     /// attempt in its place), as its buttons go without a "left".
-    pub fn retain(&mut self, keys: &[ItemKey]) {
+    pub fn retain(&mut self, keys: &[RowId]) {
         if self.shown.is_some_and(|k| !keys.contains(&k))
             || self.leaving.is_some_and(|k| !keys.contains(&k))
         {
@@ -192,9 +192,11 @@ impl ThreadWindow {
                 format!("att-{id}-{i}"),
                 a,
                 Rc::new(move |hit: AttemptsHit, w, cx| on(WinEvent::Attempt(id, i, hit), w, cx)),
-                Some(Rc::new(move |at, w, cx| {
-                    grab(WinEvent::VersionGrab(id, i, at), w, cx)
-                })),
+                (self.look().is_some_and(|l| l.gives_messages)).then(|| {
+                    Rc::new(move |at, w: &mut Window, cx: &mut App| {
+                        grab(WinEvent::VersionGrab(id, i, at), w, cx)
+                    }) as _
+                }),
             )
             .into_any_element(),
         )
@@ -216,12 +218,7 @@ impl ThreadWindow {
         if self.row_visible(i) && !editing {
             let on = self.on_event.clone();
             let me = self.me.clone();
-            // A branch's message of yours: copy and branch only (UX page `showRa` for `.bb`).
-            let actions: &[MsgAction] = if self.win.chat {
-                &MsgAction::ALL
-            } else {
-                &[MsgAction::Copy, MsgAction::Branch]
-            };
+            let actions = self.look().map_or(&[][..], |l| l.message_actions);
             let row = message_actions_of(
                 format!("{id}-{i}"),
                 self.copied == Some(i),
@@ -291,12 +288,12 @@ impl ThreadWindow {
     }
 
     fn shows_buttons(&self, i: usize) -> bool {
-        self.hover.shown().is_some() && self.hover.shown() == self.keys.get(i).copied()
+        self.hover.shown().is_some() && self.hover.shown() == self.rows.ids().get(i).copied()
     }
 
     /// Message `i`'s buttons are drawn: shown, or fading out.
     fn row_visible(&self, i: usize) -> bool {
-        let key = self.keys.get(i).copied();
+        let key = self.rows.ids().get(i).copied();
         key.is_some() && (self.hover.shown() == key || self.hover.leaving() == key)
     }
 
@@ -305,7 +302,7 @@ impl ThreadWindow {
     fn fade_row(&self, i: usize, row: gpui::Div) -> AnyElement {
         use clerse_theme::motion;
         let shown = self.shows_buttons(i);
-        let key = self.keys[i];
+        let key = self.rows.ids()[i];
         let id = gpui::ElementId::Name(
             format!(
                 "mact-{}-{}-{}-{}-{}",
@@ -329,7 +326,7 @@ impl ThreadWindow {
         part: HoverPart,
     ) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
         let me = self.me.clone();
-        let key = self.keys[i];
+        let key = self.rows.ids()[i];
         move |hovered, _, cx| {
             if let Some(me) = me.as_ref().and_then(|m| m.upgrade()) {
                 me.update(cx, |t, cx| t.msg_hover(key, part, *hovered, cx));
@@ -337,7 +334,7 @@ impl ThreadWindow {
         }
     }
 
-    fn msg_hover(&mut self, key: ItemKey, part: HoverPart, hovered: bool, cx: &mut Context<Self>) {
+    fn msg_hover(&mut self, key: RowId, part: HoverPart, hovered: bool, cx: &mut Context<Self>) {
         if hovered {
             if self.hover.enter(key, part) {
                 cx.notify();

@@ -142,9 +142,8 @@ impl Workbench {
 }
 
 /// Screen px the canvas's left edge keeps clear of a left popup it slides into view
-/// (`panSide`: `view.x + 24`), and how long the slide takes.
+/// (`panSide`: `view.x + 24`).
 const PAN_SLACK: f32 = 24.;
-const PAN_MS: u64 = 280;
 
 impl Workbench {
     /// The window's rect on screen (world rect under the camera).
@@ -172,7 +171,12 @@ impl Workbench {
         if under > 0. {
             let mut to = self.target_camera();
             to.pan_drawn(under, 0.);
-            self.glide_to((to.pan.x, to.pan.y), to.zoom, PAN_MS);
+            self.glide_eased(
+                (to.pan.x, to.pan.y),
+                to.zoom,
+                clerse_theme::motion::CAM_ROOM.ms,
+                crate::canvas::camera::Ease::Cubic,
+            );
         }
     }
 

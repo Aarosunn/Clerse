@@ -239,7 +239,7 @@ impl RenderOnce for SectionFrame {
             .rounded_full()
             .bg(color(self.state.dot()));
         let dot = if self.state == SectionState::Working {
-            motion::pulse(dot, "section-live", motion::BREATH_MS, |d, t| {
+            motion::pulse(dot, "section-live", motion::BREATH, |d, t| {
                 d.opacity(1. - 0.65 * motion::breath(t))
             })
         } else {

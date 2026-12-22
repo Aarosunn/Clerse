@@ -30,6 +30,7 @@ use crate::chat::input::{Submitted, TextInput};
 use crate::chat::items::*;
 use crate::chat::live::TurnTime;
 use crate::chat::note_editor::NoteEditor;
+use crate::chat::pane::{Arrows, Look, Rows};
 use crate::markdown::text_len;
 
 /// Where a line can attach, recorded in screen space each frame.
@@ -320,15 +321,13 @@ pub struct ThreadWindow {
     step_input: Option<StepSlot>,
     /// Node id of each thread item (live; empty in fixtures), set by the workbench.
     pub nodes: Vec<Option<clerse_protocol::NodeId>>,
-    /// Identity of each item ([`item_keys`]): bump animations and measured heights follow items,
-    /// not indices (folding tool lines shifts indices).
-    keys: Vec<ItemKey>,
-    /// The window and node ids `keys` were made from.
-    keys_of: Option<(Rc<Win>, Vec<Option<clerse_protocol::NodeId>>)>,
-    /// Keys present at the first draw. Items not in it arrived while the window was open: they
+    /// The rows, each with its identity and content version: animations, hover and measured
+    /// heights follow rows, not indices (folding tool lines shifts indices).
+    rows: rows::RowList,
+    /// Ids present at the first draw. Items not in it arrived while the window was open: they
     /// bump in once. Those it opened with stay still (opening a project must not animate every
     /// message).
-    settled: Option<HashSet<ItemKey>>,
+    settled: Option<HashSet<RowId>>,
     /// External files currently dragged over this chat window (M60).
     pub(super) dropping: bool,
     /// Incremented when this chat transitions from empty to non-empty (M9: 420 ms composer glide).
@@ -366,8 +365,8 @@ pub struct ThreadWindow {
     lit: Option<(f64, u64)>,
     /// Streamed replies shown at the page's pace (`chat::reveal`), and what of each shows this
     /// frame.
-    reveals: crate::chat::reveal::Reveals<ItemKey>,
-    revealed: HashMap<ItemKey, crate::chat::reveal::Shown>,
+    reveals: crate::chat::reveal::Reveals<RowId>,
+    revealed: HashMap<RowId, crate::chat::reveal::Shown>,
     /// The reveal's and the mark's clock.
     born: std::time::Instant,
     /// Tests move this window's clock on by hand (seconds), so a reveal does not depend on how
@@ -377,29 +376,6 @@ pub struct ThreadWindow {
     /// The mark at the thread's end (`chat::work`), and the clock's reading this frame.
     work: crate::chat::work::Work,
     now: f64,
-}
-
-/// (node id, or `-(index + 1)` without one; kind tag; nth item of that kind in the node).
-type ItemKey = (i64, u8, usize);
-
-/// Stable identity per item: the same reply keeps its key when tool lines fold or unfold.
-fn item_keys(items: &[Item], nodes: &[Option<clerse_protocol::NodeId>]) -> Vec<ItemKey> {
-    let mut seen: HashMap<(i64, u8), usize> = HashMap::new();
-    items
-        .iter()
-        .enumerate()
-        .map(|(i, it)| {
-            let node = nodes.get(i).copied().flatten().unwrap_or(-(i as i64) - 1);
-            let tag = match it {
-                Item::User { .. } => 0,
-                Item::Assistant { .. } => 1,
-                _ => 2,
-            };
-            let n = seen.entry((node, tag)).or_default();
-            *n += 1;
-            (node, tag, *n - 1)
-        })
-        .collect()
 }
 
 impl WinEvent {
@@ -478,6 +454,11 @@ impl ThreadWindow {
         }
         changed
     }
+    /// What its kind has (`chat::pane`); `None`: a View card.
+    pub(super) fn look(&self) -> Option<&'static Look> {
+        Some(self.win.pane?.look())
+    }
+
     /// Where the window is drawn (canvas px): its full-screen rect while expanded, else its own.
     pub fn rect(&self) -> crate::canvas::scene::Rect {
         self.expanded.unwrap_or(self.win.rect)
@@ -548,8 +529,7 @@ impl ThreadWindow {
         let on_event = hold::gate(on_event, held.clone());
         ThreadWindow {
             nodes: vec![],
-            keys: vec![],
-            keys_of: None,
+            rows: Default::default(),
             settled: None,
             win: Rc::new(win),
             selected: false,
@@ -635,7 +615,7 @@ impl ThreadWindow {
             self.revealed.clear();
             return false;
         }
-        let replies: Vec<_> = (items.iter().zip(&self.keys))
+        let replies: Vec<_> = (items.iter().zip(self.rows.ids()))
             .filter_map(|(it, k)| match it {
                 Item::Assistant {
                     blocks, streaming, ..
@@ -665,7 +645,8 @@ impl ThreadWindow {
             self.work = Work::Still;
             return false;
         };
-        if clerse_theme::motion::disabled() {
+        let marked = self.look().is_some_and(|l| l.rows == Rows::Messages);
+        if clerse_theme::motion::disabled() || !marked {
             self.work = Work::Still;
             return false;
         }
@@ -733,7 +714,7 @@ impl ThreadWindow {
             return std::borrow::Cow::Borrowed(items);
         }
         let mut out = items.to_vec();
-        for (it, k) in out.iter_mut().zip(&self.keys) {
+        for (it, k) in out.iter_mut().zip(self.rows.ids()) {
             if let (Item::Assistant { blocks, .. }, Some(s)) = (it, self.revealed.get(k)) {
                 let taken = crate::chat::reveal::take_text(blocks, s.shown);
                 *blocks = crate::canvas::scene::Blocks(std::sync::Arc::from(taken));
@@ -744,7 +725,7 @@ impl ThreadWindow {
 
     /// How reply `i`'s newest text fades in this frame, if it is being revealed.
     pub(super) fn fade_of(&self, i: usize) -> Option<ui::Fade> {
-        let s = self.revealed.get(self.keys.get(i)?)?;
+        let s = self.revealed.get(self.rows.ids().get(i)?)?;
         Some(ui::Fade {
             len: s.shown - s.fade_from,
             newest: s.newest,
@@ -825,7 +806,7 @@ fn lead(w: &Win) -> TabLead {
 
 /// The small word beside a tab title: a chat's status, any other window's meta.
 fn tab_meta(w: &Win) -> Option<String> {
-    if (!w.chat && w.section.is_some() || w.meta.is_some())
+    if (!w.is_chat() && w.section.is_some() || w.meta.is_some())
         && matches!(w.status, TabStatus::Idle(_))
     {
         return w.meta.clone();
@@ -896,6 +877,7 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
         | Item::Failed(_) => 1,
         Item::Plan(p) => p.len() + 2,
         Item::Permission(_) => 4,
+        Item::Output(l) => l.chars().count() / chars_per_line + 1,
     }
 }
 
@@ -910,12 +892,17 @@ mod actions;
 mod bar;
 mod blocks;
 mod body;
+mod card;
 mod draw;
 mod heights;
 mod hold;
 mod list;
+mod message;
 mod note;
+mod rows;
 mod strip;
+use rows::RowId;
+
 pub use about::{ABOUT_CONTEXT, about_field};
 pub use actions::{HoverHold, HoverPart, branch_message_field, message_field};
 

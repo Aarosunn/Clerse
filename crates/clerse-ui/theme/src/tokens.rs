@@ -246,7 +246,6 @@ pub const PILL_STOPPED_TEXT: u32 = 0xD4CDC4;
 pub const WAITING: u32 = 0xC27A4E;
 pub const WAIT_PULSE_HI: u32 = 0xD45A46;
 pub const WAIT_PULSE_LO: u32 = 0x5E2C25;
-pub const WAIT_PULSE_MS: u64 = 1800;
 /// A folded window: its tab, then a base (the body's border strip, contents hidden), design px
 /// (owner's preview `FOLD_STRIP`). The window's rect is tab + base tall.
 pub const FOLD_TAB: f32 = 32.0;
@@ -334,6 +333,8 @@ pub const SCRIM_ONLY_A: u32 = 0x0F0B_0AA3;
 pub const SWATCH_LABEL_A: u32 = 0xFFFFFFC0;
 /// Opacity of windows that recede in the focus stage: lands the mockup's titles on #8A8885.
 pub const DIM_OPACITY: f32 = 0.55;
+/// The words and controls of a composer nobody can type in (UX page `.ccomposer.off`).
+pub const COMPOSER_OFF_OPACITY: f32 = 0.5;
 /// A window of a chat that is not the selected one is recoloured to clay (UX page `.dim`): its tab
 /// fill is `FRAME` (`--mute`), its words `CLAY_INK` (`--mute-ink`), its body border
 /// `CLAY_HAIRLINE` and its controls `CLAY_CONTROL`.
@@ -868,9 +869,6 @@ pub const LEFT_POPUP_RADIUS: f32 = 18.;
 pub const LEFT_POPUP_JOIN: f32 = 20.;
 pub const LEFT_POPUP_PAD: (f32, f32, f32, f32) = (12., 12., 12., 14.);
 pub const LEFT_POPUP_GAP: f32 = 8.;
-/// Opens in .28 s (`libIn`), closes in .19 s (`libOut`).
-pub const LEFT_POPUP_OPEN_MS: u64 = 280;
-pub const LEFT_POPUP_CLOSE_MS: u64 = 190;
 
 /// Arc fan radial (`.radial`, `.rbtn`): a round button's fill (`--raised`), its 1.5 px outline
 /// (`--hairline`), hover (`#353331`), lit fill and outline (`.rbtn.on`: `#3A3836`, `#5C5652`),
@@ -895,21 +893,6 @@ pub const FAN_BUTTON: f32 = 36.;
 pub const FAN_BUTTON_LINE_W: f32 = 1.5;
 pub const FAN_GLYPH: f32 = 17.;
 pub const FAN_HIT_R: f32 = 108.;
-/// Fan timing (ms): hover before it opens, linger after the pointer leaves, the bump's grow
-/// (`radHub` .16 s), each button's fly-out (`radFan` .22 s, delay 50 + 40 per item), closing
-/// (`radFanX` / `radHubX` .14 s; buttons start 50 ms earlier, the bump 70 ms later).
-pub const FAN_OPEN_DELAY_MS: u64 = 90;
-pub const FAN_LINGER_MS: u64 = 200;
-pub const FAN_HUB_MS: u64 = 160;
-pub const FAN_ITEM_MS: u64 = 220;
-pub const FAN_ITEM_DELAY_MS: u64 = 50;
-pub const FAN_ITEM_STAGGER_MS: u64 = 40;
-pub const FAN_CLOSE_MS: u64 = 140;
-pub const FAN_HUB_CLOSE_DELAY_MS: u64 = 70;
-/// How long a closing fan stays drawn before it is dropped (`hide`'s 230 ms timeout; the
-/// close animation itself ends at 210).
-pub const FAN_REMOVE_MS: u64 = 230;
-
 /// Suggestion list bulging out of the composer (`.cpop.csug`): fill (the box's, which is focused
 /// while the list is open, so no seam shows), a row under
 /// the pointer or the cursor (`#3A3836`), a row's text (`#C9C7C2`; the typed match is
@@ -944,9 +927,8 @@ pub const SUGGEST_ROW_PAD: (f32, f32) = (5., 9.);
 pub const SUGGEST_MSG_PAD: (f32, f32) = (7., 10.);
 pub const SUGGEST_MSG_SIZE: f32 = 13.;
 pub const SUGGEST_MSG_LINE: f32 = 19.5;
-/// Opens in .26 s (`sugUp`), closes in .16 s (`sugDown`).
-pub const SUGGEST_OPEN_MS: u64 = 260;
-pub const SUGGEST_CLOSE_MS: u64 = 160;
+/// How long the list takes to close (the window drops it then).
+pub const SUGGEST_CLOSE_MS: u64 = crate::motion::SUGGEST_OUT.ms;
 
 /// Attempts pill `‹ n/N ›` (`.batt`): its text and arrows (`#8D8A85`), an arrow under the
 /// pointer (`#2B2A29`, text [`TEXT`]), the "ran tools" chip (`#262423`, text `#A9A7A2`).
@@ -1010,8 +992,8 @@ pub const MSG_ACTIONS_HIDE_MS: u64 = 260;
 /// Room under a message of yours for those buttons and the attempts pill (`.cwin .bubble
 /// { margin-bottom: 12px }`), on top of the gap between messages.
 pub const MSG_BUBBLE_MB: f32 = 12.;
-/// The copy button's tick after a copy (the artifact's `setTimeout(…, 1200)`).
-pub const MSG_COPIED_MS: u64 = 1200;
+/// The copy button's tick after a copy.
+pub use crate::motion::MSG_COPIED_MS;
 /// The bubble's edit form (`.bubble.editing`, `.bedit-acts` 571-578): at most 560 px wide; the
 /// note in 12 px; Cancel / Save in 13 px ([`TEXT_SECONDARY`], under the pointer `#3A3836`); Save
 /// on [`CREAM`] (`#F1E3C8`, under the pointer `#FFF3DC`) in `#1E1D1C`.
@@ -1214,6 +1196,9 @@ pub const MONO_ADVANCE: f32 = 0.6;
 /// An output card's padding (`.tp-body` + `.sp-pre`).
 pub const OUTPUT_PAD_X: f32 = 14.;
 pub const OUTPUT_PAD_Y: f32 = 16.;
+/// Around a background shell's output, which fills its window.
+pub const SHELL_PAD_X: f32 = 20.;
+pub const SHELL_PAD_Y: f32 = 12.;
 /// A file card's padding above and below its lines.
 pub const CODE_PAD_Y: f32 = 12.;
 /// A step not yet started (`.cp-list li`), and an empty card with a file held over it.
@@ -1227,10 +1212,9 @@ pub const TOOLS_ROW_PICKED: u32 = 0x2E2927;
 /// The grey text button of a popout under the pointer, and the `→ branch` tag under it.
 pub const BTW_BUTTON_HOVER: u32 = 0x47423F;
 pub const HISTORY_TAG_HOVER: u32 = 0x8C9D7D;
-/// The btw loader (`.cside-eye`): a cream square turning once every `BTW_EYE_MS`.
+/// The btw loader (`.cside-eye`): a cream square turning once every `motion::EYE_TURN`.
 pub const BTW_EYE: f32 = 9.;
 pub const BTW_EYE_RADIUS: f32 = 2.5;
-pub const BTW_EYE_MS: u64 = 1100;
 /// A tool row's target (`.tp-item .ta`).
 pub const TYPE_TOOL_PANEL_TARGET: f32 = 12.;
 
