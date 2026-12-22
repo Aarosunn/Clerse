@@ -14,7 +14,7 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | Row | Status | Lane / runs on | Notes |
 |---|---|---|---|
 | F1 protocol and schema | build | L1, session xhigh | |
-| F2 driver trait | todo | needs F1 | |
+| F2 driver trait | todo | needs F1 (all) and P4a | `F2.design.md`, prompt ready; xhigh; review on the other account |
 | F3 section layout, pure | merged, reviewed | L3, claude2; review here | 11 findings (`.runs/briefs/RF3.findings.md`): 2, 4, 5, 8, 11 go into P1, the rest into P3a. 123,000 random layouts agree with the page but for finding 5. ADR 0028. `e2e.sh` needs its pointer spots after the `view` shot measured again (**before phase 1 ends**) |
 | P1 + P2 drags, box, stacking | build | L4, session | |
 | P3a Views windows, symbols, tabs, light | merged | L7, session | no dragging |
@@ -22,13 +22,13 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | D3a ACP below the trait | paused to 01:12 | L2, claude2 | shares `drivers/rpc` with Codex |
 | RD1a review of the Codex lower half | done | claude2, xhigh | 11 findings: `.runs/briefs/RD1a.findings.md` |
 | D1b fixes of those findings | merged | L8, session | all 11 were real. The "not proven" list in `drivers/codex/mod.rs` needs one real Codex run with D1/D2; the second security review (H) reads `connection.rs` `answer`, `deliver`, `end_commands` and `wire.rs` `can_allow` |
-| P7a picker, thumbnails, right radial | build | L7, session | started 00:05 instead of waiting for claude2 |
+| P7a picker, thumbnails, right radial | merged | L7, session | the app never had the cut-off picker. Merging the two galleries into one (1,860 lines to move) goes to C; thumbnails in sent messages to P7b |
 | F1a F1's six finished commits, early | build | L6, session | merged up to fc4f5b84 so that P4 and P10 can start; F1 goes on in L1 and must not merge main before that |
-| Briefs P4, P5, P6, P7b, P10, P11b (done); design of F2 | build | session, no compiling | `.runs/briefs/V-<row>.md`, `F2.design.md` |
+| Briefs P4, P5, P6, P7b, P10, P11b; design of F2 (read and approved) | done | session, no compiling | `.runs/briefs/V-<row>.md`, `F2.design.md` |
 | RD1b, RP3 reviews; CLEAN list for phase 5 | 01:11 | claude2, no compiling | started by `.runs/run3/at` |
 | P4a branches, daemon half (commits 1-3 of `V-P4.md`) | todo | L6 after F1a, claude2 if back, else session | **before F2 starts**: both change the turn code. Prompt ready |
 | P4b branches, UI half (4-9) | todo | needs P4a, P1 | one real run needed: can the CLI fork a chat while it runs |
-| P5a tab row, tab state (commits 1-2 of `V-P5.md`) | todo | L5 after F5 | prompt ready |
+| P5a tab row, tab state (commits 1-2 of `V-P5.md`) | build | L7, session | prompt ready |
 | P5b agent windows (3-7) | todo | needs P1, P7a, F1 | the row stores Claude agents' conversations (`--forward-subagent-text`) |
 | P6 shells | todo | daemon half needs F1, F2; UI half needs P5 | one real Haiku run first: interrupt of a self-started turn, a failing shell, a shell ending inside a turn |
 | P10 usage per account, marks | todo | needs F1a; logo part needs F5 | prompt ready (set the lane). Cost page marks need three new protocol fields |
@@ -111,6 +111,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - **For the owner's report**: a v0.1.0 daemon has no stop call, so before the first v0.2.0 start: `pkill -x clerse-daemon`.
 
 ## Facts that later rows need
+- D4: account 1 has no settings folder of its own and inherits `CLAUDE_CONFIG_DIR` from the shell that starts the daemon, which can be the other login.
+- H: a turn Claude starts by itself within 3 s of a result is written onto the finished reply today; F2 step 4-5 closes it, H checks it.
 - "Edited 3 files" opens the left read panel in the artifact, it does not unfold inline (REF): check P8's part d against it.
 - Claude CLI: when a background shell ends, the CLI starts a paid turn by itself. The artifact waits for "Tell Claude" (P6, F2 must hold it).
 - Claude CLI: interrupt, mode and model work in a live process. Thinking text needs `--thinking-display summarized`.
