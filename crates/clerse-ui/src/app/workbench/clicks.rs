@@ -194,10 +194,11 @@ impl Workbench {
     }
 
     /// The composer moved to `to` (or left): stash the input's text under the window it was
-    /// typed in and bring back `to`'s own draft (or nothing). The scene is re-derived lazily (at
+    /// typed in and bring back `to`'s own draft (or nothing). A window that is gone (a branch taken
+    /// back with undo) keeps its text for when it returns. The scene is re-derived lazily (at
     /// render), so keys can land in the input before the move is seen: text typed while there was
-    /// no composer window, or in a window that no longer exists (the "New chat" stand-in became
-    /// the real thread), stays in the input instead of being dropped.
+    /// no composer window, or in the "New chat" stand-in that became the real thread, stays in the
+    /// input instead of being dropped.
     pub(crate) fn move_draft(&mut self, to: Option<WinId>, cx: &mut Context<Self>) {
         if to == self.composer_win {
             return;
@@ -207,13 +208,7 @@ impl Workbench {
             h.reset();
         }
         let text = self.input.read(cx).text().to_string();
-        // Live: the model's threads (the canvas scene is re-derived once a
-        // frame, so it can lag a window that was just created).
-        let exists = |w: &WinId| match &self.source {
-            Source::Live(l) => l.win_of_node.values().any(|x| x == w),
-            Source::Fixture { .. } => self.scene.windows.iter().any(|x| x.id == *w),
-        };
-        let from = self.composer_win.filter(exists);
+        let from = self.composer_win.filter(|&w| w != EMPTY_WIN);
         self.composer_win = to;
         let Some(from) = from else {
             if text.is_empty()
@@ -495,7 +490,7 @@ impl Workbench {
             WinEvent::Copy(id, i) => self.copy_message(id, i, cx),
             WinEvent::Edit(id, i) => self.start_msg_edit(id, i, window, cx),
             WinEvent::Retry(id, i) => self.retry_message(id, i, cx),
-            WinEvent::Branch(id, i) => self.start_branch_edit(id, i, window, cx),
+            WinEvent::Branch(id, i) => self.branch_from(id, i, window, cx),
             WinEvent::ReplyCopy(id, i) => self.copy_message(id, i, cx),
             WinEvent::ReplyHide(id, i) => self.hide_reply(id, i, cx),
             WinEvent::ReplyUnhide(id, i) => self.unhide_reply(id, i, cx),
@@ -649,9 +644,10 @@ impl Workbench {
                 .iter()
                 .find(|n| n.id == node)
                 .and_then(|n| n.parent_id);
-            let calls = prompt.map(|p| l.model.retry(p)).unwrap_or_default();
-            l.send_all(calls);
-            return cx.notify();
+            if let Some(prompt) = prompt {
+                self.retry_node(win, prompt, cx);
+            }
+            return;
         }
         // A finished group opens its panel (reads, searches) or its diffs (edits), M32; a group
         // still running shows its rows in place and has nothing to open.

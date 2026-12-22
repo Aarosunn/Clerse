@@ -103,7 +103,10 @@ fn retry_and_an_armed_edit_go_to_the_daemon_as_turn_resend() {
     });
     assert_eq!(m.prompt.text, "x");
     // Its reply lands like any turn's.
-    let started = json!({"user_node": node(5, Some(2), Role::User),
+    m.select(Some(3));
+    let mut again = node(5, Some(2), Role::User);
+    again.content.resend_of = Some(3);
+    let started = json!({"user_node": again,
         "assistant_node": node(6, Some(5), Role::Assistant)});
     m.on_response(
         &Call::TurnResend {
@@ -656,37 +659,53 @@ fn esc_in_request_mode_brings_the_card_on_screen() {
 #[test]
 fn only_a_turn_start_marks_its_reply_followed() {
     let mut m = model();
-    m.select(Some(2));
+    m.upsert(node(5, Some(4), Role::Assistant));
+    m.select(Some(5));
     let send = Call::TurnSend {
-        node_id: 2,
+        node_id: 5,
         prompt: "p".into(),
         options: Default::default(),
         attachments: vec![],
     };
-    let mut reply = node(6, Some(5), Role::Assistant);
+    let mut reply = node(7, Some(6), Role::Assistant);
     reply.status = NodeStatus::Streaming;
     let started = TurnStarted {
-        user_node: node(5, Some(2), Role::User),
+        user_node: node(6, Some(5), Role::User),
         assistant_node: reply,
     };
     m.on_response(&send, Ok(json!(started)));
-    assert_eq!((m.selected, m.followed), (Some(6), Some(6)));
-    m.select(Some(5));
-    assert_eq!(m.followed, None, "moved off it");
+    assert_eq!((m.selected, m.followed), (Some(7), Some(7)));
     m.select(Some(6));
+    assert_eq!(m.followed, None, "moved off it");
+    m.select(Some(7));
     assert_eq!(
         (m.selected, m.followed),
-        (Some(6), None),
+        (Some(7), None),
         "moved back: selected only"
     );
     // A turn started elsewhere (another client, the socket) is followed too.
-    let mut other = node(8, Some(7), Role::Assistant);
+    let mut other = node(9, Some(8), Role::Assistant);
     other.status = NodeStatus::Streaming;
     m.apply(Event::NodeCreated {
-        node: node(7, Some(6), Role::User),
+        node: node(8, Some(7), Role::User),
     });
     m.apply(Event::NodeCreated { node: other });
-    assert_eq!((m.selected, m.followed), (Some(8), Some(8)));
+    assert_eq!((m.selected, m.followed), (Some(9), Some(9)));
+}
+
+/// A chat and its branches run turns side by side: one that starts in another window than the
+/// selected one streams there, and the user stays where they are.
+#[test]
+fn a_reply_in_another_window_does_not_take_the_selection() {
+    let mut m = model();
+    m.select(Some(3));
+    m.status = "here".into();
+    m.upsert(heads_branch(node(5, Some(2), Role::User)));
+    let mut reply = node(6, Some(5), Role::Assistant);
+    reply.status = NodeStatus::Streaming;
+    m.apply(Event::NodeCreated { node: reply });
+    assert_eq!((m.selected, m.followed), (Some(3), None));
+    assert_eq!(m.status, "here");
 }
 
 /// H1 review: migration 0017 turned old trashed projects into archived ones, and `project.list`

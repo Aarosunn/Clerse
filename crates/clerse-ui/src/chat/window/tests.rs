@@ -450,7 +450,7 @@ fn the_kinds_differ_only_where_the_page_says(cx: &mut gpui::TestAppContext) {
     let outlines = (Some(Outline), Some(Outline));
     let cases = [
         (WindowKind::Chat, (Some(Bar), None), [true; 4]),
-        (WindowKind::Branch, outlines, [false, false, true, true]),
+        (WindowKind::Branch, outlines, [true; 4]),
         (WindowKind::Agent, outlines, [false, false, true, false]),
     ];
     for (kind, marks, buttons) in cases {
