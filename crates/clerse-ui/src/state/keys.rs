@@ -591,6 +591,28 @@ impl Model {
         }]
     }
 
+    /// The answer to request `id` did not reach the daemon. If it still waits, a question's last
+    /// choice is made again, and `reason` is there when its box opens again.
+    pub(super) fn not_answered(&mut self, id: &str, reason: Option<&str>) {
+        let Some(req) = self.permissions.iter().find(|p| p.request_id == id) else {
+            return;
+        };
+        if let Some(reason) = reason {
+            self.lost_reasons.insert(id.into(), reason.into());
+        }
+        let last = questions(req).pop();
+        if self.front_request() == Some(id)
+            && let Some(last) = last
+        {
+            self.answers.remove(&last.question);
+        }
+    }
+
+    /// The reason written for denying request `id` that did not arrive, once.
+    pub fn take_lost_reason(&mut self, id: &str) -> Option<String> {
+        self.lost_reasons.remove(id)
+    }
+
     /// Deny a permission request with a written message to the agent (M36, P18).
     pub fn deny_with_reply(&mut self, request_id: &str, text: &str) -> Vec<Call> {
         let trimmed = text.trim();

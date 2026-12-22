@@ -380,10 +380,14 @@ impl Workbench {
     /// A refused btw (`busy` at three running, model check): back into the panel's box when the
     /// panel asked it (it shows the box again, not "asking…"), else into the composer it came
     /// from. Nothing lands in the chat's composer from the panel.
-    pub(crate) fn return_refused_ask(&mut self, cx: &mut Context<Self>) {
-        let Some((node, q)) = self.live_mut().and_then(|l| l.model.refused_ask.take()) else {
-            return;
-        };
+    pub(crate) fn return_refused_asks(&mut self, cx: &mut Context<Self>) {
+        let asks = (self.live_mut()).map(|l| std::mem::take(&mut l.model.refused_asks));
+        for ask in asks.unwrap_or_default() {
+            self.return_ask(ask, cx);
+        }
+    }
+
+    fn return_ask(&mut self, (node, q): (NodeId, String), cx: &mut Context<Self>) {
         match &mut self.btw.panel {
             Some(p) if p.asked.as_ref() == Some(&(node, q.clone())) => {
                 p.asked = None;

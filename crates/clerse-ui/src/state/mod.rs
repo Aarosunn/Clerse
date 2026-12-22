@@ -398,8 +398,10 @@ pub struct Model {
     pub local_steps: Vec<crate::undo::Local>,
     /// The next Enter asks a side question (`b`, or the attach menu) instead of sending a turn.
     pub btw_armed: bool,
-    /// A refused or unsent `aside.ask` (node, question), until the UI puts it back.
-    pub refused_ask: Option<(NodeId, String)>,
+    /// Refused or unsent `aside.ask`s (node, question), until the UI puts them back.
+    pub refused_asks: Vec<(NodeId, String)>,
+    /// Why a request was denied, by its id, where the denial did not arrive: for its card's box.
+    lost_reasons: HashMap<String, String>,
     /// The daemon refused a `chat.clear` because a turn is running, until the UI says so.
     pub clear_busy: bool,
     /// Windows just cleared, by their heads, until the workbench closed what hung from them.
@@ -438,8 +440,10 @@ pub struct Model {
     /// Each `turn.send` / `turn.resend` written to the daemon and not answered yet: the turn has no
     /// node of its own to see until the answer comes.
     turns_out: Vec<TurnOut>,
-    /// `turn.send`s whose answer died with the connection: the next `node.list` tells whether the
-    /// daemon has the message.
+    /// Each `aside.ask` on its way in the same sense. Its aside's first event can come before the answer.
+    asks_out: Vec<TurnOut>,
+    /// Turns and side questions whose answer died with the connection: the next `node.list` or
+    /// `aside.list` tells whether the daemon has them.
     lost_sends: Vec<(TurnOut, Call)>,
     cwd: String,
     /// For expanding `~` in the add-project path.
@@ -595,7 +599,8 @@ impl Model {
             undo: Undo::default(),
             local_steps: Vec::new(),
             btw_armed: false,
-            refused_ask: None,
+            refused_asks: vec![],
+            lost_reasons: HashMap::new(),
             clear_busy: false,
             cleared: vec![],
             files_answer: None,
@@ -624,6 +629,7 @@ impl Model {
             status_node: None,
             in_place: HashMap::new(),
             turns_out: Vec::new(),
+            asks_out: Vec::new(),
             lost_sends: Vec::new(),
             menu: MenuState::default(),
             prefs: None,
@@ -902,15 +908,36 @@ impl Model {
     }
 }
 
-/// A turn call on its way ([`Model::batch_tokens`]).
+/// A turn call on its way ([`Model::batch_tokens`]), or an `aside.ask`.
 #[derive(Debug, Clone, Copy)]
 struct TurnOut {
     /// The node it goes from (its `node_id`).
     from: NodeId,
     /// A `turn.resend`: the attempt that stood in the message's place when it was written.
     stood: Option<NodeId>,
-    /// The newest node there was then: a later one can be the message it made.
+    /// The newest node (or aside) there was then: a later one can be the message it made.
     newest: NodeId,
+}
+
+impl TurnOut {
+    /// Whether `n` is the message that `call`, which went from node `from`, made.
+    fn made(&self, from: &Node, call: &Call, n: &Node) -> bool {
+        let says = |prompt: &str| n.content.text.trim() == prompt.trim();
+        let new = n.id > self.newest;
+        n.role == Role::User
+            && n.status != NodeStatus::Draft
+            && match call {
+                // A node of its own, or the draft it was typed in.
+                Call::TurnSend { prompt, .. } => {
+                    (new && n.parent_id == Some(from.id) || n.id == from.id) && says(prompt)
+                }
+                Call::TurnResend { prompt, .. } => {
+                    new && n.content.resend_of == Some(from.content.resend_of.unwrap_or(from.id))
+                        && prompt.as_deref().is_none_or(says)
+                }
+                _ => false,
+            }
+    }
 }
 
 pub use answer::{Left, leaves_question};

@@ -890,7 +890,13 @@ impl Workbench {
         }) else {
             return;
         };
-        let input = cx.new(|cx| TextInput::new(&format!("Tell {who} why"), window, cx));
+        // One that did not reach the daemon is there again.
+        let again = (self.live_mut()).and_then(|l| l.model.take_lost_reason(&request_id));
+        let input = cx.new(|cx| {
+            let mut i = TextInput::new(&format!("Tell {who} why"), window, cx);
+            i.set_text(again.unwrap_or_default());
+            i
+        });
         let focus = input.read(cx).focus.clone();
         let _sub = cx.subscribe_in(&input, window, |t, _, e: &Submitted, w, cx| {
             t.submit_perm_reply(e.0.clone(), w, cx);
