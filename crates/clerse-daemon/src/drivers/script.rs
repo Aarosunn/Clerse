@@ -1,7 +1,7 @@
 //! A session that says what a test tells it to, for the turn runner and the pool.
 
 use super::event::{AskId, BackgroundLine};
-use super::{DriverEvent, Gone, NotSent, Prompt, Session, Setup, Stop};
+use super::{DriverEvent, Gone, NotSent, Prompt, Question, Session, Setup, Stop};
 use crate::control::permissions::Verdict;
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,6 +11,7 @@ pub(crate) struct ScriptSession {
     says: UnboundedReceiver<DriverEvent>,
     pid: Option<u32>,
     stdin: UnboundedSender<String>,
+    questions: UnboundedSender<Question>,
     /// Asks that wait for an answer.
     asks: usize,
     /// What became of what it left running, and whether that is over ([`ScriptSession::leaving`]).
@@ -23,22 +24,26 @@ pub(crate) struct ScriptSession {
 pub(crate) struct Script {
     pub says: UnboundedSender<DriverEvent>,
     pub stdin: UnboundedReceiver<String>,
+    pub questions: UnboundedReceiver<Question>,
     alive: std::sync::Weak<()>,
 }
 
 pub(crate) fn session(pid: u32) -> (ScriptSession, Script) {
     let (say, says) = unbounded_channel();
     let (tx, stdin) = unbounded_channel();
+    let (ask, questions) = unbounded_channel();
     let alive = Arc::new(());
     let test = Script {
         says: say,
         stdin,
+        questions,
         alive: Arc::downgrade(&alive),
     };
     let session = ScriptSession {
         says,
         pid: Some(pid),
         stdin: tx,
+        questions: ask,
         asks: 0,
         left: (Vec::new(), true),
         _alive: alive,
@@ -95,6 +100,10 @@ impl Session for ScriptSession {
 
     fn stop_task(&mut self, task: &str) {
         let _ = self.stdin.send(format!("stop {task}"));
+    }
+
+    fn ask(&mut self, question: Question) {
+        let _ = self.questions.send(question);
     }
 
     async fn end_left(&mut self) -> Vec<BackgroundLine> {

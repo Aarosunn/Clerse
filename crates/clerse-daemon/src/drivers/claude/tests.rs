@@ -989,10 +989,7 @@ fn a_turns_end_says_why_what_it_cost_and_what_was_refused() {
         panic!("{end:?}")
     };
     assert!(message.contains("no-such-model"));
-    assert!(
-        !end.context_follows,
-        "a failed turn is not asked about its context"
-    );
+    assert!(end.context_follows, "the process is still there to ask");
 
     let evs = told_all("multiturn");
     let ends = turn_ends(&evs);
@@ -1025,7 +1022,6 @@ fn an_error_without_a_text_still_has_a_message() {
             message: "claude reported an error".into()
         }
     );
-    assert!(out.lines.is_empty());
 }
 
 #[test]
@@ -1145,6 +1141,58 @@ fn the_context_answer_counts_for_its_own_turn_only() {
     );
 }
 
+/// A question may be asked at any time; one about the context is over with the next message, one about
+/// the account is not.
+#[test]
+fn questions_are_answered_to_who_asked_and_never_told_as_events() {
+    use crate::drivers::Question;
+    use tokio::sync::oneshot;
+    let id = |line: super::lines::Line| {
+        let v: Value = serde_json::from_str(line.as_str()).unwrap();
+        (
+            v["request"]["subtype"].as_str().unwrap().to_owned(),
+            v["request_id"].as_str().unwrap().to_owned(),
+        )
+    };
+    let answer = |id: String, response: Value| CliEvent::ControlResponse {
+        request_id: id,
+        response: Some(response),
+    };
+    let sizes = || serde_json::json!({"totalTokens": 5, "maxTokens": 10});
+    let limits = || {
+        serde_json::json!({"rate_limits": {
+            "five_hour": {"utilization": 50, "resets_at": null}}})
+    };
+    for begins in [false, true] {
+        let mut t = chat();
+        let (to, mut context) = oneshot::channel();
+        let (subtype, about_context) = id(t.ask(Question::Context(to)));
+        assert_eq!(subtype, "get_context_usage");
+        let (to, mut usage) = oneshot::channel();
+        let (subtype, about_usage) = id(t.ask(Question::Usage(to)));
+        assert_eq!(subtype, "get_usage");
+        if begins {
+            t.begin();
+        }
+        let out = told(
+            &mut t,
+            vec![
+                answer(about_context, sizes()),
+                answer(about_usage, limits()),
+            ],
+        );
+        assert!(out.events.is_empty() && out.lines.is_empty() && !out.interrupt);
+        assert_eq!(context.try_recv().is_ok(), !begins);
+        assert_eq!(usage.try_recv().unwrap()[0].used, 0.5);
+    }
+    // What we cannot read is no answer: whoever waits hears that at once.
+    let mut t = chat();
+    let (to, mut usage) = oneshot::channel();
+    let (_, about_usage) = id(t.ask(Question::Usage(to)));
+    told(&mut t, vec![answer(about_usage, sizes())]);
+    assert_eq!(usage.try_recv(), Err(oneshot::error::TryRecvError::Closed));
+}
+
 #[test]
 fn a_context_answer_without_sizes_ends_the_wait_with_nothing() {
     for response in [
@@ -1262,7 +1310,7 @@ fn a_stopped_turn_has_its_own_cost_and_the_session_remembers_it() {
         let ends = turn_ends(&evs);
         assert_eq!(ends[0].end, End::Interrupted, "{name}");
         assert_eq!(ends[0].cost_turn, Some(cost), "{name}");
-        assert!(!ends[0].context_follows, "{name}");
+        assert!(ends[0].context_follows, "{name}");
         assert_eq!(ends[1].end, End::Completed, "{name}");
         assert_eq!(ends[0].session_id, ends[1].session_id, "{name}");
     }

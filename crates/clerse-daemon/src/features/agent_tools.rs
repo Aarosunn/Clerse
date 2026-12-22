@@ -150,7 +150,7 @@ pub(crate) fn give(app: &App, setup: &Setup) -> Option<Given> {
             let calls = Arc::<Calls>::default();
             (Caller::Chat(calls.clone()), Some(calls))
         }
-        Purpose::Aside | Purpose::Describe => {
+        Purpose::Aside | Purpose::Describe | Purpose::Question => {
             (Caller::Refused("a side question cannot start agents"), None)
         }
     };

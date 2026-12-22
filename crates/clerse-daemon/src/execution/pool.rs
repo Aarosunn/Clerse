@@ -19,9 +19,10 @@ use crate::App;
 use crate::control::paths;
 use crate::control::permissions::{self, Asks};
 use crate::drivers::event::DriverEvent;
-use crate::drivers::{self, AnySession, Purpose, Setup};
+use crate::drivers::{self, AnySession, Purpose, Question, Setup};
 use crate::execution::reply;
 use crate::execution::turn::add_own_turn;
+use crate::features::accounts::Cli;
 use crate::features::agents::TurnAgents;
 use crate::features::shells::{Busy, Running};
 use crate::features::{commands, usage};
@@ -30,7 +31,7 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
-use tokio::sync::{Notify, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot};
 
 /// `global/max_live_processes`: idle processes kept (0-8, default 3, LRU).
 const DEFAULT_MAX_LIVE: usize = 3;
@@ -59,6 +60,8 @@ struct Idle {
     retired: bool,
     /// Asks the task for the session. Dropped unasked, the session is dropped too.
     give_back: oneshot::Sender<oneshot::Sender<Live>>,
+    /// For the session ([`Pool::ask`]).
+    questions: mpsc::UnboundedSender<Question>,
 }
 
 /// Idle sessions, least recently used first.
@@ -146,6 +149,35 @@ impl Pool {
         let mut coming = Coming(app, rx);
         entry.give_back.send(tx).ok()?;
         (&mut coming.1).await.ok() // Err: it ended just now
+    }
+
+    /// Puts `question` to an idle session of `cli`: to the one that produced `tip` if that is given,
+    /// else to the last used one. False: there is none. The session stays where it is, no younger
+    /// than before; if it goes meanwhile, the question is dropped.
+    pub(crate) fn ask(&self, cli: &Cli, tip: Option<NodeId>, question: Question) -> bool {
+        let idle = self.idle();
+        let one =
+            (idle.iter().rev()).find(|p| p.setup.cli == *cli && tip.is_none_or(|tip| tip == p.tip));
+        one.is_some_and(|p| p.questions.send(question).is_ok())
+    }
+
+    /// Whether the turn of `tip` is over and its process still being asked about the context.
+    pub(crate) fn is_settling(&self, tip: NodeId) -> bool {
+        (self.settling.lock().unwrap_or_else(|e| e.into_inner())).contains(&tip)
+    }
+
+    /// Waits for the turns that are just finishing with their sessions: those are idle then.
+    pub(crate) async fn settled(&self) {
+        loop {
+            let changed = self.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable(); // before the check, as in `take_wait`
+            let none = (self.settling.lock().unwrap_or_else(|e| e.into_inner())).is_empty();
+            if none {
+                return;
+            }
+            changed.await;
+        }
     }
 
     /// Ends the least recently used sessions until at most `cap` processes are idle (the cap was
@@ -245,6 +277,7 @@ pub(crate) fn park(app: &Arc<App>, whose: Parked, live: Live) -> u64 {
     let (cap, limit) = (max_live(app), idle_for(app));
     let id = app.live.next_id.fetch_add(1, Ordering::Relaxed);
     let (give_back, asked) = oneshot::channel();
+    let (questions, to_ask) = mpsc::unbounded_channel();
     let evicted = {
         let mut idle = app.live.idle();
         idle.push(Idle {
@@ -255,9 +288,10 @@ pub(crate) fn park(app: &Arc<App>, whose: Parked, live: Live) -> u64 {
             busy: live.running.busy().clone(),
             retired: false,
             give_back,
+            questions,
         });
         // Under the lock: a session that ends at once has to find its entry, to remove it.
-        app.spawn(watch(app.clone(), id, whose, live, asked, limit));
+        app.spawn(watch(app.clone(), id, whose, live, (asked, to_ask), limit));
         over(&mut idle, cap)
     };
     drop(evicted);
@@ -271,7 +305,10 @@ async fn watch(
     id: u64,
     whose: Parked,
     mut live: Live,
-    mut asked: oneshot::Receiver<oneshot::Sender<Live>>,
+    (mut asked, mut to_ask): (
+        oneshot::Receiver<oneshot::Sender<Live>>,
+        mpsc::UnboundedReceiver<Question>,
+    ),
     limit: Duration,
 ) {
     let timer = tokio::time::sleep(limit);
@@ -296,6 +333,7 @@ async fn watch(
                 return;
             }
             _ = &mut timer, if !busy.is() => break,
+            Some(question) = to_ask.recv() => session.ask(question),
             Some(task) = running.stop_asked() => session.stop_task(&task),
             // Before the CLI, as in a turn.
             Some(decided) = asks.decided() => {
@@ -336,7 +374,9 @@ async fn watch(
                     let agent = agents.asking(ask.tool_id.as_deref(), ask.agent.as_deref());
                     let mode = match whose.setup.purpose {
                         Purpose::Chat { mode } => mode,
-                        Purpose::Aside | Purpose::Describe => Default::default(),
+                        Purpose::Aside | Purpose::Describe | Purpose::Question => {
+                            Default::default()
+                        }
                     };
                     let driver = whose.setup.cli.driver;
                     let ask = permissions::Ask {
@@ -707,5 +747,80 @@ mod tests {
         assert!(script.open(), "its task goes on");
         script.says.send(over("a")).unwrap();
         until(|| !script.open() && tips(&app).is_empty()).await;
+    }
+
+    /// The CLI of account 1, which cannot be started, and its idle session.
+    fn account_with_session() -> (tempfile::TempDir, Arc<App>, Script) {
+        let (dir, app) = app(&[]);
+        let gone = dir.path().join("no-claude");
+        let gone = gone.to_str().unwrap().into();
+        app.store
+            .set_setting("global", "claude_bin", &gone)
+            .unwrap();
+        let cli = crate::features::accounts::cli(&app, 1).unwrap();
+        let (session, script) = script::session(1);
+        let whose = Parked {
+            tip: 7,
+            project_id: 1,
+            chat_root: 1,
+            setup: Setup {
+                cli,
+                ..setup(PermissionMode::Auto)
+            },
+        };
+        park(&app, whose, live(&app, session));
+        (dir, app, script)
+    }
+
+    fn five_hours(used: f64) -> Vec<UsageWindow> {
+        vec![UsageWindow {
+            id: "five_hour".into(),
+            label: "Current session".into(),
+            group: None,
+            used,
+            resets_at: None,
+        }]
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_idle_session_that_does_not_say_the_limits_leaves_the_old_ones() {
+        let (_dir, app, mut script) = account_with_session();
+        let cli = crate::features::accounts::cli(&app, 1).unwrap();
+        usage::record(&app, &cli, five_hours(0.3));
+        tokio::time::advance(Duration::from_secs(30)).await;
+        let before = usage::refresh(&app, Some(1)).unwrap();
+        let _question = script.questions.recv().await.unwrap();
+        until(|| app.store.usage_limits().unwrap()[0].refresh_failed).await;
+        let now = app.store.usage_limits().unwrap();
+        assert_eq!(now[0].windows, before[0].windows);
+        assert_eq!(now[0].received_at, before[0].received_at);
+        assert!(script.open(), "the session stays");
+        // The next report is as good as an answer.
+        usage::record(&app, &cli, five_hours(0.4));
+        assert!(!app.store.usage_limits().unwrap()[0].refresh_failed);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_report_that_comes_while_the_limits_are_asked_for_is_newer_than_the_answer() {
+        let (_dir, app, mut script) = account_with_session();
+        let cli = crate::features::accounts::cli(&app, 1).unwrap();
+        usage::refresh(&app, None).unwrap();
+        let Some(Question::Usage(answer)) = script.questions.recv().await else {
+            panic!("asked for the limits");
+        };
+        tokio::time::advance(Duration::from_secs(1)).await;
+        usage::record(&app, &cli, five_hours(0.9));
+        let week = UsageWindow {
+            id: "seven_day".into(),
+            ..five_hours(0.2).remove(0)
+        };
+        let mut windows = five_hours(0.1);
+        windows.push(week);
+        answer.send(windows).unwrap();
+        until(|| app.store.usage_limits().unwrap()[0].windows.len() == 2).await;
+        let used: Vec<_> = (app.store.usage_limits().unwrap()[0].windows.iter())
+            .map(|w| w.used)
+            .collect();
+        assert_eq!(used, [0.9, 0.2]);
     }
 }

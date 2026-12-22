@@ -669,6 +669,7 @@ fn the_hub_loads_every_accounts_usage_and_an_update_changes_only_its_own() {
             resets_at: Some(1_800_000_000_000),
         }],
         received_at,
+        refresh_failed: false,
     };
     m.on_response(&get, Ok(json!([report(1, 10)])));
     assert_eq!(m.menu_live(0).usage, [report(1, 10)]);

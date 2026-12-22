@@ -5,7 +5,9 @@
 //! `FAKE_CLAUDE_RESUMED_FIXTURE` (ndjson used instead when argv has `--resume`: a resume miss).
 //! `FAKE_CLAUDE_CONTEXT` (answer to the daemon's `get_context_usage` request, which arrives after
 //! `result`): a path to a `control_response` JSON file (its `request_id` is replaced by the
-//! request's), `silent` (never answer), or unset (answer `subtype: "error"`).
+//! request's), `silent` (never answer), or unset or no such file (answer `subtype: "error"`).
+//! `FAKE_CLAUDE_USAGE` (what it says to `get_usage`): a path to the JSON that stands in the answer's
+//! `response`, else as `FAKE_CLAUDE_CONTEXT`. Both files are read at each request.
 //! `FAKE_CLAUDE_ASIDE_FIXTURE` (ndjson used instead when argv has `--permission-prompts`: a btw).
 //! `FAKE_CLAUDE_ASIDE_RESUMED_FIXTURE` (a btw's fixture when argv also has `--resume`: a resume miss).
 //! `FAKE_CLAUDE_NO_READ` (set: never read stdin, just sleep: a process that stalls its writer).
@@ -22,7 +24,7 @@
 //! CLI's own as soon as none runs, which waits 5 s for an `interrupt`. `stop_task` ends one too,
 //! without a turn.
 //! `FAKE_BREAK` (a file): one line comes damaged, or the process dies there (`fake/damage.rs`).
-//! Protocol: read the prompt line, replay the fixture; after each `control_request` block until
+//! Protocol: read the prompt line (requests before it are answered, as the real CLI does), replay the fixture; after each `control_request` block until
 //! the matching `control_response` arrives; after `result` answer context requests and, like the
 //! real CLI (recorded: `multiturn.ndjson`), replay the fixture again for every further `user`
 //! line on stdin, in the same session (same `session_id`) until stdin EOF, then exit 0.
@@ -231,7 +233,7 @@ fn main() {
         return;
     }
     let mut input = Input::new(&log);
-    if input.next().is_none() {
+    if !next_message(&mut input, &mut std::io::stdout(), &mut None, &session_id) {
         eprintln!("fake-claude: no prompt on stdin");
         std::process::exit(1);
     }
@@ -332,14 +334,29 @@ fn replay(
     Over::NoResult
 }
 
-/// Between two turns: answers context requests until the next message. False: stdin is closed.
+/// The answer to `request` as the variable `var` says; `None`: none comes. `wrap` makes the whole
+/// answer from what the file holds.
+fn told(var: &str, request: &Value, wrap: impl Fn(Value) -> Value) -> Option<Value> {
+    let path = std::env::var(var).unwrap_or_default();
+    if path == "silent" {
+        return None;
+    }
+    let mut answer = match std::fs::read_to_string(&path) {
+        Ok(text) => wrap(serde_json::from_str(&text).expect("JSON")),
+        Err(_) => serde_json::json!({"type": "control_response", "response": {
+            "subtype": "error", "error": format!("fake: no {var}")}}),
+    };
+    answer["response"]["request_id"] = request["request_id"].clone();
+    Some(answer)
+}
+
+/// Outside of turns: answers requests until the next message. False: stdin is closed.
 fn next_message(
     input: &mut Input<impl Fn(&str)>,
     out: &mut impl Write,
     idle: &mut Option<std::ffi::OsString>,
     session_id: &str,
 ) -> bool {
-    let ctx = std::env::var("FAKE_CLAUDE_CONTEXT").ok();
     loop {
         input.shells.look(out);
         if let Some(run) = input.shells.owed.pop_front() {
@@ -360,24 +377,23 @@ fn next_message(
             let task = r["request"]["task_id"].as_str().unwrap_or_default();
             input.shells.stop(task, out);
         }
+        if r["request"]["subtype"] == "get_usage" {
+            let whole = |answer| {
+                serde_json::json!({"type": "control_response",
+                    "response": {"subtype": "success", "response": answer}})
+            };
+            if let Some(answer) = told("FAKE_CLAUDE_USAGE", &r, whole) {
+                say(out, &answer);
+            }
+        }
         if r["request"]["subtype"] != "get_context_usage" {
             continue;
         }
-        if ctx.as_deref() == Some("silent") {
+        let Some(answer) = told("FAKE_CLAUDE_CONTEXT", &r, |whole| whole) else {
             wake(idle, input, out); // while the daemon still waits for the answer
             continue;
-        }
-        let reply = match &ctx {
-            Some(path) => {
-                let text = std::fs::read_to_string(path).expect("read FAKE_CLAUDE_CONTEXT");
-                let mut v: Value = serde_json::from_str(&text).expect("context JSON");
-                v["response"]["request_id"] = r["request_id"].clone();
-                v
-            }
-            None => serde_json::json!({"type": "control_response", "response": {
-                "request_id": r["request_id"], "subtype": "error", "error": "fake: no context"}}),
         };
-        say(out, &reply);
+        say(out, &answer);
         if idle.is_some() {
             std::thread::sleep(Duration::from_millis(400));
             wake(idle, input, out);

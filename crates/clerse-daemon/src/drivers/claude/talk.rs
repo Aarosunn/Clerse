@@ -8,8 +8,8 @@
 use super::lines::{self, Line};
 use super::parser::parse_line;
 use super::translate::{OpenAsk, Out, Translator};
-use crate::drivers::Stop;
 use crate::drivers::event::{AskId, DriverEvent, End, TurnEnd};
+use crate::drivers::{Question, Stop};
 use std::collections::VecDeque;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -134,6 +134,12 @@ impl Talk {
             return Stop::MustKill;
         }
         Stop::Asked(STOP_LIMIT)
+    }
+
+    /// The CLI answers beside whatever else it does, so this waits for nothing.
+    pub(super) fn ask(&mut self, question: Question) {
+        let line = self.translator.ask(question);
+        self.lines.push(line);
     }
 
     fn interrupt_line(&mut self) {

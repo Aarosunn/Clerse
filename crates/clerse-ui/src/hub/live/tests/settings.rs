@@ -686,6 +686,7 @@ fn report(
         account_id: account,
         windows,
         received_at: NOW - ago * MIN,
+        refresh_failed: false,
     }
 }
 

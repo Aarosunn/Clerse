@@ -122,6 +122,7 @@ pub fn load(name: &str) -> Option<MenuScene> {
                 usage_window("seven_day", "This week, all models", 0.38, 24 * HOUR),
             ],
             received_at: NOW - 6 * MIN,
+            refresh_failed: false,
         });
     }
     if name == "hub-settings-cost-empty" {
@@ -712,6 +713,7 @@ fn data() -> Live {
             usage_window("seven_day", "This week", 0.21, 1_765_184_400_000 - NOW),
         ],
         received_at: NOW - 2 * MIN,
+        refresh_failed: false,
     }];
     l.cost_report = Some(cost_fixture(&l));
     l

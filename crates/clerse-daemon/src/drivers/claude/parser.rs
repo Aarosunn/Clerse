@@ -872,6 +872,31 @@ fn parse_rate_limit(info: &Value) -> Vec<UsageWindow> {
     out
 }
 
+/// The windows in an answer to `get_usage` (tried 2026-12-22, CLI 2.1.355; in no public document):
+/// under its name each has a `utilization` in percent and `resets_at` in ISO 8601 or null. What does
+/// not look like one is left out, never read as 0 %.
+pub(super) fn usage_answer(answer: &Value) -> Vec<UsageWindow> {
+    let windows = answer["rate_limits"].as_object();
+    let window = |(name, w): (&String, &Value)| {
+        let percent = w["utilization"].as_f64().filter(|p| *p >= 0.0)?;
+        let resets_at = match w.get("resets_at")? {
+            Value::Null => None,
+            at => {
+                let at: jiff::Timestamp = at.as_str()?.parse().ok()?;
+                Some(at.as_millisecond())
+            }
+        };
+        Some(UsageWindow {
+            id: name.clone(),
+            label: limit_label(name),
+            group: None,
+            used: percent / 100.0,
+            resets_at,
+        })
+    };
+    windows.into_iter().flatten().filter_map(window).collect()
+}
+
 /// What each of Claude's own tools does; a user's MCP tool is `Other`.
 pub(crate) fn tool_kind(name: &str) -> ToolKind {
     match name {
@@ -1055,6 +1080,39 @@ mod tests {
             2
         );
         assert_eq!(denials(r#","permission_denials":"none""#), 0);
+    }
+
+    #[test]
+    fn a_usage_answer_gives_the_windows_that_read_and_never_a_guess() {
+        let answer = json!({"rate_limits_available": true, "subscription_type": "max",
+        "rate_limits": {
+            "five_hour": {"utilization": 34, "utilization_precise": 34.2,
+                "resets_at": "2026-12-22T15:20:00.5+00:00"},
+            "seven_day": {"utilization": 0, "resets_at": null},
+            "seven_day_opus": null,
+            "extra_usage": {"is_enabled": false, "utilization": 0},
+            "renamed": {"used": 12, "resets_at": null},
+            "other_time": {"utilization": 5, "resets_at": "tomorrow"},
+        }});
+        let read: Vec<_> = (usage_answer(&answer).into_iter())
+            .map(|w| (w.id, w.used, w.resets_at))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                ("five_hour".into(), 0.34, Some(1_797_952_800_500)),
+                ("seven_day".into(), 0.0, None),
+            ]
+        );
+        for other in [
+            json!(null),
+            json!({}),
+            json!({"rate_limits_available": false, "rate_limits": null}),
+            json!({"rate_limits": [1]}),
+            json!({"rate_limits": {"five_hour": 12}}),
+        ] {
+            assert_eq!(usage_answer(&other), [], "{other}");
+        }
     }
 
     #[test]

@@ -6,6 +6,7 @@ use crate::execution::start;
 use crate::execution::start::{MAX_AGENTS, MAX_TURNS};
 use crate::features::{
     accounts, agents, chat, clear, collections, commands, context, files, folder, mode, shells,
+    usage,
 };
 use crate::{App, NO_PROJECT, execution, lock};
 use clerse_protocol::{
@@ -759,19 +760,8 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             None => Err(not_found(format!("no attachment {id}"))),
         },
         Call::TurnResend { node_id, prompt } => to_value(start::resend_turn(app, node_id, prompt)?),
-        Call::ContextUsage { node_id } => {
-            let node = store
-                .get_node(node_id)
-                .map_err(internal)?
-                .ok_or_else(|| not_found(format!("no node {node_id}")))?;
-            let stored = store
-                .get_setting(&context::setting_scope(node.id), context::SETTING_KEY)
-                .map_err(internal)?;
-            match stored.and_then(|v| context::normalise(&v, node.id)) {
-                Some(u) => to_value(u),
-                None => Ok(Value::Null),
-            }
-        }
+        Call::ContextUsage { node_id } => to_value(context::stored(app, node_id)?),
+        Call::ContextRefresh { node_id } => to_value(context::refresh(app, node_id)?),
         Call::TurnCancel { node_id } => {
             let head = node_id
                 .map(|id| mode::window_head(&app.store, id))
@@ -810,6 +800,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             config_dir,
         } => to_value(accounts::update(app, account_id, name, bin, config_dir)?),
         Call::UsageLimits {} => to_value(app.store.usage_limits().map_err(internal)?),
+        Call::UsageRefresh { account_id } => to_value(usage::refresh(app, account_id)?),
         Call::FolderGet { project_id } => to_value(folder::get(app, project_id)?),
         Call::FolderAnswer { project_id, claude } => {
             to_value(folder::answer(app, project_id, claude)?)

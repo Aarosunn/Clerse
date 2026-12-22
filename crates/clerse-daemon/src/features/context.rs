@@ -1,5 +1,6 @@
 //! Context usage: asking the turn's own `claude` process what fills its window, keeping the
-//! answer per assistant node, and normalising it for clients (ADR 0006).
+//! answer per assistant node, and normalising it for clients (ADR 0006); asking again when a client
+//! looks at it (ADR 0033).
 //!
 //! Recorded against the real CLI (`dev/fixtures/claude/context_usage.json`): `claude -p` answers
 //! a host `get_context_usage` request sent after `result`. Real answers include
@@ -8,11 +9,29 @@
 //! non-empty (the recording had none). Everything here is defensive: a missing field skips that
 //! piece, an unknown value becomes `Other`, nothing is an error.
 
-use clerse_protocol::{ContextCategory, ContextItem, ContextKind, ContextUsage, NodeId};
+use crate::App;
+use crate::data::store::now_ms;
+use crate::drivers::event::ContextNow;
+use crate::drivers::{self, Origin, Purpose, Question, Setup};
+use crate::errors::{internal, not_found};
+use crate::features::usage::{IDLE_LIMIT, START_LIMIT};
+use crate::features::{accounts, btw, folder};
+use clerse_protocol::{
+    ContextCategory, ContextItem, ContextKind, ContextUsage, Driver, Event, Node, NodeId,
+    NodeStatus, ProjectId, Role, RpcError,
+};
 use serde_json::{Value, json};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::oneshot;
+use tokio::time::timeout;
 
-/// How long a finished turn's process is kept open for the answer.
-pub const ANSWER_WAIT_SECS: u64 = 3;
+/// A snapshot younger than this is not asked for again.
+const FRESH_MS: i64 = 30_000;
+/// `global/context_by_resume` (true or absent): ask about a chat without a process in a new one that
+/// resumes its session. Off until it is known that this costs nothing and leaves the session as it
+/// is (ADR 0033).
+const BY_RESUME: &str = "context_by_resume";
 /// Largest raw answer stored per node; above it only the totals and category rows are kept.
 const MAX_STORED_BYTES: usize = 256 * 1024;
 
@@ -106,6 +125,123 @@ fn items(list: &Value, name_key: &str) -> Vec<ContextItem> {
             })
         })
         .collect()
+}
+
+/// How long a finished turn's process is kept open for the answer. The next message waits as long,
+/// so after a Stop or an error, where people are quick to go on, it is less.
+pub(crate) fn answer_wait(completed: bool) -> Duration {
+    Duration::from_secs(if completed { 3 } else { 1 })
+}
+
+/// Keeps what the CLI said about the window after `node_id` and tells the clients.
+pub(crate) fn keep(app: &App, project_id: ProjectId, node_id: NodeId, now: ContextNow) {
+    let stored = raw_to_store(now.raw, now_ms());
+    if let Err(e) = (app.store).set_setting(&setting_scope(node_id), SETTING_KEY, &stored) {
+        eprintln!("clerse-daemon: could not save context usage for node {node_id}: {e}");
+        return;
+    }
+    let event = Event::ContextUsage {
+        node_id,
+        total_tokens: now.used,
+        max_tokens: now.max,
+    };
+    app.emit(project_id, event);
+}
+
+fn node(app: &App, id: NodeId) -> Result<Node, RpcError> {
+    (app.store.get_node(id).map_err(internal)?).ok_or_else(|| not_found(format!("no node {id}")))
+}
+
+/// `context.usage`.
+pub(crate) fn stored(app: &App, node_id: NodeId) -> Result<Option<ContextUsage>, RpcError> {
+    let node = node(app, node_id)?;
+    let stored = (app.store)
+        .get_setting(&setting_scope(node.id), SETTING_KEY)
+        .map_err(internal)?;
+    Ok(stored.and_then(|v| normalise(&v, node.id)))
+}
+
+/// `context.refresh`: what is stored, and asks again if the snapshot is not from just now.
+pub(crate) fn refresh(app: &Arc<App>, node_id: NodeId) -> Result<Option<ContextUsage>, RpcError> {
+    let stored = stored(app, node_id)?;
+    let node = node(app, node_id)?;
+    let fresh =
+        (stored.as_ref()).is_some_and(|u| (0..FRESH_MS).contains(&(now_ms() - u.captured_at)));
+    let over = node.role == Role::Assistant && node.status != NodeStatus::Streaming;
+    if fresh || !over || app.not_stopping().is_err() || !Asking::begin(app, node_id) {
+        return Ok(stored);
+    }
+    let asking = Asking(app.clone(), node_id);
+    app.spawn(async move {
+        if let Some(now) = ask(&asking.0, &node).await {
+            keep(&asking.0, node.project_id, node.id, now);
+        }
+    });
+    Ok(stored)
+}
+
+/// A reply whose context is being asked for, until this is dropped.
+struct Asking(Arc<App>, NodeId);
+impl Asking {
+    /// False: it is already.
+    fn begin(app: &App, node_id: NodeId) -> bool {
+        // Its turn has just ended and asks by itself.
+        !app.live.is_settling(node_id)
+            && (app.contexts_asked.lock().unwrap_or_else(|e| e.into_inner())).insert(node_id)
+    }
+}
+impl Drop for Asking {
+    fn drop(&mut self) {
+        let mut asked = (self.0.contexts_asked.lock()).unwrap_or_else(|e| e.into_inner());
+        asked.remove(&self.1);
+    }
+}
+
+/// `None`: the last snapshot stays the newest.
+async fn ask(app: &Arc<App>, node: &Node) -> Option<ContextNow> {
+    let cli = accounts::cli(app, node.account_id).ok()?;
+    if cli.driver != Driver::Claude {
+        return None; // Codex says it with each reply
+    }
+    let (tell, answer) = oneshot::channel();
+    if app.live.ask(&cli, Some(node.id), Question::Context(tell)) {
+        return timeout(IDLE_LIMIT, answer).await.ok()?.ok();
+    }
+    let by_resume = app.store.get_setting("global", BY_RESUME).ok().flatten();
+    if by_resume != Some(Value::Bool(true)) {
+        return None;
+    }
+    let (setup, origin) = resumed(app, node)
+        .inspect_err(|e| eprintln!("clerse-daemon: node {}: {}", node.id, e.message))
+        .ok()??;
+    let asked = drivers::ask_once(app, &setup, &origin, Question::Context);
+    timeout(START_LIMIT, asked).await.ok()?
+}
+
+/// A process that has the conversation up to `node`, for questions only. `None`: that has no session
+/// of its own to resume.
+fn resumed(app: &Arc<App>, node: &Node) -> Result<Option<(Setup, Origin)>, RpcError> {
+    let mut chain = app.store.ancestors(node.id).map_err(internal)?;
+    chain.push(node.clone());
+    let fork = btw::resolve_fork(app, &chain)?;
+    if fork.resume_node != Some(node.id) {
+        return Ok(None);
+    }
+    let project = (app.store.get_project(node.project_id).map_err(internal)?)
+        .ok_or_else(|| internal("the chat's project is missing"))?;
+    let cli = accounts::cli(app, fork.account)?;
+    let own_settings = folder::for_side_run(app, &project, cli.driver)?;
+    let setup = Setup {
+        cli,
+        cwd: project.path.into(),
+        model: fork.model,
+        effort: fork.effort,
+        purpose: Purpose::Question,
+        chat_key: String::new(),
+        agent_tools: false,
+        own_settings,
+    };
+    Ok(Some((setup, Origin::from(fork.resume, fork.resume_at))))
 }
 
 #[cfg(test)]

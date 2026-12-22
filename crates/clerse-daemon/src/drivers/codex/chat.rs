@@ -65,7 +65,7 @@ fn access(purpose: &Purpose) -> Access {
         Purpose::Chat {
             mode: PermissionMode::Bypass,
         } => Access::Bypass,
-        Purpose::Aside | Purpose::Describe => Access::Aside,
+        Purpose::Aside | Purpose::Describe | Purpose::Question => Access::Aside,
     }
 }
 

@@ -122,6 +122,10 @@ pub(crate) struct App {
     /// How many agents run, in the same processes. Counted there and not in the store: what could
     /// not be written must neither end an agent nor keep one.
     pub(crate) agents_running: Arc<AtomicU32>,
+    /// Who was asked for its limits, and when.
+    pub(crate) limits_asked: features::usage::Asked,
+    /// The replies whose context is being asked for again.
+    pub(crate) contexts_asked: Mutex<std::collections::HashSet<NodeId>>,
     /// How a CLI reaches the agent tools; `None`: no chat has them.
     pub(crate) agent_server: Option<communication::agent_socket::Server>,
     /// The keys of the CLI sessions that have the agent tools.
@@ -538,6 +542,8 @@ impl App {
             live: Default::default(),
             shells: Default::default(),
             agents_running: Default::default(),
+            limits_asked: Default::default(),
+            contexts_asked: Default::default(),
             agent_server: None,
             agent_keys: Default::default(),
             claude_bin: PathBuf::new(),
@@ -630,6 +636,8 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         live: Default::default(),
         shells: Default::default(),
         agents_running: Default::default(),
+        limits_asked: Default::default(),
+        contexts_asked: Default::default(),
         agent_server,
         agent_keys: Default::default(),
         claude_bin: config.claude_bin,
