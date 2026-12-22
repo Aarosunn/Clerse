@@ -9,17 +9,19 @@
 //! When the deadline passes the request is denied; with `global/permission_on_timeout = stop`
 //! the turn is also stopped, through the same path as `turn.cancel`.
 
+use super::paths;
 use crate::App;
 use crate::data::store::now_ms;
 use crate::drivers::event::AskId;
 use crate::errors::{bad_request, internal};
 use clerse_protocol::{
     AgentId, Allow, AllowRule, AllowRuleId, DecidedPermission, Decision, Driver, ErrorCode, Event,
-    FilePatch, Inbox, NodeId, PermissionMode, PermissionOutcome, PermissionRequest, ProjectId,
-    RpcError, ToolKind,
+    FileChange, FilePatch, Inbox, NodeId, PermissionMode, PermissionOutcome, PermissionRequest,
+    ProjectId, RpcError, ToolKind,
 };
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc::error::SendError;
@@ -331,13 +333,17 @@ pub(crate) struct Ask {
 }
 
 impl Ask {
-    /// `agent`: whose tool it is, and whether that one works on after the turn.
+    /// `agent`: whose tool it is, and whether that one works on after the turn. `folder`: where the
+    /// chat works.
     pub(crate) fn new(
         a: crate::drivers::event::Ask,
         driver: Driver,
         mode: PermissionMode,
         agent: Option<(AgentId, bool)>,
+        folder: &Path,
     ) -> Self {
+        let mut details = on_disk(&a, folder);
+        details.extend(a.details);
         Self {
             id: a.id,
             driver,
@@ -347,7 +353,7 @@ impl Ask {
             kind: a.kind,
             input: a.input,
             files: a.files,
-            details: a.details,
+            details,
             description: a.description,
             decision_reason: a.reason,
             allow: a.allow,
@@ -355,6 +361,32 @@ impl Ask {
             outlives: agent.is_some_and(|(_, works_on)| works_on),
         }
     }
+}
+
+/// What the paths of an edit do not say by themselves, see [`paths::facts`].
+fn on_disk(a: &crate::drivers::event::Ask, folder: &Path) -> Vec<String> {
+    if a.kind != ToolKind::Edit {
+        return vec![];
+    }
+    if a.files.is_empty() {
+        let text = |key: &str| a.input.get(key).and_then(Value::as_str);
+        let path = ["file_path", "notebook_path"].into_iter().find_map(text);
+        // With `content` it is a tool that writes the whole file.
+        let change = match text("content") {
+            Some(_) => FileChange::Added,
+            None => FileChange::Edited,
+        };
+        return path.map_or(vec![], |path| paths::facts(path, folder, change));
+    }
+    let facts = |f: &FilePatch| {
+        let facts = paths::facts(&f.path, folder, f.change).into_iter();
+        let named = |fact| match a.files.len() {
+            1 => fact,
+            _ => format!("{}: {fact}", f.path),
+        };
+        facts.map(named).collect::<Vec<_>>()
+    };
+    a.files.iter().flat_map(facts).collect()
 }
 
 const MAX_TIMEOUT_SECS: f64 = 86_400.0;
@@ -865,6 +897,51 @@ mod tests {
         // that stops work.
         assert_eq!(on_timeout(Some(json!("STOP"))), OnTimeout::Continue);
         assert_eq!(on_timeout(Some(json!(true))), OnTimeout::Continue);
+    }
+
+    /// The CLI names a path; what is there now only the daemon can see.
+    #[test]
+    fn an_edits_request_says_what_is_on_disk() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("a"), "12345").unwrap();
+        let details = |kind, input, files| {
+            let ask = crate::drivers::event::Ask {
+                id: AskId::next(),
+                tool_id: None,
+                agent: None,
+                tool: "X".into(),
+                kind,
+                input,
+                files,
+                details: vec!["last".into()],
+                description: None,
+                reason: None,
+                allow: Allow::Always,
+            };
+            Ask::new(ask, Driver::Claude, Default::default(), None, folder.path()).details
+        };
+        let whole = "replaces the whole file: 5 bytes are in it now";
+        let write = json!({ "file_path": folder.path().join("a"), "content": "x" });
+        assert_eq!(
+            details(ToolKind::Edit, write.clone(), vec![]),
+            [whole, "last"]
+        );
+        // No edit, so its path is not one that is written.
+        assert_eq!(details(ToolKind::Other, write, vec![]), ["last"]);
+        let edit = json!({ "file_path": "a", "old_string": "1", "new_string": "2" });
+        assert_eq!(details(ToolKind::Edit, edit, vec![]), ["last"]);
+        assert_eq!(details(ToolKind::Edit, json!({}), vec![]), ["last"]);
+        let file = |path: &str| FilePatch {
+            path: path.into(),
+            change: FileChange::Added,
+            hunks: vec![],
+        };
+        let two = vec![file("b"), file("a")];
+        let named = format!("a: {whole}");
+        assert_eq!(
+            details(ToolKind::Edit, json!({}), two),
+            [named.as_str(), "last"]
+        );
     }
 
     fn test_app() -> (tempfile::TempDir, Arc<App>, ProjectId, NodeId, NodeId) {

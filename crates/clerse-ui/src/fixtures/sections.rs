@@ -528,6 +528,15 @@ pub(super) fn canvas_tiles(variant: Tiles) -> (Scene, Option<Posed>) {
         Tiles::ClaudeCommand => Some(clerse_protocol::PermissionRequest {
             driver: clerse_protocol::Driver::Claude,
             tool_name: "Bash".into(),
+            input: serde_json::json!({
+                "command": "cargo build --release && ./deploy.sh --all",
+                "description": "Build and deploy",
+                "run_in_background": true,
+                "timeout": 600_000,
+                "dangerouslyDisableSandbox": true,
+                "shell": "bash",
+            }),
+            decision_reason: Some("this command is not in the allowed list".into()),
             details: vec![],
             ..command_ask(4, NOW)
         }),

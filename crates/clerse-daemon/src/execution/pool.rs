@@ -326,7 +326,7 @@ async fn watch(
                     let driver = whose.setup.cli.driver;
                     let ask = permissions::Ask {
                         outlives: true,
-                        ..permissions::Ask::new(ask, driver, mode, agent)
+                        ..permissions::Ask::new(ask, driver, mode, agent, &whose.setup.cwd)
                     };
                     asks.ask(whose.project_id, whose.tip, ask);
                 }

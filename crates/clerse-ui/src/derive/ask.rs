@@ -1,5 +1,6 @@
-//! What an edit request would change: every file with all of its rows, and a line for each part of the
-//! request that no row shows. The cards decide how many rows show until they are opened.
+//! What a request would do beside what its card shows at once: every file an edit changes with all of
+//! its rows, and a line for each part of the request that nothing else shows. The cards decide how many
+//! rows show until they are opened.
 
 use super::*;
 use std::cell::RefCell;
@@ -29,11 +30,83 @@ pub(crate) fn ask_files(req: &PermissionRequest) -> Arc<[AskFile]> {
     kept(req).0
 }
 
-/// What else an answer to `req` covers, a line each: what the daemon says, and what an edit's input
-/// says beside its rows.
+/// What else an answer to `req` covers, a line each: what the daemon says, and for Claude, whose input
+/// comes as it is, what that says beside the command, the question or the rows of an edit. The card
+/// of any other tool has its whole input.
 pub(crate) fn ask_details(req: &PermissionRequest) -> Vec<String> {
+    let mut lines = match (req.driver, req.kind) {
+        (_, ToolKind::Edit) => kept(req).1.to_vec(),
+        (Driver::Claude, ToolKind::Command) => beside_command(&req.input),
+        (Driver::Claude, ToolKind::Question) => beside_question(&req.input),
+        _ => vec![],
+    };
+    let why = (req.decision_reason.as_deref()).filter(|why| !why.trim().is_empty());
+    lines.extend(why.map(|why| plain_line(&format!("asks because: {why}"))));
     let said = req.details.iter().map(|d| plain_line(d));
-    said.chain(kept(req).1.iter().cloned()).collect()
+    said.chain(lines).collect()
+}
+
+/// What the `input` of Claude's Bash says beside its command: first what changes how that runs.
+fn beside_command(input: &Value) -> Vec<String> {
+    let text = |key: &str| input.get(key).is_some_and(Value::is_string);
+    if !text("command") {
+        return vec![]; // the card shows all of the input
+    }
+    let said = |key: &str| {
+        let value = (input.get(key)).filter(|v| !matches!(v, Value::Null | Value::Bool(false)))?;
+        Some(match (key, value) {
+            ("dangerouslyDisableSandbox", Value::Bool(true)) => "runs outside the sandbox".into(),
+            ("run_in_background", Value::Bool(true)) => {
+                "runs in the background, and can go on after the reply".into()
+            }
+            ("timeout", Value::Number(ms)) => match ms.as_i64() {
+                Some(ms) if ms >= 60_000 => format!("time limit: {}", format_duration(ms)),
+                _ => format!("time limit: {} s", ms.as_f64()? / 1000.),
+            },
+            _ => format!("{key} = {value}"),
+        })
+    };
+    let how = ["dangerouslyDisableSandbox", "run_in_background", "timeout"];
+    let mut lines: Vec<_> = how.into_iter().filter_map(said).collect();
+    let mut shown = [&["command"], &how[..]].concat();
+    if text("description") {
+        shown.push("description"); // the cards say whose words it is
+    }
+    lines.extend(input_beside(input, &shown));
+    lines.iter().map(|line| plain_line(line)).collect()
+}
+
+/// What the `input` of Claude's question says beside the questions and their options.
+fn beside_question(input: &Value) -> Vec<String> {
+    let list = |of: &Value, key: &str| of.get(key).and_then(Value::as_array).cloned();
+    let mut lines = vec![];
+    rest(input, &["questions"], "", &mut lines);
+    let questions = list(input, "questions").unwrap_or_default();
+    for (n, question) in (1..).zip(&questions) {
+        let of = match questions.len() {
+            1 => String::new(),
+            _ => format!("question {n}: "),
+        };
+        rest(
+            question,
+            &["question", "header", "options"],
+            &of,
+            &mut lines,
+        );
+        for (m, option) in (1..).zip(list(question, "options").unwrap_or_default()) {
+            let place = format!("{of}option {m}: ");
+            rest(&option, &["label", "description"], &place, &mut lines);
+        }
+    }
+    lines.iter().map(|line| plain_line(line)).collect()
+}
+
+/// A line for each part of `input` whose name is not among `shown`.
+pub(crate) fn input_beside(input: &Value, shown: &[&str]) -> Vec<String> {
+    (input.as_object().into_iter().flatten())
+        .filter(|(key, value)| !shown.contains(&key.as_str()) && !value.is_null())
+        .map(|(key, value)| plain_line(&format!("{key} = {value}")))
+        .collect()
 }
 
 /// The rows of edit request `req` and the lines beside them. Remembered: a card is derived again
@@ -135,17 +208,21 @@ fn beside(input: &Value, empty: bool) -> Vec<String> {
     lines.iter().map(|line| plain_line(line)).collect()
 }
 
-/// A line for each part of `value` that is not `shown` by its text, each after `place`.
+/// A line for each part of `value` that is not `shown` by its text, or one by one, each after `place`.
 fn rest(value: &Value, shown: &[&str], place: &str, lines: &mut Vec<String>) {
     let Some(parts) = value.as_object() else {
         lines.push(format!("{place}{value}"));
         return;
     };
     for (key, value) in parts {
-        let known = shown.contains(&key.as_str()) && (value.is_string() || key == "edits");
+        let listed = value.is_array() && ["edits", "questions", "options"].contains(&key.as_str());
+        let known = shown.contains(&key.as_str()) && (value.is_string() || listed);
         match (key.as_str(), value) {
             _ if known || value.is_null() => {}
-            ("replace_all", Value::Bool(false)) => {}
+            ("replace_all" | "multiSelect", Value::Bool(false)) => {}
+            ("multiSelect", Value::Bool(true)) => {
+                lines.push(format!("{place}takes more than one answer, this card one"));
+            }
             ("replace_all", Value::Bool(true)) => {
                 lines.push(format!(
                     "{place}in every place of the file that has this text"
@@ -221,6 +298,69 @@ mod tests {
         ] });
         let texts: Vec<_> = rows(edits).into_iter().map(|r| r.text).collect();
         assert_eq!(texts, ["a", "b", "c", "d"], "each beside what it replaces");
+    }
+
+    /// What decides how a command runs comes first and in words; a part we do not know as it is.
+    #[test]
+    fn what_a_command_says_beside_itself_is_a_line() {
+        let lines = |input: Value| {
+            ask_details(&PermissionRequest {
+                kind: ToolKind::Command,
+                ..edit("c", input)
+            })
+        };
+        let all = json!({ "command": "ls", "description": "List", "later": "x\u{202e}", "timeout": 1500,
+            "run_in_background": true, "dangerouslyDisableSandbox": true });
+        assert_eq!(
+            lines(all),
+            [
+                "runs outside the sandbox",
+                "runs in the background, and can go on after the reply",
+                "time limit: 1.5 s",
+                "later = \"x\u{fffd}\"",
+            ]
+        );
+        let long = json!({ "command": "ls", "timeout": 600_000 });
+        assert_eq!(lines(long), ["time limit: 10m 0s"]);
+        let no = json!({ "command": "ls", "run_in_background": false,
+            "dangerouslyDisableSandbox": false, "timeout": null });
+        assert_eq!(lines(no), [""; 0]);
+        // In a shape we do not know it is still said.
+        let odd = json!({ "command": "ls", "dangerouslyDisableSandbox": "yes" });
+        assert_eq!(lines(odd), ["dangerouslyDisableSandbox = \"yes\""]);
+        let odd = json!({ "command": "", "description": ["x"] });
+        assert_eq!(lines(odd), ["description = [\"x\"]"]);
+        // The card has the whole input then.
+        assert_eq!(lines(json!({ "command": ["ls"], "timeout": 1 })), [""; 0]);
+    }
+
+    #[test]
+    fn what_a_question_says_beside_its_options_is_a_line() {
+        let lines = |questions: Value| {
+            ask_details(&PermissionRequest {
+                kind: ToolKind::Question,
+                decision_reason: Some("the user has to".into()),
+                ..edit("q", json!({ "questions": questions }))
+            })
+        };
+        let option = json!({ "label": "A", "description": "first" });
+        let plain = json!({ "question": "Which?", "header": "H", "options": [option],
+            "multiSelect": false });
+        let why = "asks because: the user has to";
+        assert_eq!(lines(json!([plain])), [why]);
+        let mut more = plain.clone();
+        more["multiSelect"] = json!(true);
+        more["options"][0]["preview"] = json!("p");
+        let mut said = lines(json!([plain, more]));
+        said.sort();
+        assert_eq!(
+            said,
+            [
+                why,
+                "question 2: option 1: preview = \"p\"",
+                "question 2: takes more than one answer, this card one",
+            ]
+        );
     }
 
     /// The model writes the input: a part that no row shows must not go by unsaid.

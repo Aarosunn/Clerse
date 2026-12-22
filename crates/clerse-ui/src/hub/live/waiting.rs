@@ -24,13 +24,16 @@ pub(super) enum Kind {
     Other,
 }
 
+/// A command or an address in a shape we do not know is `Other`: that shows the input as it is.
 pub(super) fn kind(r: &PermissionRequest) -> Kind {
+    let said = |key| r.input.get(key).is_some_and(Value::is_string);
+    let lines = || str_of(&r.input, "command").contains('\n');
     match r.kind {
-        ToolKind::Command if str_of(&r.input, "command").contains('\n') => Kind::Script,
-        ToolKind::Command => Kind::Cmd,
+        ToolKind::Command if said("command") && lines() => Kind::Script,
+        ToolKind::Command if said("command") => Kind::Cmd,
         ToolKind::Edit => Kind::Path,
-        ToolKind::Web if r.input.get("url").is_some() => Kind::Url,
-        ToolKind::Web => Kind::Search,
+        ToolKind::Web if said("url") => Kind::Url,
+        ToolKind::Web if said("query") => Kind::Search,
         ToolKind::Question => Kind::Question,
         _ => Kind::Other,
     }
@@ -248,8 +251,8 @@ pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) ->
             questions(r)
                 .iter()
                 .flat_map(|q| {
-                    let option = |label: &str| tok(format!("  {}", plain_line(label)), Tone::Dim);
-                    let options = q.options.iter().map(|(label, _)| vec![option(label)]);
+                    let option = |o| tok(format!("  {}", option_text(o)), Tone::Dim);
+                    let options = q.options.iter().map(|o| vec![option(o)]);
                     plain(&plain_text(&q.question))
                         .into_iter()
                         .chain(options.collect::<Vec<_>>())
@@ -271,6 +274,20 @@ pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) ->
         expanded,
         change: ask_files(r).iter().any(|f| !f.rows.is_empty()),
     }
+}
+
+/// What else an answer covers. The code box has one line of a web request of Claude's: the rest of its
+/// input is here.
+fn details(r: &PermissionRequest) -> Vec<String> {
+    let mut lines = ask_details(r);
+    match kind(r) {
+        Kind::Url if r.driver == Driver::Claude => lines.extend(input_beside(&r.input, &["url"])),
+        Kind::Search if r.driver == Driver::Claude => {
+            lines.extend(input_beside(&r.input, &["query"]));
+        }
+        _ => {}
+    }
+    lines
 }
 
 /// An edit's files, each a line with its path (its name lit) and how much it gains and loses; with
@@ -453,10 +470,14 @@ pub(super) fn waiting_sheet(cx: &Ctx) -> Waiting {
             let open = (Some(&r.request_id) == sel.as_ref()).then(|| WaitOpen {
                 bar: countdown(r, live.now_ms),
                 agent: agent_name(r.driver),
-                details: ask_details(r),
-                reason: (r.description.as_deref())
+                details: details(r),
+                reason: (r.description.clone())
+                    .or_else(|| {
+                        let command = matches!(kind(r), Kind::Cmd | Kind::Script);
+                        command.then(|| str_of(&r.input, "description"))
+                    })
                     .filter(|d| !d.trim().is_empty())
-                    .map(plain_text),
+                    .map(|d| plain_text(&d)),
                 code: code(r, home, st.expanded.contains(&r.request_id)),
                 copied: st
                     .copied
