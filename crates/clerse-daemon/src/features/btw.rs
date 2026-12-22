@@ -48,7 +48,7 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
         .get_project(node.project_id)
         .map_err(internal)?
         .ok_or_else(|| internal("node's project is missing"))?;
-    let chain = app.store.path(node.id).map_err(internal)?;
+    let chain = app.store.context(node.id).map_err(internal)?;
     // Restrict btw context to the node's own `/clear` epoch (ADR 0015): a btw from a post-clear
     // node resumes the new session and never sees pre-clear history; one from a pre-clear node
     // resumes the old session as before.
@@ -201,7 +201,7 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
         .flatten()
         .ok_or_else(|| bad_request("the btw's chat node is gone"))?;
     refuse_agents_chat(&node)?;
-    let chain = app.store.path(node.id).map_err(internal)?;
+    let chain = app.store.context(node.id).map_err(internal)?;
     let chain = crate::features::clear::epoch_suffix(&chain, node.content.session_epoch);
     let fork = fork_point(chain).ok_or_else(|| {
         bad_request("the btw was asked before the chat's first reply: nothing to branch from")

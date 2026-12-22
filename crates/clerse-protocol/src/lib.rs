@@ -151,7 +151,8 @@ mod tests {
             ev,
             ServerMsg::event(Event::AssistantDelta {
                 node_id: 4,
-                text: "hi".into()
+                text: "hi".into(),
+                offset: None, // an older daemon's, and the recorded tapes'
             })
         );
     }
@@ -412,13 +413,14 @@ mod tests {
             node_id: 1,
             index: 0,
             text: "Let me".into(),
+            offset: Some(0),
             started_at: Some(5),
         };
         let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
         assert_eq!(
             v,
             json!({"event": "thinking_delta", "node_id": 1, "index": 0, "text": "Let me",
-                   "started_at": 5})
+                   "offset": 0, "started_at": 5})
         );
         assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
         let content = NodeContent {
@@ -1358,8 +1360,8 @@ mod tests {
         );
         assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
         assert_eq!(
-            serde_json::to_value(ErrorCode::FolderQuestion).unwrap(),
-            json!("folder_question")
+            serde_json::to_value([ErrorCode::FolderQuestion, ErrorCode::Conflict]).unwrap(),
+            json!(["folder_question", "conflict"])
         );
     }
 

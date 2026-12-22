@@ -231,19 +231,19 @@ pub fn restore(app: &App, id: ViewId) -> Result<View, RpcError> {
 }
 
 /// The replies `nodes` were just hidden or brought back (`node.delete`, `node.restore`): tell
-/// clients what the cards made from their tool calls hold now ([`View::call`]).
-pub(crate) fn announce_calls(
-    app: &App,
-    project_id: ProjectId,
-    nodes: &HashSet<NodeId>,
-) -> Result<(), RpcError> {
-    for view in app.store.list_views(project_id).map_err(internal)? {
+/// clients what the cards made from their tool calls hold now ([`View::call`]). What was asked is
+/// done by then, so Views that cannot be read are no reason to refuse it.
+pub(crate) fn announce_calls(app: &App, project_id: ProjectId, nodes: &HashSet<NodeId>) {
+    let views = app.store.list_views(project_id).unwrap_or_else(|e| {
+        eprintln!("clerse-daemon: could not read the Views of workspace {project_id}: {e}");
+        vec![]
+    });
+    for view in views {
         let made_there = view.item.node_id.is_some_and(|n| nodes.contains(&n));
         if made_there && view.item.tool_use_id.is_some() {
             app.emit(project_id, Event::ViewUpdated { view });
         }
     }
-    Ok(())
 }
 
 /// What linked Views add to a message: every View linked to one of
@@ -309,6 +309,22 @@ pub fn linked_context(
         }
     }
     Ok(out)
+}
+
+/// The linked Views that message `id` does not bring itself, for a session that turned out not to
+/// have what came before it (the history as text only names them).
+pub(crate) fn linked_again(app: &App, id: NodeId) -> Result<Vec<AttachmentInput>, RpcError> {
+    let Some(n) = app.store.get_node(id).map_err(internal)? else {
+        return Ok(vec![]);
+    };
+    let path = app.store.path(id).map_err(internal)?;
+    let windows: Vec<NodeId> = path.iter().map(|s| s.first).collect();
+    let brought = |v: ViewId| n.content.attachments.iter().any(|a| a.view_id == Some(v));
+    let linked = linked_context(app, n.project_id, &windows, &[])?;
+    Ok((linked.into_iter())
+        .filter(|(v, _)| !brought(*v))
+        .map(|(_, a)| a)
+        .collect())
 }
 
 /// A View as an attachment. One made by a reply already in `chain` is skipped because this

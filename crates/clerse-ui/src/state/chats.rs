@@ -441,7 +441,9 @@ impl Model {
     }
 
     /// `canvas.get`'s answer. One that does not read is no empty canvas: nothing is saved over it.
-    pub(super) fn layout_answered(&mut self, value: Value) {
+    /// A change that was refused because another window's came first goes on top of it, whole
+    /// sections and places apart ([`Placements`]), and is saved again.
+    pub(super) fn layout_answered(&mut self, value: Value) -> Vec<Call> {
         let layout = match value.is_null() {
             true => Some(CanvasLayout::default()),
             false => parse(value),
@@ -449,9 +451,50 @@ impl Model {
         if layout.is_none() {
             self.notice("the saved canvas could not be read: changes to it are not saved".into());
         }
-        self.layout_came |= layout != self.layout;
+        let mut next = layout.clone();
+        if std::mem::take(&mut self.layout_refused)
+            && let Some(project) = self.project
+            && let (Some(theirs), Some(before), Some(own)) =
+                (&layout, &self.layout_stored, &self.layout)
+        {
+            let own_change = Placements::between(project, before, own);
+            let mut on_top = own_change.applied(theirs, false);
+            on_top.camera = own.camera.or(on_top.camera);
+            next = Some(on_top);
+        }
+        self.layout_came |= next != self.layout;
         self.layout_old = false;
-        self.layout = layout;
+        self.layout_stored = layout;
+        self.layout = next;
+        match (self.project, &self.layout) {
+            (Some(project_id), Some(layout)) if self.layout != self.layout_stored => {
+                let layout = layout.clone();
+                vec![Call::CanvasSet { project_id, layout }]
+            }
+            _ => vec![],
+        }
+    }
+
+    /// `call` was a `canvas.set` that came after another window's: not refused for good, it is done
+    /// again on top of that one.
+    pub(super) fn after_another_window(
+        &self,
+        call: &Call,
+        result: &Result<Value, RpcError>,
+    ) -> bool {
+        matches!(call, Call::CanvasSet { project_id, .. } if Some(*project_id) == self.project)
+            && matches!(result, Err(e) if e.code == ErrorCode::Conflict)
+    }
+
+    /// The layout to put this window's change on, once for all the changes that were on their way.
+    pub(super) fn read_layout_again(&mut self) -> Vec<Call> {
+        self.layout_refused = true;
+        match self.project {
+            Some(project_id) if !std::mem::replace(&mut self.layout_old, true) => {
+                vec![Call::CanvasGet { project_id }]
+            }
+            _ => vec![],
+        }
     }
 
     /// Save the canvas layout (the caller debounces: after a move, not per frame). It shows at

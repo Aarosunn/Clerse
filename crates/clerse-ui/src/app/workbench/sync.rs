@@ -294,7 +294,7 @@ impl Workbench {
             asks.extend(l.model.agents_request(win));
             asks.extend(l.model.shells_request(win));
         }
-        asks.extend(l.model.folder_request());
+        asks.extend(l.model.folder_request(l.now_ms()));
         // An agent whose tab shows has its own chat read; one with an open tab keeps it.
         let tabs: Vec<_> = (l.ui.sides.iter())
             .filter(|(k, _)| k.kind == SideKind::Agents)
@@ -442,7 +442,7 @@ impl Workbench {
     }
 
     /// Push scene state into the window entities (creating missing ones, dropping stale ones);
-    /// only windows whose view changed are notified. Then move the drafts with the composer.
+    /// only windows whose view changed are notified. The drafts move with the composer.
     pub(crate) fn sync(&mut self, cx: &mut Context<Self>) {
         self.settle_expanded(cx);
         // A card flying into its window's symbol is drawn until it is there.
@@ -531,6 +531,15 @@ impl Workbench {
         if let Some(p) = placeholder {
             self.input.update(cx, |i, _| i.placeholder = p.into());
         }
+        // Before the chips are drawn: they move with the text.
+        if let Source::Live(l) = &mut self.source {
+            let texts = l.model.first_texts.drain(..);
+            self.drafts
+                .extend(texts.map(|(n, t)| (n as WinId, t.as_str().into())));
+        }
+        let line = |win| self.live_ref().map_or(win, |l| l.line_in(win));
+        self.move_draft(box_at.map(line), cx);
+        self.input_win = box_at;
         // A status pinned to a node (its turn) shows only in that node's window.
         let (status, status_win) = match &self.source {
             Source::Live(l) => (
@@ -651,7 +660,7 @@ impl Workbench {
                 })
             });
             let turn_times = turn_times.remove(&id).unwrap_or_default();
-            let queue = self.queue.paragraphs(line).to_vec();
+            let queue = self.queue.paragraphs(line);
             let queue_slide = self.queue_slide.get(&line).copied().unwrap_or(0);
             let anchors = self.anchors.clone();
             let on = on_event.clone();
@@ -805,13 +814,6 @@ impl Workbench {
                 }
             });
         }
-        if let Source::Live(l) = &mut self.source {
-            let texts = l.model.first_texts.drain(..);
-            self.drafts.extend(texts.map(|(n, t)| (n as WinId, t)));
-        }
-        let line = |win| self.live_ref().map_or(win, |l| l.line_in(win));
-        self.move_draft(box_at.map(line), cx);
-        self.input_win = box_at;
         cx.notify();
     }
 }

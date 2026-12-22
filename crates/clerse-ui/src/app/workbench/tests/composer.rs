@@ -660,6 +660,7 @@ fn the_send_button_is_a_stop_square_while_a_turn_runs(cx: &mut TestAppContext) {
         Incoming::msg(ServerMsg::event(Event::AssistantDelta {
             node_id: 2,
             text: "wor".into(),
+            offset: None,
         })),
     );
     cx.update(|w, _| w.refresh());
@@ -683,6 +684,7 @@ fn a_turn_end_redraws_its_window_without_input(cx: &mut TestAppContext) {
         ev(Event::AssistantDelta {
             node_id: 2,
             text: "wor".into(),
+            offset: None,
         }),
     );
     assert!(cx.debug_bounds("composer-stop").is_some());

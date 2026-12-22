@@ -30,7 +30,9 @@ async fn turn_streams_deltas_and_persists_done_node() {
     let (mut ev_started, mut ev_finished) = (None, None);
     loop {
         match c.wait_event(|_| true).await {
-            Event::AssistantDelta { node_id, text: t } if node_id == aid => text.push_str(&t),
+            Event::AssistantDelta {
+                node_id, text: t, ..
+            } if node_id == aid => text.push_str(&t),
             Event::ToolUse {
                 name, started_at, ..
             } => {
@@ -1245,11 +1247,12 @@ async fn text_deltas_stream_to_clients_but_are_saved_per_block_not_per_delta() {
     let aid = started["assistant_node"]["id"].as_i64().unwrap();
     let streamed = std::cell::RefCell::new((0usize, String::new()));
     c.wait_event(|e| {
-        if let Event::AssistantDelta { node_id, text } = e
+        if let Event::AssistantDelta { node_id, text, offset } = e
             && *node_id == aid
         {
             let mut s = streamed.borrow_mut();
             s.0 += 1;
+            assert_eq!(*offset, u32::try_from(s.1.len()).ok(), "the text before it");
             s.1.push_str(text);
         }
         matches!(e, Event::NodeUpdated { node } if node.id == aid && node.status == NodeStatus::Done)
@@ -1341,12 +1344,13 @@ async fn thinking_streams_in_its_place_and_survives_a_restart() {
         if let Event::ThinkingDelta {
             index,
             text,
+            offset,
             started_at,
             ..
         } = e
         {
             seen.borrow_mut()
-                .push((*index, text.clone(), started_at.is_some()));
+                .push((*index, text.clone(), *offset, started_at.is_some()));
         }
         matches!(e, Event::ControlRequest(_))
     })
@@ -1354,9 +1358,9 @@ async fn thinking_streams_in_its_place_and_survives_a_restart() {
     assert_eq!(
         seen.into_inner(),
         [
-            (0, "Let me".to_owned(), true),
-            (0, " see.".to_owned(), false),
-            (1, "And".to_owned(), true),
+            (0, "Let me".to_owned(), Some(0), true),
+            (0, " see.".to_owned(), Some(6), false),
+            (1, "And".to_owned(), Some(0), true),
         ],
         "the whole block repeats nothing"
     );
