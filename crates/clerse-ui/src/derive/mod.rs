@@ -323,6 +323,10 @@ pub struct Derived {
 #[cfg(test)]
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub(crate) struct Work {
+    pub derives: usize,
+    /// Chats and branches whose rows were made, and those rows.
+    pub windows: usize,
+    pub rows: usize,
     /// Bytes of messages parsed.
     pub parsed: usize,
 }
@@ -360,6 +364,8 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
 }
 
 fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
+    #[cfg(test)]
+    worked(|w| w.derives += 1);
     let mut d = Derived {
         scene: Scene {
             crumb: vec![crumb("clerse", false, true)],
