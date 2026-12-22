@@ -27,7 +27,8 @@ impl Model {
         self.select(Some(self.nodes[shown[next]].id));
     }
 
-    /// Indices into `nodes` of the nodes in chats on the canvas (not closed), in preorder.
+    /// Indices into `nodes` of the nodes in chats on the canvas (not closed), in preorder. Not the
+    /// messages that told Claude of a shell: they are not drawn, so no cursor stands on one.
     pub(super) fn shown(&self) -> Vec<usize> {
         let mut off = false;
         self.nodes
@@ -38,7 +39,7 @@ impl Model {
                 if *d == 0 {
                     off = n.content.off_canvas;
                 }
-                (!off).then_some(i)
+                (!off && n.content.shell_id.is_none()).then_some(i)
             })
             .collect()
     }

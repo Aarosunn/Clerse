@@ -140,6 +140,8 @@ pub struct Live {
     pub agents: HashMap<ProjectId, Vec<Driver>>,
     /// `usage.cost`: aggregated 30-day per-turn spend and recorded token counts.
     pub cost_report: Option<CostReport>,
+    /// Every background shell that runs, in any workspace (`shell.running`).
+    pub shells: Vec<clerse_protocol::Shell>,
 }
 
 /// Where Home is, the location: the sidebar's Recent or Archive row (menu.js `NAV`),

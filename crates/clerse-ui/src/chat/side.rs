@@ -50,12 +50,37 @@ pub struct Head {
 pub struct Tab {
     pub id: SideId,
     pub name: String,
+    /// "npm run dev: running".
+    pub tip: String,
     pub mark: SideMark,
 }
 
 /// The rows under the head.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Facts {
+pub enum Facts {
+    Agent(AgentFacts),
+    Shell(ShellFacts),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShellFacts {
+    pub command: String,
+    pub mark: SideMark,
+    /// "Finished, exit 0".
+    pub state: String,
+    pub time: ShellTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShellTime {
+    /// It runs since then (unix ms): the time is written as it is drawn.
+    Since(i64),
+    /// How long it ran.
+    Ran(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AgentFacts {
     pub task: String,
     pub mark: SideMark,
     pub steps: Vec<PlanStep>,
@@ -78,12 +103,18 @@ pub struct Entry {
     pub now: String,
     /// "8 tools \u{b7} 12m".
     pub nums: String,
-    /// How long it has run, in whole minutes, at least 1.
+    /// How long an agent has run, in whole minutes, at least 1.
     pub mins: i64,
+    /// A shell that runs, since then (unix ms): its time goes after `now` as it is drawn.
+    pub since: Option<i64>,
+    /// A shell that failed, and whose output was not looked at since.
+    pub unseen: bool,
 }
 
-/// The kinds that have a chip, a list and a button on the left radial.
-pub const LISTED: [SideKind; 1] = [SideKind::Agents];
+/// The kinds that have a chip.
+pub const CHIPS: [SideKind; 1] = [SideKind::Agents];
+/// The kinds that have a button on the left radial, in its order.
+pub const FAN: [SideKind; 2] = [SideKind::Agents, SideKind::Shells];
 
 /// A tab's word for how it stands ("Reviewer: running" is its tooltip).
 pub fn state_word(mark: SideMark) -> &'static str {
@@ -143,8 +174,8 @@ pub fn words(kind: SideKind) -> &'static Words {
             title: "Shells",
             one: "shell",
             many: "shells",
-            dash: "Minimise this shell",
-            close: "Close all shells in this window, they keep running",
+            dash: "Minimise this shell (u undoes)",
+            close: "Close all shells in this window, they keep running (u undoes)",
             owner: "Show the chat that started it",
             all: "Open every shell in one window, a tab each",
             none: [
@@ -182,9 +213,30 @@ pub fn chip(kind: SideKind, of: &[Entry], open: bool) -> Option<Chip> {
     })
 }
 
-/// The line over the list: "2 running \u{b7} 12m", the minutes of the longest.
-pub fn note(of: &[Entry]) -> String {
+/// What the button on the left radial says of `of`, and whether that is red. Agents: how many there
+/// are. Shells: how many run; when none does, a mark for a failure nobody looked at.
+pub fn badge(kind: SideKind, of: &[Entry]) -> Option<(String, bool)> {
+    let count = |n: usize| (n > 0).then(|| n.to_string());
+    match kind {
+        SideKind::Agents => Some((count(of.len())?, of.iter().any(|e| e.mark.hot()))),
+        SideKind::Shells => {
+            let failed = of.iter().any(|e| e.unseen);
+            let running = of.iter().filter(|e| e.mark == SideMark::Running).count();
+            Some((count(running).or(failed.then(|| "!".into()))?, failed))
+        }
+    }
+}
+
+/// The line over the list: "2 running \u{b7} 12m", the minutes of the longest. Shells say their time
+/// one by one.
+pub fn note(kind: SideKind, of: &[Entry]) -> String {
     let going = of.iter().filter(|e| unfinished(e.mark)).count();
+    if kind == SideKind::Shells {
+        return match going {
+            0 => "None running".into(),
+            n => format!("{n} running"),
+        };
+    }
     let longest = |f: &dyn Fn(&Entry) -> bool| {
         (of.iter().filter(|e| f(e)))
             .map(|e| e.mins)
@@ -229,6 +281,8 @@ mod tests {
             now: String::new(),
             nums: String::new(),
             mins,
+            since: None,
+            unseen: false,
         }
     }
 
@@ -260,8 +314,30 @@ mod tests {
     #[test]
     fn the_note_counts_the_ones_that_go_on_and_names_the_longest() {
         use SideMark::*;
-        assert_eq!(note(&of(&[Running, Stuck, Done])), "2 running \u{b7} 2m");
-        assert_eq!(note(&of(&[Done, Failed])), "All finished \u{b7} 2m");
+        let says = |marks: &[SideMark]| note(SideKind::Agents, &of(marks));
+        assert_eq!(says(&[Running, Stuck, Done]), "2 running \u{b7} 2m");
+        assert_eq!(says(&[Done, Failed]), "All finished \u{b7} 2m");
+        let says = |marks: &[SideMark]| note(SideKind::Shells, &of(marks));
+        assert_eq!(says(&[Running, Running, Done]), "2 running");
+        assert_eq!(says(&[Done]), "None running");
+    }
+
+    #[test]
+    fn badge_is_a_mark_for_an_unseen_failure() {
+        use SideMark::*;
+        let says = |marks: &[SideMark], unseen: bool| {
+            let mut of = of(marks);
+            for e in of.iter_mut().filter(|e| e.mark == Failed) {
+                e.unseen = unseen;
+            }
+            badge(SideKind::Shells, &of)
+        };
+        let is = |t: &str, hot| Some((t.to_string(), hot));
+        assert_eq!(says(&[Running, Running, Done], false), is("2", false));
+        assert_eq!(says(&[Running, Failed], true), is("1", true));
+        assert_eq!(says(&[Done, Failed], true), is("!", true));
+        assert_eq!(says(&[Done, Failed], false), None, "it was looked at");
+        assert_eq!(badge(SideKind::Agents, &of(&[Done, Done])), is("2", false));
     }
 
     #[test]

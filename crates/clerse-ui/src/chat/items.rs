@@ -34,12 +34,16 @@ pub enum ToolClick {
     PinPlan,
     /// The Retry button of a failed reply: `turn.resend` of its prompt (a new sibling turn).
     Retry,
+    /// "Tell Claude" on the line of a shell that ended.
+    TellShell(clerse_protocol::ShellId),
 }
 
 /// The tooltips the UX page puts on a tool line's dash (`.tfold`), the `+` beside minimised
 /// lines' time (`.tunfold`) and a failed reply's Retry button.
 pub const MINIMISE_TIP: &str = "Minimise to a wrench";
 pub const UNFOLD_TIP: &str = "Show the full line";
+/// The line of a command that was left running in the background.
+pub const SHELL_TIP: &str = "Open its output";
 pub const RETRY_TIP: &str = "Ask the same message again";
 /// A finished turn's time (`.tdur`).
 pub const TURN_TIME_TIP: &str = "How long this turn took";
@@ -94,7 +98,11 @@ pub fn tool_view(
                 .into_any_element(),
         )
     };
-    let line = |row: gpui::Div, id: String, click: Option<ToolClick>| -> AnyElement {
+    let line = |row: gpui::Div,
+                id: String,
+                click: Option<ToolClick>,
+                tip: Option<&'static str>|
+     -> AnyElement {
         let (Some(on), Some(click)) = (on.clone(), click) else {
             return row.into_any_element();
         };
@@ -104,6 +112,7 @@ pub fn tool_view(
             .cursor_pointer()
             .hover(|s| s.bg(color(WINDOW_RAISED)))
             .on_click(move |_, w, cx| on(click, w, cx))
+            .when_some(tip, |d, tip| d.tooltip(ui::text_tip(tip)))
             .into_any_element()
     };
     // The amber "also edited in X" on an edit row: a click goes to X, not to the row's own action.
@@ -128,34 +137,27 @@ pub fn tool_view(
                 .into_any_element(),
         )
     };
-    let one = |r: &crate::canvas::scene::ToolRow, wrench: bool, n: usize| {
+    let one = |r: &crate::canvas::scene::ToolRow, wrench: bool| {
         let row = ui::tool_row_warned(
             size,
             wrench,
             [&r.verb, &r.target, &note(&r.stat, &r.time)],
-            dash(format!("tool-min-{key}-{}", r.index), !r.state.busy()),
+            dash(format!("tool-min-{key}-{}", r.index), r.over()),
             tool_mark(r.state),
-            n,
             also(r),
         );
         line(
             row,
             format!("tool-{key}-{}", r.index),
             (r.opens && can_open).then_some(ToolClick::Open(r.index)),
+            r.shell.map(|_| SHELL_TIP),
         )
-    };
-    // A spinner's id: unique per line (`n` tells the lines of one item apart), whatever `key` is.
-    let spin = |n: usize| {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        (key, n).hash(&mut h);
-        h.finish() as usize
     };
     match it {
         Item::Tool(r) if r.verb == "You chose:" => ui::text(size, TEXT_SECONDARY)
             .child(SharedString::from(format!("{} {}", r.verb, r.target)))
             .into_any_element(),
-        Item::Tool(r) => one(r, true, spin(r.index)),
+        Item::Tool(r) => one(r, true),
         Item::ToolGroup(g) => {
             let mark = g.warn.as_ref().map(|tip| {
                 ui::warn_mark(size)
@@ -173,13 +175,13 @@ pub fn tool_view(
                 [&g.lead, &g.rest, &note(&g.stat, &None)],
                 dash(format!("tools-min-{key}"), !g.state.busy()),
                 tool_mark(g.state),
-                spin(usize::MAX),
                 mark,
             );
             let head = line(
                 head,
                 format!("tools-{key}"),
                 Some(ToolClick::Group(g.rows[0].index)),
+                None,
             );
             // UX page `.trows { gap: 1px; padding-left: 23px }` at 13 px.
             let rows = g.open.then(|| {
@@ -189,7 +191,7 @@ pub fn tool_view(
                     .flex()
                     .flex_col()
                     .gap(u(1.))
-                    .children(g.rows.iter().map(|r| one(r, false, spin(r.index))))
+                    .children(g.rows.iter().map(|r| one(r, false)))
             });
             div().w_full().child(head).children(rows).into_any_element()
         }
@@ -226,6 +228,19 @@ pub fn tool_view(
                     .into_any_element()
             });
             ui::failed_row(size, why).children(retry).into_any_element()
+        }
+        Item::ShellEnded { shell, text, told } => {
+            let k = size / TOOL_ROW_TYPE;
+            let shell = *shell;
+            let end = match on.filter(|_| !told) {
+                Some(on) => ui::quiet_button(format!("tell-{shell}"), "Tell Claude", SHELL_TELL)
+                    .mr(u(-8.))
+                    .on_click(move |_, w, cx| on(ToolClick::TellShell(shell), w, cx))
+                    .into_any_element(),
+                None if *told => ui::shell_told(k, "told Claude").into_any_element(),
+                None => div().into_any_element(),
+            };
+            ui::shell_news(k, text.clone(), end).into_any_element()
         }
         Item::ToolsFolded(tools) => {
             // UX page `.tmin-bare`: a 24 px line, its wrenches at the start, their time and mark
@@ -396,6 +411,7 @@ pub fn syntax_runs(runs: crate::viewer::highlight::Runs<'_>, plain: u32) -> Vec<
                 Tok::Heading => SYN_HEADING,
                 Tok::Prompt => SYN_PROMPT,
                 Tok::Ok => SYN_OK,
+                Tok::Bad => TOOL_BAD,
             };
             ui::CodeRun {
                 italic: tok == Tok::Comment,
@@ -713,6 +729,7 @@ mod turn_time_tests {
             index,
             opens: true,
             also: None,
+            shell: None,
         };
         let one = |time, state| Item::Tool(row(time, state, 0));
         // One line: its own time and mark.

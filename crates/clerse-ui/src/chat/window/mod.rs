@@ -249,6 +249,8 @@ pub enum SideHit {
     Owner,
     /// The arrows: the camera shows this window whole.
     Fit,
+    /// The shell whose tab shows is ended.
+    Stop,
 }
 
 /// An image tab's bytes and the gpui image made from them.
@@ -337,6 +339,8 @@ pub struct ThreadWindow {
     /// While it follows its tail: a request that waits is shown from its start, even if its end is
     /// out of view then. What is asked has to be seen before it is answered. Until the user scrolls.
     card_first: bool,
+    /// The newest line of output (its number) when the window last followed it.
+    read_to: Option<u64>,
     /// The scale (screen px per design px) and the app window's height at this draw.
     laid_out_zoom: f32,
     /// No zoom is under way in this frame.
@@ -550,7 +554,7 @@ impl ThreadWindow {
     /// The user has scrolled to offset `y`: near the end the window follows its tail from now on.
     pub(super) fn user_scrolled(&mut self, y: gpui::Pixels) {
         let max = self.scroll.max_offset().height;
-        self.follow_tail = near_end(y, max, gpui::px(FOLLOW_SLACK));
+        self.follow_tail = near_end(y, max, self.follow_slack());
         self.card_first = false;
     }
     /// The item whose start the window keeps in view instead of its tail, see `card_first`.
@@ -641,6 +645,7 @@ impl ThreadWindow {
             anchors,
             follow_tail,
             card_first: true,
+            read_to: None,
             laid_out_zoom: 0.,
             zoom_rests: true,
             window_h: 0.,
@@ -1002,11 +1007,12 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
         | Item::ToolsFolded(_)
         | Item::PlanNote { .. }
         | Item::Stopped(_)
-        | Item::Failed(_) => 1,
+        | Item::Failed(_)
+        | Item::ShellEnded { .. } => 1,
         Item::Plan(p) => p.len() + 2,
         Item::Permission(_) => 4,
         Item::Question { options, .. } => options.len() + 2,
-        Item::Output(l) => l.chars().count() / chars_per_line + 1,
+        Item::Output { line, .. } => line.chars().count() / chars_per_line + 1,
     }
 }
 

@@ -928,6 +928,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
         Call::AgentList { node_id } => to_value(agents::list(app, node_id)?),
         Call::AgentNodes { agent_id } => to_value(agents::nodes(app, agent_id)?),
         Call::ShellList { node_id } => to_value(shells::list(app, node_id)?),
+        Call::ShellRunning {} => to_value(app.store.running_shells().map_err(internal)?),
         Call::ShellOutput { shell_id, from } => to_value(shells::output(app, shell_id, from)?),
         Call::ShellStop { shell_id } => to_value(shells::stop(app, shell_id)?),
         Call::ShellTell { shell_id } => to_value(shells::tell(app, shell_id)?),

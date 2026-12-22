@@ -340,7 +340,10 @@ fn diff_line(row: &DiffLine, lang: CodeLang) -> Vec<Tok> {
         highlight::Tok::Type | highlight::Tok::Macro | highlight::Tok::Attr => Tone::Flag,
         highlight::Tok::Number => Tone::Var,
         highlight::Tok::Heading => Tone::Command,
-        highlight::Tok::Plain | highlight::Tok::Prompt | highlight::Tok::Ok => Tone::Plain,
+        highlight::Tok::Plain
+        | highlight::Tok::Prompt
+        | highlight::Tok::Ok
+        | highlight::Tok::Bad => Tone::Plain,
     };
     let text = highlight(&row.text, lang).into_iter();
     std::iter::once(sign)

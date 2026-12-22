@@ -20,7 +20,7 @@ pub(super) enum Change {
 
 fn finished_tool(it: &Item) -> bool {
     match it {
-        Item::Tool(r) => !r.state.busy(),
+        Item::Tool(r) => r.over(),
         Item::ToolGroup(g) => !g.state.busy(),
         _ => false,
     }
@@ -393,6 +393,7 @@ mod tests {
             state,
             opens: false,
             also: None,
+            shell: None,
         })
     }
 

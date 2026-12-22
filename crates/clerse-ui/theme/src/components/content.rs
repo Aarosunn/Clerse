@@ -615,11 +615,38 @@ pub fn status_glyph(size: f32, k: f32, mark: ToolMark) -> Div {
 }
 
 /// The ring of a running tool (UX page `.tspin`): a 9 px circle, its 1.5 px track in
-/// `TOOL_SPIN_TRACK` with a quarter in `ACCENT_TEXT` that turns. `k` scales it with the row.
-fn tool_spinner(k: f32, key: usize) -> AnyElement {
+/// `TOOL_SPIN_TRACK` with a quarter in `ACCENT_TEXT` that turns. `k` scales it with the row. The
+/// quarter paints alone in each frame: a command can run for hours in the background, and the
+/// window it is in keeps its drawing.
+pub(super) fn tool_spinner(k: f32) -> Div {
     let d = TOOL_SPIN * k;
+    let turning = gpui::live(|b, window, cx| {
+        let turn = crate::motion::SPINNER;
+        let moves = !crate::motion::disabled();
+        let t = match moves {
+            true => (now_ms() / turn.ms as f64).fract() as f32,
+            false => 0.,
+        };
+        let mid = b.center().scale(window.scale_factor());
+        let turned = gpui::TransformationMatrix::unit()
+            .translate(mid)
+            .rotate(gpui::percentage((turn.ease)(t)).into())
+            .translate(mid * -1.);
+        // An icon that is not there draws nothing, as any other.
+        let _ = window.paint_svg(
+            b,
+            Icon::SpinArc.path().into(),
+            turned,
+            color(ACCENT_TEXT),
+            cx,
+        );
+        if moves {
+            window.request_animation_frame();
+        }
+    });
     div()
         .relative()
+        .flex_none()
         .size(u(d))
         .child(
             div()
@@ -629,28 +656,21 @@ fn tool_spinner(k: f32, key: usize) -> AnyElement {
                 .border(u(1.5 * k))
                 .border_color(color(TOOL_SPIN_TRACK)),
         )
-        .child(div().absolute().size_full().child(crate::motion::pulse(
-            icon(Icon::SpinArc, u(d), color(ACCENT_TEXT)),
-            ("tool-spin", key),
-            crate::motion::SPINNER,
-            |i, t| i.with_transformation(gpui::Transformation::rotate(gpui::percentage(t))),
-        )))
-        .into_any_element()
+        .child(turning.absolute().size_full())
 }
 
 /// One tool line of a thread (owner's preview): wrench, a bright `text[0]` ("Read 3 files", "$",
 /// "Edit"), the quieter `text[1]` (command, path; cut with an ellipsis), then `text[2]` ("+22 −4",
 /// "1.2s") and the status mark at the right end. `wrench: false` is a row under a summary
-/// line: no icon, the caller indents it. `dash`: the minimise control of a finished line (left of the mark). `key` tells the spinners of sibling lines apart.
+/// line: no icon, the caller indents it. `dash`: the minimise control of a finished line (left of the mark).
 pub fn tool_row(
     size: f32,
     wrench: bool,
     text: [&str; 3],
     dash: Option<AnyElement>,
     mark: ToolMark,
-    key: usize,
 ) -> Div {
-    tool_row_warned(size, wrench, text, dash, mark, key, None)
+    tool_row_warned(size, wrench, text, dash, mark, None)
 }
 
 /// "also edited in fix-tests": the amber line on an edit row (M55). Warns only; blocks nothing.
@@ -692,7 +712,6 @@ pub fn tool_row_warned(
     text: [&str; 3],
     dash: Option<AnyElement>,
     mark: ToolMark,
-    key: usize,
     warn: Option<AnyElement>,
 ) -> Div {
     let s = |x: &str| SharedString::from(x.to_string());
@@ -705,9 +724,7 @@ pub fn tool_row_warned(
     let k = size / TOOL_ROW_TYPE;
     let failed = mark == ToolMark::Failed;
     let mark: AnyElement = match mark {
-        // The only moving part, and as small as it can be: while it shows, the window repaints
-        // every frame (`motion::pulse`).
-        ToolMark::Running => tool_spinner(k, key),
+        ToolMark::Running => tool_spinner(k).into_any_element(),
         m => status_glyph(size, k, m).into_any_element(),
     };
     // A failed command's verb and target turn pink (UX page `.tcmd.failed .tk, .ta`).

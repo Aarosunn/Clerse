@@ -147,6 +147,7 @@ impl ThreadWindow {
         if self.follow_tail && self.first_card().is_none() {
             self.scroll.scroll_to_bottom();
         }
+        self.read_output();
         if !cx.has_active_drag() && self.dropping {
             self.dropping = false;
         }

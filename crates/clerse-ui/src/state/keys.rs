@@ -78,6 +78,7 @@ impl Model {
             },
             Call::InboxList { since: 0 },
             Call::AllowRuleList {},
+            Call::ShellRunning {},
             Call::SettingsGet {
                 scope: "global".into(),
                 key: ON_TIMEOUT.into(),
@@ -143,6 +144,7 @@ impl Model {
             usage: self.usage.clone(),
             agents: self.menu_agents.clone(),
             cost_report: self.cost_report.clone(),
+            shells: self.running_shells.clone(),
         }
     }
 
@@ -323,6 +325,7 @@ impl Model {
                 {
                     vec![call]
                 }
+                Call::ShellStop { shell_id } => self.stop_shell(*shell_id),
                 _ => vec![],
             },
         }

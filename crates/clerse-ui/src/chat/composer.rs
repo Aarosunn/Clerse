@@ -547,6 +547,7 @@ impl Workbench {
                 l.model.view != View::Menu
                     && matches!(l.model.mode, Mode::Normal | Mode::Insert)
                     && !l.model.help
+                    && l.model.shell_ask.is_none()
             }
             None => true,
         }

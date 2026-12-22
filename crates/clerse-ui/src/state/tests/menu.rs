@@ -19,6 +19,8 @@ fn menu_model() -> Model {
             Call::InboxList { since: 0 },
             // H7b: the always-allowed tools and what a timeout does.
             Call::AllowRuleList {},
+            // P6: every command that runs in the background.
+            Call::ShellRunning {},
             Call::SettingsGet {
                 scope: "global".into(),
                 key: "permission_on_timeout".into()

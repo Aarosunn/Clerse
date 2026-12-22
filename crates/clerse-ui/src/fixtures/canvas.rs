@@ -919,7 +919,9 @@ pub(super) fn canvas_panes() -> Scene {
                     "test result: ok. 2 passed; 0 failed",
                 ];
                 w.body = thread(
-                    out.map(|l| Item::Output(l.into())).to_vec(),
+                    (out.into_iter().zip(0..))
+                        .map(|(l, n)| Item::Output { n, line: l.into() })
+                        .collect(),
                     Composer::Absent,
                 );
             }

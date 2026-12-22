@@ -2,6 +2,7 @@
 //! cards, minimised tool lines, shared-edit marks and titles.
 
 use super::*;
+use clerse_protocol::Shell;
 
 /// The daemon's plan (`PlanTask`s, built from Claude's Task tools) as card rows.
 pub(crate) fn plan_steps(tasks: &[PlanTask]) -> Vec<PlanStep> {
@@ -304,6 +305,7 @@ pub(super) fn reply_items(
     question_answers: &HashMap<String, String>,
     started: impl Fn(&ToolCall) -> bool,
     left: &Left,
+    shells: &[&Shell],
     now_ms: i64,
 ) -> Vec<Item> {
     // 1: reads and searches, 2: file edits.
@@ -342,6 +344,7 @@ pub(super) fn reply_items(
             index: i,
             opens: false,
             also: None,
+            shell: None,
         })
     };
     let first_left = n.content.tools.iter().position(leaves_question);
@@ -394,6 +397,9 @@ pub(super) fn reply_items(
         }
         let mut row = tool_row(n, i, t, pending, now_ms);
         row.opens |= started(t);
+        if let Some(s) = shells.iter().find(|s| s.tool_call_id == t.id) {
+            shells::show_on(&mut row, s);
+        }
         let c = class(t.kind);
         if c == 0 || run.first().is_some_and(|(_, f)| class(f.kind) != c) {
             flush(&mut run, &mut items);
@@ -430,7 +436,7 @@ fn plan_note(items: &mut Vec<Item>, (done, total): (usize, usize)) {
 /// still runs stays a line.
 pub(crate) fn minimise(items: Vec<Item>) -> Vec<Item> {
     let finished = |it: &Item| match it {
-        Item::Tool(r) => !r.state.busy() && r.verb != "You chose:",
+        Item::Tool(r) => r.over() && r.verb != "You chose:",
         Item::ToolGroup(g) => !g.state.busy(),
         _ => false,
     };
@@ -617,6 +623,7 @@ mod tests {
                 index: 0,
                 opens: true,
                 also: None,
+                shell: None,
             })
         };
         let words = || {
@@ -864,6 +871,7 @@ mod tests {
             index,
             opens: true,
             also: None,
+            shell: None,
         };
         let group = |rows: Vec<ToolRow>| {
             Item::ToolGroup(ToolGroup {
@@ -998,6 +1006,7 @@ mod tests {
             &answers,
             |_| false,
             &Left::Nothing,
+            &[],
             0,
         );
         assert_eq!(items.len(), 1);

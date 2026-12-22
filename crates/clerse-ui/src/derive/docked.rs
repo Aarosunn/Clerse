@@ -75,7 +75,7 @@ fn place(nodes: &[Node], map: &Threads, at_of: &Places, head: &Node) -> Option<D
     // Made at a reply nothing followed: at the message above it.
     let &(ti, at) = at_of.get(&head.parent_id?)?;
     let above = &map.list[ti].nodes[..=at];
-    let msg = above.iter().rfind(|&&i| nodes[i].role == Role::User)?;
+    let msg = above.iter().rfind(|&&i| written(&nodes[i]))?;
     dock(ti, at + 1, map.groups.origin(nodes[*msg].id), false)
 }
 
