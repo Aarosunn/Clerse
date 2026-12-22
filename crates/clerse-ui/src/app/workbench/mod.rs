@@ -10,8 +10,7 @@ use std::{cell::RefCell, collections::HashMap, collections::HashSet, rc::Rc};
 
 use clerse_protocol::NodeId;
 use clerse_theme::{
-    Icon,
-    components::{self as ui, BarAction},
+    Icon, components as ui,
     mark::{self, mark},
     motion,
     tokens::{CANVAS, KEYS_CANVAS_BOTTOM, TEXT_HINT, TYPE_LABEL, color, u},
@@ -26,6 +25,7 @@ use super::chrome;
 use super::rename::Rename;
 use super::ui_state::{Controls, Menu};
 use super::*;
+use crate::args::Start;
 use crate::canvas::camera::{Glide, Target};
 use crate::canvas::drag::HoldEnd;
 use crate::canvas::fit;
@@ -78,7 +78,7 @@ pub enum Source {
 
 /// The rail Add drawer's rows, as the UX page's `.pb-menu` (owner 2026-12-18): Chat and View;
 /// the View types (note, image, file) are on the Views window's +.
-const ADD_ROWS: [ui::DrawerRow; 2] = [
+pub(crate) const ADD_ROWS: [ui::DrawerRow; 2] = [
     ui::DrawerRow::new("Chat", Icon::MessageSquare, false),
     ui::DrawerRow::new("View", Icon::ViewWindow, false),
 ];
@@ -139,6 +139,7 @@ pub struct Workbench {
     pub(crate) menu_leaving: bool,
     menu_was_shown: bool,
     pub(crate) logo_turn: u64,
+    pub(crate) parts: parts::Parts,
     /// The rename field of a branch or Viewer tab, while one is open.
     pub(crate) renaming: Option<RenameField>,
     /// The description field of a chat's row, while one is open.
@@ -303,6 +304,8 @@ pub struct Workbench {
     pub(crate) side_opened: Option<crate::state::side_windows::SideKey>,
     /// The slide that made room for the open left popup (`popups::slide`).
     pub(crate) left_slide: Option<crate::popups::Slide>,
+    /// The window has the keyboard: what is on screen is kept new ([`Live::look`]).
+    pub(crate) in_front: bool,
     /// `CLERSE_FRAME_STATS` recording in fixture mode (live mode owns its own on `Live`).
     fixture_stats: Option<super::stats::FrameStats>,
 }
@@ -348,14 +351,17 @@ impl Workbench {
         this
     }
 
-    /// Live mode against the daemon on `socket_path()` (spawned if nobody answers).
-    pub fn live(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// Live mode against the daemon on `socket_path()` (spawned if nobody answers). The splash
+    /// plays over what the app was started for.
+    pub fn live(start: Start, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let cwd = std::env::current_dir()
             .map(|p| p.display().to_string())
             .unwrap_or_default();
         let mut model = Model::new(&cwd);
-        // Launch → Home → a project: the splash plays over the menu's Home.
-        model.start_in_menu();
+        match start {
+            Start::Home => model.start_in_menu(),
+            Start::Folder(folder) => model.start_in_folder(folder),
+        }
         model.load_prefs(super::prefs::path());
         // The Hub's days and clock times are the user's own (fixtures and tests stay on UTC),
         // read again each time the Hub opens.
@@ -498,7 +504,8 @@ impl Workbench {
         cx.observe_self(|t, cx| t.refresh(cx)).detach();
         // What is carried goes home when the window loses the focus: its release may never come.
         cx.observe_window_activation(window, |t, w, cx| {
-            if !w.is_window_active() {
+            t.in_front = w.is_window_active();
+            if !t.in_front {
                 t.carry_home(cx);
             }
         })
@@ -562,6 +569,7 @@ impl Workbench {
             menu_leaving: false,
             menu_was_shown: false,
             logo_turn: 0,
+            parts: Default::default(),
             refocus_input: false,
             slash: Default::default(),
             slash_rows_cache: None,
@@ -599,6 +607,7 @@ impl Workbench {
             side_opened: None,
             expand_on_open: false,
             sides_on_open: false,
+            in_front: window.is_window_active(),
             fixture_stats: None,
         }
     }
@@ -655,6 +664,7 @@ mod held;
 mod jump;
 pub(crate) use jump::{FlashAt, PendingFlash};
 mod overlays;
+mod parts;
 mod release;
 mod rename;
 mod routing;

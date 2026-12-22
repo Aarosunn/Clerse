@@ -2,12 +2,12 @@
   "drag": {
     "draws": 120,
     "views": 1,
-    "reused_views": 359,
-    "layouts": 13758,
+    "reused_views": 839,
+    "layouts": 6558,
     "shapes": 0,
     "glyphs": 0,
     "primitives": 13314,
-    "allocs": 212151
+    "allocs": 109329
   },
   "idle": {
     "draws": 0,
@@ -22,77 +22,77 @@
   "large-ask": {
     "draws": 120,
     "views": 120,
-    "reused_views": 0,
-    "layouts": 46200,
+    "reused_views": 600,
+    "layouts": 38520,
     "shapes": 356,
     "glyphs": 0,
-    "primitives": 6510,
-    "allocs": 766575
+    "primitives": 6150,
+    "allocs": 668293
   },
   "large-views": {
     "draws": 120,
     "views": 120,
-    "reused_views": 360,
-    "layouts": 26507,
-    "shapes": 630,
+    "reused_views": 960,
+    "layouts": 18467,
+    "shapes": 576,
     "glyphs": 0,
-    "primitives": 8235,
-    "allocs": 385710
+    "primitives": 7875,
+    "allocs": 285506
   },
   "long-chat": {
     "draws": 120,
     "views": 120,
-    "reused_views": 0,
-    "layouts": 39459,
+    "reused_views": 600,
+    "layouts": 31779,
     "shapes": 125,
     "glyphs": 0,
-    "primitives": 6002,
-    "allocs": 681225
+    "primitives": 5642,
+    "allocs": 583489
   },
   "stream": {
     "draws": 120,
     "views": 120,
-    "reused_views": 0,
-    "layouts": 34694,
+    "reused_views": 480,
+    "layouts": 27494,
     "shapes": 29,
     "glyphs": 11,
     "primitives": 5930,
-    "allocs": 518911
+    "allocs": 421140
   },
   "tiles-20": {
     "draws": 120,
     "views": 2,
-    "reused_views": 828,
-    "layouts": 20690,
+    "reused_views": 1428,
+    "layouts": 9542,
     "shapes": 41,
     "glyphs": 0,
-    "primitives": 16309,
-    "allocs": 201145
+    "primitives": 15949,
+    "allocs": 88344
   },
   "waiting": {
     "draws": 120,
     "views": 0,
-    "reused_views": 120,
-    "layouts": 11160,
+    "reused_views": 600,
+    "layouts": 3720,
     "shapes": 0,
     "glyphs": 0
   },
   "working": {
     "draws": 120,
     "views": 0,
-    "reused_views": 120,
-    "layouts": 10920,
+    "reused_views": 600,
+    "layouts": 3720,
     "shapes": 0,
     "glyphs": 0
   },
   "zoom": {
     "draws": 120,
     "views": 120,
-    "reused_views": 0,
-    "layouts": 30484,
+    "reused_views": 480,
+    "layouts": 23284,
     "shapes": 120,
     "glyphs": 55,
     "primitives": 4357,
-    "allocs": 502360
+    "allocs": 396470
   }
 }

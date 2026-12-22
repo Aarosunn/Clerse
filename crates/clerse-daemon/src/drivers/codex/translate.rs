@@ -18,6 +18,7 @@ use super::wire::{
 };
 use crate::drivers::claude::truncate;
 use crate::drivers::rpc::event::MAX_OUTPUT_BYTES;
+use clerse_protocol::UsageWindow;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -58,6 +59,27 @@ pub fn limit_windows(limits: &RateLimits) -> impl Iterator<Item = LimitWindow> +
             used: w.used_percent / 100.0,
             resets_at: w.resets_at.map(|s| s.saturating_mul(1000)),
         })
+}
+
+/// A window as the clients show it: by its length, in the words of Claude's two.
+pub(super) fn usage_window(w: LimitWindow) -> UsageWindow {
+    let length = |minutes: u32| match minutes {
+        300 => "Current session".to_owned(),
+        10_080 => "This week".to_owned(),
+        m if m % 1440 == 0 => format!("{} days", m / 1440),
+        m if m % 60 == 0 => format!("{} hours", m / 60),
+        m => format!("{m} minutes"),
+    };
+    UsageWindow {
+        id: match w.minutes {
+            Some(m) => format!("{}-{m}", w.limit_id),
+            None => w.limit_id.clone(),
+        },
+        label: w.minutes.map_or_else(|| "Limit".to_owned(), length),
+        group: (w.limit_id != DEFAULT_LIMIT).then(|| w.name.unwrap_or(w.limit_id)),
+        used: w.used,
+        resets_at: w.resets_at,
+    }
 }
 
 pub struct Translator {

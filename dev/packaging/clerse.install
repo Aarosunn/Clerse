@@ -1,6 +1,6 @@
 post_install() {
   echo ">>> Clerse needs your own 'claude' CLI (Claude Code), logged in."
-  echo ">>> Start Clerse from the app menu or run: clerse"
+  echo ">>> Run clerse in a project's folder to open it there, or start Clerse from the app menu."
 }
 
 post_upgrade() {

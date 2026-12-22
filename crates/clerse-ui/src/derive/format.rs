@@ -196,6 +196,14 @@ pub fn relative_time(at_ms: i64, now_ms: i64) -> String {
     }
 }
 
+/// From this age on a number that goes old by itself is marked as old.
+const OLD_MS: i64 = 15 * 60_000;
+
+/// Whether a number from `at_ms` is only the last known.
+pub fn is_old(at_ms: i64, now_ms: i64) -> bool {
+    now_ms - at_ms > OLD_MS
+}
+
 /// Month (1-12) and day of a day count since 1970-01-01 (Hinnant's civil_from_days).
 pub(super) fn month_day(days: i64) -> (i64, i64) {
     let z = days + 719_468;

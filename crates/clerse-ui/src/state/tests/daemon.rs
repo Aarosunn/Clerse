@@ -258,6 +258,7 @@ fn an_account_with_another_folder_loses_the_limits_of_its_old_login() {
                 account_id,
                 windows: vec![],
                 received_at: 1,
+                refresh_failed: false,
             },
         });
     }

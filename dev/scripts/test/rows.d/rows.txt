@@ -199,7 +199,7 @@ S31	Settings sections Daemon, Permissions, Usage, Cost; no Appearance; l/Enter i
 S32	Daemon page rows Status, Canvases and chats, Socket, Data.
 S33	Permissions page: timeout slider 10-120 step 5 (h/l), timeout action.
 S34	Always-allowed list, d d removes with toast "X in Y asks again. u undoes", note "Covers the whole tool in that canvas."
-S35	Usage page per provider with "updated N ago", bars, foldable groups (j k, Enter, h l); empty "No report yet. Usage appears after your first chat."
+S35	Usage page per provider with "updated N ago", bars, foldable groups (j k, Enter, h l); empty "No report yet."
 S36	Cost page: 30-day total, per harness bars, three token tiles, stacked daily chart, hover tooltip.
 S37	"Where it went" toggles Canvas / Section / Model (c), top 5 + Other; empty "No cost yet..."
 S38	Settings ? sheet.

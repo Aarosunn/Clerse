@@ -6,6 +6,7 @@
 //! and `viewer`.
 
 pub mod app;
+pub mod args;
 pub mod btw;
 pub mod canvas;
 pub mod chat;

@@ -19,7 +19,8 @@
 
 use super::command::warn_unlisted;
 use super::lines::{self, Line};
-use super::parser::{CliEvent, Origin, classify, is_resume_miss};
+use super::parser::{CliEvent, Origin, classify, is_resume_miss, usage_answer};
+use crate::drivers::Question;
 use crate::drivers::event::{
     AgentLine, Ask, AskId, BackgroundLine, CommandsLine, ContextNow, DriverEvent, End, ToolEnd,
     ToolStart, TurnEnd, Woke,
@@ -82,11 +83,14 @@ pub(crate) struct Translator {
     asks: HashMap<AskId, OpenAsk>,
     /// The requests that got a yes, by the CLI's ids: it may have taken one back before it read that.
     yeses: HashMap<String, AskId>,
-    /// How many times we asked, and the open one's id.
-    asked_context: u64,
+    /// How many times we asked something about the CLI itself.
+    asked: u64,
     /// The calls agents made: when a task one of these started ends, the CLI stays asleep.
     agent_calls: HashSet<String>,
+    /// The request at the turn's end that has no answer yet.
     context_request: Option<String>,
+    /// The others, by the ids of their requests.
+    questions: HashMap<String, Question>,
     /// What goes on in the background, by the CLI's ids.
     background: HashMap<String, Task>,
     /// The agents among it, as the CLI last listed them.
@@ -124,11 +128,13 @@ impl Translator {
     /// A message is being sent: what the CLI says from here on is its turn. An answer about the
     /// turn before is not waited for any more.
     pub(crate) fn begin(&mut self) {
+        (self.questions).retain(|_, q| !matches!(q, Question::Context(_)));
         *self = Self {
             in_turn: true,
             tools_checked: self.tools_checked,
             ask_context: self.ask_context,
-            asked_context: self.asked_context,
+            asked: self.asked,
+            questions: std::mem::take(&mut self.questions),
             background: std::mem::take(&mut self.background),
             agents: std::mem::take(&mut self.agents),
             owed: std::mem::take(&mut self.owed),
@@ -138,6 +144,25 @@ impl Translator {
             ..Default::default()
         };
         self.owed.iter_mut().for_each(|o| o.in_turn = false);
+    }
+
+    /// The line that asks the CLI `question`.
+    pub(crate) fn ask(&mut self, question: Question) -> Line {
+        self.asked += 1;
+        let (id, line) = match question {
+            Question::Usage(_) => {
+                let id = lines::usage_request_id(self.asked);
+                let line = lines::usage_request_line(&id);
+                (id, line)
+            }
+            Question::Context(_) => {
+                let id = lines::context_request_id(self.asked);
+                let line = lines::context_request_line(&id);
+                (id, line)
+            }
+        };
+        self.questions.insert(id, question);
+        line
     }
 
     /// The CLI runs a turn by itself.
@@ -447,6 +472,8 @@ impl Translator {
                     self.context_request = None;
                     out.events
                         .push_back(DriverEvent::Context(response.and_then(context_now)));
+                } else if let Some(question) = self.questions.remove(&request_id) {
+                    answer(question, response);
                 }
             }
             CliEvent::RateLimit(windows) => out.events.push_back(DriverEvent::Limits(windows)),
@@ -563,11 +590,12 @@ impl Translator {
                 if !self.model_answered && end != End::SessionGone {
                     self.model(model, out);
                 }
-                let context_follows = self.ask_context && end == End::Completed;
+                // Without the session there is nothing to say. Else the CLI is still open for input
+                // here, after a Stop or an error too.
+                let context_follows = self.ask_context && end != End::SessionGone;
                 if context_follows {
-                    // The CLI is still open for input here.
-                    self.asked_context += 1;
-                    let id = lines::context_request_id(self.asked_context);
+                    self.asked += 1;
+                    let id = lines::context_request_id(self.asked);
                     out.lines.push(lines::context_request_line(&id));
                     self.context_request = Some(id);
                 }
@@ -652,6 +680,27 @@ fn starts_a_turn(ev: &CliEvent) -> bool {
         | CliEvent::TaskEnded { .. }
         | CliEvent::Requesting
         | CliEvent::SubagentResult(_) => false,
+    }
+}
+
+/// Hands on the CLI's answer to `question`, unless it says nothing we can use.
+fn answer(question: Question, response: Option<Value>) {
+    let Some(response) = response else {
+        return;
+    };
+    // Err: nobody waits for it any more.
+    match question {
+        Question::Usage(to) => {
+            let windows = usage_answer(&response);
+            if !windows.is_empty() {
+                let _ = to.send(windows);
+            }
+        }
+        Question::Context(to) => {
+            if let Some(now) = context_now(response) {
+                let _ = to.send(now);
+            }
+        }
     }
 }
 

@@ -119,7 +119,7 @@ t0=$(date +%s.%N)
 case "$scenario" in
   idle)
     start_daemon
-    launch_ui ""
+    launch_ui --home
     sleep 0.5
     keys -k space
     sleep 0.8
@@ -155,7 +155,7 @@ case "$scenario" in
     export FAKE_CLAUDE_FIXTURE="$work/stream.ndjson"
     export FAKE_CLAUDE_DELAY_MS=10
     start_daemon
-    launch_ui ""
+    launch_ui --home
     sleep 0.5
     keys -k space
     sleep 0.8
@@ -192,7 +192,7 @@ case "$scenario" in
       done
     done
     q canvas.set '{"project_id":1,"layout":{"windows":[],"camera":{"x":0,"y":0,"zoom":0.35}}}' >/dev/null
-    launch_ui ""
+    launch_ui --home
     sleep 0.5
     keys -k space
     sleep 0.8
@@ -222,7 +222,7 @@ case "$scenario" in
         sleep 0.2
       done
     done
-    launch_ui ""
+    launch_ui --home
     sleep 0.5
     keys -k space
     sleep 0.8

@@ -384,8 +384,9 @@ pub struct Model {
     pub(crate) fetched: Vec<(AttachmentId, Fetched)>,
     pub help: bool,
     pub connected: bool,
-    /// The daemon has answered the first `project.list` of this run (the launch splash waits for it).
+    /// The daemon has answered the first `project.list` of this run ([`Self::ready`]).
     pub loaded: bool,
+    opening: Option<start::Opening>,
     /// First `g` of `g g` seen.
     pending_g: bool,
     first_message: Option<picked_mode::FirstMessage>,
@@ -554,6 +555,7 @@ impl Model {
             help: false,
             connected: false,
             loaded: false,
+            opening: None,
             pending_g: false,
             first_message: None,
             picked_mode: Default::default(),
@@ -836,15 +838,6 @@ impl Model {
         }
         "main".into()
     }
-
-    // ---------- connection ----------
-
-    /// The live app's first screen is the menu's Home (launch → Home → a project): the first
-    /// connection then loads every project for it, not only the current one.
-    pub fn start_in_menu(&mut self) {
-        self.view = View::Menu;
-        self.menu.opened();
-    }
 }
 
 /// A turn call on its way ([`Model::batch_tokens`]).
@@ -898,12 +891,14 @@ mod daemon;
 mod folder;
 mod heard;
 mod keys;
+pub mod looks;
 mod nav;
 pub mod no_daemon;
 mod picked_mode;
 mod send;
 pub mod shells;
 pub mod side_windows;
+mod start;
 
 #[cfg(test)]
 pub(crate) mod tests;

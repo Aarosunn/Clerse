@@ -5,7 +5,7 @@ use crate::control::paths;
 use crate::control::permissions::{self, Asks, PermUpdate};
 use crate::data::store::{cancel_pending, now_ms};
 use crate::drivers::event::{
-    AgentLine, Ask, AskId, ContextNow, DriverEvent, End, ToolEnd, ToolStart, TurnEnd, Woke,
+    AgentLine, Ask, AskId, DriverEvent, End, ToolEnd, ToolStart, TurnEnd, Woke,
 };
 use crate::drivers::{AnySession, Gone, Origin, Prompt, Setup, Stop};
 use crate::execution::pool::{self, Live, Parked};
@@ -22,7 +22,6 @@ use clerse_protocol::{
 };
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
@@ -107,7 +106,7 @@ pub(super) struct Turn {
     /// This turn's requests, and those of agents that work on from earlier ones.
     pub(super) asks: Asks,
     /// Set while the turn is over and its process is kept open for the context answer: when to
-    /// give up on it (`context::ANSWER_WAIT_SECS`).
+    /// give up on it ([`context::answer_wait`]).
     pub(super) ctx_deadline: Option<Instant>,
     /// Set when the turn goes on from a session: its message with the history as text, sent once to
     /// a new session if that one is gone.
@@ -276,6 +275,8 @@ impl Turn {
             session.pid()
         );
         let mut finished = false;
+        // It failed while it was being stopped: nobody goes on in its session.
+        let mut failed = false;
         let mut woken = None;
         // Set once the CLI was told of a Stop: when it must have ended the turn.
         let mut stop_by: Option<Instant> = None;
@@ -317,7 +318,10 @@ impl Turn {
                 Some(task) = self.running.stop_asked() => session.stop_task(&task),
                 // The CLI did not say in time what fills its window: the turn is saved already.
                 _ = tokio::time::sleep_until(self.ctx_deadline.unwrap_or_else(Instant::now)),
-                    if self.ctx_deadline.is_some() => break Left::Free,
+                    if self.ctx_deadline.is_some() =>
+                {
+                    break if failed { Left::Spent } else { Left::Free };
+                }
                 said = session.next() => {
                     let stopping = stop_by.is_some();
                     let mut ev = match said {
@@ -326,7 +330,6 @@ impl Turn {
                         Err(_) if stopping => break Left::Stopped,
                         Err(_) => break Left::Gone,
                     };
-                    let mut failed = false;
                     if stopping {
                         match &mut ev {
                             // Nobody is asked about a turn that is being stopped.
@@ -525,7 +528,7 @@ impl Turn {
             }
             DriverEvent::Context(now) => {
                 if let Some(now) = now {
-                    self.store_context(now);
+                    context::keep(&self.app, self.project_id, self.node.id, now);
                 }
                 if self.ctx_deadline.take().is_some() {
                     return Then::Leave;
@@ -751,7 +754,7 @@ impl Turn {
             // Also before the slot is free: the next turn from this node waits for this process.
             self.settling = Some(pool::Pool::settling(&self.app, id));
             self.ctx_deadline =
-                Some(Instant::now() + Duration::from_secs(context::ANSWER_WAIT_SECS));
+                Some(Instant::now() + context::answer_wait(reason == EndReason::Completed));
         }
         if is_error {
             self.return_plan_note();
@@ -779,25 +782,6 @@ impl Turn {
         } else {
             Then::Leave
         }
-    }
-
-    /// Keep what the CLI said about this node's context window and tell clients.
-    fn store_context(&self, now: ContextNow) {
-        let id = self.node.id;
-        let stored = context::raw_to_store(now.raw, now_ms());
-        if let Err(e) =
-            self.app
-                .store
-                .set_setting(&context::setting_scope(id), context::SETTING_KEY, &stored)
-        {
-            eprintln!("clerse-daemon: could not save context usage for node {id}: {e}");
-            return;
-        }
-        self.emit(Event::ContextUsage {
-            node_id: id,
-            total_tokens: now.used,
-            max_tokens: now.max,
-        });
     }
 
     /// A turn that ends before the CLI reported a session never told Claude anything: the plan
@@ -925,6 +909,7 @@ mod tests {
     use crate::features::accounts::Cli;
     use clerse_protocol::{Allow, Decision, Driver, NodeContent, Role, ShellStatus};
     use std::path::PathBuf;
+    use std::time::Duration;
 
     #[test]
     fn a_stop_asked_while_the_first_try_ended_skips_the_resume_retry() {

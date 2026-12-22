@@ -88,6 +88,9 @@ pub struct UiState {
     pub reply_show_orig: BTreeSet<NodeId>,
     /// The reply whose display text is being edited: drawn whole, under one editor.
     pub reply_editing: Option<NodeId>,
+    /// The line whose context panel is open: only its numbers say how old they are, so no other
+    /// window changes with the minute.
+    pub context_open: Option<WinId>,
     /// The Views window with the colour.
     pub views_sel: Option<views_window::Selected>,
     /// Whose each View is, as last known: the message it was made at may be deleted while the
