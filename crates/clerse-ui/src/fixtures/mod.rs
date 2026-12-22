@@ -556,7 +556,7 @@ fn canvas_cleared() -> Scene {
             status: NodeStatus::Done,
             content: NodeContent {
                 text: "Try a table keyed by tool instead of one number.".into(),
-                detached_from_clear: true,
+                detached_from: Some(20),
                 ..Default::default()
             },
             account_id: 1,

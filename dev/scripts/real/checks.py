@@ -619,7 +619,7 @@ def scenario_16_chat_clear(h: DaemonHarness) -> str:
     nodes_after_clear = c.call("node.list", {"project_id": pid})
     b_node = next(n for n in nodes_after_clear if n["id"] == b_head)
     assert b_node["parent_id"] is None, f"branch did not detach: {b_node}"
-    assert b_node["content"].get("detached_from_clear") is True, f"detached_from_clear not set: {b_node}"
+    assert b_node["content"].get("detached_from") == root, f"detached_from is not the cleared chat: {b_node}"
 
     s2 = c.call(
         "turn.send",

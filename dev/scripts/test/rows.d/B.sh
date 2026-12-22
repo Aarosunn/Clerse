@@ -309,9 +309,9 @@ row_P15() { # /clear: branches detach as their own chats; Views stay; title rese
   br=$(b_branch) || { fail "no branch"; return 1; }
   n=$(q view.create '{"project_id":1,"node_id":'$B_REPLY',"item":{"kind":"note","title":"stays","text":"s"}}' | jq .id)
   q chat.clear "{\"node_id\":$B_ROOT}" | jq -e '.session_epoch >= 1' >/dev/null || { fail "chat.clear gave no new epoch"; return 1; }
-  nj ".[] | select(.id == $br) | .parent_id == null and .content.detached_from_clear == true" | grep -qx true || { fail "branch $br did not detach: $(nj ".[] | select(.id == $br) | {parent_id, d: .content.detached_from_clear}")"; return 1; }
+  nj ".[] | select(.id == $br) | .parent_id == null and .content.detached_from == $B_ROOT" | grep -qx true || { fail "branch $br did not detach: $(nj ".[] | select(.id == $br) | {parent_id, d: .content.detached_from}")"; return 1; }
   q view.list '{"project_id":1}' | jq -e "any(.[]; .id == $n)" >/dev/null || { fail "a View went with /clear"; return 1; }
-  row_msg="chat.clear: epoch up, branch $br is a root with detached_from_clear, the View stays; socket contract"
+  row_msg="chat.clear: epoch up, branch $br is a root with detached_from = $B_ROOT, the View stays; socket contract"
 }
 row_P17() { # btw: list, delete with restore, branch
   b_pw || return 1
