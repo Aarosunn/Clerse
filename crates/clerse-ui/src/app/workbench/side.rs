@@ -180,8 +180,17 @@ impl Workbench {
         self.select_side(key, cx);
     }
 
+    /// Before something is done to window `key`: tabs of agents that are gone do not count.
+    fn prune_sides(&mut self, key: SideKey) {
+        if let Some(l) = self.live_mut() {
+            let list = l.sides.get(&key).map_or(&[][..], Vec::as_slice);
+            (l.ui.sides).prune(key, |t| list.iter().any(|e| e.id == t));
+        }
+    }
+
     /// Window `key` is about to open, if it is not open yet: the camera will show it.
     fn opens_side(&mut self, key: SideKey) {
+        self.prune_sides(key);
         if self
             .live_ref()
             .is_some_and(|l| l.ui.sides.get(key).is_none())
@@ -230,6 +239,7 @@ impl Workbench {
         take: impl FnOnce(&mut crate::state::side_windows::SideWindows) -> Option<Step>,
         cx: &mut Context<Self>,
     ) {
+        self.prune_sides(key);
         let Some(l) = self.live_mut() else {
             return;
         };
@@ -307,7 +317,13 @@ impl Workbench {
         if back {
             l.ui.sides.undo(step, known);
         } else {
-            l.ui.sides.redo(step);
+            let was = Local::Side {
+                step: step.clone(),
+                back: false,
+            };
+            if let Some(step) = l.ui.sides.redo(step) {
+                l.model.undo.redone(&was, Local::Side { step, back: false });
+            }
         }
         l.dirty = true;
     }

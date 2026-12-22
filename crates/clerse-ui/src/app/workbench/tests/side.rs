@@ -360,6 +360,53 @@ fn a_no_with_a_reason_is_typed_where_it_was_clicked(cx: &mut TestAppContext) {
     }
 }
 
+/// Undo, redo, undo: a tab opened after the first undo is there after the last.
+#[gpui::test]
+fn undoing_a_redone_step_keeps_a_tab_opened_in_between(cx: &mut TestAppContext) {
+    let agents = vec![agent(10, 2, "Reader"), agent(11, 2, "Writer")];
+    let (wb, cx) = open_with(agents, cx);
+    let step = |back: bool, cx: &mut VisualTestContext| {
+        wb.update(cx, |t, cx| {
+            let l = t.live_mut().unwrap();
+            let calls = if back { l.model.undo() } else { l.model.redo() };
+            l.send_all(calls);
+            l.dirty = true;
+            cx.notify();
+        });
+        settle(&wb, cx);
+    };
+    wb.update(cx, |t, cx| t.open_side(CHAT, 10, cx));
+    settle(&wb, cx);
+    dash(&wb, cx);
+    settle(&wb, cx);
+    step(true, cx);
+    wb.update(cx, |t, cx| t.open_side(CHAT, 11, cx));
+    settle(&wb, cx);
+    step(false, cx);
+    assert_eq!(tabs(&wb, cx, CHAT), None);
+    step(true, cx);
+    assert_eq!(tabs(&wb, cx, CHAT), Some((vec![10, 11], 11)));
+}
+
+/// The tabs of one window share their row: another tab's window draws it from where it was scrolled,
+/// so a tab left of what is seen comes in at the left end, not from the row's start.
+#[gpui::test]
+fn the_row_keeps_its_scroll_when_another_tab_shows(cx: &mut TestAppContext) {
+    let agents = (10..18).map(|id| agent(id, 2, "Reads the docs")).collect();
+    let (wb, cx) = open_with(agents, cx);
+    wb.update(cx, |t, cx| t.open_all_sides(CHAT, cx));
+    settle(&wb, cx);
+    for tab in [17, 14] {
+        wb.update(cx, |t, cx| t.open_side(CHAT, tab, cx));
+        settle(&wb, cx);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        settle(&wb, cx);
+    }
+    let tab = cx.debug_bounds("agent-tab-14").unwrap().left();
+    let row = cx.debug_bounds("agent-tab-row").unwrap().left();
+    assert!((tab - row).abs() < px(1.), "{tab:?} at {row:?}");
+}
+
 type View = ((f32, f32), f32);
 
 fn view(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> View {

@@ -405,6 +405,17 @@ impl Undo {
         }
     }
 
+    /// The UI did `was` again as `now`: the undo of it takes that back.
+    pub fn redone(&mut self, was: &Local, now: Local) {
+        let mut done = self
+            .stacks
+            .values_mut()
+            .flat_map(|st| st.done.iter_mut().rev());
+        if let Some(e) = done.find(|e| e.local.as_ref() == Some(was)) {
+            e.local = Some(now);
+        }
+    }
+
     /// A step of `s` that `undo` takes back is done.
     pub fn takes_back(&self, s: Surface, undo: &Call) -> bool {
         (self.stacks.get(&s)).is_some_and(|st| st.done.iter().any(|e| e.undo.contains(undo)))

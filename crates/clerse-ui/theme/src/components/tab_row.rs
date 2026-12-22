@@ -41,6 +41,8 @@ type TabLaidHandler = Rc<dyn Fn(i64, Bounds<Pixels>, Pixels)>;
 
 /// Between two tabs' slots.
 const ROW_GAP: f32 = 2.;
+/// Between the row and the window's first button.
+pub(super) const ROW_CLEAR: f32 = 8.;
 
 /// The colour of a window's shown tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,13 +73,84 @@ pub struct RowTab {
 
 /// A row of tabs (`.ag-tabs`) as wide as its parent and [`TILE_TAB`] high. Its scroll and tweens
 /// are kept under the ids above it, so it stands inside an element whose id stays the same
-/// whichever tab shows.
+/// whichever tab shows; else the caller keeps them ([`TabRow::place`]).
 #[derive(IntoElement)]
 pub struct TabRow {
     tone: TabTone,
     tabs: Vec<RowTab>,
     field: Option<AnyElement>,
+    place: Option<TabRowPlace>,
     all: EveryTab,
+}
+
+/// A row from frame to frame: how far it is scrolled, its tabs' tweens and their order.
+#[derive(Clone, Default)]
+pub struct TabRowPlace(Rc<RefCell<Place>>);
+
+#[derive(Default)]
+struct Place {
+    scroll: ScrollHandle,
+    /// The shown tab, how many there are, and how wide the row was, when the shown one was last
+    /// brought into view.
+    seen: Option<(i64, usize, Pixels)>,
+    order: Rc<RefCell<Order>>,
+    looks: HashMap<i64, TabLook>,
+}
+
+/// How far a tab has grown to be the shown one, its fill and its ink.
+struct TabLook {
+    grown: motion::Tween,
+    fill: motion::Tween<gpui::Hsla>,
+    ink: motion::Tween<gpui::Hsla>,
+}
+
+impl Place {
+    /// Tab `id` on its way to `grown`, `fill` and `ink`, as it is drawn at `now`, and whether
+    /// that still changes.
+    fn look(
+        &mut self,
+        id: i64,
+        (grown, fill, ink): (f32, gpui::Hsla, gpui::Hsla),
+        now: f64,
+    ) -> ((f32, gpui::Hsla, gpui::Hsla), bool) {
+        let l = self.looks.entry(id).or_insert_with(|| TabLook {
+            grown: motion::Tween::at_rest(grown),
+            fill: motion::Tween::at_rest(fill),
+            ink: motion::Tween::at_rest(ink),
+        });
+        l.grown.go(grown, now, motion::TAB_GROW);
+        l.fill.go(fill, now, motion::TAB_TINT);
+        l.ink.go(ink, now, motion::TAB_TINT);
+        let runs = l.grown.running(now) || l.fill.running(now) || l.ink.running(now);
+        let at = (l.grown.value(now), l.fill.value(now), l.ink.value(now));
+        (at, runs)
+    }
+
+    /// The row is laid out: when another tab shows, one came or went, or the row is as wide as it
+    /// was not before, the shown tab (the `i`th) comes into view, tail and all, and stays there
+    /// while it grows. True: the row is to be drawn again at its new scroll.
+    fn follow(&mut self, i: usize, shown: (i64, usize), growing: bool) -> bool {
+        let row = self.scroll.bounds();
+        let Some(tab) = self.scroll.bounds_for_item(i) else {
+            return false;
+        };
+        let seen = (shown.0, shown.1, row.size.width);
+        if self.seen == Some(seen) {
+            return false;
+        }
+        // Grown, it is in view for good: the wheel may take it away.
+        self.seen = (!growing).then_some(seen);
+        let at = self.scroll.offset();
+        let x = into_view(at.x, (tab.left(), tab.right()), (row.left(), row.right()));
+        self.scroll.set_offset(point(x, at.y));
+        x != at.x
+    }
+}
+
+/// The scroll offset nearest `at` that shows `tab` (its ends unscrolled) in `row`; its start when
+/// it is too wide for both ends.
+fn into_view(at: Pixels, tab: (Pixels, Pixels), row: (Pixels, Pixels)) -> Pixels {
+    at.min(row.1 - tab.1).max(row.0 - tab.0).min(px(0.))
 }
 
 /// What every tab of a row has alike.
@@ -103,6 +176,7 @@ pub fn tab_row(
         tone,
         tabs,
         field: None,
+        place: None,
         all: EveryTab {
             name,
             close_tip,
@@ -118,6 +192,12 @@ impl TabRow {
     /// A rename field in place of the shown tab's label.
     pub fn field(mut self, field: Option<AnyElement>) -> Self {
         self.field = field;
+        self
+    }
+    /// The row stands at `place`, for a caller that draws it in another element or view when
+    /// another tab shows.
+    pub fn place(mut self, place: TabRowPlace) -> Self {
+        self.place = Some(place);
         self
     }
     /// A tab can be dragged: `f` starts the drag at the press, with the tab's id, the pointer and
@@ -434,9 +514,12 @@ fn row_tab(
             };
             on(hit, w, cx)
         });
-    div()
-        .flex_none()
-        .pr(u(tab_room(k)))
+    // Hidden tabs shrink, then the row scrolls.
+    let slot = match shown {
+        true => div().flex_none(),
+        false => div().flex_shrink().min_w(u(STACK_TAB_MIN + STACK_TAB_ROOM)),
+    };
+    slot.pr(u(tab_room(k)))
         .when(all.held == Some(id), |d| d.opacity(PULLED_OPACITY))
         .child(tab)
 }
@@ -446,34 +529,28 @@ impl RenderOnce for TabRow {
         let (tone, tabs, mut field, all) = (self.tone, self.tabs, self.field, self.all);
         let name = all.name;
         let shown = tabs.iter().position(|t| t.shown).unwrap_or(0);
-        let scroll = window.use_keyed_state("stack-scroll", cx, |_, _| {
-            (ScrollHandle::new(), None::<(i64, usize)>)
+        let place = self.place.unwrap_or_else(|| {
+            let kept = window.use_keyed_state("stack-place", cx, |_, _| TabRowPlace::default());
+            kept.read(cx).clone()
         });
         let at = tabs.get(shown).map(|t| (t.id, tabs.len()));
-        let handle = scroll.update(cx, |(handle, last), _| {
-            if *last != at {
-                *last = at;
-                handle.scroll_to_item(shown);
-            }
-            handle.clone()
-        });
-        let order = window.use_keyed_state("stack-order", cx, |_, _| {
-            Rc::new(RefCell::new(Order::default()))
-        });
-        let order = order.read(cx).clone();
-        let moved = order.borrow_mut().take(&tabs);
+        let (handle, order, moved) = {
+            let mut p = place.0.borrow_mut();
+            p.looks.retain(|id, _| tabs.iter().any(|t| t.id == *id));
+            let moved = p.order.borrow_mut().take(&tabs);
+            (p.scroll.clone(), p.order.clone(), moved)
+        };
+        let now = motion::now_ms();
+        let mut moves = false;
         let row: Vec<AnyElement> = (tabs.into_iter().enumerate())
             .map(|(i, t)| {
-                let key = |name: &'static str| ElementId::from((name, t.id as usize));
-                let to = if t.shown { 1. } else { 0. };
-                let k = motion::glide(key("stack-grow"), to, motion::TAB_GROW, window, cx);
                 let (fill, mut ink) = stack_colours(t.shown, tone);
                 if !t.shown && t.mark.is_some_and(SideMark::hot) {
                     ink = SIDE_HOT_TEXT;
                 }
-                let mut tint =
-                    |name, c| motion::glide(key(name), color(c), motion::TAB_TINT, window, cx);
-                let look = (tint("stack-fill", fill), tint("stack-ink", ink));
+                let to = (if t.shown { 1. } else { 0. }, color(fill), color(ink));
+                let ((k, fill, ink), runs) = place.0.borrow_mut().look(t.id, to, now);
+                moves |= runs;
                 let field = if t.shown { field.take() } else { None };
                 Slot {
                     id: t.id,
@@ -482,13 +559,22 @@ impl RenderOnce for TabRow {
                     moved,
                     room: tab_room(k),
                     laid: all.laid.clone(),
-                    child: row_tab(t, k, look, field, &all).into_any_element(),
+                    child: row_tab(t, k, (fill, ink), field, &all).into_any_element(),
                 }
                 .into_any_element()
             })
             .collect();
+        if moves {
+            window.request_animation_frame();
+        }
         let (free, scrolls) = (all.on, handle.clone());
         div()
+            .on_children_prepainted(move |_, window, _| {
+                let follows = at.is_some_and(|at| place.0.borrow_mut().follow(shown, at, moves));
+                if follows {
+                    window.request_animation_frame();
+                }
+            })
             .id("stack-row")
             .debug_selector(move || format!("{name}-row"))
             .w_full()
@@ -529,6 +615,17 @@ mod tests {
             tip: None,
         };
         ids.iter().map(tab).collect()
+    }
+
+    #[test]
+    fn a_row_scrolls_no_further_than_the_shown_tab_needs() {
+        let x = |at: f32, l: f32, r: f32| {
+            f32::from(into_view(px(at), (px(l), px(r)), (px(10.), px(110.))))
+        };
+        assert_eq!(x(0., 20., 90.), 0.);
+        assert_eq!(x(0., 90., 150.), -40., "its end");
+        assert_eq!(x(-80., 40., 100.), -30., "its start");
+        assert_eq!(x(0., 60., 200.), -50., "too wide: its start");
     }
 
     /// The recording `P3-reorder-tabs`: the tabs glide to a new order in 240 ms, from where they

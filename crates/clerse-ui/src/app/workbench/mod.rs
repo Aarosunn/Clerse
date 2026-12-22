@@ -282,6 +282,9 @@ pub struct Workbench {
     pub(crate) agents_pans: agents::AgentsPans,
     /// The view before the agents and shells lists and windows (`popups::slide`).
     pub(crate) side_view: Option<crate::popups::Slide>,
+    /// The row of tabs of each open agents or shells window.
+    pub(crate) side_rows:
+        HashMap<crate::state::side_windows::SideKey, clerse_theme::components::TabRowPlace>,
     /// The agents or shells window that just opened: the camera shows it.
     pub(crate) side_opened: Option<crate::state::side_windows::SideKey>,
     /// The slide that made room for the open left popup (`popups::slide`).
@@ -569,6 +572,7 @@ impl Workbench {
             agents_pans: Default::default(),
             left_slide: None,
             side_view: None,
+            side_rows: HashMap::new(),
             side_opened: None,
             agents_on_open: false,
             expand_on_open: false,

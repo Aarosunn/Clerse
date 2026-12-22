@@ -75,13 +75,7 @@ pub(super) fn open(ui: &UiState, sides: &Sides) -> Vec<(SideKey, SideTabs)> {
     let mut out: Vec<_> = (ui.sides.iter())
         .filter_map(|(key, w)| {
             let list = sides.get(&key)?;
-            let mut tabs = w.tabs.clone();
-            tabs.retain(|t| list.iter().any(|e| e.id == *t));
-            let shown = match tabs.contains(&w.shown) {
-                true => w.shown,
-                false => *tabs.first()?,
-            };
-            Some((key, SideTabs { tabs, shown }))
+            Some((key, w.only(|t| list.iter().any(|e| e.id == t))?))
         })
         .collect();
     out.sort_by_key(|(k, _)| (k.kind == SideKind::Shells, k.owner));

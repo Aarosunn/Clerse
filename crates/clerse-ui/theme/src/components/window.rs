@@ -1078,7 +1078,12 @@ impl RenderOnce for WindowFrame {
             let shown = [fold, arrows, close.is_some(), has_link, has_owner];
             let n = shown.iter().filter(|&&b| b && self.show_controls).count() as f32;
             let keep = look.right + n * (look.glyph + 2. * look.btn_pad + look.gap) - look.gap;
-            tab_slot(row.into_any_element(), keep.max(0.) + pill_w, true).into_any_element()
+            tab_slot(
+                row.into_any_element(),
+                keep.max(0.) + pill_w + super::tab_row::ROW_CLEAR,
+                true,
+            )
+            .into_any_element()
         } else {
             let drags = self.id.is_some() && self.on_head_down.is_some();
             // A press on the tab itself, when it has its own handler, does not reach the head.

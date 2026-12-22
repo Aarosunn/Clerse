@@ -411,6 +411,9 @@ impl Workbench {
         }
         self.windows.retain(|id, _| ids.contains(id));
         self.hidden.retain(|id| ids.contains(id));
+        if let Source::Live(l) = &self.source {
+            (self.side_rows).retain(|k, _| l.ui.sides.get(*k).is_some());
+        }
         if let Source::Live(l) = &self.source
             && (l.model.layout.is_some() || !l.model.nodes.is_empty())
         {
@@ -547,12 +550,16 @@ impl Workbench {
                 (v.win.side.key().filter(|_| !self.windows.contains_key(&id))).is_some_and(|k| {
                     (self.windows.values()).any(|e| e.read(cx).win.side.key() == Some(k))
                 });
+            let tab_row = (v.win.side.key())
+                .map(|k| self.side_rows.entry(k).or_default().clone())
+                .unwrap_or_default();
             let entity = self
                 .windows
                 .entry(id)
                 .or_insert_with(|| {
                     cx.new(|_| {
                         let mut t = ThreadWindow::new(v.win.clone(), anchors, on);
+                        t.tab_row = tab_row;
                         if stood {
                             t.stand();
                         }
