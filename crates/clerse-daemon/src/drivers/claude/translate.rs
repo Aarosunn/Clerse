@@ -467,10 +467,9 @@ impl Translator {
                 origin: _,
             } => {
                 self.in_turn = false;
-                let works_on = |o: &OpenAsk| {
-                    (o.agent.as_ref()).is_some_and(|a| self.background.contains_key(a))
-                };
-                self.asks.retain(|_, o| works_on(o));
+                // Which agents work on, and so may still get an answer, only the bridge says
+                // (`TurnAgents::asking`): the turn refuses what that drops.
+                self.asks.retain(|_, o| o.agent.is_some());
                 let end = if aborted {
                     End::Interrupted
                 } else if !is_error {

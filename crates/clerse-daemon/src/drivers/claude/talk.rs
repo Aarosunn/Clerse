@@ -470,6 +470,29 @@ mod tests {
         }
     }
 
+    /// The one in the background waits for it, and so works on (`TurnAgents::works_on`).
+    #[test]
+    fn what_an_agent_of_a_background_agent_asks_can_be_answered_after_the_turn() {
+        let mut c = Chat::new(&["a"]);
+        c.send("two");
+        c.says(init());
+        c.says(
+            json!({"type": "system", "subtype": "task_started", "task_id": "inner",
+            "tool_use_id": "toolu_2", "is_backgrounded": false, "task_type": "local_agent"}),
+        );
+        c.told();
+        c.says(
+            json!({"type": "control_request", "request_id": "q", "request": {
+            "subtype": "can_use_tool", "tool_name": "Bash", "agent_id": "inner",
+            "input": {"command": "ls"}}}),
+        );
+        let [DriverEvent::Ask(ask)] = &c.told()[..] else {
+            panic!("it asks");
+        };
+        c.says(result(None));
+        assert!(c.talk.close_ask(ask.id, true).is_some());
+    }
+
     /// It asks, takes that back, and goes on, just before the next message is written: nobody has read
     /// it yet.
     #[test]

@@ -119,6 +119,8 @@ pub(crate) struct Asks {
     rx: UnboundedReceiver<Decided>,
     /// All of them, answered or not: a yes can turn out later not to have been said.
     asked: HashMap<AskId, Asked>,
+    /// See [`Asks::dropped`].
+    dropped: Vec<AskId>,
 }
 
 /// What a request was about.
@@ -141,6 +143,7 @@ impl Asks {
             tx,
             rx,
             asked: HashMap::new(),
+            dropped: vec![],
         }
     }
 
@@ -163,7 +166,8 @@ impl Asks {
     /// to say a yes in. Its open requests are dropped, `why` says it to the clients. Those of agents
     /// that work on stay, decided or not.
     pub(crate) fn turn_over(&mut self, why: &str) -> Vec<PermUpdate> {
-        self.drop_open(why, |p| !p.outlives);
+        let dropped = self.drop_open(why, |p| !p.outlives);
+        self.dropped.extend(dropped);
         let decided: Vec<_> = std::iter::from_fn(|| self.rx.try_recv().ok()).collect();
         let (stay, over): (Vec<_>, _) = decided.into_iter().partition(|d| d.outlives);
         for d in stay {
@@ -205,13 +209,21 @@ impl Asks {
         (!again).then_some((asked.node_id, update))
     }
 
-    fn drop_open(&self, why: &str, which: impl Fn(&Pending) -> bool) {
+    /// The requests that went with their turn, once: no client can answer them any more, and a session
+    /// that goes on has to be told no.
+    pub(crate) fn dropped(&mut self) -> Vec<AskId> {
+        std::mem::take(&mut self.dropped)
+    }
+
+    fn drop_open(&self, why: &str, which: impl Fn(&Pending) -> bool) -> Vec<AskId> {
         let dropped: Vec<_> = (self.app.perms.lock().pending)
             .extract_if(|_, p| p.turn.same_channel(&self.tx) && which(p))
             .collect();
+        let ids = dropped.iter().map(|(_, p)| p.ask).collect();
         for (_, p) in dropped {
             tell_cancelled(&self.app, p.req, why);
         }
+        ids
     }
 }
 

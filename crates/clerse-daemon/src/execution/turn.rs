@@ -388,6 +388,9 @@ impl Turn {
             for no in unsaid {
                 session.answer(no); // the reply was complete before the CLI heard of the Stop
             }
+            for ask in self.asks.dropped() {
+                session.refuse(ask, "the turn it was asked in is over");
+            }
             let live = self.live(session);
             let id = pool::park(&self.app, whose, live);
             if !still_current_epoch {
@@ -1314,6 +1317,26 @@ mod tests {
             // A no to a request the CLI took back is written nowhere (`Talk::close_ask`).
             assert_eq!(script.stdin.try_recv().as_deref(), Ok("Deny(TimedOut)"));
         }
+    }
+
+    /// Asked by an agent that nobody here knows, so its card goes with the turn. It may work on all the
+    /// same, and wait.
+    #[tokio::test]
+    async fn a_request_that_goes_with_the_turn_is_refused() {
+        let (_dir, app, mut turn) = new_turn();
+        let DriverEvent::Ask(ask) = bash_ask() else {
+            unreachable!()
+        };
+        let agent = Some("x".into());
+        let (session, mut script) = asking_with(DriverEvent::Ask(Ask { agent, ..ask }));
+        script.says.send(completed(false)).unwrap();
+        let idle = Some(parked(&turn, session));
+        turn.run_once(idle, &Origin::New, &prompt()).await;
+        assert!(app.perms.pending().is_empty());
+        assert_eq!(app.live.list().len(), 1);
+        assert_eq!(script.stdin.try_recv().as_deref(), Ok("hi"));
+        let no = script.stdin.try_recv().expect("it hears a no");
+        assert!(no.starts_with("refused"), "{no}");
     }
 
     /// The yes is on the call when the driver finds out that the CLI never heard it, and the user
