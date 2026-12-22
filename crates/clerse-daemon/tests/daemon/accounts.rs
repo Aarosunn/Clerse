@@ -1,7 +1,7 @@
 //! Accounts (ADR 0025): list, add, update, and a turn that runs on another account's CLI.
 
 use crate::harness::*;
-use clerse_protocol::{Account, Event};
+use clerse_protocol::{Account, EndReason, Event};
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
 
@@ -100,23 +100,28 @@ async fn accounts_are_listed_added_and_changed_and_survive_a_restart() {
 }
 
 #[tokio::test]
-async fn nothing_can_be_sent_to_codex_yet() {
+async fn a_codex_that_does_not_start_fails_the_turn_in_words() {
     let env = Env::new("allow").await;
     let mut c = env.client().await;
+    let bin = env.dir.path().join("no-codex");
     let codex: Account = serde_json::from_value(
-        c.call("account.add", json!({"driver": "codex", "name": "Codex"}))
-            .await,
+        c.call(
+            "account.add",
+            json!({"driver": "codex", "name": "Codex", "bin": bin}),
+        )
+        .await,
     )
     .unwrap();
     let (pid, root) = c.setup(&env.proj()).await;
-    let nodes = c.nodes(pid).await.len();
     let send = json!({"node_id": root, "prompt": "x", "account_id": codex.id});
-    let (code, message) = c.try_call("turn.send", send).await.unwrap_err();
-    assert_eq!(
-        (code.as_str(), message.as_str()),
-        ("bad_request", "Codex is not ready yet")
-    );
-    assert_eq!(c.nodes(pid).await.len(), nodes, "nothing is stored");
+    let started = c.call("turn.send", send).await;
+    let id = started["assistant_node"]["id"].as_i64().unwrap();
+    c.finished(id).await;
+    let nodes = c.nodes(pid).await;
+    let reply = nodes.iter().find(|n| n.id == id).unwrap();
+    assert_eq!(reply.content.end, Some(EndReason::SpawnFailed));
+    let why = reply.content.error.as_deref().unwrap();
+    assert!(why.starts_with("cannot start Codex"), "{why}");
 }
 
 /// A chat stays on the account it last used; changing it starts a fresh session there with the

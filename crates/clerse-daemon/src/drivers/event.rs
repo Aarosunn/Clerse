@@ -23,9 +23,16 @@ pub(crate) enum DriverEvent {
     /// A piece of text or thinking is whole (a moment to save). Also ends an open thought.
     BlockEnd,
     ToolStart(ToolStart),
+    /// A piece of a running call's output. [`Self::ToolEnd`] has what is kept of it.
+    ToolOutput {
+        id: String,
+        text: String,
+    },
     ToolEnd(ToolEnd),
     /// The CLI waits for the user's decision.
     Ask(Ask),
+    /// The CLI takes no answer to this ask any more. Not said of an ask that was answered.
+    AskGone(AskId),
     /// Something about an agent the reply started.
     Agent(AgentLine),
     Commands(CommandsLine),
@@ -39,6 +46,8 @@ pub(crate) enum DriverEvent {
     TurnEnd(TurnEnd),
     /// The CLI does something nobody sent for, e.g. because a background task ended.
     SelfTurn,
+    /// A word of the CLI, or of its driver, that is no part of the reply: for the log.
+    Warning(String),
 }
 
 #[derive(Debug, PartialEq)]

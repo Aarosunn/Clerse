@@ -325,8 +325,15 @@ impl Turn {
                 self.save();
             }
             DriverEvent::ToolStart(tool) => self.tool_start(tool),
+            // Not saved: the call's result has what is kept of it.
+            DriverEvent::ToolOutput { id, text } => self.emit(Event::ToolOutput {
+                node_id: self.node.id,
+                id,
+                text,
+            }),
             DriverEvent::ToolEnd(tool) => self.tool_end(tool),
             DriverEvent::Ask(ask) => self.ask(ask),
+            DriverEvent::AskGone(ask) => permissions::withdraw(&self.app, self.node.id, ask),
             DriverEvent::Agent(line) => {
                 if let AgentLine::ToolUse(l) = &line {
                     self.early.remove(&l.tool_use_id);
@@ -351,6 +358,9 @@ impl Turn {
             DriverEvent::ResumeAt(at) => self.resume_at = Some(at),
             DriverEvent::TurnEnd(end) => return self.turn_end(end),
             DriverEvent::SelfTurn => return Then::Woken,
+            DriverEvent::Warning(text) => {
+                eprintln!("clerse-daemon: warn: node {}: {text}", self.node.id);
+            }
         }
         Then::Read
     }

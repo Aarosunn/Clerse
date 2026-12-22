@@ -158,6 +158,7 @@ async fn second_daemon_on_live_socket_refuses_to_start() {
         socket: d.join("run/clerse.sock"),
         db_path: d.join("other.db"),
         claude_bin: "x".into(),
+        codex_bin: None,
         transcripts_dir: d.join("transcripts"),
     };
     let err = start(config).await.err().expect("must refuse");
@@ -184,6 +185,7 @@ async fn second_daemon_on_same_db_leaves_live_turn_streaming() {
         socket: d.join("run/clerse.sock"),
         db_path: d.join("data/clerse.db"),
         claude_bin: "x".into(),
+        codex_bin: None,
         transcripts_dir: d.join("transcripts"),
     };
     let err = start(config).await.err().expect("must refuse");
@@ -198,6 +200,7 @@ async fn racing_daemons_on_the_same_paths_elect_exactly_one() {
         socket: dir.path().join("run/clerse.sock"),
         db_path: dir.path().join("data/clerse.db"),
         claude_bin: "x".into(),
+        codex_bin: None,
         transcripts_dir: dir.path().join("transcripts"),
     };
     let tasks: Vec<_> = (0..4).map(|_| tokio::spawn(start(cfg()))).collect();
@@ -223,6 +226,7 @@ async fn non_socket_at_socket_path_is_not_removed() {
         socket: sock.clone(),
         db_path: dir.path().join("clerse.db"),
         claude_bin: "x".into(),
+        codex_bin: None,
         transcripts_dir: dir.path().join("transcripts"),
     };
     assert!(start(config).await.is_err());
@@ -251,6 +255,7 @@ async fn pre_existing_dirs_are_not_chmodded() {
         socket: mine.join("clerse.sock"),
         db_path: mine.join("clerse.db"),
         claude_bin: "x".into(),
+        codex_bin: None,
         transcripts_dir: dir.path().join("transcripts"),
     };
     let handle = start(config).await.unwrap();

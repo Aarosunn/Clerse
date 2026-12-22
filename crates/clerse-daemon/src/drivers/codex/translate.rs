@@ -368,7 +368,10 @@ impl Thread {
                 self.streamed.retain(|i| *i != id);
                 if !streamed && !text.is_empty() {
                     out.push_back(Event::TextStart);
-                    out.push_back(Event::Text(text));
+                    out.push_back(Event::Text(text.clone()));
+                }
+                if streamed || !text.is_empty() {
+                    out.push_back(Event::BlockEnd);
                 }
             }
             Item::Reasoning {
@@ -380,10 +383,14 @@ impl Thread {
                 self.streamed.retain(|i| *i != id);
                 let parts = if summary.is_empty() { content } else { summary };
                 if !streamed && !parts.is_empty() {
-                    if self.thought.replace((id, true, 0)).is_some() {
+                    if self.thought.is_some() {
                         out.push_back(Event::Thinking("\n\n".into()));
                     }
                     out.push_back(Event::Thinking(parts.join("\n\n")));
+                }
+                if streamed || !parts.is_empty() {
+                    self.thought = None;
+                    out.push_back(Event::BlockEnd);
                 }
             }
             Item::SubAgentActivity {

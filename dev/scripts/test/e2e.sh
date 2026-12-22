@@ -59,6 +59,8 @@ mkdir -p "$work/project" "$work/data" "$work/transcripts"
 export CLERSE_SOCKET=$work/clerse.sock CLERSE_DATA_DIR=$work/data
 # `/clear` and the transcript sweep act under this root, never the owner's Claude projects.
 export CLERSE_TRANSCRIPTS_DIR=$work/transcripts
+# No Codex: the daemon would give the one on this computer an account.
+export CLERSE_CODEX_BIN=none
 real=${E2E_REAL:-}
 if [ -n "$real" ]; then
   [ -n "${CLERSE_REAL_CLAUDE_BIN:-}" ] || { echo "e2e.sh: E2E_REAL=1 spends quota; run dev/scripts/real/e2e.sh (it holds the ledger and the cap)" >&2; exit 1; }

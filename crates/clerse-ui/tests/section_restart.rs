@@ -26,6 +26,7 @@ fn config(dir: &Path) -> Config {
         db_path: dir.join("data/clerse.db"),
         // No turn is sent: the binary is never started.
         claude_bin: dir.join("no-claude"),
+        codex_bin: None,
         transcripts_dir: dir.join("transcripts"),
     }
 }
