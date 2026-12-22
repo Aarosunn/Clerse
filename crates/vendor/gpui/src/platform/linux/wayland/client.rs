@@ -455,6 +455,11 @@ fn wl_output_version(version: u32) -> u32 {
 
 impl WaylandClient {
     pub(crate) fn new() -> Self {
+        // The GPU is opened beside everything else here: it takes longer than all of that.
+        let gpu_context = std::thread::Builder::new()
+            .name("gpu".into())
+            .spawn(BladeContext::new)
+            .expect("a thread for the GPU");
         let conn = Connection::connect_to_env().unwrap();
 
         let (globals, mut event_queue) =
@@ -507,7 +512,9 @@ impl WaylandClient {
             })
             .unwrap();
 
-        let gpu_context = BladeContext::new().expect("Unable to init GPU context");
+        let gpu_context = (gpu_context.join())
+            .unwrap_or_else(|why| std::panic::resume_unwind(why))
+            .expect("Unable to init GPU context");
 
         let seat = seat.unwrap();
         let globals = Globals::new(

@@ -152,7 +152,9 @@ impl WaylandWindowState {
                     height: options.bounds.size.height.0 as u32,
                     depth: 1,
                 },
-                transparent: true,
+                // As `Window::new` asks for next, unless it is told otherwise: a change here
+                // compiles the shaders again.
+                transparent: false,
             };
             BladeRenderer::new(gpu_context, &raw_window, config)?
         };
@@ -173,7 +175,7 @@ impl WaylandWindowState {
             bounds: options.bounds,
             scale: 1.0,
             input_handler: None,
-            decorations: WindowDecorations::Client,
+            decorations: WindowDecorations::Server,
             background_appearance: WindowBackgroundAppearance::Opaque,
             fullscreen: false,
             maximized: false,
