@@ -365,6 +365,17 @@ pub(super) fn menu_page() -> impl IntoElement {
             .children([55, 100].map(|p| usage_bar(a, p)))
     }))
     .child(row().child(agents_pill(vec![AgentLook::Codex, AgentLook::Antigravity])));
+    let fields = group(
+        "name fields the app types into: with the keys, idle, empty",
+        420.,
+    )
+    .child(
+        row()
+            .gap(u(14.))
+            .child(typed_name_field("Claude 2", "Name", true))
+            .child(typed_name_field("Claude 2", "Name", false))
+            .child(typed_name_field("", "Name", true)),
+    );
     let left = div()
         .flex()
         .flex_col()
@@ -372,7 +383,8 @@ pub(super) fn menu_page() -> impl IntoElement {
         .child(buttons)
         .child(chips)
         .child(segs)
-        .child(agents);
+        .child(agents)
+        .child(fields);
     let panel = group("context panel: used rows, hatched reserve, free", 340.)
         .child(context_panel("gallery-context-panel", context_sample()));
     let mid = div()

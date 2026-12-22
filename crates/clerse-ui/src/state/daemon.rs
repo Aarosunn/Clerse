@@ -191,6 +191,10 @@ impl Model {
             Call::ProjectAdd { .. } => {
                 menu_live::add_answered(&mut self.menu, call);
             }
+            Call::AccountAdd { .. } => {
+                let why = "No answer from the daemon. Try again.".to_string();
+                menu_live::account_answered(&mut self.menu, Some(why));
+            }
             _ => {}
         }
     }
@@ -328,6 +332,13 @@ impl Model {
             Err(e)
                 if matches!(call, Call::CollectionAdd { .. })
                     && matches!(e.code, ErrorCode::AlreadyExists | ErrorCode::BadRequest) =>
+            {
+                return vec![];
+            }
+            // The form that sent it says why and keeps what was typed.
+            Err(e)
+                if matches!(call, Call::AccountAdd { .. })
+                    && menu_live::account_answered(&mut self.menu, Some(e.message.clone())) =>
             {
                 return vec![];
             }
@@ -794,6 +805,10 @@ impl Model {
             }
             Call::SettingsGet { scope, key } if scope == "global" && key == ON_TIMEOUT => {
                 self.on_timeout = value.as_str().map(str::to_string);
+                vec![]
+            }
+            Call::AccountAdd { .. } => {
+                menu_live::account_answered(&mut self.menu, None);
                 vec![]
             }
             Call::AccountList {} => {

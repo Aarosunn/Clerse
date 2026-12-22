@@ -562,8 +562,46 @@ pub struct Usage {
     pub summary: String,
     pub shut: bool,
     pub focused: bool,
+    /// The name is being edited: what its field holds.
+    pub renaming: Option<String>,
     /// Empty: "No report yet. Usage appears after your first chat."
     pub rows: Vec<UsageRow>,
+}
+
+/// The Usage page: the accounts' blocks, then the row that adds one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UsagePage {
+    pub accounts: Vec<Usage>,
+    pub add: AddAccount,
+}
+
+/// "Add a Claude account", under the last block.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AddAccount {
+    pub focused: bool,
+    /// Its two fields, while open.
+    pub form: Option<AccountForm>,
+}
+
+impl AddAccount {
+    pub const LABEL: &'static str = "Add a Claude account";
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AccountForm {
+    pub name: String,
+    pub folder: String,
+    /// The field that takes what is typed.
+    pub on: Option<AccountField>,
+    /// Why the daemon did not add it.
+    pub refused: Option<String>,
+}
+
+/// A field of the form that adds an account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum AccountField {
+    Name,
+    Folder,
 }
 
 /// "Where it went" grouping on Settings > Cost (menu.js `S.set.cby`, `LBL`).
@@ -677,7 +715,7 @@ pub enum Page {
     Daemon(Daemon),
     Permissions(Box<Permissions>),
     /// A block per account.
-    Usage(Vec<Usage>),
+    Usage(UsagePage),
     Cost(Box<Cost>),
 }
 

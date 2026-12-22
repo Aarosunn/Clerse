@@ -76,7 +76,7 @@ use marks::*;
 pub use marks::{update_answered, update_refused};
 use parts::*;
 use settings::*;
-pub use settings::{SheetState, SheetZone, open_settings};
+pub use settings::{SheetState, SheetZone, account_answered, open_settings};
 use sidebar::*;
 pub use sidebar::{collection_deleted, collection_refused};
 pub use ui::*;
@@ -221,6 +221,11 @@ pub enum Editing {
     Why,
     /// The sidebar's name field: a new collection's name.
     Collection,
+    /// An account's name, in its header on Settings > Usage.
+    Account(AccountId),
+    /// A field of that page's "Add a Claude account"; its text is the sheet's
+    /// ([`SheetState::adding`]).
+    NewAccount(AccountField),
 }
 
 /// Where the menu cursor is. Workspaces and requests are held by id, so a row stays under the
@@ -256,7 +261,7 @@ pub struct MenuState {
     /// The filter (menu.js `S.search`): None while closed; open, even empty, it is the top
     /// bar's field and Recent shows no day groups. Typed into while `editing` is `Filter`.
     pub filter: Option<String>,
-    /// Deny-reason, model or collection-name text.
+    /// Deny-reason, model, collection-name or account-name text.
     pub text: String,
     /// The sidebar shows icons only (`[`, the chevron). A UI pref: persisted by the caller.
     pub sidebar_collapsed: bool,
@@ -332,10 +337,16 @@ impl MenuState {
         self.toast.as_ref().map(|t| t.text.as_str())
     }
 
-    /// Close the timeout's choice: what a key could still be going to while the
-    /// keys have moved elsewhere (to the section list, under the keys sheet, off a closed sheet).
+    /// Close the timeout's choice and the Usage page's fields: what a key could still be going to
+    /// while the keys have moved elsewhere (to the section list, under the keys sheet, off a
+    /// closed sheet).
     pub fn drop_open_choice(&mut self) {
         self.sheet.when = None;
+        self.sheet.adding = None;
+        if matches!(self.editing, Editing::Account(_) | Editing::NewAccount(_)) {
+            self.editing = Editing::None;
+            self.text.clear();
+        }
     }
 
     /// A sheet (Waiting, Settings) opens over the list: nothing under it keeps the keys (an open

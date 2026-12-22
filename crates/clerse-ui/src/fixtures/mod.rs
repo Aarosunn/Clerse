@@ -276,6 +276,8 @@ pub const MENU: &[&str] = &[
     "hub-settings-usage-folded",
     "hub-settings-usage-empty",
     "hub-settings-usage-accounts",
+    "hub-settings-add-account",
+    "hub-settings-rename-account",
     // Cost (H7d): 30-day Claude spend and empty state.
     "hub-settings-cost",
     "hub-settings-cost-empty",

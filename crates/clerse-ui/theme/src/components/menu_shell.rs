@@ -645,21 +645,10 @@ pub fn menu_status_line(
 /// The sidebar's name field for a new collection (menu.css `.cm-addc` in a 38 px row): a grey
 /// pill with an outline, the folder, the name typed so far and the caret, or the placeholder.
 pub fn menu_name_field(typed: &str, placeholder: &str) -> Div {
-    let sh = |s: &str| SharedString::from(s.to_string());
-    let caret = div().w(u(1.5)).h(u(17.)).flex_none().bg(color(ACCENT_TEXT));
-    let body = div()
+    let body = typed_line(TYPE_BODY, typed, placeholder, true)
         .flex_1()
         .min_w_0()
-        .overflow_hidden()
-        .flex()
-        .items_center()
-        .children((!typed.is_empty()).then(|| text(TYPE_BODY, TEXT).child(sh(typed))))
-        .child(caret)
-        .children(
-            typed
-                .is_empty()
-                .then(|| text(TYPE_BODY, TEXT_HINT).child(sh(placeholder))),
-        );
+        .overflow_hidden();
     div().w_full().h(u(38.)).flex().items_center().child(
         div()
             .w_full()
