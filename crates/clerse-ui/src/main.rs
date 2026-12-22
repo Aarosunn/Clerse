@@ -123,11 +123,12 @@ fn main() {
         .iter()
         .position(|a| a == "--fixture")
         .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-note"));
-    // `--fixture canvas-agent-tabs`, `-full`: a live model without a daemon, its agents open.
+    // `--fixture canvas-agent-tabs`, `-full`, `canvas-shell-tabs`, `-ask`: a live model without
+    // a daemon, its agents or shells open.
     let sides = (args.iter().position(|a| a == "--fixture"))
         .and_then(|i| args.get(i + 1))
-        .filter(|n| n.starts_with("canvas-agent-tabs"))
-        .map(|n| n.ends_with("-full"));
+        .filter(|n| n.starts_with("canvas-agent-tabs") || n.starts_with("canvas-shell-"))
+        .cloned();
     // `--fixture canvas-tiles-drag`, `canvas-tiles-views`: a tile in the hand.
     let carried = (args.iter().position(|a| a == "--fixture"))
         .and_then(|i| clerse_ui::fixtures::carried(args.get(i + 1)?));
@@ -216,9 +217,19 @@ fn main() {
                     clerse_ui::app::bind_keys(cx);
                     cx.open_window(options, |window, cx| {
                         cx.new(|cx| {
-                            let model = clerse_ui::fixtures::sides::model();
-                            let mut wb = clerse_ui::app::Workbench::with_model(model, window, cx);
-                            wb.show_sides(sides == Some(true));
+                            use clerse_ui::{app::Workbench, fixtures};
+                            if sides
+                                .as_deref()
+                                .is_some_and(|n| n.starts_with("canvas-shell-"))
+                            {
+                                let model = fixtures::shells::model();
+                                let mut wb = Workbench::with_model(model, window, cx);
+                                wb.show_shells(sides.as_deref() == Some("canvas-shell-ask"), cx);
+                                return wb;
+                            }
+                            let model = fixtures::sides::model();
+                            let mut wb = Workbench::with_model(model, window, cx);
+                            wb.show_sides(sides.is_some_and(|n| n.ends_with("-full")));
                             wb
                         })
                     })

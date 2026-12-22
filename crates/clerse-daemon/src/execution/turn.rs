@@ -1,6 +1,7 @@
 //! One running turn: reads what the CLI says, keeps the assistant node and the clients up to date,
 //! and parks or ends the process.
 
+use crate::control::paths;
 use crate::control::permissions::{self, Asks, PermUpdate};
 use crate::data::store::{cancel_pending, now_ms};
 use crate::drivers::event::{
@@ -312,6 +313,9 @@ impl Turn {
                             _ => {}
                         }
                     }
+                    if let DriverEvent::Ask(ask) = &mut ev {
+                        paths::look(ask, &self.setup.cwd).await;
+                    }
                     match self.handle(ev) {
                         Then::Read => {}
                         Then::Settle => (finished, stop_by) = (true, None),
@@ -508,8 +512,7 @@ impl Turn {
             self.early.insert(tid.clone(), (now_ms(), None));
         }
         let agent = (self.agents).asking(a.tool_id.as_deref(), a.agent.as_deref());
-        let driver = self.setup.cli.driver;
-        let ask = permissions::Ask::new(a, driver, self.mode, agent, &self.setup.cwd);
+        let ask = permissions::Ask::new(a, self.setup.cli.driver, self.mode, agent);
         self.asks.ask(self.project_id, self.node.id, ask);
     }
 
@@ -857,6 +860,7 @@ mod tests {
                 kind: ToolKind::Edit,
                 input: Default::default(),
                 files: vec![],
+                moves_to: vec![],
                 details: vec![],
                 description: None,
                 reason: None,
@@ -922,6 +926,7 @@ mod tests {
             kind: ToolKind::Command,
             input: serde_json::json!({"command": "ls"}),
             files: vec![],
+            moves_to: vec![],
             details: vec![],
             description: None,
             reason: None,
@@ -948,6 +953,7 @@ mod tests {
             kind: ToolKind::Command,
             input: serde_json::json!({"command": "pwd"}),
             files: vec![],
+            moves_to: vec![],
             details: vec![],
             description: None,
             reason: None,
@@ -1035,6 +1041,7 @@ mod tests {
             kind: ToolKind::Command,
             input: serde_json::json!({"command": "ls"}),
             files: vec![],
+            moves_to: vec![],
             details: vec![],
             description: None,
             reason: None,

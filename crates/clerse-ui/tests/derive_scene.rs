@@ -2078,7 +2078,10 @@ fn a_retry_keeps_its_windows_mode_and_clear_epoch() {
         let d = run(&m, &UiState::default());
         assert_eq!(threads(&d), [1]);
         assert_eq!(d.daemon_window.get(&1).map(|w| w.head), Some(1));
-        assert_eq!(win(&d, 1).mode, Some(P::Bypass));
+        assert_eq!(
+            win(&d, 1).mode,
+            Some((P::Bypass, clerse_protocol::Driver::Claude))
+        );
         // Cleared (M72): the chat is empty whichever attempt stands.
         assert!(!items(&d, 1).is_empty());
         m.apply(Event::ChatCleared {
@@ -2669,7 +2672,10 @@ fn every_file_of_an_edit_ask_is_named() {
     );
     // The rule is named by what it covers, never "edits".
     let always = card.options.iter().find(|o| o.key == "a").unwrap();
-    assert_eq!(always.label, "always allow edits outside this folder");
+    assert_eq!(
+        always.label,
+        "always, in this project: edits outside this folder"
+    );
 }
 
 /// Claude's input says what its card shows, and what it says beside the change is a line of its own.

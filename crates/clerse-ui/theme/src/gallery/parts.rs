@@ -120,6 +120,8 @@ fn side_list_demo() -> Div {
         now: s(now),
         nums: s("4 tools \u{b7} 2m"),
         on,
+        mono: false,
+        stop: false,
     };
     let rows = vec![
         row(0, SideMark::Asks, "Tester", "Run cargo test", false),
@@ -564,6 +566,48 @@ fn about_demo() -> impl IntoElement {
         ))
 }
 
+/// A background command: the head of its window while it runs and once it failed, the button back to
+/// the end of its output, the quiet lines about one that ended, and a question over everything.
+fn shells_demo() -> impl IntoElement {
+    let facts = |mark, state, time, stop: bool| {
+        let stop = stop.then(|| quiet_button("gallery-stop", "Stop", SIDE_NOTE).into_any_element());
+        shell_facts(s("$ npm run dev"), mark, s(state), time, stop)
+    };
+    let going = RunTime::Going(std::rc::Rc::new(|| 63), |secs| format!("{secs}s"));
+    let answers = vec![question_answer("gallery-answer", "Keep the branch").into_any_element()];
+    div()
+        .flex()
+        .flex_col()
+        .gap(u(10.))
+        .child(facts(SideMark::Running, "Running", going, true))
+        .child(facts(
+            SideMark::Failed,
+            "Failed, exit 1",
+            RunTime::Over(s("2s")),
+            false,
+        ))
+        .child(shell_news(
+            1.,
+            "npm test finished, exit 0",
+            quiet_button("gallery-tell", "Tell Claude", SHELL_TELL),
+        ))
+        .child(shell_news(
+            1.,
+            "npm test finished, exit 0",
+            shell_told(1., "told Claude"),
+        ))
+        .child(
+            div()
+                .relative()
+                .h(u(40.))
+                .child(to_end_button("\u{2193} 3 new lines")),
+        )
+        .child(question_sheet(
+            "2 commands still run in this branch.",
+            answers,
+        ))
+}
+
 pub(super) fn parts_page() -> impl IntoElement {
     div()
         .relative()
@@ -594,6 +638,8 @@ pub(super) fn parts_page() -> impl IntoElement {
             "under your message: retry / edit / copy, and the edit form",
         )))
         .child(at((40., 316., 340., 190.)).child(message_actions_demo()))
+        .child(at((1060., 1484., 480., 16.)).child(caption("background commands (shells)")))
+        .child(at((1060., 1510., 480., 380.)).child(shells_demo()))
         .child(at((640., 800., 400., 16.)).child(caption(
             "expanded window + floating pill scrollbars (right & bottom)",
         )))

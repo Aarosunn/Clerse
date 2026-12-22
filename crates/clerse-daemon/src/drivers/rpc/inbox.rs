@@ -1,14 +1,16 @@
-//! The bounded queue from the reader of a connection to one chat.
+//! The bounded queue from the reader of a connection to one chat: bounded by its messages and by the
+//! bytes of the lines they came in.
 //!
 //! A chat that reads too slowly holds the reader back for a limited time in all, then loses its
 //! place ([`End::TooSlow`]), so one stuck chat cannot freeze the others. Nor can many together:
 //! [`Patience`].
 
-use super::link::{Exit, Link};
+use super::link::{Exit, Limits, Link};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
-use tokio::sync::mpsc;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
+use tokio::time::timeout;
 
 /// Why no more messages come.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,9 +54,15 @@ impl Patience {
     }
 }
 
+/// A message with the room it takes until it is read.
+type Queued<M> = (M, Option<OwnedSemaphorePermit>);
+
 /// The reader's side.
 pub struct Slot<M> {
-    queue: mpsc::Sender<M>,
+    queue: mpsc::Sender<Queued<M>>,
+    /// Bytes that may still wait, of `bytes` in all.
+    room: Arc<Semaphore>,
+    bytes: usize,
     first: mpsc::UnboundedSender<M>,
     /// Also tells two owners of the same conversation apart.
     end: Arc<OnceLock<End>>,
@@ -66,6 +74,8 @@ impl<M> Clone for Slot<M> {
     fn clone(&self) -> Self {
         Self {
             queue: self.queue.clone(),
+            room: self.room.clone(),
+            bytes: self.bytes,
             first: self.first.clone(),
             end: self.end.clone(),
             stalled: self.stalled.clone(),
@@ -75,17 +85,20 @@ impl<M> Clone for Slot<M> {
 
 /// The chat's side.
 pub struct Inbox<M> {
-    queue: mpsc::Receiver<M>,
+    queue: mpsc::Receiver<Queued<M>>,
     first: mpsc::UnboundedReceiver<M>,
     end: Arc<OnceLock<End>>,
 }
 
-pub fn inbox<M>(size: usize) -> (Slot<M>, Inbox<M>) {
-    let (queue, messages) = mpsc::channel(size.max(1));
+pub fn inbox<M>(limits: &Limits) -> (Slot<M>, Inbox<M>) {
+    let (queue, messages) = mpsc::channel(limits.queue.max(1));
+    let bytes = limits.queue_bytes.clamp(1, u32::MAX as usize);
     let (first, jumped) = mpsc::unbounded_channel();
     let end = Arc::default();
     let slot = Slot {
         queue,
+        room: Arc::new(Semaphore::new(bytes)),
+        bytes,
         first,
         end: Arc::clone(&end),
         stalled: Arc::default(),
@@ -119,7 +132,7 @@ impl<M> Slot<M> {
 
     /// Queues `message` from beside the reader, so it may wait: for `limit`, and then it is lost.
     pub async fn queue(&self, message: M, limit: Duration) {
-        let _ = self.queue.send_timeout(message, limit).await;
+        let _ = self.queue.send_timeout((message, None), limit).await;
     }
 
     /// Queues `message` from the reader, waiting for at most `Limits::stall` in all since the chat
@@ -127,25 +140,37 @@ impl<M> Slot<M> {
     /// `false`: nobody gets it, and the slot should be forgotten.
     pub async fn deliver(&self, message: M, link: &Link) -> bool {
         let stall = link.limits.stall;
-        if self.queue.capacity() * 2 >= self.queue.max_capacity() {
+        let half_free = |free: usize, all: usize| free * 2 >= all;
+        if half_free(self.queue.capacity(), self.queue.max_capacity())
+            && half_free(self.room.available_permits(), self.bytes)
+        {
             self.stalled.store(0, Ordering::Relaxed); // it has caught up
         }
         let stalled = Duration::from_micros(self.stalled.load(Ordering::Relaxed));
         let since = Instant::now();
         let in_all = link.patience().left(stall, since);
         let left = stall.saturating_sub(stalled).min(in_all);
-        let sent = self.queue.send_timeout(message, left).await;
+        // A line longer than all of the room takes all of it. If the chat goes, so does what waits,
+        // and there is room.
+        let bytes = link.line_bytes().min(self.bytes) as u32;
+        let sent = timeout(left, async {
+            let place = self.queue.reserve().await.ok()?;
+            let room = self.room.clone().acquire_many_owned(bytes).await.ok();
+            place.send((message, room));
+            Some(())
+        })
+        .await;
         let waited = since.elapsed();
         link.patience().spend(waited, since + waited);
         match sent {
-            Ok(()) => {
+            Ok(Some(())) => {
                 let stalled = (stalled + waited).as_micros();
                 let stalled = u64::try_from(stalled).unwrap_or(u64::MAX);
                 self.stalled.store(stalled, Ordering::Relaxed);
                 true
             }
-            Err(mpsc::error::SendTimeoutError::Closed(_)) => false,
-            Err(mpsc::error::SendTimeoutError::Timeout(_)) => {
+            Ok(None) => false,
+            Err(_) => {
                 eprintln!(
                     "clerse-daemon: warn: {}: a chat reads its messages too slowly",
                     link.agent
@@ -163,7 +188,7 @@ impl<M> Inbox<M> {
         let message = tokio::select! {
             biased;
             Some(message) = self.first.recv() => Some(message),
-            message = self.queue.recv() => message,
+            queued = self.queue.recv() => queued.map(|(message, _)| message),
         };
         message.ok_or_else(|| self.end.get().cloned().unwrap_or(End::Replaced))
     }

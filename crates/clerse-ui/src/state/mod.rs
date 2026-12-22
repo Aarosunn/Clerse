@@ -318,6 +318,12 @@ pub struct Model {
     commands_rev: u64,
     /// Each chat's subagents (`agent.list`, then `agent_updated`) and its strip's state.
     agents: crate::chat::agents::Book,
+    /// Each chat's background shells, and the output of those whose tab is open.
+    shells: crate::chat::shells::Book,
+    /// The shells that run in any project, as the daemon last said (`shell.running`): for the Hub.
+    pub running_shells: Vec<clerse_protocol::Shell>,
+    /// A step waits for the user's word about shells that run in what it deletes.
+    pub shell_ask: Option<shells::ShellAsk>,
     /// What the agents whose windows are open did and said (`agent.nodes`, then the node events).
     agent_chats: agents::AgentChats,
     /// Side questions of the open project, newest first (`aside.list`, then events). The daemon
@@ -505,6 +511,9 @@ impl Model {
             commands_asked: BTreeSet::new(),
             commands_rev: 0,
             agents: Default::default(),
+            shells: Default::default(),
+            running_shells: vec![],
+            shell_ask: None,
             agent_chats: Default::default(),
             asides: vec![],
             views: vec![],
@@ -870,6 +879,7 @@ mod keys;
 mod nav;
 pub mod no_daemon;
 mod send;
+pub mod shells;
 pub mod side_windows;
 
 #[cfg(test)]

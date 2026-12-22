@@ -17,6 +17,7 @@ pub enum Tok {
     Heading,
     Prompt,
     Ok,
+    Bad,
 }
 
 /// A line cut into runs that together are the whole line.
@@ -172,6 +173,36 @@ pub fn output(line: &str) -> Runs<'_> {
         }
         push(&mut runs, line, at, from, Tok::Plain);
         push(&mut runs, line, from, to, Tok::Ok);
+        at = to;
+    }
+    push(&mut runs, line, at, line.len(), Tok::Plain);
+    if runs.is_empty() {
+        runs.push((Tok::Plain, line));
+    }
+    runs
+}
+
+/// A line of a background command's output: the first tick, and the first word "error" or the
+/// squiggle under one (artifact `shLine`).
+pub fn shell_output(line: &str) -> Runs<'_> {
+    let tick = line.find('\u{2713}').map(|at| (at, at + 3, Tok::Ok));
+    let squiggle = || {
+        let at = line.find("~~~")?;
+        let n = line[at..].bytes().take_while(|b| *b == b'~').count();
+        Some((at, at + n, Tok::Bad))
+    };
+    let word = line.find("error").map(|at| (at, at + 5, Tok::Bad));
+    let bad = match (word, squiggle()) {
+        (Some(a), Some(b)) => Some(if a.0 < b.0 { a } else { b }),
+        (a, b) => a.or(b),
+    };
+    let mut marks: Vec<_> = tick.into_iter().chain(bad).collect();
+    marks.sort_unstable_by_key(|m| m.0);
+    let mut runs = vec![];
+    let mut at = 0;
+    for (from, to, tok) in marks {
+        push(&mut runs, line, at, from, Tok::Plain);
+        push(&mut runs, line, from, to, tok);
         at = to;
     }
     push(&mut runs, line, at, line.len(), Tok::Plain);

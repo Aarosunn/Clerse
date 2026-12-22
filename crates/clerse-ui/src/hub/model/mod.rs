@@ -652,11 +652,29 @@ pub struct Cost {
     pub rows: Vec<CostRow>,
 }
 
+/// The Daemon page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Daemon {
+    /// `(label, mono value)` rows of its first card.
+    pub rows: Vec<(String, String)>,
+    /// The commands that run in the background, those too whose chat or branch is gone.
+    pub shells: Vec<RunningShell>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunningShell {
+    pub id: clerse_protocol::ShellId,
+    pub command: String,
+    /// Its canvas and chat.
+    pub place: String,
+    /// How long it has run.
+    pub time: String,
+}
+
 /// What the sheet's body shows: one page per section.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Page {
-    /// `(label, mono value)` rows of the one card.
-    Daemon(Vec<(String, String)>),
+    Daemon(Daemon),
     Permissions(Box<Permissions>),
     /// A block per account.
     Usage(Vec<Usage>),

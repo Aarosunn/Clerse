@@ -62,6 +62,7 @@ pub(super) fn tool_row(
         index,
         opens: attach_kind(t.kind).is_some(),
         also: None,
+        shell: None,
     }
 }
 

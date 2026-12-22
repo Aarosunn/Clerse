@@ -31,6 +31,7 @@ mod rail;
 mod rename;
 mod requests;
 mod sections;
+mod shells;
 mod side;
 mod stream;
 mod tab_row;
@@ -113,13 +114,14 @@ fn land_rows(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
 fn click_on(cx: &mut VisualTestContext, sel: &'static str) {
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    // A menu unrolls and the drawer slides out on the wall clock, and their rows take no press
-    // until they are open.
+    // A menu unrolls, the drawer and the edits panel slide out, all on the wall clock, and their
+    // rows take no press until they are open.
     let opening = match sel {
         _ if sel.starts_with("popover-row") || sel.starts_with("picker-") => {
             Some(motion::MENU_IN.dur())
         }
         _ if sel.starts_with("add-row") => Some(motion::DRAWER_IN.dur()),
+        _ if sel.starts_with("tools-row") => Some(motion::LEFT_POPUP_IN.dur()),
         _ => None,
     };
     if let Some(opening) = opening {
@@ -204,7 +206,12 @@ fn sent_all(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
 /// `agent.list` reads a window makes when it first shows (they have their own tests).
 fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
     let mut calls = sent_all(wb, cx);
-    calls.retain(|c| !matches!(c, Call::ChatGetMode { .. } | Call::AgentList { .. }));
+    calls.retain(|c| {
+        !matches!(
+            c,
+            Call::ChatGetMode { .. } | Call::AgentList { .. } | Call::ShellList { .. }
+        )
+    });
     calls
 }
 

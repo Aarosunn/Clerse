@@ -45,7 +45,7 @@ use serde_json::{Value, json};
 
 use crate::canvas::scene::{CodeLang, DiffKind, DiffLine, Dot};
 use crate::derive::{
-    agent_name, ask_details, ask_files, file_count, input_beside, option_text, other_ask,
+    agent_name, ask_details, ask_files, by_agent, file_count, input_beside, option_text, other_ask,
     plain_line, plain_text, str_of, target, threads, title_of,
 };
 use crate::hub::model::*;
@@ -140,6 +140,8 @@ pub struct Live {
     pub agents: HashMap<ProjectId, Vec<Driver>>,
     /// `usage.cost`: aggregated 30-day per-turn spend and recorded token counts.
     pub cost_report: Option<CostReport>,
+    /// Every background shell that runs, in any workspace (`shell.running`).
+    pub shells: Vec<clerse_protocol::Shell>,
 }
 
 /// Where Home is, the location: the sidebar's Recent or Archive row (menu.js `NAV`),

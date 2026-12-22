@@ -299,6 +299,9 @@ fn command_ask(node_id: clerse_protocol::NodeId, now: i64) -> clerse_protocol::P
         files: vec![],
         details: vec![
             "in the folder /srv/shared/clerse".into(),
+            "\"always\" covers any command: in every chat, for every agent and Codex account of \
+             this project, until you remove the rule in the Hub"
+                .into(),
             "Codex says: Do you want to allow installing the new daemon?".into(),
         ],
         ..several_files_ask(node_id, now)
@@ -534,6 +537,9 @@ pub(super) fn canvas_tiles(variant: Tiles) -> (Scene, Option<Posed>) {
                 "run_in_background": true,
                 "timeout": 600_000,
                 "dangerouslyDisableSandbox": true,
+                "wantsUnfiltered": true,
+                "wantsLocalPorts": true,
+                "allowed_domains": ["crates.io", "static.crates.io"],
                 "shell": "bash",
             }),
             decision_reason: Some("this command is not in the allowed list".into()),

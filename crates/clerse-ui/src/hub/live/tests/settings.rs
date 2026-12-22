@@ -573,9 +573,10 @@ fn the_daemon_page_shows_status_counts_and_the_real_paths() {
     l.socket = "/run/user/1000/clerse/clerse.sock".into();
     l.data_dir = "~/.local/share/clerse".into();
     let st = opened(Section::Daemon);
-    let Page::Daemon(rows) = sheet(&l, &st).page else {
+    let Page::Daemon(Daemon { rows, shells }) = sheet(&l, &st).page else {
         panic!()
     };
+    assert_eq!(shells, []);
     let at = |i: usize| (rows[i].0.as_str(), rows[i].1.as_str());
     assert_eq!(at(0), ("Status", "Running"));
     assert_eq!(at(1), ("Canvases and chats", "3 canvases, 3 chats"));
@@ -588,10 +589,49 @@ fn the_daemon_page_shows_status_counts_and_the_real_paths() {
         .daemon_detail;
     assert_eq!(card, rows[1].1);
     l.connected = false;
-    let Page::Daemon(rows) = sheet(&l, &st).page else {
+    let Page::Daemon(Daemon { rows, .. }) = sheet(&l, &st).page else {
         panic!()
     };
     assert_eq!(rows[0].1, "Stopped");
+}
+
+#[test]
+fn the_daemon_page_lists_every_running_shell_also_of_a_branch_that_is_gone() {
+    use crate::chat::shells::tests::shell;
+    use clerse_protocol::{Shell, ShellStatus};
+    let mut l = three();
+    let project = l.projects[0].clone();
+    let chat = l.nodes[&project.id][0].clone();
+    let of = |id, parent_node_id, chat_id| Shell {
+        project_id: project.id,
+        chat_id,
+        parent_node_id,
+        started_at: l.now_ms - 123_000,
+        ..shell(id, ShellStatus::Running)
+    };
+    l.shells = vec![
+        of(1, chat.id, chat.id),
+        of(2, 999, chat.id),
+        of(3, 999, 998),
+    ];
+    let mut st = opened(Section::Daemon);
+    let Page::Daemon(d) = sheet(&l, &st).page else {
+        panic!()
+    };
+    let places: Vec<_> = d.shells.iter().map(|s| s.place.as_str()).collect();
+    let title =
+        (chat.content.title.clone()).unwrap_or_else(|| crate::derive::title_of(&chat.content.text));
+    assert_eq!(places[0], format!("{} \u{b7} {title}", project.name));
+    assert!(places[1].ends_with("its branch was deleted"));
+    assert!(places[2].ends_with("its chat was deleted"));
+    assert_eq!(
+        (&*d.shells[1].command, &*d.shells[1].time),
+        ("npm run s2", "2m 3s")
+    );
+    assert_eq!(
+        click(&mut st, &l, Click::StopShell(2)),
+        Some(Action::Send(Call::ShellStop { shell_id: 2 }))
+    );
 }
 
 #[test]

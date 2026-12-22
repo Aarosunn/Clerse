@@ -81,6 +81,15 @@ impl Store {
         stmt.query_map([chat_id], from_row)?.collect()
     }
 
+    /// Every shell that runs, oldest first.
+    pub fn running_shells(&self) -> DbResult<Vec<Shell>> {
+        let db = self.db();
+        let mut stmt = db.prepare(&format!(
+            "SELECT {COLUMNS} FROM shells WHERE status = 'running' ORDER BY id"
+        ))?;
+        stmt.query_map([], from_row)?.collect()
+    }
+
     pub fn set_shell_output(&self, id: ShellId, file: &Path) -> DbResult<()> {
         self.db().execute(
             "UPDATE shells SET output_file = ?2 WHERE id = ?1",

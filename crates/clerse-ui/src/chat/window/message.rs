@@ -13,6 +13,10 @@ impl ThreadWindow {
     /// words; the words fade in by themselves, `chat::reveal`).
     pub(super) fn arriving(&self, i: usize, it: &Item, big: bool, el: AnyElement) -> AnyElement {
         use clerse_theme::motion;
+        // It comes many lines at a time.
+        if matches!(it, Item::Output { .. }) {
+            return el;
+        }
         let Some(k) = self.rows.ids().get(i) else {
             return el;
         };
@@ -262,7 +266,8 @@ impl ThreadWindow {
             | Item::Plan(_)
             | Item::PlanNote { .. }
             | Item::Stopped(_)
-            | Item::Failed(_) => {
+            | Item::Failed(_)
+            | Item::ShellEnded { .. } => {
                 let on = self.on_event.clone();
                 let handler: ToolHandler =
                     Rc::new(move |c, w, cx| on(WinEvent::Tool(id, i, c), w, cx));
@@ -274,9 +279,9 @@ impl ThreadWindow {
                     true,
                 )
             }
-            Item::Output(line) => ui::output_row(&syntax_runs(
-                crate::viewer::highlight::output(line),
-                CODE_TEXT,
+            Item::Output { line, .. } => ui::output_row(&syntax_runs(
+                crate::viewer::highlight::shell_output(line),
+                SHELL_TEXT,
             ))
             .into_any_element(),
             Item::Question { question, options } => {

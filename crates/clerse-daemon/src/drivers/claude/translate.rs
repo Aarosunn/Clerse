@@ -337,6 +337,7 @@ impl Translator {
                     kind: a.kind,
                     input: a.input,
                     files: vec![], // the input names the one file, and its change
+                    moves_to: vec![],
                     details: (a.unknown.iter())
                         .map(|(name, v)| format!("Clerse does not know this part: {name} = {v}"))
                         .collect(),

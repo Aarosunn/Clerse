@@ -1278,6 +1278,26 @@ pub const OUTPUT_PAD_Y: f32 = 16.;
 /// Around a background shell's output, which fills its window.
 pub const SHELL_PAD_X: f32 = 20.;
 pub const SHELL_PAD_Y: f32 = 12.;
+/// Behind that output, and its text (`.sh-out`, `.sh-log`).
+pub const SHELL_SURFACE: u32 = 0x121110;
+pub const SHELL_TEXT: u32 = 0xC9C7C2;
+/// Its command over it, the height of the rows with a button of words, and the room of a running
+/// time ("10h 59m").
+pub const SHELL_COMMAND: u32 = 0xC9C7C2;
+pub const SHELL_ROW_H: f32 = 24.;
+/// Each of the two lines of a shell in the list.
+pub const SHELL_LIST_LINE: f32 = 17.;
+pub const RUN_CLOCK_W: f32 = 64.;
+/// Within this of its end the output follows what is written.
+pub const SHELL_FOLLOW_SLACK: f32 = 8.;
+/// A button of words alone under the pointer (`.sh-q`), and the one back to the output's end.
+pub const QUIET_BUTTON_HOVER: u32 = 0x3A3633;
+pub const TO_END_BG: u32 = 0x2E2927;
+pub const TO_END_SHADOW_A: u32 = 0x00000066;
+/// The line about a shell that ended (`.tnews`), and its button.
+pub const SHELL_NEWS: u32 = 0x8D8A85;
+pub const SHELL_TELL: u32 = 0xE0A08C;
+pub const QUESTION_SHEET_W: f32 = 440.;
 /// A file card's padding above and below its lines.
 pub const CODE_PAD_Y: f32 = 12.;
 /// A step not yet started (`.cp-list li`), and an empty card with a file held over it.

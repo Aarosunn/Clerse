@@ -1,0 +1,219 @@
+//! What a background shell says of itself, the same wherever it shows: on the line of the command
+//! that started it, in the list and window of its chat (`derive::sides`), in the Hub, and on the
+//! quiet line its chat gets when it ended by itself.
+
+use clerse_protocol::{Shell, ShellStatus};
+use clerse_theme::components::SideMark;
+
+use super::*;
+use crate::canvas::scene::{ToolRow, ToolState};
+
+/// Its command as one line.
+pub fn command_line(s: &Shell) -> String {
+    let first = |t: &str| {
+        plain_line(
+            t.lines()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("")
+                .trim(),
+        )
+    };
+    match first(&s.command) {
+        c if c.is_empty() => "Command".into(),
+        c => c,
+    }
+}
+
+/// The command as a tab says it: "npm run dev" is "dev".
+pub(super) fn tab_name(command: &str) -> String {
+    let short = (command.strip_prefix("npm run ")).or(command.strip_prefix("npx "));
+    short.filter(|s| !s.is_empty()).unwrap_or(command).into()
+}
+
+/// "running", "finished, exit 0", "failed, exit 1", "stopped".
+pub(crate) fn shell_word(s: &Shell) -> String {
+    let word = match s.status {
+        ShellStatus::Running => "running",
+        ShellStatus::Done => "finished",
+        ShellStatus::Failed => "failed",
+        ShellStatus::Stopped => "stopped",
+        ShellStatus::Unknown => "ended",
+    };
+    match s.exit_code {
+        Some(code) => format!("{word}, exit {code}"),
+        None => word.into(),
+    }
+}
+
+/// `secs` as "5s", "2m 3s", "1h 2m".
+pub(crate) fn run_time(secs: i64) -> String {
+    let secs = secs.max(0);
+    match (secs / 3600, secs / 60 % 60, secs % 60) {
+        (0, 0, s) => format!("{s}s"),
+        (0, m, s) => format!("{m}m {s}s"),
+        (h, m, _) => format!("{h}h {m}m"),
+    }
+}
+
+/// How long it ran; `None` while it runs.
+pub(crate) fn shell_ran(s: &Shell) -> Option<String> {
+    let end = match (s.ended_at, s.status) {
+        (Some(end), _) => end,
+        (None, ShellStatus::Running) => return None,
+        (None, _) => s.started_at,
+    };
+    Some(run_time((end - s.started_at) / 1000))
+}
+
+pub(super) fn shell_mark(s: &Shell) -> SideMark {
+    match s.status {
+        ShellStatus::Running => SideMark::Running,
+        ShellStatus::Done => SideMark::Done,
+        ShellStatus::Failed => SideMark::Failed,
+        ShellStatus::Stopped | ShellStatus::Unknown => SideMark::Stopped,
+    }
+}
+
+/// The line of the command that started `s`. The CLI has its answer at once ("runs in the
+/// background"), so by itself the line would say it is done.
+pub(super) fn show_on(row: &mut ToolRow, s: &Shell) {
+    row.shell = Some(s.id);
+    row.time = None;
+    row.state = match s.status {
+        ShellStatus::Running => ToolState::Running,
+        ShellStatus::Done => ToolState::Done,
+        ShellStatus::Failed => ToolState::Failed,
+        ShellStatus::Stopped | ShellStatus::Unknown => ToolState::Stopped,
+    };
+    row.stat = Some(match (s.status, s.exit_code) {
+        (ShellStatus::Running, _) => "running in background".into(),
+        (_, Some(code)) => {
+            row.time = shell_ran(s);
+            format!("exit {code} \u{b7}")
+        }
+        _ => shell_word(s),
+    });
+}
+
+/// The quiet lines of the shells that `nodes` started: each with the index of the reply it stands
+/// under, the last one there was when the shell ended. Only of one that ended by itself, and that
+/// nobody told the CLI of but the user from here. None under a reply that is still being written.
+pub(super) fn news(model: &Model, nodes: &[&Node]) -> Vec<(usize, Item)> {
+    let Some(root) = nodes.first().and_then(|n| model.root_of(n.id)) else {
+        return vec![];
+    };
+    let of = model.shells_of(root).iter();
+    let ended = of.filter(|s| matches!(s.status, ShellStatus::Done | ShellStatus::Failed));
+    ended
+        .filter_map(|s| {
+            let told = model.shell_told_by_user(s);
+            let from = nodes.iter().position(|n| n.id == s.parent_node_id)?;
+            if s.told && !told {
+                return None;
+            }
+            let end = s.ended_at.unwrap_or(s.started_at);
+            let later = |n: &&Node| n.role == Role::Assistant && n.created_at <= end;
+            let at = (nodes[from..].iter().rposition(later)).map_or(from, |k| from + k);
+            (nodes[at].status != NodeStatus::Streaming).then(|| {
+                let it = Item::ShellEnded {
+                    shell: s.id,
+                    text: format!("{} {}", command_line(s), shell_word(s)),
+                    told,
+                };
+                (at, it)
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::shells::tests::shell;
+
+    #[test]
+    fn words_and_times() {
+        let word = |st| shell_word(&shell(1, st));
+        assert_eq!(word(ShellStatus::Running), "running");
+        assert_eq!(word(ShellStatus::Done), "finished, exit 0");
+        assert_eq!(word(ShellStatus::Failed), "failed, exit 1");
+        assert_eq!(word(ShellStatus::Stopped), "stopped");
+        assert_eq!(run_time(5), "5s");
+        assert_eq!(run_time(123), "2m 3s");
+        assert_eq!(run_time(3_725), "1h 2m");
+        assert_eq!(shell_ran(&shell(1, ShellStatus::Running)), None);
+        assert_eq!(shell_ran(&shell(1, ShellStatus::Done)), Some("5s".into()));
+        assert_eq!(tab_name("npm run dev"), "dev");
+        assert_eq!(tab_name("npx vitest --watch"), "vitest --watch");
+        assert_eq!(tab_name("cargo test"), "cargo test");
+    }
+
+    fn node(id: NodeId, role: Role, created_at: i64) -> Node {
+        Node {
+            created_at,
+            ..crate::state::tests::node(id, (id > 1).then(|| id - 1), role)
+        }
+    }
+
+    /// A chat of two turns: reply 2 started what runs, reply 4 came at 5 s.
+    fn chat(shells: Vec<Shell>) -> Model {
+        let mut m = crate::state::tests::model();
+        m.nodes = vec![
+            node(1, Role::User, 0),
+            node(2, Role::Assistant, 0),
+            node(3, Role::User, 5_000),
+            node(4, Role::Assistant, 5_000),
+        ];
+        for shell in shells {
+            m.apply(clerse_protocol::Event::ShellUpdated { shell });
+        }
+        m
+    }
+
+    fn lines(m: &Model) -> Vec<(usize, String, bool)> {
+        let nodes: Vec<&Node> = m.nodes.iter().collect();
+        (news(m, &nodes).into_iter())
+            .map(|(i, it)| match it {
+                Item::ShellEnded { text, told, .. } => (i, text, told),
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_quiet_row_needs_a_shell_that_ended_itself_untold() {
+        use ShellStatus::*;
+        let all = [Running, Stopped, Done, Failed];
+        let list = (all.into_iter().zip(1..)).map(|(st, id)| shell(id, st));
+        let mut m = chat(list.collect());
+        assert_eq!(
+            lines(&m),
+            [
+                (3, "npm run s3 finished, exit 0".into(), false),
+                (3, "npm run s4 failed, exit 1".into(), false),
+            ],
+            "under the reply that was the last one then"
+        );
+        // Claude heard of one by itself; the user had the other told.
+        let told = |id, st| Shell {
+            told: true,
+            ..shell(id, st)
+        };
+        m.tell_shell(4);
+        for shell in [told(3, Done), told(4, Failed)] {
+            m.apply(clerse_protocol::Event::ShellUpdated { shell });
+        }
+        assert_eq!(lines(&m), [(3, "npm run s4 failed, exit 1".into(), true)]);
+        // It waits for the end of the reply; one that ended before that reply stays where it was.
+        let early = Shell {
+            ended_at: Some(4_000),
+            ..shell(6, Done)
+        };
+        let mut m = chat(vec![shell(5, Done), early]);
+        m.nodes[3].status = NodeStatus::Streaming;
+        assert_eq!(
+            lines(&m),
+            [(1, "npm run s6 finished, exit 0".into(), false)]
+        );
+    }
+}

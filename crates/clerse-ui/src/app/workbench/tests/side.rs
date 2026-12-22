@@ -40,6 +40,15 @@ fn open_with(
     agents: Vec<Agent>,
     cx: &mut TestAppContext,
 ) -> (Entity<Workbench>, &mut VisualTestContext) {
+    open_answered(Call::AgentList { node_id: 1 }, json!(agents), cx)
+}
+
+/// That chat, once the daemon has answered `call`.
+pub(super) fn open_answered(
+    call: Call,
+    answer: serde_json::Value,
+    cx: &mut TestAppContext,
+) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(2400.), px(1100.)));
     wb.update(cx, |t, _| {
@@ -53,8 +62,7 @@ fn open_with(
         l.model
             .on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
         l.model.select(Some(2));
-        l.model
-            .on_response(&Call::AgentList { node_id: 1 }, Ok(json!(agents)));
+        l.model.on_response(&call, Ok(answer));
         l.dirty = true;
     });
     settle(&wb, cx);
@@ -63,7 +71,7 @@ fn open_with(
 }
 
 /// Two frames, and every glide where it goes.
-fn settle(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+pub(super) fn settle(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     for _ in 0..3 {
         draw(cx);
         wb.update(cx, |t, _| {
@@ -78,7 +86,7 @@ fn settle(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
 }
 
 /// The tabs of window `key` and the shown one, as drawn.
-fn tabs(
+pub(super) fn tabs(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
     key: SideKey,
@@ -754,8 +762,10 @@ fn an_agent_of_an_agent_is_listed_under_it_and_opens_from_its_line(cx: &mut Test
     assert_eq!(tabs(&wb, cx, CHAT), Some((vec![10, 12], 12)));
     let task = wb.read_with(cx, |t, _| {
         let w = t.scene.windows.iter().find(|w| w.side.head.is_some());
-        let head = w.unwrap().side.head.clone().unwrap();
-        head.facts.task
+        match w.unwrap().side.head.clone().unwrap().facts {
+            crate::chat::side::Facts::Agent(f) => f.task,
+            f => panic!("{f:?}"),
+        }
     });
     assert_eq!(task, "Count them", "its call is known from that chat");
 }

@@ -50,7 +50,6 @@ impl gpui::Render for Row {
             ],
             None,
             ui::ToolMark::Failed,
-            0,
         ))
     }
 }
@@ -156,6 +155,18 @@ fn a_new_permission_card_refollows() {
     t.follow_tail = false;
     apply(&mut t, vec![card.clone(), Item::Stopped(None)]);
     assert!(!t.follow_tail, "no new card");
+    // The next one to answer comes in the place of the last.
+    let Item::Permission(mut next) = card else {
+        unreachable!()
+    };
+    next.seconds_left = 9;
+    apply(&mut t, vec![Item::Permission(next.clone())]);
+    assert!(!t.follow_tail, "the clock ran on");
+    next.command = "ls".into();
+    apply(&mut t, vec![Item::Permission(next)]);
+    assert!(t.follow_tail && t.first_card() == Some(0));
+    t.user_scrolled(px(0.));
+    assert_eq!(t.first_card(), None, "the user scrolls it");
 }
 
 /// Review 5: a reply that runs a tool between two pieces of text is one turn streaming
@@ -524,14 +535,17 @@ fn a_shell_is_lines_of_output_and_nothing_else(cx: &mut gpui::TestAppContext) {
     let lines = 60;
     shell.body = Body::Thread {
         items: (0..lines)
-            .map(|i| Item::Output(format!("line {i}")))
+            .map(|n| Item::Output {
+                n,
+                line: format!("line {n}").into(),
+            })
             .collect(),
         composer: Composer::Absent,
     };
     let (_, t, cx) = draw_alone(shell, cx);
     assert!(found(cx, "composer-attach".into()).is_none());
     t.update(cx, |t, _| {
-        assert_eq!(t.rows.ids().len(), lines);
+        assert_eq!(t.rows.ids().len() as u64, lines);
         assert!(matches!(t.work, crate::chat::work::Work::Still));
         // One plain line each, and the padding: nothing between or after them.
         let line = clerse_theme::tokens::CODE_SIZE * clerse_theme::tokens::CODE_LINE;

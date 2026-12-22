@@ -73,6 +73,8 @@ impl Model {
         self.commands_asked.clear();
         // And their agents.
         self.agents.forget_asked();
+        self.shells.forget_asked();
+        self.shell_ask = None;
         self.agent_chats.forget_asked();
         // The Hub's adds in flight died with the socket too, and so did any undo or redo step
         // no connection drained (`on_lost` gives up the drained ones first).
@@ -232,6 +234,8 @@ impl Model {
             self.followed = None;
             // Its chats' subagents are read again on return (events stopped meanwhile).
             self.agents.clear();
+            self.shells.clear();
+            self.shell_ask = None;
             self.agent_chats = Default::default();
             // So are their modes: `chat_mode_updated` only comes for the subscribed project.
             self.modes_asked.clear();
@@ -325,6 +329,13 @@ impl Model {
                 if matches!(call, Call::CollectionAdd { .. })
                     && matches!(e.code, ErrorCode::AlreadyExists | ErrorCode::BadRequest) =>
             {
+                return vec![];
+            }
+            // What is shown of it stays; it is not asked for again.
+            Err(_) if matches!(call, Call::ShellOutput { .. }) => {
+                if let Call::ShellOutput { shell_id, .. } = call {
+                    self.shells.output_answer(*shell_id, None);
+                }
                 return vec![];
             }
             Err(e) if matches!(call, Call::ChatDescribe { .. }) => {
@@ -738,6 +749,22 @@ impl Model {
                 }
                 vec![]
             }
+            Call::ShellList { node_id } if self.nodes.iter().any(|n| n.id == *node_id) => {
+                if let Some(list) = parse(value) {
+                    self.shells.replace(*node_id, list);
+                }
+                vec![]
+            }
+            Call::ShellOutput { shell_id, .. } => {
+                match self.shells.output_answer(*shell_id, parse(value)) {
+                    true => self.shells_read(&[*shell_id]),
+                    false => vec![],
+                }
+            }
+            Call::ShellRunning {} => {
+                self.running_shells = parse(value).unwrap_or_default();
+                vec![]
+            }
             Call::AgentNodes { agent_id } => {
                 if let Some(nodes) = parse(value) {
                     self.agent_chats.read(*agent_id, nodes);
@@ -1062,8 +1089,14 @@ impl Model {
                     self.agents.update(agent);
                 }
             }
-            // Nothing shows background shells yet.
-            Event::ShellUpdated { .. } => {}
+            Event::ShellUpdated { shell } => {
+                if shell.status != clerse_protocol::ShellStatus::Running {
+                    self.running_shells.retain(|s| s.id != shell.id);
+                }
+                if self.nodes.iter().any(|n| n.id == shell.chat_id) {
+                    self.shells.update(shell);
+                }
+            }
             // Both name a window head, which is its own window's head.
             Event::ChatModeUpdated { node_id, mode } => {
                 self.remember_window(node_id, node_id);

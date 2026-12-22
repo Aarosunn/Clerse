@@ -10,12 +10,11 @@
 use super::diff::file_patch;
 use super::translate::{Ask, AskKind, InputQuestion};
 use super::wire::{Answer, ChangeKind};
-use crate::control::{paths, permissions::No};
+use crate::control::permissions::No;
 use crate::drivers::event::{self, AskId};
-use clerse_protocol::{Allow, FileChange, ToolKind};
+use clerse_protocol::{Allow, ToolKind};
 use serde_json::{Value, json};
 use std::collections::HashSet;
-use std::path::Path;
 
 /// The names that an allow rule is kept under, so they say all that it covers. In Auto Codex asks
 /// when something has to leave its sandbox, whatever tool that is: a rule named after the tool would
@@ -38,10 +37,26 @@ input, so it can only be declined";
 const APPROVAL_ID: &str = "mcp_tool_call_approval";
 const LASTING_YES: [&str; 2] = ["Allow for this session", "Allow and don't ask me again"];
 
+/// How far an "always" reaches beside what its name says.
+fn always(kind: ToolKind) -> String {
+    let what = match kind {
+        ToolKind::Edit => {
+            "any file, also shell start files and .git/hooks, so it equals running any command"
+        }
+        ToolKind::Web => "this host on every port",
+        _ => "any command",
+    };
+    format!(
+        "\"always\" covers {what}: in every chat, for every agent and Codex account of this \
+         project, until you remove the rule in the Hub"
+    )
+}
+
 /// `ask` for the permission bridge, under the number `id`; `agent`: the subagent that asks;
 /// `folder`: where the chat works.
 pub(super) fn present(id: AskId, ask: Ask, agent: Option<String>, folder: &str) -> event::Ask {
     let mut files = Vec::new();
+    let mut moves_to = Vec::new();
     let mut details = Vec::new();
     // `offer`: what an ask of this kind takes if nothing of it is hidden.
     let (offer, kind, tool, input, cwd, reason) = match ask.what {
@@ -59,7 +74,10 @@ pub(super) fn present(id: AskId, ask: Ask, agent: Option<String>, folder: &str) 
             }
             match network {
                 Some(host) => {
-                    details.extend(command.map(|c| format!("for the command: {c}")));
+                    details.push(match command {
+                        Some(command) => format!("for the command: {command}"),
+                        None => "Codex did not say for which command".into(),
+                    });
                     // A rule goes by the host's name, so that has to be readable.
                     let clear = host.chars().all(|c| c.is_ascii_graphic());
                     let offer = match clear && !more_rights && !input {
@@ -93,8 +111,7 @@ pub(super) fn present(id: AskId, ask: Ask, agent: Option<String>, folder: &str) 
                 } = &file.kind
                 {
                     details.push(format!("moves {} to {to}", file.path));
-                    let there = paths::facts(to, Path::new(folder), FileChange::Added);
-                    details.extend(there.into_iter().map(|fact| format!("{to}: {fact}")));
+                    moves_to.push(to.clone());
                 }
             }
             let offer = match &grant_root {
@@ -176,6 +193,7 @@ pub(super) fn present(id: AskId, ask: Ask, agent: Option<String>, folder: &str) 
     if allow == Allow::No && !question {
         details.insert(0, HIDDEN.into());
     }
+    details.extend((allow == Allow::Always).then(|| always(kind)));
     // Last, and named: they are the model's words, not ours.
     details.extend(reason.map(|r| format!("Codex says: {r}")));
     event::Ask {
@@ -186,6 +204,7 @@ pub(super) fn present(id: AskId, ask: Ask, agent: Option<String>, folder: &str) 
         kind,
         input,
         files,
+        moves_to,
         details,
         description: None,
         reason: None,
@@ -251,7 +270,7 @@ pub(super) fn words(no: No, by_agent: bool) -> Option<String> {
         No::Because(words) => Some(format!("The user said no to {that}: {words}")),
         No::PutOff => Some(format!("The user put off {that}: go on without it for now")),
         // Of a deadline Codex would hear that the user said something.
-        No::Plain | No::Unanswered | No::TimedOut => None,
+        No::Plain | No::Unanswered | No::TimedOut | No::TooMany => None,
     }
 }
 
@@ -553,6 +572,7 @@ mod tests {
             (No::Plain, false, None),
             (No::Unanswered, false, None),
             (No::TimedOut, true, None),
+            (No::TooMany, false, None),
         ] {
             assert_eq!(words(no, by_agent).as_deref(), says);
         }
@@ -582,8 +602,32 @@ mod tests {
             cwd: Some("/q".into()),
             reason: Some("I must".into()),
         };
+        let of_no_command = AskKind::Command {
+            input: false,
+            command: None,
+            cwd: Some("/p".into()),
+            reason: None,
+            network: Some("https://a.example".into()),
+            permissions: Value::Null,
+        };
+        let command_rule = always(ToolKind::Command);
         for (what, details) in [
-            (command(None, Value::Null), vec![]),
+            (command(None, Value::Null), vec![&command_rule[..]]),
+            (
+                of_no_command,
+                vec![
+                    "Codex did not say for which command",
+                    &always(ToolKind::Web),
+                ],
+            ),
+            (
+                edit(None),
+                vec![
+                    "moves /q/a to /q/b",
+                    &always(ToolKind::Edit),
+                    "Codex says: because",
+                ],
+            ),
             (
                 command(Some("https://a.example"), rights),
                 vec![
@@ -591,14 +635,21 @@ mod tests {
                     "for the command: curl x",
                 ],
             ),
-            (elsewhere(Some("/p")), vec!["Codex says: I must"]),
+            (
+                elsewhere(Some("/p")),
+                vec![&command_rule, "Codex says: I must"],
+            ),
             (
                 elsewhere(Some("/q")),
-                vec!["in the folder /q", "Codex says: I must"],
+                vec!["in the folder /q", &command_rule, "Codex says: I must"],
             ),
             (
                 elsewhere(None),
-                vec!["Codex did not say in which folder", "Codex says: I must"],
+                vec![
+                    "Codex did not say in which folder",
+                    &command_rule,
+                    "Codex says: I must",
+                ],
             ),
             (more, vec!["in the folder /q", "Codex says: I must"]),
             (
@@ -612,24 +663,7 @@ mod tests {
         ] {
             assert_eq!(shown(what, true).details, details);
         }
-        // A move over a file that is there.
-        let there = tempfile::NamedTempFile::new().unwrap();
-        let to = there.path().to_str().unwrap().to_owned();
-        let update = ChangeKind::Update {
-            move_path: Some(to.clone()),
-        };
-        let moved = AskKind::Edit {
-            files: vec![patch("/q/a", update)],
-            reason: None,
-            grant_root: None,
-        };
-        assert_eq!(
-            shown(moved, true).details,
-            [
-                format!("moves /q/a to {to}"),
-                format!("{to}: replaces the whole file: 0 bytes are in it now"),
-            ]
-        );
+        assert_eq!(shown(edit(None), true).moves_to, ["/q/b"]);
         let files = shown(edit(None), true).files;
         let files: Vec<_> = files.iter().map(|f| (&f.path[..], f.change)).collect();
         use clerse_protocol::FileChange::{Added, Edited};

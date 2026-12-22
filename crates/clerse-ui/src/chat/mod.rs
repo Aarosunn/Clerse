@@ -14,6 +14,7 @@ pub mod pane;
 pub(crate) mod pictures;
 pub mod queue;
 pub mod reveal;
+pub mod shells;
 pub mod side;
 pub mod slash;
 pub mod splash;
