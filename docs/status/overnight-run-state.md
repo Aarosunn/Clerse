@@ -231,6 +231,9 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - **RP11b** (review of the data safety part, `.runs/reviews/RP11b.md`): 3 high, 3 medium, 5 low; no way to lose the database. Row **H1** (L4, session) fixes them: a lock on the database, log lines that never panic, background agents count as busy, clearer texts.
 - For P6: an agent that works in the background is still stopped by the idle limit and the process cap, and its permission request after the turn kills its process.
 
+- 08:00: P6's daemon half (`1c39e78b`, L11) in the merge check; its UI goes on. Four real probes of it wait for claude2: a background task of the session starts `.runs/tmp/P6/probes.py 1..4` at 11:14 (Haiku, at most $2; output `.runs/tmp/P6/run<n>.txt`); after a session restart start them by hand. Send the result to P6's builder.
+- P7b (L15) found that dropping a picture could panic or hang gpui (`afc08c04`, reviewed: right); one more path is being checked (an old scene shown again).
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
