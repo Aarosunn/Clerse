@@ -246,10 +246,15 @@ pub const PILL_STOPPED_TEXT: u32 = 0xD4CDC4;
 pub const WAITING: u32 = 0xC27A4E;
 pub const WAIT_PULSE_HI: u32 = 0xD45A46;
 pub const WAIT_PULSE_LO: u32 = 0x5E2C25;
-/// A folded window: its tab, then a base (the body's border strip, contents hidden), design px
-/// (owner's preview `FOLD_STRIP`). The window's rect is tab + base tall.
+/// The tab of a minimised pinned file.
 pub const FOLD_TAB: f32 = 32.0;
-pub const FOLD_BASE: f32 = 32.0;
+/// A folded chat is its head on a strip of its body this tall (UX page `FOLD_STRIP`), with its own
+/// corners and shadow (`.cwin.min .cwin-body`: `0 10px 10px 10px`, `0 6px 16px rgba(0, 0, 0, .4)`).
+pub const FOLD_STRIP: f32 = 32.0;
+pub const FOLD_RADIUS: f32 = 10.0;
+pub const FOLD_SHADOW_A: u32 = 0x00000066;
+pub const FOLD_SHADOW_Y: f32 = 6.;
+pub const FOLD_SHADOW_BLUR: f32 = 16.;
 /// A minimised View's width: its tab plus restore and close.
 pub const MIN_VIEW_W: f32 = 240.;
 

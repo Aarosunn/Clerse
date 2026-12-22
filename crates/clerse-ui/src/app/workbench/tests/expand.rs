@@ -146,7 +146,7 @@ fn an_expanded_chat_refuses_head_drag_reset_and_fold(cx: &mut TestAppContext) {
     cx.run_until_parked();
     wb.read_with(cx, |t, _| {
         let l = t.live_ref().unwrap();
-        assert!(l.ui.parked.is_empty(), "not folded");
+        assert!(l.ui.folded_chats.is_empty(), "not folded");
         assert_eq!(l.model.status, SAY_NO_FOLD);
     });
     assert!(sent(&wb, cx).is_empty(), "no reset saved");

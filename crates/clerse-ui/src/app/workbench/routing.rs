@@ -51,6 +51,20 @@ impl Workbench {
         if blocked {
             return false;
         }
+        // What a key would answer is hidden in a folded chat: the key opens the chat, and only the
+        // next one answers what is then seen.
+        let answers = matches!(key, "y" | "a" | "n" | "N" | "d") && l.model.mode == Mode::Modal
+            || key.parse::<u8>().is_ok() && l.model.mode != Mode::Insert;
+        if answers
+            && !menu
+            && let Some(chat) = (l.model.selected).and_then(|n| l.win_of_node.get(&n))
+            && l.ui.folded_chats.remove(&(*chat as NodeId))
+        {
+            l.dirty = true;
+            l.restart_guard();
+            cx.notify();
+            return false;
+        }
         if menu {
             l.model.menu.narrow = menu_narrow(window);
         }

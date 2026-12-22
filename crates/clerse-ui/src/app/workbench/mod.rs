@@ -636,8 +636,6 @@ impl Workbench {
 pub(crate) enum Toggle {
     Minimap,
     Focus,
-    /// The given window, else the selected one.
-    Park(Option<WinId>),
 }
 
 use crate::canvas::scene::Win;
@@ -843,7 +841,7 @@ impl Render for Workbench {
             .on_action(cx.listener(|t, _: &ZoomReset, w, cx| t.zoom_step(0., w, cx)))
             .on_action(cx.listener(|t, _: &ToggleMinimap, _, cx| t.toggle(Toggle::Minimap, cx)))
             .on_action(cx.listener(|t, _: &ToggleFocus, _, cx| t.toggle(Toggle::Focus, cx)))
-            .on_action(cx.listener(|t, _: &Park, _, cx| t.toggle(Toggle::Park(None), cx)))
+            .on_action(cx.listener(|t, _: &Park, w, cx| t.fold(None, w, cx)))
             .on_action(cx.listener(|t, _: &OpenModelPicker, w, cx| t.open_menu(Menu::Model, w, cx)))
             .on_action(cx.listener(|t, _: &OpenAttachMenu, w, cx| t.open_menu(Menu::Attach, w, cx)))
             .on_action(

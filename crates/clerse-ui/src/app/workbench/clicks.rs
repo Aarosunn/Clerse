@@ -240,7 +240,6 @@ impl Workbench {
         let last = match self.scene.windows.iter().find(|w| w.id == id) {
             Some(Win {
                 body: Body::Thread { items, .. },
-                folded: false,
                 ..
             }) if !items.is_empty() => Some((
                 id,
@@ -408,50 +407,21 @@ impl Workbench {
         self.sync(cx);
     }
 
-    /// m / z / p: UI-only toggles (live: `UiState`; fixture: the scene's own flags).
+    /// m / z: UI-only toggles (live: `UiState`; fixture: the scene's own flags).
     pub(crate) fn toggle(&mut self, what: Toggle, cx: &mut Context<Self>) {
         if !self.on_canvas() {
             return;
         }
         let selected = self.scene.selected;
-        // The selection can outlive its window (its section folded): nothing to fold there.
-        if let Toggle::Park(win) = &what
-            && let Some(w) = (*win).or(selected)
-            && !self.scene.windows.iter().any(|x| x.id == w)
-        {
-            return;
-        }
-        if let Toggle::Park(win) = &what
-            && self.fold_refused((*win).or(selected))
-        {
-            return cx.notify();
-        }
-        // The empty workspace's "New chat" is no thread to park.
-        if let Toggle::Park(win) = &what
-            && (*win).or(selected) == Some(crate::derive::EMPTY_WIN)
-        {
-            return;
-        }
-        // In a section a branch folds onto its message's version switcher (M52).
-        if let Toggle::Park(win) = &what
-            && let Some(w) = (*win).or(selected)
-            && self.fold_branch(w, cx)
-        {
-            return;
-        }
         match &mut self.source {
             Source::Live(l) => {
                 match what {
                     Toggle::Minimap => l.ui.minimap = !l.ui.minimap,
-                    Toggle::Focus => l.ui.focus = !l.ui.focus,
-                    // No folding while a window is expanded (owner's preview): leave focus first.
-                    Toggle::Park(_) if l.ui.focus => return,
-                    Toggle::Park(win) => {
-                        // WinId is the thread's head node (ADR 0004 "Streaming").
-                        if let Some(head) = win.or(selected).map(|w| w as NodeId)
-                            && !l.ui.parked.remove(&head)
-                        {
-                            l.ui.parked.insert(head);
+                    Toggle::Focus => {
+                        l.ui.focus = !l.ui.focus;
+                        // What is put in the middle is seen whole.
+                        if let Some(w) = selected {
+                            l.ui.folded_chats.remove(&(w as NodeId));
                         }
                     }
                 }
@@ -460,11 +430,64 @@ impl Workbench {
             Source::Fixture { .. } => match what {
                 Toggle::Minimap => self.scene.minimap = !self.scene.minimap,
                 Toggle::Focus => self.scene.focus = !self.scene.focus,
-                // ponytail: fixtures have no park state; their folded windows are data.
-                Toggle::Park(_) => {}
             },
         }
         cx.notify();
+    }
+
+    /// The dash or square of window `win` (`None`: the selected one, `p`). A chat folds in place
+    /// to its head and a strip, or opens again; what stands beside it stays (UX page `bMin`). A
+    /// branch folds onto its message's version switcher (M52). No undo step, as on the page.
+    pub(crate) fn fold(&mut self, win: Option<WinId>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = win.or(self.scene.selected).filter(|_| self.on_canvas()) else {
+            return;
+        };
+        // The selection can outlive its window, and the empty workspace's "New chat" is no thread.
+        if id == crate::derive::EMPTY_WIN || !self.scene.windows.iter().any(|w| w.id == id) {
+            return;
+        }
+        if self.fold_refused(Some(id)) {
+            return cx.notify();
+        }
+        if self.fold_branch(id, cx) {
+            return;
+        }
+        let selected = self.scene.selected == Some(id);
+        let Some(l) = self.live_mut() else {
+            return; // a fixture's folded windows are data
+        };
+        // On the focus stage nothing folds: leave it first.
+        if l.ui.focus {
+            return;
+        }
+        l.dirty = true;
+        cx.notify();
+        let chat = id as NodeId;
+        if l.ui.folded_chats.remove(&chat) {
+            return;
+        }
+        l.ui.folded_chats.insert(chat);
+        // Nothing hangs from a folded chat, and nothing in it has the keys.
+        let btw = self.btw.panel.is_some();
+        self.shut_left_popups();
+        if self.perm_reply.as_ref().is_some_and(|r| r.win == id) {
+            self.perm_reply = None;
+        }
+        if selected || btw {
+            window.focus(&self.focus);
+            self.adopt_focus(window, cx);
+        }
+    }
+
+    /// Chat `id` is open again if it was folded, and the scene knows at once.
+    pub(crate) fn unfold_chat(&mut self, id: WinId, cx: &mut Context<Self>) {
+        if let Some(l) = self.live_mut()
+            && l.ui.folded_chats.remove(&(id as NodeId))
+        {
+            l.dirty = true;
+            self.refresh(cx);
+            cx.notify();
+        }
     }
 
     /// A click in a canvas window: the same action its key would take, on that window.
@@ -481,7 +504,7 @@ impl Workbench {
                 self.click_window(id, None, cx)
             }
             WinEvent::Message(id, i) => self.click_window(id, Some(i), cx),
-            WinEvent::Park(id) => self.toggle(Toggle::Park(Some(id)), cx),
+            WinEvent::Park(id) => self.fold(Some(id), window, cx),
             WinEvent::Focus(_) => {
                 if !std::mem::take(&mut self.suppress_head_click) {
                     self.toggle(Toggle::Focus, cx);

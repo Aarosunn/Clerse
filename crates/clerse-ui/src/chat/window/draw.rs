@@ -4,8 +4,9 @@ use super::*;
 use clerse_theme::motion::{self, Entry};
 
 impl Render for ThreadWindow {
-    /// A window comes in once, the way its kind does ([`motion::Entry`]); folding or unfolding
-    /// fades it in again. Closing is instant. Going into or out of the focus stage fades the
+    /// A window comes in once, the way its kind does ([`motion::Entry`]). A pinned file fades in
+    /// again when it folds or unfolds; a chat takes its new height at once and only its content
+    /// fades (UX page `.cwin.min`). Closing is instant. Going into or out of the focus stage fades the
     /// windows outside it.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = clerse_theme::components::now_ms();
@@ -13,7 +14,7 @@ impl Render for ThreadWindow {
         let entry = self.look().map_or(Entry::Card, |l| l.entry);
         match self.entered {
             None => self.entered = Some((folded, entry, now)),
-            Some((was, ..)) if was != folded => {
+            Some((was, ..)) if was != folded && self.look().is_none() => {
                 self.entered = Some((folded, Entry::Fade, now));
             }
             _ => {}
@@ -37,7 +38,10 @@ impl Render for ThreadWindow {
         if self.lit.is_some_and(|_| self.lit_strength(now) <= 0.) {
             self.lit = None;
         }
-        if t < 1. || self.stage.running(now) || self.lit.is_some() {
+        let open = if folded { 0. } else { 1. };
+        let fade = motion::WINDOW_FOLD_FADE.dur();
+        self.unfold.head_for(open, now, fade, motion::ease_css);
+        if t < 1. || self.stage.running(now) || self.unfold.running(now) || self.lit.is_some() {
             window.request_animation_frame();
         }
         let (opacity, x, y) = entry.at(t);
@@ -133,7 +137,7 @@ impl ThreadWindow {
         }
         // A streamed reply shows at a steady pace, so the window draws every frame until it has
         // caught up and faded in (the deltas themselves come in lumps).
-        if self.step_reveals() {
+        if self.step_reveals() && !self.win.folded {
             window.request_animation_frame();
         }
         // A change played out before it shows (`hold`): draw every frame. Its end is timed from
@@ -214,20 +218,36 @@ impl ThreadWindow {
             );
             return outer.child(scaled(row.into_any_element()));
         }
-        if w.folded {
-            // A parked tab: a click unparks it (p).
-            let word = tab_meta(w).unwrap_or_default();
-            let tab = match pill(&w.status) {
-                Some(p) => ui::folded_pill(&w.title, &word, p),
-                None => ui::folded(lead(w), &w.title, &word),
-            }
-            .id("folded")
-            .group(ui::TAB_GROUP)
-            .cursor_pointer()
-            .on_click(self.emit_click(WinEvent::Park(id)));
-            return outer.child(scaled(tab.into_any_element()));
+        let rect = self.rect();
+        let shows = self.unfold.value(clerse_theme::components::now_ms());
+        if !w.folded {
+            self.open_h = rect.h / win_scale;
         }
-        let body = if self.dropping && takes_files {
+        let w = &self.win;
+        let body = if w.folded {
+            // The strip: what stands in it fades out at the height it had, then is not drawn.
+            let head = rect.h / win_scale - FOLD_STRIP;
+            let content = (shows > 0.).then(|| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w_full()
+                    .h(u((self.open_h - head - 2. * WINDOW_BORDER).max(0.)))
+                    .opacity(shows)
+                    .child(self.body())
+            });
+            (div().size_full().relative().overflow_hidden())
+                .children(content)
+                .into_any_element()
+        } else if shows < 1. {
+            let body = self.body();
+            div()
+                .size_full()
+                .opacity(shows)
+                .child(body)
+                .into_any_element()
+        } else if self.dropping && takes_files {
             div()
                 .size_full()
                 .relative()
@@ -287,6 +307,7 @@ impl ThreadWindow {
         let mut frame = ui::window_frame(has_colour, title)
             .lit(self.lit_strength(clerse_theme::components::now_ms()))
             .id(("frame", id as usize))
+            .folded(w.folded)
             .expanded(self.expanded.is_some())
             .tile(self.tile)
             .clay(w.clay)
@@ -428,7 +449,6 @@ impl ThreadWindow {
                 })
                 .into_any_element()
         };
-        let rect = self.rect();
         // A loose card's resize handles over its frame (their strips reach 5 px past the edges). A
         // press starts a resize, a double-click resets. Tiles have none: their section's edges and
         // gutters size them.
@@ -451,7 +471,9 @@ impl ThreadWindow {
             .map(move |(z, h)| h.debug_selector(move || format!("resize-{id}-{z:?}")))
         });
         let size = (rect.w / win_scale, rect.h / win_scale);
-        frame = frame.floating_scroll_v(self.pill_bars(size, zoom * win_scale, window, cx));
+        if !self.win.folded {
+            frame = frame.floating_scroll_v(self.pill_bars(size, zoom * win_scale, window, cx));
+        }
         outer
             .child(scaled(frame.child(body).into_any_element()))
             .children(handles.into_iter().flatten())

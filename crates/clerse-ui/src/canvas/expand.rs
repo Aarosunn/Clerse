@@ -131,6 +131,7 @@ impl Workbench {
             self.click_window(id, None, cx);
             self.refresh(cx);
         }
+        self.unfold_chat(id, cx);
         let own = (self.scene.windows.iter())
             .find(|w| w.id == id && w.is_chat() && !w.folded)
             .map(|w| w.rect);

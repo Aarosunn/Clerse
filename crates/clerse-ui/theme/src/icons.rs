@@ -70,6 +70,8 @@ icons! {
     ChevronRight => "chevron-right",
     ChevronDown => "chevron-down",
     Minus => "minus",
+    // A folded chat's dash is this square (UX page `.cwin-ctl .box`).
+    Unfold => "unfold",
     Maximize2 => "maximize-2",
     ArrowUp => "arrow-up",
     // The branch-point chip in a branch's tab (Lucide arrow-up-left, ISC) and the shared-file
