@@ -380,7 +380,9 @@ c_zoom_limits_stream() {
   quiesce 90 || { fail "the second stream did not end"; return 1; }
   settle_ui || return 1
   z1=$(saved_zoom)
-  click_on bar-ZoomReset; click_on bar-ZoomOut # 100 %, then one step out: the 90 % the next cases' positions are for
+  # 100 %, then one step out: the 90 % the next cases' positions are for. Each within the 10 s a frame may take.
+  click_on bar-ZoomReset && wait_ui '.zoom == 1 and (.moving | not)' 10 || { fail "10 s after a press on 100 % the zoom was $(ui_jq .zoom)"; return 1; }
+  click_on bar-ZoomOut && wait_ui '.zoom > 0.89 and .zoom < 0.91 and (.moving | not)' 10 || { fail "10 s after a step out from 100 % the zoom was $(ui_jq .zoom)"; return 1; }
   awk -v a="$z0" -v b="$z1" 'BEGIN { exit !(a >= 0.199 && a <= 0.21 && b >= 1.99 && b <= 2.001) }' ||
     { fail "zoom limits were $z0 (want 0.2) and $z1 (want 2.0)"; return 1; }
   detail="zoom clamped at $z0 and $z1 with presses past each limit while a reply streamed (the app needed ${caught_up}s after the replies to work through the presses)"
@@ -561,10 +563,12 @@ run_case() {
   detail=
   ensure_window || echo "break: no window before $name" >&2
   ui_idle 30 || echo "break: the app was still busy 30 s before $name" >&2
+  wait_still || echo "break: the canvas was not at rest before $name" >&2 # a restarted app fades in: keys then are lost
   "$fn"
   rc=$?
   sleep 0.5
   live_shot "$shot" 2>/dev/null
+  cp "$CLERSE_UI_MAP" "$live_out/${shot%.png}.map.json" 2>/dev/null
   why=
   if live_failed; then why="the app or the daemon crashed (FAILED: $(tail -n1 "$live_out/FAILED"))"; fi
   if [ -z "$why" ] && ! ui_responsive 10; then

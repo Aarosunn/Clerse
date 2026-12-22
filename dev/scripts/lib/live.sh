@@ -209,9 +209,13 @@ live_stop() {
 # ---- socket
 
 # q <method> <params-json>: one request on a fresh connection; prints its result (null / empty on error).
+# No answer at all prints nothing, which a check easily reads as "there is none": <out>/unanswered.log says when that was.
 q() {
-  printf '{"id":1,"method":"%s","params":%s}\n' "$1" "$2" |
-    socat -t2 - "UNIX-CONNECT:$CLERSE_SOCKET" 2>/dev/null | jq -c 'select(.id == 1) | .result' 2>/dev/null | head -1
+  local t0=${EPOCHREALTIME/./} ans
+  ans=$(printf '{"id":1,"method":"%s","params":%s}\n' "$1" "$2" |
+    socat -t2 - "UNIX-CONNECT:$CLERSE_SOCKET" 2>/dev/null | jq -c 'select(.id == 1) | .result' 2>/dev/null | head -1)
+  if [ -n "$ans" ]; then printf '%s\n' "$ans"; return; fi
+  echo "$(date +%H:%M:%S) $1 ${2:0:80}: no answer after $(((${EPOCHREALTIME/./} - t0) / 1000)) ms, load $(cut -d' ' -f1 /proc/loadavg)" >>"$live_out/unanswered.log"
 }
 # q_err <method> <params-json>: the error object of the answer (empty when it succeeded).
 q_err() {
