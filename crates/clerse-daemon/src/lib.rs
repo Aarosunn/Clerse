@@ -592,12 +592,16 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     // of a running one. Listening last: a client that connects has a daemon with its data open,
     // never one about to refuse it.
     let lock = communication::socket::claim(&config.socket).await?;
-    if std::env::var_os(drivers::claude::CONFIG_DIR_ENV).is_some_and(|v| !v.is_empty()) {
-        eprintln!(
-            "clerse-daemon: {} is set here but not used: account 1 has the CLI's default folder \
-             unless `account.update` gives it another",
-            drivers::claude::CONFIG_DIR_ENV
-        );
+    for login in [
+        drivers::claude::CONFIG_DIR_ENV,
+        drivers::codex::command::HOME_ENV,
+    ] {
+        if std::env::var_os(login).is_some_and(|v| !v.is_empty()) {
+            eprintln!(
+                "clerse-daemon: {login} is set here but not used: an account has its CLI's \
+                 default folder unless `account.update` gives it another"
+            );
+        }
     }
     let data_dir = (config.db_path.parent()).map_or_else(PathBuf::new, PathBuf::from);
     create_private_dir(&data_dir, 0o700)?;
