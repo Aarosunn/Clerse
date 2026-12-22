@@ -453,6 +453,31 @@ impl Client {
     }
 }
 
+/// From now on every CLI that the script `cli` starts has a command running as `claude` runs its own: in
+/// a session of its own, so not in the CLI's process group.
+pub fn give_command(cli: &Path) {
+    let script = std::fs::read_to_string(cli).unwrap();
+    let run =
+        "#!/bin/sh\nsetsid sleep 600 >/dev/null 2>&1 </dev/null &\necho $! >> \"$0.commands\"\n";
+    std::fs::write(cli, script.replacen("#!/bin/sh\n", run, 1)).unwrap();
+}
+
+/// Waits until the one command of [`give_command`] has ended.
+pub async fn command_gone(cli: &Path, when: &str) {
+    let pids = std::fs::read_to_string(format!("{}.commands", cli.display())).unwrap();
+    let [pid] = pids.lines().collect::<Vec<_>>()[..] else {
+        panic!("{when}: not one: {pids}")
+    };
+    for _ in 0..500 {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        if stat.is_empty() || stat.contains(") Z ") {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("{when}: the command {pid} lives on");
+}
+
 pub async fn setting(c: &mut Client, key: &str, value: Value) {
     c.call(
         "settings.set",
