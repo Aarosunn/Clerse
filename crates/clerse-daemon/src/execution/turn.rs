@@ -110,7 +110,7 @@ pub(super) struct Turn {
     /// give up on it (`context::ANSWER_WAIT_SECS`).
     pub(super) ctx_deadline: Option<Instant>,
     /// Set when the turn goes on from a session: its message with the history as text, sent once to
-    /// a new session if the CLI says that one is gone.
+    /// a new session if that one is gone.
     pub(super) retry: Option<String>,
     pub(super) resume_miss: bool,
     /// Requests whose `tool_use` has not arrived yet, by `tool_use_id`: (requested_at, answer).
@@ -206,19 +206,30 @@ impl Turn {
 
     async fn run_once(&mut self, idle: Option<Live>, origin: &Origin, prompt: &Prompt) {
         let cancel = self.cancel.clone();
-        // An idle one may have ended a moment ago: then all that went on in it is over too.
-        let idle = idle.and_then(|mut live| {
-            if live.session.send(prompt, &self.setup).is_err() {
-                drop(live.session);
-                live.agents.settle(&self.app, AgentStatus::Stopped);
-                return None;
-            }
-            live.agents.go_on(self.node.id);
+        let mut goes_on = None;
+        if let Some(live) = idle {
+            let mut session = live.session;
+            let sent = session.send(prompt, &self.setup).is_ok();
             (self.agents, self.running, self.asks) = (live.agents, live.running, live.asks);
-            Some(live.session)
-        });
-        let reused = idle.is_some();
-        let opened = match idle {
+            if sent {
+                self.agents.go_on(self.node.id);
+                goes_on = Some(session);
+            } else {
+                // It ended a moment ago, and with it all that went on in it.
+                session.kill();
+                self.ended(&mut session).await;
+                let mut over = self.live(session);
+                drop(over.session);
+                over.agents.settle(&self.app, AgentStatus::Stopped);
+                if *origin == Origin::New && self.retry.is_some() {
+                    // Only that session knew the chat (`Reuse::stopped`): a new one needs the history.
+                    self.resume_miss = true;
+                    return;
+                }
+            }
+        }
+        let reused = goes_on.is_some();
+        let opened = match goes_on {
             Some(s) => Ok(s),
             None => tokio::select! {
                 biased;
@@ -1349,6 +1360,48 @@ mod tests {
         assert_eq!(node.content.end, Some(EndReason::Crashed));
         assert_eq!(node.content.error.as_deref(), Some("the script is over"));
         assert_eq!(node.content.text, "half", "what it said is kept");
+    }
+
+    /// A stopped reply has no resume point: only its process knows the chat, and here that ends just
+    /// before the next message.
+    #[tokio::test]
+    async fn a_new_session_hears_the_history_when_the_one_of_a_stopped_reply_is_gone() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, app, mut turn) = new_turn();
+        let (bin, heard) = (dir.path().join("claude.sh"), dir.path().join("heard"));
+        let result = r#"{"type":"result","subtype":"success","is_error":false,"result":"x","session_id":"s"}"#;
+        let cli = format!(
+            "#!/bin/sh\nread -r line\nprintf '%s' \"$line\" > '{}'\necho '{result}'\n",
+            heard.display()
+        );
+        std::fs::write(&bin, cli).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (turn.setup.cli.bin, turn.setup.cwd) = (bin, dir.path().into());
+
+        let (session, script) = script::session(1);
+        drop(script.stdin); // it takes no message any more
+        let whose = Parked {
+            tip: 7,
+            project_id: turn.project_id,
+            chat_root: turn.chat_root,
+            setup: turn.setup.clone(),
+        };
+        pool::park(&app, whose, parked(&turn, session));
+        turn.reuse = Some(Reuse {
+            tip: 7,
+            stopped: Some(("go on".into(), Some(0.5))),
+        });
+        let id = turn.node.id;
+        let prompt = Prompt {
+            text: "all that was said, and: go on".into(),
+            attachments: vec![],
+        };
+        turn.run(Origin::New, prompt).await;
+        let heard = std::fs::read_to_string(heard).unwrap();
+        assert!(heard.contains("all that was said, and: go on"), "{heard}");
+        let node = app.store.get_node(id).unwrap().unwrap();
+        assert_eq!(node.status, NodeStatus::Done, "{:?}", node.content.error);
+        assert!(node.content.resume_fallback, "and the reply says so");
     }
 
     /// The disk is full: the reply ends with the reason, in the middle or with its last word, and
