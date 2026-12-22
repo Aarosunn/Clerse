@@ -649,7 +649,7 @@ fn the_splashs_first_frame_is_it_alone(cx: &mut TestAppContext) {
     assert!(!built(cx), "the splash alone");
     // `.wsplash { background: #141313 }`, not the canvas' ground.
     let ground = clerse_theme::tokens::color(clerse_theme::tokens::SPLASH_BG);
-    let ground = format!("{:?}", gpui::Hsla::from(ground));
+    let ground = format!("{ground:?}");
     let ground = ground.split(" a:").next().unwrap();
     assert!(cx.scene().iter().any(|l| l.contains(ground)));
     cx.next_frame();

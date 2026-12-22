@@ -742,7 +742,7 @@ fn a_flying_window_keeps_its_colour(cx: &mut TestAppContext) {
         let (_, cx) = cx.add_window_view(|_, _| Flying(win));
         draw(cx);
         let brick = clerse_theme::tokens::color(clerse_theme::tokens::BRICK);
-        let brick = format!("{:?}", gpui::Hsla::from(brick));
+        let brick = format!("{brick:?}");
         (cx.scene().iter()).filter(|l| l.contains(&brick)).count()
     };
     assert!(drawn(true) > drawn(false));

@@ -510,13 +510,15 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         ctx,
         id,
         on_line,
-        chat_root,
-        &visible_nodes,
+        BoxOf {
+            chat_root,
+            nodes: &visible_nodes,
+            forked_from: is_branch
+                .then(|| own.first().and_then(|n| n.parent_id))
+                .flatten(),
+        },
         &branch,
         items.is_empty() && kind.look().asks_first,
-        is_branch
-            .then(|| own.first().and_then(|n| n.parent_id))
-            .flatten(),
     );
     Win {
         section: Some(layout::MAIN),
@@ -627,18 +629,29 @@ fn ended_row(n: &Node) -> Option<Item> {
     })
 }
 
+/// The messages a text box stands under.
+struct BoxOf<'a> {
+    chat_root: Option<&'a Node>,
+    nodes: &'a [&'a Node],
+    /// A branch: the message it goes on from.
+    forked_from: Option<NodeId>,
+}
+
 /// The text box under a thread: what its session runs on and how full it is.
 fn composer(
     ctx: &Ctx,
     id: WinId,
     line: WinId,
-    chat_root: Option<&Node>,
-    nodes: &[&Node],
+    of: BoxOf,
     branch: &str,
     asks_first: bool,
-    forked_from: Option<NodeId>,
 ) -> Composer {
     let model = ctx.model;
+    let BoxOf {
+        chat_root,
+        nodes,
+        forked_from,
+    } = of;
     // What a branch began with: it goes on from the session as it was there.
     let base = std::iter::successors(forked_from, |&id| {
         model.nodes[*ctx.index.get(&id)?].parent_id

@@ -181,7 +181,7 @@ fn the_hub_and_the_canvas_cross_fade(cx: &mut TestAppContext) {
         });
         let all = format!("0 0 {w}x{h} seen");
         let ground = clerse_theme::tokens::color(clerse_theme::tokens::MENU_APP);
-        let ground = format!("{:?}", gpui::Hsla::from(ground));
+        let ground = format!("{ground:?}");
         let but_alpha = ground.split("a: ").next().unwrap();
         let ground = format!("{but_alpha}a: ");
         (cx.scene().iter())

@@ -1763,7 +1763,7 @@ fn the_context_meter_shows_the_share_and_what_a_branch_began_with(cx: &mut TestA
     // The lit part, in device pixels.
     let lit = |cx: &mut VisualTestContext| {
         let at = cx.debug_bounds("composer-context").unwrap();
-        let ink = gpui::Hsla::from(clerse_theme::tokens::color(clerse_theme::tokens::TEXT));
+        let ink = clerse_theme::tokens::color(clerse_theme::tokens::TEXT);
         let of_meter = |l: &&String| l.contains(&format!("{ink:?}")) && l.contains("quad");
         let scale = cx.update(|w, _| w.scale_factor());
         (cx.scene().iter().filter(of_meter))
@@ -1821,7 +1821,7 @@ fn the_context_meter_shows_the_share_and_what_a_branch_began_with(cx: &mut TestA
 fn the_context_meters_bars_are_even(cx: &mut TestAppContext) {
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
     let track = clerse_theme::tokens::color(clerse_theme::tokens::METER_TRACK);
-    let track = format!("{:?}", gpui::Hsla::from(track));
+    let track = format!("{track:?}");
     let track = track.split(" a:").next().unwrap();
     for zoom in [1., 0.9, 0.7565, 0.556, 0.4] {
         wb.update(cx, |t, cx| {
@@ -1866,7 +1866,7 @@ fn the_message_boxs_caret_has_the_accent(cx: &mut TestAppContext) {
     let carets = |cx: &mut VisualTestContext| {
         draw(cx);
         let ink = clerse_theme::tokens::color(clerse_theme::tokens::ACCENT_TEXT);
-        let ink = format!("{:?}", gpui::Hsla::from(ink));
+        let ink = format!("{ink:?}");
         // But for the alpha: the window still fades in.
         let ink = ink.split(" a:").next().unwrap();
         (cx.scene().iter()).filter(|l| l.contains(ink)).count()
