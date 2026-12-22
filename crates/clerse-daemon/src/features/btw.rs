@@ -228,7 +228,7 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
         .map_err(internal)?
         .flatten();
     let kept = match asked_in {
-        Some(n) => mode::of_window(&app.store, n.id)?,
+        Some(n) => mode::for_account(&app.store, n.id, chain[fork].account_id)?,
         None => Default::default(),
     };
     let session = match a.status {

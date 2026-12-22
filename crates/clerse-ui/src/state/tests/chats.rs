@@ -1035,6 +1035,7 @@ fn a_windows_mode_is_what_the_daemon_stored_not_what_was_asked() {
     let set = Call::ChatSetMode {
         node_id: 2,
         mode: P::Auto,
+        account_id: None,
     };
     assert_eq!(m.permission_mode(2), P::Bypass, "no optimistic state");
     m.apply(Event::ChatModeUpdated {
