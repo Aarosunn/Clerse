@@ -1,9 +1,10 @@
 //! The Plan card's data (ADR 0010): built from Claude's `TaskCreate` /
 //! `TaskUpdate` calls in the stream, applied once the tool's result says it worked. The daemon
 //! never reads the CLI's own task files. Subagent calls never get here (`parse_line` drops lines
-//! with a `parent_tool_use_id`).
+//! with a `parent_tool_use_id`). A CLI that tells its whole list each time: [`replace`].
 
 use crate::App;
+use crate::drivers::event::PlanStep;
 use clerse_protocol::{Event, NodeId, PlanTask, ProjectId, TaskStatus, ToolCall};
 use serde_json::{Value, json};
 
@@ -87,6 +88,24 @@ pub(crate) fn on_result(app: &App, project_id: ProjectId, node: NodeId, tool: &T
         return;
     }
     save(app, project_id, node, |tasks, _| apply(tasks, tool));
+}
+
+/// A CLI told its list of steps in `node`'s turn: that is the plan now. A step has no id of the
+/// CLI's own, so it is known by its place.
+pub(crate) fn replace(app: &App, project_id: ProjectId, node: NodeId, steps: Vec<PlanStep>) {
+    let steps = (1..).zip(steps).map(|(n, step)| PlanTask {
+        id: n.to_string(),
+        subject: step.text,
+        description: String::new(),
+        active_form: None,
+        status: step.status,
+    });
+    let steps: Vec<_> = steps.collect();
+    save(app, project_id, node, |tasks, _| {
+        let changed = *tasks != steps;
+        *tasks = steps;
+        changed
+    });
 }
 
 /// The part of a btw's finished tool call the daemon applies to the plan: a `TaskUpdate`'s
@@ -221,6 +240,57 @@ mod tests {
             result: Some(result.into()),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_plan_replaces_the_last_one() {
+        use clerse_protocol::{NodeContent, NodeStatus, Role};
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("p.db")).unwrap();
+        let project = store.add_project("/p/demo", "demo").unwrap().id;
+        let node = |parent, role| {
+            let (status, content) = (NodeStatus::Done, NodeContent::default());
+            let node = store.insert_node(project, parent, role, status, content);
+            node.unwrap().id
+        };
+        let first = node(Some(node(None, Role::User)), Role::Assistant);
+        let second = node(Some(node(Some(first), Role::User)), Role::Assistant);
+        let app = App::for_test(store);
+        let mut events = app.events.subscribe();
+        let mut told = || {
+            let events = std::iter::from_fn(|| events.try_recv().ok());
+            events.count()
+        };
+        let steps = |steps: &[(&str, TaskStatus)]| {
+            let steps = steps.iter().map(|(text, status)| PlanStep {
+                text: (*text).into(),
+                status: *status,
+            });
+            steps.collect::<Vec<_>>()
+        };
+        let plan = |node| {
+            let (tasks, _) = app.store.plan_at(node).unwrap().unwrap_or_default();
+            let tasks = tasks.into_iter().map(|t| (t.id, t.subject, t.status));
+            tasks.collect::<Vec<_>>()
+        };
+        use TaskStatus::{Completed, InProgress, Pending};
+        let old = [("look", InProgress), ("write", Pending), ("test", Pending)];
+        replace(&app, project, first, steps(&old));
+        assert_eq!(told(), 1);
+        let new = [("look", Completed), ("ship", InProgress)];
+        replace(&app, project, second, steps(&new));
+        assert_eq!(told(), 1);
+        let want = [
+            ("1".into(), "look".into(), Completed),
+            ("2".into(), "ship".into(), InProgress),
+        ];
+        assert_eq!(plan(second), want);
+        assert_eq!(plan(first).len(), 3, "an older reply keeps its own");
+        replace(&app, project, second, steps(&new));
+        assert_eq!(told(), 0, "nothing new");
+        replace(&app, project, second, vec![]);
+        assert_eq!((told(), plan(second).len()), (1, 0));
+        assert!(!has_plan(&app, second) && has_plan(&app, first));
     }
 
     #[test]

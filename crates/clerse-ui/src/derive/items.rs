@@ -140,10 +140,31 @@ pub(super) fn card(
         primary,
     };
     let seconds_left = ((req.deadline_ms - now_ms).max(0) as u64).div_ceil(1000) as u32;
+    let who = match req.driver {
+        Driver::Unknown => model.agent_of(req.node_id),
+        known => agent_name(known),
+    };
+    let details: Vec<_> = req.details.iter().map(|d| plain_line(d)).collect();
     if is_question(req) {
         // The model answers one question at a time; only the front request has a cursor.
         let qs = questions(req);
         let q = &qs[if front { model.question_index() } else { 0 }.min(qs.len() - 1)];
+        let decline = opt("n", "decline", false);
+        if q.options.is_empty() || !req.allow.takes(clerse_protocol::Decision::Allow) {
+            // Nothing to pick: the whole of it, with the reason, only to be declined.
+            let texts: Vec<_> = qs.iter().map(|q| plain_text(&q.question)).collect();
+            return PermissionCard {
+                title: format!("{who} asks"),
+                command: texts.join("\n"),
+                whole: true,
+                seconds_left,
+                options: vec![decline],
+                preview: vec![],
+                preview_more: 0,
+                files: vec![],
+                details,
+            };
+        }
         let mut options: Vec<PermOption> = q
             .options
             .iter()
@@ -151,28 +172,24 @@ pub(super) fn card(
             .map(|(i, (label, _))| {
                 opt(
                     &(i + 1).to_string(),
-                    label,
+                    &plain_line(label),
                     front && i == model.option_cursor,
                 )
             })
             .collect();
-        options.push(opt("n", "decline", false));
+        options.push(decline);
         return PermissionCard {
-            title: q.question.clone(),
-            command: q.header.clone(),
+            title: plain_text(&q.question),
+            command: plain_line(&q.header),
             whole: false,
             seconds_left,
             options,
             preview: vec![],
             preview_more: 0,
             files: vec![],
-            details: req.details.iter().map(|d| plain_line(d)).collect(),
+            details,
         };
     }
-    let who = match req.driver {
-        Driver::Unknown => model.agent_of(req.node_id),
-        known => agent_name(known),
-    };
     let files = ask_files(&req.files);
     // What Claude asks is its input, one line beside the title. Another CLI's sandbox is what the
     // answer opens, so all of that request is shown, on rows of its own.
@@ -251,7 +268,7 @@ pub(super) fn card(
         preview,
         preview_more,
         files,
-        details: req.details.iter().map(|d| plain_line(d)).collect(),
+        details,
         options,
     }
 }

@@ -48,7 +48,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 48] = [
+pub const DEV: &[&str] = &[
     "canvas-md",
     // The look of a chat beside the UX page: your bubble, a reply, tool lines running / done /
     // failed, stopped and failed turns, a question card.
@@ -108,6 +108,8 @@ pub const DEV: [&str; 48] = [
     "canvas-codex-ask",
     // D2: it asks to run a command longer than the card is wide: all of it shows.
     "canvas-codex-run",
+    // D2: it asks for a secret: a question that can only be declined.
+    "canvas-codex-secret",
     // D2: a Codex chat: a command, an edit of two files, its plan, and the question it ends with.
     "canvas-codex",
     // F3: that section with a branch put under the chat, in the left column.
@@ -375,6 +377,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-tiles-waiting" => canvas_tiles(Tiles::Waiting).0,
         "canvas-codex-ask" => canvas_tiles(Tiles::Ask).0,
         "canvas-codex-run" => canvas_tiles(Tiles::Command).0,
+        "canvas-codex-secret" => canvas_tiles(Tiles::Secret).0,
         "canvas-codex" => canvas_codex(),
         "canvas-tiles-column" => canvas_tiles(Tiles::Column).0,
         "canvas-tiles-drag" => canvas_tiles(Tiles::Drag).0,

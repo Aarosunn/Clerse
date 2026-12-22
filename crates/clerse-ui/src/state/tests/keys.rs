@@ -355,6 +355,22 @@ fn modal_returns_to_insert_and_keeps_the_draft() {
 }
 
 #[test]
+fn a_question_that_takes_no_answer_gets_none() {
+    let input = json!({"questions": [{"question": "Password?", "options": [{"label": "A"}]}]});
+    let mut ask = permission("q1", "AskUserQuestion", input);
+    ask.allow = clerse_protocol::Allow::No;
+    let mut m = model();
+    m.apply(Event::ControlRequest(ask));
+    for key in ["1", "enter", "y", "a", "j", "enter"] {
+        assert!(m.key(key).is_empty(), "{key}");
+    }
+    let declined = m.key("n");
+    assert!(
+        matches!(&declined[..], [Call::PermissionRespond { decision, .. }] if *decision == Decision::Deny)
+    );
+}
+
+#[test]
 fn ask_user_question_answers_with_the_picked_label() {
     let input = json!({"questions": [{
         "question": "Do you prefer red or blue?", "header": "Color", "multiSelect": false,
