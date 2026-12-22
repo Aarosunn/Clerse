@@ -479,10 +479,13 @@ fn a_tile_dragged_onto_the_chat_lands_first_beside_it(cx: &mut TestAppContext) {
     });
 }
 
-/// What a window looks like, wherever it stands: every primitive within its bounds without its
-/// place in the scene, sorted.
+/// What a window looks like, wherever it stands: every box within its bounds without its place in
+/// the scene, sorted.
 fn look_of(cx: &mut VisualTestContext, window: &'static str) -> Vec<String> {
+    // The scene is in device px.
+    let scale = cx.update(|w, _| w.scale_factor());
     let at = cx.debug_bounds(window).expect("drawn").dilate(px(1.));
+    let at = at.map(|v| v * scale);
     let within = |line: &str| {
         let (corner, size) = line.split_once(" seen ")?.0.rsplit_once(' ')?;
         let (x, y) = corner.split_once(' ')?;
@@ -492,7 +495,7 @@ fn look_of(cx: &mut VisualTestContext, window: &'static str) -> Vec<String> {
         (at.contains(&r.origin) && at.contains(&r.bottom_right())).then_some(())
     };
     let mut looks: Vec<_> = (cx.scene().iter())
-        .filter(|line| within(line).is_some())
+        .filter(|line| line.contains(" quad ") && within(line).is_some())
         .map(|line| {
             // `<place> seen <x> <y> <size> <kind> <order> <look>`
             let part = line.split_once(" seen ").unwrap().1;

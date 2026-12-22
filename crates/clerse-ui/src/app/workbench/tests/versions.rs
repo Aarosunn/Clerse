@@ -266,9 +266,10 @@ fn ctrl_dragging_your_message_opens_the_docked_branch_it_shows(cx: &mut TestAppC
 #[gpui::test]
 fn a_press_knows_where_a_pan_left_the_message(cx: &mut TestAppContext) {
     let (wb, cx) = open_versions(cx);
+    land_rows(&wb, cx);
     let ask = item_of(&wb, cx, 3);
     let rect = |cx: &mut VisualTestContext| {
-        wb.read_with(cx, |t, cx| t.message_rect(1, ask, cx))
+        wb.update(cx, |t, cx| t.message_rect(1, ask, cx))
             .expect("the message is drawn")
     };
     let before = rect(cx);
