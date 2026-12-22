@@ -712,3 +712,38 @@ fn the_wheel_while_a_tab_is_held_scrolls_the_chat_under_it(cx: &mut TestAppConte
         }
     }
 }
+
+struct Flying(crate::canvas::views_window::ViewsWin);
+impl Render for Flying {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        crate::views::window::ghost(&self.0, (400., 320.))
+    }
+}
+
+/// On its way into or out of its symbol a Views window looks as it does at rest: the selected one
+/// has the colour (page: the window itself flies).
+#[gpui::test]
+fn a_flying_window_keeps_its_colour(cx: &mut TestAppContext) {
+    let mut drawn = |sel| {
+        let win = crate::canvas::views_window::ViewsWin {
+            chat: 1,
+            id: 1,
+            frame: crate::canvas::scene::Rect {
+                x: 0.,
+                y: 0.,
+                w: 400.,
+                h: 300.,
+            },
+            name: "Views".into(),
+            cards: vec![],
+            tabs: vec![],
+            sel,
+        };
+        let (_, cx) = cx.add_window_view(|_, _| Flying(win));
+        draw(cx);
+        let brick = clerse_theme::tokens::color(clerse_theme::tokens::BRICK);
+        let brick = format!("{:?}", gpui::Hsla::from(brick));
+        (cx.scene().iter()).filter(|l| l.contains(&brick)).count()
+    };
+    assert!(drawn(true) > drawn(false));
+}
