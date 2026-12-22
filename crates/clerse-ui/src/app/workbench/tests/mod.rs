@@ -29,6 +29,7 @@ mod rail;
 mod rename;
 mod requests;
 mod sections;
+mod side;
 mod stream;
 mod tab_row;
 mod tips;

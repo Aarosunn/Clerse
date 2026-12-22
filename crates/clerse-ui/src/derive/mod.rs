@@ -25,6 +25,7 @@ use crate::canvas::scene::*;
 use crate::canvas::section::{self, Drawn, Home, Open};
 use crate::canvas::{layout, placement, views_window};
 use crate::chat::pane;
+use crate::chat::side::side_win;
 use crate::markdown;
 use crate::state::{Left, Mode, Model, is_question, is_task_tool, leaves_question, questions};
 use crate::viewer;
@@ -94,6 +95,11 @@ pub struct UiState {
     pub dock_pick: HashMap<NodeId, NodeId>,
     /// What stood in the box of a branch not sent yet when it was put in place, by its head.
     pub unsent: HashMap<NodeId, String>,
+    /// The open agents and shells windows and their tabs. In memory only: after a restart all are
+    /// closed.
+    pub sides: crate::state::side_windows::SideWindows,
+    /// The one of them with the colour.
+    pub side_sel: Option<SideSel>,
 }
 
 /// Whose a View is: the chat (root node) and, when it was made in a branch of it, that
@@ -121,7 +127,7 @@ impl UiState {
         }
         match l {
             crate::undo::Local::Title { key, to, .. } => set(&mut self.titles, key, to),
-            crate::undo::Local::Kids { .. } => {}
+            crate::undo::Local::Kids { .. } | crate::undo::Local::Side { .. } => {}
         }
     }
 
@@ -158,6 +164,7 @@ impl UiState {
         self.dock_pick.retain(|id, _| live.contains(id));
         self.unsent.retain(|id, _| live.contains(id));
         self.reply_show_orig.retain(|id| live.contains(id));
+        self.sides.retain_owners(|id| live.contains(&id));
     }
 }
 
@@ -267,6 +274,8 @@ pub struct Derived {
     pub in_place: HashMap<NodeId, NodeId>,
     /// The docked branch each of its nodes is in.
     pub folded: HashMap<NodeId, WinId>,
+    /// The agents (and shells) of each chat and branch, as their lists show them.
+    pub sides: Sides,
 }
 
 /// Window of an empty project: a "New chat" whose composer sends the first prompt (the model
@@ -318,6 +327,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         counters_of: HashMap::new(),
         in_place: HashMap::new(),
         folded: HashMap::new(),
+        sides: Sides::new(),
     };
     let Some(project) = model.current_project() else {
         return d;
@@ -515,7 +525,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     d.request_of_item
         .retain(|(w, _), _| !ui.parked.contains(&(*w as NodeId)));
     // Per chat: its window (none while parked) and its branch windows.
-    let chat_w: Vec<(Option<Win>, Vec<Win>)> = chats
+    let mut chat_w: Vec<(Option<Win>, Vec<Win>)> = chats
         .iter()
         .enumerate()
         .map(|(ci, (_, main, branches))| {
@@ -532,6 +542,15 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             }
             (m, b)
         })
+        .collect();
+
+    d.sides = sides::lists(&ctx, &d, chats.iter().map(|c| c.0));
+    for w in (chat_w.iter_mut()).flat_map(|(m, b)| m.iter_mut().chain(b)) {
+        w.side.chips = sides::chips(&ctx, &d.sides, w.id);
+    }
+    // The open agents and shells windows, each with the chat it is in.
+    let open_sides: Vec<_> = (sides::open(ui, &d.sides).into_iter())
+        .filter_map(|s| Some((*chat_of.get(&s.0.owner)?, s)))
         .collect();
 
     // The branches' names, for the cards opened from them: a folded one has no window.
@@ -586,6 +605,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             (main.iter().chain(branches)).map(|w| (w.id, *root))
         })
         .chain((views.iter()).map(|(v, ci)| (viewer::view_win(v.id), chats[*ci].0)))
+        .chain((open_sides.iter()).map(|(chat, (k, w))| (side_win(k.kind, w.shown), *chat)))
         .collect();
     for (ci, ((root, _, branches), (main, bw))) in chats.iter().zip(chat_w).enumerate() {
         let own: Vec<usize> = (0..views.len()).filter(|&i| views[i].1 == ci).collect();
@@ -630,7 +650,10 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         let ids: Vec<clerse_protocol::ViewId> = tiled.iter().map(|&i| views[i].0.id).collect();
         let open = Open {
             branches: open_branches,
-            agents: vec![],
+            agents: (open_sides.iter())
+                .filter(|(chat, _)| chat == root)
+                .map(|(_, (k, _))| k.tile())
+                .collect(),
             views: ids,
             resting: resting.remove(root).unwrap_or_default(),
             strip_h: f64::from(main.strip_h()),
@@ -717,7 +740,22 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             };
             view_rect[i] = Some((r, None));
         }
+        // An agents window whose branch is not open has no tile (`Open::tiles`).
+        let mut side_wins = vec![];
+        for (_, (key, tabs)) in open_sides.iter().filter(|(chat, _)| chat == root) {
+            let owner = (std::iter::once(&main).chain(&bw)).find(|w| w.id == key.owner as WinId);
+            let at = solved.tile(key.tile()).zip(owner).zip(d.sides.remove(key));
+            let Some(((r, owner), list)) = at else {
+                continue;
+            };
+            let w = sides::window(&ctx, &mut d, &list, (*key, tabs.clone()), owner, r);
+            d.sides.insert(*key, list);
+            side_wins.extend(w);
+        }
+        d.scene.views_lit |=
+            (side_wins.iter()).any(|w| w.side.head.as_ref().is_some_and(|h| h.lit));
         d.scene.windows.push(placed(main, solved.chat));
+        d.scene.windows.extend(side_wins);
         for w in bw {
             let r = solved.tile(SectionTile::Branch(w.id as NodeId));
             let r = r.expect("every open branch is a tile");
@@ -855,6 +893,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             linked: false,
             about: None,
             agents: None,
+            side: Default::default(),
             scale: 1.0,
             branch: None,
             pane: None,
@@ -1078,6 +1117,7 @@ mod docked;
 mod format;
 mod items;
 mod parse_cache;
+mod sides;
 mod tool_rows;
 mod windows;
 pub(crate) use attachment::*;
@@ -1091,5 +1131,7 @@ pub use format::*;
 pub use items::branch_point;
 pub(crate) use items::*;
 use parse_cache::{parsed, sweep_parsed};
+pub(crate) use sides::agent_text;
+pub use sides::{SideSel, Sides};
 pub(crate) use tool_rows::*;
 pub(crate) use windows::*;

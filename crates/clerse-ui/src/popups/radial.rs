@@ -15,10 +15,12 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
+use crate::chat::side::words;
+use crate::state::side_windows::{SideKey, SideKind};
 use crate::undo::Local;
 use clerse_protocol::NodeId;
 use clerse_theme::Icon;
-use clerse_theme::components::{self as ui, RoundButton};
+use clerse_theme::components::{self as ui, Badge, RoundButton};
 use clerse_theme::tokens::*;
 use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
@@ -165,7 +167,7 @@ impl Workbench {
         if let Some(p) = &self.tools.panel {
             return Some(p.win);
         }
-        self.views_owner()
+        (self.side_list_owner().map(|k| k.owner as WinId)).or_else(|| self.views_owner())
     }
 
     /// Every window whose fan may show now, with its rect.
@@ -312,6 +314,7 @@ impl Workbench {
                     l.dirty = true;
                 }
             }
+            Local::Side { step, back } => self.apply_side(&step, back),
         }
         self.sync(cx);
         cx.notify();
@@ -410,7 +413,7 @@ impl Workbench {
         .into_any_element()
     }
 
-    /// The two round buttons of window `id`'s fan.
+    /// The round buttons of window `id`'s fan.
     fn fan_buttons(
         &self,
         l: &crate::chat::live::Live,
@@ -430,28 +433,51 @@ impl Workbench {
             h
         };
         let badges = fan_badges(&l.model, &l.win_of_node, &l.sections, id);
-        vec![
+        let mut out = vec![RoundButton {
+            id: "radial-views".into(),
+            tip: "Views".into(),
+            icon: Icon::ViewsPanel,
+            lit: self.views_owner() == Some(id),
+            badge: badges[0].and_then(Badge::count),
+            on_click: act(|t, w, win, cx| t.ring_collection(w, win, cx)),
+        }];
+        out.extend(crate::chat::side::LISTED.map(|kind| {
+            let this = this.clone();
+            let key = SideKey {
+                kind,
+                owner: id as NodeId,
+            };
+            let of = l.sides.get(&key).map_or(&[][..], Vec::as_slice);
             RoundButton {
-                id: "radial-views".into(),
-                tip: "Views".into(),
-                icon: Icon::ViewsPanel,
-                lit: self.views_owner() == Some(id),
-                badge: badges[0],
-                on_click: act(|t, w, win, cx| t.ring_collection(w, win, cx)),
-            },
-            RoundButton {
-                id: "radial-history".into(),
-                tip: "btw history".into(),
-                icon: Icon::History,
-                lit: self.btw.panel.as_ref().is_some_and(|p| p.win == id)
-                    && matches!(
-                        l.model.btw_mode(),
-                        Some(crate::state::BtwMode::History { .. })
-                    ),
-                badge: badges[1],
-                on_click: act(|t, w, win, cx| t.toggle_btw_history(w, win, cx)),
-            },
-        ]
+                id: words(kind).fan.into(),
+                tip: words(kind).title.into(),
+                icon: match kind {
+                    SideKind::Agents => Icon::Bot,
+                    SideKind::Shells => Icon::SquareTerminal,
+                },
+                lit: self.side_list_owner() == Some(key),
+                badge: Badge::count(of.len()).map(|b| Badge {
+                    hot: of.iter().any(|e| e.mark.hot()),
+                    ..b
+                }),
+                on_click: Rc::new(move |_, cx| {
+                    this.update(cx, |t, cx| t.toggle_side_list(key, cx)).ok();
+                }),
+            }
+        }));
+        out.push(RoundButton {
+            id: "radial-history".into(),
+            tip: "btw history".into(),
+            icon: Icon::History,
+            lit: self.btw.panel.as_ref().is_some_and(|p| p.win == id)
+                && matches!(
+                    l.model.btw_mode(),
+                    Some(crate::state::BtwMode::History { .. })
+                ),
+            badge: badges[1].and_then(Badge::count),
+            on_click: act(|t, w, win, cx| t.toggle_btw_history(w, win, cx)),
+        });
+        out
     }
 }
 
@@ -471,6 +497,7 @@ impl Workbench {
     ) -> AnyElement {
         let mut items = self.radial_items(cx);
         items.extend(self.collection_items(rects, cx));
+        items.extend(self.side_list_items(rects, cx));
         items.extend(self.btw_items(rects, window, cx));
         items.extend(self.tools_items(rects, cx));
         if items.is_empty() {
@@ -615,7 +642,7 @@ mod tests {
     /// animations read the wall clock), and one still at zero is not drawn.
     fn settle(cx: &mut VisualTestContext) {
         std::thread::sleep(std::time::Duration::from_millis(
-            clerse_theme::components::fan_duration_ms(2, false) + 30,
+            clerse_theme::components::fan_duration_ms(3, false) + 30,
         ));
         redraw(cx);
     }

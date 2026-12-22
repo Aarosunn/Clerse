@@ -376,6 +376,7 @@ impl Workbench {
         }
         let over = (l.model.selected).and_then(|n| l.win_of_node.get(&n).copied());
         l.ui.views_sel = Some(Selected { chat, id, over });
+        l.ui.side_sel = None;
         let used = |s: &mut SectionLayout| {
             change(s);
             views_window::touch(s, id);
@@ -392,7 +393,7 @@ impl Workbench {
     /// The selected chat's or branch's window has the colour again.
     pub(crate) fn unselect_views(&mut self, cx: &mut Context<Self>) {
         if let Some(l) = self.live_mut()
-            && l.ui.views_sel.take().is_some()
+            && (l.ui.views_sel.take().is_some() | l.ui.side_sel.take().is_some())
         {
             l.dirty = true;
             cx.notify();
@@ -569,6 +570,7 @@ impl Workbench {
         if let Some(l) = self.live_mut() {
             let over = (l.model.selected).and_then(|n| l.win_of_node.get(&n).copied());
             l.ui.views_sel = Some(Selected { chat, id, over });
+            l.ui.side_sel = None;
             l.dirty = true;
         }
     }

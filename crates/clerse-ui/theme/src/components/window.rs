@@ -271,6 +271,12 @@ pub struct WindowFrame {
     on_max: Option<ClickHandler>,
     /// A third control after maximise: close a chat (x) or delete a branch (bin).
     on_close: Option<(Icon, ClickHandler)>,
+    /// The chips before the mode pill, for the window's agents and shells.
+    side_chips: Vec<(SideChip, RingHandler)>,
+    /// An arrow before the other controls, to the window this one belongs to (tooltip, click).
+    on_owner: Option<(SharedString, ClickHandler)>,
+    /// What the dash and the x say, when it is not what a chat's or a card's say.
+    head_tips: Option<(&'static str, &'static str)>,
     /// A chat's permission-mode pill before the glyphs, and what its click does.
     mode_pill: Option<(ModePill, RingHandler)>,
     /// A View's chain: lit when linked; click toggles, hover previews.
@@ -324,6 +330,9 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         on_min: None,
         on_max: None,
         on_close: None,
+        side_chips: vec![],
+        on_owner: None,
+        head_tips: None,
         mode_pill: None,
         chain: None,
         on_tab: None,
@@ -462,6 +471,26 @@ impl WindowFrame {
         on_click: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         self.mode_pill = Some((pill, Rc::new(on_click)));
+        self
+    }
+    /// Chips before the mode pill (as wide as their words: they are never cut). Needs `id`.
+    pub fn side_chips(mut self, chips: Vec<(SideChip, RingHandler)>) -> Self {
+        self.side_chips = chips;
+        self
+    }
+    /// An arrow before the other controls: a click shows the window this one belongs to. Needs
+    /// `id`.
+    pub fn on_owner(
+        mut self,
+        tip: impl Into<SharedString>,
+        f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_owner = Some((tip.into(), Rc::new(f)));
+        self
+    }
+    /// The tooltips of the dash and of the close control.
+    pub fn head_tips(mut self, dash: &'static str, close: &'static str) -> Self {
+        self.head_tips = Some((dash, close));
         self
     }
     /// A third control, `i` (x = close a chat, bin = delete a branch). Needs `id`.
@@ -859,10 +888,17 @@ impl RenderOnce for WindowFrame {
             .mode_pill
             .clone()
             .filter(|_| self.show_controls && self.id.is_some());
+        let named = self.show_controls && self.id.is_some();
+        let chips: Vec<_> = (std::mem::take(&mut self.side_chips).into_iter())
+            .filter(|_| named)
+            .collect();
         let pill_w = pill
             .as_ref()
-            .map_or(0., |(p, _)| mode_pill_width(&p.label) + look.gap);
-        let lead = pill.map(|(p, on)| {
+            .map_or(0., |(p, _)| mode_pill_width(&p.label) + look.gap)
+            + (chips.iter())
+                .map(|(c, _)| side_chip_width(&c.text) + look.gap)
+                .sum::<f32>();
+        let pill = pill.map(|(p, on)| {
             mode_pill(
                 format!("win-mode-{}", self.id.clone().unwrap_or("frame".into())),
                 p.label,
@@ -871,6 +907,35 @@ impl RenderOnce for WindowFrame {
                 on,
             )
             .into_any_element()
+        });
+        let owner = self.on_owner.take().filter(|_| named).map(|(tip, h)| {
+            ctl_box(look)
+                .id("win-owner")
+                .debug_selector(|| "win-owner".to_string())
+                .group("win-owner")
+                .cursor_pointer()
+                .tooltip(text_tip(tip))
+                .on_mouse_down(gpui::MouseButton::Left, keep_press)
+                .on_click(move |e, w, cx| h(e, w, cx))
+                .child(
+                    icon(Icon::ArrowUpLeft, u(look.glyph), color(look.ink))
+                        .group_hover("win-owner", |s| s.text_color(color(TEXT))),
+                )
+                .into_any_element()
+        });
+        let has_owner = owner.is_some();
+        let lead: Vec<AnyElement> = (chips.into_iter())
+            .map(|(c, on)| side_chip(c, on))
+            .chain(pill)
+            .chain(owner)
+            .collect();
+        let lead = (!lead.is_empty()).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(u(look.gap))
+                .children(lead)
+                .into_any_element()
         });
         let ink = look.ink;
         let isz = look.glyph;
@@ -902,6 +967,7 @@ impl RenderOnce for WindowFrame {
         } else {
             lead
         };
+        let view = self.loose || self.tiled_view;
         let fold = !self.expanded && !self.fixed && !self.loose;
         let arrows = !self.loose && !self.tiled_view;
         let ctl = self.show_controls.then(|| {
@@ -915,7 +981,10 @@ impl RenderOnce for WindowFrame {
                 HeadButtons {
                     fold,
                     arrows,
-                    tips: fold_expand_tips(self.loose || self.tiled_view),
+                    tips: match (self.head_tips, fold_expand_tips(view)) {
+                        (Some((dash, _)), (_, max)) => (dash, max),
+                        (None, tips) => tips,
+                    },
                 },
             )
         });
@@ -931,6 +1000,7 @@ impl RenderOnce for WindowFrame {
         } else {
             ctl
         };
+        let close_says = (self.head_tips).map_or(close_tip(view), |t| t.1);
         let ctl = match (ctl, &close) {
             (Some(c), Some((i, h))) => {
                 let h = h.clone();
@@ -942,7 +1012,7 @@ impl RenderOnce for WindowFrame {
                             .debug_selector(move || sel.clone())
                             .group("win-close")
                             .cursor_pointer()
-                            .tooltip(text_tip(close_tip(self.loose || self.tiled_view)))
+                            .tooltip(text_tip(close_says))
                             .on_mouse_down(gpui::MouseButton::Left, keep_press)
                             .on_click(move |e, w, cx| h(e, w, cx))
                             .child(
@@ -967,7 +1037,7 @@ impl RenderOnce for WindowFrame {
         };
         let head = if let Some(row) = self.tab_row.take() {
             // A folder tab's slope may run under the buttons; a row stops where they start.
-            let shown = [fold, arrows, close.is_some(), has_link];
+            let shown = [fold, arrows, close.is_some(), has_link, has_owner];
             let n = shown.iter().filter(|&&b| b && self.show_controls).count() as f32;
             let keep = look.right + n * (look.glyph + 2. * look.btn_pad + look.gap) - look.gap;
             tab_slot(row.into_any_element(), keep.max(0.) + pill_w, true).into_any_element()

@@ -345,6 +345,55 @@ fn an_agents_window_stands_beside_what_started_it() {
     assert_eq!(order, [of_chat, B2, of_b2, B3]);
 }
 
+/// A branch that is minimised takes its agents window along, and brings it back where it stood.
+#[test]
+fn a_parked_branch_takes_its_agents_window() {
+    let agents = SectionTile::Agents(2);
+    let mut all = open(&[2, 3], &[]);
+    all.agents = vec![agents];
+    let s = settled(&all);
+    let was = rects(&s, &all);
+    let mut parked = open(&[3], &[]);
+    parked.agents = vec![agents];
+    let away = settle(&s, &home(), &parked);
+    let left: Vec<_> = solve(&away, &parked).tiles.iter().map(|t| t.0).collect();
+    assert_eq!(left, [B3]);
+    assert_eq!(rects(&settle(&away, &home(), &all), &all), was);
+}
+
+/// Closing an agents window gives every other tile the width it had.
+#[test]
+fn closing_gives_the_exact_widths_back() {
+    let two = open(&[2, 3], &[]);
+    let s = drag_gutter(&settled(&two), &two, GutterId::Tree(1), (120., 0.));
+    let s = settle(&s, &home(), &two);
+    let was = widths(&s, &two);
+    let mut o = two.clone();
+    o.agents = vec![SectionTile::Agents(2)];
+    let with = settle(&s, &home(), &o);
+    assert_eq!(widths(&with, &o).len(), 4);
+    assert_eq!(widths(&settle(&with, &home(), &two), &two), was);
+}
+
+/// A window that was closed comes back at its first place, a minimised one where it stood.
+#[test]
+fn x_forgets_the_place_a_fold_keeps_it() {
+    let (agents, two) = (SectionTile::Agents(2), open(&[2, 3], &[]));
+    let mut o = two.clone();
+    o.agents = vec![agents];
+    let mut moved = settled(&o);
+    let shape = row(row(leaf(agents), leaf(B2)), leaf(B3));
+    moved.tree = Some(shape);
+    let order = |s: &SectionLayout| -> Vec<_> {
+        let back = settle(s, &home(), &o);
+        solve(&back, &o).tiles.iter().map(|t| t.0).collect()
+    };
+    let mut gone = settle(&moved, &home(), &two);
+    assert_eq!(order(&gone), [agents, B2, B3]);
+    forget(&mut gone, agents);
+    assert_eq!(order(&gone), [B2, agents, B3]);
+}
+
 /// Ids nobody knows any more, a stack of unknown windows, a chat that is not on top: it loads, and
 /// what is open is drawn.
 #[test]

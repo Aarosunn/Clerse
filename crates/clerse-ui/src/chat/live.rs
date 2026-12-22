@@ -51,6 +51,8 @@ pub struct Live {
     pub docks: Vec<crate::derive::Dock>,
     pub counters_of: std::collections::HashMap<(crate::canvas::scene::WinId, usize), Vec<NodeId>>,
     pub folded: std::collections::HashMap<NodeId, crate::canvas::scene::WinId>,
+    /// Each chat's and branch's agents (and shells), as listed.
+    pub sides: crate::derive::Sides,
     pub hidden: std::collections::HashSet<NodeId>,
     /// `Model::selected` at the last derive.
     pub was_selected: Option<NodeId>,
@@ -114,6 +116,7 @@ impl Live {
             docks: vec![],
             counters_of: Default::default(),
             folded: Default::default(),
+            sides: Default::default(),
             hidden: Default::default(),
             was_selected: None,
             derives: 0,

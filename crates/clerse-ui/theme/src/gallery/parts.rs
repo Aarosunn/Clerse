@@ -290,7 +290,7 @@ fn fan_demo(chat: R) -> Div {
         tip: s(id),
         icon: i,
         lit,
-        badge,
+        badge: badge.and_then(Badge::count),
         on_click: std::rc::Rc::new(|_, _| {}),
     };
     let mid = chat.1 + chat.3 / 2.;
@@ -407,6 +407,7 @@ fn message_actions_demo() -> Div {
         .child(div().flex().justify_start().child(reply_actions(
             s("gallery"),
             false,
+            &ReplyAction::ALL,
             std::rc::Rc::new(|_, _, _| {}),
         )))
         .child(message_edit_form(

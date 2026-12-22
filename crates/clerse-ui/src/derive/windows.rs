@@ -19,6 +19,7 @@ pub(super) fn view_window(
     Win {
         about: None,
         agents: None,
+        side: Default::default(),
         id: viewer::view_win(v.id),
         section: None,
         kind,
@@ -484,6 +485,7 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         rect,
         about: about(model, kind, chat_root, &visible_nodes, items.is_empty()),
         agents: chat_root.and_then(|root| model.agents_strip(root.id, ctx.now_ms)),
+        side: Default::default(),
         body: Body::Thread { items, composer },
     }
 }

@@ -48,7 +48,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 45] = [
+pub const DEV: [&str; 47] = [
     "canvas-md",
     // The look of a chat beside the UX page: your bubble, a reply, tool lines running / done /
     // failed, stopped and failed turns, a question card.
@@ -114,6 +114,10 @@ pub const DEV: [&str; 45] = [
     "canvas-tiles-drag",
     // V12: its Views window held by the tab over the chat, the landing box first beside the chat.
     "canvas-tiles-views",
+    // P5: a chat with agents, their list and window open (main.rs opens them on a live model);
+    // the same in full screen, its list inside the chat.
+    "canvas-agent-tabs",
+    "canvas-agent-tabs-full",
     // C19u: canvas-1 whose chats show the description row: the main chat's empty and being
     // written (main.rs opens its field), one chat has the owner's text, one Claude's.
     "canvas-description",
@@ -364,6 +368,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-views-stack" => views::views_window(views::Look::Stack),
         "canvas-views-lit" => views::views_window(views::Look::Lit),
         "canvas-views-loose" => views::views_window(views::Look::Loose),
+        "canvas-agent-tabs" | "canvas-agent-tabs-full" => sides::scene(),
         "canvas-tiles" => canvas_tiles(Tiles::Plain).0,
         "canvas-tiles-waiting" => canvas_tiles(Tiles::Waiting).0,
         "canvas-codex-ask" => canvas_tiles(Tiles::Ask).0,
@@ -633,6 +638,7 @@ fn canvas_cleared() -> Scene {
         },
         about: None,
         agents: None,
+        side: Default::default(),
         body: Body::Thread {
             items: vec![],
             composer: Composer::Full {
@@ -1309,6 +1315,7 @@ pub(crate) use parts::*;
 mod perf;
 pub mod sections;
 use sections::*;
+pub mod sides;
 mod views;
 
 /// C13: a derived chat (the artifact's Prefilled "Permission timeouts") with two sibling

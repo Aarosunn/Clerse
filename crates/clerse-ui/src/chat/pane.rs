@@ -12,7 +12,7 @@
 //! exceptions. Pure: no gpui.
 
 use clerse_theme::Icon;
-use clerse_theme::components::{MessageMark, MsgAction};
+use clerse_theme::components::{MessageMark, MsgAction, ReplyAction};
 use clerse_theme::motion::Entry;
 use clerse_theme::tokens::{BRANCH_WINDOW, VIEWER_SURFACE, WINDOW};
 
@@ -81,6 +81,8 @@ pub struct Look {
     pub text_box: TextBox,
     /// The buttons under a message of yours.
     pub message_actions: &'static [MsgAction],
+    /// The buttons under a reply.
+    pub reply_actions: &'static [ReplyAction],
     /// The mark of a picked message of yours, and of a picked reply.
     pub message_mark: Option<MessageMark>,
     pub reply_mark: Option<MessageMark>,
@@ -101,6 +103,7 @@ static CHAT: Look = Look {
     rows: Rows::Messages,
     text_box: TextBox::On,
     message_actions: &MsgAction::ALL,
+    reply_actions: &ReplyAction::ALL,
     message_mark: Some(MessageMark::Bar),
     reply_mark: None,
     gives_messages: true,
@@ -119,6 +122,7 @@ static BRANCH: Look = Look {
     rows: Rows::Messages,
     text_box: TextBox::On,
     message_actions: &MsgAction::ALL,
+    reply_actions: &ReplyAction::ALL,
     message_mark: Some(MessageMark::Outline),
     reply_mark: Some(MessageMark::Outline),
     gives_messages: true,
@@ -139,6 +143,7 @@ static AGENT: Look = Look {
     rows: Rows::Messages,
     text_box: TextBox::Off,
     message_actions: &[MsgAction::Copy],
+    reply_actions: &[ReplyAction::Copy],
     message_mark: Some(MessageMark::Outline),
     reply_mark: Some(MessageMark::Outline),
     gives_messages: false,
@@ -151,6 +156,7 @@ static SHELL: Look = Look {
     rows: Rows::Output,
     text_box: TextBox::Absent,
     message_actions: &[],
+    reply_actions: &[],
     message_mark: None,
     reply_mark: None,
     entry: Entry::Fade,

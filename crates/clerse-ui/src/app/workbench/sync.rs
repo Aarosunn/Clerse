@@ -206,6 +206,7 @@ impl Workbench {
         l.docks = d.docks;
         l.counters_of = d.counters_of;
         l.folded = d.folded;
+        l.sides = d.sides;
         l.model.in_place = d.in_place;
         // A selection inside an attempt that is not shown (a retry made elsewhere, a reload), or in
         // what a flip put behind a counter, moves to the window's shown line (below, once the scene
@@ -338,6 +339,8 @@ impl Workbench {
         let ids: HashSet<WinId> = (self.windows.keys().copied())
             .filter(|id| self.motion.keeps(*id))
             .chain(self.scene.windows.iter().map(|w| w.id))
+            // The hidden tabs of an agents window: each keeps its scroll.
+            .chain(self.side_tabs())
             .collect();
         // A field whose chat went away (closed, another project) has nowhere to be drawn.
         if self
@@ -514,10 +517,23 @@ impl Workbench {
             let queue_slide = self.queue_slide.get(&line).copied().unwrap_or(0);
             let anchors = self.anchors.clone();
             let on = on_event.clone();
+            // Another tab of its agents window was there: this one does not come in.
+            let stood =
+                (v.win.side.key().filter(|_| !self.windows.contains_key(&id))).is_some_and(|k| {
+                    (self.windows.values()).any(|e| e.read(cx).win.side.key() == Some(k))
+                });
             let entity = self
                 .windows
                 .entry(id)
-                .or_insert_with(|| cx.new(|_| ThreadWindow::new(v.win.clone(), anchors, on)))
+                .or_insert_with(|| {
+                    cx.new(|_| {
+                        let mut t = ThreadWindow::new(v.win.clone(), anchors, on);
+                        if stood {
+                            t.stand();
+                        }
+                        t
+                    })
+                })
                 .clone();
             let nodes: Vec<_> = match (&self.source, &v.win.body) {
                 (Source::Live(l), Body::Thread { items, .. }) => (0..items.len())
