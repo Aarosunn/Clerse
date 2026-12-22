@@ -257,6 +257,7 @@ fn a_view(id: i64, item: clerse_protocol::ViewItem) -> clerse_protocol::View {
         state: clerse_protocol::ViewState::Open,
         item,
         place: None,
+        call: None,
         created_at: 0,
         updated_at: 0,
     }

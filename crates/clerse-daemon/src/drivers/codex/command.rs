@@ -1,5 +1,6 @@
 //! Building the `codex` process: its environment, and which versions we have tested.
 
+use crate::drivers::claude;
 use crate::drivers::rpc::command::{EnvRules, Numbers, agent, serve, version_in};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -17,6 +18,20 @@ const ENV: EnvRules = EnvRules {
     keep: &[HOME_ENV, "CODEX_SQLITE_HOME", "CODEX_CA_CERTIFICATE"],
 };
 const HOME_ENV: &str = "CODEX_HOME";
+
+/// Names the Codex of accounts that name none.
+const BIN_ENV: &str = "CLERSE_CODEX_BIN";
+/// The desktop app's own copy: the last choice.
+const DESKTOP_FOLDER: &str = "/usr/lib/chatgpt/resources";
+
+/// The `codex` of an account that names none. Looked up each time, so installing it needs no
+/// restart of the daemon.
+pub(crate) fn installed() -> PathBuf {
+    match std::env::var_os(BIN_ENV) {
+        Some(bin) if !bin.is_empty() => bin.into(),
+        _ => claude::installed("codex", &[DESKTOP_FOLDER]),
+    }
+}
 
 /// How to start the Codex of one account.
 #[derive(Debug, Clone)]
@@ -93,6 +108,29 @@ impl Version {
     pub fn tested(&self) -> Tested {
         Tested::within(self.numbers, TESTED)
     }
+
+    /// What an account shows: `0.179.0`, or `0.181.0, not tested with this Clerse`.
+    pub fn shown(&self) -> String {
+        match self.tested() {
+            Tested::Yes => self.text.clone(),
+            Tested::Older | Tested::Newer => format!("{}, not tested with this Clerse", self.text),
+        }
+    }
+
+    /// The sentence that goes behind an error; `None`: this version is tested.
+    pub fn doubt(&self) -> Option<String> {
+        let ((major, first), (_, last)) = TESTED;
+        let mut range = format!("{major}.{first}");
+        if last != first {
+            range = format!("{range} to {major}.{last}");
+        }
+        (self.tested() != Tested::Yes).then(|| {
+            format!(
+                "Codex {} was not tested with this Clerse ({range})",
+                self.text
+            )
+        })
+    }
 }
 
 /// `path` as text for a JSON message; Codex takes UTF-8 paths only.
@@ -152,6 +190,11 @@ mod tests {
         assert_eq!(v.tested(), Tested::Yes);
         let tested = |s| Version::parse(s).unwrap().tested();
         assert_eq!(tested("codex 0.178.9"), Tested::Older);
+        assert_eq!((v.shown(), v.doubt()), (v.text.clone(), None));
+        let newer = Version::parse("codex-cli 0.181.0").unwrap();
+        assert_eq!(newer.shown(), "0.181.0, not tested with this Clerse");
+        let doubt = "Codex 0.181.0 was not tested with this Clerse (0.179)";
+        assert_eq!(newer.doubt().as_deref(), Some(doubt));
         assert_eq!(tested("v1.0.0"), Tested::Newer);
         for none in ["", "codex-cli", "0.179", "a.b.c", "99999999999.1.1"] {
             assert_eq!(Version::parse(none), None, "{none}");

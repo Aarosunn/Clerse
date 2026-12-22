@@ -156,6 +156,7 @@ fn a_turn_status_shows_only_in_its_own_window(cx: &mut TestAppContext) {
             project_id: 1,
             parent_id: Some(2),
             message_id: None,
+            options: Default::default(),
         };
         l.model
             .on_response(&made, Ok(json!(node(3, Some(2), Role::User))));

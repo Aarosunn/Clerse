@@ -403,6 +403,42 @@ async fn restore_brings_the_old_turn_back_and_then_the_new_one() {
     }
 }
 
+/// Undo while the retry still answers: the retry is stopped, then the old attempt stands.
+#[tokio::test]
+async fn restore_stops_the_running_turn_first() {
+    // Every turn waits for an answer to its permission request.
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let first = c.start(root, "hi").await.unwrap();
+    let a1 = first["assistant_node"]["id"].as_i64().unwrap();
+    c.call("turn.cancel", json!({"node_id": a1})).await;
+    c.finished(a1).await;
+    let retry = c.call("turn.resend", json!({"node_id": root})).await;
+    let u2 = retry["user_node"]["id"].as_i64().unwrap();
+    let a2 = retry["assistant_node"]["id"].as_i64().unwrap();
+    c.control_request().await;
+
+    // The one that stands already: nothing to do, so nothing is stopped.
+    c.call("turn.restore", json!({"node_id": u2})).await;
+    let end = |nodes: &[clerse_protocol::Node], id| {
+        let n = nodes.iter().find(|n| n.id == id).unwrap();
+        (n.status, n.content.end)
+    };
+    assert_eq!(end(&c.nodes(pid).await, a2).0, NodeStatus::Streaming);
+
+    let back = c.call("turn.restore", json!({"node_id": root})).await;
+    assert!(back["content"].get("replaced").is_none(), "{back}");
+    let nodes = c.nodes(pid).await;
+    assert_eq!(
+        end(&nodes, a2),
+        (NodeStatus::Error, Some(EndReason::Cancelled))
+    );
+    assert!(nodes.iter().find(|n| n.id == u2).unwrap().content.replaced);
+    // The window is free: the chat goes on from the old answer.
+    c.start(a1, "go on").await.unwrap();
+}
+
 /// `branch.create` beside a message: its context, and one more version of it.
 #[tokio::test]
 async fn a_branch_beside_a_message_names_the_message_it_is_a_version_of() {
@@ -423,7 +459,7 @@ async fn a_branch_beside_a_message_names_the_message_it_is_a_version_of() {
         (json!({"parent_id": a1}), json!(a1), json!(u2)),
         // Nothing follows a3 yet: a branch there is a version of no message.
         (json!({"parent_id": a3}), json!(a3), json!(null)),
-        // A first message has no context: its branch is a chat of its own.
+        // A first message has no context: its branch is a root, but no chat.
         (json!({"message_id": root}), json!(null), json!(root)),
     ] {
         let mut call = params.clone();
@@ -432,12 +468,14 @@ async fn a_branch_beside_a_message_names_the_message_it_is_a_version_of() {
         assert_eq!(b["parent_id"], parent, "{params}");
         assert_eq!(b["content"]["branch_of"], of, "{params}");
         assert_eq!(b["status"], "draft", "{params}");
+        assert_eq!(b["content"]["branch_head"], true, "{params}");
     }
     // A direct fork from an older reply is a version of what followed it too.
     let (fork, _) = c.turn_with(a1, "instead", json!({})).await;
     let nodes = c.nodes(pid).await;
     let fork = nodes.iter().find(|n| n.id == fork).unwrap();
     assert_eq!(fork.content.branch_of, Some(u2));
+    assert!(fork.is_branch());
 
     let code = |r: Result<Value, (String, String)>| r.unwrap_err().0;
     for (params, want) in [
