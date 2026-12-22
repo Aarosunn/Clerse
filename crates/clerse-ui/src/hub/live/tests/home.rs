@@ -250,7 +250,10 @@ fn an_empty_list_without_a_daemon_gives_the_reason() {
     }
     // An old daemon that still works can be ended.
     l.unreachable = Some(NoDaemon::Old {
-        turns: 2,
+        work: clerse_protocol::Work {
+            turns: 2,
+            ..Default::default()
+        },
         restarting: false,
     });
     let e = home_of(&l, &MenuState::default()).empty.unwrap();

@@ -136,13 +136,12 @@ impl Finder {
                             .into(),
                     ));
                 }
-                // The daemon says whether it is idle. It does not count background shells: one with
-                // nothing else running is stopped, and they end with it (row P6 adds the count).
-                Age::Older { turns } => {
+                // The daemon says whether it is idle.
+                Age::Older { work } => {
                     self.may_start = true;
                     if !link.stop(restart).map_err(Down)? {
                         return Err(NoDaemon::Old {
-                            turns,
+                            work,
                             restarting: false,
                         });
                     }
@@ -378,7 +377,7 @@ fn spawn_daemon(log: &Path) -> Result<Child, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clerse_protocol::{DaemonVersion, Event, PROTOCOL, Response};
+    use clerse_protocol::{DaemonVersion, Event, PROTOCOL, Response, Work};
     use std::io::{BufRead, Write};
     use std::os::unix::net::UnixListener;
     use std::sync::mpsc;
@@ -395,6 +394,13 @@ mod tests {
         first_answer(&mut daemon, &dir.join("s.sock"), &log)
             .err()
             .expect("nobody listens")
+    }
+
+    fn work(turns: u32) -> Work {
+        Work {
+            turns,
+            ..Default::default()
+        }
     }
 
     /// A daemon of protocol `protocol` (None: v0.1.0's, which knows neither call) with `turns`
@@ -418,7 +424,7 @@ mod tests {
                             let v = DaemonVersion {
                                 version: env!("CARGO_PKG_VERSION").into(),
                                 protocol,
-                                turns,
+                                work: work(turns),
                             };
                             Outcome::Result(serde_json::to_value(v).unwrap())
                         }
@@ -471,7 +477,7 @@ mod tests {
     #[test]
     fn only_an_older_daemon_is_stopped_and_only_when_idle_or_told_to() {
         let busy = NoDaemon::Old {
-            turns: 2,
+            work: work(2),
             restarting: false,
         };
         let same = Some(PROTOCOL);

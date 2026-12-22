@@ -13,5 +13,6 @@ pub mod context;
 pub mod files;
 pub mod mode;
 pub mod plan;
+pub mod shells;
 pub mod usage;
 pub mod views;

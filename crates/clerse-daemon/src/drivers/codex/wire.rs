@@ -5,7 +5,8 @@
 //! a turn. Only the ids that say where a message belongs are required.
 //!
 //! Asks are the exception: what the user must see before allowing is [`Shown`], which remembers
-//! that it could not be read, and then the ask can only be denied.
+//! that it could not be read, and then the ask can only be denied. A field of an ask that we do not
+//! know is kept in its `rest`, and the user is shown it ([`ServerRequest::unknown`]).
 
 use super::command::path_text;
 use crate::drivers::rpc::message::{self, Line, lenient, text_at};
@@ -411,14 +412,43 @@ pub struct CommandAction {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(from = "FileChangeFields")]
 pub struct FileChange {
-    #[serde(default, deserialize_with = "lenient")]
     pub path: String,
-    #[serde(default, deserialize_with = "lenient")]
     pub kind: ChangeKind,
     /// Not lenient: the user decides on it.
-    #[serde(default)]
     pub diff: Shown<String>,
+    /// What else Codex says of it, those of `kind` as `kind.<name>`.
+    pub rest: Map<String, Value>,
+}
+
+#[derive(Deserialize)]
+struct FileChangeFields {
+    #[serde(default, deserialize_with = "lenient")]
+    path: String,
+    #[serde(default)]
+    kind: Value,
+    #[serde(default)]
+    diff: Shown<String>,
+    #[serde(flatten)]
+    rest: Map<String, Value>,
+}
+
+impl From<FileChangeFields> for FileChange {
+    fn from(change: FileChangeFields) -> Self {
+        let mut rest = change.rest;
+        for (key, value) in change.kind.as_object().into_iter().flatten() {
+            if !["type", "move_path"].contains(&key.as_str()) {
+                rest.insert(format!("kind.{key}"), value.clone());
+            }
+        }
+        Self {
+            path: change.path,
+            kind: serde_json::from_value(change.kind).unwrap_or_default(),
+            diff: change.diff,
+            rest,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -500,14 +530,13 @@ pub struct CommandAsk {
     pub command: Shown<String>,
     #[serde(default)]
     pub cwd: Shown<String>,
-    /// Where it would run: `local` (recorded).
-    #[serde(default)]
-    pub environment_id: Shown<String>,
     /// Set when the ask is about reaching a host.
     #[serde(default)]
     pub network_approval_context: Shown<NetworkContext>,
     #[serde(default)]
     pub additional_permissions: Value,
+    #[serde(flatten)]
+    pub rest: Map<String, Value>,
 }
 
 /// Another kind (`humanCommand`, which we never ask for, or a new one) is unreadable.
@@ -523,6 +552,8 @@ pub enum CommandAskKind {
 pub struct NetworkContext {
     pub host: String,
     pub protocol: String,
+    #[serde(flatten)]
+    pub rest: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -535,6 +566,8 @@ pub struct FileAsk {
     /// Allowing also opens this folder for writing until the session ends.
     #[serde(default)]
     pub grant_root: Shown<String>,
+    #[serde(flatten)]
+    pub rest: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -546,11 +579,10 @@ pub struct PermissionsAsk {
     pub reason: Shown<String>,
     #[serde(default)]
     pub cwd: Shown<String>,
-    /// As in [`CommandAsk`].
-    #[serde(default)]
-    pub environment_id: Shown<String>,
     #[serde(default, deserialize_with = "lenient")]
     pub permissions: Map<String, Value>,
+    #[serde(flatten)]
+    pub rest: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -560,6 +592,8 @@ pub struct UserInputAsk {
     pub item_id: String,
     #[serde(default, deserialize_with = "lenient")]
     pub questions: Vec<InputQuestion>,
+    #[serde(flatten)]
+    pub rest: Map<String, Value>,
 }
 
 /// An MCP server asks the user something through Codex.
@@ -585,6 +619,8 @@ pub struct ElicitationAsk {
     /// Free-form details, e.g. the tool call it is about.
     #[serde(default, rename = "_meta")]
     pub meta: Value,
+    #[serde(flatten)]
+    pub rest: Map<String, Value>,
 }
 
 impl ElicitationAsk {
@@ -616,6 +652,21 @@ impl ElicitationAsk {
     }
 }
 
+/// The fields of an ask that we leave out on purpose: ids and times, `command` once more in parts,
+/// what Codex would offer as answers, and whether it goes on without one.
+const NOT_SHOWN: [&str; 10] = [
+    "turnId",
+    "startedAtMs",
+    "approvalId",
+    "elicitationId",
+    "commandActions",
+    "availableDecisions",
+    "proposedExecpolicyAmendment",
+    "proposedNetworkPolicyAmendments",
+    "isBlocking",
+    "autoResolutionMs",
+];
+
 impl ServerRequest {
     fn parse(method: String, params: Value) -> Self {
         fn read<T: DeserializeOwned>(
@@ -646,15 +697,45 @@ impl ServerRequest {
         }
     }
 
+    /// What the ask says in fields that we do not know: the user is shown them as they are. Among
+    /// them is where it would run, if that is not here (`environmentId`; recorded: `local`).
+    pub fn unknown(&self) -> Map<String, Value> {
+        let mut unknown = Map::new();
+        let mut add = |place: String, rest: &Map<String, Value>| {
+            let new = rest.iter().filter(|(key, value)| {
+                let here = *key == "environmentId" && *value == "local";
+                !(value.is_null() || here || NOT_SHOWN.contains(&key.as_str()))
+            });
+            unknown.extend(new.map(|(key, value)| (format!("{place}{key}"), value.clone())));
+        };
+        match self {
+            Self::Command(a) => {
+                add(String::new(), &a.rest);
+                if let Shown::Is(network) = &a.network_approval_context {
+                    add("networkApprovalContext.".into(), &network.rest);
+                }
+            }
+            Self::FileChange(a) => add(String::new(), &a.rest),
+            Self::Permissions(a) => add(String::new(), &a.rest),
+            Self::UserInput(a) => {
+                add(String::new(), &a.rest);
+                for (n, question) in (1..).zip(&a.questions) {
+                    add(format!("question {n}: "), &question.rest);
+                    for option in &question.options {
+                        add(format!("question {n}, {}: ", option.label), &option.rest);
+                    }
+                }
+            }
+            Self::Elicitation(a) => add(String::new(), &a.rest),
+            Self::Unsupported { .. } => {}
+        }
+        unknown
+    }
+
     /// Can [`Answer::Allow`] be sent? Only if we can show what it allows. An MCP form with fields
     /// needs values we have no UI for; an ask about input for a running command has no field for
     /// that input. What an edit changes is not in its ask: `Session::answer` also checks that.
     pub fn can_allow(&self) -> bool {
-        let here = |place: &Shown<String>| match place {
-            Shown::Absent => true,
-            Shown::Is(place) => place == "local",
-            Shown::Unreadable => false,
-        };
         match self {
             Self::Command(a) => {
                 let named = match &a.network_approval_context {
@@ -667,7 +748,6 @@ impl ServerRequest {
                     matches!(a.kind, Shown::Absent | Shown::Is(CommandAskKind::Command));
                 named
                     && new_command
-                    && here(&a.environment_id)
                     && a.command.readable()
                     && a.cwd.readable()
                     && a.reason.readable()
@@ -675,7 +755,6 @@ impl ServerRequest {
             Self::FileChange(a) => a.grant_root.readable() && a.reason.readable(),
             Self::Permissions(a) => {
                 a.permissions.values().any(|v| !v.is_null())
-                    && here(&a.environment_id)
                     && a.cwd.readable()
                     && a.reason.readable()
             }

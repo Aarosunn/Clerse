@@ -100,6 +100,15 @@ pub(crate) fn interrupt_line(n: u64) -> Line {
     )
 }
 
+/// Ends the background task `task` (recorded 2026-12-22): its end is told like any other, as
+/// `stopped`, and the CLI starts no turn for it.
+pub(crate) fn stop_task_line(task: &str) -> Line {
+    Line::new(
+        &json!({"type": "control_request", "request_id": format!("clerse-stop-{task}"),
+        "request": {"subtype": "stop_task", "task_id": task}}),
+    )
+}
+
 /// `n`: how often this process was asked. A late answer must not pass for the next turn's.
 pub(crate) fn context_request_id(n: u64) -> String {
     format!("clerse-ctx-{n}")

@@ -82,6 +82,10 @@ impl Session for ScriptSession {
         Stop::Asked(Duration::from_millis(50))
     }
 
+    fn stop_task(&mut self, task: &str) {
+        let _ = self.stdin.send(format!("stop {task}"));
+    }
+
     fn kill(&mut self) {
         self.says.close();
         while self.says.try_recv().is_ok() {}

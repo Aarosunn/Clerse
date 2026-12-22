@@ -19,7 +19,12 @@ state=$root/docs/status/overnight-run-state.md
 mkdir -p "$dir"
 say() { echo "$(date '+%F %T') $*" >> "$dir/watchdog.log"; }
 if [ -f "$state" ]; then  # before the lock: a resume holds it for hours, and the guard must go on
-  disk=$(df --output=avail -BG "$root" | tail -1 | tr -dc 0-9)
+  free() { df --output=avail -BG "$root" | tail -1 | tr -dc 0-9; }
+  disk=$(free)
+  # Old build caches go before builds have to pause (the run's own script; it skips folders where cargo works).
+  if [ "$disk" -lt 30 ] && [ -x "$dir/clean-caches" ]; then
+    timeout 120 "$dir/clean-caches" > /dev/null 2>&1; say "disk ${disk}G: old caches deleted, now $(free)G"; disk=$(free)
+  fi
   mem=$(awk '/^MemAvailable/ {print int($2/1048576)}' /proc/meminfo)
   if [ "$disk" -lt 25 ] || [ "$mem" -lt 6 ]; then
     : > "$dir/pause-builds"; say "PAUSE builds: disk ${disk}G, memory ${mem}G"

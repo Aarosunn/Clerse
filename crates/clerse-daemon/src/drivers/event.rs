@@ -1,10 +1,12 @@
 //! What a driver tells the daemon while a CLI works, in the same words for every CLI.
 //!
 //! "In a turn" starts when a message is sent, not when the CLI says that a turn began. What a CLI
-//! does outside a turn is only [`DriverEvent::SelfTurn`]: its text, tools and asks belong to no node.
+//! does outside a turn is only [`DriverEvent::OwnTurn`] or [`DriverEvent::SelfTurn`]: its text, tools
+//! and asks belong to no node.
 
-use clerse_protocol::{EndReason, FilePatch, TaskStatus, ToolKind, UsageWindow};
+use clerse_protocol::{EndReason, FilePatch, ShellStatus, TaskStatus, ToolKind, UsageWindow};
 use serde_json::Value;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// No catch-all where these are read: a new one must be decided about everywhere.
@@ -33,6 +35,13 @@ pub(crate) enum DriverEvent {
     Ask(Ask),
     /// The CLI takes no answer to this ask any more. Not said of an ask that was answered.
     AskGone(AskId),
+    /// The bridge said yes to this ask, and the CLI never heard it.
+    YesNotSaid {
+        ask: AskId,
+        /// It was told no instead. Else it took the ask back, or asks something else by now.
+        told_no: bool,
+        why: String,
+    },
     /// Something about an agent the reply started.
     Agent(AgentLine),
     Commands(CommandsLine),
@@ -46,10 +55,38 @@ pub(crate) enum DriverEvent {
     ResumeAt(String),
     /// Exactly one for each message sent, unless the process ends first.
     TurnEnd(TurnEnd),
-    /// The CLI does something nobody sent for, e.g. because a background task ended.
+    /// The CLI does something nobody sent for, and its driver cannot hold it.
     SelfTurn,
+    /// The CLI had started a turn by itself, and its driver has ended it. What it cost, if known.
+    OwnTurn {
+        cost: Option<f64>,
+    },
+    /// Something the CLI leaves running when a turn ends. Can come at any time.
+    Background(BackgroundLine),
     /// A word of the CLI, or of its driver, that is no part of the reply: for the log.
     Warning(String),
+}
+
+/// What is said of a task in the background, by the CLI's id for it.
+#[derive(Debug, PartialEq)]
+pub(crate) enum BackgroundLine {
+    /// `shell`: it is a command; its tool call, and the CLI's few words for it.
+    Started {
+        task: String,
+        shell: Option<(String, String)>,
+    },
+    /// Where its output goes.
+    Output { task: String, path: PathBuf },
+    /// Exactly one for each start, unless the process ends first.
+    Ended {
+        task: String,
+        /// `Done`, `Failed` or `Stopped`.
+        status: ShellStatus,
+        exit_code: Option<i32>,
+        output: Option<PathBuf>,
+    },
+    /// It ended in the turn that runs, and the model knows.
+    Told { task: String },
 }
 
 #[derive(Debug, PartialEq)]
@@ -72,7 +109,8 @@ pub(crate) struct ToolEnd {
 
 /// Names one ask in this run of the daemon. Ours, because each CLI process numbers its own from the
 /// start: two chats could ask under the same id. The driver alone knows which of the CLI's it is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// A later ask is greater.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct AskId(u64);
 
 impl AskId {

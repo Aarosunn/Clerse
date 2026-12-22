@@ -154,7 +154,10 @@ fn why_the_daemon_did_not_start_shows_until_one_answers() {
 #[test]
 fn restart_now_is_taken_by_the_next_try() {
     let old = NoDaemon::Old {
-        turns: 1,
+        work: clerse_protocol::Work {
+            turns: 1,
+            ..Default::default()
+        },
         restarting: false,
     };
     let mut m = Model::new("/w");

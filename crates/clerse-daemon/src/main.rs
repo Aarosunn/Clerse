@@ -1,7 +1,7 @@
 //! Binary entry point for `clerse-daemon`: resolves socket, database, CLI, and transcript
 //! paths from the environment (or OS defaults) and runs the daemon server.
 
-use clerse_daemon::{Config, run};
+use clerse_daemon::{Config, eprintln, run};
 use std::path::PathBuf;
 
 /// The database in the data folder. Not v0.1.0's `clerse.db`: that file is neither read nor

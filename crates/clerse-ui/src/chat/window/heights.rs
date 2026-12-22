@@ -36,10 +36,21 @@ pub(super) struct Basis {
     pub column: bool,
 }
 
+impl Basis {
+    /// Text wraps the same by both: they differ in the zoom at most, so a height by one is the
+    /// height by the other but for the scale (and the rounding of a line to whole px).
+    pub fn wraps_as(self, other: Basis) -> bool {
+        Basis { scale: 1., ..self } == Basis { scale: 1., ..other }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Height {
     /// As laid out.
     Laid(f32),
+    /// As laid out at another zoom, scaled to this one: laid out again when it is near the view,
+    /// never measured beside the list. A zoom step then costs what is in view, not the thread.
+    Scaled(f32),
     /// As laid out before the message changed out of view: good enough until it is near the view.
     Stale(f32),
     /// Never laid out like this: to be measured.
@@ -49,7 +60,7 @@ enum Height {
 impl Height {
     fn px(self) -> f32 {
         match self {
-            Height::Laid(h) | Height::Stale(h) | Height::Guess(h) => h,
+            Height::Laid(h) | Height::Scaled(h) | Height::Stale(h) | Height::Guess(h) => h,
         }
     }
 }
@@ -112,18 +123,18 @@ impl Heights {
         let same_keys = self.keys == keys;
         if self.basis == Some(basis) && same_keys {
             for (i, row) in self.rows.iter_mut().enumerate() {
-                if matches!(row, Height::Laid(_)) && changed(i) {
+                if matches!(row, Height::Laid(_) | Height::Scaled(_)) && changed(i) {
                     *row = Height::Stale(row.px());
                 }
             }
             return;
         }
-        // Text wraps the same at every zoom, so the old heights scaled are close.
         let ratio = match self.basis {
             Some(old) if old.scale > 0. => basis.scale / old.scale,
             _ => 1.,
         };
         let same_basis = self.basis == Some(basis);
+        let same_wrap = self.basis.is_some_and(|b| b.wraps_as(basis));
         let old: HashMap<RowId, Height> = (self.keys.iter().copied())
             .zip(self.rows.drain(..))
             .collect();
@@ -132,12 +143,21 @@ impl Heights {
         let last = (self.keys.last().copied(), keys.last().copied());
         self.rows = (keys.iter().enumerate())
             .map(|(i, k)| match old.get(k) {
-                Some(Height::Laid(h))
-                    if same_basis
+                Some(h @ (Height::Laid(_) | Height::Scaled(_)))
+                    if same_wrap
                         && !changed(i)
                         && (last.0 == last.1 || (Some(*k) != last.0 && Some(*k) != last.1)) =>
                 {
-                    Height::Laid(*h)
+                    match h {
+                        Height::Laid(h) if same_basis => Height::Laid(*h),
+                        h => Height::Scaled(h.px() * ratio),
+                    }
+                }
+                // Out of view it can wait as before, whatever the zoom.
+                Some(h @ (Height::Laid(_) | Height::Scaled(_) | Height::Stale(_)))
+                    if same_wrap && same_keys =>
+                {
+                    Height::Stale(h.px() * ratio)
                 }
                 Some(h) => Height::Guess(h.px() * ratio),
                 None => Height::Guess(guess(i)),
@@ -423,16 +443,51 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(guesses(&h), vec![99, 100]);
-        // Zoomed to half: every height is a guess, half of what it was.
+        // Zoomed to half: what was laid out is half as tall and is not measured again.
         let half = Basis {
             scale: 0.5,
             ..BASIS
         };
         h.update(half, &keys(101), |_| false, |_| 50.);
-        assert_eq!(h.rows[7], Height::Guess(47.5));
+        assert_eq!(h.rows[7], Height::Scaled(47.5));
+        assert_eq!(guesses(&h), vec![99, 100], "only what never was laid out");
         // A height taken before the zoom arrives late: it says nothing now.
         h.laid(BASIS, (7, 0, 0), 95., false);
-        assert_eq!(h.rows[7], Height::Guess(47.5));
+        assert_eq!(h.rows[7], Height::Scaled(47.5));
+        // Near the view it is built, and its own height counts.
+        let half_frame = Frame {
+            view: 200.,
+            ..FRAME
+        };
+        assert!(built(&h.plan(half_frame, -350., None, |_| 1)).contains(&7));
+        h.laid(half, (7, 0, 0), 48., true);
+        assert_eq!(h.rows[7], Height::Laid(48.));
+        // A message more, then another width: the zoomed heights stay, the wrapped ones do not.
+        h.update(half, &keys(102), |_| false, |_| 50.);
+        assert_eq!(
+            (h.rows[7], h.rows[8]),
+            (Height::Laid(48.), Height::Scaled(47.5))
+        );
+        let narrow = Basis {
+            width: 400.,
+            ..half
+        };
+        h.update(narrow, &keys(102), |_| false, |_| 50.);
+        assert_eq!(h.rows[8], Height::Guess(47.5));
+    }
+
+    /// Many steps of a glide leave the height where one step does.
+    #[test]
+    fn zooming_out_and_back_step_by_step_keeps_the_heights() {
+        let mut h = measured(20);
+        for pct in (100..200).chain((100..=200).rev()) {
+            let scale = pct as f32 / 100.;
+            h.update(Basis { scale, ..BASIS }, &keys(20), |_| false, |_| 50.);
+        }
+        assert!((h.rows[3].px() - 95.).abs() < 0.01, "{:?}", h.rows[3]);
+        // One that changed meanwhile waits until it is near, as without a zoom.
+        h.update(Basis { scale: 2., ..BASIS }, &keys(20), |i| i == 4, |_| 50.);
+        assert!(matches!(h.rows[4], Height::Stale(_)), "{:?}", h.rows[4]);
     }
 
     #[test]

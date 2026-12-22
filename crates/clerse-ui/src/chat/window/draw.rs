@@ -192,6 +192,7 @@ impl ThreadWindow {
             } else {
                 ZoomScope {
                     scale: win_scale,
+                    glyphs: None,
                     child: Some(e),
                 }
                 .into_any_element()
