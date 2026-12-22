@@ -4,7 +4,7 @@
 use super::*;
 use crate::chat::live::unix_ms;
 use crate::chat::side::{Chip, Facts, Head, ShellTime, state_word, words};
-use clerse_theme::components::{RowTab, RunTime, SideChip, SideFacts, TabTone};
+use clerse_theme::components::{RowTab, RunTime, SideChip, SideFacts, TabRowHit, TabTone};
 
 impl ThreadWindow {
     pub(super) fn side_chip(&self, c: &Chip) -> (SideChip, ui::RingHandler) {
@@ -39,11 +39,15 @@ impl ThreadWindow {
                 tip: Some(t.tip.clone().into()),
             })
             .collect();
-        let on = self.on_event.clone();
+        let (on, hold) = (self.on_event.clone(), self.on_event.clone());
         let row = ui::tab_row(w.tab, tone, tabs, "Close this tab", move |hit, w, cx| {
             on(WinEvent::Side(id, SideHit::Tab(hit)), w, cx)
         })
-        .place(self.tab_row.clone());
+        .place(self.tab_row.clone())
+        // A tab here is no window of its own: it holds the whole one, as the free part of the row.
+        .on_hold_tab(move |_, at, _, w, cx| {
+            hold(WinEvent::Side(id, SideHit::Tab(TabRowHit::Hold(at))), w, cx)
+        });
         let hit = |h| self.emit_click(WinEvent::Side(id, h));
         frame
             .tab_row(row)
