@@ -348,7 +348,8 @@ pub struct WindowTextSystem {
 }
 
 impl WindowTextSystem {
-    pub(crate) fn new(text_system: Arc<TextSystem>) -> Self {
+    /// Of a window; public for tests of what text costs.
+    pub fn new(text_system: Arc<TextSystem>) -> Self {
         Self {
             line_layout_cache: LineLayoutCache::new(text_system.platform_text_system.clone()),
             text_system,
@@ -529,6 +530,12 @@ impl WindowTextSystem {
         self.font_runs_pool.lock().push(font_runs);
 
         Ok(lines)
+    }
+
+    /// Forgets every text that was shaped but is in no frame: the library that shapes keeps them
+    /// all, for as long as the app runs.
+    pub fn forget_shaped(&self) {
+        self.platform_text_system.forget_shaped();
     }
 
     pub(crate) fn finish_frame(&self) {

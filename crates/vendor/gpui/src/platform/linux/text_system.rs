@@ -95,6 +95,12 @@ impl PlatformTextSystem for CosmicTextSystem {
         self.0.write().add_fonts(fonts)
     }
 
+    fn forget_shaped(&self) {
+        let mut state = self.0.write();
+        state.font_system.shape_run_cache = Default::default();
+        state.swash_cache.image_cache = Default::default();
+    }
+
     fn all_font_names(&self) -> Vec<String> {
         let mut state = self.0.write();
         state.take_system_fonts();

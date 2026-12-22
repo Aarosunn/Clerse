@@ -115,9 +115,11 @@ by `dev/scripts/tools/perf-gate.sh`):
 
 Memory (`dev/scripts/tools/perf.sh`, `ui_rss_kb`):
 
-- `src/quiet.rs` (new), `App::on_quiet`, `src/arena.rs` (`Arena::free`): a window that has stopped drawing frees the
-  room its frames were made in (layout tree, the list of elements, the lists of the frame before), and tells the app.
+- `src/quiet.rs` (new), `App::on_quiet`, `src/arena.rs` (`Arena::free`): a window that has stopped drawing (a tick a
+  second aside) frees the room its frames were made in (layout tree, the list of elements, the lists of the frame before), and tells the app.
 - `src/platform/linux/text_system.rs`: fonts that are part of the program are read where they are, not copied.
+  `forget_shaped` (also `src/platform.rs`, `src/text_system.rs`): cosmic-text's cache of shaped texts has no end; it is
+  emptied when the window has stopped drawing.
 
 These have no upstream counterpart to wait for (Zed's gpui, looked at 2026-12-21, still keys a
 cached view on its position). gpui is not a member of the workspace, so its own tests do not run
