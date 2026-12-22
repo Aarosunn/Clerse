@@ -1,0 +1,506 @@
+//! One row of a thread: a message, a reply, a tool line or a card, with its marks, buttons and
+//! margin icons, and how it arrives.
+
+use super::*;
+
+/// How far below its place a queued message starts its slide to the thread (design px).
+const QUEUE_SLIDE_FROM: f32 = 44.;
+
+impl ThreadWindow {
+    /// An item that arrived while the window was open bumps in once (keyed by item, so a
+    /// re-render never restarts it). A message you sent rises 12 px into place and fades in
+    /// (page `bump`, 600 ms); a reply glides up from .4 em (the page's `wordup` of its first
+    /// words; the words fade in by themselves, `chat::reveal`).
+    pub(super) fn arriving(&self, i: usize, it: &Item, big: bool, el: AnyElement) -> AnyElement {
+        use clerse_theme::motion;
+        let Some(k) = self.rows.ids().get(i) else {
+            return el;
+        };
+        if self.settled.as_ref().is_none_or(|s| s.contains(k)) {
+            return el;
+        }
+        let key =
+            gpui::ElementId::Name(format!("bump-{}-{}-{}-{}", self.win.id, k.0, k.1, k.2).into());
+        let rises = matches!(it, Item::User { .. });
+        let handoff =
+            rises && self.queue_slide > 0 && i + 1 >= self.rows.ids().len().saturating_sub(1);
+        if handoff {
+            return motion::animate_eased(
+                div().relative().child(el),
+                gpui::ElementId::Name(
+                    format!("qslide-{}-{}-{}", self.win.id, self.queue_slide, k.0).into(),
+                ),
+                motion::dur(motion::QUEUE_SLIDE_MS),
+                motion::ease_lift,
+                move |d, e| d.top(u(QUEUE_SLIDE_FROM * (1. - e))),
+            );
+        }
+        if !rises {
+            let em = if big { TYPE_BODY } else { TYPE_SMALL_WINDOW };
+            return motion::animate_eased(
+                div().relative().child(el),
+                key,
+                motion::dur(motion::WORD_UP_MS),
+                motion::ease_bump,
+                move |d, e| d.top(u(motion::WORD_UP_EM * em * (1. - e))),
+            );
+        }
+        motion::animate_eased(
+            div().relative().child(el),
+            key,
+            motion::dur(motion::BUMP_MS),
+            motion::ease_bump,
+            move |d, e| {
+                let (y, o) = motion::bump(e);
+                d.top(u(y)).opacity(o)
+            },
+        )
+    }
+
+    /// How message `i` is marked as the one j / k picked, if it is (the workbench passes the
+    /// cursor only after a j / k): a bar beside a chat's bubble of yours, an outline round a
+    /// branch's message or reply; a chat's reply, a tool line or a card has no mark.
+    pub(crate) fn mark(&self, i: usize) -> Option<ui::MessageMark> {
+        if self.cursor != Some(i) || self.msg_edit.as_ref().is_some_and(|(at, _, _)| *at == i) {
+            return None;
+        }
+        let Body::Thread { items, .. } = &self.win.body else {
+            return None;
+        };
+        match items.get(i)? {
+            Item::User { .. } => self.look()?.message_mark,
+            Item::Assistant { .. } => self.look()?.reply_mark,
+            _ => None,
+        }
+    }
+
+    /// A reply's text with what follows its last word (UX page: inline after a `.prose`'s words):
+    /// the Progress note (`.tplan-in`), the edit toggle (`.rmark`) and the wrenches of its
+    /// minimised tool lines (`.twrs`), in that order; the wrenches' time and mark sit at the
+    /// text's right end, which keeps clear of them (`.ptail`, `paddingRight`).
+    fn reply_after(
+        &self,
+        md: ui::Markdown,
+        after: &crate::canvas::scene::After,
+        meta: ReplyMeta,
+        i: usize,
+        big: bool,
+    ) -> AnyElement {
+        let id = self.win.id;
+        let size = if big { TYPE_TOOL_ROW } else { TYPE_TOOL_LINE };
+        let k = size / TOOL_ROW_TYPE;
+        let key = format!("{id}-{i}");
+        let on = self.on_event.clone();
+        let handler: ToolHandler = Rc::new(move |c, w, cx| on(WinEvent::Tool(id, i, c), w, cx));
+        let mut parts: Vec<AnyElement> = vec![];
+        let mut w = 0.;
+        if let Some((done, total)) = after.plan {
+            let on = handler.clone();
+            parts.push(
+                ui::plan_note_inline(size, done, total)
+                    .id(SharedString::from(format!("plan-note-{key}")))
+                    .debug_selector(|| "plan-note".to_string())
+                    .cursor_pointer()
+                    .hover(|s| s.bg(color(TOOL_WRENCH_HOVER)))
+                    .on_click(move |_, w, cx| on(ToolClick::Plan, w, cx))
+                    .into_any_element(),
+            );
+            w += ui::plan_note_inline_w(size, done, total);
+        }
+        if meta.edited {
+            let on = self.on_event.clone();
+            parts.push(
+                div()
+                    .ml(u(RMARK_GAP))
+                    .child(ui::reply_edit_mark(
+                        i,
+                        !meta.showing_original,
+                        move |w, cx| on(WinEvent::ReplyToggleOriginal(id, i), w, cx),
+                    ))
+                    .into_any_element(),
+            );
+            w += RMARK_GAP + 20.;
+        }
+        if !after.tools.is_empty() {
+            let (wrenches, ww) = wrenches(&after.tools, size, &key, Some(handler.clone()), true);
+            parts.push(wrenches);
+            w += ww;
+        }
+        let trail = (!parts.is_empty())
+            .then(|| ui::Trail::new(div().flex().items_center().children(parts), w));
+        let md = md.trail(trail);
+        if after.tools.is_empty() {
+            return md.into_any_element();
+        }
+        let (tail, tw) = tools_tail(&after.tools, size, &key, Some(handler));
+        div()
+            .relative()
+            .pr(u(tw + TOOL_TAIL_ROOM * k))
+            .child(md)
+            .child(div().absolute().right_0().bottom_0().child(tail))
+            .into_any_element()
+    }
+
+    /// One thread item, with its probe, cursor marker and margin buttons. `big`: main-thread
+    /// type; `column`: the message column width when attachments hang in a margin beside it.
+    pub(super) fn item(
+        &self,
+        items: &[Item],
+        i: usize,
+        big: bool,
+        column: Option<f32>,
+        md: Option<super::list::MdSpan>,
+    ) -> AnyElement {
+        let it = &items[i];
+        let last = i + 1 == items.len();
+        let after_reply = i > 0 && matches!(items[i - 1], Item::Assistant { .. });
+        let id = self.win.id;
+        let size = if big { TYPE_BODY } else { TYPE_SMALL_WINDOW };
+        let mut attachments: &[crate::canvas::scene::Attachment] = &[];
+        let content: AnyElement = match it {
+            Item::User { blocks, attempts } => {
+                let bsize = size * TYPE_BUBBLE / TYPE_BODY;
+                let pill = self.attempts_beside(i, *attempts);
+                let bubble = self.msg_editor(i, size).unwrap_or_else(|| {
+                    let md = ui::markdown_arc(blocks.as_arc(), bsize)
+                        .color(TEXT)
+                        .line(BUBBLE_LINE)
+                        .id(("md", i));
+                    match (&pill, column) {
+                        // Beside its switcher the bubble keeps 118 px of the column clear (UX
+                        // page `.bubble.hasatt { max-width: calc(100% - 118px) }`).
+                        (Some(_), Some(c)) => {
+                            ui::bubble_capped(md, bsize, self.mark(i), (c - ATTEMPTS_ROOM).max(40.))
+                                .into_any_element()
+                        }
+                        _ => ui::bubble_marked(md, bsize, self.mark(i)).into_any_element(),
+                    }
+                });
+                if let Some(pill) = pill {
+                    // The switcher sits 6 px left of the bubble, centred on its first 44 px
+                    // (UX page `attPos`: top + (min(height, 44) - 26) / 2).
+                    div()
+                        .w_full()
+                        .flex()
+                        .justify_end()
+                        .gap(u(ATTEMPTS_BESIDE_GAP))
+                        .child(
+                            div()
+                                .flex_none()
+                                .max_h(u(ATTEMPTS_ALIGN_H))
+                                .flex()
+                                .flex_col()
+                                .justify_center()
+                                .child(pill),
+                        )
+                        .child(bubble)
+                        .into_any_element()
+                } else {
+                    bubble
+                }
+            }
+            Item::Assistant {
+                blocks,
+                attachments: a,
+                after,
+                ..
+            } => {
+                let meta = self.reply_meta.get(i).copied().unwrap_or_default();
+                if meta.hidden {
+                    let on = self.on_event.clone();
+                    let after_bubble = i > 0 && matches!(items[i - 1], Item::User { .. });
+                    return ui::hidden_reply_line(i, after_bubble, move |w, cx| {
+                        on(WinEvent::ReplyUnhide(id, i), w, cx)
+                    })
+                    .into_any_element();
+                }
+                if let Some(ed) = self.msg_editor(i, size) {
+                    ed
+                } else {
+                    attachments = a;
+                    // The newest words fade in as they land (no caret: the page has none).
+                    let mut md_el = ui::markdown_arc(blocks.as_arc(), size)
+                        .fade(self.fade_of(i))
+                        .id(("md", i));
+                    if let Some(m) = md {
+                        md_el = md_el.span(m.span).on_block_height(m.seen);
+                    }
+                    self.reply_after(md_el, after, meta, i, big)
+                }
+            }
+            Item::Tool(_)
+            | Item::ToolGroup(_)
+            | Item::ToolsFolded(_)
+            | Item::Plan(_)
+            | Item::PlanNote { .. }
+            | Item::Stopped(_)
+            | Item::Failed(_) => {
+                let on = self.on_event.clone();
+                let handler: ToolHandler =
+                    Rc::new(move |c, w, cx| on(WinEvent::Tool(id, i, c), w, cx));
+                tool_view(
+                    it,
+                    if big { TYPE_TOOL_ROW } else { TYPE_TOOL_LINE },
+                    &format!("{id}-{i}"),
+                    Some(handler),
+                    true,
+                )
+            }
+            Item::Output(line) => ui::output_row(&syntax_runs(
+                crate::viewer::highlight::output(line),
+                CODE_TEXT,
+            ))
+            .into_any_element(),
+            Item::Permission(p) if p.is_question() => {
+                // Claude asks (UX page `.tq`): the answers stacked, a click is the answer's key.
+                let rows = p
+                    .options
+                    .iter()
+                    .enumerate()
+                    .map(|(k, o)| {
+                        let primary = option_role(o) == OptionRole::Primary;
+                        let on = decision_key(p, o)
+                            .map(|key| (key, self.emit_click(WinEvent::Decide(id, i, key))));
+                        let sel = on.as_ref().map(|(key, _)| format!("decide-{id}-{i}-{key}"));
+                        let row = ui::question_option(
+                            ("decide", k),
+                            o.key.clone(),
+                            o.label.clone(),
+                            primary,
+                            move |e, w, cx| {
+                                if let Some((_, f)) = &on {
+                                    f(e, w, cx)
+                                }
+                            },
+                        );
+                        match sel {
+                            Some(sel) => div().debug_selector(move || sel.clone()).child(row),
+                            None => div().child(row),
+                        }
+                        .into_any_element()
+                    })
+                    .collect();
+                ui::question_card(
+                    &p.title,
+                    &ui::perm_timeout_label(p.seconds_left),
+                    ui::perm_timeout_soon(p.seconds_left),
+                    rows,
+                )
+                .into_any_element()
+            }
+            Item::Permission(p) => {
+                // A click on a decision is its key (`WinEvent::Decide`): the workbench sends it
+                // through the same grace period and "card on screen" rule as the keyboard.
+                let buttons = p
+                    .options
+                    .iter()
+                    .enumerate()
+                    .map(|(k, o)| {
+                        let primary = option_role(o) == OptionRole::Primary;
+                        let Some(key) = decision_key(p, o) else {
+                            return ui::perm_key_button(
+                                ("decide", k),
+                                o.key.clone(),
+                                o.label.clone(),
+                                primary,
+                                |_, _, _| {},
+                            )
+                            .into_any_element();
+                        };
+                        div()
+                            .debug_selector(move || format!("decide-{id}-{i}-{key}"))
+                            .child(ui::perm_key_button(
+                                ("decide", k),
+                                o.key.clone(),
+                                o.label.clone(),
+                                primary,
+                                self.emit_click(WinEvent::Decide(id, i, key)),
+                            ))
+                            .into_any_element()
+                    })
+                    .collect();
+                if let Some(input) = &self.perm_reply
+                    && p.options.iter().any(|o| o.key == "r")
+                {
+                    let on_back = self.on_event.clone();
+                    let on_send = self.on_event.clone();
+                    ui::permission_card_reply(
+                        &p.title,
+                        &p.command,
+                        &ui::perm_timeout_label(p.seconds_left),
+                        ui::perm_timeout_soon(p.seconds_left),
+                        perm_preview(p),
+                        input.clone().into_any_element(),
+                        move |w, cx| on_back(WinEvent::PermReplyBack(id), w, cx),
+                        move |w, cx| on_send(WinEvent::PermReplySend(id), w, cx),
+                    )
+                    .into_any_element()
+                } else {
+                    ui::permission_card_with_soon(
+                        &p.title,
+                        &p.command,
+                        &ui::perm_timeout_label(p.seconds_left),
+                        ui::perm_timeout_soon(p.seconds_left),
+                        buttons,
+                        perm_preview(p),
+                    )
+                    .into_any_element()
+                }
+            }
+        };
+        let mut main = div().relative().child(content);
+        // A request card sits in the text column, 19 px in (UX page `.tperm`).
+        main = match column {
+            Some(c) => main.w(u(c)).flex_none(),
+            None => main.flex_1().min_w_0(),
+        };
+        if self.anchored.contains(&i) {
+            // Covers the first text line: branch lines leave level with its middle (canvas-1).
+            main = main.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(u(size * PROSE_LINE))
+                    .child(probe(&self.anchors, Anchor::Msg(id, i))),
+            );
+        }
+        if let Some(t) = self.turn_times.iter().find(|t| t.item == i) {
+            let hover = match self.rows.ids().get(i).copied() {
+                Some(k) if self.hover.shown() == Some(k) => TurnHover::On,
+                Some(k) if self.hover.leaving() == Some(k) => TurnHover::Leaving,
+                _ => TurnHover::Off,
+            };
+            main = main.child(turn_time(t, big, hover));
+        }
+        if let Item::User { attempts, .. } = it {
+            main = main.children(self.under_message(i, *attempts));
+        }
+        if matches!(
+            it,
+            Item::Assistant {
+                streaming: false,
+                ..
+            }
+        ) {
+            main = main.children(self.under_reply(i));
+        }
+        // A branch's reply j / k picked is outlined (a chat's reply has no mark; a message of
+        // yours carries its mark on the bubble).
+        if let (Item::Assistant { .. }, Some(m)) = (it, self.mark(i)) {
+            main = main.child(ui::message_mark(m));
+        }
+        // Mouse down on a message puts the cursor there (it selects the window too). The press is
+        // the text column's, not the row's: the row runs under the margin icons of the messages
+        // above, and taking their press would leave them dead.
+        // Ctrl + press on a message of yours or a finished reply may start pulling it out.
+        let grabbable = self.look().is_some_and(|l| l.gives_messages)
+            && !self.msg_edit.as_ref().is_some_and(|(at, _, _)| *at == i)
+            && matches!(
+                it,
+                Item::User { .. }
+                    | Item::Assistant {
+                        streaming: false,
+                        ..
+                    }
+            );
+        let on = self.on_event.clone();
+        main = main.on_mouse_down(MouseButton::Left, move |e, w, cx| {
+            cx.stop_propagation();
+            on(WinEvent::Message(id, i), w, cx);
+            if grabbable && e.modifiers.control {
+                on(WinEvent::MessageGrab(id, i, e.position), w, cx);
+            }
+        });
+        let mut row = div()
+            .id(("msg", i))
+            .relative()
+            .w_full()
+            .flex_none()
+            .flex()
+            .items_start()
+            // Padding, not margin: the list measures each row by its bounds.
+            .when(
+                after_reply
+                    && matches!(
+                        it,
+                        Item::Tool(_) | Item::ToolGroup(_) | Item::ToolsFolded(_)
+                    ),
+                |d| d.pt(u(TOOL_AFTER_REPLY_ROOM)),
+            )
+            // A finished turn's time keeps its room under the reply.
+            .when(self.turn_times.iter().any(|t| t.item == i), |d| {
+                d.pb(u(turn_time_room(big).0))
+            })
+            .when(self.flash == Some(i), |d| {
+                d.bg(color(MESSAGE_FLASH)).rounded(u(8.))
+            })
+            .child(main);
+        // A message of yours keeps room under it for its buttons and pill (`.bubble
+        // { margin-bottom: 12px }`), and shows the buttons while the pointer is on it.
+        if matches!(it, Item::User { .. }) {
+            row = row
+                .debug_selector(move || format!("msg-{id}-{i}"))
+                .mb(u(MSG_BUBBLE_MB))
+                .on_hover(self.hover_listener(i, HoverPart::Message));
+        } else if matches!(
+            it,
+            Item::Assistant {
+                streaming: false,
+                ..
+            }
+        ) {
+            row = row
+                .debug_selector(move || format!("reply-{id}-{i}"))
+                .on_hover(self.hover_listener(i, HoverPart::Message));
+        }
+        if attachments.is_empty() {
+            return row.into_any_element();
+        }
+        // In the selected window the margin buttons hang beside the message without changing its
+        // height (canvas-1); small windows have no margin column, so there they take space.
+        // A press on an icon is a press on its message.
+        let on = self.on_event.clone();
+        let icons = div().flex().flex_col().gap(u(ATTACH_GAP)).on_mouse_down(
+            MouseButton::Left,
+            move |_, w, cx| {
+                cx.stop_propagation();
+                on(WinEvent::Message(id, i), w, cx);
+            },
+        );
+        let n = attachments.len() as f32;
+        let (icons, row) = match column {
+            // The margin icons overhang the following rows (canvas-5); only the last message's
+            // icons count for the scroll height (canvas-4: they reach below its text).
+            Some(c) => (
+                icons.absolute().top_0().left(u(c + 11.)),
+                if last {
+                    row.min_h(u(n * ATTACH_SIZE + (n - 1.) * ATTACH_GAP))
+                } else {
+                    row
+                },
+            ),
+            None => (icons.flex_none().ml(u(11.)), row),
+        };
+        let buttons = attachments.iter().enumerate().map(|(k, a)| {
+            let open = match a.opens {
+                Some(t) => !self.closed.contains(&t),
+                None => a.active,
+            };
+            let base = if open { ATTACH_OPEN } else { WINDOW_RAISED };
+            div()
+                .id(("attach", k))
+                .debug_selector(move || format!("attach-{id}-{i}-{k}"))
+                .relative()
+                .cursor_pointer()
+                .child(
+                    ui::attach_button(attach_kind(a.kind), open)
+                        .hover(move |s| s.bg(color(ui::hover_fill(base)))),
+                )
+                .child(probe(&self.anchors, Anchor::Icon(id, i, k)))
+                .on_click(self.emit_click(WinEvent::Attachment(id, i, k)))
+        });
+        row.child(icons.children(buttons)).into_any_element()
+    }
+}

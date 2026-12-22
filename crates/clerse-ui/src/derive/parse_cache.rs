@@ -1,0 +1,192 @@
+//! Parsed Markdown, remembered per message and piece between derives.
+
+use super::*;
+
+/// Maximum number of parsed Markdown pieces kept in [`PARSED`].
+const PARSED_MAX_ENTRIES: usize = 512;
+/// Maximum total source bytes cached in [`PARSED`] (evicts LRU entries past this budget).
+const PARSED_MAX_BYTES: usize = 8 * 1024 * 1024;
+
+type ParseKey = (NodeId, usize);
+
+struct ParseEntry {
+    streaming: bool,
+    text: String,
+    blocks: Blocks,
+    seq: u64,
+}
+
+#[derive(Default)]
+struct ParseCache {
+    entries: HashMap<ParseKey, ParseEntry>,
+    visited: std::collections::HashSet<ParseKey>,
+    total_bytes: usize,
+    seq: u64,
+}
+
+impl ParseCache {
+    fn get_or_parse(
+        &mut self,
+        id: NodeId,
+        piece: usize,
+        text: &str,
+        streaming: bool,
+        max_entries: usize,
+        max_bytes: usize,
+    ) -> Blocks {
+        let key = (id, piece);
+        self.visited.insert(key);
+        self.seq = self.seq.wrapping_add(1);
+        let seq = self.seq;
+        if let Some(e) = self.entries.get_mut(&key) {
+            if e.streaming == streaming
+                && e.text == text
+                && (!e.blocks.is_empty() || text.is_empty())
+            {
+                e.seq = seq;
+                return e.blocks.clone();
+            }
+            self.total_bytes = self.total_bytes.saturating_sub(e.text.len());
+            e.streaming = streaming;
+            e.text = text.to_string();
+            e.blocks = Blocks::from(markdown::parse(text, streaming));
+            e.seq = seq;
+            self.total_bytes = self.total_bytes.saturating_add(e.text.len());
+            let out = e.blocks.clone();
+            self.evict(max_entries, max_bytes, key);
+            return out;
+        }
+        let blocks = Blocks::from(markdown::parse(text, streaming));
+        let len = text.len();
+        self.entries.insert(
+            key,
+            ParseEntry {
+                streaming,
+                text: text.to_string(),
+                blocks: blocks.clone(),
+                seq,
+            },
+        );
+        self.total_bytes = self.total_bytes.saturating_add(len);
+        self.evict(max_entries, max_bytes, key);
+        blocks
+    }
+
+    fn evict(&mut self, max_entries: usize, max_bytes: usize, keep: ParseKey) {
+        while self.entries.len() > 1
+            && (self.entries.len() > max_entries || self.total_bytes > max_bytes)
+        {
+            let victim = self
+                .entries
+                .iter()
+                .filter(|&(&k, _)| k != keep)
+                .min_by_key(|(_, e)| e.seq)
+                .map(|(&k, _)| k);
+            let Some(k) = victim else {
+                break;
+            };
+            if let Some(old) = self.entries.remove(&k) {
+                self.total_bytes = self.total_bytes.saturating_sub(old.text.len());
+            }
+        }
+    }
+
+    /// Drop every entry not visited since the last sweep (cleared epochs, closed chats, deleted
+    /// nodes, switched projects).
+    fn sweep(&mut self) {
+        let visited = std::mem::take(&mut self.visited);
+        let mut bytes = 0usize;
+        self.entries.retain(|k, e| {
+            let keep = visited.contains(k);
+            if keep {
+                bytes += e.text.len();
+            }
+            keep
+        });
+        self.total_bytes = bytes;
+        if self.entries.is_empty() {
+            self.entries.shrink_to_fit();
+        }
+    }
+}
+
+thread_local! {
+    static PARSED: std::cell::RefCell<ParseCache> = Default::default();
+}
+
+/// `markdown::parse`, remembered per node and piece (`reply_pieces`; 0 for a message of yours)
+/// while its text and streaming flag are unchanged: a streaming reply re-parses only its last
+/// piece on each delta and overwrites its streaming entry in place when finished. Swept at the
+/// end of each [`derive`] so cleared/closed/deleted messages are dropped immediately, and LRU
+/// capped by entries and source bytes.
+pub(super) fn parsed(id: NodeId, piece: usize, text: &str, streaming: bool) -> Blocks {
+    PARSED.with(|c| {
+        c.borrow_mut().get_or_parse(
+            id,
+            piece,
+            text,
+            streaming,
+            PARSED_MAX_ENTRIES,
+            PARSED_MAX_BYTES,
+        )
+    })
+}
+
+/// Drop cached parses that were not used in the latest `derive()` pass.
+pub(super) fn sweep_parsed() {
+    PARSED.with(|c| c.borrow_mut().sweep());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_cache_replaces_streaming_entry_sweeps_unvisited_and_bounds_by_entries_and_bytes() {
+        let mut c = ParseCache::default();
+        // Streaming -> done replaces the same (node, piece) entry in place rather than keeping both.
+        let a = c.get_or_parse(1, 0, "hello **world", true, 16, 1024);
+        assert_eq!(c.entries.len(), 1);
+        let b = c.get_or_parse(1, 0, "hello **world", false, 16, 1024);
+        assert_eq!(c.entries.len(), 1);
+        assert_ne!(
+            a, b,
+            "streaming=true auto-closes **, streaming=false keeps literal"
+        );
+        // Same key & text returns an O(1) Arc clone of the exact same allocation.
+        let b2 = c.get_or_parse(1, 0, "hello **world", false, 16, 1024);
+        assert!(std::sync::Arc::ptr_eq(&b.0, &b2.0));
+
+        // Sweep drops entries that were not visited in the latest pass (cleared / closed chats).
+        c.get_or_parse(2, 0, "second reply", false, 16, 1024);
+        c.sweep();
+        assert_eq!(c.entries.len(), 2);
+        c.get_or_parse(2, 0, "second reply", false, 16, 1024);
+        c.sweep();
+        assert_eq!(c.entries.len(), 1);
+        assert!(c.entries.contains_key(&(2, 0)));
+        assert_eq!(c.total_bytes, "second reply".len());
+        // Full sweep (e.g. after /clear) empties the cache completely.
+        c.sweep();
+        assert!(c.entries.is_empty());
+        assert_eq!(c.total_bytes, 0);
+
+        // Entry cap evicts least-recently-used entries.
+        for id in 1..=5 {
+            c.get_or_parse(id, 0, "short", false, 3, 1024);
+        }
+        assert_eq!(c.entries.len(), 3);
+        assert!(!c.entries.contains_key(&(1, 0)) && !c.entries.contains_key(&(2, 0)));
+        assert!(c.entries.contains_key(&(5, 0)));
+
+        // Byte cap evicts older entries when total cached source bytes exceed the budget.
+        let mut by_bytes = ParseCache::default();
+        let chunk = "x".repeat(60);
+        for id in 1..=4 {
+            by_bytes.get_or_parse(id, 0, &chunk, false, 100, 120);
+        }
+        assert!(by_bytes.total_bytes <= 120);
+        assert_eq!(by_bytes.entries.len(), 2);
+        assert!(by_bytes.entries.contains_key(&(4, 0)));
+    }
+}

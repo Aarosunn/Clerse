@@ -1063,7 +1063,7 @@ mod tests {
                 t.controls.open = on.then_some((crate::app::ui_state::Menu::Model, 1))
             }),
             ("splash", |t, on| {
-                t.splash = on.then(|| crate::chat::live::Splash::new(std::time::Instant::now()))
+                t.splash = on.then(|| crate::chat::splash::Splash::new(std::time::Instant::now()))
             }),
         ];
         for (what, set) in overlays {

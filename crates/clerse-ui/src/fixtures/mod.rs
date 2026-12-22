@@ -19,7 +19,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 42] = [
+pub const DEV: [&str; 43] = [
     "canvas-md",
     // The look of a chat beside the UX page: your bubble, a reply, tool lines running / done /
     // failed, stopped and failed turns, a question card.
@@ -100,6 +100,8 @@ pub const DEV: [&str; 42] = [
     "canvas-agents-full",
     // M67: canvas-1 with a three-line draft in the composer (main.rs types it): the box grows.
     "canvas-draft",
+    // The window engine's other two kinds (`chat::pane`): a subagent's and a shell's window.
+    "canvas-panes",
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
@@ -264,6 +266,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-cards" => canvas_cards(),
         "canvas-note" => canvas_note(),
         "canvas-modes" => canvas_modes(),
+        "canvas-panes" => canvas_panes(),
         // The Add menu is opened by main.rs; the scene is the plain canvas.
         "canvas-add-menu" => canvas_1(),
         // The keys sheet is opened by main.rs; the scene is the plain canvas.
@@ -566,7 +569,7 @@ fn canvas_cleared() -> Scene {
         linked: false,
         scale: 1.,
         branch: Some("main".into()),
-        chat: true,
+        pane: Some(crate::chat::pane::WindowKind::Chat),
         rect: Rect {
             x: 60.,
             y: 100.,
@@ -1364,7 +1367,7 @@ mod tests {
             let main = (s.windows.iter())
                 .find(|w| w.id == 1 && w.kind == WinKind::Thread)
                 .expect(n);
-            assert!(main.chat, "{n}");
+            assert!(main.is_chat(), "{n}");
         }
     }
 

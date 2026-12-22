@@ -360,6 +360,7 @@ impl Workbench {
         let mut placeholder = None;
         for w in &self.scene.windows {
             if Some(w.id) == self.scene.selected
+                && w.pane.is_some_and(|p| p.look().typable())
                 && let Body::Thread {
                     composer: Composer::Full { placeholder: p, .. },
                     ..
@@ -395,11 +396,7 @@ impl Workbench {
             .scene
             .windows
             .iter()
-            .filter(|w| {
-                w.kind == crate::canvas::scene::WinKind::Thread
-                    && w.chat
-                    && w.id != crate::derive::EMPTY_WIN
-            })
+            .filter(|w| w.is_chat() && w.id != crate::derive::EMPTY_WIN)
             .count();
         let can_close_chat = open_chat_count >= 2;
         // Looked up per item below: built once per sync, not searched per item per window.
