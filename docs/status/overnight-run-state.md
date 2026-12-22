@@ -226,6 +226,11 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - From P3b, for V: dropped on another chat a card opens a Views window there, on the page it lands loose; motion was compared by stills only. For the owner: undo of a deleted chat does not bring back a card that stood in it.
 - From P11b, for H: `eprintln!` can panic on a full disk (the daemon logs to a file now).
 
+- 07:42: on main: P5b parts 5 and 6, P5c's follow-up (background agents go on after their turn; two recordings), P3b, P11b, D3a. e2e on main 07:30: 6 of 7 parts; `attempts` still looks for the old strip (P5b's builder changes it).
+- claude2 is out until 11:12. P7b (L15) and the security fixes (L7) were taken over by this account; P11c and D4 resume by themselves.
+- **RP11b** (review of the data safety part, `.runs/reviews/RP11b.md`): 3 high, 3 medium, 5 low; no way to lose the database. Row **H1** (L4, session) fixes them: a lock on the database, log lines that never panic, background agents count as busy, clearer texts.
+- For P6: an agent that works in the background is still stopped by the idle limit and the process cap, and its permission request after the turn kills its process.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
