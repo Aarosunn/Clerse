@@ -296,30 +296,17 @@ impl RenderOnce for RulesCard {
             .max_h(u(RULES_MAX_H))
             .overflow_y_scroll();
         if self.rows.is_empty() {
-            // `.empty`: "Nothing yet. [a] in Waiting adds one."
-            return card
-                .child(
-                    div()
-                        .px(u(18.))
-                        .py(u(20.))
-                        .flex()
-                        .items_center()
-                        .gap(u(5.))
-                        .debug_selector(|| "settings-rules-empty".into())
-                        .child(
-                            text(TYPE_LABEL, TEXT_HINT)
-                                .line_height(relative(1.5))
-                                .child("Nothing yet."),
-                        )
-                        .child(kbd("a"))
-                        .child(
-                            text(TYPE_LABEL, TEXT_HINT)
-                                .line_height(relative(1.5))
-                                .child("in Waiting adds one."),
-                        ),
-                )
-                .into_any_element();
+            return card.child(no_rules()).into_any_element();
         }
+        // The last rule just went: once it has folded shut the card says so (menu.js 676: `draw`
+        // after 320 ms). The row stays in the list until the next key.
+        let emptied = (self.rows.iter().all(|r| r.leaving)).then(|| {
+            let fold = motion::RULE_FOLD.total_ms();
+            let id = ("settings-rules-emptied", self.rows[0].id as usize);
+            motion::timeline(div().overflow_hidden(), id, fold, move |d, ms| {
+                d.when(ms >= fold as f32, |d| d.child(no_rules()))
+            })
+        });
         let n = self.rows.len();
         let mut live = 0;
         let rows: Vec<AnyElement> = self
@@ -338,10 +325,29 @@ impl RenderOnce for RulesCard {
             "settings-rules-thumb",
             handle,
             div().flex().flex_col(),
-            card.children(rows),
+            card.children(rows).children(emptied),
         )
         .into_any_element()
     }
+}
+
+/// What the card says without rules (`.empty`): "Nothing yet. [a] in Waiting adds one."
+fn no_rules() -> Div {
+    let words = |s| {
+        text(TYPE_LABEL, TEXT_HINT)
+            .line_height(relative(1.5))
+            .child(s)
+    };
+    div()
+        .px(u(18.))
+        .py(u(20.))
+        .flex()
+        .items_center()
+        .gap(u(5.))
+        .debug_selector(|| "settings-rules-empty".into())
+        .child(words("Nothing yet."))
+        .child(kbd("a"))
+        .child(words("in Waiting adds one."))
 }
 
 /// One always-allowed tool (`.pm .rule`): its icon, the tool in mono and "in {canvas}" at the

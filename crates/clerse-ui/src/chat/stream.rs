@@ -40,8 +40,6 @@ pub struct Lit {
     pub j: i32,
     /// 1 = a fresh dot on the centre line; falls to 0 with age and towards the stroke's sides.
     pub glow: f32,
-    /// 0 = fresh, 1 = gone.
-    pub age: f32,
 }
 
 #[derive(Debug, Default)]
@@ -124,7 +122,7 @@ impl Stream {
                 }
                 let glow = (1. - age).powf(1.4) * c.strength;
                 // Under 1% is invisible: not worth a quad.
-                (glow > 0.01).then_some(Lit { i, j, glow, age })
+                (glow > 0.01).then_some(Lit { i, j, glow })
             })
             .collect()
     }

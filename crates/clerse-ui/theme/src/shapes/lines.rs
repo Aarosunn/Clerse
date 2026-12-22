@@ -108,7 +108,8 @@ pub fn progress_ring(frac: f32, track: Hsla, fill: Hsla) -> impl IntoElement {
 // Dot grid.
 // ---------------------------------------------------------------------------------------------
 
-/// Dot diameter in design px (2.5 px circles in the mockups).
+/// Dot diameter in screen px, at any zoom: the page scales the grid's tile, not the dot in it
+/// (`radial-gradient(var(--dot) 1.2px, transparent 1.3px)`).
 pub const DOT_SIZE: f32 = 2.5;
 
 /// Paint canvas dots over `bounds`: one circle per `DOT_GRID * zoom` px, phase locked to `origin`
@@ -129,7 +130,6 @@ pub fn paint_dot_grid(
     while step < 8. {
         step *= 2.;
     }
-    let d = (DOT_SIZE * zoom).max(1.);
     // The pattern has a dot on the corner of its quad: start on the last dot before `bounds`.
     let dot_before = |lo: Pixels, o: Pixels| o + px(((lo - o) / px(step)).floor() * step);
     let corner = point(
@@ -140,7 +140,7 @@ pub fn paint_dot_grid(
     window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
         window.paint_quad(gpui::fill(
             Bounds::from_corners(corner, bounds.bottom_right()),
-            gpui::pattern_dots(color, d * k, step * k),
+            gpui::pattern_dots(color, DOT_SIZE * k, step * k),
         ));
     });
 }

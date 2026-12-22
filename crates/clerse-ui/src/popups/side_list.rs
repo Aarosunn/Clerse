@@ -145,7 +145,7 @@ impl Workbench {
                 },
                 stop: e.since.is_some(),
                 nums: e.nums.clone().into(),
-                on: open.is_some_and(|o| o.shown == e.id),
+                on: open.is_some_and(|o| o.tabs.contains(&e.id)),
             })
             .collect();
         let ids: Vec<_> = of.iter().map(|e| e.id).collect();
