@@ -103,6 +103,7 @@ async fn an_agents_run_is_a_chat_of_its_own_beside_the_reply() {
             _ => {}
         }
     }
+    assert!(env.argv(0).contains("--forward-subagent-text"));
     let wrote = "Let me see.\n\n156";
     assert_eq!(words, wrote);
 
