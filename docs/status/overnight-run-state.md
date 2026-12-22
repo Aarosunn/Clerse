@@ -32,7 +32,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | P3b tab order, symbols, other section (5 commits of `V-P3b.md`) | todo | needs P1 merged, P5a | a View keeps its owner and is sent with the chat it stands in |
 | P9 /clear keeps places (4 commits of `V-P9.md`) | todo | needs P1, P4 part 5 | |
 | P11c idle budget, folder question (4 commits of `V-P11c.md`) | todo | needs F2, P11b | one real Haiku check |
-| Briefs D4-D6 | running | session, no compiling | `.runs/briefs/V-<row>.md` |
+| DA = D1 parts A, B, C; DB = D4-1, D5-1, D1-D, D2-B, D2-F | todo | right after F1a, before F2; prompts ready (set the lane) | |
+| D4 second Claude account (5 parts), D5 move a chat (3), D6 agents on any model (7) | todo | D4-1, D5-1 in DB; rest after F2; D6-4 needs P4a | `V-D4.md`, `V-D5.md`, `V-D6.md`. ADR 0029 = D6. Tell F2 that `execution/history.rs` exists |
 | BENCH scripts for 23 Dec 02:00 | running | session, L8 for a dry run | `.runs/tmp/BENCH/`: one command, no improvising |
 | FEEL tools and checklist for phase 4 | running | session, no compiling | `.runs/tmp/FEEL/`: compare.py, 5 packages |
 | P4a branches, daemon half (commits 1-3 of `V-P4.md`) | todo | L6 after F1a, claude2 if back, else session | **before F2 starts**: both change the turn code. Prompt ready |
@@ -123,6 +124,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
   `gate` (rechecks only what both sides affect, `gate-hold`, says whether a failed test is flaky), V-COMMON's last section. F5's timings wait for
   23 Dec 02:00. Rows are merged part by part.
 
+- D6: agents run in Auto also under a Bypass parent and stop when its turn ends; 3 at once for the whole daemon. D4 / D5 add two things that are
+  not in the artifact: adding an account in Settings, the line "now on Codex". **For the owner's report.**
 - D2: "Always allow" for a Codex command means any command outside the sandbox; the button says so. **Owner confirms in the report.**
 - P11c: the owner decides where a folder answer can be changed later; until then only over the socket. P9: a branch detached by /clear has an x and no
   dash, unlike the artifact. **Both for the owner's report.**
