@@ -234,3 +234,30 @@ fn a_view_the_user_moved_meanwhile_stays(cx: &mut TestAppContext) {
     assert!(!wb.read_with(cx, |t, _| t.live_ref().unwrap().model.views_open()));
     assert_eq!(wb.read_with(cx, |t, _| t.camera), moved);
 }
+
+/// Opening a diff widens the section, which the camera then fits: the tool panel it was opened
+/// from stays clear of the rail.
+#[gpui::test]
+fn a_diff_opened_from_the_tool_panel_leaves_the_panel_on_screen(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1400.), px(900.)));
+    ran(&wb, cx, &edits());
+    let line = group_line(&wb, cx);
+    click_on(cx, line);
+    sent(&wb, cx);
+    click_on(cx, "tools-row-1");
+    let calls = sent(&wb, cx);
+    let item = (calls.iter())
+        .find_map(|c| match c {
+            Call::ViewCreate { item, .. } => Some(item.clone()),
+            _ => None,
+        })
+        .expect("the diff");
+    view_answer(&wb, cx, a_view(1, item));
+    super::sections::settle(&wb, cx);
+    super::opened(cx);
+    assert!(wb.read_with(cx, |t, _| t.tools.panel.is_some()));
+    let panel = cx.debug_bounds("tools-panel").expect("the panel");
+    let rail = chrome::canvas_rect(0., 0.).x;
+    assert!(f32::from(panel.left()) >= rail, "{panel:?}");
+}

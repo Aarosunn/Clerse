@@ -158,7 +158,8 @@ impl Translator {
                 // Ours ends, or waits for an answer: it cannot be kept back any longer.
                 CliEvent::Result { .. }
                 | CliEvent::CanUseTool(_)
-                | CliEvent::OtherControl { .. } => {
+                | CliEvent::OtherControl { .. }
+                | CliEvent::UnreadControl { .. } => {
                     self.sure = true;
                     kept.into_iter().for_each(|e| self.push(e, out));
                 }
@@ -348,6 +349,10 @@ impl Translator {
             CliEvent::OtherControl { request_id } => {
                 out.lines.push(lines::unsupported_line(&request_id));
             }
+            CliEvent::UnreadControl { request_id } => {
+                let why = "Clerse could not read this request";
+                out.lines.push(lines::deny_line(&request_id, why));
+            }
             CliEvent::ControlResponse {
                 request_id,
                 response,
@@ -529,6 +534,7 @@ fn starts_a_turn(ev: &CliEvent) -> bool {
         | CliEvent::ToolUse { .. }
         | CliEvent::ToolResult { .. }
         | CliEvent::OtherControl { .. }
+        | CliEvent::UnreadControl { .. }
         | CliEvent::Result { .. } => true,
         CliEvent::CanUseTool(ask) => ask.agent_id.is_none(),
         CliEvent::CommandsChanged(_)

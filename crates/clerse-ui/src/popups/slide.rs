@@ -52,8 +52,8 @@ fn room(chat: f32, zoom: f32, canvas: f32) -> f32 {
     canvas - chat + (PAN_SLACK + LEFT_POPUP_W - LEFT_POPUP_OVERLAP) * zoom
 }
 
-/// What the camera shows of section `s` when an agents window came into it, or while a side list is
-/// open (`camSoon`), in a canvas `canvas_w` wide: the section with the list beside it. When the
+/// What the camera shows of section `s` when a tile came or went, in a canvas `canvas_w` wide
+/// (`camSoon`): the section with the left popup (`list`) beside it, if one is open. When the
 /// whole would be drawn too small to read, the window that just opened (`opened`: it and its
 /// owner), its owner and the list, as far as they stay readable; the rest is a pan away.
 fn fit_box(s: Rect, opened: Option<(Rect, Rect)>, list: Option<Rect>, canvas_w: f32) -> Rect {
@@ -201,8 +201,8 @@ impl Workbench {
             let w = (self.scene.windows.iter()).find(|w| w.side.key() == Some(k))?;
             Some((w.rect, rect(k.owner as WinId)?))
         });
-        let list = self.side_list_owner().and_then(|k| {
-            let r = rect(k.owner as WinId)?;
+        let list = self.left_popup_owner().and_then(|win| {
+            let r = rect(win)?;
             let chat = gpui::Bounds::new(gpui::point(r.x, r.y), gpui::size(r.w, r.h));
             let (top, h) = clerse_theme::components::left_popup_place(chat);
             Some(Rect {

@@ -388,6 +388,9 @@ pub struct Model {
     pending_g: bool,
     /// Prompt typed in an empty project: sent once `branch.create` answers.
     queued_prompt: Option<String>,
+    /// The mode picked in an empty project's window: its first chat gets it (`branch.create` has no
+    /// field for one).
+    first_mode: Option<(ProjectId, clerse_protocol::PermissionMode)>,
     /// Editing a sent user message: the next send is `turn.resend` of it, not a continuation.
     /// Dropped when the editor closes (back to Normal).
     pub resend: Option<NodeId>,
@@ -546,6 +549,7 @@ impl Model {
             loaded: false,
             pending_g: false,
             queued_prompt: None,
+            first_mode: None,
             resend: None,
             cwd: cwd.to_string(),
             home,
@@ -628,6 +632,16 @@ impl Model {
     /// Window `head`'s stored permission mode (`auto` until the daemon says otherwise).
     pub fn permission_mode(&self, head: NodeId) -> clerse_protocol::PermissionMode {
         self.known_mode(head).unwrap_or_default()
+    }
+
+    /// The mode the first chat of this (empty) project will get.
+    pub fn first_mode(&self) -> clerse_protocol::PermissionMode {
+        let of = self.first_mode.filter(|(p, _)| Some(*p) == self.project);
+        of.map(|(_, mode)| mode).unwrap_or_default()
+    }
+
+    pub fn set_first_mode(&mut self, mode: clerse_protocol::PermissionMode) {
+        self.first_mode = self.project.map(|p| (p, mode));
     }
 
     /// That mode, once the daemon has said it.

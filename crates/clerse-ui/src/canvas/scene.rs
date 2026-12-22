@@ -793,6 +793,25 @@ impl ToolRow {
     pub fn over(&self) -> bool {
         self.shell.is_some() || !self.state.busy()
     }
+
+    /// What the line says at its end (UX page `.trow .tm`): a command how it ended and its time,
+    /// anything else its time until it is through, then what came of it if there is that to say
+    /// (an edit's counts).
+    pub fn note(&self) -> String {
+        let (stat, time) = (self.stat.as_deref(), self.time.as_deref());
+        let said = match self.state {
+            _ if self.verb == "$" || self.shell.is_some() => {
+                return [stat, time]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join("  ");
+            }
+            ToolState::Done | ToolState::Failed => stat.or(time),
+            ToolState::Running | ToolState::Waiting | ToolState::Stopped => time.or(stat),
+        };
+        said.unwrap_or_default().to_string()
+    }
 }
 
 /// The window that also edited a file, named on the edit row ("also edited in Per-tool timeouts").
