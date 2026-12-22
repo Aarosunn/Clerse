@@ -214,6 +214,11 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - `e7e7e537` does not build: skip it in a bisect. Not run yet with the new scripts: `--real`, `shot.sh` and `perf-run.sh` with `virtual-input.py`.
 - P11b has L12's build folder (now `target-L14`) and compiles on claude2.
 
+- 06:41: on main: P5b's engine, D2 part E (daemon tested again on a clean build folder: 695 pass). In the gate: P5c (L4), E2E (L3). P9's motion waits for its test without real time (L1).
+- **RSEC1** (security of Codex, `.runs/reviews/RSEC1.md`, 17 findings): being fixed on claude2 in L7 (prompt `V-RSEC1-2`; first report after F1, F5, F7). F2 is disproved: in Codex's real sandbox no command can connect to a unix socket (`.runs/tmp/SEC/sandbox_socket.py`, no turn used). F3 (hooks, saved rules, tools that need no ask) waits for a check script. Rule given: show everything, never take the button away because something is long.
+- One real Codex turn with a subagent (`asks.py <daemon> s`, counts 2 turns) runs on the first daemon that has P5c. Two Claude recordings for P5c wait too: a background agent, and an agent that starts an agent (prompts in its report, both Haiku).
+- P7b has the folder `target-L15` and compiles on claude2. `.runs/run3/clean-caches` now also deletes old units of our own crates (8 GB per lane and day).
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
