@@ -14,19 +14,20 @@ itself. Codex leaves out `"jsonrpc"`.
 | `subagent-question.jsonl` | a subagent, whose thread's messages arrive unasked; a question as an `agentMessage` with `questions`; plan mode (plain text); a resume; a fork refused for lack of `excludeTurns` |
 | `fork.jsonl` | an ephemeral read-only fork at an older turn |
 | `interrupt-steer.jsonl` | an interrupt during `sleep 41`, whose terminal lives on until `backgroundTerminals/clean`; its `item/completed` comes after the next `turn/start`; then a steer |
+| `background-terminals.jsonl` | 2026-12-22, two turns that leave commands running (read-only sandbox, approval `never`; it begins with the first `turn/start`): output during and after a turn, though never the first line; one that ends by itself (`failed`, exit 3, with all its output); `backgroundTerminals/list`; `terminate`, after which its `item/completed` comes at once (`failed`, exit -1) and the others go on; `thread/unsubscribe`, which ended none (seen from outside: the process lived on 10 s later). Closing stdin after the last line ended Codex (exit 0) and every command |
 | `resume-badmodel.jsonl` | a resume in a new process; a model that does not exist |
 
-Not recorded: thinking, live command output, a plan list, `requestUserInput`, asks for files,
-permissions, MCP servers and subagents, `backgroundTerminals/terminate`. The driver follows the schema
+Not recorded: thinking, a plan list, `requestUserInput`, asks for files,
+permissions, MCP servers and subagents. The driver follows the schema
 there. `thread/settings/update` was seen with the real one on 2026-12-22 (signed out, no turn), but is in
 no file here; the fake answers it in the same words.
 
 ## Sanitizer
 
 `dev/scripts/tools/codex-fixtures.py <raw-dir>` writes the files; `--check` checks what is committed
-(both fail on an email, a home folder, a real id, a token, this machine's or user's name). The recorder
-replaced ids by numbered ones (the same id is the same number in every file), and the home folder by
-`/home/user`. The script then drops:
+(both fail on an email, a home folder, a real id, a token, this machine's or user's name). Ids are
+numbers (the same id is the same number in every file) and the home folder is `/home/user`: the first
+recorder did that itself, for `background-terminals` the script does. The script then drops:
 - messages the driver never reads and that tell about the account or its config: `account/updated`,
   `config/read`, `mcpServer/startupStatus/updated`, `remoteControl/status/changed`, `skills/changed`,
   `thread/readState/changed`, `turn/moderationMetadata`;

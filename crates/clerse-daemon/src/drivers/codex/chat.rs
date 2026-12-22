@@ -47,8 +47,8 @@ use tokio::time::{Instant, sleep_until};
 /// ([`Limits::stop`]).
 const STOP_LIMIT: Duration = Duration::from_secs(6);
 
-/// How often Codex is asked what still runs in the background. No recording shows that it tells the
-/// end of a command that ends by itself between turns.
+/// How often Codex is asked what still runs in the background. It tells each end by itself: this is
+/// for one that got lost, so that nothing is shown as running for ever.
 const LOOK_EVERY: Duration = Duration::from_secs(5);
 /// How long after a Stop: a command mostly ends at once, and says so.
 const LOOK_AFTER_STOP: Duration = Duration::from_secs(3);
@@ -597,17 +597,20 @@ impl CodexSession {
         }
     }
 
-    /// Codex says how it ended. After a Stop of the user's that is its end, whatever the exit code.
+    /// Codex says how it ended. One that it ended itself has the exit code -1 (after `terminate`) or
+    /// that of a signal (after `clean`): after a Stop of the user's that is `stopped`. A code of its
+    /// own means that it was over before the Stop reached it.
     fn left_ended(&mut self, id: &str, outcome: ToolOutcome, code: Option<i64>, output: &str) {
-        let Some(left) = self.left.get(id) else {
+        let Some(left) = self.left.get_mut(id) else {
             return;
         };
-        let stopped = left.stop != Ending::No
+        // A process has no exit code below 0.
+        let code = code.filter(|c| *c >= 0);
+        let its_own = code.is_some_and(|c| c < 128);
+        let stopped = left.stop != Ending::No && !its_own
             || matches!(outcome, ToolOutcome::Stopped | ToolOutcome::Declined);
-        // Nothing came piece by piece.
-        if left.wrote_nothing() {
-            self.left_wrote(id, output);
-        }
+        let written = left.wrote_in_all(output);
+        self.kept(written);
         let (status, code) = match (outcome, code) {
             _ if stopped => (ShellStatus::Stopped, None),
             (ToolOutcome::Done, None) | (_, Some(0)) => (ShellStatus::Done, code),
@@ -1477,6 +1480,108 @@ mod tests {
         chat.over(143).await;
         let line = chat.hears(vec![asked()]).await;
         assert_eq!(line, ended(ShellStatus::Stopped, None));
+    }
+
+    /// `background-terminals`: a turn leaves three commands running. One ends by itself with exit 3,
+    /// one is ended by a Stop, one goes on.
+    #[tokio::test]
+    async fn the_recorded_commands_end_as_they_did() {
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../dev/fixtures/codex/background-terminals.jsonl");
+        let text = std::fs::read_to_string(file).unwrap();
+        let mut lines = text
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap());
+        let start = lines.next().unwrap()["msg"].take();
+        assert_eq!(start["method"], "turn/start");
+        let recorded = start["params"]["threadId"].as_str().unwrap().to_owned();
+        let mut chat = chat(Limits::default()).await;
+        chat.send("hi").unwrap();
+
+        let mut files = HashMap::new();
+        let mut names: HashMap<String, String> = HashMap::new();
+        let mut ends = HashMap::new();
+        // Until the thread is given up.
+        for mut line in lines.take_while(|l| l["msg"]["method"] != "thread/unsubscribe") {
+            let mut msg = line["msg"].take();
+            if line["dir"] == "send" {
+                if msg["method"] == TERMINATE {
+                    let id = names["stop"].clone();
+                    chat.session.stop_task(&id);
+                }
+                continue;
+            }
+            if msg["params"]["threadId"] == *recorded {
+                msg["params"]["threadId"] = json!("t");
+            }
+            if msg["result"]["turn"].is_object() {
+                chat.codex.serves("turn/start", msg).await;
+            } else if msg["result"]["terminated"].is_boolean() {
+                let next = chat.session.next();
+                let sent = tokio::select! {
+                    event = next => panic!("{event:?}"),
+                    sent = chat.codex.serves(TERMINATE, msg) => sent,
+                };
+                assert_eq!(sent["threadId"], "t");
+            } else if msg["method"].is_string() && msg["method"] != "thread/started" {
+                chat.codex.says(msg).await;
+            }
+            while let Ok(event) = timeout(Duration::from_millis(1), chat.session.next()).await {
+                match event.unwrap() {
+                    DriverEvent::Background(BackgroundLine::Started { task, shell }) => {
+                        let name = shell.unwrap().1[2..6].to_owned();
+                        names.insert(name, task);
+                    }
+                    DriverEvent::Background(BackgroundLine::Output { task, path, .. }) => {
+                        files.insert(task, path);
+                    }
+                    DriverEvent::Background(BackgroundLine::Ended {
+                        task,
+                        status,
+                        exit_code,
+                        ..
+                    }) => {
+                        ends.insert(task, (status, exit_code));
+                    }
+                    DriverEvent::Background(line) => panic!("{line:?}"),
+                    _ => {}
+                }
+            }
+        }
+        let end = |name: &str| ends.get(&names[name]).copied();
+        assert_eq!(end("ends"), Some((ShellStatus::Failed, Some(3))));
+        assert_eq!(end("stop"), Some((ShellStatus::Stopped, None)));
+        assert_eq!(end("left"), None, "it still runs");
+        let wrote = |name: &str| std::fs::read_to_string(&files[&names[name]]).unwrap();
+        let lines = |name: &str, from: i32, to: i32| -> String {
+            (from..=to).map(|i| format!("{name} {i}\n")).collect()
+        };
+        // Codex sends no piece with the first line: it comes with the end.
+        assert_eq!(wrote("ends"), lines("ends", 1, 20));
+        assert_eq!(wrote("stop"), lines("stop", 1, 22));
+        assert!(wrote("left").starts_with("left 2\n"));
+    }
+
+    /// It was over before Codex got the Stop.
+    #[tokio::test]
+    async fn an_exit_code_of_its_own_stands_after_a_stop() {
+        for (code, end) in [
+            (3, ended(ShellStatus::Failed, Some(3))),
+            (0, ended(ShellStatus::Done, Some(0))),
+            (-1, ended(ShellStatus::Stopped, None)),
+        ] {
+            let mut chat = chat(Limits::default()).await;
+            chat.leaves_one().await;
+            chat.session.stop_task("c");
+            chat.over(code).await;
+            let asked = (TERMINATE, json!({ "result": { "terminated": false } }));
+            assert_eq!(chat.hears(vec![asked]).await, end, "{code}");
+        }
+        // Nobody here asked for it.
+        let mut chat = chat(Limits::default()).await;
+        chat.leaves_one().await;
+        chat.over(-1).await;
+        assert_eq!(chat.hears(vec![]).await, ended(ShellStatus::Failed, None));
     }
 
     #[tokio::test(start_paused = true)]

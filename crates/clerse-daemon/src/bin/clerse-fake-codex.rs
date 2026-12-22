@@ -13,13 +13,13 @@
 //!
 //! It never invents an outcome: an answer to an ask that differs from the recorded one ends the
 //! process with an error, and a request without a step gets an error reply. Five methods are
-//! answered without a step. Four of them no recording has: `thread/unsubscribe`;
-//! `mcpServerStatus/list`, which names no server;
-//! `thread/backgroundTerminals/terminate` (after the schema), which says `terminated: true` only for a
-//! terminal that was named so far and has not ended, and tells nothing of its end: only a script made
-//! for that does; and `thread/settings/update`, which gives a thread started
-//! here the sandbox that is asked for and reports all of its rights, in the real one's words. The
-//! fifth is `thread/backgroundTerminals/list`: those same terminals, as the recorded one lists them.
+//! answered without a step. Two of them no recording has: `mcpServerStatus/list`, which names no
+//! server; and `thread/settings/update`, which gives a thread started here the sandbox that is asked
+//! for and reports all of its rights, in the real one's words. Three are answered as in
+//! `background-terminals`: `thread/unsubscribe`; `thread/backgroundTerminals/list`, with the terminals
+//! that were named so far and have not ended; and `thread/backgroundTerminals/terminate`, which says
+//! `terminated: true` only for one of those. The end that the real one tells after it comes only from
+//! a step.
 
 use clerse_daemon::eprintln;
 use serde_json::{Value, json};
@@ -105,7 +105,9 @@ fn main() {
         }
         let Some(at) = find(&steps, &message) else {
             match method {
-                "thread/unsubscribe" => write(&json!({ "id": id, "result": {} })),
+                "thread/unsubscribe" => {
+                    write(&json!({ "id": id, "result": { "status": "unsubscribed" } }));
+                }
                 "mcpServerStatus/list" => write(&json!({ "id": id, "result": {
                     "data": [], "nextCursor": null } })),
                 "thread/backgroundTerminals/terminate" => {
