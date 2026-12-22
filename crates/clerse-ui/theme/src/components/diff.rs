@@ -343,6 +343,7 @@ pub fn diff_head(
         .children((path_chars > 0).then(|| {
             mono(TYPE_MONO_SMALL, CODE_TEXT)
                 .flex_none()
+                .debug_selector(|| "diff-path".into())
                 .child(SharedString::from(path_tail(path, path_chars)))
         }))
         .children(new_file.then(|| {
@@ -360,14 +361,18 @@ pub fn diff_head(
                 .flex_none()
                 .flex()
                 .gap(u(TYPE_MONO_SMALL * MONO_ADVANCE))
+                .debug_selector(|| "diff-counts".into())
                 .child(count(SUCCESS, added))
                 .child(count(DANGER, removed)),
         )
         .children(shows_nav.then(|| {
-            mono(TYPE_MONO_SMALL, TEXT_HINT)
-                .flex_none()
-                .ml_auto()
-                .child(SharedString::from(nav))
+            // It takes the rest of the row: with `ml_auto` taffy drops the row's gaps.
+            div().flex_1().flex().justify_end().child(
+                mono(TYPE_MONO_SMALL, TEXT_HINT)
+                    .flex_none()
+                    .debug_selector(|| "diff-hunks".into())
+                    .child(SharedString::from(nav)),
+            )
         }))
 }
 
