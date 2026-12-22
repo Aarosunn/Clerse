@@ -155,6 +155,7 @@ fn why_the_daemon_did_not_start_shows_until_one_answers() {
 fn restart_now_is_taken_by_the_next_try() {
     let old = NoDaemon::Old {
         turns: 1,
+        shells: 0,
         restarting: false,
     };
     let mut m = Model::new("/w");

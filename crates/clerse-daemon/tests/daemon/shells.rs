@@ -1,0 +1,233 @@
+//! Commands left running in the background (ADR 0026): the fake CLI's run until a test ends them.
+
+use crate::harness::{Client, Env, init_line, last_stdin, result_line, spawns, tool_result_line};
+use clerse_protocol::{Event, Node, Shell, ShellStatus};
+use serde_json::{Value, json};
+use std::time::Duration;
+
+/// A turn that leaves the shells `tasks` running; what comes later replays `later`.
+async fn env(tasks: &[&str], later: &str, extra: &str) -> Env {
+    let dir = tempfile::tempdir().unwrap();
+    let mut lines = vec![init_line()];
+    for t in tasks {
+        let call = format!("toolu_{t}");
+        lines.push(
+            json!({"type": "assistant", "parent_tool_use_id": null, "session_id": "s", "message": {
+                "content": [{"type": "tool_use", "id": call, "name": "Bash", "input": {
+                    "command": format!("run {t}"), "run_in_background": true}}]}})
+            .to_string(),
+        );
+        lines.push(
+            json!({"type": "system", "subtype": "task_started", "task_id": t, "tool_use_id": call,
+                "description": "Wait", "is_backgrounded": true, "task_type": "local_bash"})
+            .to_string(),
+        );
+        let output = dir.path().join(format!("{t}.output"));
+        std::fs::write(&output, format!("said by {t}\n")).unwrap();
+        let mut done: Value = serde_json::from_str(&tool_result_line(&call)).unwrap();
+        done["tool_use_result"] = json!({"backgroundTaskId": t, "backgroundOutputPath": output});
+        lines.push(done.to_string());
+    }
+    let mut result: Value = serde_json::from_str(&result_line("started")).unwrap();
+    result["total_cost_usd"] = json!(0.01);
+    lines.push(result.to_string());
+    let fixture = dir.path().join("shells.ndjson");
+    std::fs::write(&fixture, lines.join("\n")).unwrap();
+    let extra = format!(
+        "FAKE_CLAUDE_SHELLS='{}' FAKE_CLAUDE_LATER_FIXTURE='{}/../../dev/fixtures/claude/{later}.ndjson' {extra}",
+        dir.path().display(),
+        env!("CARGO_MANIFEST_DIR"),
+    );
+    let fixture = fixture.to_str().unwrap().to_owned();
+    Env::build(dir, &fixture, &extra).await
+}
+
+/// Ends the shell `task` of the fake CLI.
+fn end(env: &Env, task: &str, code: i32) {
+    // Whole at once: the fake may look at any time.
+    let (tmp, file) = (format!("{task}.tmp"), format!("{task}.end"));
+    std::fs::write(env.dir.path().join(&tmp), code.to_string()).unwrap();
+    std::fs::rename(env.dir.path().join(tmp), env.dir.path().join(file)).unwrap();
+}
+
+async fn shells(c: &mut Client, node: i64) -> Vec<Shell> {
+    serde_json::from_value(c.call("shell.list", json!({"node_id": node})).await).unwrap()
+}
+
+/// The next change of shell `id` to `status`.
+async fn becomes(c: &mut Client, id: i64, status: ShellStatus) -> Shell {
+    let ev = c
+        .wait_event(|e| matches!(e, Event::ShellUpdated { shell } if shell.id == id && shell.status == status))
+        .await;
+    let Event::ShellUpdated { shell } = ev else {
+        unreachable!()
+    };
+    shell
+}
+
+async fn node(c: &mut Client, pid: i64, id: i64) -> Node {
+    (c.nodes(pid).await.into_iter())
+        .find(|n| n.id == id)
+        .unwrap()
+}
+
+#[tokio::test]
+async fn one_shell_ending_leaves_the_other_running_and_the_clis_own_turn_never_reaches_the_chat() {
+    let env = env(&["b1", "b2"], "resume", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "start two").await;
+    let before = c.nodes(pid).await;
+    let both = shells(&mut c, a1).await;
+    assert_eq!(both.len(), 2);
+    assert_eq!(both[0].command, "run b1");
+    assert_eq!(both[0].parent_node_id, a1);
+    let output = c
+        .call("shell.output", json!({"shell_id": both[1].id}))
+        .await;
+    assert_eq!(output["text"], "said by b2\n");
+    let version = c.call("daemon.version", json!({})).await;
+    assert_eq!(version["shells"], 2);
+    let refused = c.try_call("daemon.stop", json!({})).await.unwrap_err();
+    assert_eq!(refused.0, "busy");
+
+    end(&env, "b1", 3);
+    let ended = becomes(&mut c, both[0].id, ShellStatus::Failed).await;
+    assert_eq!(
+        (ended.exit_code, ended.waited, ended.told),
+        (Some(3), false, false)
+    );
+    // What the CLI's own turn cost, stopped as it began, is the reply's.
+    let old = before.iter().find(|n| n.id == a1).unwrap();
+    let billed = c
+        .wait_event(|e| {
+            matches!(e, Event::NodeUpdated { node } if node.id == a1
+                && node.content.cost_usd != old.content.cost_usd)
+        })
+        .await;
+    let Event::NodeUpdated { node: billed } = billed else {
+        unreachable!()
+    };
+    let more = billed.content.cost_usd.unwrap() - old.content.cost_usd.unwrap();
+    assert!((more - 0.0031).abs() < 1e-9, "{more}");
+    assert_eq!(billed.content.text, old.content.text);
+
+    let a2 = c.turn(a1, "and now?").await;
+    assert_eq!(spawns(&env), 1, "in the same process: {}", env.log());
+    let nodes = c.nodes(pid).await;
+    assert_eq!(nodes.len(), before.len() + 2, "only the user's turn is new");
+    assert!(nodes.iter().all(|n| !n.content.text.contains("OWN TURN")));
+    let now = shells(&mut c, a2).await;
+    assert_eq!(now[1].status, ShellStatus::Running);
+    end(&env, "b2", 0);
+    let ended = becomes(&mut c, both[1].id, ShellStatus::Done).await;
+    assert_eq!(ended.exit_code, Some(0));
+}
+
+#[tokio::test]
+async fn an_unanswered_interrupt_kills_and_marks_the_rest_stopped() {
+    let env = env(&["b1", "b2"], "resume", "FAKE_CLAUDE_DEAF=1").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "start two").await;
+    let both = shells(&mut c, a1).await;
+    end(&env, "b1", 0);
+    becomes(&mut c, both[0].id, ShellStatus::Done).await;
+    becomes(&mut c, both[1].id, ShellStatus::Stopped).await;
+    // Its output outlives it.
+    let output = c
+        .call("shell.output", json!({"shell_id": both[1].id}))
+        .await;
+    assert_eq!(output["text"], "said by b2\n");
+    c.turn(a1, "go on").await;
+    assert_eq!(spawns(&env), 2, "{}", env.log());
+}
+
+#[tokio::test]
+async fn stop_sends_stop_task_and_gives_no_quiet_row() {
+    let env = env(&["b1", "b2"], "resume", "").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "start two").await;
+    let both = shells(&mut c, a1).await;
+    c.call("shell.stop", json!({"shell_id": both[0].id})).await;
+    let stopped = becomes(&mut c, both[0].id, ShellStatus::Stopped).await;
+    assert_eq!((stopped.exit_code, stopped.told), (None, false));
+    assert!(env.log().contains(r#""subtype":"stop_task""#));
+    let told = c.try_call("shell.tell", json!({"shell_id": both[0].id}));
+    assert_eq!(told.await.unwrap_err().0, "bad_request");
+    c.call("shell.stop", json!({"shell_id": both[0].id})).await; // nothing happens
+    let missing = c.try_call("shell.stop", json!({"shell_id": 99})).await;
+    assert_eq!(missing.unwrap_err().0, "not_found");
+    c.turn(a1, "go on").await;
+    assert_eq!(spawns(&env), 1);
+    assert!(
+        !env.log().contains(r#""subtype":"interrupt""#),
+        "no turn came of it"
+    );
+    assert_eq!(shells(&mut c, a1).await[1].status, ShellStatus::Running);
+}
+
+#[tokio::test]
+async fn tell_waits_for_the_running_turn_and_works_once() {
+    // Later turns ask to write a file: they run until the test answers.
+    let env = env(&["b1"], "deny", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "start one").await;
+    let id = shells(&mut c, a1).await[0].id;
+    let running = c.try_call("shell.tell", json!({"shell_id": id})).await;
+    assert_eq!(running.unwrap_err().0, "bad_request", "it has not ended");
+    end(&env, "b1", 3);
+    becomes(&mut c, id, ShellStatus::Failed).await;
+
+    let started = c.start(a1, "write").await.unwrap();
+    let a2 = started["assistant_node"]["id"].as_i64().unwrap();
+    let ask = c.control_request().await;
+    let told = c.call("shell.tell", json!({"shell_id": id})).await;
+    assert_eq!(told["told"], true);
+    let nodes = c.nodes(pid).await.len();
+    let again = c.try_call("shell.tell", json!({"shell_id": id})).await;
+    assert_eq!(again.unwrap_err().0, "bad_request", "once");
+    let deny = |id: &str| json!({"request_id": id, "decision": "deny"});
+    c.call("permission.respond", deny(&ask.request_id)).await;
+    c.finished(a2).await;
+
+    let ask = c.control_request().await; // of the turn that tells it
+    let all = c.nodes(pid).await;
+    assert_eq!(all.len(), nodes + 2);
+    let said = all.iter().find(|n| n.content.shell_id == Some(id)).unwrap();
+    assert_eq!(said.parent_id, Some(a2));
+    assert!(said.content.text.contains("run b1") && said.content.text.contains("exit code 3"));
+    assert!(said.content.text.contains("said by b1"));
+    assert!(last_stdin(&env).contains("Written by Clerse"));
+    c.call("permission.respond", deny(&ask.request_id)).await;
+    c.finished(ask.node_id).await;
+    assert_eq!(spawns(&env), 1, "in the process that ran it");
+    // Longer than a second message would take to come.
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(c.nodes(pid).await.len(), nodes + 2);
+}
+
+#[tokio::test]
+async fn a_shell_goes_on_after_a_stop_and_ends_with_the_daemon() {
+    let mut env = env(&["b1"], "interrupt_text", "FAKE_CLAUDE_DELAY_MS=50").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "start one").await;
+    let started = c.start(a1, "talk").await.unwrap();
+    let a2 = started["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::AssistantDelta { node_id, .. } if *node_id == a2))
+        .await;
+    c.call("turn.cancel", json!({"node_id": a2})).await;
+    c.finished(a2).await;
+    assert!(!node(&mut c, pid, a2).await.content.text.is_empty());
+    assert_eq!(shells(&mut c, a1).await[0].status, ShellStatus::Running);
+
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    let after = shells(&mut c, a1).await;
+    assert_eq!(after[0].status, ShellStatus::Stopped);
+    assert!(after[0].ended_at.is_some());
+}

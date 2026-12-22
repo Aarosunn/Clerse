@@ -8,9 +8,13 @@ use clerse_protocol::{DaemonVersion, ErrorCode, PROTOCOL, RpcError};
 pub enum NoDaemon {
     /// None answers, or it did not start: the reason.
     Down(String),
-    /// An older one still works on `turns` replies (0: on a side question or a description).
-    /// `restarting`: the user asked not to wait for them.
-    Old { turns: u32, restarting: bool },
+    /// An older one still works on `turns` replies and runs `shells` commands in the background
+    /// (0 and 0: a side question or a description). `restarting`: the user asked not to wait.
+    Old {
+        turns: u32,
+        shells: u32,
+        restarting: bool,
+    },
     /// v0.1.0's, which a client can't stop.
     BeforeVersions,
     /// A newer one: this window is the old part.
@@ -31,20 +35,34 @@ impl NoDaemon {
             NoDaemon::Old {
                 restarting: true, ..
             } => "Restarting…".into(),
-            NoDaemon::Old { turns: n @ 2.., .. } => format!(
-                "{n} replies are still running in the old version. The new one starts when they \
-                 are done; restarting now ends them."
-            ),
-            NoDaemon::Old { turns, .. } => format!(
-                "{} is still {} in the old version. The new one starts when it is done; \
-                 restarting now ends it.",
-                if *turns == 1 { "1 reply" } else { "An answer" },
-                if *turns == 1 {
-                    "running"
+            NoDaemon::Old { turns, shells, .. } => {
+                let some = |n: u32, one: &str, more: &str| match n {
+                    0 => None,
+                    1 => Some(format!("1 {one}")),
+                    n => Some(format!("{n} {more}")),
+                };
+                let running = [
+                    some(*turns, "reply", "replies"),
+                    some(*shells, "background command", "background commands"),
+                ];
+                let running = running.into_iter().flatten().collect::<Vec<_>>();
+                let (what, one) = if running.is_empty() {
+                    ("An answer is still being written".to_owned(), true)
                 } else {
-                    "being written"
-                },
-            ),
+                    let one = turns + shells == 1;
+                    let is = if one { "is" } else { "are" };
+                    (format!("{} {is} still running", running.join(" and ")), one)
+                };
+                let (they, them) = if one {
+                    ("it is", "it")
+                } else {
+                    ("they are", "them")
+                };
+                format!(
+                    "{what} in the old version. The new one starts when {they} done; restarting \
+                     now ends {them}."
+                )
+            }
             NoDaemon::BeforeVersions => "The old version still runs in the background. Close its \
                 windows and run `pkill -x clerse-daemon` (it saves and exits); this window then \
                 goes on."
@@ -71,7 +89,7 @@ impl NoDaemon {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Age {
     Same,
-    Older { turns: u32 },
+    Older { turns: u32, shells: u32 },
     BeforeVersions,
     Newer,
 }
@@ -84,7 +102,10 @@ pub fn age_of(answer: Result<DaemonVersion, RpcError>) -> Result<Age, String> {
         Ok(v) => {
             let ours = (PROTOCOL, release(env!("CARGO_PKG_VERSION")));
             Ok(match (v.protocol, release(&v.version)).cmp(&ours) {
-                Less => Age::Older { turns: v.turns },
+                Less => Age::Older {
+                    turns: v.turns,
+                    shells: v.shells,
+                },
                 Equal => Age::Same,
                 Greater => Age::Newer,
             })
@@ -117,13 +138,18 @@ mod tests {
                 version: version.into(),
                 protocol,
                 turns: 3,
+                shells: 1,
             }))
             .unwrap()
         };
+        let older = Age::Older {
+            turns: 3,
+            shells: 1,
+        };
         assert_eq!(age(ours, PROTOCOL), Age::Same);
-        assert_eq!(age("0.0.9", PROTOCOL), Age::Older { turns: 3 });
+        assert_eq!(age("0.0.9", PROTOCOL), older);
         assert_eq!(age("99.0.0", PROTOCOL), Age::Newer);
-        assert_eq!(age("99.0.0", PROTOCOL - 1), Age::Older { turns: 3 });
+        assert_eq!(age("99.0.0", PROTOCOL - 1), older);
         assert_eq!(age("0.0.9", PROTOCOL + 1), Age::Newer);
         assert!(release("0.10.0") > release("0.9.9"));
         let refused = |code| age_of(Err(RpcError::new(code, "no")));
@@ -133,15 +159,19 @@ mod tests {
 
     #[test]
     fn what_still_runs_is_counted() {
-        let says = |turns| {
+        let says = |turns, shells| {
             NoDaemon::Old {
                 turns,
+                shells,
                 restarting: false,
             }
             .why()
         };
-        assert!(says(0).starts_with("An answer is still being written in"));
-        assert!(says(1).starts_with("1 reply is still running in"));
-        assert!(says(2).starts_with("2 replies are still running in"));
+        assert!(says(0, 0).starts_with("An answer is still being written in"));
+        assert!(says(1, 0).starts_with("1 reply is still running in"));
+        assert!(says(2, 0).starts_with("2 replies are still running in"));
+        assert!(says(0, 1).starts_with("1 background command is still running in"));
+        assert!(says(1, 2).starts_with("1 reply and 2 background commands are still running in"));
+        assert!(says(0, 2).ends_with("when they are done; restarting now ends them."));
     }
 }
