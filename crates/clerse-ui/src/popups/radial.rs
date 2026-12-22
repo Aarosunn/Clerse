@@ -1251,6 +1251,7 @@ mod tests {
         wb.update(cx, |t, _| t.live_mut().unwrap().model.asides.push(aside(7)));
         cx.simulate_keystrokes("B");
         redraw(cx);
+        settle_popup(cx);
         let mode = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
             wb.read_with(cx, |t, _| t.live_ref().unwrap().model.btw_mode())
         };

@@ -280,6 +280,7 @@ pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) ->
 /// input is here.
 fn details(r: &PermissionRequest) -> Vec<String> {
     let mut lines = ask_details(r);
+    lines.splice(..0, r.agent_id.map(|_| by_agent(None)));
     match kind(r) {
         Kind::Url if r.driver == Driver::Claude => lines.extend(input_beside(&r.input, &["url"])),
         Kind::Search if r.driver == Driver::Claude => {
