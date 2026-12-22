@@ -112,7 +112,6 @@ fn the_permissions_page_is_the_timeout_its_choice_the_model_and_the_rules() {
         ]
     );
     assert_eq!((w.selected, w.open), (0, None));
-    assert!(p.model.is_none());
     assert!(!format!("{p:?}").contains("claude_bin"));
     assert_eq!(
         rules_of(&p),
@@ -331,10 +330,14 @@ fn clicks_open_and_pick_the_choice_remove_a_rule_and_put_the_keys_on_the_page() 
 }
 
 #[test]
-fn the_permissions_page_has_no_model_row() {
-    let l = live(vec![]);
-    let st = on_page();
-    assert!(perms(&l, &st).model.is_none());
+fn m_on_the_permissions_page_does_nothing_and_leaves_it_the_keys() {
+    let l = with_rules();
+    let mut st = on_page();
+    let was = st.clone();
+    assert_eq!(key(&mut st, &l, "m"), None);
+    assert_eq!(st, was);
+    key(&mut st, &l, "j");
+    assert_eq!(st.row, 1);
 }
 
 #[test]
@@ -443,12 +446,12 @@ fn ctrl_h_leaves_the_page_even_with_the_choice_open() {
 fn ctrl_l_on_the_page_changes_nothing() {
     let l = live(vec![]);
     let mut st = on_page();
-    keys(&mut st, &l, &["j", "m"]);
-    assert_eq!((st.row, st.ui.open), (1, Some(0)));
+    keys(&mut st, &l, &["j", "enter"]);
+    assert_eq!((st.row, st.sheet.when), (1, Some(0)));
     // menu.js: ctrl l on the page does nothing; the row and the open list stay.
     key(&mut st, &l, "ctrl-l");
     assert_eq!(
-        (st.sheet.zone, st.row, st.ui.open),
+        (st.sheet.zone, st.row, st.sheet.when),
         (SheetZone::Page, 1, Some(0))
     );
 }
@@ -475,26 +478,25 @@ fn the_keys_sheet_takes_the_keys_from_a_field_open_under_it() {
     assert_eq!((st.layer, st.sheet.keys), (Layer::Settings, false));
 }
 
-/// Hfix: an open dropdown or timeout choice never keeps the keys behind a sheet that closed:
-/// the Hub reopening, or Waiting opening, drops them (with a half-typed model).
+/// Hfix: an open timeout choice never keeps the keys behind a sheet that closed: the Hub
+/// reopening, or Waiting opening, drops it.
 #[test]
-fn reopening_the_hub_or_opening_waiting_drops_the_open_controls() {
+fn reopening_the_hub_or_opening_waiting_drops_the_open_choice() {
     let l = with_rules();
     let open = || {
         let mut st = on_page();
-        keys(&mut st, &l, &["m"]);
-        assert!(st.ui.open.is_some());
-        st.sheet.when = Some(0);
+        keys(&mut st, &l, &["j", "enter"]);
+        assert!(st.sheet.when.is_some());
         st
     };
     let mut st = open();
     st.opened();
-    assert_eq!((st.ui.open, st.sheet.when), (None, None));
+    assert_eq!(st.sheet.when, None);
     assert_eq!(key(&mut st, &l, "?"), None);
     assert!(st.keys, "the list has the keys, not a dropdown");
     let mut st = open();
     open_waiting(&mut st, &l);
-    assert_eq!((st.ui.open, st.sheet.when), (None, None));
+    assert_eq!(st.sheet.when, None);
 }
 
 /// Hfix: Settings opens with nothing of the list's still taking the keys: its `?` sheet, a
@@ -614,13 +616,6 @@ fn fixture_scenes_are_untouched() {
         assert_eq!(sc.validate(), Ok(()), "{n}");
         assert_ne!(sc.backdrop, Backdrop::Live);
     }
-    let Some(Overlay::Settings(s)) = menu_fixtures::load("misc-7").unwrap().overlay else {
-        panic!()
-    };
-    let Page::Permissions(p) = s.page else {
-        panic!()
-    };
-    assert!(p.model.is_none());
 }
 
 fn usage_page(l: &Live, st: &MenuState) -> Vec<Usage> {

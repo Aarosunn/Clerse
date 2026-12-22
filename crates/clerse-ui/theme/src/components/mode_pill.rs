@@ -1,9 +1,7 @@
 //! C0: the permission mode pill in a chat's control row, and its approvals-off cue (artifact
-//! `.cwin-ctl button.pmode`, index.html 993-1000). One quiet look for every mode, tinted for
-//! Plan; Bypass (approvals off) is the brick pill with cream text, the artifact's only Bypass
-//! cue (its other `bypass` lines, 2208 / 3902 / 3975, are behaviour: no permission prompts).
-//! The theme knows tones, not modes: C23u maps Ask / Auto to `Quiet`, Plan to `Plan` and Bypass
-//! to `ApprovalsOff`, and supplies the word and the tooltip.
+//! `.cwin-ctl button.pmode`, index.html 973-978): quiet grey, or the brick pill with cream text,
+//! which is the artifact's only cue that approvals are off. The theme knows tones, not modes: the app
+//! maps its modes to them and supplies the word and the tooltip.
 
 use super::*;
 use gpui::{
@@ -14,10 +12,8 @@ use gpui::{
 /// How the pill is tinted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PillTone {
-    /// The quiet grey pill (Ask, Auto).
+    /// The quiet grey pill (Auto).
     Quiet,
-    /// The blue-grey Plan pill.
-    Plan,
     /// Approvals off (Bypass): brick, cream text.
     ApprovalsOff,
 }
@@ -31,8 +27,8 @@ pub struct PillLook {
     pub hover_text: u32,
 }
 
-/// The colours for `tone`. Plan keeps its text colour on hover (its rule follows `:hover` in the
-/// CSS at equal specificity); the others brighten to [`TEXT`] / stay cream.
+/// The colours for `tone`: on hover the quiet pill's text brightens to [`TEXT`], the brick one's
+/// stays cream.
 pub fn pill_look(tone: PillTone) -> PillLook {
     match tone {
         PillTone::Quiet => PillLook {
@@ -40,12 +36,6 @@ pub fn pill_look(tone: PillTone) -> PillLook {
             text: MODE_PILL_TEXT,
             hover_bg: MODE_PILL_HOVER,
             hover_text: TEXT,
-        },
-        PillTone::Plan => PillLook {
-            bg: MODE_PILL_PLAN_BG,
-            text: MODE_PILL_PLAN_TEXT,
-            hover_bg: MODE_PILL_PLAN_HOVER,
-            hover_text: MODE_PILL_PLAN_TEXT,
         },
         PillTone::ApprovalsOff => PillLook {
             bg: BRICK,
@@ -152,7 +142,7 @@ mod tests {
     fn the_pill_is_as_wide_as_its_padding_dot_gap_and_word() {
         // 9 + 9 padding, 6 dot, 6 gap, 3 mono chars of 7.2.
         assert!((mode_pill_width("ask") - 51.6).abs() < 1e-4);
-        assert!(mode_pill_width("bypass") > mode_pill_width("plan"));
+        assert!(mode_pill_width("bypass") > mode_pill_width("auto"));
     }
 
     #[test]
@@ -160,15 +150,5 @@ mod tests {
         let q = pill_look(PillTone::Quiet);
         assert_eq!((q.bg, q.text), (MODE_PILL_BG, MODE_PILL_TEXT));
         assert_eq!((q.hover_bg, q.hover_text), (MODE_PILL_HOVER, TEXT));
-    }
-
-    #[test]
-    fn plan_is_tinted_and_keeps_its_text_on_hover() {
-        let p = pill_look(PillTone::Plan);
-        assert_eq!((p.bg, p.text), (MODE_PILL_PLAN_BG, MODE_PILL_PLAN_TEXT));
-        assert_eq!(
-            (p.hover_bg, p.hover_text),
-            (MODE_PILL_PLAN_HOVER, MODE_PILL_PLAN_TEXT)
-        );
     }
 }
