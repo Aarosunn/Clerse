@@ -1,11 +1,20 @@
 use std::borrow::Cow;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use schemars::{JsonSchema, json_schema};
 
 /// The OpenType features that can be configured for a given font.
-#[derive(Default, Clone, Eq, PartialEq, Hash)]
+#[derive(Clone, Eq, PartialEq, Hash)]
 pub struct FontFeatures(pub Arc<Vec<(String, u32)>>);
+
+impl Default for FontFeatures {
+    /// Clerse: always the same empty list. Each text and each layer begins with a default text
+    /// style in every frame.
+    fn default() -> Self {
+        static NONE: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures(Arc::default()));
+        NONE.clone()
+    }
+}
 
 impl FontFeatures {
     /// Disables `calt`.

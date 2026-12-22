@@ -8,8 +8,9 @@ use super::*;
 use crate::icons::{Icon, icon};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    px,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -46,12 +47,7 @@ impl PartialEq for Acts {
 
 impl Acts {
     /// `does`, in the cell of the window `id`. Without an id nothing is kept, nor needs a cell.
-    pub(super) fn of(
-        id: &Option<ElementId>,
-        does: Does,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Self {
+    pub(super) fn of(id: &Option<ElementId>, does: Does, window: &mut Window) -> Self {
         let has = [
             does.tab.is_some(),
             does.tab_down.is_some(),
@@ -67,8 +63,12 @@ impl Acts {
         let cell = match id {
             Some(id) => {
                 let key = ElementId::from((id.clone(), "head-acts"));
-                let cell = window.use_keyed_state(key, cx, |_, _| Rc::<RefCell<Does>>::default());
-                cell.read(cx).clone()
+                window.with_global_id(key, |key, window| {
+                    window.with_element_state(key, |cell: Option<Rc<RefCell<Does>>>, _| {
+                        let cell = cell.unwrap_or_default();
+                        (cell.clone(), cell)
+                    })
+                })
             }
             None => Rc::default(),
         };
@@ -77,27 +77,33 @@ impl Acts {
     }
 
     /// The click of the part `of` names, if it has one.
-    fn click(&self, of: fn(&Does) -> &Option<ClickHandler>) -> Option<ClickHandler> {
+    fn click(
+        &self,
+        of: fn(&Does) -> &Option<ClickHandler>,
+    ) -> Option<impl Fn(&ClickEvent, &mut Window, &mut App) + use<>> {
         of(&self.does.borrow()).as_ref()?;
         let does = self.does.clone();
-        Some(Rc::new(move |e, w, cx| {
+        Some(move |e: &ClickEvent, w: &mut Window, cx: &mut App| {
             let act = of(&does.borrow()).clone();
             if let Some(act) = act {
                 act(e, w, cx)
             }
-        }))
+        })
     }
 
     /// The press of the part `of` names, if it has one.
-    fn down(&self, of: fn(&Does) -> &Option<DownHandler>) -> Option<DownHandler> {
+    fn down(
+        &self,
+        of: fn(&Does) -> &Option<DownHandler>,
+    ) -> Option<impl Fn(&MouseDownEvent, &mut Window, &mut App) + use<>> {
         of(&self.does.borrow()).as_ref()?;
         let does = self.does.clone();
-        Some(Rc::new(move |e, w, cx| {
+        Some(move |e: &MouseDownEvent, w: &mut Window, cx: &mut App| {
             let act = of(&does.borrow()).clone();
             if let Some(act) = act {
                 act(e, w, cx)
             }
-        }))
+        })
     }
 
     /// The click of a pill or a chip.
@@ -180,17 +186,17 @@ impl Head {
         let tab = match self.acts.down(|a| &a.tab_down).filter(|_| drags) {
             Some(down) => tab
                 .debug_selector(sel("win-tab"))
-                .on_mouse_down(MouseButton::Left, move |e, w, cx| down(e, w, cx)),
+                .on_mouse_down(MouseButton::Left, down),
             None => tab,
         };
-        let tab = clickable_tab(tab, &self.id, &self.acts.click(|a| &a.tab), drags);
+        let tab = clickable_tab(tab, &self.id, self.acts.click(|a| &a.tab), drags);
         let head = div().h(u(self.look().tab)).flex().child(tab);
         match head_down {
             Some(down) => head
                 .id("win-head")
                 .debug_selector(sel("win-head"))
                 .cursor(HitZone::Head.cursor())
-                .on_mouse_down(MouseButton::Left, move |e, w, cx| down(e, w, cx))
+                .on_mouse_down(MouseButton::Left, down)
                 .into_any_element(),
             None => head.into_any_element(),
         }
@@ -356,7 +362,7 @@ impl Head {
                             .cursor_pointer()
                             .tooltip(text_tip(tip))
                             .on_mouse_down(gpui::MouseButton::Left, keep_press)
-                            .on_click(move |e, w, cx| h(e, w, cx))
+                            .on_click(h)
                             .child(icon(Icon::ArrowUpLeft, u(12.), color(BRANCH_CHIP_ICON)))
                     }),
             )
@@ -454,7 +460,7 @@ impl Buttons {
                 .debug_selector(|| "win-owner".to_string())
                 .cursor_pointer()
                 .tooltip(text_tip(tip))
-                .on_click(move |e, w, cx| h(e, w, cx))
+                .on_click(h)
                 .into_any_element()
         });
         let lead: Vec<AnyElement> = chips.chain(pill).chain(owner).collect();
@@ -488,10 +494,10 @@ impl Buttons {
                 .debug_selector(move || sel.clone())
                 .cursor_pointer()
                 .tooltip(text_tip(self.close_says))
-                .on_click(move |e, w, cx| h(e, w, cx))
+                .on_click(h)
         });
         let (min, max) = (self.acts.click(|a| &a.min), self.acts.click(|a| &a.max));
-        controls(lead, look.tab, look, &self.id, &min, &max, self.shown)
+        controls(lead, look.tab, look, &self.id, min, max, self.shown)
             .children(link)
             .children(close)
             .into_any_element()
