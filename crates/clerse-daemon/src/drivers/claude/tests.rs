@@ -1,8 +1,8 @@
 //! Tests that read recorded `dev/fixtures/claude/*.ndjson` and span the parser and the turn logic.
 
 use super::command::unlisted_tools;
-use super::parser::{CliEvent, parse_line};
-use super::turn::{classify, per_turn_cost};
+use super::parser::{CliEvent, classify, parse_line};
+use crate::execution::turn::per_turn_cost;
 use clerse_protocol::EndReason;
 use serde_json::Value;
 

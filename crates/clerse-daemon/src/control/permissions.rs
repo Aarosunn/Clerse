@@ -10,12 +10,13 @@
 
 use crate::App;
 use crate::data::store::now_ms;
+use crate::drivers::claude::{allow_line, deny_line};
 use clerse_protocol::{
     AgentId, Allow, AllowRule, AllowRuleId, DecidedPermission, Decision, Driver, ErrorCode, Event,
     Inbox, NodeId, PermissionMode, PermissionOutcome, PermissionRequest, ProjectId, RpcError,
     ToolKind,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -578,40 +579,10 @@ pub fn cancel_node(app: &Arc<App>, node_id: NodeId, reason: &str) {
     }
 }
 
-pub fn allow_line(request_id: &str, updated_input: Value) -> String {
-    control_response(json!({
-        "subtype": "success",
-        "request_id": request_id,
-        "response": {"behavior": "allow", "updatedInput": updated_input},
-    }))
-}
-
-pub(crate) fn deny_line(request_id: &str, message: &str) -> String {
-    control_response(json!({
-        "subtype": "success",
-        "request_id": request_id,
-        "response": {"behavior": "deny", "message": message},
-    }))
-}
-
-/// Reply for control requests other than `can_use_tool`.
-pub fn unsupported_line(request_id: &str) -> String {
-    control_response(json!({
-        "subtype": "error",
-        "request_id": request_id,
-        "error": "unsupported in clerse v0",
-    }))
-}
-
-fn control_response(response: Value) -> String {
-    let mut s = json!({"type": "control_response", "response": response}).to_string();
-    s.push('\n');
-    s
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn timeout_is_clamped_and_defaults() {

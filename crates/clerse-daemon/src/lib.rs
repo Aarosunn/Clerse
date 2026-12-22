@@ -1,14 +1,15 @@
 //! Clerse daemon: owns the conversation DAG in SQLite, drives `claude -p` (one turn per window, ADR 0008),
 //! bridges permission prompts, and serves the `clerse_protocol` API on a Unix socket.
 //!
-//! Module map: `data` (SQLite store) · `control` (permission bridge) · `execution` (pool of persistent processes) ·
-//! `communication` (socket server, request dispatch) · `drivers` (`claude` command builder, line parser, turn runner) ·
-//! `features` (btw side questions, chat, plan, context snapshots, Views).
+//! Module map: `data` (SQLite store) · `control` (permission bridge) · `execution` (starting and running a turn, pool of
+//! persistent processes) · `communication` (socket server, request dispatch) · `drivers` (`claude`: command, process, lines
+//! in and out) · `features` (btw side questions, chat, plan, context snapshots, Views) · `errors` (a request's refusals).
 
 mod communication;
 mod control;
 mod data;
 mod drivers;
+mod errors;
 mod execution;
 mod features;
 
