@@ -727,8 +727,10 @@ fn in_short(evs: &[DriverEvent]) -> String {
                     End::Failed { .. } => "error",
                     End::SessionGone => "gone",
                 },
-                DriverEvent::SelfTurn => "self-turn",
+                DriverEvent::OwnTurn { .. } => "own turn",
+                DriverEvent::Background(_) => "background",
                 // Claude has none of these.
+                DriverEvent::SelfTurn => "self-turn",
                 DriverEvent::ToolOutput { .. } => "output",
                 DriverEvent::AskGone(_) => "ask gone",
                 DriverEvent::Warning(_) => "warning",
@@ -758,7 +760,7 @@ const TOLD: [(&str, &str); 33] = [
         "opened model AskUserQuestion ask done start text end completed",
     ),
     ("attach", "opened model Read done start text end completed"),
-    ("bg_idle", "self-turn"),
+    ("bg_idle", "agent own turn"),
     (
         "btw_fork_notasks",
         "opened model TaskUpdate done TaskList done start text end completed",
@@ -1112,9 +1114,10 @@ fn what_only_a_turn_prints_is_a_turn_of_its_own_once_ours_is_over() {
     let mut t = chat();
     t.begin();
     told(&mut t, fixture("resume"));
-    let evs = Vec::from(told(&mut t, fixture("bg_idle")).events);
-    assert!(evs.len() > 1);
-    assert!(evs.iter().all(|e| *e == DriverEvent::SelfTurn), "{evs:?}");
+    let out = told(&mut t, fixture("bg_idle"));
+    assert!(out.interrupt, "it is ended as soon as it begins");
+    // The end of the task comes first, and is none of it.
+    assert_eq!(in_short(&Vec::from(out.events)), "agent own turn", "once");
 
     // An ask nobody waits for gets no card and no answer; the CLI must not be told anything.
     for name in ["deny", "ask"] {
@@ -1123,7 +1126,8 @@ fn what_only_a_turn_prints_is_a_turn_of_its_own_once_ours_is_over() {
             .filter(|e| matches!(e, CliEvent::CanUseTool(_)))
             .collect();
         let out = told(&mut t, ask);
-        assert_eq!(out.events, [DriverEvent::SelfTurn], "{name}");
+        assert_eq!(out.events, [], "{name}");
+        assert!(t.own_turn());
         assert!(out.lines.is_empty());
     }
 

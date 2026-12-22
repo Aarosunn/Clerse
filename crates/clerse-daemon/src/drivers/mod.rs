@@ -26,7 +26,11 @@
 //! - Every ask of the CLI becomes a [`DriverEvent::Ask`], or a no. A yes needs a [`Verdict`], and is
 //!   for that one call: never tell a CLI "always".
 //! - `next` is cancel safe, and says `Gone` only when the process is reaped or the conversation over.
-//! - What the CLI does outside a turn is [`DriverEvent::SelfTurn`], never text of the last turn.
+//! - What the CLI does outside a turn is never text of the last turn. A driver that can end a turn the
+//!   CLI started by itself, and keep what runs in the background, does so and says
+//!   [`DriverEvent::OwnTurn`]; [`DriverEvent::SelfTurn`] costs the session.
+//! - All a CLI leaves running is told as [`DriverEvent::Background`]: a session with something
+//!   running is not idle.
 //! - Killing a session kills all it started; in a shared process, its neighbours must hear of it.
 
 use crate::App;
@@ -71,8 +75,9 @@ pub(crate) trait Session {
     /// if it was its own, reaped; every later call says so again.
     async fn next(&mut self) -> Result<DriverEvent, Gone>;
     /// Starts a turn, without waiting for the CLI: one [`DriverEvent::TurnEnd`] follows, or `Gone`.
-    /// Never called while a turn runs, and only with a `setup` that fits. `NotSent`: the session
-    /// cannot take it any more, open another one. A new session always takes its first message.
+    /// Never called while a turn of ours runs, and only with a `setup` that fits. The message may wait
+    /// in the driver while the CLI ends a turn of its own. `NotSent`: the session cannot take it any
+    /// more, open another one. A new session always takes its first message.
     fn send(&mut self, prompt: &Prompt, setup: &Setup) -> Result<(), NotSent>;
     /// Tells the CLI what the permission bridge decided. The only way to say yes, and no driver can
     /// make a [`Verdict`]. Nothing is sent for an ask that is not open (any more) in this turn.
@@ -81,6 +86,9 @@ pub(crate) trait Session {
     fn refuse(&mut self, ask: AskId, why: &str);
     /// Asks the CLI to end the running turn and to keep the conversation.
     fn interrupt(&mut self) -> Stop;
+    /// Ends one task in the background, by the CLI's id for it; [`DriverEvent::Background`] says when.
+    /// It may have ended already.
+    fn stop_task(&mut self, task: &str);
     /// Ends the conversation now, with everything it started. [`Self::next`] then says `Gone`.
     fn kill(&mut self);
     /// May an idle session whose last turn ran as `was` run one as `wanted`? Each driver knows what
@@ -230,6 +238,10 @@ impl AnySession {
 
     pub(crate) fn interrupt(&mut self) -> Stop {
         each!(self, s => s.interrupt())
+    }
+
+    pub(crate) fn stop_task(&mut self, task: &str) {
+        each!(self, s => s.stop_task(task));
     }
 
     pub(crate) fn kill(&mut self) {
