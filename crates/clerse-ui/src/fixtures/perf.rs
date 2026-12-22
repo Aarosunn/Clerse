@@ -5,12 +5,19 @@
 
 use super::*;
 
-pub const PERF: [&str; 2] = ["perf-long-chat", "perf-tiles-20"];
+pub const PERF: [&str; 4] = [
+    "perf-long-chat",
+    "perf-tiles-20",
+    "perf-large-ask",
+    "perf-large-views",
+];
 
 pub(super) fn load(name: &str) -> Option<Scene> {
     match name {
         "perf-long-chat" => Some(perf_long_chat()),
         "perf-tiles-20" => Some(perf_tiles_20()),
+        "perf-large-ask" => Some(perf_large_ask()),
+        "perf-large-views" => Some(perf_large_views()),
         _ => None,
     }
 }
@@ -257,6 +264,119 @@ fn perf_tiles_20() -> Scene {
     sc
 }
 
+/// Lines of a large file or output.
+const LARGE: usize = 5_000;
+
+/// Line `i` of a large file: most are short, some wrap, a few hold tabs or letters the code font
+/// does not have.
+fn large_line(i: usize) -> String {
+    match i % 100 {
+        7 => String::new(),
+        n if n % 11 == 3 => format!(
+            "    let joined_{i} = first.iter().chain(&second).map(|part| part.trim_end()).collect::<Vec<_>>().join(\", \"); // all of step {i}"
+        ),
+        20 => format!("\t\tif step == {i} {{ return Err(\"tabs\"); }}"),
+        41 => format!(
+            "// {i}: H\u{e4}user \u{2192} \u{6771}\u{4eac}\u{90fd} \u{2713} and so on, up to the edge of the card and past it, \u{6771}\u{4eac}\u{90fd}"
+        ),
+        _ => format!("    let value_{i} = compute({i}, 0.5);"),
+    }
+}
+
+/// A change of [`LARGE`] rows: of every ten, one goes, two come, the rest stay.
+fn large_change() -> Vec<DiffLine> {
+    (0..LARGE)
+        .map(|i| {
+            let kind = match i % 10 {
+                4 => DiffKind::Removed,
+                5 | 6 => DiffKind::Added,
+                _ => DiffKind::Context,
+            };
+            match i % 500 {
+                250 => dl(0, "\u{22ef} 12 unchanged lines", DiffKind::Gap),
+                _ => dl(i as u32 + 1, &large_line(i), kind),
+            }
+        })
+        .collect()
+}
+
+/// A chat whose request to change [`LARGE`] rows stands open.
+fn perf_large_ask() -> Scene {
+    let mut sc = perf_long_chat();
+    let rows = large_change();
+    let count = |kind| rows.iter().filter(|r| r.kind == kind).count();
+    let file = crate::canvas::scene::AskFile {
+        path: "crates/clerse-ui/src/large.rs".into(),
+        change: None,
+        added: count(DiffKind::Added),
+        removed: count(DiffKind::Removed),
+        rows,
+    };
+    let Item::Permission(mut card) = perm_card() else {
+        unreachable!("a request card");
+    };
+    card.title = "Claude wants to edit".into();
+    card.command = file.path.clone();
+    card.files = [file].into();
+    card.open = true;
+    let w = &mut sc.windows[0];
+    let Body::Thread { items, .. } = &mut w.body else {
+        unreachable!("a chat");
+    };
+    items.truncate(3);
+    items.push(Item::Permission(card));
+    w.status = TabStatus::Waiting;
+    sc
+}
+
+/// Four Views of [`LARGE`] lines each: a diff side by side, one stacked, a file and an output.
+fn perf_large_views() -> Scene {
+    let lines = || (0..LARGE).map(large_line).collect();
+    let diff = || Body::Unified {
+        path: "crates/clerse-ui/src/large.rs".into(),
+        rows: large_change().into(),
+        banner: None,
+        new_file: false,
+        hunks: 11,
+    };
+    let bodies = [
+        (WinKind::Diff, 700., diff()),
+        (WinKind::Diff, 440., diff()),
+        (
+            WinKind::File,
+            560.,
+            Body::Code {
+                lines: lines(),
+                lang: CodeLang::Rust,
+                first: 1,
+                footer: Some("large.rs".into()),
+            },
+        ),
+        (
+            WinKind::Terminal,
+            560.,
+            Body::Terminal {
+                lines: lines(),
+                footer: Some("ok".into()),
+            },
+        ),
+    ];
+    let rect = r(40., 80., 1520., 840.);
+    let windows = (1..).zip(bodies).map(|(id, (kind, w, body))| {
+        let (row, right) = ((id - 1) / 2, id % 2 == 0);
+        let at = r(
+            if !right { 60. } else { 780. },
+            120. + 410. * row as f32,
+            w,
+            360.,
+        );
+        win(id, 1, kind, "large", None, Dot::None, at, body)
+    });
+    let crumbs = crumbs("Large Views", "main");
+    let section = sec(1, "Large Views", None, rect);
+    scene(crumbs, vec![section], windows.collect(), vec![])
+}
+
 fn pad(rect: Rect) -> Rect {
     r(rect.x - 24.0, rect.y - 36.0, rect.w + 48.0, rect.h + 60.0)
 }
@@ -286,7 +406,8 @@ fn make_view(id: WinId, section: SectionId, idx: usize, rect: Rect) -> Win {
                     dl(13, "    x * 1.5", DiffKind::Removed),
                     dl(13, "    (x * 1.5).clamp(0.0, 100.0)", DiffKind::Added),
                     dl(14, "}", DiffKind::Context),
-                ],
+                ]
+                .into(),
             },
         ),
         WinKind::File => (
@@ -315,11 +436,13 @@ fn make_view(id: WinId, section: SectionId, idx: usize, rect: Rect) -> Win {
             "cargo nextest".into(),
             Some("0.4s".into()),
             Body::Terminal {
-                lines: vec![
-                    "$ cargo nextest run -p clerse-ui".into(),
-                    "PASS [0.412s] clerse-ui::perf_smoke".into(),
-                    "Summary: 1 passed, 0 failed".into(),
-                ],
+                lines: [
+                    "$ cargo nextest run -p clerse-ui",
+                    "PASS [0.412s] clerse-ui::perf_smoke",
+                    "Summary: 1 passed, 0 failed",
+                ]
+                .map(String::from)
+                .into(),
                 footer: Some("exit 0 · 0.4s".into()),
             },
         ),

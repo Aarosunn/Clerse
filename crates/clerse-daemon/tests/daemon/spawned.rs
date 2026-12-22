@@ -370,22 +370,24 @@ async fn a_bypass_parent_gets_an_auto_child() {
     assert!(!argv.contains("bypass"), "{argv}");
 }
 
+/// The CLI asks about the call `id` of `spawn_agent`.
+fn asks_line(id: &str, input: Value) -> String {
+    json!({"type": "control_request", "request_id": id, "request": {
+        "subtype": "can_use_tool", "tool_name": "mcp__clerse__spawn_agent",
+        "tool_use_id": id, "input": input}})
+    .to_string()
+}
+
 /// The first is denied, the second has the same task and is allowed: that one starts, as it says.
 #[tokio::test]
 async fn a_denied_call_starts_nothing_later_either() {
     let on = |account: i64| json!({"name": "n", "task": "t", "account": account});
-    let asks = |id: &str, account: i64| {
-        json!({"type": "control_request", "request_id": id, "request": {
-            "subtype": "can_use_tool", "tool_name": "mcp__clerse__spawn_agent",
-            "tool_use_id": id, "input": on(account)}})
-        .to_string()
-    };
     let lines = [
         init_line(),
         spawn_line("no", on(1)),
-        asks("no", 1),
+        asks_line("no", on(1)),
         spawn_line("yes", on(2)),
-        asks("yes", 2),
+        asks_line("yes", on(2)),
     ];
     let env = chat(&lines, HOLD).await;
     let mut c = env.client().await;
@@ -406,6 +408,113 @@ async fn a_denied_call_starts_nothing_later_either() {
         (&agent.tool_call_id[..], agent.account_id),
         ("yes", Some(2))
     );
+}
+
+/// A rule goes by the tool's name, so one that was made for one account would cover all.
+#[tokio::test]
+async fn every_start_is_asked_for_and_names_its_account() {
+    let input = json!({"name": "n", "task": "t", "account": 2});
+    let lines = [
+        init_line(),
+        spawn_line("t1", input.clone()),
+        asks_line("t1", input.clone()),
+    ];
+    let env = chat(&lines, HOLD).await;
+    let mut c = env.client().await;
+    second_account(&env, &mut c, &[init_line(), result_line("ok")], "").await;
+    let (project, root) = c.setup(&env.proj()).await;
+    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
+    db.execute(
+        "INSERT INTO allow_rules (project_id, driver, tool, created_at, kind)
+         VALUES (?1, 'claude', 'mcp__clerse__spawn_agent', 1, 'other')",
+        [project],
+    )
+    .unwrap();
+    setting(&mut c, "model", json!("sonnet")).await;
+    c.start(root, "go").await.unwrap();
+    let ask = c.control_request().await;
+    assert_eq!(ask.allow, Allow::Once);
+    let says = ask.details.join("; ");
+    for part in [
+        "on the account \u{201c}Second\u{201d}",
+        "no model is named, so the agent gets the default of that account, sonnet",
+    ] {
+        assert!(says.contains(part), "{says}");
+    }
+    assert!(!says.contains("always"), "{says}");
+    let yes = json!({"request_id": ask.request_id, "decision": "allow"});
+    c.call("permission.respond", yes).await;
+    let id = (Mcp::start(&env.argv(0)).await.spawn(&input).await).unwrap();
+    ended(&mut c, id).await;
+    assert!(log_of(&env, "argv ")[0].contains("--model sonnet"));
+}
+
+/// A hook of the CLI changed the call after the reply wrote it: the user said yes to the changed one,
+/// and the reply's line is what would start.
+#[tokio::test]
+async fn a_start_that_differs_from_its_card_is_refused() {
+    let on = |account: i64| json!({"name": "n", "task": "t", "account": account});
+    let lines = [init_line(), spawn_line("t1", on(1)), asks_line("t1", on(2))];
+    let env = chat(&lines, HOLD).await;
+    let mut c = env.client().await;
+    second_account(&env, &mut c, &[init_line(), result_line("ok")], "").await;
+    let (_, root) = c.setup(&env.proj()).await;
+    c.start(root, "go").await.unwrap();
+    let ask = c.control_request().await;
+    assert!(ask.details[0].contains("Second"), "{:?}", ask.details);
+    let yes = json!({"request_id": ask.request_id, "decision": "allow"});
+    c.call("permission.respond", yes).await;
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    let why = mcp.spawn(&on(2)).await.unwrap_err();
+    assert!(why.contains("something else"), "{why}");
+    assert!(agents(&mut c, root).await.is_empty());
+}
+
+/// Those of the chat as it stands: not from before a `/clear`, nor of a reply that a retry replaced.
+#[tokio::test]
+async fn a_reply_gets_the_answers_of_its_present_chat_only() {
+    for then in ["goes on", "clear", "retry"] {
+        let input = json!({"name": "n", "task": "t", "account": 2});
+        let lines = [
+            init_line(),
+            spawn_line("t1", input.clone()),
+            ask_line("hold on"),
+            result_line("ok"),
+        ];
+        let env = chat(&lines, "").await;
+        let mut c = env.client().await;
+        let child = [init_line(), assistant_text_line("ok"), result_line("ok")];
+        second_account(&env, &mut c, &child, "").await;
+        let (_, root) = c.setup(&env.proj()).await;
+        let first = calls(&mut c, root, "go", 1).await;
+        let ask = c.control_request().await;
+        let id = (Mcp::start(&env.argv(0)).await.spawn(&input).await).unwrap();
+        ended(&mut c, id).await;
+        let yes = json!({"request_id": ask.request_id, "decision": "allow"});
+        c.call("permission.respond", yes).await;
+        c.finished(first).await;
+        match then {
+            "retry" => {
+                c.call("turn.resend", json!({"node_id": root})).await;
+            }
+            _ => {
+                if then == "clear" {
+                    c.call("chat.clear", json!({"node_id": first})).await;
+                }
+                c.start(first, "more").await.unwrap();
+            }
+        }
+        c.control_request().await; // the second reply runs
+        let mut mcp = Mcp::start(&env.argv(spawns(&env) - 1)).await;
+        let said = mcp.call("agent_result", json!({"agents": [id]})).await;
+        match then {
+            "goes on" => assert_eq!(said.unwrap()["agents"][0]["answer"], "ok"),
+            _ => {
+                let why = said.unwrap_err();
+                assert!(why.contains("started no agent"), "{then}: {why}");
+            }
+        }
+    }
 }
 
 /// The key alone starts nothing: the agent's shell can read it.

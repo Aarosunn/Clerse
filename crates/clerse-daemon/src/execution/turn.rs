@@ -5,7 +5,7 @@ use crate::control::paths;
 use crate::control::permissions::{self, Asks, PermUpdate};
 use crate::data::store::{cancel_pending, now_ms};
 use crate::drivers::event::{
-    AgentLine, Ask, AskId, ContextNow, DriverEvent, End, ToolEnd, ToolStart, TurnEnd,
+    AgentLine, Ask, AskId, ContextNow, DriverEvent, End, ToolEnd, ToolStart, TurnEnd, Woke,
 };
 use crate::drivers::{AnySession, Gone, Origin, Prompt, Setup, Stop};
 use crate::execution::pool::{self, Live, Parked};
@@ -147,8 +147,10 @@ enum Then {
     Settle,
     /// Is over, and nothing more is expected.
     Leave,
-    /// Is over, and the CLI has started one of its own.
+    /// Is over, and the CLI has started one of its own that must end.
     Woken,
+    /// Is over, and the CLI has started one of its own that gets its own reply.
+    Own(Woke),
 }
 
 /// Why the runner stopped reading.
@@ -215,6 +217,19 @@ impl Turn {
         }
     }
 
+    /// Writes the turn that the CLI of `live` has started by itself.
+    pub(super) async fn go_on(mut self, live: Live) {
+        let session = self.take_over(live);
+        self.attend(session, "is the CLI's own").await;
+    }
+
+    /// The turn has what goes on in `live` from now on.
+    fn take_over(&mut self, mut live: Live) -> AnySession {
+        live.agents.go_on(self.node.id);
+        (self.agents, self.running, self.asks) = (live.agents, live.running, live.asks);
+        live.session
+    }
+
     async fn run_once(&mut self, idle: Option<Live>, origin: &Origin, prompt: &Prompt) {
         let cancel = self.cancel.clone();
         // An idle one may have ended a moment ago: then all that went on in it is over too.
@@ -224,9 +239,7 @@ impl Turn {
                 live.agents.settle(&self.app, AgentStatus::Stopped);
                 return None;
             }
-            live.agents.go_on(self.node.id);
-            (self.agents, self.running, self.asks) = (live.agents, live.running, live.asks);
-            Some(live.session)
+            Some(self.take_over(live))
         });
         let reused = idle.is_some();
         let opened = match idle {
@@ -243,25 +256,27 @@ impl Turn {
                 }),
             },
         };
-        let mut session = match opened {
-            Ok(s) => s,
-            Err(gone) => return self.fail(gone.reason, gone.message),
-        };
+        match opened {
+            Ok(session) if reused => self.attend(session, "continues a live process").await,
+            Ok(session) => self.attend(session, "started").await,
+            Err(gone) => self.fail(gone.reason, gone.message),
+        }
+    }
+
+    /// Reads the turn to its end. `how` it came about, for the log.
+    async fn attend(&mut self, mut session: AnySession, how: &str) {
+        let cancel = self.cancel.clone();
         self.calls = session.agent_calls().cloned();
         if let Some(calls) = &self.calls {
             calls.begin(self.node.id, &self.setup);
         }
         eprintln!(
-            "clerse-daemon: turn for node {} {} (pid {:?})",
+            "clerse-daemon: turn for node {} {how} (pid {:?})",
             self.node.id,
-            if reused {
-                "continues a live process"
-            } else {
-                "started"
-            },
             session.pid()
         );
         let mut finished = false;
+        let mut woken = None;
         // Set once the CLI was told of a Stop: when it must have ended the turn.
         let mut stop_by: Option<Instant> = None;
         let left = loop {
@@ -334,6 +349,10 @@ impl Turn {
                         Then::Settle => (finished, stop_by) = (true, None),
                         Then::Leave if failed => break Left::Spent,
                         Then::Leave => break Left::Free,
+                        Then::Own(woke) => {
+                            woken = Some(woke);
+                            break Left::Free;
+                        }
                         Then::Woken => {
                             pool::self_turn(&mut session);
                             break if finished { Left::Spent } else { Left::Gone };
@@ -364,38 +383,59 @@ impl Turn {
         } else if left == Left::Free
             && self.spawned.is_none()
             && (self.node.status == NodeStatus::Done
-                || (stopped && (has_begun(&self.node) || self.running.busy().is())))
+                || (stopped && has_begun(&self.node))
+                || (stopped && self.running.busy().is())
+                || (self.agents.any_works() && !self.resume_miss))
         {
             // No turn goes on in a session from before a `/clear` (one may have landed during the
             // brief context-answer settling window after `result` freed the slot).
             let still_current_epoch = self.app.store.window_epoch(self.window_head).ok()
                 == Some(self.node.content.session_epoch);
             // It stays up for the next message from this node (idle timer, LRU cap), and for what it
-            // runs in the background.
-            let whose = Parked {
-                tip: self.node.id,
-                project_id: self.project_id,
-                chat_root: self.chat_root,
-                setup: self.setup.clone(),
-            };
-            let live = self.live(session);
-            let id = pool::park(&self.app, whose, live);
-            if !still_current_epoch {
+            // runs in the background; after an error only for that: nobody stopped its agents.
+            let failed = self.node.status == NodeStatus::Error && !stopped;
+            let id = self.park(session, woken);
+            if !still_current_epoch || failed {
                 self.app.live.expire(id);
             }
         } else {
-            // An error result, a resume miss, a late Stop, or an agent, which gets no second message:
-            // its process dies, and with it all that went on in it.
-            let mut live = self.live(session);
-            if self.spawned.is_some() {
-                // A CLI can say that a turn is over before it has ended the turn's commands.
-                self.app.spawn(live.session.close());
-            } else {
-                drop(live.session);
+            // An error with no agent in the background, a resume miss, a late Stop, or an agent, which
+            // gets no second message: nobody goes on in this session. A process of its own dies with all that goes on in it.
+            // One that chats share lives on, so what was left running in it is ended by itself.
+            for line in session.end_left().await {
+                let tools = self.node.content.tools.iter().chain(self.agents.tools());
+                self.running.on_line(line, self.node.id, tools, false);
             }
-            live.agents.settle(&self.app, AgentStatus::Stopped);
+            if session.leaves() {
+                // It could not be ended: it stays a shell that runs, and that can be stopped.
+                self.park(session, None);
+            } else {
+                let mut live = self.live(session);
+                if self.spawned.is_some() {
+                    // A CLI can say that a turn is over before it has ended the turn's commands.
+                    self.app.spawn(live.session.close());
+                } else {
+                    drop(live.session);
+                }
+                live.agents.settle(&self.app, AgentStatus::Stopped);
+            }
         }
         self.settling = None; // after the park, so a waiting turn finds the session
+    }
+
+    /// Gives `session` to the pool, with what goes on in it; `woken`: a turn of the CLI's own too.
+    fn park(&mut self, session: AnySession, woken: Option<Woke>) -> u64 {
+        let whose = Parked {
+            tip: self.node.id,
+            project_id: self.project_id,
+            chat_root: self.chat_root,
+            setup: self.setup.clone(),
+        };
+        let live = Live {
+            woken,
+            ..self.live(session)
+        };
+        pool::park(&self.app, whose, live)
     }
 
     /// `session` with what goes on in it; the turn keeps nothing of that.
@@ -407,6 +447,7 @@ impl Turn {
             running: std::mem::replace(&mut self.running, running),
             agents: std::mem::replace(&mut self.agents, agents),
             asks: std::mem::replace(&mut self.asks, Asks::new(&self.app)),
+            woken: None,
         }
     }
 
@@ -466,13 +507,17 @@ impl Turn {
             DriverEvent::ResumeAt(at) => self.resume_at = Some(at),
             DriverEvent::TurnEnd(end) => return self.turn_end(end),
             DriverEvent::SelfTurn => return Then::Woken,
+            DriverEvent::Woken(woke) if self.over() => return Then::Own(woke),
+            // Before the CLI began with our message: its words are the start of this reply.
+            DriverEvent::Woken(_) => {}
             DriverEvent::OwnTurn { cost } if self.over() => {
                 add_own_turn(&self.app, self.node.id, cost);
             }
             DriverEvent::OwnTurn { cost } => self.own_cost += cost.unwrap_or(0.0),
             DriverEvent::Background(line) => {
                 let turn = !self.over();
-                (self.running).on_line(line, self.node.id, &self.node.content.tools, turn);
+                let tools = self.node.content.tools.iter().chain(self.agents.tools());
+                self.running.on_line(line, self.node.id, tools, turn);
             }
             DriverEvent::Warning(text) => {
                 eprintln!("clerse-daemon: warn: node {}: {text}", self.node.id);
@@ -565,13 +610,7 @@ impl Turn {
             // Its chat runs on another CLI: what the user allowed this one is not for that chat to use.
             a.without_rules();
         }
-        if agent_tools::ours(&a.tool) == Some(agent_tools::SPAWN) {
-            let says = spawned::start_says(&self.app, self.setup.cli.account, &a.input);
-            a.details.extend(says);
-        }
-        if let (Some(calls), Some(call)) = (&self.calls, &a.tool_id) {
-            calls.asked(call);
-        }
+        self.ask_of_start(&mut a);
         // Mark the tool pending before the bridge can answer, so updates arrive in order.
         if let Some(tid) = &a.tool_id
             && !reply::ask_tool(&self.app, &mut self.node, tid)
@@ -587,6 +626,33 @@ impl Turn {
             ..permissions::Ask::new(a, self.setup.cli.driver, self.mode, agent)
         };
         self.asks.ask(self.project_id, self.node.id, ask);
+    }
+
+    /// If `a` is about the start of an agent, its card says all that starts, and nothing starts
+    /// before the answer.
+    fn ask_of_start(&self, a: &mut Ask) {
+        let ours = agent_tools::ours(&a.tool) == Some(agent_tools::SPAWN);
+        let shown = ours.then(|| a.input.clone());
+        let mut start = shown.clone();
+        if let Some(calls) = &self.calls {
+            match &a.tool_id {
+                Some(call) => {
+                    // Codex can ask about a call without a word of what that says.
+                    let said = calls.said(call).filter(|_| !ours);
+                    a.details
+                        .extend(said.iter().map(|s| format!("it is about this call: {s}")));
+                    calls.asked(call, shown.unwrap_or_default());
+                    start = start.or(said);
+                }
+                None if a.agent.is_none() && a.tool == agent_tools::SERVER => calls.asked_of_one(),
+                None => {}
+            }
+        }
+        if let Some(input) = start {
+            // A rule goes by the tool's name: it would cover every account.
+            a.without_rules();
+            (a.details).extend(spawned::start_says(&self.app, &self.setup, &input));
+        }
     }
 
     fn turn_end(&mut self, turn: TurnEnd) -> Then {
@@ -639,7 +705,7 @@ impl Turn {
         match reason {
             EndReason::Completed => self.agents.turn_over(&self.app, AgentStatus::Done),
             EndReason::Cancelled => self.agents.turn_over(&self.app, AgentStatus::Stopped),
-            _ => self.agents.settle(&self.app, AgentStatus::Failed),
+            _ => self.agents.turn_over(&self.app, AgentStatus::Failed),
         }
         if !is_error {
             // Before the slot is free: the next turn from this node reads it.
@@ -1144,6 +1210,7 @@ mod tests {
             running: Running::new(&turn.app, turn.project_id),
             agents: TurnAgents::new(1, 1),
             asks: Asks::new(&turn.app),
+            woken: None,
         }
     }
 
@@ -1490,6 +1557,74 @@ mod tests {
             task: task.into(),
             shell: Some(("toolu_1".into(), "Wait".into())),
         })
+    }
+
+    /// Nobody goes on in its session, and that can be one of many in a process that lives on.
+    #[tokio::test]
+    async fn what_a_failed_turn_left_running_is_ended_or_stays_a_shell() {
+        let task = || "b1".to_owned();
+        let ends = BackgroundLine::Ended {
+            task: task(),
+            status: ShellStatus::Stopped,
+            exit_code: None,
+            output: None,
+        };
+        let stays = BackgroundLine::NotEnded {
+            task: task(),
+            why: "it may still run".into(),
+        };
+        for (line, status) in [(ends, ShellStatus::Stopped), (stays, ShellStatus::Running)] {
+            let runs = status == ShellStatus::Running;
+            let (_dir, app, mut turn) = new_turn();
+            let (session, script) = script::session(1);
+            let idle = Some(parked(&turn, session.leaving(line, !runs)));
+            script.says.send(started("b1")).unwrap();
+            let failed = End::Failed {
+                reason: EndReason::CliError,
+                api_status: None,
+                message: "no".into(),
+            };
+            script.says.send(ended(failed)).unwrap();
+            turn.run_once(idle, &Origin::New, &prompt()).await;
+            assert_eq!(turn.node.status, NodeStatus::Error);
+            let shells = app.store.shells(turn.chat_root).unwrap();
+            let is: Vec<_> = shells.iter().map(|s| s.status).collect();
+            assert_eq!(is, [status]);
+            assert_eq!(script.open(), runs);
+            assert_eq!(app.live.list().len(), usize::from(runs));
+            assert_eq!(app.shells.count(), u32::from(runs), "it can be stopped");
+        }
+    }
+
+    /// The CLI has only the model's words for it. The command is in the agent's own chat.
+    #[tokio::test]
+    async fn the_shell_of_a_subagent_shows_its_command() {
+        let (_dir, app, mut turn) = new_turn();
+        turn.handle(DriverEvent::ToolStart(ToolStart {
+            id: "toolu_agent".into(),
+            name: "Agent".into(),
+            kind: ToolKind::Agent,
+            input: serde_json::json!({"description": "d", "prompt": "p"}),
+        }));
+        turn.handle(DriverEvent::Agent(AgentLine::ToolUse(Box::new(
+            SubagentToolUseLine {
+                parent_tool_use_id: "toolu_agent".into(),
+                tool_use_id: "toolu_1".into(),
+                name: "Bash".into(),
+                kind: ToolKind::Command,
+                input: serde_json::json!({"command": "rm -r build", "description": "Wait"}),
+                model: None,
+                agent_id: None,
+                subagent_type: None,
+                task_description: None,
+            },
+        ))));
+        turn.handle(started("b1"));
+        let shells = app.store.shells(turn.chat_root).unwrap();
+        let is: Vec<_> = (shells.iter())
+            .map(|s| (&s.command[..], &s.title[..]))
+            .collect();
+        assert_eq!(is, [("rm -r build", "Wait")]);
     }
 
     #[tokio::test]

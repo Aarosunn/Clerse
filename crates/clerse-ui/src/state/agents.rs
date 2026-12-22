@@ -34,6 +34,11 @@ impl AgentChats {
         }
     }
 
+    /// Its window is open.
+    pub(super) fn keeps(&self, id: AgentId) -> bool {
+        self.0.contains_key(&id)
+    }
+
     pub(super) fn nodes(&self) -> impl Iterator<Item = &Node> {
         self.0.values().flat_map(|c| &c.nodes)
     }
@@ -61,6 +66,9 @@ impl Model {
 
     /// Only the agents in `shown` still have a window: the chats of the others are dropped.
     pub fn agent_chats_keep(&mut self, shown: &[AgentId]) {
+        let closed = (self.agent_chats.0.iter()).filter(|(id, _)| !shown.contains(id));
+        self.heard
+            .forget(closed.flat_map(|(_, c)| &c.nodes).map(|n| n.id));
         self.agent_chats.0.retain(|id, _| shown.contains(id));
     }
 

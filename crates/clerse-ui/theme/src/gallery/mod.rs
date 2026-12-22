@@ -186,6 +186,7 @@ fn selected_body() -> Div {
             perm_options(),
             Some(
                 diff_preview(
+                    "gallery-diff",
                     vec![
                         diff_line(1, "pub timeout: u64,", DiffKind::Removed),
                         diff_line(1, "/// Seconds before denying.", DiffKind::Added),
@@ -230,6 +231,7 @@ fn selected_body() -> Div {
                 fill: WINDOW,
                 quiet: false,
                 busy: false,
+                agents: 0,
                 status: None,
                 branch: "main".into(),
                 mode: "normal".into(),

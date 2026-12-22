@@ -19,6 +19,9 @@
 //!   the user's rules are kept, and can be taken back, on our side (ADR 0029).
 //! - A question gets the option the user picked. One that would approve something, or asks for a
 //!   secret, can only be declined (`asks::no_answer`). The words of a no follow it as a message.
+//! - An ask in the name of our own server is about one of the reply's calls of the agent tools. Its
+//!   card is that call's, with its id, so that the call waits for the answer (`asks::about_ours`). If
+//!   Codex does not say which call, it can only be denied.
 //! - A yes is said once. If Codex cannot take it, it is told no. After a Stop it is told nothing.
 //! - The access of a chat is what we asked for, checked in Codex's own words before anything is
 //!   sent, or there is no chat (`Error::OtherRights`). A new thread is opened read-only and gets its
@@ -38,6 +41,9 @@
 //!   Codex does not end it for a `thread/unsubscribe`, only when its own process ends.
 //! - A shell is over when Codex says how it ended, or lists it no more. A Stop that Codex could not
 //!   carry out is told to the user (`BackgroundLine::NotEnded`), and ends nothing else.
+//! - When nobody goes on in a chat's session (it was an agent's, or its turn failed), each command it
+//!   left running is ended by itself (`CodexSession::end_left`). One that could not be ended stays a
+//!   shell that runs, with its thread: nothing is said to be over that may go on.
 //! - A Stop ends one chat's turn. The process is killed only if it did not answer the Stop
 //!   (`chat::CodexSession::kill`), and then its other chats say why they ended.
 //! - A chat goes on in its open thread, or in a fork cut at the turn it goes on from; never by
@@ -48,8 +54,10 @@
 //! - that an approved command survives an interrupt and is then in `backgroundTerminals/list` (the
 //!   recorded one had no ask), and what `terminate` answers for one that has ended;
 //! - how a Codex without `terminate` refuses it (we take -32601, and -32600 "unknown variant");
-//! - what `command` holds in a `writeStdin` ask (we show it, and it can only be denied), and what
-//!   `_meta` holds in an MCP ask (we show it as it is);
+//! - what `command` holds in a `writeStdin` ask (we show it, and it can only be denied);
+//! - what `_meta` holds in an MCP ask (we show it as it is, but for the names in
+//!   `asks::OF_THE_CALL` when the call is ours), whether Codex asks about our tools in that way or by
+//!   a question, and that the call has begun before (`item/started`);
 //! - that a subagent's asks name its own thread, and that an old subagent is announced as
 //!   `interacted` after a restart;
 //! - that a subagent's turn can be interrupted like any other;
@@ -58,7 +66,8 @@
 //!   in it without an ask (nothing was sent when that was tried);
 //! - that `enabled: false` for a server, and `apps` and `plugins` off, leave a side question's thread
 //!   without MCP tools (`Connection::servers_on` looks, and refuses the thread if not), and what
-//!   `mcpServerStatus/list` says of a server that is off;
+//!   `mcpServerStatus/list` says of a server that is off. The schema has the word `disabled`, and
+//!   also null; that counts as on, so with it every side question would be refused;
 //! - how Codex refuses a fork of a thread it does not have (we take any refusal);
 //! - that a question by request (`requestUserInput`) comes outside plan mode at all, other than to
 //!   approve an MCP tool, and that its id then starts with `asks::APPROVAL_ID` (read in the binary);

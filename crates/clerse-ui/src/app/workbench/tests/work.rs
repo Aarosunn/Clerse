@@ -1,5 +1,5 @@
-//! The five scenarios of `dev/scripts/tools/perf.sh`, and a zoom over long replies, for a fixed number of frames, counted instead
-//! of timed: no GPU, no fonts, no daemon, and (run by `dev/scripts/tools/perf-gate.sh`, which
+//! The five scenarios of `dev/scripts/tools/perf.sh`, a zoom over long replies, and changes, files
+//! and outputs of 5,000 lines, for a fixed number of frames, counted instead of timed: no GPU, no fonts, no daemon, and (run by `dev/scripts/tools/perf-gate.sh`, which
 //! compares the counts with a tracked baseline) no motion, whose frames depend on the clock. The
 //! numbers are the same on every machine and under any load. `working` and
 //! `waiting` are the ones with motion: a chat's marks move by themselves, and nothing else may be
@@ -163,6 +163,62 @@ fn drag(cx: &mut TestAppContext) {
     assert_ne!(places(cx), before, "a chat moved");
 }
 
+/// The wheel turns by `by` px over what is at `at`; gives the offset window `id` then has.
+fn scroll(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    (id, at): (WinId, Point<Pixels>),
+    by: f32,
+) -> Pixels {
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: at,
+        delta: ScrollDelta::Pixels(point(px(0.), px(by))),
+        modifiers: Modifiers::default(),
+        touch_phase: TouchPhase::Moved,
+    });
+    wb.read_with(cx, |t, cx| t.windows[&id].read(cx).scroll.offset().y)
+}
+
+/// The open request card of a change of 5,000 rows is scrolled.
+#[gpui::test]
+#[ignore = "counted by perf-gate.sh"]
+fn large_ask(cx: &mut TestAppContext) {
+    let (wb, cx) = open(fixtures::load("perf-large-ask").unwrap(), cx);
+    sized(cx);
+    let at = cx.debug_bounds("win-1").expect("the chat").center();
+    // It opens at its start: down, then up again.
+    let mut offsets = Vec::with_capacity(FRAMES);
+    count("large-ask", cx, |i, cx| {
+        let by = if i < FRAMES / 2 { -60. } else { 60. };
+        offsets.push(scroll(&wb, cx, (1, at), by));
+    });
+    offsets.dedup();
+    assert_eq!(offsets.len(), FRAMES, "every turn scrolled");
+    let height = wb.read_with(cx, |t, cx| {
+        t.windows[&1].read(cx).scroll.max_offset().height
+    });
+    assert!(height > px(50_000.), "every row has its place: {height:?}");
+}
+
+/// The four kinds of large View, scrolled one after the other.
+#[gpui::test]
+#[ignore = "counted by perf-gate.sh"]
+fn large_views(cx: &mut TestAppContext) {
+    let (wb, cx) = open(fixtures::load("perf-large-views").unwrap(), cx);
+    sized(cx);
+    let bodies = [1, 2, 3, 4].map(|id: WinId| {
+        let bounds = cx.debug_bounds(["win-1", "win-2", "win-3", "win-4"][id as usize - 1]);
+        (id, bounds.expect("a View").center())
+    });
+    let mut offsets = Vec::with_capacity(FRAMES);
+    count("large-views", cx, |i, cx| {
+        let body = bodies[i * 4 / FRAMES];
+        offsets.push((body.0, scroll(&wb, cx, body, -60.)));
+    });
+    offsets.dedup();
+    assert_eq!(offsets.len(), FRAMES, "every turn scrolled");
+}
+
 const PIECES: [&str; 8] = [
     "\n## The canvas pipeline\n\n",
     "The layout pass resolves each section frame before painting child tiles. ",
@@ -306,4 +362,31 @@ fn waiting(cx: &mut TestAppContext) {
     let scene = cx.scene();
     count("waiting", cx, |_, _| {});
     assert_ne!(cx.scene(), scene, "the marks moved");
+}
+
+/// A running reply from which nothing has come says so under what it wrote, until something comes.
+#[gpui::test]
+fn a_silent_running_reply_has_a_quiet_line(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let delta = || Event::AssistantDelta {
+        node_id: 2,
+        text: "a".into(),
+    };
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(delta())));
+    let minutes = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, n: i64| {
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            l.model.hear_running(0);
+            let at = crate::chat::live::unix_ms() - n * 60_000;
+            l.model.hear(&delta(), at);
+            l.dirty = true;
+        });
+        draw(cx);
+        cx.debug_bounds("reply-quiet")
+    };
+    assert_eq!(minutes(&wb, cx, 4), None);
+    assert!(minutes(&wb, cx, 6).is_some());
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(delta())));
+    draw(cx);
+    assert_eq!(cx.debug_bounds("reply-quiet"), None);
 }

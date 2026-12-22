@@ -20,7 +20,9 @@
 //! `is_backgrounded`) runs until the file `<task>.end` is there, which holds its exit code. Its end
 //! is told as the real CLI does (recorded 2026-12-22, CLI 2.1.355): at once, and with a turn of the
 //! CLI's own as soon as none runs, which waits 5 s for an `interrupt`. `stop_task` ends one too,
-//! without a turn.
+//! without a turn. What runs is listed at every change (`background_tasks_changed`), and an
+//! `interrupt` ends every agent among it (recorded: `interrupt_agents.ndjson`).
+//! `FAKE_CLAUDE_OWN_FIXTURE` (ndjson replayed as such a turn of the CLI's own, from its `init` on).
 //! `FAKE_BREAK` (a file): one line comes damaged, or the process dies there (`fake/damage.rs`).
 //! Protocol: read the prompt line, replay the fixture; after each `control_request` block until
 //! the matching `control_response` arrives; after `result` answer context requests and, like the
@@ -135,9 +137,18 @@ impl<L: Fn(&str)> Input<L> {
 
 /// How a turn ends that got the `interrupt` `id`, with the requests `asks` open. The last line is its
 /// `result`.
-fn aborted(id: &Value, session_id: &str, asks: Vec<Value>) -> Vec<Value> {
+fn aborted(id: &Value, session_id: &str, input: &mut Input<impl Fn(&str)>) -> Vec<Value> {
     use serde_json::json;
     let mut lines = vec![];
+    let asks = std::mem::take(&mut input.asks);
+    for task in input.shells.end_agents() {
+        if !asks.iter().any(|a| a["request"]["agent_id"] == *task) {
+            lines.push(
+                json!({"type": "system", "subtype": "task_notification", "task_id": task,
+                "status": "stopped", "summary": "stopped"}),
+            );
+        }
+    }
     let (mut said, mut reason) = ("[Request interrupted by user]", "aborted_streaming");
     for ask in asks {
         lines.push(json!({"type": "control_cancel_request", "request_id": ask["request_id"]}));
@@ -250,7 +261,7 @@ fn main() {
         };
         match replay(fixture, &session_id, &uuid, delay, &mut input, &mut out) {
             Over::Result => {}
-            Over::Interrupted(id) => aborted(&id, &session_id, std::mem::take(&mut input.asks))
+            Over::Interrupted(id) => aborted(&id, &session_id, &mut input)
                 .iter()
                 .for_each(|v| say(&mut out, v)),
             Over::NoResult => {
@@ -302,7 +313,7 @@ fn replay(
             v["uuid"] = uuid.into();
         }
         say(out, &v);
-        input.shells.started(&v);
+        input.shells.started(&v, out);
         input.shells.look(out);
         if v["type"] == "result" {
             return Over::Result;
@@ -388,17 +399,31 @@ fn next_message(
 /// The tasks in the background (`FAKE_CLAUDE_SHELLS`).
 #[derive(Default)]
 struct Shells {
-    running: Vec<String>,
+    running: Vec<Value>,
     /// Those the model has to be told of, by run id.
     owed: VecDeque<String>,
 }
 
 impl Shells {
-    fn started(&mut self, v: &Value) {
+    fn started(&mut self, v: &Value, out: &mut impl Write) {
         if v["subtype"] == "task_started" && v["is_backgrounded"] == true {
-            let task = v["task_id"].as_str().expect("a task id");
-            self.running.push(task.to_owned());
+            self.running
+                .push(serde_json::json!({"task_id": v["task_id"], "task_type": v["task_type"]}));
+            self.list(out);
         }
+    }
+
+    fn list(&self, out: &mut impl Write) {
+        let list = serde_json::json!({"type": "system", "subtype": "background_tasks_changed",
+            "tasks": self.running});
+        say(out, &list);
+    }
+
+    fn end_agents(&mut self) -> Vec<String> {
+        let agents = self
+            .running
+            .extract_if(.., |t| t["task_type"] != "local_bash");
+        agents.map(|t| id_of(&t)).collect()
     }
 
     /// How long nobody has to look for an end.
@@ -415,7 +440,7 @@ impl Shells {
         let Some(dir) = std::env::var_os("FAKE_CLAUDE_SHELLS") else {
             return;
         };
-        for task in self.running.clone() {
+        for task in self.running.iter().map(id_of).collect::<Vec<_>>() {
             let file = std::path::Path::new(&dir).join(format!("{task}.end"));
             let Some(code) = (std::fs::read_to_string(file).ok())
                 .and_then(|code| code.trim().parse::<i32>().ok())
@@ -432,26 +457,53 @@ impl Shells {
     }
 
     fn stop(&mut self, task: &str, out: &mut impl Write) {
-        if self.running.iter().any(|t| t == task) {
+        if self.running.iter().any(|t| t["task_id"] == *task) {
             self.end(task, "stopped", "was stopped", out);
         }
     }
 
     fn end(&mut self, task: &str, status: &str, how: &str, out: &mut impl Write) {
-        self.running.retain(|t| t != task);
+        self.running.retain(|t| t["task_id"] != *task);
         say(
             out,
             &serde_json::json!({"type": "system", "subtype": "task_notification", "task_id": task,
                 "run_id": format!("run-{task}"), "status": status, "output_file": "",
                 "summary": format!("Background command \"Wait\" {how}")}),
         );
+        self.list(out);
     }
+}
+
+fn id_of(task: &Value) -> String {
+    task["task_id"].as_str().expect("a task id").to_owned()
 }
 
 /// The turn that tells the model of the end of `run`.
 fn own_turn(input: &mut Input<impl Fn(&str)>, out: &mut impl Write, session_id: &str, run: &str) {
     use serde_json::json;
     let origin = json!({"kind": "task-notification", "runId": run});
+    if let Some(path) = std::env::var_os("FAKE_CLAUDE_OWN_FIXTURE") {
+        let lines = std::fs::read_to_string(path).expect("read FAKE_CLAUDE_OWN_FIXTURE");
+        let with_origin = |line: &str| {
+            let mut v: Value = serde_json::from_str(line).expect("fixture lines are JSON");
+            if v["type"] == "result" {
+                v["origin"] = origin.clone();
+            }
+            v.to_string()
+        };
+        let lines: Vec<String> = lines.lines().map(with_origin).collect();
+        let pause = Duration::ZERO;
+        match replay(&lines.join("\n"), session_id, "u-own", pause, input, out) {
+            Over::Result => {}
+            Over::Interrupted(id) => {
+                let mut lines = aborted(&id, session_id, input);
+                lines.last_mut().expect("a result")["origin"] = origin;
+                lines.iter().for_each(|v| say(out, v));
+            }
+            Over::NoResult => std::process::exit(2),
+        }
+        return;
+    }
     say(
         out,
         &json!({"type": "system", "subtype": "init", "session_id": session_id, "model": "m"}),
@@ -462,7 +514,7 @@ fn own_turn(input: &mut Input<impl Fn(&str)>, out: &mut impl Write, session_id: 
             "uuid": "u-own", "message": {"content": [{"type": "text", "text": "OWN TURN"}]}}),
     );
     if let Some(id) = input.interrupted(Duration::from_secs(5)) {
-        let mut lines = aborted(&id, session_id, std::mem::take(&mut input.asks));
+        let mut lines = aborted(&id, session_id, input);
         lines.last_mut().expect("a result")["origin"] = origin;
         lines.iter().for_each(|v| say(out, v));
     } else {

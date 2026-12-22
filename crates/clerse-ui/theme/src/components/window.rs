@@ -305,7 +305,6 @@ pub struct WindowFrame {
     viewer: bool,
     picked: bool,
     tile: bool,
-    small_title: bool,
     /// The body's fill, when it is not a chat's.
     fill: Option<u32>,
     /// Folded to its head and a strip of its body.
@@ -364,7 +363,6 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         viewer: false,
         picked: false,
         tile: false,
-        small_title: false,
         fill: None,
         folded: false,
         expanded: false,
@@ -417,11 +415,6 @@ impl WindowFrame {
     /// A window tiled in a section: a low tab stretched up to the controls.
     pub fn tile(mut self, on: bool) -> Self {
         self.tile = on;
-        self
-    }
-    /// The title in a tile's size on the high tab.
-    pub fn small_title(mut self, on: bool) -> Self {
-        self.small_title = on;
         self
     }
     /// The body's fill instead of a chat's [`WINDOW`] (a token colour).
@@ -755,11 +748,7 @@ impl WindowFrame {
                 (_, true) => 9.,
                 _ => 7.,
             });
-        let tsize = if big && !self.small_title {
-            TYPE_WINDOW_TITLE
-        } else {
-            TYPE_LABEL
-        };
+        let tsize = if big { TYPE_WINDOW_TITLE } else { TYPE_LABEL };
         let mut label = if card {
             // A card's head is its file name alone, quiet mono.
             let ink = if self.own {

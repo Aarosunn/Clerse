@@ -898,6 +898,12 @@ impl TurnAgents {
         (self.by_call.values()).any(|e| e.seen_tools.contains(tool_use_id))
     }
 
+    /// The calls of all of them, as their own chats have them.
+    pub(crate) fn tools(&self) -> impl Iterator<Item = &ToolCall> {
+        let chats = self.by_call.values().filter_map(|e| e.chat.as_ref());
+        chats.flat_map(|chat| &chat.reply.content.tools)
+    }
+
     /// The user is asked about the call `tool_use_id`. False: no agent made it.
     pub(crate) fn ask_tool(&mut self, app: &App, tool_use_id: &str) -> bool {
         let made = (self.by_call.values_mut()).find(|e| e.seen_tools.contains(tool_use_id));
@@ -955,6 +961,11 @@ impl TurnAgents {
     /// The session is over, and with it every agent.
     pub(crate) fn settle(&mut self, app: &App, status: AgentStatus) {
         self.end(app, status, &HashSet::new());
+    }
+
+    /// An agent works on after the turn's end.
+    pub(crate) fn any_works(&self) -> bool {
+        self.by_call.values().any(|e| self.works_on(e))
     }
 
     fn works_on(&self, e: &Entry) -> bool {

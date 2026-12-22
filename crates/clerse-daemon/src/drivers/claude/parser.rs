@@ -127,6 +127,8 @@ pub(crate) enum CliEvent {
         task: String,
         path: PathBuf,
     },
+    /// The agents that work in the background now, by their tasks' ids.
+    AgentsOpen(Vec<String>),
     /// The same line as [`Self::TaskNotification`], as the end of any task, in the foreground too.
     TaskEnded {
         task: String,
@@ -489,6 +491,14 @@ fn parse_tree(v: Value) -> Vec<CliEvent> {
                     last_tool_name: s(&v["last_tool_name"]),
                 }));
             }
+        }
+        "system" if v["subtype"] == "background_tasks_changed" => {
+            let tasks = v["tasks"].as_array().into_iter().flatten();
+            // A kind of task that is not known may be one that an interrupt ends too.
+            let agents = tasks.filter(|t| t["task_type"] != "local_bash");
+            out.push(CliEvent::AgentsOpen(
+                agents.filter_map(|t| s(&t["task_id"])).collect(),
+            ));
         }
         "system" if v["subtype"] == "task_updated" => {
             if let Some(task_id) = s(&v["task_id"]).filter(|x| !x.is_empty()) {

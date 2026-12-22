@@ -8,7 +8,7 @@ use std::time::Duration;
 use clerse_protocol::{Event, ServerMsg, socket_path};
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
-use gpui::{AsyncWindowContext, Context, Task, WeakEntity, Window};
+use gpui::{AsyncWindowContext, BackgroundExecutor, Context, Task, WeakEntity, Window};
 
 use super::live::unix_ms;
 use crate::app::client::{Finder, Incoming};
@@ -90,26 +90,17 @@ pub(crate) async fn pump(
 /// into the model, and tries again every second after the daemon goes away. On reconnect the model
 /// reloads the tree.
 pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
+    let look = |executor: &BackgroundExecutor, mut finder: Finder, pressed| {
+        executor.spawn(async move {
+            let result = finder.find(&socket_path(), pressed);
+            (finder, result)
+        })
+    };
+    // The first look begins here, beside the window's first frame: neither waits for the other.
+    let mut looking = look(cx.background_executor(), Finder::default(), false);
     cx.spawn_in(window, async move |this, cx| {
-        let socket = socket_path();
-        let mut finder = Finder::default();
         loop {
-            let path = socket.clone();
-            let pressed = this.update(cx, |v, _| {
-                v.live_mut()
-                    .is_some_and(|l| std::mem::take(&mut l.model.restart_daemon))
-            });
-            let Ok(pressed) = pressed else {
-                return; // window closed
-            };
-            let (back, result) = cx
-                .background_executor()
-                .spawn(async move {
-                    let result = finder.find(&path, pressed);
-                    (finder, result)
-                })
-                .await;
-            finder = back;
+            let (finder, result) = looking.await;
             match result {
                 Ok((conn, rx)) => {
                     let ok = this.update_in(cx, |v, window, cx| {
@@ -136,6 +127,14 @@ pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> 
                 }
             }
             cx.background_executor().timer(Duration::from_secs(1)).await;
+            let pressed = this.update(cx, |v, _| {
+                v.live_mut()
+                    .is_some_and(|l| std::mem::take(&mut l.model.restart_daemon))
+            });
+            let Ok(pressed) = pressed else {
+                return; // window closed
+            };
+            looking = look(cx.background_executor(), finder, pressed);
         }
     })
 }

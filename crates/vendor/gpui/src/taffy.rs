@@ -256,6 +256,18 @@ impl TaffyLayoutEngine {
 
         bounds
     }
+
+    /// See [`Window::layout_fraction`]; in device pixels.
+    pub fn layout_fraction(&self, id: LayoutId) -> Point<f32> {
+        let mut at = point(0., 0.);
+        let mut node = Some(id.into());
+        while let Some(id) = node {
+            let location = self.taffy.unrounded_layout(id).location;
+            at = at + point(location.x, location.y);
+            node = self.taffy.parent(id);
+        }
+        at.map(|v| v - v.floor())
+    }
 }
 
 /// A unique identifier for a layout node, generated when requesting a layout from Taffy

@@ -18,14 +18,15 @@
 use crate::App;
 use crate::control::paths;
 use crate::control::permissions::{self, Asks};
-use crate::drivers::event::DriverEvent;
-use crate::drivers::{self, AnySession, Purpose, Setup};
+use crate::drivers::event::{DriverEvent, Woke};
+use crate::drivers::{self, AnySession, Purpose, Setup, Stop};
 use crate::execution::reply;
+use crate::execution::start::{NoPlace, own_place, start_own_turn};
 use crate::execution::turn::add_own_turn;
 use crate::features::agents::TurnAgents;
 use crate::features::shells::{Busy, Running};
 use crate::features::{commands, usage};
-use clerse_protocol::{AgentStatus, NodeId, ProjectId};
+use clerse_protocol::{AgentStatus, NodeId, PermissionMode, ProjectId};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -36,6 +37,8 @@ use tokio::sync::{Notify, oneshot};
 const DEFAULT_MAX_LIVE: usize = 3;
 /// `global/live_idle_secs`: an idle process is killed after this (1-86400, default 10 minutes).
 const DEFAULT_IDLE_SECS: u64 = 600;
+/// How long a turn of the CLI's own waits for the turn that runs in its window to take its session.
+const TAKE_WAIT: Duration = Duration::from_secs(1);
 
 /// A session and all that goes on in its process beside a turn. In this order: the process dies
 /// before anything of it is said to be over.
@@ -44,6 +47,8 @@ pub(crate) struct Live {
     pub running: Running,
     pub agents: TurnAgents,
     pub asks: Asks,
+    /// A turn the CLI started by itself runs in it, and has no reply yet.
+    pub woken: Option<Woke>,
 }
 
 /// A parked session, as its [`watch`] task knows it.
@@ -181,9 +186,12 @@ impl Pool {
         drop(gone);
     }
 
-    /// Session `id` is over.
-    fn remove(&self, id: u64) {
-        self.idle().retain(|p| p.id != id);
+    /// Session `id` is over, or runs a turn. False: it was not here any more.
+    fn remove(&self, id: u64) -> bool {
+        let mut idle = self.idle();
+        let was = idle.len();
+        idle.retain(|p| p.id != id);
+        idle.len() < was
     }
 
     fn is_retired(&self, id: u64) -> bool {
@@ -238,6 +246,16 @@ pub(crate) struct Parked {
     pub setup: Setup,
 }
 
+impl Parked {
+    /// The mode its process runs in.
+    pub(crate) fn mode(&self) -> PermissionMode {
+        match self.setup.purpose {
+            Purpose::Chat { mode } => mode,
+            Purpose::Aside | Purpose::Describe => Default::default(),
+        }
+    }
+}
+
 /// Keep a finished turn's session for the next turn from its node; ends the least recently used
 /// beyond the cap. Returns its id here.
 pub(crate) fn park(app: &Arc<App>, whose: Parked, live: Live) -> u64 {
@@ -264,8 +282,17 @@ pub(crate) fn park(app: &Arc<App>, whose: Parked, live: Live) -> u64 {
     id
 }
 
+/// Gives a parked session to the turn that asked for it.
+fn give(app: &Arc<App>, whose: Parked, live: Live, back: oneshot::Sender<Live>) {
+    if let Err(live) = back.send(live) {
+        // The turn that asked was stopped meanwhile: it stays for the next one.
+        park(app, whose, live);
+    }
+}
+
 /// Owns a parked session until it is asked for, evicted, idle for `limit`, or over. What its agents
-/// do meanwhile goes into their own chats; they are over with it.
+/// do meanwhile goes into their own chats; they are over with it. A turn the CLI starts by itself, and
+/// that must not be interrupted, becomes a reply of its own.
 async fn watch(
     app: Arc<App>,
     id: u64,
@@ -277,24 +304,54 @@ async fn watch(
     let timer = tokio::time::sleep(limit);
     tokio::pin!(timer);
     let busy = live.running.busy().clone();
+    // Its window's turn had its time to take the session.
+    let mut apart = false;
+    // A turn of the CLI's own was interrupted here: when it must have ended.
+    let mut ends_by = None;
     loop {
+        if let Some(woke) = live.woken.take() {
+            match own_place(&app, &whose, apart) {
+                // No longer here: somebody asked for it.
+                Ok(place) if app.live.remove(id) => {
+                    if let Err(e) = start_own_turn(&app, whose, place, &woke, live) {
+                        eprintln!(
+                            "clerse-daemon: a turn of the CLI's own is lost: {}",
+                            e.message
+                        );
+                    }
+                    return;
+                }
+                Ok(_) | Err(NoPlace::Busy) => {
+                    // Not read meanwhile: what the CLI says is for who gets the session.
+                    match tokio::time::timeout(TAKE_WAIT, &mut asked).await {
+                        Ok(Ok(back)) => return give(&app, whose, live, back),
+                        Ok(Err(_)) => break,
+                        Err(_) => (live.woken, apart) = (Some(woke), true),
+                    }
+                    continue;
+                }
+                Err(NoPlace::Never) => match live.session.interrupt() {
+                    Stop::Asked(limit) => ends_by = Some(tokio::time::Instant::now() + limit),
+                    Stop::MustKill => break,
+                },
+            }
+        }
         let Live {
             session,
             running,
             agents,
             asks,
+            woken,
         } = &mut live;
         tokio::select! {
             biased;
             back = &mut asked => {
                 // Err: evicted, so the session ends here.
                 let Ok(back) = back else { break };
-                if let Err(live) = back.send(live) {
-                    // The turn that asked was stopped meanwhile: it stays for the next one.
-                    park(&app, whose, live);
-                }
-                return;
+                return give(&app, whose, live, back);
             }
+            _ = tokio::time::sleep_until(ends_by.unwrap_or_else(tokio::time::Instant::now)),
+                if ends_by.is_some() => break,
             _ = &mut timer, if !busy.is() => break,
             Some(task) = running.stop_asked() => session.stop_task(&task),
             // Before the CLI, as in a turn.
@@ -312,9 +369,15 @@ async fn watch(
                     break;
                 }
                 Ok(DriverEvent::OwnTurn { cost }) => add_own_turn(&app, whose.tip, cost),
+                Ok(DriverEvent::Woken(woke)) => *woken = Some(woke),
+                Ok(DriverEvent::TurnEnd(turn)) => {
+                    // The one interrupted here.
+                    ends_by = None;
+                    add_own_turn(&app, whose.tip, turn.cost_turn);
+                }
                 Ok(DriverEvent::Background(line)) => {
                     let was = busy.is();
-                    running.on_line(line, whose.tip, &[], false);
+                    running.on_line(line, whose.tip, agents.tools(), false);
                     if was && !busy.is() {
                         if app.live.is_retired(id) {
                             break;
@@ -327,6 +390,8 @@ async fn watch(
                 Ok(DriverEvent::Agent(line)) => {
                     agents.on_event(&app, line, &whose.setup.cwd, None);
                 }
+                // Of the turn that was interrupted: the CLI takes it back.
+                Ok(DriverEvent::Ask(ask)) if ends_by.is_some() && ask.agent.is_none() => {}
                 // Only an agent asks now. The request is of the last reply's window.
                 Ok(DriverEvent::Ask(mut ask)) => {
                     paths::look(&mut ask, &whose.setup.cwd).await;
@@ -334,14 +399,10 @@ async fn watch(
                         agents.ask_tool(&app, tool);
                     }
                     let agent = agents.asking(ask.tool_id.as_deref(), ask.agent.as_deref());
-                    let mode = match whose.setup.purpose {
-                        Purpose::Chat { mode } => mode,
-                        Purpose::Aside | Purpose::Describe => Default::default(),
-                    };
                     let driver = whose.setup.cli.driver;
                     let ask = permissions::Ask {
                         outlives: true,
-                        ..permissions::Ask::new(ask, driver, mode, agent)
+                        ..permissions::Ask::new(ask, driver, whose.mode(), agent)
                     };
                     asks.ask(whose.project_id, whose.tip, ask);
                 }
@@ -422,6 +483,7 @@ mod tests {
             running: Running::new(app, 1),
             agents: TurnAgents::new(1, 1),
             asks: Asks::new(app),
+            woken: None,
         }
     }
 
@@ -692,6 +754,54 @@ mod tests {
         script.says.send(over("b")).unwrap();
         until(|| !script.open()).await;
         assert!(tips(&app).is_empty());
+    }
+
+    /// The CLI starts a turn as one of ours begins in the window: ours gets the session if it takes it,
+    /// else the CLI's reply is a branch.
+    #[tokio::test(start_paused = true)]
+    async fn a_turn_of_the_clis_own_waits_for_the_windows_turn_to_take_its_session() {
+        for takes in [true, false] {
+            let (_dir, app) = app(&[]);
+            let project = app.store.add_project("/p", "p").unwrap().id;
+            let insert = |parent, role| {
+                let done = clerse_protocol::NodeStatus::Done;
+                let node = (app.store).insert_node(project, parent, role, done, Default::default());
+                node.unwrap().id
+            };
+            let root = insert(None, clerse_protocol::Role::User);
+            let tip = insert(Some(root), clerse_protocol::Role::Assistant);
+            let auto = setup(PermissionMode::Auto);
+            let whose = Parked {
+                tip,
+                project_id: project,
+                chat_root: root,
+                setup: auto.clone(),
+            };
+            let (session, script) = script::session(1);
+            park(&app, whose, live(&app, session));
+            let ours = app.claim_turn(Some(root), 1).unwrap();
+            script.says.send(DriverEvent::Woken(Woke::Unknown)).unwrap();
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let woken = || {
+                let nodes = app.store.list_visible_nodes(project).unwrap();
+                nodes.into_iter().find(|n| n.content.woken)
+            };
+            assert!(woken().is_none());
+            if takes {
+                assert!(Pool::take(&app, tip, &auto).await.is_some());
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            match woken() {
+                None => assert!(takes),
+                Some(n) => {
+                    assert!(!takes && n.content.branch_head);
+                    assert_eq!(n.parent_id, Some(tip));
+                    assert_eq!(n.content.text, "Claude went on by itself");
+                    assert_eq!(app.work().turns, 2, "it counts, but no limit holds it back");
+                }
+            }
+            drop(ours);
+        }
     }
 
     #[tokio::test(start_paused = true)]
