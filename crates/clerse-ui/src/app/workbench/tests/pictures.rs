@@ -90,14 +90,16 @@ fn a_sent_picture_is_there_while_its_message_is_on_screen(cx: &mut TestAppContex
         draw(cx);
         draw(cx);
     };
-    // At rest: on the way a box ends on another half pixel.
-    to(cx, pan);
-    let drawn = cx.debug_bounds("sent-picture-7").unwrap().size;
     to(cx, point(pan.x + 90_000., pan.y));
     assert_eq!(wb.read_with(cx, |t, cx| t.pictures.read(cx).kept()), 0);
     assert!(freed.upgrade().is_none(), "nothing holds the picture");
     to(cx, pan);
-    assert_eq!(cx.debug_bounds("sent-picture-7").unwrap().size, drawn);
+    // Its edges stand on whole device pixels, so where it is moves its size by up to one.
+    let back = cx.debug_bounds("sent-picture-7").unwrap().size;
+    let off = (back.width - drawn.width)
+        .abs()
+        .max((back.height - drawn.height).abs());
+    assert!(off <= px(1.), "{back:?} {drawn:?}");
     assert_eq!(asked(&wb, cx), [7], "asked for again");
 }
 
