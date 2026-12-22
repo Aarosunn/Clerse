@@ -148,7 +148,8 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Select chat row `i` (its newest reply; the camera follows) and close the list.
+    /// Select chat row `i` (its newest reply) and close the list. The camera shows the chat whole
+    /// (UX page: `CHS.select(C); window.__demo.fitCur()`), at the zoom held if that can be read.
     fn switcher_pick(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.switcher = None;
         let Some(row) = switcher::rows(&self.scene).get(i).cloned() else {
@@ -161,6 +162,14 @@ impl Workbench {
             l.model.select(pick.or(Some(row.win as NodeId)));
             l.dirty = true;
         });
+        let section = (self.scene.windows.iter())
+            .find(|w| w.id == row.win)
+            .and_then(|w| w.section);
+        if let Some(s) =
+            (self.live_ref()).and_then(|l| l.sections.iter().find(|s| Some(s.id) == section))
+        {
+            self.section_fit = Some((s.frame(), true));
+        }
         cx.notify();
     }
 }

@@ -99,6 +99,8 @@ impl Workbench {
         };
         match hit {
             SideHit::List(_) => {}
+            // The release of a drag that ended on a tab is no click.
+            SideHit::Tab(TabRowHit::Show(_)) if std::mem::take(&mut self.suppress_head_click) => {}
             SideHit::Tab(TabRowHit::Show(tab)) => {
                 if let Some(l) = self.live_mut() {
                     l.ui.sides.open(key, tab);
