@@ -34,7 +34,7 @@ pub(crate) fn installed() -> PathBuf {
 }
 
 /// The Codex on this computer, if there is one.
-pub fn found() -> Option<PathBuf> {
+pub(crate) fn found() -> Option<PathBuf> {
     Some(installed()).filter(|bin| bin.is_file())
 }
 

@@ -1,11 +1,13 @@
-//! The Codex connection against `clerse-fake-codex` replaying real recordings.
+//! The connection, a chat's `Session` on it, and the shared processes, against a real process:
+//! `clerse-fake-codex` replaying recordings. What needs no process is tested in `connection.rs`;
+//! chats over the daemon's socket in `tests/daemon/codex_chats.rs`.
 
-use clerse_daemon::codex::command::{Launch, Tested};
-use clerse_daemon::codex::connection::{Connection, Error, Limits, Message, ThreadEnd};
-use clerse_daemon::codex::session::Session;
-use clerse_daemon::codex::shared::Connections;
-use clerse_daemon::codex::translate::{Event, TurnEnd};
-use clerse_daemon::codex::wire::{Access, Answer, Input, Open, ThreadOptions, TurnStart};
+use super::command::{Launch, Tested};
+use super::connection::{Connection, Error, Limits, Message, ThreadEnd};
+use super::session::Session;
+use super::shared::Connections;
+use super::translate::{Event, TurnEnd};
+use super::wire::{Access, Answer, Input, Open, ThreadOptions, TurnStart};
 use clerse_protocol::ToolKind;
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
@@ -17,6 +19,14 @@ use tokio::time::timeout;
 const LIMIT: Duration = Duration::from_secs(20);
 const NEW: Open = Open::New { ephemeral: false };
 
+/// Cargo builds it with the integration tests of this package, and names it only to them. It is in
+/// `target/<profile>`; how deep below that a test lies depends on the cargo.
+fn fake_codex() -> PathBuf {
+    let test = std::env::current_exe().unwrap();
+    let mut places = test.ancestors().map(|d| d.join("clerse-fake-codex"));
+    (places.find(|bin| bin.is_file())).expect("`cargo build -p clerse-daemon` makes it")
+}
+
 struct Fake {
     dir: tempfile::TempDir,
     launch: Launch,
@@ -25,7 +35,7 @@ struct Fake {
 impl Fake {
     fn new(fixture: &str, env: &[(&str, &str)]) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let mut launch = Launch::new(env!("CARGO_BIN_EXE_clerse-fake-codex"), dir.path());
+        let mut launch = Launch::new(fake_codex(), dir.path());
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join(format!("../../dev/fixtures/codex/{fixture}.jsonl"));
         launch.env = vec![
@@ -159,7 +169,7 @@ async fn keys_in_our_environment_do_not_reach_codex() {
         let mut again = std::process::Command::new(std::env::current_exe().unwrap());
         again.args([
             "--exact",
-            "codex::keys_in_our_environment_do_not_reach_codex",
+            "drivers::codex::process_tests::keys_in_our_environment_do_not_reach_codex",
         ]);
         let output = again.envs(keys.map(|k| (k, "from-the-test"))).output();
         let output = output.unwrap();

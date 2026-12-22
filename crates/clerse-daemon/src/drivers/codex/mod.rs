@@ -41,7 +41,10 @@
 //! - that commands end with the process, and that a resumed thread sends refused asks again;
 //! - that the folder stays unmarked after the first message of a widened thread, and that edits work
 //!   in it without an ask (nothing was sent when that was tried);
-//! - that MCP tools cannot act in an `Access::Aside` thread;
+//! - that `enabled: false` for a server, and `apps` and `plugins` off, leave a side question's thread
+//!   without MCP tools (`Connection::servers_on` looks, and refuses the thread if not), and what
+//!   `mcpServerStatus/list` says of a server that is off;
+//! - how Codex refuses a fork of a thread it does not have (we take any refusal);
 //! - that a `turn/start` without a reply in time does not run later: do not blindly send it again.
 //!
 //! Wire format checked against 0.179.0-alpha.5.1: recordings and pinned schema in
@@ -53,16 +56,18 @@ use clerse_protocol::{Capabilities, PermissionMode};
 
 mod asks;
 mod chat;
-pub mod command;
-pub mod connection;
+pub(crate) mod command;
+mod connection;
 mod diff;
 mod images;
-pub mod session;
-pub mod shared;
+#[cfg(test)]
+mod process_tests;
+mod session;
+pub(crate) mod shared;
 #[cfg(test)]
 mod tests;
-pub mod translate;
-pub mod wire;
+mod translate;
+mod wire;
 
 pub(crate) use chat::CodexSession;
 pub(crate) use images::remove_old_images;

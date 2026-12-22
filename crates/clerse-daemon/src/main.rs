@@ -20,7 +20,7 @@ async fn main() {
         claude_bin: std::env::var_os("CLERSE_CLAUDE_BIN")
             .map(PathBuf::from)
             .unwrap_or_else(|| "claude".into()),
-        codex_bin: clerse_daemon::codex::command::found(),
+        codex_bin: clerse_daemon::find_codex(),
         transcripts_dir: clerse_daemon::transcripts_dir(),
     };
     if let Err(e) = run(config).await {

@@ -277,6 +277,7 @@ impl Connection {
     }
 
     /// Ends the process: closes its stdin, then kills what is left after [`Limits::stop`].
+    #[allow(dead_code)] // The tests end a process in order with it.
     pub async fn close(self) {
         self.process.close().await;
     }
@@ -449,6 +450,7 @@ impl Connection {
     }
 
     /// Adds a message to the running turn. Refused if `turn_id` is not running any more.
+    #[allow(dead_code)] // Until a deny can say why.
     pub async fn steer(&self, thread: &str, turn_id: &str, input: &[Input]) -> Result<(), Error> {
         let params = json!({ "threadId": thread, "expectedTurnId": turn_id, "input": input });
         self.request("turn/steer", params).await.map(drop)
@@ -464,6 +466,7 @@ impl Connection {
     }
 
     /// Compacts the conversation, as a turn of its own.
+    #[allow(dead_code)] // Until `/compact` works with Codex.
     pub async fn compact(&self, thread: &str) -> Result<(), Error> {
         let params = json!({ "threadId": thread });
         let method = "thread/compact/start";
@@ -507,6 +510,7 @@ impl Connection {
     }
 
     /// Asks for the account's usage; the answer also arrives at [`Self::limits`].
+    #[allow(dead_code)] // Until Codex's usage is shown.
     pub async fn read_limits(&self) -> Result<Vec<LimitWindow>, Error> {
         let mut reply = self.request("account/rateLimits/read", Value::Null).await?;
         let mut all = vec![take(&mut reply, "rateLimits")];
@@ -522,6 +526,7 @@ impl Connection {
     }
 
     /// The account's usage windows, kept up to date by Codex during turns. Empty: not known yet.
+    #[allow(dead_code)] // Until Codex's usage is shown.
     pub fn limits(&self) -> watch::Receiver<Vec<LimitWindow>> {
         self.shared.windows.subscribe()
     }
