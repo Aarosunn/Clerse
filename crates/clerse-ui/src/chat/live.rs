@@ -642,6 +642,7 @@ mod tests {
                     node_id: 2,
                     id: id.into(),
                     name: name.into(),
+                    kind: crate::fixtures::kind_of(name),
                     input: json!({"command": "false", "file_path": "/w/a"}),
                     started_at: None,
                     text_offset: None,
@@ -652,7 +653,7 @@ mod tests {
                     content: "Exit code 1".into(),
                     is_error,
                     finished_at: None,
-                    patch: vec![],
+                    files: vec![],
                 },
             ] {
                 l.on_incoming(Incoming::Msg(Box::new(ServerMsg::Event(Box::new(ev)))));

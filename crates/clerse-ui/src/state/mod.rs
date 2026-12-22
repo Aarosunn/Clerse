@@ -13,7 +13,7 @@ use clerse_protocol::{
     AccountUsage, AllowRule, Aside, AsideId, AttachmentInput, Call, CanvasLayout, Collection,
     CostReport, Decision, EndReason, ErrorCode, Event, FIRST_ACCOUNT, Inbox, Node, NodeId,
     NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, Role, RpcError,
-    ToolCall, ToolPermission, TurnStarted, ViewId, preorder,
+    Thinking, ToolCall, ToolKind, ToolPermission, TurnStarted, ViewId, preorder,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -162,7 +162,7 @@ pub fn questions(req: &PermissionRequest) -> Vec<Question> {
 /// An AskUserQuestion with at least one question; anything else (including a
 /// malformed one) gets the plain allow/deny modal.
 pub fn is_question(req: &PermissionRequest) -> bool {
-    req.tool_name == "AskUserQuestion" && !questions(req).is_empty()
+    req.kind == ToolKind::Question && !questions(req).is_empty()
 }
 
 /// `~` / `~/x` → home directory; anything else unchanged.

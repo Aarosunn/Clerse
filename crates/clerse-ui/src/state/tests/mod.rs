@@ -105,6 +105,7 @@ fn permission(id: &str, tool: &str, input: Value) -> PermissionRequest {
         project_id: 1,
         node_id: 2,
         tool_name: tool.into(),
+        kind: crate::fixtures::kind_of(tool),
         input,
         description: None,
         decision_reason: None,

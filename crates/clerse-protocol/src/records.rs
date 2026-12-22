@@ -154,6 +154,9 @@ pub struct NodeContent {
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<ToolCall>,
+    /// Assistant node: what the model thought, in the order it did (`capabilities.thinking`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub thinking: Vec<Thinking>,
     /// Cost of THIS turn in USD: the CLI's `total_cost_usd` (cumulative per session, and a resumed
     /// session inherits its source's total) minus the total last seen for the source session.
     /// Rows written before the per-turn fix hold the cumulative total here.
@@ -680,10 +683,62 @@ pub enum EndReason {
     Unknown,
 }
 
+/// One stretch of thinking in a reply, and where it falls: after the first `text_offset` bytes of
+/// `NodeContent.text` and the first `tools_before` tool calls.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+pub struct Thinking {
+    /// As the CLI gives it: for some models a summary, never the full reasoning.
+    pub text: String,
+    #[serde(default)]
+    pub text_offset: u32,
+    #[serde(default)]
+    pub tools_before: u32,
+    /// Unix ms (daemon clock): its first words.
+    pub started_at: i64,
+    /// Unix ms (daemon clock): the reply went on, or the turn ended. Absent while it thinks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<i64>,
+}
+
+/// What a tool does, whatever its CLI calls it: a client groups, words and draws a call by this,
+/// never by its name. A kind also promises where `ToolCall::input` holds what a client shows
+/// (a driver whose CLI names them otherwise puts them there): PROTOCOL.md, "ToolCall".
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolKind {
+    /// Runs a shell command.
+    Command,
+    /// Changes files.
+    Edit,
+    /// Reads a file.
+    Read,
+    /// Looks for files or text in them.
+    Search,
+    /// Reads or searches the web.
+    Web,
+    /// Starts an agent.
+    Agent,
+    /// Asks the user.
+    Question,
+    /// Anything else, a user's MCP tools included, and a kind this build does not know.
+    #[default]
+    #[serde(other)]
+    Other,
+}
+
+impl ToolKind {
+    fn is_other(&self) -> bool {
+        *self == ToolKind::Other
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct ToolCall {
     pub id: String,
+    /// The CLI's own name for the tool: to show, not to branch on.
     pub name: String,
+    #[serde(default, skip_serializing_if = "ToolKind::is_other")]
+    pub kind: ToolKind,
     pub input: Value,
     /// Tool output, truncated by the daemon. `None` while running.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -701,16 +756,46 @@ pub struct ToolCall {
     /// Claude allow rules covered it), and for rows older than the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission: Option<ToolPermission>,
-    /// An edit's hunks with their places in the file, from the CLI's `structuredPatch`. Empty for
-    /// other tools, a new file, a failed edit, and a patch too large to keep.
+    /// The files an edit changed, once it did. Empty for other tools, while it runs, for a failed
+    /// edit, and when the CLI does not say.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub patch: Vec<PatchHunk>,
+    pub files: Vec<FilePatch>,
     /// Where the call falls in the reply: the length of `NodeContent.text` in UTF-8 bytes when the
     /// `tool_use` arrived. The text before it was written before the call, the rest after. Calls
     /// are stored in the order they arrived, so it never goes down along `NodeContent.tools`.
     /// `None` on rows older than the field: the order is unknown and clients draw the text first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_offset: Option<u32>,
+}
+
+/// What an edit did to one file.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+pub struct FilePatch {
+    /// As the CLI gives it: absolute, or relative to the workspace's folder.
+    pub path: String,
+    #[serde(default, skip_serializing_if = "FileChange::is_edited")]
+    pub change: FileChange,
+    /// Empty when the CLI gives none (Claude: a new file) or they are too large to keep.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hunks: Vec<PatchHunk>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum FileChange {
+    #[default]
+    Edited,
+    Added,
+    Deleted,
+    /// A value this build does not know (a newer daemon).
+    #[serde(other)]
+    Unknown,
+}
+
+impl FileChange {
+    fn is_edited(&self) -> bool {
+        *self == FileChange::Edited
+    }
 }
 
 /// One hunk of an edit.
@@ -752,7 +837,7 @@ pub struct ToolPermission {
     pub resolved_at: Option<i64>,
 }
 
-/// A pending tool approval. `AskUserQuestion` arrives here too: `input.questions`
+/// A pending tool approval. A question arrives here too (`kind` `question`): `input.questions`
 /// holds the questions; answer with `allow` + `updated_input` carrying `answers`.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct PermissionRequest {
@@ -762,7 +847,10 @@ pub struct PermissionRequest {
     /// The CLI that asks: `tool_name` is its name for the tool.
     #[serde(default)]
     pub driver: Driver,
+    /// The CLI's own name for the tool: to show, not to branch on.
     pub tool_name: String,
+    #[serde(default, skip_serializing_if = "ToolKind::is_other")]
+    pub kind: ToolKind,
     pub input: Value,
     /// The `ToolCall.id` this request is for, when the CLI said (links the card to the tool row).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -832,6 +920,8 @@ pub struct AllowRule {
     pub driver: Driver,
     /// The whole tool, as the CLI names it ("Bash", "Edit", "mcp__x__y").
     pub tool: String,
+    #[serde(default, skip_serializing_if = "ToolKind::is_other")]
+    pub kind: ToolKind,
     /// Unix ms: when the answer was given.
     pub created_at: i64,
 }

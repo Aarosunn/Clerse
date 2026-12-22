@@ -190,7 +190,7 @@ User nodes linked by `resend_of` (transitively, only between siblings, never pas
 ## ADR 0021: Text deltas are not written to the event log
 2026-12-19 · accepted. Deviates from the old SPEC §5.2 ("persists events rows for replay").
 
-`assistant_delta` and `aside_delta` reach subscribers but get no `events` row (a row per token: 809 rows and a 4 MB WAL for one 4000-token turn; nothing reads them). Nothing durable is lost: the full text is in the node row, written at each text block's end, on tool calls, at turn end and on a clean shutdown; `node_updated` logs it too. A crash mid-block loses that block. A running aside has no in-memory overlay: `aside.get`/`aside.list` show its text as of the last save.
+`assistant_delta`, `thinking_delta`, `tool_output` and `aside_delta` reach subscribers but get no `events` row (a row per token: 809 rows and a 4 MB WAL for one 4000-token turn; nothing reads them). Nothing durable is lost: the full text is in the node row, written at each text block's end, on tool calls, at turn end and on a clean shutdown; `node_updated` logs it too. A crash mid-block loses that block. A running aside has no in-memory overlay: `aside.get`/`aside.list` show its text as of the last save.
 
 ## ADR 0022: No placeholder bodies at low zoom
 2026-12-20 · accepted (owner decision). Replaced the low-zoom part of ADR 0002 "Perf".
@@ -212,6 +212,9 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 - **A turn names its account**; without one it takes the account of the node it is sent from. A session belongs to the account that made it: a turn on another account starts fresh with the history as text, the same way a lost session does. The account's CLI is part of what a parked process is matched on, so a process is never reused across logins.
 - **Capabilities, models and effort levels come with the account** (`account.list`), so a client asks instead of knowing. Effort is a string: each CLI has its own levels. The daemon only checks that it is one safe word.
 - **Always-allowed tools are per CLI** (`allow_rules.driver`): `Bash` in one CLI is not `Bash` in another.
+- **A tool says what it does** (`kind`), beside the CLI's own name for it. Clients group, word and draw by kind; the driver, which knows its CLI, maps the names and puts what a client shows under the same `input` keys. An allow rule keeps the kind too, for its icon. An edit's result is a list of files, since one Codex patch changes several.
+- **Thinking is kept** in the reply (`content.thinking`), each stretch with its place among text and tools, and streams like text (ADR 0021: not in the event log). Claude's needs `--thinking-display summarized`: without it the CLI prints empty thinking blocks (recorded 2026-12-21, CLI 2.1.354).
+- **Live tool output is an optional event**, not stored: no CLI we drive is known to need it. Codex may send none.
 - **Limits** are a list of named windows per account, stored on the account; an account that reported none has no record, so nothing can show 0 % for "unknown".
 
 ## ADR 0027: One fresh v0.2.0 schema in a new file

@@ -480,12 +480,13 @@ fn tool_events_attach_to_the_node() {
         node_id: 2,
         id: "t1".into(),
         name: "Write".into(),
+        kind: crate::fixtures::kind_of("Write"),
         input: json!({}),
         started_at: None,
         text_offset: None,
     });
     m.apply(Event::ToolResult {
-        patch: vec![],
+        files: vec![],
         node_id: 2,
         tool_use_id: "t1".into(),
         content: "ok".into(),
@@ -493,6 +494,33 @@ fn tool_events_attach_to_the_node() {
         finished_at: None,
     });
     assert_eq!(m.nodes[1].content.tools[0].result.as_deref(), Some("ok"));
+}
+
+#[test]
+fn thinking_joins_the_reply_where_it_stands() {
+    let mut m = model();
+    let think = |index, text: &str, started_at| Event::ThinkingDelta {
+        node_id: 2,
+        index,
+        text: text.into(),
+        started_at,
+    };
+    m.apply(think(0, "Let me", Some(5)));
+    m.apply(think(0, " see.", None));
+    let text = m.nodes[1].content.text.len() as u32;
+    m.apply(Event::AssistantDelta {
+        node_id: 2,
+        text: "Hi.".into(),
+    });
+    m.apply(think(1, "And", Some(9)));
+    m.apply(think(7, "lost", None)); // a stretch we never saw start: nothing to add it to
+    let got = &m.nodes[1].content.thinking;
+    assert_eq!(got.len(), 2);
+    assert_eq!(
+        (got[0].text.as_str(), got[0].started_at),
+        ("Let me see.", 5)
+    );
+    assert_eq!((got[0].text_offset, got[1].text_offset), (text, text + 3));
 }
 
 #[test]

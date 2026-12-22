@@ -37,7 +37,7 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 
 use clerse_protocol::{
     AccountUsage, AllowRule, Call, Collection, CollectionId, CostReport, Decision, INBOX,
-    ItemState, Node, NodeId, NodeStatus, PermissionRequest, Project, ProjectId, Role,
+    ItemState, Node, NodeId, NodeStatus, PermissionRequest, Project, ProjectId, Role, ToolKind,
 };
 use serde_json::{Value, json};
 

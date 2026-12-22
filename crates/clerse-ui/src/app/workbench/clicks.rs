@@ -712,7 +712,7 @@ impl Workbench {
     pub(crate) fn start_perm_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((win, request_id)) = self.live_ref().and_then(|l| {
             let req = l.model.front()?;
-            if req.tool_name != "Bash" {
+            if req.kind != clerse_protocol::ToolKind::Command {
                 return None;
             }
             let win = l.win_of_node.get(&req.node_id).copied()?;

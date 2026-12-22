@@ -12,6 +12,7 @@ fn ran(wb: &Entity<Workbench>, cx: &mut VisualTestContext, tools: &[(&str, serde
                 node_id: 2,
                 id: id.clone(),
                 name: (*name).into(),
+                kind: crate::fixtures::kind_of(name),
                 input: input.clone(),
                 started_at: None,
                 text_offset: None,
@@ -21,7 +22,7 @@ fn ran(wb: &Entity<Workbench>, cx: &mut VisualTestContext, tools: &[(&str, serde
             wb,
             cx,
             Incoming::msg(ServerMsg::event(Event::ToolResult {
-                patch: vec![],
+                files: vec![],
                 node_id: 2,
                 tool_use_id: id,
                 content: "ok".into(),

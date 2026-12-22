@@ -332,7 +332,7 @@ pub(super) fn thread_win(
                 let pieces = reply_pieces(&n.content, instead);
                 // The margin icons of all its tools hang beside its first piece.
                 let mut attachments: Vec<Attachment> = (n.content.tools.iter())
-                    .filter_map(|t| attach_kind(&t.name))
+                    .filter_map(|t| attach_kind(t.kind))
                     .map(|kind| Attachment {
                         kind,
                         opens: None,
@@ -582,9 +582,9 @@ pub(super) fn tab_status(nodes: &[&Node], waiting: bool, now_ms: i64) -> TabStat
     if let Some(n) = nodes.iter().find(|n| n.status == NodeStatus::Streaming) {
         return match n.content.tools.last() {
             None if n.content.text.is_empty() => TabStatus::Thinking,
-            Some(t) if t.result.is_none() => match t.name.as_str() {
-                "Read" | "Grep" | "Glob" => TabStatus::Reading,
-                "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => TabStatus::Editing,
+            Some(t) if t.result.is_none() => match t.kind {
+                ToolKind::Read | ToolKind::Search => TabStatus::Reading,
+                ToolKind::Edit => TabStatus::Editing,
                 _ => TabStatus::Running,
             },
             _ => TabStatus::Writing,

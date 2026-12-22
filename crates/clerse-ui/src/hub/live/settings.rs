@@ -280,11 +280,11 @@ fn rule_rows(live: &Live, st: &MenuState, row: Option<usize>) -> Vec<AllowedRow>
         };
         AllowedRow {
             id: r.id,
-            glyph: match r.tool.as_str() {
-                "Bash" => Glyph::Terminal,
-                "Edit" | "Write" => Glyph::FileDiff,
-                "WebFetch" => Glyph::BookOpen,
-                "WebSearch" => Glyph::Search,
+            glyph: match r.kind {
+                ToolKind::Command => Glyph::Terminal,
+                ToolKind::Edit => Glyph::FileDiff,
+                ToolKind::Web => Glyph::BookOpen,
+                ToolKind::Search => Glyph::Search,
                 _ => Glyph::Wrench,
             },
             tool: r.tool.clone(),

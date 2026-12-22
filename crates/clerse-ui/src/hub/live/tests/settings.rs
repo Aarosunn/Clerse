@@ -50,6 +50,7 @@ fn with_rules() -> Live {
         id,
         project_id,
         tool: tool.into(),
+        kind: crate::fixtures::kind_of(tool),
         created_at,
     };
     l.allow_rules = vec![
@@ -131,6 +132,7 @@ fn the_permissions_page_is_the_timeout_its_choice_the_model_and_the_rules() {
     // The stored choice; any other tool gets the wrench.
     l.on_timeout = Some("stop".into());
     l.allow_rules[0].tool = "mcp__db__query".into();
+    l.allow_rules[0].kind = ToolKind::Other;
     let p = perms(&l, &st);
     assert_eq!(p.when_passes.selected, 1);
     assert_eq!(p.rules[0].glyph, Glyph::Wrench);

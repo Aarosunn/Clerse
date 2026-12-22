@@ -4,7 +4,7 @@
 use crate::{Dir, Entry, Tape};
 use clerse_protocol::{
     Call, Event, Node, NodeContent, NodeId, NodeStatus, Outcome, Project, Request, Response, Role,
-    ToolCall, TurnStarted,
+    ToolCall, ToolKind, TurnStarted,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -159,6 +159,7 @@ fn edit_tool(id: NodeId) -> ToolCall {
     ToolCall {
         id: format!("toolu_synth_{id:04}"),
         name: "Edit".into(),
+        kind: ToolKind::Edit,
         input: json!({
             "file_path": "/home/user/code/demo/src/permissions.rs",
             "old_string": "const TIMEOUT_SECS: u64 = 30;",
@@ -174,6 +175,7 @@ fn bash_tool(id: NodeId) -> ToolCall {
     ToolCall {
         id: format!("toolu_synth_{id:04}"),
         name: "Bash".into(),
+        kind: ToolKind::Command,
         input: json!({"command": "cargo test -p clerse-daemon permissions"}),
         result: Some("running 6 tests\ntest result: ok. 6 passed; 0 failed".into()),
         is_error: false,
@@ -328,6 +330,7 @@ pub fn synth(n_deltas: usize, threads: usize, gap_ms: u64) -> Tape {
                 node_id: asst_id,
                 id: tool_id.clone(),
                 name: tool.name.clone(),
+                kind: tool.kind,
                 input: tool.input.clone(),
                 started_at: None,
                 text_offset: tool.text_offset,
@@ -338,7 +341,7 @@ pub fn synth(n_deltas: usize, threads: usize, gap_ms: u64) -> Tape {
                 tool_use_id: tool_id.clone(),
                 content: tool.result.clone().unwrap_or_default(),
                 is_error: false,
-                patch: vec![],
+                files: vec![],
                 finished_at: None,
             });
             b.t += gap_ms;

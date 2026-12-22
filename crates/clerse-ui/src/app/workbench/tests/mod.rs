@@ -140,6 +140,7 @@ fn request(id: &str, project: i64) -> Incoming {
         project_id: project,
         node_id: 2,
         tool_name: "Bash".into(),
+        kind: crate::fixtures::kind_of("Bash"),
         input: json!({"command": "ls"}),
         description: None,
         decision_reason: None,
@@ -315,6 +316,7 @@ fn open_with_view(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTes
         let call = |id: &str, name: &str, key: &str, v: &str| clerse_protocol::ToolCall {
             id: id.into(),
             name: name.into(),
+            kind: crate::fixtures::kind_of(name),
             input: json!({ key: v }),
             result: Some("out".into()),
             is_error: false,

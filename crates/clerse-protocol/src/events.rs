@@ -2,9 +2,9 @@
 
 use crate::accounts::{Account, AccountUsage};
 use crate::records::{
-    AllowRule, Aside, AsideId, Collection, EndReason, Node, NodeId, PermissionMode,
+    AllowRule, Aside, AsideId, Collection, EndReason, FilePatch, Node, NodeId, PermissionMode,
     PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, SlashCommand, Subagent,
-    View, ViewId,
+    ToolKind, View, ViewId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -27,10 +27,23 @@ pub enum Event {
         node_id: NodeId,
         text: String,
     },
+    /// A piece of what the model thinks (append to `content.thinking[index].text`; an `index` one
+    /// past the end starts a new stretch, after the text and tool calls the reply has so far).
+    /// The stretch ends when anything else of the reply arrives; `node_updated` has its times.
+    ThinkingDelta {
+        node_id: NodeId,
+        index: u32,
+        text: String,
+        /// The stretch's `started_at`, with its first piece.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        started_at: Option<i64>,
+    },
     ToolUse {
         node_id: NodeId,
         id: String,
         name: String,
+        #[serde(default)]
+        kind: ToolKind,
         input: Value,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         started_at: Option<i64>,
@@ -45,9 +58,17 @@ pub enum Event {
         is_error: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         finished_at: Option<i64>,
-        /// The call's [`ToolCall::patch`](crate::ToolCall).
+        /// The call's [`ToolCall::files`](crate::ToolCall).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        patch: Vec<crate::PatchHunk>,
+        files: Vec<FilePatch>,
+    },
+    /// A piece of a running call's output (append): only from a CLI with
+    /// `capabilities.live_output`. Not stored: the call's `result` has the output once it ended.
+    ToolOutput {
+        node_id: NodeId,
+        /// The [`ToolCall::id`](crate::ToolCall).
+        id: String,
+        text: String,
     },
     ControlRequest(PermissionRequest),
     /// A pending request was answered (by any client) or timed out.

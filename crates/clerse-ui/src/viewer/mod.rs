@@ -395,7 +395,7 @@ const ZERO: Rect = Rect {
 /// The item for tool `t` of `n` (an edit, a command, a read), referenced, not copied.
 pub fn item_for_tool(n: &Node, t: usize) -> Option<ViewItem> {
     let tc = n.content.tools.get(t)?;
-    let kind = match attach_kind(&tc.name)? {
+    let kind = match attach_kind(tc.kind)? {
         WinKind::Diff => ViewKind::Diff,
         WinKind::Terminal => ViewKind::Output,
         _ => ViewKind::File,
@@ -472,11 +472,12 @@ pub fn open_tool(model: &Model, node: NodeId, t: usize) -> Vec<Call> {
 /// user refused never ran, so it opens nothing.
 pub fn open_failed_command(model: &Model, node: NodeId, tool_use_id: &str) -> Vec<Call> {
     let failed = model.index_of(node).and_then(|i| {
-        model.nodes[i]
-            .content
-            .tools
-            .iter()
-            .position(|t| t.id == tool_use_id && t.name == "Bash" && t.is_error && !rejected(t))
+        model.nodes[i].content.tools.iter().position(|t| {
+            t.id == tool_use_id
+                && t.kind == clerse_protocol::ToolKind::Command
+                && t.is_error
+                && !rejected(t)
+        })
     });
     failed.map_or_else(Vec::new, |t| open_tool(model, node, t))
 }

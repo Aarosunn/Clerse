@@ -824,10 +824,34 @@ impl Model {
                     n.status = NodeStatus::Streaming;
                 }
             }
+            Event::ThinkingDelta {
+                node_id,
+                index,
+                text,
+                started_at,
+            } => {
+                if let Some(n) = self.node_mut(node_id) {
+                    n.status = NodeStatus::Streaming;
+                    let c = &mut n.content;
+                    let index = index as usize;
+                    if index == c.thinking.len() {
+                        c.thinking.push(Thinking {
+                            text_offset: c.text.len() as u32,
+                            tools_before: c.tools.len() as u32,
+                            started_at: started_at.unwrap_or(n.created_at),
+                            ..Default::default()
+                        });
+                    }
+                    if let Some(t) = c.thinking.get_mut(index) {
+                        t.text.push_str(&text);
+                    }
+                }
+            }
             Event::ToolUse {
                 node_id,
                 id,
                 name,
+                kind,
                 input,
                 started_at,
                 text_offset,
@@ -836,6 +860,7 @@ impl Model {
                     n.content.tools.push(ToolCall {
                         id,
                         name,
+                        kind,
                         input,
                         started_at,
                         text_offset,
@@ -849,7 +874,7 @@ impl Model {
                 content,
                 is_error,
                 finished_at,
-                patch,
+                files,
             } => {
                 let tool = self
                     .node_mut(node_id)
@@ -858,9 +883,11 @@ impl Model {
                     t.result = Some(content);
                     t.is_error = is_error;
                     t.finished_at = finished_at;
-                    t.patch = patch;
+                    t.files = files;
                 }
             }
+            // The call's `result` has the output once it ends; no CLI we run sends it before.
+            Event::ToolOutput { .. } => {}
             Event::ControlRequest(req) => {
                 // Any project: the daemon routes these to every connection.
                 self.push_permission(req);

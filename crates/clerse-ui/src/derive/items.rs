@@ -150,13 +150,13 @@ pub(super) fn card(
             preview_more: 0,
         };
     }
-    let (title, command) = match req.tool_name.as_str() {
-        "Bash" => ("Claude wants to run".into(), str_of(&req.input, "command")),
-        "Edit" | "Write" | "MultiEdit" => (
-            "Claude wants to edit".into(),
-            str_of(&req.input, "file_path"),
+    let (title, command) = match req.kind {
+        ToolKind::Command => ("Claude wants to run".into(), str_of(&req.input, "command")),
+        ToolKind::Edit => ("Claude wants to edit".into(), target(&req.input)),
+        _ => (
+            format!("Claude wants to use {}", req.tool_name),
+            String::new(),
         ),
-        t => (format!("Claude wants to use {t}"), String::new()),
     };
     let command = if command.is_empty() {
         serde_json::to_string(&req.input).unwrap_or_default()
@@ -164,34 +164,34 @@ pub(super) fn card(
         command
     };
     // An edit shows what it would change.
-    let mut preview = match req.tool_name.as_str() {
-        "Edit" | "Write" | "MultiEdit" => {
-            let (old, new) = edit_pair(&req.tool_name, &req.input);
-            unified(&old, &new)
-        }
-        _ => vec![],
+    let mut preview = if req.kind == ToolKind::Edit {
+        let (old, new) = edit_pair(&req.input);
+        unified(&old, &new)
+    } else {
+        vec![]
     };
     let preview_more = preview.len().saturating_sub(PREVIEW_ROWS);
     preview.truncate(PREVIEW_ROWS);
     // The page's lower-case wording (UX page `.tperm-keys`): an edit is "always allow edits"
     // and "reject", a command "always allow Bash", "deny" and "deny and tell Claude why".
-    let options = match req.tool_name.as_str() {
-        "Bash" => vec![
+    let always = format!("always allow {}", req.tool_name);
+    let options = match req.kind {
+        ToolKind::Command => vec![
             opt("y", "allow once", true),
-            opt("a", "always allow Bash", false),
+            opt("a", &always, false),
             opt("n", "deny", false),
             opt("d", "defer", false),
             opt("r", "deny and tell Claude why", false),
         ],
-        "Edit" | "Write" | "MultiEdit" => vec![
+        ToolKind::Edit => vec![
             opt("y", "allow once", true),
             opt("a", "always allow edits", false),
             opt("n", "reject", false),
             opt("d", "defer", false),
         ],
-        t => vec![
+        _ => vec![
             opt("y", "allow once", true),
-            opt("a", &format!("always allow {t}"), false),
+            opt("a", &always, false),
             opt("n", "deny", false),
             opt("d", "defer", false),
         ],
@@ -261,9 +261,9 @@ pub(super) fn reply_items(
     now_ms: i64,
 ) -> Vec<Item> {
     // 1: reads and searches, 2: file edits.
-    let class = |name: &str| match name {
-        "Read" | "Grep" | "Glob" => 1,
-        "Edit" | "Write" | "MultiEdit" => 2,
+    let class = |kind: ToolKind| match kind {
+        ToolKind::Read | ToolKind::Search => 1,
+        ToolKind::Edit => 2,
         _ => 0,
     };
     let mut items = vec![];
@@ -300,8 +300,8 @@ pub(super) fn reply_items(
             }
             continue;
         }
-        // M38: a pending AskUserQuestion is shown as its inline card; once answered it becomes "You chose: X".
-        if t.name == "AskUserQuestion" {
+        // M38: a pending question is shown as its inline card; once answered it becomes "You chose: X".
+        if t.kind == ToolKind::Question {
             let is_pending = pending
                 .iter()
                 .any(|r| r.tool_use_id.as_deref() == Some(t.id.as_str()));
@@ -335,8 +335,8 @@ pub(super) fn reply_items(
             permission_reasons.get(&t.id).map(String::as_str),
             now_ms,
         );
-        let c = class(&t.name);
-        if c == 0 || run.first().is_some_and(|(_, f)| class(&f.name) != c) {
+        let c = class(t.kind);
+        if c == 0 || run.first().is_some_and(|(_, f)| class(f.kind) != c) {
             flush(&mut run, &mut items);
         }
         if c == 0 {
@@ -405,9 +405,9 @@ pub(super) fn tool_row(
             .as_ref()
             .is_some_and(|p| p.outcome == PermissionOutcome::Pending);
     let running = t.result.is_none() && n.status == NodeStatus::Streaming && !waits;
-    let (verb, target) = match t.name.as_str() {
+    let (verb, target) = match t.kind {
         // One line only: a heredoc would make the row several lines tall.
-        "Bash" => (
+        ToolKind::Command => (
             "$".to_string(),
             str_of(&t.input, "command")
                 .lines()
@@ -415,9 +415,11 @@ pub(super) fn tool_row(
                 .unwrap_or("")
                 .to_string(),
         ),
-        "MultiEdit" => ("Edit".to_string(), str_of(&t.input, "file_path")),
-        "Grep" | "Glob" => ("Search".to_string(), str_of(&t.input, "pattern")),
-        name => (name.to_string(), target(&t.input)),
+        ToolKind::Edit if writes_whole_file(t) => ("Write".to_string(), edit_target(t)),
+        ToolKind::Edit => ("Edit".to_string(), edit_target(t)),
+        ToolKind::Read => ("Read".to_string(), target(&t.input)),
+        ToolKind::Search => ("Search".to_string(), str_of(&t.input, "pattern")),
+        _ => (t.name.clone(), target(&t.input)),
     };
     ToolRow {
         verb,
@@ -427,7 +429,7 @@ pub(super) fn tool_row(
             Some(why)
         } else if failed_edit(t) {
             Some(format!("did not apply \u{b7} {}", reason(t)))
-        } else if t.name == "Bash" && t.is_error {
+        } else if t.kind == ToolKind::Command && t.is_error {
             let r = reason(t);
             (!r.is_empty()).then_some(r)
         } else {
@@ -446,7 +448,7 @@ pub(super) fn tool_row(
             (None, _) => ToolState::Stopped,
         },
         index,
-        opens: attach_kind(&t.name).is_some(),
+        opens: attach_kind(t.kind).is_some(),
         also: None,
     }
 }
@@ -502,7 +504,7 @@ pub(crate) fn rejection_stat(t: &ToolCall, reason: Option<&str>) -> Option<Strin
 
 /// An edit tool that errored for a reason other than the user's denial: it changed nothing.
 pub(super) fn failed_edit(t: &ToolCall) -> bool {
-    attach_kind(&t.name) == Some(WinKind::Diff) && t.is_error && !rejected(t)
+    t.kind == ToolKind::Edit && t.is_error && !rejected(t)
 }
 
 /// The first line of a failed tool's result, cut to fit a row.
@@ -596,20 +598,17 @@ pub(super) fn tool_group(rows: Vec<ToolRow>, tools: &[&ToolCall]) -> ToolGroup {
 }
 
 pub(crate) fn attachment_window(id: WinId, t: &ToolCall, rect: Rect) -> Win {
-    let kind = attach_kind(&t.name).unwrap_or(WinKind::File);
+    let kind = attach_kind(t.kind).unwrap_or(WinKind::File);
     let lines = |s: &str| s.lines().map(str::to_string).collect::<Vec<_>>();
     let (title, body) = match kind {
         WinKind::Diff => {
             let (old, new) = edit_strings(t);
-            let path = str_of(&t.input, "file_path");
-            let hunks = match t.name.as_str() {
-                _ if !t.patch.is_empty() => t.patch.len(),
-                "MultiEdit" => t
-                    .input
-                    .get("edits")
-                    .and_then(Value::as_array)
-                    .map_or(1, |e| e.len().max(1)),
-                _ => 1,
+            let path = edit_path(t);
+            // The CLI's patch when it gave one, else what the call asked for.
+            let patched: usize = t.files.iter().map(|f| f.hunks.len()).sum();
+            let hunks = match patched {
+                0 => (t.input.get("edits").and_then(Value::as_array)).map_or(1, |e| e.len().max(1)),
+                n => n,
             };
             let banner = if rejected(t) {
                 Some(DiffBanner {
@@ -628,14 +627,14 @@ pub(crate) fn attachment_window(id: WinId, t: &ToolCall, rect: Rect) -> Win {
                 None
             };
             (
-                file_name(&path),
+                edit_target_of(&file_name(&path), t.files.len()),
                 Body::Unified {
-                    rows: if t.patch.is_empty() {
+                    rows: if patched == 0 {
                         unified(&old, &new)
                     } else {
-                        patch_rows(&t.patch)
+                        t.files.iter().flat_map(|f| patch_rows(&f.hunks)).collect()
                     },
-                    new_file: t.name == "Write" && t.patch.is_empty(),
+                    new_file: patched == 0 && writes_whole_file(t),
                     hunks,
                     path,
                     banner,
@@ -721,11 +720,11 @@ fn read_lines(result: &str) -> (u32, Vec<String>) {
     }
 }
 
-pub(crate) fn attach_kind(tool: &str) -> Option<WinKind> {
+pub(crate) fn attach_kind(tool: ToolKind) -> Option<WinKind> {
     match tool {
-        "Edit" | "Write" | "MultiEdit" => Some(WinKind::Diff),
-        "Bash" => Some(WinKind::Terminal),
-        "Read" => Some(WinKind::File),
+        ToolKind::Edit => Some(WinKind::Diff),
+        ToolKind::Command => Some(WinKind::Terminal),
+        ToolKind::Read => Some(WinKind::File),
         _ => None,
     }
 }
@@ -734,59 +733,87 @@ pub(crate) fn str_of(v: &Value, key: &str) -> String {
     v.get(key).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
-/// (old, new) text of an edit tool: Edit's strings, Write's content (all new), MultiEdit's edits
-/// joined.
+/// (old, new) text of an edit tool: see [`edit_pair`].
 pub(crate) fn edit_strings(t: &ToolCall) -> (String, String) {
-    edit_pair(&t.name, &t.input)
+    edit_pair(&t.input)
 }
 
-/// [`edit_strings`] for a tool's name and input (a permission request has no `ToolCall`).
-pub(crate) fn edit_pair(name: &str, input: &Value) -> (String, String) {
-    match name {
-        "Write" => (String::new(), str_of(input, "content")),
-        "MultiEdit" => {
-            let edits = input.get("edits").and_then(Value::as_array);
-            let join = |k: &str| {
-                edits
-                    .into_iter()
-                    .flatten()
-                    .map(|e| str_of(e, k))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            };
-            (join("old_string"), join("new_string"))
-        }
-        _ => (str_of(input, "old_string"), str_of(input, "new_string")),
+/// What an edit's input says it changes, by the keys it has: a whole file's `content` (all new),
+/// a list of `edits` (joined), or one `old_string` and `new_string`.
+pub(crate) fn edit_pair(input: &Value) -> (String, String) {
+    if input.get("content").is_some() {
+        return (String::new(), str_of(input, "content"));
+    }
+    if let Some(edits) = input.get("edits").and_then(Value::as_array) {
+        let join = |k: &str| {
+            let parts: Vec<String> = edits.iter().map(|e| str_of(e, k)).collect();
+            parts.join("\n")
+        };
+        return (join("old_string"), join("new_string"));
+    }
+    (str_of(input, "old_string"), str_of(input, "new_string"))
+}
+
+/// The edit made a file, or replaced all of one.
+fn writes_whole_file(t: &ToolCall) -> bool {
+    t.input.get("content").is_some()
+        || (t.files.first()).is_some_and(|f| f.change == FileChange::Added)
+}
+
+/// The first file an edit names: the one it changed, else the one it asked for.
+fn edit_path(t: &ToolCall) -> String {
+    (t.files.first()).map_or_else(|| target(&t.input), |f| f.path.clone())
+}
+
+fn edit_target(t: &ToolCall) -> String {
+    edit_target_of(&edit_path(t), t.files.len())
+}
+
+/// "a.rs", or "a.rs +2" when the edit changed two more files.
+fn edit_target_of(first: &str, files: usize) -> String {
+    match files {
+        0 | 1 => first.to_string(),
+        n => format!("{first} +{}", n - 1),
     }
 }
 
 pub(crate) fn target(input: &Value) -> String {
-    ["file_path", "command", "path", "pattern", "url"]
-        .iter()
-        .map(|k| str_of(input, k))
-        .find(|s| !s.is_empty())
-        .unwrap_or_default()
+    [
+        "file_path",
+        "notebook_path",
+        "command",
+        "path",
+        "pattern",
+        "url",
+    ]
+    .iter()
+    .map(|k| str_of(input, k))
+    .find(|s| !s.is_empty())
+    .unwrap_or_default()
 }
 
 /// Lines an edit adds and removes.
 pub(super) fn line_counts(t: &ToolCall) -> (usize, usize) {
     let (old, new) = edit_strings(t);
+    if old.is_empty() && new.is_empty() {
+        let lines = || (t.files.iter()).flat_map(|f| f.hunks.iter().flat_map(|h| &h.lines));
+        let of = |sign: char| lines().filter(|l| l.starts_with(sign)).count();
+        return (of('+'), of('-'));
+    }
     (new.lines().count(), old.lines().count())
 }
 
 /// "+3 \u{2212}2" for an edit tool. Failure is the row's state, not a stat.
 pub(super) fn stat(t: &ToolCall) -> Option<String> {
-    match t.name.as_str() {
-        "Edit" | "Write" | "MultiEdit" => {
-            let (a, r) = line_counts(t);
-            Some(if r == 0 {
-                format!("+{a}")
-            } else {
-                format!("+{a} \u{2212}{r}")
-            })
-        }
-        _ => None,
+    if t.kind != ToolKind::Edit {
+        return None;
     }
+    let (a, r) = line_counts(t);
+    Some(if r == 0 {
+        format!("+{a}")
+    } else {
+        format!("+{a} \u{2212}{r}")
+    })
 }
 
 pub(crate) fn file_name(path: &str) -> String {
@@ -973,7 +1000,7 @@ pub fn branch_point(windows: &[Win], links: &[Link], win: WinId) -> Option<(WinI
 
 /// A row that edits the file it names.
 fn edits_file(r: &ToolRow) -> bool {
-    matches!(r.verb.as_str(), "Edit" | "Write" | "NotebookEdit")
+    matches!(r.verb.as_str(), "Edit" | "Write")
 }
 
 /// M55: mark every edit row whose file another thread window also edited with that window's name,
@@ -1134,9 +1161,10 @@ mod group2_tests {
     #[test]
     fn rejection_label_names_denied_and_timed_out() {
         let make = |outcome| ToolCall {
-            patch: vec![],
+            files: vec![],
             id: "t".into(),
             name: "Bash".into(),
+            kind: crate::fixtures::kind_of("Bash"),
             input: serde_json::json!({}),
             result: None,
             is_error: false,
@@ -1160,16 +1188,15 @@ mod group2_tests {
         assert_eq!(rejection_label(&make(PermissionOutcome::Allowed)), None);
     }
 
-    #[test]
-    fn stopped_tool_without_result_says_not_run() {
-        let n = Node {
+    fn reply(status: NodeStatus, end: EndReason) -> Node {
+        Node {
             id: 2,
             project_id: 1,
             parent_id: Some(1),
             role: Role::Assistant,
-            status: NodeStatus::Error,
+            status,
             content: clerse_protocol::NodeContent {
-                end: Some(EndReason::Cancelled),
+                end: Some(end),
                 ..Default::default()
             },
             account_id: 1,
@@ -1177,11 +1204,17 @@ mod group2_tests {
             x: 0.,
             y: 0.,
             created_at: 0,
-        };
+        }
+    }
+
+    #[test]
+    fn stopped_tool_without_result_says_not_run() {
+        let n = reply(NodeStatus::Error, EndReason::Cancelled);
         let t = ToolCall {
-            patch: vec![],
+            files: vec![],
             id: "t1".into(),
             name: "Bash".into(),
+            kind: crate::fixtures::kind_of("Bash"),
             input: serde_json::json!({"command": "sleep 5"}),
             result: None,
             is_error: false,
@@ -1312,12 +1345,59 @@ mod group2_tests {
         );
     }
 
+    /// An edit is read by its kind and its files, whatever the CLI calls the tool: one patch of
+    /// two files is one row, and its window has both.
+    #[test]
+    fn one_edit_of_several_files_is_one_row_and_one_diff() {
+        let file = |path: &str, change, lines: &[&str]| clerse_protocol::FilePatch {
+            path: path.into(),
+            change,
+            hunks: vec![clerse_protocol::PatchHunk {
+                old_start: 1,
+                new_start: 1,
+                lines: lines.iter().map(|l| l.to_string()).collect(),
+            }],
+        };
+        let t = ToolCall {
+            id: "t".into(),
+            name: "apply_patch".into(),
+            kind: ToolKind::Edit,
+            input: serde_json::json!({}),
+            result: Some("ok".into()),
+            files: vec![
+                file("src/a.rs", FileChange::Edited, &["-a", "+b", "+c"]),
+                file("src/new.rs", FileChange::Added, &["+x"]),
+            ],
+            ..Default::default()
+        };
+        let n = reply(NodeStatus::Done, EndReason::Completed);
+        let row = tool_row(&n, 0, &t, &[], None, 0);
+        assert_eq!(
+            (row.verb.as_str(), row.target.as_str(), row.stat.as_deref()),
+            ("Edit", "src/a.rs +1", Some("+3 \u{2212}1"))
+        );
+        assert!(row.opens);
+        let at = Rect {
+            x: 0.,
+            y: 0.,
+            w: 0.,
+            h: 0.,
+        };
+        let w = attachment_window(1, &t, at);
+        assert!(w.title.contains("a.rs +1"), "{}", w.title);
+        let Body::Unified { rows, new_file, .. } = &w.body else {
+            panic!("not a diff");
+        };
+        assert_eq!((rows.len(), *new_file), (4, false));
+    }
+
     #[test]
     fn rejection_stat_distinguishes_denied_deferred_timed_out_and_replied() {
         let mk = |outcome| ToolCall {
-            patch: vec![],
+            files: vec![],
             id: "t1".into(),
             name: "Bash".into(),
+            kind: crate::fixtures::kind_of("Bash"),
             input: serde_json::json!({"command": "rm -rf /tmp/x"}),
             result: Some("denied".into()),
             is_error: true,
@@ -1408,9 +1488,10 @@ mod group2_tests {
             status: NodeStatus::Done,
             content: clerse_protocol::NodeContent {
                 tools: vec![ToolCall {
-                    patch: vec![],
+                    files: vec![],
                     id: "q1".into(),
                     name: "AskUserQuestion".into(),
+                    kind: crate::fixtures::kind_of("AskUserQuestion"),
                     input: serde_json::json!({"questions": []}),
                     result: Some("ok".into()),
                     is_error: false,

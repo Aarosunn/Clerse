@@ -4,13 +4,12 @@
 use clerse_protocol::{
     AccountId, Aside, AsideId, Attachment, AttachmentId, AttachmentInput, AttachmentRef,
     CollectionId, FIRST_ACCOUNT, ItemState, Node, NodeContent, NodeId, NodeStatus,
-    PermissionOutcome, PlanTask, Project, ProjectId, ProjectPatch, Role, View, ViewId, ViewItem,
-    ViewState,
+    PermissionOutcome, PlanTask, Project, ProjectId, ProjectPatch, Role, Thinking, View, ViewId,
+    ViewItem, ViewState,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::collections::hash_map::Entry;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
@@ -93,7 +92,15 @@ pub struct Store {
     /// Text of streaming nodes newer than their row (deltas since the last save; backend item
     /// 11). Node reads overlay it, `save_node` drops it. Only touched while `conn` is held by
     /// readers and `save_node`, so a read never sees a row older than a dropped entry.
-    live_text: Mutex<HashMap<NodeId, String>>,
+    live_text: Mutex<HashMap<NodeId, LiveText>>,
+}
+
+/// What came since a streaming node's last save: each part whole, not only the new piece.
+#[derive(Default)]
+struct LiveText {
+    text: Option<String>,
+    /// The open stretch of thinking, and its index in `NodeContent::thinking`.
+    thinking: Option<(usize, Thinking)>,
 }
 
 pub fn now_ms() -> i64 {
@@ -124,7 +131,7 @@ impl Store {
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn live(&self) -> MutexGuard<'_, HashMap<NodeId, String>> {
+    fn live(&self) -> MutexGuard<'_, HashMap<NodeId, LiveText>> {
         self.live_text.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -133,11 +140,17 @@ impl Store {
     /// save loses it (a clean shutdown saves it, see [`Self::flush_live_text`]). Appends in place,
     /// so a long reply is not copied for every token.
     pub fn append_live_text(&self, id: NodeId, delta: &str, whole: &str) {
-        match self.live().entry(id) {
-            Entry::Occupied(mut e) => e.get_mut().push_str(delta),
-            Entry::Vacant(e) => {
-                e.insert(whole.to_owned());
-            }
+        match &mut self.live().entry(id).or_default().text {
+            Some(text) => text.push_str(delta),
+            none => *none = Some(whole.to_owned()),
+        }
+    }
+
+    /// [`Self::append_live_text`] for the node's `index`-th stretch of thinking, now `whole`.
+    pub fn append_live_thinking(&self, id: NodeId, index: usize, delta: &str, whole: &Thinking) {
+        match &mut self.live().entry(id).or_default().thinking {
+            Some((i, open)) if *i == index => open.text.push_str(delta),
+            other => *other = Some((index, whole.clone())),
         }
     }
 
@@ -154,8 +167,14 @@ impl Store {
 
     /// `n` with its in-memory text, if newer than the row. Call with `conn` held.
     fn overlay(&self, mut n: Node) -> Node {
-        if let Some(t) = self.live().get(&n.id) {
-            n.content.text.clone_from(t);
+        if let Some(live) = self.live().get(&n.id) {
+            if let Some(t) = &live.text {
+                n.content.text.clone_from(t);
+            }
+            if let Some((i, open)) = &live.thinking {
+                n.content.thinking.truncate(*i);
+                n.content.thinking.push(open.clone());
+            }
         }
         n
     }

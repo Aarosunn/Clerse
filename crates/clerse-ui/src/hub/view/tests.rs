@@ -1238,6 +1238,7 @@ fn open_waiting(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut gpui::Visua
         project_id: 1,
         node_id: 2,
         tool_name: "Bash".into(),
+        kind: crate::fixtures::kind_of("Bash"),
         input: json!({ "command": command }),
         description: None,
         decision_reason: None,

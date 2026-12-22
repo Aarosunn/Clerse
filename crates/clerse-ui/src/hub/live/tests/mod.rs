@@ -59,6 +59,7 @@ fn req(id: &str, project: ProjectId, node: NodeId, tool: &str, input: Value) -> 
         project_id: project,
         node_id: node,
         tool_name: tool.into(),
+        kind: crate::fixtures::kind_of(tool),
         input,
         description: None,
         decision_reason: None,

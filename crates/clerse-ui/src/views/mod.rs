@@ -45,7 +45,7 @@ impl Workbench {
             return;
         };
         let tools: Vec<usize> = (0..n.content.tools.len())
-            .filter(|&t| attach_kind(&n.content.tools[t].name).is_some())
+            .filter(|&t| attach_kind(n.content.tools[t].kind).is_some())
             .enumerate()
             .filter(|&(k, _)| icon.is_none_or(|icon| icon == k))
             .map(|(_, t)| t)

@@ -12,7 +12,7 @@ use crate::features::{accounts, clear, context, mode};
 use clerse_protocol::{
     AccountId, AttachmentInput, AttachmentKind, AttachmentRef, Driver, EndReason, ErrorCode, Event,
     Node, NodeContent, NodeId, NodeStatus, PermissionMode, PermissionOutcome, ProjectId, Role,
-    RpcError, ToolCall, ToolPermission, TurnOptions, TurnStarted,
+    RpcError, Thinking, ToolCall, ToolKind, ToolPermission, TurnOptions, TurnStarted,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -1178,7 +1178,21 @@ impl Turn {
                 self.reply_model_seen = true;
                 self.node.content.model = Some(m);
             }
+            CliEvent::ThinkingStart => {
+                self.end_thinking();
+            }
+            CliEvent::ThinkingDelta(t) => self.push_thinking(t),
+            CliEvent::AssistantThinking(t) => {
+                let last = self.node.content.thinking.last();
+                if last.is_none_or(|s| s.text != t) {
+                    self.push_thinking(t); // it did not come as deltas
+                }
+                self.end_thinking();
+                // Block end: save the block's text.
+                self.save();
+            }
             CliEvent::TextStart => {
+                self.end_thinking();
                 // Separate text blocks (e.g. before and after a tool call), in the stream too.
                 if !self.node.content.text.is_empty() {
                     self.push_text("\n\n".into());
@@ -1205,8 +1219,10 @@ impl Turn {
             CliEvent::ToolUse {
                 id: tid,
                 name,
+                kind,
                 input,
             } => {
+                self.end_thinking();
                 let started_at = Some(now_ms());
                 // A request that came before this tool_use: record it (and its answer) now.
                 let permission =
@@ -1219,11 +1235,11 @@ impl Turn {
                             requested_at,
                             resolved_at: answer.map(|u| u.resolved_at.max(requested_at)),
                         });
-                let is_spawn = matches!(name.as_str(), "Agent" | "Task");
                 let text_offset = u32::try_from(self.node.content.text.len()).ok();
                 self.node.content.tools.push(ToolCall {
                     id: tid.clone(),
                     name: name.clone(),
+                    kind,
                     input: input.clone(),
                     started_at,
                     permission,
@@ -1235,11 +1251,12 @@ impl Turn {
                     node_id: id,
                     id: tid.clone(),
                     name,
+                    kind,
                     input: input.clone(),
                     started_at,
                     text_offset,
                 });
-                if is_spawn {
+                if kind == ToolKind::Agent {
                     crate::features::subagents::on_spawn(
                         &self.app,
                         self.project_id,
@@ -1254,9 +1271,9 @@ impl Turn {
                 tool_use_id,
                 content,
                 is_error,
-                patch,
+                files,
             } => {
-                let patch = if is_error { vec![] } else { patch };
+                let files = if is_error { vec![] } else { files };
                 let now = now_ms();
                 let mut finished_at = Some(now);
                 let mut task_tool = None;
@@ -1272,7 +1289,7 @@ impl Turn {
                     finished_at = Some(done);
                     t.result = Some(content.clone());
                     t.is_error = is_error;
-                    t.patch = patch.clone();
+                    t.files = files.clone();
                     t.finished_at = finished_at;
                     task_tool = t.name.starts_with("Task").then(|| t.clone());
                 }
@@ -1283,7 +1300,7 @@ impl Turn {
                     content,
                     is_error,
                     finished_at,
-                    patch,
+                    files,
                 });
                 crate::features::subagents::on_spawn_tool_result(
                     &self.app,
@@ -1302,6 +1319,7 @@ impl Turn {
                     request_id: a.request_id,
                     tool_use_id: a.tool_use_id.clone(),
                     tool_name: a.tool_name,
+                    kind: a.kind,
                     input: a.input,
                     description: a.description,
                     decision_reason: a.decision_reason,
@@ -1557,6 +1575,41 @@ impl Turn {
         });
     }
 
+    /// More thinking: onto the open stretch, else a new one where the reply stands now.
+    fn push_thinking(&mut self, t: String) {
+        let id = self.node.id;
+        let c = &mut self.node.content;
+        let new = c.thinking.last().is_none_or(|s| s.finished_at.is_some());
+        if new {
+            c.thinking.push(Thinking {
+                text_offset: u32::try_from(c.text.len()).unwrap_or(u32::MAX),
+                tools_before: u32::try_from(c.tools.len()).unwrap_or(u32::MAX),
+                started_at: now_ms(),
+                ..Default::default()
+            });
+        }
+        let index = c.thinking.len() - 1;
+        let open = &mut c.thinking[index];
+        open.text.push_str(&t);
+        let started_at = new.then_some(open.started_at);
+        self.app.store.append_live_thinking(id, index, &t, open);
+        self.emit(Event::ThinkingDelta {
+            node_id: id,
+            index: u32::try_from(index).unwrap_or(u32::MAX),
+            text: t,
+            started_at,
+        });
+    }
+
+    /// The reply went on, or ended: the open stretch of thinking is over.
+    fn end_thinking(&mut self) {
+        if let Some(open) = self.node.content.thinking.last_mut()
+            && open.finished_at.is_none()
+        {
+            open.finished_at = Some(now_ms().max(open.started_at));
+        }
+    }
+
     fn fail(&mut self, reason: EndReason, msg: String) {
         eprintln!(
             "clerse-daemon: turn for node {} failed: {msg}",
@@ -1617,6 +1670,7 @@ impl Turn {
 
     /// Daemon clock, clamped so `finished_at >= created_at` even if the wall clock stepped back.
     fn stamp_finished(&mut self) {
+        self.end_thinking();
         self.settle_permissions();
         self.node.content.finished_at = Some(now_ms().max(self.node.created_at));
     }
@@ -1859,6 +1913,7 @@ mod tests {
                 request_id: "req_sub_1".into(),
                 tool_use_id: Some("toolu_sub_1".into()),
                 tool_name: "Bash".into(),
+                kind: ToolKind::Command,
                 input: serde_json::json!({"command": "ls"}),
                 description: None,
                 decision_reason: None,
@@ -1885,6 +1940,7 @@ mod tests {
                 request_id: "req_sub_2".into(),
                 tool_use_id: Some("toolu_sub_2".into()),
                 tool_name: "Bash".into(),
+                kind: ToolKind::Command,
                 input: serde_json::json!({"command": "pwd"}),
                 description: None,
                 decision_reason: None,

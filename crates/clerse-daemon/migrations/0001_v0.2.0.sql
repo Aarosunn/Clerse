@@ -141,6 +141,7 @@ CREATE TABLE allow_rules (
     project_id INTEGER NOT NULL REFERENCES projects(id),
     driver     TEXT    NOT NULL,
     tool       TEXT    NOT NULL,
+    kind       TEXT    NOT NULL, -- what the tool does (ToolKind)
     created_at INTEGER NOT NULL,
     deleted_at INTEGER NULL
 );

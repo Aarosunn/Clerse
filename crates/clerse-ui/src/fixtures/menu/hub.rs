@@ -397,6 +397,7 @@ fn list_data() -> Live {
             project_id: 1,
             node_id: 1,
             tool_name: "Bash".into(),
+            kind: crate::fixtures::kind_of("Bash"),
             input: json!({"command": format!("cargo test -p crate{i}")}),
             description: None,
             decision_reason: None,
@@ -528,6 +529,7 @@ fn data() -> Live {
             project_id: i,
             node_id: i,
             tool_name: "Bash".into(),
+            kind: crate::fixtures::kind_of("Bash"),
             input: json!({"command": format!("cargo test -p crate{i}")}),
             description: None,
             decision_reason: None,
@@ -550,6 +552,7 @@ fn data() -> Live {
         id,
         project_id: id_of(project),
         tool: tool.into(),
+        kind: crate::fixtures::kind_of(tool),
         created_at: NOW - ago,
     };
     l.allow_rules = vec![
@@ -834,6 +837,7 @@ fn waiting_data() -> Live {
             project_id,
             node_id,
             tool_name: tool.into(),
+            kind: crate::fixtures::kind_of(tool),
             input,
             description: (!why.is_empty()).then(|| why.into()),
             decision_reason: None,

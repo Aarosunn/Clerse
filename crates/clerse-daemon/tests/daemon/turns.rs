@@ -1165,3 +1165,82 @@ async fn a_daemon_shutdown_mid_block_keeps_the_streamed_text() {
     assert_eq!(a.content.text, "Hello");
     assert_eq!(a.content.end, Some(EndReason::DaemonRestarted));
 }
+
+#[tokio::test]
+async fn thinking_streams_in_its_place_and_survives_a_restart() {
+    let line = |event: Value| {
+        json!({"type":"stream_event","parent_tool_use_id":null,"event":event}).to_string()
+    };
+    let start = || line(json!({"type":"content_block_start","content_block":{"type":"thinking"}}));
+    let think = |t: &str| {
+        line(json!({"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":t}}))
+    };
+    let mut env = Env::synthetic(&[
+        init_line(),
+        start(),
+        think("Let me"),
+        think(" see."),
+        json!({"type":"assistant","parent_tool_use_id":null,
+            "message":{"content":[{"type":"thinking","thinking":"Let me see."}]}})
+        .to_string(),
+        text_start_line(),
+        delta_line("Hi."),
+        tool_use_line("t1"),
+        tool_result_line("t1"),
+        start(),
+        think("And"),
+        ask_line("r1"),
+    ])
+    .await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "hi"}))
+        .await;
+    let seen = std::cell::RefCell::new(vec![]);
+    c.wait_event(|e| {
+        if let Event::ThinkingDelta {
+            index,
+            text,
+            started_at,
+            ..
+        } = e
+        {
+            seen.borrow_mut()
+                .push((*index, text.clone(), started_at.is_some()));
+        }
+        matches!(e, Event::ControlRequest(_))
+    })
+    .await;
+    assert_eq!(
+        seen.into_inner(),
+        [
+            (0, "Let me".to_owned(), true),
+            (0, " see.".to_owned(), false),
+            (1, "And".to_owned(), true),
+        ],
+        "the whole block repeats nothing"
+    );
+    let shape = |n: &Node| -> Vec<(String, u32, u32, bool)> {
+        (n.content.thinking.iter())
+            .map(|t| {
+                let over = t.finished_at.is_some();
+                (t.text.clone(), t.text_offset, t.tools_before, over)
+            })
+            .collect()
+    };
+    let live = c.nodes(pid).await.pop().unwrap();
+    assert_eq!(
+        shape(&live),
+        [
+            ("Let me see.".to_owned(), 0, 0, true),
+            ("And".to_owned(), 3, 1, false),
+        ],
+        "a client that joins now sees what is not saved yet"
+    );
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    let kept = c.nodes(pid).await.pop().unwrap();
+    let texts: Vec<_> = kept.content.thinking.iter().map(|t| &t.text).collect();
+    assert_eq!(texts, ["Let me see.", "And"]);
+}

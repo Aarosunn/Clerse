@@ -13,7 +13,7 @@ use crate::drivers::claude::{
 use crate::features::accounts::{self, Cli};
 use clerse_protocol::{
     AccountId, Aside, AsideId, EndReason, ErrorCode, Event, FIRST_ACCOUNT, Node, NodeContent,
-    NodeId, NodeStatus, Role, RpcError, ToolCall, TurnOptions,
+    NodeId, NodeStatus, Role, RpcError, ToolCall, ToolKind, TurnOptions,
 };
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -517,7 +517,7 @@ trait AsideSink: Send {
     fn on_delta(&mut self, text: String);
     /// A text block ended (the CLI's `assistant` line for it).
     fn on_block_end(&mut self);
-    fn on_tool_use(&mut self, id: String, name: String, input: serde_json::Value);
+    fn on_tool_use(&mut self, id: String, name: String, kind: ToolKind, input: serde_json::Value);
     fn on_tool_result(&mut self, tool_use_id: &str, content: String, is_error: bool);
     fn has_tools(&self) -> bool;
     /// How many tool calls the CLI denied in the finished run.
@@ -538,7 +538,7 @@ impl AsideSink for OneShotSink {
     }
     fn on_delta(&mut self, _text: String) {}
     fn on_block_end(&mut self) {}
-    fn on_tool_use(&mut self, _id: String, _name: String, _input: serde_json::Value) {}
+    fn on_tool_use(&mut self, _id: String, _name: String, _: ToolKind, _input: serde_json::Value) {}
     fn on_tool_result(&mut self, _tool_use_id: &str, _content: String, _is_error: bool) {}
     fn has_tools(&self) -> bool {
         false
@@ -684,12 +684,12 @@ async fn run_aside_attempt(
                             streamed.push_str(&t);
                             sink.on_delta(t);
                         }
-                        CliEvent::ToolUse { id, name, input } => sink.on_tool_use(id, name, input),
+                        CliEvent::ToolUse { id, name, kind, input } => sink.on_tool_use(id, name, kind, input),
                         CliEvent::ToolResult {
                             tool_use_id,
                             content,
                             is_error,
-                            patch: _,
+                            files: _, // a btw edits nothing
                         } => sink.on_tool_result(&tool_use_id, content, is_error),
                         // No approval is ever given to an aside: nothing reaches the bridge.
                         CliEvent::CanUseTool(a) => {
@@ -710,7 +710,11 @@ async fn run_aside_attempt(
                             sink.on_model(m);
                         }
                         CliEvent::AssistantText(_) => sink.on_block_end(),
-                        CliEvent::MessageUuid(_)
+                        // A btw shows its answer only.
+                        CliEvent::ThinkingStart
+                        | CliEvent::ThinkingDelta(_)
+                        | CliEvent::AssistantThinking(_)
+                        | CliEvent::MessageUuid(_)
                         | CliEvent::CommandsChanged(_)
                         | CliEvent::SubagentToolUse(_)
                         | CliEvent::SubagentToolResult(_)
@@ -906,10 +910,11 @@ impl AsideSink for BtwSink<'_> {
         self.save();
     }
 
-    fn on_tool_use(&mut self, id: String, name: String, input: serde_json::Value) {
+    fn on_tool_use(&mut self, id: String, name: String, kind: ToolKind, input: serde_json::Value) {
         self.aside.content.tools.push(ToolCall {
             id,
             name,
+            kind,
             input,
             started_at: Some(now_ms()),
             // The answer kept is the CLI's final one, written after every call.

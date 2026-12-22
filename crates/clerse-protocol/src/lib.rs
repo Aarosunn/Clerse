@@ -184,6 +184,7 @@ mod tests {
             project_id: 1,
             node_id: 2,
             tool_name: "Write".into(),
+            kind: ToolKind::Edit,
             input: json!({"file_path": "a"}),
             description: None,
             decision_reason: None,
@@ -195,6 +196,7 @@ mod tests {
         let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
         assert_eq!(v["event"], "control_request");
         assert_eq!(v["tool_name"], "Write");
+        assert_eq!(v["kind"], "edit");
         assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
     }
 
@@ -208,6 +210,7 @@ mod tests {
             project_id: 1,
             node_id: 4,
             tool_name: "Bash".into(),
+            kind: ToolKind::Command,
             input: json!({"command": "ls"}),
             tool_use_id: None,
             description: None,
@@ -312,6 +315,96 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn a_tool_says_what_it_does_and_which_files_it_changed() {
+        let call = ToolCall {
+            id: "t".into(),
+            name: "apply_patch".into(),
+            kind: ToolKind::Edit,
+            files: vec![
+                FilePatch {
+                    path: "/p/new.rs".into(),
+                    change: FileChange::Added,
+                    hunks: vec![],
+                },
+                FilePatch {
+                    path: "/p/a.rs".into(),
+                    change: FileChange::Edited,
+                    hunks: vec![PatchHunk {
+                        old_start: 1,
+                        new_start: 1,
+                        lines: vec!["-a".into(), "+b".into()],
+                    }],
+                },
+            ],
+            ..Default::default()
+        };
+        let v = serde_json::to_value(&call).unwrap();
+        assert_eq!(v["kind"], "edit");
+        assert_eq!(
+            v["files"],
+            json!([{"path": "/p/new.rs", "change": "added"},
+                   {"path": "/p/a.rs", "hunks": [
+                       {"old_start": 1, "new_start": 1, "lines": ["-a", "+b"]}]}])
+        );
+        assert_eq!(serde_json::from_value::<ToolCall>(v).unwrap(), call);
+        // A kind and a change this build does not know; an "other" tool says nothing.
+        let newer: ToolCall = serde_json::from_value(json!({"id": "t", "name": "X", "input": {},
+            "kind": "teleport", "files": [{"path": "a", "change": "moved"}]}))
+        .unwrap();
+        assert_eq!(newer.kind, ToolKind::Other);
+        assert_eq!(newer.files[0].change, FileChange::Unknown);
+        let v = serde_json::to_value(ToolCall::default()).unwrap();
+        assert!(v.get("kind").is_none() && v.get("files").is_none());
+
+        let ev = Event::ToolOutput {
+            node_id: 1,
+            id: "t".into(),
+            text: "line\n".into(),
+        };
+        let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
+        assert_eq!(
+            v,
+            json!({"event": "tool_output", "node_id": 1, "id": "t", "text": "line\n"})
+        );
+        assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+    }
+
+    #[test]
+    fn thinking_streams_by_stretch_and_is_kept_with_its_place() {
+        let ev = Event::ThinkingDelta {
+            node_id: 1,
+            index: 0,
+            text: "Let me".into(),
+            started_at: Some(5),
+        };
+        let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
+        assert_eq!(
+            v,
+            json!({"event": "thinking_delta", "node_id": 1, "index": 0, "text": "Let me",
+                   "started_at": 5})
+        );
+        assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+        let content = NodeContent {
+            thinking: vec![Thinking {
+                text: "Let me".into(),
+                text_offset: 3,
+                tools_before: 1,
+                started_at: 5,
+                finished_at: None,
+            }],
+            ..Default::default()
+        };
+        let v = serde_json::to_value(&content).unwrap();
+        assert_eq!(
+            v["thinking"],
+            json!([{"text": "Let me", "text_offset": 3, "tools_before": 1, "started_at": 5}])
+        );
+        assert_eq!(serde_json::from_value::<NodeContent>(v).unwrap(), content);
+        let none = serde_json::to_value(NodeContent::default()).unwrap();
+        assert!(none.get("thinking").is_none());
     }
 
     #[test]
@@ -795,6 +888,7 @@ mod tests {
             project_id: 1,
             node_id: 4,
             tool_name: "Write".into(),
+            kind: ToolKind::Edit,
             input: json!({"file_path": "a"}),
             tool_use_id: None,
             description: None,
@@ -1175,6 +1269,7 @@ mod tests {
                 id: 4,
                 project_id: 2,
                 tool: "Bash".into(),
+                kind: ToolKind::Command,
                 created_at: 1_700,
             }],
         };
@@ -1182,7 +1277,8 @@ mod tests {
         assert_eq!(
             v,
             json!({"event": "allow_rules_updated", "rules": [
-                {"id": 4, "project_id": 2, "driver": "claude", "tool": "Bash", "created_at": 1_700}]})
+                {"id": 4, "project_id": 2, "driver": "claude", "tool": "Bash",
+                 "kind": "command", "created_at": 1_700}]})
         );
         assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
     }

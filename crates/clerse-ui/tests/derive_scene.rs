@@ -405,6 +405,7 @@ fn tool(name: &str, input: Value, result: Option<&str>, is_error: bool) -> ToolC
     ToolCall {
         id: format!("t-{name}"),
         name: name.into(),
+        kind: clerse_ui::fixtures::kind_of(name),
         input,
         result: result.map(str::to_string),
         is_error,
@@ -642,6 +643,7 @@ fn request(id: &str, project: i64, node: NodeId, tool: &str, input: Value) -> Pe
         project_id: project,
         node_id: node,
         tool_name: tool.into(),
+        kind: clerse_ui::fixtures::kind_of(tool),
         input,
         description: None,
         decision_reason: None,
@@ -2397,7 +2399,14 @@ fn a_reply_reads_in_the_order_it_happened() {
         t
     };
     let read = |p: &str| tool("Read", json!({"file_path": p}), Some("x"), false);
-    let write = || tool("Write", json!({"file_path": "n.txt"}), Some("ok"), false);
+    let write = || {
+        tool(
+            "Write",
+            json!({"file_path": "n.txt", "content": "x"}),
+            Some("ok"),
+            false,
+        )
+    };
     let order = |nodes: Vec<Node>, ui: &UiState| -> Vec<String> {
         items(&run(&model(nodes), ui), 1)[3..]
             .iter()
@@ -2489,6 +2498,7 @@ fn live_events_place_a_tool_call_among_the_words() {
         node_id: 4,
         id: "t".into(),
         name: "Bash".into(),
+        kind: clerse_ui::fixtures::kind_of("Bash"),
         input: json!({"command": "ls"}),
         started_at: None,
         text_offset: Some(6),

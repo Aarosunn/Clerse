@@ -26,14 +26,14 @@ pub(super) enum Kind {
 }
 
 pub(super) fn kind(r: &PermissionRequest) -> Kind {
-    match r.tool_name.as_str() {
-        "Bash" if str_of(&r.input, "command").contains('\n') => Kind::Script,
-        "Bash" => Kind::Cmd,
-        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => Kind::Path,
-        "WebFetch" => Kind::Url,
-        "WebSearch" => Kind::Search,
-        "AskUserQuestion" => Kind::Question,
-        "ExitPlanMode" => Kind::Plan,
+    match r.kind {
+        ToolKind::Command if str_of(&r.input, "command").contains('\n') => Kind::Script,
+        ToolKind::Command => Kind::Cmd,
+        ToolKind::Edit => Kind::Path,
+        ToolKind::Web if r.input.get("url").is_some() => Kind::Url,
+        ToolKind::Web => Kind::Search,
+        ToolKind::Question => Kind::Question,
+        _ if r.tool_name == "ExitPlanMode" => Kind::Plan,
         _ => Kind::Other,
     }
 }

@@ -25,6 +25,7 @@ fn model() -> Model {
     let call = |id: &str, name: &str, input| ToolCall {
         id: id.into(),
         name: name.into(),
+        kind: crate::fixtures::kind_of(name),
         input,
         result: Some("out".into()),
         ..Default::default()

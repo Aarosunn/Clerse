@@ -99,6 +99,8 @@ pub fn chat_args(mode: &str, model: &str) -> Vec<String> {
         "--include-partial-messages",
         "--permission-prompt-tool",
         "stdio",
+        "--thinking-display",
+        "summarized",
         "--tools",
         TOOLS,
         "--permission-mode",

@@ -553,6 +553,7 @@ fn the_hub_loads_the_always_allowed_tools_and_the_timeout_choice() {
         id: 4,
         project_id: 1,
         tool: "Bash".into(),
+        kind: crate::fixtures::kind_of("Bash"),
         created_at: 1_700,
     };
     m.on_response(&Call::AllowRuleList {}, Ok(json!([rule.clone()])));
@@ -596,6 +597,7 @@ fn allow_rule_undo_redo_not_found_is_a_quiet_no_op() {
         id: 6,
         project_id: 1,
         tool: "Bash".into(),
+        kind: crate::fixtures::kind_of("Bash"),
         created_at: 1_700,
     }];
     let del = Call::AllowRuleDelete { rule_id: 6 };

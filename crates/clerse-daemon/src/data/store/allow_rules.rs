@@ -7,7 +7,7 @@
 //! that older one is then a no-op.
 
 use super::{DbResult, Store, enum_str};
-use clerse_protocol::{AllowRule, AllowRuleId, Driver, ProjectId};
+use clerse_protocol::{AllowRule, AllowRuleId, Driver, ProjectId, ToolKind};
 use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
 
@@ -16,7 +16,7 @@ impl Store {
     pub fn allow_rules(&self) -> DbResult<Vec<AllowRule>> {
         let db = self.db();
         let mut stmt = db.prepare(
-            "SELECT id, project_id, driver, tool, created_at FROM allow_rules
+            "SELECT id, project_id, driver, tool, created_at, kind FROM allow_rules
              WHERE deleted_at IS NULL ORDER BY created_at DESC, id DESC",
         )?;
         stmt.query_map([], |r| {
@@ -26,6 +26,7 @@ impl Store {
                 driver: serde_json::from_value(Value::String(r.get(2)?)).unwrap_or(Driver::Unknown),
                 tool: r.get(3)?,
                 created_at: r.get(4)?,
+                kind: serde_json::from_value(Value::String(r.get(5)?)).unwrap_or_default(),
             })
         })?
         .collect()
@@ -54,12 +55,13 @@ impl Store {
         project: ProjectId,
         driver: Driver,
         tool: &str,
+        kind: ToolKind,
         at: i64,
     ) -> DbResult<bool> {
         let n = self.db().execute(
-            "INSERT OR IGNORE INTO allow_rules (project_id, driver, tool, created_at)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![project, enum_str(&driver), tool, at],
+            "INSERT OR IGNORE INTO allow_rules (project_id, driver, tool, created_at, kind)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![project, enum_str(&driver), tool, at, enum_str(&kind)],
         )?;
         Ok(n == 1)
     }
@@ -120,11 +122,23 @@ mod tests {
     #[test]
     fn a_rule_is_per_workspace_and_tool_and_the_list_is_newest_first() {
         let (_d, s, a, b) = store();
-        assert!(s.add_allow_rule(a, Driver::Claude, "Bash", 10).unwrap());
-        assert!(s.add_allow_rule(b, Driver::Claude, "Bash", 20).unwrap());
-        assert!(s.add_allow_rule(a, Driver::Claude, "Edit", 30).unwrap());
+        assert!(
+            s.add_allow_rule(a, Driver::Claude, "Bash", ToolKind::Command, 10)
+                .unwrap()
+        );
+        assert!(
+            s.add_allow_rule(b, Driver::Claude, "Bash", ToolKind::Command, 20)
+                .unwrap()
+        );
+        assert!(
+            s.add_allow_rule(a, Driver::Claude, "Edit", ToolKind::Command, 30)
+                .unwrap()
+        );
         // The same pair again changes nothing: the first answer keeps its time.
-        assert!(!s.add_allow_rule(a, Driver::Claude, "Bash", 40).unwrap());
+        assert!(
+            !s.add_allow_rule(a, Driver::Claude, "Bash", ToolKind::Command, 40)
+                .unwrap()
+        );
         assert_eq!(
             live(&s),
             [(a, "Edit".into()), (b, "Bash".into()), (a, "Bash".into())]
@@ -141,16 +155,23 @@ mod tests {
     #[test]
     fn a_rule_is_for_one_cli() {
         let (_d, s, a, _) = store();
-        s.add_allow_rule(a, Driver::Claude, "Bash", 10).unwrap();
+        s.add_allow_rule(a, Driver::Claude, "Bash", ToolKind::Command, 10)
+            .unwrap();
         assert!(!s.is_always_allowed(a, Driver::Unknown, "Bash").unwrap());
-        assert_eq!(s.allow_rules().unwrap()[0].driver, Driver::Claude);
+        let rule = &s.allow_rules().unwrap()[0];
+        assert_eq!(
+            (rule.driver, rule.kind),
+            (Driver::Claude, ToolKind::Command)
+        );
     }
 
     #[test]
     fn a_removed_rule_asks_again_and_comes_back_with_its_id_and_time() {
         let (_d, s, a, _) = store();
-        s.add_allow_rule(a, Driver::Claude, "Bash", 10).unwrap();
-        s.add_allow_rule(a, Driver::Claude, "Edit", 20).unwrap();
+        s.add_allow_rule(a, Driver::Claude, "Bash", ToolKind::Command, 10)
+            .unwrap();
+        s.add_allow_rule(a, Driver::Claude, "Edit", ToolKind::Command, 20)
+            .unwrap();
         let bash = s.allow_rules().unwrap()[1].clone();
         assert!(s.delete_allow_rule(bash.id, 50).unwrap());
         assert!(!s.is_always_allowed(a, Driver::Claude, "Bash").unwrap());
@@ -170,10 +191,14 @@ mod tests {
     #[test]
     fn allowed_again_after_a_removal_the_old_rule_stays_removed() {
         let (_d, s, a, _) = store();
-        s.add_allow_rule(a, Driver::Claude, "Bash", 10).unwrap();
+        s.add_allow_rule(a, Driver::Claude, "Bash", ToolKind::Command, 10)
+            .unwrap();
         let old = s.allow_rules().unwrap()[0].id;
         s.delete_allow_rule(old, 20).unwrap();
-        assert!(s.add_allow_rule(a, Driver::Claude, "Bash", 30).unwrap());
+        assert!(
+            s.add_allow_rule(a, Driver::Claude, "Bash", ToolKind::Command, 30)
+                .unwrap()
+        );
         assert_eq!(s.restore_allow_rule(old).unwrap(), Some(false));
         let rules = s.allow_rules().unwrap();
         assert_eq!(rules.len(), 1);

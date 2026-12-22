@@ -25,6 +25,10 @@ const ENTRYPOINT: &str = "clerse";
 /// Claude Code would otherwise pass on `cli` or `sdk-cli`. (`CLERSE_*` never reaches the child.)
 const ENTRYPOINT_OVERRIDE_ENV: &str = "CLERSE_CLAUDE_ENTRYPOINT";
 
+/// `--thinking-display`: without it the CLI prints thinking blocks with no words in them
+/// (recorded 2026-12-21, CLI 2.1.354).
+const THINKING_DISPLAY: &str = "summarized";
+
 /// The CLI's settings folder, set for an account that has its own (`accounts::Cli::config_dir`).
 const CONFIG_DIR_ENV: &str = "CLAUDE_CONFIG_DIR";
 
@@ -92,6 +96,8 @@ pub(crate) fn command(
         "--include-partial-messages",
         "--permission-prompt-tool",
         "stdio",
+        "--thinking-display",
+        THINKING_DISPLAY,
         "--tools",
         TOOLS,
     ]);

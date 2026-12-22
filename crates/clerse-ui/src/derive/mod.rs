@@ -12,8 +12,9 @@
 use std::collections::{BTreeSet, HashMap};
 
 use clerse_protocol::{
-    Author, EndReason, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest, PlanTask,
-    ProjectId, Role, SectionLayout, SectionTile, TaskStatus, ToolCall, WindowKind,
+    Author, EndReason, FileChange, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest,
+    PlanTask, ProjectId, Role, SectionLayout, SectionTile, TaskStatus, ToolCall, ToolKind,
+    WindowKind,
 };
 use serde_json::Value;
 
@@ -692,7 +693,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         {
             let slot = n.content.tools[..tool]
                 .iter()
-                .filter(|t| attach_kind(&t.name).is_some())
+                .filter(|t| attach_kind(t.kind).is_some())
                 .count();
             if let Some(src) = d.scene.windows.iter_mut().find(|w| w.id == chat)
                 && let Body::Thread { items, .. } = &mut src.body

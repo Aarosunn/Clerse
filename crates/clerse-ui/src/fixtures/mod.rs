@@ -2,9 +2,24 @@
 
 use crate::canvas::scene::*;
 use crate::markdown::{self, paragraph};
+use clerse_protocol::ToolKind;
 
 pub fn names() -> &'static [&'static str] {
     &["canvas-1", "canvas-2", "canvas-3", "canvas-4", "canvas-5"]
+}
+
+/// What the Claude tool `name` does, for sample tool calls (the daemon says it for real ones).
+pub fn kind_of(name: &str) -> ToolKind {
+    match name {
+        "Bash" => ToolKind::Command,
+        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => ToolKind::Edit,
+        "Read" => ToolKind::Read,
+        "Grep" | "Glob" => ToolKind::Search,
+        "WebFetch" | "WebSearch" => ToolKind::Web,
+        "Agent" => ToolKind::Agent,
+        "AskUserQuestion" => ToolKind::Question,
+        _ => ToolKind::Other,
+    }
 }
 
 /// Every valid `--fixture` name: scenes plus the theme gallery pages.

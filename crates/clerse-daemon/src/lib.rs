@@ -98,7 +98,10 @@ impl App {
         // a row per token was one SQLite write per token.
         if !matches!(
             event,
-            Event::AssistantDelta { .. } | Event::AsideDelta { .. }
+            Event::AssistantDelta { .. }
+                | Event::ThinkingDelta { .. }
+                | Event::ToolOutput { .. }
+                | Event::AsideDelta { .. }
         ) {
             self.log_event(&event);
         }
