@@ -22,20 +22,35 @@ impl Workbench {
         self.scene.windows.iter().find(|w| w.id == id)?.side.key()
     }
 
-    /// `--fixture canvas-agent-tabs`: the first chat's agents, a tab each, and their list (the
-    /// opening fit comes after it, so the canvas has not made room for it); `full`: the chat in
-    /// full screen, its list one click on the chip away.
-    pub fn show_sides(&mut self, full: bool, cx: &mut Context<Self>) {
-        let key = SideKey {
-            kind: SideKind::Agents,
-            owner: 1,
-        };
+    /// `--fixture canvas-agent-tabs`: the first chat's agents, a tab each, and their list; `full`:
+    /// the chat in full screen, its list one click on the chip away. On the first canvas frame, as
+    /// [`Self::show_expanded`]: the canvas makes room for what opens from the camera it has.
+    pub fn show_sides(&mut self, full: bool) {
         if full {
             self.show_expanded();
         } else {
-            self.open_all_sides(key, cx);
-            self.toggle_side_list(key, cx);
+            self.sides_on_open = true;
         }
+    }
+
+    /// The first canvas frame of `--fixture canvas-agent-tabs`. It opens after this frame, which is
+    /// being drawn.
+    pub(crate) fn sides_opened(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.sides_on_open) {
+            return;
+        }
+        let this = cx.weak_entity();
+        cx.defer(move |cx| {
+            let key = SideKey {
+                kind: SideKind::Agents,
+                owner: 1,
+            };
+            this.update(cx, |t, cx| {
+                t.open_all_sides(key, cx);
+                t.toggle_side_list(key, cx);
+            })
+            .ok();
+        });
     }
 
     /// The windows of every tab that is open, the hidden ones too: each keeps its scroll.

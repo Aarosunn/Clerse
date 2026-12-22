@@ -759,3 +759,22 @@ fn an_agent_of_an_agent_is_listed_under_it_and_opens_from_its_line(cx: &mut Test
     });
     assert_eq!(task, "Count them", "its call is known from that chat");
 }
+
+/// `--fixture canvas-agent-tabs` opens with its list and its window whole in sight.
+#[gpui::test]
+fn the_agents_fixture_opens_with_its_list_in_sight(cx: &mut TestAppContext) {
+    cx.update(crate::app::bind_keys);
+    let model = crate::fixtures::sides::model();
+    let (wb, cx) = cx.add_window_view(|w, cx| {
+        let mut wb = Workbench::with_model(model, w, cx);
+        wb.show_sides(false);
+        wb
+    });
+    settle(&wb, cx);
+    assert_eq!(tabs(&wb, cx, CHAT).unwrap().0.len(), 5);
+    // Its rows: the panel's own bounds have room for its shadow.
+    let row = cx.debug_bounds("side-row-0").expect("the list");
+    let canvas = wb.read_with(cx, |t, _| t.last_canvas).unwrap();
+    let left: f32 = row.left().into();
+    assert!(left >= canvas.x, "{row:?} in {canvas:?}");
+}
