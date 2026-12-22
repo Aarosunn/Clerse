@@ -227,7 +227,8 @@
       await x.click(x.$(".bwin.insec .bw-fold"), 1300);
       const main = x.$("#win .cwin-msgs");
       await x.click(() => main.querySelector(".batt .ba-x"), 1500);   /* the counter flips to the branch, shown in the chat itself */
-      await x.click(() => main.querySelector(".batt .ba-br"), 900);
+      const w = x.$("#win").getBoundingClientRect();
+      await x.dragBy(main.querySelector(".batt .ba-n"), [{ x: w.right + 90, y: w.top + w.height * 0.4, hold: 600 }]);   /* the counter, pulled out: the branch has its own window again */
       x.fit(x.win.__chats.cur); await x.wait(600);
     } },
 
