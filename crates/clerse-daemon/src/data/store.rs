@@ -650,6 +650,15 @@ impl Store {
             .flatten())
     }
 
+    /// Did nothing come after the reply `id` in the CLI's session `sid`?
+    pub fn ends_session(&self, sid: &str, id: NodeId) -> DbResult<bool> {
+        self.db().query_row(
+            "SELECT NOT EXISTS (SELECT 1 FROM nodes WHERE claude_session_id = ?1 AND id > ?2)",
+            params![sid, id],
+            |r| r.get(0),
+        )
+    }
+
     /// The largest cumulative `total_cost_usd` any node of session `sid` recorded. A session
     /// continued by a live process, or forked from one, carries the whole session's total (spike:
     /// even past a `--resume-session-at` cut), so a turn's own cost is its total minus this.

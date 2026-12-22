@@ -42,6 +42,7 @@ pub fn account(id: AccountId, name: &str) -> Account {
             modes: vec![PermissionMode::Auto, PermissionMode::Bypass],
             ..Default::default()
         },
+        auto_asks: false,
         models: models(&claude, &["low", "medium", "high", "xhigh", "max"]),
     }
 }

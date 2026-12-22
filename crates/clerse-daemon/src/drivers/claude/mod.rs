@@ -37,6 +37,7 @@ pub(crate) fn capabilities() -> Capabilities {
         images: true,
         cost: true,
         context_categories: true,
+        asides: true,
         live_output: false, // a tool's output comes with its result
         agents: true,
         shells: true,

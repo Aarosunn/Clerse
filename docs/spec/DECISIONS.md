@@ -415,3 +415,18 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 - **When it fails:** without a daemon the empty canvas shows the Hub's words and button, and the folder opens once there is one. A folder removed after the start leads to the Hub, which says so.
 - **The command line:** `--help` and `--version` print and end; an unknown option, a second folder or a path that is no folder is one line on stderr and exit 2. None of them opens a window, starts a daemon or writes a file. `clerse-daemon` does the same.
 - Rejected: the repository's root (surprising in a monorepo, and the owner wants "this directory"); a new `project.open` call (`project.add` already does it).
+
+## ADR 0035: A chat can run on Antigravity (`agy acp`), basics only
+2026-12-22 · accepted (v0.2.0 run, row D3b; the owner approved the row). Follows ADR 0029 (Codex); builds on ADR 0023, 0025.
+
+- **What:** a chat on an Antigravity account streams text, thinking and tools, shows permission cards, can be stopped, and goes on after a restart. Side questions, descriptions, agents, background shells, images, a plan list, `/compact` and limits are not available with it. The daemon refuses a side question, a description and an image before anything is stored.
+- **Optional.** The daemon looks for `agy` once, at its start, and does not run it. If there is one and no Antigravity account, it adds the account. `CLERSE_AGY_BIN` names another binary; a path without a file means none. A debug daemon with a socket or data folder of its own that names none does not look, so no test spends quota by accident.
+- **One process per account** (`agy acp`), shared by its chats, started by the first chat or by `account.models`, ended with the last chat. It runs in our data folder. It gets `--gemini-dir` for an account with a folder of its own, and no other flag.
+- **Login:** agy's own. Clerse opens none of its folders. Variables that carry or pick another login (`GEMINI_*`, `GOOGLE_*`, `CLOUDSDK_*`, `VERTEX*` and the like) are removed from its environment. A signed-out agy ends the turn with the command to run.
+- **Mode.** Only Auto. It is set, and read back, when a session opens and before every message. A login without agy's Auto runs in its mode `default`, which asks before edits and commands; the account then says `auto_asks`. If agy reports a mode that may do more than the one picked, nothing is sent, and a running turn is stopped.
+- **No Bypass.** agy has it only as a flag of the whole process that our hard rules ban.
+- **Cards.** The answer is only ever "once": agy's own "always" is never chosen, and no rule of ours answers for it. Everything agy sends with an ask is on its card by name and value. An ask that cannot be shown whole can only be denied. A no with words goes into the running turn as a message first, then the no.
+- **Going on.** agy continues a session itself (`session/resume`), not a copy as Claude and Codex do. So a chat resumes only if its last reply is the last one in that session and no other chat has it open. A retry, an edit, a branch, a change of CLI and a session agy no longer has get the history as text. `session/fork` at a message exists (agy 1.5.28), but no real run has shown that it cuts where we say.
+- **Usage:** tokens and how full the context is, when agy sends them; otherwise not known, never 0. No price.
+- **Not proven:** all of it against a fake that follows the public protocol. Only the start of a real `agy acp` 1.6.0 is recorded. `drivers/acp/mod.rs` lists what a real turn has to show.
+- Rejected: `agy -p` (cannot show a card); answering "allow" ourselves in place of its Bypass (against ADR 0013).

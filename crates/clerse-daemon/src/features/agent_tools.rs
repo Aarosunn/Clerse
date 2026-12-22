@@ -279,7 +279,8 @@ fn list_for(accounts: &[Account]) -> Value {
 
 /// An agent runs in Auto and in nothing else (ADR 0031).
 fn can_run_agents(a: &Account) -> bool {
-    drivers::capabilities(a.driver).modes.contains(&AGENT_MODE)
+    let can = drivers::capabilities(a.driver);
+    can.agents && can.modes.contains(&AGENT_MODE)
 }
 
 /// Err: why no agent can run as that. A model wrote it, so it is only taken if the list it read
@@ -334,6 +335,7 @@ fn account_line(a: &Account) -> String {
     let cli = match a.driver {
         Driver::Claude => "Claude Code",
         Driver::Codex => "Codex",
+        Driver::Antigravity => "Antigravity",
         Driver::Unknown => "unknown",
     };
     let model = |m: &Model| match m.efforts.join(", ") {
@@ -448,6 +450,7 @@ mod tests {
             config_dir: Some("/secret/folder".into()),
             cli_version: None,
             capabilities: drivers::capabilities(driver),
+            auto_asks: false,
             models,
         };
         let model = |id: &str, efforts: &[&str]| Model {

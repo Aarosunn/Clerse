@@ -898,6 +898,10 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             bin,
             config_dir,
         } => to_value(accounts::update(app, account_id, name, bin, config_dir)?),
+        Call::AccountModels { account_id } => {
+            accounts::ask_models(app, account_id)?;
+            Ok(Value::Null)
+        }
         Call::UsageLimits {} => to_value(app.store.usage_limits().map_err(internal)?),
         Call::UsageRefresh { account_id } => to_value(usage::refresh(app, account_id)?),
         Call::FolderGet { project_id } => to_value(folder::get(app, project_id)?),

@@ -66,7 +66,7 @@ impl Fake {
         script.extend(more.iter().map(|entry| format!("{entry}\n")));
         let path = dir.path().join("script.jsonl");
         std::fs::write(&path, script).unwrap();
-        let mut launch = Launch::new(fake_acp());
+        let mut launch = Launch::new(fake_acp(), dir.path());
         launch.env = vec![
             ("FAKE_ACP_FIXTURE".into(), path.into()),
             ("FAKE_ACP_LOG".into(), dir.path().join("log").into()),

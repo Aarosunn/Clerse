@@ -8,9 +8,20 @@ use tokio::process::Command;
 
 /// agy must use the login of its own config folder. `GEMINI_*` and `GOOGLE_*` are keys, projects
 /// and addresses that would send the user's turns elsewhere; `ANTIGRAVITY_*` and `AGY_*` also what
-/// an agy that started this daemon left behind (session tokens, the conversation's id).
+/// an agy that started this daemon left behind (session tokens, the conversation's id). The rest
+/// picks a Google Cloud login or project, by the names Google's own libraries read.
 const ENV: EnvRules = EnvRules {
-    prefixes: &["GEMINI_", "GOOGLE_", "ANTIGRAVITY_", "AGY_"],
+    prefixes: &[
+        "GEMINI_",
+        "GOOGLE_",
+        "ANTIGRAVITY_",
+        "AGY_",
+        "CLOUDSDK_",
+        "GCLOUD_",
+        "GCE_",
+        "VERTEX",
+        "CODE_ASSIST_",
+    ],
     keep: &[
         "AGY_CLI_DISABLE_AUTO_UPDATE",
         "AGY_CLI_AUTO_COMPACT_OVERRIDE",
@@ -60,22 +71,25 @@ pub struct Launch {
     /// The account's config folder (`--gemini-dir`); `None`: the CLI's default. We only pass the
     /// path on and never open the folder.
     pub home: Option<PathBuf>,
+    /// Where it runs: a neutral folder, or it could read the settings of a project there.
+    pub folder: PathBuf,
     /// Set after the scrub (the fake CLI's settings, in tests and dev).
     pub env: Vec<(OsString, OsString)>,
 }
 
 impl Launch {
-    pub fn new(bin: impl Into<PathBuf>) -> Self {
+    pub fn new(bin: impl Into<PathBuf>, folder: impl Into<PathBuf>) -> Self {
         Self {
             bin: bin.into(),
             home: None,
+            folder: folder.into(),
             env: Vec::new(),
         }
     }
 
     pub(super) fn server(&self) -> Command {
         let mut cmd = agent(self.bin.as_os_str(), &ENV);
-        cmd.arg("acp");
+        cmd.current_dir(&self.folder).arg("acp");
         if let Some(home) = &self.home {
             cmd.arg("--gemini-dir").arg(home);
         }
@@ -91,6 +105,21 @@ const TESTED: ((u32, u32), (u32, u32)) = ((1, 6), (1, 6));
 /// `None`: `version` (what the agent says at the start) has no numbers.
 pub fn tested(version: &str) -> Option<Tested> {
     version_in(version).map(|(numbers, _)| Tested::within(numbers, TESTED))
+}
+
+/// What an account shows: `1.6.0`, or `1.7.0, not tested with this Clerse`.
+pub(super) fn shown_version(version: &str) -> String {
+    match tested(version) {
+        Some(Tested::Yes) => version.to_owned(),
+        _ => format!("{version}, not tested with this Clerse"),
+    }
+}
+
+/// The sentence that goes behind an error; `None`: this version is tested.
+pub(super) fn version_doubt(version: &str) -> Option<String> {
+    let ((major, minor), _) = TESTED;
+    (tested(version) != Some(Tested::Yes))
+        .then(|| format!("Antigravity {version} was not tested with this Clerse ({major}.{minor})"))
 }
 
 #[cfg(test)]
@@ -117,6 +146,10 @@ mod tests {
             "GOOGLE_GEMINI_BASE_URL",
             "ANTIGRAVITY_CSRF_TOKEN",
             "ANTIGRAVITY_CONVERSATION_ID",
+            "CLOUDSDK_AUTH_ACCESS_TOKEN",
+            "GCLOUD_PROJECT",
+            "GCE_METADATA_HOST",
+            "CODE_ASSIST_ENDPOINT",
         ];
         let kept = ["AGY_CLI_DISABLE_AUTO_UPDATE", "PATH", "HOME"];
         ENV.apply(&mut cmd, gone.iter().chain(&kept).map(Into::into));
@@ -135,7 +168,7 @@ mod tests {
     /// Nothing that skips permissions, ever.
     #[test]
     fn the_arguments_are_these_and_no_others() {
-        let mut launch = Launch::new("agy");
+        let mut launch = Launch::new("agy", "/tmp");
         let args = |launch: &Launch| {
             let cmd = launch.server();
             let args = cmd.as_std().get_args();
@@ -153,5 +186,8 @@ mod tests {
         assert_eq!(tested("1.5.28"), Some(Tested::Older));
         assert_eq!(tested("2.0.0"), Some(Tested::Newer));
         assert_eq!(tested("soon"), None);
+        assert_eq!(shown_version("1.6.2"), "1.6.2");
+        assert_eq!(shown_version("2.0.0"), "2.0.0, not tested with this Clerse");
+        assert_eq!(version_doubt("1.6.0"), None);
     }
 }

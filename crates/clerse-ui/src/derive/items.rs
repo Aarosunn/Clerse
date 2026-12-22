@@ -53,6 +53,7 @@ pub(crate) fn agent_name(driver: Driver) -> &'static str {
     match driver {
         Driver::Claude => "Claude",
         Driver::Codex => "Codex",
+        Driver::Antigravity => "Antigravity",
         Driver::Unknown => "Agent",
     }
 }

@@ -155,8 +155,12 @@ pub(crate) struct App {
     pub claude_bin: PathBuf,
     /// See [`Config::codex_bin`].
     pub codex_bin: Option<PathBuf>,
+    /// See [`Config::agy_bin`].
+    pub agy_bin: Option<PathBuf>,
     /// The running Codex processes, one per login.
     pub(crate) codex: drivers::codex::shared::Connections,
+    /// The running Antigravity processes, one per login.
+    pub(crate) agy: drivers::acp::shared::Connections,
     /// Root directory for the `/clear` replaced-transcript retention sweep (ADR 0015).
     pub transcripts_dir: PathBuf,
     /// The daemon's own folder: the database's.
@@ -583,7 +587,9 @@ impl App {
             agent_keys: Default::default(),
             claude_bin: PathBuf::new(),
             codex_bin: None,
+            agy_bin: None,
             codex: Default::default(),
+            agy: Default::default(),
             transcripts_dir: PathBuf::new(),
             data_dir: std::env::temp_dir(),
             tasks: Mutex::new(JoinSet::new()),
@@ -682,7 +688,9 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         agent_keys: Default::default(),
         claude_bin: config.claude_bin,
         codex_bin: config.codex_bin,
+        agy_bin: config.agy_bin,
         codex: Default::default(),
+        agy: Default::default(),
         transcripts_dir: config.transcripts_dir,
         data_dir,
         tasks: Mutex::new(JoinSet::new()),
@@ -692,8 +700,8 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     app.spawn(memory::give_back(app.clone()));
     app.worked.notify_one(); // what the start needed
     drivers::codex::remove_old_files(&app);
-    features::accounts::add_found_codex(&app);
-    features::accounts::tell_codex(&app);
+    features::accounts::add_found(&app);
+    features::accounts::tell_news(&app);
     use communication::{agent_socket, socket};
     let mut sockets = vec![config.socket];
     let mut accept = vec![tokio::spawn(socket::accept_loop(

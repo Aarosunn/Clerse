@@ -146,7 +146,22 @@ impl Connection {
         &self.agent
     }
 
+    pub fn pid(&self) -> Option<u32> {
+        self.process.pid()
+    }
+
+    /// How the process ended; `None`: it runs.
+    pub fn ended(&self) -> Option<Exit> {
+        self.shared.link.exit()
+    }
+
+    /// Does a chat have this session?
+    pub fn has_open(&self, session: &str) -> bool {
+        self.shared.state().sessions.contains_key(session)
+    }
+
     /// Ends the process: closes its stdin, then kills what is left after [`Limits::stop`].
+    #[cfg(test)] // A chat that goes drops it.
     pub async fn close(self) {
         self.process.close().await;
     }
@@ -273,12 +288,22 @@ impl Connection {
     /// Sends a user message. It starts a turn, or steers the running one. After `Ok` the turn has
     /// exactly one end, or the process is gone.
     pub async fn prompt(&self, session: &str, input: &[Input]) -> Result<(), Error> {
+        self.say(session, input, false).await
+    }
+
+    /// The same, but only into a turn that runs: it never starts one.
+    pub async fn steer(&self, session: &str, input: &[Input]) -> Result<(), Error> {
+        self.say(session, input, true).await
+    }
+
+    async fn say(&self, session: &str, input: &[Input], steers: bool) -> Result<(), Error> {
         let link = &self.shared.link;
         let message = prompt(session, input);
         let place = link.place(link.limits.request).await?;
         {
             let mut state = self.shared.state();
-            if state.sessions.contains_key(session) {
+            let runs = state.prompts_of(session).any(|p| !p.stopped);
+            if state.sessions.contains_key(session) && (runs || !steers) {
                 let id = link.next_id();
                 let open = OpenPrompt {
                     session: session.to_owned(),

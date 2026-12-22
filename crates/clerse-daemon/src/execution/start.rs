@@ -575,7 +575,13 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
     let tip = (last.map(|id| app.store.get_node(id)).transpose())
         .map_err(internal)?
         .flatten();
-    let resume = history.session(tip.as_ref());
+    let resume = match (history.session(tip.as_ref()), last) {
+        (Some(sid), Some(last)) if !drivers::copies_sessions(cli.driver) => {
+            let goes_on = !place.resend && app.store.ends_session(&sid, last).map_err(internal)?;
+            goes_on.then_some(sid)
+        }
+        (resume, _) => resume,
+    };
     let retry = resume.is_some().then(|| history.again(&prompt)).flatten();
     // Where in that session the parent's turn ended (None for rows from before ADR 0009).
     let resume_at = match (&resume, last) {
@@ -634,6 +640,16 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
         })?;
     }
 
+    let can = drivers::capabilities(cli.driver);
+    let kinds = (asked.attachments.iter().map(|(a, _)| a.kind))
+        .chain(linked.iter().map(|(_, a)| a.kind))
+        .chain((target.content.attachments.iter().filter(|_| place.resend)).map(|a| a.kind));
+    if !can.images && kinds.into_iter().any(|k| k == AttachmentKind::Image) {
+        return Err(bad_request(
+            "this account's CLI takes no images: remove them, or pick another account",
+        ));
+    }
+
     let text = if resume.is_some() {
         prompt.clone()
     } else {
@@ -651,7 +667,7 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
         effort: options.effort.clone(),
         purpose: Purpose::Chat { mode },
         chat_key: task_list,
-        agent_tools: agent_tools::offered(app),
+        agent_tools: can.agents && agent_tools::offered(app),
         own_settings,
     };
     Ok(Plan {

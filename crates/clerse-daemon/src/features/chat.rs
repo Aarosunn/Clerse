@@ -584,6 +584,7 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
         btw::compose_prompt(&history, fork.fork_idx, DESCRIBE_PROMPT)?
     };
     let cli = accounts::cli(app, fork.account)?;
+    btw::check_driver(cli.driver)?;
     let own_settings = folder::for_side_run(app, &project, cli.driver)?;
     let setup = Setup {
         cli,
