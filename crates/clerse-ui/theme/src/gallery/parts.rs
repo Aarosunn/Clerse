@@ -1,7 +1,6 @@
 //! Gallery page 3: the shared canvas pieces (C0). Open with `clerse --fixture gallery-parts`.
 
 use super::*;
-use crate::shapes::Side;
 use gpui::{Bounds, point, size};
 
 /// A stand-in window body: the chat's fill and hairline, so pieces that attach to a window edge
@@ -225,10 +224,9 @@ fn tools_panel_inside_demo(chat: R) -> Div {
     )
 }
 
-/// Both arc fans open on a chat at `chat` (design px): right = New branch + children (with a
-/// count), left = Views (lit) + btw history (hot count).
+/// The arc fan open on a chat at `chat` (design px): Views (lit) and btw history (with a count).
 fn fan_demo(chat: R) -> Div {
-    let b = |id: &str, i: Icon, lit: bool, badge: Option<(usize, bool)>| RoundButton {
+    let b = |id: &str, i: Icon, lit: bool, badge: Option<usize>| RoundButton {
         id: s(id),
         tip: s(id),
         icon: i,
@@ -237,38 +235,19 @@ fn fan_demo(chat: R) -> Div {
         on_click: std::rc::Rc::new(|_, _| {}),
     };
     let mid = chat.1 + chat.3 / 2.;
-    let fan = |x: f32, side: Side, buttons: Vec<RoundButton>, key: &'static str| {
-        div().absolute().left(u(x)).top(u(mid)).child(arc_fan(
-            side,
+    let buttons = vec![
+        b("fan-0", Icon::ViewsPanel, true, None),
+        b("fan-1", Icon::History, false, Some(2)),
+    ];
+    div().absolute().size_full().child(mock_window(chat)).child(
+        div().absolute().left(u(chat.0)).top(u(mid)).child(arc_fan(
             buttons,
             WINDOW_HAIRLINE,
             false,
-            key,
+            "gallery-fan",
             1.,
-        ))
-    };
-    div()
-        .absolute()
-        .size_full()
-        .child(mock_window(chat))
-        .child(fan(
-            chat.0 + chat.2,
-            Side::Right,
-            vec![
-                b("fan-r-0", Icon::Split, false, None),
-                b("fan-r-1", Icon::Eye, false, Some((3, false))),
-            ],
-            "gallery-fan-r",
-        ))
-        .child(fan(
-            chat.0,
-            Side::Left,
-            vec![
-                b("fan-l-0", Icon::ViewsPanel, true, None),
-                b("fan-l-1", Icon::History, false, Some((2, true))),
-            ],
-            "gallery-fan-l",
-        ))
+        )),
+    )
 }
 
 /// A `/` menu bulging out of a composer at `comp` (design px): 8 commands (the last one
@@ -390,7 +369,7 @@ fn message_actions_demo() -> Div {
         ))
 }
 
-/// The mode pill in each tone: ask and auto quiet, plan tinted, bypass = approvals off.
+/// The mode pill: auto quiet, bypass = approvals off.
 fn mode_pills_demo() -> Div {
     let pill = |m: &'static str, tone| {
         mode_pill(
@@ -405,9 +384,7 @@ fn mode_pills_demo() -> Div {
         .flex()
         .items_center()
         .gap(u(14.))
-        .child(pill("ask", PillTone::Quiet))
         .child(pill("auto", PillTone::Quiet))
-        .child(pill("plan", PillTone::Plan))
         .child(pill("bypass", PillTone::ApprovalsOff))
 }
 
@@ -508,7 +485,7 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((820., 980., 700., 16.)).child(caption("tool panel: beside the chat, and inside it in full screen")))
         .child(tools_panel_demo((1100., 1000., 100., 190.)))
         .child(tools_panel_inside_demo((1240., 1000., 320., 190.)))
-        .child(at((640., 60., 400., 16.)).child(caption("arc fan radials (left lit + hot badge)")))
+        .child(at((640., 60., 400., 16.)).child(caption("arc fan radial (Views lit, a count)")))
         .child(fan_demo((760., 120., 200., 300.)))
         .child(at((1100., 60., 440., 16.)).child(caption("suggestion list out of the composer (/ menu)")))
         .child(mock_window((1080., 90., 480., 420.)))

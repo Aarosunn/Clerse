@@ -634,7 +634,7 @@ pub const POPOUT_LINE: u32 = 0x3B3634;
 pub const POPOUT_LINE_FOCUS: u32 = 0x5C5652;
 /// Popout hairline width (design px).
 pub const POPOUT_LINE_W: f32 = 2.;
-/// Muted count badge and its text (brick + cream only when something needs you).
+/// Muted count badge and its text.
 pub const RADIAL_BADGE: u32 = 0x3A3533;
 pub const RADIAL_BADGE_TEXT: u32 = 0xCCC6BE;
 /// Hover radial trigger zone (design px): its width and its gap from the window edge.
@@ -873,7 +873,7 @@ pub const LEFT_POPUP_GAP: f32 = 8.;
 /// Arc fan radial (`.radial`, `.rbtn`): a round button's fill (`--raised`), its 1.5 px outline
 /// (`--hairline`), hover (`#353331`), lit fill and outline (`.rbtn.on`: `#3A3836`, `#5C5652`),
 /// its shadow (`0 8px 16px rgba(0,0,0,.35)`), and the badge's outline (`--canvas`). Badge fills
-/// are [`RADIAL_BADGE`] / [`RADIAL_BADGE_TEXT`], or [`BRICK`] / [`CREAM`] when hot.
+/// are [`RADIAL_BADGE`] / [`RADIAL_BADGE_TEXT`].
 pub const FAN_BUTTON_FILL: u32 = 0x2C2725;
 pub const FAN_BUTTON_LINE: u32 = 0x3B3634;
 pub const FAN_BUTTON_HOVER: u32 = 0x373230;
