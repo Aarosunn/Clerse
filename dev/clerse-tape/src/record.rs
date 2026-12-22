@@ -58,7 +58,22 @@ fn proxy(client: UnixStream, server: UnixStream, log: &Arc<Mutex<Log>>) -> io::R
     Ok(())
 }
 
-/// Copy lines `from` -> `to` unchanged, logging each one that parses as JSON.
+/// Takes out what the files of a folder hold (`found` of a `FolderSettings`): the values of variables
+/// stand there, keys among them, and a tape is a file that gets committed.
+fn leave_out_values(msg: &mut Value) {
+    let found = msg
+        .pointer_mut("/result/found")
+        .and_then(Value::as_array_mut);
+    for text in found
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item.get_mut("text"))
+    {
+        *text = "(not recorded)".into();
+    }
+}
+
+/// Copy lines `from` -> `to` unchanged, logging each one that parses as JSON ([`leave_out_values`]).
 fn pump(from: UnixStream, mut to: UnixStream, dir: Dir, log: &Mutex<Log>) {
     let mut lines = BufReader::new(from);
     let mut line = String::new();
@@ -74,9 +89,42 @@ fn pump(from: UnixStream, mut to: UnixStream, dir: Dir, log: &Mutex<Log>) {
         {
             break;
         }
-        if let Ok(msg) = serde_json::from_str(&line) {
+        if let Ok(mut msg) = serde_json::from_str(&line) {
+            leave_out_values(&mut msg);
             log.lock().unwrap().push(dir, msg);
         }
     }
     let _ = to.shutdown(Shutdown::Write);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// The client gets the line as it is; the tape does not.
+    #[test]
+    fn a_folders_values_are_not_on_the_tape() {
+        let path = std::env::temp_dir().join(format!("clerse-tape-{}.ndjson", std::process::id()));
+        let log = Mutex::new(Log {
+            file: File::create(&path).unwrap(),
+            start: None,
+        });
+        let item = |kind| json!({"kind": kind, "file": "a", "name": "KEY", "text": "s3cret"});
+        let found = [item("env"), item("server"), item("whole")];
+        let card = json!({"id": 1, "result": {"files": ["a"], "found": found}});
+        let other = json!({"id": 2, "result": {"text": "kept"}});
+        let sent = format!("{card}\n{other}\n");
+
+        let (mut daemon, from) = UnixStream::pair().unwrap();
+        let (to, client) = UnixStream::pair().unwrap();
+        daemon.write_all(sent.as_bytes()).unwrap();
+        drop(daemon);
+        pump(from, to, Dir::DaemonToClient, &log);
+        assert_eq!(io::read_to_string(client).unwrap(), sent);
+        let tape = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(!tape.contains("s3cret"), "{tape}");
+        assert!(tape.contains("KEY") && tape.contains("kept"), "{tape}");
+    }
 }
