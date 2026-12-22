@@ -116,6 +116,10 @@ and paints figures from a `ui` block in Claude's reply.
 Decided: a figure forms in the chat and is dragged into the Views window or loose on the canvas like any View card (no click to
 keep, no one-line link). One block is one card, so its parts must belong together.
 
+Approved (owner, 2026-12-21): look and speed of the three redrawn diagrams, `6a-bst`, `7a-adder` and `7b-lowpass` in
+`dev/genui/samples/`. Waiting: add them to the Clerse Artifact as demos with the rest of the flow (forms in the chat, drag out as
+a card, btw changes it in place). The artifact is frozen for a port; start only when the owner says so.
+
 Proposed in discussion, not decided or built:
 - Claude writes short text naming parts, how they connect and what drives them; never coordinates, timings or code.
   Text -> model -> layout -> motion -> GPUI; clicks, drags and scrubbing go back into the model.
