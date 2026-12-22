@@ -26,12 +26,30 @@ pub struct DaemonVersion {
     pub version: String,
     /// Its [`PROTOCOL`]: another number than the client's own = do not go on with this daemon.
     pub protocol: u32,
-    /// How many turns run now, in every workspace: what a stop would cut off.
-    #[serde(default)]
+    #[serde(flatten)]
+    pub work: Work,
+}
+
+/// What a daemon works on now, in every workspace: what a stop would cut off. While there is any,
+/// `daemon.stop` is `busy`.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(default)]
+pub struct Work {
     pub turns: u32,
-    /// How many commands run in the background: they end with the daemon too.
-    #[serde(default)]
+    /// Side questions (btw).
+    pub asides: u32,
+    /// Chats Claude writes a description of.
+    pub descriptions: u32,
+    /// Commands in the background.
     pub shells: u32,
+    /// Agents: of a turn, and those that work on in the background after theirs.
+    pub agents: u32,
+}
+
+impl Work {
+    pub fn any(&self) -> bool {
+        *self != Self::default()
+    }
 }
 
 /// Who wrote a title or description. The owner's text is never replaced by the agent's.

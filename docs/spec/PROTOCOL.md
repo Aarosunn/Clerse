@@ -49,8 +49,8 @@ An unparseable line, or one with no readable `id` (a `u64`), is answered `bad_re
 
 | Method | Params | Result and rules |
 |---|---|---|
-| `daemon.version` | `{}` | `DaemonVersion {version, protocol, turns, shells}`. The first call of a client: `turns` is how many run now, `shells` how many commands run in the background (absent = 0); `version` is the daemon's release, for display; `protocol` is `clerse_protocol::PROTOCOL` (now 2), raised with every change that is not a plain addition. Another number than the client's own, or `bad_request` (a daemon older than this call), means: do not go on with this daemon |
-| `daemon.stop` | `{force?}` | `null`, then the daemon stops as on SIGTERM and removes its socket. `busy` while a turn, a btw, a description or something in the background (a shell, an agent) runs, unless `force`: then they end as when the daemon is killed (`content.end = "daemon_restarted"`) |
+| `daemon.version` | `{}` | `DaemonVersion {version, protocol, turns, asides, descriptions, shells, agents}`. The first call of a client. The last five are how many of each run now, in every workspace (absent = 0; `shells`: commands in the background; `agents`: those of a turn and those that work on in the background after theirs); `version` is the daemon's release, for display; `protocol` is `clerse_protocol::PROTOCOL` (now 2), raised with every change that is not a plain addition. Another number than the client's own, or `bad_request` (a daemon older than this call), means: do not go on with this daemon |
+| `daemon.stop` | `{force?}` | `null`, then the daemon stops as on SIGTERM and removes its socket. `busy` while any of what `daemon.version` counts runs, unless `force`: then they end as when the daemon is killed (`content.end = "daemon_restarted"`) |
 
 ### Workspaces and collections
 

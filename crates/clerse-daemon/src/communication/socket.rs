@@ -906,14 +906,13 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
         Call::DaemonVersion {} => to_value(DaemonVersion {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             protocol: PROTOCOL,
-            turns: app.running_turns(),
-            shells: app.shells.count(),
+            work: app.work().map_err(internal)?,
         }),
         Call::DaemonStop { force } => {
-            if !force && app.is_busy() {
+            if !force && app.work().map_err(internal)?.any() {
                 return Err(RpcError::new(
                     ErrorCode::Busy,
-                    "a reply is still being written, or a command runs in the background",
+                    "something still runs (daemon.version says what)",
                 ));
             }
             sub.stop = true;

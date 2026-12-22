@@ -33,7 +33,7 @@ mod execution;
 mod features;
 mod lock;
 
-use clerse_protocol::{AgentStatus, ErrorCode, Event, NodeId, ProjectId, RpcError};
+use clerse_protocol::{AgentStatus, ErrorCode, Event, NodeId, ProjectId, RpcError, Work};
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -324,19 +324,20 @@ impl App {
         self.turns().iter().any(|t| t.window_head == Some(head))
     }
 
-    pub(crate) fn running_turns(&self) -> u32 {
-        self.turns().len() as u32
-    }
-
-    /// True while a turn, a side question, a description or something in the background runs.
-    pub(crate) fn is_busy(&self) -> bool {
-        fn any<T>(m: &Mutex<T>, empty: impl Fn(&T) -> bool) -> bool {
-            !empty(&m.lock().unwrap_or_else(|e| e.into_inner()))
+    /// All that runs now. The one place that says what counts as busy: an update stops the daemon
+    /// only when this is nothing.
+    pub(crate) fn work(&self) -> data::store::DbResult<Work> {
+        fn count<T>(m: &Mutex<T>, len: impl Fn(&T) -> usize) -> u32 {
+            len(&m.lock().unwrap_or_else(|e| e.into_inner())) as u32
         }
-        any(&self.turns, |t| t.is_empty())
-            || any(&self.asides, |a| a.is_empty())
-            || any(&self.describing, |d| d.is_empty())
-            || self.live.any_busy()
+        Ok(Work {
+            turns: count(&self.turns, |t| t.len()),
+            asides: count(&self.asides, |a| a.len()),
+            descriptions: count(&self.describing, |d| d.len()),
+            shells: self.shells.count(),
+            // From the store, wherever their session is: in a turn, in one that settles, parked.
+            agents: self.store.running_agents()?,
+        })
     }
 
     /// Stop the turn of window `head`, or every running turn when `None`. Returns `true` if at
