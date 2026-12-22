@@ -7,7 +7,7 @@ use crate::drivers::{self, claude, codex};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::start;
 use clerse_protocol::{Account, AccountId, Driver, ErrorCode, Event, RpcError};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 const MAX_NAME: usize = 40;
@@ -95,6 +95,35 @@ pub(crate) fn list(app: &App) -> Result<Vec<Account>, RpcError> {
     Ok(rows.into_iter().map(|a| full(app, a)).collect())
 }
 
+/// One spelling per folder: no `//`, `/./` or slash at the end. Links are not resolved: that needs
+/// the folder to exist, and a wrong guess only shows one login twice.
+fn tidy_folder(dir: &str) -> Result<String, RpcError> {
+    let dir = Path::new(dir);
+    if !dir.is_absolute() {
+        return Err(bad_request(
+            "config_dir must be an absolute path (`~` is not expanded)",
+        ));
+    }
+    if dir.components().any(|c| c == Component::ParentDir) {
+        return Err(bad_request("config_dir must not contain `..`"));
+    }
+    let tidy: PathBuf = dir.components().collect();
+    Ok(tidy.to_string_lossy().into_owned())
+}
+
+/// The folder `a`'s login is in: its own, else its CLI's default one (`None`: no home folder).
+fn login_folder(a: &AccountRow) -> Option<PathBuf> {
+    if let Some(dir) = &a.config_dir {
+        return Some(dir.into());
+    }
+    let default = match a.driver {
+        Driver::Claude => ".claude",
+        Driver::Codex => ".codex",
+        Driver::Unknown => return None,
+    };
+    Some(directories::BaseDirs::new()?.home_dir().join(default))
+}
+
 /// Checks what the user entered and puts it in stored form ("" = none).
 fn check(app: &App, mut a: AccountRow) -> Result<AccountRow, RpcError> {
     if a.driver == Driver::Unknown {
@@ -123,19 +152,17 @@ fn check(app: &App, mut a: AccountRow) -> Result<AccountRow, RpcError> {
             "bin must be an absolute path or a name on PATH",
         ));
     }
-    if let Some(dir) = &a.config_dir {
-        if !Path::new(dir).is_absolute() {
-            return Err(bad_request("config_dir must be an absolute path"));
-        }
-        // Two accounts on one folder would be one login counted twice.
-        let taken = (app.store.accounts().map_err(internal)?.into_iter())
-            .find(|o| o.id != a.id && o.driver == a.driver && o.config_dir == a.config_dir);
-        if let Some(o) = taken {
-            return Err(RpcError::new(
-                ErrorCode::AlreadyExists,
-                format!("account {} already uses {dir}", o.name),
-            ));
-        }
+    a.config_dir = a.config_dir.as_deref().map(tidy_folder).transpose()?;
+    // Two accounts on one folder would be one login counted twice.
+    let folder = login_folder(&a);
+    let taken = (app.store.accounts().map_err(internal)?.into_iter())
+        .find(|o| o.id != a.id && o.driver == a.driver && login_folder(o) == folder);
+    if let Some(o) = taken {
+        let dir = (a.config_dir.as_deref()).unwrap_or("the default settings folder");
+        return Err(RpcError::new(
+            ErrorCode::AlreadyExists,
+            format!("account {} already uses {dir}", o.name),
+        ));
     }
     Ok(a)
 }
@@ -212,7 +239,8 @@ pub(crate) fn add(
     Ok(full(app, a))
 }
 
-/// `account.update`: `None` leaves a field as it is, `""` clears it.
+/// `account.update`: `None` leaves a field as it is, `""` clears it. Another folder is another
+/// login: the limits of the old one are forgotten.
 pub(crate) fn update(
     app: &Arc<App>,
     id: AccountId,
