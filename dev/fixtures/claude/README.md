@@ -101,6 +101,15 @@ written to its stdin besides the first message.
 | `interrupt_agents` | 0.014264 | sent: an interrupt at the init of the turn the CLI starts for the end of one of three background agents, 5 s later a yes to the request the first one waited with. The interrupt ends both others, the one that asks and the one whose `sleep 80` runs (`killed`, `stopped`, the command too), before the turn does (`aborted_streaming`); the yes did nothing. `background_tasks_changed` lists what is still open before each turn |
 | `own_turn_interrupted` | 0.007346 | sent: an interrupt at the init of the turn the CLI starts for an agent's end, 5 s later a message. The turn ends with its `origin`; the message is answered, and the agent's answer is known |
 | `own_turn_first` | 0.005454 | sent: a message as a background `sleep` ended. The CLI's own turn comes first, with its `origin`, then ours without one |
+| `not_logged_in` | 0 | a message sent with an empty config folder: nobody is signed in there. No request goes out; a `<synthetic>` message with `error: authentication_failed`, then a result with `is_error: true`, `subtype: "success"`, no `api_error_status`, and the text "Not logged in · Please run /login" |
+
+The two below were recorded at 16:15 by probes of the review (daemon-like argv; the second one's log
+had both directions, with `<redacted>` for the signatures of thoughts: only the lines received are here).
+
+| fixture | cost | shows |
+|---|---|---|
+| `moved_to_background` | 0.002283 | nothing sent. A foreground `sleep 20` with a timeout of 3 s. When it is up, `background_tasks_changed` and its one `task_started`, with `is_backgrounded: true`; then the call's result ("was moved to the background", `backgroundTaskId`) and the turn's end. No `task_updated` says that it moved. Its end and the CLI's own turn for it come as for a command that began there |
+| `agent_nested_ask` | 0.014514 | sent: a yes, 3 s after the request. An agent in the background starts one of its own in the foreground, after the turn's `result`; that one asks for a Bash call. The request has the inner agent's `agent_id`; the yes is heard, the call runs, both agents end, the CLI's own turn follows |
 
 ### CLI 2.1.354 (2026-12-22, Haiku)
 

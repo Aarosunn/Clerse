@@ -2797,7 +2797,7 @@ mod tests {
             .unwrap();
         s.set_setting(&branch_win, "permission_mode", &serde_json::json!("bypass"))
             .unwrap();
-        s.set_setting(&branch_chat, "slash_commands", &serde_json::json!([]))
+        s.set_setting(&branch_chat, "slash_commands:1", &serde_json::json!([]))
             .unwrap();
         s.set_setting(
             &branch_node,
@@ -2816,7 +2816,7 @@ mod tests {
                 .is_none()
         );
         assert!(
-            s.get_setting(&branch_chat, "slash_commands")
+            s.get_setting(&branch_chat, "slash_commands:1")
                 .unwrap()
                 .is_none()
         );

@@ -10,8 +10,8 @@
 //! `"end"`; control chords are `"ctrl-n"` etc.
 
 use clerse_protocol::{
-    Account, AccountUsage, AllowRule, Aside, AsideId, AttachmentId, AttachmentInput, Call,
-    CanvasLayout, Collection, CostReport, Decision, Driver, EndReason, ErrorCode, Event,
+    Account, AccountId, AccountUsage, AllowRule, Aside, AsideId, AttachmentId, AttachmentInput,
+    Call, CanvasLayout, Collection, CostReport, Decision, Driver, EndReason, ErrorCode, Event,
     FolderAnswered, Inbox, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest,
     PlanTask, Project, ProjectId, Role, RpcError, SectionLayout, Thinking, ToolCall, ToolKind,
     ToolPermission, TurnOptions, TurnStarted, preorder,
@@ -23,6 +23,18 @@ use std::collections::{BTreeSet, HashMap};
 use crate::chat::queue::Message;
 use crate::hub::live::{self as menu_live, Action, Editing, Layer, MenuState};
 use crate::undo::{Entry, Placements, Surface, Token, Undo};
+
+/// The CLI of an account and what the user calls who answers there. One that is not known (yet) is
+/// taken for Claude.
+fn driver_and_agent(account: Option<&Account>) -> (Driver, &str) {
+    match account {
+        Some(a) if a.driver == Driver::Unknown => (a.driver, &a.name),
+        a => {
+            let driver = a.map_or(Driver::Claude, |a| a.driver);
+            (driver, crate::derive::agent_name(driver))
+        }
+    }
+}
 
 /// The top-level view in live mode (`c`, `tab`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -317,11 +329,12 @@ pub struct Model {
     /// `chat.get_mode` / `chat.set_mode` / `chat.clear` answer for that node (ADR 0013). Kept
     /// across a lost socket (shown meanwhile); the next read replaces it.
     daemon_windows: std::collections::HashMap<NodeId, NodeId>,
-    /// The slash commands Claude's CLI reported, by chat root (`chat.commands`, then
-    /// `chat_commands_updated`): the composer's `/` list. Absent = not read yet.
-    commands: HashMap<NodeId, Vec<clerse_protocol::SlashCommand>>,
-    /// Chat roots whose commands this connection has asked for (once; forgotten on a lost socket).
-    commands_asked: BTreeSet<NodeId>,
+    /// The slash commands an account's CLI reported in a chat, by chat root and account
+    /// (`chat.commands`, then `chat_commands_updated`): the composer's `/` list. Absent = not read
+    /// yet.
+    commands: HashMap<(NodeId, AccountId), Vec<clerse_protocol::SlashCommand>>,
+    /// The lists this connection has asked for (once each; forgotten on a lost socket).
+    commands_asked: BTreeSet<(NodeId, AccountId)>,
     /// Bumped whenever `commands` changes (answer, event, or project switch), so the composer's
     /// `/` list only rebuilds and re-filters when the commands actually changed.
     commands_rev: u64,
@@ -771,37 +784,46 @@ impl Model {
         Some(Call::ChatGetMode { node_id: tip })
     }
 
-    /// The slash commands of the chat window `win` belongs to (empty until its CLI ran once and
-    /// the daemon told this client).
-    pub fn slash_commands(&self, win: NodeId) -> &[clerse_protocol::SlashCommand] {
+    /// The slash commands `account` has in the chat window `win` belongs to (empty until its CLI
+    /// ran there once and the daemon told this client).
+    pub fn slash_commands(
+        &self,
+        win: NodeId,
+        account: AccountId,
+    ) -> &[clerse_protocol::SlashCommand] {
         (self.root_of(win))
-            .and_then(|root| self.commands.get(&root))
+            .and_then(|root| self.commands.get(&(root, account)))
             .map_or(&[], Vec::as_slice)
     }
 
-    /// The read of window `win`'s chat's slash commands, once per chat and connection (when the
-    /// composer first needs them); `chat_commands_updated` keeps them fresh after that. Those
+    /// The read of `account`'s slash commands in window `win`'s chat, once per chat, account and
+    /// connection (when the composer first needs them); `chat_commands_updated` keeps them fresh after that. Those
     /// stored show meanwhile, and after a lost socket until the new read answers.
-    pub fn commands_request(&mut self, win: NodeId) -> Option<Call> {
+    pub fn commands_request(&mut self, win: NodeId, account: AccountId) -> Option<Call> {
         let root = self.root_of(win)?;
-        if !self.connected || !self.commands_asked.insert(root) {
+        if !self.connected || !self.commands_asked.insert((root, account)) {
             return None;
         }
-        Some(Call::ChatCommands { node_id: root })
+        Some(Call::ChatCommands {
+            node_id: root,
+            account_id: Some(account),
+        })
     }
 
     /// The CLI the chat of `node` runs on. Until the accounts are known it is taken for Claude.
     pub fn driver_of(&self, node: NodeId) -> Driver {
-        self.account_of(node).map_or(Driver::Claude, |a| a.driver)
+        driver_and_agent(self.account_of(node)).0
     }
 
     /// What the user calls who answers in the chat of `node`: "Claude", "Codex", else the
     /// account's own name.
     pub fn agent_of(&self, node: NodeId) -> &str {
-        match (self.driver_of(node), self.account_of(node)) {
-            (Driver::Unknown, Some(a)) => &a.name,
-            (d, _) => crate::derive::agent_name(d),
-        }
+        driver_and_agent(self.account_of(node)).1
+    }
+
+    /// [`Self::driver_of`] and [`Self::agent_of`] of an account.
+    pub fn cli_of(&self, account: AccountId) -> (Driver, &str) {
+        driver_and_agent(self.accounts.iter().find(|a| a.id == account))
     }
 
     fn account_of(&self, node: NodeId) -> Option<&Account> {
@@ -816,13 +838,17 @@ impl Model {
         self.commands_rev
     }
 
-    /// Chat `root`'s commands, as the daemon answered or announced them.
-    fn remember_commands(&mut self, root: NodeId, commands: Vec<clerse_protocol::SlashCommand>) {
-        self.commands_asked.insert(root);
-        if self.commands.get(&root).map(Vec::as_slice) == Some(commands.as_slice()) {
+    /// The commands `of` a chat's root and an account, as the daemon answered or announced them.
+    fn remember_commands(
+        &mut self,
+        of: (NodeId, AccountId),
+        commands: Vec<clerse_protocol::SlashCommand>,
+    ) {
+        self.commands_asked.insert(of);
+        if self.commands.get(&of) == Some(&commands) {
             return;
         }
-        self.commands.insert(root, commands);
+        self.commands.insert(of, commands);
         self.commands_rev = self.commands_rev.wrapping_add(1);
     }
 

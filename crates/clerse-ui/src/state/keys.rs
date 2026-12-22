@@ -325,6 +325,8 @@ impl Model {
                 Call::ProjectUpdate { .. } => vec![call],
                 // The sidebar's name field (its move and delete go through `Do`).
                 Call::CollectionAdd { .. } => vec![call],
+                // Settings > Usage: a name, or a new account.
+                Call::AccountUpdate { .. } | Call::AccountAdd { .. } => vec![call],
                 Call::ChatUpdate {
                     by: clerse_protocol::Author::Owner,
                     ..

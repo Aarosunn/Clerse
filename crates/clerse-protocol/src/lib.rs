@@ -1524,7 +1524,19 @@ mod tests {
     #[test]
     fn chat_commands_call_event_and_record_round_trip() {
         let req = parse(json!({"id": 1, "method": "chat.commands", "params": {"node_id": 10}}));
-        assert_eq!(req.call, Call::ChatCommands { node_id: 10 });
+        let own = Call::ChatCommands {
+            node_id: 10,
+            account_id: None,
+        };
+        assert_eq!(req.call, own);
+        assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
+        let params = json!({"node_id": 10, "account_id": 2});
+        let req = parse(json!({"id": 1, "method": "chat.commands", "params": params}));
+        let of_second = Call::ChatCommands {
+            node_id: 10,
+            account_id: Some(2),
+        };
+        assert_eq!(req.call, of_second);
         assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
 
         let bare = SlashCommand {
@@ -1554,11 +1566,12 @@ mod tests {
         };
         let ev = Event::ChatCommandsUpdated {
             node_id: 10,
+            account_id: 2,
             commands: vec![bare, full, term],
         };
         let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
         assert_eq!(v["event"], "chat_commands_updated");
-        assert_eq!(v["node_id"], 10);
+        assert_eq!((&v["node_id"], &v["account_id"]), (&json!(10), &json!(2)));
         assert_eq!(v["commands"][1]["is_skill"], true);
         assert_eq!(v["commands"][2]["terminal_only"], true);
         assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
