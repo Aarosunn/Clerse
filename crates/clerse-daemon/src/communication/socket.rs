@@ -2,6 +2,7 @@
 
 use crate::control::permissions;
 use crate::drivers::claude::{self, bad_request, internal, not_found};
+use crate::execution::start::MAX_TURNS;
 use crate::features::{accounts, agents, chat, clear, collections, commands, context, files, mode};
 use crate::{App, NO_PROJECT, execution};
 use clerse_protocol::{
@@ -830,13 +831,15 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                     _ => return Err(bad_request("model must be a string or null")),
                 }
             }
-            // How many windows may run a turn at once (ADR 0008): a whole number 1-8, or null for 2.
+            // How many windows may run a turn at once (ADR 0008), or null for 2.
             if scope == "global" && key == "max_concurrent_turns" {
                 match value.as_u64() {
-                    Some(1..=8) => {}
+                    Some(1..=MAX_TURNS) => {}
                     _ if value.is_null() => {}
                     _ => {
-                        return Err(bad_request("max_concurrent_turns must be 1-8 or null"));
+                        return Err(bad_request(format!(
+                            "max_concurrent_turns must be 1-{MAX_TURNS} or null"
+                        )));
                     }
                 }
             }
