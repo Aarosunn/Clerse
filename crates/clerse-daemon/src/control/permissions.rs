@@ -49,9 +49,24 @@ pub(crate) struct Verdict {
 #[derive(Debug, PartialEq)]
 pub(crate) enum Say {
     /// This once. `input`: what the tool gets instead of its own (a question's answers).
-    Allow { input: Option<Value> },
-    /// `note` is for the CLI.
-    Deny { note: String },
+    Allow {
+        input: Option<Value>,
+    },
+    Deny(No),
+}
+
+/// How it was denied. Each driver has its own words for its CLI.
+#[derive(Debug, PartialEq)]
+pub(crate) enum No {
+    /// Without a word.
+    Plain,
+    /// A question that the user did not answer.
+    Unanswered,
+    /// With the user's own words.
+    Because(String),
+    PutOff,
+    /// Nobody answered before the deadline.
+    TimedOut,
 }
 
 impl Verdict {
@@ -341,13 +356,12 @@ fn on_timeout_expired(app: &Arc<App>, node_id: NodeId, public_id: &str) {
     // waiting (it cannot act, or finish the turn) when its turn is stopped below; if the window
     // cannot be found or no turn slot is notified, we fall back to telling it no, so the CLI is
     // never left waiting. A no-op if a client already answered: then the turn is left alone.
-    let msg = "Timed out waiting for approval in Clerse";
     let res = resolve(
         app,
         public_id,
         Decision::Deny,
         None,
-        Some(msg.into()),
+        None,
         PermissionOutcome::TimedOut,
         stop.is_none(),
     );
@@ -466,16 +480,13 @@ fn resolve(
                 input: updated_input,
             }
         }
-        Decision::Deny => Say::Deny {
-            note: match (&custom_deny, p.req.kind) {
-                (Some(m), _) => m.clone(),
-                (None, ToolKind::Question) => "The user declined to answer".into(),
-                (None, _) => "User denied in Clerse".into(),
-            },
-        },
-        Decision::Defer => Say::Deny {
-            note: "The user put this off: go on without it for now".into(),
-        },
+        Decision::Deny => Say::Deny(match (&custom_deny, p.req.kind) {
+            _ if outcome == PermissionOutcome::TimedOut => No::TimedOut,
+            (Some(words), _) => No::Because(words.clone()),
+            (None, ToolKind::Question) => No::Unanswered,
+            (None, _) => No::Plain,
+        }),
+        Decision::Defer => Say::Deny(No::PutOff),
     };
     let verdict = Verdict { ask: p.ask, say };
     let reason = match (outcome, decision) {
@@ -927,11 +938,20 @@ mod tests {
             }),
             answer(json!({"behavior": "allow", "updatedInput": input}))
         );
-        assert_eq!(
-            read(Say::Deny {
-                note: "not\nnow".into()
-            }),
-            answer(json!({"behavior": "deny", "message": "not\nnow"}))
-        );
+        for (no, message) in [
+            (No::Plain, "User denied in Clerse"),
+            (No::Unanswered, "The user declined to answer"),
+            (No::Because("not\nnow".into()), "not\nnow"),
+            (
+                No::PutOff,
+                "The user put this off: go on without it for now",
+            ),
+            (No::TimedOut, "Timed out waiting for approval in Clerse"),
+        ] {
+            assert_eq!(
+                read(Say::Deny(no)),
+                answer(json!({"behavior": "deny", "message": message}))
+            );
+        }
     }
 }

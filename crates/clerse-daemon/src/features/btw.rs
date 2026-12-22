@@ -609,6 +609,7 @@ impl Attempt<'_> {
                 DriverEvent::Thinking(_)
                 | DriverEvent::Agent(_)
                 | DriverEvent::Commands(_)
+                | DriverEvent::Plan(_)
                 | DriverEvent::Context(_)
                 | DriverEvent::ResumeAt(_)
                 | DriverEvent::ToolOutput { .. }
