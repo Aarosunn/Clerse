@@ -176,24 +176,24 @@ impl ThreadWindow {
                 child: el.into_any_element(),
             }
             .into_any_element()
-        } else if self.first_send_glide > 0 {
-            clerse_theme::motion::play(
-                el.relative(),
-                gpui::ElementId::Name(
-                    format!("cglide-{}-{}", self.win.id, self.first_send_glide).into(),
-                ),
-                clerse_theme::motion::COMPOSER_GLIDE,
-                |d, e| d.top(u(-120. * (1. - e))),
-            )
-        } else if self.send_recoil > 0 {
-            clerse_theme::motion::play(
-                el.relative(),
-                gpui::ElementId::Name(format!("csent-{}-{}", self.win.id, self.send_recoil).into()),
-                clerse_theme::motion::SEND_RECOIL,
-                |d, t| d.top(u(clerse_theme::motion::SEND_RECOIL_DROP * (1. - t))),
-            )
         } else {
-            el.into_any_element()
+            let (n, answer) = self.sends;
+            let id = gpui::ElementId::Name(format!("csent-{}-{n}", self.win.id).into());
+            match answer {
+                Some(SendMove::Glide) => clerse_theme::motion::play(
+                    el.relative(),
+                    id,
+                    clerse_theme::motion::COMPOSER_GLIDE,
+                    |d, e| d.top(u(-120. * (1. - e))),
+                ),
+                Some(SendMove::Recoil) => clerse_theme::motion::timeline(
+                    el.relative(),
+                    id,
+                    clerse_theme::motion::SEND_RECOIL.total_ms(),
+                    |d, ms| d.top(u(clerse_theme::motion::send_recoil(ms))),
+                ),
+                None => el.into_any_element(),
+            }
         }
     }
 
