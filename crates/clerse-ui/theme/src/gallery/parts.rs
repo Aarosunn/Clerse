@@ -387,6 +387,16 @@ fn attempts_demo() -> Div {
         .child((div().flex().justify_end()).child(bubble_unsent(unsent)))
 }
 
+/// The files of a sent message over its text: a picture's kept place, a file.
+fn sent_files_demo() -> Div {
+    let files = [
+        sent_picture(s("shot.png"), None, (120., 72.)).into_any_element(),
+        sent_file(s("notes.md"), Icon::File).into_any_element(),
+    ];
+    let said = (div().child(sent_files(files))).child(text(14., TEXT).child("What is wrong here?"));
+    bubble_fit(said, 14., None)
+}
+
 /// Retry / edit / copy / branch under a stand-in bubble (copy just used: its tick), reply actions
 /// (copy / hide / edit), and the bubble's edit form around a stand-in editor.
 fn message_actions_demo() -> Div {
@@ -659,6 +669,8 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((40., 1336., 400., 16.)).child(caption("agents window: a tab each, in a window's head")))
         .child(at((40., 1362., 640., 100.)).child(tab_row_demo(false)))
         .child(at((700., 1362., 300., 100.)).child(tab_row_demo(true)))
+        .child(at((1430., 1180., 160., 16.)).child(caption("sent files")))
+        .child(at((1430., 1206., 300., 170.)).child(sent_files_demo()))
         .child(at((1040., 1180., 300., 16.)).child(caption("model picker: accounts, models, levels")))
         .child(at((1040., 1410., 100., 20.)).child(model_picker_demo()))
         .child(at((480., 1240., 24., 24.)).child(

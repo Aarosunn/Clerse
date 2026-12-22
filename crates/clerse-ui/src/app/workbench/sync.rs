@@ -444,6 +444,7 @@ impl Workbench {
         };
         let shown = self.cursor_shown;
         self.sync_chips(cx);
+        self.sync_pictures(cx);
         if let Source::Live(l) = &self.source {
             self.controls.set_accounts(&l.model.accounts);
         }
@@ -535,10 +536,17 @@ impl Workbench {
             let queue_slide = self.queue_slide.get(&line).copied().unwrap_or(0);
             let anchors = self.anchors.clone();
             let on = on_event.clone();
+            let pictures = self.pictures.clone();
             let entity = self
                 .windows
                 .entry(id)
-                .or_insert_with(|| cx.new(|_| ThreadWindow::new(v.win.clone(), anchors, on)))
+                .or_insert_with(|| {
+                    cx.new(|_| {
+                        let mut t = ThreadWindow::new(v.win.clone(), anchors, on);
+                        t.pictures = Some(pictures);
+                        t
+                    })
+                })
                 .clone();
             let nodes: Vec<_> = match (&self.source, &v.win.body) {
                 (Source::Live(l), Body::Thread { items, .. }) => (0..items.len())

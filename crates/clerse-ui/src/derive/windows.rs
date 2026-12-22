@@ -344,9 +344,12 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
             Role::User => {
                 let unsent = n.content.text.is_empty() && !instead.is_empty();
                 if !n.content.text.is_empty() || unsent {
-                    let blocks = match unsent {
-                        true => unsent_text(ctx, n),
-                        false => asked(n),
+                    let (blocks, files) = match unsent {
+                        true => (unsent_text(ctx, n), vec![]),
+                        false => (
+                            parsed(n.id, 0, &n.content.text, false),
+                            n.content.attachments.clone(),
+                        ),
                     };
                     instead.push(ctx.groups.origin(n.id));
                     let (attempts, on) = counters(&std::mem::take(&mut instead));
@@ -355,6 +358,7 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
                     }
                     let it = Item::User {
                         blocks,
+                        files,
                         attempts,
                         unsent,
                     };
@@ -394,6 +398,7 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         d.node_of_item.insert((id, items.len()), head.id);
         items.push(Item::User {
             blocks: unsent_text(ctx, head),
+            files: vec![],
             attempts,
             unsent: true,
         });
@@ -572,27 +577,6 @@ fn ended_row(n: &Node) -> Option<Item> {
             Item::Failed(failure_text(n))
         }
     })
-}
-
-/// The text of a message of yours, its attached files (refs from the daemon) named above it (M27).
-fn asked(n: &Node) -> Blocks {
-    let body = parsed(n.id, 0, &n.content.text, false);
-    if n.content.attachments.is_empty() {
-        body
-    } else {
-        let names: Vec<_> = n
-            .content
-            .attachments
-            .iter()
-            .map(|a| a.name.as_str())
-            .collect();
-        let mut combined = markdown::paragraph(vec![markdown::Inline::plain(format!(
-            "Attached: {}",
-            names.join(", ")
-        ))]);
-        combined.extend(body.iter().cloned());
-        Blocks::from(combined)
-    }
 }
 
 /// The text box under a thread: what its session runs on and how full it is.

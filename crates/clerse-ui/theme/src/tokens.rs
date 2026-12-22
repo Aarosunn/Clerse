@@ -910,6 +910,13 @@ pub const FAN_HIT_R: f32 = 108.;
 /// A picture's thumbnail in an attachment chip (`.cchip img`), design px: its side, its corners.
 pub const CHIP_THUMB: f32 = 18.;
 pub const CHIP_THUMB_RADIUS: f32 = 4.;
+/// A file of a message already sent (`.bfile`: `#353331`), and its picture (`.bfile.img img`),
+/// design px: the most it is wide and high, its corners.
+pub const SENT_FILE_FILL: u32 = 0x373230;
+pub const SENT_PICTURE: (f32, f32) = (220., 160.);
+pub const SENT_PICTURE_RADIUS: f32 = 6.;
+/// The name under a sent picture.
+pub const TYPE_SENT_PICTURE: f32 = 11.;
 /// Suggestion list bulging out of the composer (`.cpop.csug`): fill (the box's, which is focused
 /// while the list is open, so no seam shows), a row under
 /// the pointer or the cursor (`#3A3836`), a row's text (`#C9C7C2`; the typed match is

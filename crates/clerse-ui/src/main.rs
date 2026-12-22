@@ -104,6 +104,11 @@ fn main() {
         .iter()
         .position(|a| a == "--fixture")
         .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "picker-accounts"));
+    // `--fixture sent-files`: the pictures of a sent message.
+    let sent_files = args
+        .iter()
+        .position(|a| a == "--fixture")
+        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "sent-files"));
     // `--fixture canvas-plus`: the composer's `+` menu open.
     let plus = args
         .iter()
@@ -258,6 +263,9 @@ fn main() {
                             }
                             if chips {
                                 wb.show_chips(cx);
+                            }
+                            if sent_files {
+                                wb.show_sent_files(cx);
                             }
                             if l3b {
                                 wb.show_l3b_states(window, cx);

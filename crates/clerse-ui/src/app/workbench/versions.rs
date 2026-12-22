@@ -244,6 +244,7 @@ impl Workbench {
         let mut mini = ThreadWindow::new(win, Default::default(), Rc::new(|_, _, _| {}));
         // What it is called, not "Branch".
         mini.named = true;
+        mini.pictures = Some(self.pictures.clone());
         Some(mini)
     }
 

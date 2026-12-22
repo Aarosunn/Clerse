@@ -1606,7 +1606,7 @@ fn the_daemon_plan_is_a_card_where_the_thread_last_used_a_task_tool() {
 }
 
 #[test]
-fn a_user_bubble_lists_what_was_attached() {
+fn a_message_carries_what_was_attached_apart_from_its_text() {
     let mut nodes = chain();
     nodes[0].content.attachments = vec![clerse_protocol::AttachmentRef {
         id: 1,
@@ -1615,14 +1615,16 @@ fn a_user_bubble_lists_what_was_attached() {
         media_type: Some("image/png".into()),
         size: 8,
     }];
-    let d = run(&model(nodes), &UiState::default());
-    let Item::User { blocks: u, .. } = &items(&d, 1)[0] else {
+    let sent = nodes[0].content.attachments.clone();
+    let bare = run(&model(chain()), &UiState::default());
+    let Item::User { blocks: text, .. } = &items(&bare, 1)[0] else {
         panic!()
     };
-    assert_eq!(
-        u.first(),
-        Some(&Block::Paragraph(vec![Span::plain("Attached: shot.png")]))
-    );
+    let d = run(&model(nodes), &UiState::default());
+    let Item::User { blocks, files, .. } = &items(&d, 1)[0] else {
+        panic!()
+    };
+    assert_eq!((files, blocks), (&sent, text));
 }
 
 #[test]
