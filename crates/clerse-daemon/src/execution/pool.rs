@@ -96,6 +96,8 @@ pub(crate) struct Pool {
     kept: AtomicBool,
     /// Asks [`keep`] to look now.
     look: Notify,
+    /// How long one may be idle, as [`Pool::trim`] last read it.
+    idle_for: tokio::sync::watch::Sender<Duration>,
     memory: Memory,
     next_id: AtomicU64,
     /// Tips whose turn has its result but still holds the session (waiting for the context
@@ -110,6 +112,7 @@ impl Default for Pool {
             idle: Default::default(),
             kept: Default::default(),
             look: Default::default(),
+            idle_for: tokio::sync::watch::Sender::new(Duration::from_secs(DEFAULT_IDLE_SECS)),
             memory: Arc::new(process::memory),
             next_id: Default::default(),
             settling: Default::default(),
@@ -234,9 +237,13 @@ impl Pool {
         }
     }
 
-    /// Something became idle, or the budget changed: with none, all idle ones end here; else [`keep`]
-    /// looks what they use.
+    /// Something became idle, or a setting changed. With no budget all idle ones end here; else
+    /// [`keep`] looks what they use. Another time limit counts for those that are idle already.
     pub(crate) fn trim(&self, app: &App) {
+        self.idle_for.send_if_modified(|now| {
+            let set = idle_for(app);
+            std::mem::replace(now, set) != set
+        });
         if budget(app) == 0 {
             let evicted = over(&mut self.idle(), 0, &HashMap::new());
             drop(evicted);
@@ -400,7 +407,7 @@ fn budget(app: &App) -> u64 {
         * 1024
 }
 
-pub(crate) fn idle_for(app: &App) -> Duration {
+fn idle_for(app: &App) -> Duration {
     Duration::from_secs(
         setting_u64(app, "live_idle_secs").map_or(DEFAULT_IDLE_SECS, |n| n.clamp(1, 86_400)),
     )
@@ -428,8 +435,6 @@ impl Parked {
 /// Keep a finished turn's session for the next turn from its node, as far as the budget allows.
 /// Returns its id here.
 pub(crate) fn park(app: &Arc<App>, whose: Parked, live: Live) -> u64 {
-    // Read before the pool is locked: its lock and the store's are never nested.
-    let limit = idle_for(app);
     let id = app.live.next_id.fetch_add(1, Ordering::Relaxed);
     let (give_back, asked) = oneshot::channel();
     let (questions, to_ask) = mpsc::unbounded_channel();
@@ -456,7 +461,7 @@ pub(crate) fn park(app: &Arc<App>, whose: Parked, live: Live) -> u64 {
             live,
             (asked, to_ask),
             agents,
-            limit,
+            app.live.idle_for.subscribe(),
         ));
         if !app.live.kept.swap(true, Ordering::Relaxed) {
             app.spawn(keep(app.clone()));
@@ -474,7 +479,7 @@ fn give(app: &Arc<App>, whose: Parked, live: Live, back: oneshot::Sender<Live>) 
     }
 }
 
-/// Owns a parked session until it is asked for, evicted, idle for `limit`, or over. What its agents
+/// Owns a parked session until it is asked for, evicted, idle for longer than `limit`, or over. What its agents
 /// do meanwhile goes into their own chats; they are over with it. A turn the CLI starts by itself, and
 /// that must not be interrupted, becomes a reply of its own.
 async fn watch(
@@ -487,9 +492,10 @@ async fn watch(
         mpsc::UnboundedReceiver<Question>,
     ),
     has_agents: Arc<AtomicBool>,
-    limit: Duration,
+    mut limit: tokio::sync::watch::Receiver<Duration>,
 ) {
-    let timer = tokio::time::sleep(limit);
+    let mut idle_since = tokio::time::Instant::now();
+    let timer = tokio::time::sleep(*limit.borrow());
     tokio::pin!(timer);
     let busy = live.running.busy().clone();
     // Its window's turn had its time to take the session.
@@ -505,7 +511,8 @@ async fn watch(
                 break;
             }
             // Idle from now on.
-            timer.as_mut().reset(tokio::time::Instant::now() + limit);
+            idle_since = tokio::time::Instant::now();
+            timer.as_mut().reset(idle_since + *limit.borrow());
             app.live.used_until_now(id);
             app.live.trim(&app);
         }
@@ -555,6 +562,9 @@ async fn watch(
             }
             _ = tokio::time::sleep_until(ends_by.unwrap_or_else(tokio::time::Instant::now)),
                 if ends_by.is_some() => break,
+            Ok(()) = limit.changed() => {
+                timer.as_mut().reset(idle_since + *limit.borrow_and_update());
+            }
             _ = &mut timer, if !works => break,
             Some(question) = to_ask.recv() => session.ask(question),
             Some(task) = running.stop_asked() => session.stop_task(&task),
@@ -981,7 +991,6 @@ mod tests {
         until(|| tips(&app).is_empty()).await;
     }
 
-    /// REV4: fails while the time is read only when a session is parked.
     #[tokio::test(start_paused = true)]
     async fn a_shorter_idle_time_counts_for_a_session_that_is_parked_already() {
         let (_dir, app) = app(&[]);
