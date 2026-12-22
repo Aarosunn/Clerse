@@ -75,25 +75,6 @@ async fn a_different_model_effort_or_mode_spawns_instead_of_reusing() {
 }
 
 #[tokio::test]
-async fn the_least_recently_used_idle_process_is_killed_beyond_the_cap() {
-    let env = Env::new("allow").await;
-    let mut c = env.client().await;
-    let (pid, root1) = c.setup(&env.proj()).await;
-    setting(&mut c, "max_live_processes", json!(1)).await;
-    let root2 = c.call("branch.create", json!({"project_id": pid})).await["id"]
-        .as_i64()
-        .unwrap();
-    let a1 = c.turn(root1, "chat one").await;
-    let b1 = c.turn(root2, "chat two").await; // parks, evicting chat one's process
-    assert_eq!(spawns(&env), 2);
-    c.turn(b1, "chat two again").await;
-    assert_eq!(spawns(&env), 2, "the kept process is reused: {}", env.log());
-    c.turn(a1, "chat one again").await;
-    assert_eq!(spawns(&env), 3, "the evicted one respawns: {}", env.log());
-    assert!(env.argv(2).contains("--resume "));
-}
-
-#[tokio::test]
 async fn an_idle_process_is_killed_after_the_idle_timeout() {
     let env = Env::new("allow").await;
     let mut c = env.client().await;
@@ -118,8 +99,8 @@ async fn the_live_settings_are_checked() {
     let env = Env::new("allow").await;
     let mut c = env.client().await;
     for (key, bad) in [
-        ("max_live_processes", json!(9)),
-        ("max_live_processes", json!("3")),
+        ("live_memory_mb", json!(1_048_577)),
+        ("live_memory_mb", json!("3")),
         ("live_idle_secs", json!(0)),
         ("live_idle_secs", json!(86_401)),
         ("max_agents", json!(4)),
@@ -133,47 +114,77 @@ async fn the_live_settings_are_checked() {
             .await;
         assert_eq!(e.unwrap_err().0, "bad_request", "{key} {bad}");
     }
-    setting(&mut c, "max_live_processes", json!(0)).await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
     setting(&mut c, "live_idle_secs", Value::Null).await;
     setting(&mut c, "max_agents", json!(0)).await;
 }
 
 #[tokio::test]
-async fn lowering_the_cap_kills_the_extra_idle_processes_at_once() {
-    // The cap used to apply only on the next park.
+async fn a_budget_of_nothing_kills_the_idle_processes_at_once() {
     let env = Env::new("allow").await;
     let mut c = env.client().await;
     let (_, root) = c.setup(&env.proj()).await;
     let a1 = c.turn(root, "one").await;
     tokio::time::sleep(Duration::from_millis(500)).await; // parked (after the context answer)
-    setting(&mut c, "max_live_processes", json!(0)).await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
     c.turn(a1, "two").await;
     assert_eq!(spawns(&env), 2, "the parked one was killed: {}", env.log());
 }
 
+/// With what the system says is used: the CLI itself uses little, what it started 4 MB.
+#[cfg(target_os = "linux")]
 #[tokio::test]
-async fn cap_zero_keeps_nothing_alive_and_every_turn_forks() {
+async fn an_idle_process_that_uses_more_than_the_budget_ends() {
+    let env = Env::new("allow").await;
+    let cli = env.dir.path().join("claude.sh");
+    let ready = env.dir.path().join("ready");
+    let holds = format!(
+        "#!/bin/sh\nsh -c 'x=$(head -c 4000000 /dev/zero | tr \"\\0\" a); touch \"{}\"; sleep 600; echo $x' \
+         >/dev/null 2>&1 </dev/null &\n",
+        ready.display()
+    );
+    let script = std::fs::read_to_string(&cli).unwrap();
+    std::fs::write(&cli, script.replacen("#!/bin/sh\n", &holds, 1)).unwrap();
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    c.turn(root, "one").await;
+    let process = fake_pids(&env)[0];
+    let within = Duration::from_secs(10);
+    let wait = async |what: &dyn Fn() -> bool| {
+        while !what() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    (tokio::time::timeout(within, wait(&|| ready.exists())).await).expect("it holds its memory");
+    tokio::time::sleep(Duration::from_millis(500)).await; // parked, and looked at
+    assert!(!is_dead(process), "4 GB are enough");
+    setting(&mut c, "live_memory_mb", json!(2)).await;
+    (tokio::time::timeout(within, wait(&|| is_dead(process))).await).expect("it ends");
+}
+
+#[tokio::test]
+async fn without_a_budget_nothing_is_kept_and_every_turn_forks() {
     let env = Env::new("allow").await;
     let mut c = env.client().await;
     let (_, root) = c.setup(&env.proj()).await;
-    setting(&mut c, "max_live_processes", json!(0)).await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
     let a1 = c.turn(root, "one").await;
     c.turn(a1, "two").await;
     assert_eq!(spawns(&env), 2, "log:\n{}", env.log());
 }
 
 /// `cargo test -p clerse-daemon --test daemon measure_turn_overhead -- --ignored --nocapture`
-/// Fake-claude timing only: wall time of 6 chained turns when every turn spawns (cap 0) and when
+/// Fake-claude timing only: wall time of 6 chained turns when every turn spawns (no budget) and when
 /// they continue one live process. The fake replays instantly, so the difference is the daemon's
 /// plus the process's spawn cost; the real CLI's spawn and resume cost is on top.
 #[tokio::test]
 #[ignore]
 async fn measure_turn_overhead() {
-    for (label, cap) in [("spawn every turn", 0), ("continue live process", 3)] {
+    for (label, mb) in [("spawn every turn", 0), ("continue live process", 4096)] {
         let env = Env::new("allow").await;
         let mut c = env.client().await;
         let (_, root) = c.setup(&env.proj()).await;
-        setting(&mut c, "max_live_processes", json!(cap)).await;
+        setting(&mut c, "live_memory_mb", json!(mb)).await;
         let mut at = root;
         let t = std::time::Instant::now();
         for i in 0..6 {
@@ -422,7 +433,7 @@ async fn a_process_that_is_killed_takes_its_commands_along() {
             c.turn(root, "one").await;
         }
         match when {
-            "evicted" => setting(&mut c, "max_live_processes", json!(0)).await,
+            "evicted" => setting(&mut c, "live_memory_mb", json!(0)).await,
             "shutdown" => env.daemon.take().unwrap().shutdown().await,
             _ => {}
         }
