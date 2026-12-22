@@ -86,12 +86,11 @@ impl Workbench {
         }
     }
 
-    /// After the elements under the pointer had the release: a dragged free window lands, and a
+    /// After the elements under the pointer had the release: the drag of a pinned file is over, and a
     /// press on a header that did not move is over.
     pub(super) fn left_dropped(&mut self) {
         self.drag = None;
         self.suppress_head_click = false;
-        self.commit_drag();
         self.win_drag = None;
         self.carry_clicked();
         self.map_drag = None;

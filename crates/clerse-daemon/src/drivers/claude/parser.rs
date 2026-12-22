@@ -4,6 +4,7 @@ use crate::drivers::event::{
     CommandMeta, Said, SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine,
     TaskNotificationLine, TaskProgressLine, TaskStartedLine,
 };
+use crate::features::agent_tools;
 use clerse_protocol::{
     EndReason, FileChange, FilePatch, PatchHunk, ShellStatus, ToolKind, UsageWindow,
 };
@@ -501,11 +502,12 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
                     }
                     Some("tool_use") => {
                         let name = s(&block["name"]).unwrap_or_default();
+                        let (name, kind, input) = call_row(name, block["input"].clone());
                         out.push(CliEvent::ToolUse {
                             id: s(&block["id"]).unwrap_or_default(),
-                            kind: tool_kind(&name),
+                            kind,
                             name,
-                            input: block["input"].clone(),
+                            input,
                         })
                     }
                     _ => {}
@@ -805,6 +807,14 @@ pub(crate) fn tool_kind(name: &str) -> ToolKind {
         "Agent" | "Task" => ToolKind::Agent,
         "AskUserQuestion" => ToolKind::Question,
         _ => ToolKind::Other,
+    }
+}
+
+/// A reply's call as its row has it: name, kind and input.
+fn call_row(name: String, input: Value) -> (String, ToolKind, Value) {
+    match agent_tools::ours(&name).and_then(|tool| agent_tools::row(tool, &input)) {
+        Some((name, kind, input)) => (name.into(), kind, input),
+        None => (name.clone(), tool_kind(&name), input),
     }
 }
 

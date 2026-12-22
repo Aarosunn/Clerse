@@ -303,7 +303,7 @@ impl ThreadWindow {
         // UX page `.cwin-msgs`: 14 px under the 14 px band at the body's top (46 px while the
         // floating plan card shows, so it never covers the first message), 30 px at the end.
         let plan = matches!(&self.win.body, Body::Thread { items, .. }
-            if items.iter().any(|i| matches!(i, Item::Plan(_))));
+            if items.iter().any(|i| i.plan_card().is_some()));
         Pads {
             left: c.left,
             right: c.right,
@@ -467,6 +467,7 @@ impl ThreadWindow {
                 // Its own height holds the room under it: a scroll container leaves its bottom
                 // padding and its last child's bottom margin out of what it scrolls.
                 .h(u(pads.mark + pads.bottom))
+                .debug_selector(|| "tail-mark".into())
                 .children(
                     (pads.mark > 0.).then(|| div().size(u(TAIL_MARK)).child(self.tail_mark())),
                 )

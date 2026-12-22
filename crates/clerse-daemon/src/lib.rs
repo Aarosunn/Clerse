@@ -49,7 +49,7 @@ pub fn scrub_claude_env(cmd: &mut tokio::process::Command) {
 }
 
 /// `clerse-daemon agent-tools`, instead of a daemon.
-pub use communication::agent_socket::relay as relay_agent_tools;
+pub use communication::agent_socket::{RELAY_ARG, relay as relay_agent_tools};
 
 /// The `codex` on this computer, for [`Config::codex_bin`].
 pub fn find_codex() -> Option<PathBuf> {
@@ -68,7 +68,7 @@ pub struct Config {
     /// Root directory of Claude Code CLI session transcripts (`$CLERSE_TRANSCRIPTS_DIR`, else
     /// `<home>/.claude/projects`). Used by the 7-day `/clear` retention sweep (ADR 0015).
     pub transcripts_dir: PathBuf,
-    /// This program: a CLI starts it with `agent-tools` ([`relay_agent_tools`]) to let its chat
+    /// This program: a CLI starts it with [`RELAY_ARG`] ([`relay_agent_tools`]) to let its chat
     /// start agents (ADR 0031). `None`: chats cannot.
     pub agent_tools: Option<PathBuf>,
 }
@@ -102,7 +102,8 @@ pub(crate) struct App {
     /// `None`). Held while one is worked out and sent, so a workspace's go out in order.
     activity: Mutex<std::collections::HashMap<ProjectId, Option<i64>>>,
     /// Running turns (ADR 0008): at most one per window (a chat, or a branch of it), at most
-    /// `max_turns` in all.
+    /// `max_turns` in all; and beside them the agents chats started (ADR 0031), at most
+    /// `max_agents`.
     turns: Mutex<Vec<ActiveTurn>>,
     /// Rings each time a turn slot is free again, for [`App::stop_turns`].
     turn_ended: Notify,
@@ -121,6 +122,8 @@ pub(crate) struct App {
     /// How many agents run, in the same processes. Counted there and not in the store: what could
     /// not be written must neither end an agent nor keep one.
     pub(crate) agents_running: Arc<AtomicU32>,
+    /// How a CLI reaches the agent tools; `None`: no chat has them.
+    pub(crate) agent_server: Option<communication::agent_socket::Server>,
     /// The keys of the CLI sessions that have the agent tools.
     pub(crate) agent_keys: Arc<communication::agent_socket::Keys>,
     pub claude_bin: PathBuf,
@@ -143,6 +146,13 @@ struct ActiveTurn {
     window_head: Option<NodeId>,
     /// Wakes the turn's reader on `turn.cancel`. The slot's identity too.
     cancel: Arc<Notify>,
+    /// An agent's turn: the reply that started it.
+    parent: Option<NodeId>,
+    /// The reply it writes, if that one can start agents.
+    starts: Option<NodeId>,
+    /// It was stopped, or its reply is over: it starts no agent any more. Set with this list locked, as
+    /// an agent's place is taken, so none starts behind a Stop.
+    closed: bool,
 }
 
 /// How long `turn.restore` and `node.delete` wait for the turn they stop. A kill takes a moment;
@@ -162,6 +172,14 @@ impl TurnSlot {
         let mut turns = self.app.turns();
         if let Some(t) = turns.iter_mut().find(|t| self.is(t)) {
             t.window_head = Some(head);
+        }
+    }
+
+    /// The turn writes `reply`, and that one can start agents.
+    pub(crate) fn starts_agents(&self, reply: NodeId) {
+        let mut turns = self.app.turns();
+        if let Some(t) = turns.iter_mut().find(|t| self.is(t)) {
+            t.starts = Some(reply);
         }
     }
 
@@ -312,20 +330,64 @@ impl App {
                 "this chat or branch already has a turn running".into(),
             ));
         }
-        if turns.len() >= max {
+        if turns.iter().filter(|t| t.parent.is_none()).count() >= max {
             return Err(busy(format!(
                 "{max} turns are already running (setting global/max_concurrent_turns)"
             )));
         }
+        Ok(self.add_turn(&mut turns, head, None))
+    }
+
+    /// A slot for an agent that the reply `parent` starts, unless that reply is over or was stopped,
+    /// or `max` agents run.
+    pub(crate) fn claim_agent(
+        self: &Arc<Self>,
+        parent: NodeId,
+        max: usize,
+    ) -> Result<TurnSlot, RpcError> {
+        let busy = |m: String| RpcError::new(ErrorCode::Busy, m);
+        let mut turns = self.turns();
+        self.not_stopping()?;
+        if !turns.iter().any(|t| t.starts == Some(parent) && !t.closed) {
+            return Err(busy("the reply that asked for it is over".into()));
+        }
+        if turns.iter().filter(|t| t.parent.is_some()).count() >= max {
+            return Err(busy(format!(
+                "{max} agents run already, the most that can at once: wait until one has ended"
+            )));
+        }
+        Ok(self.add_turn(&mut turns, None, Some(parent)))
+    }
+
+    fn add_turn(
+        self: &Arc<Self>,
+        turns: &mut Vec<ActiveTurn>,
+        window_head: Option<NodeId>,
+        parent: Option<NodeId>,
+    ) -> TurnSlot {
         let cancel = Arc::new(Notify::new());
         turns.push(ActiveTurn {
-            window_head: head,
+            window_head,
             cancel: cancel.clone(),
+            parent,
+            starts: None,
+            closed: false,
         });
-        Ok(TurnSlot {
+        TurnSlot {
             app: self.clone(),
             cancel,
-        })
+        }
+    }
+
+    /// The reply `parent` is over: stops the agents it started, and it starts no more. Their turns
+    /// end as after any Stop; nobody waits for that here.
+    pub(crate) fn stop_agents(&self, parent: NodeId) {
+        for t in self.turns().iter_mut() {
+            t.closed |= t.starts == Some(parent);
+            if t.parent == Some(parent) {
+                t.cancel.notify_one();
+            }
+        }
     }
 
     /// `busy` once a stop was accepted ([`App::accept_stop`]). Asked with the lock held that counts
@@ -345,7 +407,7 @@ impl App {
         let turns = self.turns(); // one stop at a time
         // First closed, then counted: what starts at this moment is refused or counted.
         let was = self.stopping.swap(true, Ordering::SeqCst);
-        if !force && !was && self.work_beside(turns.len()).any() {
+        if !force && !was && self.work_beside(&turns).any() {
             self.stopping.store(false, Ordering::SeqCst);
             return Err(RpcError::new(
                 ErrorCode::Busy,
@@ -367,33 +429,42 @@ impl App {
     /// All that runs now. The one place that says what counts as busy: an update stops the daemon
     /// only when this is nothing.
     pub(crate) fn work(&self) -> Work {
-        let turns = self.turns().len();
-        self.work_beside(turns)
+        self.work_beside(&self.turns())
     }
 
     /// [`App::work`] for who holds the lock of the turns.
-    fn work_beside(&self, turns: usize) -> Work {
+    fn work_beside(&self, turns: &[ActiveTurn]) -> Work {
         fn count<T>(m: &Mutex<T>, len: impl Fn(&T) -> usize) -> u32 {
             len(&m.lock().unwrap_or_else(|e| e.into_inner())) as u32
         }
+        let agents = turns.iter().filter(|t| t.parent.is_some()).count();
         Work {
-            turns: turns as u32,
+            turns: (turns.len() - agents) as u32,
             asides: count(&self.asides, |a| a.len()),
             descriptions: count(&self.describing, |d| d.len()),
             shells: self.shells.count(),
-            agents: self.agents_running.load(Ordering::SeqCst),
+            agents: self.agents_running.load(Ordering::SeqCst) + agents as u32,
         }
     }
 
-    /// Stop the turn of window `head`, or every running turn when `None`. Returns `true` if at
-    /// least one turn slot was found and notified. Always succeeds; the turn task does the cleanup.
-    /// The slot stays taken until the turn drops its [`TurnSlot`].
+    /// Stop the turn of window `head` and the agents it started, or every running turn when `None`.
+    /// Returns `true` if at least one turn slot was found and notified. Always succeeds; the turn task
+    /// does the cleanup. The slot stays taken until the turn drops its [`TurnSlot`].
     pub(crate) fn cancel_turns(&self, head: Option<NodeId>) -> bool {
+        let mut turns = self.turns();
         let mut notified = false;
-        for t in self.turns().iter() {
+        let mut stopped = vec![];
+        for t in turns.iter_mut() {
             if head.is_none() || t.window_head == head {
                 t.cancel.notify_one(); // stores a permit, so it works even if the reader isn't waiting yet
+                t.closed = true;
+                stopped.extend(t.starts);
                 notified = true;
+            }
+        }
+        for t in turns.iter() {
+            if t.parent.is_some_and(|p| stopped.contains(&p)) {
+                t.cancel.notify_one();
             }
         }
         notified
@@ -467,6 +538,7 @@ impl App {
             live: Default::default(),
             shells: Default::default(),
             agents_running: Default::default(),
+            agent_server: None,
             agent_keys: Default::default(),
             claude_bin: PathBuf::new(),
             codex_bin: None,
@@ -536,6 +608,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
             .inspect_err(|e| eprintln!("clerse-daemon: chats cannot start agents: {e}"))
             .ok()
     });
+    let (agent_server, agent_listener) = agents.unzip();
     let listener = communication::socket::listen(&config.socket)?;
     let app = Arc::new(App {
         store,
@@ -557,6 +630,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         live: Default::default(),
         shells: Default::default(),
         agents_running: Default::default(),
+        agent_server,
         agent_keys: Default::default(),
         claude_bin: config.claude_bin,
         codex_bin: config.codex_bin,
@@ -567,7 +641,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     });
     features::clear::sweep_now(&app);
     features::clear::spawn_hourly_sweep(&app);
-    drivers::codex::remove_old_images(&app);
+    drivers::codex::remove_old_files(&app);
     features::accounts::add_found_codex(&app);
     features::accounts::tell_codex(&app);
     use communication::{agent_socket, socket};
@@ -577,8 +651,8 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         listener,
         socket::serve,
     ))];
-    if let Some((server, listener)) = agents {
-        sockets.push(server.socket.into());
+    if let (Some(server), Some(listener)) = (&app.agent_server, agent_listener) {
+        sockets.push(server.socket.clone().into());
         let serve = agent_socket::serve;
         accept.push(tokio::spawn(socket::accept_loop(
             app.clone(),

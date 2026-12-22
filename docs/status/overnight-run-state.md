@@ -247,6 +247,10 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - 10:10: main has D6 parts 1 to 3 (ADR 0031; tools not offered yet), P9's follow-up (the message after /clear was late in debug builds under load, not lost), V2's first three; 2405 tests, e2e 8 of 8. `gate-many` clicks through the app by itself after a merge (`after-merge`). L1 now makes the UI tests independent of the wall clock. P11c's lane (L14) calls its ADR 0030: make it 0032 when it merges. CLAUDE.md layout line for `agent_socket`, `agents`, `agent_tools`: in the cleanup phase.
 
+- 10:28: main has V1's first three (chat folds in place, close/undo selection, card flash) and D6 parts 4 and 5 (Claude chats start agents; fake CLIs only so far). Started: F9 (L7, Codex commands left running as shells), S2 (L4, large diffs, idle, root view). Real runs waiting for me: D6 (one Haiku chat starting one agent), D4, P11c, P6's probes 11:14.
+
+- 10:45: main `ad01d14d` has D6 complete (agents on any account and model, Claude and Codex chats; fake CLIs only so far) and V2 (chat feel, without B-6: `.runs/tmp/V2/B-6.patch`, S2 applies it when zooming is cheaper). By themselves on claude2: 11:12 P11c, D4 and the security review RSEC2 (agents + first review's fixes); 11:14 P6's probes; from 11:18 the real agents test (`.runs/tmp/D6/real/run.sh`, at most $2). Later: P11c's folder question must also cover `start_agent_turn`; 3 real Codex turns left, one is for D6 as a Codex parent.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;

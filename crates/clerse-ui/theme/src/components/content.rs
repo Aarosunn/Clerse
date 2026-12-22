@@ -352,6 +352,8 @@ pub fn hidden_reply_line(
         .id(("hidden-reply", id))
         .debug_selector(move || format!("hidden-reply-{id}"))
         .w_full()
+        // In a list that scrolls it would give up its height.
+        .flex_none()
         .h(u(16.))
         .mt(u(top))
         .mb(u(bottom))
@@ -650,7 +652,7 @@ pub fn tool_row(
     dash: Option<AnyElement>,
     mark: ToolMark,
 ) -> Div {
-    tool_row_warned(size, wrench, text, dash, mark, None)
+    tool_row_warned(size, wrench.then_some(TEXT_HINT), text, dash, mark, None)
 }
 
 /// "also edited in fix-tests": the amber line on an edit row (M55). Warns only; blocks nothing.
@@ -685,10 +687,10 @@ pub fn warn_mark(size: f32) -> Div {
 }
 
 /// [`tool_row`] with `warn` (an [`also_edited_line`], or a [`warn_mark`] on a summary line)
-/// between the path and the counts.
+/// between the path and the counts. `wrench`: its colour (brick while the line's panel is open).
 pub fn tool_row_warned(
     size: f32,
-    wrench: bool,
+    wrench: Option<u32>,
     text: [&str; 3],
     dash: Option<AnyElement>,
     mark: ToolMark,
@@ -724,7 +726,7 @@ pub fn tool_row_warned(
         .flex()
         .items_center()
         .gap(u(9. * k))
-        .children(wrench.then(|| icon(Icon::Wrench, u(size), color(TEXT_HINT))))
+        .children(wrench.map(|c| icon(Icon::Wrench, u(size), color(c))))
         .child(
             mono(size, lead_c)
                 .font_weight(WEIGHT_SEMIBOLD)

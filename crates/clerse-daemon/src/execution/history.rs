@@ -647,6 +647,7 @@ mod tests {
                 name: format!("n{id}"),
                 media_type: None,
                 size: 0,
+                view_id: None,
             })
             .collect();
         let chain = [n];

@@ -422,6 +422,9 @@ pub struct AttachmentRef {
     pub media_type: Option<String>,
     /// Decoded bytes (images) or UTF-8 bytes (text).
     pub size: u64,
+    /// The View it is a copy of: one linked to the chat, which the daemon added.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_id: Option<ViewId>,
 }
 
 /// `attachment.get` result: the ref's fields plus `data`, encoded as in [`AttachmentInput`].
@@ -1477,7 +1480,8 @@ pub enum ShellStatus {
     Failed,
     /// Ended from outside: by the user, or with the process it ran in.
     Stopped,
-    /// A value this build does not know (a newer daemon).
+    /// It is over, and its CLI did not say how. Also a value this build does not know (a newer
+    /// daemon).
     #[serde(other)]
     Unknown,
 }

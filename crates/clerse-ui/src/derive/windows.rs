@@ -335,6 +335,11 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         at += s.nodes.len();
     }
     let mut news = shells::news(model, &visible_nodes);
+    if let Some(head) = session_head {
+        let nodes = line.iter().flat_map(chain);
+        let nodes: Vec<&Node> = nodes.map(|&i| &model.nodes[i]).collect();
+        news.extend(shells::old_rights(model, head, &nodes, &visible_nodes));
+    }
     news.sort_by_key(|(at, _)| *at);
     let mut news = news.into_iter().peekable();
     // Where the last stretch begins: what is above it waits for nothing.
@@ -358,7 +363,11 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
                         true => (unsent_text(ctx, n), vec![]),
                         false => (
                             parsed(n.id, 0, &n.content.text, false),
-                            n.content.attachments.clone(),
+                            // Not the cards linked to the chat: each shows its link itself.
+                            (n.content.attachments.iter())
+                                .filter(|a| a.view_id.is_none())
+                                .cloned()
+                                .collect(),
                         ),
                     };
                     instead.push(ctx.groups.origin(n.id));

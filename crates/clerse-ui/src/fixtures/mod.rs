@@ -179,10 +179,14 @@ pub const DEV: &[&str] = &[
     // the chat in full screen, where a click on its chip opens the list inside it.
     "canvas-agent-tabs",
     "canvas-agent-tabs-full",
+    // D6: the same, with agents on accounts of their own.
+    "canvas-agents-any-model",
     // P6: a chat with commands left running in the background, their list and window open.
     "canvas-shell-tabs",
     // The question before a branch where commands still run is deleted.
     "canvas-shell-ask",
+    // F9: that chat as one of Codex's, from Bypass to Auto while two of them run.
+    "canvas-shell-rights",
     // C19u: canvas-1 whose chats show the description row: the main chat's empty and being
     // written (main.rs opens its field), one chat has the owner's text, one Claude's.
     "canvas-description",
@@ -446,7 +450,9 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-views-lit" => views::views_window(views::Look::Lit),
         "canvas-views-loose" => views::views_window(views::Look::Loose),
         "canvas-agent-tabs" | "canvas-agent-tabs-full" => sides::scene(&sides::model()),
+        "canvas-agents-any-model" => sides::scene(&sides::any_model()),
         "canvas-shell-tabs" | "canvas-shell-ask" => sides::scene(&shells::model()),
+        "canvas-shell-rights" => sides::scene(&shells::old_rights()),
         "canvas-tiles" => canvas_tiles(Tiles::Plain).0,
         "canvas-tiles-waiting" => canvas_tiles(Tiles::Waiting).0,
         "canvas-codex-ask" => canvas_tiles(Tiles::Ask).0,
@@ -657,6 +663,7 @@ fn sent_files() -> Scene {
         name: name.into(),
         media_type: None,
         size: 0,
+        view_id: None,
     };
     let mut s = canvas_1();
     let main = s.selected;
@@ -1004,6 +1011,7 @@ fn canvas_look_full() -> Scene {
                 with(
                     say("Yes. I'll look at how the daemon holds a pending request first."),
                     After {
+                        card: None,
                         plan: None,
                         tools: vec![reads.clone()],
                     },
@@ -1019,6 +1027,7 @@ fn canvas_look_full() -> Scene {
                         "Two changes: a timeout field in PermissionSettings, clamped to a sane range, and the daemon denies the request when the timer fires.",
                     ),
                     After {
+                        card: None,
                         plan: Some((1, 3)),
                         tools: vec![edits.clone()],
                     },

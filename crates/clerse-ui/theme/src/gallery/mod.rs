@@ -214,6 +214,7 @@ fn selected_body() -> Div {
         .child(div().mx(u(-5.)).child(Composer::full(
             text(TYPE_BODY, TEXT_PLACEHOLDER).child("Reply, or press / for commands"),
             FullComposer {
+                fill: WINDOW,
                 quiet: false,
                 busy: false,
                 status: None,
@@ -265,28 +266,14 @@ fn legend_row(state: DotState, word: &str) -> Div {
 }
 
 fn canvas_page() -> impl IntoElement {
-    let lead_icon = |i: Icon| TabLead::Icon(i);
     // Chats have no dot: a live, waiting, failed or stopped one gets a pill instead.
-    let no_lead = TabLead::Dot(DotState::None);
-    let col = |fill: Div| fill.flex().flex_col().gap(u(10.));
 
-    let context = sec(
-        (96., 78., 250., 174.),
-        "Context",
-        2,
-        col(section_fill())
-            .child(folded(lead_icon(Icon::File), "design-v0.pdf", "p. 4"))
-            .child(folded(lead_icon(Icon::FolderTree), "Files", "3 changed")),
-    );
-    let parked = sec(
-        (96., 284., 250., 294.),
-        "Parked",
-        4,
-        col(section_fill())
-            .child(folded(no_lead, ":set modal", "merged"))
-            .child(folded_pill("Codex", "waiting for you", Pill::Waiting))
-            .child(folded_pill("Fork storage", "running", Pill::Live))
-            .child(folded_pill("Tidy tree", "stopped", Pill::Stopped)),
+    // A folded chat: its head on a strip, the dash a square.
+    let folded = at((96., 284., 250., TILE_TAB + FOLD_STRIP)).child(
+        window_frame(true, "Main")
+            .id("folded")
+            .tile(true)
+            .folded(true),
     );
     let states = sec(
         (96., 604., 250., 144.),
@@ -389,7 +376,7 @@ fn canvas_page() -> impl IntoElement {
                     .into_any_element(),
                 tool_row_warned(
                     TYPE_TOOL_LINE,
-                    true,
+                    Some(TEXT_HINT),
                     ["Edit", "views/input.rs", "+2 \u{2212}4"],
                     None,
                     ToolMark::Done,
@@ -398,7 +385,7 @@ fn canvas_page() -> impl IntoElement {
                 .into_any_element(),
                 tool_row_warned(
                     TYPE_TOOL_LINE,
-                    true,
+                    Some(ACCENT_TEXT),
                     ["Edited 2 files", "", "+24 \u{2212}8"],
                     None,
                     ToolMark::Done,
@@ -502,8 +489,7 @@ fn canvas_page() -> impl IntoElement {
             ],
             LineKind::Attachment,
         ))
-        .child(context)
-        .child(parked)
+        .child(folded)
         .child(states)
         .child(lines)
         .child(main)

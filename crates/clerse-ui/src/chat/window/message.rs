@@ -244,6 +244,11 @@ impl ThreadWindow {
                         on(WinEvent::ReplyUnhide(id, i), w, cx)
                     })
                     .when_some(column, |d, c| d.w(u(c)))
+                    // Its time keeps the room it has under a reply that shows.
+                    .when(self.turn_times.iter().any(|t| t.item == i), |d| {
+                        let [_, below] = ui::hidden_reply_margins(after_bubble);
+                        d.mb(u(below + turn_time_room(big).0))
+                    })
                     .into_any_element();
                 }
                 if let Some(ed) = self.msg_editor(i, size) {
@@ -267,7 +272,8 @@ impl ThreadWindow {
             | Item::PlanNote { .. }
             | Item::Stopped(_)
             | Item::Failed(_)
-            | Item::ShellEnded { .. } => {
+            | Item::ShellEnded { .. }
+            | Item::ShellRights { .. } => {
                 let on = self.on_event.clone();
                 let handler: ToolHandler =
                     Rc::new(move |c, w, cx| on(WinEvent::Tool(id, i, c), w, cx));
@@ -277,6 +283,7 @@ impl ThreadWindow {
                     &format!("{id}-{i}"),
                     Some(handler),
                     true,
+                    self.lit_line == Some(i),
                 )
             }
             Item::Output { line, .. } => ui::output_row(&syntax_runs(
@@ -486,6 +493,13 @@ impl ThreadWindow {
                         Item::Tool(_) | Item::ToolGroup(_) | Item::ToolsFolded(_)
                     ),
                 |d| d.pt(u(TOOL_AFTER_REPLY_ROOM)),
+            )
+            // A request stands right under the tool line it stops.
+            .when(
+                matches!(it, Item::Permission(_))
+                    && i > 0
+                    && matches!(items[i - 1], Item::Tool(_) | Item::ToolGroup(_)),
+                |d| d.mt(u(PERM_UNDER_TOOL - item_gap(big))),
             )
             // A finished turn's time keeps its room under the reply.
             .when(self.turn_times.iter().any(|t| t.item == i), |d| {
