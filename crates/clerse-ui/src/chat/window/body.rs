@@ -10,7 +10,6 @@ const FIRST_PROMPT_GAP: f32 = 16.;
 const FIRST_PROMPT_BELOW: f32 = 26.;
 /// How far the question rises as it comes in after `/clear` (page `translateY(6px)`).
 const HELLO_RISE: f32 = 6.;
-/// From the full composer to the window's bottom edge.
 
 /// An empty thread's middle: the idling mark (the page's brick and cream) and the question,
 /// centred in the space the messages will fill. `since_clear`: the question comes in ([`HELLO_RISE`]
