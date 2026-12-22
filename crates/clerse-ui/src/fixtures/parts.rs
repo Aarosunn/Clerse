@@ -141,6 +141,7 @@ pub(crate) fn folded(
     Win {
         about: None,
         agents: None,
+        side: Default::default(),
         id,
         section: Some(section),
         kind,
@@ -344,6 +345,7 @@ pub(crate) fn win(
     Win {
         about: None,
         agents: None,
+        side: Default::default(),
         id,
         section: Some(section),
         kind,

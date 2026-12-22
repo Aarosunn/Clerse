@@ -170,6 +170,11 @@ icons! {
     CtxAgents => "ctx-agents",
     CtxView => "ctx-view",
 
+    // The left fan's Agents button (UX page `RI.ag`; Lucide bot, ISC) and the list's "Open all"
+    // (`.ag-all`: a folder with a second tab behind it).
+    Bot => "bot",
+    OpenTabs => "open-tabs",
+
     // Add > View on the rail (UX page `data-k="view"`: a window with a header and a split).
     ViewWindow => "view-window",
     // A minimised Views window's symbol (UX page `.vsym`: a filled window with its folder tab).

@@ -1,0 +1,338 @@
+//! A chat's agents: the chip in its head, the list it opens, and the window with a tab for each.
+//! None of it is sent but where the window stands (`canvas.set`).
+use super::*;
+use crate::chat::side::side_win;
+use crate::chat::window::SideHit;
+use crate::state::side_windows::{SideKey, SideKind};
+use clerse_protocol::{Agent, AgentStatus, SectionTile};
+
+const CHAT: SideKey = SideKey {
+    kind: SideKind::Agents,
+    owner: 1,
+};
+
+fn agent(id: i64, parent: i64, name: &str) -> Agent {
+    Agent {
+        id,
+        project_id: 1,
+        chat_id: 1,
+        parent_node_id: parent,
+        tool_call_id: format!("t{id}"),
+        child_node_id: None,
+        description: name.into(),
+        agent_type: None,
+        model: Some("claude-haiku".into()),
+        status: AgentStatus::Running,
+        stuck: None,
+        tool_call_count: 3,
+        recent_tools: vec!["Read a.txt".into()],
+        steps: vec![],
+        started_at: id,
+        ended_at: None,
+    }
+}
+
+/// A chat (1, 2) with branch 3 (3, 4): `agents` were started in them.
+fn open_with(
+    agents: Vec<Agent>,
+    cx: &mut TestAppContext,
+) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(2400.), px(1100.)));
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let nodes = vec![
+            node(1, None, Role::User),
+            node(2, Some(1), Role::Assistant),
+            heads_branch(node(3, Some(2), Role::User)),
+            node(4, Some(3), Role::Assistant),
+        ];
+        l.model
+            .on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+        l.model.select(Some(2));
+        l.model
+            .on_response(&Call::AgentList { node_id: 1 }, Ok(json!(agents)));
+        l.dirty = true;
+    });
+    settle(&wb, cx);
+    sent(&wb, cx);
+    (wb, cx)
+}
+
+/// Two frames, and every glide where it goes.
+fn settle(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    for _ in 0..3 {
+        draw(cx);
+        wb.update(cx, |t, _| {
+            t.motion.finish();
+            if let Some(g) = t.glide.take() {
+                t.camera.pan = gpui::point(g.to.0.0, g.to.0.1);
+                t.camera.zoom = g.to.1;
+            }
+        });
+    }
+    draw(cx);
+}
+
+/// The tabs of window `key` and the shown one, as drawn.
+fn tabs(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    key: SideKey,
+) -> Option<(Vec<i64>, i64)> {
+    wb.read_with(cx, |t, _| {
+        let heads = t.scene.windows.iter().filter_map(|w| w.side.head.as_ref());
+        let h = heads.into_iter().find(|h| h.key == key)?;
+        Some((h.tabs.iter().map(|t| t.id).collect(), h.shown))
+    })
+}
+
+fn widths(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<(WinId, f32)> {
+    wb.read_with(cx, |t, _| {
+        (t.scene.windows.iter()).map(|w| (w.id, w.rect.w)).collect()
+    })
+}
+
+/// The dash of the agents window.
+fn dash(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    wb.update(cx, |t, cx| {
+        let win = t.scene.windows.iter().find(|w| w.side.head.is_some());
+        let id = win.expect("open").id;
+        t.side_event(id, SideHit::Dash, cx)
+    });
+}
+
+fn open_list(wb: &Entity<Workbench>, cx: &mut VisualTestContext, key: SideKey) {
+    wb.update(cx, |t, cx| t.toggle_side_list(key, cx));
+    settle(wb, cx);
+}
+
+#[gpui::test]
+fn the_chip_opens_the_list_and_a_row_a_tab(cx: &mut TestAppContext) {
+    let agents = vec![agent(10, 2, "Reader"), agent(11, 2, "Writer")];
+    let (wb, cx) = open_with(agents, cx);
+    let before = widths(&wb, cx);
+    click_on(cx, "agents-chip-1");
+    settle(&wb, cx);
+    assert!(cx.debug_bounds("side-panel").is_some());
+    assert_eq!(tabs(&wb, cx, CHAT), None, "nothing opens by itself");
+    std::thread::sleep(std::time::Duration::from_millis(320));
+    draw(cx);
+    click_on(cx, "side-row-0");
+    settle(&wb, cx);
+    assert_eq!(tabs(&wb, cx, CHAT), Some((vec![10], 10)));
+    click_on(cx, "side-row-1");
+    settle(&wb, cx);
+    assert_eq!(tabs(&wb, cx, CHAT), Some((vec![10, 11], 11)));
+    let (selected, lit) = wb.read_with(cx, |t, _| {
+        let w = t.scene.windows.iter().find(|w| w.side.head.is_some());
+        (t.scene.selected, w.unwrap().side.head.as_ref().unwrap().lit)
+    });
+    assert_eq!(
+        (selected, lit),
+        (Some(1), true),
+        "what is typed goes to the chat"
+    );
+    assert!(cx.debug_bounds("side-panel").is_some(), "the list stays");
+    click_on(cx, "agent-tab-10");
+    settle(&wb, cx);
+    assert_eq!(tabs(&wb, cx, CHAT), Some((vec![10, 11], 10)));
+    // The dash takes the shown one out, then the window; `u` takes each back.
+    dash(&wb, cx);
+    settle(&wb, cx);
+    assert_eq!(tabs(&wb, cx, CHAT), Some((vec![11], 11)));
+    let one = widths(&wb, cx);
+    dash(&wb, cx);
+    settle(&wb, cx);
+    assert_eq!(tabs(&wb, cx, CHAT), None);
+    assert_eq!(widths(&wb, cx), before);
+    cx.simulate_keystrokes("u");
+    settle(&wb, cx);
+    assert_eq!(tabs(&wb, cx, CHAT), Some((vec![11], 11)));
+    assert_eq!(widths(&wb, cx), one);
+    cx.simulate_keystrokes("u");
+    settle(&wb, cx);
+    assert_eq!(tabs(&wb, cx, CHAT), Some((vec![10, 11], 10)));
+    cx.simulate_keystrokes("ctrl-r");
+    settle(&wb, cx);
+    assert_eq!(tabs(&wb, cx, CHAT), Some((vec![11], 11)));
+}
+
+#[gpui::test]
+fn a_branch_lists_only_its_own(cx: &mut TestAppContext) {
+    let agents = vec![
+        agent(10, 2, "Reader"),
+        agent(11, 4, "Writer"),
+        agent(12, 99, "Of a turn not shown"),
+    ];
+    let (wb, cx) = open_with(agents, cx);
+    let of = wb.read_with(cx, |t, _| {
+        let ids = |owner| {
+            let list = t.live_ref().unwrap().sides.get(&SideKey { owner, ..CHAT });
+            (list.into_iter().flatten())
+                .map(|e| e.id)
+                .collect::<Vec<_>>()
+        };
+        (ids(1), ids(3), ids(99))
+    });
+    assert_eq!(of, (vec![10], vec![11], vec![]));
+}
+
+#[gpui::test]
+fn the_list_stays_with_its_owner(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(vec![agent(10, 2, "Reader")], cx);
+    open_list(&wb, cx, CHAT);
+    wb.update(cx, |t, cx| t.click_window(3, None, cx));
+    settle(&wb, cx);
+    let (selected, list) = wb.read_with(cx, |t, _| (t.scene.selected, t.side_list_owner()));
+    assert_eq!((selected, list), (Some(3), Some(CHAT)));
+    cx.simulate_keystrokes("escape");
+    settle(&wb, cx);
+    assert_eq!(wb.read_with(cx, |t, _| t.side_list_owner()), None);
+}
+
+#[gpui::test]
+fn a_hidden_tab_keeps_its_scroll(cx: &mut TestAppContext) {
+    let long = "a long task\n\n".repeat(200);
+    let agents = vec![agent(10, 2, &long), agent(11, 2, "Writer")];
+    let (wb, cx) = open_with(agents, cx);
+    wb.update(cx, |t, cx| t.open_side(CHAT, 11, cx));
+    wb.update(cx, |t, cx| t.open_side(CHAT, 10, cx));
+    settle(&wb, cx);
+    let win = side_win(SideKind::Agents, 10);
+    let at = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, cx| t.windows[&win].read(cx).scroll.offset().y)
+    };
+    wb.update(cx, |t, cx| {
+        t.windows[&win].update(cx, |w, cx| {
+            w.follow_tail = false;
+            w.scroll.set_offset(point(px(0.), px(-200.)));
+            cx.notify();
+        })
+    });
+    settle(&wb, cx);
+    let was = at(cx);
+    assert!(was < px(0.), "scrolled: {was:?}");
+    wb.update(cx, |t, cx| t.open_side(CHAT, 11, cx));
+    settle(&wb, cx);
+    wb.update(cx, |t, cx| t.open_side(CHAT, 10, cx));
+    settle(&wb, cx);
+    assert_eq!(at(cx), was);
+}
+
+#[gpui::test]
+fn open_leaves_full_screen(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(vec![agent(10, 2, "Reader")], cx);
+    wb.update_in(cx, |t, w, cx| t.toggle_expand(1, w, cx));
+    settle(&wb, cx);
+    assert!(wb.read_with(cx, |t, _| t.expanded_win().is_some()));
+    open_list(&wb, cx, CHAT);
+    assert!(cx.debug_bounds("side-panel").is_some(), "inside the chat");
+    wb.update(cx, |t, cx| t.open_side(CHAT, 10, cx));
+    settle(&wb, cx);
+    let (full, list) = wb.read_with(cx, |t, _| (t.expanded_win(), t.side_list_owner()));
+    assert_eq!((full, list), (None, Some(CHAT)));
+    assert_eq!(tabs(&wb, cx, CHAT), Some((vec![10], 10)));
+    // Going into full screen shuts it.
+    wb.update_in(cx, |t, w, cx| t.toggle_expand(1, w, cx));
+    settle(&wb, cx);
+    assert_eq!(wb.read_with(cx, |t, _| t.side_list_owner()), None);
+}
+
+/// An agent's question stands in its window and in the chat that started it; the first answer is
+/// for both.
+#[gpui::test]
+fn one_answer_clears_both_cards(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(vec![agent(10, 2, "Reader")], cx);
+    wb.update(cx, |t, cx| t.open_side(CHAT, 10, cx));
+    settle(&wb, cx);
+    let ask = json!({
+        "request_id": "r1", "project_id": 1, "node_id": 2, "agent_id": 10, "allow": "always",
+        "tool_name": "Bash", "deadline_ms": 0, "input": {"command": "ls"},
+    });
+    let mut ask: PermissionRequest = serde_json::from_value(ask).unwrap();
+    ask.kind = crate::fixtures::kind_of("Bash");
+    let ask = Event::ControlRequest(ask);
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(ask)));
+    settle(&wb, cx);
+    let cards = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let at = &t.live_ref().unwrap().request_of_item;
+            let mut at: Vec<_> = at.keys().copied().collect();
+            at.sort();
+            at
+        })
+    };
+    let both = cards(cx);
+    assert_eq!(both.len(), 2);
+    let mine = both[1];
+    assert_eq!(mine.0, side_win(SideKind::Agents, 10));
+    std::thread::sleep(std::time::Duration::from_millis(
+        crate::state::MODAL_GRACE_MS + 50,
+    ));
+    let allow: &'static str = Box::leak(format!("decide-{}-{}-y", mine.0, mine.1).into_boxed_str());
+    click_on(cx, allow);
+    assert_eq!(
+        responses(&sent(&wb, cx)),
+        vec![("r1".to_string(), Decision::Allow)]
+    );
+    incoming(
+        &wb,
+        cx,
+        Incoming::msg(ServerMsg::event(Event::PermissionResolved {
+            request_id: "r1".into(),
+            allowed: true,
+            reason: String::new(),
+            outcome: None,
+            resolved_at: None,
+            message: None,
+            tool_use_id: None,
+        })),
+    );
+    settle(&wb, cx);
+    assert_eq!(cards(cx), vec![]);
+}
+
+/// A drag by the head moves the window within its section.
+#[gpui::test]
+fn an_agents_window_is_moved_by_its_head(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(vec![agent(10, 2, "Reader")], cx);
+    wb.update(cx, |t, cx| t.open_side(CHAT, 10, cx));
+    settle(&wb, cx);
+    let win = side_win(SideKind::Agents, 10);
+    let mid = |id: WinId, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let r = t.scene.windows.iter().find(|w| w.id == id).unwrap().rect;
+            let c = t.camera;
+            point(
+                px(c.pan.x + (r.x + r.w * 0.85) * c.zoom),
+                px(c.pan.y + (r.y + r.h / 2.) * c.zoom),
+            )
+        })
+    };
+    let row = cx.debug_bounds("agent-tab-row").unwrap();
+    let from = point(row.right() - px(8.), row.center().y);
+    let to = mid(3, cx);
+    cx.simulate_mouse_down(from, gpui::MouseButton::Left, Modifiers::default());
+    for k in 1..=6 {
+        let at = from + (to - from) * (k as f32 / 6.);
+        cx.simulate_mouse_move(at, gpui::MouseButton::Left, Modifiers::default());
+        draw(cx);
+    }
+    cx.simulate_mouse_up(to, gpui::MouseButton::Left, Modifiers::default());
+    settle(&wb, cx);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    settle(&wb, cx);
+    let (agents, branch) = (mid(win, cx), mid(3, cx));
+    assert!(
+        agents.x > branch.x,
+        "right of the branch: {agents:?} {branch:?}"
+    );
+    let stored = sent(&wb, cx);
+    let kept = stored.iter().any(|c| match c {
+        Call::CanvasSet { layout, .. } => (layout.sections.iter())
+            .any(|s| format!("{:?}", s.tree).contains(&format!("{:?}", SectionTile::Agents(1)))),
+        _ => false,
+    });
+    assert!(kept, "{stored:?}");
+}
