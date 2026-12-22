@@ -633,7 +633,11 @@ impl Workbench {
                     c.go_home(now);
                 }
                 l.dirty = true;
-                if let Some(key) = c.landed_in(to) {
+                // The camera stays when a card crossed: the user is looking at where it went.
+                let crossed = c.landing_kept() && matches!(to, Place::In(at, _) if at != c.chat);
+                let key = c.landed_in(to).filter(|_| crossed);
+                self.keep_camera = crossed;
+                if let Some(key) = key {
                     self.select_landed(key, cx);
                 }
             }
@@ -653,9 +657,8 @@ impl Workbench {
     }
 
     /// The Views window a card crossed into has the colour, and its chat is selected
-    /// (`cardLanded`). The camera stays: the user is looking at it.
+    /// (`cardLanded`).
     fn select_landed(&mut self, key: WinKey, cx: &mut Context<Self>) {
-        self.keep_camera = true;
         if let Some(l) = self.live_mut()
             && l.selected_section() != Some(key.0)
             && let Some(n) = l.model.chat_newest(key.0)
@@ -997,16 +1000,14 @@ impl Carrying {
         });
     }
 
-    /// The Views window of another chat's section that the card let go at `to` crossed into, unless
-    /// that one is minimised.
+    /// The Views window the card let go at `to` is in, unless that one is minimised.
     fn landed_in(&self, to: Place) -> Option<WinKey> {
         let (Held::Card(v), Place::In(chat, target)) = (self.held, to) else {
             return None;
         };
-        let landed = self.landing_kept() && chat != self.chat;
         let (layout, _) = self.last.as_ref()?.1.as_ref()?;
         let w = views_window::of_card(layout, v)?;
-        (landed && !matches!(target, Target::Symbol(_))).then_some((chat, w.id))
+        (!matches!(target, Target::Symbol(_))).then_some((chat, w.id))
     }
 
     /// It was let go into a place, not sent home.

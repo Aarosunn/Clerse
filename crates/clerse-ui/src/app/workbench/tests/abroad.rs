@@ -220,3 +220,51 @@ fn beside_the_views_window_of_another_section_a_card_goes_home(cx: &mut TestAppC
         assert_eq!(cards_in(&wb, cx), cards);
     }
 }
+
+/// Onto the symbol of a minimised Views window in another section: the card goes in, the window
+/// stays minimised, the user's chat stays selected and the camera does not move, although that
+/// chat's section lost its Views window.
+#[gpui::test]
+fn a_card_dropped_on_a_symbol_of_another_section_leaves_the_camera(cx: &mut TestAppContext) {
+    use super::sections::{screen, settle};
+    let (wb, cx) = open_two(true, cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let mut all: Vec<_> = l.sections.iter().map(|d| d.layout.clone()).collect();
+        all[1].windows[0].minimised = true;
+        let calls = l.model.arrange(&[], &all, None);
+        l.send_all(calls);
+        l.dirty = true;
+    });
+    draw(cx);
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera_auto = false;
+        t.camera.zoom = 0.3;
+        t.camera.pan = point(100., 40.);
+    });
+    draw(cx);
+    sent(&wb, cx);
+    let camera = wb.read_with(cx, |t, _| t.target_camera());
+    let at = wb.read_with(cx, |t, _| {
+        let d = &t.live_ref().unwrap().sections[1];
+        crate::canvas::landing::symbol_rects(d).next().unwrap().1
+    });
+    let to = screen(&wb, cx, (at.x + at.w / 2., at.y + at.h / 2.));
+    let grab = super::windows::head_of(cx, view_win(2)).center();
+    let (m, left) = (Modifiers::default(), Some(MouseButton::Left));
+    cx.simulate_mouse_move(grab, None, m);
+    cx.simulate_mouse_down(grab, MouseButton::Left, m);
+    cx.simulate_mouse_move(to, left, m);
+    settle(&wb, cx);
+    cx.simulate_mouse_up(to, MouseButton::Left, m);
+    settle(&wb, cx);
+    assert_eq!(cards_in(&wb, cx), [(1, vec![]), (10, vec![1, 2])]);
+    assert_eq!(link(&wb, cx), (Some(10), false));
+    wb.read_with(cx, |t, _| {
+        let l = t.live_ref().unwrap();
+        assert!(l.sections[1].layout.windows[0].minimised);
+        assert_eq!(l.model.selected, Some(2));
+        assert_eq!(t.target_camera(), camera, "the camera stays");
+    });
+}

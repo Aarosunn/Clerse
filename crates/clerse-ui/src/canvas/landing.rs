@@ -303,7 +303,7 @@ pub fn left_stack(
 }
 
 /// The symbols of section `d`'s minimised windows, over its top edge.
-fn symbol_rects(d: &Drawn) -> impl Iterator<Item = (ViewsWindowId, Rect)> {
+pub fn symbol_rects(d: &Drawn) -> impl Iterator<Item = (ViewsWindowId, Rect)> {
     let (all, frame) = (windows::minimised(&d.layout, &d.open), d.frame());
     let n = all.len();
     (all.into_iter().enumerate()).map(move |(i, (id, _))| (id, windows::symbol_rect(frame, i, n)))
