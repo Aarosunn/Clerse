@@ -29,6 +29,9 @@ use gpui::{
 
 const COLUMN: f32 = 760.;
 const HEAD: f32 = 52.;
+/// Waiting for the owner's look: played first, under a notice. Empty this once approved.
+const REVIEW: [&str; 3] = ["6a-bst", "7a-adder", "7b-lowpass"];
+const NOTICE: f32 = 40.;
 
 struct Sample {
     name: String,
@@ -54,6 +57,10 @@ impl Sample {
                 .filter_map(|d| Some((d[0].as_f64()? as f32, d[1].as_str()?.to_string())))
                 .collect(),
         })
+    }
+    /// Its place among those to review.
+    fn review(&self) -> Option<usize> {
+        REVIEW.iter().position(|r| *r == self.name)
     }
     fn end(&self) -> f32 {
         self.deltas.last().map_or(0., |d| d.0)
@@ -246,7 +253,8 @@ impl Render for Player {
             .ceil()
             .max(1.);
         let head_h = 38. + lines * 23.;
-        let view_h = vh - HEAD - head_h - 16.;
+        let review = self.samples[self.at].review();
+        let view_h = vh - HEAD - head_h - 16. - review.map_or(0., |_| NOTICE);
         if (width - self.width).abs() > 0.5 {
             self.width = width;
             if self.freeze.is_some() {
@@ -373,6 +381,29 @@ impl Render for Player {
                         .child(SharedString::from(s.prompt.clone())),
                 ),
             );
+        let notice = review.map(|i| {
+            div()
+                .h(px(NOTICE))
+                .flex_none()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .h(px(28.))
+                        .px_3()
+                        .flex()
+                        .items_center()
+                        .rounded_md()
+                        .bg(color(WARN_AMBER))
+                        .text_color(color(WARN_ON_AMBER))
+                        .text_size(px(12.5))
+                        .child(SharedString::from(format!(
+                            "New: please review  ·  {} of {}  ·  O switches between new and old",
+                            i + 1,
+                            REVIEW.len()
+                        ))),
+                )
+        });
         div()
             .size_full()
             .flex()
@@ -402,6 +433,7 @@ impl Render for Player {
                 cx.notify();
             }))
             .child(head)
+            .children(notice)
             .child(prompt)
             .child(div().flex_1().min_h_0().child(body))
     }
@@ -440,7 +472,7 @@ fn main() {
             .unwrap_or_default();
         files.sort();
     }
-    let samples: Vec<Sample> = files
+    let mut samples: Vec<Sample> = files
         .iter()
         .filter_map(|f| {
             Sample::load(f)
@@ -448,6 +480,7 @@ fn main() {
                 .ok()
         })
         .collect();
+    samples.sort_by_key(|s| s.review().unwrap_or(REVIEW.len()));
     if samples.is_empty() {
         eprintln!("genui: no samples to play");
         std::process::exit(2);
