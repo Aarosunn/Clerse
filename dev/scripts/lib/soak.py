@@ -104,6 +104,7 @@ class Soak:
         self.rows = []
         self.t0 = time.time()
         self.hung = False
+        self.titles, self.shown = [], -1  # when each was given to the first chat, and the last one the app drew
         self.write("text", text_fixture())
         output = self.work / "tasks/b.output"
         output.write_text("said by b\n")
@@ -205,30 +206,39 @@ class Soak:
             f = self.work / f"data/canvas.db{suffix}"
             row[name] = f.stat().st_size // 1024 if f.exists() else 0
         row["queued"] = self.queued()
+        row["app_behind_s"] = round(self.look(), 1)
+        self.give_title()
         self.rows.append(row)
         with open(self.out / "soak.csv", "a") as f:
             if len(self.rows) == 1:
                 f.write(",".join(row) + "\n")
             f.write(",".join(map(str, row.values())) + "\n")
 
-    def catches_up(self, title):
-        """Seconds until the app draws a title given now: how far behind the events it is."""
-        chat, began = self.first, time.time()
-        self.c.call("chat.update", node_id=chat, title=title, by="owner")
-        # Once it was gone for so long, it is only looked at again.
-        limit = 5 if self.hung else GONE
-        while time.time() < began + limit:
-            try:
-                drawn = json.loads(Path(os.environ["CLERSE_UI_MAP"]).read_text())
-            except ValueError:
-                drawn = {}
-            if any(s["title"] == title for s in drawn.get("sections") or []):
-                break
+    def look(self):
+        """Seconds the app is behind: the age of the oldest title it has not shown."""
+        try:
+            drawn = json.loads(Path(os.environ["CLERSE_UI_MAP"]).read_text())
+        except (OSError, ValueError):
+            drawn = {}
+        titles = [s["title"] for s in drawn.get("sections") or []]
+        shown = max((n for n in range(len(self.titles)) if f"title {n}" in titles), default=-1)
+        self.shown = max(self.shown, shown)
+        waits = self.titles[self.shown + 1:]
+        return time.time() - waits[0] if waits else 0
+
+    def give_title(self):
+        self.c.call("chat.update", node_id=self.first, title=f"title {len(self.titles)}", by="owner")
+        self.titles.append(time.time())
+
+    def catches_up(self):
+        """Seconds until the app shows a title given now."""
+        self.give_title()
+        began = time.time()
+        limit = 5 if self.hung else GONE  # once it was gone for so long, it is only looked at again
+        while self.look() and time.time() < began + limit:
             time.sleep(0.05)
-        else:
-            self.hung = True
-            return GONE
-        return time.time() - began
+        self.hung = self.look() > 0
+        return self.look() or time.time() - began
 
     def run_until(self, phases, until):
         """All phases, again and again. Each time has the same new chats, so what one time leaves behind shows."""
@@ -257,8 +267,9 @@ class Soak:
                     self.sample(phase, n)
                     due = time.time() + 3
             self.rounds.append(n)
-            self.behind[phase] = self.catches_up(f"after {phase}")
-            print(f"soak: {phase}: {n} rounds, the app was {self.behind[phase]:.1f} s behind", flush=True)
+            late = [r["app_behind_s"] for r in self.rows if r["phase"] == phase]
+            self.behind[phase] = max(self.catches_up(), *late[-n:])
+            print(f"soak: {phase}: {n} rounds, the app was up to {self.behind[phase]:.1f} s behind", flush=True)
 
     def growth(self, phases, samples):
         """growth.md, of one time through the phases. Returns what is not flat."""
@@ -285,8 +296,8 @@ class Soak:
                     bad.append(f"{phase}: {c} went from {first} to {least}")
             out.append(f"| {phase} | {rows[-1]['rounds']} | " + " | ".join(cells) + " |")
             if self.behind[phase] > 10:
-                bad.append(f"{phase}: the app was {self.behind[phase]:.0f} s behind at its end")
-        out += ["", "The app was behind the events, at the end of each phase: "
+                bad.append(f"{phase}: the app was {self.behind[phase]:.0f} s behind")
+        out += ["", "The app was at most so far behind the events: "
                 + ", ".join(f"{p} {s:.1f} s" for p, s in self.behind.items())]
         out += ["", "Not flat: " + ("; ".join(bad) if bad else "nothing.")]
         (self.out / "growth.md").write_text("\n".join(out) + "\n")
