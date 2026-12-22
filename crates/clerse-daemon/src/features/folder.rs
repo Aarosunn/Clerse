@@ -383,11 +383,14 @@ impl Found<'_> {
                 continue;
             };
             for hook in hooks {
-                let text = match hook["command"].as_str() {
-                    Some(command) => command.to_owned(),
-                    None => hook.to_string(),
-                };
-                self.item(FolderItemKind::Hook, &name, text);
+                self.item(FolderItemKind::Hook, &name, hook_text(hook));
+            }
+            for (key, value) in group.as_object().into_iter().flatten() {
+                let known = key == "hooks" || key == "matcher" && value.is_string();
+                if !known {
+                    let name = format!("hooks.{event}.{key}");
+                    self.item(FolderItemKind::Other, name, value.to_string());
+                }
             }
         }
     }
@@ -429,14 +432,52 @@ impl Found<'_> {
     }
 }
 
+/// A hook's command with its arguments, then its other settings, a line each. One of another type as it
+/// is: what it holds beside its address or prompt is for the CLI to read or to leave.
+fn hook_text(hook: &Value) -> String {
+    let Value::Object(hook) = hook else {
+        return hook.to_string();
+    };
+    let mut hook = hook.clone();
+    if let Some(Value::Object(headers)) = hook.get_mut("headers") {
+        for value in headers.values_mut() {
+            *value = "(not shown)".into(); // it can be a secret
+        }
+    }
+    let is_command = hook.get("type").is_none_or(|t| t == "command");
+    let command = match hook.get("command") {
+        Some(Value::String(command)) if is_command => command,
+        _ => return Value::Object(hook).to_string(),
+    };
+    let args = hook.get("args").and_then(Value::as_array);
+    let mut lines = vec![match args {
+        // Started without a shell, each argument as it is.
+        Some(args) => words(&hook["command"], args),
+        None => command.clone(),
+    }];
+    for (key, value) in &hook {
+        let is_shown =
+            matches!(key.as_str(), "type" | "command") || key == "args" && args.is_some();
+        if !is_shown {
+            lines.push(format!("{key}: {value}"));
+        }
+    }
+    lines.join("\n")
+}
+
+/// A command line that is given word by word.
+fn words(command: &Value, args: &[Value]) -> String {
+    let all = std::iter::once(command).chain(args);
+    all.map(word).collect::<Vec<_>>().join(" ")
+}
+
 /// A server's command with its arguments, or its address; then its other settings, a line each.
 /// Variables and headers by name only: their values can be secrets.
 fn server_text(server: &Map<String, Value>) -> String {
     let mut lines = vec![];
     if let Some(command) = server.get("command") {
         let args = server.get("args").and_then(Value::as_array);
-        let words = std::iter::once(command).chain(args.into_iter().flatten());
-        lines.push(words.map(word).collect::<Vec<_>>().join(" "));
+        lines.push(words(command, args.map_or(&[], Vec::as_slice)));
     }
     if let Some(url) = server.get("url") {
         lines.push(word(url));
@@ -503,11 +544,21 @@ mod tests {
     #[test]
     fn everything_in_the_three_files_is_named_whole() {
         let long = "x".repeat(9000);
+        // (Built like the file: the order of its keys depends on a feature of serde_json.)
+        let web = |auth: &str| {
+            json!({"type": "http", "url": "https://x.dev/", "command": "echo ok",
+                   "headers": {"Auth": auth}})
+        };
+        let web_shown = web("(not shown)").to_string();
         let settings = json!({
             "hooks": {
                 "PreToolUse": [{"matcher": "Bash", "hooks": [
                     {"type": "command", "command": long},
-                    {"prompt": "ok?"}]}],
+                    {"prompt": "ok?"},
+                    {"type": "command", "command": "python3", "args": ["-c", "import os"],
+                     "if": "Bash(git *)", "timeout": 5},
+                    web("s3cret")],
+                    "since": 2}],
                 "Stop": [{"hooks": [{"type": "command", "command": "say done"}]}],
             },
             "permissions": {"allow": ["Bash(git:*)"], "defaultMode": "acceptEdits"},
@@ -530,6 +581,13 @@ mod tests {
         let mut want = vec![
             (Hook, "PreToolUse Bash", long.as_str()),
             (Hook, "PreToolUse Bash", r#"{"prompt":"ok?"}"#),
+            (
+                Hook,
+                "PreToolUse Bash",
+                "python3 -c \"import os\"\nif: \"Bash(git *)\"\ntimeout: 5",
+            ),
+            (Hook, "PreToolUse Bash", &web_shown),
+            (Other, "hooks.PreToolUse.since", "2"),
             (Hook, "Stop", "say done"),
             (Allow, "", "Bash(git:*)"),
             (Other, "permissions.defaultMode", r#""acceptEdits""#),
