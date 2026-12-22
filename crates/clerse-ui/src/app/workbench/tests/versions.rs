@@ -76,7 +76,9 @@ fn pill_at(
         let w = t.scene.windows.iter().find(|w| w.id == 1)?;
         match &w.body {
             Body::Thread { items, .. } => match items.get(item) {
-                Some(Item::User { attempts, .. }) => attempts.map(|a| (a.label(), a.branch)),
+                Some(Item::User { attempts, .. }) => {
+                    attempts.as_ref().map(|a| (a.label(), a.branch))
+                }
                 _ => None,
             },
             _ => None,
