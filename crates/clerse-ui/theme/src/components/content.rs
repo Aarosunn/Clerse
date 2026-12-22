@@ -766,6 +766,8 @@ pub fn tool_row_warned(
             // "Write /tm"). The inner box shrinks to the room left and puts its text at its end:
             // a target that fits sits left, one that does not overflows (clipped) on the left.
             // ponytail: a hard clip, no "…"; measuring the text (as `Crumb` does) would add one.
+            // A command says at its start what it is: cut at its end, with an ellipsis (UX page
+            // `.ta`).
             // Sized by its text (not `flex_1`'s zero basis), so in a narrow row the note below
             // gives way first and the path keeps its room (W verify4 12: "Write txt").
             div()
@@ -775,19 +777,20 @@ pub fn tool_row_warned(
                 .flex()
                 .gap(u(9. * k))
                 .children((!rest.is_empty()).then(|| {
-                    div()
+                    let target = mono(size, rest_c)
+                        .debug_selector(|| "tool-target".to_string())
+                        .child(s(rest));
+                    let room = div()
                         .debug_selector(|| "tool-target-box".to_string())
                         .min_w_0()
                         .overflow_hidden()
-                        .flex()
-                        .justify_end()
-                        .child(
-                            mono(size, rest_c)
-                                .debug_selector(|| "tool-target".to_string())
-                                .flex_none()
-                                .whitespace_nowrap()
-                                .child(s(rest)),
-                        )
+                        .flex();
+                    if lead == "$" {
+                        room.child(target.min_w_0().truncate())
+                    } else {
+                        room.justify_end()
+                            .child(target.flex_none().whitespace_nowrap())
+                    }
                 }))
                 .children(counts)
                 .children(warn),
