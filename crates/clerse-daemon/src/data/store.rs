@@ -167,14 +167,24 @@ impl Store {
         Ok(plan_at(&self.db(), node)?.map(|(_, tasks, note)| (tasks, note)))
     }
 
-    /// The note of the plan at `node` (nearest ancestor-or-self row), cleared as it is read.
-    pub fn take_plan_note(&self, node: NodeId) -> DbResult<Option<String>> {
+    /// The note of the plan at `node` (nearest ancestor-or-self row) and the node that row is of;
+    /// cleared as it is read.
+    pub fn take_plan_note(&self, node: NodeId) -> DbResult<Option<(NodeId, String)>> {
         let db = self.db();
         let Some((owner, _, Some(note))) = plan_at(&db, node)? else {
             return Ok(None);
         };
         db.execute("UPDATE plans SET note = NULL WHERE node_id = ?1", [owner])?;
-        Ok(Some(note))
+        Ok(Some((owner, note)))
+    }
+
+    /// Undoes [`Store::take_plan_note`]: `lines` go before any noted since.
+    pub fn return_plan_note(&self, owner: NodeId, lines: &str) -> DbResult<()> {
+        self.db().execute(
+            "UPDATE plans SET note = ?2 || COALESCE(note, '') WHERE node_id = ?1",
+            params![owner, lines],
+        )?;
+        Ok(())
     }
 
     /// Under one lock: read the plan at `node`, let `f` change it, and when `f` says it did,

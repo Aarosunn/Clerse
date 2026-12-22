@@ -46,7 +46,6 @@ None open.
 
 ## Known bugs
 Before or after v0.1.0? (tour: bugs)
-- A turn that fails to start loses the "plan changed by a side question" note. `crates/clerse-daemon/src/drivers/claude/turn.rs:1622`
 - gpui can panic at start if modifier keys arrive before the keymap (seen twice, headless without a keyboard). `crates/vendor/gpui/src/platform/linux/wayland/client.rs:1338`
 
 ## To build
