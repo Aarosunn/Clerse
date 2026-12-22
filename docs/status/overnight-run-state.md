@@ -15,14 +15,18 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 |---|---|---|---|
 | F1 protocol and schema | build | L1, session xhigh | |
 | F2 driver trait | todo | needs F1 | |
-| F3 section layout, pure | build | L3, claude2 | |
-| F4 one window engine | build | L4, claude2 | |
+| F3 section layout, pure | merged, review runs | L3, claude2; review here | 630 of the page's layouts match rect for rect. ADR 0028. `e2e.sh` needs its pointer spots after the `view` shot measured again (**before phase 1 ends**) |
+| P1 + P2 drags, box, stacking | build | L4, session | |
+| P3a Views windows, symbols, tabs, light | build | L7, session | no dragging |
+| P3b tab drag, card to another section | todo | needs P1, P3a | |
+| F4 one window engine | merged | L4, claude2 | 50 of 50 canvas fixtures pixel-identical. P5/P6: set `pane`, fill `Body::Thread`, one `ThreadWindow` per agent or shell; `reply_rows` builds an agent's answer |
+| P8 names, full screen, small things | build | L6, claude2 | started on F4's branch |
 | F5 render base and counters | build | L5, session xhigh | |
 | F6 motion base | merged | L6, claude2 | not watched in motion yet: phase V. `app/` and `chat/window/` still use `motion/old.rs` |
 | CAP recordings for the drivers | done | session, Sonnet | `.runs/tmp/CAP/FINDINGS.md` + recordings; F2, D1, D2, P6 read it, it wins over DRIVERS.md |
 | RES speed research | done | session, Sonnet | `.runs/tmp/RES/speed.md`; input for F5 and phase 4. gpui 0.3.0 exists: backport pieces, no upgrade in this run |
-| P11a fixes without protocol | build | L2, session | find `claude`, six bugs, logo (P10) |
-| D1a Codex below the trait | build | L7, session | wire, connection, translate, fake server; new files only |
+| P11a fixes without protocol | merged | L2, session | find `claude` and six bugs done. The gpui panic fix has no test and was never reproduced. **Logo not reproduced** in headless: P10 looks again; the owner may have to say which logo and where |
+| D1a Codex below the trait | merged | L7, session | branch squashed (`v020-L7b`): an early commit held private bits of the recordings. Not reviewed yet: `Shared::route`, `forget_thread` (who owns an ask), `supervise`, with D2 |
 | REF artifact recordings | build | session, Sonnet | `.runs/tmp/REF/INDEX.md`; for P1-P9 and V |
 | P1-P11 | todo | | split below |
 | D1-D6 | todo | | split below |
@@ -80,7 +84,12 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 ## Facts that later rows need
 - Claude CLI: when a background shell ends, the CLI starts a paid turn by itself. The artifact waits for "Tell Claude" (P6, F2 must hold it).
 - Claude CLI: interrupt, mode and model work in a live process. Thinking text needs `--thinking-display summarized`.
-- Codex: interrupt leaves the running command alive as a background terminal; it must be cleaned up explicitly (D1).
+- Codex: interrupt leaves the running command alive as a background terminal; D1a ends what the stopped turn started.
+- S: a pending approval wakes the daemon once a second (wall clock, so that sleep counts); one timer that counts sleep would do.
+- P4: when only the UI loses a fork mark, a draft sent there can take the chat's main place while the daemon keeps it a branch (`derive/`).
+- D1: ask about the folder before `thread/start` (it marks it trusted), together with P11's repo settings question. An async question is
+  answered by the next user message. After `TooSlow` interrupt the turn; after a timed-out interrupt decide on `kill()` (ends every
+  chat of the process). Make `codex` private in `lib.rs`. Add the folder, bin and fixtures to CLAUDE.md's layout.
 
 ## Real spend
 See `docs/status/cost-ledger.csv`. Codex: 14 short turns (CAP). Antigravity prompts: 0 of 3.
