@@ -325,6 +325,8 @@ pub struct Model {
     heard: heard::Heard,
     /// The lists the daemon has answered since it was connected ([`Model::settle_lost_steps`]).
     listed: Vec<Call>,
+    /// Lists that were refused and asked once more, until they come.
+    lists_again: Vec<Call>,
     /// Each chat's subagents (`agent.list`, then `agent_updated`) and its strip's state.
     agents: crate::chat::agents::Book,
     /// Each chat's background shells, and the output of those whose tab is open.
@@ -411,6 +413,9 @@ pub struct Model {
     /// Each `turn.send` / `turn.resend` written to the daemon and not answered yet: the turn has no
     /// node of its own to see until the answer comes.
     turns_out: Vec<TurnOut>,
+    /// `turn.send`s whose answer died with the connection: the next `node.list` tells whether the
+    /// daemon has the message.
+    lost_sends: Vec<(TurnOut, Call)>,
     cwd: String,
     /// For expanding `~` in the add-project path.
     pub home: Option<String>,
@@ -535,6 +540,7 @@ impl Model {
             modes_asked: BTreeSet::new(),
             heard: Default::default(),
             listed: vec![],
+            lists_again: vec![],
             daemon_windows: HashMap::new(),
             commands: HashMap::new(),
             commands_asked: BTreeSet::new(),
@@ -585,6 +591,7 @@ impl Model {
             status_node: None,
             in_place: HashMap::new(),
             turns_out: Vec::new(),
+            lost_sends: Vec::new(),
             menu: MenuState::default(),
             prefs: None,
             menu_nodes: HashMap::new(),
@@ -847,6 +854,8 @@ struct TurnOut {
     from: NodeId,
     /// A `turn.resend`: the attempt that stood in the message's place when it was written.
     stood: Option<NodeId>,
+    /// The newest node there was then: a later one can be the message it made.
+    newest: NodeId,
 }
 
 pub use answer::{Left, leaves_question};

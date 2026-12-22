@@ -1021,3 +1021,58 @@ fn an_undo_without_an_answer_is_settled_by_the_lists_after_the_reconnect() {
         }
     }
 }
+
+/// REV2 D10: the socket closed after the daemon stored a message and before it answered. Whether it
+/// has it is known with the next list.
+#[test]
+fn a_send_whose_answer_was_lost_comes_back_only_if_the_daemon_does_not_have_it() {
+    let list = Call::NodeList { project_id: 1 };
+    let old = || {
+        let mut asked = node(3, Some(2), Role::User);
+        asked.content.text = "go".into();
+        vec![
+            node(1, None, Role::User),
+            node(2, Some(1), Role::Assistant),
+            asked,
+        ]
+    };
+    let lost = |stored: Option<Node>| {
+        let mut m = model();
+        m.on_response(&list, Ok(json!(old())));
+        let call = Call::TurnSend {
+            node_id: 2,
+            prompt: "go".into(),
+            options: Default::default(),
+            attachments: vec![],
+        };
+        m.batch_tokens(std::slice::from_ref(&call));
+        m.on_lost(9, &call);
+        m.on_disconnected("gone");
+        assert!(m.returned.is_empty(), "not known yet");
+        m.on_connected();
+        let nodes: Vec<Node> = old().into_iter().chain(stored).collect();
+        m.on_response(&list, Ok(json!(nodes)));
+        m.returned
+    };
+    let mut stored = node(5, Some(2), Role::User);
+    stored.content.text = "go".into();
+    assert_eq!(lost(Some(stored)), []);
+    // The same words sent there before are not this message.
+    assert_eq!(lost(None), [(2, "go".into())]);
+}
+
+/// REV2 D13: a list that is refused, or does not read, is not an empty canvas.
+#[test]
+fn a_list_that_does_not_read_keeps_what_is_shown_and_is_asked_once_more() {
+    let mut m = model();
+    let list = Call::NodeList { project_id: 1 };
+    let again = m.on_response(&list, Ok(json!([{"id": "?"}])));
+    assert_eq!(again, [list.clone()]);
+    assert_eq!(m.nodes.len(), 4);
+    assert!(m.status_is_error());
+    let refused = Err(rpc(ErrorCode::Internal));
+    assert_eq!(m.on_response(&list, refused.clone()), [], "once");
+    m.on_response(&list, Ok(json!([node(1, None, Role::User)])));
+    assert_eq!(m.nodes.len(), 1);
+    assert_eq!(m.on_response(&list, refused), [list]);
+}

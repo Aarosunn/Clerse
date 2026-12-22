@@ -85,6 +85,7 @@ impl Model {
         self.menu.adding.clear();
         self.undo.drop_in_flight();
         self.listed.clear();
+        self.lists_again.clear();
         self.turns_out.clear();
         self.drop_folder_asks();
         // A prompt waiting for its root node, or for its chat's mode, must not auto-send after
@@ -104,7 +105,12 @@ impl Model {
         for c in calls {
             let Some(from) = turn_from(c) else { continue };
             let stood = matches!(c, Call::TurnResend { .. }).then(|| self.standing(from));
-            self.turns_out.push(TurnOut { from, stood });
+            let newest = self.nodes.iter().map(|n| n.id).max().unwrap_or(from);
+            self.turns_out.push(TurnOut {
+                from,
+                stood,
+                newest,
+            });
         }
         let (tokens, left) = self.undo.tokens_for(calls);
         for t in left {
@@ -136,8 +142,35 @@ impl Model {
     /// [`Undo::lost`]: crate::undo::Undo::lost
     pub fn on_lost(&mut self, req: u64, call: &Call) {
         self.undo.lost(req);
-        self.turn_answered(call);
-        self.on_send_failed(call);
+        match (self.turn_answered(call), call) {
+            (Some(out), Call::TurnSend { .. }) => self.lost_sends.push((out, call.clone())),
+            _ => self.on_send_failed(call),
+        }
+    }
+
+    /// `nodes` are those of a project now. A lost send of it is in there, or it never arrived and
+    /// goes back to its text box.
+    fn settle_lost_sends(&mut self, nodes: &[Node]) {
+        for (out, call) in std::mem::take(&mut self.lost_sends) {
+            let Call::TurnSend { prompt, .. } = &call else {
+                continue;
+            };
+            if !nodes.iter().any(|n| n.id == out.from) {
+                self.lost_sends.push((out, call));
+                continue;
+            }
+            // Its own node, or the draft it was typed in.
+            let there = nodes.iter().any(|n| {
+                let new = n.parent_id == Some(out.from) && n.id > out.newest;
+                (new || n.id == out.from)
+                    && n.role == Role::User
+                    && n.status != NodeStatus::Draft
+                    && n.content.text.trim() == prompt.trim()
+            });
+            if !there {
+                self.on_send_failed(&call);
+            }
+        }
     }
 
     /// Writing `call` (undo `token`) failed: the daemon never got it, so the undo entry it
@@ -312,6 +345,7 @@ impl Model {
         call: &Call,
         result: Result<Value, RpcError>,
     ) -> Vec<Call> {
+        let result = readable(call, result);
         let carried = self.undo.answered(req, result.is_err());
         let ok = result.is_ok();
         let next = self.respond(call, result, carried);
@@ -334,6 +368,10 @@ impl Model {
                 | Call::CollectionList {}
         ) {
             return;
+        }
+        if let Some(i) = self.lists_again.iter().position(|c| c == call) {
+            self.lists_again.remove(i);
+            self.status.clear(); // it said that the list did not come
         }
         if !self.listed.contains(call) {
             self.listed.push(call.clone());
@@ -384,6 +422,7 @@ impl Model {
     /// without a socket): an undo entry it carries is the newest one handed out with an equal
     /// call. Returns follow-up calls.
     pub fn on_response(&mut self, call: &Call, result: Result<Value, RpcError>) -> Vec<Call> {
+        let result = readable(call, result);
         let carried = self.undo.answered_unsent(call, result.is_err());
         let ok = result.is_ok();
         let next = self.respond(call, result, carried);
@@ -407,6 +446,7 @@ impl Model {
 
     /// These are the nodes of a project now: of the open one, or of another for the menu.
     fn list_nodes(&mut self, project_id: ProjectId, nodes: Vec<Node>) -> Vec<Call> {
+        self.settle_lost_sends(&nodes);
         if Some(project_id) != self.project {
             self.menu_nodes.insert(project_id, nodes);
             self.read_agents(project_id);
@@ -539,6 +579,14 @@ impl Model {
                 // Don't lose a prompt the daemon refused (e.g. `busy`).
                 self.on_send_failed(call);
                 match call {
+                    // What is shown stays. Asked once more: undo steps may wait for the list
+                    // (`settle_lost_steps`).
+                    Call::NodeList { .. } | Call::ViewList { .. } | Call::AsideList { .. }
+                        if e.code == ErrorCode::Internal && !self.lists_again.contains(call) =>
+                    {
+                        self.lists_again.push(call.clone());
+                        return vec![call.clone()];
+                    }
                     // Gone already (timed out, another window answered): same as resolved.
                     Call::PermissionRespond { request_id, .. } if e.code == ErrorCode::NotFound => {
                         self.drop_permission(request_id);
@@ -1360,6 +1408,25 @@ impl Model {
             }
         }
     }
+}
+
+/// A list whose answer does not read is a refused one: as an empty list it would clear the canvas and
+/// say that nothing is there.
+fn readable(call: &Call, result: Result<Value, RpcError>) -> Result<Value, RpcError> {
+    use serde::Deserialize;
+    let reads = |v: &Value| match call {
+        Call::NodeList { .. } => Vec::<Node>::deserialize(v).is_ok(),
+        Call::ViewList { .. } => Vec::<clerse_protocol::View>::deserialize(v).is_ok(),
+        Call::AsideList { .. } => Vec::<Aside>::deserialize(v).is_ok(),
+        _ => true,
+    };
+    result.and_then(|v| match reads(&v) {
+        true => Ok(v),
+        false => Err(RpcError::new(
+            ErrorCode::Internal,
+            "the answer could not be read",
+        )),
+    })
 }
 
 /// Appends a streamed `piece` that starts at byte `offset` of the whole text, without what `have`
