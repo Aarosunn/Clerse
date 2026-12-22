@@ -6,7 +6,7 @@
     "layouts": 6558,
     "shapes": 0,
     "glyphs": 0,
-    "primitives": 13314,
+    "primitives": 13153,
     "allocs": 109329
   },
   "idle": {
@@ -26,7 +26,7 @@
     "layouts": 38520,
     "shapes": 356,
     "glyphs": 0,
-    "primitives": 6150,
+    "primitives": 6071,
     "allocs": 664573
   },
   "large-views": {
@@ -36,8 +36,8 @@
     "layouts": 18467,
     "shapes": 576,
     "glyphs": 0,
-    "primitives": 7875,
-    "allocs": 285506
+    "primitives": 7755,
+    "allocs": 285505
   },
   "long-chat": {
     "draws": 120,
@@ -46,7 +46,7 @@
     "layouts": 31779,
     "shapes": 125,
     "glyphs": 0,
-    "primitives": 5642,
+    "primitives": 5522,
     "allocs": 579769
   },
   "stream": {
@@ -56,7 +56,7 @@
     "layouts": 27494,
     "shapes": 29,
     "glyphs": 11,
-    "primitives": 5930,
+    "primitives": 5847,
     "allocs": 417172
   },
   "tiles-20": {
@@ -66,7 +66,7 @@
     "layouts": 9542,
     "shapes": 41,
     "glyphs": 0,
-    "primitives": 15949,
+    "primitives": 15919,
     "allocs": 88344
   },
   "waiting": {
@@ -92,7 +92,7 @@
     "layouts": 23284,
     "shapes": 120,
     "glyphs": 55,
-    "primitives": 4357,
+    "primitives": 4342,
     "allocs": 383028
   }
 }
