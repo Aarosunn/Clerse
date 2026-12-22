@@ -968,27 +968,45 @@ fn a_chats_slash_commands_are_read_once_by_its_root_and_kept_fresh_by_events() {
     };
     let mut m = model();
     assert!(
-        m.slash_commands(3).is_empty(),
+        m.slash_commands(3, 1).is_empty(),
         "nothing before the daemon says"
     );
-    // Asked by the chat's root, from any window in it, once.
-    let ask = Call::ChatCommands { node_id: 1 };
-    assert_eq!(m.commands_request(3), Some(ask.clone()));
-    assert_eq!(m.commands_request(2), None);
-    m.on_response(&ask, Ok(json!([cmd("simplify")])));
-    assert_eq!(m.slash_commands(4), &[cmd("simplify")]);
+    // Asked by the chat's root, from any window in it, once for each account.
+    let ask = |account| Call::ChatCommands {
+        node_id: 1,
+        account_id: Some(account),
+    };
+    assert_eq!(m.commands_request(3, 1), Some(ask(1)));
+    assert_eq!(m.commands_request(2, 1), None);
+    m.on_response(&ask(1), Ok(json!([cmd("simplify")])));
+    assert_eq!(m.slash_commands(4, 1), &[cmd("simplify")]);
     m.apply(Event::ChatCommandsUpdated {
         node_id: 1,
+        account_id: 1,
         commands: vec![cmd("verify")],
     });
-    assert_eq!(m.slash_commands(1), &[cmd("verify")]);
+    assert_eq!(m.slash_commands(1, 1), &[cmd("verify")]);
+    // What another account has there is its own.
+    assert!(m.slash_commands(1, 2).is_empty());
+    assert_eq!(m.commands_request(1, 2), Some(ask(2)));
+    m.apply(Event::ChatCommandsUpdated {
+        node_id: 1,
+        account_id: 2,
+        commands: vec![cmd("work")],
+    });
+    assert_eq!(m.slash_commands(1, 2), &[cmd("work")]);
+    assert_eq!(m.slash_commands(1, 1), &[cmd("verify")]);
     // A lost socket: the stored list shows until the new socket's read answers.
     m.on_disconnected("gone");
-    assert_eq!(m.commands_request(3), None, "not while disconnected");
+    assert_eq!(m.commands_request(3, 1), None, "not while disconnected");
     m.on_connected();
-    assert_eq!(m.slash_commands(2), &[cmd("verify")]);
-    assert_eq!(m.commands_request(3), Some(ask));
-    assert_eq!(m.commands_request(99), None, "an unknown node has no chat");
+    assert_eq!(m.slash_commands(2, 1), &[cmd("verify")]);
+    assert_eq!(m.commands_request(3, 1), Some(ask(1)));
+    assert_eq!(
+        m.commands_request(99, 1),
+        None,
+        "an unknown node has no chat"
+    );
 }
 
 // ---------- @file completion (C22u) ----------

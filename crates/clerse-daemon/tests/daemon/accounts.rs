@@ -118,6 +118,49 @@ async fn accounts_are_listed_added_and_changed_and_survive_a_restart() {
     assert_eq!(all[1], changed);
 }
 
+/// Commands and skills live in a login's settings folder: a branch on another account does not
+/// change what `/` lists in the rest of the chat.
+#[tokio::test]
+async fn each_account_keeps_its_own_commands() {
+    let with = |command: &str| {
+        let init = json!({"type": "system", "subtype": "init", "session_id": "s", "model": "m",
+            "slash_commands": [command]});
+        [init.to_string(), result_line("ok")]
+    };
+    let env = Env::synthetic(&with("mine")).await;
+    let mut c = env.client().await;
+    let d = env.dir.path();
+    let (bin, fixture) = (d.join("second.sh"), d.join("second.ndjson"));
+    std::fs::write(&fixture, with("work").join("\n")).unwrap();
+    let script = format!(
+        "#!/bin/sh\nFAKE_CLAUDE_LOG='{}' FAKE_CLAUDE_FIXTURE='{}' exec '{}' \"$@\"\n",
+        d.join("second.log").display(),
+        fixture.display(),
+        env!("CARGO_BIN_EXE_clerse-fake-claude"),
+    );
+    std::fs::write(&bin, script).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let add = json!({"driver": "claude", "name": "Second", "bin": bin,
+        "config_dir": d.join("claude-2")});
+    let second = c.call("account.add", add).await["id"].as_i64().unwrap();
+
+    let (_, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "one").await;
+    let (_, a2) = c.turn_with(a1, "two", json!({"account_id": second})).await;
+    for (ask, name) in [
+        (json!({"node_id": a1}), "mine"),
+        (json!({"node_id": a2}), "work"),
+        (json!({"node_id": a1, "account_id": second}), "work"),
+        (json!({"node_id": a2, "account_id": 1}), "mine"),
+    ] {
+        let list = c.call("chat.commands", ask.clone()).await;
+        assert_eq!(list, json!([{"name": name}]), "{ask}");
+    }
+    let unknown = json!({"node_id": a1, "account_id": 99});
+    let e = c.try_call("chat.commands", unknown).await.unwrap_err();
+    assert_eq!(e.0, "not_found");
+}
+
 #[tokio::test]
 async fn a_new_folder_forgets_the_old_logins_limits() {
     let env = Env::new("model_fable_turn").await;

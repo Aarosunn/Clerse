@@ -434,7 +434,11 @@ impl Turn {
             // Nobody types a command in an agent's chat.
             DriverEvent::Commands(_) if self.spawned.is_some() => {}
             DriverEvent::Commands(line) => {
-                commands::record(&self.app, self.project_id, self.chat_root, &line);
+                let whose = commands::Whose {
+                    chat_root: self.chat_root,
+                    account: self.setup.cli.account,
+                };
+                commands::record(&self.app, self.project_id, whose, &line);
             }
             DriverEvent::Plan(steps) => match &mut self.spawned {
                 Some(agent) => {

@@ -357,7 +357,11 @@ async fn watch(
                     usage::record(&app, &whose.setup.cli, windows);
                 }
                 Ok(DriverEvent::Commands(line)) => {
-                    commands::record(&app, whose.project_id, whose.chat_root, &line);
+                    let list = commands::Whose {
+                        chat_root: whose.chat_root,
+                        account: whose.setup.cli.account,
+                    };
+                    commands::record(&app, whose.project_id, list, &line);
                 }
                 Ok(_) => {} // about a turn that is over
                 Err(_) => break,

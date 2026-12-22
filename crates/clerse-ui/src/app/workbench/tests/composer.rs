@@ -948,6 +948,56 @@ fn clear_on_an_empty_projects_new_chat_says_to_send_first(cx: &mut TestAppContex
     assert_eq!(text(vcx), "/clear", "explained, not run: the text stays");
 }
 
+/// The read of the chat's `/` list for `account`.
+fn ask_commands(account: i64) -> Call {
+    Call::ChatCommands {
+        node_id: 1,
+        account_id: Some(account),
+    }
+}
+
+/// `/` lists what the login of the next turn has: another one picked, another list.
+#[gpui::test]
+fn the_slash_list_is_the_picked_accounts(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.update(|w, _| w.activate_window());
+    let accounts = vec![
+        crate::fixtures::account(1, "Claude"),
+        crate::fixtures::account(2, "Claude 2"),
+    ];
+    let known = Event::AccountsUpdated { accounts };
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(known)));
+    for (account_id, name) in [(1, "mine"), (2, "work")] {
+        let commands = serde_json::from_value(json!([{ "name": name }])).unwrap();
+        let of = Event::ChatCommandsUpdated {
+            node_id: 1,
+            account_id,
+            commands,
+        };
+        incoming(&wb, cx, Incoming::msg(ServerMsg::event(of)));
+    }
+    let listed = |cx: &mut VisualTestContext| -> Vec<String> {
+        wb.read_with(cx, |t, cx| {
+            let w = t.windows.get(&1).expect("the chat's window").read(cx);
+            let s = w.composer_ui.as_ref().and_then(|c| c.suggest.clone());
+            let Some(SuggestBody::Rows { rows, .. }) = s.map(|s| s.body) else {
+                panic!("no list");
+            };
+            let own = |l: &str| l == "/mine" || l == "/work";
+            let labels = rows.iter().map(|r| r.label.to_string());
+            labels.filter(|l| own(l)).collect()
+        })
+    };
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("/");
+    assert_eq!(listed(cx), ["/mine"]);
+    cx.simulate_keystrokes("backspace ctrl-m");
+    click_on(cx, "picker-account-1");
+    click_on(cx, "picker-model-0");
+    cx.simulate_input("/");
+    assert_eq!(listed(cx), ["/work"]);
+}
+
 #[gpui::test]
 fn the_slash_list_owns_the_composer_keys_runs_model_and_sends_unknown_commands_as_typed(
     cx: &mut TestAppContext,
@@ -978,7 +1028,7 @@ fn the_slash_list_owns_the_composer_keys_runs_model_and_sends_unknown_commands_a
     let (first, _, all) = lit(cx).expect("the list opens on /");
     assert_eq!(first, "/clear");
     // The chat's commands are asked for once, by its root.
-    assert_eq!(sent(&wb, cx), vec![Call::ChatCommands { node_id: 1 }]);
+    assert_eq!(sent(&wb, cx), vec![ask_commands(1)]);
     cx.simulate_input("mod");
     assert_eq!(lit(cx), Some(("/model".into(), 1..4, 1)));
     assert!(all > 1);
@@ -1165,10 +1215,7 @@ fn slash_clear_asks_the_daemon_and_the_divider_waits_for_its_event(cx: &mut Test
     cx.simulate_keystrokes("enter");
     // Asked for the window (named by its tip), nothing sent as a turn, nothing changed yet.
     let clear = Call::ChatClear { node_id: 2 };
-    assert_eq!(
-        sent(&wb, cx),
-        vec![Call::ChatCommands { node_id: 1 }, clear.clone()]
-    );
+    assert_eq!(sent(&wb, cx), vec![ask_commands(1), clear.clone()]);
     assert!(!is_empty(&wb, cx));
     incoming(
         &wb,
@@ -1195,10 +1242,7 @@ fn a_busy_refusal_of_slash_clear_says_why_and_changes_nothing(cx: &mut TestAppCo
     cx.simulate_input("/clear");
     cx.simulate_keystrokes("enter");
     let clear = Call::ChatClear { node_id: 2 };
-    assert_eq!(
-        sent(&wb, cx),
-        vec![Call::ChatCommands { node_id: 1 }, clear.clone()]
-    );
+    assert_eq!(sent(&wb, cx), vec![ask_commands(1), clear.clone()]);
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             l.model
