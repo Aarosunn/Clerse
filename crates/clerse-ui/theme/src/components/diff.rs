@@ -278,9 +278,37 @@ pub fn path_tail(path: &str, max: usize) -> String {
     format!("\u{2026}{tail}")
 }
 
+/// What of a unified diff's head fits a card `width` wide: how many characters of the path, and
+/// whether "hunk 1 of n" does. The path gives way first, as the page's `.dv-path` does, and goes
+/// below [`PATH_LEAST`] (the tab names the file too); then the hunk count goes, never cut. `rest`:
+/// the characters of the counts and the badge, `nav`: those of the hunk count.
+fn head_room(width: f32, new_file: bool, rest: usize, nav: usize) -> (usize, bool) {
+    let advance = TYPE_MONO_SMALL * MONO_ADVANCE;
+    let badge = if new_file {
+        DIFF_HEAD_GAP + 2. * DIFF_BADGE_PAD
+    } else {
+        0.
+    };
+    // Between path and counts, and the padding within the card's border.
+    let edges = DIFF_HEAD_GAP + DIFF_HEAD_PAD_L + DIFF_HEAD_PAD_R + 2. * VIEWS_WIN_BORDER_W;
+    let free = width - edges - badge - rest as f32 * advance;
+    let beside = free - DIFF_HEAD_GAP - nav as f32 * advance;
+    // Without a path there is no gap after it.
+    let shows_nav = beside + DIFF_HEAD_GAP >= 0.;
+    let path = (if shows_nav { beside } else { free } / advance).max(0.) as usize;
+    (if path < PATH_LEAST { 0 } else { path }, shows_nav)
+}
+
+/// Fewer characters of a path than these say nothing.
+const PATH_LEAST: usize = 5;
+/// `.dv-head`'s padding, and `.dv-badge`'s at each side.
+const DIFF_HEAD_PAD_L: f32 = 14.;
+const DIFF_HEAD_PAD_R: f32 = 10.;
+const DIFF_BADGE_PAD: f32 = 7.;
+
 /// A unified diff's head (`.dv-head`): the file path, a "new file" badge for a whole new file,
 /// the `+added −removed` counts and "hunk 1 of n" at the right. `width` is the card's, which
-/// says how much of the path fits.
+/// says what of it fits ([`head_room`]).
 pub fn diff_head(
     path: &str,
     width: f32,
@@ -297,35 +325,30 @@ pub fn diff_head(
     let added = format!("+{added}");
     let removed = format!("\u{2212}{removed}");
     let nav = format!("hunk 1 of {}", hunks.max(1));
-    // Everything after the path, in mono characters, and the gaps and padding between.
-    let taken = [&added, &removed, &nav]
-        .map(|t| t.chars().count())
-        .iter()
-        .sum::<usize>()
-        + 1
-        + if new_file { "new file".len() + 2 } else { 0 };
-    let gaps = if new_file { 3. } else { 2. } * DIFF_HEAD_GAP + 14. + 10.;
-    let room = (width - gaps) / (TYPE_MONO_SMALL * MONO_ADVANCE) - taken as f32;
+    let chars = |t: &str| t.chars().count();
+    let badge = if new_file { chars("new file") } else { 0 };
+    let rest = chars(&added) + 1 + chars(&removed) + badge;
+    let (path_chars, shows_nav) = head_room(width, new_file, rest, chars(&nav));
     mono(TYPE_MONO_SMALL, CODE_TEXT)
         .flex_none()
         .w_full()
-        .pl(u(14.))
-        .pr(u(10.))
+        .pl(u(DIFF_HEAD_PAD_L))
+        .pr(u(DIFF_HEAD_PAD_R))
         .py(u(9.))
         .gap(u(DIFF_HEAD_GAP))
         .flex()
         .items_center()
         .border_b_1()
         .border_color(color(WINDOW_HAIRLINE))
-        .child(
+        .children((path_chars > 0).then(|| {
             mono(TYPE_MONO_SMALL, CODE_TEXT)
                 .flex_none()
-                .child(SharedString::from(path_tail(path, room.max(8.) as usize))),
-        )
+                .child(SharedString::from(path_tail(path, path_chars)))
+        }))
         .children(new_file.then(|| {
             mono(TYPE_MONO_SMALL, SUCCESS)
                 .flex_none()
-                .px(u(7.))
+                .px(u(DIFF_BADGE_PAD))
                 .py(u(1.))
                 .rounded(u(9.))
                 .bg(color_a(DIFF_BADGE_BG))
@@ -340,12 +363,12 @@ pub fn diff_head(
                 .child(count(SUCCESS, added))
                 .child(count(DANGER, removed)),
         )
-        .child(
+        .children(shows_nav.then(|| {
             mono(TYPE_MONO_SMALL, TEXT_HINT)
                 .flex_none()
                 .ml_auto()
-                .child(SharedString::from(nav)),
-        )
+                .child(SharedString::from(nav))
+        }))
 }
 
 /// A note over a diff's rows (`.dv-ban`): an inset card, red when the edit failed (`bad`),
@@ -665,5 +688,35 @@ mod split_tests {
         diff.prepare();
         let right = diff.right(0).unwrap();
         assert_eq!((right.n, right.runs.len()), (9, 1));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a head draws is never wider than its card.
+    #[test]
+    fn a_narrow_diff_head_gives_up_path_then_hunks_and_cuts_nothing() {
+        let (rest, nav) = ("+4 -5".len(), "hunk 1 of 2".len());
+        let ch = TYPE_MONO_SMALL * MONO_ADVANCE;
+        let edges = DIFF_HEAD_PAD_L + DIFF_HEAD_PAD_R + 2. * VIEWS_WIN_BORDER_W;
+        let mut last = (0, false);
+        for w in 100..600 {
+            let (path, hunks) = head_room(w as f32, false, rest, nav);
+            let parts = [path, rest, if hunks { nav } else { 0 }];
+            let gaps = parts.iter().filter(|&&n| n > 0).count() - 1;
+            let wide = parts.iter().sum::<usize>() as f32 * ch + gaps as f32 * DIFF_HEAD_GAP;
+            assert!(wide + edges <= w as f32 + 0.01, "{w}: {path} {hunks}");
+            assert!(hunks || !last.1, "{w}: a wider head shows no less");
+            last = (path, hunks);
+        }
+        assert_eq!(head_room(170., false, rest, nav), (0, true));
+        // The badge takes its room from the path.
+        let (with, without) = (
+            head_room(500., true, rest + 8, nav),
+            head_room(500., false, rest, nav),
+        );
+        assert!(with.1 && with.0 + 8 < without.0);
     }
 }
