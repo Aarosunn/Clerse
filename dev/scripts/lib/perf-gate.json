@@ -23,11 +23,11 @@
     "draws": 120,
     "views": 120,
     "reused_views": 0,
-    "layouts": 40876,
-    "shapes": 130,
+    "layouts": 39699,
+    "shapes": 125,
     "glyphs": 0,
-    "primitives": 6668,
-    "allocs": 739090
+    "primitives": 6602,
+    "allocs": 713983
   },
   "stream": {
     "draws": 120,
@@ -64,7 +64,7 @@
     "layouts": 31160,
     "shapes": 120,
     "glyphs": 52,
-    "primitives": 4483,
+    "primitives": 4475,
     "allocs": 517370
   }
 }
