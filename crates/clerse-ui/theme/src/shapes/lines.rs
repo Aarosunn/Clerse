@@ -1,4 +1,4 @@
-//! Boxy lines, dots, the progress ring, the dot grid, scroll fades and dashed lines.
+//! Boxy lines, dots, the progress ring, the dot grid and scroll fades.
 
 use super::*;
 use gpui::{
@@ -174,79 +174,5 @@ pub fn scroll_fade(edge: FadeEdge, height: Rems, color: Hsla) -> Div {
             linear_color_stop(color, 0.),
             linear_color_stop(clear, 1.),
         )),
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Dashed line.
-// ---------------------------------------------------------------------------------------------
-
-/// At most this many dash pieces per line (a line longer than that at its zoom is cut short).
-pub const MAX_DASH_PIECES: usize = 20_000;
-
-/// The straight pieces of a dashed polyline: `dash` long, `gap` apart, measured along it.
-pub fn dashes(points: &[Point<Pixels>], dash: f32, gap: f32) -> Vec<[Point<Pixels>; 2]> {
-    let mut out = vec![];
-    if dash <= 0. || gap < 0. {
-        return out;
-    }
-    // At least half a pixel each, so a far zoom cannot ask for millions of pieces.
-    let (dash, gap) = (dash.max(0.5), gap.max(0.5));
-    let period = dash + gap;
-    // Phase along the period, carried across corners.
-    let mut phase = 0f32;
-    // Hard bound, whatever float rounding does: per segment its length over the smallest
-    // step (+ corner slack), and MAX_DASH_PIECES for the whole line.
-    let mut budget = MAX_DASH_PIECES * 2;
-    for w in points.windows(2) {
-        let (a, b) = (point(f(w[0].x), f(w[0].y)), point(f(w[1].x), f(w[1].y)));
-        let l = len(sub(b, a));
-        if l <= 0. {
-            continue;
-        }
-        let at = |t: f32| point(px(a.x + (b.x - a.x) * t / l), px(a.y + (b.y - a.y) * t / l));
-        let mut t = 0f32;
-        let mut steps = (l / dash.min(gap)) as usize + 4;
-        while t < l && steps > 0 && budget > 0 && out.len() < MAX_DASH_PIECES {
-            steps -= 1;
-            budget -= 1;
-            if phase >= period - 1e-3 {
-                phase = 0.;
-            }
-            let on = phase < dash;
-            let left = if on { dash - phase } else { period - phase };
-            // Every step moves at least 1e-2 px: float rounding can never stall the loop.
-            let end = (t + left.max(1e-2)).min(l);
-            if on {
-                out.push([at(t), at(end)]);
-            }
-            phase += end - t;
-            t = end;
-        }
-    }
-    out
-}
-
-/// Stroke a polyline as dashes (a View's unlinked or preview line).
-pub fn paint_dashed_line(
-    window: &mut Window,
-    points: &[Point<Pixels>],
-    (dash, gap): (f32, f32),
-    width: Pixels,
-    color: Hsla,
-) {
-    // One path of many pieces: one tessellation and one draw for the whole line, not one per
-    // 2 px dash.
-    let mut path = gpui::PathBuilder::stroke(hairline(width));
-    let mut any = false;
-    for [a, b] in dashes(points, dash, gap) {
-        if a != b {
-            path.move_to(a);
-            path.line_to(b);
-            any = true;
-        }
-    }
-    if any && let Ok(path) = path.build() {
-        window.paint_path(path, color);
     }
 }

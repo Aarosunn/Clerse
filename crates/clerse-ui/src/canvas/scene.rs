@@ -42,9 +42,13 @@ pub struct Scene {
 
 impl Scene {
     /// Line `l` is drawn: not one between two windows of the same chat's section, whose tiles
-    /// say what belongs together (UX page `.insec-line`). The line stays in the scene: it still
-    /// marks where it leaves from (margin icons, anchors).
+    /// say what belongs together (UX page `.insec-line`), and not one to a View that is not linked:
+    /// pulled out of its section it stands free (page `setLoose` drops `linked` and `fromChat`).
+    /// The line stays in the scene: it still marks where it leaves from (margin icons, anchors).
     pub fn line_drawn(&self, l: &Link) -> bool {
+        if l.kind == LinkKind::Attachment {
+            return false;
+        }
         let tiled = |id: WinId| {
             let s = self.windows.iter().find(|w| w.id == id)?.section?;
             (self.sections.iter()).find(|x| x.id == s && x.tiled.is_some())?;
@@ -876,12 +880,11 @@ pub enum Composer {
 /// Line type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkKind {
-    /// Heavy grey: a message produced or uses a window.
+    /// A message produced a window, which is not linked: no line is drawn.
     Attachment,
     /// Thin orange: a thread split off a message.
     Branch,
-    /// A View linked to a chat or branch: solid; its tabs go with the next message
-    /// there. An unlinked View's line to where it was made is `Attachment`, drawn dotted.
+    /// A View linked to a chat or branch: solid; its tabs go with the next message there.
     ViewLinked,
 }
 
@@ -991,6 +994,18 @@ impl Scene {
 mod tests {
     use super::About;
     use crate::fixtures;
+
+    /// Page `setLoose`: a View pulled out of its section has no line until it is linked.
+    #[test]
+    fn only_a_linked_view_outside_its_section_has_a_line() {
+        use super::LinkKind;
+        let scene = fixtures::load("canvas-1").unwrap();
+        let made = |l: &&super::Link| l.kind == LinkKind::Attachment;
+        let mut line = scene.links.iter().find(made).unwrap().clone();
+        assert!(!scene.line_drawn(&line));
+        line.kind = LinkKind::ViewLinked;
+        assert!(scene.line_drawn(&line));
+    }
 
     /// Owner 2026-12-20 (5.png): the page has no "Add a description" line and no note; the row
     /// is the description alone, whoever wrote it and whether Claude is rewriting it.

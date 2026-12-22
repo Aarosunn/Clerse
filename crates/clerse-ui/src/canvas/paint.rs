@@ -295,7 +295,6 @@ struct LineJob {
     kind: LinkKind,
     from_win: WinId,
     from_item: usize,
-    from_att: Option<usize>,
     from_rect: Rect,
     to_rect: Rect,
     /// Touches a window that recedes in the focus stage.
@@ -346,13 +345,10 @@ fn paint_lines(
     let specs: Vec<LinkSpec> = jobs
         .iter()
         .map(|j| {
-            let key = match j.from_att {
-                Some(k) => Anchor::Icon(j.from_win, j.from_item, k),
-                None => Anchor::Msg(j.from_win, j.from_item),
-            };
+            let key = Anchor::Msg(j.from_win, j.from_item);
             let left = exits_left(&j.from_rect, &j.to_rect);
             // The line leaves from the window edge facing its gutter, level with its anchor (a
-            // margin icon, a tool row or a message line); the stroke never crosses the body
+            // tool row or a message line); the stroke never crosses the body
             // (canvas-1, canvas-4).
             let x = if left {
                 j.from_rect.x
@@ -412,16 +408,12 @@ fn paint_lines(
             .iter()
             .map(|p| point(px(ox + p.x * z), px(oy + p.y * z)))
             .collect();
-        let viewer = j.kind == LinkKind::ViewLinked;
-        // View lines: linked solid, unlinked dotted.
-        let dash = match j.kind {
-            LinkKind::Attachment => Some(VIEW_DOT),
-            _ => None,
-        };
-        let (w, c) = match j.kind {
-            LinkKind::Attachment => (VIEWER_LINK_WIDTH, VIEW_LINK_OFF),
-            LinkKind::ViewLinked => (VIEWER_LINK_WIDTH, VIEW_LINK_ON),
-            LinkKind::Branch => (LINE_BRANCH_WIDTH, j.tone.colour()),
+        let branch = j.kind == LinkKind::Branch;
+        let (w, r, c) = if branch {
+            (LINE_BRANCH_WIDTH, LINE_BRANCH_RADIUS, j.tone.colour())
+        } else {
+            // One solid smooth curve (wide bends) with a dot at each end.
+            (VIEWER_LINK_WIDTH, VIEWER_LINK_RADIUS, VIEW_LINK_ON)
         };
         // In the focus stage the whole line layer recedes (UX `.focus-stage .blinks`).
         let c = if stage < 1. {
@@ -431,21 +423,11 @@ fn paint_lines(
         } else {
             color(c)
         };
-        if let Some((d, g)) = dash {
-            shapes::paint_dashed_line(window, &screen, (d * z, g * z), px(w * z), c);
-        } else if viewer {
-            // One solid smooth curve (wide bends) with a dot at each end.
-            shapes::paint_boxy_line(window, &screen, px(VIEWER_LINK_RADIUS * z), px(w * z), c);
+        shapes::paint_boxy_line(window, &screen, px(r * z), px(w * z), c);
+        if !branch {
             for end in [screen.first(), screen.last()].into_iter().flatten() {
                 shapes::paint_dot(window, *end, px((VIEWER_LINK_DOT * z).max(2.)), c);
             }
-        } else {
-            let radius = if j.kind == LinkKind::Branch {
-                LINE_BRANCH_RADIUS
-            } else {
-                10.
-            };
-            shapes::paint_boxy_line(window, &screen, px(radius * z), px(w * z), c);
         }
     }
 }
@@ -821,7 +803,6 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                 kind: l.kind,
                 from_win: l.from_win,
                 from_item: l.from_item,
-                from_att: l.from_attachment,
                 from_rect: routed(l.from_win)?,
                 to_rect: routed(l.to_win)?,
                 dim: dimmed(l.from_win) || dimmed(l.to_win),

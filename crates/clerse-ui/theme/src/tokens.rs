@@ -682,9 +682,6 @@ pub const VIEW_STRIP: u32 = 0x2E2927;
 pub const VIEW_CODE: u32 = 0x1F1D1C;
 /// A linked View's line.
 pub const VIEW_LINK_ON: u32 = 0x8D8781;
-pub const VIEW_LINK_OFF: u32 = 0x4A4542;
-/// Dash and gap of the unlinked (dotted) and preview (dashed) View lines, design px.
-pub const VIEW_DOT: (f32, f32) = (2., 6.);
 /// The Views list (`.vl-r`): a row's dots (an open View's lit, the rest dim), its name's size.
 pub const VIEWS_DOT_OPEN: u32 = 0xACA69F;
 pub const VIEWS_DOT_IDLE: u32 = 0x5A5450;
