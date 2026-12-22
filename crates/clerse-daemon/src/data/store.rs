@@ -1291,14 +1291,23 @@ pub fn cancel_pending(c: &mut NodeContent) {
     }
 }
 
-/// The chat `node` is in, by its head ([`Node::toward_chat`]).
+/// The chat of the project `node` is in, by its head ([`Node::toward_chat`]). In an agent's own chat:
+/// the one that agent was started in, however many agents that goes through.
 fn chat_of(db: &Connection, node: NodeId) -> DbResult<NodeId> {
     let mut stmt = db.prepare(&format!("{NODE_SELECT} WHERE id = ?1"))?;
     let mut at = node;
-    while let Some(up) = stmt.query_row([at], node_from_row)?.toward_chat() {
-        at = up;
+    loop {
+        let n = stmt.query_row([at], node_from_row)?;
+        at = match (n.toward_chat(), n.content.agent_id) {
+            (Some(up), _) => up,
+            (None, Some(agent)) => db.query_row(
+                "SELECT parent_node_id FROM agents WHERE id = ?1",
+                [agent],
+                |r| r.get(0),
+            )?,
+            (None, None) => return Ok(at),
+        };
     }
-    Ok(at)
 }
 
 /// The open stretch of thinking, if there is one, is over since `at`.

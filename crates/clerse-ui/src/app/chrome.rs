@@ -47,7 +47,8 @@ fn crumb_text(scene: &Scene, i: usize) -> String {
 pub type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// `on_workspace`: a click on the workspace name; `on_thread`: a click on the chat title;
-/// `field`: the chat's name being edited in its place.
+/// `field`: the chat's name being edited in its place; `title`: what stands in the chat's title
+/// while `/clear` plays, if not the scene's, and how strongly.
 pub fn crumb(
     scene: &Scene,
     c: Rect,
@@ -55,14 +56,16 @@ pub fn crumb(
     on_workspace: Option<Handler>,
     (on_thread, switcher_open): (Option<ui::ThreadHandler>, bool),
     field: Option<ui::NameField>,
+    title: (Option<gpui::SharedString>, f32),
 ) -> AnyElement {
     let mut crumb = ui::crumb(
         &crumb_text(scene, 0),
-        &crumb_text(scene, 1),
+        &(title.0).map_or_else(|| crumb_text(scene, 1), String::from),
         &crumb_text(scene, 2),
     )
     .max_w(len)
     .switcher_open(switcher_open)
+    .title_opacity(title.1)
     .title_field(field);
     if let Some(f) = on_workspace {
         crumb = crumb.on_workspace(move |w, cx| f(w, cx));

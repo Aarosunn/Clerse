@@ -169,6 +169,8 @@ pub(crate) fn command(
         "stdio",
         "--thinking-display",
         THINKING_DISPLAY,
+        // Without it an agent's own chat has its tool calls only (ADR 0026).
+        "--forward-subagent-text",
         "--tools",
         TOOLS,
     ]);

@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::ui_state::ComposerView;
 use crate::canvas::section;
+use crate::chat::pane::WindowKind;
 use clerse_protocol::SectionLayout;
 
 /// What the camera follows (`camera::Follow`): the selected window `win` of `l` at `rect`, its
@@ -91,6 +92,7 @@ impl Workbench {
         self.close_after_clear(cx);
         // The chat's commands may have arrived (`chat.commands`, `chat_commands_updated`).
         self.slash_refresh();
+        let now_ms = self.now_ms();
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -198,7 +200,6 @@ impl Workbench {
             tiles_changed,
             held: self.win_hold.is_some() || l.ui.section_hold.is_some(),
         };
-        let now_ms = self.clock.elapsed().as_secs_f64() * 1e3;
         self.motion.arrived(&d.scene, arrival, now_ms, glide_ms);
         l.sections = d.sections;
         if let Some(c) = &mut self.carrying {
@@ -275,6 +276,24 @@ impl Workbench {
         let fresh = self
             .cursor
             .is_some_and(|(w, _)| !self.windows.contains_key(&w));
+        // `/clear` cut these loose: what plays in the cleared window waits for their lines.
+        self.cut_lines.retain(|_, until| *until > now_ms);
+        let was = |id| {
+            (self.scene.windows.iter())
+                .find(|w| w.id == id)
+                .and_then(|w| w.pane)
+        };
+        let cut = (scene.windows.iter())
+            .filter(|w| {
+                w.pane == Some(WindowKind::Detached) && was(w.id) == Some(WindowKind::Branch)
+            })
+            .filter_map(|w| {
+                let i = l.model.index_of(w.id as NodeId)?;
+                l.model.nodes[i].content.detached_from
+            });
+        let until = now_ms + clerse_theme::motion::CLEAR_LINE.ms as f64;
+        self.cut_lines
+            .extend(cut.map(|from| (from as WinId, until)));
         self.scene = scene;
         if let Some(win) = hidden_sel {
             self.click_window(win, None, cx);
@@ -590,7 +609,10 @@ impl Workbench {
             let branch_from =
                 crate::derive::branch_point(&self.scene.windows, &self.scene.links, id)
                     .map(|b| b.2);
+            let until = self.cut_lines.get(&id).copied().unwrap_or(0.);
+            let lines_left = (until - self.now_ms()).max(0.) / 1e3;
             entity.update(cx, |t, cx| {
+                t.lines_left = std::time::Duration::from_secs_f64(lines_left);
                 let mut changed = t.apply(v, selected, cursor);
                 let muted = selected && self.scene.views_lit;
                 if t.muted != muted {
@@ -673,5 +695,36 @@ impl Workbench {
         self.move_draft(box_at.map(line), cx);
         self.input_win = box_at;
         cx.notify();
+    }
+}
+
+/// What stands round a window while `/clear` plays in it.
+impl Workbench {
+    /// The crumb's chat title and how strongly it shows ([`ThreadWindow::clear_title`]).
+    /// Asks for frames itself: the window may be off screen, where it draws none.
+    pub(crate) fn crumb_title(
+        &self,
+        window: &mut Window,
+        cx: &App,
+    ) -> (Option<gpui::SharedString>, f32) {
+        // A branch's crumb names its chat, which its own clear does not touch.
+        let win = (self.scene.windows.iter())
+            .find(|w| Some(w.id) == self.scene.selected && w.pane != Some(WindowKind::Branch));
+        let title = win.and_then(|w| self.windows.get(&w.id)?.read(cx).clear_title());
+        if title.is_some() {
+            window.request_animation_frame();
+        }
+        title.unwrap_or((None, 1.))
+    }
+
+    /// The sections whose title waits for the old thread to be gone.
+    pub(crate) fn held_titles(&self, cx: &App) -> HashMap<NodeId, gpui::SharedString> {
+        (self.scene.sections.iter())
+            .filter_map(|s| {
+                let chat = s.tiled.as_ref()?.chat;
+                let (old, _) = self.windows.get(&(chat as WinId))?.read(cx).clear_title()?;
+                Some((chat, old?))
+            })
+            .collect()
     }
 }

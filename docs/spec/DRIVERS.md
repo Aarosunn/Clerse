@@ -71,7 +71,7 @@ Words used here: a **driver** is the code that talks to one CLI. An **account** 
 | Images / PDF | yes / yes | yes / no input type | yes / yes |
 | Limits | 5 h, week | windows, any length | `agy usage --json` |
 | Cost in dollars | yes | no | [U, T7] |
-| Native subagents | summary; full text with a flag | real child threads | hidden [U, T8] |
+| Native subagents | full text, whole messages (a flag) | real child threads, deltas | hidden [U, T8] |
 | Resume after restart | yes | yes | yes |
 | Many sessions per process | no | yes | yes |
 | Second account | `CLAUDE_CONFIG_DIR` | `CODEX_HOME` | [U, T10] |
@@ -218,7 +218,7 @@ Switching back later can resume the old native session, but it lacks the turns m
 
 **btw.** *Today:* a forked one-shot with no approvals (`features/btw.rs:33`, ADR 0007). *Codex:* `thread/fork` with `ephemeral: true`, sandbox `read-only`, approval `never`. *agy:* `session/fork`, and the daemon refuses every request; commands inside agy's sandbox could still run. *Change:* the driver offers "ask aside". Until T9 passes, agy uses text replay for btw.
 
-**Native subagents** (the CLI starts its own). *Today:* `features/subagents.rs` keeps a summary in memory, lost on restart. *Claude:* `--forward-subagent-text` would also stream their text and thinking [V: `claude --help`]; we do not pass it. *Codex:* a child is a real thread with `parentThreadId`; whether its events reach our connection unasked is [U, T4]. *agy:* the parent's tool row only, although their permission requests are forwarded. *Change:* map to the existing `Subagent` record plus `Child` events. *Without it:* one row, "agent running", with no window. Permission cards must say which agent asks.
+**Native subagents** (the CLI starts its own). *Today:* each is an `Agent` record with a chat of its own, made of ordinary nodes (ADR 0026, `features/agents.rs`). *Claude:* `--forward-subagent-text` gives their task, text and thinking, whole messages only. *Codex:* a child is a thread of its own whose events reach our connection unasked, deltas too [V, T4]; its task does not. *agy:* the parent's tool row only, although their permission requests are forwarded. A driver tells them as `DriverEvent::Agent`. *Without it:* the record and an empty reply. Permission cards say which agent asks.
 
 **`spawn_agent(model, task)`** (Clerse's own tool). The daemon runs the child as a normal chat on any driver, so it streams live with everything in this document. How the tool reaches each CLI:
 
