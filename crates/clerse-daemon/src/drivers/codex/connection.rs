@@ -713,7 +713,6 @@ impl Connection {
     }
 
     /// Asks for the account's usage; the answer also arrives at [`Self::limits`].
-    #[allow(dead_code)] // Until Codex's usage is shown.
     pub async fn read_limits(&self) -> Result<Vec<LimitWindow>, Error> {
         let mut reply = self.request("account/rateLimits/read", Value::Null).await?;
         let mut all = vec![take(&mut reply, "rateLimits")];

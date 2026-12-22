@@ -873,6 +873,7 @@ dependencies = [
  "clerse-protocol",
  "directories",
  "ignore",
+ "jiff",
  "libc",
  "proptest",
  "rusqlite",

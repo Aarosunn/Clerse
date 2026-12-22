@@ -520,18 +520,46 @@ fn bar_button(a: BarAction, focus_stage: bool, on: &Option<BarHandler>, body: Di
     }
 }
 
+/// The zoom in percent, which the bar reads in every frame: a zoom draws the number again, not the
+/// bar around it.
+pub type Percent = Rc<std::cell::Cell<u32>>;
+
+/// The number in the middle of its button, `c` a token colour.
+fn percent_label(percent: &Percent, c: u32) -> gpui::Live {
+    let percent = percent.clone();
+    gpui::live(move |b, window, cx| {
+        let k = f32::from(window.rem_size()) / 16.;
+        let label = gpui::SharedString::from(format!("{}%", percent.get()));
+        let run = gpui::TextRun {
+            len: label.len(),
+            font: gpui::font(mono_font()),
+            color: color(c),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = (window.text_system()).shape_line(label, px(TYPE_LABEL * k), &[run], None);
+        // On a whole device pixel, as laid-out text is.
+        let device = window.scale_factor();
+        let left = f32::from(b.left() + (b.size.width - line.width.ceil()) / 2.);
+        let at = point(px((left * device).round() / device), b.top());
+        line.paint(at, b.size.height, window, cx).ok();
+    })
+    .size_full()
+}
+
 /// Bottom bar content (UX page `.pzoom`): Focus, divider, `-  72%  +`. Clicks go out through
 /// `on_action`.
 #[derive(IntoElement)]
 pub struct BottomBar {
-    zoom_percent: u32,
+    percent: Percent,
     focus: bool,
     on_action: Option<BarHandler>,
 }
 
-pub fn bottom_bar(zoom_percent: u32) -> BottomBar {
+pub fn bottom_bar(percent: Percent) -> BottomBar {
     BottomBar {
-        zoom_percent,
+        percent,
         focus: false,
         on_action: None,
     }
@@ -570,11 +598,20 @@ impl RenderOnce for BottomBar {
                 mono(TYPE_LABEL, TEXT)
                     // `button.pct { min-width: 38px; justify-content: center }`: the minus and
                     // plus stay put when the number gains or loses a digit.
-                    .min_w(u(38.))
-                    .flex()
-                    .justify_center()
-                    .group_hover(BAR_GROUP, |s| s.text_color(color(TEXT_SECONDARY)))
-                    .child(gpui::SharedString::from(format!("{}%", self.zoom_percent))),
+                    .w(u(38.))
+                    .relative()
+                    // As tall as a line of text.
+                    .child(div().invisible().child("%"))
+                    .child(
+                        (div().absolute().inset_0())
+                            .group_hover(BAR_GROUP, |s| s.invisible())
+                            .child(percent_label(&self.percent, TEXT)),
+                    )
+                    .child(
+                        (div().absolute().inset_0().invisible())
+                            .group_hover(BAR_GROUP, |s| s.visible())
+                            .child(percent_label(&self.percent, TEXT_SECONDARY)),
+                    ),
             ))
             .child(bar_button(
                 BarAction::ZoomIn,
@@ -718,46 +755,63 @@ pub enum TileState {
     Active,
 }
 
-/// A tile in the minimap.
-pub fn minimap_tile(rect: (f32, f32, f32, f32), state: TileState) -> Div {
-    div()
-        .absolute()
-        .left(u(rect.0))
-        .top(u(rect.1))
-        .w(u(rect.2))
-        .h(u(rect.3))
-        .rounded(u(2.))
-        .bg(color(match state {
-            TileState::Outside => MINIMAP_TILE,
-            TileState::InView => MINIMAP_TILE_IN_VIEW,
-            TileState::Active => MINIMAP_TILE_ACTIVE,
-        }))
+/// What the minimap shows of a window, design px from the map's corner: (x, y, w, h).
+#[derive(Clone, Debug, PartialEq)]
+pub enum MapMark {
+    Tile((f32, f32, f32, f32), TileState),
+    /// A 1 px line at each y: a folded window's head, or a column of text.
+    Lines {
+        x: f32,
+        w: f32,
+        ys: Vec<f32>,
+    },
 }
 
-/// The thin line glyphs of a text column in the minimap: one 1 px line at each `y`, `w` wide.
-pub fn minimap_lines(x: f32, w: f32, ys: &[f32]) -> Div {
-    div().absolute().size_full().children(ys.iter().map(|&y| {
-        div()
-            .absolute()
-            .left(u(x))
-            .top(u(y))
-            .w(u(w))
-            .h(px(1.))
-            .bg(color(MINIMAP_TILE_IN_VIEW))
-    }))
-}
-
-/// The minimap viewport outline.
-pub fn minimap_viewport(rect: (f32, f32, f32, f32)) -> Div {
-    div()
-        .absolute()
-        .left(u(rect.0))
-        .top(u(rect.1))
-        .w(u(rect.2))
-        .h(u(rect.3))
-        .rounded(u(4.))
-        .border_1()
-        .border_color(color(MINIMAP_VIEWPORT))
+/// The minimap's content, as large as its parent: `marks`, and over them the outline of what the
+/// canvas shows. Painted, not laid out: it is another one in every frame of a pan.
+pub fn minimap_marks(marks: Vec<MapMark>, view: (f32, f32, f32, f32)) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let (k, device) = (f32::from(window.rem_size()) / 16., window.scale_factor());
+            // On whole device pixels, as laid-out elements are.
+            let snap = |v: gpui::Pixels| px((f32::from(v) * device).round() / device);
+            let at = |(x, y, w, h): (f32, f32, f32, f32)| {
+                let corner = bounds.origin + point(px(x * k), px(y * k));
+                let end = corner + point(px(w * k), px(h * k));
+                Bounds::from_corners(corner.map(snap), end.map(snap))
+            };
+            let rounded = |b: Bounds<gpui::Pixels>, radius: f32| {
+                gpui::Corners::all(px(radius * k)).clamp_radii_for_quad_size(b.size)
+            };
+            for mark in &marks {
+                match mark {
+                    MapMark::Tile(rect, state) => {
+                        let fill = color(match state {
+                            TileState::Outside => MINIMAP_TILE,
+                            TileState::InView => MINIMAP_TILE_IN_VIEW,
+                            TileState::Active => MINIMAP_TILE_ACTIVE,
+                        });
+                        let b = at(*rect);
+                        window.paint_quad(gpui::fill(b, fill).corner_radii(rounded(b, 2.)));
+                    }
+                    MapMark::Lines { x, w, ys } => {
+                        for y in ys {
+                            let mut b = at((*x, *y, *w, 0.));
+                            b.size.height = px(1.);
+                            window.paint_quad(gpui::fill(b, color(MINIMAP_TILE_IN_VIEW)));
+                        }
+                    }
+                }
+            }
+            let b = at(view);
+            let line = color(MINIMAP_VIEWPORT);
+            // Its own colour inside, unseen: another one would show in the corners' soft edges.
+            let outline = gpui::outline(b, line, Default::default()).background(line.opacity(0.));
+            window.paint_quad(outline.corner_radii(rounded(b, 4.)));
+        },
+    )
+    .size_full()
 }
 
 #[cfg(test)]

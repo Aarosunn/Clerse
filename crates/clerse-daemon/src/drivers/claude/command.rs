@@ -277,6 +277,28 @@ pub(crate) fn describe_command(
     })
 }
 
+/// Only answers questions about itself (ADR 0033): as a side question, which nothing is allowed, and
+/// no transcript. A chat's tools, model and effort, because they fill its context window too.
+pub(crate) fn question_command(
+    cli: &Cli,
+    cwd: &Path,
+    model: Option<&str>,
+    effort: Option<&str>,
+    resume: Option<&str>,
+    resume_at: Option<&str>,
+) -> Command {
+    build_aside_command(AsideCommandSpec {
+        cli,
+        cwd,
+        tools: TOOLS,
+        persist_session: false,
+        model,
+        effort,
+        resume,
+        resume_at,
+    })
+}
+
 struct AsideCommandSpec<'a> {
     cli: &'a Cli,
     cwd: &'a Path,

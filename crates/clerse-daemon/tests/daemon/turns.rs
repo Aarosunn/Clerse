@@ -614,17 +614,29 @@ async fn a_cli_that_never_answers_neither_blocks_the_next_turn_nor_hangs() {
 }
 
 #[tokio::test]
-async fn a_failed_turn_asks_nothing() {
-    let env = Env::synthetic(&[
-        init_line(),
-        json!({"type":"result","is_error":true,"result":"x","session_id":"s"}).to_string(),
-    ])
-    .await;
-    let mut c = env.client().await;
-    let (_, root) = c.setup(&env.proj()).await;
-    c.turn(root, "go").await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(!env.log().contains("get_context_usage"), "{}", env.log());
+async fn a_stopped_and_a_failed_turn_store_their_context_too() {
+    let failed = json!({"type":"result","is_error":true,"result":"x","session_id":"s"});
+    for (last, stop) in [(failed.to_string(), false), (delta_line("half"), true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = dir.path().join("fixture.ndjson");
+        std::fs::write(&fixture, [init_line(), text_start_line(), last].join("\n")).unwrap();
+        let extra = format!("FAKE_CLAUDE_HOLD=1 FAKE_CLAUDE_CONTEXT='{CONTEXT_SAMPLE}'");
+        let env = Env::build(dir, fixture.to_str().unwrap(), &extra).await;
+        let mut c = env.client().await;
+        let (_, root) = c.setup(&env.proj()).await;
+        let sent = json!({"node_id": root, "prompt": "go"});
+        let started = c.call("turn.send", sent).await;
+        let id = started["assistant_node"]["id"].as_i64().unwrap();
+        if stop {
+            c.wait_event(|e| matches!(e, Event::AssistantDelta { .. }))
+                .await;
+            c.call("turn.cancel", json!({"node_id": id})).await;
+        }
+        let told = |e: &Event| matches!(e, Event::ContextUsage { node_id, .. } if *node_id == id);
+        c.wait_event(told).await;
+        let now = c.call("context.usage", json!({"node_id": id})).await;
+        assert_eq!(now["total_tokens"], 19_538, "{stop}");
+    }
 }
 
 #[tokio::test]

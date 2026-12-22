@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# The soak: hundreds of turns through the daemon with the app beside it, to see what grows.
+#
+#   dev/scripts/test/soak.sh <out-dir> [seconds per phase (120)] [--until=HH:MM] [phase...]
+#
+# One session (lib/live.sh: private sway, daemon, app, fake claude, no quota). lib/soak.py drives the daemon over its
+# socket, one kind of work per phase (its header lists them), while the app shows the chats, and every 3 s notes for both
+# processes: memory of their own, open files, threads, children; the size of the database and its log; and what waits in
+# the socket's queues. Build first (`cargo build`). <out>/soak.csv: the samples. <out>/growth.md: per phase the growth of
+# each per 100 rounds, over its second half, beside what the same rounds stored. Compare slopes, not end values: a chat
+# that is kept costs what its text costs, for ever. What has to be flat: files, threads, children, queues, and how far
+# the app is behind the events. Exits 1 when one of those is not, or when the app or the daemon died.
+# --until: all phases again and again until that time today. <out>/times.csv: what each time through left behind.
+set -uo pipefail
+root=$(cd "$(dirname "$0")/../../.." && pwd)
+out=${1:?usage: soak.sh <out-dir> [seconds per phase] [phase...]}
+secs=${2:-120}
+shift $(($# > 2 ? 2 : $#))
+source "$root/dev/scripts/lib/live.sh"
+live_init "$out" || exit 1
+trap live_stop EXIT
+# Each process of the fake asks this file what it is to play, so a phase needs no new daemon.
+printf '#!/bin/sh\n. "%s/play.sh"\nexec "%s" "$@"\n' "$live_work" "$live_bin/clerse-fake-claude" >"$live_work/claude.sh"
+chmod +x "$live_work/claude.sh"
+: >"$live_work/play.sh"
+export CLERSE_CLAUDE_BIN=$live_work/claude.sh FAKE_CLAUDE_DELAY_MS=0
+unset FAKE_CLAUDE_LOG # it grows by itself
+live_start || exit 1
+live_add_project || exit 1
+python3 "$root/dev/scripts/lib/soak.py" "$live_work" "$live_out" "$live_daemon_pid" "$live_ui_pid" "$secs" "$@"
+rc=$?
+ui_responsive 10 || { echo "soak: no frame within 10 s of input after the soak" >&2; rc=1; }
+live_shot end.png
+! live_failed || { cat "$live_out/FAILED" >&2; rc=1; }
+exit $rc

@@ -361,6 +361,15 @@ impl Model {
                 }
                 return vec![];
             }
+            // The last known numbers stay, and say how old they are.
+            Err(_)
+                if matches!(
+                    call,
+                    Call::UsageRefresh { .. } | Call::ContextRefresh { .. }
+                ) =>
+            {
+                return vec![];
+            }
             // The message keeps the file's name.
             Err(_) if matches!(call, Call::AttachmentGet { .. }) => {
                 if let Call::AttachmentGet { id } = call {
@@ -833,7 +842,7 @@ impl Model {
                 }
                 vec![]
             }
-            Call::ContextUsage { .. } => {
+            Call::ContextUsage { .. } | Call::ContextRefresh { .. } => {
                 if let Some(u) = parse::<clerse_protocol::ContextUsage>(value) {
                     self.context.insert(u.node_id, u);
                 }
@@ -871,8 +880,16 @@ impl Model {
                 );
                 calls
             }
-            Call::UsageLimits {} => {
-                self.usage = parse(value).unwrap_or_default();
+            Call::UsageLimits {} | Call::UsageRefresh { .. } => {
+                let mut usage: Vec<AccountUsage> = parse(value).unwrap_or_default();
+                // An event may have been faster than this answer.
+                for u in &mut usage {
+                    let had = self.usage.iter().find(|h| h.account_id == u.account_id);
+                    if let Some(had) = had.filter(|h| h.received_at > u.received_at) {
+                        *u = had.clone();
+                    }
+                }
+                self.usage = usage;
                 vec![]
             }
             // The daemon stored a menu setting: show it.

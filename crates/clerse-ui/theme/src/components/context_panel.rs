@@ -78,6 +78,10 @@ pub struct ContextData {
     pub window: String,
     /// "11% used", or "auto-compact soon · 76% used".
     pub verdict: String,
+    /// How old the numbers are ("2 min ago"), after what they are of. Empty: not said.
+    pub age: String,
+    /// They are only the last known: drawn quieter.
+    pub old: bool,
     /// Past the point where the CLI compacts: the verdict and the meter turn amber.
     pub warn: bool,
     pub bar: Vec<CtxBar>,
@@ -244,12 +248,24 @@ impl RenderOnce for ContextPanel {
                     .items_baseline()
                     .gap(u(4.))
                     .child(
-                        text_w(15., TEXT, WEIGHT_SEMIBOLD)
-                            .child(SharedString::from(d.used.clone())),
+                        text_w(
+                            15.,
+                            if d.old { TEXT_SECONDARY } else { TEXT },
+                            WEIGHT_SEMIBOLD,
+                        )
+                        .child(SharedString::from(d.used.clone())),
                     )
-                    .children((!d.window.is_empty()).then(|| {
-                        text(TYPE_BTW_ACTION, TEXT_SECONDARY)
-                            .child(SharedString::from(format!("of {}", d.window)))
+                    // The long verdict needs its room; the header has the window too.
+                    .children(
+                        (!d.window.is_empty() && (!d.warn || d.age.is_empty())).then(|| {
+                            text(TYPE_BTW_ACTION, TEXT_SECONDARY)
+                                .child(SharedString::from(format!("of {}", d.window)))
+                        }),
+                    )
+                    .children((!d.age.is_empty()).then(|| {
+                        text(TYPE_BTW_ACTION, TEXT_HINT)
+                            .debug_selector(|| "ctx-age".into())
+                            .child(SharedString::from(format!("· {}", d.age)))
                     })),
             )
             .child(text(TYPE_BTW_ACTION, accent).child(SharedString::from(d.verdict.clone())));

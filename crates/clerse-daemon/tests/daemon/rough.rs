@@ -98,6 +98,9 @@ impl Daemon {
     /// SIGKILL, and a new one. Then what always must hold, with a message after each of `replies`.
     async fn dies_and_returns(&mut self, replies: &[i64]) -> Client {
         self.child.kill().await.unwrap();
+        // A CLI that was being started holds the socket too, until it is one.
+        let socket = self.env.dir.path().join("run/clerse.sock");
+        until("nobody listens", || UnixStream::connect(&socket).is_err()).await;
         no_cli_left(&self.env).await;
         self.child = Self::spawn(&self.env).await;
         let mut c = self.env.client().await;
