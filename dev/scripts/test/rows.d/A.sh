@@ -95,7 +95,7 @@ a_session() {
   local g=$1 main_out=$live_out kv id
   pointer_live=
   unset POINTER POINTER_PID
-  live_sway_pid= live_daemon_pid= live_ui_pid= live_sampler_pid=
+  live_sway_pid= live_daemon_pid= live_ui_pid= live_sampler_pid= live_frames_pid=
   live_init "$main_out/sess-$g" || exit 1
   A_RESULTS_DIR=$main_out/a-results
   mkdir -p "$A_RESULTS_DIR"
@@ -315,26 +315,23 @@ a_M31() { # the dash of a finished tool line minimises every tool to one chip; t
   a_ocr_want 20 700x200+210+300 'Edited 3 files' || return 1
   row_msg="the dash folded the tools to wrenches (the rows left the list); the sentence's + listed them again"
 }
-a_M32() { # a group of several items opens a panel on the chat's left edge; Esc closes. The camera moves the window
-  # while the panel is open and does not come back, so the before/after compare is of the chat's own region, found again.
-  local before after back sh0 sh1 i
-  a_wake; before=$(snap m32-before); sh0=$(a_shift "$before")
-  for i in 1 2 3; do
-    a_pcs 303 300 1.5
-    a_wake; after=$(snap m32-after)
-    [ "$(crop_ae "$before" "$after" "700x400+$((200 + sh0))+280")" -gt 250 ] && break
-  done
-  [ "$(crop_ae "$before" "$after" "700x400+$((200 + sh0))+280")" -gt 250 ] || { fail "the chat region did not change after the click on the group row"; return 1; }
-  for i in 1 2 3; do
-    keys -k Escape -s 2500
-    a_wake; back=$(snap m32-back); sh1=$(a_shift "$back")
-    # the crop of the later shot is moved by the camera's drift so the same part of the chat is compared
-    magick "$before" -crop "700x400+$((200 + sh0))+280" +repage "$live_work/m32-b.png"
-    magick "$back" -crop "700x400+$((200 + sh1))+280" +repage "$live_work/m32-k.png"
-    [ "$(ae "$live_work/m32-b.png" "$live_work/m32-k.png")" -le 300 ] && break
-  done
-  [ "$(ae "$live_work/m32-b.png" "$live_work/m32-k.png")" -le 300 ] || { fail "Esc did not bring the chat back: $(ae "$live_work/m32-b.png" "$live_work/m32-k.png") px differ"; return 1; }
-  row_msg="the group row opened a panel and Esc closed it (the camera moved by $((sh1 - sh0)) px meanwhile)"
+a_M32() { # a group of several items opens a panel on the chat's left edge; Esc closes and the chat is as it was
+  local w=win-$(chat) row before
+  # everything named in the chat, from its corner: the camera may move while the panel is open
+  m32_chat() { ui_jq -c --arg w "$w" '([.marks[] | select(.name == $w)][0].bounds) as $o | [.marks[] | select(.path | startswith($w + "/"))
+    | select(.name | startswith("cwsb-") | not) | [.path, .bounds[0] - $o[0], .bounds[1] - $o[1], .bounds[2], .bounds[3]] | map(if type == "number" then round else . end)]'; }
+  row=$(ui_names "^$w/tools-[0-9]+-[0-9]+\$" | sed -n 1p)
+  [ -n "$row" ] && reads "$row" 'Read 2 files' || { fail "the first group of the reply is not \"Read 2 files\": ${ui_read:-}"; return 1; }
+  live_park; wait_still; before=$(m32_chat)
+  click_on "$row" 0.2 0.5 && wait_rest tools-panel || { fail "a click on the group row opened no panel"; return 1; }
+  # its right side is at the chat's left edge
+  awk -v p="$(at tools-panel 1 0.5 | cut -d' ' -f1)" -v c="$(at "$w" 0 0.5 | cut -d' ' -f1)" 'BEGIN { d = p - c; exit !(d > -30 && d < 30) }' ||
+    { fail "the panel is not at the chat's left edge: $(ui_box tools-panel) beside $(ui_box "$w")"; return 1; }
+  keys -k Escape
+  wait_gone tools-panel || { fail "Esc did not close the panel"; return 1; }
+  live_park; wait_still
+  [ "$(m32_chat)" = "$before" ] || { fail "the chat is not as it was after the panel closed: $before -> $(m32_chat)"; return 1; }
+  row_msg="the group row opened a panel at the chat's left edge, Esc closed it and the chat is as it was"
 }
 view_kinds() { q view.list '{"project_id":1}' | jq -c '[.[] | "\(.item.kind):\(.item.title)"] | sort'; }
 views_are() { [ "$(view_kinds)" = "$1" ]; }
@@ -354,9 +351,30 @@ a_V23() { # the command row opens its output card: the $ command line and the ou
   a_ocr_want 15 560x700+929+100 'hi from the live' || return 1
   a_ocr_has 560x700+929+100 'cat hello' || { fail "the card does not show its command line: $OCR_TEXT"; return 1; }
 }
-a_V21() { # the Edited row opens the diffs: path header, hunk count, new-file badge
-  gesture_until views_are '["diff:README.md","diff:hello.txt","diff:notes.md","output:cat hello.txt"]' -- a_pcs 303 332 1.5 ||
-    { fail "the Edited row made: $(view_kinds)"; return 1; }
+# a_open_diffs: the "Edited 3 files" row lists its files in the panel, one row each (hello.txt's two edits are one), and
+# opens nothing by itself; a click on each file's row opens that file's diff. Esc closes the panel.
+a_open_diffs() {
+  local row i file before
+  before=$(view_kinds)
+  row=$(ui_names '/tools-[0-9]+-[0-9]+$' | sed -n 2p)
+  reads "$row" 'Edited 3 files' || { fail "the second group of the reply is not \"Edited 3 files\": $ui_read"; return 1; }
+  click_on "$row" && wait_for tools-panel || { fail "the Edited row opened no list of its files"; return 1; }
+  wait_rest tools-panel/tools-row-2 && ! ui_box tools-panel/tools-row-3 >/dev/null ||
+    { fail "the panel does not list three files: $(ui_names tools-row)"; return 1; }
+  views_are "$before" || { fail "the Edited row opened a View by itself: $(view_kinds)"; return 1; }
+  for file in README hello notes; do # in any order: each row's own name says which diff it must open
+    row=
+    for i in 0 1 2; do reads "tools-panel/tools-row-$i" "$file" 2>/dev/null && row=tools-panel/tools-row-$i; done
+    [ -n "$row" ] || { fail "no row for $file in the panel"; return 1; }
+    click_on "$row" && until_ok 8 a_has_diff "$file" || { fail "the row of $file made: $(view_kinds)"; return 1; }
+  done
+  keys -k Escape -s 300
+  wait_gone tools-panel || { fail "Esc did not close the panel"; return 1; }
+  views_are '["diff:README.md","diff:hello.txt","diff:notes.md","output:cat hello.txt"]' || { fail "the file rows made: $(view_kinds)"; return 1; }
+}
+a_has_diff() { jq -e --arg f "diff:$1" 'any(.[]; startswith($f))' >/dev/null <<<"$(view_kinds)"; }
+a_V21() { # the Edited row's files open their diffs: path header, hunk count, new-file badge
+  a_open_diffs || return 1
   a_ocr_want 15 560x700+929+100 'hunk 1 of 1' || return 1
   a_ocr_has 560x700+929+100 'new file' || { fail "no new-file badge on notes.md's diff: $OCR_TEXT"; return 1; }
 }
@@ -378,7 +396,7 @@ a_V16() { # a minimised card leaves the window (the count drops); the Views wind
 a_state_is() { [ "$(view_state "$1")" = "$2" ]; }
 sec_field() { q canvas.get '{"project_id":1}' | jq -r ".sections[0].$1"; }
 a_V5() { # the Views window minimises (persisted); u brings it back
-  gesture_until a_sec_is "windows[0].minimised" true -- a_pcs 1426 139 1.5 || { fail "the - did not store the Views window minimised: $(sec_field "windows[0]")"; return 1; }
+  click_on views-win-min && until_ok 5 a_sec_is "windows[0].minimised" true || { fail "the - did not store the Views window minimised: $(sec_field "windows[0]")"; return 1; }
   keys -k Escape -s 300 u; sleep 1.5
   a_sec_is "windows[0].minimised" false || { fail "u did not bring the Views window back: $(sec_field "windows[0]")"; return 1; }
   row_msg="minimised was saved, u brought it back"
@@ -591,7 +609,7 @@ a_define views2 "V17 V6 V27 V28 V4 V24" "FAKE_CLAUDE_FIXTURE=@fx/tools.ndjson"
 a_boot_views2() {
   a_boot_tools || return 1
   gesture_until views_are '["output:cat hello.txt"]' -- a_pcs 303 365 1.5 || return 1
-  gesture_until views_are '["diff:README.md","diff:hello.txt","diff:notes.md","output:cat hello.txt"]' -- a_pcs 303 332 1.5 || return 1
+  a_open_diffs || return 1
   a_settle 20
 }
 views_have() { q view.list '{"project_id":1}' | jq -e --arg t "$1" 'any(.[]; tostring | contains($t))' >/dev/null; }
