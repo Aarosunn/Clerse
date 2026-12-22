@@ -3,8 +3,9 @@
 #
 #   dev/scripts/test/update.sh <out-dir> <folder of a newer build> [case...]
 #
-# Both builds are debug builds; the older one is the usual (lib/live.sh). The newer one has a higher `version` in
-# Cargo.toml, else the same source (another first migration puts the data aside): raise it, build, copy clerse, clerse-daemon and clerse-fake-claude into a folder, put it back.
+# Both builds are debug builds; the older one is the usual (lib/live.sh). The newer one is the same source (another first
+# migration would put the data aside) with a higher `version` in Cargo.toml: raise it, build, copy clerse, clerse-daemon
+# and clerse-fake-claude into a folder, put it back.
 # Each case installs the old build into a folder of its own, starts the app, puts the new files over the old ones
 # (renamed into place, as a package manager does) and starts the app again. Cases:
 #   idle       nothing runs: the new daemon takes over, nothing is said

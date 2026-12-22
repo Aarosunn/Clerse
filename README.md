@@ -145,7 +145,7 @@ paru -U dev/packaging/clerse-0.2.0-1-x86_64.pkg.tar.zst    # install or update
 | `crates/vendor/gpui` | gpui 0.2.2 with a few patches (listed in `crates/vendor/gpui/CLERSE.md`). |
 | `docs/artifact/` | The clickable HTML prototype (every screen, the deck, the benchmark data). The design source the app is ported from. |
 | `dev/fixtures/` | `claude/` and `codex/`: sanitised recordings of the real CLIs, used by tests. `agy/`: the same for Antigravity: a start, a turn, an end without quota, the limits. `tapes/`: recorded daemon socket sessions that `clerse-tape` replays. |
-| `dev/scripts/` | `test/` (`e2e.sh`: end-to-end run against the replay CLI; `rows.sh`, `break.sh`: click-through passes of the real window), `tools/` (`shot.sh` and `measure.sh`: headless screenshots and pixel checks; `perf.sh`, `observe.sh`), `real/` (the real CLI, spends quota: `e2e.sh`, `checks.py`, `cost.py`). Each script's header says how to run it. |
+| `dev/scripts/` | `test/` (`e2e.sh`: end-to-end run against the replay CLI; `rows.sh`, `break.sh`: click-through passes of the real window; `update.sh`, `two.sh`, `cut.sh`, `crowd.sh`, `full.sh`: an update, two windows, a lost connection, twelve turns, a full disk), `tools/` (`shot.sh` and `measure.sh`: headless screenshots and pixel checks; `perf.sh`, `observe.sh`), `real/` (the real CLI, spends quota: `e2e.sh`, `checks.py`, `cost.py`). Each script's header says how to run it. |
 | `dev/packaging/` | Arch package (`PKGBUILD`, desktop entry, icon). |
 | `docs/` | [`SPEC.md`](docs/spec/SPEC.md) (decisions, architecture, how the app works), [`PROTOCOL.md`](docs/spec/PROTOCOL.md) (the client contract), [`DECISIONS.md`](docs/spec/DECISIONS.md) (ADRs). |
 
