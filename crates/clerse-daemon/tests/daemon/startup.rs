@@ -217,6 +217,28 @@ async fn racing_daemons_on_the_same_paths_elect_exactly_one() {
         .unwrap();
 }
 
+/// A stopping daemon's socket is gone before its lock is (it closes the database in between): the
+/// one an updated app starts then waits for it instead of giving up.
+#[tokio::test]
+async fn a_daemon_waits_for_one_that_is_stopping() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = Config {
+        socket: dir.path().join("clerse.sock"),
+        db_path: dir.path().join("clerse.db"),
+        claude_bin: "x".into(),
+        codex_bin: None,
+        transcripts_dir: dir.path().join("transcripts"),
+    };
+    let stopping = std::fs::File::create(dir.path().join("clerse.sock.lock")).unwrap();
+    stopping.lock().unwrap();
+    let start = tokio::spawn(start(config));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!start.is_finished(), "it neither gave up nor went ahead");
+    drop(stopping);
+    let daemon = timeout(Duration::from_secs(5), start).await.unwrap();
+    daemon.unwrap().unwrap().shutdown().await;
+}
+
 #[tokio::test]
 async fn non_socket_at_socket_path_is_not_removed() {
     let dir = tempfile::tempdir().unwrap();

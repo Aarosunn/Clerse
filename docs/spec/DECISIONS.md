@@ -272,7 +272,9 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 
 - The database is `canvas.db` in the data dir, with one migration (`migrations/0001_v0.2.0.sql`) instead of the 28 of v0.1.0. v0.1.0's `clerse.db` is neither opened nor deleted: a v0.1.0 daemon still finds its data.
 - The file is marked (`application_id` = "Clrs"). A database that has tables but not the mark (someone pointed the daemon at a v0.1.0 file, or at another program's) is refused with a message and left as it is.
-- `migrate` (`data/store.rs`) is the one place that sees the old version before anything changes: backup-before-migrate and refuse-newer go there (row P11). Until then a database from a newer Clerse is opened as it is, without a check.
+- **Newer data is refused.** A `user_version` above the migrations this build has (or a negative one) stops the daemon before anything is written, also not the leftover `-wal` (`refuse_newer`, `data/store.rs`). The daemon listens only once its data is open, so the app never connects to one about to refuse; it reads the reason from the last line of `<data dir>/daemon.log` and shows it.
+- **A migration copies the database first** (`data/store/backup.rs`): SQLite's online backup to `canvas.db.v<n>.bak` beside it, `n` the schema it holds. No copy, no migration. A copy is never replaced (the next is `.v<n>.2.bak`), and one equal to the last is not kept, so retrying a migration that fails does not fill the disk. Clerse never deletes a copy.
+- **The app goes on only with a daemon of its own version** (`Finder`, `app/client.rs`; `state/no_daemon.rs`). It asks `daemon.version` before anything else and compares protocol, then release. An older daemon is told to stop when idle, or with `force` on "Restart now"; the daemon itself refuses while it is busy, so nothing is cut off between the question and the stop. A newer one is never stopped, and an app replaces a daemon once, so two versions can't restart each other forever. v0.1.0's daemon knows neither call: the app says how to stop it.
 
 ## ADR 0028: A section is two split trees with own widths; many Views windows, stacks, no fold
 
@@ -303,3 +305,12 @@ A window never draws messages as grey placeholder bars; text is real text at eve
   - A no with words: Codex's `decline` has no place for them, so they follow it as a message in the running turn (`turn/steer`): "The user said no to that: ...". A no without words, or by the deadline, sends nothing more.
   - `/compact` alone is Codex's own compaction (`thread/compact/start`), a turn without a message. Its list of steps, which it sends whole each time, is the chat's plan (ADR 0010).
 - **The account appears by itself** when the daemon finds a `codex` at its start and there is no Codex account. Clerse does not look whether it is signed in; a turn says so if not. `CLERSE_CODEX_BIN` names another binary; a path without a file means none.
+
+## ADR 0030: A View keeps its owner and is sent with the chat it stands in
+2026-12-22 · accepted (v0.2.0 run, row P3b; the owner's decision in the artifact, commit `032831b8`).
+
+- **Two answers, both already stored.** The owner is `View.node_id`, the message it was opened from; moving the card never changes it. Where it stands is the section whose stored layout lists it (`CanvasLayout.sections[].windows[].cards`); a card no section lists stands with its owner. No field was added: a second place that says where it stands could disagree with the first.
+- **It is sent with the chat it stands in.** A drop in another chat's section sets `linked_id` to that chat, also when the user had unlinked the card. The daemon already sends the Views linked to a chat, so nothing changed there. A move inside a section leaves the link alone.
+- **A View is in one section.** `canvas.set` refuses it in two. An older layout that has it in two is read with the first one.
+- **What the owner keeps:** the card's grey name ("Chat / Branch", "(closed)", "(deleted)"), its place in the owner's Views list, and its light when the owner is selected. A closed or deleted owner leaves the card where it is.
+- **The chat it stands in** hides it when that chat closes. When that chat is deleted the card goes back to its owner, so nothing is lost; restoring the chat does not take it back.

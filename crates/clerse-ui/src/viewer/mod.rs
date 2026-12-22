@@ -19,7 +19,7 @@ use crate::btw::root_of;
 use crate::canvas::scene::{Body, CodeLang, Rect, Want, WinId, WinKind};
 use crate::canvas::section::Drawn;
 use crate::canvas::views_window;
-use crate::derive::{attach_kind, attachment_window, file_name, str_of};
+use crate::derive::{attach_kind, attachment_window, file_name, kept_in, str_of};
 use crate::state::Model;
 
 /// Window ids of Views carry this bit (thread windows are node ids; pinned files use bit 61).
@@ -528,8 +528,9 @@ pub struct CollectionRow {
     /// Its item's title.
     pub name: String,
     pub state: ViewState,
-    /// The Views window it is in, when its section has several.
-    pub window: Option<String>,
+    /// The chat whose section it stands in, when that is another one; else the Views window it is
+    /// in, when its section has several.
+    pub place: Option<String>,
     /// That window is minimised.
     pub asleep: bool,
 }
@@ -541,19 +542,42 @@ impl CollectionRow {
             true if self.state != ViewState::Closed => ViewState::Minimised,
             _ => self.state,
         };
-        match &self.window {
+        match &self.place {
             Some(w) => format!("{w} \u{b7} {}", state_word(state)),
             None => state_word(state).into(),
         }
     }
 }
 
+/// The chat in whose section View `v` stands, when that is not the section window `owner` is in:
+/// one on the canvas, or a closed one.
+pub fn abroad(model: &Model, sections: &[Drawn], v: ViewId, owner: WinId) -> Option<NodeId> {
+    let win = owner as NodeId;
+    let home = (sections.iter())
+        .find(|s| s.layout.root == win || s.open.branches.contains(&win))
+        .map(|s| s.layout.root)?;
+    let drawn = (sections.iter()).find(|s| views_window::of_card(&s.layout, v).is_some());
+    let stored = || {
+        let chat = kept_in(model.layout.as_ref(), v)?;
+        model.closed_roots().contains(&chat).then_some(chat)
+    };
+    let at = drawn.map(|s| s.layout.root).or_else(stored)?;
+    (at != home).then_some(at)
+}
+
+/// The name of chat `chat` for a card that stands in its section.
+pub fn chat_name(model: &Model, chat: NodeId) -> String {
+    let node = model.index_of(chat).map(|i| &model.nodes[i]);
+    node.map(crate::derive::branch_name).unwrap_or_default()
+}
+
 /// The Views list of window `owner` (artifact `vwList`), oldest first, in whatever state (open,
 /// minimised, hidden, closed). A branch's has the Views made at one of its turns; its chat's has
-/// all of the section, the branches' too (those `/clear` cut loose as well), and those whose branch was deleted. A list follows
-/// where a View was MADE (`node_id`), not what it is linked to now: a View made from a tool click
-/// is unlinked from the start, and closing unlinks the rest. One made with no message
-/// (`node_id: None`) is no window's.
+/// those made in the chat and all that stand in its section: the branches' (those `/clear` cut
+/// loose as well), another chat's, and those whose branch was deleted. A list follows where a View
+/// was MADE (`node_id`), not what it is linked to now: a View made from a tool click is unlinked
+/// from the start, and closing unlinks the rest. One made with no message (`node_id: None`) is no
+/// window's.
 pub fn collection(
     model: &Model,
     win_of_node: &HashMap<NodeId, WinId>,
@@ -565,17 +589,14 @@ pub fn collection(
         let Some(node) = v.node_id else {
             return false;
         };
-        match win_of_node.get(&node) {
-            Some(win) => {
-                let root = model.root_of(node);
-                let chat = root.and_then(|r| win_of_node.get(&r));
-                let here = |s: &Drawn| root.is_some_and(|r| s.open.branches.contains(&r));
-                *win == owner || chat == Some(&owner) || section.is_some_and(here)
-            }
-            None => section.is_some_and(|s| {
-                model.index_of(node).is_none() && views_window::of_card(&s.layout, v.id).is_some()
-            }),
-        }
+        let here = section.is_some_and(|s| views_window::of_card(&s.layout, v.id).is_some());
+        let made = |win: &WinId| {
+            let root = model.root_of(node);
+            let chat = root.and_then(|r| win_of_node.get(&r));
+            let branch = |s: &Drawn| root.is_some_and(|r| s.open.branches.contains(&r));
+            *win == owner || chat == Some(&owner) || section.is_some_and(branch)
+        };
+        here || win_of_node.get(&node).is_some_and(made)
     };
     let window = |v: &View| {
         let (s, w) = sections
@@ -590,13 +611,13 @@ pub fn collection(
                 let living = |w: &&clerse_protocol::ViewsWindow| views_window::live(w, &s.open);
                 s.layout.windows.iter().filter(living).count() > 1
             };
+            let window = || (at.filter(|(s, _)| several(s))).map(|(_, w)| views_window::name(w));
+            let other = abroad(model, sections, v.id, owner).map(|c| chat_name(model, c));
             CollectionRow {
                 view: v.id,
                 name: v.item.title.clone(),
                 state: v.state,
-                window: at
-                    .filter(|(s, _)| several(s))
-                    .map(|(_, w)| views_window::name(w)),
+                place: other.or_else(window),
                 asleep: at.is_some_and(|(_, w)| w.minimised),
             }
         })

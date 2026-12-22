@@ -113,7 +113,6 @@ impl<M> Slot<M> {
     }
 
     /// Puts `message` before all that waits. Never waits: for the few that a chat causes itself.
-    #[allow(dead_code)] // The ACP driver uses it, and comes with the next merge of its lane.
     pub fn jump(&self, message: M) {
         let _ = self.first.send(message);
     }
