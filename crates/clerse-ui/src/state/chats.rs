@@ -531,6 +531,8 @@ impl Model {
                 state,
                 linked_id,
                 unlink,
+                place,
+                tile,
                 ..
             } = c
             else {
@@ -549,8 +551,6 @@ impl Model {
                 self.views_rev += 1;
             }
         }
-                place,
-                tile,
     }
 
     /// Those of sections `new` that are stored already are stored as they are now, with no undo
