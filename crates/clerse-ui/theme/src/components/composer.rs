@@ -587,6 +587,8 @@ fn mode_tag(mode: &str) -> Div {
 /// stands (design px; page `ctxPlace`: `right = meter - 40`, `bottom: 100% + 10px`).
 const CTX_FROM_METER: f32 = 40.;
 const CTX_ABOVE_BOX: f32 = 10.;
+/// The room between the box and the chat's foot, design px.
+pub const COMPOSER_BELOW: f32 = 16.;
 
 /// Where the composer's box and its context meter were when the view they are in was last
 /// rendered, shared with the probes.
@@ -746,6 +748,11 @@ impl RenderOnce for Composer {
             meter_at.right() + u(CTX_FROM_METER).to_pixels(rem),
             box_at.top() - u(CTX_ABOVE_BOX).to_pixels(rem),
         );
+        // An empty chat's box stands in its middle: the panel may go down to the window's edge.
+        let ctx_foot = match self.empty {
+            Some(_) => window.viewport_size().height,
+            None => box_at.bottom() + u(COMPOSER_BELOW).to_pixels(rem),
+        };
         let model = model_picker(model, self.picker, on.clone());
         let plus = match self.menu {
             Some((ComposerMenu::Attach, rows, cursor)) => {
@@ -877,7 +884,8 @@ impl RenderOnce for Composer {
                     .child(controls)
                     .children(self.context.filter(|_| ctx_open).map(|data| {
                         let mut popup =
-                            context_popup("composer-context-menu", data, ctx_open, ctx_at);
+                            context_popup("composer-context-menu", data, ctx_open, ctx_at)
+                                .foot(ctx_foot);
                         if let Some(h) = &on {
                             let h = h.clone();
                             popup = popup.on_close(move |w, cx| h(ComposerHit::Dismiss, w, cx));

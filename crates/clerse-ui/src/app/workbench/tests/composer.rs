@@ -211,6 +211,61 @@ fn composer_clicks_send_like_enter_and_ui_only_ones_send_nothing(cx: &mut TestAp
     click_on(cx, "composer-model");
     click_on(cx, "picker-model-0");
     click_on(cx, "composer-attach");
+/// A row with more inside than there is room for: the panel grows down to its chat's foot and
+/// scrolls from there, so that the last line can be reached.
+#[gpui::test]
+fn the_context_panel_ends_at_its_chats_foot_and_scrolls(cx: &mut TestAppContext) {
+    let mut scene = fixtures::load("canvas-1").unwrap();
+    for w in &mut scene.windows {
+        if let Body::Thread {
+            composer: Composer::Full { context, .. },
+            ..
+        } = &mut w.body
+        {
+            let skills = context.rows.iter_mut().find(|r| r.name == "Skills");
+            let one = ("a-skill".to_string(), "1k".to_string());
+            skills.expect("the sample has skills").items = vec![one; 60];
+        }
+    }
+    let (_, cx) = open(scene, cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-g");
+    advance_chats(cx, 0.5);
+    let shut = cx.debug_bounds("ctx-panel").expect("the panel");
+    let free = cx.debug_bounds("ctx-dim").unwrap();
+    assert!(
+        shut.contains(&free.center()),
+        "it all fits: {shut:?} {free:?}"
+    );
+    click_on(cx, "ctx-row-2");
+    advance_chats(cx, 0.5);
+    let grown = cx.debug_bounds("ctx-panel").unwrap();
+    let foot = cx.debug_bounds("composer-box").unwrap().bottom();
+    assert_eq!(grown.top(), shut.top(), "its top stays");
+    assert!(
+        grown.bottom() > foot && grown.bottom() <= foot + px(16.5),
+        "{grown:?} {foot:?}"
+    );
+    assert!(cx.debug_bounds("ctx-dim").unwrap().top() > grown.bottom());
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: grown.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-5000.))),
+        modifiers: Modifiers::default(),
+        touch_phase: TouchPhase::Moved,
+    });
+    cx.run_until_parked();
+    let free = cx.debug_bounds("ctx-dim").unwrap();
+    assert!(
+        free.bottom() <= grown.bottom(),
+        "reached: {free:?} {grown:?}"
+    );
+    assert!(
+        cx.debug_bounds("ctx-close").unwrap().top() > grown.top(),
+        "the head stays"
+    );
+}
+
     click_on(cx, "popover-row-3");
     cx.simulate_keystrokes("escape");
     assert!(sent(&wb, cx).is_empty(), "the popovers sent nothing");
