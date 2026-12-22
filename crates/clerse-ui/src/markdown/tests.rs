@@ -1,4 +1,5 @@
 use super::*;
+use proptest::prelude::*;
 
 fn p(inl: Vec<Inline>) -> Block {
     Block::Paragraph(inl)
@@ -342,4 +343,128 @@ fn fuzz_never_panics_and_keeps_letters() {
             assert_eq!(got, want, "streaming={streaming} input={s:?}");
         }
     }
+}
+
+/// Lines whose meaning hangs on what comes after or stood before them, and pieces of lines.
+const PIECES: &[&str] = &[
+    "\n",
+    "\n",
+    "\n\n",
+    "\n\n",
+    " ",
+    "    ",
+    "  ",
+    "\t",
+    "\r\n",
+    "word",
+    "two words",
+    "a *b",
+    "**",
+    "*",
+    "_",
+    "~~",
+    "`",
+    "``",
+    "b* c",
+    "caf\u{e9} \u{1f980}\u{200d}\u{1f525}",
+    "# Head",
+    "#",
+    "---",
+    "--",
+    "===",
+    "=",
+    "***",
+    "- ",
+    "- item",
+    "* other",
+    "+ ",
+    "1. ",
+    "2. two",
+    "10) ten",
+    "- [ ] ",
+    "- [x] done",
+    "  more of it",
+    "    deeper",
+    "> ",
+    "> quote",
+    ">",
+    "```",
+    "```rust\n",
+    "~~~",
+    "`````",
+    "    ```",
+    "- ```\n",
+    "| a | b |",
+    "|---|---|",
+    "| 1 | 2 |",
+    "a | b\n",
+    "--- | ---\n",
+    "<div>",
+    "</div>",
+    "<!-- ",
+    "-->",
+    "<pre>",
+    "</pre>",
+    "<b>",
+    "<?",
+    "?>",
+    "[a]",
+    "[a]: /url",
+    "[a]:",
+    " /url 'title",
+    "'",
+    "[a][b]",
+    "[b]: <x>",
+    "](",
+    "[c](d)",
+    "[",
+    "]",
+    ":",
+    "> [a]: /in",
+    "- [b]: /in",
+    "\\",
+    "&amp;",
+    "&",
+    "http://x.y",
+];
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 3000, failure_persistence: None, ..Default::default() })]
+
+    /// A text that grows, however it is cut: read on from its last cut it is what it is read whole.
+    #[test]
+    fn a_text_read_on_is_the_text_read_whole(
+        pieces in prop::collection::vec(prop::sample::select(PIECES), 1..60),
+        steps in prop::collection::vec(1usize..12, 1..40),
+    ) {
+        let whole = pieces.concat();
+        let mut ends = whole.char_indices().map(|(i, _)| i).skip(1).chain([whole.len()]);
+        let mut known: Option<(Vec<Block>, Cut)> = None;
+        for step in steps.iter().cycle() {
+            let Some(end) = ends.nth(step - 1).or(known.is_none().then_some(whole.len())) else {
+                break;
+            };
+            let text = &whole[..end];
+            let next = parse_on(text, known.as_ref().map(|(b, c)| (&b[..], *c)));
+            prop_assert_eq!(&next.0, &parse(text, true), "{:?} on from {:?}", text, known);
+            known = Some(next);
+        }
+    }
+}
+
+/// What the end can change further up stays open until it no longer can.
+#[test]
+fn a_cut_leaves_open_what_may_still_change() {
+    let cut = |t: &str| parse_on(t, None).1;
+    let at = |at, blocks| Cut { at, blocks };
+    assert_eq!(cut("one\n\ntwo"), at(0, 0), "a line that is not whole");
+    assert_eq!(cut("one\n\ntwo\n"), at(5, 1));
+    assert_eq!(cut("- a\n\n- b\n"), at(0, 0), "one list");
+    assert_eq!(cut("```\na\n\nb\n"), at(0, 0), "an open fence");
+    assert_eq!(cut("<!-- a\n\nb\n"), at(0, 0), "an open comment");
+    assert_eq!(
+        cut("[a]\n\n[a]: /url\n\nb\n"),
+        at(0, 0),
+        "a definition holds for all"
+    );
 }

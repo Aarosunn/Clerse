@@ -10,23 +10,72 @@ pub use clerse_theme::components::{Block, Inline, ListItem};
 /// Parse `text`. `streaming`: the reply is still arriving, so first close what is open at the end
 /// (see [`close_open`]) to keep raw markers from flashing at the tail.
 pub fn parse(text: &str, streaming: bool) -> Vec<Block> {
-    let closed;
-    let text = if streaming {
-        closed = close_open(text);
-        &closed
-    } else {
-        text
-    };
-    let opts = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
+    if streaming {
+        return parse_on(text, None).0;
+    }
     let mut b = Builder::default();
-    for ev in Parser::new_ext(text, opts) {
+    for ev in Parser::new_ext(text, options()) {
         b.event(ev);
     }
     let mut blocks = b.finish();
-    if !streaming {
-        fit(&mut blocks); // a finished reply is kept as long as its chat is on the canvas
-    }
+    fit(&mut blocks); // a finished reply is kept as long as its chat is on the canvas
     blocks
+}
+
+fn options() -> Options {
+    Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS
+}
+
+/// A place in a text on its way where a block begins that nothing before it reaches into: however
+/// the text goes on, the blocks before it stay as they are, and the rest reads the same alone.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct Cut {
+    pub at: usize,
+    /// How many blocks stand before it.
+    pub blocks: usize,
+}
+
+/// [`parse`] of a text on its way, and the last [`Cut`] in it. `before`: the blocks of this text when
+/// it was shorter, with their cut; what is before that must be the same. Only the rest is parsed.
+pub fn parse_on(text: &str, before: Option<(&[Block], Cut)>) -> (Vec<Block>, Cut) {
+    let (known, from) = before.unwrap_or_default();
+    let rest = &text[from.at..];
+    let (closed, fresh) = close(rest);
+    let parser = Parser::new_ext(&closed, options());
+    // A link definition holds for the whole text, also for what is above it: no cut then.
+    let defines = parser.reference_definitions().iter().next().is_some();
+    if defines && from.at > 0 {
+        return parse_on(text, None);
+    }
+    let mut b = Builder::default();
+    let mut depth = 0;
+    let mut cut = Cut::default();
+    // A line that is not whole yet can still become part of the block above it.
+    let whole = rest.rfind('\n').unwrap_or(0);
+    for (ev, range) in parser.into_offset_iter() {
+        if depth == 0 && matches!(ev, Event::Start(_) | Event::Rule) {
+            let at = closed[..range.start].rfind('\n').map_or(0, |i| i + 1);
+            if at < whole && !defines && fresh.binary_search(&at).is_ok() {
+                cut = Cut {
+                    at,
+                    blocks: b.cols.first().map_or(0, Vec::len),
+                };
+            }
+        }
+        match ev {
+            Event::Start(_) => depth += 1,
+            Event::End(_) => depth -= 1,
+            _ => {}
+        }
+        b.event(ev);
+    }
+    let mut blocks = known[..from.blocks].to_vec();
+    blocks.extend(b.finish());
+    let cut = Cut {
+        at: from.at + cut.at,
+        blocks: from.blocks + cut.blocks,
+    };
+    (blocks, cut)
 }
 
 /// Gives back the room for more that lists and texts have while they are built: a list makes room
@@ -318,7 +367,15 @@ impl Builder {
 ///    plain), only closes when it follows non-space, and `_` does not open inside a word.
 ///
 /// Not handled: a half-typed link (`[text](ht`) still shows its raw tail until the `)` arrives.
-pub fn close_open(text: &str) -> String {
+#[cfg(test)]
+fn close_open(text: &str) -> String {
+    close(text).0
+}
+
+/// [`close_open`], and where in `text` it begins anew: from there on it does the same as for the rest
+/// alone.
+fn close(text: &str) -> (String, Vec<usize>) {
+    let mut fresh = vec![0];
     let mut fence: Option<(char, usize)> = None;
     let mut tail = 0; // byte offset where the last paragraph starts
     let mut pos = 0;
@@ -329,11 +386,13 @@ pub fn close_open(text: &str) -> String {
                 if fence_len(t, c) >= n && t.chars().all(|x| x == c) {
                     fence = None;
                     tail = pos + line.len();
+                    fresh.push(tail);
                 }
             }
             None => {
                 if t.is_empty() {
                     tail = pos + line.len();
+                    fresh.push(tail);
                 } else if let Some(f) = open_fence(line) {
                     fence = Some(f);
                 }
@@ -352,10 +411,10 @@ pub fn close_open(text: &str) -> String {
             s.push('\n');
         }
         s.extend(std::iter::repeat_n(c, n));
-        return s;
+        return (s, fresh);
     }
     let (head, para) = text.split_at(tail.min(text.len()));
-    format!("{head}{}", close_inline(para))
+    (format!("{head}{}", close_inline(para)), fresh)
 }
 
 /// Length of the run of `c` at the start of `s`.
