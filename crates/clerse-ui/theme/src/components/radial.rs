@@ -44,14 +44,12 @@ pub fn popout_glyph(
         })
         .group("popout-glyph")
         .tooltip(text_tip(tip))
-        .child(
-            icon(
-                i,
-                u(if i == Icon::History { 15. } else { 14. }),
-                color(if lit { TEXT } else { BTW_NOTE }),
-            )
-            .group_hover("popout-glyph", |s| s.text_color(color(TEXT))),
-        )
+        .child(match i {
+            Icon::X => close_x(BTW_NOTE, "popout-glyph").into_any_element(),
+            _ => icon(i, u(15.), color(if lit { TEXT } else { BTW_NOTE }))
+                .group_hover("popout-glyph", |s| s.text_color(color(TEXT)))
+                .into_any_element(),
+        })
 }
 
 /// A text button in a popout: `primary` = brick ("Pin to View"), else the plain grey one;

@@ -685,6 +685,7 @@ pub const VIEWS_DOT_OPEN: u32 = 0xACA69F;
 pub const VIEWS_DOT_IDLE: u32 = 0x5A5450;
 pub const VIEWS_ROW_TEXT: f32 = 13.5;
 /// A left popup's close button on hover (`.cside-x:hover`).
+pub const TYPE_CLOSE_X: f32 = 15.;
 pub const LEFT_POPUP_X_HOVER: u32 = 0x2E2927;
 /// A left popup's head tag (`.cside-tag`: 700 15px).
 pub const TYPE_LEFT_POPUP_TAG: f32 = 15.;

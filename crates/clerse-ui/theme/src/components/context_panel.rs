@@ -203,8 +203,9 @@ impl RenderOnce for ContextPanel {
                 .justify_center()
                 .rounded(u(5.))
                 .cursor_pointer()
+                .group("ctx-close")
                 .hover(|s| s.bg(color(CONTROL_FILL)))
-                .child(icon(Icon::X, u(13.), color(TEXT_HINT)))
+                .child(close_x(TEXT_PLACEHOLDER, "ctx-close"))
                 .on_click(move |_, w, cx| {
                     if let Some(f) = &on {
                         f(w, cx);
